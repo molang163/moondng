@@ -62,3 +62,7 @@ jobs:
           node-version: "24"
       - name: Compare real SubIFD input on all four backends
         run: node tools/verify_backends.mjs ~/.cache/moondng/5098.dng
+      - name: Exercise both local HTML builds in offline Chrome
+        run: |
+          "$RUNNER_TEMP/render/bin/python" -m pip install playwright==1.66.1
+          "$RUNNER_TEMP/render/bin/python" tools/test_browser.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe

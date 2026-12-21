@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>moondng · 离线暗房</title>
+  <style>/*CSS*/</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><i class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></i>moondng</div>
+    <span class="local">本机处理 · Wasm-GC</span>
+    <button id="about">关于</button>
+    <button id="open">打开 DNG</button>
+    <input id="file" type="file" accept=".dng,image/x-adobe-dng" hidden>
+  </header>
+  <main>
+    <section id="viewer" aria-label="照片预览">
+      <div class="caption"><strong id="filename">离线暗房</strong><span id="size"></span></div>
+      <div id="viewport">
+        <div id="welcome">
+          <svg viewBox="0 0 72 72" width="66" height="66" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 19V9a5 5 0 0 1 5-5h10m34 0h10a5 5 0 0 1 5 5v10m0 34v10a5 5 0 0 1-5 5H53m-34 0H9a5 5 0 0 1-5-5V53"/>
+            <circle cx="36" cy="36" r="21"/>
+            <path d="m15 36 12-21m-8 33 13-23h21M30 56l-7-12m26 9H33L20 31m15-16 14 24-9 16M54 25l-9 21H25m20-28 11 19" stroke-linejoin="round"/>
+          </svg>
+          <h1>把 DNG 原片拖到这里</h1>
+          <p>支持未压缩的 16 位 Bayer 条带<br>照片全程留在你的设备上</p>
+          <div class="actions">
+            <button id="choose" class="primary">选择本地文件</button>
+            <button id="sample" hidden>试用实拍样张</button>
+          </div>
+          <small id="credit" hidden>Canon PowerShot S3 IS · raw.pixls.us #5098 · CC0</small>
+        </div>
+        <canvas id="photo" aria-label="显影结果，点按可读取对应的传感器原值" hidden></canvas>
+      </div>
+      <div id="status" role="status" hidden></div>
+      <div class="viewbar">
+        <output id="point">指向照片可读出传感器原值</output>
+        <button id="zoom" disabled>100%</button>
+      </div>
+    </section>
+    <aside>
+      <div class="heading"><h2>显影</h2><button id="reset" disabled>重置</button></div>
+      <fieldset id="controls" disabled>
+        <legend>处理阶段</legend>
+        <div class="stages">
+          <label><input type="radio" name="stage" value="0"><span>Bayer 灰度</span></label>
+          <label><input type="radio" name="stage" value="1"><span>去马赛克</span></label>
+          <label><input type="radio" name="stage" value="2"><span>白平衡</span></label>
+          <label><input type="radio" name="stage" value="3" checked><span>sRGB 成片</span></label>
+        </div>
+        <p id="description"></p>
+        <div class="row"><label for="ev">曝光</label><output id="evValue" for="ev">0.0 EV</output></div>
+        <input type="range" id="ev" min="-4" max="4" value="0" step="0.1">
+        <div class="row ticks"><span>−4</span><span>0</span><span>+4</span></div>
+        <div class="row"><label for="tone">色调</label>
+          <select id="tone"><option value="0">自然</option><option value="1">仅 sRGB 曲线</option><option value="2">线性</option></select>
+        </div>
+        <div class="row"><label for="orientation">方向</label>
+          <select id="orientation">
+            <option value="0">跟随相机</option><option value="1">原始方向</option><option value="2">水平镜像</option>
+            <option value="3">旋转 180°</option><option value="4">垂直镜像</option><option value="5">主对角线翻转</option>
+            <option value="6">顺时针 90°</option><option value="7">副对角线翻转</option><option value="8">逆时针 90°</option>
+          </select>
+        </div>
+      </fieldset>
+      <section class="info">
+        <h3>传感器</h3>
+        <dl>
+          <dt>机型</dt><dd id="model">—</dd>
+          <dt>原始尺寸</dt><dd id="sensor">—</dd>
+          <dt>滤色阵列</dt><dd id="cfa">—</dd>
+          <dt>黑电平 / 白电平</dt><dd id="levels">—</dd>
+          <dt>显影耗时</dt><dd id="duration">—</dd>
+        </dl>
+      </section>
+      <div class="exports">
+        <button id="png" class="primary" disabled>导出 PNG</button>
+        <button id="raw" disabled title="完整传感器网格，小端 uint16，无文件头">保存 RAW</button>
+      </div>
+    </aside>
+  </main>
+  <dialog id="licenses">
+    <form method="dialog"><button autofocus>关闭</button></form>
+    <h2>moondng</h2>
+    <p>纯 MoonBit 解码与显影。浏览器版使用 Wasm-GC，单张文件上限 256 MiB。RAW 导出包含未裁剪的全部小端 16 位采样。PNG 保存当前预览的完整尺寸和 8 位 RGB 值。</p>
+    <p>双线性插值，优先选用日光标定。暂不处理压缩主图、分块存储、双光源插值和可选镜头校正。</p>
+    <pre><!--NOTICES--></pre>
+  </dialog>
+  <script id="example" type="application/octet-stream"><!--SAMPLE--></script>
+  <script id="worker" type="text/plain">/*WORKER*/</script>
+  <script>/*APP*/</script>
+</body>
+</html>
