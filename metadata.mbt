@@ -76,6 +76,8 @@ fn Ifd::geometry(
   width : Int32,
   height : Int32,
 ) -> (Rect, Rect) raise DngError {
+  let scale = self.numbers(50718, 2, [5], default=[1.0, 1.0])
+  guard scale == [1.0, 1.0] else { raise Unsupported("non-unit DefaultScale") }
   let bounds = if self.entries.contains(50829) {
     self.ints(50829, 4)
   } else {
@@ -212,7 +214,14 @@ fn Ifd::strips(
   self : Ifd,
   width : Int32,
   height : Int32,
+  tables : Array[(Int32, Int32)],
 ) -> (Int32, Array[Int32], Array[Int32]) raise DngError {
+  guard self.scalar(50975, default=1) == 1 else {
+    raise Unsupported("non-unit RowInterleaveFactor")
+  }
+  if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
+    raise Unsupported("non-unit SubTileBlockSize")
+  }
   // TIFF's missing RowsPerStrip default is UINT32_MAX, i.e. a single strip.
   let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
   let rows = r.min(height.to_double()).to_int()
@@ -237,13 +246,18 @@ fn Ifd::strips(
     }
     guard offset >= end else { raise Invalid("overlapping strips") }
     end = offset + expected
+    for table in tables {
+      guard end <= table.0 || offset >= table.1 else {
+        raise Invalid("strip \{i} overlaps a TIFF directory")
+      }
+    }
   }
   (rows, offsets, counts)
 }
 
 ///|
 fn parse_dng(data : Bytes) -> Parsed raise DngError {
-  let (root, raw) = raw_ifds(data)
+  let (root, raw, tables) = raw_ifds(data)
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let compression = raw.scalar(259, default=1)
@@ -280,7 +294,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (black, white) = raw.levels()
   let (active, crop) = raw.geometry(width, height)
   raw.check_opcodes()
-  let (rows_per_strip, offsets, counts) = raw.strips(width, height)
+  let (rows_per_strip, offsets, counts) = raw.strips(width, height, tables)
   let model = root.text(272)
   let meta = Metadata::{
     make: root.text(271),

@@ -210,3 +210,29 @@ test "only optional opcodes can be skipped, even in little-endian files" {
   list[19] = 1
   assert_true(container_error(fixture()) is Invalid(_))
 }
+
+///|
+test "an in-file strip must not cover the preview or sensor directory" {
+  for pos in [8, 100, 176, 192, 224] {
+    let data = container_fixture(extra={ 273: (4, [pos, 640]) })
+    assert_true(container_error(data) is Invalid(_))
+  }
+}
+
+///|
+test "nonstandard storage or pixel spacing cannot be treated as regular scan lines" {
+  for
+    extra in [
+      { 50974: (4, [2, 2]) },
+      { 50975: (3, [2]) },
+      { 50718: (5, [2, 1, 1, 1]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Unsupported(_))
+  }
+  let standard = container_fixture(extra={
+    50974: (3, [1, 1]),
+    50975: (4, [1]),
+    50718: (5, [1, 1, 2, 2]),
+  })
+  assert_eq(inspect_dng(standard).width, 6)
+}
