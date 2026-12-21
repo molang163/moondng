@@ -7,8 +7,15 @@ import {
 }
 
 // Values
+pub fn color_transform(Camera) -> ColorTransform raise DngError
 
 // Errors
+#derive(@debug.Debug)
+pub suberror DngError {
+  Invalid(String)
+  Unsupported(String)
+}
+pub impl Show for DngError
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -22,12 +29,36 @@ pub fn Bayer::channel(Self, Int32, Int32) -> Int32
 pub impl Show for Bayer
 pub impl @json.ToJson for Bayer
 
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct Camera {
+  neutral : Array[Double]
+  white_xy : Array[Double]
+  analog : Array[Double]
+  profile1 : Profile
+  profile2 : Profile?
+  baseline_ev : Double
+}
+
+#derive(@debug.Debug)
+pub struct ColorTransform {
+  gains : Array[Double]
+  matrix : Array[Double]
+}
+
 pub struct Layout {
   width : Int32
   height : Int32
   origin : Int32
   step_x : Int32
   step_y : Int32
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct Profile {
+  illuminant : Int32
+  color : Array[Double]
+  calibration : Array[Double]
+  forward : Array[Double]
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)
