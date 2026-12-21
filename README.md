@@ -134,9 +134,10 @@ python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
 
 The [camera tests](tools/README.md) compare every raw sample to LibRaw
 after unpack, every rendered channel to an independent NumPy implementation,
-and real outputs across Native, Wasm, Wasm-GC and JS. Five uncompressed files
-matched all **39,588,288** raw readings. Two compressed main images failed
-explicitly despite their readable previews. See [measured differences and
+and real outputs across Native, Wasm, Wasm-GC and JS. Seven uncompressed
+files covering all four Bayer layouts matched all **64,942,272** raw
+readings. The decoder rejected two compressed main images despite their
+readable previews. See [measured differences and
 limitations](docs/verification.md) for the corpus and test conditions.
 
 ## License

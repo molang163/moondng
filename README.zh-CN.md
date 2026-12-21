@@ -97,7 +97,7 @@ moon build --release --target all
 python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
 ```
 
-五张未压缩实拍 DNG 共 **39,588,288 个原始值**，与 LibRaw 解包结果逐个相同。另两张的 RAW 主图使用 JPEG 压缩，三个命令均明确拒绝。独立的 NumPy 参考程序逐通道核对显影各阶段。另有 Native、Wasm、Wasm-GC 和 JS 四个后端的真实输出对照。详见[实测记录与算法说明](docs/verification.md)和[测试命令](tools/README.md)。
+七张未压缩实拍 DNG 覆盖四种 Bayer 排列，共 **64,942,272 个原始值**，与 LibRaw 解包结果逐个相同。另两张的 RAW 主图使用 JPEG 压缩，三个命令均明确拒绝。独立的 NumPy 参考程序逐通道核对显影各阶段。另有 Native、Wasm、Wasm-GC 和 JS 四个后端的真实输出对照。详见[实测记录与算法说明](docs/verification.md)和[测试命令](tools/README.md)。
 
 ## 许可
 
