@@ -80,3 +80,24 @@ test "camera neutral is gray after one white balance and one baseline exposure" 
     assert_eq(v.to_int(), 124)
   }
 }
+
+///|
+test "fast RGB8 rounding agrees with the analytic transfer on both sides of every step" {
+  for i in 0..<65536 {
+    let x = i.to_double() / 65535.0
+    assert_eq(
+      quantize(x, false, 255),
+      (255.0 * srgb_transfer(x) + 0.5).to_int(),
+    )
+  }
+  for i in 0..<255 {
+    let boundary = srgb_thresholds[i]
+    for x in [boundary - 1.0e-12, boundary + 1.0e-12] {
+      assert_eq(
+        quantize(x, false, 255),
+        (255.0 * srgb_transfer(x) + 0.5).to_int(),
+      )
+    }
+    assert_eq(quantize(boundary, false, 255), i + 1)
+  }
+}

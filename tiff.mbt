@@ -174,7 +174,7 @@ fn Ifd::text(self : Ifd, tag : Int32) -> String raise DngError {
 ///|
 // Choose by image role and resolution before looking at compression. A
 // decodable thumbnail must never stand in for a compressed main image.
-fn raw_ifds(data : Bytes) -> (Ifd, Ifd) raise DngError {
+fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   guard data.length() >= 8 else { raise Invalid("truncated TIFF header") }
   let le = match data[:2] {
     b"II" => true
@@ -191,11 +191,13 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd) raise DngError {
   guard root.entries.contains(50706) else {
     raise Invalid("missing DNGVersion")
   }
+  let tables = []
   let queue = [root.offset]
   let mut best = root
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i]) }
+    tables.push((dir.offset, dir.offset + 6 + 12 * dir.entries.length()))
     if dir.scalar(254, default=0) == 0 && dir.scalar(262, default=0) == 32803 {
       let w = dir.scalar(256)
       let h = dir.scalar(257)
@@ -228,5 +230,5 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd) raise DngError {
     }
   }
   guard area > 0 else { raise Unsupported("no full-resolution CFA image") }
-  (root, best)
+  (root, best, tables)
 }

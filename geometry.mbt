@@ -85,3 +85,25 @@ pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
   let (width, height) = if orientation >= 5 { (h, w) } else { (w, h) }
   Some({ width, height, origin, step_x, step_y, })
 }
+
+///|
+/// Map a zero-based pixel of the oriented image back to full sensor coordinates.
+/// Call this on Metadata.crop to inspect the original site under a cursor.
+pub fn Rect::sensor_position(
+  self : Rect,
+  x : Int32,
+  y : Int32,
+  orientation : Int32,
+) -> (Int32, Int32)? {
+  guard self.layout(orientation) is Some(layout) &&
+    x >= 0 &&
+    x < layout.width &&
+    y >= 0 &&
+    y < layout.height else {
+    return None
+  }
+  let (u, v) = if orientation >= 5 { (y, x) } else { (x, y) }
+  let sx = if layout.step_x < 0 { self.width - 1 - u } else { u }
+  let sy = if layout.step_y < 0 { self.height - 1 - v } else { v }
+  Some((self.x + sx, self.y + sy))
+}

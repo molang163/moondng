@@ -26,9 +26,15 @@ test "all eight orientations on a non-square cropped image" {
       for x in 0..<3 {
         let dest = layout.origin + x * layout.step_x + y * layout.step_y
         assert_eq(order[dest], "abcdef"[y * 3 + x])
+        assert_eq(
+          crop.sensor_position(dest % layout.width, dest / layout.width, i + 1),
+          Some((x + 5, y + 3)),
+        )
       }
     }
   }
+  assert_true(crop.sensor_position(2, 2, 6) is None)
+  assert_true(crop.sensor_position(-1, 1, 1) is None)
   assert_true(crop.layout(9) is None)
   assert_true({ ..crop, width: 0x7fff_ffff, }.layout(1) is None)
 }

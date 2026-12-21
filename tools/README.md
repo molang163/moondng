@@ -51,3 +51,52 @@ half a code step for rounding plus 0.000001 of a step for floating-point
 evaluation order. The first failing block reports the largest error and its
 coordinates relative to ActiveArea. A wrong channel, a flipped image and a
 one-code change to a corner were each detected during development.
+
+## Compare backends and measure CLI runtime
+
+Build all release targets and use Node.js 24+ and the toolchain's `moonrun`.
+
+```sh
+moon build --release --target all
+node tools/verify_backends.mjs ~/.cache/moondng/5098.dng
+python3 tools/benchmark.py ~/.cache/moondng/2989.dng --runs 3
+```
+
+Pass more uncompressed DNGs to the Node command to exercise repeated opens.
+It compares full raw bytes and final RGB8 pixels on Native, Wasm, Wasm-GC
+and JS. Wasm runs the CLI, while Wasm-GC and JS exercise the browser adapter.
+It also rejects stale images after a truncated input. The benchmark includes
+process launch and file I/O, excludes a warm-up per format and backend, and
+checks output digests after timing. Run on an otherwise idle machine. Use
+`--target native` or `--target wasm` to measure one CLI.
+
+## Run the offline darkroom in a browser
+
+Use a recent browser with Wasm-GC. Python only assembles the page. There is
+no web server or front-end package manager. From the project root, run
+
+```sh
+python3 tools/build_demo.py
+python3 tools/build_demo.py --sample-cache ~/.cache/moondng
+```
+
+Open `_build/moondng.html` directly. The optional second command embeds
+the checksum-verified CC0 Canon #5098 in `_build/moondng-example.html`.
+Both pages include the MoonBit binary, scripts, styles and notices. The
+page policy blocks network connections. A dedicated worker decodes one
+file at a time, keeps the mosaic for edits and exports the current PNG
+or the original sensor samples. The page accepts files up to 256 MiB.
+
+Install [Playwright for Python](https://playwright.dev/python/) into the
+test environment above. The test uses installed Chrome or a Playwright
+Chromium browser. Supply `--browser /absolute/path/to/chromium` if needed.
+
+```sh
+~/.cache/moondng-env/bin/python -m pip install playwright==1.66.1
+~/.cache/moondng-env/bin/python tools/test_browser.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+```
+
+The browser runs offline. The test exercises both local pages, opening
+and dropping files, fast edits, pixel inspection, zoom, reset, a 390 px
+viewport and recovery from a compressed RAW. It compares the actual
+downloads byte-for-byte with the native CLI and fails on HTTP requests.

@@ -43,7 +43,7 @@ jobs:
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - name: Install test-only reference
         run: sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
-      - run: moon build --release --target native
+      - run: moon build --release --target all
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng
@@ -57,3 +57,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/render"
           "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile
           "$RUNNER_TEMP/render/bin/python" tools/verify_render.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Compare real SubIFD input on all four backends
+        run: node tools/verify_backends.mjs ~/.cache/moondng/5098.dng
+      - name: Exercise both local HTML builds in offline Chrome
+        run: |
+          "$RUNNER_TEMP/render/bin/python" -m pip install playwright==1.66.1
+          "$RUNNER_TEMP/render/bin/python" tools/test_browser.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe

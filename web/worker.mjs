@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// The build puts engine.mjs and a base64-encoded Wasm-GC module in this worker.
+let engine;
+
+self.onmessage = async ({data}) => {
+  const {kind, revision} = data;
+  try {
+    if (kind === "load") {
+      const binary = Uint8Array.from(atob(wasmBase64), ch => ch.charCodeAt(0));
+      const {instance} = await WebAssembly.instantiate(binary);
+      engine = createEngine(instance.exports);
+      const meta = engine.load(new Uint8Array(await data.file.arrayBuffer()));
+      postMessage({kind, meta});
+    } else if (kind === "render") {
+      const start = performance.now();
+      const frame = engine.render(data.options);
+      const time = performance.now() - start;
+      postMessage({kind, revision, time, ...frame}, [frame.pixels.buffer]);
+    } else if (kind === "probe") {
+      postMessage({kind, revision, site: engine.probe(data.x, data.y)});
+    } else if (kind === "png" || kind === "raw") {
+      const bytes = kind === "png" ? engine.png() : engine.raw();
+      if (!bytes.length) throw new Error("No image to export");
+      postMessage({kind, bytes}, [bytes.buffer]);
+    }
+  } catch (e) {
+    postMessage({kind, revision, error: e instanceof WebAssembly.CompileError
+      ? "此浏览器未能加载 Wasm-GC，请使用支持 Wasm-GC 的新版浏览器" : e.message});
+  }
+};

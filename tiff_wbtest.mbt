@@ -9,6 +9,7 @@ fn container_fixture(
   be~ : Bool = false,
   via_next~ : Bool = false,
   profile~ : Int32 = 65,
+  root_extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
   extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
 ) -> Bytes {
   let data = Array::make(700, b'\x00')
@@ -62,25 +63,21 @@ fn container_fixture(
     }
     put(pos, next, 4)
   }
-  directory(
-    8,
-    {
-      254: (4, [1]),
-      262: (3, [2]),
-      274: (3, [6]),
-      330: (13, [0, if via_next { 0 } else { 192 }]),
-      50706: (1, [1, 4, 0, 0]),
-      50723: (10, [2, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
-      50730: (10, [-1, 2]),
-      50931: (2, [65, 0]),
-      50932: (2, [profile, 0]),
-    },
-    if via_next {
-      192
-    } else {
-      0
-    },
-  )
+  let root = {
+    254: (4, [1]),
+    262: (3, [2]),
+    274: (3, [6]),
+    330: (13, [0, if via_next { 0 } else { 192 }]),
+    50706: (1, [1, 4, 0, 0]),
+    50723: (10, [2, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
+    50730: (10, [-1, 2]),
+    50931: (2, [65, 0]),
+    50932: (2, [profile, 0]),
+  }
+  for tag, field in root_extra {
+    root[tag] = field
+  }
+  directory(8, root, if via_next { 192 } else { 0 })
   let raw = {
     256: (4, [6]),
     257: (3, [5]),
@@ -209,4 +206,42 @@ test "only optional opcodes can be skipped, even in little-endian files" {
   list[15] = 1
   list[19] = 1
   assert_true(container_error(fixture()) is Invalid(_))
+}
+
+///|
+test "an in-file strip must not cover the preview or sensor directory" {
+  for pos in [8, 100, 176, 192, 224] {
+    let data = container_fixture(extra={ 273: (4, [pos, 640]) })
+    assert_true(container_error(data) is Invalid(_))
+  }
+}
+
+///|
+test "nonstandard storage or pixel spacing cannot be treated as regular scan lines" {
+  for
+    extra in [
+      { 50974: (4, [2, 2]) },
+      { 50975: (3, [2]) },
+      { 52547: (4, [2]) },
+      { 50718: (5, [2, 1, 1, 1]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Unsupported(_))
+  }
+  let standard = container_fixture(extra={
+    50974: (3, [1, 1]),
+    50975: (4, [1]),
+    52547: (3, [1]),
+    50718: (5, [1, 1, 2, 2]),
+  })
+  assert_eq(inspect_dng(standard).width, 6)
+}
+
+///|
+test "profile BaselineExposureOffset adds to the camera exposure in stops" {
+  // The fixture has BaselineExposure = -0.5 EV. Support both rational types
+  // since negative offsets need a signed numerator.
+  for (kind, v) in [(5, 1), (10, -1)] {
+    let data = container_fixture(root_extra={ 51109: (kind, [v, 4]) })
+    assert_eq(inspect_dng(data).camera.baseline_ev, -0.5 + v.to_double() / 4.0)
+  }
 }
