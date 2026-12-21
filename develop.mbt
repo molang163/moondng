@@ -44,12 +44,43 @@ fn srgb_transfer(x : Double) -> Double {
 }
 
 ///|
+// Invert each RGB8 rounding boundary once. Even on the steepest part of
+// the sRGB curve, successive boundaries are at least 1/(255*12.92) apart.
+// A 1/4096 bin can therefore cross at most one. The final comparison uses
+// the original double, not a quantized linear sample.
+let srgb_thresholds : FixedArray[Double] = FixedArray::makei(256, i => {
+  let code = (i.to_double() + 0.5) / 255.0
+  if i == 255 {
+    1.0
+  } else if code <= 0.04045 {
+    code / 12.92
+  } else {
+    @math.pow((code + 0.055) / 1.055, 2.4)
+  }
+})
+
+///|
+let srgb_bins : FixedArray[Int32] = {
+  let mut code = 0
+  FixedArray::makei(4096, i => {
+    if i.to_double() / 4096.0 >= srgb_thresholds[code] {
+      code += 1
+    }
+    code
+  })
+}
+
+///|
 fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
   if x <= 0.0 {
     return 0
   }
   if x >= 1.0 {
     return max_code
+  }
+  if !linear && max_code == 255 {
+    let code = srgb_bins[(x * 4096.0).to_int()]
+    return if x >= srgb_thresholds[code] { code + 1 } else { code }
   }
   let value = if linear { x } else { srgb_transfer(x) }
   (value * max_code.to_double() + 0.5).to_int()
