@@ -34,6 +34,7 @@ export function createEngine(api) {
       const size = json(api.render(stage, exposure, orientation, tone));
       return {...size, pixels: output(api.pixels())};
     },
+    probe(x, y) { return json(api.probe(x, y)); },
     raw() { return output(api.samples()); },
     png() { return output(api.png()); },
   };

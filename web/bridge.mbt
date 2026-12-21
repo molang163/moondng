@@ -8,7 +8,7 @@
 let photo : Ref[@dng.RawImage?] = Ref(None)
 
 ///|
-let frame : Ref[@dng.Image?] = Ref(None)
+let frame : Ref[(@dng.Image, Int32)?] = Ref(None)
 
 ///|
 /// Add three bytes of padding so the host can always transfer whole words.
@@ -97,7 +97,7 @@ pub fn render(
   let image = raw.develop(stage~, exposure~, orientation~, tone~) catch {
     e => return error_message(Show::to_string(e))
   }
-  frame.val = Some(image)
+  frame.val = Some((image, orientation))
   let size : Json = { "width": image.width, "height": image.height }
   @utf8.encode(size.stringify())
 }
@@ -105,14 +105,14 @@ pub fn render(
 ///|
 #export_name("pixels")
 pub fn pixels() -> Bytes {
-  guard frame.val is Some(image) else { return b"" }
+  guard frame.val is Some((image, _)) else { return b"" }
   image.pixels
 }
 
 ///|
 #export_name("png")
 pub fn png() -> Bytes {
-  guard frame.val is Some(image) else { return b"" }
+  guard frame.val is Some((image, _)) else { return b"" }
   image.png()
 }
 
@@ -121,4 +121,21 @@ pub fn png() -> Bytes {
 pub fn samples() -> Bytes {
   guard photo.val is Some(raw) else { return b"" }
   raw.to_le_bytes()
+}
+
+///|
+/// Pick a real, uncorrected sensor site even on an oriented RGB preview.
+#export_name("probe")
+pub fn probe(x : Int32, y : Int32) -> Bytes {
+  guard photo.val is Some(raw) && frame.val is Some((_, orientation)) else {
+    return error_message("render a preview first")
+  }
+  let meta = raw.meta
+  guard meta.crop.sensor_position(x, y, orientation) is Some((sx, sy)) else {
+    return error_message("outside the image")
+  }
+  let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
+  let value = raw.samples[sy * meta.width + sx].to_int()
+  let site : Json = { "x": sx, "y": sy, "channel": channel, "value": value }
+  @utf8.encode(site.stringify())
 }

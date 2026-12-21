@@ -123,6 +123,7 @@ pub(all) struct Rect {
   height : Int32
 }
 pub fn Rect::layout(Self, Int32) -> Layout?
+pub fn Rect::sensor_position(Self, Int32, Int32, Int32) -> (Int32, Int32)?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Stage {

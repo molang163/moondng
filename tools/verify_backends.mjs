@@ -52,6 +52,11 @@ for (const path of files) {
       assert.equal(meta.width * meta.height * 2, expected.raw.length);
       compare(engine.raw(), expected.raw, name + " sensor");
       const {width, height, pixels} = engine.render();
+      const site = engine.probe(0, 0);
+      const offset = (site.y * meta.width + site.x) * 2;
+      assert.equal(site.value, expected.raw.readUInt16LE(offset));
+      const phase = ((site.y - meta.active.y) & 1) * 2 + ((site.x - meta.active.x) & 1);
+      assert.equal("RGB"[site.channel], meta.bayer[phase]);
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
 
