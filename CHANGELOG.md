@@ -17,6 +17,8 @@ the main branch. No release artifact or registry package has been published.
   output checks and a CLI benchmark. [PR #5](https://github.com/molang163/moondng/pull/5)
 - A runnable MoonBit pixel probe, bilingual instructions and a [measured
   comparison](docs/verification.md) on public CC0 inputs.
+- Camera coverage for all four Bayer layouts, including the Pixel 2 XL's
+  four distinct fractional black levels and the HUAWEI AUM-L29's GBRG pattern.
 
 ### Regression coverage
 

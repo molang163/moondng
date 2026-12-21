@@ -3,7 +3,7 @@
 These development tools are separate from the MoonBit decoder. The published
 [sample index](https://raw.pixls.us/json/getrepository.php) supplies the
 download URLs, license and SHA-256 values in [samples.tsv](samples.tsv).
-All seven entries were marked [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+All nine entries were marked [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 on 2026-12-21. The photos are downloaded into a local cache.
 
 Use Python 3.9+, a C++11 compiler, pkg-config and the LibRaw development
@@ -43,8 +43,9 @@ python3 -m venv ~/.cache/moondng-env
 
 [tifffile](https://github.com/cgohlke/tifffile) reads tags and samples from
 the original DNGs. It checks the sensor directory offset, geometry, Bayer
-pattern, levels, byte order and strip counts in the CLI's JSON. [NumPy](https://numpy.org/) reconstructs the five supported
-photographs in strips of 64 rows. It averages sparse color planes by normalized
+pattern, levels, byte order and strip counts in the CLI's JSON.
+[NumPy](https://numpy.org/) reconstructs the seven uncompressed photographs
+in strips of 64 rows. It averages sparse color planes by normalized
 convolution, solves for the color transform using sRGB primaries, and adapts
 via D50. This is an independent implementation of the same single-calibration
 policy, not a comparison with a camera maker's look.
@@ -63,11 +64,11 @@ Build all release targets and use Node.js 24+ and the toolchain's `moonrun`.
 
 ```sh
 moon build --release --target all
-node tools/verify_backends.mjs ~/.cache/moondng/5098.dng
+node tools/verify_backends.mjs ~/.cache/moondng/5098.dng ~/.cache/moondng/3864.dng ~/.cache/moondng/2206.dng ~/.cache/moondng/2919.dng
 python3 tools/benchmark.py ~/.cache/moondng/2989.dng --runs 3
 ```
 
-Pass more uncompressed DNGs to the Node command to exercise repeated opens.
+The command above opens a SubIFD image and exercises all four Bayer layouts.
 It compares full raw bytes and final RGB8 pixels on Native, Wasm, Wasm-GC
 and JS. Wasm runs the CLI, while Wasm-GC and JS exercise the browser adapter.
 It also rejects stale images after a truncated input. The benchmark includes
