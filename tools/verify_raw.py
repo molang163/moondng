@@ -60,15 +60,18 @@ def build_reference(folder):
 
 
 def check_raw(cli, reference, source, compression, output):
-    result = subprocess.run([cli, "raw", source, output], capture_output=True, text=True)
     if compression == "7":
-        diagnostic = result.stderr + "\n" + result.stdout
-        if result.returncode <= 0 or not re.search(r"\bcompression\s*[:=]?\s*7\b", diagnostic, re.I):
-            raise ValueError(f"expected compression 7 error, exit={result.returncode}: {diagnostic}")
-        if output.exists():
-            raise ValueError(f"compression 7 error left {output.name} behind")
-        print("rejected compression 7 with no output")
+        for command in (["info", source], ["raw", source, output],
+                        ["develop", source, output.with_suffix(".png")]):
+            result = subprocess.run([cli, *command], capture_output=True, text=True)
+            if result.returncode <= 0 or not re.search(r"\bcompression\s*[:=]?\s*7\b", result.stderr, re.I):
+                raise ValueError(f"{command[0]}: expected compression 7 error, "
+                                 f"exit={result.returncode}: {result.stderr}")
+            if result.stdout or (len(command) > 2 and command[2].exists()):
+                raise ValueError(f"{command[0]} produced output for a compressed main image")
+        print("info/raw/develop rejected compression 7 with no output")
     elif compression == "1":
+        result = subprocess.run([cli, "raw", source, output], capture_output=True, text=True)
         if result.returncode:
             raise ValueError(f"moondng exit={result.returncode}: {result.stderr}{result.stdout}")
         if subprocess.run([reference, source, output]).returncode:
@@ -84,10 +87,16 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fetch-only", action="store_true", help="download missing files and verify SHA-256")
     mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
+    samples = read_samples()
+    parser.add_argument("--sample", choices=[s["id"] for s in samples],
+                        help="download one sample with --fetch-only")
     args = parser.parse_args()
+    if args.sample:
+        if not args.fetch_only:
+            parser.error("--sample is only available for downloads")
+        samples = [s for s in samples if s["id"] == args.sample]
     if args.fetch_only:
         args.cache.mkdir(parents=True, exist_ok=True)
-    samples = read_samples()
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         reference = build_reference(work) if args.cli else None

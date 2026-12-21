@@ -15,12 +15,16 @@ python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
 python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
 ```
 
+To download just the Canon photo for the examples, add `--sample 5098`
+to the `--fetch-only` command. The verification commands require the full cache.
+
 The last command works offline. It rechecks each hash, runs the actual CLI and
 compares every little-endian sample to LibRaw's `rawdata.raw_image` after
 `open_file` and `unpack`, respecting `raw_pitch`. No subtraction, orientation,
 cropping or RGB processing is applied. A mismatch reports the first coordinate
-and the total count. For the two compression-7 inputs the CLI must exit with a
-diagnostic naming compression 7 and leave no file behind.
+and the total count. For the two compression-7 inputs, `info`,
+`raw` and `develop` must each fail with an explicit compression 7 diagnostic,
+empty stdout and no output file.
 
 [LibRaw](https://github.com/LibRaw/LibRaw) is used only by the test executable,
 under its [LGPL 2.1 or CDDL 1.0 terms](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT).
@@ -38,7 +42,8 @@ python3 -m venv ~/.cache/moondng-env
 ```
 
 [tifffile](https://github.com/cgohlke/tifffile) reads tags and samples from
-the original DNGs. [NumPy](https://numpy.org/) reconstructs the five supported
+the original DNGs. It checks the sensor directory offset, geometry, Bayer
+pattern, levels, byte order and strip counts in the CLI's JSON. [NumPy](https://numpy.org/) reconstructs the five supported
 photographs in strips of 64 rows. It averages sparse color planes by normalized
 convolution, solves for the color transform using sRGB primaries, and adapts
 via D50. This is an independent implementation of the same single-calibration
@@ -100,3 +105,14 @@ The browser runs offline. The test exercises both local pages, opening
 and dropping files, fast edits, pixel inspection, zoom, reset, a 390 px
 viewport and recovery from a compressed RAW. It compares the actual
 downloads byte-for-byte with the native CLI and fails on HTTP requests.
+
+## Compare with a different development pipeline
+
+Add `--libraw` to the `verify_render.py` command with LibRaw's `dcraw_emu`
+on PATH. It runs `dcraw_emu -w +M -4 -q 0 -o 1 -t 0`, checks for the
+expected ActiveArea dimensions, then aligns both linear RGB16 outputs on
+DefaultCrop before rotation. It reports the Pearson correlation of linear
+luminance, mean luminance (moondng / LibRaw) and mean absolute channel error
+on a 0–1 scale. The outputs keep their respective exposures and colors.
+These are descriptive measurements across algorithms. The pass/fail
+checks for raw samples and rounding error above remain unchanged.
