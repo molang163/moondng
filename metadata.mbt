@@ -172,8 +172,10 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
     analog,
     profile1: self.profile(0, matched),
     profile2,
-    // Some cameras store a non-negative BaselineExposure as RATIONAL.
-    baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0],
+    // The selected embedded profile shifts the camera exposure in stops.
+    // Files use both RATIONAL and SRATIONAL for these tags.
+    baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0] +
+    self.numbers(51109, 1, [5, 10], default=[0.0])[0],
   }
 }
 
@@ -218,6 +220,9 @@ fn Ifd::strips(
 ) -> (Int32, Array[Int32], Array[Int32]) raise DngError {
   guard self.scalar(50975, default=1) == 1 else {
     raise Unsupported("non-unit RowInterleaveFactor")
+  }
+  guard self.scalar(52547, default=1) == 1 else {
+    raise Unsupported("non-unit ColumnInterleaveFactor")
   }
   if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
     raise Unsupported("non-unit SubTileBlockSize")

@@ -33,6 +33,7 @@ pub(all) struct Profile {
 ///|
 /// Empty arrays indicate absent tags. Calibration defaults to identity and
 /// analog balance defaults to unity. A DNG may specify white XY instead of neutral.
+/// baseline_ev includes the embedded profile's BaselineExposureOffset.
 #derive(Debug, ToJson)
 pub(all) struct Camera {
   neutral : Array[Double]

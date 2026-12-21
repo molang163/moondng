@@ -65,7 +65,8 @@ def camera(tags):
     primaries = np.column_stack([xyz(.64, .33), xyz(.30, .60), xyz(.15, .06)])
     srgb_to_xyz = primaries @ np.diag(np.linalg.solve(primaries, d65))
     transform = np.linalg.solve(srgb_to_xyz, adapt(d50, d65) @ to_d50)
-    return 1 / neutral, transform * np.exp2(numbers(tags, "BaselineExposure", [0])[0])
+    ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
+    return 1 / neutral, transform * np.exp2(ev)
 
 
 def bilinear(signal, color):
