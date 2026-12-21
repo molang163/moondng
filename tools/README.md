@@ -15,12 +15,16 @@ python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
 python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
 ```
 
+To download just the Canon photo for the examples, add `--sample 5098`
+to the `--fetch-only` command. The verification commands require the full cache.
+
 The last command works offline. It rechecks each hash, runs the actual CLI and
 compares every little-endian sample to LibRaw's `rawdata.raw_image` after
 `open_file` and `unpack`, respecting `raw_pitch`. No subtraction, orientation,
 cropping or RGB processing is applied. A mismatch reports the first coordinate
-and the total count. For the two compression-7 inputs the CLI must exit with a
-diagnostic naming compression 7 and leave no file behind.
+and the total count. For the two compression-7 inputs, `info`,
+`raw` and `develop` must each fail with an explicit compression 7 diagnostic,
+empty stdout and no output file.
 
 [LibRaw](https://github.com/LibRaw/LibRaw) is used only by the test executable,
 under its [LGPL 2.1 or CDDL 1.0 terms](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT).
@@ -38,7 +42,8 @@ python3 -m venv ~/.cache/moondng-env
 ```
 
 [tifffile](https://github.com/cgohlke/tifffile) reads tags and samples from
-the original DNGs. [NumPy](https://numpy.org/) reconstructs the five supported
+the original DNGs. It checks the sensor directory offset, geometry, Bayer
+pattern, levels, byte order and strip counts in the CLI's JSON. [NumPy](https://numpy.org/) reconstructs the five supported
 photographs in strips of 64 rows. It averages sparse color planes by normalized
 convolution, solves for the color transform using sRGB primaries, and adapts
 via D50. This is an independent implementation of the same single-calibration

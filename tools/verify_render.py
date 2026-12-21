@@ -5,6 +5,7 @@ Prepare the cache with verify_raw.py --fetch-only. Requires numpy, tifffile and 
 Run: python3 tools/verify_render.py --cache /tmp/dngs --cli ./moondng
 """
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -173,6 +174,19 @@ def verify(cli, path, folder, libraw=False):
         white = tags.valueof("WhiteLevel", 65535)
         gains, matrix = camera(root.tags)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
+        expected = {
+            "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
+            "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
+            "strip_count": len(raw.dataoffsets), "rows_per_strip": raw.rowsperstrip,
+            "bayer": "".join("RGB"[c] for c in cfa.flat), "orientation": orientation,
+            "active": dict(x=left, y=top, width=width, height=height),
+            "crop": dict(x=left + x0, y=top + y0, width=x1 - x0, height=y1 - y0),
+            "white": white, "black": np.tile(black, (2, 2))[:2, :2].ravel().tolist(),
+        }
+    info = json.loads(subprocess.check_output([cli, "info", path]))
+    for name, value in expected.items():
+        if info.get(name) != value:
+            raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
     outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation)
     worst = dict.fromkeys(outputs, 0.)
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
