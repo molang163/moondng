@@ -1,0 +1,82 @@
+///|
+test "linear, sRGB and shoulder use a single final quantization" {
+  assert_eq(quantize(-0.5, false, 255), 0)
+  assert_eq(quantize(1.4, false, 255), 255)
+  assert_eq(quantize(0.5, true, 255), 128)
+  assert_eq(quantize(0.18, false, 255), 118)
+  assert_eq(quantize(0.5, false, 65535), 48192)
+  assert_true((srgb_transfer(0.003) - 0.03876).abs() < 1.0e-12)
+  assert_true((srgb_transfer(0.5) - 0.7353569830524495).abs() < 1.0e-12)
+  let (r, g, b) = natural(2.0, 0.25, 0.1)
+  assert_true((r - 1.0).abs() < 1.0e-12 && r > g && g > b && b > 0.0)
+  assert_eq(natural(1.5, 1.5, 1.5), (1.0, 1.0, 1.0))
+}
+
+///|
+test "default crop uses active coordinates and orientation after reconstruction" {
+  let raw = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }),
+  )
+  // Active columns 1..5 and rows 1..4. Crop starts at (2,2) and rotates CW.
+  for y in 0..<5 {
+    for x in 0..<6 {
+      raw.samples[y * 6 + x] = (10 * y + x).to_uint16()
+    }
+  }
+  let mono = raw.develop(stage=Sensor, tone=Linear, bits=16)
+  assert_eq(mono.width, 3)
+  assert_eq(mono.height, 3)
+  assert_eq(mono.pixels.length(), 54)
+  for i, v in [42, 32, 22, 43, 33, 23, 44, 34, 24] {
+    for c in 0..<3 {
+      let j = i * 6 + c * 2
+      let value = mono.pixels[j].to_int() * 256 + mono.pixels[j + 1].to_int()
+      assert_eq(value, (v * 65535 + 50) / 100)
+    }
+  }
+  // An override changes the display only, leaving the stored rotation intact.
+  let ccw = raw.develop(stage=Sensor, tone=Linear, orientation=8)
+  assert_eq(ccw.pixels[0].to_int(), 61) // 24% of full scale
+  assert_eq(ccw.pixels[24].to_int(), 107) // 42%
+  assert_eq(raw.meta.orientation, 6)
+  assert_true(
+    (Ok(raw.develop(stage=Sensor, orientation=9)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
+  // A linear ramp reproduces all channels at the top-left crop site
+  // because neighbors outside DefaultCrop are still available.
+  let camera = raw.develop(stage=Demosaic, tone=Linear, exposure=1.0)
+  assert_eq(camera.pixels[6:9].to_owned(), b"ppp")
+  assert_true((Ok(raw.develop()) catch { e => Err(e) }) is Err(Unsupported(_)))
+  assert_true(
+    (Ok(raw.develop(bits=12)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(raw.develop(exposure=17.0)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
+}
+
+///|
+test "camera neutral is gray after one white balance and one baseline exposure" {
+  let sensor = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) }),
+  )
+  let camera = { ..color_fixture(), baseline_ev: 1.0, }
+  let raw = { ..sensor, meta: { ..sensor.meta, camera, }, }
+  let values : Array[UInt16] = [1250, 2000, 2175]
+  for y in 1..<5 {
+    for x in 1..<6 {
+      raw.samples[y * 6 + x] = values[raw.meta.bayer.channel(x - 1, y - 1)]
+    }
+  }
+  for v in raw.develop(stage=Balanced, tone=Linear).pixels {
+    assert_eq(v.to_int(), 51)
+  }
+  for v in raw.develop(tone=Linear).pixels {
+    assert_eq(v.to_int(), 102)
+  }
+  for v in raw.develop(tone=Clip, exposure=-1.0).pixels {
+    assert_eq(v.to_int(), 124)
+  }
+}

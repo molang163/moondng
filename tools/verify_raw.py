@@ -20,6 +20,14 @@ from urllib.request import urlopen
 TOOLS = Path(__file__).resolve().parent
 
 
+def read_samples():
+    with (TOOLS / "samples.tsv").open(encoding="utf-8") as f:
+        samples = list(csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"))
+    if not samples:
+        raise ValueError("empty samples.tsv")
+    return samples
+
+
 def verify_hash(path, expected):
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
@@ -79,10 +87,7 @@ def main():
     args = parser.parse_args()
     if args.fetch_only:
         args.cache.mkdir(parents=True, exist_ok=True)
-    with (TOOLS / "samples.tsv").open(encoding="utf-8") as f:
-        samples = list(csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"))
-    if not samples:
-        raise ValueError("empty samples.tsv")
+    samples = read_samples()
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         reference = build_reference(work) if args.cli else None

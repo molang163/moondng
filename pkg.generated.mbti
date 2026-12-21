@@ -18,6 +18,7 @@ pub fn inspect_dng(Bytes) -> Metadata raise DngError
 pub suberror DngError {
   Invalid(String)
   Unsupported(String)
+  InvalidOption(String)
 }
 pub impl Show for DngError
 
@@ -49,6 +50,17 @@ pub struct ColorTransform {
   matrix : Array[Double]
 }
 
+pub struct Image {
+  width : Int32
+  height : Int32
+  bits : Int32
+  pixels : Bytes
+  stage : Stage
+  tone : Tone
+}
+pub fn Image::png(Self) -> Bytes
+pub fn Image::ppm(Self) -> Bytes
+
 pub struct Layout {
   width : Int32
   height : Int32
@@ -79,6 +91,14 @@ pub struct Metadata {
   camera : Camera
 }
 
+pub struct Mosaic {
+  width : Int32
+  height : Int32
+  bayer : Bayer
+  values : FixedArray[Double]
+}
+pub fn Mosaic::bilinear(Self, Int32, Int32) -> (Double, Double, Double)?
+
 #derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
   illuminant : Int32
@@ -91,6 +111,8 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
 }
+pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
+pub fn RawImage::linearize(Self, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::to_le_bytes(Self) -> Bytes
 
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -101,6 +123,21 @@ pub(all) struct Rect {
   height : Int32
 }
 pub fn Rect::layout(Self, Int32) -> Layout?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Stage {
+  Sensor
+  Demosaic
+  Balanced
+  SRGB
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Tone {
+  Natural
+  Clip
+  Linear
+}
 
 // Type aliases
 

@@ -7,14 +7,26 @@ let help =
   #|
   #|  moondng info INPUT.dng
   #|  moondng raw INPUT.dng OUTPUT.raw
+  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
+  #|
+  #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
+  #|  --bits N        8 (default) or 16 bits per channel
+  #|  --orientation N   Override the TIFF orientation (1–8)
+  #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
+  #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
   #|Existing files are never overwritten.
 
 ///|
+priv suberror Usage {
+  Usage(String)
+}
+
+///|
 async fn read_input(path : String) -> Bytes {
   guard @fs.file_size(path) <= 536870912L else {
-    fail("input exceeds the 512 MiB CLI limit")
+    raise Usage("input exceeds the 512 MiB CLI limit")
   }
   @fs.read_binary(path)
 }
@@ -28,6 +40,78 @@ async fn save(path : String, data : Bytes) -> Unit {
 }
 
 ///|
+async fn develop(
+  path : String,
+  output : String,
+  options : ArrayView[String],
+) -> Unit {
+  let suffix = output.to_lower()
+  let png = suffix.has_suffix(".png")
+  guard png || suffix.has_suffix(".ppm") else {
+    raise Usage("output filename must end in .ppm or .png")
+  }
+  let mut exposure = 0.0
+  let mut stage : @dng.Stage = SRGB
+  let mut tone : @dng.Tone = Natural
+  let mut bits = 8
+  let mut orientation : Int32? = None
+  for args = options {
+    match args {
+      [] => break
+      [option, value, .. rest] => {
+        match option {
+          "--exposure" =>
+            exposure = @string.parse_double(value) catch {
+              _ => raise Usage("expected a number after --exposure")
+            }
+          "--bits" =>
+            bits = match value {
+              "8" => 8
+              "16" => 16
+              _ => raise Usage("expected 8 or 16 after --bits")
+            }
+          "--orientation" => {
+            let n = @string.parse_int(value) catch {
+              _ => raise Usage("expected 1 to 8 after --orientation")
+            }
+            guard 1 <= n && n <= 8 else {
+              raise Usage("expected 1 to 8 after --orientation")
+            }
+            orientation = Some(n)
+          }
+          "--stage" =>
+            stage = match value {
+              "sensor" => Sensor
+              "demosaic" => Demosaic
+              "balanced" => Balanced
+              "srgb" => SRGB
+              _ => raise Usage("unknown stage '\{value}'")
+            }
+          "--tone" =>
+            tone = match value {
+              "natural" => Natural
+              "clip" => Clip
+              "linear" => Linear
+              _ => raise Usage("unknown tone '\{value}'")
+            }
+          _ => raise Usage("unknown option '\{option}'")
+        }
+        continue rest
+      }
+      [option] => raise Usage("missing value for '\{option}'")
+    }
+  }
+  let image = @dng.decode(read_input(path)).develop(
+    exposure~,
+    stage~,
+    tone~,
+    bits~,
+    orientation?,
+  )
+  save(output, if png { image.png() } else { image.ppm() })
+}
+
+///|
 async fn run(args : ArrayView[String]) -> Unit {
   match args {
     ["--help"] | ["-h"] => println(help)
@@ -35,6 +119,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       let info = @dng.inspect_dng(read_input(path))
       println(ToJson::to_json(info).stringify(indent=2))
     }
+    ["develop", path, output, .. opts] => develop(path, output, opts)
     ["raw", path, output] => {
       let raw = @dng.decode(read_input(path))
       save(output, raw.to_le_bytes())
@@ -49,6 +134,10 @@ async fn run(args : ArrayView[String]) -> Unit {
 ///|
 async fn main {
   run(@env.args()[1:]) catch {
+    Usage(message) => {
+      @stdio.stderr.text.write("moondng: \{message}\n")
+      @env.exit(2)
+    }
     e => {
       @stdio.stderr.text.write("moondng: \{e}\n")
       @env.exit(1)

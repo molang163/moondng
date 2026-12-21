@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Diagnostic stages retain the final crop and orientation for comparison.
+/// Only SRGB applies the camera-to-display matrix and BaselineExposure.
+#derive(Eq, Debug)
+pub(all) enum Stage {
+  Sensor
+  Demosaic
+  Balanced
+  SRGB
+}
+
+///|
+/// Natural lifts shadows and rolls bright colors towards white.
+/// Clip applies only the sRGB transfer. Linear omits the transfer as well.
+#derive(Eq, Debug)
+pub(all) enum Tone {
+  Natural
+  Clip
+  Linear
+}
+
+///|
+/// Interleaved RGB in display order. For 16-bit output the high byte comes
+/// first, matching the PNG and PPM file formats.
+pub struct Image {
+  width : Int32
+  height : Int32
+  bits : Int32
+  pixels : Bytes
+  stage : Stage
+  tone : Tone
+}
+
+///|
+fn srgb_transfer(x : Double) -> Double {
+  if x <= 0.0031308 {
+    12.92 * x
+  } else {
+    1.055 * @math.pow(x, 1.0 / 2.4) - 0.055
+  }
+}
+
+///|
+fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
+  if x <= 0.0 {
+    return 0
+  }
+  if x >= 1.0 {
+    return max_code
+  }
+  let value = if linear { x } else { srgb_transfer(x) }
+  (value * max_code.to_double() + 0.5).to_int()
+}
+
+///|
+/// A luminance-based curve with a slope of 2 at black, crossing (1, 1).
+/// When a highlight would overflow, reduce chroma around the mapped luma
+/// by the least amount that brings the brightest channel back in gamut.
+fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
+  let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0)
+  if y >= 1.0 {
+    return (1.0, 1.0, 1.0)
+  }
+  let scale = (2.0 + y) / (1.0 + 2.0 * y)
+  let peak = r.max(g).max(b)
+  if peak * scale <= 1.0 {
+    return (r * scale, g * scale, b * scale)
+  }
+  let luma = y * scale
+  let chroma = (1.0 - luma) / (peak - y)
+  (luma + chroma * (r - y), luma + chroma * (g - y), luma + chroma * (b - y))
+}
+
+///|
+/// Render a cropped, oriented RGB image. Exposure is measured in stops
+/// relative to the camera baseline. Use tone=Linear and bits=16 to inspect
+/// the linear intermediate stages without an sRGB transfer curve.
+/// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
+pub fn RawImage::develop(
+  self : RawImage,
+  exposure~ : Double = 0.0,
+  stage~ : Stage = SRGB,
+  tone~ : Tone = Natural,
+  bits~ : Int32 = 8,
+  orientation? : Int32,
+) -> Image raise DngError {
+  guard bits == 8 || bits == 16 else {
+    raise InvalidOption("output depth must be 8 or 16 bits")
+  }
+  guard exposure >= -16.0 && exposure <= 16.0 else {
+    raise InvalidOption("exposure must be between -16 and +16 stops")
+  }
+  let meta = self.meta
+  let crop = meta.crop
+  guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
+    raise InvalidOption("orientation must be between 1 and 8")
+  }
+  let transform = match stage {
+    Balanced | SRGB => Some(color_transform(meta.camera))
+    _ => None
+  }
+  let plane = match transform {
+    Some(t) => self.linearize(gains=t.gains)
+    None => self.linearize()
+  }
+  let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
+  guard ev >= -32.0 && ev <= 32.0 else {
+    raise Invalid("BaselineExposure out of range")
+  }
+  let gain = @math.pow(2.0, exposure + ev)
+  let stride = if bits == 8 { 3 } else { 6 }
+  let max_code = if bits == 8 { 255 } else { 65535 }
+  let linear = tone == Linear
+  let pixels : FixedArray[Byte] = FixedArray::make(
+    crop.width * crop.height * stride,
+    0,
+  )
+  let start_x = crop.x - meta.active.x
+  let start_y = crop.y - meta.active.y
+  for y in 0..<crop.height {
+    let source_y = start_y + y
+    let row = layout.origin + y * layout.step_y
+    for x in 0..<crop.width {
+      let source_x = start_x + x
+      let (r, g, b) = if stage == Sensor {
+        let v = plane.values[source_y * plane.width + source_x]
+        (v, v, v)
+      } else {
+        plane.interpolate(source_x, source_y)
+      }
+      let (r, g, b) = if stage == SRGB && transform is Some(t) {
+        let m = t.matrix
+        (
+          m[0] * r + m[1] * g + m[2] * b,
+          m[3] * r + m[4] * g + m[5] * b,
+          m[6] * r + m[7] * g + m[8] * b,
+        )
+      } else {
+        (r, g, b)
+      }
+      let (r, g, b) = if tone == Natural {
+        natural(r * gain, g * gain, b * gain)
+      } else {
+        (r * gain, g * gain, b * gain)
+      }
+      let ri = quantize(r, linear, max_code)
+      let gi = quantize(g, linear, max_code)
+      let bi = quantize(b, linear, max_code)
+      let i = (row + x * layout.step_x) * stride
+      if bits == 8 {
+        pixels[i] = ri.to_byte()
+        pixels[i + 1] = gi.to_byte()
+        pixels[i + 2] = bi.to_byte()
+      } else {
+        pixels[i] = (ri >> 8).to_byte()
+        pixels[i + 1] = ri.to_byte()
+        pixels[i + 2] = (gi >> 8).to_byte()
+        pixels[i + 3] = gi.to_byte()
+        pixels[i + 4] = (bi >> 8).to_byte()
+        pixels[i + 5] = bi.to_byte()
+      }
+    }
+  }
+  {
+    width: layout.width,
+    height: layout.height,
+    bits,
+    pixels: Bytes::from_array(pixels[:]),
+    stage,
+    tone,
+  }
+}
