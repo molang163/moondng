@@ -58,6 +58,8 @@ pub struct Image {
   stage : Stage
   tone : Tone
 }
+pub fn Image::png(Self) -> Bytes
+pub fn Image::ppm(Self) -> Bytes
 
 pub struct Layout {
   width : Int32
