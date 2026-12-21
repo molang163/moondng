@@ -100,3 +100,14 @@ The browser runs offline. The test exercises both local pages, opening
 and dropping files, fast edits, pixel inspection, zoom, reset, a 390 px
 viewport and recovery from a compressed RAW. It compares the actual
 downloads byte-for-byte with the native CLI and fails on HTTP requests.
+
+## Compare with a different development pipeline
+
+Add `--libraw` to the `verify_render.py` command with LibRaw's `dcraw_emu`
+on PATH. It runs `dcraw_emu -w +M -4 -q 0 -o 1 -t 0`, checks for the
+expected ActiveArea dimensions, then aligns both linear RGB16 outputs on
+DefaultCrop before rotation. It reports the Pearson correlation of linear
+luminance, mean luminance (moondng / LibRaw) and mean absolute channel error
+on a 0–1 scale. The outputs keep their respective exposures and colors.
+These are descriptive measurements across algorithms. The pass/fail
+checks for raw samples and rounding error above remain unchanged.

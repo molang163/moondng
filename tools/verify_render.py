@@ -98,6 +98,35 @@ def natural(rgb):
     return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
 
 
+def read_ppm16(ppm, w, h):
+    header = f"P6\n{w} {h}\n65535\n".encode()
+    with ppm.open("rb") as f:
+        if f.read(len(header)) != header or ppm.stat().st_size != len(header) + w * h * 6:
+            raise ValueError(f"{ppm.name}: expected {w}x{h} RGB16 PPM")
+    return np.memmap(ppm, dtype=">u2", mode="r", offset=len(header), shape=(h, w, 3))
+
+
+def compare_libraw(path, folder, image, width, height, x0, y0):
+    # For the current fixtures LibRaw emits ActiveArea, without DefaultCrop.
+    # Require that geometry before comparing. Use the same unrotated crop.
+    ppm = folder / "libraw.ppm"
+    subprocess.run(["dcraw_emu", "-w", "+M", "-4", "-q", "0", "-o", "1",
+                    "-t", "0", "-Z", ppm, path], check=True)
+    other = read_ppm16(ppm, width, height)
+    h, w = image.shape[:2]
+    reference = other[y0:y0 + h, x0:x0 + w]
+    weights = np.array([.2126, .7152, .0722]) / 65535
+    a, b = image @ weights, reference @ weights
+    correlation = np.corrcoef(a.ravel(), b.ravel())[0, 1]
+    if not np.isfinite(correlation):
+        raise ValueError("undefined luminance correlation")
+    # Signed subtraction is important even though both inputs are uint16.
+    errors = [np.abs(image[..., c].astype(float) - reference[..., c]).mean() / 65535
+              for c in range(3)]
+    print(f"  LibRaw comparison: corr(Y)={correlation:.6f} "
+          f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
+
+
 def render(cli, path, folder, w, h, orientation):
     if orientation >= 5:
         w, h = h, w
@@ -106,11 +135,7 @@ def render(cli, path, folder, w, h, orientation):
         ppm = folder / f"{stage}.ppm"
         subprocess.run([cli, "develop", path, ppm, "--stage", stage, "--tone", "linear",
                         "--bits", "16"], check=True)
-        header = f"P6\n{w} {h}\n65535\n".encode()
-        with ppm.open("rb") as f:
-            if f.read(len(header)) != header or ppm.stat().st_size != len(header) + w * h * 6:
-                raise ValueError(f"{stage}: expected {w}x{h} RGB16 PPM")
-        outputs[stage] = np.memmap(ppm, dtype=">u2", mode="r", offset=len(header), shape=(h, w, 3))
+        outputs[stage] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
     subprocess.run([cli, "develop", path, png], check=True)
     with png.open("rb") as f, Image.open(png) as im:
@@ -129,7 +154,7 @@ def render(cli, path, folder, w, h, orientation):
     return outputs
 
 
-def verify(cli, path, folder):
+def verify(cli, path, folder, libraw=False):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
@@ -179,6 +204,8 @@ def verify(cli, path, folder):
             worst[name] = max(worst[name], peak)
     summary = " ".join(f"{k}={v:.6f}" for k, v in worst.items())
     print(f"crop {x1-x0}x{y1-y0} orientation={orientation}, max |code-ideal|: {summary}")
+    if libraw:
+        compare_libraw(path, folder, outputs["srgb"], width, height, x0, y0)
 
 
 def main():
@@ -186,6 +213,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--libraw", action="store_true",
+                        help="also report descriptive metrics against dcraw_emu linear sRGB")
     args = parser.parse_args()
     samples = [s for s in read_samples() if s["compression"] == "1"]
     if not samples:
@@ -194,7 +223,7 @@ def main():
         print(f"#{sample['id']}", end=" ", flush=True)
         path = sample_file(sample, args.cache, False)
         with tempfile.TemporaryDirectory() as folder:
-            verify(args.cli.resolve(), path, Path(folder))
+            verify(args.cli.resolve(), path, Path(folder), args.libraw)
 
 
 if __name__ == "__main__":
