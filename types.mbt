@@ -8,6 +8,7 @@
 pub suberror DngError {
   Invalid(String)
   Unsupported(String)
+  InvalidOption(String)
 }
 
 ///|
@@ -15,6 +16,7 @@ pub impl Show for DngError with fn output(self, logger) {
   match self {
     Invalid(msg) => logger <+ "invalid DNG: \{msg}"
     Unsupported(msg) => logger <+ "unsupported DNG: \{msg}"
+    InvalidOption(msg) => logger <+ "invalid option: \{msg}"
   }
 }
 
