@@ -29,3 +29,23 @@ jobs:
       - run: git diff --exit-code
       - run: moon test --target all
       - run: moon test --target all --release
+
+  raw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - name: Install test-only reference
+        run: sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
+      - run: moon build --release --target native
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv') }}
+      - name: Download and verify CC0 fixtures
+        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
+      - name: Compare all sensor samples and check compressed input errors
+        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
