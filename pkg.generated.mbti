@@ -1,0 +1,44 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Bayer {
+  RGGB
+  GRBG
+  GBRG
+  BGGR
+}
+pub fn Bayer::channel(Self, Int32, Int32) -> Int32
+pub impl Show for Bayer
+pub impl @json.ToJson for Bayer
+
+pub struct Layout {
+  width : Int32
+  height : Int32
+  origin : Int32
+  step_x : Int32
+  step_y : Int32
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct Rect {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+pub fn Rect::layout(Self, Int32) -> Layout?
+
+// Type aliases
+
+// Traits

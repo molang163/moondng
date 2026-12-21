@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Row-major color filter pattern at the top left of ActiveArea.
+#derive(Eq, Debug)
+pub(all) enum Bayer {
+  RGGB
+  GRBG
+  GBRG
+  BGGR
+}
+
+///|
+pub impl Show for Bayer with fn output(self, logger) {
+  logger.write_string(
+    match self {
+      RGGB => "RGGB"
+      GRBG => "GRBG"
+      GBRG => "GBRG"
+      BGGR => "BGGR"
+    },
+  )
+}
+
+///|
+pub impl ToJson for Bayer with fn to_json(self) {
+  ToJson::to_json(Show::to_string(self))
+}
+
+///|
+/// Index into an RGB triplet (0 red, 1 green, 2 blue).
+/// x and y are relative to the active area, before cropping or rotation.
+pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
+  // The red site has parity (0,0), (1,0), (0,1) or (1,1) respectively.
+  // The number of axes on which a site differs gives its channel.
+  let red = match self {
+    RGGB => 0
+    GRBG => 1
+    GBRG => 2
+    BGGR => 3
+  }
+  ((x ^ red) & 1) + ((y ^ (red >> 1)) & 1)
+}
+
+///|
+/// Pixel rectangle in unrotated, full sensor coordinates.
+#derive(Eq, Debug, ToJson)
+pub(all) struct Rect {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+///|
+/// TIFF orientation expressed as output pixel strides while scanning
+/// a cropped source left to right. This avoids a second rotated image.
+pub struct Layout {
+  width : Int32
+  height : Int32
+  origin : Int32
+  step_x : Int32
+  step_y : Int32
+}
+
+///|
+/// Return the final display layout, or None for invalid geometry.
+pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
+  let w = self.width
+  let h = self.height
+  guard w > 0 && h > 0 && w <= 0x7fff_ffff / h else { return None }
+  let last = w * h - 1
+  let (origin, step_x, step_y) = match orientation {
+    1 => (0, 1, w)
+    2 => (w - 1, -1, w)
+    3 => (last, -1, -w)
+    4 => (last - w + 1, 1, -w)
+    5 => (0, h, 1)
+    6 => (h - 1, h, -1)
+    7 => (last, -h, -1)
+    8 => (last - h + 1, -h, 1)
+    _ => return None
+  }
+  let (width, height) = if orientation >= 5 { (h, w) } else { (w, h) }
+  Some({ width, height, origin, step_x, step_y, })
+}

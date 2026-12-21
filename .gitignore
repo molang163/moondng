@@ -1,0 +1,11 @@
+_build/
+.mooncakes/
+target/
+.DS_Store
+__pycache__/
+*.dng
+*.DNG
+*.raw
+*.ppm
+*.pgm
+*.rgb
