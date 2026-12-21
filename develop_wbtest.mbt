@@ -13,6 +13,30 @@ test "linear, sRGB and shoulder use a single final quantization" {
 }
 
 ///|
+test "linear samples get a display transfer only in the RGB8 preview" {
+  // A pixel from the Canon sample. The downloaded PNG is tagged gAMA = 1.
+  let image : Image = {
+    width: 1,
+    height: 1,
+    bits: 8,
+    stage: SRGB,
+    tone: Linear,
+    pixels: b"\x1e\x20\x0b",
+  }
+  let png = image.png()
+  assert_eq(image.preview_rgb8(), b"\x60\x63\x3b")
+  assert_eq(image.png(), png)
+  let deep = { ..image, bits: 16, pixels: b"\x1e\x1e\x20\x20\x0b\x0b", }
+  assert_eq(deep.preview_rgb8(), image.preview_rgb8())
+  for tone in [Natural, Clip] {
+    let encoded = { ..image, tone, }
+    assert_eq(encoded.preview_rgb8(), image.pixels)
+    let edges = { ..deep, tone, pixels: b"\x00\x80\x00\x81\xff\xff", }
+    assert_eq(edges.preview_rgb8(), b"\x00\x01\xff")
+  }
+}
+
+///|
 test "default crop uses active coordinates and orientation after reconstruction" {
   let raw = decode(
     container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }),

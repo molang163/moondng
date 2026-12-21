@@ -105,6 +105,9 @@ The browser runs offline. The test exercises both local pages, opening
 and dropping files, fast edits, pixel inspection, zoom, reset, a 390 px
 viewport and recovery from a compressed RAW. It compares the actual
 downloads byte-for-byte with the native CLI and fails on HTTP requests.
+For each PNG, it also reopens the file in Chromium and compares a grid of
+RGB samples with the displayed canvas. The tolerance is one 8-bit code
+per channel, including when the exported samples are linear.
 
 ## Compare with a different development pipeline
 

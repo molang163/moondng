@@ -87,6 +87,31 @@ fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
 }
 
 ///|
+/// RGB8 for a display that expects the sRGB transfer curve. Preserve the
+/// selected stage's channels and leave the original export codes untouched.
+pub fn Image::preview_rgb8(self : Image) -> Bytes {
+  if self.bits == 8 {
+    if self.tone != Linear {
+      return self.pixels
+    }
+    let display = FixedArray::makei(256, i => {
+      quantize(i.to_double() / 255.0, false, 255).to_byte()
+    })
+    return Bytes::makei(self.pixels.length(), i => {
+      display[self.pixels[i].to_int()]
+    })
+  }
+  Bytes::makei(self.pixels.length() / 2, i => {
+    let v = (self.pixels[i * 2].to_int() << 8) | self.pixels[i * 2 + 1].to_int()
+    if self.tone == Linear {
+      quantize(v.to_double() / 65535.0, false, 255).to_byte()
+    } else {
+      ((v + 128) / 257).to_byte()
+    }
+  })
+}
+
+///|
 /// A luminance-based curve with a slope of 2 at black, crossing (1, 1).
 /// When a highlight would overflow, reduce chroma around the mapped luma
 /// by the least amount that brings the brightest channel back in gamut.

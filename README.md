@@ -65,6 +65,8 @@ accepts a dropped file or a file picker. Inspect the original Bayer reading
 under the cursor, switch stages, adjust exposure, change orientation, zoom
 to 100% and save PNG or RAW. The page embeds the engine and runs locally
 without a server. Its content security policy blocks network connections.
+In Linear mode, the canvas applies the sRGB transfer for display and the
+downloaded PNG keeps its linear codes with `gAMA = 1`.
 
 ## Use the library
 
@@ -91,6 +93,8 @@ fn to_png(bytes : Bytes) -> Bytes raise @dng.DngError {
 `inspect_dng` validates the supported layout without allocating the mosaic.
 `decode` exposes `meta` and `samples`. `linearize` returns active-area
 values, and `bilinear` reconstructs a single camera RGB pixel.
+`Image::preview_rgb8` prepares display bytes without changing the image
+used by `png` and `ppm`.
 [The probe example](examples/probe/main.mbt) maps a displayed position
 back to the actual photosite. On #5098, display (0, 0) comes from sensor
 (56, 16), a red site with a raw reading of 341.
