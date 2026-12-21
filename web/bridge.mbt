@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// A worker instantiates its own module and keeps one photo between edits.
+/// The same exports work on Wasm-GC and JS. Only numbers and opaque handles
+/// cross that boundary, with no assumptions about compiler object layouts.
+let photo : Ref[@dng.RawImage?] = Ref(None)
+
+///|
+let frame : Ref[@dng.Image?] = Ref(None)
+
+///|
+/// Add three bytes of padding so the host can always transfer whole words.
+#export_name("allocate")
+pub fn allocate(size : Int32) -> FixedArray[Byte] {
+  FixedArray::make(size + 3, 0)
+}
+
+///|
+#export_name("put32")
+pub fn put32(data : FixedArray[Byte], offset : Int32, value : Int32) -> Unit {
+  data[offset] = value.to_byte()
+  data[offset + 1] = (value >> 8).to_byte()
+  data[offset + 2] = (value >> 16).to_byte()
+  data[offset + 3] = (value >> 24).to_byte()
+}
+
+///|
+#export_name("length")
+pub fn length(data : Bytes) -> Int32 {
+  data.length()
+}
+
+///|
+#export_name("get32")
+pub fn get32(data : Bytes, offset : Int32) -> Int32 {
+  if offset + 4 <= data.length() {
+    data[offset].to_int() |
+    (data[offset + 1].to_int() << 8) |
+    (data[offset + 2].to_int() << 16) |
+    (data[offset + 3].to_int() << 24)
+  } else {
+    let mut word = 0
+    for i in offset..<data.length() {
+      word = word | (data[i].to_int() << (8 * (i - offset)))
+    }
+    word
+  }
+}
+
+///|
+fn error_message(reason : String) -> Bytes {
+  let error : Json = { "error": reason }
+  @utf8.encode(error.stringify())
+}
+
+///|
+#export_name("load")
+pub fn load(input : FixedArray[Byte]) -> Bytes {
+  photo.val = None
+  frame.val = None
+  let bytes = Bytes::from_array(input[:input.length() - 3])
+  let raw = @dng.decode(bytes) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  photo.val = Some(raw)
+  @utf8.encode(ToJson::to_json(raw.meta).stringify())
+}
+
+///|
+#export_name("render")
+pub fn render(
+  stage : Int32,
+  exposure : Double,
+  orientation : Int32,
+  tone : Int32,
+) -> Bytes {
+  frame.val = None
+  guard photo.val is Some(raw) else { return error_message("open a DNG first") }
+  let stage : @dng.Stage = match stage {
+    0 => Sensor
+    1 => Demosaic
+    2 => Balanced
+    _ => SRGB
+  }
+  let tone : @dng.Tone = match tone {
+    1 => Clip
+    2 => Linear
+    _ => Natural
+  }
+  let orientation = if orientation == 0 {
+    raw.meta.orientation
+  } else {
+    orientation
+  }
+  let image = raw.develop(stage~, exposure~, orientation~, tone~) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  frame.val = Some(image)
+  let size : Json = { "width": image.width, "height": image.height }
+  @utf8.encode(size.stringify())
+}
+
+///|
+#export_name("pixels")
+pub fn pixels() -> Bytes {
+  guard frame.val is Some(image) else { return b"" }
+  image.pixels
+}
+
+///|
+#export_name("png")
+pub fn png() -> Bytes {
+  guard frame.val is Some(image) else { return b"" }
+  image.png()
+}
+
+///|
+#export_name("samples")
+pub fn samples() -> Bytes {
+  guard photo.val is Some(raw) else { return b"" }
+  raw.to_le_bytes()
+}

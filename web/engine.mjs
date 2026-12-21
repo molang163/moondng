@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+// The compiler's GC objects stay opaque. Pack four bytes per call without
+// assuming native endianness, alignment or a particular Wasm memory layout.
+export function createEngine(api) {
+  function input(bytes) {
+    const data = api.allocate(bytes.length);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    let i = 0;
+    for (; i + 4 <= bytes.length; i += 4) api.put32(data, i, view.getInt32(i, true));
+    if (i < bytes.length) {
+      api.put32(data, i, bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16));
+    }
+    return data;
+  }
+
+  function output(data) {
+    const length = api.length(data);
+    const view = new DataView(new ArrayBuffer((length + 3) & ~3));
+    for (let i = 0; i < length; i += 4) view.setInt32(i, api.get32(data, i), true);
+    return new Uint8Array(view.buffer, 0, length);
+  }
+
+  function json(data) {
+    const value = JSON.parse(new TextDecoder().decode(output(data)));
+    if (value.error) throw new Error(value.error);
+    return value;
+  }
+
+  return {
+    load(bytes) { return json(api.load(input(bytes))); },
+    render({stage = 3, exposure = 0, orientation = 0, tone = 0} = {}) {
+      const size = json(api.render(stage, exposure, orientation, tone));
+      return {...size, pixels: output(api.pixels())};
+    },
+    raw() { return output(api.samples()); },
+    png() { return output(api.png()); },
+  };
+}

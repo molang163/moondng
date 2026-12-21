@@ -51,3 +51,21 @@ half a code step for rounding plus 0.000001 of a step for floating-point
 evaluation order. The first failing block reports the largest error and its
 coordinates relative to ActiveArea. A wrong channel, a flipped image and a
 one-code change to a corner were each detected during development.
+
+## Compare backends and measure CLI runtime
+
+Build all release targets and use Node.js 24+ and the toolchain's `moonrun`.
+
+```sh
+moon build --release --target all
+node tools/verify_backends.mjs ~/.cache/moondng/5098.dng
+python3 tools/benchmark.py ~/.cache/moondng/2989.dng --runs 3
+```
+
+Pass more uncompressed DNGs to the Node command to exercise repeated opens.
+It compares full raw bytes and final RGB8 pixels on Native, Wasm, Wasm-GC
+and JS. Wasm runs the CLI, while Wasm-GC and JS exercise the browser adapter.
+It also rejects stale images after a truncated input. The benchmark includes
+process launch and file I/O, excludes a warm-up per format and backend, and
+checks output digests after timing. Run on an otherwise idle machine. Use
+`--target native` or `--target wasm` to measure one CLI.
