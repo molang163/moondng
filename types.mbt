@@ -40,3 +40,35 @@ pub(all) struct Camera {
   profile2 : Profile?
   baseline_ev : Double
 }
+
+///|
+/// Sensor geometry and camera metadata. Black values are expanded to 2x2,
+/// in row-major order relative to the active area. Crop is absolute.
+#derive(Debug, ToJson)
+pub struct Metadata {
+  make : String
+  model : String
+  version : String
+  width : Int32
+  height : Int32
+  little_endian : Bool
+  ifd_offset : Int32
+  bits : Int32
+  compression : Int32
+  rows_per_strip : Int32
+  strip_count : Int32
+  bayer : Bayer
+  black : Array[Double]
+  white : Double
+  active : Rect
+  crop : Rect
+  orientation : Int32
+  camera : Camera
+}
+
+///|
+priv struct Parsed {
+  meta : Metadata
+  offsets : Array[Int32]
+  counts : Array[Int32]
+}

@@ -9,6 +9,10 @@ import {
 // Values
 pub fn color_transform(Camera) -> ColorTransform raise DngError
 
+pub fn decode(Bytes) -> RawImage raise DngError
+
+pub fn inspect_dng(Bytes) -> Metadata raise DngError
+
 // Errors
 #derive(@debug.Debug)
 pub suberror DngError {
@@ -54,12 +58,40 @@ pub struct Layout {
 }
 
 #derive(@debug.Debug, @json.ToJson)
+pub struct Metadata {
+  make : String
+  model : String
+  version : String
+  width : Int32
+  height : Int32
+  little_endian : Bool
+  ifd_offset : Int32
+  bits : Int32
+  compression : Int32
+  rows_per_strip : Int32
+  strip_count : Int32
+  bayer : Bayer
+  black : Array[Double]
+  white : Double
+  active : Rect
+  crop : Rect
+  orientation : Int32
+  camera : Camera
+}
+
+#derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
   illuminant : Int32
   color : Array[Double]
   calibration : Array[Double]
   forward : Array[Double]
 }
+
+pub struct RawImage {
+  meta : Metadata
+  samples : FixedArray[UInt16]
+}
+pub fn RawImage::to_le_bytes(Self) -> Bytes
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {

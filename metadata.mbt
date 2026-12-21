@@ -1,0 +1,318 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn Ifd::version(self : Ifd) -> String raise DngError {
+  let v = self.ints(50706, 4, types=[1])
+  let minimum = if self.entries.contains(50707) {
+    self.ints(50707, 4, types=[1])
+  } else {
+    [v[0], v[1], 0, 0]
+  }
+  guard v[0] == 1 && minimum[0] == 1 && minimum <= [1, 7, 1, 0] else {
+    raise Unsupported("DNG version")
+  }
+  guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  "\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}"
+}
+
+///|
+fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
+  if self.entries.contains(50710) {
+    let (_, count, pos) = self.field(50710, [1])
+    guard count == 3 && self.file.data[pos:pos + 3] == b"\x00\x01\x02" else {
+      raise Unsupported("CFAPlaneColor must be RGB in that order")
+    }
+  }
+  guard self.scalar(50711, default=1) == 1 && self.ints(33421, 2) == [2, 2] else {
+    raise Unsupported("only rectangular 2x2 Bayer CFA is supported")
+  }
+  match self.ints(33422, 4, types=[1]) {
+    [0, 1, 1, 2] => RGGB
+    [1, 0, 2, 1] => GRBG
+    [1, 2, 0, 1] => GBRG
+    [2, 1, 1, 0] => BGGR
+    _ => raise Unsupported("non-Bayer CFAPattern")
+  }
+}
+
+///|
+fn Ifd::levels(self : Ifd) -> (Array[Double], Double) raise DngError {
+  if self.entries.contains(50712) {
+    raise Unsupported("LinearizationTable")
+  }
+  if self.entries.contains(50715) || self.entries.contains(50716) {
+    raise Unsupported("per-column or per-row black level deltas")
+  }
+  let repeat = if self.entries.contains(50713) {
+    self.ints(50713, 2)
+  } else {
+    [1, 1]
+  }
+  let rows = repeat[0]
+  let cols = repeat[1]
+  guard rows > 0 && cols > 0 else { raise Invalid("zero BlackLevelRepeatDim") }
+  guard rows <= 2 && cols <= 2 else {
+    raise Unsupported("BlackLevelRepeatDim larger than Bayer pattern")
+  }
+  let base = self.numbers(
+    50714,
+    rows * cols,
+    [3, 4, 5],
+    default=Array::make(rows * cols, 0.0),
+  )
+  let white = self.numbers(50717, 1, [3, 4], default=[65535.0])[0]
+  guard white <= 65535.0 && base.all(v => v < white) else {
+    raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
+  }
+  let black = Array::makei(4, i => base[i / 2 % rows * cols + i % cols])
+  (black, white)
+}
+
+///|
+fn Ifd::geometry(
+  self : Ifd,
+  width : Int32,
+  height : Int32,
+) -> (Rect, Rect) raise DngError {
+  let bounds = if self.entries.contains(50829) {
+    self.ints(50829, 4)
+  } else {
+    [0, 0, height, width]
+  }
+  let active = Rect::{
+    x: bounds[1],
+    y: bounds[0],
+    width: bounds[3] - bounds[1],
+    height: bounds[2] - bounds[0],
+  }
+  guard bounds[3] <= width &&
+    bounds[2] <= height &&
+    active.width > 0 &&
+    active.height > 0 else {
+    raise Invalid("invalid ActiveArea")
+  }
+  let origin = self.numbers(50719, 2, [3, 4, 5], default=[0.0, 0.0])
+  let size = self.numbers(50720, 2, [3, 4, 5], default=[
+    active.width.to_double(),
+    active.height.to_double(),
+  ])
+  // DNG stores horizontal/vertical offsets relative to ActiveArea. Check the
+  // original coordinates before snapping both edges to whole pixels.
+  let right = origin[0] + size[0]
+  let bottom = origin[1] + size[1]
+  guard right <= active.width.to_double() && bottom <= active.height.to_double() else {
+    raise Invalid("DefaultCrop outside ActiveArea")
+  }
+  let x = origin[0].round().to_int()
+  let y = origin[1].round().to_int()
+  let crop = Rect::{
+    x: active.x + x,
+    y: active.y + y,
+    width: right.round().to_int() - x,
+    height: bottom.round().to_int() - y,
+  }
+  guard crop.width > 0 && crop.height > 0 else {
+    raise Invalid("empty DefaultCrop")
+  }
+  (active, crop)
+}
+
+///|
+fn Ifd::profile(
+  self : Ifd,
+  index : Int32,
+  matched : Bool,
+) -> Profile raise DngError {
+  let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  let calibration = if matched {
+    self.numbers(50723 + index, 9, [10], default=identity)
+  } else {
+    identity
+  }
+  {
+    illuminant: self.scalar(50778 + index, default=0),
+    color: self.numbers(50721 + index, 9, [10]),
+    calibration,
+    forward: self.numbers(50964 + index, 9, [10]),
+  }
+}
+
+///|
+fn Ifd::camera(self : Ifd) -> Camera raise DngError {
+  let neutral = self.numbers(50728, 3, [3, 5])
+  let white_xy = self.numbers(50729, 2, [5])
+  let analog = self.numbers(50727, 3, [5], default=[1.0, 1.0, 1.0])
+  guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
+  guard neutral.all(v => v > 0.0) else {
+    raise Invalid("invalid AsShotNeutral")
+  }
+  if white_xy is [x, y] {
+    guard neutral.is_empty() else {
+      raise Invalid("conflicting as-shot white balance tags")
+    }
+    guard x > 0.0 && y > 0.0 && x + y < 1.0 else {
+      raise Invalid("invalid AsShotWhiteXY")
+    }
+  }
+  let matched = self.text(50931) == self.text(50932)
+  let profile2 = if [50722, 50724, 50779, 50965].any(tag => {
+      self.entries.contains(tag)
+    }) {
+    Some(self.profile(1, matched))
+  } else {
+    None
+  }
+  {
+    neutral,
+    white_xy,
+    analog,
+    profile1: self.profile(0, matched),
+    profile2,
+    // Some cameras store a non-negative BaselineExposure as RATIONAL.
+    baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0],
+  }
+}
+
+///|
+// Opcode headers are always big-endian. We may skip optional operations
+// such as lens shading gain maps, but not mandatory processing steps.
+fn Ifd::check_opcodes(self : Ifd) -> Unit raise DngError {
+  let be = Tiff::{ data: self.file.data, le: false, }
+  for tag in [51008, 51009, 51022] {
+    if !self.entries.contains(tag) {
+      continue
+    }
+    let (_, n, start) = self.field(tag, [7])
+    guard n >= 4 else { raise Invalid("truncated opcode list") }
+    let count = be.word(start)
+    guard count >= 0 && count <= (n - 4) / 16 else {
+      raise Invalid("invalid opcode count")
+    }
+    let end = start + n
+    let mut pos = start + 4
+    for _ in 0..<count {
+      guard pos <= end - 16 else { raise Invalid("truncated opcode") }
+      guard (be.word(pos + 8) & 1) == 1 else {
+        raise Unsupported("required DNG opcode \{be.word(pos)}")
+      }
+      let length = be.word(pos + 12)
+      guard length >= 0 && length <= end - pos - 16 else {
+        raise Invalid("invalid opcode length")
+      }
+      pos += 16 + length
+    }
+    guard pos == end else { raise Invalid("invalid opcode list length") }
+  }
+}
+
+///|
+fn Ifd::strips(
+  self : Ifd,
+  width : Int32,
+  height : Int32,
+) -> (Int32, Array[Int32], Array[Int32]) raise DngError {
+  // TIFF's missing RowsPerStrip default is UINT32_MAX, i.e. a single strip.
+  let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
+  let rows = r.min(height.to_double()).to_int()
+  guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
+  let n = 1 + (height - 1) / rows
+  let offsets = self.ints(273, n)
+  let counts = self.ints(279, n)
+  // Preserve scan order for decoding, even when stored out of order.
+  let physical = Array::makei(n, i => i)
+  if !offsets.is_sorted() {
+    physical.sort_by_key(i => offsets[i])
+  }
+  let mut end = 8
+  for i in physical {
+    let offset = offsets[i]
+    let expected = width * 2 * rows.min(height - i * rows)
+    guard counts[i] == expected else {
+      raise Invalid("invalid byte count for strip \{i}")
+    }
+    guard offset >= 8 && offset <= self.file.data.length() - expected else {
+      raise Invalid("strip \{i} outside file")
+    }
+    guard offset >= end else { raise Invalid("overlapping strips") }
+    end = offset + expected
+  }
+  (rows, offsets, counts)
+}
+
+///|
+fn parse_dng(data : Bytes) -> Parsed raise DngError {
+  let (root, raw) = raw_ifds(data)
+  let width = raw.scalar(256)
+  let height = raw.scalar(257)
+  let compression = raw.scalar(259, default=1)
+  guard compression == 1 else {
+    raise Unsupported(
+      "compression \{compression} in \{width}x\{height} CFA image",
+    )
+  }
+  if [322, 323, 324, 325].any(tag => raw.entries.contains(tag)) {
+    raise Unsupported("tiled CFA image")
+  }
+  let bits = raw.scalar(258)
+  guard bits == 16 else {
+    raise Unsupported("BitsPerSample \{bits}, expected 16")
+  }
+  guard raw.scalar(277, default=1) == 1 && raw.scalar(339, default=1) == 1 else {
+    raise Unsupported("expected one unsigned integer sample per pixel")
+  }
+  guard raw.scalar(266, default=1) == 1 &&
+    raw.scalar(317, default=1) == 1 &&
+    raw.scalar(284, default=1) == 1 else {
+    raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
+  }
+  let version = root.version()
+  let orientation = if root.entries.contains(274) {
+    root.scalar(274)
+  } else {
+    raw.scalar(274, default=1)
+  }
+  guard orientation >= 1 && orientation <= 8 else {
+    raise Invalid("invalid Orientation")
+  }
+  let bayer = raw.bayer()
+  let (black, white) = raw.levels()
+  let (active, crop) = raw.geometry(width, height)
+  raw.check_opcodes()
+  let (rows_per_strip, offsets, counts) = raw.strips(width, height)
+  let model = root.text(272)
+  let meta = Metadata::{
+    make: root.text(271),
+    model: if model.is_empty() {
+      root.text(50708)
+    } else {
+      model
+    },
+    version,
+    width,
+    height,
+    little_endian: raw.file.le,
+    ifd_offset: raw.offset,
+    bits,
+    compression,
+    rows_per_strip,
+    strip_count: offsets.length(),
+    bayer,
+    black,
+    white,
+    active,
+    crop,
+    orientation,
+    camera: root.camera(),
+  }
+  { meta, offsets, counts, }
+}
+
+///|
+/// Read metadata and validate the layout of a supported DNG without
+/// allocating a pixel buffer. Unsupported main images raise DngError,
+/// even when an uncompressed preview is available.
+pub fn inspect_dng(data : Bytes) -> Metadata raise DngError {
+  parse_dng(data).meta
+}
