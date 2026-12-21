@@ -34,6 +34,15 @@ test "default crop uses active coordinates and orientation after reconstruction"
       assert_eq(value, (v * 65535 + 50) / 100)
     }
   }
+  // An override changes the display only, leaving the stored rotation intact.
+  let ccw = raw.develop(stage=Sensor, tone=Linear, orientation=8)
+  assert_eq(ccw.pixels[0].to_int(), 61) // 24% of full scale
+  assert_eq(ccw.pixels[24].to_int(), 107) // 42%
+  assert_eq(raw.meta.orientation, 6)
+  assert_true(
+    (Ok(raw.develop(stage=Sensor, orientation=9)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
   // A linear ramp reproduces all channels at the top-left crop site
   // because neighbors outside DefaultCrop are still available.
   let camera = raw.develop(stage=Demosaic, tone=Linear, exposure=1.0)

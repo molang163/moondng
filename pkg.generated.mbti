@@ -111,7 +111,7 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
 }
-pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, tone? : Tone, bits? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::to_le_bytes(Self) -> Bytes
 

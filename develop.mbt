@@ -78,12 +78,14 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 /// Render a cropped, oriented RGB image. Exposure is measured in stops
 /// relative to the camera baseline. Use tone=Linear and bits=16 to inspect
 /// the linear intermediate stages without an sRGB transfer curve.
+/// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
   stage~ : Stage = SRGB,
   tone~ : Tone = Natural,
   bits~ : Int32 = 8,
+  orientation? : Int32,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
@@ -93,8 +95,8 @@ pub fn RawImage::develop(
   }
   let meta = self.meta
   let crop = meta.crop
-  guard crop.layout(meta.orientation) is Some(layout) else {
-    raise Invalid("invalid display geometry")
+  guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
+    raise InvalidOption("orientation must be between 1 and 8")
   }
   let transform = match stage {
     Balanced | SRGB => Some(color_transform(meta.camera))

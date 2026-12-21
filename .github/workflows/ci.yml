@@ -24,11 +24,14 @@ jobs:
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - run: moon version --all
       - run: moon check --deny-warn
+      - run: moon check --target all --deny-warn
       - run: moon fmt --check
       - run: moon info
       - run: git diff --exit-code
       - run: moon test --target all
       - run: moon test --target all --release
+      - run: moon build --release --target native
+      - run: python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
 
   raw:
     runs-on: ubuntu-latest
