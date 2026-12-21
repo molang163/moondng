@@ -1,0 +1,74 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Invalid input, unsupported DNG features, or invalid rendering options.
+#derive(Debug)
+pub suberror DngError {
+  Invalid(String)
+  Unsupported(String)
+}
+
+///|
+pub impl Show for DngError with fn output(self, logger) {
+  match self {
+    Invalid(msg) => logger <+ "invalid DNG: \{msg}"
+    Unsupported(msg) => logger <+ "unsupported DNG: \{msg}"
+  }
+}
+
+///|
+/// A single calibration set. Matrices use row-major order.
+#derive(Debug, ToJson)
+pub(all) struct Profile {
+  illuminant : Int32
+  color : Array[Double]
+  calibration : Array[Double]
+  forward : Array[Double]
+}
+
+///|
+/// Empty arrays indicate absent tags. Calibration defaults to identity and
+/// analog balance defaults to unity. A DNG may specify white XY instead of neutral.
+#derive(Debug, ToJson)
+pub(all) struct Camera {
+  neutral : Array[Double]
+  white_xy : Array[Double]
+  analog : Array[Double]
+  profile1 : Profile
+  profile2 : Profile?
+  baseline_ev : Double
+}
+
+///|
+/// Sensor geometry and camera metadata. Black values are expanded to 2x2,
+/// in row-major order relative to the active area. Crop is absolute.
+#derive(Debug, ToJson)
+pub struct Metadata {
+  make : String
+  model : String
+  version : String
+  width : Int32
+  height : Int32
+  little_endian : Bool
+  ifd_offset : Int32
+  bits : Int32
+  compression : Int32
+  rows_per_strip : Int32
+  strip_count : Int32
+  bayer : Bayer
+  black : Array[Double]
+  white : Double
+  active : Rect
+  crop : Rect
+  orientation : Int32
+  camera : Camera
+}
+
+///|
+priv struct Parsed {
+  meta : Metadata
+  offsets : Array[Int32]
+  counts : Array[Int32]
+}

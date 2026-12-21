@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Check moondng raw against LibRaw using the CC0 samples in samples.tsv.
+
+Download once: python3 tools/verify_raw.py --cache /tmp/dngs --fetch-only
+Run offline:   python3 tools/verify_raw.py --cache /tmp/dngs --cli ./moondng
+Requires Python 3.9+, plus c++, pkg-config and LibRaw headers for the offline run.
+"""
+import argparse
+import csv
+import hashlib
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlopen
+
+TOOLS = Path(__file__).resolve().parent
+
+
+def verify_hash(path, expected):
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError(f"{path}: SHA-256 mismatch, expected {expected}, got {actual}")
+
+
+def sample_file(sample, cache, fetch):
+    path = cache / (sample["id"] + ".dng")
+    if path.exists():
+        verify_hash(path, sample["sha256"])
+    elif fetch:
+        # Keep incomplete downloads out of the cache under their final names.
+        with tempfile.TemporaryDirectory(dir=cache) as folder:
+            temp = Path(folder) / path.name
+            with urlopen(sample["url"], timeout=60) as response, temp.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            verify_hash(temp, sample["sha256"])
+            temp.replace(path)
+    else:
+        raise FileNotFoundError(f"{path} missing, run with --fetch-only first")
+    return path
+
+
+def build_reference(folder):
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libraw"], text=True)
+    binary = folder / "libraw_compare"
+    subprocess.run(["c++", "-std=c++11", "-O2", TOOLS / "libraw_compare.cpp",
+                    "-o", binary, *shlex.split(flags)], check=True)
+    return binary
+
+
+def check_raw(cli, reference, source, compression, output):
+    result = subprocess.run([cli, "raw", source, output], capture_output=True, text=True)
+    if compression == "7":
+        diagnostic = result.stderr + "\n" + result.stdout
+        if result.returncode <= 0 or not re.search(r"\bcompression\s*[:=]?\s*7\b", diagnostic, re.I):
+            raise ValueError(f"expected compression 7 error, exit={result.returncode}: {diagnostic}")
+        if output.exists():
+            raise ValueError(f"compression 7 error left {output.name} behind")
+        print("rejected compression 7 with no output")
+    elif compression == "1":
+        if result.returncode:
+            raise ValueError(f"moondng exit={result.returncode}: {result.stderr}{result.stdout}")
+        if subprocess.run([reference, source, output]).returncode:
+            raise ValueError(f"LibRaw comparison failed for {source.name}")
+        output.unlink()
+    else:
+        raise ValueError(f"unexpected manifest compression {compression}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cache", required=True, type=Path, help="directory containing <id>.dng")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fetch-only", action="store_true", help="download missing files and verify SHA-256")
+    mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
+    args = parser.parse_args()
+    if args.fetch_only:
+        args.cache.mkdir(parents=True, exist_ok=True)
+    with (TOOLS / "samples.tsv").open(encoding="utf-8") as f:
+        samples = list(csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"))
+    if not samples:
+        raise ValueError("empty samples.tsv")
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        reference = build_reference(work) if args.cli else None
+        for sample in samples:
+            print(f"#{sample['id']}", end=" ", flush=True)
+            source = sample_file(sample, args.cache, args.fetch_only)
+            if args.fetch_only:
+                print("SHA-256 OK")
+            else:
+                check_raw(args.cli.resolve(), reference, source, sample["compression"], work / "out.raw")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"FAIL: {exc}")

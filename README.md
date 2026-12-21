@@ -7,6 +7,20 @@ The sensor grid stays in file order. Rendering will apply the camera crop and
 orientation without changing the original mosaic. The reference coordinate
 system for the Bayer pattern is the top left of the active area.
 
+## Inspect and extract
+
+```sh
+moon build --release --target native
+cli=_build/native/release/build/cmd/moondng/moondng.exe
+"$cli" info photo.dng
+"$cli" raw photo.dng sensor.raw
+```
+
+`info` emits JSON. `raw` writes the full sensor grid as little-endian uint16
+with no header or row padding. Supply a new output path. Both commands read
+Classic TIFF DNGs with unsigned, uncompressed 16-bit Bayer strips. Compression 7,
+tiles, BigTIFF and LinearRaw are rejected even if there is a readable preview.
+
 ## Development
 
 Use the December 2026 MoonBit toolchain (`moon version --all`).
