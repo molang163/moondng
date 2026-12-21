@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Trace the top left pixel of the final photograph back to a sensor site.
+/// Sensor coordinates include masked margins. The mosaic starts at ActiveArea.
+fn probe(data : Bytes) -> Unit raise @dng.DngError {
+  let photo = @dng.decode(data)
+  let meta = photo.meta
+  guard meta.crop.sensor_position(0, 0, meta.orientation) is Some((x, y)) else {
+    return
+  }
+  let value = photo.samples[y * meta.width + x]
+  let sx = x - meta.active.x
+  let sy = y - meta.active.y
+  let channel = ["R", "G", "B"][meta.bayer.channel(sx, sy)]
+  println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
+  println("display (0, 0) -> sensor (\{x}, \{y})  \{channel}=\{value}")
+  let mosaic = photo.linearize()
+  if mosaic.bilinear(sx, sy) is Some((r, g, b)) {
+    println("linear camera RGB before white balance = (\{r}, \{g}, \{b})")
+  }
+}
+
+///|
+async fn main {
+  guard @env.args()[1:] is [path] else {
+    @stdio.stderr.text.write("usage: moon run examples/probe -- INPUT.dng\n")
+    @env.exit(2)
+  }
+  probe(@fs.read_binary(path)) catch {
+    e => {
+      @stdio.stderr.text.write("probe: \{e}\n")
+      @env.exit(1)
+    }
+  }
+}
