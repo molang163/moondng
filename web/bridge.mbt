@@ -106,7 +106,7 @@ pub fn render(
 #export_name("pixels")
 pub fn pixels() -> Bytes {
   guard frame.val is Some((image, _)) else { return b"" }
-  image.pixels
+  image.preview_rgb8()
 }
 
 ///|

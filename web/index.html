@@ -56,7 +56,7 @@
         <input type="range" id="ev" min="-4" max="4" value="0" step="0.1">
         <div class="row ticks"><span>−4</span><span>0</span><span>+4</span></div>
         <div class="row"><label for="tone">色调</label>
-          <select id="tone"><option value="0">自然</option><option value="1">仅 sRGB 曲线</option><option value="2">线性</option></select>
+          <select id="tone"><option value="0">自然</option><option value="1">仅 sRGB 曲线</option><option value="2">线性导出</option></select>
         </div>
         <div class="row"><label for="orientation">方向</label>
           <select id="orientation">
@@ -85,7 +85,7 @@
   <dialog id="licenses">
     <form method="dialog"><button autofocus>关闭</button></form>
     <h2>moondng</h2>
-    <p>纯 MoonBit 解码与显影。浏览器版使用 Wasm-GC，单张文件上限 256 MiB。RAW 导出包含未裁剪的全部小端 16 位采样。PNG 保存当前预览的完整尺寸和 8 位 RGB 值。</p>
+    <p>纯 MoonBit 解码与显影。浏览器版使用 Wasm-GC，单张文件上限 256 MiB。RAW 导出包含未裁剪的全部小端 16 位采样。PNG 保存完整分辨率的 8 位 RGB。选择「线性导出」时，屏幕预览应用 sRGB 曲线，PNG 保留线性值。</p>
     <p>双线性插值，优先选用日光标定。暂不处理压缩主图、分块存储、双光源插值和可选镜头校正。</p>
     <pre><!--NOTICES--></pre>
   </dialog>

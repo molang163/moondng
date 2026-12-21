@@ -13,6 +13,27 @@ from build_demo import BUILD, ROOT
 from verify_raw import read_samples, sample_file
 
 
+def display_samples(element):
+    # Decode a downloaded PNG in the browser's own color-managed image viewer.
+    return element.evaluate("""async source => {
+        if (source.decode) await source.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = source.naturalWidth || source.width;
+        canvas.height = source.naturalHeight || source.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(source, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const samples = [];
+        for (let y = 40; y < canvas.height; y += 96) {
+            for (let x = 40; x < canvas.width; x += 96) {
+                const i = (y * canvas.width + x) * 4;
+                samples.push(pixels[i], pixels[i + 1], pixels[i + 2]);
+            }
+        }
+        return [canvas.width, canvas.height, samples];
+    }""")
+
+
 def exercise(page, cli, files, folder):
     def control(name):
         return page.locator("#" + name)
@@ -31,6 +52,21 @@ def exercise(page, cli, files, folder):
         actual = save.value.path()
         if actual.read_bytes() != expected.read_bytes():
             raise ValueError(f"browser {kind} does not match native {options}")
+        if kind == "png":
+            width, height, preview = display_samples(control("photo"))
+            viewer = page.context.new_page()
+            download = folder / "download.png"
+            save.value.save_as(download)
+            viewer.goto(download.as_uri())
+            png_width, png_height, saved = display_samples(viewer.locator("img"))
+            viewer.close()
+            download.unlink()
+            if (width, height) != (png_width, png_height) or not preview:
+                raise ValueError("PNG and preview sizes differ")
+            error = max(abs(p - s) for p, s in zip(preview, saved))
+            if error > 1:
+                raise ValueError(f"PNG and preview differ by up to {error} codes for {options}")
+            print(f"{source.name} {options}: {len(saved) // 3} preview pixels, max RGB error {error}")
         expected.unlink()
 
     page.goto((BUILD / "moondng-example.html").as_uri())
@@ -48,6 +84,10 @@ def exercise(page, cli, files, folder):
     control("zoom").click()
     export("raw", files["5098"])
     export("png", files["5098"])
+
+    control("tone").select_option("2")
+    ready()
+    export("png", files["5098"], "--tone", "linear")
 
     # A slider burst and quick stage changes must leave the latest edit on screen.
     for label in ("Bayer 灰度", "去马赛克", "白平衡"):
@@ -109,7 +149,8 @@ def main():
     executable = args.browser or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
         browser = p.chromium.launch(executable_path=executable)
-        page = browser.new_page(viewport={"width": 1366, "height": 836}, offline=True)
+        context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True)
+        page = context.new_page()
         errors, remote = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("request", lambda r: remote.append(r.url) if r.url.startswith(("http:", "https:")) else None)

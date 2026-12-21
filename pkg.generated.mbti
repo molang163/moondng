@@ -60,6 +60,7 @@ pub struct Image {
 }
 pub fn Image::png(Self) -> Bytes
 pub fn Image::ppm(Self) -> Bytes
+pub fn Image::preview_rgb8(Self) -> Bytes
 
 pub struct Layout {
   width : Int32

@@ -27,6 +27,7 @@ the main branch. No release artifact or registry package has been published.
 | Nonstandard interleaving or scaling would silently scramble image geometry. | Reject non-unit SubTileBlockSize, RowInterleaveFactor, ColumnInterleaveFactor and DefaultScale in [layout tests](tiff_wbtest.mbt). |
 | BaselineExposureOffset was omitted from the profile exposure. | Add it to BaselineExposure. The [profile exposure test](tiff_wbtest.mbt) covers signed offsets. |
 | A module worker failed when opening the local HTML directly. | Embed a classic worker and [open both generated files in offline Chrome](tools/test_browser.py). |
+| [Linear preview looked too dark](https://github.com/molang163/moondng/issues/7) when compared to the downloaded PNG. | Apply the sRGB transfer only for display. [Reopen each PNG](tools/test_browser.py) and compare sampled canvas pixels, including linear export. |
 | Reopening invalid data could leave callers with old image state. | Clear state on every load and [verify empty exports after a truncated input](tools/verify_backends.mjs). |
 
 See [supported inputs and limitations](README.md#scope) before processing a new camera format.

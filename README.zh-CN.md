@@ -48,9 +48,11 @@ python3 tools/build_demo.py
 python3 tools/build_demo.py --sample-cache ~/.cache/moondng
 ```
 
-第一条生成 `_build/moondng.html`，第二条额外生成带 Canon 实拍样片的 `_build/moondng-example.html`。用支持 Wasm-GC 的浏览器双击打开任意一个文件，无需启动服务器。
+第一条生成 `_build/moondng.html`，第二条额外生成带 Canon 实拍样片的 `_build/moondng-example.html`。用支持 Wasm-GC 的浏览器打开任意一个文件，无需启动服务器。
 
-拖入 DNG 后，可以切换四个阶段、调曝光和色调、修正方向、按 100% 查看，或将鼠标指向照片读出对应的传感器坐标、通道和原值。PNG 保存当前预览的完整分辨率和 8 位颜色，RAW 保存全部原始感光数据。解码在浏览器后台线程里完成，页面策略禁止网络连接。
+拖入 DNG 后，可以切换四个阶段、调曝光和色调、修正方向、按 100% 查看，或将鼠标指向照片读出对应的传感器坐标、通道和原值。解码在浏览器后台线程里完成，页面策略禁止网络连接。
+
+RAW 保存全部原始感光数据，PNG 保存完整分辨率的 8 位 RGB。选「线性导出」时，`Image::preview_rgb8` 只给屏幕预览应用 sRGB 曲线，PNG 保留线性值并标注 `gAMA = 1`。
 
 ## 在自己的 MoonBit 项目里使用
 
