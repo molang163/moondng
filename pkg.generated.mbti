@@ -50,6 +50,15 @@ pub struct ColorTransform {
   matrix : Array[Double]
 }
 
+pub struct Image {
+  width : Int32
+  height : Int32
+  bits : Int32
+  pixels : Bytes
+  stage : Stage
+  tone : Tone
+}
+
 pub struct Layout {
   width : Int32
   height : Int32
@@ -100,6 +109,7 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
 }
+pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, tone? : Tone, bits? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::to_le_bytes(Self) -> Bytes
 
@@ -111,6 +121,21 @@ pub(all) struct Rect {
   height : Int32
 }
 pub fn Rect::layout(Self, Int32) -> Layout?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Stage {
+  Sensor
+  Demosaic
+  Balanced
+  SRGB
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Tone {
+  Natural
+  Clip
+  Linear
+}
 
 // Type aliases
 
