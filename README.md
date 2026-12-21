@@ -20,9 +20,9 @@ cli=_build/native/release/build/cmd/moondng/moondng.exe
 
 `info` emits JSON. `raw` writes the full sensor grid as little-endian uint16
 with no header or row padding. Supply a new output path.
-\`develop\` produces RGB PNG or PPM from sensor samples, with selectable stages
-(\`sensor\`, \`demosaic\`, \`balanced\`, \`srgb\`), 8 or 16 bits per channel and an
-optional TIFF orientation override (\`--orientation 1\` to \`8\`).
+`develop` produces RGB PNG or PPM from sensor samples, with selectable stages
+(`sensor`, `demosaic`, `balanced`, `srgb`), 8 or 16 bits per channel and an
+optional TIFF orientation override (`--orientation 1` to `8`).
 
 All commands read
 Classic TIFF DNGs with unsigned, uncompressed 16-bit Bayer strips. Compression 7,

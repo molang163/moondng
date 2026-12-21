@@ -23,5 +23,31 @@ and the total count. For the two compression-7 inputs the CLI must exit with a
 diagnostic naming compression 7 and leave no file behind.
 
 [LibRaw](https://github.com/LibRaw/LibRaw) is used only by the test executable,
-under its [LGPL 2.1 or CDDL 1.0 terms](https://www.libraw.org/about-libraw).
+under its [LGPL 2.1 or CDDL 1.0 terms](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT).
 The library and its source are not distributed with moondng.
+
+## Check each development stage
+
+After populating the cache, install **test-only** Python packages in a virtual
+environment outside the checkout. From the repository root, run
+
+```sh
+python3 -m venv ~/.cache/moondng-env
+~/.cache/moondng-env/bin/python -m pip install numpy Pillow tifffile
+~/.cache/moondng-env/bin/python tools/verify_render.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+```
+
+[tifffile](https://github.com/cgohlke/tifffile) reads tags and samples from
+the original DNGs. [NumPy](https://numpy.org/) reconstructs the five supported
+photographs in strips of 64 rows. It averages sparse color planes by normalized
+convolution, solves for the color transform using sRGB primaries, and adapts
+via D50. This is an independent implementation of the same single-calibration
+policy, not a comparison with a camera maker's look.
+
+The test reads four linear RGB16 PPMs (sensor, demosaic, balanced, sRGB) and
+the default RGB8 PNG decoded by [Pillow](https://python-pillow.org/). It checks
+the crop, orientation, dimensions and **every** output channel. The limit is
+half a code step for rounding plus 0.000001 of a step for floating-point
+evaluation order. The first failing block reports the largest error and its
+coordinates relative to ActiveArea. A wrong channel, a flipped image and a
+one-code change to a corner were each detected during development.

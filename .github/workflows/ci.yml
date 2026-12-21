@@ -52,3 +52,8 @@ jobs:
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare all sensor samples and check compressed input errors
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+      - name: Check all five rendering stages against the numeric reference
+        run: |
+          python3 -m venv "$RUNNER_TEMP/render"
+          "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile
+          "$RUNNER_TEMP/render/bin/python" tools/verify_render.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
