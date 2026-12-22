@@ -265,11 +265,12 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   }
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
+  let codes : @dng.Samples = raw.samples
   let site : Json = if meta.bayer == NoCFA {
-    let rgb = Array::makei(3, c => raw.samples[i + c].to_int())
+    let rgb = Array::makei(3, c => codes[i + c].to_int())
     { "x": sx, "y": sy, "rgb": rgb }
   } else {
-    { "x": sx, "y": sy, "channel": channel, "value": raw.samples[i].to_int() }
+    { "x": sx, "y": sy, "channel": channel, "value": codes[i].to_int() }
   }
   @utf8.encode(site.stringify())
 }
