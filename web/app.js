@@ -405,6 +405,7 @@ el("editTab").onclick = () => panel(false);
 el("infoTab").onclick = () => panel(true);
 el("reset").onclick = () => {
   defaults();
+  view.warnings(false);
   view.clearComparison();
   view.fit();
   change();
@@ -477,6 +478,7 @@ window.onkeydown = event => {
   if (key === "r") el("reset").click();
   if (key === "z") el("zoom").click();
   if (key === "c") el("compare").click();
+  if (key === "j" && !el("lights").disabled) view.warnings();
   if (key === "w") el("picker").click();
   if (key === "escape" && !el("pickGuide").hidden) return picking(false);
   if (key === "escape") view.clearComparison();

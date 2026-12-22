@@ -12,6 +12,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from build_demo import BUILD, ROOT
+from test_cli import fixture
 from verify_raw import read_samples, sample_file
 
 
@@ -97,6 +98,43 @@ def touch_zoom(page):
     if abs(photo.bounding_box()["width"] - start["width"]) > 2:
         raise ValueError("pinch did not return to fit")
     expect(page.locator("#undo")).to_be_disabled()
+
+
+def check_warnings(page, folder):
+    """Test the composed screen, including CSS effects invisible to getImageData."""
+    path = folder / "endpoints.dng"
+    # Orientation 6 turns the four horizontal bands into columns. The codes
+    # become 0, 1, 254 and 255 in the 8-bit sensor view.
+    bands = np.repeat(np.array([65535, 64955, 20, 0], dtype="<u2"), 32 * 128)
+    path.write_bytes(fixture(width=128, height=128, samples=bands.tobytes()))
+    page.locator("#file").set_input_files(path)
+    expect(page.locator("#png")).to_be_enabled()
+    page.keyboard.press("1")
+    page.locator("#tone").select_option("1")
+    expect(page.locator("#png")).to_be_enabled()
+    expect(page.locator("#lights")).to_have_text("纯白 25.0%")
+    expect(page.locator("#shadows")).to_have_text("纯黑 25.0%")
+
+    def check(left, right):
+        photo = page.locator("#photo")
+        image = imagecodecs.png_decode(photo.screenshot())
+        actual = image[64, 16::32, :3].astype(int)
+        expected = [left, [1] * 3, [254] * 3, right]
+        if np.max(np.abs(actual - expected)) > 1 or not np.array_equal(actual[1:3], expected[1:3]):
+            raise ValueError(f"unexpected display warnings {actual.tolist()}")
+
+    black, white = [0] * 3, [255] * 3
+    blue, red = [26, 166, 255], [255, 33, 69]
+    check(black, white)
+    page.locator("#shadows").click()
+    check(blue, white)
+    page.locator("#lights").click()
+    check(blue, red)
+    page.keyboard.press("j")
+    check(black, white)
+    page.keyboard.press("j")
+    check(blue, red)
+    return path
 
 
 def exercise(page, cli, files, folder):
@@ -339,10 +377,19 @@ def exercise(page, cli, files, folder):
     ready()
     expect(control("aLabel")).to_contain_text("补偿开")
     expect(control("bLabel")).to_contain_text("补偿关")
+    expect(control("histogramSide")).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    for label in ("aLabel", "bLabel"):
+        box = control(label).bounding_box()
+        if box["height"] > 30 or box["width"] * 2 >= control("divider").bounding_box()["width"]:
+            raise ValueError("comparison covers the narrow portrait")
+    page.set_viewport_size({"width": 1366, "height": 836})
     if before == display_samples(control("photo")):
         raise ValueError("profile gain switch had no effect")
     export("png", files["4264"], "--profile-gain", "off")
     page.keyboard.press("Escape")
+    expect(control("histogramSide")).to_be_hidden()
     control("undo").click()
     ready()
     expect(control("profileGain")).to_be_checked()
@@ -458,7 +505,11 @@ def exercise(page, cli, files, folder):
     page.keyboard.press("r")
     ready()
     expect(control("lens")).to_be_checked()
+    path = check_warnings(page, folder)
+    export("png", path, "--stage", "sensor", "--tone", "clip")
     control("home").click()
+    expect(control("shadows")).to_have_attribute("aria-pressed", "false")
+    expect(control("lights")).to_have_attribute("aria-pressed", "false")
     expect(control("welcome")).to_be_visible()
     fit()
 
