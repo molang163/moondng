@@ -126,7 +126,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 ## 如何验证
 
-见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。52 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,050,390,086 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。另有两份有损主图用于验证拒绝行为。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
+见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。另有两份有损主图用于验证拒绝行为。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 ## 许可
 

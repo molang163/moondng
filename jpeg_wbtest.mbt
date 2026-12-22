@@ -387,7 +387,11 @@ test "padded blocks still end at a real EOI after all samples" {
     jpeg_scan() +
     b"\x7f\xff\xd9"
   let aligned = Bytes::make(512 - image.length(), 0xa5)
-  for pad in [Bytes::make(972, 0), aligned] {
+  // A page-aligned camera tile can contain stale bytes, even a second
+  // FF D9, after the actual end of the scan.
+  let page = Bytes::make(4096 - image.length(), 0xa5)
+  let marker = b"\xff\xd9" + page[2:].to_owned()
+  for pad in [Bytes::make(972, 0), aligned, page, marker] {
     let data = image + pad
     ignore(check_sof3(data, 0, data.length(), 1, 1, 8))
     assert_eq(
@@ -399,9 +403,27 @@ test "padded blocks still end at a real EOI after all samples" {
     data in [
       image + b"\x12",
       image + Bytes::make(4096, 0),
+      image + page + Bytes::make(4096, 0xa5),
+      image + page[1:].to_owned(),
       image[:image.length() - 2].to_owned() + aligned + b"\x00\x00",
     ] {
     let result = Ok(check_sof3(data, 0, data.length(), 1, 1, 8)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(Invalid(_)))
+  }
+  let shifted = b"\x00" + image + page[1:].to_owned()
+  let result = Ok(check_sof3(shifted, 1, 4095, 1, 1, 8)) catch { e => Err(e) }
+  assert_true(result is Err(Invalid(_)))
+  // A later FF D9 cannot stand in for a missing EOI, or hide a full
+  // extra page after the marker reached by the decoder.
+  for
+    data in [
+      image[:image.length() - 2].to_owned() + b"\xa5\xa5" + marker,
+      image + page + Bytes::make(4094, 0xa5) + b"\xff\xd9",
+    ] {
+    ignore(check_sof3(data, 0, data.length(), 1, 1, 8))
+    let result = Ok(decode_sof3(data, 0, data.length(), 1, 1, 8, false)) catch {
       e => Err(e)
     }
     assert_true(result is Err(Invalid(_)))
