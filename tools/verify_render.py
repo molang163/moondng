@@ -100,11 +100,38 @@ def render(cli, path, folder, w, h, orientation, advanced, ahd):
     return outputs
 
 
+def check_damaged_main(cli, path, folder, root, raw):
+    # Keep the first IFD untouched and damage the final CFA tile, once
+    # before the first scan and once inside its entropy-coded payload.
+    offset, size = raw.dataoffsets[-1], raw.databytecounts[-1]
+    original = path.read_bytes()
+    sos = original.index(b"\xff\xda", offset, offset + size) + 2
+    entropy = sos + int.from_bytes(original[sos:sos+2], "big")
+    damaged = folder / "damaged.dng"
+    for pos in (offset, entropy):
+        damaged.write_bytes(original[:pos] + b"\xff\xd9" + original[pos+2:])
+        with tifffile.TiffFile(damaged) as f:
+            if not np.array_equal(root.asarray(), f.pages[0].asarray()):
+                raise ValueError("test damage did not preserve the uncompressed preview")
+        commands = [["raw", damaged, folder / "bad.raw"], ["develop", damaged, folder / "bad.png"]]
+        if pos == offset:  # info reads the tile header, not the coded samples
+            commands.insert(0, ["info", damaged])
+        for command in commands:
+            result = subprocess.run([cli, *command], capture_output=True)
+            if (result.returncode != 1 or b"JPEG" not in result.stderr or result.stdout or
+                    (len(command) == 3 and command[2].exists())):
+                raise ValueError(f"{command[0]}: expected damaged CFA tile rejection at byte {pos}, "
+                                 f"exit={result.returncode}: {result.stderr!r}")
+    print("intact preview, damaged SOF3 header and payload rejected,", end=" ")
+
+
 def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
             p for p in root.pages if p.photometric == 32803)
+        if raw.is_tiled and raw.compression == 7 and root.compression == 1:
+            check_damaged_main(cli, path, folder, root, raw)
         tags = raw.tags
         top, left, bottom, right = tags.valueof("ActiveArea", (0, 0, *raw.shape))
         if raw.compression == 7 and root.tags.valueof("DNGVersion")[:2] == b"\x01\x00":
