@@ -13,6 +13,7 @@ pub struct EditPreview {
   priv hue_sat : HueSatMaps?
   priv stage : Stage
   priv crop : Rect
+  priv orientation : Int32
   priv step : Int32
   priv across : Int32
   priv layout : Layout
@@ -45,6 +46,7 @@ fn EditPreview::new(
     hue_sat: raw.hue_sat,
     stage: output.stage,
     crop,
+    orientation,
     step,
     across,
     layout,
@@ -123,4 +125,62 @@ pub fn EditPreview::adjust(
     }
   }
   Bytes::from_array(pixels[:])
+}
+
+///|
+/// Estimate temperature and tint from a neutral patch at a full-resolution
+/// display coordinate. Average nearby linear camera samples before any color
+/// matrix, exposure or display curve. The estimate is for this camera profile,
+/// not a measurement of the light source. Choose an evenly lit mid-gray patch.
+pub fn EditPreview::sample_white(
+  self : EditPreview,
+  x : Int32,
+  y : Int32,
+  single~ : Bool = false,
+) -> ColorTransform raise DngError {
+  guard self.profile is Some(profile) else {
+    raise InvalidOption("pick a neutral patch in the balanced or sRGB view")
+  }
+  let crop = self.crop
+  guard crop.sensor_position(x, y, self.orientation) is Some((sx, sy)) else {
+    raise InvalidOption("white balance patch outside image")
+  }
+  let step = self.step
+  let cx = (sx - crop.x) / step
+  let cy = (sy - crop.y) / step
+  let last_y = (crop.height - 1) / step
+  // Use entire preview cells, weighted by area including partial edge cells.
+  let radius = 16 / step
+  let sums = [0.0, 0.0, 0.0]
+  let mut count = 0.0
+  for row in (cy - radius).max(0)..<=(cy + radius).min(last_y) {
+    let h = (crop.height - row * step).min(step)
+    for col in (cx - radius).max(0)..<=(cx + radius).min(self.across - 1) {
+      let w = (crop.width - col * step).min(step)
+      let start = (row * self.across + col) * 3
+      for c in 0..<3 {
+        sums[c] += self.sums[start + c]
+      }
+      count += (w * h).to_double()
+    }
+  }
+  // The cached camera RGB already includes this frame's white balance.
+  let neutral = sums.mapi((c, v) => v / (count * profile.gains[c]))
+  guard neutral.all(v => v > 0.002 && v < 0.98) else {
+    raise InvalidOption("neutral patch too dark or close to clipping")
+  }
+  let measured = color_transform(
+    { ..self.camera, neutral, white_xy: [], },
+    single~,
+  ) catch {
+    _ => raise InvalidOption("neutral patch outside white balance range")
+  }
+  // The as-shot solver clamps out-of-range temperatures. Do not silently
+  // substitute a different white for the one the user clicked.
+  guard measured.temperature > 1667.0001 &&
+    measured.temperature < 14999.9999 &&
+    measured.tint.abs() <= 150.0 else {
+    raise InvalidOption("neutral patch outside white balance range")
+  }
+  measured
 }

@@ -45,6 +45,7 @@ export function createEngine(api) {
     probe(x, y, {stage = -1, lens = -1} = {}) {
       return json(api.probe(x, y, stage, +lens));
     },
+    sampleWhite(x, y, single = false) { return json(api.sample_white(x, y, +single)); },
     raw() { return output(api.samples()); },
     png() { return output(api.png()); },
   };

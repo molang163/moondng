@@ -258,3 +258,16 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   let site : Json = { "x": sx, "y": sy, "channel": channel, "value": value }
   @utf8.encode(site.stringify())
 }
+
+///|
+/// Sample camera RGB before display processing, even on a very dark edit.
+#export_name("sample_white")
+pub fn sample_white(x : Int32, y : Int32, single : Int32) -> Bytes {
+  guard frame.val is Some(f) && f.image.preview is Some(p) else {
+    return error_message("render an editable preview first")
+  }
+  let result = p.sample_white(x, y, single=single != 0) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  @utf8.encode(ToJson::to_json(result).stringify())
+}

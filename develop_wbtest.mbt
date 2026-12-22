@@ -231,3 +231,43 @@ test "quick edits replace white balance once and leave the final frame intact" {
   assert_eq(frame.png(), bytes)
   assert_true(raw.develop().preview is None)
 }
+
+///|
+test "pick a neutral patch in linear camera space without reapplying the current gains" {
+  let sensor = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) }),
+  )
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  let values : Array[UInt16] = [1250, 2000, 2175]
+  for y in 1..<5 {
+    for x in 1..<6 {
+      raw.samples[y * 6 + x] = values[raw.meta.bayer.channel(x - 1, y - 1)]
+    }
+  }
+  let expected = color_transform(raw.meta.camera)
+  for orientation in 1..<=8 {
+    let edited = raw.develop(
+      orientation~,
+      exposure=5.0,
+      saturation=0.0,
+      temperature=4500.0,
+      preview_edge=2,
+    )
+    let p = edited.preview.unwrap()
+    let white = p.sample_white(edited.width - 1, edited.height - 1)
+    check_rgb(white.gains, expected.gains)
+    assert_true((white.temperature - expected.temperature).abs() < 1.0e-8)
+    assert_true((white.tint - expected.tint).abs() < 1.0e-8)
+    assert_true(
+      (Ok(p.sample_white(edited.width, 0)) catch { e => Err(e) })
+      is Err(InvalidOption(_)),
+    )
+  }
+  for c in [0, 10000] {
+    raw.samples.fill(c.to_uint16())
+    let p = raw.develop(preview_edge=2).preview.unwrap()
+    assert_true(
+      (Ok(p.sample_white(0, 0)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+    )
+  }
+}

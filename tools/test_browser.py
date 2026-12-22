@@ -254,6 +254,40 @@ def exercise(page, cli, files, folder):
     expect(control("hueRow")).to_be_hidden()
     fit()
 
+    # Sample patch 22 of a real gray chart. The first (white) patch has
+    # clipped green sites and must not silently change the existing edit.
+    page.set_viewport_size({"width": 1366, "height": 836})
+    control("viewport").drop({"files": files["4169"]})
+    ready()
+
+    def gray(x):
+        control("picker").click()
+        expect(control("pickGuide")).to_be_visible()
+        box = control("photo").bounding_box()
+        page.mouse.click(box["x"] + x / 4056 * box["width"], box["y"] + 2284 / 3040 * box["height"])
+
+    def spreads():
+        return control("photo").evaluate("""canvas => [1832, 2732].map(x => {
+            const p = canvas.getContext("2d").getImageData(x-32, 2284-32, 64, 64).data;
+            const medians = [0,1,2].map(c => p.filter((_, i) => i % 4 === c).sort()[2048]);
+            return Math.max(...medians) - Math.min(...medians);
+        })""")
+
+    before = spreads()
+    gray(932)
+    expect(control("status")).to_contain_text("重新取灰")
+    expect(control("white")).to_have_value("shot")
+    gray(2282)
+    expect(control("white")).to_have_value("manual")
+    ready()
+    temperature, tint = [control(i).input_value() for i in ("temperature", "tint")]
+    after = spreads()
+    if not all(a < b for a, b in zip(after, before)):
+        raise ValueError(f"gray patches 21/23 did not improve after a neutral pick: {before} -> {after}")
+    print(f"#4169 picked {temperature} K tint {tint}, RGB8 spread on grays 21/23: {before} -> {after}")
+    export("png", files["4169"], "--temperature", temperature, "--tint", tint)
+
+    page.set_viewport_size({"width": 390, "height": 844})
     page.goto((BUILD / "moondng-gallery.html").as_uri())
     fit()
     for button, camera in [("#try", "LG-H815"), ("#sample", "PowerShot"),
@@ -293,7 +327,7 @@ def main():
     parser.add_argument("--browser", help="Chromium or Chrome executable")
     args = parser.parse_args()
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
-             if s["id"] in ("3864", "5098", "2649", "7317", "7280", "5961")}
+             if s["id"] in ("3864", "5098", "2649", "7317", "7280", "5961", "4169")}
     build = [sys.executable, ROOT / "tools/build_demo.py"]
     subprocess.run(build, check=True)
     subprocess.run([*build, "--sample-cache", args.cache], check=True)

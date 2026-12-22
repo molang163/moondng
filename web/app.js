@@ -13,7 +13,23 @@ let worker, meta, stem, pending, running, rendered;
 let revision = 0, ready = false, exporting = false;
 const view = createView((x, y, geometry) => {
   if (ready && !exporting) worker.postMessage({kind: "probe", revision, x, y, geometry});
+}, (x, y) => {
+  if (!ready || exporting) return;
+  picking(false);
+  worker.postMessage({kind: "white", revision, x, y, single: settings().single});
 });
+
+function picking(active) {
+  el("picker").setAttribute("aria-pressed", String(active));
+  el("surface").classList.toggle("picking", active);
+  el("pickGuide").hidden = !active;
+  if (active) {
+    status();
+    text("pickGuide", el("reference").hidden ? "点选一块光照均匀的中灰区域" : "点选右侧画面中的中灰区域");
+  }
+}
+
+el("picker").onclick = () => picking(el("pickGuide").hidden);
 
 function status(message = "", error = false) {
   el("status").hidden = !message;
@@ -25,6 +41,8 @@ function lock() {
   el("controls").disabled = el("reset").disabled = el("bits").disabled = !meta || exporting;
   el("raw").disabled = !meta || exporting || !!pending || !!running || (!ready && !!rendered);
   el("png").disabled = el("compare").disabled = !ready || exporting;
+  el("picker").disabled = !ready || exporting || !rendered?.profile;
+  if (!ready || exporting) picking(false);
   for (const button of stages) button.disabled = !meta || exporting;
 }
 
@@ -199,6 +217,13 @@ function receive({data}) {
     const reading = document.createElement("span");
     reading.textContent = " · " + "RGB"[s.channel] + " · 原值 " + s.value;
     el("point").replaceChildren("传感器 (" + s.x + ", " + s.y + ")", reading);
+  } else if (kind === "white") {
+    if (!ready || data.revision !== revision || exporting) return;
+    if (error) return status("这块区域过暗、过亮或偏色太强。请重新取灰。", true);
+    el("white").value = "manual";
+    el("temperature").value = Math.round(data.profile.temperature);
+    el("tint").value = Math.round(data.profile.tint);
+    change();
   } else if (kind === "render" || kind === "draft") {
     complete(data);
   } else if (kind === "load") {
@@ -367,6 +392,8 @@ window.onkeydown = event => {
   if (key === "r") el("reset").click();
   if (key === "z") el("zoom").click();
   if (key === "c") el("compare").click();
+  if (key === "w") el("picker").click();
+  if (key === "escape" && !el("pickGuide").hidden) return picking(false);
   if (key === "escape") view.clearComparison();
 };
 closePhoto();

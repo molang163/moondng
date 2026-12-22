@@ -52,7 +52,7 @@ function paint(canvas, {width, height, pixels}) {
   showHistogram(counts, shadows, lights, width * height);
 }
 
-function createView(probe) {
+function createView(probe, sampleWhite) {
   const viewport = el("viewport"), surface = el("surface"), photo = el("photo");
   const reference = el("reference"), draft = el("draft"), divider = el("divider");
   const handle = el("handle");
@@ -180,7 +180,7 @@ function createView(probe) {
     const rect = viewport.getBoundingClientRect();
     zoom(!fit && scale === 1 ? 0 : 1, e.clientX - rect.left, e.clientY - rect.top);
   };
-  function pick(e) {
+  function pick(e, sample = false) {
     const r = photo.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const px = Math.floor((e.clientX - r.left) * photo.width / r.width);
@@ -188,12 +188,20 @@ function createView(probe) {
     if (px < 0 || px >= photo.width || py < 0 || py >= photo.height) return;
     if (frozenGeometry) {
       const d = divider.getBoundingClientRect();
-      if (e.clientX < d.left + split * d.width) return probe(px, py, frozenGeometry);
+      if (e.clientX < d.left + split * d.width) {
+        if (sample) {
+          el("pickGuide").textContent = "请在右侧调整图上取灰";
+          return;
+        }
+        return probe(px, py, frozenGeometry);
+      }
     }
-    probe(px, py, currentGeometry);
+    if (sample) sampleWhite(px, py);
+    else probe(px, py, currentGeometry);
   }
   surface.onpointerdown = e => {
     if (e.button !== 0 || !e.isPrimary) return;
+    if (!el("pickGuide").hidden) return pick(e, true);
     pick(e);
     if (!canPan()) return;
     drag = {x: e.clientX - x, y: e.clientY - y};

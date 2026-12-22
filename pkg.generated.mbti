@@ -68,6 +68,7 @@ pub struct EditPreview {
   // private fields
 }
 pub fn EditPreview::adjust(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, tone? : Tone) -> Bytes raise DngError
+pub fn EditPreview::sample_white(Self, Int32, Int32, single? : Bool) -> ColorTransform raise DngError
 
 pub struct Image {
   width : Int32

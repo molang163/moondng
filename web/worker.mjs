@@ -18,6 +18,8 @@ self.onmessage = async ({data}) => {
       const frame = engine[kind](data.options);
       const time = performance.now() - start;
       postMessage({kind, revision, time, ...frame}, [frame.pixels.buffer]);
+    } else if (kind === "white") {
+      postMessage({kind, revision, profile: engine.sampleWhite(data.x, data.y, data.single)});
     } else if (kind === "probe") {
       postMessage({kind, revision, site: engine.probe(data.x, data.y, data.geometry)});
     } else if (kind === "png" || kind === "raw") {
