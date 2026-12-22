@@ -157,9 +157,13 @@ fn Ahd::score(self : Ahd, y : Int32) -> Unit {
     let right = h.contrast(x, h, x + 1)
     let up = v.contrast(x, vu, x)
     let down = v.contrast(x, vd, x)
+    let light = left.light.max(right.light).min(up.light.max(down.light))
+    let color = left.color.max(right.color).min(up.color.max(down.color))
+    // Keep mathematically equal neighbors tied across equivalent raw scales.
+    // The absolute floor also covers cancellation in nearly equal differences.
     let limit : AhdDistance = {
-      light: left.light.max(right.light).min(up.light.max(down.light)),
-      color: left.color.max(right.color).min(up.color.max(down.color)),
+      light: light + 1.0e-14 * (1.0 + light),
+      color: color + 1.0e-14 * (1.0 + color),
     }
     let hs = left.vote(limit) +
       right.vote(limit) +

@@ -80,3 +80,21 @@ test "AHD can start at a crop, skip scanlines and seek backwards" {
     }
   }
 }
+
+///|
+test "AHD keeps directional ties when raw values and white level scale together" {
+  // The same oblique step at two encodings. Only the center uses AHD.
+  fn center(k : Double) -> Double {
+    let scale = 1.0 / (992.0 * k)
+    let values = FixedArray::makei(13 * 13, i => {
+      let v = if 2 * (i % 13) + 3 * (i / 13) >= 29 { 842.0 } else { 42.0 }
+      v * k * scale
+    })
+    let m : Mosaic = { width: 13, height: 13, bayer: RGGB, values, }
+    let a = Ahd::new(m)
+    a.prepare(6)
+    let (_, _, blue) = a.pixel(6, 6)
+    blue
+  }
+  assert_true((center(1.0) - center(3.0)).abs() < 1.0e-12)
+}
