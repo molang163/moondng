@@ -10,6 +10,16 @@
 
 LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the original edit on the left and shows Malvar at −0.65 EV on the right. See a [same-exposure comparison of all three methods](docs/verification.md#去马赛克).
 
+## Install the library
+
+From the root of your MoonBit project, request this version from [Mooncakes](https://mooncakes.io/docs/molang163/moondng).
+
+```sh
+moon add molang163/moondng@0.3.0
+```
+
+Then [import the package and develop a PNG](#library-example). For an unpublished checkout use the local workspace instructions there. The CLI, darkroom and test commands below run from the [source repository](https://github.com/molang163/moondng).
+
 ## Try a real DNG
 
 Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moon 0.1.20261207` and `moonc v1.0.0-rc2`. Python 3.9+ is only used here to fetch and check a public sample.
@@ -27,6 +37,10 @@ MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 ```
 
 The Canon EOS 5D Mark III file contains an uncompressed 256 × 143 preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
+
+### What the TIFF readers return
+
+On that same [Canon file](tools/samples.tsv#L11), [t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff%400.1.1) (`read_tiff`, TIFF/BigTIFF directories and raster blocks) lists a 256 × 143 image. [moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage%400.3.2) (`tiff.decode`, general TIFF image decoding) returns that preview. moondng follows the SubIFD to the 1920 × 1080 Bayer image, decodes the lossless JPEG tiles and uses the camera's black levels, white balance and color calibration to develop the photo.
 
 ## Offline darkroom
 
@@ -70,6 +84,8 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 
 The output extension selects PNG or binary PPM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
 
+### Library example
+
 For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.3.0"` to the `import` block in your `moon.mod`. The version identifies this checkout. No registry download is required.
 
 ```moonbit
@@ -80,7 +96,8 @@ import {
 ```
 
 ```moonbit
-fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
+// In a .mbt file in the same library package
+pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
   let raw = @dng.decode(data)
   raw.develop(bits=16, exposure=-0.5).png()
 }
@@ -90,9 +107,19 @@ fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 ## Scope
 
+moondng implements a subset of [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html). Each stage includes the preceding one.
+
+| Stage | Module version | Added support |
+| --- | --- | --- |
+| 1 | [0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) | Uncompressed Bayer in 16-bit containers |
+| 2 | [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
+| 3 | 0.3.0 | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
+
+Lossy JPEG, JPEG XL, Fujifilm X-Trans, BigTIFF and native CR3, NEF and ARW files are outside the scope of these stages.
+
 - Classic TIFF in either byte order, IFD chains and SubIFDs, strips and tiles. Single-sample rectangular RGGB/GRBG/GBRG/BGGR Bayer and interleaved three-channel LinearRaw. Uncompressed 8–16 bits or lossless Huffman JPEG SOF3, 1–4 components with unit sampling, predictors 1–7 and whole-row restart intervals. [Real files and synthetic cases](docs/verification.md) are reported separately.
 - Linearization tables, up to 2 × 2 black levels, per-channel white levels, active area, default crop and all eight orientations. Selected DNG bad-pixel, gain, vignetting and radial warp opcodes. As-shot neutral or xy, dual illuminants, calibration signatures, forward matrices, Bradford adaptation and SDR hue/saturation maps.
-- No BigTIFF, planar or floating-point LinearRaw, X-Trans, lossy JPEG, JPEG XL, non-unit scaling or interleaving, black level deltas, tangential warp or full DNG color look pipeline. Unsupported required operations fail. Unknown optional operations can be skipped. Camera JPEGs can use different tone and color choices.
+- Other unsupported features include planar or floating-point LinearRaw, non-unit scaling or interleaving, black level deltas, tangential warp or full DNG color look pipeline. Unsupported required operations fail. Unknown optional operations can be skipped. Camera JPEGs can use different tone and color choices.
 - Up to 100 million sites, 100,000 pixels per axis, 64 directories and 4096 entries per directory. CLI inputs up to 512 MiB, browser inputs up to 256 MiB. Full-size sample, mosaic and output buffers can exhaust memory on smaller devices.
 
 ## Verification

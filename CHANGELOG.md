@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased · module 0.3.0
+## Module 0.3.0 · RGB LinearRaw
 
-No release artifact or registry package has been published.
+[Camera RGB](https://github.com/molang163/moondng/pull/17) · [Profile gain](https://github.com/molang163/moondng/pull/18) · [JS storage and offline darkroom](https://github.com/molang163/moondng/pull/19)
 
 - Read integer RGB LinearRaw, including big-endian tiled ProRAW, interleaved
   SOF3 with row restarts and separate black and white levels. Export the
@@ -23,6 +23,8 @@ No release artifact or registry package has been published.
   including a scene where Malvar has less chroma error than AHD.
 
 ## Module 0.2.0 · [Bayer engine](https://github.com/molang163/moondng/pull/12)
+
+This intermediate stage was not published separately to Mooncakes.
 
 ### Decoding and development
 
@@ -73,7 +75,7 @@ See the [camera results](docs/verification.md) and [current scope](README.md#sco
 
 ## 0.1.0 · first working baseline
 
-[Source at the end of phase one](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6).
+[Mooncakes 0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) · [Source at the end of phase one](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6).
 
 ### Added
 

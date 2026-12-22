@@ -10,6 +10,16 @@
 
 LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第一次显影，右侧改用 Malvar 并降低 0.65 EV。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
 
+## 安装库
+
+在自己的 MoonBit 项目根目录，用下面的命令从 [Mooncakes](https://mooncakes.io/docs/molang163/moondng) 安装指定版本。
+
+```sh
+moon add molang163/moondng@0.3.0
+```
+
+接着看[如何导入并显影出 PNG](#库调用示例)。使用尚未发布的源码时，可以按示例中的本地工作区方式接入。下文的 CLI、暗房和测试命令在[源码仓库](https://github.com/molang163/moondng)里运行。
+
 ## 先显影一张真实照片
 
 安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。实测工具链为 `moon 0.1.20261207` 和 `moonc v1.0.0-rc2`。这里用 Python 3.9+ 下载样片并核对 SHA-256。
@@ -27,6 +37,10 @@ MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 ```
 
 这张 Canon EOS 5D Mark III 原片同时带有 256 × 143 的未压缩预览，以及分成 32 个无损 JPEG 块的 1920 × 1080 主图。可以直接核对输出大小。原始采样文件应为 4,147,200 字节，按相机建议裁剪的成片为 1904 × 1064。命令行会拒绝覆盖已有文件，重复运行请改输出路径。
+
+### 同一张照片，TIFF 库读到了什么
+
+实测上面这张[佳能原片](tools/samples.tsv#L11)，[t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff%400.1.1) 提供 TIFF/BigTIFF 目录和栅格分块读取功能，它的 `read_tiff` 列出一张 256 × 143 的图。[moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage%400.3.2) 支持通用 TIFF 图像解码，它的 `tiff.decode` 解出了这张预览图。moondng 继续从 SubIFD 找到 1920 × 1080 的 Bayer 主图，解开无损 JPEG 分块，再按相机的黑电平、白平衡和色彩标定参数显影。
 
 ## 在浏览器里使用暗房
 
@@ -72,7 +86,9 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 
 输出扩展名选择 PNG 或二进制 PPM。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
 
-上面的命令把产物固定在本仓库的 `_build`。接入自己的项目时，把本仓库与自己的项目放在同一父目录。新建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)可在父目录执行 `moon work init moondng myproject`。在自己项目的 `moon.mod` 的 `import` 里加入 `"molang163/moondng@0.3.0"`。这里用本地检出的源码，版本号对应当前模块。
+### 库调用示例
+
+使用本地源码时，把本仓库与自己的项目放在同一父目录。新建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)可在父目录执行 `moon work init moondng myproject`。在自己项目的 `moon.mod` 的 `import` 里加入 `"molang163/moondng@0.3.0"`。这里用本地检出的源码，版本号对应当前模块。
 
 ```moonbit
 // moon.pkg
@@ -82,7 +98,8 @@ import {
 ```
 
 ```moonbit
-fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
+// 放到同一个库包下的 .mbt 文件中
+pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
   let raw = @dng.decode(data)
   raw.develop(bits=16, exposure=-0.5).png()
 }
@@ -92,9 +109,19 @@ fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 ## 支持边界
 
+项目依据 [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) 实现其中一部分。后续阶段保留前一阶段的能力。
+
+| 阶段 | 模块版本 | 新增支持 |
+| --- | --- | --- |
+| 第一阶段 | [0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) | 未压缩的 16 位容器 Bayer 原片 |
+| 第二阶段 | [0.2.0](https://github.com/molang163/moondng/pull/12)（没有单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
+| 第三阶段 | 0.3.0 | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
+
+这三个阶段不做有损 JPEG、JPEG XL、富士 X-Trans、BigTIFF，也不直接读取 CR3、NEF、ARW 原生格式。
+
 - Classic TIFF 大小端、IFD 链和 SubIFD、条带和分块。支持矩形 RGGB、GRBG、GBRG、BGGR 单通道马赛克和三通道交错 LinearRaw。未压缩支持 8–16 位。无损 JPEG 限 Huffman SOF3、1–4 个无子采样分量、预测器 1–7、整行重启。[实拍与合成覆盖分开列出](docs/verification.md)。
 - 线性化表、最大 2 × 2 黑电平、各通道白电平、有效区、默认裁剪、八种方向。支持部分坏点、增益图、暗角和径向畸变指令。支持拍摄中性值或 xy 白点、双光源插值、标定签名、前向矩阵、Bradford 色适应和 SDR 色相饱和度表。
-- 尚不支持 BigTIFF、分平面或浮点 LinearRaw、X-Trans、有损 JPEG、JPEG XL、非单位缩放和交错、行列黑电平差量、切向畸变。遇到不支持的必选操作会报错，未知可选指令可能跳过。没有完整复刻相机厂商的颜色风格。
+- 尚不支持分平面或浮点 LinearRaw、非单位缩放和交错、行列黑电平差量、切向畸变。遇到不支持的必选操作会报错，未知可选指令可能跳过。没有完整复刻相机厂商的颜色风格。
 - 最多 1 亿个感光点，单边不超过 10 万，最多 64 个图像目录，每目录 4096 个标签。CLI 输入上限 512 MiB，浏览器 256 MiB。全尺寸显影还要保留马赛克和输出缓冲，小内存设备可能更早受限。
 
 ## 如何验证

@@ -8,7 +8,7 @@ repository = "https://github.com/molang163/moondng"
 
 license = "Apache-2.0"
 
-keywords = [ "dng", "raw", "bayer", "photography" ]
+keywords = [ "dng", "raw", "bayer", "linearraw", "photography" ]
 
 preferred_target = "native"
 
