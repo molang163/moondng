@@ -58,6 +58,7 @@ pub struct ColorTransform {
 pub(all) enum Demosaicer {
   Bilinear
   Malvar
+  AHD
 }
 
 pub struct Image {

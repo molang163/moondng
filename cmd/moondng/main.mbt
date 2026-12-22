@@ -17,7 +17,7 @@ let help =
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
-  #|  --algorithm NAME  bilinear (default) or malvar
+  #|  --algorithm NAME  bilinear (default), malvar or ahd
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
@@ -124,6 +124,7 @@ async fn develop(
             algorithm = match value {
               "bilinear" => Bilinear
               "malvar" => Malvar
+              "ahd" => AHD
               _ => raise Usage("unknown demosaicing algorithm '\{value}'")
             }
           "--tone" =>

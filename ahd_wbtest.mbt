@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+test "AHD keeps measured sites and uses MHC where its stencil is incomplete" {
+  for bayer in [Bayer::RGGB, GRBG, GBRG, BGGR] {
+    for (width, height) in [(2, 2), (13, 13), (22, 25)] {
+      let values = FixedArray::makei(width * height, i => {
+        ((i * i + i * 31 + 5) % 257).to_double() / 128.0
+      })
+      let m : Mosaic = { width, height, bayer, values, }
+      let a = Ahd::new(m)
+      for y in 0..<height {
+        a.prepare(y)
+        for x in 0..<width {
+          let (r, g, b) = a.pixel(x, y)
+          assert_eq([r, g, b][bayer.channel(x, y)], values[y * width + x])
+          if x < 6 || y < 6 || x >= width - 6 || y >= height - 6 {
+            assert_eq((r, g, b), m.mhc(x, y))
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+test "AHD reproduces linear color ramps and edges in both directions" {
+  let width = 25
+  let height = 24
+  for bayer in [Bayer::RGGB, GRBG, GBRG, BGGR] {
+    for axis in 0..<3 {
+      fn signal(x : Int32, y : Int32) -> Double {
+        if axis == 0 {
+          return (3 * x + y).to_double() / 128.0
+        }
+        let t = if axis == 1 { x } else { y }
+        if t < 12 {
+          0.25
+        } else {
+          1.0
+        }
+      }
+      let values = FixedArray::makei(width * height, i => {
+        let x = i % width
+        let y = i / width
+        signal(x, y) + [0.25, 0.0, -0.125][bayer.channel(x, y)]
+      })
+      let m : Mosaic = { width, height, bayer, values, }
+      let a = Ahd::new(m)
+      for y in 6..<(height - 6) {
+        a.prepare(y)
+        for x in 6..<(width - 6) {
+          let v = signal(x, y)
+          assert_eq(a.pixel(x, y), (v + 0.25, v, v - 0.125))
+        }
+      }
+    }
+  }
+}
+
+///|
+test "AHD can start at a crop, skip scanlines and seek backwards" {
+  let width = 25
+  let height = 49
+  let values = FixedArray::makei(width * height, i => {
+    ((i * 331 + i * i) % 877).to_double() / 877.0
+  })
+  let m : Mosaic = { width, height, bayer: GRBG, values, }
+  let full = Ahd::new(m)
+  let expected = FixedArray::makei(height, y => {
+    full.prepare(y)
+    FixedArray::makei(width, x => full.pixel(x, y))
+  })
+  let crop = Ahd::new(m)
+  for y in [9, 10, 12, 15, 19, 24, 30, 37, 37, 8, 16, 25, 41, 48, 6] {
+    crop.prepare(y)
+    for x in 0..<width {
+      assert_eq(crop.pixel(x, y), expected[y][x])
+    }
+  }
+}

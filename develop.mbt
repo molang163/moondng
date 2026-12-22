@@ -2,6 +2,65 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+/// Bilinear estimates missing channels from adjacent sites. Malvar applies
+/// 5x5 gradient corrections. AHD selects directions by local homogeneity
+/// in green and color differences. All three preserve the measured site.
+#derive(Eq, Debug)
+pub(all) enum Demosaicer {
+  Bilinear
+  Malvar
+  AHD
+}
+
+///|
+priv enum Reconstruction {
+  Gray(Mosaic)
+  Average(Mosaic)
+  Filter(Mosaic)
+  Adaptive(Ahd)
+}
+
+///|
+fn Reconstruction::new(
+  plane : Mosaic,
+  stage : Stage,
+  algorithm : Demosaicer,
+) -> Reconstruction {
+  if stage == Sensor {
+    return Gray(plane)
+  }
+  match algorithm {
+    Bilinear => Average(plane)
+    Malvar => Filter(plane)
+    AHD => Adaptive(Ahd::new(plane))
+  }
+}
+
+///|
+fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
+  if self is Adaptive(a) {
+    a.prepare(y)
+  }
+}
+
+///|
+fn Reconstruction::pixel(
+  self : Reconstruction,
+  x : Int32,
+  y : Int32,
+) -> (Double, Double, Double) {
+  match self {
+    Gray(p) => {
+      let v = p.values[y * p.width + x]
+      (v, v, v)
+    }
+    Average(p) => p.interpolate(x, y)
+    Filter(p) => p.mhc(x, y)
+    Adaptive(a) => a.pixel(x, y)
+  }
+}
+
+///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
 /// Only SRGB applies the camera-to-display matrix and BaselineExposure.
 #derive(Eq, Debug)
@@ -172,6 +231,7 @@ pub fn RawImage::develop(
     None => [1.0, 1.0, 1.0]
   }
   let plane = self.linearize(gains~, lens~)
+  let source = Reconstruction::new(plane, stage, algorithm)
   let radial = self.lens.radial.filter(r => r.required || lens)
   let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
@@ -189,17 +249,11 @@ pub fn RawImage::develop(
   let start_y = crop.y - meta.active.y
   for y in 0..<crop.height {
     let source_y = start_y + y
+    source.prepare(source_y)
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
       let source_x = start_x + x
-      let (r, g, b) = if stage == Sensor {
-        let v = plane.values[source_y * plane.width + source_x]
-        (v, v, v)
-      } else if algorithm == Malvar {
-        plane.mhc(source_x, source_y)
-      } else {
-        plane.interpolate(source_x, source_y)
-      }
+      let (r, g, b) = source.pixel(source_x, source_y)
       let (r, g, b) = if !radial.is_empty() && stage != Sensor {
         // OpcodeList3 operates before the camera matrix. Balance was
         // premultiplied, so 1 in each camera channel corresponds to its gain.

@@ -49,7 +49,7 @@ def measure(cli, rgb, phase, folder):
         (50706, "B", 4, (1, 4, 0, 0), False), (33421, "H", 2, (2, 2), False),
         (33422, "B", 4, tuple(cfa.ravel()), False),
     ])
-    for method in ("bilinear", "malvar"):
+    for method in ("bilinear", "malvar", "ahd"):
         target = folder / (method + ".ppm")
         subprocess.run([cli, "develop", path, target, "--stage", "demosaic",
                         "--tone", "linear", "--bits", "16", "--algorithm", method], check=True)
@@ -82,6 +82,13 @@ def main():
         with TemporaryDirectory() as folder:
             for phase in ("RGGB", "GRBG", "GBRG", "BGGR"):
                 measure(args.cli.resolve(), rgb, phase, Path(folder))
+            # A separate, deliberately difficult synthetic scene. Keeping the
+            # saturated spokes exposes failures of directional interpolation.
+            y, x = np.ogrid[-384:384, -384:384]
+            green = 0.5 + 0.4 * np.tanh(7 * np.sin(48 * np.arctan2(y, x)))
+            fan = np.stack([0.25 + green * 0.4, green, 0.35 + green * 0.25], axis=2)
+            print("Synthetic colored spokes, full frame")
+            measure(args.cli.resolve(), np.rint(fan * 65535).astype(np.uint16), "RGGB", Path(folder))
 
 
 if __name__ == "__main__":

@@ -2,15 +2,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Bilinear is the original neighborhood average. Malvar uses cross-channel
-/// gradient corrections on a 5x5 stencil. Both keep measured sites intact.
-#derive(Eq, Debug)
-pub(all) enum Demosaicer {
-  Bilinear
-  Malvar
-}
-
-///|
 /// Reconstruct camera RGB in active-area coordinates using the filters of
 /// Malvar, He and Cutler (ICASSP 2004, Fig. 2). Negative lobes are intentional.
 /// Retain them until output quantization. At the two-pixel border use the
