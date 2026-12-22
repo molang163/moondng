@@ -445,11 +445,7 @@ pub fn RawImage::develop(
     for x in 0..<crop.width {
       let source_x = start_x + x
       let (r, g, b) = if rows is Some(cache) {
-        (
-          cache.sample(source_x, source_y, 0),
-          cache.sample(source_x, source_y, 1),
-          cache.sample(source_x, source_y, 2),
-        )
+        cache.pixel(source_x, source_y)
       } else {
         source.pixel(source_x, source_y)
       }

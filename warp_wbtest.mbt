@@ -29,9 +29,10 @@ test "rectilinear warp uses active coordinates, per-channel curves and unwarped 
     assert_eq(raw.meta.lens_optional, optional)
     assert_eq(raw.meta.lens_required, !optional)
     guard raw.lens.warp is Some(op) else { fail("missing warp") }
-    assert_eq(op.position(2, 2, 0), (2.0, 2.0))
-    assert_eq(op.position(2, 2, 1), (1.0, 1.0))
-    assert_eq(op.position(2, 2, 2), (0.5, 0.5))
+    for channel, expected in [2.0, 1.0, 0.5] {
+      let { u, v, } = op.position(2, 2, channel)
+      assert_eq((u, v), (expected, expected))
+    }
     // Default orientation 6 with a crop at absolute (2,2). Display (0,2)
     // maps to (4,4) before optics and (2.5,2.5) after the green warp.
     assert_eq(raw.source_position(0, 2, stage=Sensor), Some((4, 4)))
@@ -46,6 +47,29 @@ test "rectilinear warp uses active coordinates, per-channel curves and unwarped 
     )
     assert_eq(raw.source_position(0, 3), None)
     assert_eq(raw.source_position(0, 0, orientation=0), None)
+  }
+}
+
+///|
+test "only identical radial curves share a filter, preserving the declared plane count" {
+  let source = Gray(Mosaic::{
+    width: 6,
+    height: 6,
+    bayer: RGGB,
+    values: FixedArray::makei(36, i => i.to_double()),
+  })
+  for scales in [[0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 1.0], [0.5, 1.0, 0.5]] {
+    let code = one_opcode(1, warp_payload(scales))
+    let raw = decode(container_fixture(extra={ 51022: (7, code) }))
+    assert_eq(raw.meta.warp_planes, scales.length())
+    guard raw.lens.warp is Some(op) else { fail("missing warp") }
+    let rows = WarpRows::new(op, 6, 6)
+    rows.prepare(source, 4, [], [1.0, 1.0, 1.0])
+    let (r, g, b) = rows.pixel(4, 4)
+    assert_eq(rows.shared, !scales.contains(1.0))
+    assert_eq(r, 14.0)
+    assert_eq(g, if scales.length() == 1 { 14.0 } else { 28.0 * scales[1] })
+    assert_eq(b, if scales.length() == 1 { 14.0 } else { 28.0 * scales[2] })
   }
 }
 
@@ -69,8 +93,8 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
   for y in 0..<height {
     cache.prepare(source, y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
-      let (u, v) = op.position(x, y, 0)
-      let value = cache.sample(x, y, 2)
+      let { u, v, } = op.position(x, y, 0)
+      let value = cache.pixel(x, y).2
       if u >= 1.0 && u <= 29.0 && v >= 1.0 && v <= 81.0 {
         assert_true((value - (u + 10.0 * v)).abs() < 1.0e-9)
       }

@@ -106,7 +106,7 @@ fn Mosaic::highlight_green(
   warp : Warp?,
 ) -> Double {
   guard warp is Some(op) else { return self.interpolate(x, y).1 }
-  let (u, v) = op.position(x, y, 1)
+  let { u, v, } = op.position(x, y, 1)
   let sx = u.clamp(min=0.0, max=(self.width - 1).to_double())
   let sy = v.clamp(min=0.0, max=(self.height - 1).to_double())
   let i = sx.to_int()

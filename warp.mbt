@@ -67,19 +67,26 @@ fn Tiff::warp(
 }
 
 ///|
+#valtype
+priv struct WarpPoint {
+  u : Double
+  v : Double
+}
+
+///|
 fn Warp::position(
   self : Warp,
   x : Int32,
   y : Int32,
   channel : Int32,
-) -> (Double, Double) {
+) -> WarpPoint {
   let center = self.center
   let dx = x.to_double() - center.cx
   let dy = y.to_double() - center.cy
   let q = (dx * dx + dy * dy) * center.scale
   let k = self.curves[if self.curves.length() == 1 { 0 } else { channel }]
   let f = k[0] + q * (k[1] + q * (k[2] + q * k[3]))
-  (center.cx + dx * f, center.cy + dy * f)
+  { u: center.cx + dx * f, v: center.cy + dy * f, }
 }
 
 ///|
@@ -103,7 +110,7 @@ pub fn RawImage::source_position(
     return Some((sx, sy))
   }
   let a = meta.active
-  let (u, v) = op.position(sx - a.x, sy - a.y, 1)
+  let { u, v, } = op.position(sx - a.x, sy - a.y, 1)
   Some(
     (
       a.x + (u + 0.5).to_int().clamp(min=0, max=a.width - 1),
@@ -117,6 +124,7 @@ pub fn RawImage::source_position(
 // The two row bounds are monotone because both scale bounds are positive.
 priv struct WarpRows {
   op : Warp
+  shared : Bool
   width : Int32
   height : Int32
   rows : FixedArray[FixedArray[Double]]
@@ -132,7 +140,10 @@ fn WarpRows::new(op : Warp, w : Int32, h : Int32) -> WarpRows raise DngError {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
   let rows = FixedArray::makei(n, _ => FixedArray::make(3 * w, 0.0))
-  { op, width: w, height: h, rows, next: 0, }
+  // Some cameras store three identical curves. Keep all three in metadata.
+  let k = op.curves
+  let shared = k.length() == 1 || (k[0] == k[1] && k[0] == k[2])
+  { op, shared, width: w, height: h, rows, next: 0, }
 }
 
 ///|
@@ -179,26 +190,83 @@ fn cubic(a : Double, b : Double, c : Double, d : Double, t : Double) -> Double {
 }
 
 ///|
-fn WarpRows::sample(self : WarpRows, x : Int32, y : Int32, c : Int32) -> Double {
-  let (u, v) = self.op.position(x, y, c)
+// The four rows and columns of a separable filter. Unboxed so that the
+// inner loop needs neither a tuple allocation nor a closure for each channel.
+#valtype
+priv struct WarpFilter {
+  x0 : Int32
+  x1 : Int32
+  x2 : Int32
+  x3 : Int32
+  y0 : Int32
+  y1 : Int32
+  y2 : Int32
+  y3 : Int32
+  tx : Double
+  ty : Double
+}
+
+///|
+fn WarpRows::filter(
+  self : WarpRows,
+  x : Int32,
+  y : Int32,
+  c : Int32,
+) -> WarpFilter {
+  let { u, v, } = self.op.position(x, y, c)
   let sx = u.clamp(min=0.0, max=(self.width - 1).to_double())
   let sy = v.clamp(min=0.0, max=(self.height - 1).to_double())
   let i = sx.to_int()
   let j = sy.to_int()
-  let t = sx - i.to_double()
-  let x0 = (i - 1).max(0) * 3 + c
-  let x1 = i * 3 + c
-  let x2 = (i + 1).min(self.width - 1) * 3 + c
-  let x3 = (i + 2).min(self.width - 1) * 3 + c
-  fn line(k : Int32) -> Double {
-    let row = self.rows[k % self.rows.length()]
-    cubic(row[x0], row[x1], row[x2], row[x3], t)
+  let n = self.rows.length()
+  {
+    x0: (i - 1).max(0) * 3,
+    x1: i * 3,
+    x2: (i + 1).min(self.width - 1) * 3,
+    x3: (i + 2).min(self.width - 1) * 3,
+    y0: (j - 1).max(0) % n,
+    y1: j % n,
+    y2: (j + 1).min(self.height - 1) % n,
+    y3: (j + 2).min(self.height - 1) % n,
+    tx: sx - i.to_double(),
+    ty: sy - j.to_double(),
   }
+}
+
+///|
+fn WarpFilter::line(
+  self : WarpFilter,
+  row : FixedArray[Double],
+  c : Int32,
+) -> Double {
   cubic(
-    line((j - 1).max(0)),
-    line(j),
-    line((j + 1).min(self.height - 1)),
-    line((j + 2).min(self.height - 1)),
-    sy - j.to_double(),
+    row[self.x0 + c],
+    row[self.x1 + c],
+    row[self.x2 + c],
+    row[self.x3 + c],
+    self.tx,
   )
+}
+
+///|
+fn WarpRows::sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
+  cubic(
+    f.line(self.rows[f.y0], c),
+    f.line(self.rows[f.y1], c),
+    f.line(self.rows[f.y2], c),
+    f.line(self.rows[f.y3], c),
+    f.ty,
+  )
+}
+
+///|
+fn WarpRows::pixel(
+  self : WarpRows,
+  x : Int32,
+  y : Int32,
+) -> (Double, Double, Double) {
+  let red = self.filter(x, y, 0)
+  let green = if self.shared { red } else { self.filter(x, y, 1) }
+  let blue = if self.shared { red } else { self.filter(x, y, 2) }
+  (self.sample(red, 0), self.sample(green, 1), self.sample(blue, 2))
 }
