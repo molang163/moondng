@@ -148,6 +148,9 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             "rgb_gain_map_count": sum(op == 9 for op, _ in effects),
             "lens_required": any(not f & 1 for f in lens_flags),
             "lens_optional": any(f & 1 for f in lens_flags),
+            "recovered_strip_size": (raw.compression == 1 and raw.bitspersample == 16
+                                     and not raw.is_tiled and len(raw.databytecounts) == 1
+                                     and raw.databytecounts[0] != raw.size * 2),
             "strip_count": 0 if raw.is_tiled else len(raw.dataoffsets),
             "rows_per_strip": min(raw.rowsperstrip, raw.imagelength) if not raw.is_tiled else 0,
             "tile_width": raw.tilewidth, "tile_height": raw.tilelength,

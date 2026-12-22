@@ -233,6 +233,7 @@ fn Ifd::layout(
   height : Int32,
   bits : Int32,
   compression : Int32,
+  active : Rect,
   tables : Array[(Int32, Int32)],
 ) -> (Storage, Sof3Info?) raise DngError {
   guard self.scalar(50975, default=1) == 1 else {
@@ -270,7 +271,30 @@ fn Ifd::layout(
   guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
   let offsets = self.ints(if tiled { 324 } else { 273 }, n)
   let counts = self.ints(if tiled { 325 } else { 279 }, n)
-  let layout = Storage::{ tiled, width: w, height: h, across, offsets, counts, }
+  // Some cameras count only active columns despite storing the complete
+  // sensor. Accept this exact mismatch only when the offset and EOF also
+  // prove the full stride. Check the *entire* span against all IFDs below.
+  let recovered_strip_size = !tiled &&
+    n == 1 &&
+    compression == 1 &&
+    bits == 16 &&
+    active.x == 0 &&
+    active.width < width &&
+    active.height == height &&
+    counts[0] == 2 * active.width * height &&
+    offsets[0] == self.file.data.length() - 2 * width * height
+  if recovered_strip_size {
+    counts[0] = 2 * width * height
+  }
+  let layout = Storage::{
+    tiled,
+    width: w,
+    height: h,
+    across,
+    offsets,
+    counts,
+    recovered_strip_size,
+  }
   let kind = if tiled { "tile" } else { "strip" }
   let stride = layout.row_bytes(bits)
   // Preserve scan order for decoding, even when stored out of order.
@@ -294,7 +318,7 @@ fn Ifd::layout(
       index += 1
     }
     guard index == tables.length() || end <= tables[index].0 else {
-      raise Invalid("\{kind} \{i} overlaps TIFF metadata")
+      raise Invalid("\{kind} \{i} overlaps TIFF metadata or a preview")
     }
     if compression == 1 {
       let rows = layout.stored_rows(i, height)
@@ -363,7 +387,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let lens = raw.lens(active)
   let hue_sat = root.hue_sat_maps()
   let (layout, first_sof3) = raw.layout(
-    width, height, bits, compression, tables,
+    width, height, bits, compression, active, tables,
   )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
@@ -387,6 +411,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     bits,
     compression,
     first_sof3,
+    recovered_strip_size: layout.recovered_strip_size,
     rows_per_strip,
     strip_count,
     tile_width,

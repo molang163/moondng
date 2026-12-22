@@ -150,3 +150,41 @@ test "lossless JPEG decodes a short last strip and a padded last tile" {
     }
   }
 }
+
+///|
+test "active-width strip count needs a complete single sensor ending at EOF" {
+  let fields = {
+    50829: (3, [0, 0, 5, 5]),
+    273: (4, [640]),
+    278: (4, [5]),
+    279: (4, [50]),
+  }
+  let data = container_fixture(extra=fields)
+  let raw = decode(data)
+  assert_eq(raw.samples.length(), 30)
+  assert_true(raw.meta.recovered_strip_size)
+  let preview = { 273: (4, [692]), 279: (4, [8]) }
+  assert_true(
+    container_error(container_fixture(extra=fields, root_extra=preview))
+    is Invalid(_),
+  )
+  assert_true(container_error(data[:699].to_owned()) is Invalid(_))
+  assert_true(container_error(data + b"\x00") is Invalid(_))
+  fields[279] = (4, [52])
+  assert_true(container_error(container_fixture(extra=fields)) is Invalid(_))
+  fields[279] = (4, [50])
+  fields[50829] = (3, [0, 1, 5, 6])
+  assert_true(container_error(container_fixture(extra=fields)) is Invalid(_))
+}
+
+///|
+test "strip or tile bytes of a reduced preview cannot be used as raw samples" {
+  for
+    root_extra in [
+      { 273: (4, [656]), 279: (4, [5]) },
+      { 324: (4, [600, 666]), 325: (3, [16, 16]) },
+      { 513: (4, [664]), 514: (4, [31]) },
+    ] {
+    assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))
+  }
+}

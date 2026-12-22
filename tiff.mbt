@@ -196,6 +196,32 @@ fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
 }
 
 ///|
+// Keep reduced images out of the sensor span, including any undeclared
+// row margins. This needs only their byte ranges, never a preview decoder.
+fn Ifd::reserve_preview(
+  self : Ifd,
+  ranges : Array[(Int32, Int32)],
+) -> Unit raise DngError {
+  for (a, b) in [(273, 279), (324, 325), (513, 514)] {
+    if !self.entries.contains(a) || !self.entries.contains(b) {
+      continue
+    }
+    let (_, n, _) = self.field(a, [3, 4])
+    guard n <= 1_000_000 - ranges.length() else {
+      raise Unsupported("too many preview blocks")
+    }
+    let offsets = self.ints(a, n)
+    let counts = self.ints(b, n)
+    for i, pos in offsets {
+      let size = counts[i]
+      if pos >= 8 && size > 0 && pos <= self.file.data.length() - size {
+        ranges.push((pos, pos + size))
+      }
+    }
+  }
+}
+
+///|
 // Choose by image role and resolution before looking at compression. A
 // decodable thumbnail must never stand in for a compressed main image.
 fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
@@ -233,6 +259,8 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
         best = dir
         area = w * h
       }
+    } else {
+      dir.reserve_preview(tables)
     }
     let children = [dir.next]
     if dir.entries.contains(330) {

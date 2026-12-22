@@ -105,7 +105,7 @@ function metadata(info, time) {
   text("cfa", info.bayer);
   text("version", info.version);
   text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
-    info.tile_height : info.strip_count + " 个条带");
+    info.tile_height : info.strip_count + " 个条带" + (info.recovered_strip_size ? " · 按整行修正长度" : ""));
   text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
   text("codec", j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform : "未压缩");

@@ -61,6 +61,8 @@ pub struct Sof3Info {
 /// in row-major order relative to the active area. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
+/// recovered_strip_size marks a complete 16-bit sensor ending at EOF
+/// whose single strip reports only the active columns.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
 #derive(Debug, ToJson)
 pub struct Metadata {
@@ -74,6 +76,7 @@ pub struct Metadata {
   bits : Int32
   compression : Int32
   first_sof3 : Sof3Info?
+  recovered_strip_size : Bool
   rows_per_strip : Int32
   strip_count : Int32
   tile_width : Int32
@@ -105,6 +108,7 @@ priv struct Storage {
   across : Int32
   offsets : Array[Int32]
   counts : Array[Int32]
+  recovered_strip_size : Bool
 }
 
 ///|

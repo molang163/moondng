@@ -103,6 +103,7 @@ pub struct Metadata {
   bits : Int32
   compression : Int32
   first_sof3 : Sof3Info?
+  recovered_strip_size : Bool
   rows_per_strip : Int32
   strip_count : Int32
   tile_width : Int32
