@@ -1,6 +1,8 @@
 # Changelog
 
-## Module 0.3.0 · RGB LinearRaw
+## 0.3.0 · RGB LinearRaw
+
+Published 2026-12-22 at 15:47 UTC · [Mooncakes 0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) · [Source](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158) · [Installation checks](docs/verification.md#mooncakes-030)
 
 [Camera RGB](https://github.com/molang163/moondng/pull/17) · [Profile gain](https://github.com/molang163/moondng/pull/18) · [JS storage and offline darkroom](https://github.com/molang163/moondng/pull/19)
 
@@ -78,7 +80,7 @@ See the [camera results](docs/verification.md) and [current scope](README.md#sco
 
 ## 0.1.0 · first working baseline
 
-[Mooncakes 0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) · [Source at the end of phase one](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6).
+[Mooncakes 0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) · [Source at the end of phase one](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6).
 
 ### Added
 
