@@ -16,8 +16,9 @@ from PIL import Image
 import tifffile
 
 from verify_raw import read_samples, sample_file, build_reference
+from test_cli import fixture
 from render_reference import (camera, camera_strip, correct_bayer, numbers, opcodes, repair,
-                              rgb_opcodes, srgb_encode)
+                              profile_gain_table_map, rgb_opcodes, srgb_encode)
 
 
 def natural(rgb):
@@ -203,12 +204,16 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
                 else:
                     points, rects = map(int, np.frombuffer(payload, ">u4", count=2, offset=4))
         lens_flags.extend(flags for op, flags, _ in opcodes(tags, 51009) if op == 9)
+        dims, lookup = profile_gain_table_map(root.tags, tags, tif.byteorder, width, height)
+        if lookup is not None:
+            _, unmapped = camera(root.tags)
         manual_gains = None
         if advanced:
-            manual_gains, manual_srgb = camera(root.tags, 4500, 17)
-        gains, to_srgb = camera(root.tags)
+            manual_gains, manual_srgb = camera(root.tags, 4500, 17, profile_gain=lookup)
+        gains, to_srgb = camera(root.tags, profile_gain=lookup)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
         expected = {
+            "profile_gain_dims": dims,
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
             "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
@@ -236,18 +241,22 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
     for name, value in expected.items():
         if info.get(name) != value or (name == "hue_sat_maps" and type(info[name]) is not int):
             raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
-    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced, ahd)
+    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced, ahd,
+                     bypass_gain=lookup is not None)
     worst = dict.fromkeys(outputs, 0.)
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
     for start in range(y0, y1, rows):
         end = min(start + rows, y1)
         images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1, ahd)
         rgb = images[0]
-        srgb = to_srgb(rgb * gains)
+        y, x = np.ogrid[start:end, x0:x1]
+        srgb = to_srgb(rgb * gains, x, y)
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
+        if lookup is not None:
+            stages["unmapped"] = unmapped(rgb * gains)
         if advanced:
-            stages["manual"] = manual_edits(manual_srgb(images[1]))
+            stages["manual"] = manual_edits(manual_srgb(images[1], x, y))
         if ahd:
             stages["ahd"] = images[-1]
         compare_strip(outputs, stages, worst, start, x0, y0)
@@ -276,6 +285,11 @@ def main():
         raise ValueError("no supported samples in samples.tsv")
     with tempfile.TemporaryDirectory() as build:
         reference = build_reference(Path(build))
+        # All real 52525 fixtures here are LinearRaw. Also cover the Bayer path.
+        gain = Path(build) / "gain.dng"
+        gain.write_bytes(fixture(profile_gain=True))
+        print("Synthetic Bayer + profile gain:", end=" ", flush=True)
+        verify(args.cli.resolve(), gain, Path(build), reference, advanced=True)
         for sample in samples:
             if args.sample and sample["id"] not in args.sample:
                 continue
