@@ -54,3 +54,11 @@ id	compression	expected	sha256	url
 970	7	lut	851f4d470d9bf18ef5429f40a257e2ce07a73c9329dfc0ee7e522c2f6a93d5bb	https://raw.pixls.us/getfile.php/970/nice/Blackmagic%20-%20URSA%204K%20-%2012bit%20%2816:9%29.dng
 1022	1	ok	95dc76a2f255e623acaa5149b320389f7da7c995da890c3e0d511c0ff681b2e1	https://raw.pixls.us/getfile.php/1022/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%2016bit%2016bit%20uncompressed%20%283:2%29.DNG
 1024	7	ok	3118116735d4f6dd01fd9d6a80ee9aac52a2c2debdc6dcd112bd5e3059044a55	https://raw.pixls.us/getfile.php/1024/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%2016bit%2016bit%20Lossless%20JPEG%20compression%20%283:2%29.DNG
+4264	7	rgb-lut	e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2	https://raw.pixls.us/getfile.php/4264/nice/Apple%20-%20iPhone%2012%20Pro%20-%208bit%20%284:3%29.DNG
+7104	7	rgb-lut	e53a7b2afd6f2e298ca9343c2e7411f321e4329ae0132c4f615aa22b72d09986	https://raw.pixls.us/getfile.php/7104/nice/Samsung%20-%20Galaxy%20S23%20Ultra%20-%204:3.dng
+1031	1	rgb	357e664b2a59da2bfa1e6d729be7314e5efdb4ea8610b9c4fa37546437540686	https://raw.pixls.us/getfile.php/1031/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20uncompressed%2C%20rgb%20%283:2%29.DNG
+1032	7	rgb	0608c9f277307b745530e61b589c465540611df22f9a1fe2d01237c5b2b4c13b	https://raw.pixls.us/getfile.php/1032/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossless%20JPEG%20compression%2C%20rgb%20%283:2%29.DNG
+1033	34892	lossy	b22f1e36331f679abb8b13e433b9bbde3988723adf10fee7aa0dda6381016a98	https://raw.pixls.us/getfile.php/1033/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossy%20JPEG%20compression%2C%20rgb%20%283:2%29.DNG
+6261	7	rgb	53e7f83a94c965495ba32d3ea6021ef08ed02244ce64d111d1329bbd01fd5581	https://raw.pixls.us/getfile.php/6261/nice/Samsung%20-%20Galaxy%20S22%20Ulra%20-%204:3.dng
+6728	7	rgb	5baeb5f0c4a125647df03b82c2d38b0f02784393bd39eff1a5b23d8f5308dc5e	https://raw.pixls.us/getfile.php/6728/nice/Samsung%20-%20Galaxy%20S21%20Ultra%20-%204:3.dng
+6734	7	rgb	873184113210f9c4f684ad1eccea587a973b2c4d4ca88036b6962a1f6ca513bb	https://raw.pixls.us/getfile.php/6734/nice/Samsung%20-%20Galaxy%20S23%20-%2016:9.dng

@@ -197,6 +197,7 @@ fn Ifd::lens(
   active : Rect,
   width : Int32,
   height : Int32,
+  planes~ : Int32 = 1,
 ) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
@@ -228,7 +229,10 @@ fn Ifd::lens(
       guard length >= 0 && length <= end - pos else {
         raise Invalid("invalid opcode length")
       }
-      if version <= 0x01070100U && tag == 51008 && (kind == 4 || kind == 5) {
+      if planes == 1 &&
+        version <= 0x01070100U &&
+        tag == 51008 &&
+        (kind == 4 || kind == 5) {
         // Support one repair pass. An optional opcode must not displace a
         // required one. Never merge separate lists into a single operation.
         if bad is None || (required && bad is Some(op) && !op.required) {
@@ -246,7 +250,7 @@ fn Ifd::lens(
         guard maps.length() < 32 && n <= 16 * 1024 * 1024 else {
           raise Unsupported("GainMap list too large")
         }
-        maps.push(be.gain_map(pos, length, required, 1))
+        maps.push(be.gain_map(pos, length, required, planes))
       } else if version <= 0x01070100U &&
         tag == 51022 &&
         kind == 1 &&

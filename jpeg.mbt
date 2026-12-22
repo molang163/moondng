@@ -42,6 +42,7 @@ fn Sof3::open(
   width : Int32,
   height : Int32,
   bits : Int32,
+  planes~ : Int32 = 1,
 ) -> Sof3 raise DngError {
   guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
     raise Invalid("JPEG segment outside file or too short")
@@ -67,7 +68,10 @@ fn Sof3::open(
   guard block.has_prefix(b"\xff\xd8") && block.has_suffix(b"\xff\xd9") else {
     raise Invalid("missing JPEG SOI or EOI")
   }
-  guard width > 0 && height > 0 && width <= 100_000_000 / height else {
+  guard width > 0 &&
+    height > 0 &&
+    width <= 100_000_000 / height &&
+    (planes == 1 || planes == 3) else {
     raise Invalid("invalid JPEG segment dimensions")
   }
   {
@@ -75,7 +79,7 @@ fn Sof3::open(
     pos: 2,
     cache: 0,
     remaining: 0,
-    samples: width * height,
+    samples: width * height * planes,
     precision: bits,
     columns: 0,
     ids: [],
@@ -379,6 +383,7 @@ fn Sof3::decode_scan(
   scan : JpegScan,
   out : FixedArray[UInt16],
   legacy : Bool,
+  rgb_overrange : Ref[Int32]?,
 ) -> Unit raise DngError {
   let step = self.ids.length()
   let stride = self.columns * step
@@ -423,9 +428,16 @@ fn Sof3::decode_scan(
           }
         }
         // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
-        let v = (prediction + self.difference(table, legacy)) & 0xffff
-        guard v < initial * 2 else {
-          raise Invalid("JPEG sample exceeds precision")
+        let sum = prediction + self.difference(table, legacy)
+        let v = sum & 0xffff
+        if v >= initial * 2 {
+          // Some LinearRaw encoders retain positive highlight headroom
+          // beyond the declared precision. Preserve and report such codes,
+          // but never reinterpret a negative residual sum as a highlight.
+          guard pt == 0 && sum == v && rgb_overrange is Some(count) else {
+            raise Invalid("JPEG sample exceeds precision")
+          }
+          count.val += 1
         }
         out[i] = (v << pt).to_uint16()
       }
@@ -443,8 +455,9 @@ fn check_sof3(
   width : Int32,
   height : Int32,
   bits : Int32,
+  planes~ : Int32 = 1,
 ) -> Sof3Info raise DngError {
-  let jpeg = Sof3::open(data, offset, count, width, height, bits)
+  let jpeg = Sof3::open(data, offset, count, width, height, bits, planes~)
   let first = jpeg.scan()
   {
     precision: jpeg.precision,
@@ -463,12 +476,23 @@ fn decode_sof3(
   height : Int32,
   bits : Int32,
   legacy : Bool,
+  planes~ : Int32 = 1,
+  rgb_overrange? : Ref[Int32],
 ) -> FixedArray[UInt16] raise DngError {
-  let jpeg = Sof3::open(data, offset, count, width, height, bits)
+  let jpeg = Sof3::open(data, offset, count, width, height, bits, planes~)
   let mut scan = jpeg.scan()
   let out : FixedArray[UInt16] = FixedArray::make(jpeg.samples, 0)
   while true {
-    jpeg.decode_scan(scan, out, legacy)
+    jpeg.decode_scan(
+      scan,
+      out,
+      legacy,
+      if planes == 3 {
+        rgb_overrange
+      } else {
+        None
+      },
+    )
     if jpeg.scanned == (1 << jpeg.ids.length()) - 1 {
       break
     }

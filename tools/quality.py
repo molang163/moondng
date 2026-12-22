@@ -12,17 +12,11 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import tifffile
 
-from verify_raw import sample_file
+from verify_raw import read_samples, sample_file
 from render_reference import numbers
 from verify_render import read_ppm16
 
-# CC0 1.0, https://raw.pixls.us/json/getrepository.php (2026-12-22).
-# Separate from the Bayer camera list because the input has three planes.
-REFERENCE = dict(
-    id="1031",
-    url="https://raw.pixls.us/getfile.php/1031/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20uncompressed%2C%20rgb%20%283:2%29.DNG",
-    sha256="357e664b2a59da2bfa1e6d729be7314e5efdb4ea8610b9c4fa37546437540686",
-)
+REFERENCE = next(s for s in read_samples() if s["id"] == "1031")
 
 
 def load_reference(path):

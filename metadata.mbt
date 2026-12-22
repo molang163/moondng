@@ -42,7 +42,8 @@ fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
 fn Ifd::levels(
   self : Ifd,
   bits : Int32,
-) -> (Array[Double], Double) raise DngError {
+  planes : Int32,
+) -> (Array[Double], Array[Double]) raise DngError {
   if self.entries.contains(50715) || self.entries.contains(50716) {
     raise Unsupported("per-column or per-row black level deltas")
   }
@@ -59,17 +60,25 @@ fn Ifd::levels(
   }
   let base = self.numbers(
     50714,
-    rows * cols,
+    rows * cols * planes,
     [3, 4, 5],
-    default=Array::make(rows * cols, 0.0),
+    default=Array::make(rows * cols * planes, 0.0),
   )
-  let white = self.numbers(50717, 1, [3, 4], default=[
-      ((1 << bits) - 1).to_double(),
-    ])[0]
-  guard white <= 65535.0 && base.all(v => v < white) else {
-    raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
+  let white = self.numbers(
+    50717,
+    planes,
+    [3, 4],
+    default=Array::make(planes, ((1 << bits) - 1).to_double()),
+  )
+  for i, v in base {
+    guard white[i % planes] <= 65535.0 && v < white[i % planes] else {
+      raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
+    }
   }
-  let black = Array::makei(4, i => base[i / 2 % rows * cols + i % cols])
+  let black = Array::makei(4 * planes, i => {
+    let cell = i / planes
+    base[(cell / 2 % rows * cols + cell % cols) * planes + i % planes]
+  })
   (black, white)
 }
 
@@ -222,8 +231,8 @@ fn Storage::stored_rows(
 }
 
 ///|
-fn Storage::row_bytes(self : Storage, bits : Int32) -> Int32 {
-  (self.width * bits + 7) / 8
+fn Storage::row_bytes(self : Storage, bits : Int32, planes : Int32) -> Int32 {
+  (self.width * planes * bits + 7) / 8
 }
 
 ///|
@@ -235,6 +244,7 @@ fn Ifd::layout(
   compression : Int32,
   active : Rect,
   tables : Array[(Int32, Int32)],
+  planes : Int32,
 ) -> (Storage, Sof3Info?) raise DngError {
   guard self.scalar(50975, default=1) == 1 else {
     raise Unsupported("non-unit RowInterleaveFactor")
@@ -274,7 +284,8 @@ fn Ifd::layout(
   // Some cameras count only active columns despite storing the complete
   // sensor. Accept this exact mismatch only when the offset and EOF also
   // prove the full stride. Check the *entire* span against all IFDs below.
-  let recovered_strip_size = !tiled &&
+  let recovered_strip_size = planes == 1 &&
+    !tiled &&
     n == 1 &&
     compression == 1 &&
     bits == 16 &&
@@ -296,7 +307,7 @@ fn Ifd::layout(
     recovered_strip_size,
   }
   let kind = if tiled { "tile" } else { "strip" }
-  let stride = layout.row_bytes(bits)
+  let stride = layout.row_bytes(bits, planes)
   // Preserve scan order for decoding, even when stored out of order.
   let physical = Array::makei(n, i => i)
   if !offsets.is_sorted() {
@@ -339,6 +350,7 @@ fn Ifd::layout(
         w,
         layout.stored_rows(i, height),
         bits,
+        planes~,
       )
       if i == 0 {
         first = Some(header)
@@ -353,18 +365,31 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (root, raw, tables) = raw_ifds(data)
   let width = raw.scalar(256)
   let height = raw.scalar(257)
+  let linear = raw.scalar(262) == 34892
+  let planes = if linear { 3 } else { 1 }
   let compression = raw.scalar(259, default=1)
   guard compression == 1 || compression == 7 else {
+    let kind = if linear { "LinearRaw" } else { "CFA" }
     raise Unsupported(
-      "compression \{compression} in \{width}x\{height} CFA image",
+      "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  let bits = raw.scalar(258)
+  guard raw.scalar(277, default=1) == planes else {
+    raise Unsupported(
+      "expected one Bayer or three interleaved LinearRaw samples",
+    )
+  }
+  let depths = raw.ints(258, planes)
+  let bits = depths[0]
+  guard depths.all(d => d == bits) else {
+    raise Unsupported("unequal channel depths")
+  }
   guard bits >= 8 && bits <= 16 else {
     raise Unsupported("BitsPerSample \{bits}, expected 8 to 16")
   }
-  guard raw.scalar(277, default=1) == 1 && raw.scalar(339, default=1) == 1 else {
-    raise Unsupported("expected one unsigned integer sample per pixel")
+  guard !raw.entries.contains(339) ||
+    raw.ints(339, planes).all(kind => kind == 1) else {
+    raise Unsupported("expected unsigned integer samples")
   }
   guard raw.scalar(266, default=1) == 1 &&
     raw.scalar(317, default=1) == 1 &&
@@ -380,14 +405,14 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   guard orientation >= 1 && orientation <= 8 else {
     raise Invalid("invalid Orientation")
   }
-  let bayer = raw.bayer()
-  let (black, white) = raw.levels(bits)
+  let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
+  let (black, white_levels) = raw.levels(bits, planes)
   let (active, crop) = raw.geometry(width, height)
   let table = raw.linearization()
-  let lens = raw.lens(active, width, height)
+  let lens = raw.lens(active, width, height, planes~)
   let hue_sat = root.hue_sat_maps()
   let (layout, first_sof3) = raw.layout(
-    width, height, bits, compression, active, tables,
+    width, height, bits, compression, active, tables, planes,
   )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
@@ -434,9 +459,11 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     (lens.bad is Some(b) && b.required) ||
     lens.maps.any(m => m.required) ||
     lens.rgb.any(op => op.required()),
+    samples_per_pixel: planes,
     bayer,
     black,
-    white,
+    white: white_levels[0],
+    white_levels,
     active,
     crop,
     orientation,

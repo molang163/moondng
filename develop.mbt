@@ -18,6 +18,7 @@ priv enum Reconstruction {
   Average(Mosaic)
   Filter(Mosaic)
   Adaptive(Ahd)
+  FullColor(LinearSource)
 }
 
 ///|
@@ -57,11 +58,13 @@ fn Reconstruction::pixel(
     Average(p) => p.interpolate(x, y)
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
+    FullColor(p) => p.pixel(x, y)
   }
 }
 
 ///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
+/// LinearRaw uses unbalanced RGB for Sensor and Demosaic, without interpolation.
 /// Only SRGB applies the camera matrix, HueSatMap and BaselineExposure.
 #derive(Eq, Debug)
 pub(all) enum Stage {
@@ -385,17 +388,29 @@ pub fn RawImage::develop(
     )
   }
   let gains = output.gains
-  let plane = self.linearize(gains~, lens~)
-  if highlights && stage == SRGB {
-    let shot = if (temperature is None && tint == 0.0 && !single) ||
-      (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
-      gains
-    } else {
-      color_transform(meta.camera).gains
+  let (source, recovered) = if meta.bayer == NoCFA {
+    guard algorithm == Bilinear && !highlights else {
+      raise InvalidOption(
+        "Malvar, AHD and green highlight recovery require a Bayer mosaic",
+      )
     }
-    self.recover_green(plane, gains, shot)
+    (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+  } else {
+    let plane = self.linearize(gains~, lens~)
+    let recovered = if highlights && stage == SRGB {
+      let shot = if (temperature is None && tint == 0.0 && !single) ||
+        (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+        gains
+      } else {
+        color_transform(meta.camera).gains
+      }
+      self.recover_green(plane, gains, shot)
+      Some(plane)
+    } else {
+      None
+    }
+    (Reconstruction::new(plane, stage, algorithm), recovered)
   }
-  let source = Reconstruction::new(plane, stage, algorithm)
   let warp = if stage != Sensor &&
     self.lens.warp is Some(op) &&
     (op.required || lens) {
@@ -418,13 +433,15 @@ pub fn RawImage::develop(
   }
   let rows = if warp is Some(op) &&
     (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
-    Some(WarpRows::new(op, plane.width, plane.height))
+    Some(WarpRows::new(op, meta.active.width, meta.active.height))
   } else {
     None
   }
-  let restore_green = highlights &&
-    stage == SRGB &&
-    (warp is Some(_) || !after.is_empty())
+  let restore_green = if warp is Some(_) || !after.is_empty() {
+    recovered
+  } else {
+    None
+  }
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -463,8 +480,8 @@ pub fn RawImage::develop(
           after,
           source_x,
           source_y,
-          plane.width,
-          plane.height,
+          meta.active.width,
+          meta.active.height,
           gains,
           r,
           g,
@@ -474,7 +491,7 @@ pub fn RawImage::develop(
         (r, g, b)
       }
       // Fuse the optional estimate only after the final DNG opcode.
-      let g = if restore_green && g == 1.0 {
+      let g = if g == 1.0 && restore_green is Some(plane) {
         g.max(plane.highlight_green(source_x, source_y, warp))
       } else {
         g

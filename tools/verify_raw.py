@@ -74,10 +74,11 @@ def build_reference(folder):
 def check_raw(cli, reference, source, sample, output):
     expected = sample["expected"]
     if expected == "lossy":
+        reason = "SOF3" if sample["compression"] == "7" else "compression " + sample["compression"]
         for command in (["info", source], ["raw", source, output],
                         ["develop", source, output.with_suffix(".png")]):
             result = subprocess.run([cli, *command], capture_output=True, text=True)
-            if result.returncode != 1 or "SOF3" not in result.stderr:
+            if result.returncode != 1 or reason not in result.stderr:
                 raise ValueError(f"{command[0]}: expected unsupported JPEG error, "
                                  f"exit={result.returncode}: {result.stderr}")
             if result.stdout or (len(command) > 2 and command[2].exists()):
@@ -86,8 +87,11 @@ def check_raw(cli, reference, source, sample, output):
         return 0
     info = json.loads(subprocess.check_output([cli, "info", source]))
     has_lut = info["linearization_entries"] > 0
-    if str(info["compression"]) != sample["compression"] or expected != ("lut" if has_lut else "ok"):
-        raise ValueError(f"unexpected compression or linearization table for {source.name}")
+    rgb = info["samples_per_pixel"] == 3
+    kind = ("rgb-lut" if has_lut else "rgb") if rgb else ("lut" if has_lut else "ok")
+    if (str(info["compression"]) != sample["compression"] or expected != kind or
+            info["samples_per_pixel"] not in (1, 3) or rgb != (info["bayer"] == "NoCFA")):
+        raise ValueError(f"unexpected compression, layout or linearization table for {source.name}")
     for expand in ([False, True] if has_lut else [False]):
         options = ["--linearized"] if expand else []
         subprocess.run([cli, "raw", source, output, *options], check=True)
@@ -95,7 +99,7 @@ def check_raw(cli, reference, source, sample, output):
         if subprocess.run([reference, source, output, *mode]).returncode:
             raise ValueError(f"LibRaw comparison failed for {source.name}")
         output.unlink()
-    return info["width"] * info["height"]
+    return info["width"] * info["height"] * info["samples_per_pixel"]
 
 
 def main():
@@ -126,7 +130,8 @@ def main():
                 positives += n > 0
                 total += n
         if args.cli:
-            print(f"{positives} Bayer DNGs, {total:,} stored samples, "
+            rgb = sum(s["expected"] in ("rgb", "rgb-lut") for s in samples)
+            print(f"{positives - rgb} Bayer + {rgb} LinearRaw DNGs, {total:,} stored samples, "
                   f"{len(samples) - positives} expected rejections")
 
 

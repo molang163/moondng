@@ -28,6 +28,9 @@ pub fn RawImage::linearize(
     raise InvalidOption("expected three positive finite white balance gains")
   }
   let meta = self.meta
+  guard meta.bayer != NoCFA else {
+    raise InvalidOption("LinearRaw has no Bayer mosaic")
+  }
   let black = meta.black
   guard black.length() == 4 && black.all(v => v >= 0.0 && v < meta.white) else {
     raise Invalid("invalid 2x2 black levels")

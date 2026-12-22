@@ -56,7 +56,7 @@ function lock() {
 
 function settings() {
   return {
-    stage: stages.findIndex(button => button.checked),
+    stage: stages.findIndex(button => button.checked), linearRaw: meta?.samples_per_pixel === 3,
     algorithm: methods.findIndex(button => button.checked),
     exposure: +el("ev").value, brightness: +el("brightness").value,
     saturation: +el("saturation").value, tint: +el("tint").value,
@@ -74,10 +74,10 @@ function updateLabels(o) {
   text("temperatureValue", o.temperature ? o.temperature + " K" :
     rendered?.profile ? "约 " + Math.round(rendered.profile.temperature) + " K" : "拍摄时");
   text("tintValue", signed(o.tint));
-  text("methodHint", !o.stage ? "单色采样" : ["邻域平均", "5 × 5 梯度修正", "自适应方向"][o.algorithm]);
+  text("methodHint", o.linearRaw ? "LinearRaw" : !o.stage ? "单色采样" : ["邻域平均", "5 × 5 梯度修正", "自适应方向"][o.algorithm]);
   text("description", [
     "按黑白电平归一化，每个位置显示一个感光点的亮度。",
-    "补齐三色通道，保留相机色调，未应用白平衡。",
+    o.linearRaw ? "逐通道校正电平，保留未经白平衡的相机 RGB。" : "补齐三色通道，保留相机色调，未应用白平衡。",
     "白平衡后的相机 RGB，尚未转换到 sRGB。",
     "按相机标定转换到 sRGB，并应用相机基准曝光。",
   ][o.stage] + (o.tone === 2 ? " 预览加 sRGB 曲线，导出保留线性值。" : ""));
@@ -111,14 +111,23 @@ function metadata(info, time) {
   const j = info.first_sof3;
   text("model", info.model.trim() || info.make.trim() || "未知机型");
   text("sensor", dims(info));
-  text("cfa", info.bayer);
+  const rgb = info.samples_per_pixel === 3;
+  text("cfa", rgb ? "LinearRaw · RGB" : info.bayer);
+  stages[0].parentElement.hidden = rgb;
+  stages[1].nextElementSibling.textContent = rgb ? "相机 RGB" : "去马赛克";
+  stages[1].parentElement.title = rgb ? "直接读取三通道相机数据 (1 / 2)" : "重建相机三色通道 (2)";
+  text("methodTitle", rgb ? "三通道原片" : "去马赛克算法");
+  el("methods").hidden = el("highlights").parentElement.hidden = rgb;
+  text("rawLabel", rgb ? "导出 RGB 原码" : "导出传感器 RAW");
+  text("rawHint", rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" : "");
   text("version", info.version);
   text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
     info.tile_height : info.strip_count + " 个条带" + (info.recovered_strip_size ? " · 按整行修正长度" : ""));
   text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
   text("codec", j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
-    " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform : "未压缩");
-  text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + info.white);
+    " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
+    (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
+  text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + [...new Set(info.white_levels)].join(", "));
   text("lut", info.linearization_entries ? info.linearization_entries + " 项" : "无");
   text("active", area(info.active));
   text("crop", area(info.crop));
@@ -129,7 +138,7 @@ function metadata(info, time) {
   if (info.bad_pixel_constant != null) corrections.push("坏点修复");
   if (info.bad_point_count) corrections.push(info.bad_point_count + " 个坏点");
   if (info.bad_rect_count) corrections.push(info.bad_rect_count + " 个坏点区域");
-  if (info.gain_map_count) corrections.push(info.gain_map_count + " 张 Bayer 增益图");
+  if (info.gain_map_count) corrections.push(info.gain_map_count + (rgb ? " 张线性增益图" : " 张 Bayer 增益图"));
   if (info.rgb_gain_map_count) corrections.push(info.rgb_gain_map_count + " 张 RGB 增益图");
   if (info.vignette_count) corrections.push("暗角补偿");
   if (info.warp_planes) corrections.push(info.warp_planes + " 通道径向畸变");
@@ -264,7 +273,7 @@ function receive({data}) {
     if (!ready || error || data.revision !== revision) return;
     const s = data.site;
     const reading = document.createElement("span");
-    reading.textContent = " · " + "RGB"[s.channel] + " · 原值 " + s.value;
+    reading.textContent = s.rgb ? " · RGB " + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + " · 原值 " + s.value;
     el("point").replaceChildren("传感器 (" + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
     if (!ready || data.revision !== revision || exporting) return;
@@ -459,7 +468,7 @@ window.onkeydown = event => {
   if (key === "o") el("open").click();
   if (key === "?") el("about").click();
   if (!meta || exporting || event.target.tagName === "SELECT") return;
-  if (/^[1-4]$/.test(key)) stages[+key - 1].click();
+  if (/^[1-4]$/.test(key)) stages[key === "1" && meta.samples_per_pixel === 3 ? 1 : +key - 1].click();
   if (key === "r") el("reset").click();
   if (key === "z") el("zoom").click();
   if (key === "c") el("compare").click();
