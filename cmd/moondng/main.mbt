@@ -13,7 +13,7 @@ let help =
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
-  #|  --lens on|off   Apply optional lens corrections (default on)
+  #|  --lens on|off   Apply optional DNG corrections (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)

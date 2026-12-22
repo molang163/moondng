@@ -143,3 +143,61 @@ test "malformed grids, wrong stage, unknown versions and corrupt vignette fail" 
     is Invalid(_),
   )
 }
+
+///|
+test "bad-pixel repair uses the original CFA parity, masked neighbors and the pre-table domain" {
+  let code = one_opcode(4, b"\x00\x00\x00\x00\x00\x00\x00\x02")
+  let raw = decode(
+    container_fixture(extra={
+      51008: (7, code),
+      50712: (3, [0, 1, 4, 9, 16, 25, 36, 49, 64, 81, 100]),
+      50714: (3, [0, 0]),
+      50717: (3, [100]),
+    }),
+  )
+  for i in 0..<raw.samples.length() {
+    raw.samples[i] = 9
+  }
+  // Sensor (2,2). Only the same-phase even sites should contribute.
+  for i in [0, 2, 4, 12, 14, 16, 24, 26, 28] {
+    raw.samples[i] = 0
+  }
+  for i in [0, 2, 4] {
+    raw.samples[i] = 2
+  }
+  for i in [24, 26, 28] {
+    raw.samples[i] = 6
+  }
+  let m = raw.linearize(lens=false)
+  assert_eq(m.values[6], 0.16)
+  assert_eq(raw.samples[14].to_int(), 0)
+  assert_eq(raw.meta.bad_pixel_constant, Some(0))
+  assert_true(raw.meta.lens_required)
+}
+
+///|
+test "bad-pixel repair searches beyond adjacent defects and honors optional flags" {
+  let code = one_opcode(4, Bytes::make(8, 0), optional=true)
+  let raw = decode(
+    container_fixture(extra={
+      51008: (7, code),
+      50714: (3, [0, 0]),
+      50717: (3, [100]),
+    }),
+  )
+  raw.samples[11] = 80
+  assert_eq(raw.linearize().values[0], 0.8)
+  assert_eq(raw.linearize(lens=false).values[0], 0.0)
+  let broken = decode(
+    container_fixture(extra={ 51008: (7, one_opcode(4, Bytes::make(8, 0))) }),
+  )
+  assert_true(
+    (Ok(broken.linearize()) catch { e => Err(e) }) is Err(Unsupported(_)),
+  )
+  assert_true(
+    container_error(
+      container_fixture(extra={ 51008: (7, one_opcode(4, Bytes::make(7, 0))) }),
+    )
+    is Invalid(_),
+  )
+}

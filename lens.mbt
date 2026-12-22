@@ -5,8 +5,57 @@
 // DNG 1.7.1, ch. 7. The Bayer plane receives OpcodeList2 after normalization.
 // OpcodeList3 operates on reconstructed RGB, still in ActiveArea coordinates.
 priv struct Lens {
+  bad : BadPixels?
   maps : Array[GainMap]
   radial : Array[Vignette]
+}
+
+///|
+priv struct BadPixels {
+  marker : Int32
+  required : Bool
+}
+
+///|
+// OpcodeList1 precedes LinearizationTable. Always read the untouched plane
+// so adjacent defects cannot inherit values repaired earlier in scan order.
+// Search matching Bayer sites, including the same of the two green phases.
+fn RawImage::repair(
+  self : RawImage,
+  x : Int32,
+  y : Int32,
+  bad : BadPixels,
+) -> UInt16 raise DngError {
+  let w = self.meta.width
+  let h = self.meta.height
+  for radius = 2; radius <= 8; radius = radius + 2 {
+    let mut sum = 0
+    let mut count = 0
+    for dy = -radius; dy <= radius; dy = dy + 2 {
+      let row = y + dy
+      if row < 0 || row >= h {
+        continue
+      }
+      for dx = -radius; dx <= radius; dx = dx + 2 {
+        let col = x + dx
+        if col < 0 || col >= w || (dx.abs() != radius && dy.abs() != radius) {
+          continue
+        }
+        let v = self.samples[row * w + col].to_int()
+        if v != bad.marker {
+          sum += v
+          count += 1
+        }
+      }
+    }
+    if count > 0 {
+      return ((sum + count / 2) / count).to_uint16()
+    }
+  }
+  if bad.required {
+    raise Unsupported("no valid same-phase neighbor for bad pixel")
+  }
+  bad.marker.to_uint16()
 }
 
 ///|
@@ -154,6 +203,7 @@ fn Tiff::vignette(
 ///|
 fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
+  let mut bad : BadPixels? = None
   let maps = []
   let radial = []
   for tag in [51008, 51009, 51022] {
@@ -180,7 +230,17 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
       guard length >= 0 && length <= end - pos else {
         raise Invalid("invalid opcode length")
       }
-      if version <= 0x01070100U && tag == 51009 && kind == 9 {
+      if version <= 0x01070100U && tag == 51008 && kind == 4 && bad is None {
+        guard length == 8 else {
+          raise Invalid("invalid FixBadPixelsConstant size")
+        }
+        let marker = be.word(pos)
+        let phase = be.word(pos + 4)
+        guard marker >= 0 && marker <= 65535 && phase >= 0 && phase <= 3 else {
+          raise Invalid("invalid FixBadPixelsConstant parameters")
+        }
+        bad = Some({ marker, required, })
+      } else if version <= 0x01070100U && tag == 51009 && kind == 9 {
         guard maps.length() < 32 && n <= 16 * 1024 * 1024 else {
           raise Unsupported("GainMap list too large")
         }
@@ -197,7 +257,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
     }
     guard pos == end else { raise Invalid("invalid opcode list length") }
   }
-  { maps, radial, }
+  { bad, maps, radial, }
 }
 
 ///|

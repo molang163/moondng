@@ -66,6 +66,7 @@ pub struct Metadata {
   tile_height : Int32
   tile_count : Int32
   linearization_entries : Int32
+  bad_pixel_constant : Int32?
   gain_map_count : Int32
   vignette_count : Int32
   lens_required : Bool

@@ -29,3 +29,5 @@ id	compression	expected	sha256	url
 3496	7	ok	78c7bec867f3f739d43df6f027fad36ead73502d062570ce6ca14f59cdc4a0dd	https://raw.pixls.us/getfile.php/3496/nice/Google%20-%20Pixel%203a%20-%2016bit%20%284:3%29.dng
 5961	7	ok	3a859e917a91698a3e15ce3b3721a48a1fb1296873e0697d3bf7c2793297200d	https://raw.pixls.us/getfile.php/5961/nice/Google%20-%20Pixel%206%20Pro%20-%2016bit%20%284:3%29.dng
 6168	7	ok	6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6	https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20%284:3%29.dng
+1268	1	ok	d48279b03bf47552e68dc8cf4cac8014ec3110de183ee0fbb5116d6a81963ec1	https://raw.pixls.us/getfile.php/1268/nice/Canon%20-%20PowerShot%20D10%20-%2012bit%2012bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG
+1272	1	ok	15acc0208610b7b78d2a8ae4da09db94d71ec2bbb7e36dc5a440c9295cda2975	https://raw.pixls.us/getfile.php/1272/nice/Canon%20-%20Canon%20PowerShot%20A540%20-%2010bit%2010bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG

@@ -371,9 +371,11 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     tile_height,
     tile_count,
     linearization_entries: table.length(),
+    bad_pixel_constant: lens.bad.map(b => b.marker),
     gain_map_count: lens.maps.length(),
     vignette_count: lens.radial.length(),
-    lens_required: lens.maps.any(m => m.required) ||
+    lens_required: (lens.bad is Some(b) && b.required) ||
+    lens.maps.any(m => m.required) ||
     lens.radial.any(r => r.required),
     bayer,
     black,

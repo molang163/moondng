@@ -126,6 +126,35 @@ def opcodes(tags, tag):
             pos += size
 
 
+def repair(stored, tags, bounds):
+    top, left, bottom, right = bounds
+    active = stored[top:bottom, left:right]
+    for op, flags, payload in opcodes(tags, 51008):
+        if op != 4:
+            if not flags & 1:
+                raise ValueError(f"unhandled mandatory pre-table opcode {op}")
+            continue
+        marker, _ = unpack_from(">II", payload)
+        ys, xs = np.nonzero(active == marker)
+        if not ys.size:
+            continue
+        padded = np.pad(stored, 8, constant_values=marker)
+        active = active.copy()
+        for step in [2, 4, 6, 8]:
+            offsets = np.arange(-step, step + 1, 2)
+            y = (ys + top + 8)[:, None, None] + offsets[:, None]
+            x = (xs + left + 8)[:, None, None] + offsets
+            values = np.ma.masked_equal(padded[y, x], marker).mean(axis=(1, 2))
+            good = ~np.ma.getmaskarray(values)
+            active[ys[good], xs[good]] = np.floor(values[good] + .5)
+            ys, xs = ys[~good], xs[~good]
+            if not ys.size:
+                break
+        if ys.size and not flags & 1:
+            raise ValueError("no good sites for required pixel repair")
+    return active
+
+
 def correct_bayer(signal, tags):
     height, width = signal.shape
     for op, flags, payload in opcodes(tags, 51009):

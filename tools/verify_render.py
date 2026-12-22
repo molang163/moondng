@@ -16,7 +16,7 @@ from PIL import Image
 import tifffile
 
 from verify_raw import read_samples, sample_file, build_reference
-from render_reference import bilinear, camera, correct_bayer, malvar, numbers, opcodes, shading
+from render_reference import bilinear, camera, correct_bayer, malvar, numbers, opcodes, repair, shading
 
 
 def natural(rgb):
@@ -106,7 +106,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             stored = np.frombuffer(data, dtype=np.uint16).reshape(raw.shape)
         else:
             stored = raw.asarray()
-        active = stored[top:bottom, left:right]
+        active = repair(stored, tags, (top, left, bottom, right))
         table = tags.valueof("LinearizationTable")
         if table is not None:
             active = np.take(np.asarray(table, dtype=np.uint16), active, mode="clip")
