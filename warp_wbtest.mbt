@@ -67,7 +67,7 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
   let cache = WarpRows::new(op, width, height)
   assert_true(cache.rows.length() < height)
   for y in 0..<height {
-    cache.prepare(source, y)
+    cache.prepare(source, y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
       let (u, v) = op.position(x, y, 0)
       let value = cache.sample(x, y, 2)
@@ -114,5 +114,39 @@ test "warp rejects impossible sizes and cannot silently omit unsupported require
       51022: (7, one_opcode(1, payload, optional=true)),
     })
     assert_eq(inspect_dng(data).warp_planes, 0)
+  }
+}
+
+///|
+test "List3 preserves vignette and warp order including skipped optional operations" {
+  let buf = @buffer.Buffer()
+  for v in [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] {
+    buf.write_double_be(v)
+  }
+  let shade = one_opcode(3, buf.to_bytes())
+  let warp = one_opcode(1, warp_payload([0.5]), optional=true)
+  for warp_first in [true, false] {
+    let (a, b) = if warp_first { (warp, shade) } else { (shade, warp) }
+    let code = a + b[4:].to_owned()
+    code[3] = 2
+    let raw = decode(
+      container_fixture(extra={
+        50714: (3, [0, 0]),
+        50717: (3, [100]),
+        51022: (7, code),
+      }),
+    )
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = 25
+    }
+    // At output (2,2), source (1,1), gain is 1+8/25 after
+    // resampling or 1+2/25 before. Sensor diagnostics bypass both.
+    let result = raw.develop(stage=Demosaic, tone=Linear)
+    assert_eq(result.pixels[12].to_int(), if warp_first { 84 } else { 69 })
+    assert_eq(
+      raw.develop(stage=Demosaic, tone=Linear, lens=false).pixels[12].to_int(),
+      84,
+    )
+    assert_eq(raw.develop(stage=Sensor, tone=Linear).pixels[12].to_int(), 64)
   }
 }

@@ -140,6 +140,8 @@ fn WarpRows::prepare(
   self : WarpRows,
   source : Reconstruction,
   y : Int32,
+  before : Array[RgbCorrection],
+  gains : Array[Double],
 ) -> Unit {
   let cy = self.op.center.cy
   let dy = y.to_double() - cy
@@ -154,6 +156,11 @@ fn WarpRows::prepare(
     let dst = self.rows[row % self.rows.length()]
     for x in 0..<self.width {
       let (r, g, b) = source.pixel(x, row)
+      let (r, g, b) = if !before.is_empty() {
+        correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
+      } else {
+        (r, g, b)
+      }
       dst[3 * x] = r
       dst[3 * x + 1] = g
       dst[3 * x + 2] = b

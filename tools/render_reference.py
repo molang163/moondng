@@ -268,12 +268,13 @@ def rgb_opcodes(tags):
     effects = []
     accepted = []
     for op, flags, payload in opcodes(tags, 51022):
-        if op == 1 and warp is None and not effects:
+        if op == 1 and warp is None:
             n, = unpack_from(">I", payload)
             coeff = np.frombuffer(payload, ">f8", count=n*6, offset=4).reshape(n, 6)
             if n in (1, 3) and not coeff[:, 4:].any():
                 warp = (coeff[:, :4], *unpack_from(">2d", payload, 4 + 48*n))
                 accepted.append(flags)
+                effects.append((op, payload))
                 continue
         if op in (3, 9):
             effects.append((op, payload))
@@ -391,16 +392,19 @@ def camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1):
 
     result = []
     for image, limits in images:
-        if warp is not None:
-            # Preserve signed Malvar estimates up to the first opcode.
-            image = np.stack([resample(image[..., i], sy-top, sx-left)
-                              for i, (sy, sx) in enumerate(coords)], axis=-1)
-            np.clip(image, 0, limits, out=image)
+        row, col = top, left
+        y, x = np.ogrid[top:bottom, left:right]
         for op, payload in effects:
-            if op == 3:
-                image *= shading(payload, yi, xi, height, width)
+            if op == 1:
+                image = np.stack([resample(image[..., i], sy-top, sx-left)
+                                  for i, (sy, sx) in enumerate(coords)], axis=-1)
+                np.clip(image, 0, limits, out=image)
+                row, col = start, x0
+                y, x = yi, xi
+            elif op == 3:
+                image *= shading(payload, y, x, height, width)
                 np.clip(image, 0, limits, out=image)
             else:
-                gain_map(image, payload, signal.shape, start, x0, limits)
+                gain_map(image, payload, signal.shape, row, col, limits)
         result.append(image)
     return result

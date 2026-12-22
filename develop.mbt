@@ -391,12 +391,25 @@ pub fn RawImage::develop(
   } else {
     None
   }
-  let rows = if warp is Some(op) && (op.low != 1.0 || op.high != 1.0) {
+  let before = []
+  let after = []
+  if stage != Sensor {
+    for i, op in self.lens.rgb {
+      if lens || op.required() {
+        if warp is Some(_) && i < self.lens.warp_at {
+          before.push(op)
+        } else {
+          after.push(op)
+        }
+      }
+    }
+  }
+  let rows = if warp is Some(op) &&
+    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
     Some(WarpRows::new(op, plane.width, plane.height))
   } else {
     None
   }
-  let corrections = self.lens.rgb.filter(op => op.required() || lens)
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -409,7 +422,7 @@ pub fn RawImage::develop(
   for y in 0..<crop.height {
     let source_y = start_y + y
     if rows is Some(cache) {
-      cache.prepare(source, source_y)
+      cache.prepare(source, source_y, before, gains)
     } else {
       source.prepare(source_y)
     }
@@ -434,38 +447,18 @@ pub fn RawImage::develop(
       } else {
         (r, g, b)
       }
-      let (r, g, b) = if !corrections.is_empty() && stage != Sensor {
-        // OpcodeList3 operates before the camera matrix. Balance was
-        // premultiplied, so 1 in each camera channel corresponds to its gain.
-        let mut r = r
-        let mut g = g
-        let mut b = b
-        for op in corrections {
-          match op {
-            Radial(v) => {
-              let scale = v.gain(source_x, source_y)
-              r = (r * scale).clamp(min=0.0, max=gains[0])
-              g = (g * scale).clamp(min=0.0, max=gains[1])
-              b = (b * scale).clamp(min=0.0, max=gains[2])
-            }
-            Multiply(m) => {
-              let (rr, gg, bb) = m.apply_rgb(
-                source_x,
-                source_y,
-                plane.width,
-                plane.height,
-                r,
-                g,
-                b,
-                gains,
-              )
-              r = rr
-              g = gg
-              b = bb
-            }
-          }
-        }
-        (r, g, b)
+      let (r, g, b) = if !after.is_empty() {
+        correct_rgb(
+          after,
+          source_x,
+          source_y,
+          plane.width,
+          plane.height,
+          gains,
+          r,
+          g,
+          b,
+        )
       } else {
         (r, g, b)
       }

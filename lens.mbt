@@ -8,6 +8,7 @@ priv struct Lens {
   bad : BadPixels?
   maps : Array[GainMap]
   warp : Warp?
+  warp_at : Int32
   rgb : Array[RgbCorrection]
 }
 
@@ -244,6 +245,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
   let mut bad : BadPixels? = None
   let maps = []
   let mut warp : Warp? = None
+  let mut warp_at = 0
   let rgb : Array[RgbCorrection] = []
   for tag in [51008, 51009, 51022] {
     if !self.entries.contains(tag) {
@@ -287,9 +289,9 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
       } else if version <= 0x01070100U &&
         tag == 51022 &&
         kind == 1 &&
-        warp is None &&
-        rgb.is_empty() {
+        warp is None {
         warp = be.warp(pos, length, active, required)
+        warp_at = rgb.length()
       } else if version <= 0x01070100U &&
         tag == 51022 &&
         (kind == 3 || kind == 9) {
@@ -308,7 +310,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
     }
     guard pos == end else { raise Invalid("invalid opcode list length") }
   }
-  { bad, maps, warp, rgb, }
+  { bad, maps, warp, warp_at, rgb, }
 }
 
 ///|
@@ -425,4 +427,42 @@ fn GainMap::apply_rgb(
     (value * scale).clamp(min=0.0, max=gains[c])
   }
   (correct(r, 0), correct(g, 1), correct(b, 2))
+}
+
+///|
+// Evaluate pointwise operations on the side of the warp where they
+// occur in the file. DNG requires clipping after each operation.
+fn correct_rgb(
+  corrections : Array[RgbCorrection],
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  gains : Array[Double],
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  // OpcodeList3 operates before the camera matrix. Balance was
+  // premultiplied, so 1 in each camera channel corresponds to its gain.
+  let mut r = r
+  let mut g = g
+  let mut b = b
+  for op in corrections {
+    match op {
+      Radial(v) => {
+        let scale = v.gain(x, y)
+        r = (r * scale).clamp(min=0.0, max=gains[0])
+        g = (g * scale).clamp(min=0.0, max=gains[1])
+        b = (b * scale).clamp(min=0.0, max=gains[2])
+      }
+      Multiply(m) => {
+        let (rr, gg, bb) = m.apply_rgb(x, y, width, height, r, g, b, gains)
+        r = rr
+        g = gg
+        b = bb
+      }
+    }
+  }
+  (r, g, b)
 }
