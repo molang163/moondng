@@ -19,7 +19,7 @@ self.onmessage = async ({data}) => {
       const time = performance.now() - start;
       postMessage({kind, revision, time, ...frame}, [frame.pixels.buffer]);
     } else if (kind === "probe") {
-      postMessage({kind, revision, site: engine.probe(data.x, data.y)});
+      postMessage({kind, revision, site: engine.probe(data.x, data.y, data.geometry)});
     } else if (kind === "png" || kind === "raw") {
       const bytes = kind === "png" ? engine.png() : engine.raw();
       if (!bytes.length) throw new Error("No image to export");

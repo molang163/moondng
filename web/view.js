@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+// Display-only code. The worker owns the sensor data and all exportable pixels.
+function showHistogram(counts, shadows, lights, pixels) {
+  const canvas = el("histogram");
+  const {width, height} = canvas;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, width, height);
+  // A square-root axis keeps midtones visible with large spikes at the ends.
+  const peak = Math.max(1, ...counts);
+  ctx.globalCompositeOperation = "screen";
+  for (const [c, color] of ["#ff5b61", "#4fc493", "#608dff"].entries()) {
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    for (let x = 0; x < 256; x++) {
+      const value = Math.sqrt(counts[c * 256 + x] / peak);
+      ctx.lineTo(x * width / 255, height - value * (height - 2));
+    }
+    ctx.lineTo(width, height);
+    ctx.fillStyle = color + "96";
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+  }
+  el("shadows").textContent = "纯黑 " + (100 * shadows / pixels).toFixed(1) + "%";
+  el("lights").textContent = "纯白 " + (100 * lights / pixels).toFixed(1) + "%";
+}
+
+function paint(canvas, {width, height, pixels}) {
+  if (width !== canvas.width || height !== canvas.height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext("2d", {alpha: false});
+  const frame = ctx.createImageData(width, height);
+  const rgba = frame.data;
+  const counts = new Uint32Array(3 * 256);
+  let shadows = 0, lights = 0;
+  for (let src = 0, dst = 0; src < pixels.length; src += 3, dst += 4) {
+    const r = pixels[src], g = pixels[src + 1], b = pixels[src + 2];
+    rgba[dst] = r;
+    rgba[dst + 1] = g;
+    rgba[dst + 2] = b;
+    rgba[dst + 3] = 255;
+    counts[r]++;
+    counts[256 + g]++;
+    counts[512 + b]++;
+    if ((r | g | b) === 0) shadows++;
+    if ((r & g & b) === 255) lights++;
+  }
+  ctx.putImageData(frame, 0, 0);
+  showHistogram(counts, shadows, lights, width * height);
+}
+
+function createView(probe) {
+  const viewport = el("viewport"), surface = el("surface"), photo = el("photo");
+  const reference = el("reference"), draft = el("draft"), divider = el("divider");
+  const handle = el("handle");
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption = "";
+  let drag, currentGeometry, frozenGeometry;
+  const fitScale = () => Math.min(1, viewport.clientWidth / photo.width, viewport.clientHeight / photo.height);
+  const canPan = () => photo.width * scale > viewport.clientWidth || photo.height * scale > viewport.clientHeight;
+
+  function divide(fraction) {
+    split = clamp(fraction, 0, 1);
+    if (divider.hidden) return;
+    const w = photo.width * scale, h = photo.height * scale;
+    const left = Math.max(x, 0), top = Math.max(y, 0);
+    const visible = Math.min(x + w, viewport.clientWidth) - left;
+    const end = Math.min(y + h, viewport.clientHeight);
+    divider.style.inset = top + "px " + (viewport.clientWidth - left - visible) +
+      "px " + (viewport.clientHeight - end) + "px " + left + "px";
+    handle.style.left = (100 * split) + "%";
+    handle.setAttribute("aria-valuenow", Math.round(100 * split));
+    reference.style.clipPath = "inset(0 " + (100 - 100 * (left + visible * split - x) / w) + "% 0 0)";
+  }
+
+  function place() {
+    if (surface.hidden || !viewport.clientWidth || !viewport.clientHeight) return;
+    const vw = viewport.clientWidth, vh = viewport.clientHeight;
+    scale = fit ? fitScale() : Math.max(fitScale(), scale);
+    const w = photo.width * scale, h = photo.height * scale;
+    x = w <= vw ? (vw - w) / 2 : clamp(x, vw - w, 0);
+    y = h <= vh ? (vh - h) / 2 : clamp(y, vh - h, 0);
+    surface.style.width = w + "px";
+    surface.style.height = h + "px";
+    surface.style.transform = "translate(" + x + "px," + y + "px)";
+    surface.classList.toggle("pan", canPan());
+    surface.classList.toggle("detail", scale > 1);
+    el("scale").textContent = Math.round(scale * 100) + "%";
+    el("zoom").textContent = !fit && scale === 1 ? "适应窗口" : "100%";
+    el("in").disabled = scale >= 8;
+    el("out").disabled = scale <= fitScale();
+    divide(split);
+  }
+
+  function zoom(level, cx = viewport.clientWidth / 2, cy = viewport.clientHeight / 2) {
+    if (surface.hidden) return;
+    fit = level <= fitScale();
+    const next = clamp(level, fitScale(), 8);
+    x = cx - (cx - x) * next / scale;
+    y = cy - (cy - y) * next / scale;
+    scale = next;
+    place();
+  }
+
+  function compare(on) {
+    if (on) {
+      frozenGeometry = currentGeometry;
+      reference.width = photo.width;
+      reference.height = photo.height;
+      reference.getContext("2d", {alpha: false}).drawImage(photo, 0, 0);
+      el("aLabel").textContent = "A　" + caption;
+      el("bLabel").textContent = "B　调整参数后对比";
+    } else {
+      frozenGeometry = null;
+      reference.width = reference.height = 0;
+    }
+    reference.hidden = divider.hidden = !on;
+    el("compare").setAttribute("aria-pressed", String(on));
+    el("compare").querySelector("span").textContent = on ? "退出对比" : "对比";
+    divide(0.5);
+  }
+
+  function reset() {
+    compare(false);
+    drag = null;
+    fit = true;
+    surface.hidden = draft.hidden = el("frameLabel").hidden = true;
+    photo.width = photo.height = draft.width = draft.height = 0;
+    el("size").textContent = "";
+    el("scale").textContent = el("duration").textContent = "—";
+    el("point").textContent = "指向照片查看原值";
+    el("zoom").textContent = "100%";
+    for (const id of ["zoom", "out", "in", "compare"]) el(id).disabled = true;
+    const graph = el("histogram");
+    graph.getContext("2d").clearRect(0, 0, graph.width, graph.height);
+    el("lights").textContent = el("shadows").textContent = "";
+  }
+
+  function show(data, options) {
+    const quick = data.kind === "draft";
+    if (quick) {
+      paint(draft, data);
+      el("frameLabel").textContent = "快速预览 · " + timeText(data.time);
+    } else {
+      if (photo.width !== data.width || photo.height !== data.height) {
+        fit = true;
+        compare(false);
+      }
+      paint(photo, data);
+      currentGeometry = {stage: options.stage, lens: options.lens};
+      el("size").textContent = data.width + " × " + data.height;
+      el("duration").textContent = "显影 " + timeText(data.time);
+      const stage = ["Bayer", "去马赛克", "白平衡", ""][options.stage];
+      const algorithm = options.stage ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
+      caption = [stage, algorithm, options.exposure + " EV", timeText(data.time)].filter(Boolean).join(" · ");
+      el("bLabel").textContent = "B　" + caption;
+      el("zoom").disabled = false;
+      surface.hidden = false;
+    }
+    draft.hidden = !quick;
+    el("frameLabel").hidden = !quick || !divider.hidden;
+    if (quick && !divider.hidden) el("bLabel").textContent = "B　快速预览 · " + timeText(data.time);
+    place();
+  }
+
+  el("zoom").onclick = () => zoom(!fit && scale === 1 ? 0 : 1);
+  el("out").onclick = () => zoom(scale / 1.5);
+  el("in").onclick = () => zoom(scale * 1.5);
+  el("compare").onclick = () => compare(divider.hidden);
+  viewport.onwheel = e => {
+    if (surface.hidden || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    zoom(scale * (e.deltaY > 0 ? 0.8 : 1.25), e.clientX - rect.left, e.clientY - rect.top);
+  };
+  surface.ondblclick = e => {
+    const rect = viewport.getBoundingClientRect();
+    zoom(!fit && scale === 1 ? 0 : 1, e.clientX - rect.left, e.clientY - rect.top);
+  };
+  function pick(e) {
+    const r = photo.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const px = Math.floor((e.clientX - r.left) * photo.width / r.width);
+    const py = Math.floor((e.clientY - r.top) * photo.height / r.height);
+    if (px < 0 || px >= photo.width || py < 0 || py >= photo.height) return;
+    if (frozenGeometry) {
+      const d = divider.getBoundingClientRect();
+      if (e.clientX < d.left + split * d.width) return probe(px, py, frozenGeometry);
+    }
+    probe(px, py, currentGeometry);
+  }
+  surface.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    pick(e);
+    if (!canPan()) return;
+    drag = {x: e.clientX - x, y: e.clientY - y};
+    surface.classList.add("dragging");
+    surface.setPointerCapture(e.pointerId);
+  };
+  surface.onpointermove = e => {
+    if (!drag) return pick(e);
+    if (!surface.hasPointerCapture(e.pointerId)) return;
+    x = e.clientX - drag.x;
+    y = e.clientY - drag.y;
+    place();
+  };
+  surface.onlostpointercapture = () => {
+    drag = null;
+    surface.classList.remove("dragging");
+  };
+  handle.onpointerdown = e => handle.setPointerCapture(e.pointerId);
+  handle.onpointermove = e => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    const r = divider.getBoundingClientRect();
+    divide((e.clientX - r.left) / r.width);
+  };
+  handle.onkeydown = e => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      divide(split + (e.key === "ArrowLeft" ? -0.03 : 0.03));
+    }
+  };
+  new ResizeObserver(place).observe(viewport);
+  return {show, reset, fit: () => zoom(0), clearComparison: () => compare(false)};
+}

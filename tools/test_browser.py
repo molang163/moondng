@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+import imagecodecs
+import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from build_demo import BUILD, ROOT
@@ -32,6 +34,33 @@ def display_samples(element):
         }
         return [canvas.width, canvas.height, samples];
     }""")
+
+
+def compare_display(path, preview, viewer, linear):
+    # Read the actual PNG samples, independent of the browser's color pipeline.
+    raw = imagecodecs.png_decode(path.read_bytes())[40::96, 40::96].ravel()
+
+    def display(channel):
+        v = channel / np.iinfo(channel.dtype).max
+        if linear:
+            v = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055)
+        return np.rint(v * 255).astype(int)
+
+    reference = display(raw)
+    error = abs(reference - preview).max()
+    if error != 0:
+        raise ValueError(f"preview differs from the PNG samples by {error} display codes")
+    full = abs(reference - viewer).max()
+    # Chromium 159 reads the high byte before applying gAMA to linear RGB16.
+    # Require a match to one of the two pipelines for the entire set of sites.
+    if full > 1:
+        if not linear or raw.dtype != np.uint16:
+            raise ValueError(f"reopened PNG off by {full} codes")
+        reduced = abs(display((raw >> 8).astype(np.uint8)) - viewer).max()
+        if reduced > 1:
+            raise ValueError(f"reopened PNG off by {full} full-depth / {reduced} high-byte codes")
+        print(f"  viewer uses high-byte linear conversion, max difference {reduced} (full {full})")
+    return error
 
 
 def exercise(page, cli, files, folder):
@@ -60,46 +89,115 @@ def exercise(page, cli, files, folder):
             viewer.goto(download.as_uri())
             png_width, png_height, saved = display_samples(viewer.locator("img"))
             viewer.close()
-            download.unlink()
             if (width, height) != (png_width, png_height) or not preview:
                 raise ValueError("PNG and preview sizes differ")
-            error = max(abs(p - s) for p, s in zip(preview, saved))
-            if error > 1:
-                raise ValueError(f"PNG and preview differ by up to {error} codes for {options}")
+            error = compare_display(download, preview, saved, "linear" in options)
+            download.unlink()
             print(f"{source.name} {options}: {len(saved) // 3} preview pixels, max RGB error {error}")
         expected.unlink()
+
+    def fit():
+        if page.locator("body").evaluate("body => body.scrollWidth > innerWidth"):
+            raise ValueError("page overflows the viewport")
+
+    def pick(expected):
+        box = control("photo").bounding_box()
+        control("surface").dispatch_event("pointermove", {"clientX": box["x"] + .02,
+                                                        "clientY": box["y"] + .02})
+        expect(control("point")).to_contain_text(expected)
 
     page.goto((BUILD / "moondng-example.html").as_uri())
     control("about").click()
     expect(control("licenses")).to_be_visible()
     control("licenses").get_by_role("button").click()
     expect(control("licenses")).to_be_hidden()
-    control("sample").click()
+    control("try").click()
     ready()
     expect(control("size")).to_have_text("2816 × 2112")
     control("photo").hover()
     expect(control("point")).to_contain_text(" · 原值 ")
     control("zoom").click()
+    expect(control("scale")).to_have_text("100%")
+    start = control("surface").bounding_box()
+    page.mouse.move(410, 350)
+    page.mouse.down()
+    page.mouse.move(470, 390, steps=3)
+    page.mouse.up()
+    moved = control("surface").bounding_box()
+    if abs(moved["x"] - start["x"] - 60) > 1 or abs(moved["y"] - start["y"] - 40) > 1:
+        raise ValueError("full-size photo did not pan with the pointer")
+    control("in").click()
+    expect(control("scale")).to_have_text("150%")
+    control("out").click()
     expect(control("zoom")).to_have_text("适应窗口")
-    control("zoom").click()
+    page.keyboard.press("z")
+    expect(control("scale")).not_to_have_text("100%")
+    control("infoTab").click()
     export("raw", files["5098"])
+    control("editTab").click()
     export("png", files["5098"])
+
+    # A release at the starting value may not dispatch change in Chromium.
+    control("ev").scroll_into_view_if_needed()
+    box = control("ev").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 60, y, steps=5)
+    expect(control("draft")).to_be_visible()
+    expect(control("png")).to_be_disabled()
+    expect(control("compare")).to_be_disabled()
+    if control("draft").evaluate("c => Math.max(c.width, c.height)") > 900:
+        raise ValueError("drag did not switch to a reduced preview")
+    page.mouse.move(x, y, steps=5)
+    page.mouse.up()
+    ready()
+    expect(control("ev")).to_have_value("0")
+    expect(control("draft")).to_be_hidden()
 
     control("tone").select_option("2")
     ready()
     export("png", files["5098"], "--tone", "linear")
+    # A pinned A should remain unchanged as edits are applied to B.
+    control("compare").click()
+    reference = display_samples(control("reference"))
+    expect(control("aLabel")).to_contain_text("双线性")
+    page.get_by_text("Malvar", exact=True).click()
+    for name, value in [("ev", "-0.5"), ("brightness", "0.25"), ("saturation", "1.2"),
+                        ("temperature", "4500"), ("tint", "17")]:
+        control(name).fill(value)
+    control("bits").select_option("16")
+    ready()
+    expect(control("white")).to_have_value("manual")
+    expect(control("bLabel")).to_contain_text("Malvar")
+    if reference != display_samples(control("reference")) or reference == display_samples(control("photo")):
+        raise ValueError("A did not stay pinned while B changed")
+    box = control("divider").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + .2 * box["width"], y, steps=4)
+    page.mouse.up()
+    expect(control("handle")).to_have_attribute("aria-valuenow", "70")
+    control("handle").press("ArrowLeft")
+    expect(control("handle")).to_have_attribute("aria-valuenow", "67")
+    export("png", files["5098"], "--tone", "linear", "--algorithm", "malvar",
+           "--temperature", "4500", "--tint", "17", "--exposure", "-0.5",
+           "--brightness", "0.25", "--saturation", "1.2", "--bits", "16")
 
-    # A slider burst and quick stage changes must leave the latest edit on screen.
+    control("orientation").select_option("6")
+    expect(control("reference")).to_be_hidden()
+    # Burst changes while a full render is still in flight.
     for label in ("Bayer 灰度", "去马赛克", "白平衡"):
-        page.get_by_text(label, exact=True).click()
+        page.locator(".stages").get_by_text(label, exact=True).click()
     for ev in ("-1.0", "1.5", "0.5"):
         control("ev").fill(ev)
     control("tone").select_option("1")
-    control("orientation").select_option("6")
     ready()
     expect(control("size")).to_have_text("2112 × 2816")
-    export("png", files["5098"], "--stage", "balanced", "--tone", "clip",
-           "--orientation", "6", "--exposure", "0.5")
+    export("png", files["5098"], "--stage", "balanced", "--tone", "clip", "--algorithm", "malvar",
+           "--temperature", "4500", "--tint", "17", "--exposure", "0.5", "--brightness", "0.25",
+           "--saturation", "1.2", "--orientation", "6", "--bits", "16")
     control("reset").click()
     ready()
     expect(control("ev")).to_have_value("0")
@@ -107,11 +205,26 @@ def exercise(page, cli, files, folder):
 
     page.set_viewport_size({"width": 390, "height": 844})
     control("viewport").drop({"files": files["2649"]})
-    expect(control("status")).to_contain_text("compression 7", timeout=20000)
-    expect(control("photo")).to_be_hidden()
-    for name in ("raw", "png"):
-        expect(control(name)).to_be_disabled()
-    control("viewport").drop({"files": files["3864"]})
+    ready()
+    expect(control("size")).to_have_text("1904 × 1064")
+    control("infoTab").click()
+    expect(control("codec")).to_contain_text("SOF3")
+    expect(control("storage")).to_contain_text("32 块")
+    export("raw", files["2649"])
+    control("editTab").click()
+    page.get_by_text("AHD", exact=True).click()
+    ready()
+    export("png", files["2649"], "--algorithm", "ahd")
+    fit()
+    truncated = folder / "short.dng"
+    truncated.write_bytes(files["2649"].read_bytes()[:7])
+    for target, path, error in [("viewport", files["7317"], "SOF3"), ("welcome", truncated, "不完整")]:
+        control(target).drop({"files": path})
+        expect(control("status")).to_contain_text(error, timeout=20000)
+        expect(control("photo")).to_be_hidden()
+        for name in ("raw", "png"):
+            expect(control(name)).to_be_disabled()
+    control("welcome").drop({"files": files["3864"]})
     ready()
     control("orientation").select_option("8")
     ready()
@@ -120,19 +233,57 @@ def exercise(page, cli, files, folder):
     page.reload()
     expect(control("png")).to_be_disabled()
     page.goto((BUILD / "moondng.html").as_uri())
-    expect(control("sample")).to_be_hidden()
+    expect(control("try")).to_be_hidden()
     expect(control("credit")).to_be_hidden()
     with page.expect_file_chooser() as chooser:
         control("choose").click()
-    chooser.value.set_files(files["5098"])
+    chooser.value.set_files(files["7280"])
     ready()
+    expect(control("hueRow")).to_be_visible()
+    expect(control("lens")).to_be_disabled()
+    export("png", files["7280"])
+    control("hueSat").uncheck()
+    control("profile").select_option("single")
+    ready()
+    export("png", files["7280"], "--hue-sat", "off", "--profile", "single")
     with page.expect_file_chooser() as chooser:
         control("open").click()
     chooser.value.set_files(files["5098"])
     ready()
     expect(control("model")).to_contain_text("PowerShot")
-    if page.locator("body").evaluate("body => body.scrollWidth > innerWidth"):
-        raise ValueError("page overflows a 390px viewport")
+    expect(control("hueRow")).to_be_hidden()
+    fit()
+
+    page.goto((BUILD / "moondng-gallery.html").as_uri())
+    fit()
+    for button, camera in [("#try", "LG-H815"), ("#sample", "PowerShot"),
+                           ('[data-sample="2671"]', "EOS 60D"), ('[data-sample="5961"]', "Pixel 6 Pro")]:
+        page.locator(button).click()
+        ready()
+        expect(control("model")).to_contain_text(camera)
+        if camera != "Pixel 6 Pro":
+            control("home").click()
+    expect(control("lens")).to_be_enabled()
+    # First displayed site on this Pixel 6 Pro file maps through WarpRectilinear
+    # to (8.58988, 8.44901). The Bayer view uses the unwarped crop origin.
+    pick("(9, 8) · B · 原值 1579")
+    page.keyboard.press("c")
+    page.keyboard.press("1")
+    ready()
+    expect(control("reference")).to_be_visible()
+    pick("(9, 8) · B · 原值 1579")
+    page.keyboard.press("Escape")
+    pick("(8, 8) · G · 原值 1553")
+    page.keyboard.press("4")
+    control("lens").uncheck()
+    ready()
+    export("png", files["5961"], "--lens", "off")
+    page.keyboard.press("r")
+    ready()
+    expect(control("lens")).to_be_checked()
+    control("home").click()
+    expect(control("welcome")).to_be_visible()
+    fit()
 
 
 def main():
@@ -142,10 +293,11 @@ def main():
     parser.add_argument("--browser", help="Chromium or Chrome executable")
     args = parser.parse_args()
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
-             if s["id"] in ("3864", "5098", "2649")}
+             if s["id"] in ("3864", "5098", "2649", "7317", "7280", "5961")}
     build = [sys.executable, ROOT / "tools/build_demo.py"]
     subprocess.run(build, check=True)
     subprocess.run([*build, "--sample-cache", args.cache], check=True)
+    subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
     executable = args.browser or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
         browser = p.chromium.launch(executable_path=executable)

@@ -231,7 +231,7 @@ pub fn samples() -> Bytes {
 ///|
 /// Pick a real, uncorrected sensor site even on an oriented RGB preview.
 #export_name("probe")
-pub fn probe(x : Int32, y : Int32) -> Bytes {
+pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   guard photo.val is Some(raw) && frame.val is Some(f) else {
     return error_message("render a preview first")
   }
@@ -240,8 +240,15 @@ pub fn probe(x : Int32, y : Int32) -> Bytes {
       x,
       y,
       orientation=f.orientation,
-      stage=f.image.stage,
-      lens=f.lens,
+      // A frozen comparison shares orientation, but may have different optics.
+      stage=if stage < 0 {
+        f.image.stage
+      } else if stage == 0 {
+        Sensor
+      } else {
+        SRGB
+      },
+      lens=if lens < 0 { f.lens } else { lens != 0 },
     )
     is Some((sx, sy)) else {
     return error_message("outside the image")

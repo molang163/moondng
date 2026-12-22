@@ -42,7 +42,9 @@ export function createEngine(api) {
       const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat));
       return {...size, pixels: output(api.draft_pixels())};
     },
-    probe(x, y) { return json(api.probe(x, y)); },
+    probe(x, y, {stage = -1, lens = -1} = {}) {
+      return json(api.probe(x, y, stage, +lens));
+    },
     raw() { return output(api.samples()); },
     png() { return output(api.png()); },
   };

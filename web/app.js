@@ -1,193 +1,304 @@
 // SPDX-License-Identifier: Apache-2.0
 // This product includes DNG technology under license by Adobe.
+"use strict";
 const el = id => document.getElementById(id);
-const photo = el("photo");
-const filePicker = el("file");
-const stageButtons = document.querySelectorAll('input[name="stage"]');
-const pointHint = "指向照片可读出传感器原值";
+const radios = name => Array.from(document.querySelectorAll('input[name="' + name + '"]'));
+const stages = radios("stage"), methods = radios("algorithm");
+const sliders = ["ev", "brightness", "saturation", "temperature", "tint"];
+const timeText = ms => ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " s";
+const signed = (v, n = 0) => (v > 0 ? "+" : "") + v.toFixed(n);
+const text = (id, value) => { el(id).textContent = value; };
 const workerURL = URL.createObjectURL(new Blob([el("worker").textContent], {type: "text/javascript"}));
-let worker, meta, stem, timer;
-let revision = 0;
-let rendering = false;
+let worker, meta, stem, pending, running, rendered;
+let revision = 0, ready = false, exporting = false;
+const view = createView((x, y, geometry) => {
+  if (ready && !exporting) worker.postMessage({kind: "probe", revision, x, y, geometry});
+});
 
-function status(text = "", error = false) {
-  el("status").hidden = !text;
-  el("status").textContent = text;
+function status(message = "", error = false) {
+  el("status").hidden = !message;
+  text("status", message);
   el("status").classList.toggle("error", error);
 }
 
-function controls(locked) {
-  el("controls").disabled = el("reset").disabled = !meta || locked;
-  el("raw").disabled = !meta || locked;
-  el("png").disabled = el("zoom").disabled = photo.hidden || locked;
-}
-
-function viewZoom(actual) {
-  photo.classList.toggle("actual", actual);
-  el("zoom").textContent = actual ? "适应窗口" : "100%";
+function lock() {
+  el("controls").disabled = el("reset").disabled = el("bits").disabled = !meta || exporting;
+  el("raw").disabled = !meta || exporting || !!pending || !!running || (!ready && !!rendered);
+  el("png").disabled = el("compare").disabled = !ready || exporting;
+  for (const button of stages) button.disabled = !meta || exporting;
 }
 
 function settings() {
-  const stage = +document.querySelector('input[name="stage"]:checked').value;
-  const exposure = +el("ev").value;
-  el("evValue").textContent = (exposure > 0 ? "+" : "") + exposure.toFixed(1) + " EV";
-  el("description").textContent = [
-    "按黑白电平归一化，每个像素只显示一个感光点的亮度。",
-    "从相邻感光点补齐红、绿、蓝三种颜色，保留相机原有色调。",
-    "按拍摄时的白平衡校正偏色，仍在相机色彩空间中。",
-    "转换到 sRGB，应用相机和配置文件的曝光补偿。",
-  ][stage];
-  return {stage, exposure, tone: +el("tone").value, orientation: +el("orientation").value};
+  return {
+    stage: stages.findIndex(button => button.checked),
+    algorithm: methods.findIndex(button => button.checked),
+    exposure: +el("ev").value, brightness: +el("brightness").value,
+    saturation: +el("saturation").value, tint: +el("tint").value,
+    temperature: el("white").value === "shot" ? 0 : +el("temperature").value,
+    single: el("profile").value === "single", lens: el("lens").checked,
+    hueSat: el("hueSat").checked, tone: +el("tone").value,
+    orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: 900,
+  };
+}
+
+function updateLabels(o) {
+  text("evValue", signed(o.exposure, 2) + " EV");
+  text("brightnessValue", signed(Math.round(o.brightness * 100)));
+  text("saturationValue", Math.round(o.saturation * 100) + "%");
+  text("temperatureValue", o.temperature ? o.temperature + " K" :
+    rendered?.profile ? "约 " + Math.round(rendered.profile.temperature) + " K" : "拍摄时");
+  text("tintValue", signed(o.tint));
+  text("methodHint", !o.stage ? "单色采样" : ["邻域平均", "5 × 5 梯度修正", "自适应方向"][o.algorithm]);
+  text("description", [
+    "按黑白电平归一化，每个位置显示一个感光点的亮度。",
+    "补齐三色通道，保留相机色调，未应用白平衡。",
+    "白平衡后的相机 RGB，尚未转换到 sRGB。",
+    "按相机标定转换到 sRGB，并应用相机基准曝光。",
+  ][o.stage] + (o.tone === 2 ? " 预览加 sRGB 曲线，导出保留线性值。" : ""));
+  for (const button of methods) button.disabled = !o.stage;
+  el("saturation").disabled = !o.stage;
+  for (const id of ["white", "tint", "temperature", "profile"]) el(id).disabled = o.stage < 2;
+  el("hueSat").disabled = o.stage !== 3;
+  const profile = rendered?.profile;
+  let message = o.stage < 2 ? "此阶段不应用白平衡。" : "";
+  if (o.stage >= 2 && profile) {
+    const mix = Math.round(profile.profile2_weight * 100);
+    message = profile.dual ? "双光源插值　" + (100 - mix) + "% / " + mix + "%" :
+      "采用第 " + (mix ? 2 : 1) + " 组标定";
+  }
+  text("calibration", message);
 }
 
 function defaults() {
-  stageButtons[3].checked = true;
-  el("ev").value = el("tone").value = el("orientation").value = "0";
-  settings();
-  viewZoom(false);
+  stages[3].checked = methods[0].checked = true;
+  for (const name of sliders) el(name).value = el(name).defaultValue;
+  for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
+  el("hueSat").checked = true;
+  el("lens").checked = !!meta?.lens_optional;
+  updateLabels(settings());
 }
 
-function draw() {
-  rendering = true;
-  worker.postMessage({kind: "render", revision, options: settings()});
+function metadata(info, time) {
+  const dims = r => r.width + " × " + r.height;
+  const area = r => dims(r) + "　(" + r.x + ", " + r.y + ")";
+  const j = info.first_sof3;
+  text("model", info.model.trim() || info.make.trim() || "未知机型");
+  text("sensor", dims(info));
+  text("cfa", info.bayer);
+  text("version", info.version);
+  text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
+    info.tile_height : info.strip_count + " 个条带");
+  text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
+  text("codec", j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+    " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform : "未压缩");
+  text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + info.white);
+  text("lut", info.linearization_entries ? info.linearization_entries + " 项" : "无");
+  text("active", area(info.active));
+  text("crop", area(info.crop));
+  text("rotation", el("orientation").options[info.orientation].text);
+  text("baseline", signed(info.camera.baseline_ev, 2) + " EV");
+  text("decodeTime", timeText(time));
+  const corrections = [];
+  if (info.bad_pixel_constant != null) corrections.push("坏点修复");
+  if (info.gain_map_count) corrections.push(info.gain_map_count + " 张 Bayer 增益图");
+  if (info.rgb_gain_map_count) corrections.push(info.rgb_gain_map_count + " 张 RGB 增益图");
+  if (info.vignette_count) corrections.push("暗角补偿");
+  if (info.warp_planes) corrections.push(info.warp_planes + " 通道径向畸变");
+  text("optics", corrections.join("、") || "无");
+  text("correction", !info.lens_optional && !info.lens_required ? "没有可用的镜头指令。" :
+    corrections.join("、") + (info.lens_required ? "。必选指令始终执行。" : "。"));
+  el("lens").checked = info.lens_optional;
+  el("lens").disabled = !info.lens_optional;
+  el("hueRow").hidden = !info.hue_sat_maps;
 }
 
-function change(delay = 0) {
-  if (!meta) return;
-  settings();
+// Keep only the latest requested edit. A draft may reuse a frame only if
+// geometry, reconstruction and pre-matrix operations are unchanged.
+function pump() {
+  if (!pending || running) return;
+  running = pending;
+  pending = null;
+  lock();
+  worker.postMessage(running);
+}
+
+function change(quick = false) {
+  if (!meta || exporting) return;
+  const options = settings();
+  updateLabels(options);
   revision++;
-  clearTimeout(timer);
-  el("png").disabled = el("raw").disabled = true;
-  el("point").textContent = pointHint;
-  status("正在显影…");
-  // Once the in-flight frame finishes, render only the most recent edit.
-  if (!rendering) timer = setTimeout(draw, delay);
+  ready = false;
+  text("point", "指向照片查看原值");
+  if (quick && rendered && running?.kind !== "render") {
+    if (["stage", "orientation", "algorithm", "lens"].every(k => options[k] === rendered.options[k])) {
+      pending = {kind: "draft", revision, options};
+      pump();
+      return;
+    }
+  }
+  pending = {kind: "render", revision, options};
+  status("正在显影全图…");
+  pump();
 }
 
-function showFrame({width, height, pixels, time}) {
-  if (width !== photo.width || height !== photo.height) {
-    viewZoom(false);
-    photo.width = width;
-    photo.height = height;
+function complete(data) {
+  const request = running;
+  running = null;
+  if (data.kind === "render") {
+    rendered = data.error ? null : {profile: data.profile, options: request.options};
   }
-  const ctx = photo.getContext("2d", {alpha: false});
-  const frame = ctx.createImageData(width, height);
-  const rgba = frame.data;
-  for (let src = 0, dst = 0; src < pixels.length; src += 3, dst += 4) {
-    rgba[dst] = pixels[src];
-    rgba[dst + 1] = pixels[src + 1];
-    rgba[dst + 2] = pixels[src + 2];
-    rgba[dst + 3] = 255;
+  if (data.revision !== revision) {
+    // A newer slider position can already be waiting as we show this one.
+    if (data.kind === "draft" && pending?.kind === "draft" && !data.error) {
+      view.show(data, request.options);
+    }
+    if (pending?.kind === "draft" && !rendered) pending.kind = "render";
+    pump();
+    return;
   }
-  ctx.putImageData(frame, 0, 0);
-  el("size").textContent = width + " × " + height;
-  el("duration").textContent = (time / 1000).toFixed(2) + " s";
-  el("welcome").hidden = true;
-  photo.hidden = false;
-  controls(false);
-  status();
+  if (data.error) {
+    view.reset();
+    rendered = null;
+    status(errorText(data.error), true);
+  } else {
+    view.show(data, request.options);
+    ready = data.kind === "render";
+    if (ready) {
+      if (data.profile && !request.options.temperature) {
+        el("temperature").value = Math.round(data.profile.temperature);
+      }
+      updateLabels(request.options);
+    }
+    status();
+  }
+  lock();
 }
 
-function previewError(message) {
-  photo.hidden = true;
-  el("welcome").hidden = false;
-  el("size").textContent = "";
-  el("duration").textContent = "—";
-  controls(false);
-  if (message.includes("compression 7 in")) {
-    message = "暂不支持 JPEG 压缩的 RAW 主图（compression 7）";
+function errorText(message) {
+  if (message.includes("SOF3")) return "主图不是支持的无损 JPEG SOF3，无法解码。";
+  if (message.includes("temperature") || message.includes("tint")) {
+    return "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。";
   }
-  status(message, true);
+  if (message.includes("truncated TIFF")) return "文件不完整，无法读取 TIFF 头。";
+  if (message.includes("TIFF byte order") || message.includes("TIFF magic")) {
+    return "无法识别文件格式，请选择 DNG 原片。";
+  }
+  if (message.includes("outside file") || message.includes("truncated")) {
+    return "文件不完整或数据位置有误。" + message;
+  }
+  if (message.includes("unsupported DNG")) return "暂不支持这份 DNG。" + message;
+  if (message.includes("invalid DNG")) return "这份 DNG 的数据有误。" + message;
+  return message;
 }
 
 function receive({data}) {
   const {kind, error} = data;
   if (kind === "probe") {
-    if (error || data.revision !== revision || photo.hidden) return;
+    if (!ready || error || data.revision !== revision) return;
     const s = data.site;
-    el("point").textContent = "传感器 (" + s.x + ", " + s.y + ")  ·  " +
-      "RGB"[s.channel] + "  ·  原值 " + s.value;
-    return;
-  }
-  if (kind === "render") {
-    rendering = false;
-    if (data.revision !== revision) return draw();
-  }
-  if (error) {
-    if (kind === "png" || kind === "raw") {
-      controls(false);
-      status("导出失败 · " + error, true);
-    } else {
-      previewError(error);
-    }
-    return;
-  }
-  if (kind === "load") {
+    const reading = document.createElement("span");
+    reading.textContent = " · " + "RGB"[s.channel] + " · 原值 " + s.value;
+    el("point").replaceChildren("传感器 (" + s.x + ", " + s.y + ")", reading);
+  } else if (kind === "render" || kind === "draft") {
+    complete(data);
+  } else if (kind === "load") {
+    if (error) return closePhoto(errorText(error));
     meta = data.meta;
-    el("model").textContent = meta.model || meta.make || "未知机型";
-    el("sensor").textContent = meta.width + " × " + meta.height;
-    el("cfa").textContent = meta.bayer;
-    el("levels").textContent = [...new Set(meta.black)].join(", ") + " / " + meta.white;
-    controls(false);
+    metadata(meta, data.time);
     change();
-  } else if (kind === "render") {
-    showFrame(data);
   } else {
+    exporting = false;
+    lock();
+    if (error) return status("导出失败 · " + error, true);
     const link = document.createElement("a");
     const type = kind === "png" ? "image/png" : "application/octet-stream";
     link.href = URL.createObjectURL(new Blob([data.bytes], {type}));
     link.download = stem + "." + kind;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    controls(false);
     status();
   }
 }
 
+function panel(info) {
+  el("editTab").setAttribute("aria-pressed", String(!info));
+  el("infoTab").setAttribute("aria-pressed", String(info));
+  el("editor").hidden = info;
+  el("info").hidden = !info;
+  document.querySelector(".panels").scrollTop = 0;
+}
+
+function closePhoto(error = "") {
+  worker?.terminate();
+  worker = meta = pending = running = rendered = null;
+  revision++;
+  ready = exporting = false;
+  view.reset();
+  lock();
+  document.body.classList.remove("editing");
+  el("work").hidden = el("home").hidden = el("filename").hidden = true;
+  document.querySelector(".export").hidden = true;
+  el("welcome").hidden = false;
+  status(error, !!error);
+}
+
 function openPhoto(file) {
   if (!file) return;
-  clearTimeout(timer);
-  if (worker) worker.terminate();
-  meta = null;
-  revision++;
-  rendering = false;
-  defaults();
+  closePhoto();
+  if (file.size > 256 * 1024 * 1024) return status("文件超过浏览器版的 256 MiB 上限", true);
+  status("正在解码传感器数据…");
   stem = file.name.replace(/\.dng$/i, "") || "photo";
-  el("filename").textContent = file.name;
-  el("point").textContent = pointHint;
-  for (const id of ["model", "sensor", "cfa", "levels"]) el(id).textContent = "—";
-  photo.width = photo.height = 0;
-  previewError("");
-  if (file.size > 256 * 1024 * 1024) return previewError("文件超过浏览器版的 256 MiB 上限");
-  status("正在读取传感器数据…");
-  worker = new Worker(workerURL);
-  worker.onmessage = receive;
+  text("filename", file.name);
+  el("welcome").hidden = true;
+  el("work").hidden = el("home").hidden = el("filename").hidden = false;
+  document.querySelector(".export").hidden = false;
+  document.body.classList.add("editing");
+  defaults();
+  panel(false);
+  el("infoTab").disabled = true;
+  const session = new Worker(workerURL);
+  worker = session;
+  worker.onmessage = e => {
+    if (session !== worker) return;
+    if (e.data.kind === "load") el("infoTab").disabled = false;
+    receive(e);
+  };
   worker.onerror = () => {
-    meta = null;
-    rendering = false;
-    previewError("显影线程意外停止，请重新打开原片");
+    if (session === worker) closePhoto("显影线程意外停止，请重新打开原片。");
   };
   worker.postMessage({kind: "load", file});
 }
 
-el("open").onclick = el("choose").onclick = () => filePicker.click();
-filePicker.onchange = () => {
-  openPhoto(filePicker.files[0]);
-  filePicker.value = "";
+el("open").onclick = el("choose").onclick = () => el("file").click();
+el("file").onchange = event => {
+  openPhoto(event.target.files[0]);
+  event.target.value = "";
 };
-const example = el("example").textContent;
-if (example) {
-  el("sample").hidden = el("credit").hidden = false;
-  el("sample").onclick = () => {
-    const binary = atob(example);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < bytes.length; ++i) bytes[i] = binary.charCodeAt(i);
-    openPhoto(new File([bytes], "PowerShot-S3-IS.dng"));
-  };
+
+const photoNames = {1043: "LG-H815", 5098: "PowerShot-S3-IS", 2671: "Canon-EOS-60D", 5961: "Pixel-6-Pro"};
+function sample(id) {
+  const encoded = el("raw-" + id).textContent;
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  openPhoto(new File([bytes], photoNames[id] + ".dng"));
 }
+
+if (el("raw-5098")) {
+  const gallery = !!el("raw-1043");
+  el("gallery").hidden = !gallery;
+  el("credit").hidden = gallery;
+  el("try").hidden = false;
+  if (!gallery) el("try").querySelector("span").textContent = "试用佳能样片";
+  el("try").onclick = () => sample(gallery ? 1043 : 5098);
+  for (const button of document.querySelectorAll("[data-sample]")) {
+    button.onclick = () => sample(button.dataset.sample);
+  }
+}
+
 window.ondragover = event => {
   event.preventDefault();
-  document.body.classList.add("drag");
+  if (event.dataTransfer.types.includes("Files")) document.body.classList.add("drag");
 };
 window.ondragleave = event => {
   if (!event.relatedTarget) document.body.classList.remove("drag");
@@ -197,25 +308,65 @@ window.ondrop = event => {
   document.body.classList.remove("drag");
   openPhoto(event.dataTransfer.files[0]);
 };
+el("home").onclick = () => closePhoto();
 el("about").onclick = () => el("licenses").showModal();
-el("reset").onclick = () => { defaults(); change(); };
-el("zoom").onclick = () => viewZoom(!photo.classList.contains("actual"));
-for (const input of [...stageButtons, el("orientation"), el("tone")]) {
-  input.onchange = () => change();
+el("editTab").onclick = () => panel(false);
+el("infoTab").onclick = () => panel(true);
+el("reset").onclick = () => {
+  defaults();
+  view.clearComparison();
+  view.fit();
+  change();
+};
+for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
+                     el("profile"), el("lens"), el("hueSat"), el("orientation")]) {
+  input.onchange = () => {
+    if (input.id === "orientation") {
+      view.clearComparison();
+      view.fit();
+    }
+    if (input.id === "white") el("tint").value = 0;
+    change();
+  };
 }
-el("ev").oninput = () => change(110);
+for (const name of sliders) {
+  const input = el(name);
+  let sliding = false;
+  input.oninput = () => {
+    sliding = true;
+    if (name === "temperature") el("white").value = "manual";
+    change(true);
+  };
+  // Returning to the original value can end a drag without a change event.
+  input.onchange = input.onlostpointercapture = input.onblur = () => {
+    if (!sliding) return;
+    sliding = false;
+    change();
+  };
+  input.ondblclick = () => {
+    input.value = input.defaultValue;
+    if (name === "temperature") el("white").value = "shot";
+    change();
+  };
+}
 for (const kind of ["png", "raw"]) {
   el(kind).onclick = () => {
-    controls(true);
+    exporting = true;
+    lock();
     status("正在导出 " + kind.toUpperCase() + "…");
     worker.postMessage({kind});
   };
 }
-photo.onpointermove = photo.onpointerdown = event => {
-  if (!meta || el("png").disabled) return;
-  const r = photo.getBoundingClientRect();
-  const x = Math.floor((event.clientX - r.left) * photo.width / r.width);
-  const y = Math.floor((event.clientY - r.top) * photo.height / r.height);
-  worker.postMessage({kind: "probe", revision, x, y});
+window.onkeydown = event => {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || el("licenses").open) return;
+  const key = event.key.toLowerCase();
+  if (key === "o") el("open").click();
+  if (key === "?") el("about").click();
+  if (!meta || exporting || event.target.tagName === "SELECT") return;
+  if (/^[1-4]$/.test(key)) stages[+key - 1].click();
+  if (key === "r") el("reset").click();
+  if (key === "z") el("zoom").click();
+  if (key === "c") el("compare").click();
+  if (key === "escape") view.clearComparison();
 };
-defaults();
+closePhoto();
