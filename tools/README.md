@@ -1,122 +1,103 @@
-# Real camera checks
+# Reproduce the camera tests
 
-These development tools are separate from the MoonBit decoder. The published
-[sample index](https://raw.pixls.us/json/getrepository.php) supplies the
-download URLs, license and SHA-256 values in [samples.tsv](samples.tsv).
-All nine entries were marked [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
-on 2026-12-21. The photos are downloaded into a local cache.
+**This product includes DNG technology under license by Adobe.**
 
-Use Python 3.9+, a C++11 compiler, pkg-config and the LibRaw development
-headers. From the repository root, run
+Run from the repository root with a current MoonBit toolchain. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
+
+## Build and run without a sample cache
 
 ```sh
-moon build --release --target native
-python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
-python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+export MOON_WORK=off
+moon version --all
+moon check --deny-warn
+moon check --target all --deny-warn
+moon fmt --check
+moon info
+git diff --exit-code -- '*.mbti'
+moon test --target all
+moon test --target all --release
+moon build --release --target all
+cli=_build/native/release/build/cmd/moondng/moondng.exe
+python3 tools/test_cli.py "$cli"
 ```
 
-To download just the Canon photo for the examples, add `--sample 5098`
-to the `--fetch-only` command. The verification commands require the full cache.
+The four targets are native, wasm, wasm-gc and js. Native and wasm build the file CLI. Wasm-GC and JS build the in-memory adapter. The tests cover original TIFF and JPEG fixtures, incomplete files, bad geometry, the pipeline, encoding and real CLI file behavior.
 
-The last command works offline. It rechecks each hash, runs the actual CLI and
-compares every little-endian sample to LibRaw's `rawdata.raw_image` after
-`open_file` and `unpack`, respecting `raw_pitch`. No subtraction, orientation,
-cropping or RGB processing is applied. A mismatch reports the first coordinate
-and the total count. For the two compression-7 inputs, `info`,
-`raw` and `develop` must each fail with an explicit compression 7 diagnostic,
-empty stdout and no output file.
+## Fetch the public samples once
 
-[LibRaw](https://github.com/LibRaw/LibRaw) is used only by the test executable,
-under its [LGPL 2.1 or CDDL 1.0 terms](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT).
-The library and its source are not distributed with moondng.
+The [manifest](samples.tsv) specifies verified raw.pixls.us URLs, SHA-256, compression and expected results. The download command uses the Python standard library. It checks existing files and rejects a modified cache entry. It moves a new file into place only after the hash matches.
 
-## Check each development stage
+```sh
+cache=~/.cache/moondng
+python3 tools/verify_raw.py --cache "$cache" --fetch-only
+```
 
-After populating the cache, install **test-only** Python packages in a virtual
-environment outside the checkout. From the repository root, run
+For a small run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 53 manifest files. The quality test downloads one additional RGB reference separately. Allow a few GiB of disk for the cache and temporary full-frame files.
+
+## Prove what the sensor contained
+
+Install a C++ compiler, pkg-config and the LibRaw development package (e.g. `libraw-dev` on Ubuntu). The remaining checks work offline once their inputs and dependencies are installed.
+
+```sh
+python3 tools/verify_raw.py --cache "$cache" --cli "$cli"
+```
+
+The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` after `open_file` and `unpack`, respecting `raw_pitch`. It checks the exact byte count and every uncropped value. The first mismatch is reported as zero-based x and y, followed by the total. No black subtraction, rotation or white balance is involved.
+
+- `ok` compares `raw` directly with normal LibRaw unpack.
+- `lut` compares stored codes with an identity LibRaw curve, then `raw … --linearized` with unchanged LibRaw unpack. Both must pass. The summary counts the original sites only once.
+- `lossy` requires `info`, `raw` and `develop` to reject the non-SOF3 primary image with an explicit error, empty stdout and no output file.
+
+For a comparison between two encodings of the same Canon frame, use #1022
+(uncompressed) and #1024 (384 SOF3 tiles). Each input independently passes the
+LibRaw check above. CI also checks that switching encoding preserves the
+stored data and every byte of the full-size developed image.
+
+```sh
+out=$(mktemp -d)
+for id in 1022 1024
+do
+  "$cli" raw "$cache/$id.dng" "$out/$id.raw"
+  "$cli" develop "$cache/$id.dng" "$out/$id.ppm" --algorithm malvar --bits 16 --tone linear
+done
+cmp "$out/1022.raw" "$out/1024.raw"
+cmp "$out/1022.ppm" "$out/1024.ppm"
+```
+
+## Recompute the image independently
+
+Use a recent Python with wheels for the science packages. CI uses a virtual environment. The commands below were also tested with Python 3.12.
 
 ```sh
 python3 -m venv ~/.cache/moondng-env
-~/.cache/moondng-env/bin/python -m pip install numpy Pillow tifffile
-~/.cache/moondng-env/bin/python tools/verify_render.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+py=~/.cache/moondng-env/bin/python
+"$py" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
+"$py" tools/quality.py --cache "$cache" --fetch-only
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+"$py" -u tools/verify_render.py --cache "$cache" --cli "$cli" --advanced
+"$py" -u tools/verify_render.py --cache "$cache" --cli "$cli" --ahd --sample 2671 --sample 7280
+"$py" tools/verify_chart.py --cache "$cache" --cli "$cli"
+"$py" tools/quality.py --cache "$cache" --cli "$cli"
 ```
 
-[tifffile](https://github.com/cgohlke/tifffile) reads tags and samples from
-the original DNGs. It checks the sensor directory offset, geometry, Bayer
-pattern, levels, byte order and strip counts in the CLI's JSON.
-[NumPy](https://numpy.org/) reconstructs the seven uncompressed photographs
-in strips of 64 rows. It averages sparse color planes by normalized
-convolution, solves for the color transform using sRGB primaries, and adapts
-via D50. This is an independent implementation of the same single-calibration
-policy, not a comparison with a camera maker's look.
+- `verify_render.py` reads the TIFF tags directly. tifffile and imagecodecs recover the mosaic except for legacy DNG 1.0, where the reference uses LibRaw stored codes. [NumPy](render_reference.py) calculates the expected unrounded values. The test reads the real CLI's four linear RGB16 PPM stages and default RGB8 PNG, reverses orientation and checks **every channel**, including crop edges. The tolerance is half a code plus 0.000001 for floating-point roundoff. It also damages a tiled SOF3 header and scan in separate temporary copies of files with uncompressed previews.
+- `--advanced` adds a 16-bit linear Malvar render at 4500 K, tint +17, −0.5 EV, brightness +0.25 and saturation 1.2. `--ahd` independently checks the adaptive demosaic in unbalanced linear RGB16. These switches can be combined. A full run can take tens of minutes.
+- `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays, unchanged color patches and the spatial extent of green highlight estimation after required vignetting correction on #915.
+- `quality.py` uses a separate CC0 three-channel LinearRaw reference, #1031. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
+- To compare **different** renderers, install `dcraw_emu` and add `--libraw` to `verify_render.py`. It uses `dcraw_emu -w +M -4 -q 0 -o 1 -t 0` and requires matching active-area dimensions before aligning the default crop. It reports Pearson correlation of linear luminance, mean luminance for each renderer and mean absolute RGB error on a 0–1 scale. Each renderer retains its own exposure, color and lens choices. See the [comparison](../docs/verification.md#与-libraw-成片的差异).
 
-The test reads four linear RGB16 PPMs (sensor, demosaic, balanced, sRGB) and
-the default RGB8 PNG decoded by [Pillow](https://python-pillow.org/). It checks
-the crop, orientation, dimensions and **every** output channel. The limit is
-half a code step for rounding plus 0.000001 of a step for floating-point
-evaluation order. The first failing block reports the largest error and its
-coordinates relative to ActiveArea. A wrong channel, a flipped image and a
-one-code change to a corner were each detected during development.
+## Exercise real backends and the offline page
 
-## Compare backends and measure CLI runtime
-
-Build all release targets and use Node.js 24+ and the toolchain's `moonrun`.
+Use Node.js 24+ and a Chrome/Chromium build with Wasm-GC. Playwright uses the installed Google Chrome or an installed Playwright Chromium. Supply `--browser /absolute/path/to/chromium` to choose another executable.
 
 ```sh
-moon build --release --target all
-node tools/verify_backends.mjs ~/.cache/moondng/5098.dng ~/.cache/moondng/3864.dng ~/.cache/moondng/2206.dng ~/.cache/moondng/2919.dng
-python3 tools/benchmark.py ~/.cache/moondng/2989.dng --runs 3
+node tools/verify_backends.mjs "$cache/3864.dng" "$cache/2206.dng" "$cache/2919.dng"
+node tools/verify_backends.mjs --advanced "$cache/5098.dng" "$cache/2649.dng" "$cache/2599.dng" "$cache/7280.dng" "$cache/4169.dng"
+"$py" tools/test_browser.py --cache "$cache" --cli "$cli"
 ```
 
-The command above opens a SubIFD image and exercises all four Bayer layouts.
-It compares full raw bytes and final RGB8 pixels on Native, Wasm, Wasm-GC
-and JS. Wasm runs the CLI, while Wasm-GC and JS exercise the browser adapter.
-It also rejects stale images after a truncated input. The benchmark includes
-process launch and file I/O, excludes a warm-up per format and backend, and
-checks output digests after timing. Run on an otherwise idle machine. Use
-`--target native` or `--target wasm` to measure one CLI.
+The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. A failed load must invalidate the previous image.
 
-## Run the offline darkroom in a browser
+The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry and two-finger zoom on a narrow layout. It compares downloads with the native CLI. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
 
-Use a recent browser with Wasm-GC. Python only assembles the page. There is
-no web server or front-end package manager. From the project root, run
-
-```sh
-python3 tools/build_demo.py
-python3 tools/build_demo.py --sample-cache ~/.cache/moondng
-```
-
-Open `_build/moondng.html` directly. The optional second command embeds
-the checksum-verified CC0 Canon #5098 in `_build/moondng-example.html`.
-Both pages include the MoonBit binary, scripts, styles and notices. The
-page policy blocks network connections. A dedicated worker decodes one
-file at a time, keeps the mosaic for edits and exports the current PNG
-or the original sensor samples. The page accepts files up to 256 MiB.
-
-Install [Playwright for Python](https://playwright.dev/python/) into the
-test environment above. The test uses installed Chrome or a Playwright
-Chromium browser. Supply `--browser /absolute/path/to/chromium` if needed.
-
-```sh
-~/.cache/moondng-env/bin/python -m pip install playwright==1.66.1
-~/.cache/moondng-env/bin/python tools/test_browser.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
-```
-
-The browser runs offline. The test exercises both local pages, opening
-and dropping files, fast edits, pixel inspection, zoom, reset, a 390 px
-viewport and recovery from a compressed RAW. It compares the actual
-downloads byte-for-byte with the native CLI and fails on HTTP requests.
-For each PNG, it also reopens the file in Chromium and compares a grid of
-RGB samples with the displayed canvas. The tolerance is one 8-bit code
-per channel, including when the exported samples are linear.
-
-## Compare with a different development pipeline
-
-Add `--libraw` to the `verify_render.py` command with LibRaw's `dcraw_emu`
-on PATH. It runs `dcraw_emu -w +M -4 -q 0 -o 1 -t 0`, checks for the
-expected ActiveArea dimensions, then aligns both linear RGB16 outputs on
-DefaultCrop before rotation. It reports the Pearson correlation of linear
-luminance, mean luminance (moondng / LibRaw) and mean absolute channel error
-on a 0–1 scale. The outputs keep their respective exposures and colors.
-These are descriptive measurements across algorithms. The pass/fail
-checks for raw samples and rounding error above remain unchanged.
+For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

@@ -8,6 +8,7 @@
 fn container_fixture(
   be~ : Bool = false,
   via_next~ : Bool = false,
+  omit~ : Array[Int32] = [],
   profile~ : Int32 = 65,
   root_extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
   extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
@@ -50,6 +51,13 @@ fn container_fixture(
         4,
       )
       let start = if length > 4 {
+        // Put long opcode records after the fixed strip locations.
+        if payload + length > 640 {
+          payload = payload.max(700)
+          for _ in data.length()..<(payload + length) {
+            data.push(0)
+          }
+        }
         put(pos + 8, payload, 4)
         payload += length
         payload - length
@@ -94,6 +102,9 @@ fn container_fixture(
     50720: (3, [3, 3]),
     50829: (3, [1, 1, 5, 6]),
   }
+  for tag in omit {
+    raw.remove(tag)
+  }
   for tag, field in extra {
     raw[tag] = field
   }
@@ -114,13 +125,18 @@ test "read inline and indirect fields in both byte orders over SubIFD and next I
       assert_eq(m.bayer, GBRG)
       assert_eq(m.black, [31.0, 32.0, 31.0, 32.0])
       assert_eq(m.white, 65535.0)
+      assert_eq(m.rows_per_strip, 3)
+      assert_eq(m.strip_count, 2)
+      assert_eq(m.tile_width, 0)
+      assert_eq(m.tile_height, 0)
+      assert_eq(m.tile_count, 0)
       assert_eq(m.active, Rect::{ x: 1, y: 1, width: 5, height: 4, })
       assert_eq(m.crop, Rect::{ x: 2, y: 2, width: 3, height: 3, })
       assert_eq(m.camera.profile1.calibration[0], 2.0)
       assert_eq(m.camera.analog, [1.0, 1.0, 1.0])
       assert_eq(m.camera.baseline_ev, -0.5)
-      assert_eq(p.offsets, [664, 640])
-      assert_eq(p.counts, [36, 24])
+      assert_eq(p.layout.offsets, [664, 640])
+      assert_eq(p.layout.counts, [36, 24])
     }
   }
 }
@@ -142,14 +158,14 @@ fn container_error(data : Bytes) -> DngError raise {
 ///|
 test "compression error names the main CFA image before reading tiles or malformed crop" {
   let data = container_fixture(extra={
-    259: (3, [7]),
+    259: (3, [52546]),
     322: (4, [2]),
-    50719: (5, [0, 0, 0, 0]),
+    50719: (5, [0, 0, 1, 1]),
   })
   guard container_error(data) is Unsupported(msg) else {
     fail("expected unsupported compression")
   }
-  assert_true(msg.contains("compression 7"))
+  assert_true(msg.contains("compression 52546"))
   assert_true(msg.contains("6x5"))
 }
 
@@ -167,6 +183,9 @@ test "reject malformed directories, strips, levels and geometry" {
       { 273: (4, [663, 640]) },
       { 279: (3, [36, 23]) },
       { 278: (4, [0]) },
+      { 322: (4, [2]) },
+      { 259: (3, [7]), 279: (4, [0, 24]) },
+      { 259: (3, [7]), 279: (4, [0x7fff_ffff, 24]) },
       { 50717: (3, [32]) },
       { 50720: (4, [5, 3]) },
       { 50719: (5, [1, 0, 1, 1]) },
@@ -182,9 +201,10 @@ test "reject unsupported image layouts and excessive dimensions" {
     extra in [
       { 256: (4, [100_001]) },
       { 256: (4, [100_000]), 257: (4, [100_000]) },
-      { 258: (3, [12]) },
+      { 258: (3, [7]) },
+      { 258: (3, [17]) },
+      { 266: (3, [2]) },
       { 339: (3, [3]) },
-      { 322: (4, [2]) },
       { 50710: (1, [2, 1, 0]) },
       { 50711: (3, [2]) },
       { 33422: (1, [0, 0, 1, 2]) },
@@ -196,7 +216,7 @@ test "reject unsupported image layouts and excessive dimensions" {
 
 ///|
 test "only optional opcodes can be skipped, even in little-endian files" {
-  let list = [0, 0, 0, 1, 0, 0, 0, 9, 1, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
+  let list = [0, 0, 0, 1, 0, 0, 0, 99, 1, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
   fn fixture() -> Bytes {
     container_fixture(extra={ 51009: (7, list) })
   }
@@ -244,4 +264,99 @@ test "profile BaselineExposureOffset adds to the camera exposure in stops" {
     let data = container_fixture(root_extra={ 51109: (kind, [v, 4]) })
     assert_eq(inspect_dng(data).camera.baseline_ev, -0.5 + v.to_double() / 4.0)
   }
+}
+
+///|
+test "all-zero crop origin pair means the active area origin, only as a whole" {
+  let m = inspect_dng(container_fixture(extra={ 50719: (5, [0, 0, 0, 0]) }))
+  assert_eq(m.crop, Rect::{ x: 1, y: 1, width: 3, height: 3, })
+  for
+    extra in [
+      { 50719: (5, [0, 0, 0, 1]) },
+      { 50719: (5, [0, 1, 0, 0]) },
+      { 50720: (5, [0, 0, 0, 0]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
+  }
+}
+
+///|
+test "only DNG versions before 1.1 use the legacy lossless JPEG convention" {
+  for minor in [0, 1, 4] {
+    let p = parse_dng(
+      container_fixture(root_extra={
+        50706: (1, [1, minor, 0, 0]),
+        50707: (1, [1, 0, 0, 0]),
+      }),
+    )
+    assert_eq(p.legacy, minor == 0)
+  }
+}
+
+///|
+// Four noncontiguous 3x3 tiles covering a 5x5 raster. Each row stores
+// three 10-bit samples and two padding bits.
+fn tile_fixture(
+  be~ : Bool = false,
+  extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
+) -> Bytes {
+  let fields = {
+    256: (4, [5]),
+    258: (3, [10]),
+    322: (4, [3]),
+    323: (3, [3]),
+    324: (4, [672, 640, 688, 656]),
+    325: (3, [12, 12, 12, 12]),
+    50829: (3, [1, 1, 5, 5]),
+  }
+  for tag, field in extra {
+    fields[tag] = field
+  }
+  container_fixture(be~, omit=[273, 278, 279], extra=fields)
+}
+
+///|
+test "reject incomplete, conflicting, overlapping or unbounded tile layouts" {
+  for
+    extra in [
+      { 273: (4, [640]) },
+      { 278: (4, [3]) },
+      { 279: (4, [12]) },
+      { 322: (4, [0]) },
+      { 323: (4, [0]) },
+      { 324: (4, [672, 640, 688]) },
+      { 324: (4, [672, 640, 689, 656]) },
+      { 324: (4, [672, 640, 688, 650]) },
+      { 324: (4, [672, 192, 688, 656]) },
+      { 324: (4, [672, 640, 0x7fff_ffff, 656]) },
+      { 325: (4, [12, 12, 12]) },
+      { 325: (4, [12, 12, 12, 8]) },
+      { 325: (4, [13, 12, 12, 12]) },
+    ] {
+    assert_true(container_error(tile_fixture(extra~)) is Invalid(_))
+  }
+  for
+    extra in [
+      { 322: (4, [0x7fff_ffff]) },
+      { 322: (4, [65536]), 323: (4, [65536]) },
+      { 256: (4, [10000]), 257: (4, [10000]) },
+    ] {
+    assert_true(container_error(tile_fixture(extra~)) is Unsupported(_))
+  }
+  let partial = container_fixture(omit=[273, 278, 279], extra={ 322: (4, [3]) })
+  assert_true(container_error(partial) is Invalid(_))
+}
+
+///|
+test "check compressed headers before allocating a large sensor" {
+  let data = container_fixture(extra={
+    256: (4, [10000]),
+    257: (4, [10000]),
+    259: (3, [7]),
+    273: (4, [664]),
+    278: (4, [10000]),
+    279: (4, [4]),
+  })
+  let result = Ok(parse_dng(data)) catch { e => Err(e) }
+  assert_true(result is Err(Invalid("missing JPEG SOI or EOI")))
 }

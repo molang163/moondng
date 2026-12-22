@@ -6,16 +6,26 @@ let help =
   #|moondng — read Bayer DNG files
   #|
   #|  moondng info INPUT.dng
-  #|  moondng raw INPUT.dng OUTPUT.raw
+  #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
+  #|  --brightness N  Midtone adjustment, -1 to 1 (default 0)
+  #|  --saturation N  Chroma scale, 0 to 2 (default 1)
+  #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
+  #|  --tint N        White balance shift, -150 green to +150 magenta
+  #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
+  #|  --lens on|off   Apply optional DNG corrections (default on)
+  #|  --highlights on|off   Estimate clipped green in neutral sRGB highlights (default off)
+  #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
+  #|  --algorithm NAME  bilinear (default), malvar or ahd
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
+  #|--linearized applies only the DNG lookup table, if present.
   #|Existing files are never overwritten.
 
 ///|
@@ -51,8 +61,17 @@ async fn develop(
     raise Usage("output filename must end in .ppm or .png")
   }
   let mut exposure = 0.0
+  let mut brightness = 0.0
+  let mut saturation = 1.0
+  let mut temperature : Double? = None
+  let mut tint = 0.0
+  let mut single = false
+  let mut lens = true
+  let mut hue_sat = true
+  let mut highlights = false
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
+  let mut algorithm : @dng.Demosaicer = Bilinear
   let mut bits = 8
   let mut orientation : Int32? = None
   for args = options {
@@ -60,10 +79,40 @@ async fn develop(
       [] => break
       [option, value, .. rest] => {
         match option {
-          "--exposure" =>
-            exposure = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after --exposure")
+          "--exposure"
+          | "--brightness"
+          | "--saturation"
+          | "--temperature"
+          | "--tint" => {
+            let number = @string.parse_double(value) catch {
+              _ => raise Usage("expected a number after \{option}")
             }
+            match option {
+              "--exposure" => exposure = number
+              "--brightness" => brightness = number
+              "--saturation" => saturation = number
+              "--temperature" => temperature = Some(number)
+              _ => tint = number
+            }
+          }
+          "--profile" =>
+            single = match value {
+              "auto" => false
+              "single" => true
+              _ => raise Usage("expected auto or single after --profile")
+            }
+          "--lens" | "--hue-sat" | "--highlights" => {
+            let enabled = match value {
+              "on" => true
+              "off" => false
+              _ => raise Usage("expected on or off after \{option}")
+            }
+            match option {
+              "--lens" => lens = enabled
+              "--highlights" => highlights = enabled
+              _ => hue_sat = enabled
+            }
+          }
           "--bits" =>
             bits = match value {
               "8" => 8
@@ -87,6 +136,13 @@ async fn develop(
               "srgb" => SRGB
               _ => raise Usage("unknown stage '\{value}'")
             }
+          "--algorithm" =>
+            algorithm = match value {
+              "bilinear" => Bilinear
+              "malvar" => Malvar
+              "ahd" => AHD
+              _ => raise Usage("unknown demosaicing algorithm '\{value}'")
+            }
           "--tone" =>
             tone = match value {
               "natural" => Natural
@@ -103,7 +159,16 @@ async fn develop(
   }
   let image = @dng.decode(read_input(path)).develop(
     exposure~,
+    brightness~,
+    saturation~,
+    temperature?,
+    tint~,
+    single~,
+    lens~,
+    hue_sat~,
+    highlights~,
     stage~,
+    algorithm~,
     tone~,
     bits~,
     orientation?,
@@ -120,9 +185,9 @@ async fn run(args : ArrayView[String]) -> Unit {
       println(ToJson::to_json(info).stringify(indent=2))
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
-    ["raw", path, output] => {
+    ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
       let raw = @dng.decode(read_input(path))
-      save(output, raw.to_le_bytes())
+      save(output, raw.to_le_bytes(linearized=!opts.is_empty()))
     }
     _ => {
       @stdio.stderr.text.write("\{help}\n")

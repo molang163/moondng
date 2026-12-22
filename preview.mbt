@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// A box-filtered view of linear camera RGB, before exposure, matrix and
+/// tone mapping. No source bytes, full-size buffers or export codes are kept.
+/// Width and height reflect the orientation of the original render.
+pub struct EditPreview {
+  width : Int32
+  height : Int32
+  profile : ColorTransform?
+  priv camera : Camera
+  priv hue_sat : HueSatMaps?
+  priv stage : Stage
+  priv crop : Rect
+  priv orientation : Int32
+  priv step : Int32
+  priv across : Int32
+  priv layout : Layout
+  priv sums : FixedArray[Double]
+}
+
+///|
+fn EditPreview::new(
+  raw : RawImage,
+  output : OutputTransform,
+  orientation : Int32,
+  edge : Int32,
+) -> EditPreview raise DngError {
+  guard edge >= 1 && edge <= 2048 else {
+    raise InvalidOption("preview_edge must be between 0 and 2048")
+  }
+  let crop = raw.meta.crop
+  let step = (crop.width.max(crop.height) - 1) / edge + 1
+  let across = (crop.width - 1) / step + 1
+  let down = (crop.height - 1) / step + 1
+  let bounds : Rect = { x: 0, y: 0, width: across, height: down, }
+  guard bounds.layout(orientation) is Some(layout) else {
+    raise InvalidOption("invalid preview layout")
+  }
+  {
+    width: layout.width,
+    height: layout.height,
+    profile: output.profile,
+    camera: raw.meta.camera,
+    hue_sat: raw.hue_sat,
+    stage: output.stage,
+    crop,
+    orientation,
+    step,
+    across,
+    layout,
+    sums: FixedArray::make(across * down * 3, 0.0),
+  }
+}
+
+///|
+fn EditPreview::add(
+  self : EditPreview,
+  x : Int32,
+  y : Int32,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> Unit {
+  let i = (y / self.step * self.across + x / self.step) * 3
+  self.sums[i] += r
+  self.sums[i + 1] += g
+  self.sums[i + 2] += b
+}
+
+///|
+/// Re-evaluate the display transform at preview size and return sRGB-encoded
+/// RGB8 bytes (also for a linear export). Each call uses absolute settings.
+/// SRGB recomputes the embedded map for each white balance unless hue_sat=false.
+/// White-balance changes rescale reconstructed channels, which approximates
+/// a fresh demosaic. Use RawImage::develop for final display and export.
+pub fn EditPreview::adjust(
+  self : EditPreview,
+  exposure~ : Double = 0.0,
+  brightness~ : Double = 0.0,
+  saturation~ : Double = 1.0,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  single~ : Bool = false,
+  hue_sat~ : Bool = true,
+  tone~ : Tone = Natural,
+) -> Bytes raise DngError {
+  let out = OutputTransform::new(
+    self.camera,
+    self.stage,
+    tone,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+    maps=if hue_sat { self.hue_sat } else { None },
+  )
+  let gains = match self.profile {
+    Some(old) => Array::makei(3, i => out.gains[i] / old.gains[i])
+    None => out.gains
+  }
+  let step = self.step
+  let layout = self.layout
+  let pixels : FixedArray[Byte] = FixedArray::make(self.sums.length(), 0)
+  let down = (self.crop.height - 1) / step + 1
+  for y in 0..<down {
+    let h = (self.crop.height - y * step).min(step)
+    let row = layout.origin + y * layout.step_y
+    for x in 0..<self.across {
+      let w = (self.crop.width - x * step).min(step)
+      let count = (w * h).to_double()
+      let i = (y * self.across + x) * 3
+      let (r, g, b) = out.apply(
+        self.sums[i] / count * gains[0],
+        self.sums[i + 1] / count * gains[1],
+        self.sums[i + 2] / count * gains[2],
+      )
+      let j = (row + x * layout.step_x) * 3
+      pixels[j] = quantize(r, false, 255).to_byte()
+      pixels[j + 1] = quantize(g, false, 255).to_byte()
+      pixels[j + 2] = quantize(b, false, 255).to_byte()
+    }
+  }
+  Bytes::from_array(pixels[:])
+}
+
+///|
+/// Estimate temperature and tint from a neutral patch at a full-resolution
+/// display coordinate. Average nearby linear camera samples before any color
+/// matrix, exposure or display curve. The estimate is for this camera profile,
+/// not a measurement of the light source. Choose an evenly lit mid-gray patch.
+pub fn EditPreview::sample_white(
+  self : EditPreview,
+  x : Int32,
+  y : Int32,
+  single~ : Bool = false,
+) -> ColorTransform raise DngError {
+  guard self.profile is Some(profile) else {
+    raise InvalidOption("pick a neutral patch in the balanced or sRGB view")
+  }
+  let crop = self.crop
+  guard crop.sensor_position(x, y, self.orientation) is Some((sx, sy)) else {
+    raise InvalidOption("white balance patch outside image")
+  }
+  let step = self.step
+  let cx = (sx - crop.x) / step
+  let cy = (sy - crop.y) / step
+  let last_y = (crop.height - 1) / step
+  // Use entire preview cells, weighted by area including partial edge cells.
+  let radius = 16 / step
+  let sums = [0.0, 0.0, 0.0]
+  let mut count = 0.0
+  for row in (cy - radius).max(0)..<=(cy + radius).min(last_y) {
+    let h = (crop.height - row * step).min(step)
+    for col in (cx - radius).max(0)..<=(cx + radius).min(self.across - 1) {
+      let w = (crop.width - col * step).min(step)
+      let start = (row * self.across + col) * 3
+      for c in 0..<3 {
+        sums[c] += self.sums[start + c]
+      }
+      count += (w * h).to_double()
+    }
+  }
+  // The cached camera RGB already includes this frame's white balance.
+  let neutral = sums.mapi((c, v) => v / (count * profile.gains[c]))
+  guard neutral.all(v => v > 0.002 && v < 0.98) else {
+    raise InvalidOption("neutral patch too dark or close to clipping")
+  }
+  let measured = color_transform(
+    { ..self.camera, neutral, white_xy: [], },
+    single~,
+  ) catch {
+    _ => raise InvalidOption("neutral patch outside white balance range")
+  }
+  // The as-shot solver clamps out-of-range temperatures. Do not silently
+  // substitute a different white for the one the user clicked.
+  guard measured.temperature > 1667.0001 &&
+    measured.temperature < 14999.9999 &&
+    measured.tint.abs() <= 150.0 else {
+    raise InvalidOption("neutral patch outside white balance range")
+  }
+  measured
+}

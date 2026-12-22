@@ -1,9 +1,59 @@
 # Changelog
 
-## Unreleased
+## Unreleased · module 0.2.0
 
-The module version is 0.1.0. This entry covers the first working version on
-the main branch. No release artifact or registry package has been published.
+No release artifact or registry package has been published.
+
+### Decoding and development
+
+- Decode Huffman lossless JPEG SOF3 in MoonBit, including row restarts,
+  multiple scans, old DNG category 16 and padded edge tiles. Decode packed
+  8–16 bit strips and tiles. Report the first SOF3 frame and scan parameters.
+  [Issue #10](https://github.com/molang163/moondng/issues/10)
+- Preserve stored sensor codes separately from linearized values. Apply
+  bad-pixel repair, Bayer and RGB gain maps, radial vignetting correction and
+  radial distortion in the camera's specified order.
+  [Issue #11](https://github.com/molang163/moondng/issues/11)
+- Add Malvar and adaptive homogeneity-directed demosaicing, dual-illuminant
+  interpolation, manual temperature and tint, SDR hue/saturation maps,
+  midtones, saturation and optional green highlight estimation.
+- Decode short JPEG differences with an eight-bit prefix table. Share cubic
+  sampling positions across channels with identical distortion curves.
+  [Paired measurements and reproduction](docs/benchmarks.md)
+
+### Darkroom and library
+
+- Compare A and B at the same zoom, inspect the histogram, pick a neutral
+  patch, undo and redo, pan and pinch, and export a full-resolution 16-bit PNG.
+  Build a single offline HTML file with zero, one or four embedded originals.
+- Use `RawImage::source_position` for coordinates after lens correction and
+  `EditPreview` for interactive edits without replacing the export buffer.
+- Default rendering now uses available camera calibration and optical
+  corrections. To reproduce 0.1.0 on its seven fixtures, pass
+  `--profile single --lens off --hue-sat off`. Required opcodes stay enabled.
+  Library users constructing metadata or images directly should check the
+  [changed fields and signatures](pkg.generated.mbti).
+
+### Regression coverage
+
+| Case | Fix and evidence |
+| --- | --- |
+| #1022 and #1024 encode the same Canon frame in a strip and 384 tiles. | Match each against LibRaw, then compare the stored arrays and linear 16-bit Malvar images byte-for-byte. |
+| #2649 and #2599 have uncompressed previews and compressed main images. | Verify the full sensor against LibRaw. Damage a final tile with its preview intact in [real-file tests](tools/verify_render.py). Keep #7317 as a lossy rejection. |
+| #2599 stores zero crop origin as two 0/0 rationals. #7823 and #7273 include bytes after JPEG EOI. | Limit the crop exception to that paired value. Check bounded padding after a complete scan. [JPEG tests](jpeg_wbtest.mbt) |
+| A small malformed JPEG could trigger a large allocation. TIFF field values and previews could be read as samples. | Validate scan headers before allocation and check intervals for image segments, fields and directories. [Layout tests](tiff_wbtest.mbt) |
+| #5140 declares fewer bytes than the full sensor rows. | Accept the narrowly defined single-strip layout ending exactly at EOF. Expose the recovery in metadata. |
+| #1043 has clusters of dead sites. #1052 and #3876 carry coordinate lists. | Find intact same-phase neighbors without reusing repaired values. [Bad-site tests](bad_pixels_wbtest.mbt) |
+| #4898 and #3009 put RGB gain and warping in different orders. | Keep the instruction order and verify both against [independent rendering](tools/render_reference.py). |
+| Scaling sensor codes and white level together could flip AHD votes at ties. | Account for roundoff in threshold comparisons. [AHD tests](ahd_wbtest.mbt) |
+| #915 required lens processing clipped estimated green a second time. | Preserve eligible estimates at the lens ceiling. Check changed pixels against the original clipping mask in the [chart test](tools/verify_chart.py). |
+| A frozen comparison could report the edited side's sensor coordinates. A slider returning to its initial value could leave a draft visible. | Keep the two geometries separate, finish edits on pointer release and test full exports and history in [offline Chrome](tools/test_browser.py). |
+
+See the [camera results](docs/verification.md) and [current scope](README.md#scope).
+
+## 0.1.0 · first working baseline
+
+[Source at the end of phase one](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6).
 
 ### Added
 
@@ -16,7 +66,7 @@ the main branch. No release artifact or registry package has been published.
 - Offline Wasm-GC darkroom, precise sensor cursor, JS adapter, four-backend
   output checks and a CLI benchmark. [PR #5](https://github.com/molang163/moondng/pull/5)
 - A runnable MoonBit pixel probe, bilingual instructions and a [measured
-  comparison](docs/verification.md) on public CC0 inputs.
+  comparison](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md) on public CC0 inputs.
 - Camera coverage for all four Bayer layouts, including the Pixel 2 XL's
   four distinct fractional black levels and the HUAWEI AUM-L29's GBRG pattern.
 
@@ -24,7 +74,7 @@ the main branch. No release artifact or registry package has been published.
 
 | Input or failure mode | Handling and test |
 | --- | --- |
-| An uncompressed preview could be mistaken for a compressed primary image. | Select by image role first. The [camera check](tools/verify_raw.py) rejects both compression-7 photos in all three CLI commands. |
+| An uncompressed preview could be mistaken for a compressed primary image. | Select by image role first. Version 0.1.0 rejected the two compression-7 photos. Version 0.2.0 decodes them. |
 | A strip within the file can still point inside a directory. | Check directory intervals, with [overlap fixtures](tiff_wbtest.mbt) for the preview and raw IFD. |
 | Nonstandard interleaving or scaling would silently scramble image geometry. | Reject non-unit SubTileBlockSize, RowInterleaveFactor, ColumnInterleaveFactor and DefaultScale in [layout tests](tiff_wbtest.mbt). |
 | BaselineExposureOffset was omitted from the profile exposure. | Add it to BaselineExposure. The [profile exposure test](tiff_wbtest.mbt) covers signed offsets. |

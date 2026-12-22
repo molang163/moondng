@@ -83,7 +83,7 @@ fn Ifd::field(
   let size = match kind {
     1 | 2 | 7 => 1 // BYTE, ASCII, UNDEFINED
     3 => 2 // SHORT
-    4 | 13 => 4 // LONG, IFD
+    4 | 11 | 13 => 4 // LONG, FLOAT, IFD
     _ => 8 // RATIONAL, SRATIONAL
   }
   let start = if n <= 4 / size { at + 8 } else { self.file.word(at + 8) }
@@ -172,6 +172,56 @@ fn Ifd::text(self : Ifd, tag : Int32) -> String raise DngError {
 }
 
 ///|
+// Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
+// can otherwise turn a ColorMatrix (or any other field) into sensor data.
+// Ignore unknown types here. Reads of the fields we use have stricter checks.
+fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
+  ranges.push((self.offset, self.offset + 6 + 12 * self.entries.length()))
+  for _, at in self.entries {
+    let size = match self.file.short(at + 2) {
+      1 | 2 | 6 | 7 => 1
+      3 | 8 => 2
+      4 | 9 | 11 | 13 => 4
+      5 | 10 | 12 => 8
+      _ => continue
+    }
+    let count = self.file.word(at + 4)
+    let start = self.file.word(at + 8)
+    if count > 4 / size &&
+      start >= 8 &&
+      count <= (self.file.data.length() - start) / size {
+      ranges.push((start, start + count * size))
+    }
+  }
+}
+
+///|
+// Keep reduced images out of the sensor span, including any undeclared
+// row margins. This needs only their byte ranges, never a preview decoder.
+fn Ifd::reserve_preview(
+  self : Ifd,
+  ranges : Array[(Int32, Int32)],
+) -> Unit raise DngError {
+  for (a, b) in [(273, 279), (324, 325), (513, 514)] {
+    if !self.entries.contains(a) || !self.entries.contains(b) {
+      continue
+    }
+    let (_, n, _) = self.field(a, [3, 4])
+    guard n <= 1_000_000 - ranges.length() else {
+      raise Unsupported("too many preview blocks")
+    }
+    let offsets = self.ints(a, n)
+    let counts = self.ints(b, n)
+    for i, pos in offsets {
+      let size = counts[i]
+      if pos >= 8 && size > 0 && pos <= self.file.data.length() - size {
+        ranges.push((pos, pos + size))
+      }
+    }
+  }
+}
+
+///|
 // Choose by image role and resolution before looking at compression. A
 // decodable thumbnail must never stand in for a compressed main image.
 fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
@@ -197,7 +247,7 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i]) }
-    tables.push((dir.offset, dir.offset + 6 + 12 * dir.entries.length()))
+    dir.reserve_metadata(tables)
     if dir.scalar(254, default=0) == 0 && dir.scalar(262, default=0) == 32803 {
       let w = dir.scalar(256)
       let h = dir.scalar(257)
@@ -209,6 +259,8 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
         best = dir
         area = w * h
       }
+    } else {
+      dir.reserve_preview(tables)
     }
     let children = [dir.next]
     if dir.entries.contains(330) {

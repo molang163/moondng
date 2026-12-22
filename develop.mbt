@@ -2,8 +2,67 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+/// Bilinear estimates missing channels from adjacent sites. Malvar applies
+/// 5x5 gradient corrections. AHD selects directions by local homogeneity
+/// in green and color differences. All three preserve the measured site.
+#derive(Eq, Debug)
+pub(all) enum Demosaicer {
+  Bilinear
+  Malvar
+  AHD
+}
+
+///|
+priv enum Reconstruction {
+  Gray(Mosaic)
+  Average(Mosaic)
+  Filter(Mosaic)
+  Adaptive(Ahd)
+}
+
+///|
+fn Reconstruction::new(
+  plane : Mosaic,
+  stage : Stage,
+  algorithm : Demosaicer,
+) -> Reconstruction {
+  if stage == Sensor {
+    return Gray(plane)
+  }
+  match algorithm {
+    Bilinear => Average(plane)
+    Malvar => Filter(plane)
+    AHD => Adaptive(Ahd::new(plane))
+  }
+}
+
+///|
+fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
+  if self is Adaptive(a) {
+    a.prepare(y)
+  }
+}
+
+///|
+fn Reconstruction::pixel(
+  self : Reconstruction,
+  x : Int32,
+  y : Int32,
+) -> (Double, Double, Double) {
+  match self {
+    Gray(p) => {
+      let v = p.values[y * p.width + x]
+      (v, v, v)
+    }
+    Average(p) => p.interpolate(x, y)
+    Filter(p) => p.mhc(x, y)
+    Adaptive(a) => a.pixel(x, y)
+  }
+}
+
+///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
-/// Only SRGB applies the camera-to-display matrix and BaselineExposure.
+/// Only SRGB applies the camera matrix, HueSatMap and BaselineExposure.
 #derive(Eq, Debug)
 pub(all) enum Stage {
   Sensor
@@ -32,6 +91,7 @@ pub struct Image {
   pixels : Bytes
   stage : Stage
   tone : Tone
+  preview : EditPreview?
 }
 
 ///|
@@ -44,6 +104,15 @@ fn srgb_transfer(x : Double) -> Double {
 }
 
 ///|
+fn srgb_decode(code : Double) -> Double {
+  if code <= 0.04045 {
+    code / 12.92
+  } else {
+    @math.pow((code + 0.055) / 1.055, 2.4)
+  }
+}
+
+///|
 // Invert each RGB8 rounding boundary once. Even on the steepest part of
 // the sRGB curve, successive boundaries are at least 1/(255*12.92) apart.
 // A 1/4096 bin can therefore cross at most one. The final comparison uses
@@ -52,10 +121,8 @@ let srgb_thresholds : FixedArray[Double] = FixedArray::makei(256, i => {
   let code = (i.to_double() + 0.5) / 255.0
   if i == 255 {
     1.0
-  } else if code <= 0.04045 {
-    code / 12.92
   } else {
-    @math.pow((code + 0.055) / 1.055, 2.4)
+    srgb_decode(code)
   }
 })
 
@@ -131,42 +198,233 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 }
 
 ///|
+// The post-demosaic transform is shared with interactive previews. Keep
+// signed values through matrix conversion, and quantize only at the end.
+priv struct OutputTransform {
+  profile : ColorTransform?
+  hue_sat : HueSatTransform?
+  stage : Stage
+  gains : Array[Double]
+  gain : Double
+  midtones : Double
+  saturation : Double
+  tone : Tone
+}
+
+///|
+fn OutputTransform::new(
+  camera : Camera,
+  stage : Stage,
+  tone : Tone,
+  exposure : Double,
+  brightness : Double,
+  saturation : Double,
+  single : Bool,
+  temperature : Double?,
+  tint : Double,
+  maps~ : HueSatMaps? = None,
+) -> OutputTransform raise DngError {
+  guard exposure >= -16.0 && exposure <= 16.0 else {
+    raise InvalidOption("exposure must be between -16 and +16 stops")
+  }
+  guard brightness >= -1.0 && brightness <= 1.0 else {
+    raise InvalidOption("brightness must be between -1 and +1")
+  }
+  guard saturation >= 0.0 && saturation <= 2.0 else {
+    raise InvalidOption("saturation must be between 0 and 2")
+  }
+  let profile = match stage {
+    Balanced | SRGB =>
+      Some(color_transform(camera, single~, temperature?, tint~))
+    _ => {
+      check_white_options(temperature, tint)
+      None
+    }
+  }
+  let hue_sat = if stage == SRGB && profile is Some(t) && maps is Some(m) {
+    Some(m.prepare(t))
+  } else {
+    None
+  }
+  let gains = match profile {
+    Some(t) => t.gains
+    None => [1.0, 1.0, 1.0]
+  }
+  let ev = if stage == SRGB { camera.baseline_ev } else { 0.0 }
+  guard ev >= -32.0 && ev <= 32.0 else {
+    raise Invalid("BaselineExposure out of range")
+  }
+  {
+    profile,
+    hue_sat,
+    stage,
+    gains,
+    gain: @math.pow(2.0, exposure + ev),
+    midtones: @math.pow(2.0, 2.0 * brightness),
+    saturation,
+    tone,
+  }
+}
+
+///|
+fn matrix_rgb(
+  m : Array[Double],
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  (
+    m[0] * r + m[1] * g + m[2] * b,
+    m[3] * r + m[4] * g + m[5] * b,
+    m[6] * r + m[7] * g + m[8] * b,
+  )
+}
+
+///|
+fn OutputTransform::apply(
+  self : OutputTransform,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  let (r, g, b) = if self.hue_sat is Some(m) {
+    m.apply(r, g, b)
+  } else if self.stage == SRGB && self.profile is Some(t) {
+    matrix_rgb(t.matrix, r, g, b)
+  } else {
+    (r, g, b)
+  }
+  let r = r * self.gain
+  let g = g * self.gain
+  let b = b * self.gain
+  let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
+    (r, g, b)
+  } else {
+    // The rational midtone curve leaves black and white unchanged.
+    // Scaling around luma adjusts chroma without shifting neutrals.
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    let k = self.midtones
+    let scale = k / (1.0 + (k - 1.0) * y.clamp(min=0.0, max=1.0))
+    let s = self.saturation
+    (
+      (y + s * (r - y)) * scale,
+      (y + s * (g - y)) * scale,
+      (y + s * (b - y)) * scale,
+    )
+  }
+  if self.tone == Natural {
+    natural(r, g, b)
+  } else {
+    (r, g, b)
+  }
+}
+
+///|
 /// Render a cropped, oriented RGB image. Exposure is measured in stops
-/// relative to the camera baseline. Use tone=Linear and bits=16 to inspect
+/// relative to the camera baseline. Brightness (-1..1) adjusts midtones.
+/// Saturation ranges from 0 (gray) through 1 (unchanged) to 2.
+/// Use tone=Linear and bits=16 to inspect
 /// the linear intermediate stages without an sRGB transfer curve.
+/// Balanced and SRGB use color_transform with the supplied temperature,
+/// tint and profile selection. Omit temperature for as-shot white balance.
+/// Setting lens=false bypasses optional lens opcodes only.
+/// SRGB applies embedded SDR HueSatMaps before exposure unless hue_sat=false.
+/// Set highlights=true to estimate clipped green sites in near-neutral
+/// highlights before demosaicing. Only the SRGB stage uses this estimate.
+/// Set preview_edge to 1..2048 to retain an editable, downsampled view.
+/// The default of zero requires no preview storage.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
+  brightness~ : Double = 0.0,
+  saturation~ : Double = 1.0,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  single~ : Bool = false,
+  hue_sat~ : Bool = true,
+  highlights~ : Bool = false,
+  lens~ : Bool = true,
   stage~ : Stage = SRGB,
+  algorithm~ : Demosaicer = Bilinear,
   tone~ : Tone = Natural,
   bits~ : Int32 = 8,
   orientation? : Int32,
+  preview_edge~ : Int32 = 0,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
-  }
-  guard exposure >= -16.0 && exposure <= 16.0 else {
-    raise InvalidOption("exposure must be between -16 and +16 stops")
   }
   let meta = self.meta
   let crop = meta.crop
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
-  let transform = match stage {
-    Balanced | SRGB => Some(color_transform(meta.camera))
-    _ => None
+  let output = OutputTransform::new(
+    meta.camera,
+    stage,
+    tone,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+    maps=if hue_sat { self.hue_sat } else { None },
+  )
+  let preview = if preview_edge == 0 {
+    None
+  } else {
+    Some(
+      EditPreview::new(
+        self,
+        output,
+        orientation.unwrap_or(meta.orientation),
+        preview_edge,
+      ),
+    )
   }
-  let plane = match transform {
-    Some(t) => self.linearize(gains=t.gains)
-    None => self.linearize()
+  let gains = output.gains
+  let plane = self.linearize(gains~, lens~)
+  if highlights && stage == SRGB {
+    let shot = if (temperature is None && tint == 0.0 && !single) ||
+      (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+      gains
+    } else {
+      color_transform(meta.camera).gains
+    }
+    self.recover_green(plane, gains, shot)
   }
-  let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
-  guard ev >= -32.0 && ev <= 32.0 else {
-    raise Invalid("BaselineExposure out of range")
+  let source = Reconstruction::new(plane, stage, algorithm)
+  let warp = if stage != Sensor &&
+    self.lens.warp is Some(op) &&
+    (op.required || lens) {
+    Some(op)
+  } else {
+    None
   }
-  let gain = @math.pow(2.0, exposure + ev)
+  let before = []
+  let after = []
+  if stage != Sensor {
+    for i, op in self.lens.rgb {
+      if lens || op.required() {
+        if warp is Some(_) && i < self.lens.warp_at {
+          before.push(op)
+        } else {
+          after.push(op)
+        }
+      }
+    }
+  }
+  let rows = if warp is Some(op) &&
+    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
+    Some(WarpRows::new(op, plane.width, plane.height))
+  } else {
+    None
+  }
+  let restore_green = highlights &&
+    stage == SRGB &&
+    (warp is Some(_) || !after.is_empty())
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -178,30 +436,53 @@ pub fn RawImage::develop(
   let start_y = crop.y - meta.active.y
   for y in 0..<crop.height {
     let source_y = start_y + y
+    if rows is Some(cache) {
+      cache.prepare(source, source_y, before, gains)
+    } else {
+      source.prepare(source_y)
+    }
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
       let source_x = start_x + x
-      let (r, g, b) = if stage == Sensor {
-        let v = plane.values[source_y * plane.width + source_x]
-        (v, v, v)
+      let (r, g, b) = if rows is Some(cache) {
+        cache.pixel(source_x, source_y)
       } else {
-        plane.interpolate(source_x, source_y)
+        source.pixel(source_x, source_y)
       }
-      let (r, g, b) = if stage == SRGB && transform is Some(t) {
-        let m = t.matrix
+      let (r, g, b) = if warp is Some(_) {
         (
-          m[0] * r + m[1] * g + m[2] * b,
-          m[3] * r + m[4] * g + m[5] * b,
-          m[6] * r + m[7] * g + m[8] * b,
+          r.clamp(min=0.0, max=gains[0]),
+          g.clamp(min=0.0, max=gains[1]),
+          b.clamp(min=0.0, max=gains[2]),
         )
       } else {
         (r, g, b)
       }
-      let (r, g, b) = if tone == Natural {
-        natural(r * gain, g * gain, b * gain)
+      let (r, g, b) = if !after.is_empty() {
+        correct_rgb(
+          after,
+          source_x,
+          source_y,
+          plane.width,
+          plane.height,
+          gains,
+          r,
+          g,
+          b,
+        )
       } else {
-        (r * gain, g * gain, b * gain)
+        (r, g, b)
       }
+      // Fuse the optional estimate only after the final DNG opcode.
+      let g = if restore_green && g == 1.0 {
+        g.max(plane.highlight_green(source_x, source_y, warp))
+      } else {
+        g
+      }
+      if preview is Some(p) {
+        p.add(x, y, r, g, b)
+      }
+      let (r, g, b) = output.apply(r, g, b)
       let ri = quantize(r, linear, max_code)
       let gi = quantize(g, linear, max_code)
       let bi = quantize(b, linear, max_code)
@@ -227,5 +508,6 @@ pub fn RawImage::develop(
     pixels: Bytes::from_array(pixels[:]),
     stage,
     tone,
+    preview,
   }
 }

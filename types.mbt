@@ -45,8 +45,25 @@ pub(all) struct Camera {
 }
 
 ///|
+/// Frame and first scan of the first logical strip or tile. JPEG precision
+/// is independent of the TIFF container width and the camera white level.
+/// Other blocks and later scans can use different coding parameters.
+#derive(Debug, ToJson)
+pub struct Sof3Info {
+  precision : Int32
+  components : Int32
+  predictor : Int32
+  point_transform : Int32
+}
+
+///|
 /// Sensor geometry and camera metadata. Black values are expanded to 2x2,
 /// in row-major order relative to the active area. Crop is absolute.
+/// Strip fields are zero for tiles, tile fields are zero for strips.
+/// Tile dimensions include padding at the right and bottom edges.
+/// recovered_strip_size marks a complete 16-bit sensor ending at EOF
+/// whose single strip reports only the active columns.
+/// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -58,8 +75,24 @@ pub struct Metadata {
   ifd_offset : Int32
   bits : Int32
   compression : Int32
+  first_sof3 : Sof3Info?
+  recovered_strip_size : Bool
   rows_per_strip : Int32
   strip_count : Int32
+  tile_width : Int32
+  tile_height : Int32
+  tile_count : Int32
+  linearization_entries : Int32
+  hue_sat_maps : Int32
+  bad_pixel_constant : Int32?
+  bad_point_count : Int32
+  bad_rect_count : Int32
+  gain_map_count : Int32
+  rgb_gain_map_count : Int32
+  vignette_count : Int32
+  warp_planes : Int32
+  lens_optional : Bool
+  lens_required : Bool
   bayer : Bayer
   black : Array[Double]
   white : Double
@@ -70,8 +103,22 @@ pub struct Metadata {
 }
 
 ///|
-priv struct Parsed {
-  meta : Metadata
+priv struct Storage {
+  tiled : Bool
+  width : Int32
+  height : Int32
+  across : Int32
   offsets : Array[Int32]
   counts : Array[Int32]
+  recovered_strip_size : Bool
+}
+
+///|
+priv struct Parsed {
+  meta : Metadata
+  layout : Storage
+  legacy : Bool
+  lens : Lens
+  hue_sat : HueSatMaps?
+  table : FixedArray[UInt16]
 }

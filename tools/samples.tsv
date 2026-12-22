@@ -1,12 +1,56 @@
-# Source and SHA-256: https://raw.pixls.us/json/getrepository.php (2026-12-21)
+# Sources and SHA-256: https://raw.pixls.us/json/getrepository.php (2026-12-22)
 # All listed DNGs: CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
-id	compression	sha256	url
-3864	1	be58e948626b193538217e96bc6d9ff5fdeb91a3a8a8af65624dab41ae39895f	https://raw.pixls.us/getfile.php/3864/nice/LG%20-%20LG-H850%20-%2016bit%20%284:3%29.dng
-2989	1	8f82cfc6832ee7747ec0775aa653059bd3ed63c4a7b41f9a776516c4598dad5b	https://raw.pixls.us/getfile.php/2989/nice/FIMI%20-%20X8SE%20-%2016bit%20%2816:9%29.DNG
-1297	1	843617c8b572320b7badfb4ac2eda19479f5804a1dabb909c861bde23ed30561	https://raw.pixls.us/getfile.php/1297/nice/Samsung%20-%20G935F%20-%2016bit%20%2816:9%29.dng
-3060	1	6dea2735a31f06e39b1a203826bcdfe4ff0fcdec444772bdab455c49f91b1846	https://raw.pixls.us/getfile.php/3060/nice/HUAWEI%20-%20VOG-L29%20-%2016bit%20%284:3%29.dng
-5098	1	d6feb57d64d59f91dfaae9cd1e8999664977cd82d78cfa0465cf236822afd596	https://raw.pixls.us/getfile.php/5098/nice/Canon%20-%20Canon%20PowerShot%20S3IS%20-%2016bit%20%284:3%29.DNG
-2206	1	5541093a369f0487fef92bcd1f5fef1be6e4e3cec2aa4d52ad38d2211f3309d7	https://raw.pixls.us/getfile.php/2206/nice/Google%20-%20Pixel%202%20XL%20-%2016bit%20%284:3%29.dng
-2919	1	cdb7ac8f515f2f8bfd0fe308d3247e217a417f1ff0577c4b2d7f672775b3ce85	https://raw.pixls.us/getfile.php/2919/nice/HUAWEI%20-%20AUM-L29%20-%2016bit%20%284:3%29.dng
-2649	7	bc29ac8a37c800346749b9a5a1adc2722357f7f0e49df05a7104454881604b92	https://raw.pixls.us/getfile.php/2649/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2016bit%20%2816:9%29.dng
-2599	7	b588a612b4c8c4c8dc4199ea2c7e792dee69c1a5017fecf731a6ab19969412fc	https://raw.pixls.us/getfile.php/2599/nice/XIAOYI%20-%20YI%204K%20-%2016bit%20%2816:9%29.DNG
+id	compression	expected	sha256	url
+3864	1	ok	be58e948626b193538217e96bc6d9ff5fdeb91a3a8a8af65624dab41ae39895f	https://raw.pixls.us/getfile.php/3864/nice/LG%20-%20LG-H850%20-%2016bit%20%284:3%29.dng
+2989	1	ok	8f82cfc6832ee7747ec0775aa653059bd3ed63c4a7b41f9a776516c4598dad5b	https://raw.pixls.us/getfile.php/2989/nice/FIMI%20-%20X8SE%20-%2016bit%20%2816:9%29.DNG
+1297	1	ok	843617c8b572320b7badfb4ac2eda19479f5804a1dabb909c861bde23ed30561	https://raw.pixls.us/getfile.php/1297/nice/Samsung%20-%20G935F%20-%2016bit%20%2816:9%29.dng
+3060	1	ok	6dea2735a31f06e39b1a203826bcdfe4ff0fcdec444772bdab455c49f91b1846	https://raw.pixls.us/getfile.php/3060/nice/HUAWEI%20-%20VOG-L29%20-%2016bit%20%284:3%29.dng
+5098	1	ok	d6feb57d64d59f91dfaae9cd1e8999664977cd82d78cfa0465cf236822afd596	https://raw.pixls.us/getfile.php/5098/nice/Canon%20-%20Canon%20PowerShot%20S3IS%20-%2016bit%20%284:3%29.DNG
+2206	1	ok	5541093a369f0487fef92bcd1f5fef1be6e4e3cec2aa4d52ad38d2211f3309d7	https://raw.pixls.us/getfile.php/2206/nice/Google%20-%20Pixel%202%20XL%20-%2016bit%20%284:3%29.dng
+2919	1	ok	cdb7ac8f515f2f8bfd0fe308d3247e217a417f1ff0577c4b2d7f672775b3ce85	https://raw.pixls.us/getfile.php/2919/nice/HUAWEI%20-%20AUM-L29%20-%2016bit%20%284:3%29.dng
+2649	7	ok	bc29ac8a37c800346749b9a5a1adc2722357f7f0e49df05a7104454881604b92	https://raw.pixls.us/getfile.php/2649/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2016bit%20%2816:9%29.dng
+2599	7	ok	b588a612b4c8c4c8dc4199ea2c7e792dee69c1a5017fecf731a6ab19969412fc	https://raw.pixls.us/getfile.php/2599/nice/XIAOYI%20-%20YI%204K%20-%2016bit%20%2816:9%29.DNG
+7317	7	lossy	4c65b8cda205087cfb94d8931811e53e15eb4df538ad67c1b4a3e76c1185b277	https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng
+2671	7	ok	5d826ccdde8f31569c4f147f97610e423107cba3cbb26edcb89df86055824d97	https://raw.pixls.us/getfile.php/2671/nice/Canon%20-%20EOS%2060D%20-%2014bit%20%2816:9%29.dng
+2640	7	ok	ac7ffeacc04b40201eede7f69e72bdead578d274cff78907e6d11a4fe5c534e1	https://raw.pixls.us/getfile.php/2640/nice/Panasonic%20-%20DMC-LX1%20-%2016bit%20%2816:9%29.dng
+873	7	ok	aa41f0d9ab8d3e21e468b4c61d4d1ddae6a4fbe37f629b78159246cbb94dd56b	https://raw.pixls.us/getfile.php/873/nice/Pentax%20-%20K-5%20II%20-%2014bit%20%283:2%29.DNG
+1376	7	ok	992c969286dc06b1690128a7b14ea74c5b5a46209b0fbf21e83df00807b050b9	https://raw.pixls.us/getfile.php/1376/nice/Pentax%20-%20K-3%20II%20-%2014bit%20%283:2%29.dng
+996	7	ok	7ceec1ea31c56b6e0414202504581b915f17818ffe018b4c8bba1393332c405e	https://raw.pixls.us/getfile.php/996/nice/Ricoh%20-%20GR%20-%2012bit%20%284:3%29.DNG
+1043	1	ok	6719693cddbbe348781592144cbd2ac375adbb8ed80e9e8753f429e2a89c97c9	https://raw.pixls.us/getfile.php/1043/nice/LG%20-%20H815%20-%2010bit%20%2816:9%29.dng
+943	1	ok	4435b19b7faffd81c62311b722dd49021a8b2af92bebe89dcbb74a0c9fff3d1b	https://raw.pixls.us/getfile.php/943/nice/Canon%20-%20PowerShot%20S2%20IS%20-%2010bit%2010bit%20DNG%2C%20CHDK%20ver.%201.4.1%20%284:3%29.DNG
+1372	1	ok	ff5385e5b1066d8c2ef452ceb98a669177be059b424b9a7ade430355c1051a1b	https://raw.pixls.us/getfile.php/1372/nice/OnePlus%20-%20One%20-%2010bit%20%284:3%29.dng
+4169	1	ok	57be25b3d1dc98a84a3e79ffb2486b06d2747d22d16fc6c9baac0262331d34b8	https://raw.pixls.us/getfile.php/4169/nice/RaspberryPi%20-%20RP_imx477%20-%2012bit%20%284:3%29.dng
+1589	1	ok	1803a147f3e1b7be9ed541f6e8df254d97f2691d16d7f9d130cee68e1c50897b	https://raw.pixls.us/getfile.php/1589/nice/Canon%20-%20PowerShot%20G1%20X%20-%2014bit%2014bit%20CHDK_DE%20ver.%201.5.0%20%284:3%29.DNG
+2988	1	lut	7fdcca2371bb07fbf9483fcb08e3b5ab093eca1ca3924cbc86d6863736c31153	https://raw.pixls.us/getfile.php/2988/nice/Leica%20-%20M8%20-%208bit%208bit%20uncompressed%20%283:2%29.DNG
+7316	7	lut	7d359fe7cecd38ce6f791d945ab973735fd161740bac3b5843d92fb556ef7047	https://raw.pixls.us/getfile.php/7316/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng
+4438	7	lut	a90b542deab594093cdc91211c71ca9c3e451db12d400d5372fcfb6fc4cd27d3	https://raw.pixls.us/getfile.php/4438/nice/Blackmagic%20-%20Blackmagic%20Pocket%20Cinema%20Camera%204k%20-%2012bit%20%2816:9%29.dng
+915	7	ok	845fee4f09c832af3728778737f5ae9b99124debb821b6e2066b94aed1daa91c	https://raw.pixls.us/getfile.php/915/nice/Apple%20-%20iPhone%206s%20Plus%20-%2016bit%20%284:3%29.DNG
+3372	7	ok	50bc64ee8cfbbfb6c0531e29ab428ff985506a16fe2d1d2e74656f21b54505f6	https://raw.pixls.us/getfile.php/3372/nice/Apple%20-%20iPhone%20XS%20-%2016bit%20%284:3%29.dng
+3496	7	ok	78c7bec867f3f739d43df6f027fad36ead73502d062570ce6ca14f59cdc4a0dd	https://raw.pixls.us/getfile.php/3496/nice/Google%20-%20Pixel%203a%20-%2016bit%20%284:3%29.dng
+5961	7	ok	3a859e917a91698a3e15ce3b3721a48a1fb1296873e0697d3bf7c2793297200d	https://raw.pixls.us/getfile.php/5961/nice/Google%20-%20Pixel%206%20Pro%20-%2016bit%20%284:3%29.dng
+6168	7	ok	6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6	https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20%284:3%29.dng
+1268	1	ok	d48279b03bf47552e68dc8cf4cac8014ec3110de183ee0fbb5116d6a81963ec1	https://raw.pixls.us/getfile.php/1268/nice/Canon%20-%20PowerShot%20D10%20-%2012bit%2012bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG
+1272	1	ok	15acc0208610b7b78d2a8ae4da09db94d71ec2bbb7e36dc5a440c9295cda2975	https://raw.pixls.us/getfile.php/1272/nice/Canon%20-%20Canon%20PowerShot%20A540%20-%2010bit%2010bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG
+1797	1	ok	f7b2a6b6d7684536511cf2db2e2bfa46fae1ad7e52214093714f35e7ca60acbf	https://raw.pixls.us/getfile.php/1797/nice/Leica%20-%20Q%20%28Typ%20116%29%20-%2014bit%20%283:2%29.DNG
+2489	1	ok	1f4cfa565d176d85838d96bd3eb598bbeed719cac8acb9999d5823c527635950	https://raw.pixls.us/getfile.php/2489/nice/Leica%20-%20CL%20-%2014bit%2014bit%20uncompressed%20%283:2%29.DNG
+882	1	ok	a67eca6271afb10510ffc9cf998b641d0e8a0ebfa4c779a7bc0bfed5d28b62dd	https://raw.pixls.us/getfile.php/882/nice/Leica%20-%20X2%20-%2012bit%20%283:2%29.DNG
+7823	7	ok	f33ddaf2a7fa70b395abced251faccea11100d2ab7e54ae0a6adbff043d72027	https://raw.pixls.us/getfile.php/7823/nice/DJI%20-%20FC4382%20-%2016bit%20%284:3%29.DNG
+7278	1	ok	99bcffd118630af5cf5712eeac6832045420311fe258094e3489b94c8d51236a	https://raw.pixls.us/getfile.php/7278/nice/Sigma%20-%20fp%20-%2012bit%20%2816:9%29.DNG
+7279	1	ok	77d6e690f1b59312d80026dab605ac336f5a8d1619c9e653a23fb1271f39ebe4	https://raw.pixls.us/getfile.php/7279/nice/Sigma%20-%20fp%20-%2010bit%20%2816:9%29.DNG
+7280	1	lut	80ae0b8fdce3f58286fc194513c6ec0080ab07caca753408b00ca72c90e5ad0c	https://raw.pixls.us/getfile.php/7280/nice/Sigma%20-%20fp%20-%208bit%20%2816:9%29.DNG
+753	1	lut	d1d162fce62210b8951c862189a6098329b5163b7f7492dc397c6e53bba04239	https://raw.pixls.us/getfile.php/753/nice/Leica%20-%20M9%20-%208bit%208bit%20compressed%20%283:2%29.DNG
+7853	7	ok	ba35d25d521c7ddbc4feca69c8cdbe071ac65dcd6cf2c93374391bf6f3662b8d	https://raw.pixls.us/getfile.php/7853/nice/Leica%20-%20M10-R%20-%2016bit%20compressed%20%283:2%29.DNG
+7273	7	ok	0844bcf23a49e21b5c2f8489de55ce38fb7b594e3ed337d6b9af2dd9341354e9	https://raw.pixls.us/getfile.php/7273/nice/Sigma%20-%20fp%20-%2014bit%20%283:2%29.DNG
+3204	1	ok	a71f98405e9e9c1e4ac0f2d2e6c52d65daae3234fc0a9f6eed2a84ee4ce794ad	https://raw.pixls.us/getfile.php/3204/nice/Leica%20-%20Q2%20-%2014bit%2014bit%20uncompressed%20%283:2%29.DNG
+4898	1	ok	fb4f294e12cab7b507fd0b7c07f24e5d13e7c0dd127b534ce12c48d644c9363d	https://raw.pixls.us/getfile.php/4898/nice/DJI%20-%20FC7303%20-%2016bit%20%2816:9%29.DNG
+3009	1	ok	7afecae0db80d832941eeeb3c0eb2dc03f5696637b6e78b3c592e8c002dce4ec	https://raw.pixls.us/getfile.php/3009/nice/Hasselblad%20-%20L1D-20c%20-%2016bit%20%283:2%29.DNG
+5140	1	ok	dbe98cb202f884ff11e0144899613b26d33cf9cddd9f1a62226f4352397f18e4	https://raw.pixls.us/getfile.php/5140/nice/Hasselblad%20-%20L2D-20c%20-%2016bit%20%284:3%29.DNG
+1052	1	ok	85a4fc27cca3c1358abd22898d6426dc3448060ca5143e7bd255cb5fff64392d	https://raw.pixls.us/getfile.php/1052/nice/DJI%20-%20FC220%20-%2016bit%20%284:3%29.DNG
+3876	1	lut	4e889a718a14e9f613ff4a3429bf7b84263d4920ebc497a11d12a7d2a4076e90	https://raw.pixls.us/getfile.php/3876/nice/Autel%20Robotics%20-%20XB015%20-%2016bit%20%2816:9%29.DNG
+1027	1	ok	aeee3ad6fb8ba3219258af980c5ba508848c323e88c043aebe9486c1e1c603b4	https://raw.pixls.us/getfile.php/1027/nice/PARROT%20-%20Bebop%20Drone%20-%2016bit%20%284:3%29.dng
+3973	1	ok	f19827776d09b81aa4c562e8c2f8af2ff5a6d5344b2554a3b328cdde10724adb	https://raw.pixls.us/getfile.php/3973/nice/Xiaomi%20-%20MI%20MAX%20-%2010bit%20%284:3%29.dng
+1988	7	lut	5095ca264e763624cd3aa62940286dd1bcff4504eefa1ce61cbb72f50f8426bb	https://raw.pixls.us/getfile.php/1988/nice/Nikon%20-%20D80%20-%2016bit%20%283:2%29.dng
+2916	1	ok	d0ec6d07b79b1de2999503d0a1da53473a71b6a4a12daf7a529ee1d1a6c72d61	https://raw.pixls.us/getfile.php/2916/nice/Nokia%20-%20Lumia%20930%20-%2010bit%20%2816:9%29.dng
+970	7	lut	851f4d470d9bf18ef5429f40a257e2ce07a73c9329dfc0ee7e522c2f6a93d5bb	https://raw.pixls.us/getfile.php/970/nice/Blackmagic%20-%20URSA%204K%20-%2012bit%20%2816:9%29.dng
+1022	1	ok	95dc76a2f255e623acaa5149b320389f7da7c995da890c3e0d511c0ff681b2e1	https://raw.pixls.us/getfile.php/1022/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%2016bit%2016bit%20uncompressed%20%283:2%29.DNG
+1024	7	ok	3118116735d4f6dd01fd9d6a80ee9aac52a2c2debdc6dcd112bd5e3059044a55	https://raw.pixls.us/getfile.php/1024/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%2016bit%2016bit%20Lossless%20JPEG%20compression%20%283:2%29.DNG

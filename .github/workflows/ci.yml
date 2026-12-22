@@ -35,37 +35,58 @@ jobs:
 
   raw:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
+    env:
+      OPENBLAS_NUM_THREADS: 1
+      OMP_NUM_THREADS: 1
+      CLI: _build/native/release/build/cmd/moondng/moondng.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
-      - name: Install test-only reference
-        run: sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
+      - name: Install independent reference tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
+          python3 -m venv "$RUNNER_TEMP/render"
+          "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
+          echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
       - run: moon build --release --target all
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng
-          key: raw-pixls-${{ hashFiles('tools/samples.tsv') }}
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/quality.py') }}
+          restore-keys: raw-pixls-
       - name: Download and verify CC0 fixtures
-        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
-      - name: Compare all sensor samples and check compressed input errors
-        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
-      - name: Check all five rendering stages against the numeric reference
         run: |
-          python3 -m venv "$RUNNER_TEMP/render"
-          "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile
-          "$RUNNER_TEMP/render/bin/python" tools/verify_render.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+          python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
+          python3 tools/quality.py --cache ~/.cache/moondng --fetch-only
+      - name: Compare all stored and table-expanded samples and reject lossy JPEG
+        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Match a Canon frame stored as a strip and as 384 lossless JPEG tiles
+        run: |
+          out=$(mktemp -d)
+          for id in 1022 1024
+          do
+            "$CLI" raw ~/.cache/moondng/"$id.dng" "$out/$id.raw"
+            "$CLI" develop ~/.cache/moondng/"$id.dng" "$out/$id.ppm" --algorithm malvar --bits 16 --tone linear
+          done
+          cmp "$out/1022.raw" "$out/1024.raw"
+          cmp "$out/1022.ppm" "$out/1024.ppm"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - name: Compare all Bayer layouts and a SubIFD on all four backends
-        run: >-
-          node tools/verify_backends.mjs
-          ~/.cache/moondng/5098.dng ~/.cache/moondng/3864.dng
-          ~/.cache/moondng/2206.dng ~/.cache/moondng/2919.dng
-      - name: Exercise both local HTML builds in offline Chrome
+      - name: Compare all four backends on Bayer layouts, SOF3, edited PNGs and drafts
         run: |
-          "$RUNNER_TEMP/render/bin/python" -m pip install playwright==1.66.1
-          "$RUNNER_TEMP/render/bin/python" tools/test_browser.py --cache ~/.cache/moondng --cli _build/native/release/build/cmd/moondng/moondng.exe
+          node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919}.dng
+          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169}.dng
+      - name: Exercise all three local HTML builds and downloads in offline Chrome
+        run: python3 tools/test_browser.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Measure neutral patches, clipped highlights and remosaicing quality
+        run: |
+          python3 tools/verify_chart.py --cache ~/.cache/moondng --cli "$CLI"
+          python3 tools/quality.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Check six full-resolution outputs for every supported fixture
+        run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --advanced
+      - name: Independently check adaptive interpolation and its borders
+        run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --ahd --sample 2671 --sample 7280

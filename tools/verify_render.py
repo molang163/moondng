@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare every rendered pixel with a NumPy reference for the uncompressed CC0 DNGs.
+"""Compare every rendered pixel with a NumPy reference for CC0 Bayer DNGs.
 
-Prepare the cache with verify_raw.py --fetch-only. Requires numpy, tifffile and Pillow.
+Prepare the cache with verify_raw.py --fetch-only. Requires numpy, tifffile, imagecodecs, Pillow and LibRaw.
 Run: python3 tools/verify_render.py --cache /tmp/dngs --cli ./moondng
 """
 import argparse
@@ -15,75 +15,9 @@ import numpy as np
 from PIL import Image
 import tifffile
 
-from verify_raw import read_samples, sample_file
-
-
-def numbers(tags, name, default=()):
-    tag = tags.get(name)
-    if tag is None:
-        return np.asarray(default, dtype=float)
-    values = np.atleast_1d(tag.value).astype(float)
-    if tag.dtype in (5, 10):  # RATIONAL, SRATIONAL
-        return values[::2] / values[1::2]
-    return values
-
-
-def xyz(x, y):
-    return np.array([x, y, 1 - x - y]) / y
-
-
-def adapt(source, dest):
-    bradford = np.array([[.8951, .2664, -.1614], [-.7502, 1.7135, .0367], [.0389, -.0685, 1.0296]])
-    scale = (bradford @ dest) / (bradford @ source)
-    return np.linalg.solve(bradford, np.diag(scale) @ bradford)
-
-
-def camera(tags):
-    # moondng selects one calibration, preferring D65. No illuminant interpolation.
-    def rank(index):
-        light = tags.valueof(f"CalibrationIlluminant{index}")
-        return (light == 21, light in (1, 9, 10, 11, 20, 22, 23), light not in (3, 17))
-
-    i = max((1, 2), key=rank) if "ColorMatrix2" in tags else 1
-    calibration = np.diag(numbers(tags, "AnalogBalance", [1, 1, 1]))
-    if tags.valueof("CameraCalibrationSignature") == tags.valueof("ProfileCalibrationSignature"):
-        calibration = calibration @ numbers(tags, f"CameraCalibration{i}", np.eye(3)).reshape(3, 3)
-    xyz_to_camera = calibration @ numbers(tags, f"ColorMatrix{i}").reshape(3, 3)
-    neutral = numbers(tags, "AsShotNeutral")
-    if not neutral.size:
-        neutral = xyz_to_camera @ xyz(*numbers(tags, "AsShotWhiteXY"))
-    neutral /= neutral[1]
-
-    # DNG 1.7.1 pp. 101-103. Transform *unbalanced* camera RGB to XYZ D50.
-    forward = numbers(tags, f"ForwardMatrix{i}")
-    if forward.size:
-        ref = np.linalg.inv(calibration)
-        to_xyz = forward.reshape(3, 3) @ np.diag(1 / (ref @ neutral)) @ ref
-    else:
-        to_xyz = np.linalg.inv(xyz_to_camera)
-    d50, d65 = xyz(.34567, .35850), xyz(.3127, .3290)
-    to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz  # includes ForwardMatrix rounding
-    primaries = np.column_stack([xyz(.64, .33), xyz(.30, .60), xyz(.15, .06)])
-    srgb_to_xyz = primaries @ np.diag(np.linalg.solve(primaries, d65))
-    transform = np.linalg.solve(srgb_to_xyz, adapt(d50, d65) @ to_d50)
-    ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
-    return 1 / neutral, transform * np.exp2(ev)
-
-
-def bilinear(signal, color):
-    # Normalized convolution on sparse color planes. A one-pixel border gives
-    # access to samples outside DefaultCrop. Missing ActiveArea neighbors have
-    # zero weight, even at corners.
-    def convolve(a, green):
-        rows = a[:, :-2] + a[:, 1:-1] + a[:, 2:]
-        outer = a[:, 1:-1] if green else rows
-        return rows[1:-1] + outer[:-2] + outer[2:]
-
-    rgb = []
-    for c in range(3):
-        mask = (color == c).astype(np.uint8)
-        rgb.append(convolve(signal * mask, c == 1) / convolve(mask, c == 1))
-    return np.stack(rgb, axis=-1)
+from verify_raw import read_samples, sample_file, build_reference
+from render_reference import (camera, camera_strip, correct_bayer, numbers, opcodes, repair,
+                              rgb_opcodes, srgb_encode)
 
 
 def natural(rgb):
@@ -96,7 +30,7 @@ def natural(rgb):
     excess = np.maximum(mapped.max(axis=-1, keepdims=True) - 1, 0)
     sat = np.divide(room, room + excess, out=np.zeros_like(room), where=room > 0)
     v = np.clip(luma + sat * (mapped - luma), 0, 1)
-    return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
+    return srgb_encode(v)
 
 
 def read_ppm16(ppm, w, h):
@@ -128,7 +62,7 @@ def compare_libraw(path, folder, image, width, height, x0, y0):
           f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
 
 
-def render(cli, path, folder, w, h, orientation):
+def render(cli, path, folder, w, h, orientation, advanced, ahd):
     if orientation >= 5:
         w, h = h, w
     outputs = {}
@@ -137,6 +71,17 @@ def render(cli, path, folder, w, h, orientation):
         subprocess.run([cli, "develop", path, ppm, "--stage", stage, "--tone", "linear",
                         "--bits", "16"], check=True)
         outputs[stage] = read_ppm16(ppm, w, h)
+    if advanced:
+        ppm = folder / "manual.ppm"
+        subprocess.run([cli, "develop", path, ppm, "--algorithm", "malvar", "--temperature",
+                        "4500", "--tint", "17", "--exposure", "-0.5", "--brightness", "0.25",
+                        "--saturation", "1.2", "--tone", "linear", "--bits", "16"], check=True)
+        outputs["manual"] = read_ppm16(ppm, w, h)
+    if ahd:
+        ppm = folder / "ahd.ppm"
+        subprocess.run([cli, "develop", path, ppm, "--stage", "demosaic", "--algorithm",
+                        "ahd", "--tone", "linear", "--bits", "16"], check=True)
+        outputs["ahd"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
     subprocess.run([cli, "develop", path, png], check=True)
     with png.open("rb") as f, Image.open(png) as im:
@@ -155,14 +100,51 @@ def render(cli, path, folder, w, h, orientation):
     return outputs
 
 
-def verify(cli, path, folder, libraw=False):
+def check_damaged_main(cli, path, folder, root, raw):
+    # Keep the first IFD untouched and damage the final CFA tile, once
+    # before the first scan and once inside its entropy-coded payload.
+    offset, size = raw.dataoffsets[-1], raw.databytecounts[-1]
+    original = path.read_bytes()
+    sos = original.index(b"\xff\xda", offset, offset + size) + 2
+    entropy = sos + int.from_bytes(original[sos:sos+2], "big")
+    damaged = folder / "damaged.dng"
+    for pos in (offset, entropy):
+        damaged.write_bytes(original[:pos] + b"\xff\xd9" + original[pos+2:])
+        with tifffile.TiffFile(damaged) as f:
+            if not np.array_equal(root.asarray(), f.pages[0].asarray()):
+                raise ValueError("test damage did not preserve the uncompressed preview")
+        commands = [["raw", damaged, folder / "bad.raw"], ["develop", damaged, folder / "bad.png"]]
+        if pos == offset:  # info reads the tile header, not the coded samples
+            commands.insert(0, ["info", damaged])
+        for command in commands:
+            result = subprocess.run([cli, *command], capture_output=True)
+            if (result.returncode != 1 or b"JPEG" not in result.stderr or result.stdout or
+                    (len(command) == 3 and command[2].exists())):
+                raise ValueError(f"{command[0]}: expected damaged CFA tile rejection at byte {pos}, "
+                                 f"exit={result.returncode}: {result.stderr!r}")
+    print("intact preview, damaged SOF3 header and payload rejected,", end=" ")
+
+
+def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
             p for p in root.pages if p.photometric == 32803)
+        if raw.is_tiled and raw.compression == 7 and root.compression == 1:
+            check_damaged_main(cli, path, folder, root, raw)
         tags = raw.tags
         top, left, bottom, right = tags.valueof("ActiveArea", (0, 0, *raw.shape))
-        active = raw.asarray()[top:bottom, left:right]
+        if raw.compression == 7 and root.tags.valueof("DNGVersion")[:2] == b"\x01\x00":
+            # Legacy category 16 has 16 following bits, unlike T.81 and imagecodecs.
+            data = subprocess.check_output([reference, path, "-", "--stored"])
+            stored = np.frombuffer(data, dtype=np.uint16).reshape(raw.shape)
+        else:
+            stored = raw.asarray()
+        active = repair(stored, tags, (top, left, bottom, right))
+        table = tags.valueof("LinearizationTable")
+        if table is not None:
+            active = np.take(np.asarray(table, dtype=np.uint16), active, mode="clip")
+        del stored
         height, width = active.shape
         origin = numbers(tags, "DefaultCropOrigin", [0, 0])
         size = numbers(tags, "DefaultCropSize", [width, height])
@@ -171,13 +153,49 @@ def verify(cli, path, folder, libraw=False):
         cfa = np.frombuffer(tags.valueof("CFAPattern"), np.uint8).reshape(2, 2)
         repeat = tags.valueof("BlackLevelRepeatDim", (1, 1))
         black = numbers(tags, "BlackLevel", [0]).reshape(repeat)
-        white = tags.valueof("WhiteLevel", 65535)
-        gains, matrix = camera(root.tags)
+        white = tags.valueof("WhiteLevel", (1 << raw.bitspersample) - 1)
+        signal = active.astype(float)
+        for (row, col), offset in np.ndenumerate(black):
+            signal[row::black.shape[0], col::black.shape[1]] -= offset
+        del active
+        signal /= white - black.max()
+        np.clip(signal, 0, 1, out=signal)
+        correct_bayer(signal, tags)
+        warp, effects, lens_flags = rgb_opcodes(tags)
+        points = rects = 0
+        marker = None
+        for op, flags, payload in opcodes(tags, 51008):
+            if op in (4, 5):
+                lens_flags.append(flags)
+                if op == 4:
+                    marker = int.from_bytes(payload[:4], 'big')
+                else:
+                    points, rects = map(int, np.frombuffer(payload, ">u4", count=2, offset=4))
+        lens_flags.extend(flags for op, flags, _ in opcodes(tags, 51009) if op == 9)
+        manual_gains = None
+        if advanced:
+            manual_gains, manual_srgb = camera(root.tags, 4500, 17)
+        gains, to_srgb = camera(root.tags)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
         expected = {
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
-            "strip_count": len(raw.dataoffsets), "rows_per_strip": raw.rowsperstrip,
+            "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
+            "hue_sat_maps": sum(f"ProfileHueSatMapData{i}" in root.tags for i in (1, 2)),
+            "bad_pixel_constant": marker, "bad_point_count": points, "bad_rect_count": rects,
+            "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
+            "vignette_count": sum(op == 3 for op, _ in effects),
+            "warp_planes": len(warp[0]) if warp is not None else 0,
+            "rgb_gain_map_count": sum(op == 9 for op, _ in effects),
+            "lens_required": any(not f & 1 for f in lens_flags),
+            "lens_optional": any(f & 1 for f in lens_flags),
+            "recovered_strip_size": (raw.compression == 1 and raw.bitspersample == 16
+                                     and not raw.is_tiled and len(raw.databytecounts) == 1
+                                     and raw.databytecounts[0] != raw.size * 2),
+            "strip_count": 0 if raw.is_tiled else len(raw.dataoffsets),
+            "rows_per_strip": min(raw.rowsperstrip, raw.imagelength) if not raw.is_tiled else 0,
+            "tile_width": raw.tilewidth, "tile_height": raw.tilelength,
+            "tile_count": len(raw.dataoffsets) if raw.is_tiled else 0,
             "bayer": "".join("RGB"[c] for c in cfa.flat), "orientation": orientation,
             "active": dict(x=left, y=top, width=width, height=height),
             "crop": dict(x=left + x0, y=top + y0, width=x1 - x0, height=y1 - y0),
@@ -185,24 +203,26 @@ def verify(cli, path, folder, libraw=False):
         }
     info = json.loads(subprocess.check_output([cli, "info", path]))
     for name, value in expected.items():
-        if info.get(name) != value:
+        if info.get(name) != value or (name == "hue_sat_maps" and type(info[name]) is not int):
             raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
-    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation)
+    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced, ahd)
     worst = dict.fromkeys(outputs, 0.)
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
     for start in range(y0, y1, rows):
         end = min(start + rows, y1)
-        y, x = np.ogrid[start - 1:end + 1, x0 - 1:x1 + 1]
-        valid = (y >= 0) & (y < height) & (x >= 0) & (x < width)
-        color = np.where(valid, cfa[y % 2, x % 2], 3)
-        samples = active[y.clip(0, height - 1), x.clip(0, width - 1)]
-        # DNG p. 99 normalizes a Bayer plane with one common denominator.
-        offset = black[y % black.shape[0], x % black.shape[1]]
-        signal = np.clip((samples - offset) / (white - black.max()), 0, 1)
-        rgb = bilinear(signal, color)
-        srgb = rgb @ matrix.T
-        stages = {"sensor": signal[1:-1, 1:-1, None], "demosaic": rgb, "balanced": rgb * gains,
-                  "srgb": srgb, "default": natural(srgb)}
+        images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1, ahd)
+        rgb = images[0]
+        srgb = to_srgb(rgb * gains)
+        stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
+                  "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
+        if advanced:
+            value = manual_srgb(images[1]) / np.sqrt(2)
+            y = (value @ [.2126, .7152, .0722])[..., None]
+            a = y.clip(0, 1)
+            scale = 1 / (a + (1 - a) / np.sqrt(2))
+            stages["manual"] = (1.2*value - 0.2*y) * scale
+        if ahd:
+            stages["ahd"] = images[-1]
         for name, data in stages.items():
             actual = outputs[name][start - y0:end - y0]
             ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
@@ -229,15 +249,25 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--libraw", action="store_true",
                         help="also report descriptive metrics against dcraw_emu linear sRGB")
+    samples = [s for s in read_samples() if s["expected"] != "lossy"]
+    parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
+                        help="restrict to a camera file, repeat for several")
+    parser.add_argument("--advanced", action="store_true",
+                        help="also check Malvar with 4500 K, +17 tint, -0.5 EV, +0.25 brightness and 1.2 saturation in RGB16")
+    parser.add_argument("--ahd", action="store_true",
+                        help="also check adaptive interpolation in unbalanced linear RGB16")
     args = parser.parse_args()
-    samples = [s for s in read_samples() if s["compression"] == "1"]
     if not samples:
-        raise ValueError("no uncompressed samples in samples.tsv")
-    for sample in samples:
-        print(f"#{sample['id']}", end=" ", flush=True)
-        path = sample_file(sample, args.cache, False)
-        with tempfile.TemporaryDirectory() as folder:
-            verify(args.cli.resolve(), path, Path(folder), args.libraw)
+        raise ValueError("no supported samples in samples.tsv")
+    with tempfile.TemporaryDirectory() as build:
+        reference = build_reference(Path(build))
+        for sample in samples:
+            if args.sample and sample["id"] not in args.sample:
+                continue
+            print(f"#{sample['id']}", end=" ", flush=True)
+            path = sample_file(sample, args.cache, False)
+            with tempfile.TemporaryDirectory() as folder:
+                verify(args.cli.resolve(), path, Path(folder), reference, args.advanced, args.libraw, args.ahd)
 
 
 if __name__ == "__main__":

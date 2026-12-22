@@ -2,94 +2,201 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>moondng · 离线暗房</title>
   <style>/*CSS*/</style>
 </head>
 <body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0 1 10 0v2M12 14v2"/><rect x="4" y="10" width="16" height="11" rx="3"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><path d="M9 5H3v14h6m6-14h6v14h-6M12 2v20"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M4 9h10a6 6 0 0 1 6 6v4"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-picker" viewBox="0 0 24 24"><path d="m13 5 6 6m-4-4 4-4a2.1 2.1 0 0 1 3 3l-4 4M14 6 4 16l-1 5 5-1L18 10"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M5 14c0-4 4-8 7-12 3 4 7 8 7 12a7 7 0 0 1-14 0Z"/></symbol>
+  </svg>
   <header>
-    <div class="brand"><i class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></i>moondng</div>
-    <span class="local">本机处理 · Wasm-GC</span>
-    <button id="about">关于</button>
-    <button id="open">打开 DNG</button>
+    <button id="home" class="icon" aria-label="关闭原片，返回首页" title="关闭原片" hidden><svg><use href="#i-left"/></svg></button>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M26 22A14 14 0 1 1 12 2a12 12 0 0 0 14 20Z"/><path fill="currentColor" d="m23 2 1.8 5.2L30 9l-5.2 1.8L23 16l-1.8-5.2L16 9l5.2-1.8Z"/></svg>moondng</div>
+    <span class="product">离线暗房</span>
+    <span id="filename" hidden></span>
+    <div class="spacer"></div>
+    <span class="local"><svg><use href="#i-lock"/></svg>照片仅在本机处理</span>
+    <button id="about" class="icon" aria-label="使用说明与许可" title="使用说明与许可 (?)"><svg><use href="#i-info"/></svg></button>
+    <button id="open" title="打开 DNG (O)"><svg><use href="#i-folder"/></svg><span>打开原片</span></button>
     <input id="file" type="file" accept=".dng,image/x-adobe-dng" hidden>
+    <div class="export" hidden>
+      <select id="bits" aria-label="PNG 每通道位深" title="PNG 每通道位深"><option value="8">8 位</option><option value="16">16 位</option></select>
+      <button id="png" class="primary" disabled><svg><use href="#i-download"/></svg>导出 PNG</button>
+    </div>
   </header>
-  <main>
-    <section id="viewer" aria-label="照片预览">
-      <div class="caption"><strong id="filename">离线暗房</strong><span id="size"></span></div>
-      <div id="viewport">
-        <div id="welcome">
-          <svg viewBox="0 0 72 72" width="66" height="66" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M4 19V9a5 5 0 0 1 5-5h10m34 0h10a5 5 0 0 1 5 5v10m0 34v10a5 5 0 0 1-5 5H53m-34 0H9a5 5 0 0 1-5-5V53"/>
-            <circle cx="36" cy="36" r="21"/>
-            <path d="m15 36 12-21m-8 33 13-23h21M30 56l-7-12m26 9H33L20 31m15-16 14 24-9 16M54 25l-9 21H25m20-28 11 19" stroke-linejoin="round"/>
-          </svg>
-          <h1>把 DNG 原片拖到这里</h1>
-          <p>支持未压缩的 16 位 Bayer 条带<br>照片全程留在你的设备上</p>
-          <div class="actions">
-            <button id="choose" class="primary">选择本地文件</button>
-            <button id="sample" hidden>试用实拍样张</button>
-          </div>
-          <small id="credit" hidden>Canon PowerShot S3 IS · raw.pixls.us #5098 · CC0</small>
+  <main id="welcome">
+    <div class="scene">
+      <div class="hero">
+        <div class="eyebrow"><i></i> RAW DARKROOM</div>
+        <h1>从一张原片开始</h1>
+        <p>拖入 DNG，查看传感器原值，调整光影与色彩。<br>无需联网，显影与导出都在这台设备上完成。</p>
+        <div class="actions">
+          <button id="choose" class="primary"><svg><use href="#i-folder"/></svg>选择本地文件</button>
+          <button id="try" hidden><svg><use href="#i-eye"/></svg><span>显影雪山样片</span></button>
         </div>
-        <canvas id="photo" aria-label="显影结果，点按可读取对应的传感器原值" hidden></canvas>
+        <span class="formats">Bayer DNG　·　8–16 位　·　未压缩 / 无损 JPEG</span>
       </div>
-      <div id="status" role="status" hidden></div>
+      <span class="byline">LG H815　 /　 10 bit　 /　 raw.pixls.us #1043 · CC0</span>
+    </div>
+    <section id="gallery" aria-label="内置实拍原片" hidden>
+      <div class="row"><h2>打开实拍原片</h2><span>raw.pixls.us　·　CC0</span></div>
+      <div class="cards">
+        <button id="sample" data-sample="5098"><img src="data:image/jpeg;base64,/*5098*/" alt=""><span>Canon PowerShot S3 IS<small>湖畔 · 未压缩 · SubIFD</small></span><svg><use href="#i-arrow"/></svg></button>
+        <button data-sample="2671"><img src="data:image/jpeg;base64,/*2671*/" alt=""><span>Canon EOS 60D<small>云层 · 14 位 · 无损 JPEG</small></span><svg><use href="#i-arrow"/></svg></button>
+        <button data-sample="5961"><img src="data:image/jpeg;base64,/*5961*/" alt=""><span>Google Pixel 6 Pro<small>山谷 · 分块 · 镜头校正</small></span><svg><use href="#i-arrow"/></svg></button>
+      </div>
+    </section>
+    <footer><span>纯 MoonBit　/　Wasm-GC</span><span id="credit" hidden>Canon PowerShot S3 IS · raw.pixls.us #5098 · CC0</span><span>单张上限 256 MiB</span></footer>
+  </main>
+  <main id="work" hidden>
+    <section id="viewer" aria-label="照片预览">
+      <div class="toolbar">
+        <div class="segments stages" role="group" aria-label="处理阶段">
+          <label title="归一化的传感器亮度 (1)"><input type="radio" name="stage" value="0"><span>Bayer 灰度</span></label>
+          <label title="重建相机三色通道 (2)"><input type="radio" name="stage" value="1"><span>去马赛克</span></label>
+          <label title="平衡后的相机 RGB (3)"><input type="radio" name="stage" value="2"><span>白平衡</span></label>
+          <label title="转换到 sRGB 的成片 (4)"><input type="radio" name="stage" value="3" checked><span>sRGB 成片</span></label>
+        </div>
+        <button id="compare" title="固定当前画面，再调参数对比 (C)" aria-pressed="false" disabled><svg><use href="#i-split"/></svg><span>对比</span></button>
+      </div>
+      <div id="viewport">
+        <div id="surface" hidden>
+          <canvas id="photo" aria-label="成片，指向照片可检查原值"></canvas>
+          <canvas id="draft" aria-label="快速预览" hidden></canvas>
+          <canvas id="reference" aria-label="对比参照" hidden></canvas>
+        </div>
+        <div id="divider" hidden>
+          <span id="aLabel"></span><span id="bLabel"></span>
+          <div id="handle" role="slider" aria-label="对比分界线" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><b>‹ ›</b></div>
+        </div>
+        <div id="pickGuide" hidden>点选一块光照均匀的中灰区域</div>
+        <div id="frameLabel" hidden></div>
+      </div>
       <div class="viewbar">
-        <output id="point">指向照片可读出传感器原值</output>
-        <button id="zoom" disabled>100%</button>
+        <span id="size"></span><output id="point">指向照片查看原值</output>
+        <div class="zoom">
+          <button id="out" class="icon" aria-label="缩小" disabled>−</button>
+          <output id="scale">—</output>
+          <button id="in" class="icon" aria-label="放大" disabled>+</button>
+          <button id="zoom" title="切换原大和适应窗口 (Z)" disabled>100%</button>
+        </div>
       </div>
     </section>
     <aside>
-      <div class="heading"><h2>显影</h2><button id="reset" disabled>重置</button></div>
-      <fieldset id="controls" disabled>
-        <legend>处理阶段</legend>
-        <div class="stages">
-          <label><input type="radio" name="stage" value="0"><span>Bayer 灰度</span></label>
-          <label><input type="radio" name="stage" value="1"><span>去马赛克</span></label>
-          <label><input type="radio" name="stage" value="2"><span>白平衡</span></label>
-          <label><input type="radio" name="stage" value="3" checked><span>sRGB 成片</span></label>
+      <nav>
+        <button id="editTab" aria-pressed="true"><svg><use href="#i-adjust"/></svg>调节</button>
+        <button id="infoTab" aria-pressed="false"><svg><use href="#i-info"/></svg>原片信息</button>
+        <div class="history">
+          <button id="undo" title="撤销 (Ctrl / ⌘ Z)" aria-label="撤销" disabled><svg><use href="#i-undo"/></svg></button>
+          <button id="redo" title="重做 (Ctrl / ⌘ Shift Z)" aria-label="重做" disabled><svg><use href="#i-undo"/></svg></button>
         </div>
-        <p id="description"></p>
-        <div class="row"><label for="ev">曝光</label><output id="evValue" for="ev">0.0 EV</output></div>
-        <input type="range" id="ev" min="-4" max="4" value="0" step="0.1">
-        <div class="row ticks"><span>−4</span><span>0</span><span>+4</span></div>
-        <div class="row"><label for="tone">色调</label>
-          <select id="tone"><option value="0">自然</option><option value="1">仅 sRGB 曲线</option><option value="2">线性导出</option></select>
-        </div>
-        <div class="row"><label for="orientation">方向</label>
-          <select id="orientation">
-            <option value="0">跟随相机</option><option value="1">原始方向</option><option value="2">水平镜像</option>
-            <option value="3">旋转 180°</option><option value="4">垂直镜像</option><option value="5">主对角线翻转</option>
-            <option value="6">顺时针 90°</option><option value="7">副对角线翻转</option><option value="8">逆时针 90°</option>
-          </select>
-        </div>
-      </fieldset>
-      <section class="info">
-        <h3>传感器</h3>
-        <dl>
-          <dt>机型</dt><dd id="model">—</dd>
-          <dt>原始尺寸</dt><dd id="sensor">—</dd>
-          <dt>滤色阵列</dt><dd id="cfa">—</dd>
-          <dt>黑电平 / 白电平</dt><dd id="levels">—</dd>
-          <dt>显影耗时</dt><dd id="duration">—</dd>
-        </dl>
-      </section>
-      <div class="exports">
-        <button id="png" class="primary" disabled>导出 PNG</button>
-        <button id="raw" disabled title="完整传感器网格，小端 uint16，无文件头">保存 RAW</button>
+        <button id="reset" title="重置所有参数 (R)" disabled><svg><use href="#i-reset"/></svg>重置</button>
+      </nav>
+      <div class="panels">
+        <section id="editor">
+          <div class="graph">
+            <div class="row"><h2>RGB 直方图</h2><span id="duration">—</span></div>
+            <canvas width="576" height="146" id="histogram" aria-label="当前显示画面 RGB 直方图"></canvas>
+            <div class="row rangeLabels"><span id="shadows">暗部</span><span id="lights">高光</span></div>
+          </div>
+          <fieldset id="controls" disabled>
+            <section class="group">
+              <div class="row"><h2>去马赛克算法</h2><span id="methodHint"></span></div>
+              <div class="segments methods">
+                <label title="相邻采样平均，计算量低"><input type="radio" name="algorithm" value="0" checked><span>双线性</span></label>
+                <label title="5×5 梯度校正"><input type="radio" name="algorithm" value="1"><span>Malvar</span></label>
+                <label title="自适应选择插值方向"><input type="radio" name="algorithm" value="2"><span>AHD</span></label>
+              </div>
+              <p id="description"></p>
+            </section>
+            <section class="group">
+              <div class="row"><h2><svg><use href="#i-sun"/></svg>光影与色彩</h2>
+                <select id="tone" aria-label="色调曲线"><option value="0">自然</option><option value="1">仅 sRGB 曲线</option><option value="2">线性导出</option></select>
+              </div>
+              <label class="slider">曝光<output id="evValue" for="ev"></output>
+                <input type="range" id="ev" min="-5" max="5" value="0" step="0.05"></label>
+              <label class="slider">亮度<output id="brightnessValue" for="brightness"></output>
+                <input type="range" id="brightness" min="-1" max="1" value="0" step="0.01"></label>
+              <label class="slider">饱和度<output id="saturationValue" for="saturation"></output>
+                <input type="range" id="saturation" min="0" max="2" value="1" step="0.01"></label>
+              <label class="switch" title="只估算接近白色的过曝绿色采样，彩灯下可能失准">高光修复<input id="highlights" type="checkbox"></label>
+            </section>
+            <section class="group">
+              <div class="row"><h2><svg><use href="#i-drop"/></svg>白平衡</h2>
+                <button id="picker" aria-pressed="false" title="从灰色区域设置白平衡 (W)"><svg><use href="#i-picker"/></svg>取灰</button>
+                <select id="white" aria-label="白平衡模式"><option value="shot">拍摄时</option><option value="manual">手动色温</option></select>
+              </div>
+              <label class="slider">色温<output id="temperatureValue" for="temperature"></output>
+                <input type="range" id="temperature" min="1667" max="15000" value="5500" step="1"></label>
+              <label class="slider">色偏<output id="tintValue" for="tint"></output>
+                <input type="range" id="tint" min="-150" max="150" value="0" step="1"></label>
+              <div class="row setting"><label for="profile">相机标定</label>
+                <select id="profile"><option value="auto">自动插值</option><option value="single">单光源</option></select>
+              </div>
+              <p id="calibration"></p>
+              <label class="switch" id="hueRow" hidden>相机色彩校正表<input id="hueSat" type="checkbox" checked></label>
+            </section>
+            <section class="group">
+              <div class="row setting"><label for="orientation">画面方向</label>
+                <select id="orientation">
+                  <option value="0">跟随相机</option><option value="1">原始方向</option><option value="2">水平镜像</option>
+                  <option value="3">旋转 180°</option><option value="4">垂直镜像</option><option value="5">主对角线翻转</option>
+                  <option value="6">顺时针 90°</option><option value="7">副对角线翻转</option><option value="8">逆时针 90°</option>
+                </select>
+              </div>
+              <label class="switch">可选镜头校正<input id="lens" type="checkbox" checked></label>
+              <p id="correction"></p>
+            </section>
+          </fieldset>
+        </section>
+        <section id="info" hidden>
+          <h2 id="model">—</h2>
+          <dl>
+            <dt>传感器尺寸</dt><dd id="sensor"></dd><dt>滤色阵列</dt><dd id="cfa"></dd>
+            <dt>DNG 版本</dt><dd id="version"></dd><dt>存储方式</dt><dd id="storage"></dd>
+            <dt>TIFF 位深</dt><dd id="depth"></dd><dt>编码</dt><dd id="codec"></dd>
+            <dt>黑 / 白电平</dt><dd id="levels"></dd><dt>线性化表</dt><dd id="lut"></dd>
+            <dt>有效区域</dt><dd id="active"></dd><dt>默认裁剪</dt><dd id="crop"></dd>
+            <dt>相机方向</dt><dd id="rotation"></dd><dt>基准曝光</dt><dd id="baseline"></dd>
+            <dt>镜头处理</dt><dd id="optics"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
+          </dl>
+          <button id="raw" disabled><svg><use href="#i-download"/></svg>导出传感器 RAW</button>
+          <p>包含未裁剪的全部原始码值，按行写成小端 uint16，无文件头，不减黑电平，不查线性化表。</p>
+        </section>
       </div>
     </aside>
   </main>
+  <div id="status" role="status" hidden></div>
+  <div id="dropTarget">松开以打开 DNG</div>
   <dialog id="licenses">
     <form method="dialog"><button autofocus>关闭</button></form>
-    <h2>moondng</h2>
-    <p>纯 MoonBit 解码与显影。浏览器版使用 Wasm-GC，单张文件上限 256 MiB。RAW 导出包含未裁剪的全部小端 16 位采样。PNG 保存完整分辨率的 8 位 RGB。选择「线性导出」时，屏幕预览应用 sRGB 曲线，PNG 保留线性值。</p>
-    <p>双线性插值，优先选用日光标定。暂不处理压缩主图、分块存储、双光源插值和可选镜头校正。</p>
+    <h2>moondng · 离线暗房</h2>
+    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中的 8–16 位 Bayer 条带、分块及无损 JPEG SOF3。暂不支持有损 JPEG、LinearRaw、非 Bayer 阵列和部分镜头指令。大图请预留足够内存。</p>
+    <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针读数来自未经处理的感光点，镜头变形校正后取绿色通道对应的最近点。</p>
+    <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
+    <p>「高光修复」只用于 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
+    <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
+    <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>
+    <p><kbd>W</kbd> 取灰　<kbd>O</kbd> 打开　<kbd>1</kbd>–<kbd>4</kbd> 阶段　<kbd>C</kbd> 对比　<kbd>Z</kbd> 缩放　<kbd>R</kbd> 重置　<kbd>?</kbd> 帮助</p>
+    <p>首页照片与内置原片来自 raw.pixls.us 的 CC0 样本 #1043、#5098、#2671、#5961。首页使用 moondng 显影预览。选择样片后重新读取 DNG 主图。</p>
     <pre><!--NOTICES--></pre>
   </dialog>
-  <script id="example" type="application/octet-stream"><!--SAMPLE--></script>
+  <!--SAMPLES-->
   <script id="worker" type="text/plain">/*WORKER*/</script>
   <script>/*APP*/</script>
 </body>

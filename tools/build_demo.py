@@ -22,13 +22,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sample-cache", type=Path,
                         help="embed checksum-verified raw.pixls.us #5098 (CC0) from this cache")
+    parser.add_argument("--gallery", action="store_true",
+                        help="with --sample-cache, embed four full DNGs instead of just #5098")
     args = parser.parse_args()
-    example = ""
-    if args.sample_cache:
-        sample = next(s for s in read_samples() if s["id"] == "5098")
-        path = sample_file(sample, args.sample_cache, False)
-        example = b64encode(path.read_bytes()).decode("ascii")
-    subprocess.run(["moon", "build", "web", "--release", "--target", "wasm-gc"], cwd=ROOT, check=True)
+    if args.gallery and not args.sample_cache:
+        parser.error("--gallery requires --sample-cache")
+    photos = ["1043", "5098", "2671", "5961"]
+    embed = photos if args.gallery else ["5098"] if args.sample_cache else []
+    samples = {s["id"]: s for s in read_samples()}
+    examples = []
+    for key in embed:
+        path = sample_file(samples[key], args.sample_cache, False)
+        data = b64encode(path.read_bytes()).decode("ascii")
+        examples.append(f'<script id="raw-{key}" type="application/octet-stream">{data}</script>')
+    # A parent moon.work changes both the build root and the package path.
+    subprocess.run(["moon", "build", "web", "--release", "--target", "wasm-gc"],
+                   cwd=ROOT, env={**os.environ, "MOON_WORK": "off"}, check=True)
     binary = (BUILD / "wasm-gc/release/build/web/web.wasm").read_bytes()
     # A classic blob worker also runs directly from file:// origins.
     engine = source(WEB / "engine.mjs").replace("export function createEngine", "function createEngine")
@@ -38,9 +47,14 @@ def main():
     notices = (source(ROOT / "NOTICE") + "\n" + source(ROOT / "LICENSE") +
                "\nMoonBit core (Apache-2.0)\n" + source(home / "lib/core/NOTICE"))
     html = (source(WEB / "index.html").replace("/*CSS*/", source(WEB / "style.css"))
-            .replace("/*APP*/", source(WEB / "app.js")).replace("/*WORKER*/", worker)
-            .replace("<!--NOTICES-->", escape(notices)).replace("<!--SAMPLE-->", example))
-    dest = BUILD / ("moondng-example.html" if example else "moondng.html")
+            .replace("/*APP*/", source(WEB / "view.js") + "\n" + source(WEB / "app.js")).replace("/*WORKER*/", worker)
+            .replace("<!--NOTICES-->", escape(notices)))
+    for key in photos:
+        image = (WEB / "photos" / f"{key}.jpg").read_bytes()
+        html = html.replace(f"/*{key}*/", b64encode(image).decode("ascii"))
+    html = html.replace("<!--SAMPLES-->", "\n".join(examples))
+    suffix = "-gallery" if args.gallery else "-example" if examples else ""
+    dest = BUILD / f"moondng{suffix}.html"
     dest.write_text(html, encoding="utf-8")
     print(dest.as_uri())
 

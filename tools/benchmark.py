@@ -20,13 +20,15 @@ def main():
     parser.add_argument("input", type=Path, help="a supported Bayer DNG")
     parser.add_argument("--runs", type=int, default=3, help="measured runs after one warm-up")
     parser.add_argument("--target", choices=[*TARGETS, "all"], default="all")
+    parser.add_argument("--algorithm", choices=["bilinear", "malvar", "ahd"], default="bilinear")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
-    print(f"{args.input.name} SHA-256 {sha256(args.input.read_bytes()).hexdigest()}")
+    print(f"{args.input.name} {args.algorithm} SHA-256 {sha256(args.input.read_bytes()).hexdigest()}")
     with tempfile.TemporaryDirectory() as folder:
         for suffix in ("raw", "ppm", "png"):
             command = "raw" if suffix == "raw" else "develop"
+            options = [] if suffix == "raw" else ["--algorithm", args.algorithm]
             dest = Path(folder) / f"out.{suffix}"
             reference = None
             for name, program in TARGETS.items():
@@ -35,7 +37,7 @@ def main():
                 times = []
                 for _ in range(args.runs + 1):
                     start = perf_counter()
-                    subprocess.run([*program, command, args.input, dest], check=True)
+                    subprocess.run([*program, command, args.input, dest, *options], check=True)
                     times.append(perf_counter() - start)
                     digest = sha256(dest.read_bytes()).digest()
                     if not dest.stat().st_size or reference not in (None, digest):

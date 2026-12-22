@@ -8,7 +8,17 @@
 let photo : Ref[@dng.RawImage?] = Ref(None)
 
 ///|
-let frame : Ref[(@dng.Image, Int32)?] = Ref(None)
+priv struct Frame {
+  image : @dng.Image
+  orientation : Int32
+  lens : Bool
+}
+
+///|
+let frame : Ref[Frame?] = Ref(None)
+
+///|
+let draft_rgb : Ref[Bytes] = Ref(b"")
 
 ///|
 /// Add three bytes of padding so the host can always transfer whole words.
@@ -58,6 +68,7 @@ fn error_message(reason : String) -> Bytes {
 ///|
 #export_name("load")
 pub fn load(input : FixedArray[Byte]) -> Bytes {
+  draft_rgb.val = b""
   photo.val = None
   frame.val = None
   let bytes = Bytes::from_array(input[:input.length() - 3])
@@ -69,13 +80,43 @@ pub fn load(input : FixedArray[Byte]) -> Bytes {
 }
 
 ///|
+fn tone_mode(tone : Int32) -> @dng.Tone {
+  match tone {
+    1 => Clip
+    2 => Linear
+    _ => Natural
+  }
+}
+
+///|
+fn kelvin(k : Double) -> Double? {
+  if k == 0.0 {
+    None
+  } else {
+    Some(k)
+  }
+}
+
+///|
 #export_name("render")
 pub fn render(
   stage : Int32,
   exposure : Double,
   orientation : Int32,
   tone : Int32,
+  algorithm : Int32,
+  temperature : Double,
+  tint : Double,
+  single : Int32,
+  lens : Int32,
+  brightness : Double,
+  saturation : Double,
+  bits : Int32,
+  preview_edge : Int32,
+  hue_sat : Int32,
+  highlights : Int32,
 ) -> Bytes {
+  draft_rgb.val = b""
   frame.val = None
   guard photo.val is Some(raw) else { return error_message("open a DNG first") }
   let stage : @dng.Stage = match stage {
@@ -84,35 +125,101 @@ pub fn render(
     2 => Balanced
     _ => SRGB
   }
-  let tone : @dng.Tone = match tone {
-    1 => Clip
-    2 => Linear
-    _ => Natural
+  let algorithm : @dng.Demosaicer = match algorithm {
+    1 => Malvar
+    2 => AHD
+    _ => Bilinear
   }
+  let lens = lens != 0
   let orientation = if orientation == 0 {
     raw.meta.orientation
   } else {
     orientation
   }
-  let image = raw.develop(stage~, exposure~, orientation~, tone~) catch {
+  let image = raw.develop(
+    stage~,
+    exposure~,
+    orientation~,
+    tone=tone_mode(tone),
+    algorithm~,
+    temperature?=kelvin(temperature),
+    tint~,
+    single=single != 0,
+    hue_sat=hue_sat != 0,
+    highlights=highlights != 0,
+    lens~,
+    brightness~,
+    saturation~,
+    bits~,
+    preview_edge~,
+  ) catch {
     e => return error_message(Show::to_string(e))
   }
-  frame.val = Some((image, orientation))
-  let size : Json = { "width": image.width, "height": image.height }
+  frame.val = Some({ image, orientation, lens, })
+  let preview = image.preview
+  let size : Json = {
+    "width": image.width,
+    "height": image.height,
+    "draftWidth": preview.map(p => p.width).unwrap_or(0),
+    "draftHeight": preview.map(p => p.height).unwrap_or(0),
+    "profile": match preview.bind(p => p.profile) {
+      None => Json::null()
+      Some(t) => ToJson::to_json(t)
+    },
+  }
   @utf8.encode(size.stringify())
+}
+
+///|
+/// An edit draft never replaces the exportable full-resolution frame.
+#export_name("draft")
+pub fn draft(
+  exposure : Double,
+  tone : Int32,
+  temperature : Double,
+  tint : Double,
+  single : Int32,
+  brightness : Double,
+  saturation : Double,
+  hue_sat : Int32,
+) -> Bytes {
+  draft_rgb.val = b""
+  guard frame.val is Some(f) && f.image.preview is Some(p) else {
+    return error_message("render an editable preview first")
+  }
+  draft_rgb.val = p.adjust(
+    exposure~,
+    temperature?=kelvin(temperature),
+    tint~,
+    single=single != 0,
+    hue_sat=hue_sat != 0,
+    brightness~,
+    saturation~,
+    tone=tone_mode(tone),
+  ) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  let size : Json = { "width": p.width, "height": p.height }
+  @utf8.encode(size.stringify())
+}
+
+///|
+#export_name("draft_pixels")
+pub fn draft_pixels() -> Bytes {
+  draft_rgb.val
 }
 
 ///|
 #export_name("pixels")
 pub fn pixels() -> Bytes {
-  guard frame.val is Some((image, _)) else { return b"" }
+  guard frame.val is Some({ image, .. }) else { return b"" }
   image.preview_rgb8()
 }
 
 ///|
 #export_name("png")
 pub fn png() -> Bytes {
-  guard frame.val is Some((image, _)) else { return b"" }
+  guard frame.val is Some({ image, .. }) else { return b"" }
   image.png()
 }
 
@@ -126,16 +233,43 @@ pub fn samples() -> Bytes {
 ///|
 /// Pick a real, uncorrected sensor site even on an oriented RGB preview.
 #export_name("probe")
-pub fn probe(x : Int32, y : Int32) -> Bytes {
-  guard photo.val is Some(raw) && frame.val is Some((_, orientation)) else {
+pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
+  guard photo.val is Some(raw) && frame.val is Some(f) else {
     return error_message("render a preview first")
   }
   let meta = raw.meta
-  guard meta.crop.sensor_position(x, y, orientation) is Some((sx, sy)) else {
+  guard raw.source_position(
+      x,
+      y,
+      orientation=f.orientation,
+      // A frozen comparison shares orientation, but may have different optics.
+      stage=if stage < 0 {
+        f.image.stage
+      } else if stage == 0 {
+        Sensor
+      } else {
+        SRGB
+      },
+      lens=if lens < 0 { f.lens } else { lens != 0 },
+    )
+    is Some((sx, sy)) else {
     return error_message("outside the image")
   }
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
   let value = raw.samples[sy * meta.width + sx].to_int()
   let site : Json = { "x": sx, "y": sy, "channel": channel, "value": value }
   @utf8.encode(site.stringify())
+}
+
+///|
+/// Sample camera RGB before display processing, even on a very dark edit.
+#export_name("sample_white")
+pub fn sample_white(x : Int32, y : Int32, single : Int32) -> Bytes {
+  guard frame.val is Some(f) && f.image.preview is Some(p) else {
+    return error_message("render an editable preview first")
+  }
+  let result = p.sample_white(x, y, single=single != 0) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  @utf8.encode(ToJson::to_json(result).stringify())
 }

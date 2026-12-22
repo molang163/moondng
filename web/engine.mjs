@@ -30,11 +30,22 @@ export function createEngine(api) {
 
   return {
     load(bytes) { return json(api.load(input(bytes))); },
-    render({stage = 3, exposure = 0, orientation = 0, tone = 0} = {}) {
-      const size = json(api.render(stage, exposure, orientation, tone));
+    render({stage = 3, exposure = 0, orientation = 0, tone = 0, algorithm = 0,
+            temperature = 0, tint = 0, single = false, lens = true, brightness = 0,
+            saturation = 1, bits = 8, previewEdge = 0, hueSat = true, highlights = false} = {}) {
+      const size = json(api.render(stage, exposure, orientation, tone, algorithm, temperature,
+        tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat, +highlights));
       return {...size, pixels: output(api.pixels())};
     },
-    probe(x, y) { return json(api.probe(x, y)); },
+    draft({exposure = 0, tone = 0, temperature = 0, tint = 0, single = false,
+           brightness = 0, saturation = 1, hueSat = true} = {}) {
+      const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat));
+      return {...size, pixels: output(api.draft_pixels())};
+    },
+    probe(x, y, {stage = -1, lens = -1} = {}) {
+      return json(api.probe(x, y, stage, +lens));
+    },
+    sampleWhite(x, y, single = false) { return json(api.sample_white(x, y, +single)); },
     raw() { return output(api.samples()); },
     png() { return output(api.png()); },
   };

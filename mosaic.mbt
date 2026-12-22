@@ -12,12 +12,16 @@ pub struct Mosaic {
 }
 
 ///|
+/// Repair constant-marked or listed sites, then apply any
+/// LinearizationTable. These operations leave stored samples untouched.
 /// Subtract the site-specific black level and normalize in double precision.
 /// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
 /// has one plane, so all four sites use WhiteLevel minus the maximum black.
-/// Optionally apply RGB gains (usually from color_transform) after clipping.
+/// Apply OpcodeList2 GainMaps after clipping and before any white balance
+/// gains. Setting lens=false skips optional repairs and maps.
 pub fn RawImage::linearize(
   self : RawImage,
+  lens~ : Bool = true,
   gains~ : Array[Double] = [1.0, 1.0, 1.0],
 ) -> Mosaic raise DngError {
   guard gains.length() == 3 && gains.all(v => v.is_finite() && v > 0.0) else {
@@ -40,6 +44,16 @@ pub fn RawImage::linearize(
   let height = area.height
   let bayer = meta.bayer
   let factors = FixedArray::makei(4, i => gains[bayer.channel(i % 2, i / 2)])
+  let bad = self.lens.bad
+  let marker = if bad is Some(b) && (lens || b.required) {
+    b.marker.unwrap_or(-1)
+  } else {
+    -1
+  }
+  let table = self.table
+  let last = table.length() - 1
+  let maps = self.lens.maps
+  let correct = maps.any(m => m.required || lens)
   let values = FixedArray::make(width * height, 0.0)
   for y in 0..<height {
     let source = (y + area.y) * meta.width + area.x
@@ -47,8 +61,55 @@ pub fn RawImage::linearize(
     let row = (y & 1) * 2
     for x in 0..<width {
       let site = row + (x & 1)
-      let v = (self.samples[source + x].to_double() - black[site]) * scale
-      values[dest + x] = v.clamp(min=0.0, max=1.0) * factors[site]
+      let stored = self.samples[source + x]
+      let code = if stored.to_int() == marker && bad is Some(b) {
+        self.repair(x + area.x, y + area.y, b)
+      } else {
+        stored
+      }
+      let sample = if last < 0 { code } else { table[code.to_int().min(last)] }
+      let v = ((sample.to_double() - black[site]) * scale).clamp(
+        min=0.0,
+        max=1.0,
+      )
+      values[dest + x] = if correct { v } else { v * factors[site] }
+    }
+  }
+  // Recompute only the listed sites from repaired stored codes. This avoids
+  // both a sensor-sized copy and a hash lookup per pixel in the common path.
+  if bad is Some(b) && (lens || b.required) && b.marker is None {
+    for i in b.sites.keys() {
+      let x = i % meta.width - area.x
+      let y = i / meta.width - area.y
+      if x >= 0 && x < width && y >= 0 && y < height {
+        let code = self.repair(x + area.x, y + area.y, b)
+        let site = (y & 1) * 2 + (x & 1)
+        let sample = if last < 0 {
+          code
+        } else {
+          table[code.to_int().min(last)]
+        }
+        let v = ((sample.to_double() - black[site]) * scale).clamp(
+          min=0.0,
+          max=1.0,
+        )
+        values[y * width + x] = if correct { v } else { v * factors[site] }
+      }
+    }
+  }
+  if correct {
+    for map in maps {
+      if map.required || lens {
+        map.apply(values, width, height)
+      }
+    }
+    if gains != [1.0, 1.0, 1.0] {
+      for y in 0..<height {
+        let row = (y & 1) * 2
+        for x in 0..<width {
+          values[y * width + x] *= factors[row + (x & 1)]
+        }
+      }
     }
   }
   { width, height, bayer, values, }
