@@ -86,9 +86,13 @@ footer {min-height:56px;gap:10px}
 #picker[aria-pressed=true],#picker:enabled:hover {background:#31465a;border-color:#557596}
 #surface canvas {position:absolute;top:0;left:0;width:100%;height:100%}
 #surface.detail canvas:not(#draft) {image-rendering:pixelated}
+#surface.shadows canvas {filter:url(#markBlack)}
+#surface.lights canvas {filter:url(#markWhite)}
+#surface.shadows.lights canvas {filter:url(#markBlack) url(#markWhite)}
 #draft:not([hidden]) ~ canvas {z-index:1}
-#divider {position:absolute;inset:0;pointer-events:none;z-index:2}
+#divider {position:absolute;inset:0;pointer-events:none;z-index:2;container:split / inline-size}
 #divider span,#frameLabel {position:absolute;top:12px;padding:5px 9px;background:#0e1219ce;border-radius:6px;font-size:12px;color:white}
+#divider span {max-width:calc(50% - 16px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-variant-numeric:tabular-nums}
 #aLabel,#frameLabel {left:12px}
 #bLabel {right:12px}
 #handle {position:absolute;top:0;bottom:0;width:34px;transform:translateX(-50%);pointer-events:auto;cursor:ew-resize;touch-action:none;display:grid;place-items:center}
@@ -121,6 +125,12 @@ fieldset {margin:0;min-width:0;border:0;padding:0}
 .graph {padding:13px 20px 10px}
 .graph h2 {font-size:12px;color:#c5cbd3;font-weight:520}
 #duration,.rangeLabels,#methodHint {font-size:11px;color:var(--dim)}
+.rangeLabels button {font:inherit;gap:6px;color:var(--dim);background:none;border:1px solid transparent;border-radius:6px;padding:3px 5px;font-variant-numeric:tabular-nums}
+#shadows {--marker:#1aa6ff}
+#lights {--marker:#ff2145}
+.rangeLabels button::before {content:"";width:8px;height:8px;border:1px solid var(--marker);border-radius:2px}
+.rangeLabels button[aria-pressed=true] {color:white;border-color:#555d69;background:#303640}
+.rangeLabels button[aria-pressed=true]::before {background:var(--marker)}
 #histogram {display:block;width:100%;height:75px;margin:8px 0 4px;border-bottom:1px solid #4c515a;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),#30343c calc(25% - 1px) 25%),linear-gradient(transparent 49%,#30343c 49%,#30343c 50%,transparent 50%)}
 #methodHint {color:#b7c7da}
 .methods {margin:11px 0 0}
@@ -194,7 +204,7 @@ pre {font-size:12px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere
   .graph {border-bottom:none;border-right:1px solid var(--line)}
   #histogram {height:110px}
   .group {padding:12px 16px}
-  #divider span {font-size:11px;max-width:47%;padding:4px 6px}
+  #divider span {font-size:11px;max-width:calc(50% - 8px);padding:4px 6px}
   #aLabel {left:5px}
   #bLabel {right:5px}
 }
@@ -270,5 +280,15 @@ pre {font-size:12px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere
 @media(max-width:620px), (max-height:530px) and (max-width:780px) {
   #point {font-size:11px;line-height:1.35}
   #point span {display:block;color:var(--ink)}
+}
+@container split (max-width: 355px) {
+  #divider span {font-size:0;top:6px;padding:4px 6px;max-width:calc(50% - 8px)}
+  #aLabel {left:5px}
+  #bLabel {right:5px}
+  #divider span::before {content:attr(data-short);font-size:11px}
+}
+@container split (max-width: 135px) {
+  #divider #aLabel::before {content:"A"}
+  #divider #bLabel::before {content:"B"}
 }
 @media(prefers-reduced-motion:reduce){#status:not(.error)::before {animation:none} * {transition:none}}
