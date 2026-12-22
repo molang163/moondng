@@ -13,7 +13,9 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   especially the tag descriptions and chapters 5–7, defines the sample
   normalization, color matrix direction, camera neutral, forward matrix and
   processing instructions. The lossless JPEG differences for older DNG
-  versions come from the DNG compression rules.
+  versions come from the DNG compression rules. See also LinearRaw under
+  PhotometricInterpretation, per-plane normalization in chapter 5 and
+  ProfileGainTableMap on pp. 71–73 and 88.
 - [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes B, C
   and H, for JPEG framing, canonical Huffman tables and lossless prediction.
 - [Malvar, He and Cutler (2004)](https://home.cis.rit.edu/~cnspci/references/dip/demosaicking/malvar2004.pdf)
@@ -38,13 +40,13 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## Fixtures and documentation images
 
-The synthetic fixtures are original test code. The 53 camera files and one
-separate full-color reference are downloaded on demand from
+The synthetic fixtures are original test code. The 61 camera files, including two
+expected rejections, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these
 entries [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) on
-2026-12-22 UTC. The [manifest](../tools/samples.tsv) and the
-[quality experiment](../tools/quality.py) record source URLs and SHA-256.
+2026-12-22 UTC. The [manifest](../tools/samples.tsv) records source URLs and SHA-256,
+including all four [quality experiment](../tools/quality.py) inputs.
 No DNG files are tracked. The [ColorChecker layout](https://calibrite.com/wp-content/uploads/2023/08/ColorChecker-Passport-Photo-2-Guide_-EN_0123.pdf#page=2)
 identifies the photographed patches in #1376 and #4169. Their absolute
 reflectance and lighting are unknown.

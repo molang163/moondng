@@ -1,8 +1,28 @@
 # Changelog
 
-## Unreleased · module 0.2.0
+## Unreleased · module 0.3.0
 
 No release artifact or registry package has been published.
+
+- Read integer RGB LinearRaw, including big-endian tiled ProRAW, interleaved
+  SOF3 with row restarts and separate black and white levels. Export the
+  original RGB codes and bypass Bayer interpolation. [Issue #13](https://github.com/molang163/moondng/issues/13)
+- Apply ProfileGainTableMap v1 in linear reference RGB at the prescribed
+  position in the pipeline. Compare with `--profile-gain off` or use the
+  darkroom switch. Warn when #6734 exceeds its nominal SOF3 precision.
+- Use `raw.sample_at(x, y, plane=0)` or `@dng.Samples`. JS now stores
+  16-bit samples as pairs of bytes so a 50 MP RGB file can be read on V8.
+  JS callers using a concrete `FixedArray[UInt16]` or array slices must
+  update their code. Other backends retain that type as an alias.
+- Show the current histogram side, mark pure black and white without
+  affecting exports, and keep split labels short on narrow photos.
+- Fix local file reads in WebKit by transferring bytes to the worker. Test
+  real downloads in Firefox and WebKit in addition to Chromium.
+- Verify seven RGB originals against LibRaw and a separate pixel pipeline.
+  Compare four full-color references across four simulated Bayer patterns,
+  including a scene where Malvar has less chroma error than AHD.
+
+## Module 0.2.0 · [Bayer engine](https://github.com/molang163/moondng/pull/12)
 
 ### Decoding and development
 

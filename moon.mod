@@ -1,6 +1,6 @@
 name = "molang163/moondng"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -12,4 +12,4 @@ keywords = [ "dng", "raw", "bayer", "photography" ]
 
 preferred_target = "native"
 
-description = "Pure MoonBit Bayer DNG decoder and RAW developer with lossless JPEG, lens corrections and sRGB output"
+description = "Pure MoonBit Bayer and LinearRaw DNG decoder and RAW developer with lossless JPEG, lens corrections and sRGB output"

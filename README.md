@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**Develop Bayer DNG photographs in pure MoonBit.** Use the library, CLI or an offline Wasm-GC darkroom. Read the original samples in lossless JPEG or uncompressed files, inspect the camera calibration, then export 8/16-bit PNG or PPM. The engine uses unsigned 16-bit sensor storage and double-precision image processing. It has no native codec dependency.
+**Develop Bayer and three-channel LinearRaw DNG photographs in pure MoonBit.** Use the library, CLI or an offline Wasm-GC darkroom. Read the original samples in lossless JPEG or uncompressed files, inspect the camera calibration, then export 8/16-bit PNG or PPM. The engine uses unsigned 16-bit sensor storage and double-precision image processing. It has no native codec dependency.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -47,11 +47,13 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 - Use **1–4** for the mosaic, demosaiced camera RGB, balanced camera RGB and final color. **Z** toggles 100%, use the wheel or pinch to zoom and drag to pan. Point at a pixel to see the nearest original sensor reading.
 - **C** pins edit A. Change the method on B and drag the divider to compare edges. The histogram and elapsed times describe the current render. Select **取灰** and click a mid-gray area of B for white balance.
 - Dragging uses an approximate linear-light preview up to 900 px on the long edge. Release to recompute the full image. Only the full render can be exported. Double-click a slider to reset it. Undo/redo up to 64 edits with Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z. Opening another photo clears that history.
+- Press **J** to mark pure black and pure white in the displayed image, or toggle each warning below the histogram. In split view the histogram follows B. These display aids do not change the export or measure sensor saturation.
+- For RGB LinearRaw, **1** and **2** show unbalanced camera RGB. The probe reads three stored values. Toggle local brightness compensation at the final stage on images with a profile gain table.
 - The Chinese UI saves 8/16-bit PNG and original RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
 
 ## CLI and library
 
-`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan. `raw` writes headerless little-endian uint16 values, row by row, including masked margins. `raw … --linearized` applies just the DNG lookup table. Neither mode subtracts black or applies lens corrections.
+`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan. `raw` writes headerless little-endian uint16 values, row by row, including masked margins. `raw … --linearized` applies just the DNG lookup table. Neither mode subtracts black or applies lens corrections. Bayer stores a single value per site. RGB LinearRaw stores three interleaved values per pixel (R, G, B). These are the original camera RGB codes in the file. The camera may already have interpolated or combined frames.
 
 | `develop` option | Effect |
 | --- | --- |
@@ -60,14 +62,15 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
 | `--profile` | `auto` interpolates two compatible calibrations, `single` prefers daylight |
 | `--lens`, `--hue-sat` | `on` (default) or `off` for optional correction opcodes and profile hue/saturation maps respectively. Required opcodes always run. |
+| `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
 | `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
 | `--exposure`, `--brightness`, `--saturation` | −16 to +16 EV, −1 to +1 midtones, 0 to 2 chroma. Defaults 0, 0, 1. |
 | `--tone`, `--bits` | `natural` (default), `clip`, `linear`. 8 (default) or 16 bits per RGB channel. |
 | `--orientation` | Override the file's orientation with TIFF 1–8. Use 1 for unrotated output. |
 
-The output extension selects PNG or binary PPM. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
+The output extension selects PNG or binary PPM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
 
-For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.2.0"` to the `import` block in your `moon.mod`. The version identifies this checkout. No registry download is required.
+For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.3.0"` to the `import` block in your `moon.mod`. The version identifies this checkout. No registry download is required.
 
 ```moonbit
 // moon.pkg
@@ -79,22 +82,22 @@ import {
 ```moonbit
 fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
   let raw = @dng.decode(data)
-  raw.develop(algorithm=Malvar, bits=16, exposure=-0.5).png()
+  raw.develop(bits=16, exposure=-0.5).png()
 }
 ```
 
-`inspect_dng` validates layout and scan headers without allocating the mosaic. `decode` reads every sample. `linearize` produces the active mosaic. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
+`inspect_dng` validates layout and scan headers without allocating the mosaic. `decode` reads every sample. Use `raw.sample_at(x, y, plane=0)` for uncropped coordinates (`None` if out of range), or index `raw.samples` directly. Its type `@dng.Samples` stores 16-bit values in compact bytes on JS and aliases `FixedArray[UInt16]` elsewhere. `linearize` produces the active mosaic for Bayer only. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
 
 ## Scope
 
-- Classic TIFF in either byte order, IFD chains and SubIFDs, strips and tiles. One unsigned sample per pixel, rectangular RGB Bayer RGGB/GRBG/GBRG/BGGR. Uncompressed 8–16 bits or lossless Huffman JPEG SOF3, 1–4 components with unit sampling, predictors 1–7 and whole-row restart intervals. [Real files and synthetic cases](docs/verification.md) are reported separately.
-- Linearization tables, up to 2 × 2 black levels, one white level, active area, default crop and all eight orientations. Selected DNG bad-pixel, gain, vignetting and radial warp opcodes. As-shot neutral or xy, dual illuminants, calibration signatures, forward matrices, Bradford adaptation and SDR hue/saturation maps.
-- No BigTIFF, LinearRaw, X-Trans, lossy JPEG, JPEG XL, non-unit scaling or interleaving, black level deltas, tangential warp or full DNG color look pipeline. Unsupported required operations fail. Unknown optional operations can be skipped. Camera JPEGs can use different tone and color choices.
+- Classic TIFF in either byte order, IFD chains and SubIFDs, strips and tiles. Single-sample rectangular RGGB/GRBG/GBRG/BGGR Bayer and interleaved three-channel LinearRaw. Uncompressed 8–16 bits or lossless Huffman JPEG SOF3, 1–4 components with unit sampling, predictors 1–7 and whole-row restart intervals. [Real files and synthetic cases](docs/verification.md) are reported separately.
+- Linearization tables, up to 2 × 2 black levels, per-channel white levels, active area, default crop and all eight orientations. Selected DNG bad-pixel, gain, vignetting and radial warp opcodes. As-shot neutral or xy, dual illuminants, calibration signatures, forward matrices, Bradford adaptation and SDR hue/saturation maps.
+- No BigTIFF, planar or floating-point LinearRaw, X-Trans, lossy JPEG, JPEG XL, non-unit scaling or interleaving, black level deltas, tangential warp or full DNG color look pipeline. Unsupported required operations fail. Unknown optional operations can be skipped. Camera JPEGs can use different tone and color choices.
 - Up to 100 million sites, 100,000 pixels per axis, 64 directories and 4096 entries per directory. CLI inputs up to 512 MiB, browser inputs up to 256 MiB. Full-size sample, mosaic and output buffers can exhaust memory on smaller devices.
 
 ## Verification
 
-[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). On 52 supported CC0 files, **702,243,782 stored samples matched LibRaw**. Eight also have a separately checked linearization table. A lossy main image is an explicit negative case. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
+[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 52 Bayer and seven RGB LinearRaw CC0 files, **1,050,390,086 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Two lossy main images are explicit negative cases. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 ## License
 
