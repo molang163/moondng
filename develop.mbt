@@ -227,7 +227,10 @@ fn OutputTransform::new(
   let profile = match stage {
     Balanced | SRGB =>
       Some(color_transform(camera, single~, temperature?, tint~))
-    _ => None
+    _ => {
+      check_white_options(temperature, tint)
+      None
+    }
   }
   let gains = match profile {
     Some(t) => t.gains

@@ -54,6 +54,21 @@ fn planckian(t : Double) -> (Double, Double, Double, Double) {
 }
 
 ///|
+fn check_white_options(
+  temperature : Double?,
+  tint : Double,
+) -> Unit raise DngError {
+  guard tint >= -150.0 && tint <= 150.0 else {
+    raise InvalidOption("tint must be between -150 and +150")
+  }
+  if temperature is Some(k) {
+    guard k >= 1667.0 && k <= 15000.0 else {
+      raise InvalidOption("temperature must be between 1667 and 15000 K")
+    }
+  }
+}
+
+///|
 /// DNG 1.7.1 pp. 101–102. At each candidate temperature, invert the
 /// interpolated XYZ-to-camera matrix on the measured neutral. Bisect until
 /// the resulting chromaticity lies on that temperature's normal to the
@@ -64,9 +79,7 @@ fn white_balance(
   tint : Double,
   xyz_to_camera : (Double) -> Array[Double],
 ) -> (Double, Double, Array[Double]) raise DngError {
-  guard tint >= -150.0 && tint <= 150.0 else {
-    raise InvalidOption("tint must be between -150 and +150")
-  }
+  check_white_options(temperature, tint)
   fn adjusted_neutral(
     k : Double,
     u : Double,
@@ -90,9 +103,6 @@ fn white_balance(
   }
 
   if temperature is Some(k) {
-    guard k >= 1667.0 && k <= 15000.0 else {
-      raise InvalidOption("temperature must be between 1667 and 15000 K")
-    }
     let (u, v, _, _) = planckian(k)
     return (k, tint, adjusted_neutral(k, u, v))
   }

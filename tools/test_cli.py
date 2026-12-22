@@ -84,6 +84,12 @@ class CliTest(unittest.TestCase):
             self.cli("develop", self.source, "bad.ppm", option, value, status=1)
             self.assertFalse((self.folder / "bad.ppm").exists())
 
+    def test_controls_checked_even_before_white_balance(self):
+        for stage in ("sensor", "demosaic"):
+            for flag, value in [("--temperature", "100"), ("--tint", "151")]:
+                self.cli("develop", self.source, "bad.png", "--stage", stage, flag, value, status=1)
+                self.assertFalse((self.folder / "bad.png").exists())
+
     def test_errors_leave_no_output(self):
         for options in [("--stage", "no"), ("--bits", "12"), ("--exposure", "?"),
                         ("--algorithm", "bicubic"), ("--profile", "dual"),
