@@ -47,3 +47,8 @@ id	compression	expected	sha256	url
 5140	1	ok	dbe98cb202f884ff11e0144899613b26d33cf9cddd9f1a62226f4352397f18e4	https://raw.pixls.us/getfile.php/5140/nice/Hasselblad%20-%20L2D-20c%20-%2016bit%20%284:3%29.DNG
 1052	1	ok	85a4fc27cca3c1358abd22898d6426dc3448060ca5143e7bd255cb5fff64392d	https://raw.pixls.us/getfile.php/1052/nice/DJI%20-%20FC220%20-%2016bit%20%284:3%29.DNG
 3876	1	lut	4e889a718a14e9f613ff4a3429bf7b84263d4920ebc497a11d12a7d2a4076e90	https://raw.pixls.us/getfile.php/3876/nice/Autel%20Robotics%20-%20XB015%20-%2016bit%20%2816:9%29.DNG
+1027	1	ok	aeee3ad6fb8ba3219258af980c5ba508848c323e88c043aebe9486c1e1c603b4	https://raw.pixls.us/getfile.php/1027/nice/PARROT%20-%20Bebop%20Drone%20-%2016bit%20%284:3%29.dng
+3973	1	ok	f19827776d09b81aa4c562e8c2f8af2ff5a6d5344b2554a3b328cdde10724adb	https://raw.pixls.us/getfile.php/3973/nice/Xiaomi%20-%20MI%20MAX%20-%2010bit%20%284:3%29.dng
+1988	7	lut	5095ca264e763624cd3aa62940286dd1bcff4504eefa1ce61cbb72f50f8426bb	https://raw.pixls.us/getfile.php/1988/nice/Nikon%20-%20D80%20-%2016bit%20%283:2%29.dng
+2916	1	ok	d0ec6d07b79b1de2999503d0a1da53473a71b6a4a12daf7a529ee1d1a6c72d61	https://raw.pixls.us/getfile.php/2916/nice/Nokia%20-%20Lumia%20930%20-%2010bit%20%2816:9%29.dng
+970	7	lut	851f4d470d9bf18ef5429f40a257e2ce07a73c9329dfc0ee7e522c2f6a93d5bb	https://raw.pixls.us/getfile.php/970/nice/Blackmagic%20-%20URSA%204K%20-%2012bit%20%2816:9%29.dng
