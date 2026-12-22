@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// A box-filtered view of linear camera RGB, before exposure, matrix and
+/// tone mapping. No source bytes, full-size buffers or export codes are kept.
+/// Width and height reflect the orientation of the original render.
+pub struct EditPreview {
+  width : Int32
+  height : Int32
+  profile : ColorTransform?
+  priv camera : Camera
+  priv stage : Stage
+  priv crop : Rect
+  priv step : Int32
+  priv across : Int32
+  priv layout : Layout
+  priv sums : FixedArray[Double]
+}
+
+///|
+fn EditPreview::new(
+  meta : Metadata,
+  output : OutputTransform,
+  orientation : Int32,
+  edge : Int32,
+) -> EditPreview raise DngError {
+  guard edge >= 1 && edge <= 2048 else {
+    raise InvalidOption("preview_edge must be between 0 and 2048")
+  }
+  let crop = meta.crop
+  let step = (crop.width.max(crop.height) - 1) / edge + 1
+  let across = (crop.width - 1) / step + 1
+  let down = (crop.height - 1) / step + 1
+  let bounds : Rect = { x: 0, y: 0, width: across, height: down, }
+  guard bounds.layout(orientation) is Some(layout) else {
+    raise InvalidOption("invalid preview layout")
+  }
+  {
+    width: layout.width,
+    height: layout.height,
+    profile: output.profile,
+    camera: meta.camera,
+    stage: output.stage,
+    crop,
+    step,
+    across,
+    layout,
+    sums: FixedArray::make(across * down * 3, 0.0),
+  }
+}
+
+///|
+fn EditPreview::add(
+  self : EditPreview,
+  x : Int32,
+  y : Int32,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> Unit {
+  let i = (y / self.step * self.across + x / self.step) * 3
+  self.sums[i] += r
+  self.sums[i + 1] += g
+  self.sums[i + 2] += b
+}
+
+///|
+/// Re-evaluate the display transform at preview size and return sRGB-encoded
+/// RGB8 bytes (also for a linear export). Each call uses absolute settings.
+/// White-balance changes rescale reconstructed channels, which approximates
+/// a fresh demosaic. Use RawImage::develop for final display and export.
+pub fn EditPreview::adjust(
+  self : EditPreview,
+  exposure~ : Double = 0.0,
+  brightness~ : Double = 0.0,
+  saturation~ : Double = 1.0,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  single~ : Bool = false,
+  tone~ : Tone = Natural,
+) -> Bytes raise DngError {
+  let out = OutputTransform::new(
+    self.camera,
+    self.stage,
+    tone,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+  )
+  let gains = match self.profile {
+    Some(old) => Array::makei(3, i => out.gains[i] / old.gains[i])
+    None => out.gains
+  }
+  let step = self.step
+  let layout = self.layout
+  let pixels : FixedArray[Byte] = FixedArray::make(self.sums.length(), 0)
+  let down = (self.crop.height - 1) / step + 1
+  for y in 0..<down {
+    let h = (self.crop.height - y * step).min(step)
+    let row = layout.origin + y * layout.step_y
+    for x in 0..<self.across {
+      let w = (self.crop.width - x * step).min(step)
+      let count = (w * h).to_double()
+      let i = (y * self.across + x) * 3
+      let (r, g, b) = out.apply(
+        self.sums[i] / count * gains[0],
+        self.sums[i + 1] / count * gains[1],
+        self.sums[i + 2] / count * gains[2],
+      )
+      let j = (row + x * layout.step_x) * 3
+      pixels[j] = quantize(r, false, 255).to_byte()
+      pixels[j + 1] = quantize(g, false, 255).to_byte()
+      pixels[j + 2] = quantize(b, false, 255).to_byte()
+    }
+  }
+  Bytes::from_array(pixels[:])
+}

@@ -21,6 +21,7 @@ test "linear samples get a display transfer only in the RGB8 preview" {
     bits: 8,
     stage: SRGB,
     tone: Linear,
+    preview: None,
     pixels: b"\x1e\x20\x0b",
   }
   let png = image.png()
@@ -156,4 +157,77 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
     0.0,
   )
   assert_eq(gray.apply(1.0, 0.0, 0.0), (0.2126, 0.2126, 0.2126))
+}
+
+///|
+test "interactive box averages count partial blocks before all eight rotations" {
+  let raw = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }),
+  )
+  for i in 0..<30 {
+    raw.samples[i] = (i / 6 * 10 + i % 6).to_uint16()
+  }
+  let means = [0.275, 0.29, 0.425, 0.44]
+  let bounds : Rect = { x: 0, y: 0, width: 2, height: 2, }
+  for orientation in 1..<=8 {
+    let image = raw.develop(stage=Sensor, orientation~, preview_edge=2)
+    assert_eq(image.pixels, raw.develop(stage=Sensor, orientation~).pixels)
+    let p = image.preview.unwrap()
+    assert_eq((p.width, p.height), (2, 2))
+    let preview = p.adjust(tone=Linear, exposure=1.0)
+    assert_eq(preview.length(), 12)
+    for i in 0..<4 {
+      let (x, y) = bounds.sensor_position(i % 2, i / 2, orientation).unwrap()
+      for c in 0..<3 {
+        assert_eq(
+          preview[i * 3 + c].to_int(),
+          quantize(means[y * 2 + x] * 2.0, false, 255),
+        )
+      }
+    }
+  }
+  for edge in [-1, 2049] {
+    assert_true(
+      (Ok(raw.develop(stage=Sensor, preview_edge=edge)) catch { e => Err(e) })
+      is Err(InvalidOption(_)),
+    )
+  }
+}
+
+///|
+test "quick edits replace white balance once and leave the final frame intact" {
+  let sensor = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) }),
+  )
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  let values : Array[UInt16] = [1250, 2000, 2175]
+  for y in 1..<5 {
+    for x in 1..<6 {
+      raw.samples[y * 6 + x] = values[raw.meta.bayer.channel(x - 1, y - 1)]
+    }
+  }
+  let frame = raw.develop(temperature=4500.0, preview_edge=100)
+  let p = frame.preview.unwrap()
+  let bytes = frame.png()
+  assert_eq(p.adjust(temperature=4500.0), frame.pixels)
+  assert_eq(p.adjust(), raw.develop().pixels)
+  let edited = p.adjust(
+    temperature=5500.0,
+    tint=15.0,
+    exposure=0.5,
+    brightness=0.25,
+    saturation=0.7,
+  )
+  assert_eq(
+    edited,
+    raw.develop(
+      temperature=5500.0,
+      tint=15.0,
+      exposure=0.5,
+      brightness=0.25,
+      saturation=0.7,
+    ).pixels,
+  )
+  assert_eq(frame.png(), bytes)
+  assert_true(raw.develop().preview is None)
 }

@@ -91,6 +91,7 @@ pub struct Image {
   pixels : Bytes
   stage : Stage
   tone : Tone
+  preview : EditPreview?
 }
 
 ///|
@@ -298,6 +299,8 @@ fn OutputTransform::apply(
 /// Balanced and SRGB use color_transform with the supplied temperature,
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
+/// Set preview_edge to 1..2048 to retain an editable, downsampled view.
+/// The default of zero requires no preview storage.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
@@ -313,6 +316,7 @@ pub fn RawImage::develop(
   tone~ : Tone = Natural,
   bits~ : Int32 = 8,
   orientation? : Int32,
+  preview_edge~ : Int32 = 0,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
@@ -333,6 +337,18 @@ pub fn RawImage::develop(
     temperature,
     tint,
   )
+  let preview = if preview_edge == 0 {
+    None
+  } else {
+    Some(
+      EditPreview::new(
+        meta,
+        output,
+        orientation.unwrap_or(meta.orientation),
+        preview_edge,
+      ),
+    )
+  }
   let gains = output.gains
   let plane = self.linearize(gains~, lens~)
   let source = Reconstruction::new(plane, stage, algorithm)
@@ -421,6 +437,9 @@ pub fn RawImage::develop(
       } else {
         (r, g, b)
       }
+      if preview is Some(p) {
+        p.add(x, y, r, g, b)
+      }
       let (r, g, b) = output.apply(r, g, b)
       let ri = quantize(r, linear, max_code)
       let gi = quantize(g, linear, max_code)
@@ -447,5 +466,6 @@ pub fn RawImage::develop(
     pixels: Bytes::from_array(pixels[:]),
     stage,
     tone,
+    preview,
   }
 }

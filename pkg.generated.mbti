@@ -61,6 +61,14 @@ pub(all) enum Demosaicer {
   AHD
 }
 
+pub struct EditPreview {
+  width : Int32
+  height : Int32
+  profile : ColorTransform?
+  // private fields
+}
+pub fn EditPreview::adjust(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, tone? : Tone) -> Bytes raise DngError
+
 pub struct Image {
   width : Int32
   height : Int32
@@ -68,6 +76,7 @@ pub struct Image {
   pixels : Bytes
   stage : Stage
   tone : Tone
+  preview : EditPreview?
 }
 pub fn Image::png(Self) -> Bytes
 pub fn Image::ppm(Self) -> Bytes
@@ -136,7 +145,7 @@ pub struct RawImage {
   samples : FixedArray[UInt16]
   // private fields
 }
-pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, preview_edge? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, lens? : Bool) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
