@@ -157,8 +157,8 @@ function createView(probe, sampleWhite) {
       currentGeometry = {stage: options.stage, lens: options.lens};
       el("size").textContent = data.width + " × " + data.height;
       el("duration").textContent = "显影 " + timeText(data.time);
-      const stage = ["Bayer", "去马赛克", "白平衡", ""][options.stage];
-      const algorithm = options.stage ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
+      const stage = ["Bayer", options.linearRaw ? "相机 RGB" : "去马赛克", "白平衡", ""][options.stage];
+      const algorithm = options.stage && !options.linearRaw ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
       caption = [stage, algorithm, options.exposure + " EV", timeText(data.time)].filter(Boolean).join(" · ");
       el("bLabel").textContent = "B　" + caption;
       el("zoom").disabled = false;

@@ -40,12 +40,13 @@ function run([command, ...args], input, dir) {
 }
 
 // The 16-bit download must be the full render even after editing a draft.
-function edited(path, folder, engines) {
+function edited(path, folder, engines, rgb) {
   const args = ["--orientation", "8", "--exposure", "-0.5", "--temperature", "4500",
                 "--tint", "17", "--brightness", "0.25", "--saturation", "1.2"];
   const options = {orientation: 8, exposure: -0.5, temperature: 4500, tint: 17,
                    brightness: 0.25, saturation: 1.2, previewEdge: 480};
-  for (const [method, algorithm, bits] of [["malvar", 1, 16], ["ahd", 2, 8]]) {
+  const edits = rgb ? [["bilinear", 0, 16]] : [["malvar", 1, 16], ["ahd", 2, 8]];
+  for (const [method, algorithm, bits] of edits) {
     const highlights = algorithm === 2;
     const command = [...args, "--algorithm", method, "--bits", String(bits),
                      "--highlights", highlights ? "on" : "off"];
@@ -86,20 +87,27 @@ for (const path of files) {
     compare(other.raw, expected.raw, "wasm sensor");
     compare(other.color, expected.color, "wasm RGB");
     const dng = read(path);
+    const rgb = JSON.parse(execFileSync(native[0], ["info", path])).samples_per_pixel === 3;
     for (const [name, engine] of Object.entries(engines)) {
       const meta = engine.load(dng);
-      assert.equal(meta.width * meta.height * 2, expected.raw.length);
+      assert.equal(meta.samples_per_pixel, rgb ? 3 : 1);
+      assert.equal(meta.width * meta.height * meta.samples_per_pixel * 2, expected.raw.length);
       compare(engine.raw(), expected.raw, name + " sensor");
       const {width, height, pixels} = engine.render();
       const site = engine.probe(0, 0);
-      const offset = (site.y * meta.width + site.x) * 2;
-      assert.equal(site.value, expected.raw.readUInt16LE(offset));
-      const phase = ((site.y - meta.active.y) & 1) * 2 + ((site.x - meta.active.x) & 1);
-      assert.equal("RGB"[site.channel], meta.bayer[phase]);
+      const offset = (site.y * meta.width + site.x) * 2 * meta.samples_per_pixel;
+      if (rgb) {
+        assert.deepEqual(site.rgb, [0, 2, 4].map(i => expected.raw.readUInt16LE(offset + i)));
+        assert.equal(meta.bayer, "NoCFA");
+      } else {
+        assert.equal(site.value, expected.raw.readUInt16LE(offset));
+        const phase = ((site.y - meta.active.y) & 1) * 2 + ((site.x - meta.active.x) & 1);
+        assert.equal("RGB"[site.channel], meta.bayer[phase]);
+      }
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
     }
-    if (advanced) edited(path, folder, engines);
+    if (advanced) edited(path, folder, engines, rgb);
     for (const engine of Object.values(engines)) {
       // Reopening a bad input must not leave stale data in the worker.
       assert.throws(() => engine.load(dng.subarray(0, 7)), /truncated TIFF/);
@@ -108,7 +116,7 @@ for (const path of files) {
       assert.equal(engine.png().length, 0);
       assert.equal(engine.raw().length, 0);
     }
-    console.log(path + ": matching RAW, RGB8" + (advanced ? ", Malvar PNG16 and AHD PNG8" : "") +
+    console.log(path + ": matching RAW, RGB8" + (advanced ? (rgb ? ", edited PNG16" : ", Malvar PNG16 and AHD PNG8") : "") +
                 " on native, wasm, wasm-gc, js");
   } finally {
     rmSync(folder, {recursive: true, force: true});

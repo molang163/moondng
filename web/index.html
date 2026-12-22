@@ -49,7 +49,7 @@
           <button id="choose" class="primary"><svg><use href="#i-folder"/></svg>选择本地文件</button>
           <button id="try" hidden><svg><use href="#i-eye"/></svg><span>显影雪山样片</span></button>
         </div>
-        <span class="formats">Bayer DNG　·　8–16 位　·　未压缩 / 无损 JPEG</span>
+        <span class="formats">Bayer 与 LinearRaw　·　8–16 位　·　无损 JPEG / 未压缩</span>
       </div>
       <span class="byline">LG H815　 /　 10 bit　 /　 raw.pixls.us #1043 · CC0</span>
     </div>
@@ -116,8 +116,8 @@
           </div>
           <fieldset id="controls" disabled>
             <section class="group">
-              <div class="row"><h2>去马赛克算法</h2><span id="methodHint"></span></div>
-              <div class="segments methods">
+              <div class="row"><h2 id="methodTitle">去马赛克算法</h2><span id="methodHint"></span></div>
+              <div class="segments methods" id="methods">
                 <label title="相邻采样平均，计算量低"><input type="radio" name="algorithm" value="0" checked><span>双线性</span></label>
                 <label title="5×5 梯度校正"><input type="radio" name="algorithm" value="1"><span>Malvar</span></label>
                 <label title="自适应选择插值方向"><input type="radio" name="algorithm" value="2"><span>AHD</span></label>
@@ -167,7 +167,7 @@
         <section id="info" hidden>
           <h2 id="model">—</h2>
           <dl>
-            <dt>传感器尺寸</dt><dd id="sensor"></dd><dt>滤色阵列</dt><dd id="cfa"></dd>
+            <dt>传感器尺寸</dt><dd id="sensor"></dd><dt>采样方式</dt><dd id="cfa"></dd>
             <dt>DNG 版本</dt><dd id="version"></dd><dt>存储方式</dt><dd id="storage"></dd>
             <dt>TIFF 位深</dt><dd id="depth"></dd><dt>编码</dt><dd id="codec"></dd>
             <dt>黑 / 白电平</dt><dd id="levels"></dd><dt>线性化表</dt><dd id="lut"></dd>
@@ -175,8 +175,8 @@
             <dt>相机方向</dt><dd id="rotation"></dd><dt>基准曝光</dt><dd id="baseline"></dd>
             <dt>镜头处理</dt><dd id="optics"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
           </dl>
-          <button id="raw" disabled><svg><use href="#i-download"/></svg>导出传感器 RAW</button>
-          <p>包含未裁剪的全部原始码值，按行写成小端 uint16，无文件头，不减黑电平，不查线性化表。</p>
+          <button id="raw" disabled><svg><use href="#i-download"/></svg><span id="rawLabel">导出传感器 RAW</span></button>
+          <p>包含未裁剪的全部原始码值，按行写成小端 uint16，无文件头，不减黑电平，不查线性化表。<span id="rawHint"></span></p>
         </section>
       </div>
     </aside>
@@ -186,10 +186,10 @@
   <dialog id="licenses">
     <form method="dialog"><button autofocus>关闭</button></form>
     <h2>moondng · 离线暗房</h2>
-    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中的 8–16 位 Bayer 条带、分块及无损 JPEG SOF3。暂不支持有损 JPEG、LinearRaw、非 Bayer 阵列和部分镜头指令。大图请预留足够内存。</p>
+    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中 8–16 位的 Bayer 和三通道整数 LinearRaw，含条带、分块及无损 JPEG SOF3。暂不支持有损 JPEG、浮点 RAW、其他滤色阵列和部分镜头指令。大图请预留足够内存。</p>
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针读数来自未经处理的感光点，镜头变形校正后取绿色通道对应的最近点。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
-    <p>「高光修复」只用于 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
+    <p>LinearRaw 每个像素已有三色，直接从「相机 RGB」开始。「高光修复」只用于 Bayer 的 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
     <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
     <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>
     <p><kbd>W</kbd> 取灰　<kbd>O</kbd> 打开　<kbd>1</kbd>–<kbd>4</kbd> 阶段　<kbd>C</kbd> 对比　<kbd>Z</kbd> 缩放　<kbd>R</kbd> 重置　<kbd>?</kbd> 帮助</p>

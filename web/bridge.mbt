@@ -76,7 +76,11 @@ pub fn load(input : FixedArray[Byte]) -> Bytes {
     e => return error_message(Show::to_string(e))
   }
   photo.val = Some(raw)
-  @utf8.encode(ToJson::to_json(raw.meta).stringify())
+  let info = ToJson::to_json(raw.meta)
+  if info is Object(fields) {
+    fields["sof3_overrange"] = ToJson::to_json(raw.sof3_overrange)
+  }
+  @utf8.encode(info.stringify())
 }
 
 ///|
@@ -256,8 +260,13 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
     return error_message("outside the image")
   }
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
-  let value = raw.samples[sy * meta.width + sx].to_int()
-  let site : Json = { "x": sx, "y": sy, "channel": channel, "value": value }
+  let i = (sy * meta.width + sx) * meta.samples_per_pixel
+  let site : Json = if meta.bayer == NoCFA {
+    let rgb = Array::makei(3, c => raw.samples[i + c].to_int())
+    { "x": sx, "y": sy, "rgb": rgb }
+  } else {
+    { "x": sx, "y": sy, "channel": channel, "value": raw.samples[i].to_int() }
+  }
   @utf8.encode(site.stringify())
 }
 
