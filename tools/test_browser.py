@@ -319,6 +319,13 @@ def exercise(page, cli, files, folder):
     ready()
     expect(control("white")).to_have_value("manual")
     export("png", files["4169"], "--temperature", temperature, "--tint", tint)
+    expect(control("highlights")).not_to_be_checked()
+    control("highlights").check()
+    ready()
+    export("png", files["4169"], "--temperature", temperature, "--tint", tint, "--highlights", "on")
+    control("undo").click()
+    ready()
+    expect(control("highlights")).not_to_be_checked()
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((BUILD / "moondng-gallery.html").as_uri())

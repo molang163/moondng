@@ -69,6 +69,13 @@ def fit_white(source, centers):
         return np.rint(settings).astype(int), ~clipped.any(axis=1)
 
 
+def luminance(rgb):
+    # Relative display luminance of the patch median RGB, after inverse sRGB.
+    s = rgb / 255
+    linear = np.where(s <= .04045, s / 12.92, ((s + .055) / 1.055) ** 2.4)
+    return linear @ [.2126, .7152, .0722]
+
+
 def verify(cli, source, folder, size, centers):
     def render(name, *options):
         path = folder / f"{name}.png"
@@ -77,15 +84,13 @@ def verify(cli, source, folder, size, centers):
             if image.mode != "RGB" or image.size != size:
                 raise ValueError(f"{name}: expected RGB {size}, got {image.mode} {image.size}")
             values = np.asarray(image)
-            return np.median(patches(values, centers), axis=(1, 2)), sha256(values).hexdigest()
+            regions = patches(values, centers)
+            return np.median(regions, axis=(1, 2)), sha256(values).hexdigest(), regions
 
     (temperature, tint), clean = fit_white(source, centers)
-    rgb, digest = render("default")
+    rgb, digest, original = render("default")
     gray = rgb[6:]
-    # Relative display luminance of the patch median RGB, after inverse sRGB.
-    s = gray / 255
-    linear = np.where(s <= .04045, s / 12.92, ((s + .055) / 1.055) ** 2.4)
-    y = linear @ [.2126, .7152, .0722]
+    y = luminance(gray)
     print(f"  default 13-18 RGB={rgb[:6].tolist()}")
     print(f"  default 19-24 RGB={gray.tolist()}, Y={y.round(5)}")
     # Saturated green sites in #4169 can reverse the two brightest grays.
@@ -100,7 +105,16 @@ def verify(cli, source, folder, size, centers):
     if render("repeat")[1] != digest:
         raise ValueError("default RGB pixels changed between runs")
     print(f"  repeated RGB pixels identical, SHA-256={digest}")
-    manual, _ = render("manual", "--temperature", str(temperature), "--tint", str(tint))
+    recovered, _, regions = render("recovered", "--highlights", "on")
+    corrected = luminance(recovered[6:])
+    print(f"  recovered 19-24 RGB={recovered[6:].tolist()}, Y={corrected.round(5)}")
+    if not np.all(np.diff(corrected) < 0):
+        raise ValueError("highlight recovery did not restore the full gray ramp")
+    # Even the real clipped yellow must not be treated as a white highlight.
+    protected = clean | (np.arange(len(clean)) < 6)
+    if not np.array_equal(regions[protected], original[protected]):
+        raise ValueError("highlight recovery changed a color or unclipped gray patch")
+    manual, _, _ = render("manual", "--temperature", str(temperature), "--tint", str(tint))
     # Only compare held-out, unclipped grays adjacent to patch 22. In #4169
     # the white and light gray are already saturated in the sensor data.
     held = [21-13, 23-13]

@@ -32,9 +32,9 @@ export function createEngine(api) {
     load(bytes) { return json(api.load(input(bytes))); },
     render({stage = 3, exposure = 0, orientation = 0, tone = 0, algorithm = 0,
             temperature = 0, tint = 0, single = false, lens = true, brightness = 0,
-            saturation = 1, bits = 8, previewEdge = 0, hueSat = true} = {}) {
+            saturation = 1, bits = 8, previewEdge = 0, hueSat = true, highlights = false} = {}) {
       const size = json(api.render(stage, exposure, orientation, tone, algorithm, temperature,
-        tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat));
+        tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat, +highlights));
       return {...size, pixels: output(api.pixels())};
     },
     draft({exposure = 0, tone = 0, temperature = 0, tint = 0, single = false,

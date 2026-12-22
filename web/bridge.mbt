@@ -114,6 +114,7 @@ pub fn render(
   bits : Int32,
   preview_edge : Int32,
   hue_sat : Int32,
+  highlights : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
@@ -145,6 +146,7 @@ pub fn render(
     tint~,
     single=single != 0,
     hue_sat=hue_sat != 0,
+    highlights=highlights != 0,
     lens~,
     brightness~,
     saturation~,

@@ -134,6 +134,7 @@
                 <input type="range" id="brightness" min="-1" max="1" value="0" step="0.01"></label>
               <label class="slider">饱和度<output id="saturationValue" for="saturation"></output>
                 <input type="range" id="saturation" min="0" max="2" value="1" step="0.01"></label>
+              <label class="switch" title="只估算接近白色的过曝绿色采样，彩灯下可能失准">高光修复<input id="highlights" type="checkbox"></label>
             </section>
             <section class="group">
               <div class="row"><h2><svg><use href="#i-drop"/></svg>白平衡</h2>
@@ -188,6 +189,7 @@
     <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中的 8–16 位 Bayer 条带、分块及无损 JPEG SOF3。暂不支持有损 JPEG、LinearRaw、非 Bayer 阵列和部分镜头指令。大图请预留足够内存。</p>
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针读数来自未经处理的感光点，镜头变形校正后取绿色通道对应的最近点。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
+    <p>「高光修复」只用于 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
     <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
     <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>
     <p><kbd>W</kbd> 取灰　<kbd>O</kbd> 打开　<kbd>1</kbd>–<kbd>4</kbd> 阶段　<kbd>C</kbd> 对比　<kbd>Z</kbd> 缩放　<kbd>R</kbd> 重置　<kbd>?</kbd> 帮助</p>

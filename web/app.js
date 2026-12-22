@@ -62,7 +62,7 @@ function settings() {
     saturation: +el("saturation").value, tint: +el("tint").value,
     temperature: el("white").value === "shot" ? 0 : +el("temperature").value,
     single: el("profile").value === "single", lens: el("lens").checked,
-    hueSat: el("hueSat").checked, tone: +el("tone").value,
+    hueSat: el("hueSat").checked, highlights: el("highlights").checked, tone: +el("tone").value,
     orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: 900,
   };
 }
@@ -84,7 +84,7 @@ function updateLabels(o) {
   for (const button of methods) button.disabled = !o.stage;
   el("saturation").disabled = !o.stage;
   for (const id of ["white", "tint", "temperature", "profile"]) el(id).disabled = o.stage < 2;
-  el("hueSat").disabled = o.stage !== 3;
+  el("highlights").disabled = el("hueSat").disabled = o.stage !== 3;
   const profile = rendered?.profile;
   let message = o.stage < 2 ? "此阶段不应用白平衡。" : "";
   if (o.stage >= 2 && profile) {
@@ -100,6 +100,7 @@ function defaults() {
   for (const name of sliders) el(name).value = el(name).defaultValue;
   for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
   el("hueSat").checked = true;
+  el("highlights").checked = false;
   el("lens").checked = !!meta?.lens_optional;
   updateLabels(settings());
 }
@@ -178,6 +179,7 @@ function recall(index) {
   el("profile").value = o.single ? "single" : "auto";
   el("lens").checked = o.lens;
   el("hueSat").checked = o.hueSat;
+  el("highlights").checked = o.highlights;
   cursor = index;
   historyButtons();
   change();
@@ -195,7 +197,7 @@ function change(quick = false) {
   ready = false;
   text("point", "指向照片查看原值");
   if (quick && rendered && running?.kind !== "render") {
-    if (["stage", "orientation", "algorithm", "lens"].every(k => options[k] === rendered.options[k])) {
+    if (["stage", "orientation", "algorithm", "lens", "highlights"].every(k => options[k] === rendered.options[k])) {
       pending = {kind: "draft", revision, options};
       pump();
       return;
@@ -393,7 +395,7 @@ el("reset").onclick = () => {
   change();
 };
 for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
-                     el("profile"), el("lens"), el("hueSat"), el("orientation")]) {
+                     el("profile"), el("lens"), el("hueSat"), el("highlights"), el("orientation")]) {
   input.onchange = () => {
     if (input.id === "orientation") {
       view.clearComparison();

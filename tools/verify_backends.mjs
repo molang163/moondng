@@ -46,7 +46,9 @@ function edited(path, folder, engines) {
   const options = {orientation: 8, exposure: -0.5, temperature: 4500, tint: 17,
                    brightness: 0.25, saturation: 1.2, previewEdge: 480};
   for (const [method, algorithm, bits] of [["malvar", 1, 16], ["ahd", 2, 8]]) {
-    const command = [...args, "--algorithm", method, "--bits", String(bits)];
+    const highlights = algorithm === 2;
+    const command = [...args, "--algorithm", method, "--bits", String(bits),
+                     "--highlights", highlights ? "on" : "off"];
     const output = (name, [cmd, ...prefix]) => {
       const dest = join(folder, name + "-" + method + ".png");
       execFileSync(cmd, [...prefix, "develop", path, dest, ...command]);
@@ -57,7 +59,7 @@ function edited(path, folder, engines) {
     compare(output("wasm", wasm), png, "wasm " + method);
     let draft;
     for (const [name, engine] of Object.entries(engines)) {
-      const frame = engine.render({...options, algorithm, bits});
+      const frame = engine.render({...options, algorithm, bits, highlights});
       assert.equal(frame.profile.temperature, 4500);
       assert.equal(frame.profile.tint, 17);
       assert.equal(frame.pixels.length, frame.width * frame.height * 3);

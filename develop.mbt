@@ -329,6 +329,8 @@ fn OutputTransform::apply(
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
 /// SRGB applies embedded SDR HueSatMaps before exposure unless hue_sat=false.
+/// Set highlights=true to estimate clipped green sites in near-neutral
+/// highlights before demosaicing. Only the SRGB stage uses this estimate.
 /// Set preview_edge to 1..2048 to retain an editable, downsampled view.
 /// The default of zero requires no preview storage.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
@@ -341,6 +343,7 @@ pub fn RawImage::develop(
   tint~ : Double = 0.0,
   single~ : Bool = false,
   hue_sat~ : Bool = true,
+  highlights~ : Bool = false,
   lens~ : Bool = true,
   stage~ : Stage = SRGB,
   algorithm~ : Demosaicer = Bilinear,
@@ -383,6 +386,15 @@ pub fn RawImage::develop(
   }
   let gains = output.gains
   let plane = self.linearize(gains~, lens~)
+  if highlights && stage == SRGB {
+    let shot = if (temperature is None && tint == 0.0 && !single) ||
+      (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+      gains
+    } else {
+      color_transform(meta.camera).gains
+    }
+    self.recover_green(plane, gains, shot)
+  }
   let source = Reconstruction::new(plane, stage, algorithm)
   let warp = if stage != Sensor &&
     self.lens.warp is Some(op) &&
