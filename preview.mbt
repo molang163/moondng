@@ -10,6 +10,7 @@ pub struct EditPreview {
   height : Int32
   profile : ColorTransform?
   priv camera : Camera
+  priv hue_sat : HueSatMaps?
   priv stage : Stage
   priv crop : Rect
   priv step : Int32
@@ -20,7 +21,7 @@ pub struct EditPreview {
 
 ///|
 fn EditPreview::new(
-  meta : Metadata,
+  raw : RawImage,
   output : OutputTransform,
   orientation : Int32,
   edge : Int32,
@@ -28,7 +29,7 @@ fn EditPreview::new(
   guard edge >= 1 && edge <= 2048 else {
     raise InvalidOption("preview_edge must be between 0 and 2048")
   }
-  let crop = meta.crop
+  let crop = raw.meta.crop
   let step = (crop.width.max(crop.height) - 1) / edge + 1
   let across = (crop.width - 1) / step + 1
   let down = (crop.height - 1) / step + 1
@@ -40,7 +41,8 @@ fn EditPreview::new(
     width: layout.width,
     height: layout.height,
     profile: output.profile,
-    camera: meta.camera,
+    camera: raw.meta.camera,
+    hue_sat: raw.hue_sat,
     stage: output.stage,
     crop,
     step,
@@ -68,6 +70,7 @@ fn EditPreview::add(
 ///|
 /// Re-evaluate the display transform at preview size and return sRGB-encoded
 /// RGB8 bytes (also for a linear export). Each call uses absolute settings.
+/// SRGB recomputes the embedded map for each white balance unless hue_sat=false.
 /// White-balance changes rescale reconstructed channels, which approximates
 /// a fresh demosaic. Use RawImage::develop for final display and export.
 pub fn EditPreview::adjust(
@@ -78,6 +81,7 @@ pub fn EditPreview::adjust(
   temperature? : Double,
   tint~ : Double = 0.0,
   single~ : Bool = false,
+  hue_sat~ : Bool = true,
   tone~ : Tone = Natural,
 ) -> Bytes raise DngError {
   let out = OutputTransform::new(
@@ -90,6 +94,7 @@ pub fn EditPreview::adjust(
     single,
     temperature,
     tint,
+    maps=if hue_sat { self.hue_sat } else { None },
   )
   let gains = match self.profile {
     Some(old) => Array::makei(3, i => out.gains[i] / old.gains[i])

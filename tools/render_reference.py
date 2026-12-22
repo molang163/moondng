@@ -26,6 +26,60 @@ def adapt(source, dest):
     return np.linalg.solve(bradford, np.diag(scale) @ bradford)
 
 
+def rgb_to_xyz(white, *primaries):
+    basis = np.column_stack([xyz(x, y) for x, y in primaries])
+    return basis @ np.diag(np.linalg.solve(basis, white))
+
+
+def srgb_encode(v):
+    return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
+
+
+def hue_sat_map(rgb, table, encoding):
+    """DNG 1.7.1 pp. 64-65, 103. Apply an SDR table in linear ProPhoto RGB."""
+    levels, hues, sats, _ = table.shape
+    rgb = np.clip(rgb, 0, 1)
+    r, g, b = np.moveaxis(rgb, -1, 0)
+    v = rgb.max(axis=-1)
+    chroma = v - rgb.min(axis=-1)
+    s = np.divide(chroma, v, out=np.zeros_like(v), where=v > 0)
+    d = np.where(chroma > 0, chroma, 1)
+    # Hue in sixths of a turn, with red at both ends of the table.
+    h = np.where(v == r, (g-b)/d, np.where(v == g, 2 + (b-r)/d, 4 + (r-g)/d))
+    hp, sp = (h % 6) / 6 * hues, s * (sats - 1)
+    i, j = hp.astype(int), np.minimum(sp.astype(int), sats - 2)
+    h0, h1 = i % hues, (i + 1) % hues
+
+    def blend(a, b, fraction):
+        return a + (b - a) * fraction[..., None]
+
+    def plane(k):
+        a = blend(table[k, h0, j], table[k, h0, j+1], sp - j)
+        b = blend(table[k, h1, j], table[k, h1, j+1], sp - j)
+        return blend(a, b, hp - i)
+
+    if levels == 1:
+        correction = plane(0)
+    else:
+        if encoding == 1:
+            v = srgb_encode(v)
+        elif encoding != 0:
+            raise ValueError(f"unknown ProfileHueSatMapEncoding {encoding}")
+        vp = v * (levels - 1)
+        k = np.minimum(vp.astype(int), levels - 2)
+        correction = blend(plane(k), plane(k+1), vp - k)
+
+    shift, sat_scale, value_scale = np.moveaxis(correction, -1, 0)
+    h += shift / 60
+    s = np.clip(s * sat_scale, 0, 1)
+    v = np.clip(v * value_scale, 0, 1)
+    if levels > 1 and encoding == 1:
+        v = np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
+    # The three HSV-to-RGB ramps are two hue sectors apart.
+    phase = (h[..., None] + [0, 4, 2]) % 6
+    return v[..., None] * (1 - s[..., None] * np.clip(2 - abs(phase - 3), 0, 1))
+
+
 def locus(t):
     # Krystek (1985), CIE 1960 chromaticity of a black body.
     u = np.polyval([1.28641212e-7, 1.54118254e-4, .860117757], t)
@@ -63,17 +117,18 @@ def camera(tags, temperature=None, tint=0, single=False):
 
     def matrices(t):
         if single or not t1 or not t2 or t1 == t2 or first[2].size != second[2].size:
-            cc, cm, fm = second if rank(b) > rank(a) else first
+            w = 0 if rank(b) > rank(a) else 1
+            cc, cm, fm = first if w else second
         else:
             w = np.clip(t1 * (t2 - t) / (t * (t2 - t1)), 0, 1)
             cc, cm, fm = (w * x + (1 - w) * y for x, y in zip(first, second))
-        return analog @ cc, cm, fm
+        return analog @ cc, cm, fm, w
 
     neutral = numbers(tags, "AsShotNeutral")
     white = numbers(tags, "AsShotWhiteXY")
 
     def white_uv(k):
-        cc, cm, _ = matrices(k)
+        cc, cm, _, _ = matrices(k)
         x, y, z = xyz(*white) if white.size else np.linalg.solve(cc @ cm, neutral)
         return np.array([4*x, 6*y]) / (x + 15*y + 3*z)
 
@@ -88,7 +143,7 @@ def camera(tags, temperature=None, tint=0, single=False):
                 hi = m
             else:
                 lo = m
-    cc, cm, fm = matrices(k)
+    cc, cm, fm, w = matrices(k)
     if temperature is not None or tint:
         dx, dy = tangent(k)
         base = locus(k) if temperature is not None else white_uv(k)
@@ -107,12 +162,29 @@ def camera(tags, temperature=None, tint=0, single=False):
     else:
         to_xyz = np.linalg.inv(cc @ cm)
     d50, d65 = xyz(.34567, .35850), xyz(.3127, .3290)
-    to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz
-    primaries = np.column_stack([xyz(.64, .33), xyz(.30, .60), xyz(.15, .06)])
-    srgb_to_xyz = primaries @ np.diag(np.linalg.solve(primaries, d65))
-    transform = np.linalg.solve(srgb_to_xyz, adapt(d50, d65) @ to_d50)
+    to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz @ np.diag(neutral)
+    srgb = adapt(d65, d50) @ rgb_to_xyz(d65, (.64, .33), (.30, .60), (.15, .06))
     ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
-    return 1 / neutral, transform @ np.diag(neutral) * np.exp2(ev)
+    tables = [numbers(tags, name) for name in ("ProfileHueSatMapData1", "ProfileHueSatMapData2")
+              if name in tags]
+    if not tables:
+        matrix = np.linalg.solve(srgb, to_d50) * np.exp2(ev)
+        return 1 / neutral, lambda rgb: rgb @ matrix.T
+
+    # DNG pp. 49-51. Saturation varies fastest. Share the calibration weights.
+    hues, sats, levels = tags.valueof("ProfileHueSatMapDims")
+    data = tables[0] if len(tables) == 1 else w * tables[0] + (1 - w) * tables[1]
+    table = data.reshape(levels, hues, sats, 3)
+    encoding = tags.valueof("ProfileHueSatMapEncoding", 0)
+    prophoto = rgb_to_xyz(d50, (.7347, .2653), (.1596, .8404), (.0366, .0001))
+    to_prophoto = np.linalg.solve(prophoto, to_d50)
+    to_srgb = np.linalg.solve(srgb, prophoto) * np.exp2(ev)
+
+    def render(rgb):
+        mapped = hue_sat_map(rgb @ to_prophoto.T, table, encoding)
+        return mapped @ to_srgb.T
+
+    return 1 / neutral, render
 
 
 def opcodes(tags, tag):

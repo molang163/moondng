@@ -83,7 +83,7 @@ fn Ifd::field(
   let size = match kind {
     1 | 2 | 7 => 1 // BYTE, ASCII, UNDEFINED
     3 => 2 // SHORT
-    4 | 13 => 4 // LONG, IFD
+    4 | 11 | 13 => 4 // LONG, FLOAT, IFD
     _ => 8 // RATIONAL, SRATIONAL
   }
   let start = if n <= 4 / size { at + 8 } else { self.file.word(at + 8) }

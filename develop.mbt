@@ -62,7 +62,7 @@ fn Reconstruction::pixel(
 
 ///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
-/// Only SRGB applies the camera-to-display matrix and BaselineExposure.
+/// Only SRGB applies the camera matrix, HueSatMap and BaselineExposure.
 #derive(Eq, Debug)
 pub(all) enum Stage {
   Sensor
@@ -104,6 +104,15 @@ fn srgb_transfer(x : Double) -> Double {
 }
 
 ///|
+fn srgb_decode(code : Double) -> Double {
+  if code <= 0.04045 {
+    code / 12.92
+  } else {
+    @math.pow((code + 0.055) / 1.055, 2.4)
+  }
+}
+
+///|
 // Invert each RGB8 rounding boundary once. Even on the steepest part of
 // the sRGB curve, successive boundaries are at least 1/(255*12.92) apart.
 // A 1/4096 bin can therefore cross at most one. The final comparison uses
@@ -112,10 +121,8 @@ let srgb_thresholds : FixedArray[Double] = FixedArray::makei(256, i => {
   let code = (i.to_double() + 0.5) / 255.0
   if i == 255 {
     1.0
-  } else if code <= 0.04045 {
-    code / 12.92
   } else {
-    @math.pow((code + 0.055) / 1.055, 2.4)
+    srgb_decode(code)
   }
 })
 
@@ -195,6 +202,7 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 // signed values through matrix conversion, and quantize only at the end.
 priv struct OutputTransform {
   profile : ColorTransform?
+  hue_sat : HueSatTransform?
   stage : Stage
   gains : Array[Double]
   gain : Double
@@ -214,6 +222,7 @@ fn OutputTransform::new(
   single : Bool,
   temperature : Double?,
   tint : Double,
+  maps~ : HueSatMaps? = None,
 ) -> OutputTransform raise DngError {
   guard exposure >= -16.0 && exposure <= 16.0 else {
     raise InvalidOption("exposure must be between -16 and +16 stops")
@@ -232,6 +241,11 @@ fn OutputTransform::new(
       None
     }
   }
+  let hue_sat = if stage == SRGB && profile is Some(t) && maps is Some(m) {
+    Some(m.prepare(t))
+  } else {
+    None
+  }
   let gains = match profile {
     Some(t) => t.gains
     None => [1.0, 1.0, 1.0]
@@ -242,6 +256,7 @@ fn OutputTransform::new(
   }
   {
     profile,
+    hue_sat,
     stage,
     gains,
     gain: @math.pow(2.0, exposure + ev),
@@ -252,19 +267,30 @@ fn OutputTransform::new(
 }
 
 ///|
+fn matrix_rgb(
+  m : Array[Double],
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  (
+    m[0] * r + m[1] * g + m[2] * b,
+    m[3] * r + m[4] * g + m[5] * b,
+    m[6] * r + m[7] * g + m[8] * b,
+  )
+}
+
+///|
 fn OutputTransform::apply(
   self : OutputTransform,
   r : Double,
   g : Double,
   b : Double,
 ) -> (Double, Double, Double) {
-  let (r, g, b) = if self.stage == SRGB && self.profile is Some(t) {
-    let m = t.matrix
-    (
-      m[0] * r + m[1] * g + m[2] * b,
-      m[3] * r + m[4] * g + m[5] * b,
-      m[6] * r + m[7] * g + m[8] * b,
-    )
+  let (r, g, b) = if self.hue_sat is Some(m) {
+    m.apply(r, g, b)
+  } else if self.stage == SRGB && self.profile is Some(t) {
+    matrix_rgb(t.matrix, r, g, b)
   } else {
     (r, g, b)
   }
@@ -302,6 +328,7 @@ fn OutputTransform::apply(
 /// Balanced and SRGB use color_transform with the supplied temperature,
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
+/// SRGB applies embedded SDR HueSatMaps before exposure unless hue_sat=false.
 /// Set preview_edge to 1..2048 to retain an editable, downsampled view.
 /// The default of zero requires no preview storage.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
@@ -313,6 +340,7 @@ pub fn RawImage::develop(
   temperature? : Double,
   tint~ : Double = 0.0,
   single~ : Bool = false,
+  hue_sat~ : Bool = true,
   lens~ : Bool = true,
   stage~ : Stage = SRGB,
   algorithm~ : Demosaicer = Bilinear,
@@ -339,13 +367,14 @@ pub fn RawImage::develop(
     single,
     temperature,
     tint,
+    maps=if hue_sat { self.hue_sat } else { None },
   )
   let preview = if preview_edge == 0 {
     None
   } else {
     Some(
       EditPreview::new(
-        meta,
+        self,
         output,
         orientation.unwrap_or(meta.orientation),
         preview_edge,

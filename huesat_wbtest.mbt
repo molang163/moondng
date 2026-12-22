@@ -1,0 +1,187 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn hue_sat_field(values : Array[Double]) -> (Int32, Array[Int32]) {
+  (11, values.map(v => Float::from_double(v).reinterpret_as_int()))
+}
+
+///|
+test "ProfileHueSatMap samples saturation first and interpolates through red" {
+  let points = Array::makei(36, i => {
+    let n = (i / 3).to_double()
+    match i % 3 {
+      0 => 2.0 * n
+      2 if i / 3 % 2 == 0 => 1.0
+      _ => 1.0 + n / 8.0
+    }
+  })
+  for be in [false, true] {
+    let raw = decode(
+      container_fixture(be~, root_extra={
+        50937: (4, [3, 2, 2]),
+        50938: hue_sat_field(points),
+      }),
+    )
+    assert_eq(raw.meta.hue_sat_maps, 1)
+    let map = raw.hue_sat.unwrap().prepare(color_transform(color_fixture()))
+    // 330° lies 3/4 of the way from the blue plane to the red plane.
+    assert_eq(map.lookup(5.5, 0.25, 0.25), (5.5, 1.34375, 1.109375))
+    assert_eq(map.lookup(6.0, 1.0, 1.0), (14.0, 1.875, 1.875))
+    assert_eq(map.lookup(2.0, 0.0, 1.0), (16.0, 2.0, 1.0))
+    assert_eq(map.map_rgb(0.7, 0.7, 0.7), (0.7, 0.7, 0.7))
+    assert_eq(map.map_rgb(0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+  }
+}
+
+///|
+test "one table applies at every white, ignores 2D encoding and wraps hue shifts" {
+  let profile = color_transform(color_fixture())
+  for tag in [50938, 50939] {
+    let fields = { 50937: (4, [1, 2, 1]), 51107: (4, [1]) }
+    fields[tag] = hue_sat_field([-420.0, 0.5, 1.0, -420.0, 0.5, 0.5])
+    let raw = decode(container_fixture(root_extra=fields))
+    for weight in [0.0, 0.5, 1.0] {
+      let map = raw.hue_sat
+        .unwrap()
+        .prepare({ ..profile, profile2_weight: weight, })
+      assert_eq(map.map_rgb(0.5, 0.0, 0.0), (0.25, 0.125, 0.25))
+      assert_eq(map.map_rgb(0.0, 0.5, 0.0), (0.25, 0.25, 0.125))
+    }
+  }
+  let raw = decode(
+    container_fixture(root_extra={
+      50937: (4, [1, 2, 1]),
+      50938: hue_sat_field([120.0, 3.0, 1.0, 120.0, 3.0, 3.0]),
+    }),
+  )
+  let map = raw.hue_sat.unwrap().prepare(profile)
+  assert_eq(map.map_rgb(0.5, 0.5, 1.0), (1.0, 0.0, 0.0))
+}
+
+///|
+test "3D sRGB encoding affects both the lookup and the multiplication of V" {
+  for encoding in [0, 1] {
+    let raw = decode(
+      container_fixture(root_extra={
+        50937: (4, [1, 2, 2]),
+        50938: hue_sat_field([
+          0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.5,
+        ]),
+        51107: (4, [encoding]),
+      }),
+    )
+    let map = raw.hue_sat.unwrap().prepare(color_transform(color_fixture()))
+    // At full saturation the value scale is 1 - V/2 in the selected space.
+    for (v, encoded) in [(0.25, 0.12791997579259323), (0.001, 0.00099354)] {
+      let expected = if encoding == 0 { v * (1.0 - v / 2.0) } else { encoded }
+      let (r, g, b) = map.map_rgb(v, 0.0, 0.0)
+      check_rgb([r, g, b], [expected, 0.0, 0.0])
+    }
+  }
+}
+
+///|
+test "dual maps in D50 ProPhoto precede exposure and are reselected for previews" {
+  fn table(shift : Double) -> (Int32, Array[Int32]) {
+    hue_sat_field([
+      shift, 1.0, 1.0, shift, 1.0, 1.0, shift, 1.0, 1.0, shift, 1.0, 0.5,
+    ])
+  }
+  let raw = decode(
+    container_fixture(
+      root_extra={
+        50937: (4, [1, 2, 2]),
+        50938: table(120.0),
+        50939: table(-60.0),
+      },
+      extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) },
+    ),
+  )
+  assert_eq(raw.meta.hue_sat_maps, 2)
+  let c = color_fixture()
+  let camera = {
+    ..c,
+    profile1: tungsten_profile(),
+    profile2: Some(c.profile1),
+    baseline_ev: 0.25,
+  }
+  let raw = { ..raw, meta: { ..raw.meta, camera, }, }
+  let values : Array[UInt16] = [1500, 2000, 1700]
+  for y in 1..<5 {
+    for x in 1..<6 {
+      raw.samples[y * 6 + x] = values[raw.meta.bayer.channel(x - 1, y - 1)]
+    }
+  }
+  // Independently applying the D50 transform and a -24.338283° shift to
+  // the dual-illuminant sample in color_wbtest gives (0.746699, 0.208522,
+  // 0.296873) with 1 EV total exposure.
+  let frame = raw.develop(exposure=0.75, tone=Linear, bits=16)
+  assert_eq(frame.pixels[:6].to_owned(), b"\xbf\x27\x35\x62\x4c\x00")
+  for stage in [Sensor, Demosaic, Balanced] {
+    assert_eq(
+      raw.develop(stage~).pixels,
+      raw.develop(stage~, hue_sat=false).pixels,
+    )
+  }
+  let plain = raw.develop(hue_sat=false, preview_edge=3)
+  let preview = plain.preview.unwrap()
+  assert_eq(plain.pixels, { ..raw, hue_sat: None, }.develop().pixels)
+  assert_true(plain.pixels != raw.develop().pixels)
+  for temperature in [2856.0, 4100.0, 6500.0] {
+    let image = raw.develop(temperature~)
+    assert_eq(preview.adjust(temperature~), image.pixels)
+  }
+  assert_eq(preview.adjust(single=true), raw.develop(single=true).pixels)
+  assert_eq(preview.adjust(hue_sat=false), plain.pixels)
+  assert_eq(preview.adjust(), raw.develop().pixels)
+}
+
+///|
+test "invalid map dimensions, types, scales and non-finite values fail inspection" {
+  let dims = (4, [1, 2, 1])
+  let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
+  assert_eq(inspect_dng(container_fixture()).hue_sat_maps, 0)
+  for
+    root_extra in [
+      { 50937: dims },
+      { 50938: table },
+      { 50937: dims, 52537: table },
+      { 50937: (4, [0, 2, 1]), 50938: table },
+      { 50937: (4, [1, 1, 1]), 50938: table },
+      { 50937: (4, [1, 2, 0]), 50938: table },
+      { 50937: (4, [1, 2, 2]), 50938: table },
+      { 50937: dims, 50938: (4, table.1) },
+      { 50937: dims, 50938: (11, [0x7fc00000, 0, 0x3f800000, 0, 0, 0]) },
+      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 0.5, 0.0, 1.0, 1.0]) },
+      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 1.0, 0.0, -1.0, 1.0]) },
+    ] {
+    assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))
+  }
+  let huge = container_fixture(root_extra={
+    50937: (4, [0x7fffffff, 65536, 65536]),
+    50938: table,
+  })
+  assert_true(container_error(huge) is Unsupported(_))
+}
+
+///|
+test "unsupported maps can be bypassed without losing sensor access" {
+  let d = (4, [1, 2, 1])
+  let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
+  for
+    root_extra in [
+      { 50937: d, 50938: t, 52551: (7, [1, 0, 1, 0, 0, 0, 0, 0]) },
+      { 50937: d, 50938: t, 50939: t, 52537: t },
+      { 50937: (4, [1, 2, 2]), 50938: (11, t.1 + t.1), 51107: (4, [2]) },
+    ] {
+    let sensor = decode(container_fixture(root_extra~))
+    let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+    assert_true(
+      (Ok(raw.develop()) catch { e => Err(e) }) is Err(Unsupported(_)),
+    )
+    assert_eq(raw.develop(stage=Balanced).pixels.length(), 27)
+    assert_eq(raw.develop(hue_sat=false).pixels.length(), 27)
+  }
+}

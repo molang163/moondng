@@ -113,6 +113,7 @@ pub fn render(
   saturation : Double,
   bits : Int32,
   preview_edge : Int32,
+  hue_sat : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
@@ -143,6 +144,7 @@ pub fn render(
     temperature?=kelvin(temperature),
     tint~,
     single=single != 0,
+    hue_sat=hue_sat != 0,
     lens~,
     brightness~,
     saturation~,
@@ -177,6 +179,7 @@ pub fn draft(
   single : Int32,
   brightness : Double,
   saturation : Double,
+  hue_sat : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   guard frame.val is Some(f) && f.image.preview is Some(p) else {
@@ -187,6 +190,7 @@ pub fn draft(
     temperature?=kelvin(temperature),
     tint~,
     single=single != 0,
+    hue_sat=hue_sat != 0,
     brightness~,
     saturation~,
     tone=tone_mode(tone),

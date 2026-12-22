@@ -61,6 +61,7 @@ pub struct Sof3Info {
 /// in row-major order relative to the active area. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
+/// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -79,6 +80,7 @@ pub struct Metadata {
   tile_height : Int32
   tile_count : Int32
   linearization_entries : Int32
+  hue_sat_maps : Int32
   bad_pixel_constant : Int32?
   gain_map_count : Int32
   rgb_gain_map_count : Int32
@@ -111,5 +113,6 @@ priv struct Parsed {
   layout : Storage
   legacy : Bool
   lens : Lens
+  hue_sat : HueSatMaps?
   table : FixedArray[UInt16]
 }

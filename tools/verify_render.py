@@ -16,7 +16,8 @@ from PIL import Image
 import tifffile
 
 from verify_raw import read_samples, sample_file, build_reference
-from render_reference import camera, camera_strip, correct_bayer, numbers, opcodes, repair, rgb_opcodes
+from render_reference import (camera, camera_strip, correct_bayer, numbers, opcodes, repair,
+                              rgb_opcodes, srgb_encode)
 
 
 def natural(rgb):
@@ -29,7 +30,7 @@ def natural(rgb):
     excess = np.maximum(mapped.max(axis=-1, keepdims=True) - 1, 0)
     sat = np.divide(room, room + excess, out=np.zeros_like(room), where=room > 0)
     v = np.clip(luma + sat * (mapped - luma), 0, 1)
-    return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
+    return srgb_encode(v)
 
 
 def read_ppm16(ppm, w, h):
@@ -133,13 +134,14 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             lens_flags.extend(flags for op, flags, _ in opcodes(tags, tag) if op == kind)
         manual_gains = None
         if advanced:
-            manual_gains, manual_matrix = camera(root.tags, 4500, 17)
-        gains, matrix = camera(root.tags)
+            manual_gains, manual_srgb = camera(root.tags, 4500, 17)
+        gains, to_srgb = camera(root.tags)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
         expected = {
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
             "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
+            "hue_sat_maps": sum(f"ProfileHueSatMapData{i}" in root.tags for i in (1, 2)),
             "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
             "vignette_count": sum(op == 3 for op, _ in effects),
             "warp_planes": len(warp[0]) if warp is not None else 0,
@@ -157,7 +159,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
         }
     info = json.loads(subprocess.check_output([cli, "info", path]))
     for name, value in expected.items():
-        if info.get(name) != value:
+        if info.get(name) != value or (name == "hue_sat_maps" and type(info[name]) is not int):
             raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
     outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced)
     worst = dict.fromkeys(outputs, 0.)
@@ -166,11 +168,11 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
         end = min(start + rows, y1)
         images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1)
         rgb = images[0]
-        srgb = (rgb * gains) @ matrix.T
+        srgb = to_srgb(rgb * gains)
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
         if advanced:
-            value = (images[1] @ manual_matrix.T) / np.sqrt(2)
+            value = manual_srgb(images[1]) / np.sqrt(2)
             y = (value @ [.2126, .7152, .0722])[..., None]
             a = y.clip(0, 1)
             scale = 1 / (a + (1 - a) / np.sqrt(2))

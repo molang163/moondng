@@ -16,6 +16,7 @@ let help =
   #|  --tint N        White balance shift, -150 green to +150 magenta
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
   #|  --lens on|off   Apply optional DNG corrections (default on)
+  #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
@@ -65,6 +66,7 @@ async fn develop(
   let mut tint = 0.0
   let mut single = false
   let mut lens = true
+  let mut hue_sat = true
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
   let mut algorithm : @dng.Demosaicer = Bilinear
@@ -97,12 +99,18 @@ async fn develop(
               "single" => true
               _ => raise Usage("expected auto or single after --profile")
             }
-          "--lens" =>
-            lens = match value {
+          "--lens" | "--hue-sat" => {
+            let enabled = match value {
               "on" => true
               "off" => false
-              _ => raise Usage("expected on or off after --lens")
+              _ => raise Usage("expected on or off after \{option}")
             }
+            if option == "--lens" {
+              lens = enabled
+            } else {
+              hue_sat = enabled
+            }
+          }
           "--bits" =>
             bits = match value {
               "8" => 8
@@ -155,6 +163,7 @@ async fn develop(
     tint~,
     single~,
     lens~,
+    hue_sat~,
     stage~,
     algorithm~,
     tone~,

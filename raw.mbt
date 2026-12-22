@@ -8,6 +8,7 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
   priv lens : Lens
+  priv hue_sat : HueSatMaps?
   priv table : FixedArray[UInt16]
 }
 
@@ -107,7 +108,13 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
       }
     }
   }
-  { meta, samples, lens: parsed.lens, table: parsed.table, }
+  {
+    meta,
+    samples,
+    lens: parsed.lens,
+    hue_sat: parsed.hue_sat,
+    table: parsed.table,
+  }
 }
 
 ///|
