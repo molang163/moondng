@@ -6,7 +6,7 @@ let help =
   #|moondng — read Bayer DNG files
   #|
   #|  moondng info INPUT.dng
-  #|  moondng raw INPUT.dng OUTPUT.raw
+  #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
@@ -21,6 +21,7 @@ let help =
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
+  #|--linearized applies only the DNG lookup table, if present.
   #|Existing files are never overwritten.
 
 ///|
@@ -163,9 +164,9 @@ async fn run(args : ArrayView[String]) -> Unit {
       println(ToJson::to_json(info).stringify(indent=2))
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
-    ["raw", path, output] => {
+    ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
       let raw = @dng.decode(read_input(path))
-      save(output, raw.to_le_bytes())
+      save(output, raw.to_le_bytes(linearized=!opts.is_empty()))
     }
     _ => {
       @stdio.stderr.text.write("\{help}\n")

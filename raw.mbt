@@ -112,10 +112,22 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
 
 ///|
 /// Headerless little-endian uint16, in raster order, regardless of input endian.
-pub fn RawImage::to_le_bytes(self : RawImage) -> Bytes {
+/// Set linearized=true to expand a LinearizationTable without subtracting
+/// black, cropping, or applying any gain.
+pub fn RawImage::to_le_bytes(
+  self : RawImage,
+  linearized~ : Bool = false,
+) -> Bytes {
   let out = @buffer.Buffer(capacity=self.samples.length() * 2)
-  for sample in self.samples {
-    out.write_uint16_le(sample)
+  let last = self.table.length() - 1
+  if linearized && last >= 0 {
+    for sample in self.samples {
+      out.write_uint16_le(self.table[sample.to_int().min(last)])
+    }
+  } else {
+    for sample in self.samples {
+      out.write_uint16_le(sample)
+    }
   }
   out.to_bytes()
 }

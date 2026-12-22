@@ -1,16 +1,23 @@
 // Test-only reference. Compare sensor samples before any crop or rendering.
 #include <libraw.h>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <vector>
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::cerr << "usage: libraw_compare input.dng actual.raw\n";
+    const bool stored = argc == 4 && !std::strcmp(argv[3], "--stored");
+    if (argc != 3 && !stored) {
+        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored]\n";
         return 2;
     }
     LibRaw raw;
     int err = raw.open_file(argv[1]);
+    if (!err && stored) {
+        // LibRaw normally expands LinearizationTable while unpacking. Use
+        // an identity curve for the separate pre-table comparison only.
+        for (unsigned i = 0; i != 65536; ++i) raw.imgdata.color.curve[i] = i;
+    }
     if (!err) err = raw.unpack();
     if (err) {
         std::cerr << "LibRaw: " << libraw_strerror(err) << '\n';
@@ -23,6 +30,12 @@ int main(int argc, char **argv) {
     if (!data.raw_image || !width || !height || pitch < 2 * width || pitch % 2) {
         std::cerr << "No usable LibRaw uint16 sensor plane\n";
         return 1;
+    }
+    // Native-endian reference for the independent NumPy renderer on DNG 1.0.
+    if (!std::strcmp(argv[2], "-")) {
+        for (size_t y = 0; y < height; ++y)
+            std::cout.write(reinterpret_cast<const char *>(data.raw_image + y * (pitch / 2)), 2 * width);
+        return std::cout ? 0 : 1;
     }
     std::ifstream actual(argv[2], std::ios::binary | std::ios::ate);
     if (!actual) {
@@ -54,7 +67,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    std::cout << "LibRaw " << LibRaw::version() << ", " << width << 'x' << height
+    std::cout << (stored ? "Stored, identity curve: " : "Unpack: ") << "LibRaw " << LibRaw::version() << ", " << width << 'x' << height
               << ", pitch=" << pitch << ", differences=" << differences
               << '/' << width * height << '\n';
     return differences ? 1 : 0;

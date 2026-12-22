@@ -87,6 +87,9 @@ test "linearization table expands stored codes before black subtraction, extends
     assert_eq(m.values[2], 0.0)
     assert_eq(raw.samples[8].to_int(), 65535)
     assert_eq(raw.to_le_bytes()[14], 1)
+    let bytes = raw.to_le_bytes(linearized=true)
+    assert_eq(bytes[14], 81)
+    assert_eq(bytes[16], 180)
   }
 }
 

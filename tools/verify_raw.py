@@ -9,7 +9,7 @@ import argparse
 import csv
 import hashlib
 from pathlib import Path
-import re
+import json
 import shlex
 import shutil
 import subprocess
@@ -59,26 +59,31 @@ def build_reference(folder):
     return binary
 
 
-def check_raw(cli, reference, source, compression, output):
-    if compression == "7":
+def check_raw(cli, reference, source, sample, output):
+    expected = sample["expected"]
+    if expected == "lossy":
         for command in (["info", source], ["raw", source, output],
                         ["develop", source, output.with_suffix(".png")]):
             result = subprocess.run([cli, *command], capture_output=True, text=True)
-            if result.returncode <= 0 or not re.search(r"\bcompression\s*[:=]?\s*7\b", result.stderr, re.I):
-                raise ValueError(f"{command[0]}: expected compression 7 error, "
+            if result.returncode != 1 or "SOF3" not in result.stderr:
+                raise ValueError(f"{command[0]}: expected unsupported JPEG error, "
                                  f"exit={result.returncode}: {result.stderr}")
             if result.stdout or (len(command) > 2 and command[2].exists()):
-                raise ValueError(f"{command[0]} produced output for a compressed main image")
-        print("info/raw/develop rejected compression 7 with no output")
-    elif compression == "1":
-        result = subprocess.run([cli, "raw", source, output], capture_output=True, text=True)
-        if result.returncode:
-            raise ValueError(f"moondng exit={result.returncode}: {result.stderr}{result.stdout}")
-        if subprocess.run([reference, source, output]).returncode:
+                raise ValueError(f"{command[0]} produced output for a lossy main image")
+        print("info/raw/develop rejected non-SOF3 JPEG with no output")
+        return 0
+    info = json.loads(subprocess.check_output([cli, "info", source]))
+    has_lut = info["linearization_entries"] > 0
+    if str(info["compression"]) != sample["compression"] or expected != ("lut" if has_lut else "ok"):
+        raise ValueError(f"unexpected compression or linearization table for {source.name}")
+    for expand in ([False, True] if has_lut else [False]):
+        options = ["--linearized"] if expand else []
+        subprocess.run([cli, "raw", source, output, *options], check=True)
+        mode = ["--stored"] if has_lut and not expand else []
+        if subprocess.run([reference, source, output, *mode]).returncode:
             raise ValueError(f"LibRaw comparison failed for {source.name}")
         output.unlink()
-    else:
-        raise ValueError(f"unexpected manifest compression {compression}")
+    return info["width"] * info["height"]
 
 
 def main():
@@ -89,24 +94,28 @@ def main():
     mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
     samples = read_samples()
     parser.add_argument("--sample", choices=[s["id"] for s in samples],
-                        help="download one sample with --fetch-only")
+                        help="limit to one camera file")
     args = parser.parse_args()
     if args.sample:
-        if not args.fetch_only:
-            parser.error("--sample is only available for downloads")
         samples = [s for s in samples if s["id"] == args.sample]
     if args.fetch_only:
         args.cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         reference = build_reference(work) if args.cli else None
+        total = positives = 0
         for sample in samples:
             print(f"#{sample['id']}", end=" ", flush=True)
             source = sample_file(sample, args.cache, args.fetch_only)
             if args.fetch_only:
                 print("SHA-256 OK")
             else:
-                check_raw(args.cli.resolve(), reference, source, sample["compression"], work / "out.raw")
+                n = check_raw(args.cli.resolve(), reference, source, sample, work / "out.raw")
+                positives += n > 0
+                total += n
+        if args.cli:
+            print(f"{positives} Bayer DNGs, {total:,} stored samples, "
+                  f"{len(samples) - positives} expected rejections")
 
 
 if __name__ == "__main__":
