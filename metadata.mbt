@@ -373,10 +373,14 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     linearization_entries: table.length(),
     bad_pixel_constant: lens.bad.map(b => b.marker),
     gain_map_count: lens.maps.length(),
-    vignette_count: lens.radial.length(),
+    vignette_count: lens.rgb.filter(op => op is Radial(_)).length(),
+    rgb_gain_map_count: lens.rgb.filter(op => op is Multiply(_)).length(),
+    lens_optional: (lens.bad is Some(b) && !b.required) ||
+    lens.maps.any(m => !m.required) ||
+    lens.rgb.any(op => !op.required()),
     lens_required: (lens.bad is Some(b) && b.required) ||
     lens.maps.any(m => m.required) ||
-    lens.radial.any(r => r.required),
+    lens.rgb.any(op => op.required()),
     bayer,
     black,
     white,

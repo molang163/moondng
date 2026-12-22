@@ -102,7 +102,7 @@ test "FixVignetteRadial normalizes around an off-center axis in the full active 
   let code = one_opcode(3, buf.to_bytes())
   let raw = decode(container_fixture(extra={ 51022: (7, code) }))
   assert_eq(raw.meta.vignette_count, 1)
-  let op = raw.lens.radial[0]
+  guard raw.lens.rgb[0] is Radial(op) else { fail("missing radial opcode") }
   assert_eq(op.gain(4, 0), 1.0)
   assert_eq(op.gain(0, 3), 2.5)
   let t = 9.0 / 25.0
@@ -200,4 +200,48 @@ test "bad-pixel repair searches beyond adjacent defects and honors optional flag
     )
     is Invalid(_),
   )
+}
+
+///|
+test "RGB GainMap respects plane range, repeated last gain, and the selected rectangle" {
+  for start in [0, 1] {
+    let buf = @buffer.Buffer()
+    for word in [1, 0, 3, 5, start, 3 - start, 1, 2, 1, 2] {
+      buf.write_int_be(word)
+    }
+    for value in [1.0, 0.8, 0.0, 0.1] {
+      buf.write_double_be(value)
+    }
+    buf.write_int_be(2)
+    for value in [0.0F, 3.0F, 1.0F, 5.0F] {
+      buf.write_float_be(value)
+    }
+    let raw = decode(
+      container_fixture(extra={
+        51022: (7, one_opcode(9, buf.to_bytes(), optional=true)),
+      }),
+    )
+    assert_eq(raw.meta.gain_map_count, 0)
+    assert_eq(raw.meta.rgb_gain_map_count, 1)
+    assert_true(raw.meta.lens_optional)
+    guard raw.lens.rgb[0] is Multiply(m) else { fail("missing RGB map") }
+    let gains = [1.0, 1.0, 2.0]
+    assert_eq(
+      m.apply_rgb(1, 1, 5, 4, 0.25, 0.5, 0.25, gains),
+      (0.25, 0.5, 0.25),
+    )
+    assert_eq(
+      m.apply_rgb(2, 0, 5, 4, 0.25, 0.5, 0.25, gains),
+      (0.25, 0.5, 0.25),
+    )
+    let out = m.apply_rgb(2, 1, 5, 4, 0.25, 0.5, 0.25, gains)
+    assert_eq(
+      out,
+      if start == 0 {
+        (0.125, 1.0, 1.0)
+      } else {
+        (0.25, 0.25, 1.0)
+      },
+    )
+  }
 }

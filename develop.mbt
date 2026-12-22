@@ -232,7 +232,7 @@ pub fn RawImage::develop(
   }
   let plane = self.linearize(gains~, lens~)
   let source = Reconstruction::new(plane, stage, algorithm)
-  let radial = self.lens.radial.filter(r => r.required || lens)
+  let corrections = self.lens.rgb.filter(op => op.required() || lens)
   let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
@@ -254,17 +254,36 @@ pub fn RawImage::develop(
     for x in 0..<crop.width {
       let source_x = start_x + x
       let (r, g, b) = source.pixel(source_x, source_y)
-      let (r, g, b) = if !radial.is_empty() && stage != Sensor {
+      let (r, g, b) = if !corrections.is_empty() && stage != Sensor {
         // OpcodeList3 operates before the camera matrix. Balance was
         // premultiplied, so 1 in each camera channel corresponds to its gain.
         let mut r = r
         let mut g = g
         let mut b = b
-        for op in radial {
-          let scale = op.gain(source_x, source_y)
-          r = (r * scale).clamp(min=0.0, max=gains[0])
-          g = (g * scale).clamp(min=0.0, max=gains[1])
-          b = (b * scale).clamp(min=0.0, max=gains[2])
+        for op in corrections {
+          match op {
+            Radial(v) => {
+              let scale = v.gain(source_x, source_y)
+              r = (r * scale).clamp(min=0.0, max=gains[0])
+              g = (g * scale).clamp(min=0.0, max=gains[1])
+              b = (b * scale).clamp(min=0.0, max=gains[2])
+            }
+            Multiply(m) => {
+              let (rr, gg, bb) = m.apply_rgb(
+                source_x,
+                source_y,
+                plane.width,
+                plane.height,
+                r,
+                g,
+                b,
+                gains,
+              )
+              r = rr
+              g = gg
+              b = bb
+            }
+          }
         }
         (r, g, b)
       } else {

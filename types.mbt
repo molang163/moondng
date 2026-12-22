@@ -68,7 +68,9 @@ pub struct Metadata {
   linearization_entries : Int32
   bad_pixel_constant : Int32?
   gain_map_count : Int32
+  rgb_gain_map_count : Int32
   vignette_count : Int32
+  lens_optional : Bool
   lens_required : Bool
   bayer : Bayer
   black : Array[Double]

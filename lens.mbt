@@ -7,7 +7,7 @@
 priv struct Lens {
   bad : BadPixels?
   maps : Array[GainMap]
-  radial : Array[Vignette]
+  rgb : Array[RgbCorrection]
 }
 
 ///|
@@ -72,16 +72,38 @@ priv struct GainMap {
   origin_x : Double
   spacing_y : Double
   spacing_x : Double
+  plane : Int32
+  planes : Int32
+  channels : Int32
   gains : FixedArray[Double]
   required : Bool
 }
 
 ///|
-priv struct Vignette {
-  k : FixedArray[Double]
+priv enum RgbCorrection {
+  Radial(Vignette)
+  Multiply(GainMap)
+}
+
+///|
+fn RgbCorrection::required(self : RgbCorrection) -> Bool {
+  match self {
+    Radial(v) => v.required
+    Multiply(m) => m.required
+  }
+}
+
+///|
+priv struct OpticalCenter {
   cx : Double
   cy : Double
   scale : Double
+}
+
+///|
+priv struct Vignette {
+  k : FixedArray[Double]
+  center : OpticalCenter
   required : Bool
 }
 
@@ -101,6 +123,7 @@ fn Tiff::gain_map(
   pos : Int32,
   n : Int32,
   required : Bool,
+  image_planes : Int32,
 ) -> GainMap raise DngError {
   guard n >= 76 else { raise Invalid("truncated GainMap") }
   let top = self.word(pos)
@@ -118,8 +141,11 @@ fn Tiff::gain_map(
   let origin_y = self.opcode_double(pos + 56)
   let origin_x = self.opcode_double(pos + 64)
   let channels = self.word(pos + 72)
-  guard plane == 0 && planes == 1 && channels >= 1 else {
-    raise Invalid("invalid GainMap planes for Bayer data")
+  guard plane >= 0 &&
+    planes > 0 &&
+    plane <= image_planes - planes &&
+    channels >= 1 else {
+    raise Invalid("invalid GainMap planes")
   }
   guard left >= 0 &&
     top >= 0 &&
@@ -140,10 +166,9 @@ fn Tiff::gain_map(
     rows * cols * channels * 4 == n - 76 else {
     raise Invalid("invalid GainMap dimensions")
   }
-  // A Bayer plane uses only the first gain at each grid position.
-  let gains = FixedArray::make(rows * cols, 0.0)
+  let gains = FixedArray::make(rows * cols * channels, 0.0)
   for i in 0..<gains.length() {
-    let v = Float::reinterpret_from_int(self.word(pos + 76 + 4 * i * channels)).to_double()
+    let v = Float::reinterpret_from_int(self.word(pos + 76 + 4 * i)).to_double()
     guard v.is_finite() && v >= 0.0 else {
       raise Invalid("invalid GainMap gain")
     }
@@ -162,6 +187,9 @@ fn Tiff::gain_map(
     origin_x,
     spacing_y,
     spacing_x,
+    plane,
+    planes,
+    channels,
     gains,
     required,
   }
@@ -184,10 +212,19 @@ fn Tiff::vignette(
     }
     k[i] = v
   }
-  let x = self.opcode_double(pos + 40)
-  let y = self.opcode_double(pos + 48)
+  { k, center: self.optical_center(pos + 40, active), required, }
+}
+
+///|
+fn Tiff::optical_center(
+  self : Tiff,
+  pos : Int32,
+  active : Rect,
+) -> OpticalCenter raise DngError {
+  let x = self.opcode_double(pos)
+  let y = self.opcode_double(pos + 8)
   guard x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0 else {
-    raise Invalid("invalid FixVignetteRadial center")
+    raise Invalid("invalid optical center")
   }
   let w = (active.width - 1).to_double()
   let h = (active.height - 1).to_double()
@@ -197,7 +234,7 @@ fn Tiff::vignette(
   let my = cy.max(h - cy)
   let norm = mx * mx + my * my
   let scale = if norm > 0.0 { 1.0 / norm } else { 0.0 }
-  { k, cx, cy, scale, required, }
+  { cx, cy, scale, }
 }
 
 ///|
@@ -205,7 +242,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
   let maps = []
-  let radial = []
+  let rgb : Array[RgbCorrection] = []
   for tag in [51008, 51009, 51022] {
     if !self.entries.contains(tag) {
       continue
@@ -244,12 +281,18 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
         guard maps.length() < 32 && n <= 16 * 1024 * 1024 else {
           raise Unsupported("GainMap list too large")
         }
-        maps.push(be.gain_map(pos, length, required))
-      } else if version <= 0x01070100U && tag == 51022 && kind == 3 {
-        guard radial.length() < 8 else {
-          raise Unsupported("too many radial corrections")
+        maps.push(be.gain_map(pos, length, required, 1))
+      } else if version <= 0x01070100U &&
+        tag == 51022 &&
+        (kind == 3 || kind == 9) {
+        guard rgb.length() < 32 && n <= 16 * 1024 * 1024 else {
+          raise Unsupported("RGB correction list too large")
         }
-        radial.push(be.vignette(pos, length, active, required))
+        if kind == 3 {
+          rgb.push(Radial(be.vignette(pos, length, active, required)))
+        } else {
+          rgb.push(Multiply(be.gain_map(pos, length, required, 3)))
+        }
       } else if required {
         raise Unsupported("required DNG opcode \{kind} in tag \{tag}")
       }
@@ -257,7 +300,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
     }
     guard pos == end else { raise Invalid("invalid opcode list length") }
   }
-  { bad, maps, radial, }
+  { bad, maps, rgb, }
 }
 
 ///|
@@ -275,7 +318,6 @@ fn GainMap::apply(
     return
   }
   let cols = self.cols
-  let grid = self.gains
   let ix = FixedArray::make(right, 0)
   let fx = FixedArray::make(right, 0.0)
   for x = self.left; x < right; x = x + self.col_pitch {
@@ -297,9 +339,7 @@ fn GainMap::apply(
       let x0 = ix[x]
       let x1 = (x0 + 1).min(cols - 1)
       let f = fx[x]
-      let a = grid[top + x0] * (1.0 - f) + grid[top + x1] * f
-      let b = grid[low + x0] * (1.0 - f) + grid[low + x1] * f
-      let gain = a * (1.0 - fy) + b * fy
+      let gain = self.interpolate(top, low, x0, x1, f, fy, 0)
       let i = y * w + x
       values[i] = (values[i] * gain).min(1.0)
     }
@@ -309,9 +349,72 @@ fn GainMap::apply(
 ///|
 // DNG 1.7.1 p. 111. Normalize squared distance by the farthest corner.
 fn Vignette::gain(self : Vignette, x : Int32, y : Int32) -> Double {
-  let dx = x.to_double() - self.cx
-  let dy = y.to_double() - self.cy
-  let t = (dx * dx + dy * dy) * self.scale
+  let dx = x.to_double() - self.center.cx
+  let dy = y.to_double() - self.center.cy
+  let t = (dx * dx + dy * dy) * self.center.scale
   let k = self.k
   1.0 + t * (k[0] + t * (k[1] + t * (k[2] + t * (k[3] + t * k[4]))))
+}
+
+///|
+// DNG 1.7.1 pp. 115-116. If the map has fewer channels than the
+// affected region, reuse its last channel for the remaining planes.
+fn GainMap::interpolate(
+  self : GainMap,
+  top : Int32,
+  low : Int32,
+  x0 : Int32,
+  x1 : Int32,
+  fx : Double,
+  fy : Double,
+  channel : Int32,
+) -> Double {
+  let grid = self.gains
+  let n = self.channels
+  let i = channel.min(n - 1)
+  let a = grid[(top + x0) * n + i] * (1.0 - fx) + grid[(top + x1) * n + i] * fx
+  let b = grid[(low + x0) * n + i] * (1.0 - fx) + grid[(low + x1) * n + i] * fx
+  a * (1.0 - fy) + b * fy
+}
+
+///|
+fn GainMap::apply_rgb(
+  self : GainMap,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  r : Double,
+  g : Double,
+  b : Double,
+  gains : Array[Double],
+) -> (Double, Double, Double) {
+  guard x >= self.left &&
+    x < self.right &&
+    y >= self.top &&
+    y < self.bottom &&
+    (x - self.left) % self.col_pitch == 0 &&
+    (y - self.top) % self.row_pitch == 0 else {
+    return (r, g, b)
+  }
+  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
+  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
+  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
+  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
+  let x0 = u.to_int()
+  let x1 = (x0 + 1).min(self.cols - 1)
+  let y0 = v.to_int()
+  let top = y0 * self.cols
+  let low = (y0 + 1).min(self.rows - 1) * self.cols
+  let fx = u - x0.to_double()
+  let fy = v - y0.to_double()
+  fn correct(value : Double, c : Int32) -> Double {
+    let i = c - self.plane
+    if i < 0 || i >= self.planes {
+      return value
+    }
+    let scale = self.interpolate(top, low, x0, x1, fx, fy, i)
+    (value * scale).clamp(min=0.0, max=gains[c])
+  }
+  (correct(r, 0), correct(g, 1), correct(b, 2))
 }
