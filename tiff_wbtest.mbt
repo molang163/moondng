@@ -51,6 +51,13 @@ fn container_fixture(
         4,
       )
       let start = if length > 4 {
+        // Put long opcode records after the fixed strip locations.
+        if payload + length > 640 {
+          payload = payload.max(700)
+          for _ in data.length()..<(payload + length) {
+            data.push(0)
+          }
+        }
         put(pos + 8, payload, 4)
         payload += length
         payload - length
@@ -209,7 +216,7 @@ test "reject unsupported image layouts and excessive dimensions" {
 
 ///|
 test "only optional opcodes can be skipped, even in little-endian files" {
-  let list = [0, 0, 0, 1, 0, 0, 0, 9, 1, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
+  let list = [0, 0, 0, 1, 0, 0, 0, 99, 1, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
   fn fixture() -> Bytes {
     container_fixture(extra={ 51009: (7, list) })
   }

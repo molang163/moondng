@@ -43,9 +43,6 @@ fn Ifd::levels(
   self : Ifd,
   bits : Int32,
 ) -> (Array[Double], Double) raise DngError {
-  if self.entries.contains(50712) {
-    raise Unsupported("LinearizationTable")
-  }
   if self.entries.contains(50715) || self.entries.contains(50716) {
     raise Unsupported("per-column or per-row black level deltas")
   }
@@ -200,35 +197,13 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
 }
 
 ///|
-// Opcode headers are always big-endian. We may skip optional operations
-// such as lens shading gain maps, but not mandatory processing steps.
-fn Ifd::check_opcodes(self : Ifd) -> Unit raise DngError {
-  let be = Tiff::{ data: self.file.data, le: false, }
-  for tag in [51008, 51009, 51022] {
-    if !self.entries.contains(tag) {
-      continue
-    }
-    let (_, n, start) = self.field(tag, [7])
-    guard n >= 4 else { raise Invalid("truncated opcode list") }
-    let count = be.word(start)
-    guard count >= 0 && count <= (n - 4) / 16 else {
-      raise Invalid("invalid opcode count")
-    }
-    let end = start + n
-    let mut pos = start + 4
-    for _ in 0..<count {
-      guard pos <= end - 16 else { raise Invalid("truncated opcode") }
-      guard (be.word(pos + 8) & 1) == 1 else {
-        raise Unsupported("required DNG opcode \{be.word(pos)}")
-      }
-      let length = be.word(pos + 12)
-      guard length >= 0 && length <= end - pos - 16 else {
-        raise Invalid("invalid opcode length")
-      }
-      pos += 16 + length
-    }
-    guard pos == end else { raise Invalid("invalid opcode list length") }
+fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
+  if !self.entries.contains(50712) {
+    return []
   }
+  let (_, n, pos) = self.field(50712, [3])
+  guard n <= 65536 else { raise Invalid("oversized LinearizationTable") }
+  FixedArray::makei(n, i => self.file.short(pos + i * 2).to_uint16())
 }
 
 ///|
@@ -366,7 +341,8 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let bayer = raw.bayer()
   let (black, white) = raw.levels(bits)
   let (active, crop) = raw.geometry(width, height)
-  raw.check_opcodes()
+  let table = raw.linearization()
+  let lens = raw.lens(active)
   let layout = raw.layout(width, height, bits, compression, tables)
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
@@ -394,6 +370,11 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     tile_width,
     tile_height,
     tile_count,
+    linearization_entries: table.length(),
+    gain_map_count: lens.maps.length(),
+    vignette_count: lens.radial.length(),
+    lens_required: lens.maps.any(m => m.required) ||
+    lens.radial.any(r => r.required),
     bayer,
     black,
     white,
@@ -402,7 +383,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     orientation,
     camera: root.camera(),
   }
-  { meta, layout, legacy, }
+  { meta, layout, legacy, lens, table, }
 }
 
 ///|

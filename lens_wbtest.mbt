@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn one_opcode(
+  id : Int32,
+  payload : Bytes,
+  optional~ : Bool = false,
+) -> Array[Int32] {
+  let buf = @buffer.Buffer()
+  for
+    word in [1, id, 0x01030000, if optional { 1 } else { 0 }, payload.length()] {
+    buf.write_int_be(word)
+  }
+  buf.write_bytesview(payload)
+  buf.to_bytes().iter().map(b => b.to_int()).collect()
+}
+
+///|
+fn gain_grid(
+  spacing~ : Double = 0.5,
+  rows~ : Int32 = 2,
+  pitch~ : Int32 = 2,
+) -> Bytes {
+  let buf = @buffer.Buffer()
+  // The region extends past the bottom and right sensor bounds.
+  for word in [0, 1, 8, 8, 0, 1, pitch, pitch, rows, 2] {
+    buf.write_int_be(word)
+  }
+  for value in [spacing, spacing, 0.25, 0.25] {
+    buf.write_double_be(value)
+  }
+  buf.write_int_be(1)
+  for v in [1.0F, 2.0F, 3.0F, 4.0F] {
+    buf.write_float_be(v)
+  }
+  buf.to_bytes()
+}
+
+///|
+test "GainMap in active coordinates uses centers, edge replication, pitch and pre-WB clipping" {
+  for optional in [true, false] {
+    let code = one_opcode(9, gain_grid(), optional~)
+    let raw = decode(
+      container_fixture(be=optional, extra={
+        50714: (3, [0, 0]),
+        50717: (3, [100]),
+        51009: (if optional { 7 } else { 1 }, code),
+      }),
+    )
+    assert_eq(raw.meta.gain_map_count, 1)
+    assert_eq(raw.meta.lens_required, !optional)
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = 25
+    }
+    // GBRG, so x=1 and x=3 in the first row belong to blue.
+    let plain = raw.linearize(lens=false)
+    let m = raw.linearize(gains=[1.0, 1.0, 2.0])
+    assert_true((m.values[1] - 0.55).abs() < 1.0e-10)
+    assert_true(
+      (plain.values[1] - (if optional { 0.25 } else { 0.275 })).abs() < 1.0e-10,
+    )
+    assert_true((m.values[3] - 0.95).abs() < 1.0e-10)
+    assert_true((m.values[11] - 1.3).abs() < 1.0e-10)
+    assert_eq(m.values[0], 0.25)
+    assert_eq(m.values[6], 0.25)
+    raw.samples[2 * 6 + 1 + 6 + 1] = 80
+    assert_eq(raw.linearize(gains=[1.0, 1.0, 2.0]).values[11], 2.0)
+  }
+}
+
+///|
+test "linearization table expands stored codes before black subtraction, extends its final value" {
+  for be in [true, false] {
+    let raw = decode(
+      container_fixture(be~, extra={
+        50712: (3, [30, 81, 180]),
+        50717: (3, [132]),
+      }),
+    )
+    raw.samples[7] = 1
+    raw.samples[8] = 65535
+    assert_eq(raw.meta.linearization_entries, 3)
+    let m = raw.linearize()
+    assert_eq(m.values[0], 0.5)
+    assert_eq(m.values[1], 1.0)
+    assert_eq(m.values[2], 0.0)
+    assert_eq(raw.samples[8].to_int(), 65535)
+    assert_eq(raw.to_le_bytes()[14], 1)
+  }
+}
+
+///|
+test "FixVignetteRadial normalizes around an off-center axis in the full active area" {
+  let buf = @buffer.Buffer()
+  for v in [1.0, 0.0, 0.0, 0.0, 0.5, 1.0, 0.0] {
+    buf.write_double_be(v)
+  }
+  let code = one_opcode(3, buf.to_bytes())
+  let raw = decode(container_fixture(extra={ 51022: (7, code) }))
+  assert_eq(raw.meta.vignette_count, 1)
+  let op = raw.lens.radial[0]
+  assert_eq(op.gain(4, 0), 1.0)
+  assert_eq(op.gain(0, 3), 2.5)
+  let t = 9.0 / 25.0
+  assert_true(
+    (op.gain(4, 3) - (1.0 + t + 0.5 * t * t * t * t * t)).abs() < 1.0e-12,
+  )
+}
+
+///|
+test "malformed grids, wrong stage, unknown versions and corrupt vignette fail" {
+  for
+    data in [
+      gain_grid(spacing=0.0),
+      gain_grid(rows=0x7fffffff),
+      gain_grid(pitch=0),
+      b"",
+    ] {
+    assert_true(
+      container_error(
+        container_fixture(extra={ 51009: (7, one_opcode(9, data)) }),
+      )
+      is Invalid(_),
+    )
+  }
+  let op = one_opcode(9, gain_grid())
+  assert_true(
+    container_error(container_fixture(extra={ 51008: (7, op) }))
+    is Unsupported(_),
+  )
+  op[8] = 2
+  assert_true(
+    container_error(container_fixture(extra={ 51009: (7, op) }))
+    is Unsupported(_),
+  )
+  let invalid = one_opcode(3, Bytes::make(56, 0xff))
+  assert_true(
+    container_error(container_fixture(extra={ 51022: (7, invalid) }))
+    is Invalid(_),
+  )
+}

@@ -65,6 +65,10 @@ pub struct Metadata {
   tile_width : Int32
   tile_height : Int32
   tile_count : Int32
+  linearization_entries : Int32
+  gain_map_count : Int32
+  vignette_count : Int32
+  lens_required : Bool
   bayer : Bayer
   black : Array[Double]
   white : Double
@@ -89,4 +93,6 @@ priv struct Parsed {
   meta : Metadata
   layout : Storage
   legacy : Bool
+  lens : Lens
+  table : FixedArray[UInt16]
 }

@@ -13,6 +13,7 @@ let help =
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
+  #|  --lens on|off   Apply optional lens corrections (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
@@ -58,6 +59,7 @@ async fn develop(
   let mut temperature : Double? = None
   let mut tint = 0.0
   let mut single = false
+  let mut lens = true
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
   let mut algorithm : @dng.Demosaicer = Bilinear
@@ -87,6 +89,12 @@ async fn develop(
               "auto" => false
               "single" => true
               _ => raise Usage("expected auto or single after --profile")
+            }
+          "--lens" =>
+            lens = match value {
+              "on" => true
+              "off" => false
+              _ => raise Usage("expected on or off after --lens")
             }
           "--bits" =>
             bits = match value {
@@ -136,6 +144,7 @@ async fn develop(
     temperature?,
     tint~,
     single~,
+    lens~,
     stage~,
     algorithm~,
     tone~,

@@ -7,6 +7,8 @@
 pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
+  priv lens : Lens
+  priv table : FixedArray[UInt16]
 }
 
 ///|
@@ -105,7 +107,7 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
       }
     }
   }
-  { meta, samples, }
+  { meta, samples, lens: parsed.lens, table: parsed.table, }
 }
 
 ///|

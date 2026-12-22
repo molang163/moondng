@@ -136,6 +136,7 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 /// the linear intermediate stages without an sRGB transfer curve.
 /// Balanced and SRGB use color_transform with the supplied temperature,
 /// tint and profile selection. Omit temperature for as-shot white balance.
+/// Setting lens=false bypasses optional lens opcodes only.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
@@ -143,6 +144,7 @@ pub fn RawImage::develop(
   temperature? : Double,
   tint~ : Double = 0.0,
   single~ : Bool = false,
+  lens~ : Bool = true,
   stage~ : Stage = SRGB,
   algorithm~ : Demosaicer = Bilinear,
   tone~ : Tone = Natural,
@@ -165,10 +167,12 @@ pub fn RawImage::develop(
       Some(color_transform(meta.camera, single~, temperature?, tint~))
     _ => None
   }
-  let plane = match transform {
-    Some(t) => self.linearize(gains=t.gains)
-    None => self.linearize()
+  let gains = match transform {
+    Some(t) => t.gains
+    None => [1.0, 1.0, 1.0]
   }
+  let plane = self.linearize(gains~, lens~)
+  let radial = self.lens.radial.filter(r => r.required || lens)
   let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
@@ -195,6 +199,22 @@ pub fn RawImage::develop(
         plane.mhc(source_x, source_y)
       } else {
         plane.interpolate(source_x, source_y)
+      }
+      let (r, g, b) = if !radial.is_empty() && stage != Sensor {
+        // OpcodeList3 operates before the camera matrix. Balance was
+        // premultiplied, so 1 in each camera channel corresponds to its gain.
+        let mut r = r
+        let mut g = g
+        let mut b = b
+        for op in radial {
+          let scale = op.gain(source_x, source_y)
+          r = (r * scale).clamp(min=0.0, max=gains[0])
+          g = (g * scale).clamp(min=0.0, max=gains[1])
+          b = (b * scale).clamp(min=0.0, max=gains[2])
+        }
+        (r, g, b)
+      } else {
+        (r, g, b)
       }
       let (r, g, b) = if stage == SRGB && transform is Some(t) {
         let m = t.matrix

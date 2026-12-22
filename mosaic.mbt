@@ -12,12 +12,15 @@ pub struct Mosaic {
 }
 
 ///|
+/// Apply LinearizationTable when present, without changing stored samples.
 /// Subtract the site-specific black level and normalize in double precision.
 /// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
 /// has one plane, so all four sites use WhiteLevel minus the maximum black.
-/// Optionally apply RGB gains (usually from color_transform) after clipping.
+/// Apply OpcodeList2 GainMaps after clipping and before any white balance
+/// gains. Setting lens=false skips only optional maps.
 pub fn RawImage::linearize(
   self : RawImage,
+  lens~ : Bool = true,
   gains~ : Array[Double] = [1.0, 1.0, 1.0],
 ) -> Mosaic raise DngError {
   guard gains.length() == 3 && gains.all(v => v.is_finite() && v > 0.0) else {
@@ -40,6 +43,10 @@ pub fn RawImage::linearize(
   let height = area.height
   let bayer = meta.bayer
   let factors = FixedArray::makei(4, i => gains[bayer.channel(i % 2, i / 2)])
+  let table = self.table
+  let last = table.length() - 1
+  let maps = self.lens.maps
+  let correct = maps.any(m => m.required || lens)
   let values = FixedArray::make(width * height, 0.0)
   for y in 0..<height {
     let source = (y + area.y) * meta.width + area.x
@@ -47,8 +54,28 @@ pub fn RawImage::linearize(
     let row = (y & 1) * 2
     for x in 0..<width {
       let site = row + (x & 1)
-      let v = (self.samples[source + x].to_double() - black[site]) * scale
-      values[dest + x] = v.clamp(min=0.0, max=1.0) * factors[site]
+      let code = self.samples[source + x]
+      let sample = if last < 0 { code } else { table[code.to_int().min(last)] }
+      let v = ((sample.to_double() - black[site]) * scale).clamp(
+        min=0.0,
+        max=1.0,
+      )
+      values[dest + x] = if correct { v } else { v * factors[site] }
+    }
+  }
+  if correct {
+    for map in maps {
+      if map.required || lens {
+        map.apply(values, width, height)
+      }
+    }
+    if gains != [1.0, 1.0, 1.0] {
+      for y in 0..<height {
+        let row = (y & 1) * 2
+        for x in 0..<width {
+          values[y * width + x] *= factors[row + (x & 1)]
+        }
+      }
     }
   }
   { width, height, bayer, values, }
