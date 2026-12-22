@@ -118,6 +118,7 @@ function createView(probe, sampleWhite) {
       reference.width = reference.height = 0;
     }
     reference.hidden = divider.hidden = !on;
+    if (!el("pickGuide").hidden) picking(true);
     el("compare").setAttribute("aria-pressed", String(on));
     el("compare").querySelector("span").textContent = on ? "退出对比" : "对比";
     divide(0.5);

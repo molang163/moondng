@@ -10,7 +10,7 @@ const signed = (v, n = 0) => (v > 0 ? "+" : "") + v.toFixed(n);
 const text = (id, value) => { el(id).textContent = value; };
 const workerURL = URL.createObjectURL(new Blob([el("worker").textContent], {type: "text/javascript"}));
 let worker, meta, stem, pending, running, rendered;
-const edits = [];
+let edits = [], clickStart;
 let cursor = -1;
 let revision = 0, ready = false, exporting = false;
 const view = createView((x, y, geometry) => {
@@ -304,6 +304,7 @@ function panel(info) {
 
 function closePhoto(error = "") {
   edits.length = 0;
+  clickStart = undefined;
   cursor = -1;
   worker?.terminate();
   worker = meta = pending = running = rendered = null;
@@ -408,6 +409,11 @@ for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
 for (const name of sliders) {
   const input = el(name);
   let sliding = false;
+  // A range commits its first click before the browser can recognize a
+  // double click. Keep the small settings list, including any redo branch.
+  input.onmousedown = event => {
+    if (event.detail === 1) clickStart = {input, edits: edits.slice(), cursor};
+  };
   input.oninput = () => {
     sliding = true;
     if (name === "temperature") el("white").value = "manual";
@@ -420,6 +426,12 @@ for (const name of sliders) {
     change();
   };
   input.ondblclick = () => {
+    if (clickStart?.input === input) {
+      edits = clickStart.edits;
+      cursor = clickStart.cursor;
+      clickStart = undefined;
+      historyButtons();
+    }
     input.value = input.defaultValue;
     if (name === "temperature") el("white").value = "shot";
     change();
