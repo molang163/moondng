@@ -65,7 +65,7 @@ fn Reconstruction::pixel(
 ///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
 /// LinearRaw uses unbalanced RGB for Sensor and Demosaic, without interpolation.
-/// Only SRGB applies the camera matrix, HueSatMap and BaselineExposure.
+/// Only SRGB applies the camera matrix, profile tables and BaselineExposure.
 #derive(Eq, Debug)
 pub(all) enum Stage {
   Sensor
@@ -206,6 +206,8 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 priv struct OutputTransform {
   profile : ColorTransform?
   hue_sat : HueSatTransform?
+  profile_gain : ProfileGainTable?
+  to_rimm : Array[Double]
   stage : Stage
   gains : Array[Double]
   gain : Double
@@ -226,6 +228,7 @@ fn OutputTransform::new(
   temperature : Double?,
   tint : Double,
   maps~ : HueSatMaps? = None,
+  profile_gain~ : ProfileGainTable? = None,
 ) -> OutputTransform raise DngError {
   guard exposure >= -16.0 && exposure <= 16.0 else {
     raise InvalidOption("exposure must be between -16 and +16 stops")
@@ -257,9 +260,18 @@ fn OutputTransform::new(
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
   }
+  let profile_gain = if stage == SRGB { profile_gain } else { None }
+  let to_rimm = if profile_gain is Some(_) {
+    let baseline = @math.pow(2.0, ev)
+    inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
+  } else {
+    []
+  }
   {
     profile,
     hue_sat,
+    profile_gain,
+    to_rimm,
     stage,
     gains,
     gain: @math.pow(2.0, exposure + ev),
@@ -286,6 +298,8 @@ fn matrix_rgb(
 ///|
 fn OutputTransform::apply(
   self : OutputTransform,
+  x : Double,
+  y : Double,
   r : Double,
   g : Double,
   b : Double,
@@ -297,9 +311,17 @@ fn OutputTransform::apply(
   } else {
     (r, g, b)
   }
-  let r = r * self.gain
-  let g = g * self.gain
-  let b = b * self.gain
+  // Look up the curve at baseline EV, independent of user edits. A scalar
+  // gain commutes with a linear color matrix, so apply it directly in sRGB.
+  let gain = if self.profile_gain is Some(m) {
+    let (rr, gg, bb) = matrix_rgb(self.to_rimm, r, g, b)
+    self.gain * m.gain(x, y, rr, gg, bb)
+  } else {
+    self.gain
+  }
+  let r = r * gain
+  let g = g * gain
+  let b = b * gain
   let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
     (r, g, b)
   } else {
@@ -332,6 +354,7 @@ fn OutputTransform::apply(
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
 /// SRGB applies embedded SDR HueSatMaps before exposure unless hue_sat=false.
+/// Set profile_gain=false to omit the spatial ProfileGainTableMap in SRGB.
 /// Set highlights=true to estimate clipped green sites in near-neutral
 /// highlights before demosaicing. Only the SRGB stage uses this estimate.
 /// Set preview_edge to 1..2048 to retain an editable, downsampled view.
@@ -346,6 +369,7 @@ pub fn RawImage::develop(
   tint~ : Double = 0.0,
   single~ : Bool = false,
   hue_sat~ : Bool = true,
+  profile_gain~ : Bool = true,
   highlights~ : Bool = false,
   lens~ : Bool = true,
   stage~ : Stage = SRGB,
@@ -374,6 +398,7 @@ pub fn RawImage::develop(
     temperature,
     tint,
     maps=if hue_sat { self.hue_sat } else { None },
+    profile_gain=if profile_gain { self.profile_gain } else { None },
   )
   let preview = if preview_edge == 0 {
     None
@@ -499,7 +524,13 @@ pub fn RawImage::develop(
       if preview is Some(p) {
         p.add(x, y, r, g, b)
       }
-      let (r, g, b) = output.apply(r, g, b)
+      let (r, g, b) = output.apply(
+        (crop.x + x).to_double() + 0.5,
+        (crop.y + y).to_double() + 0.5,
+        r,
+        g,
+        b,
+      )
       let ri = quantize(r, linear, max_code)
       let gi = quantize(g, linear, max_code)
       let bi = quantize(b, linear, max_code)

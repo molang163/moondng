@@ -130,6 +130,17 @@ fn xyz_to_srgb(xyz : Array[Double]) -> Array[Double] raise DngError {
 }
 
 ///|
+// Linear RIMM (ProPhoto primaries) to XYZ and then Bradford-adapt to sRGB.
+// Scale the ISO 22028-2 primary columns (.7347, .2653), (.1596, .8404),
+// (.0366, .0001) to sum to the D50 white (.34567, .35850) with Y = 1.
+fn rimm_to_srgb() -> Array[Double] raise DngError {
+  xyz_to_srgb([
+    0.7976672347917347, 0.13519223060072058, 0.031352529028744025, 0.28803745391349833,
+    0.7118768834388821, 0.0000856626476195192, 0.0, 0.0, 0.8251882845188284,
+  ])
+}
+
+///|
 /// Use as-shot white balance unless a black-body temperature (1667–15000 K)
 /// is supplied. Tint (−150 to +150) shifts that white by tint / 3000 in
 /// CIE 1960 uv along the isotherm. Positive tint adds magenta to the image.

@@ -11,6 +11,7 @@ pub struct EditPreview {
   profile : ColorTransform?
   priv camera : Camera
   priv hue_sat : HueSatMaps?
+  priv profile_gain : ProfileGainTable?
   priv stage : Stage
   priv crop : Rect
   priv orientation : Int32
@@ -44,6 +45,7 @@ fn EditPreview::new(
     profile: output.profile,
     camera: raw.meta.camera,
     hue_sat: raw.hue_sat,
+    profile_gain: raw.profile_gain,
     stage: output.stage,
     crop,
     orientation,
@@ -84,6 +86,7 @@ pub fn EditPreview::adjust(
   tint~ : Double = 0.0,
   single~ : Bool = false,
   hue_sat~ : Bool = true,
+  profile_gain~ : Bool = true,
   tone~ : Tone = Natural,
 ) -> Bytes raise DngError {
   let out = OutputTransform::new(
@@ -97,6 +100,7 @@ pub fn EditPreview::adjust(
     temperature,
     tint,
     maps=if hue_sat { self.hue_sat } else { None },
+    profile_gain=if profile_gain { self.profile_gain } else { None },
   )
   let gains = match self.profile {
     Some(old) => Array::makei(3, i => out.gains[i] / old.gains[i])
@@ -113,7 +117,10 @@ pub fn EditPreview::adjust(
       let w = (self.crop.width - x * step).min(step)
       let count = (w * h).to_double()
       let i = (y * self.across + x) * 3
+      // Position the reduced pixel at the center of its actual footprint.
       let (r, g, b) = out.apply(
+        (self.crop.x + x * step).to_double() + w.to_double() * 0.5,
+        (self.crop.y + y * step).to_double() + h.to_double() * 0.5,
         self.sums[i] / count * gains[0],
         self.sums[i + 1] / count * gains[1],
         self.sums[i + 2] / count * gains[2],

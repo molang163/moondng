@@ -62,16 +62,6 @@ priv struct Vignette {
 }
 
 ///|
-// Opcode headers and payloads use network order, independent of TIFF order.
-fn Tiff::opcode_double(self : Tiff, pos : Int32) -> Double raise DngError {
-  let hi = self.word(pos).reinterpret_as_uint().to_uint64()
-  let lo = self.word(pos + 4).reinterpret_as_uint().to_uint64()
-  let v = ((hi << 32) | lo).reinterpret_as_double()
-  guard v.is_finite() else { raise Invalid("non-finite lens parameter") }
-  v
-}
-
-///|
 fn Tiff::gain_map(
   self : Tiff,
   pos : Int32,
@@ -90,10 +80,10 @@ fn Tiff::gain_map(
   let col_pitch = self.word(pos + 28)
   let rows = self.word(pos + 32)
   let cols = self.word(pos + 36)
-  let spacing_y = self.opcode_double(pos + 40)
-  let spacing_x = self.opcode_double(pos + 48)
-  let origin_y = self.opcode_double(pos + 56)
-  let origin_x = self.opcode_double(pos + 64)
+  let spacing_y = self.real64(pos + 40)
+  let spacing_x = self.real64(pos + 48)
+  let origin_y = self.real64(pos + 56)
+  let origin_x = self.real64(pos + 64)
   let channels = self.word(pos + 72)
   guard plane >= 0 &&
     planes > 0 &&
@@ -160,7 +150,7 @@ fn Tiff::vignette(
   guard n == 56 else { raise Invalid("invalid FixVignetteRadial size") }
   let k = FixedArray::make(5, 0.0)
   for i in 0..<5 {
-    let v = self.opcode_double(pos + 8 * i)
+    let v = self.real64(pos + 8 * i)
     guard v.abs() <= 1.0e6 else {
       raise Unsupported("extreme vignette coefficient")
     }
@@ -175,8 +165,8 @@ fn Tiff::optical_center(
   pos : Int32,
   active : Rect,
 ) -> OpticalCenter raise DngError {
-  let x = self.opcode_double(pos)
-  let y = self.opcode_double(pos + 8)
+  let x = self.real64(pos)
+  let y = self.real64(pos + 8)
   guard x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0 else {
     raise Invalid("invalid optical center")
   }

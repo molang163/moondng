@@ -109,7 +109,7 @@ class CliTest(unittest.TestCase):
     def test_errors_leave_no_output(self):
         for options in [("--stage", "no"), ("--bits", "12"), ("--exposure", "?"),
                         ("--algorithm", "bicubic"), ("--profile", "dual"),
-                        ("--hue-sat", "wrong"), ("--lens", "no"), ("--highlights", "maybe"),
+                        ("--profile-gain", "invalid"), ("--hue-sat", "wrong"), ("--lens", "no"), ("--highlights", "maybe"),
                         ("--tint", "green"), ("--temperature", "sun"), ("--orientation", "9"), ("--tone",), ("--unknown", "x")]:
             with self.subTest(options=options):
                 self.cli("develop", self.source, "bad.png", *options, status=2)

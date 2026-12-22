@@ -33,6 +33,18 @@ fn Tiff::word(self : Tiff, at : Int32) -> Int32 {
 }
 
 ///|
+// TIFF fields follow the file order. Opcode readers pass a big-endian
+// view because DNG opcode headers and payloads use network byte order.
+fn Tiff::real64(self : Tiff, pos : Int32) -> Double raise DngError {
+  let a = self.word(pos).reinterpret_as_uint().to_uint64()
+  let b = self.word(pos + 4).reinterpret_as_uint().to_uint64()
+  let bits = if self.le { (b << 32) | a } else { (a << 32) | b }
+  let v = bits.reinterpret_as_double()
+  guard v.is_finite() else { raise Invalid("non-finite DOUBLE parameter") }
+  v
+}
+
+///|
 priv struct Ifd {
   file : Tiff
   offset : Int32
