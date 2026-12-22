@@ -18,7 +18,7 @@ button,.brand,.local,.actions,.export,h2,.row,.toolbar,.viewbar,.zoom,nav,header
 button {justify-content:center;font-weight:520;transition:background .12s,border-color .12s}
 button.primary {background:var(--accent);color:var(--deep);font-weight:670;border-color:transparent}
 button.icon,nav button {padding:6px;background:none;border-color:transparent;color:var(--dim)}
-button:disabled,select:disabled,.slider:has(:disabled),.segments:has(:disabled),.switch:has(:disabled) {opacity:.45;cursor:default}
+button:disabled,select:disabled,.slider:has(:disabled),.segments:has(label:not([hidden]) input:disabled),.switch:has(:disabled) {opacity:.45;cursor:default}
 button:enabled:hover,select:enabled:hover {background:#353b44}
 button.primary:enabled:hover {background:#cfe6ff}
 button.icon:enabled:hover {color:white}

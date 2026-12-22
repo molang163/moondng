@@ -137,7 +137,7 @@ def check_warnings(page, folder):
     return path
 
 
-def exercise(page, cli, files, folder):
+def exercise(page, cli, files, folder, *, full=True):
     def control(name):
         return page.locator("#" + name)
 
@@ -160,7 +160,17 @@ def exercise(page, cli, files, folder):
             viewer = page.context.new_page()
             download = folder / "download.png"
             save.value.save_as(download)
-            viewer.goto(download.as_uri())
+            if full:
+                viewer.goto(download.as_uri())
+            else:
+                # WebKit treats a second file:// image as cross-origin when
+                # reading a canvas. Reopen the same download via a local picker.
+                viewer.set_content('<input type="file"><img>')
+                viewer.locator("input").set_input_files(download)
+                viewer.evaluate("""() => {
+                    const file = document.querySelector("input").files[0];
+                    document.querySelector("img").src = URL.createObjectURL(file);
+                }""")
             png_width, png_height, saved = display_samples(viewer.locator("img"))
             viewer.close()
             if (width, height) != (png_width, png_height) or not preview:
@@ -179,6 +189,22 @@ def exercise(page, cli, files, folder):
         control("surface").dispatch_event("pointermove", {"clientX": box["x"] + .02,
                                                         "clientY": box["y"] + .02})
         expect(control("point")).to_contain_text(expected)
+
+    if not full:
+        # No Chromium-only touch emulation. WebKit cannot read a File
+        # transferred directly from file:// to a Blob worker.
+        page.goto((BUILD / "moondng.html").as_uri())
+        for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
+            control("file").set_input_files(files[key])
+            ready()
+            expect(control("size")).to_have_text(size)
+            expect(page.locator(".stages")).to_have_css("opacity", "1")
+            control("compare").click()
+            control("ev").fill("0.5")
+            control("ev").dispatch_event("change")
+            ready()
+            export("png", files[key], "--exposure", "0.5")
+        return
 
     page.goto((BUILD / "moondng-example.html").as_uri())
     control("about").click()
@@ -358,6 +384,7 @@ def exercise(page, cli, files, folder):
     control("viewport").drop({"files": files["4264"]})
     ready()
     expect(control("size")).to_have_text("3024 × 4032")
+    expect(page.locator(".stages")).to_have_css("opacity", "1")
     expect(control("methods")).to_be_hidden()
     expect(control("highlights")).to_be_hidden()
     expect(control("profileGain")).to_be_checked()
@@ -518,27 +545,36 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--cli", required=True, type=Path)
-    parser.add_argument("--browser", help="Chromium or Chrome executable")
+    parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium",
+                        help="full Chromium suite or a shorter file and export test on other engines")
+    parser.add_argument("--browser", help="optional executable for the selected engine")
     args = parser.parse_args()
+    ids = ("2649", "4264")
+    if args.engine == "chromium":
+        ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
-             if s["id"] in ("3864", "5098", "2649", "7317", "7280", "5961", "4169", "4264", "6734")}
+             if s["id"] in ids}
     build = [sys.executable, ROOT / "tools/build_demo.py"]
     subprocess.run(build, check=True)
-    subprocess.run([*build, "--sample-cache", args.cache], check=True)
-    subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
-    executable = args.browser or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
+    full = args.engine == "chromium"
+    executable = args.browser
+    if full:
+        subprocess.run([*build, "--sample-cache", args.cache], check=True)
+        subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
+        executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
-        browser = p.chromium.launch(executable_path=executable)
+        browser = getattr(p, args.engine).launch(executable_path=executable)
         context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
         page = context.new_page()
         errors, remote = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("request", lambda r: remote.append(r.url) if r.url.startswith(("http:", "https:")) else None)
-        exercise(page, args.cli.resolve(), files, Path(folder))
+        exercise(page, args.cli.resolve(), files, Path(folder), full=full)
         browser.close()
         if errors or remote:
             raise ValueError(f"page errors {errors}, network requests {remote}")
-        print(f"Chromium {browser.version}: offline open, edit, probe, export and recovery passed")
+        scope = "open, edit, probe, export and recovery" if full else "open, edit and export"
+        print(f"{args.engine} {browser.version}: offline {scope} passed")
 
 
 if __name__ == "__main__":

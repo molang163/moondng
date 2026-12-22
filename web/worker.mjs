@@ -9,7 +9,7 @@ self.onmessage = async ({data}) => {
       const binary = Uint8Array.from(atob(wasmBase64), ch => ch.charCodeAt(0));
       const {instance} = await WebAssembly.instantiate(binary);
       engine = createEngine(instance.exports);
-      const bytes = new Uint8Array(await data.file.arrayBuffer());
+      const bytes = new Uint8Array(data.buffer);
       const start = performance.now();
       const meta = engine.load(bytes);
       postMessage({kind, meta, time: performance.now() - start});

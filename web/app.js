@@ -333,7 +333,7 @@ function closePhoto(error = "") {
   status(error, !!error);
 }
 
-function openPhoto(file) {
+async function openPhoto(file) {
   if (!file) return;
   closePhoto();
   if (file.size > 256 * 1024 * 1024) return status("文件超过浏览器版的 256 MiB 上限", true);
@@ -357,7 +357,14 @@ function openPhoto(file) {
   worker.onerror = () => {
     if (session === worker) closePhoto("显影线程意外停止，请重新打开原片。");
   };
-  worker.postMessage({kind: "load", file});
+  // WebKit cannot reliably read a File cloned into a Blob worker on file://.
+  // Transfer the bytes and ignore a late read after switching photographs.
+  try {
+    const buffer = await file.arrayBuffer();
+    if (session === worker) session.postMessage({kind: "load", buffer}, [buffer]);
+  } catch {
+    if (session === worker) closePhoto("无法读取本地文件，请重新选择原片。");
+  }
 }
 
 el("open").onclick = el("choose").onclick = () => el("file").click();
