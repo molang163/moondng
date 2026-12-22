@@ -63,6 +63,16 @@ jobs:
           python3 tools/quality.py --cache ~/.cache/moondng --fetch-only
       - name: Compare all stored and table-expanded samples and reject lossy JPEG
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Match a Canon frame stored as a strip and as 384 lossless JPEG tiles
+        run: |
+          out=$(mktemp -d)
+          for id in 1022 1024
+          do
+            "$CLI" raw ~/.cache/moondng/"$id.dng" "$out/$id.raw"
+            "$CLI" develop ~/.cache/moondng/"$id.dng" "$out/$id.ppm" --algorithm malvar --bits 16 --tone linear
+          done
+          cmp "$out/1022.raw" "$out/1024.raw"
+          cmp "$out/1022.ppm" "$out/1024.ppm"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
