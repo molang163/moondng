@@ -10,6 +10,9 @@ let help =
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
+  #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
+  #|  --tint N        White balance shift, -150 green to +150 magenta
+  #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
@@ -52,6 +55,9 @@ async fn develop(
     raise Usage("output filename must end in .ppm or .png")
   }
   let mut exposure = 0.0
+  let mut temperature : Double? = None
+  let mut tint = 0.0
+  let mut single = false
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
   let mut algorithm : @dng.Demosaicer = Bilinear
@@ -65,6 +71,22 @@ async fn develop(
           "--exposure" =>
             exposure = @string.parse_double(value) catch {
               _ => raise Usage("expected a number after --exposure")
+            }
+          "--temperature" =>
+            temperature = Some(
+              @string.parse_double(value) catch {
+                _ => raise Usage("expected a number after --temperature")
+              },
+            )
+          "--tint" =>
+            tint = @string.parse_double(value) catch {
+              _ => raise Usage("expected a number after --tint")
+            }
+          "--profile" =>
+            single = match value {
+              "auto" => false
+              "single" => true
+              _ => raise Usage("expected auto or single after --profile")
             }
           "--bits" =>
             bits = match value {
@@ -111,6 +133,9 @@ async fn develop(
   }
   let image = @dng.decode(read_input(path)).develop(
     exposure~,
+    temperature?,
+    tint~,
+    single~,
     stage~,
     algorithm~,
     tone~,

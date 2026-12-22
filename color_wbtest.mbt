@@ -77,6 +77,7 @@ test "ForwardMatrix uses the selected calibration and reference neutral" {
       profile1: first,
       profile2: Some(second),
     })
+    assert_false(t.dual)
     check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
     check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
       0.24447885093352, 0.19993076377585, 0.14980883448516,
@@ -108,4 +109,181 @@ test "invalid white balance and malformed matrices are reported" {
     (Ok(color_transform(missing_white)) catch { e => Err(e) })
     is Err(Unsupported(_)),
   )
+}
+
+///|
+/// The two non-diagonal calibrations deliberately differ as well as the
+/// color matrices. Blending the products would introduce cross-term errors.
+fn tungsten_profile() -> Profile {
+  {
+    illuminant: 17,
+    color: [0.55, 0.06, -0.03, 0.06, 0.88, 0.1, -0.03, 0.08, 0.80],
+    calibration: [0.95, -0.025, 0.01, 0.03, 1.03, 0.06, 0.015, 0.012, 1.02],
+    forward: [],
+  }
+}
+
+///|
+/// Reference obtained by solving on unbalanced RGB, with the uv tangent
+/// evaluated using complex-step differentiation of the rational functions.
+test "two illuminants solve the as-shot neutral in either profile order" {
+  let camera = color_fixture()
+  let d = camera.profile1
+  let a = tungsten_profile()
+  let w = 0.80187935193267
+  for (first, second, expected) in [(a, d, w), (d, a, 1.0 - w)] {
+    let info = { ..camera, profile1: first, profile2: Some(second), }
+    let t = color_transform(info)
+    assert_true(t.dual)
+    assert_true((t.profile2_weight - expected).abs() < 1.0e-10)
+    assert_true((t.temperature - 5188.44351734).abs() < 1.0e-6)
+    assert_true((t.tint + 18.9779565982).abs() < 1.0e-8)
+    check_rgb(t.gains, [1.6, 1.0, 1.0 / 1.0875])
+    check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
+      0.37765359574998, 0.15627397315708, 0.13441710781215,
+    ])
+    let old = color_transform(info, single=true)
+    assert_false(old.dual)
+    assert_eq(
+      old.profile2_weight,
+      if first.illuminant == 17 {
+        1.0
+      } else {
+        0.0
+      },
+    )
+    assert_eq(old.matrix, color_transform(camera).matrix)
+  }
+}
+
+///|
+test "manual white, xy and sensor neutral agree at the inverse-temperature midpoint" {
+  let camera = color_fixture()
+  let warm = {
+    ..tungsten_profile(),
+    forward: [0.60, 0.30, 0.0642, 0.32, 0.62, 0.06, 0.04, 0.12, 0.6649],
+  }
+  let daylight = {
+    ..camera.profile1,
+    forward: [0.436, 0.385, 0.1432, 0.222, 0.717, 0.061, 0.014, 0.097, 0.7139],
+  }
+  let info = {
+    ..camera,
+    profile1: warm,
+    profile2: Some(daylight),
+    neutral: [],
+  }
+  let k = 2.0 / (1.0 / 2856.0 + 1.0 / 6500.0)
+  let xy = [0.384679263646888, 0.387951942916766]
+  let neutral = [0.645163307370700, 1.005225854403925, 0.775213616449089]
+  for
+    t in [
+      color_transform(info, temperature=k, tint=12.0),
+      color_transform({ ..info, white_xy: xy, }),
+      color_transform({ ..info, neutral, }),
+    ] {
+    assert_true(t.dual)
+    assert_true((t.profile2_weight - 0.5).abs() < 1.0e-10)
+    assert_true((t.temperature - k).abs() < 1.0e-6)
+    assert_true((t.tint - 12.0).abs() < 1.0e-8)
+    check_rgb(t.gains, [1.558095203058935, 1.0, 1.296708201551489])
+    check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
+      0.23840264979641, 0.20063863935172, 0.21947905251433,
+    ])
+  }
+}
+
+///|
+test "tint is relative to the measured white when no temperature is supplied" {
+  let d65 = { ..color_fixture(), neutral: [], white_xy: [0.3127, 0.329], }
+  let shot = color_transform(d65)
+  assert_true((shot.temperature - 6506.99667306).abs() < 1.0e-6)
+  assert_true((shot.tint - 9.798480294).abs() < 1.0e-8)
+  let magenta = color_transform(d65, tint=20.0)
+  assert_eq(magenta.temperature, shot.temperature)
+  assert_eq(magenta.tint, shot.tint + 20.0)
+  check_rgb(magenta.gains, [1.69840805597407, 1.0, 0.90811135346795])
+  check_rgb(color_transform(d65, tint=-20.0).gains, [
+    1.64583243169553, 1.0, 0.83470498130750,
+  ])
+}
+
+///|
+test "clamping a usable pair differs from a missing, unknown or repeated illuminant" {
+  let camera = color_fixture()
+  let warm = tungsten_profile()
+  let pair = { ..camera, profile2: Some(warm), }
+  for (k, w) in [(1667.0, 1.0), (2856.0, 1.0), (6500.0, 0.0), (15000.0, 0.0)] {
+    let t = color_transform(pair, temperature=k)
+    assert_true(t.dual)
+    assert_eq(t.profile2_weight, w)
+  }
+  for
+    other in [
+      { ..warm, illuminant: 0, },
+      { ..warm, illuminant: 255, },
+      { ..warm, illuminant: 21, },
+      { ..warm, color: [], },
+    ] {
+    let t = color_transform({ ..camera, profile2: Some(other), })
+    assert_false(t.dual)
+    assert_eq(t.profile2_weight, 0.0)
+    assert_eq(t.matrix, color_transform(camera).matrix)
+  }
+}
+
+///|
+test "impossible whites, malformed second matrices and singular blends are errors" {
+  let camera = color_fixture()
+  for
+    (temperature, tint) in [
+      (1666.0, 0.0),
+      (15001.0, 0.0),
+      (5000.0, -151.0),
+      (5000.0, 151.0),
+      (2856.0, 150.0),
+      (0.0 / 0.0, 0.0),
+      (5000.0, 0.0 / 0.0),
+    ] {
+    assert_true(
+      (Ok(color_transform(camera, temperature~, tint~)) catch { e => Err(e) })
+      is Err(InvalidOption(_)),
+    )
+  }
+  let a = tungsten_profile()
+  let k = 2.0 / (1.0 / 2856.0 + 1.0 / 6500.0)
+  let opposing = camera.profile1.color.mapi((i, x) => if i < 3 { -x } else { x })
+  for
+    bad in [
+      { ..a, calibration: [1.0], },
+      { ..a, color: [1.0], },
+      { ..a, color: opposing, },
+    ] {
+    let info = { ..camera, profile2: Some(bad), }
+    assert_true(
+      (Ok(color_transform(info, temperature=k)) catch { e => Err(e) })
+      is Err(Invalid(_)),
+    )
+  }
+}
+
+///|
+test "a valid warm neutral can project outside XYZ under the initial daylight guess" {
+  let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  let warm = { ..tungsten_profile(), color: identity, calibration: identity, }
+  let daylight = {
+    ..warm,
+    illuminant: 21,
+    color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 1.0],
+  }
+  let camera = {
+    ..color_fixture(),
+    profile1: warm,
+    profile2: Some(daylight),
+    analog: [1.0, 1.0, 1.0],
+    neutral: [1.27421808, 1.0, 0.14526315],
+  }
+  let t = color_transform(camera)
+  assert_true((t.temperature - 2000.0).abs() < 0.001)
+  assert_eq(t.profile2_weight, 0.0)
 }

@@ -6,10 +6,18 @@
 /// Apply gains in RGB order to linear Bayer samples before demosaicing.
 /// Then multiply the balanced RGB column by the row-major 3x3 matrix to
 /// obtain linear sRGB (D65). Neither stage clips or applies exposure.
-#derive(Debug)
+/// temperature and tint describe the selected white, estimated for as-shot
+/// balance. profile2_weight refers to tag order, including when only one
+/// calibration is used. dual distinguishes interpolation (including its
+/// clamped endpoints) from single-calibration processing.
+#derive(Debug, ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
   matrix : Array[Double]
+  temperature : Double
+  tint : Double
+  profile2_weight : Double
+  dual : Bool
 }
 
 ///|
@@ -73,28 +81,30 @@ fn check_positive3(v : Array[Double], tag : String) -> Unit raise DngError {
 }
 
 ///|
-/// DNG 1.7.1, chapter 6. With a single fixed calibration there is no
-/// dependence of XYZtoCamera on the selected white point.
-fn camera_neutral(
-  camera : Camera,
-  xyz_to_camera : Array[Double],
-) -> Array[Double] raise DngError {
-  if !camera.neutral.is_empty() {
-    guard camera.white_xy.is_empty() else {
-      raise Invalid("AsShotNeutral and AsShotWhiteXY are mutually exclusive")
-    }
-    check_positive3(camera.neutral, "AsShotNeutral")
-    return camera.neutral
+fn check_profile(p : Profile) -> Unit raise DngError {
+  if p.color.is_empty() {
+    raise Unsupported("missing ColorMatrix")
   }
-  if camera.white_xy.is_empty() {
-    raise Unsupported("missing AsShotNeutral or AsShotWhiteXY")
+  ignore(checked_det3(p.color, "ColorMatrix"))
+  ignore(checked_det3(p.calibration, "CameraCalibration"))
+  if !p.forward.is_empty() {
+    ignore(checked_det3(p.forward, "ForwardMatrix"))
   }
-  guard camera.white_xy is [x, y] && x > 0.0 && y > 0.0 && x + y < 1.0 else {
-    raise Invalid("invalid AsShotWhiteXY chromaticity")
+}
+
+///|
+fn blend_matrix(
+  first : Array[Double],
+  second : Array[Double],
+  weight : Double,
+) -> Array[Double] {
+  if weight == 0.0 {
+    first
+  } else if weight == 1.0 {
+    second
+  } else {
+    first.mapi((i, x) => x + weight * (second[i] - x))
   }
-  let neutral = mul3(xyz_to_camera, [x / y, 1.0, (1.0 - x - y) / y])
-  check_positive3(neutral, "camera neutral from AsShotWhiteXY")
-  neutral
 }
 
 ///|
@@ -120,43 +130,91 @@ fn xyz_to_srgb(xyz : Array[Double]) -> Array[Double] raise DngError {
 }
 
 ///|
-/// Compute the as-shot transform using one calibration set, preferring
-/// daylight. Dual-illuminant interpolation is not applied. The green gain
-/// is one and neutral pixels retain their green value in all output channels.
-pub fn color_transform(camera : Camera) -> ColorTransform raise DngError {
-  let p = match camera.profile2 {
-    Some(other) if daylight_rank(other.illuminant) >
-      daylight_rank(camera.profile1.illuminant) => other
-    _ => camera.profile1
-  }
-  if p.color.is_empty() {
-    raise Unsupported("missing ColorMatrix")
-  }
+/// Use as-shot white balance unless a black-body temperature (1667–15000 K)
+/// is supplied. Tint (−150 to +150) shifts that white by tint / 3000 in
+/// CIE 1960 uv along the isotherm. Positive tint adds magenta to the image.
+/// A temperature/tint pair must yield a physical white for this camera.
+///
+/// By default, interpolate two complete calibrations in reciprocal kelvins
+/// (DNG 1.7.1 pp. 100–101). With single=true, unknown or identical color
+/// temperatures, or incomplete pairs, select one calibration, preferring D65.
+/// Gain is relative to green, so neutral pixels retain their green value.
+pub fn color_transform(
+  camera : Camera,
+  single~ : Bool = false,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+) -> ColorTransform raise DngError {
   check_positive3(camera.analog, "AnalogBalance")
-  guard p.calibration.length() == 9 else {
-    raise Invalid("CameraCalibration must be a 3x3 matrix")
+  let a = camera.profile1
+  let b = camera.profile2.unwrap_or(a)
+  let t1 = illuminant_temperature(a.illuminant)
+  let t2 = illuminant_temperature(b.illuminant)
+  let dual = !single &&
+    t1 > 0.0 &&
+    t2 > 0.0 &&
+    t1 != t2 &&
+    !a.color.is_empty() &&
+    !b.color.is_empty() &&
+    a.forward.is_empty() == b.forward.is_empty()
+  let prefer_second = !b.color.is_empty() &&
+    (
+      a.color.is_empty() ||
+      daylight_rank(b.illuminant) > daylight_rank(a.illuminant)
+    )
+  if dual || !prefer_second {
+    check_profile(a)
   }
-  let reference_to_camera = p.calibration.mapi((i, x) => {
-    x * camera.analog[i / 3]
+  if dual || prefer_second {
+    check_profile(b)
+  }
+  fn weight(k : Double) -> Double {
+    if dual {
+      ((1.0 / k - 1.0 / t1) / (1.0 / t2 - 1.0 / t1)).max(0.0).min(1.0)
+    } else if prefer_second {
+      1.0
+    } else {
+      0.0
+    }
+  }
+
+  fn reference_matrix(w : Double) -> Array[Double] {
+    blend_matrix(a.calibration, b.calibration, w).mapi((i, x) => {
+      x * camera.analog[i / 3]
+    })
+  }
+
+  let (temperature, tint, neutral) = white_balance(camera, temperature, tint, k => {
+    let w = weight(k)
+    mul3(reference_matrix(w), blend_matrix(a.color, b.color, w))
   })
+  let profile2_weight = weight(temperature)
   let camera_to_reference = inverse3(
-    reference_to_camera, "AnalogBalance * CameraCalibration",
+    reference_matrix(profile2_weight),
+    "AnalogBalance * CameraCalibration",
   )
-  let reference_to_xyz = inverse3(p.color, "ColorMatrix")
-  let neutral = camera_neutral(camera, mul3(reference_to_camera, p.color))
+  let reference_to_xyz = inverse3(
+    blend_matrix(a.color, b.color, profile2_weight),
+    "ColorMatrix",
+  )
+  let forward = blend_matrix(a.forward, b.forward, profile2_weight)
   let gains = neutral.map(x => neutral[1] / x)
   check_positive3(gains, "white balance gains")
   // DNG's camera-to-XYZ transform expects unbalanced pixels. Divide its
   // columns by the sensor gains so demosaiced RGB is balanced only once.
   let reference = camera_to_reference.mapi((i, x) => x / gains[i % 3])
-  let xyz = if p.forward.is_empty() {
+  let xyz = if forward.is_empty() {
     mul3(reference_to_xyz, reference)
   } else {
-    ignore(checked_det3(p.forward, "ForwardMatrix"))
+    ignore(checked_det3(forward, "ForwardMatrix"))
     let ref_white = mul3(reference, [1.0, 1.0, 1.0])
     check_positive3(ref_white, "reference camera neutral")
     let balanced = reference.mapi((i, x) => x / ref_white[i / 3])
-    mul3(p.forward, balanced)
+    mul3(forward, balanced)
   }
-  { gains, matrix: xyz_to_srgb(xyz), }
+  let matrix = xyz_to_srgb(xyz)
+  guard matrix.all(x => x.is_finite()) else {
+    raise Invalid("non-finite sRGB matrix")
+  }
+  { gains, matrix, temperature, tint, profile2_weight, dual, }
 }

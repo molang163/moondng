@@ -65,9 +65,20 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_color_controls(self):
+        self.cli("develop", self.source, "as-shot.ppm")
+        self.cli("develop", self.source, "daylight.ppm", "--temperature", "5500",
+                 "--profile", "single", "--tint", "-10", "--algorithm", "malvar")
+        self.assertNotEqual((self.folder / "as-shot.ppm").read_bytes(),
+                            (self.folder / "daylight.ppm").read_bytes())
+        for option, value in [("--temperature", "1200"), ("--tint", "151")]:
+            self.cli("develop", self.source, "bad.ppm", option, value, status=1)
+            self.assertFalse((self.folder / "bad.ppm").exists())
+
     def test_errors_leave_no_output(self):
         for options in [("--stage", "no"), ("--bits", "12"), ("--exposure", "?"),
-                        ("--orientation", "9"), ("--tone",), ("--unknown", "x")]:
+                        ("--algorithm", "bicubic"), ("--profile", "dual"),
+                        ("--tint", "green"), ("--temperature", "sun"), ("--orientation", "9"), ("--tone",), ("--unknown", "x")]:
             with self.subTest(options=options):
                 self.cli("develop", self.source, "bad.png", *options, status=2)
         self.source.write_bytes(fixture()[:-1])

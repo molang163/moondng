@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub fn color_transform(Camera) -> ColorTransform raise DngError
+pub fn color_transform(Camera, single? : Bool, temperature? : Double, tint? : Double) -> ColorTransform raise DngError
 
 pub fn decode(Bytes) -> RawImage raise DngError
 
@@ -44,10 +44,14 @@ pub(all) struct Camera {
   baseline_ev : Double
 }
 
-#derive(@debug.Debug)
+#derive(@debug.Debug, @json.ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
   matrix : Array[Double]
+  temperature : Double
+  tint : Double
+  profile2_weight : Double
+  dual : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -122,7 +126,7 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
 }
-pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, temperature? : Double, tint? : Double, single? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::to_le_bytes(Self) -> Bytes
 

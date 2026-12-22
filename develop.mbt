@@ -134,10 +134,15 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 /// Render a cropped, oriented RGB image. Exposure is measured in stops
 /// relative to the camera baseline. Use tone=Linear and bits=16 to inspect
 /// the linear intermediate stages without an sRGB transfer curve.
+/// Balanced and SRGB use color_transform with the supplied temperature,
+/// tint and profile selection. Omit temperature for as-shot white balance.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  single~ : Bool = false,
   stage~ : Stage = SRGB,
   algorithm~ : Demosaicer = Bilinear,
   tone~ : Tone = Natural,
@@ -156,7 +161,8 @@ pub fn RawImage::develop(
     raise InvalidOption("orientation must be between 1 and 8")
   }
   let transform = match stage {
-    Balanced | SRGB => Some(color_transform(meta.camera))
+    Balanced | SRGB =>
+      Some(color_transform(meta.camera, single~, temperature?, tint~))
     _ => None
   }
   let plane = match transform {
