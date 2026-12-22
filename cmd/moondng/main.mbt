@@ -13,6 +13,7 @@ let help =
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
+  #|  --algorithm NAME  bilinear (default) or malvar
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
@@ -53,6 +54,7 @@ async fn develop(
   let mut exposure = 0.0
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
+  let mut algorithm : @dng.Demosaicer = Bilinear
   let mut bits = 8
   let mut orientation : Int32? = None
   for args = options {
@@ -87,6 +89,12 @@ async fn develop(
               "srgb" => SRGB
               _ => raise Usage("unknown stage '\{value}'")
             }
+          "--algorithm" =>
+            algorithm = match value {
+              "bilinear" => Bilinear
+              "malvar" => Malvar
+              _ => raise Usage("unknown demosaicing algorithm '\{value}'")
+            }
           "--tone" =>
             tone = match value {
               "natural" => Natural
@@ -104,6 +112,7 @@ async fn develop(
   let image = @dng.decode(read_input(path)).develop(
     exposure~,
     stage~,
+    algorithm~,
     tone~,
     bits~,
     orientation?,

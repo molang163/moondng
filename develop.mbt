@@ -139,6 +139,7 @@ pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
   stage~ : Stage = SRGB,
+  algorithm~ : Demosaicer = Bilinear,
   tone~ : Tone = Natural,
   bits~ : Int32 = 8,
   orientation? : Int32,
@@ -184,6 +185,8 @@ pub fn RawImage::develop(
       let (r, g, b) = if stage == Sensor {
         let v = plane.values[source_y * plane.width + source_x]
         (v, v, v)
+      } else if algorithm == Malvar {
+        plane.mhc(source_x, source_y)
       } else {
         plane.interpolate(source_x, source_y)
       }

@@ -50,6 +50,12 @@ pub struct ColorTransform {
   matrix : Array[Double]
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum Demosaicer {
+  Bilinear
+  Malvar
+}
+
 pub struct Image {
   width : Int32
   height : Int32
@@ -99,6 +105,7 @@ pub struct Mosaic {
   values : FixedArray[Double]
 }
 pub fn Mosaic::bilinear(Self, Int32, Int32) -> (Double, Double, Double)?
+pub fn Mosaic::malvar(Self, Int32, Int32) -> (Double, Double, Double)?
 
 #derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
@@ -112,7 +119,7 @@ pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
 }
-pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::to_le_bytes(Self) -> Bytes
 
