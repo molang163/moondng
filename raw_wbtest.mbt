@@ -1,3 +1,7 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
 ///|
 test "strip order, unsigned samples above 32767, partial last strip and raw export" {
   let expected : Array[UInt16] = [
@@ -21,6 +25,128 @@ test "strip order, unsigned samples above 32767, partial last strip and raw expo
       assert_eq(raw.samples[i], v)
       let actual = exported[2 * i].to_int() + 256 * exported[2 * i + 1].to_int()
       assert_eq(actual, v.to_int())
+    }
+  }
+}
+
+///|
+test "8 to 15 bit rows start at byte boundaries in either TIFF byte order" {
+  // Interpret the same bit string as five samples at each precision.
+  let row = b"\xab\xcd\xef\x01\x23\x45\x67\x89\xab\xff"
+  let expected = [
+    [171, 205, 239, 1, 35],
+    [343, 311, 376, 18, 104],
+    [687, 222, 960, 291, 277],
+    [1374, 891, 1538, 564, 691],
+    [2748, 3567, 18, 837, 1656],
+    [5497, 6076, 145, 5206, 3859],
+    [10995, 7920, 1165, 1383, 8810],
+    [21990, 31680, 9320, 22136, 19807],
+  ]
+  for be in [false, true] {
+    for bits in 8..<=15 {
+      let stride = (bits * 5 + 7) / 8
+      let data = container_fixture(be~, extra={
+        256: (4, [5]),
+        258: (3, [bits]),
+        279: (3, [3 * stride, 2 * stride]),
+        50829: (3, [1, 1, 5, 5]),
+      }).to_array()
+      for y in 0..<5 {
+        let start = if y < 3 {
+          664 + y * stride
+        } else {
+          640 + (y - 3) * stride
+        }
+        for i in 0..<stride {
+          data[start + i] = row[i]
+        }
+      }
+      let raw = decode(Bytes::from_array(data))
+      assert_eq(raw.meta.white, ((1 << bits) - 1).to_double())
+      for i in 0..<25 {
+        assert_eq(raw.samples[i].to_int(), expected[bits - 8][i % 5])
+      }
+    }
+  }
+}
+
+///|
+test "out-of-order packed tiles discard padding on both axes" {
+  for be in [false, true] {
+    let data = tile_fixture(be~).to_array()
+    for i, offset in [672, 640, 688, 656] {
+      for row in 0..<3 {
+        let first = 100 * (i / 2 * 3 + row) + i % 2 * 3
+        let v = (first << 22) | ((first + 1) << 12) | ((first + 2) << 2) | 3
+        for b in 0..<4 {
+          data[offset + 4 * row + b] = (v >> (24 - 8 * b)).to_byte()
+        }
+      }
+    }
+    let raw = decode(Bytes::from_array(data))
+    assert_eq(raw.meta.strip_count, 0)
+    assert_eq(raw.meta.rows_per_strip, 0)
+    assert_eq(raw.meta.tile_width, 3)
+    assert_eq(raw.meta.tile_height, 3)
+    assert_eq(raw.meta.tile_count, 4)
+    assert_eq(raw.samples.length(), 25)
+    for i in 0..<25 {
+      assert_eq(raw.samples[i].to_int(), i / 5 * 100 + i % 5)
+    }
+  }
+}
+
+///|
+test "single packed strip tolerates a short trailer but not row padding" {
+  fn fixture(count : Int32) -> Bytes {
+    container_fixture(omit=[278], extra={
+      258: (3, [12]),
+      273: (4, [640]),
+      279: (4, [count]),
+    })
+  }
+  let data = fixture(48).to_array()
+  data[684] = 0xff
+  data[685] = 0xaa
+  let raw = decode(Bytes::from_array(data))
+  assert_eq(raw.samples.length(), 30)
+  assert_eq(raw.samples[29].to_int(), 255)
+  for n in [44, 50, 54] {
+    assert_true(container_error(fixture(n)) is Invalid(_))
+  }
+}
+
+///|
+test "lossless JPEG decodes a short last strip and a padded last tile" {
+  // One Huffman code (0) for category 1 followed by a positive delta bit.
+  // Predictor 1 gives a diagonal ramp starting at 513 in every block.
+  let prefix = b"\xff\xd8\xff\xc4\x00\x14\x00\x01" +
+    Bytes::make(15, 0) +
+    b"\x01\xff\xc3\x00\x0b\x0a\x00"
+  let scan = b"\x00\x06\x01\x01\x11\x00\xff\xda\x00\x08\x01\x01\x00\x01\x00\x00"
+  let full = prefix + b"\x03" + scan + b"\x55\x55\x55\x55\x5f\xff\xd9"
+  let short = prefix + b"\x02" + scan + b"\x55\x55\x55\xff\xd9"
+  for tiled in [false, true] {
+    let last = if tiled { full } else { short }
+    let offsets = [700, 700 + full.length()]
+    let counts = [full.length(), last.length()]
+    let extra = { 258: (3, [10]), 259: (3, [7]) }
+    if tiled {
+      extra[322] = (4, [6])
+      extra[323] = (4, [3])
+      extra[324] = (4, offsets)
+      extra[325] = (4, counts)
+    } else {
+      extra[273] = (4, offsets)
+      extra[278] = (4, [3])
+      extra[279] = (4, counts)
+    }
+    let header = container_fixture(omit=[273, 278, 279], extra~)
+    let raw = decode(header + full + last)
+    assert_eq(raw.samples.length(), 30)
+    for i in 0..<30 {
+      assert_eq(raw.samples[i].to_int(), 513 + i % 6 + i / 6 % 3)
     }
   }
 }

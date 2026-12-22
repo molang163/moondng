@@ -89,6 +89,9 @@ pub struct Metadata {
   compression : Int32
   rows_per_strip : Int32
   strip_count : Int32
+  tile_width : Int32
+  tile_height : Int32
+  tile_count : Int32
   bayer : Bayer
   black : Array[Double]
   white : Double

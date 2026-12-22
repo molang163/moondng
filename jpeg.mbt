@@ -1,0 +1,413 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Lossless Huffman JPEG (ITU-T T.81, Annexes B, C and H). A strip or tile
+// owns all its tables. The input view cannot spill into the next segment.
+priv struct Sof3 {
+  data : BytesView
+  mut pos : Int32
+  mut cache : Int32
+  mut remaining : Int32
+  samples : Int32
+  mut precision : Int32
+  mut columns : Int32
+  ids : Array[Int32]
+  tables : FixedArray[JpegHuffman?]
+  mut restart : Int32
+  mut scanned : Int32
+}
+
+///|
+priv struct JpegHuffman {
+  limit : FixedArray[Int32]
+  base : FixedArray[Int32]
+  symbols : BytesView
+}
+
+///|
+priv struct JpegScan {
+  components : Array[(Int32, JpegHuffman)]
+  predictor : Int32
+  point : Int32
+}
+
+///|
+fn Sof3::open(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+  width : Int32,
+  height : Int32,
+  bits : Int32,
+) -> Sof3 raise DngError {
+  guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
+    raise Invalid("JPEG segment outside file or too short")
+  }
+  let block = data[offset:offset + count]
+  guard block.has_prefix(b"\xff\xd8") && block.has_suffix(b"\xff\xd9") else {
+    raise Invalid("missing JPEG SOI or EOI")
+  }
+  guard width > 0 && height > 0 && width <= 100_000_000 / height else {
+    raise Invalid("invalid JPEG segment dimensions")
+  }
+  {
+    data: block,
+    pos: 2,
+    cache: 0,
+    remaining: 0,
+    samples: width * height,
+    precision: bits,
+    columns: 0,
+    ids: [],
+    tables: FixedArray::make(4, None),
+    restart: 0,
+    scanned: 0,
+  }
+}
+
+///|
+fn Sof3::byte(self : Sof3) -> Int32 raise DngError {
+  guard self.pos < self.data.length() else { raise Invalid("truncated JPEG") }
+  let b = self.data[self.pos]
+  self.pos += 1
+  b.to_int()
+}
+
+///|
+fn Sof3::marker(self : Sof3) -> Int32 raise DngError {
+  let mask = (1 << self.remaining) - 1
+  // T.81 E.1.4 uses ones. Some camera encoders instead zero-fill
+  // the remaining bits in the last byte of an entropy segment.
+  let padding = self.cache & mask
+  guard padding == mask || padding == 0 else {
+    raise Invalid("invalid JPEG entropy padding")
+  }
+  self.remaining = 0
+  guard self.byte() == 0xff else { raise Invalid("expected JPEG marker") }
+  let mut code = self.byte()
+  while code == 0xff {
+    code = self.byte()
+  }
+  code
+}
+
+///|
+fn Sof3::segment(self : Sof3) -> BytesView raise DngError {
+  let hi = self.byte()
+  let n = (hi << 8) + self.byte() - 2
+  let start = self.pos
+  // The terminating EOI cannot double as a marker payload.
+  guard n >= 0 && n <= self.data.length() - start - 2 else {
+    raise Invalid("invalid JPEG marker length")
+  }
+  self.pos += n
+  self.data[start:self.pos]
+}
+
+///|
+fn Sof3::frame(self : Sof3, p : BytesView) -> Unit raise DngError {
+  guard self.ids.is_empty() && p.length() >= 6 else {
+    raise Invalid("duplicate or truncated JPEG frame")
+  }
+  let precision = p[0].to_int()
+  let rows = (p[1].to_int() << 8) | p[2].to_int()
+  let columns = (p[3].to_int() << 8) | p[4].to_int()
+  let n = p[5].to_int()
+  guard n > 0 && p.length() == 6 + 3 * n && rows > 0 && columns > 0 else {
+    raise Invalid("invalid JPEG frame dimensions or component count")
+  }
+  guard n <= 4 else { raise Unsupported("more than four JPEG components") }
+  // Some cameras declare a wider TIFF container than the JPEG precision.
+  // Predict in the actual JPEG domain, with no scaling to the container.
+  guard precision >= 2 && precision <= 16 && precision <= self.precision else {
+    raise Invalid("invalid JPEG precision for BitsPerSample")
+  }
+  // DNG 1.7.1, Compression: the JPEG raster may regroup adjacent samples.
+  // Compare the total without multiplying unchecked 16-bit dimensions.
+  let stride = columns * n
+  guard self.samples / stride == rows && self.samples % stride == 0 else {
+    raise Invalid("JPEG sample count does not match strip or tile")
+  }
+  self.columns = columns
+  self.precision = precision
+  for i in 0..<n {
+    let k = 6 + 3 * i
+    let id = p[k].to_int()
+    guard !self.ids.contains(id) else {
+      raise Invalid("duplicate JPEG component")
+    }
+    guard p[k + 1] == 0x11 else {
+      raise Unsupported("JPEG component sampling factors")
+    }
+    // SOF3 never dequantizes. Some cameras fill this unused selector
+    // with a table index instead of zero.
+    guard p[k + 2] <= 3 else { raise Invalid("invalid JPEG table selector") }
+    self.ids.push(id)
+  }
+}
+
+///|
+// For a code length k the canonical codes are consecutive, starting at
+// twice the preceding limit. Subtract base[k] to index the symbol list.
+fn Sof3::huffman(self : Sof3, p : BytesView) -> Unit raise DngError {
+  guard !p.is_empty() else { raise Invalid("empty JPEG DHT") }
+  let mut start = 0
+  while start < p.length() {
+    guard p.length() - start >= 17 else { raise Invalid("truncated JPEG DHT") }
+    let id = p[start].to_int()
+    if id >= 0x10 && id <= 0x13 {
+      raise Unsupported("JPEG AC table, expected lossless Huffman JPEG (SOF3)")
+    }
+    guard id < 4 else {
+      raise Invalid("invalid lossless JPEG Huffman table ID")
+    }
+    let limit = FixedArray::make(17, 0)
+    let base = FixedArray::make(17, 0)
+    let mut count = 0
+    for k in 1..<=16 {
+      let n = p[start + k].to_int()
+      let first = 2 * limit[k - 1]
+      limit[k] = first + n
+      base[k] = first - count
+      count += n
+      // Some encoders include the final all-ones code in the DHT.
+      guard limit[k] <= 1 << k else {
+        raise Invalid("oversubscribed JPEG Huffman table")
+      }
+    }
+    start += 17
+    guard count > 0 && count <= 256 && count <= p.length() - start else {
+      raise Invalid("invalid JPEG Huffman symbol count")
+    }
+    let symbols = p[start:start + count]
+    for category in symbols {
+      guard category <= 16 else {
+        raise Invalid("invalid lossless JPEG difference category")
+      }
+    }
+    self.tables[id] = Some({ limit, base, symbols, })
+    start += count
+  }
+}
+
+///|
+fn Sof3::scan(self : Sof3) -> JpegScan raise DngError {
+  while true {
+    match self.marker() {
+      0xc3 => self.frame(self.segment())
+      0xc4 => self.huffman(self.segment())
+      0xdd => {
+        let p = self.segment()
+        guard p.length() == 2 else { raise Invalid("invalid JPEG DRI length") }
+        self.restart = (p[0].to_int() << 8) | p[1].to_int()
+      }
+      0xda => break
+      0xdb | 0xe0..<=0xef | 0xfe => ignore(self.segment()) // DQT, APPn, COM
+      0xc0..<=0xcf => raise Unsupported("expected lossless Huffman JPEG (SOF3)")
+      _ => raise Invalid("unexpected JPEG marker before SOS")
+    }
+  }
+  let p = self.segment()
+  guard !self.ids.is_empty() && !p.is_empty() else {
+    raise Invalid("missing JPEG frame or scan header")
+  }
+  let n = p[0].to_int()
+  guard n > 0 && n <= self.ids.length() && p.length() == 4 + 2 * n else {
+    raise Invalid("invalid JPEG scan component count")
+  }
+  // Even a constant image takes at least one Huffman bit per sample.
+  // Check the entire output size before allocating it at the first SOS.
+  let count = if self.scanned == 0 {
+    self.samples
+  } else {
+    self.samples / self.ids.length() * n
+  }
+  guard self.data.length() - self.pos - 2 >= (count + 7) / 8 else {
+    raise Invalid("truncated JPEG scan")
+  }
+  let components = []
+  let mut prev = -1
+  for i in 0..<n {
+    let id = p[1 + 2 * i].to_int()
+    guard self.ids.search(id) is Some(index) &&
+      index > prev &&
+      (self.scanned & (1 << index)) == 0 else {
+      raise Invalid("invalid JPEG scan component or order")
+    }
+    prev = index
+    self.scanned = self.scanned | (1 << index)
+    let selector = p[2 + 2 * i].to_int()
+    guard selector <= 0x30 &&
+      (selector & 15) == 0 &&
+      self.tables[selector >> 4] is Some(table) else {
+      raise Invalid("invalid or missing JPEG Huffman table")
+    }
+    components.push((index, table))
+  }
+  let predictor = p[1 + 2 * n].to_int()
+  let point = p[3 + 2 * n].to_int()
+  guard predictor >= 1 &&
+    predictor <= 7 &&
+    p[2 + 2 * n] == 0 &&
+    point < self.precision else {
+    raise Invalid("invalid JPEG predictor or point transform")
+  }
+  guard self.restart % self.columns == 0 else {
+    raise Invalid("lossless JPEG restart interval must span whole rows")
+  }
+  { components, predictor, point, }
+}
+
+///|
+// Read up to 16 bits MSB first. No read-ahead across a restart or EOI.
+fn Sof3::bits(self : Sof3, n : Int32) -> Int32 raise DngError {
+  while self.remaining < n {
+    let b = self.byte()
+    guard b != 0xff || self.byte() == 0 else {
+      raise Invalid("unexpected marker in JPEG entropy data")
+    }
+    self.cache = (self.cache << 8) | b
+    self.remaining += 8
+  }
+  self.remaining -= n
+  (self.cache >> self.remaining) & ((1 << n) - 1)
+}
+
+///|
+fn Sof3::difference(
+  self : Sof3,
+  table : JpegHuffman,
+  legacy : Bool,
+) -> Int32 raise DngError {
+  let mut code = 0
+  for k in 1..<=16 {
+    code = (code << 1) | self.bits(1)
+    if code >= table.limit[k] {
+      continue
+    }
+    let n = table.symbols[code - table.base[k]].to_int()
+    if n == 0 {
+      return 0
+    }
+    if n == 16 {
+      // T.81 H.1.2.2 uses no magnitude bits. DNG 1.0 writers instead
+      // encoded -32768 in the ordinary form (DNG Appendix A, issue 2).
+      guard !legacy || self.bits(16) == 0x7fff else {
+        raise Invalid("invalid legacy JPEG category 16 value")
+      }
+      return -32768
+    }
+    let v = self.bits(n)
+    return if v < 1 << (n - 1) { v + 1 - (1 << n) } else { v }
+  }
+  raise Invalid("unknown JPEG Huffman code")
+}
+
+///|
+fn Sof3::decode_scan(
+  self : Sof3,
+  scan : JpegScan,
+  out : FixedArray[UInt16],
+  legacy : Bool,
+) -> Unit raise DngError {
+  let step = self.ids.length()
+  let stride = self.columns * step
+  let rows = self.samples / stride
+  let restart_rows = self.restart / self.columns
+  let pt = scan.point
+  let initial = 1 << (self.precision - pt - 1)
+  let mut rst = 0
+  for y in 0..<rows {
+    let first = y == 0 || (restart_rows > 0 && y % restart_rows == 0)
+    if first && y != 0 {
+      guard self.marker() == 0xd0 + rst else {
+        raise Invalid("missing or out-of-sequence JPEG restart")
+      }
+      rst = (rst + 1) & 7
+    }
+    for x in 0..<self.columns {
+      let pos = y * stride + x * step
+      for (channel, table) in scan.components {
+        let i = pos + channel
+        let prediction = if x == 0 {
+          if first {
+            initial
+          } else {
+            out[i - stride].to_int() >> pt
+          }
+        } else {
+          let a = out[i - step].to_int() >> pt
+          if first || scan.predictor == 1 {
+            a
+          } else {
+            let b = out[i - stride].to_int() >> pt
+            let c = out[i - stride - step].to_int() >> pt
+            match scan.predictor {
+              2 => b
+              3 => c
+              4 => a + b - c
+              5 => a + ((b - c) >> 1)
+              6 => b + ((a - c) >> 1)
+              _ => (a + b) >> 1
+            }
+          }
+        }
+        // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
+        let v = (prediction + self.difference(table, legacy)) & 0xffff
+        guard v < initial * 2 else {
+          raise Invalid("JPEG sample exceeds precision")
+        }
+        out[i] = (v << pt).to_uint16()
+      }
+    }
+  }
+}
+
+///|
+// Inspect only the first scan header and segment boundaries. Full entropy
+// and any subsequent scans are validated when decoding the sensor plane.
+fn check_sof3(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+  width : Int32,
+  height : Int32,
+  bits : Int32,
+) -> Unit raise DngError {
+  ignore(Sof3::open(data, offset, count, width, height, bits).scan())
+}
+
+///|
+fn decode_sof3(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+  width : Int32,
+  height : Int32,
+  bits : Int32,
+  legacy : Bool,
+) -> FixedArray[UInt16] raise DngError {
+  let jpeg = Sof3::open(data, offset, count, width, height, bits)
+  let mut scan = jpeg.scan()
+  let out : FixedArray[UInt16] = FixedArray::make(jpeg.samples, 0)
+  while true {
+    jpeg.decode_scan(scan, out, legacy)
+    if jpeg.scanned == (1 << jpeg.ids.length()) - 1 {
+      break
+    }
+    scan = jpeg.scan()
+  }
+  // Some older writers append one stuffed fill byte even if the
+  // entropy data already ended on a byte boundary.
+  if legacy &&
+    jpeg.remaining == 0 &&
+    jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00") {
+    jpeg.pos += 2
+  }
+  guard jpeg.marker() == 0xd9 && jpeg.pos == jpeg.data.length() else {
+    raise Invalid("expected JPEG EOI at end of strip or tile")
+  }
+  out
+}

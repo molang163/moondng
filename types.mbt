@@ -47,6 +47,8 @@ pub(all) struct Camera {
 ///|
 /// Sensor geometry and camera metadata. Black values are expanded to 2x2,
 /// in row-major order relative to the active area. Crop is absolute.
+/// Strip fields are zero for tiles, tile fields are zero for strips.
+/// Tile dimensions include padding at the right and bottom edges.
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -60,6 +62,9 @@ pub struct Metadata {
   compression : Int32
   rows_per_strip : Int32
   strip_count : Int32
+  tile_width : Int32
+  tile_height : Int32
+  tile_count : Int32
   bayer : Bayer
   black : Array[Double]
   white : Double
@@ -70,8 +75,18 @@ pub struct Metadata {
 }
 
 ///|
-priv struct Parsed {
-  meta : Metadata
+priv struct Storage {
+  tiled : Bool
+  width : Int32
+  height : Int32
+  across : Int32
   offsets : Array[Int32]
   counts : Array[Int32]
+}
+
+///|
+priv struct Parsed {
+  meta : Metadata
+  layout : Storage
+  legacy : Bool
 }

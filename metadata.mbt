@@ -3,7 +3,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::version(self : Ifd) -> String raise DngError {
+fn Ifd::version(self : Ifd) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
     self.ints(50707, 4, types=[1])
@@ -14,7 +14,8 @@ fn Ifd::version(self : Ifd) -> String raise DngError {
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
-  "\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}"
+  // DNG 1.0 used a different convention for lossless JPEG category 16.
+  ("\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}", v[1] == 0)
 }
 
 ///|
@@ -38,7 +39,10 @@ fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
 }
 
 ///|
-fn Ifd::levels(self : Ifd) -> (Array[Double], Double) raise DngError {
+fn Ifd::levels(
+  self : Ifd,
+  bits : Int32,
+) -> (Array[Double], Double) raise DngError {
   if self.entries.contains(50712) {
     raise Unsupported("LinearizationTable")
   }
@@ -62,12 +66,28 @@ fn Ifd::levels(self : Ifd) -> (Array[Double], Double) raise DngError {
     [3, 4, 5],
     default=Array::make(rows * cols, 0.0),
   )
-  let white = self.numbers(50717, 1, [3, 4], default=[65535.0])[0]
+  let white = self.numbers(50717, 1, [3, 4], default=[
+      ((1 << bits) - 1).to_double(),
+    ])[0]
   guard white <= 65535.0 && base.all(v => v < white) else {
     raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
   }
   let black = Array::makei(4, i => base[i / 2 % rows * cols + i % cols])
   (black, white)
+}
+
+///|
+fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
+  if !self.entries.contains(50719) {
+    return [0.0, 0.0]
+  }
+  // Some cameras write a zero-filled RATIONAL pair for the default origin.
+  // Only this whole-field sentinel is accepted, not individual zero denominators.
+  let (kind, _, pos) = self.field(50719, [3, 4, 5], count=2)
+  if kind == 5 && self.file.data[pos:pos + 16].iter().all(b => b == 0) {
+    return [0.0, 0.0]
+  }
+  self.numbers(50719, 2, [3, 4, 5])
 }
 
 ///|
@@ -95,7 +115,7 @@ fn Ifd::geometry(
     active.height > 0 else {
     raise Invalid("invalid ActiveArea")
   }
-  let origin = self.numbers(50719, 2, [3, 4, 5], default=[0.0, 0.0])
+  let origin = self.crop_origin()
   let size = self.numbers(50720, 2, [3, 4, 5], default=[
     active.width.to_double(),
     active.height.to_double(),
@@ -212,12 +232,34 @@ fn Ifd::check_opcodes(self : Ifd) -> Unit raise DngError {
 }
 
 ///|
-fn Ifd::strips(
+// A short final strip ends at the image boundary. TIFF tiles always
+// include padding out to their full dimensions, even when compressed.
+fn Storage::stored_rows(
+  self : Storage,
+  i : Int32,
+  image_height : Int32,
+) -> Int32 {
+  if self.tiled {
+    self.height
+  } else {
+    self.height.min(image_height - i * self.height)
+  }
+}
+
+///|
+fn Storage::row_bytes(self : Storage, bits : Int32) -> Int32 {
+  (self.width * bits + 7) / 8
+}
+
+///|
+fn Ifd::layout(
   self : Ifd,
   width : Int32,
   height : Int32,
+  bits : Int32,
+  compression : Int32,
   tables : Array[(Int32, Int32)],
-) -> (Int32, Array[Int32], Array[Int32]) raise DngError {
+) -> Storage raise DngError {
   guard self.scalar(50975, default=1) == 1 else {
     raise Unsupported("non-unit RowInterleaveFactor")
   }
@@ -227,13 +269,35 @@ fn Ifd::strips(
   if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
     raise Unsupported("non-unit SubTileBlockSize")
   }
-  // TIFF's missing RowsPerStrip default is UINT32_MAX, i.e. a single strip.
-  let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
-  let rows = r.min(height.to_double()).to_int()
-  guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
-  let n = 1 + (height - 1) / rows
-  let offsets = self.ints(273, n)
-  let counts = self.ints(279, n)
+  let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
+  let (w, h) = if tiled {
+    guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
+      raise Invalid("mixed TIFF strip and tile tags")
+    }
+    let w = self.scalar(322)
+    let h = self.scalar(323)
+    guard w > 0 && h > 0 else { raise Invalid("zero tile dimension") }
+    // A single padded tile can be larger than the whole sensor.
+    guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
+      raise Unsupported("tile too large: \{w}x\{h}")
+    }
+    (w, h)
+  } else {
+    // Missing RowsPerStrip or UINT32_MAX means a single strip.
+    let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
+    let rows = r.min(height.to_double()).to_int()
+    guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
+    (width, rows)
+  }
+  // The number of blocks cannot exceed the validated sensor sample count.
+  let across = 1 + (width - 1) / w
+  let n = across * (1 + (height - 1) / h)
+  guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
+  let offsets = self.ints(if tiled { 324 } else { 273 }, n)
+  let counts = self.ints(if tiled { 325 } else { 279 }, n)
+  let layout = Storage::{ tiled, width: w, height: h, across, offsets, counts, }
+  let kind = if tiled { "tile" } else { "strip" }
+  let stride = layout.row_bytes(bits)
   // Preserve scan order for decoding, even when stored out of order.
   let physical = Array::makei(n, i => i)
   if !offsets.is_sorted() {
@@ -242,22 +306,29 @@ fn Ifd::strips(
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
-    let expected = width * 2 * rows.min(height - i * rows)
-    guard counts[i] == expected else {
-      raise Invalid("invalid byte count for strip \{i}")
+    let count = counts[i]
+    guard count > 0 && offset >= 8 && offset <= self.file.data.length() - count else {
+      raise Invalid("\{kind} \{i} outside file or empty")
     }
-    guard offset >= 8 && offset <= self.file.data.length() - expected else {
-      raise Invalid("strip \{i} outside file")
-    }
-    guard offset >= end else { raise Invalid("overlapping strips") }
-    end = offset + expected
+    guard offset >= end else { raise Invalid("overlapping \{kind}s") }
+    end = offset + count
     for table in tables {
       guard end <= table.0 || offset >= table.1 else {
-        raise Invalid("strip \{i} overlaps a TIFF directory")
+        raise Invalid("\{kind} \{i} overlaps a TIFF directory")
+      }
+    }
+    if compression == 1 {
+      let rows = layout.stored_rows(i, height)
+      let extra = count - stride * rows
+      // Some cameras count trailing bytes in a single packed strip.
+      // Never infer an extra row or a longer per-row stride from them.
+      guard extra == 0 ||
+        (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
+        raise Invalid("invalid byte count for \{kind} \{i}")
       }
     }
   }
-  (rows, offsets, counts)
+  layout
 }
 
 ///|
@@ -266,17 +337,14 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let compression = raw.scalar(259, default=1)
-  guard compression == 1 else {
+  guard compression == 1 || compression == 7 else {
     raise Unsupported(
       "compression \{compression} in \{width}x\{height} CFA image",
     )
   }
-  if [322, 323, 324, 325].any(tag => raw.entries.contains(tag)) {
-    raise Unsupported("tiled CFA image")
-  }
   let bits = raw.scalar(258)
-  guard bits == 16 else {
-    raise Unsupported("BitsPerSample \{bits}, expected 16")
+  guard bits >= 8 && bits <= 16 else {
+    raise Unsupported("BitsPerSample \{bits}, expected 8 to 16")
   }
   guard raw.scalar(277, default=1) == 1 && raw.scalar(339, default=1) == 1 else {
     raise Unsupported("expected one unsigned integer sample per pixel")
@@ -286,7 +354,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raw.scalar(284, default=1) == 1 else {
     raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
   }
-  let version = root.version()
+  let (version, legacy) = root.version()
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
   } else {
@@ -296,10 +364,16 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raise Invalid("invalid Orientation")
   }
   let bayer = raw.bayer()
-  let (black, white) = raw.levels()
+  let (black, white) = raw.levels(bits)
   let (active, crop) = raw.geometry(width, height)
   raw.check_opcodes()
-  let (rows_per_strip, offsets, counts) = raw.strips(width, height, tables)
+  let layout = raw.layout(width, height, bits, compression, tables)
+  let n = layout.offsets.length()
+  let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
+    (0, 0, layout.width, layout.height, n)
+  } else {
+    (layout.height, n, 0, 0, 0)
+  }
   let model = root.text(272)
   let meta = Metadata::{
     make: root.text(271),
@@ -316,7 +390,10 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     bits,
     compression,
     rows_per_strip,
-    strip_count: offsets.length(),
+    strip_count,
+    tile_width,
+    tile_height,
+    tile_count,
     bayer,
     black,
     white,
@@ -325,7 +402,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     orientation,
     camera: root.camera(),
   }
-  { meta, offsets, counts, }
+  { meta, layout, legacy, }
 }
 
 ///|
@@ -333,5 +410,20 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
 /// allocating a pixel buffer. Unsupported main images raise DngError,
 /// even when an uncompressed preview is available.
 pub fn inspect_dng(data : Bytes) -> Metadata raise DngError {
-  parse_dng(data).meta
+  let parsed = parse_dng(data)
+  let meta = parsed.meta
+  let layout = parsed.layout
+  if meta.compression == 7 {
+    for i, offset in layout.offsets {
+      check_sof3(
+        data,
+        offset,
+        layout.counts[i],
+        layout.width,
+        layout.stored_rows(i, meta.height),
+        meta.bits,
+      )
+    }
+  }
+  meta
 }
