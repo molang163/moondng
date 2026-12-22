@@ -9,11 +9,13 @@ self.onmessage = async ({data}) => {
       const binary = Uint8Array.from(atob(wasmBase64), ch => ch.charCodeAt(0));
       const {instance} = await WebAssembly.instantiate(binary);
       engine = createEngine(instance.exports);
-      const meta = engine.load(new Uint8Array(await data.file.arrayBuffer()));
-      postMessage({kind, meta});
-    } else if (kind === "render") {
+      const bytes = new Uint8Array(await data.file.arrayBuffer());
       const start = performance.now();
-      const frame = engine.render(data.options);
+      const meta = engine.load(bytes);
+      postMessage({kind, meta, time: performance.now() - start});
+    } else if (kind === "render" || kind === "draft") {
+      const start = performance.now();
+      const frame = engine[kind](data.options);
       const time = performance.now() - start;
       postMessage({kind, revision, time, ...frame}, [frame.pixels.buffer]);
     } else if (kind === "probe") {
