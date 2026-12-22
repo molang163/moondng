@@ -177,6 +177,24 @@ test "SOF3 wide arithmetic, modulo 65536 and 16-bit Huffman code words" {
 }
 
 ///|
+test "SOF3 mixed short and long codes stop at the restart boundary" {
+  // 0 denotes category 1 and 1000...0 (16 bits) denotes category 2.
+  // Row one is +1, +2, -1 then two zero pad bits. Row two is +1, -1, +1.
+  let lengths = b"\x01" + Bytes::make(14, 0) + b"\x01"
+  let start = jpeg_frame(3, 2) +
+    jpeg_part(0xc4, jpeg_table(b"\x01\x02", counts=lengths)) +
+    jpeg_part(0xdd, b"\x00\x03") +
+    jpeg_scan()
+  let tail = b"\xff\xd0\x47"
+  let row = b"\x60\x00\x20"
+  assert_eq(jpeg_read(start + row + tail, 6), [129, 131, 130, 129, 128, 129])
+  // Neither a truncated long code nor a full extra byte of zeros is padding.
+  for bad in [b"\x60\x00", row + b"\x00"] {
+    assert_true(jpeg_error(start + bad + tail, count=6) is Invalid(_))
+  }
+}
+
+///|
 test "DNG 1.0 and 1.1 category 16 consume different bit counts" {
   let dht = jpeg_part(0xc4, jpeg_table(b"\x10\x01", counts=b"\x01\x01"))
   let start = jpeg_frame(2, 1, bits=16) + dht + jpeg_scan()

@@ -21,6 +21,7 @@ priv struct Sof3 {
 
 ///|
 priv struct JpegHuffman {
+  prefix : FixedArray[Int32]
   limit : FixedArray[Int32]
   base : FixedArray[Int32]
   symbols : BytesView
@@ -77,6 +78,7 @@ fn Sof3::byte(self : Sof3) -> Int32 raise DngError {
 
 ///|
 fn Sof3::marker(self : Sof3) -> Int32 raise DngError {
+  guard self.remaining < 8 else { raise Invalid("extra JPEG entropy bytes") }
   let mask = (1 << self.remaining) - 1
   // T.81 E.1.4 uses ones. Some camera encoders instead zero-fill
   // the remaining bits in the last byte of an entropy segment.
@@ -187,7 +189,24 @@ fn Sof3::huffman(self : Sof3, p : BytesView) -> Unit raise DngError {
         raise Invalid("invalid lossless JPEG difference category")
       }
     }
-    self.tables[id] = Some({ limit, base, symbols, })
+    // Index short codes by the next eight bits. Pack the magnitude width
+    // above the total bit count (at most 8 + 15). Zero selects the slow
+    // path, including category 16 whose width depends on the DNG version.
+    let prefix = FixedArray::make(256, 0)
+    for k in 1..<=8 {
+      let shift = 8 - k
+      for code in (2 * limit[k - 1])..<limit[k] {
+        let category = symbols[code - base[k]].to_int()
+        if category == 16 {
+          continue
+        }
+        let entry = (category << 5) | (k + category)
+        for i in (code << shift)..<((code + 1) << shift) {
+          prefix[i] = entry
+        }
+      }
+    }
+    self.tables[id] = Some({ prefix, limit, base, symbols, })
     start += count
   }
 }
@@ -276,33 +295,65 @@ fn Sof3::bits(self : Sof3, n : Int32) -> Int32 raise DngError {
 }
 
 ///|
+fn Sof3::category(self : Sof3, table : JpegHuffman) -> Int32 raise DngError {
+  let mut code = 0
+  for k in 1..<=16 {
+    code = (code << 1) | self.bits(1)
+    if code < table.limit[k] {
+      return table.symbols[code - table.base[k]].to_int()
+    }
+  }
+  raise Invalid("unknown JPEG Huffman code")
+}
+
+///|
+// Buffer whole bytes, stopping before any FF. Only bits() may consume
+// a stuffed FF when actually needed, so markers and legacy fill stay intact.
 fn Sof3::difference(
   self : Sof3,
   table : JpegHuffman,
   legacy : Bool,
 ) -> Int32 raise DngError {
-  let mut code = 0
-  for k in 1..<=16 {
-    code = (code << 1) | self.bits(1)
-    if code >= table.limit[k] {
-      continue
-    }
-    let n = table.symbols[code - table.base[k]].to_int()
-    if n == 0 {
-      return 0
-    }
-    if n == 16 {
-      // T.81 H.1.2.2 uses no magnitude bits. DNG 1.0 writers instead
-      // encoded -32768 in the ordinary form (DNG Appendix A, issue 2).
-      guard !legacy || self.bits(16) == 0x7fff else {
-        raise Invalid("invalid legacy JPEG category 16 value")
+  if self.remaining < 16 {
+    while self.remaining <= 24 && self.pos < self.data.length() - 2 {
+      let b = self.data[self.pos]
+      if b == 0xff {
+        break
       }
-      return -32768
+      self.pos += 1
+      self.cache = (self.cache << 8) | b.to_int()
+      self.remaining += 8
     }
-    let v = self.bits(n)
-    return if v < 1 << (n - 1) { v + 1 - (1 << n) } else { v }
   }
-  raise Invalid("unknown JPEG Huffman code")
+  if self.remaining >= 8 {
+    let entry = table.prefix[(self.cache >> (self.remaining - 8)) & 255]
+    let size = entry & 31
+    if size != 0 && self.remaining >= size {
+      self.remaining -= size
+      let n = entry >> 5
+      let v = (self.cache >> self.remaining) & ((1 << n) - 1)
+      return jpeg_extend(v, n)
+    }
+  }
+  let n = self.category(table)
+  if n == 16 {
+    // T.81 H.1.2.2 uses no magnitude bits. DNG 1.0 writers instead
+    // encoded -32768 in the ordinary form (DNG Appendix A, issue 2).
+    guard !legacy || self.bits(16) == 0x7fff else {
+      raise Invalid("invalid legacy JPEG category 16 value")
+    }
+    return -32768
+  }
+  jpeg_extend(self.bits(n), n)
+}
+
+///|
+fn jpeg_extend(v : Int32, n : Int32) -> Int32 {
+  if n == 0 || v >= 1 << (n - 1) {
+    v
+  } else {
+    v + 1 - (1 << n)
+  }
 }
 
 ///|
