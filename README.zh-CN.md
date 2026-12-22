@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**用纯 MoonBit 读取 Bayer DNG 的传感器原值，显影成彩色照片。** 库、命令行和离线暗房共用同一套算法。可以打开无损 JPEG 压缩或未压缩的原片，查看相机标定，导出完整的原始采样或 8/16 位 PNG、PPM。原始数组使用无符号 16 位整数，显影使用双精度浮点数，运行时无需外部解码器。
+**用纯 MoonBit 读取和显影 Bayer 与三通道 LinearRaw DNG。** 库、命令行和离线暗房共用同一套算法。可以打开无损 JPEG 压缩或未压缩的原片，查看相机标定，导出完整的原始采样或 8/16 位 PNG、PPM。原始码值按无符号 16 位读写，显影使用双精度浮点数，运行时无需外部解码器。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -48,12 +48,14 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 
 - 用 **1–4** 切换 Bayer 灰度、去马赛克、白平衡和 sRGB 成片。按 **Z** 看原大，用滚轮或双指缩放，单指拖动画面平移。指向照片可查看对应感光点的原值。
 - 按 **C** 固定左侧 A，在右侧 B 更换去马赛克算法，拖动分界线看树枝、头发等细节。旁边可以看直方图和显影时间。按 **W** 或点“取灰”，在中灰位置取样来校正白平衡。
+- 按 **J** 用蓝色和红色标出预览中的纯黑和纯白，或在直方图下分开切换。分屏时直方图统计 B。标记不会写进导出文件，也不能据此判断传感器是否饱和。
+- 打开 iPhone 等设备的三通道 LinearRaw 时，按 **1** 或 **2** 直接查看未做白平衡的相机 RGB，原值探针显示三个读数。带局部亮度表的照片可以在成片阶段开关亮度补偿。
 - 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
 - 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
 
 ## 命令行和库
 
-`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和首块 SOF3 扫描参数。`raw` 把含遮光边缘的完整传感器逐行写成小端 uint16，无文件头。`raw … --linearized` 只多做一次线性化查表。两者都保留黑电平，不做镜头校正。
+`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和首块 SOF3 扫描参数。`raw` 把含遮光边缘的完整传感器逐行写成小端 uint16，无文件头。`raw … --linearized` 只多做一次线性化查表。两者都保留黑电平，不做镜头校正。Bayer 每像素一个数，三通道 LinearRaw 每像素按 R、G、B 交错写三个数。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理，连续的三个数代表文件中保存的相机 RGB。
 
 | `develop` 选项 | 作用 |
 | --- | --- |
@@ -62,14 +64,15 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
 | `--profile` | `auto` 在两套可用标定间插值。`single` 优先选择日光标定 |
 | `--lens`、`--hue-sat` | 各自设 `on` 或 `off`，默认开。分别控制可选校正指令和相机色相饱和度表。必选指令始终执行 |
+| `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
 | `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
 | `--exposure`、`--brightness`、`--saturation` | 曝光 −16 到 +16 EV，中间调 −1 到 +1，饱和度 0 到 2。默认分别为 0、0、1 |
 | `--tone`、`--bits` | `natural`（默认）、`clip`、`linear`。每通道 8 位（默认）或 16 位 |
 | `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。1 保持未旋转方向 |
 
-输出扩展名选择 PNG 或二进制 PPM。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
+输出扩展名选择 PNG 或二进制 PPM。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
 
-上面的命令把产物固定在本仓库的 `_build`。接入自己的项目时，把本仓库与自己的项目放在同一父目录。新建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)可在父目录执行 `moon work init moondng myproject`。在自己项目的 `moon.mod` 的 `import` 里加入 `"molang163/moondng@0.2.0"`。这里用本地检出的源码，版本号对应当前模块。
+上面的命令把产物固定在本仓库的 `_build`。接入自己的项目时，把本仓库与自己的项目放在同一父目录。新建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)可在父目录执行 `moon work init moondng myproject`。在自己项目的 `moon.mod` 的 `import` 里加入 `"molang163/moondng@0.3.0"`。这里用本地检出的源码，版本号对应当前模块。
 
 ```moonbit
 // moon.pkg
@@ -81,22 +84,22 @@ import {
 ```moonbit
 fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
   let raw = @dng.decode(data)
-  raw.develop(algorithm=Malvar, bits=16, exposure=-0.5).png()
+  raw.develop(bits=16, exposure=-0.5).png()
 }
 ```
 
-`inspect_dng` 校验布局和扫描头，无需分配整幅采样数组。`decode` 读取所有感光点。`linearize` 生成有效区马赛克。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
+`inspect_dng` 校验布局和扫描头，无需分配整幅采样数组。`decode` 读取所有原始采样。用 `raw.sample_at(x, y, plane=0)` 按未裁剪坐标读取，越界返回 `None`。批量处理用 `raw.samples`，类型是 `@dng.Samples`。在 JS 后端它用紧凑字节数组保存 16 位值，其他后端仍为 `FixedArray[UInt16]`。`linearize` 只用于 Bayer 有效区马赛克。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
 
 ## 支持边界
 
-- Classic TIFF 大小端、IFD 链和 SubIFD、条带和分块。支持矩形 RGGB、GRBG、GBRG、BGGR，单个无符号采样。未压缩支持 8–16 位。无损 JPEG 限 Huffman SOF3、1–4 个无子采样分量、预测器 1–7、整行重启。[实拍与合成覆盖分开列出](docs/verification.md)。
-- 线性化表、最大 2 × 2 黑电平、单一白电平、有效区、默认裁剪、八种方向。支持部分坏点、增益图、暗角和径向畸变指令。支持拍摄中性值或 xy 白点、双光源插值、标定签名、前向矩阵、Bradford 色适应和 SDR 色相饱和度表。
-- 尚不支持 BigTIFF、LinearRaw、X-Trans、有损 JPEG、JPEG XL、非单位缩放和交错、行列黑电平差量、切向畸变。遇到不支持的必选操作会报错，未知可选指令可能跳过。没有完整复刻相机厂商的颜色风格。
+- Classic TIFF 大小端、IFD 链和 SubIFD、条带和分块。支持矩形 RGGB、GRBG、GBRG、BGGR 单通道马赛克和三通道交错 LinearRaw。未压缩支持 8–16 位。无损 JPEG 限 Huffman SOF3、1–4 个无子采样分量、预测器 1–7、整行重启。[实拍与合成覆盖分开列出](docs/verification.md)。
+- 线性化表、最大 2 × 2 黑电平、各通道白电平、有效区、默认裁剪、八种方向。支持部分坏点、增益图、暗角和径向畸变指令。支持拍摄中性值或 xy 白点、双光源插值、标定签名、前向矩阵、Bradford 色适应和 SDR 色相饱和度表。
+- 尚不支持 BigTIFF、分平面或浮点 LinearRaw、X-Trans、有损 JPEG、JPEG XL、非单位缩放和交错、行列黑电平差量、切向畸变。遇到不支持的必选操作会报错，未知可选指令可能跳过。没有完整复刻相机厂商的颜色风格。
 - 最多 1 亿个感光点，单边不超过 10 万，最多 64 个图像目录，每目录 4096 个标签。CLI 输入上限 512 MiB，浏览器 256 MiB。全尺寸显影还要保留马赛克和输出缓冲，小内存设备可能更早受限。
 
 ## 如何验证
 
-见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。52 份受支持的 CC0 原片共 **702,243,782 个原始采样，与 LibRaw 逐值比对零差异**。其中 8 张额外验证了查表结果。有损主图另作拒绝用例。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
+见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。52 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,050,390,086 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。另有两份有损主图用于验证拒绝行为。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 ## 许可
 
