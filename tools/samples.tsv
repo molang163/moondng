@@ -31,3 +31,14 @@ id	compression	expected	sha256	url
 6168	7	ok	6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6	https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20%284:3%29.dng
 1268	1	ok	d48279b03bf47552e68dc8cf4cac8014ec3110de183ee0fbb5116d6a81963ec1	https://raw.pixls.us/getfile.php/1268/nice/Canon%20-%20PowerShot%20D10%20-%2012bit%2012bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG
 1272	1	ok	15acc0208610b7b78d2a8ae4da09db94d71ec2bbb7e36dc5a440c9295cda2975	https://raw.pixls.us/getfile.php/1272/nice/Canon%20-%20Canon%20PowerShot%20A540%20-%2010bit%2010bit%20CHDK%20ver.%201.5.0%20%284:3%29.DNG
+1797	1	ok	f7b2a6b6d7684536511cf2db2e2bfa46fae1ad7e52214093714f35e7ca60acbf	https://raw.pixls.us/getfile.php/1797/nice/Leica%20-%20Q%20%28Typ%20116%29%20-%2014bit%20%283:2%29.DNG
+2489	1	ok	1f4cfa565d176d85838d96bd3eb598bbeed719cac8acb9999d5823c527635950	https://raw.pixls.us/getfile.php/2489/nice/Leica%20-%20CL%20-%2014bit%2014bit%20uncompressed%20%283:2%29.DNG
+882	1	ok	a67eca6271afb10510ffc9cf998b641d0e8a0ebfa4c779a7bc0bfed5d28b62dd	https://raw.pixls.us/getfile.php/882/nice/Leica%20-%20X2%20-%2012bit%20%283:2%29.DNG
+7823	7	ok	f33ddaf2a7fa70b395abced251faccea11100d2ab7e54ae0a6adbff043d72027	https://raw.pixls.us/getfile.php/7823/nice/DJI%20-%20FC4382%20-%2016bit%20%284:3%29.DNG
+7278	1	ok	99bcffd118630af5cf5712eeac6832045420311fe258094e3489b94c8d51236a	https://raw.pixls.us/getfile.php/7278/nice/Sigma%20-%20fp%20-%2012bit%20%2816:9%29.DNG
+7279	1	ok	77d6e690f1b59312d80026dab605ac336f5a8d1619c9e653a23fb1271f39ebe4	https://raw.pixls.us/getfile.php/7279/nice/Sigma%20-%20fp%20-%2010bit%20%2816:9%29.DNG
+7280	1	lut	80ae0b8fdce3f58286fc194513c6ec0080ab07caca753408b00ca72c90e5ad0c	https://raw.pixls.us/getfile.php/7280/nice/Sigma%20-%20fp%20-%208bit%20%2816:9%29.DNG
+753	1	lut	d1d162fce62210b8951c862189a6098329b5163b7f7492dc397c6e53bba04239	https://raw.pixls.us/getfile.php/753/nice/Leica%20-%20M9%20-%208bit%208bit%20compressed%20%283:2%29.DNG
+7853	7	ok	ba35d25d521c7ddbc4feca69c8cdbe071ac65dcd6cf2c93374391bf6f3662b8d	https://raw.pixls.us/getfile.php/7853/nice/Leica%20-%20M10-R%20-%2016bit%20compressed%20%283:2%29.DNG
+7273	7	ok	0844bcf23a49e21b5c2f8489de55ce38fb7b594e3ed337d6b9af2dd9341354e9	https://raw.pixls.us/getfile.php/7273/nice/Sigma%20-%20fp%20-%2014bit%20%283:2%29.DNG
+3204	1	ok	a71f98405e9e9c1e4ac0f2d2e6c52d65daae3234fc0a9f6eed2a84ee4ce794ad	https://raw.pixls.us/getfile.php/3204/nice/Leica%20-%20Q2%20-%2014bit%2014bit%20uncompressed%20%283:2%29.DNG

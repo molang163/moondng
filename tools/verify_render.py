@@ -16,7 +16,7 @@ from PIL import Image
 import tifffile
 
 from verify_raw import read_samples, sample_file, build_reference
-from render_reference import bilinear, camera, correct_bayer, malvar, numbers, opcodes, repair, shading
+from render_reference import camera, camera_strip, correct_bayer, numbers, opcodes, repair, rgb_opcodes
 
 
 def natural(rgb):
@@ -127,10 +127,10 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
         signal /= white - black.max()
         np.clip(signal, 0, 1, out=signal)
         correct_bayer(signal, tags)
-        effects = list(opcodes(tags, 51022))
-        radial = [payload for op, _, payload in effects if op == 3]
-        if any(op != 3 and not flags & 1 for op, flags, _ in effects):
-            raise ValueError("unsupported required RGB opcode in test")
+        warp, effects, lens_flags = rgb_opcodes(tags)
+        for tag, kind in ((51008, 4), (51009, 9)):
+            lens_flags.extend(flags for op, flags, _ in opcodes(tags, tag) if op == kind)
+        manual_gains = None
         if advanced:
             manual_gains, manual_matrix = camera(root.tags, 4500, 17)
         gains, matrix = camera(root.tags)
@@ -140,7 +140,11 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
             "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
             "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
-            "vignette_count": len(radial),
+            "vignette_count": sum(op == 3 for op, _ in effects),
+            "warp_planes": len(warp[0]) if warp is not None else 0,
+            "rgb_gain_map_count": sum(op == 9 for op, _ in effects),
+            "lens_required": any(not f & 1 for f in lens_flags),
+            "lens_optional": any(f & 1 for f in lens_flags),
             "strip_count": 0 if raw.is_tiled else len(raw.dataoffsets),
             "rows_per_strip": min(raw.rowsperstrip, raw.imagelength) if not raw.is_tiled else 0,
             "tile_width": raw.tilewidth, "tile_height": raw.tilelength,
@@ -159,26 +163,13 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
     for start in range(y0, y1, rows):
         end = min(start + rows, y1)
-        y, x = np.ogrid[start - 2:end + 2, x0 - 2:x1 + 2]
-        valid = (y >= 0) & (y < height) & (x >= 0) & (x < width)
-        color = np.where(valid, cfa[y % 2, x % 2], 3)
-        plane = signal[y.clip(0, height - 1), x.clip(0, width - 1)]
-        rgb = bilinear(plane[1:-1, 1:-1], color[1:-1, 1:-1])
-        yi, xi = np.ogrid[start:end, x0:x1]
-        if advanced:
-            inside = (yi >= 2) & (yi + 2 < height) & (xi >= 2) & (xi + 2 < width)
-            balanced = plane * np.append(manual_gains, 0)[color]
-            mhc = malvar(balanced, color, inside)
-        for payload in radial:
-            scale = shading(payload, yi, xi, height, width)
-            rgb = np.clip(rgb * scale, 0, 1)
-            if advanced:
-                mhc = np.clip(mhc * scale, 0, manual_gains)
+        images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1)
+        rgb = images[0]
         srgb = (rgb * gains) @ matrix.T
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
         if advanced:
-            stages["manual"] = mhc @ manual_matrix.T
+            stages["manual"] = images[1] @ manual_matrix.T
         for name, data in stages.items():
             actual = outputs[name][start - y0:end - y0]
             ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)

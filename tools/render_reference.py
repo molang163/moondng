@@ -155,33 +155,101 @@ def repair(stored, tags, bounds):
     return active
 
 
-def correct_bayer(signal, tags):
-    height, width = signal.shape
-    for op, flags, payload in opcodes(tags, 51009):
-        if op != 9:
-            if not flags & 1:
-                raise ValueError(f"unhandled mandatory Bayer opcode {op}")
-            continue
-        top, left, bottom, right, plane, n, dy, dx, rows, cols, sy, sx, oy, ox, channels = (
-            unpack_from(">10I4dI", payload))
-        if (plane, n) != (0, 1):
-            raise ValueError("expected a single Bayer plane")
-        grid = np.frombuffer(payload, ">f4", offset=76).reshape(rows, cols, channels)[..., 0]
-        y = (np.arange(top, min(bottom, height), dy) + .5) / height
-        x = (np.arange(left, min(right, width), dx) + .5) / width
+def gain_map(values, payload, shape, start, x0, limits):
+    # The target may be a strip of the active area. Preserve the pitch's phase
+    # relative to the opcode bounds and normalize to the entire active area.
+    height, width = shape
+    top, left, bottom, right, plane, n, dy, dx, rows, cols, sy, sx, oy, ox, channels = (
+        unpack_from(">10I4dI", payload))
+    if n < 1 or plane + n > values.shape[-1]:
+        raise ValueError("invalid GainMap plane range")
+    grid = np.frombuffer(payload, ">f4", offset=76).reshape(rows, cols, channels)
+    first_y = max(top, start + (top - start) % dy)
+    first_x = max(left, x0 + (left - x0) % dx)
+    if first_y >= min(bottom, start + values.shape[0]) or first_x >= min(right, x0 + values.shape[1]):
+        return
+    target = values[first_y-start:bottom-start:dy, first_x-x0:right-x0:dx]
+    y = (first_y + np.arange(target.shape[0])*dy + .5) / height
+    x = (first_x + np.arange(target.shape[1])*dx + .5) / width
+    gy = oy + np.arange(rows)*sy
+    gx = ox + np.arange(cols)*sx
+    for i in range(n):
         # Two separable interpolations, including replicated end points.
-        horiz = np.array([np.interp(x, ox + np.arange(cols)*sx, row) for row in grid])
-        target = signal[top:bottom:dy, left:right:dx]
+        gains = grid[..., min(i, channels - 1)]
+        horiz = np.array([np.interp(x, gx, row) for row in gains])
+        band = target[..., plane+i]
         for j, column in enumerate(horiz.T):
-            target[:, j] *= np.interp(y, oy + np.arange(rows)*sy, column)
-        np.minimum(target, 1, out=target)
+            band[:, j] *= np.interp(y, gy, column)
+        np.clip(band, 0, limits[plane+i], out=band)
+
+
+def correct_bayer(signal, tags):
+    for op, flags, payload in opcodes(tags, 51009):
+        if op == 9:
+            gain_map(signal[..., None], payload, signal.shape, 0, 0, [1])
+        elif not flags & 1:
+            raise ValueError(f"unhandled mandatory Bayer opcode {op}")
+
+
+def rgb_opcodes(tags):
+    warp = None
+    effects = []
+    accepted = []
+    for op, flags, payload in opcodes(tags, 51022):
+        if op == 1 and warp is None and not effects:
+            n, = unpack_from(">I", payload)
+            coeff = np.frombuffer(payload, ">f8", count=n*6, offset=4).reshape(n, 6)
+            if n in (1, 3) and not coeff[:, 4:].any():
+                warp = (coeff[:, :4], *unpack_from(">2d", payload, 4 + 48*n))
+                accepted.append(flags)
+                continue
+        if op in (3, 9):
+            effects.append((op, payload))
+            accepted.append(flags)
+        elif not flags & 1:
+            raise ValueError(f"unhandled mandatory RGB opcode {op}")
+    return warp, effects, accepted
+
+
+def radial_coordinates(cx, cy, y, x, height, width):
+    cx, cy = cx * (width - 1), cy * (height - 1)
+    norm = max(cx, width-1-cx)**2 + max(cy, height-1-cy)**2
+    return cx, cy, ((y-cy)**2 + (x-cx)**2) / norm
+
+
+def warp_coordinates(warp, y, x, height, width):
+    # DNG 1.7.1 pp. 106-108. Each polynomial maps destination to source.
+    coeff, cx, cy = warp
+    cx, cy, q = radial_coordinates(cx, cy, y, x, height, width)
+    coords = []
+    for poly in coeff:
+        scale = np.polynomial.polynomial.polyval(q, poly)
+        src_y = np.clip(cy + (y-cy)*scale, 0, height - 1)
+        src_x = np.clip(cx + (x-cx)*scale, 0, width - 1)
+        coords.append((src_y, src_x))
+    return coords * 3 if len(coords) == 1 else coords
+
+
+def resample(plane, y, x):
+    # Catmull-Rom as cubic Hermite interpolation with centered differences.
+    def cubic(t, a, b, c, d):
+        u, v = (c-a) / 2, (d-b) / 2
+        delta = c - b
+        return b + t * (u + t * (3*delta - 2*u - v + t * (u + v - 2*delta)))
+
+    iy, ix = y.astype(np.intp), x.astype(np.intp)
+    fy, fx = y - iy, x - ix
+    columns = [np.clip(ix + i, 0, plane.shape[1] - 1) for i in (-1, 0, 1, 2)]
+    rows = []
+    for i in (-1, 0, 1, 2):
+        row = np.clip(iy + i, 0, plane.shape[0] - 1)
+        rows.append(cubic(fx, *(plane[row, col] for col in columns)))
+    return cubic(fy, *rows)
 
 
 def shading(payload, y, x, height, width):
     *coeff, cx, cy = unpack_from(">7d", payload)
-    cx, cy = cx * (width - 1), cy * (height - 1)
-    norm = max(cx, width-1-cx)**2 + max(cy, height-1-cy)**2
-    q = ((y-cy)**2 + (x-cx)**2) / norm
+    _, _, q = radial_coordinates(cx, cy, y, x, height, width)
     return np.polynomial.polynomial.polyval(q, [1, *coeff])[..., None]
 
 
@@ -222,3 +290,45 @@ def malvar(signal, color, interior):
         estimate = np.where(own != 1, opposite, np.where(left == channel, along_x, along_y))
         np.copyto(rgb[..., channel], estimate, where=interior & (own != channel))
     return rgb
+
+
+def camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1):
+    """Develop just the active-area rows needed for this output strip."""
+    height, width = signal.shape
+    yi, xi = np.ogrid[start:end, x0:x1]
+    top, bottom, left, right = start, end, x0, x1
+    if warp is not None:
+        coords = warp_coordinates(warp, yi, xi, height, width)
+        # Include the full 4x4 cubic footprint, even beyond the default crop.
+        top = max(0, int(min(y.min() for y, _ in coords)) - 1)
+        bottom = min(height, int(max(y.max() for y, _ in coords)) + 3)
+        left = max(0, int(min(x.min() for _, x in coords)) - 1)
+        right = min(width, int(max(x.max() for _, x in coords)) + 3)
+
+    y, x = np.ogrid[top - 2:bottom + 2, left - 2:right + 2]
+    valid = (y >= 0) & (y < height) & (x >= 0) & (x < width)
+    color = np.where(valid, cfa[y % 2, x % 2], 3)
+    plane = signal[y.clip(0, height - 1), x.clip(0, width - 1)]
+    rgb = bilinear(plane[1:-1, 1:-1], color[1:-1, 1:-1])
+    images = [(rgb, np.ones(3))]
+    if manual_gains is not None:
+        balanced = plane * np.append(manual_gains, 0)[color]
+        # Opposite corners of the 5x5 stencil must lie inside ActiveArea.
+        inside = valid[:-4, :-4] & valid[4:, 4:]
+        images.append((malvar(balanced, color, inside), manual_gains))
+
+    result = []
+    for image, limits in images:
+        if warp is not None:
+            # Preserve signed Malvar estimates up to the first opcode.
+            image = np.stack([resample(image[..., i], sy-top, sx-left)
+                              for i, (sy, sx) in enumerate(coords)], axis=-1)
+            np.clip(image, 0, limits, out=image)
+        for op, payload in effects:
+            if op == 3:
+                image *= shading(payload, yi, xi, height, width)
+                np.clip(image, 0, limits, out=image)
+            else:
+                gain_map(image, payload, signal.shape, start, x0, limits)
+        result.append(image)
+    return result
