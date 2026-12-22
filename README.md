@@ -12,13 +12,13 @@ LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the origin
 
 ## Install the library
 
-From the root of your MoonBit project, request this version from [Mooncakes](https://mooncakes.io/docs/molang163/moondng).
+Install [moondng 0.3.0 from Mooncakes](https://mooncakes.io/docs/molang163/moondng@0.3.0) in the root of your MoonBit project.
 
 ```sh
 moon add molang163/moondng@0.3.0
 ```
 
-Then [import the package and develop a PNG](#library-example). For an unpublished checkout use the local workspace instructions there. The CLI, darkroom and test commands below run from the [source repository](https://github.com/molang163/moondng).
+Then [import the package and develop a PNG](#library-example). That section also covers local development in a MoonBit workspace. The CLI, darkroom and test commands below run from the [source repository](https://github.com/molang163/moondng).
 
 ## Try a real DNG
 
@@ -40,7 +40,7 @@ The Canon EOS 5D Mark III file contains an uncompressed 256 × 143 preview and a
 
 ### What the TIFF readers return
 
-On that same [Canon file](tools/samples.tsv#L11), [t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff%400.1.1) (`read_tiff`, TIFF/BigTIFF directories and raster blocks) lists a 256 × 143 image. [moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage%400.3.2) (`tiff.decode`, general TIFF image decoding) returns that preview. moondng follows the SubIFD to the 1920 × 1080 Bayer image, decodes the lossless JPEG tiles and uses the camera's black levels, white balance and color calibration to develop the photo.
+On that same [Canon file](tools/samples.tsv#L11), [t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) (`read_tiff`, TIFF/BigTIFF directories and raster blocks) lists a 256 × 143 image. [moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) (`tiff.decode`, general TIFF image decoding) returns that preview. moondng follows the SubIFD to the 1920 × 1080 Bayer image, decodes the lossless JPEG tiles and uses the camera's black levels, white balance and color calibration to develop the photo.
 
 ## Offline darkroom
 
@@ -111,9 +111,9 @@ moondng implements a subset of [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camer
 
 | Stage | Module version | Added support |
 | --- | --- | --- |
-| 1 | [0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) | Uncompressed Bayer in 16-bit containers |
+| 1 | [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | Uncompressed Bayer in 16-bit containers |
 | 2 | [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
-| 3 | 0.3.0 | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
+| 3 | [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 
 Lossy JPEG, JPEG XL, Fujifilm X-Trans, BigTIFF and native CR3, NEF and ARW files are outside the scope of these stages.
 

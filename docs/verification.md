@@ -137,6 +137,23 @@ SOF3 先按块读取 Huffman 差值，再用本分量已还原的邻居预测。
 
 #5961 Pixel 6 Pro 的差异最大。抵消 +0.72 EV 后差为 0.05421，再关闭可选畸变校正后为 0.05023。最后只在临时副本中将 OpcodeList2 的四个必选 GainMap 标记为可选，用 `--exposure -0.72 --lens off` 显影，差降到 0.00127，亮度相关系数升到 0.999986。对照端始终读取原片。这说明比较时必须说明增益图和曝光策略。正常用法下 `--lens off` 仍会执行原片里的必选指令。
 
+## Mooncakes 0.3.0
+
+2026-12-22 UTC，从[发布提交 a04b5ee](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158)打包。发布后在工作区外新建项目，运行 `moon add molang163/moondng@0.3.0`，从 [Mooncakes](https://mooncakes.io/docs/molang163/moondng@0.3.0) 下载并逐项比对。安装的 87 个文件都与发布提交中的对应文件相同。注册表 ZIP 的 SHA-256 为 `ed18bc6d624ce43d33fce0606fb813210083dfa049f8465ab4f61b7613ef1979`。
+
+[README 示例](../README.zh-CN.md#库调用示例)在 Native、Wasm、Wasm-GC 和 JS 上编译通过。在 Native 和 Wasm 上分别调用示例的 `to_png`，与发布提交的 CLI 运行 `develop 输入.dng 输出.png --bits 16 --exposure -0.5` 的结果逐字节相同。
+
+| 原片 | 主图 | PNG 尺寸 |
+| --- | --- | --- |
+| #3864 LG-H850 | 未压缩 Bayer | 2432 × 3248 |
+| #2649 Canon EOS 5D Mark III | 分块 SOF3 Bayer | 1904 × 1064 |
+| #4264 iPhone 12 Pro | 分块 SOF3 三通道 LinearRaw | 3024 × 4032 |
+| #8041 DJI FC9287 | 带页尾填充的 SOF3 Bayer | 8184 × 4600 |
+
+再用 libpng 1.6.59 读回这四张 PNG，与同一参数下的 16 位 PPM 对照，179,292,480 个通道值全部一致。这一步检查文件编码和位深。显影算法另用前文的 NumPy 参考实现验证。
+
+随 0.3.0 分发的 README 中，部分旧版本和 TIFF 对照库的链接把 `@` 写成了 `%40`。若 Mooncakes 提示文档不可用，把地址里的 `%40` 换成 `@` 即可。仓库中的链接已修正。
+
 ## 不回退的检查
 
 - [第一阶段源码](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)单独编译。#3864、#2989、#1297、#3060、#5098、#2206、#2919 在 `--profile single --lens off --hue-sat off` 下与第一阶段默认 PPM 逐字节相同。新版默认会利用更多相机信息，部分照片的亮度和颜色会改变。

@@ -12,13 +12,13 @@ LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第
 
 ## 安装库
 
-在自己的 MoonBit 项目根目录，用下面的命令从 [Mooncakes](https://mooncakes.io/docs/molang163/moondng) 安装指定版本。
+在自己的 MoonBit 项目根目录运行以下命令，从 Mooncakes 安装 [moondng 0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0)。
 
 ```sh
 moon add molang163/moondng@0.3.0
 ```
 
-接着看[如何导入并显影出 PNG](#库调用示例)。使用尚未发布的源码时，可以按示例中的本地工作区方式接入。下文的 CLI、暗房和测试命令在[源码仓库](https://github.com/molang163/moondng)里运行。
+接着看[如何导入并显影出 PNG](#库调用示例)。要调试本地源码，也可以按示例配置 MoonBit 工作区。下文的 CLI、暗房和测试命令在[源码仓库](https://github.com/molang163/moondng)里运行。
 
 ## 先显影一张真实照片
 
@@ -40,7 +40,7 @@ MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 
 ### 同一张照片，TIFF 库读到了什么
 
-实测上面这张[佳能原片](tools/samples.tsv#L11)，[t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff%400.1.1) 提供 TIFF/BigTIFF 目录和栅格分块读取功能，它的 `read_tiff` 列出一张 256 × 143 的图。[moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage%400.3.2) 支持通用 TIFF 图像解码，它的 `tiff.decode` 解出了这张预览图。moondng 继续从 SubIFD 找到 1920 × 1080 的 Bayer 主图，解开无损 JPEG 分块，再按相机的黑电平、白平衡和色彩标定参数显影。
+实测上面这张[佳能原片](tools/samples.tsv#L11)，[t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) 提供 TIFF/BigTIFF 目录和栅格分块读取功能，它的 `read_tiff` 列出一张 256 × 143 的图。[moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) 支持通用 TIFF 图像解码，它的 `tiff.decode` 解出了这张预览图。moondng 继续从 SubIFD 找到 1920 × 1080 的 Bayer 主图，解开无损 JPEG 分块，再按相机的黑电平、白平衡和色彩标定参数显影。
 
 ## 在浏览器里使用暗房
 
@@ -113,9 +113,9 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 | 阶段 | 模块版本 | 新增支持 |
 | --- | --- | --- |
-| 第一阶段 | [0.1.0](https://mooncakes.io/docs/molang163/moondng%400.1.0) | 未压缩的 16 位容器 Bayer 原片 |
+| 第一阶段 | [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | 未压缩的 16 位容器 Bayer 原片 |
 | 第二阶段 | [0.2.0](https://github.com/molang163/moondng/pull/12)（没有单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
-| 第三阶段 | 0.3.0 | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
+| 第三阶段 | [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 
 这三个阶段不做有损 JPEG、JPEG XL、富士 X-Trans、BigTIFF，也不直接读取 CR3、NEF、ARW 原生格式。
 
