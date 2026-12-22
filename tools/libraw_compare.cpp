@@ -27,12 +27,17 @@ int main(int argc, char **argv) {
     const auto &data = raw.imgdata.rawdata;
     const size_t width = data.sizes.raw_width, height = data.sizes.raw_height;
     const size_t pitch = data.sizes.raw_pitch;
-    if (!data.raw_image || !width || !height || pitch < 2 * width || pitch % 2) {
-        std::cerr << "No usable LibRaw uint16 sensor plane\n";
+    // The integer LinearRaw decoders may pad each RGB pixel to four words.
+    const size_t step = data.raw_image ? 1 : data.color3_image ? 3 : data.color4_image ? 4 : 0;
+    const size_t channels = step == 1 ? 1 : 3;
+    if (!step || !width || !height || pitch < 2 * width * step || pitch % (2 * step) ||
+        (channels == 3 && raw.imgdata.idata.colors != 3)) {
+        std::cerr << "No usable LibRaw uint16 mosaic or RGB raster\n";
         return 1;
     }
     // Native-endian reference for the independent NumPy renderer on DNG 1.0.
     if (!std::strcmp(argv[2], "-")) {
+        if (!data.raw_image) return 2;
         for (size_t y = 0; y < height; ++y)
             std::cout.write(reinterpret_cast<const char *>(data.raw_image + y * (pitch / 2)), 2 * width);
         return std::cout ? 0 : 1;
@@ -42,33 +47,37 @@ int main(int argc, char **argv) {
         std::cerr << "Cannot open " << argv[2] << '\n';
         return 1;
     }
-    const std::streamoff bytes = width * height * 2;
+    const std::streamoff bytes = width * height * channels * 2;
     if (actual.tellg() != bytes) {
         std::cerr << "Expected " << bytes << " bytes, got " << actual.tellg() << '\n';
         return 1;
     }
     actual.seekg(0);
     size_t differences = 0;
-    std::vector<unsigned char> row(2 * width);
+    std::vector<unsigned char> row(2 * width * channels);
     for (size_t y = 0; y < height; ++y) {
         if (!actual.read(reinterpret_cast<char *>(row.data()), row.size())) {
             std::cerr << "Cannot read row " << y << '\n';
             return 1;
         }
-        const auto *expected = data.raw_image + y * (pitch / 2);
-        for (size_t x = 0; x < width; ++x) {
-            const int sample = row[2 * x] | (row[2 * x + 1] << 8);
-            if (sample == expected[x]) continue;
+        const size_t start = y * (pitch / (2 * step));
+        for (size_t i = 0; i < width * channels; ++i) {
+            const size_t x = i / channels, c = i % channels;
+            const auto expected = step == 1 ? data.raw_image[start + x] :
+                                  step == 3 ? data.color3_image[start + x][c] :
+                                              data.color4_image[start + x][c];
+            const int sample = row[2 * i] | (row[2 * i + 1] << 8);
+            if (sample == expected) continue;
             ++differences;
             if (differences == 1) {
                 std::cerr << "First mismatch at x=" << x << " y=" << y
-                          << " (zero-based): LibRaw=" << expected[x]
+                          << " channel=" << c << " (zero-based): LibRaw=" << expected
                           << " moondng=" << sample << '\n';
             }
         }
     }
     std::cout << (stored ? "Stored, identity curve: " : "Unpack: ") << "LibRaw " << LibRaw::version() << ", " << width << 'x' << height
-              << ", pitch=" << pitch << ", differences=" << differences
-              << '/' << width * height << '\n';
+              << 'x' << channels << ", pitch=" << pitch << ", differences=" << differences
+              << '/' << width * height * channels << '\n';
     return differences ? 1 : 0;
 }

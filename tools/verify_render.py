@@ -62,14 +62,15 @@ def compare_libraw(path, folder, image, width, height, x0, y0):
           f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
 
 
-def render(cli, path, folder, w, h, orientation, advanced, ahd):
+def render(cli, path, folder, w, h, orientation, advanced, ahd, profile_options=()):
     if orientation >= 5:
         w, h = h, w
     outputs = {}
     for stage in ("sensor", "demosaic", "balanced", "srgb"):
         ppm = folder / f"{stage}.ppm"
+        options = profile_options if stage == "srgb" else ()
         subprocess.run([cli, "develop", path, ppm, "--stage", stage, "--tone", "linear",
-                        "--bits", "16"], check=True)
+                        "--bits", "16", *options], check=True)
         outputs[stage] = read_ppm16(ppm, w, h)
     if advanced:
         ppm = folder / "manual.ppm"
@@ -83,7 +84,7 @@ def render(cli, path, folder, w, h, orientation, advanced, ahd):
                         "ahd", "--tone", "linear", "--bits", "16"], check=True)
         outputs["ahd"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
-    subprocess.run([cli, "develop", path, png], check=True)
+    subprocess.run([cli, "develop", path, png, *profile_options], check=True)
     with png.open("rb") as f, Image.open(png) as im:
         if (im.format, im.mode, im.size, f.read(26)[24:26]) != ("PNG", "RGB", (w, h), b"\x08\x02"):
             raise ValueError(f"expected {w}x{h} RGB8 PNG")
@@ -98,6 +99,22 @@ def render(cli, path, folder, w, h, orientation, advanced, ahd):
             a = a[:, ::-1]
         outputs[name] = a
     return outputs
+
+
+def compare_strip(outputs, stages, worst, start, x0, y0):
+    for name, data in stages.items():
+        actual = outputs[name][start - y0:start - y0 + len(data)]
+        ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
+        error = np.abs(actual - ideal)
+        peak = error.max()
+        # Compare to the real-valued code: one half-step for rounding,
+        # plus 1e-6 of one code for floating-point evaluation order.
+        if not (peak <= .500001):
+            row, col, channel = np.unravel_index(error.argmax(), error.shape)
+            raise ValueError(f"{name} at active ({x0+col},{start+row}) {'RGB'[channel]}: "
+                             f"got {actual[row, col]}, ideal {ideal[row, col]}, "
+                             f"error {peak:.8f}")
+        worst[name] = max(worst[name], peak)
 
 
 def check_damaged_main(cli, path, folder, root, raw):
@@ -223,19 +240,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
             stages["manual"] = (1.2*value - 0.2*y) * scale
         if ahd:
             stages["ahd"] = images[-1]
-        for name, data in stages.items():
-            actual = outputs[name][start - y0:end - y0]
-            ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
-            error = np.abs(actual - ideal)
-            peak = error.max()
-            # Compare to the real-valued code: one half-step for rounding,
-            # plus 1e-6 of one code for floating-point evaluation order.
-            if not (peak <= .500001):
-                row, col, channel = np.unravel_index(error.argmax(), error.shape)
-                raise ValueError(f"{name} at active ({x0+col},{start+row}) {'RGB'[channel]}: "
-                                 f"got {actual[row, col]}, ideal {ideal[row, col]}, "
-                                 f"error {peak:.8f}")
-            worst[name] = max(worst[name], peak)
+        compare_strip(outputs, stages, worst, start, x0, y0)
     summary = " ".join(f"{k}={v:.6f}" for k, v in worst.items())
     print(f"crop {x1-x0}x{y1-y0} orientation={orientation}, max |code-ideal|: {summary}")
     if libraw:
@@ -249,7 +254,7 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--libraw", action="store_true",
                         help="also report descriptive metrics against dcraw_emu linear sRGB")
-    samples = [s for s in read_samples() if s["expected"] != "lossy"]
+    samples = [s for s in read_samples() if s["expected"] in ("ok", "lut")]
     parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
                         help="restrict to a camera file, repeat for several")
     parser.add_argument("--advanced", action="store_true",
