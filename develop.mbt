@@ -232,6 +232,18 @@ pub fn RawImage::develop(
   }
   let plane = self.linearize(gains~, lens~)
   let source = Reconstruction::new(plane, stage, algorithm)
+  let warp = if stage != Sensor &&
+    self.lens.warp is Some(op) &&
+    (op.required || lens) {
+    Some(op)
+  } else {
+    None
+  }
+  let rows = if warp is Some(op) && (op.low != 1.0 || op.high != 1.0) {
+    Some(WarpRows::new(op, plane.width, plane.height))
+  } else {
+    None
+  }
   let corrections = self.lens.rgb.filter(op => op.required() || lens)
   let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
@@ -249,11 +261,32 @@ pub fn RawImage::develop(
   let start_y = crop.y - meta.active.y
   for y in 0..<crop.height {
     let source_y = start_y + y
-    source.prepare(source_y)
+    if rows is Some(cache) {
+      cache.prepare(source, source_y)
+    } else {
+      source.prepare(source_y)
+    }
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
       let source_x = start_x + x
-      let (r, g, b) = source.pixel(source_x, source_y)
+      let (r, g, b) = if rows is Some(cache) {
+        (
+          cache.sample(source_x, source_y, 0),
+          cache.sample(source_x, source_y, 1),
+          cache.sample(source_x, source_y, 2),
+        )
+      } else {
+        source.pixel(source_x, source_y)
+      }
+      let (r, g, b) = if warp is Some(_) {
+        (
+          r.clamp(min=0.0, max=gains[0]),
+          g.clamp(min=0.0, max=gains[1]),
+          b.clamp(min=0.0, max=gains[2]),
+        )
+      } else {
+        (r, g, b)
+      }
       let (r, g, b) = if !corrections.is_empty() && stage != Sensor {
         // OpcodeList3 operates before the camera matrix. Balance was
         // premultiplied, so 1 in each camera channel corresponds to its gain.

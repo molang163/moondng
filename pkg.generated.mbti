@@ -102,6 +102,7 @@ pub struct Metadata {
   gain_map_count : Int32
   rgb_gain_map_count : Int32
   vignette_count : Int32
+  warp_planes : Int32
   lens_optional : Bool
   lens_required : Bool
   bayer : Bayer
@@ -137,6 +138,7 @@ pub struct RawImage {
 }
 pub fn RawImage::develop(Self, exposure? : Double, temperature? : Double, tint? : Double, single? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
+pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, lens? : Bool) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 
 #derive(Eq, @debug.Debug, @json.ToJson)

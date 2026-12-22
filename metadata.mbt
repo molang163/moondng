@@ -389,10 +389,13 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     gain_map_count: lens.maps.length(),
     vignette_count: lens.rgb.filter(op => op is Radial(_)).length(),
     rgb_gain_map_count: lens.rgb.filter(op => op is Multiply(_)).length(),
-    lens_optional: (lens.bad is Some(b) && !b.required) ||
+    warp_planes: lens.warp.map(op => op.curves.length()).unwrap_or(0),
+    lens_optional: (lens.warp is Some(op) && !op.required) ||
+    (lens.bad is Some(b) && !b.required) ||
     lens.maps.any(m => !m.required) ||
     lens.rgb.any(op => !op.required()),
-    lens_required: (lens.bad is Some(b) && b.required) ||
+    lens_required: (lens.warp is Some(op) && op.required) ||
+    (lens.bad is Some(b) && b.required) ||
     lens.maps.any(m => m.required) ||
     lens.rgb.any(op => op.required()),
     bayer,

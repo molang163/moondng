@@ -7,6 +7,7 @@
 priv struct Lens {
   bad : BadPixels?
   maps : Array[GainMap]
+  warp : Warp?
   rgb : Array[RgbCorrection]
 }
 
@@ -242,6 +243,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
   let maps = []
+  let mut warp : Warp? = None
   let rgb : Array[RgbCorrection] = []
   for tag in [51008, 51009, 51022] {
     if !self.entries.contains(tag) {
@@ -284,6 +286,12 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
         maps.push(be.gain_map(pos, length, required, 1))
       } else if version <= 0x01070100U &&
         tag == 51022 &&
+        kind == 1 &&
+        warp is None &&
+        rgb.is_empty() {
+        warp = be.warp(pos, length, active, required)
+      } else if version <= 0x01070100U &&
+        tag == 51022 &&
         (kind == 3 || kind == 9) {
         guard rgb.length() < 32 && n <= 16 * 1024 * 1024 else {
           raise Unsupported("RGB correction list too large")
@@ -300,7 +308,7 @@ fn Ifd::lens(self : Ifd, active : Rect) -> Lens raise DngError {
     }
     guard pos == end else { raise Invalid("invalid opcode list length") }
   }
-  { bad, maps, rgb, }
+  { bad, maps, warp, rgb, }
 }
 
 ///|

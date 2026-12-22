@@ -70,6 +70,7 @@ pub struct Metadata {
   gain_map_count : Int32
   rgb_gain_map_count : Int32
   vignette_count : Int32
+  warp_planes : Int32
   lens_optional : Bool
   lens_required : Bool
   bayer : Bayer
