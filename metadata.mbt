@@ -301,6 +301,17 @@ fn Ifd::layout(
         (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
+    } else {
+      // Share the first-SOS checks between info and decode. A few bytes
+      // of malformed JPEG must not trigger a full sensor allocation.
+      check_sof3(
+        self.file.data,
+        offset,
+        count,
+        w,
+        layout.stored_rows(i, height),
+        bits,
+      )
     }
   }
   layout
@@ -397,20 +408,5 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
 /// allocating a pixel buffer. Unsupported main images raise DngError,
 /// even when an uncompressed preview is available.
 pub fn inspect_dng(data : Bytes) -> Metadata raise DngError {
-  let parsed = parse_dng(data)
-  let meta = parsed.meta
-  let layout = parsed.layout
-  if meta.compression == 7 {
-    for i, offset in layout.offsets {
-      check_sof3(
-        data,
-        offset,
-        layout.counts[i],
-        layout.width,
-        layout.stored_rows(i, meta.height),
-        meta.bits,
-      )
-    }
-  }
-  meta
+  parse_dng(data).meta
 }

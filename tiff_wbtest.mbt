@@ -346,3 +346,17 @@ test "reject incomplete, conflicting, overlapping or unbounded tile layouts" {
   let partial = container_fixture(omit=[273, 278, 279], extra={ 322: (4, [3]) })
   assert_true(container_error(partial) is Invalid(_))
 }
+
+///|
+test "check compressed headers before allocating a large sensor" {
+  let data = container_fixture(extra={
+    256: (4, [10000]),
+    257: (4, [10000]),
+    259: (3, [7]),
+    273: (4, [664]),
+    278: (4, [10000]),
+    279: (4, [4]),
+  })
+  let result = Ok(parse_dng(data)) catch { e => Err(e) }
+  assert_true(result is Err(Invalid("missing JPEG SOI or EOI")))
+}
