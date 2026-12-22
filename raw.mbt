@@ -18,6 +18,28 @@ pub struct RawImage {
 }
 
 ///|
+/// Read one stored code in full sensor coordinates, including masked margins.
+/// Plane 0 is the only plane of a Bayer mosaic. LinearRaw planes 0..2 are RGB.
+/// Returns None for a coordinate or plane outside this image.
+pub fn RawImage::sample_at(
+  self : RawImage,
+  x : Int32,
+  y : Int32,
+  plane~ : Int32 = 0,
+) -> UInt16? {
+  let m = self.meta
+  guard x >= 0 &&
+    x < m.width &&
+    y >= 0 &&
+    y < m.height &&
+    plane >= 0 &&
+    plane < m.samples_per_pixel else {
+    return None
+  }
+  Some(self.samples[(y * m.width + x) * m.samples_per_pixel + plane])
+}
+
+///|
 // TIFF rows start on byte boundaries. For a packed sample DNG requires
 // high bits first, even when the TIFF header is little-endian.
 fn Tiff::unpack_row(

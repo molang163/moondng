@@ -20,6 +20,11 @@ test "strip order, unsigned samples above 32767, partial last strip and raw expo
     let raw = decode(Bytes::from_array(data))
     let exported = raw.to_le_bytes()
     assert_eq(raw.samples.length(), 30)
+    assert_eq(raw.sample_at(2, 2), Some(65535))
+    assert_true(raw.sample_at(6, 0) is None)
+    assert_true(raw.sample_at(0, 5) is None)
+    assert_true(raw.sample_at(-1, 0) is None)
+    assert_true(raw.sample_at(0, 0, plane=1) is None)
     assert_eq(exported.length(), 60)
     for i, v in expected {
       assert_eq(raw.samples[i], v)

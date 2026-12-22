@@ -2,8 +2,10 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+/// Stored uint16 codes in raster order. Index, iterate or call length() on
+/// all targets. JS uses compact byte storage for high-resolution RGB frames.
 #cfg(not(target="js"))
-type Samples = FixedArray[UInt16]
+pub type Samples = FixedArray[UInt16]
 
 ///|
 #cfg(not(target="js"))
