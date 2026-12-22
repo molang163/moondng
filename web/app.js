@@ -10,6 +10,8 @@ const signed = (v, n = 0) => (v > 0 ? "+" : "") + v.toFixed(n);
 const text = (id, value) => { el(id).textContent = value; };
 const workerURL = URL.createObjectURL(new Blob([el("worker").textContent], {type: "text/javascript"}));
 let worker, meta, stem, pending, running, rendered;
+const edits = [];
+let cursor = -1;
 let revision = 0, ready = false, exporting = false;
 const view = createView((x, y, geometry) => {
   if (ready && !exporting) worker.postMessage({kind: "probe", revision, x, y, geometry});
@@ -37,7 +39,13 @@ function status(message = "", error = false) {
   el("status").classList.toggle("error", error);
 }
 
+function historyButtons() {
+  el("undo").disabled = exporting || cursor <= 0;
+  el("redo").disabled = exporting || cursor + 1 >= edits.length;
+}
+
 function lock() {
+  historyButtons();
   el("controls").disabled = el("reset").disabled = el("bits").disabled = !meta || exporting;
   el("raw").disabled = !meta || exporting || !!pending || !!running || (!ready && !!rendered);
   el("png").disabled = el("compare").disabled = !ready || exporting;
@@ -142,9 +150,46 @@ function pump() {
   worker.postMessage(running);
 }
 
+// Store settings only. A released drag, including its final return to
+// the starting value, makes at most one edit. Never cache full RGB frames.
+function remember(options) {
+  if (cursor >= 0 && Object.keys(options).every(k => edits[cursor][k] === options[k])) return;
+  edits.length = cursor + 1;
+  edits.push(options);
+  if (edits.length > 65) edits.shift();
+  cursor = edits.length - 1;
+  historyButtons();
+}
+
+function recall(index) {
+  if (!meta || exporting || !edits[index]) return;
+  const o = edits[index];
+  if (o.orientation !== +el("orientation").value) {
+    view.clearComparison();
+    view.fit();
+  }
+  stages[o.stage].checked = methods[o.algorithm].checked = true;
+  for (const id of ["brightness", "saturation", "tint", "tone", "orientation", "bits"]) {
+    el(id).value = o[id];
+  }
+  el("ev").value = o.exposure;
+  if (o.temperature) el("temperature").value = o.temperature;
+  el("white").value = o.temperature ? "manual" : "shot";
+  el("profile").value = o.single ? "single" : "auto";
+  el("lens").checked = o.lens;
+  el("hueSat").checked = o.hueSat;
+  cursor = index;
+  historyButtons();
+  change();
+}
+
+el("undo").onclick = () => recall(cursor - 1);
+el("redo").onclick = () => recall(cursor + 1);
+
 function change(quick = false) {
   if (!meta || exporting) return;
   const options = settings();
+  if (!quick) remember(options);
   updateLabels(options);
   revision++;
   ready = false;
@@ -256,6 +301,8 @@ function panel(info) {
 }
 
 function closePhoto(error = "") {
+  edits.length = 0;
+  cursor = -1;
   worker?.terminate();
   worker = meta = pending = running = rendered = null;
   revision++;
@@ -385,8 +432,16 @@ for (const kind of ["png", "raw"]) {
   };
 }
 window.onkeydown = event => {
-  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || el("licenses").open) return;
+  if (event.altKey || el("licenses").open) return;
   const key = event.key.toLowerCase();
+  if (event.ctrlKey || event.metaKey) {
+    if (meta && (key === "z" || key === "y")) {
+      event.preventDefault();
+      if (!event.repeat) el(key === "y" || event.shiftKey ? "redo" : "undo").click();
+    }
+    return;
+  }
+  if (event.repeat) return;
   if (key === "o") el("open").click();
   if (key === "?") el("about").click();
   if (!meta || exporting || event.target.tagName === "SELECT") return;

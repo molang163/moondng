@@ -14,6 +14,7 @@
     <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0 1 10 0v2M12 14v2"/><rect x="4" y="10" width="16" height="11" rx="3"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
     <symbol id="i-split" viewBox="0 0 24 24"><path d="M9 5H3v14h6m6-14h6v14h-6M12 2v20"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M4 9h10a6 6 0 0 1 6 6v4"/></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
     <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
@@ -100,6 +101,10 @@
       <nav>
         <button id="editTab" aria-pressed="true"><svg><use href="#i-adjust"/></svg>调节</button>
         <button id="infoTab" aria-pressed="false"><svg><use href="#i-info"/></svg>原片信息</button>
+        <div class="history">
+          <button id="undo" title="撤销 (Ctrl / ⌘ Z)" aria-label="撤销" disabled><svg><use href="#i-undo"/></svg></button>
+          <button id="redo" title="重做 (Ctrl / ⌘ Shift Z)" aria-label="重做" disabled><svg><use href="#i-undo"/></svg></button>
+        </div>
         <button id="reset" title="重置所有参数 (R)" disabled><svg><use href="#i-reset"/></svg>重置</button>
       </nav>
       <div class="panels">
@@ -184,6 +189,7 @@
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针读数来自未经处理的感光点，镜头变形校正后取绿色通道对应的最近点。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
     <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
+    <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>
     <p><kbd>W</kbd> 取灰　<kbd>O</kbd> 打开　<kbd>1</kbd>–<kbd>4</kbd> 阶段　<kbd>C</kbd> 对比　<kbd>Z</kbd> 缩放　<kbd>R</kbd> 重置　<kbd>?</kbd> 帮助</p>
     <p>首页照片与内置原片来自 raw.pixls.us 的 CC0 样本 #1043、#5098、#2671、#5961。首页使用 moondng 显影预览。选择样片后重新读取 DNG 主图。</p>
     <pre><!--NOTICES--></pre>
