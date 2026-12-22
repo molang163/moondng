@@ -369,3 +369,32 @@ test "SOF3 header bounds, truncated entropy and marker lengths cannot cross a se
     jpeg_scan()
   assert_true(jpeg_error(start + b"\x00", bits=16) is Invalid(_))
 }
+
+///|
+test "padded blocks still end at a real EOI after all samples" {
+  let image = b"\xff\xd8" +
+    jpeg_frame(1, 1) +
+    jpeg_part(0xc4, jpeg_table(b"\x00")) +
+    jpeg_scan() +
+    b"\x7f\xff\xd9"
+  let aligned = Bytes::make(512 - image.length(), 0xa5)
+  for pad in [Bytes::make(972, 0), aligned] {
+    let data = image + pad
+    check_sof3(data, 0, data.length(), 1, 1, 8)
+    assert_eq(
+      decode_sof3(data, 0, data.length(), 1, 1, 8, false)[0].to_int(),
+      128,
+    )
+  }
+  for
+    data in [
+      image + b"\x12",
+      image + Bytes::make(4096, 0),
+      image[:image.length() - 2].to_owned() + aligned + b"\x00\x00",
+    ] {
+    let result = Ok(check_sof3(data, 0, data.length(), 1, 1, 8)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(Invalid(_)))
+  }
+}

@@ -46,7 +46,24 @@ fn Sof3::open(
   guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
     raise Invalid("JPEG segment outside file or too short")
   }
-  let block = data[offset:offset + count]
+  let mut block = data[offset:offset + count]
+  // Some writers include final block padding in TileByteCounts. Accept
+  // less than a page of zero fill, or the rest of one aligned disk sector
+  // whose unused contents may be arbitrary. Never treat it as scan data.
+  if !block.has_suffix(b"\xff\xd9") {
+    let mut zeros = true
+    for pad in 1..<count.min(4096) {
+      let end = count - pad
+      zeros = zeros && block[end] == 0
+      if !zeros && !(pad < 512 && (offset + count) % 512 == 0) {
+        break
+      }
+      if end >= 4 && block[end - 2] == 0xff && block[end - 1] == 0xd9 {
+        block = block[:end]
+        break
+      }
+    }
+  }
   guard block.has_prefix(b"\xff\xd8") && block.has_suffix(b"\xff\xd9") else {
     raise Invalid("missing JPEG SOI or EOI")
   }
