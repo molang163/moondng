@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare every rendered pixel with a NumPy reference for the uncompressed CC0 DNGs.
+"""Compare every rendered pixel with a NumPy reference for CC0 Bayer DNGs.
 
-Prepare the cache with verify_raw.py --fetch-only. Requires numpy, tifffile and Pillow.
+Prepare the cache with verify_raw.py --fetch-only. Requires numpy, tifffile, imagecodecs, Pillow and LibRaw.
 Run: python3 tools/verify_render.py --cache /tmp/dngs --cli ./moondng
 """
 import argparse
@@ -15,75 +15,8 @@ import numpy as np
 from PIL import Image
 import tifffile
 
-from verify_raw import read_samples, sample_file
-
-
-def numbers(tags, name, default=()):
-    tag = tags.get(name)
-    if tag is None:
-        return np.asarray(default, dtype=float)
-    values = np.atleast_1d(tag.value).astype(float)
-    if tag.dtype in (5, 10):  # RATIONAL, SRATIONAL
-        return values[::2] / values[1::2]
-    return values
-
-
-def xyz(x, y):
-    return np.array([x, y, 1 - x - y]) / y
-
-
-def adapt(source, dest):
-    bradford = np.array([[.8951, .2664, -.1614], [-.7502, 1.7135, .0367], [.0389, -.0685, 1.0296]])
-    scale = (bradford @ dest) / (bradford @ source)
-    return np.linalg.solve(bradford, np.diag(scale) @ bradford)
-
-
-def camera(tags):
-    # moondng selects one calibration, preferring D65. No illuminant interpolation.
-    def rank(index):
-        light = tags.valueof(f"CalibrationIlluminant{index}")
-        return (light == 21, light in (1, 9, 10, 11, 20, 22, 23), light not in (3, 17))
-
-    i = max((1, 2), key=rank) if "ColorMatrix2" in tags else 1
-    calibration = np.diag(numbers(tags, "AnalogBalance", [1, 1, 1]))
-    if tags.valueof("CameraCalibrationSignature") == tags.valueof("ProfileCalibrationSignature"):
-        calibration = calibration @ numbers(tags, f"CameraCalibration{i}", np.eye(3)).reshape(3, 3)
-    xyz_to_camera = calibration @ numbers(tags, f"ColorMatrix{i}").reshape(3, 3)
-    neutral = numbers(tags, "AsShotNeutral")
-    if not neutral.size:
-        neutral = xyz_to_camera @ xyz(*numbers(tags, "AsShotWhiteXY"))
-    neutral /= neutral[1]
-
-    # DNG 1.7.1 pp. 101-103. Transform *unbalanced* camera RGB to XYZ D50.
-    forward = numbers(tags, f"ForwardMatrix{i}")
-    if forward.size:
-        ref = np.linalg.inv(calibration)
-        to_xyz = forward.reshape(3, 3) @ np.diag(1 / (ref @ neutral)) @ ref
-    else:
-        to_xyz = np.linalg.inv(xyz_to_camera)
-    d50, d65 = xyz(.34567, .35850), xyz(.3127, .3290)
-    to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz  # includes ForwardMatrix rounding
-    primaries = np.column_stack([xyz(.64, .33), xyz(.30, .60), xyz(.15, .06)])
-    srgb_to_xyz = primaries @ np.diag(np.linalg.solve(primaries, d65))
-    transform = np.linalg.solve(srgb_to_xyz, adapt(d50, d65) @ to_d50)
-    ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
-    return 1 / neutral, transform * np.exp2(ev)
-
-
-def bilinear(signal, color):
-    # Normalized convolution on sparse color planes. A one-pixel border gives
-    # access to samples outside DefaultCrop. Missing ActiveArea neighbors have
-    # zero weight, even at corners.
-    def convolve(a, green):
-        rows = a[:, :-2] + a[:, 1:-1] + a[:, 2:]
-        outer = a[:, 1:-1] if green else rows
-        return rows[1:-1] + outer[:-2] + outer[2:]
-
-    rgb = []
-    for c in range(3):
-        mask = (color == c).astype(np.uint8)
-        rgb.append(convolve(signal * mask, c == 1) / convolve(mask, c == 1))
-    return np.stack(rgb, axis=-1)
+from verify_raw import read_samples, sample_file, build_reference
+from render_reference import bilinear, camera, correct_bayer, malvar, numbers, opcodes, shading
 
 
 def natural(rgb):
@@ -128,7 +61,7 @@ def compare_libraw(path, folder, image, width, height, x0, y0):
           f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
 
 
-def render(cli, path, folder, w, h, orientation):
+def render(cli, path, folder, w, h, orientation, advanced):
     if orientation >= 5:
         w, h = h, w
     outputs = {}
@@ -137,6 +70,11 @@ def render(cli, path, folder, w, h, orientation):
         subprocess.run([cli, "develop", path, ppm, "--stage", stage, "--tone", "linear",
                         "--bits", "16"], check=True)
         outputs[stage] = read_ppm16(ppm, w, h)
+    if advanced:
+        ppm = folder / "manual.ppm"
+        subprocess.run([cli, "develop", path, ppm, "--algorithm", "malvar", "--temperature",
+                        "4500", "--tint", "17", "--tone", "linear", "--bits", "16"], check=True)
+        outputs["manual"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
     subprocess.run([cli, "develop", path, png], check=True)
     with png.open("rb") as f, Image.open(png) as im:
@@ -155,14 +93,24 @@ def render(cli, path, folder, w, h, orientation):
     return outputs
 
 
-def verify(cli, path, folder, libraw=False):
+def verify(cli, path, folder, reference, advanced=False, libraw=False):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
             p for p in root.pages if p.photometric == 32803)
         tags = raw.tags
         top, left, bottom, right = tags.valueof("ActiveArea", (0, 0, *raw.shape))
-        active = raw.asarray()[top:bottom, left:right]
+        if raw.compression == 7 and root.tags.valueof("DNGVersion")[:2] == b"\x01\x00":
+            # Legacy category 16 has 16 following bits, unlike T.81 and imagecodecs.
+            data = subprocess.check_output([reference, path, "-", "--stored"])
+            stored = np.frombuffer(data, dtype=np.uint16).reshape(raw.shape)
+        else:
+            stored = raw.asarray()
+        active = stored[top:bottom, left:right]
+        table = tags.valueof("LinearizationTable")
+        if table is not None:
+            active = np.take(np.asarray(table, dtype=np.uint16), active, mode="clip")
+        del stored
         height, width = active.shape
         origin = numbers(tags, "DefaultCropOrigin", [0, 0])
         size = numbers(tags, "DefaultCropSize", [width, height])
@@ -171,13 +119,32 @@ def verify(cli, path, folder, libraw=False):
         cfa = np.frombuffer(tags.valueof("CFAPattern"), np.uint8).reshape(2, 2)
         repeat = tags.valueof("BlackLevelRepeatDim", (1, 1))
         black = numbers(tags, "BlackLevel", [0]).reshape(repeat)
-        white = tags.valueof("WhiteLevel", 65535)
+        white = tags.valueof("WhiteLevel", (1 << raw.bitspersample) - 1)
+        signal = active.astype(float)
+        for (row, col), offset in np.ndenumerate(black):
+            signal[row::black.shape[0], col::black.shape[1]] -= offset
+        del active
+        signal /= white - black.max()
+        np.clip(signal, 0, 1, out=signal)
+        correct_bayer(signal, tags)
+        effects = list(opcodes(tags, 51022))
+        radial = [payload for op, _, payload in effects if op == 3]
+        if any(op != 3 and not flags & 1 for op, flags, _ in effects):
+            raise ValueError("unsupported required RGB opcode in test")
+        if advanced:
+            manual_gains, manual_matrix = camera(root.tags, 4500, 17)
         gains, matrix = camera(root.tags)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
         expected = {
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
-            "strip_count": len(raw.dataoffsets), "rows_per_strip": raw.rowsperstrip,
+            "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
+            "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
+            "vignette_count": len(radial),
+            "strip_count": 0 if raw.is_tiled else len(raw.dataoffsets),
+            "rows_per_strip": min(raw.rowsperstrip, raw.imagelength) if not raw.is_tiled else 0,
+            "tile_width": raw.tilewidth, "tile_height": raw.tilelength,
+            "tile_count": len(raw.dataoffsets) if raw.is_tiled else 0,
             "bayer": "".join("RGB"[c] for c in cfa.flat), "orientation": orientation,
             "active": dict(x=left, y=top, width=width, height=height),
             "crop": dict(x=left + x0, y=top + y0, width=x1 - x0, height=y1 - y0),
@@ -187,22 +154,31 @@ def verify(cli, path, folder, libraw=False):
     for name, value in expected.items():
         if info.get(name) != value:
             raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
-    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation)
+    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced)
     worst = dict.fromkeys(outputs, 0.)
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
     for start in range(y0, y1, rows):
         end = min(start + rows, y1)
-        y, x = np.ogrid[start - 1:end + 1, x0 - 1:x1 + 1]
+        y, x = np.ogrid[start - 2:end + 2, x0 - 2:x1 + 2]
         valid = (y >= 0) & (y < height) & (x >= 0) & (x < width)
         color = np.where(valid, cfa[y % 2, x % 2], 3)
-        samples = active[y.clip(0, height - 1), x.clip(0, width - 1)]
-        # DNG p. 99 normalizes a Bayer plane with one common denominator.
-        offset = black[y % black.shape[0], x % black.shape[1]]
-        signal = np.clip((samples - offset) / (white - black.max()), 0, 1)
-        rgb = bilinear(signal, color)
-        srgb = rgb @ matrix.T
-        stages = {"sensor": signal[1:-1, 1:-1, None], "demosaic": rgb, "balanced": rgb * gains,
-                  "srgb": srgb, "default": natural(srgb)}
+        plane = signal[y.clip(0, height - 1), x.clip(0, width - 1)]
+        rgb = bilinear(plane[1:-1, 1:-1], color[1:-1, 1:-1])
+        yi, xi = np.ogrid[start:end, x0:x1]
+        if advanced:
+            inside = (yi >= 2) & (yi + 2 < height) & (xi >= 2) & (xi + 2 < width)
+            balanced = plane * np.append(manual_gains, 0)[color]
+            mhc = malvar(balanced, color, inside)
+        for payload in radial:
+            scale = shading(payload, yi, xi, height, width)
+            rgb = np.clip(rgb * scale, 0, 1)
+            if advanced:
+                mhc = np.clip(mhc * scale, 0, manual_gains)
+        srgb = (rgb * gains) @ matrix.T
+        stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
+                  "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
+        if advanced:
+            stages["manual"] = mhc @ manual_matrix.T
         for name, data in stages.items():
             actual = outputs[name][start - y0:end - y0]
             ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
@@ -229,15 +205,23 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--libraw", action="store_true",
                         help="also report descriptive metrics against dcraw_emu linear sRGB")
+    samples = [s for s in read_samples() if s["expected"] != "lossy"]
+    parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
+                        help="restrict to a camera file, repeat for several")
+    parser.add_argument("--advanced", action="store_true",
+                        help="also check Malvar with manual 4500 K, +17 tint in linear RGB16")
     args = parser.parse_args()
-    samples = [s for s in read_samples() if s["compression"] == "1"]
     if not samples:
-        raise ValueError("no uncompressed samples in samples.tsv")
-    for sample in samples:
-        print(f"#{sample['id']}", end=" ", flush=True)
-        path = sample_file(sample, args.cache, False)
-        with tempfile.TemporaryDirectory() as folder:
-            verify(args.cli.resolve(), path, Path(folder), args.libraw)
+        raise ValueError("no supported samples in samples.tsv")
+    with tempfile.TemporaryDirectory() as build:
+        reference = build_reference(Path(build))
+        for sample in samples:
+            if args.sample and sample["id"] not in args.sample:
+                continue
+            print(f"#{sample['id']}", end=" ", flush=True)
+            path = sample_file(sample, args.cache, False)
+            with tempfile.TemporaryDirectory() as folder:
+                verify(args.cli.resolve(), path, Path(folder), reference, args.advanced, args.libraw)
 
 
 if __name__ == "__main__":

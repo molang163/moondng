@@ -13,7 +13,8 @@ import numpy as np
 import tifffile
 
 from verify_raw import sample_file
-from verify_render import numbers, read_ppm16
+from render_reference import numbers
+from verify_render import read_ppm16
 
 # CC0 1.0, https://raw.pixls.us/json/getrepository.php (2026-12-22).
 # Separate from the Bayer camera list because the input has three planes.
