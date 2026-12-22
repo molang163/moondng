@@ -8,7 +8,7 @@
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
-  samples : FixedArray[UInt16]
+  samples : Samples
   // Positive over-precision LinearRaw codes, including coded tile padding.
   sof3_overrange : Int32
   priv lens : Lens
@@ -24,7 +24,7 @@ fn Tiff::unpack_row(
   self : Tiff,
   start : Int32,
   bits : Int32,
-  samples : FixedArray[UInt16],
+  samples : Samples,
   dest : Int32,
   width : Int32,
 ) -> Unit {
@@ -88,12 +88,12 @@ fn Parsed::unpack(
   parsed : Parsed,
   data : Bytes,
   rgb_overrange : Ref[Int32],
-) -> FixedArray[UInt16] raise DngError {
+) -> Samples raise DngError {
   let meta = parsed.meta
   let layout = parsed.layout
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
-  fn decompress(i : Int32) -> FixedArray[UInt16] raise DngError {
+  fn decompress(i : Int32) -> Samples raise DngError {
     decode_sof3(
       data,
       layout.offsets[i],
@@ -114,10 +114,7 @@ fn Parsed::unpack(
     return decompress(0)
   }
   let stride = layout.row_bytes(meta.bits, planes)
-  let samples : FixedArray[UInt16] = FixedArray::make(
-    meta.width * meta.height * planes,
-    0,
-  )
+  let samples = make_samples(meta.width * meta.height * planes)
   for i, offset in layout.offsets {
     let x = i % layout.across * layout.width
     let y = i / layout.across * layout.height
@@ -156,16 +153,13 @@ pub fn RawImage::to_le_bytes(
   self : RawImage,
   linearized~ : Bool = false,
 ) -> Bytes {
-  let out = @buffer.Buffer(capacity=self.samples.length() * 2)
   let last = self.table.length() - 1
-  if linearized && last >= 0 {
-    for sample in self.samples {
-      out.write_uint16_le(self.table[sample.to_int().min(last)])
-    }
-  } else {
-    for sample in self.samples {
-      out.write_uint16_le(sample)
-    }
+  if !linearized || last < 0 {
+    return stored_bytes(self.samples)
+  }
+  let out = @buffer.Buffer(capacity=self.samples.length() * 2)
+  for sample in self.samples {
+    out.write_uint16_le(self.table[sample.to_int().min(last)])
   }
   out.to_bytes()
 }

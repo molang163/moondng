@@ -26,6 +26,11 @@ test "strip order, unsigned samples above 32767, partial last strip and raw expo
       let actual = exported[2 * i].to_int() + 256 * exported[2 * i + 1].to_int()
       assert_eq(actual, v.to_int())
     }
+    raw.samples[0] = 0xabcd
+    assert_eq(exported[0], 0)
+    assert_eq(exported[1], 0)
+    assert_eq(raw.to_le_bytes(linearized=true)[0], 0xcd)
+    assert_eq(raw.to_le_bytes(linearized=true)[1], 0xab)
   }
 }
 
