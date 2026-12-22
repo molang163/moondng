@@ -58,7 +58,9 @@ pub struct Sof3Info {
 
 ///|
 /// Sensor geometry and camera metadata. Black values are expanded to 2x2,
-/// in row-major order relative to the active area. Crop is absolute.
+/// in row-major order relative to the active area, interleaved for LinearRaw.
+/// white_levels contains one value per sample plane. The original white
+/// field is the first of these. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
@@ -93,9 +95,11 @@ pub struct Metadata {
   warp_planes : Int32
   lens_optional : Bool
   lens_required : Bool
+  samples_per_pixel : Int32
   bayer : Bayer
   black : Array[Double]
   white : Double
+  white_levels : Array[Double]
   active : Rect
   crop : Rect
   orientation : Int32

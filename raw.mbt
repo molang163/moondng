@@ -3,10 +3,14 @@
 
 ///|
 /// All stored sensor samples, including optically masked margins.
-/// samples[y * meta.width + x] has not been normalized or white balanced.
+/// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
+/// For LinearRaw the three channels are consecutive camera RGB codes.
+/// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
   samples : FixedArray[UInt16]
+  // Positive over-precision LinearRaw codes, including coded tile padding.
+  sof3_overrange : Int32
   priv lens : Lens
   priv hue_sat : HueSatMaps?
   priv table : FixedArray[UInt16]
@@ -61,16 +65,55 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// Decode 8–16 bit Bayer strips or tiles, uncompressed or lossless JPEG.
+/// Decode integer Bayer or RGB LinearRaw strips or tiles, uncompressed or SOF3.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
   let parsed = parse_dng(data)
+  let rgb_overrange = Ref(0)
+  let samples = parsed.unpack(data, rgb_overrange)
+  {
+    meta: parsed.meta,
+    samples,
+    sof3_overrange: rgb_overrange.val,
+    lens: parsed.lens,
+    hue_sat: parsed.hue_sat,
+    table: parsed.table,
+  }
+}
+
+///|
+fn Parsed::unpack(
+  parsed : Parsed,
+  data : Bytes,
+  rgb_overrange : Ref[Int32],
+) -> FixedArray[UInt16] raise DngError {
   let meta = parsed.meta
   let layout = parsed.layout
   let file = Tiff::{ data, le: meta.little_endian, }
-  let stride = layout.row_bytes(meta.bits)
+  let planes = meta.samples_per_pixel
+  fn decompress(i : Int32) -> FixedArray[UInt16] raise DngError {
+    decode_sof3(
+      data,
+      layout.offsets[i],
+      layout.counts[i],
+      layout.width,
+      layout.stored_rows(i, meta.height),
+      meta.bits,
+      parsed.legacy,
+      planes~,
+      rgb_overrange~,
+    )
+  }
+  // A single full strip or unpadded tile is already in raster order.
+  // Reuse it directly, especially for multi-channel phone captures.
+  if meta.compression == 7 &&
+    layout.width == meta.width &&
+    layout.height == meta.height {
+    return decompress(0)
+  }
+  let stride = layout.row_bytes(meta.bits, planes)
   let samples : FixedArray[UInt16] = FixedArray::make(
-    meta.width * meta.height,
+    meta.width * meta.height * planes,
     0,
   )
   for i, offset in layout.offsets {
@@ -84,37 +127,23 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
           offset + row * stride,
           meta.bits,
           samples,
-          (y + row) * meta.width + x,
-          width,
+          ((y + row) * meta.width + x) * planes,
+          width * planes,
         )
       }
     } else {
-      let block = decode_sof3(
-        data,
-        offset,
-        layout.counts[i],
-        layout.width,
-        layout.stored_rows(i, meta.height),
-        meta.bits,
-        parsed.legacy,
-      )
+      let block = decompress(i)
       for row in 0..<height {
         block.blit_to(
           samples,
-          src_offset=row * layout.width,
-          dst_offset=(y + row) * meta.width + x,
-          len=width,
+          src_offset=row * layout.width * planes,
+          dst_offset=((y + row) * meta.width + x) * planes,
+          len=width * planes,
         )
       }
     }
   }
-  {
-    meta,
-    samples,
-    lens: parsed.lens,
-    hue_sat: parsed.hue_sat,
-    table: parsed.table,
-  }
+  samples
 }
 
 ///|

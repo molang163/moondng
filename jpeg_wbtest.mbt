@@ -407,3 +407,21 @@ test "padded blocks still end at a real EOI after all samples" {
     assert_true(result is Err(Invalid(_)))
   }
 }
+
+///|
+test "LinearRaw retains positive SOF3 headroom with a warning, never a wrapped negative" {
+  let body = jpeg_frame(1, 1, channels=b"\x00\x11\x00\x01\x11\x00\x02\x11\x00") +
+    jpeg_part(0xc4, jpeg_table(b"\x08\x00", counts=b"\x02")) +
+    jpeg_scan(selectors=b"\x00\x00\x01\x00\x02\x00")
+  let n = Ref(0)
+  fn rgb(entropy : Bytes) -> FixedArray[UInt16] raise DngError {
+    let d = b"\xff\xd8" + body + entropy + b"\xff\xd9"
+    decode_sof3(d, 0, d.length(), 1, 1, 8, false, planes=3, rgb_overrange=n)
+  }
+  // 128 + 128 = 256, followed by two zero residuals.
+  assert_eq(rgb(b"\x40\x7f"), [256, 128, 128])
+  assert_eq(n.val, 1)
+  assert_true(jpeg_error(body + b"\x40\x7f", count=3) is Invalid(_))
+  // 128 - 129 must not become a bright 65535.
+  assert_true((Ok(rgb(b"\x3f\x7f")) catch { e => Err(e) }) is Err(Invalid(_)))
+}

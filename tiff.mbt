@@ -248,12 +248,17 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i]) }
     dir.reserve_metadata(tables)
-    if dir.scalar(254, default=0) == 0 && dir.scalar(262, default=0) == 32803 {
+    let photo = if dir.scalar(254, default=0) == 0 {
+      dir.scalar(262, default=0)
+    } else {
+      0
+    }
+    if photo == 32803 || photo == 34892 {
       let w = dir.scalar(256)
       let h = dir.scalar(257)
-      guard w > 0 && h > 0 else { raise Invalid("empty CFA image") }
+      guard w > 0 && h > 0 else { raise Invalid("empty raw image") }
       guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
-        raise Unsupported("CFA image too large: \{w}x\{h}")
+        raise Unsupported("raw image too large: \{w}x\{h}")
       }
       if w * h > area {
         best = dir
@@ -281,6 +286,8 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
       queue.push(ptr)
     }
   }
-  guard area > 0 else { raise Unsupported("no full-resolution CFA image") }
+  guard area > 0 else {
+    raise Unsupported("no full-resolution CFA image or LinearRaw image")
+  }
   (root, best, tables)
 }

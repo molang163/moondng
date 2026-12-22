@@ -3,7 +3,7 @@
 
 ///|
 let help =
-  #|moondng — read Bayer DNG files
+  #|moondng — read Bayer and RGB LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
@@ -25,6 +25,8 @@ let help =
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian uint16 sensor values.
+  #|LinearRaw exports interleaved RGB. Sensor and demosaic show unbalanced RGB.
+  #|Malvar, AHD and green highlight recovery require Bayer data.
   #|--linearized applies only the DNG lookup table, if present.
   #|Existing files are never overwritten.
 
@@ -39,6 +41,17 @@ async fn read_input(path : String) -> Bytes {
     raise Usage("input exceeds the 512 MiB CLI limit")
   }
   @fs.read_binary(path)
+}
+
+///|
+async fn read_photo(path : String) -> @dng.RawImage {
+  let raw = @dng.decode(read_input(path))
+  if raw.sof3_overrange > 0 {
+    @stdio.stderr.text.write(
+      "moondng: warning: preserved \{raw.sof3_overrange} LinearRaw codes above SOF3 precision\n",
+    )
+  }
+  raw
 }
 
 ///|
@@ -157,7 +170,7 @@ async fn develop(
       [option] => raise Usage("missing value for '\{option}'")
     }
   }
-  let image = @dng.decode(read_input(path)).develop(
+  let image = read_photo(path).develop(
     exposure~,
     brightness~,
     saturation~,
@@ -186,7 +199,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
-      let raw = @dng.decode(read_input(path))
+      let raw = read_photo(path)
       save(output, raw.to_le_bytes(linearized=!opts.is_empty()))
     }
     _ => {
