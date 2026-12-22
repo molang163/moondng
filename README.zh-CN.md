@@ -1,106 +1,105 @@
 # moondng
 
-[English](README.md) · [公开接口](pkg.generated.mbti) · [实测记录](docs/verification.md) · [测试指南](tools/README.md) · [变更记录](CHANGELOG.md)
+[English](README.md) · [公开接口](pkg.generated.mbti) · [实拍验收记录](docs/verification.md) · [性能测量](docs/benchmarks.md) · [复现实验](tools/README.md) · [变更记录](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**用纯 MoonBit 读取 DNG 里的感光点原值，把 Bayer 马赛克显影为彩色照片。**
-库、命令行和浏览器共用一套代码。原始采样以 16 位无符号整数保存，显影用双精度浮点数计算，最后才量化成 8 位或 16 位 RGB。当前支持**未压缩、16 位容器、条带存储的 Bayer DNG**。
+**用纯 MoonBit 读取 Bayer DNG 的传感器原值，显影成彩色照片。** 库、命令行和离线暗房共用同一套算法。可以打开无损 JPEG 压缩或未压缩的原片，查看相机标定，导出完整的原始采样或 8/16 位 PNG、PPM。原始数组使用无符号 16 位整数，显影使用双精度浮点数，运行时无需外部解码器。
 
-![由 Canon PowerShot S3 IS 真实感光数据显影的湖岸和树林](docs/canon-5098.png)
+![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
-上图来自 [raw.pixls.us 的 CC0 样片 #5098](tools/samples.tsv)。文件最外层只有 256 × 192 的预览图，原始图藏在子目录里。moondng 读出 2888 × 2136 个感光点，显影后按相机指定范围裁成 2816 × 2112。文档把默认 PNG 等比缩到 864 × 648 展示。
+LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第一次显影，右侧改用 Malvar 并降低 0.65 EV。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
 
-## 先出一张照片
+## 先显影一张真实照片
 
-安装 [MoonBit 工具链](https://www.moonbitlang.com/download/)，在仓库根目录运行以下命令。测试时使用 `moon 0.1.20261207` 和 `moonc v1.0.0-rc2`。这里用 Python 3.9 以上版本下载并校验公开样片。使用已有 DNG 时，解码和显影只需要编译好的程序。
+安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。实测工具链为 `moon 0.1.20261207` 和 `moonc v1.0.0-rc2`。这里用 Python 3.9+ 下载样片并核对 SHA-256。
 
 ```sh
-moon build --release --target native
-python3 tools/verify_raw.py --fetch-only --sample 5098 --cache ~/.cache/moondng
+MOON_WORK=off moon build --release --target native
+python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
-photo=~/.cache/moondng/5098.dng
+photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
 "$cli" raw "$photo" _build/sensor.raw
-"$cli" develop "$photo" _build/lake.png
-"$cli" develop "$photo" _build/linear.ppm --bits 16 --tone linear
-moon run examples/probe --target native --release -- "$photo"
+"$cli" develop "$photo" _build/photo.png --algorithm malvar
+"$cli" develop "$photo" _build/linear.ppm --algorithm ahd --bits 16 --tone linear
+MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 ```
 
-- `info` 输出 JSON，可以查看主图目录偏移、Bayer 排列、条带、电平、裁剪范围、方向和相机矩阵。
-- `raw` 把完整传感器按行导出，每个值占两个字节，小端序。没有文件头、行填充、减黑、裁剪或旋转。
-- `develop` 根据后缀输出 PNG 或二进制 PPM。上面的 `_build/lake.png` 可以直接看。所有输出都要求使用新路径，避免覆盖原片和已有文件。
+这张 Canon EOS 5D Mark III 原片同时带有 256 × 143 的未压缩预览，以及分成 32 个无损 JPEG 块的 1920 × 1080 主图。可以直接核对输出大小。原始采样文件应为 4,147,200 字节，按相机建议裁剪的成片为 1904 × 1064。命令行会拒绝覆盖已有文件，重复运行请改输出路径。
 
-| 参数 | 选项与含义 |
-| --- | --- |
-| `--stage` | `sensor` 归一化灰度，`demosaic` 去马赛克，`balanced` 白平衡，`srgb` 成片（默认） |
-| `--tone` | `natural` 提亮暗部并压低溢出高光的饱和度（默认），`clip` 只应用 sRGB 传递曲线，`linear` 保持线性 |
-| `--bits` | 每通道 `8` 位（默认）或 `16` 位 |
-| `--exposure` | −16 到 +16 EV，默认 0。加一档就是把线性值乘二。成片还会叠加相机和配置文件的基准曝光。 |
-| `--orientation` | 用 TIFF 方向值 1 到 8 覆盖相机标签。1 保留原方向，6 顺时针 90°，8 逆时针 90°。 |
-
-各显影阶段都会应用裁剪、方向、所选曝光和色调，输出前也会限制在可编码范围。比较中间值可用 `--tone linear --bits 16`。要看未经处理的传感器数据，用 `raw` 或直接读库里的 `samples`。
-
-## 浏览器离线暗房
+## 在浏览器里使用暗房
 
 ```sh
 python3 tools/build_demo.py
-python3 tools/build_demo.py --sample-cache ~/.cache/moondng
 ```
 
-第一条生成 `_build/moondng.html`，第二条额外生成带 Canon 实拍样片的 `_build/moondng-example.html`。用支持 Wasm-GC 的浏览器打开任意一个文件，无需启动服务器。
+用支持 Wasm-GC 的浏览器直接打开 `_build/moondng.html`，拖入一张 DNG 或点“选择本地文件”。解码在本地 Worker 里完成，页面可以断网使用，无需服务器，也不会上传照片。
 
-拖入 DNG 后，可以切换四个阶段、调曝光和色调、修正方向、按 100% 查看，或将鼠标指向照片读出对应的传感器坐标、通道和原值。解码在浏览器后台线程里完成，页面策略禁止网络连接。
+想在电脑上离线演示，可以把四张完整的公开原片嵌入 HTML。
 
-RAW 保存全部原始感光数据，PNG 保存完整分辨率的 8 位 RGB。选「线性导出」时，`Image::preview_rgb8` 只给屏幕预览应用 sRGB 曲线，PNG 保留线性值并标注 `gAMA = 1`。
+```sh
+python3 tools/verify_raw.py --fetch-only --cache ~/.cache/moondng \
+  --sample 1043 --sample 5098 --sample 2671 --sample 5961
+python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
+```
 
-## 在自己的 MoonBit 项目里使用
+打开 `_build/moondng-gallery.html`，任选雪山、湖畔、云层或山谷。省略 `--gallery` 会生成只带湖畔原片的 `_build/moondng-example.html`。首页小图用于导航，选中后会重新解码内嵌 DNG。
 
-可以直接通过[本地工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)使用这个仓库。把 `moondng` 和自己的 `myproject` 目录并排放好，在父目录运行 `moon work init moondng myproject`。已有工作区就用 `moon work use moondng`。
+- 用 **1–4** 切换 Bayer 灰度、去马赛克、白平衡和 sRGB 成片。按 **Z** 看原大，用滚轮或双指缩放，单指拖动画面平移。指向照片可查看对应感光点的原值。
+- 按 **C** 固定左侧 A，在右侧 B 更换去马赛克算法，拖动分界线看树枝、头发等细节。旁边可以看直方图和显影时间。按 **W** 或点“取灰”，在中灰位置取样来校正白平衡。
+- 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
+- 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
 
-在自己项目的 `moon.mod` 的 `import` 块里加入 `"molang163/moondng@0.1.0"`。使用它的包在 `moon.pkg` 中导入以下依赖。
+## 命令行和库
+
+`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和首块 SOF3 扫描参数。`raw` 把含遮光边缘的完整传感器逐行写成小端 uint16，无文件头。`raw … --linearized` 只多做一次线性化查表。两者都保留黑电平，不做镜头校正。
+
+| `develop` 选项 | 作用 |
+| --- | --- |
+| `--stage` | `sensor`、`demosaic`、`balanced`、`srgb`，默认成片 |
+| `--algorithm` | `bilinear` 双线性，默认值。`malvar` 采用 5 × 5 滤波。`ahd` 按局部纹理选方向 |
+| `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
+| `--profile` | `auto` 在两套可用标定间插值。`single` 优先选择日光标定 |
+| `--lens`、`--hue-sat` | 各自设 `on` 或 `off`，默认开。分别控制可选校正指令和相机色相饱和度表。必选指令始终执行 |
+| `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
+| `--exposure`、`--brightness`、`--saturation` | 曝光 −16 到 +16 EV，中间调 −1 到 +1，饱和度 0 到 2。默认分别为 0、0、1 |
+| `--tone`、`--bits` | `natural`（默认）、`clip`、`linear`。每通道 8 位（默认）或 16 位 |
+| `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。1 保持未旋转方向 |
+
+输出扩展名选择 PNG 或二进制 PPM。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
+
+上面的命令把产物固定在本仓库的 `_build`。接入自己的项目时，把本仓库与自己的项目放在同一父目录。新建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)可在父目录执行 `moon work init moondng myproject`。在自己项目的 `moon.mod` 的 `import` 里加入 `"molang163/moondng@0.2.0"`。这里用本地检出的源码，版本号对应当前模块。
 
 ```moonbit
+// moon.pkg
 import {
   "molang163/moondng" @dng,
 }
 ```
 
-例如，下面的函数接收 DNG 的全部字节，增加半档曝光，返回完整的 16 位 PNG 文件内容。
-
 ```moonbit
-fn to_png(bytes : Bytes) -> Bytes raise @dng.DngError {
-  let photo = @dng.decode(bytes)
-  photo.develop(bits=16, exposure=0.5).png()
+fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
+  let raw = @dng.decode(data)
+  raw.develop(algorithm=Malvar, bits=16, exposure=-0.5).png()
 }
 ```
 
-只读元数据可以调用 `@dng.inspect_dng(bytes)`，它会验证主图布局，无需分配像素缓冲区。`decode` 返回 `meta` 和 `samples`，`linearize` 在有效感光区域内做减黑和归一化，`bilinear` 还原单个位置的相机 RGB。[可运行示例](examples/probe/main.mbt)把成片左上角映射回传感器。对 #5098 来说，屏幕 (0, 0) 对应原片 (56, 16)，红色感光点原值为 341。
+`inspect_dng` 校验布局和扫描头，无需分配整幅采样数组。`decode` 读取所有感光点。`linearize` 生成有效区马赛克。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
 
-## 支持范围
+## 支持边界
 
-- 读取大小端 Classic TIFF，遍历相邻 IFD 和 SubIFD。先按图像用途和尺寸选出完整 CFA 主图，再检查压缩方式。主图不支持时会报错。
-- 支持每个像素一个无符号 16 位采样、无行填充的单条带和多条带。支持 RGGB、GRBG、GBRG、BGGR，矩形排列和 RGB 色平面顺序，最大 2 × 2 黑电平重复阵列、单一白电平、有效区域、默认裁剪和八种方向。
-- 用 `AsShotNeutral` 或 `AsShotWhiteXY` 确定白平衡，处理模拟增益、校准签名、有符号颜色矩阵和可选的 `ForwardMatrix`，再经过 Bradford 白点适配。双线性去马赛克。当前只选一组标定，优先 D65，未做双光源插值。
-- 暂不支持 BigTIFF、打包的 10/12/14 位、压缩或分块主图、LinearRaw、行列交错、非单位像素缩放、线性化表、逐行逐列黑电平差值和强制处理指令。跳过可选指令，缺少 GainMap 补偿时可能保留镜头暗角。
-- 限制为每边 10 万像素、总计 1 亿采样、64 个目录、每目录 4096 个标签。CLI 文件上限 512 MiB，浏览器 256 MiB。显影需要多个完整尺寸的缓冲区，设备可用内存也会限制实际可处理的照片大小。
+- Classic TIFF 大小端、IFD 链和 SubIFD、条带和分块。支持矩形 RGGB、GRBG、GBRG、BGGR，单个无符号采样。未压缩支持 8–16 位。无损 JPEG 限 Huffman SOF3、1–4 个无子采样分量、预测器 1–7、整行重启。[实拍与合成覆盖分开列出](docs/verification.md)。
+- 线性化表、最大 2 × 2 黑电平、单一白电平、有效区、默认裁剪、八种方向。支持部分坏点、增益图、暗角和径向畸变指令。支持拍摄中性值或 xy 白点、双光源插值、标定签名、前向矩阵、Bradford 色适应和 SDR 色相饱和度表。
+- 尚不支持 BigTIFF、LinearRaw、X-Trans、有损 JPEG、JPEG XL、非单位缩放和交错、行列黑电平差量、切向畸变。遇到不支持的必选操作会报错，未知可选指令可能跳过。没有完整复刻相机厂商的颜色风格。
+- 最多 1 亿个感光点，单边不超过 10 万，最多 64 个图像目录，每目录 4096 个标签。CLI 输入上限 512 MiB，浏览器 256 MiB。全尺寸显影还要保留马赛克和输出缓冲，小内存设备可能更早受限。
 
-## 复现验证
+## 如何验证
 
-```sh
-moon check --deny-warn
-moon check --target all --deny-warn
-moon fmt --check
-moon info
-moon test --target all
-moon build --release --target all
-python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
-```
-
-七张未压缩实拍 DNG 覆盖四种 Bayer 排列，共 **64,942,272 个原始值**，与 LibRaw 解包结果逐个相同。另两张的 RAW 主图使用 JPEG 压缩，三个命令均明确拒绝。独立的 NumPy 参考程序逐通道核对显影各阶段。另有 Native、Wasm、Wasm-GC 和 JS 四个后端的真实输出对照。详见[实测记录与算法说明](docs/verification.md)和[测试命令](tools/README.md)。
+见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。52 份受支持的 CC0 原片共 **702,243,782 个原始采样，与 LibRaw 逐值比对零差异**。其中 8 张额外验证了查表结果。有损主图另作拒绝用例。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 ## 许可
 
-[Apache-2.0](LICENSE) · [第三方来源和许可](docs/sources.md)
+[Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [技术资料与样片来源](docs/sources.md)
 
-This product includes DNG technology under license by Adobe.
+**This product includes DNG technology under license by Adobe.**

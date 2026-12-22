@@ -1,147 +1,103 @@
 # moondng
 
-[简体中文](README.zh-CN.md) · [API](pkg.generated.mbti) · [Test guide](tools/README.md) · [Validation results](docs/verification.md) · [Changes](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [API](pkg.generated.mbti) · [Validation](docs/verification.md) · [Benchmarks](docs/benchmarks.md) · [Reproduce the tests](tools/README.md) · [Changes](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**Read the sensor values in a Bayer DNG and develop a color photograph in pure MoonBit.**
-The library, CLI and offline browser darkroom use the same decoder. It keeps
-the full unsigned 16-bit mosaic, processes it in double precision and outputs
-8- or 16-bit RGB. The first version supports **uncompressed 16-bit strips**.
+**Develop Bayer DNG photographs in pure MoonBit.** Use the library, CLI or an offline Wasm-GC darkroom. Read the original samples in lossless JPEG or uncompressed files, inspect the camera calibration, then export 8/16-bit PNG or PPM. The engine uses unsigned 16-bit sensor storage and double-precision image processing. It has no native codec dependency.
 
-![Lake and forest, developed by moondng from Canon PowerShot S3 IS sensor data](docs/canon-5098.png)
+![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
-Canon PowerShot S3 IS, [raw.pixls.us #5098](tools/samples.tsv), CC0. The image above
-is the default PNG reduced from 2816 × 2112 to 864 × 648. Its sensor data
-lives in a SubIFD. The embedded 256 × 192 preview is ignored.
+LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the original edit on the left and shows Malvar at −0.65 EV on the right. See a [same-exposure comparison of all three methods](docs/verification.md#去马赛克).
 
 ## Try a real DNG
 
-Use a recent [MoonBit toolchain](https://www.moonbitlang.com/download/).
-The tested version is `moon 0.1.20261207` with `moonc v1.0.0-rc2`.
-Run these shell commands at the repository root. Python 3.9+ is only
-needed here to download and verify the public sample.
+Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moon 0.1.20261207` and `moonc v1.0.0-rc2`. Python 3.9+ is only used here to fetch and check a public sample.
 
 ```sh
-moon build --release --target native
-python3 tools/verify_raw.py --fetch-only --sample 5098 --cache ~/.cache/moondng
+MOON_WORK=off moon build --release --target native
+python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
-photo=~/.cache/moondng/5098.dng
+photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
 "$cli" raw "$photo" _build/sensor.raw
-"$cli" develop "$photo" _build/lake.png
-"$cli" develop "$photo" _build/linear.ppm --bits 16 --tone linear
-moon run examples/probe --target native --release -- "$photo"
+"$cli" develop "$photo" _build/photo.png --algorithm malvar
+"$cli" develop "$photo" _build/linear.ppm --algorithm ahd --bits 16 --tone linear
+MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 ```
 
-`info` prints JSON, including the selected sensor IFD, strip layout, levels,
-absolute crop and camera calibration. `raw` writes the full sensor in row
-order as little-endian unsigned 16-bit samples without a header, padding or
-black subtraction. `develop` chooses PNG or binary PPM by extension. Use a
-new path for each output. Existing files are never overwritten.
+The Canon EOS 5D Mark III file contains an uncompressed 256 × 143 preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
 
-| Option | Choices and effect |
-| --- | --- |
-| `--stage` | `sensor` normalized grayscale, `demosaic` camera RGB, `balanced` white-balanced camera RGB, `srgb` final color (default) |
-| `--tone` | `natural` shadow lift and highlight desaturation (default), `clip` sRGB transfer only, `linear` no transfer |
-| `--bits` | `8` (default) or `16` bits per channel |
-| `--exposure` | −16 to +16 stops, default 0. The sRGB stage also applies camera and profile baseline exposure. |
-| `--orientation` | Override the TIFF tag with 1–8. Use 1 for unrotated pixels. |
-
-All stages apply the crop, orientation and chosen exposure and tone.
-Use `--tone linear --bits 16` for measurements of rendered stages. The
-`raw` command preserves the original readings, including masked margins.
-
-## Use the offline darkroom
+## Offline darkroom
 
 ```sh
 python3 tools/build_demo.py
-python3 tools/build_demo.py --sample-cache ~/.cache/moondng
 ```
 
-Double-click `_build/moondng.html` or the optional `_build/moondng-example.html`
-with the verified Canon sample. Use a browser with Wasm-GC. The Chinese UI
-accepts a dropped file or a file picker. Inspect the original Bayer reading
-under the cursor, switch stages, adjust exposure, change orientation, zoom
-to 100% and save PNG or RAW. The page embeds the engine and runs locally
-without a server. Its content security policy blocks network connections.
-In Linear mode, the canvas applies the sRGB transfer for display and the
-downloaded PNG keeps its linear codes with `gAMA = 1`.
+Open `_build/moondng.html` directly in a Wasm-GC browser. Drop a DNG or use the file picker. The engine runs inside a local worker. There is no server, network request or photo upload. To embed four complete CC0 camera files for an offline demonstration, run
 
-## Use the library
+```sh
+python3 tools/verify_raw.py --fetch-only --cache ~/.cache/moondng \
+  --sample 1043 --sample 5098 --sample 2671 --sample 5961
+python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
+```
 
-The module can be used directly from a local checkout. Put it next to
-your project and run `moon work init moondng myproject` in their parent
-directory for a new [MoonBit workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html).
-In an existing workspace use `moon work use moondng`. Add
-`"molang163/moondng@0.1.0"` to the `import` block of your project's
-`moon.mod` and import the package in `moon.pkg`.
+Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or valley. Omit `--gallery` for `_build/moondng-example.html` with just #5098. The welcome thumbnails are only navigation. Opening a sample decodes its embedded DNG.
+
+- Use **1–4** for the mosaic, demosaiced camera RGB, balanced camera RGB and final color. **Z** toggles 100%, use the wheel or pinch to zoom and drag to pan. Point at a pixel to see the nearest original sensor reading.
+- **C** pins edit A. Change the method on B and drag the divider to compare edges. The histogram and elapsed times describe the current render. Select **取灰** and click a mid-gray area of B for white balance.
+- Dragging uses an approximate linear-light preview up to 900 px on the long edge. Release to recompute the full image. Only the full render can be exported. Double-click a slider to reset it. Undo/redo up to 64 edits with Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z. Opening another photo clears that history.
+- The Chinese UI saves 8/16-bit PNG and original RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
+
+## CLI and library
+
+`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan. `raw` writes headerless little-endian uint16 values, row by row, including masked margins. `raw … --linearized` applies just the DNG lookup table. Neither mode subtracts black or applies lens corrections.
+
+| `develop` option | Effect |
+| --- | --- |
+| `--stage` | `sensor`, `demosaic`, `balanced` or `srgb` (default) |
+| `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
+| `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
+| `--profile` | `auto` interpolates two compatible calibrations, `single` prefers daylight |
+| `--lens`, `--hue-sat` | `on` (default) or `off` for optional correction opcodes and profile hue/saturation maps respectively. Required opcodes always run. |
+| `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
+| `--exposure`, `--brightness`, `--saturation` | −16 to +16 EV, −1 to +1 midtones, 0 to 2 chroma. Defaults 0, 0, 1. |
+| `--tone`, `--bits` | `natural` (default), `clip`, `linear`. 8 (default) or 16 bits per RGB channel. |
+| `--orientation` | Override the file's orientation with TIFF 1–8. Use 1 for unrotated output. |
+
+The output extension selects PNG or binary PPM. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
+
+For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.2.0"` to the `import` block in your `moon.mod`. The version identifies this checkout. No registry download is required.
 
 ```moonbit
+// moon.pkg
 import {
   "molang163/moondng" @dng,
 }
 ```
 
 ```moonbit
-fn to_png(bytes : Bytes) -> Bytes raise @dng.DngError {
-  let photo = @dng.decode(bytes)
-  photo.develop(bits=16, exposure=0.5).png()
+fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
+  let raw = @dng.decode(data)
+  raw.develop(algorithm=Malvar, bits=16, exposure=-0.5).png()
 }
 ```
 
-`inspect_dng` validates the supported layout without allocating the mosaic.
-`decode` exposes `meta` and `samples`. `linearize` returns active-area
-values, and `bilinear` reconstructs a single camera RGB pixel.
-`Image::preview_rgb8` prepares display bytes without changing the image
-used by `png` and `ppm`.
-[The probe example](examples/probe/main.mbt) maps a displayed position
-back to the actual photosite. On #5098, display (0, 0) comes from sensor
-(56, 16), a red site with a raw reading of 341.
+`inspect_dng` validates layout and scan headers without allocating the mosaic. `decode` reads every sample. `linearize` produces the active mosaic. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
 
 ## Scope
 
-- Classic TIFF in either byte order, chained IFDs and SubIFDs. The decoder
-  selects a full-resolution CFA image before checking its compression.
-- One unsigned sample per pixel, 16-bit containers, tightly packed strips,
-  rectangular RGGB, GRBG, GBRG or BGGR, RGB plane order. Black patterns
-  up to 2 × 2, one white level, ActiveArea, DefaultCrop and all eight
-  orientations are supported.
-- As-shot neutral or xy white, signed color matrices, analog balance,
-  calibration signatures, optional forward matrix and Bradford adaptation.
-  One calibration is selected, preferring D65. There is no dual-illuminant
-  interpolation. Demosaicing is bilinear.
-- BigTIFF, packed 10/12/14-bit samples, compressed or tiled primary images,
-  LinearRaw, row or column interleaving, non-unit pixel scale, linearization
-  tables, black-level deltas and required opcodes are unsupported. Optional
-  opcodes including gain maps are skipped. Lens shading can remain visible.
-- Up to 100 million sensor samples, 100,000 pixels per axis, 64 directories
-  and 4,096 tags per directory. CLI inputs are limited to 512 MiB and
-  browser inputs to 256 MiB. Rendering needs memory for full-size buffers.
-  Device and browser limits can be lower.
+- Classic TIFF in either byte order, IFD chains and SubIFDs, strips and tiles. One unsigned sample per pixel, rectangular RGB Bayer RGGB/GRBG/GBRG/BGGR. Uncompressed 8–16 bits or lossless Huffman JPEG SOF3, 1–4 components with unit sampling, predictors 1–7 and whole-row restart intervals. [Real files and synthetic cases](docs/verification.md) are reported separately.
+- Linearization tables, up to 2 × 2 black levels, one white level, active area, default crop and all eight orientations. Selected DNG bad-pixel, gain, vignetting and radial warp opcodes. As-shot neutral or xy, dual illuminants, calibration signatures, forward matrices, Bradford adaptation and SDR hue/saturation maps.
+- No BigTIFF, LinearRaw, X-Trans, lossy JPEG, JPEG XL, non-unit scaling or interleaving, black level deltas, tangential warp or full DNG color look pipeline. Unsupported required operations fail. Unknown optional operations can be skipped. Camera JPEGs can use different tone and color choices.
+- Up to 100 million sites, 100,000 pixels per axis, 64 directories and 4096 entries per directory. CLI inputs up to 512 MiB, browser inputs up to 256 MiB. Full-size sample, mosaic and output buffers can exhaust memory on smaller devices.
 
 ## Verification
 
-```sh
-moon check --deny-warn
-moon check --target all --deny-warn
-moon fmt --check
-moon info
-moon test --target all
-moon build --release --target all
-python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
-```
-
-The [camera tests](tools/README.md) compare every raw sample to LibRaw
-after unpack, every rendered channel to an independent NumPy implementation,
-and real outputs across Native, Wasm, Wasm-GC and JS. Seven uncompressed
-files covering all four Bayer layouts matched all **64,942,272** raw
-readings. The decoder rejected two compressed main images despite their
-readable previews. See [measured differences and
-limitations](docs/verification.md) for the corpus and test conditions.
+[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). On 52 supported CC0 files, **702,243,782 stored samples matched LibRaw**. Eight also have a separately checked linearization table. A lossy main image is an explicit negative case. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 ## License
 
-[Apache-2.0](LICENSE) · [Notices and sources](docs/sources.md)
+[Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [Technical references and fixture licenses](docs/sources.md)
 
-This product includes DNG technology under license by Adobe.
+**This product includes DNG technology under license by Adobe.**
