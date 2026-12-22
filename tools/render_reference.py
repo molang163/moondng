@@ -374,7 +374,43 @@ def malvar(signal, color, interior):
     return rgb
 
 
-def camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1):
+def ahd(signal, cfa, top, bottom, left, right, fallback):
+    """Evaluate both directions as arrays, including six rows of context.
+
+    The interior never uses wrapped values from roll. Keep the MHC reference
+    for the six-pixel border and its bilinear reconstruction for the outer two.
+    """
+    height, width = signal.shape
+    y, x = np.ogrid[top-6:bottom+6, left-6:right+6]
+    s = signal[y.clip(0, height-1), x.clip(0, width-1)]
+    color = cfa[y % 2, x % 2]
+    cross = [(v, axis) for axis in (1, 0) for v in (-1, 1)]
+    chroma, distances = [], []
+    for axis in (1, 0):
+        near = np.stack([np.roll(s, v, axis) for v in (-1, 1)])
+        green = sum(a*np.roll(s, i, axis) for i, a in enumerate([-1, 2, 2, 2, -1], -2)) / 4
+        green = np.where(color == 1, s, green.clip(near.min(0), near.max(0)))
+        diff = bilinear(np.pad(s-green, 1), np.pad(color, 1, constant_values=3))[..., ::2]
+        chroma.append(diff)
+        light = np.stack([np.abs(green-np.roll(green, v, a)) for v, a in cross])
+        squared = np.stack([np.sum((diff-np.roll(diff, v, a))**2, axis=-1) for v, a in cross])
+        distances.append(np.stack([light, squared], -1))
+
+    limit = np.minimum(distances[0][:2].max(0), distances[1][2:].max(0))
+    limit += 1e-14 * (1 + limit)
+    scores = [(d <= limit).all(-1).sum(0) for d in distances]
+    box = np.lib.stride_tricks.sliding_window_view(np.pad(scores[0]-scores[1], 1), (3, 3))
+    mix = np.clip((box.mean((-1, -2)) + 1) / 2, 0, 1)[..., None]
+    merged = chroma[0] * mix + chroma[1] * (1-mix)
+    median = np.median(np.stack([merged] + [np.roll(merged, v, a) for v, a in cross]), 0)
+    dr, db = median[..., 0], median[..., 1]
+    g = s - np.where(color == 0, dr, np.where(color == 2, db, 0))
+    inside = (y >= 6) & (y < height-6) & (x >= 6) & (x < width-6)
+    np.copyto(fallback, np.stack([g+dr, g, g+db], -1)[6:-6, 6:-6], where=inside[6:-6, 6:-6, None])
+    return fallback
+
+
+def camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1, check_ahd=False):
     """Develop just the active-area rows needed for this output strip."""
     height, width = signal.shape
     yi, xi = np.ogrid[start:end, x0:x1]
@@ -393,11 +429,15 @@ def camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1):
     plane = signal[y.clip(0, height - 1), x.clip(0, width - 1)]
     rgb = bilinear(plane[1:-1, 1:-1], color[1:-1, 1:-1])
     images = [(rgb, np.ones(3))]
-    if manual_gains is not None:
-        balanced = plane * np.append(manual_gains, 0)[color]
+    if manual_gains is not None or check_ahd:
         # Opposite corners of the 5x5 stencil must lie inside ActiveArea.
         inside = valid[:-4, :-4] & valid[4:, 4:]
+    if manual_gains is not None:
+        balanced = plane * np.append(manual_gains, 0)[color]
         images.append((malvar(balanced, color, inside), manual_gains))
+    if check_ahd:
+        border = malvar(plane, color, inside)
+        images.append((ahd(signal, cfa, top, bottom, left, right, border), np.ones(3)))
 
     result = []
     for image, limits in images:

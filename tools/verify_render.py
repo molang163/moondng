@@ -62,7 +62,7 @@ def compare_libraw(path, folder, image, width, height, x0, y0):
           f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
 
 
-def render(cli, path, folder, w, h, orientation, advanced):
+def render(cli, path, folder, w, h, orientation, advanced, ahd):
     if orientation >= 5:
         w, h = h, w
     outputs = {}
@@ -77,6 +77,11 @@ def render(cli, path, folder, w, h, orientation, advanced):
                         "4500", "--tint", "17", "--exposure", "-0.5", "--brightness", "0.25",
                         "--saturation", "1.2", "--tone", "linear", "--bits", "16"], check=True)
         outputs["manual"] = read_ppm16(ppm, w, h)
+    if ahd:
+        ppm = folder / "ahd.ppm"
+        subprocess.run([cli, "develop", path, ppm, "--stage", "demosaic", "--algorithm",
+                        "ahd", "--tone", "linear", "--bits", "16"], check=True)
+        outputs["ahd"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
     subprocess.run([cli, "develop", path, png], check=True)
     with png.open("rb") as f, Image.open(png) as im:
@@ -95,7 +100,7 @@ def render(cli, path, folder, w, h, orientation, advanced):
     return outputs
 
 
-def verify(cli, path, folder, reference, advanced=False, libraw=False):
+def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
@@ -173,12 +178,12 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
     for name, value in expected.items():
         if info.get(name) != value or (name == "hue_sat_maps" and type(info[name]) is not int):
             raise ValueError(f"info.{name}: got {info.get(name)}, expected {value}")
-    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced)
+    outputs = render(cli, path, folder, x1 - x0, y1 - y0, orientation, advanced, ahd)
     worst = dict.fromkeys(outputs, 0.)
     rows = 64  # Bound temporary arrays to one strip, even for a full-size camera image.
     for start in range(y0, y1, rows):
         end = min(start + rows, y1)
-        images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1)
+        images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1, ahd)
         rgb = images[0]
         srgb = to_srgb(rgb * gains)
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
@@ -189,6 +194,8 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             a = y.clip(0, 1)
             scale = 1 / (a + (1 - a) / np.sqrt(2))
             stages["manual"] = (1.2*value - 0.2*y) * scale
+        if ahd:
+            stages["ahd"] = images[-1]
         for name, data in stages.items():
             actual = outputs[name][start - y0:end - y0]
             ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
@@ -220,6 +227,8 @@ def main():
                         help="restrict to a camera file, repeat for several")
     parser.add_argument("--advanced", action="store_true",
                         help="also check Malvar with 4500 K, +17 tint, -0.5 EV, +0.25 brightness and 1.2 saturation in RGB16")
+    parser.add_argument("--ahd", action="store_true",
+                        help="also check adaptive interpolation in unbalanced linear RGB16")
     args = parser.parse_args()
     if not samples:
         raise ValueError("no supported samples in samples.tsv")
@@ -231,7 +240,7 @@ def main():
             print(f"#{sample['id']}", end=" ", flush=True)
             path = sample_file(sample, args.cache, False)
             with tempfile.TemporaryDirectory() as folder:
-                verify(args.cli.resolve(), path, Path(folder), reference, args.advanced, args.libraw)
+                verify(args.cli.resolve(), path, Path(folder), reference, args.advanced, args.libraw, args.ahd)
 
 
 if __name__ == "__main__":
