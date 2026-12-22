@@ -422,6 +422,9 @@ pub fn RawImage::develop(
   } else {
     None
   }
+  let restore_green = highlights &&
+    stage == SRGB &&
+    (warp is Some(_) || !after.is_empty())
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -473,6 +476,12 @@ pub fn RawImage::develop(
         )
       } else {
         (r, g, b)
+      }
+      // Fuse the optional estimate only after the final DNG opcode.
+      let g = if restore_green && g == 1.0 {
+        g.max(plane.highlight_green(source_x, source_y, warp))
+      } else {
+        g
       }
       if preview is Some(p) {
         p.add(x, y, r, g, b)

@@ -56,3 +56,47 @@ test "highlight estimation checks linearized codes and leaves diagnostics unchan
     )
   }
 }
+
+///|
+test "a required RGB opcode clips its own output but cannot erase a separately estimated highlight" {
+  // Identity vignette, geometry and RGB gain still clamp to [0,1].
+  let grid = @buffer.Buffer()
+  for n in [0, 0, 4, 5, 0, 3, 1, 1, 1, 1] {
+    grid.write_int_be(n)
+  }
+  for v in [1.0, 1.0, 0.0, 0.0] {
+    grid.write_double_be(v)
+  }
+  grid.write_int_be(1)
+  grid.write_float_be(1.0F)
+  for
+    code in [
+      one_opcode(3, Bytes::make(56, 0)),
+      one_opcode(1, warp_payload([1.0])),
+      one_opcode(9, grid.to_bytes()),
+    ] {
+    let raw = decode(
+      container_fixture(extra={
+        50714: (3, [0, 0]),
+        50717: (3, [100]),
+        51022: (7, code),
+      }),
+    )
+    let camera = { ..color_fixture(), neutral: [0.5, 1.0, 0.5], }
+    let image = { ..raw, meta: { ..raw.meta, camera, }, }
+    image.samples.fill(60)
+    image.samples[14] = 100
+    // At crop (0,0), R and B indicate 1.2. With -1 EV, linear neutral
+    // RGB should be 0.6 in every channel. The unedited green stays clipped.
+    let restored = image.develop(
+      orientation=1,
+      exposure=-1.0,
+      tone=Linear,
+      highlights=true,
+    )
+    let original = image.develop(orientation=1, exposure=-1.0, tone=Linear)
+    assert_eq(restored.pixels[:3].to_owned(), b"\x99\x99\x99")
+    assert_true(original.pixels[:3] != restored.pixels[:3])
+    assert_eq(original.pixels[18:], restored.pixels[18:])
+  }
+}

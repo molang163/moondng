@@ -93,3 +93,31 @@ fn RawImage::recover_green(
     }
   }
 }
+
+///|
+// A required RGB opcode must clip its result, including corrected G.
+// Preserve the estimate separately from those instructions. Only a
+// recovered green photosite can contribute a value above 1 here. Use
+// positive interpolation weights to avoid treating ringing as recovery.
+fn Mosaic::highlight_green(
+  self : Mosaic,
+  x : Int32,
+  y : Int32,
+  warp : Warp?,
+) -> Double {
+  guard warp is Some(op) else { return self.interpolate(x, y).1 }
+  let (u, v) = op.position(x, y, 1)
+  let sx = u.clamp(min=0.0, max=(self.width - 1).to_double())
+  let sy = v.clamp(min=0.0, max=(self.height - 1).to_double())
+  let i = sx.to_int()
+  let j = sy.to_int()
+  let fx = sx - i.to_double()
+  let fy = sy - j.to_double()
+  fn row(k : Int32) -> Double {
+    let a = self.interpolate(i, k).1
+    let b = self.interpolate((i + 1).min(self.width - 1), k).1
+    a + fx * (b - a)
+  }
+  let top = row(j)
+  top + fy * (row((j + 1).min(self.height - 1)) - top)
+}

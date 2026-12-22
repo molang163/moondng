@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the two photographed ColorChecker Classic targets in samples.tsv.
+"""Check two photographed ColorChecker Classic targets and an iPhone highlight.
 
 Run with --cli ./moondng --cache /path/to/verified/dngs. Requires the same
 Python packages as verify_render.py. No illuminant or absolute Lab reference
@@ -18,6 +18,7 @@ import tifffile
 
 from render_reference import camera, numbers
 from verify_raw import read_samples, sample_file
+from verify_render import read_ppm16
 
 # Display coordinates, after DefaultCrop. Both shots have Orientation 1 and
 # even crop offsets. The chart in #1376 is rotated counterclockwise.
@@ -125,6 +126,39 @@ def verify(cli, source, folder, size, centers):
         raise ValueError("patch 22 white balance did not reduce both held-out gray spreads")
 
 
+def verify_vignette(cli, source, folder):
+    # #915 has a required FixVignetteRadial, no crop, RGGB and no warp.
+    # Derive the eligible sites from the original file, not the output.
+    with tifffile.TiffFile(source) as f:
+        raw = f.pages[0].pages[0]
+        clipped = raw.asarray() >= raw.tags.valueof("WhiteLevel")
+    green = clipped.copy()
+    green[::2, ::2] = green[1::2, 1::2] = False
+    green[[0, -1], :] = green[:, [0, -1]] = False
+    neighbors = [(axis, d) for axis in (0, 1) for d in (-1, 1)]
+    for axis, d in neighbors:
+        green &= ~np.roll(clipped, d, axis)
+    allowed = green.copy()
+    for axis, d in neighbors:
+        allowed |= np.roll(green, d, axis)
+
+    def render(mode):
+        path = folder / f"{mode}.ppm"
+        subprocess.run([cli, "develop", source, path, "--highlights", mode,
+                        "--tone", "linear", "--bits", "16", "--exposure", "-2"], check=True)
+        return read_ppm16(path, *clipped.shape[::-1])
+
+    before, after = render("off"), render("on")
+    changed = np.any(before != after, axis=-1)
+    if np.any(changed & ~allowed):
+        raise ValueError("bilinear recovery affected pixels outside the clipped green cross")
+    spreads = [np.median(np.ptp(image[green], axis=-1)) for image in (before, after)]
+    print(f"#915 recovered {np.sum(green & changed)}/{green.sum()} eligible green sites, "
+          f"median RGB16 max-min {spreads[0]} -> {spreads[1]}")
+    if not spreads[1] < spreads[0]:
+        raise ValueError("highlight recovery did not reduce the iPhone highlight cast")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -136,6 +170,8 @@ def main():
         source = sample_file(samples[key], args.cache, False)
         with tempfile.TemporaryDirectory() as folder:
             verify(args.cli.resolve(), source, Path(folder), size, centers)
+    with tempfile.TemporaryDirectory() as folder:
+        verify_vignette(args.cli.resolve(), sample_file(samples["915"], args.cache, False), Path(folder))
 
 
 if __name__ == "__main__":
