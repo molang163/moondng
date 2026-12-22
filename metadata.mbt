@@ -278,6 +278,8 @@ fn Ifd::layout(
   if !offsets.is_sorted() {
     physical.sort_by_key(i => offsets[i])
   }
+  tables.sort_by_key(interval => interval.0)
+  let mut index = 0
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -287,10 +289,11 @@ fn Ifd::layout(
     }
     guard offset >= end else { raise Invalid("overlapping \{kind}s") }
     end = offset + count
-    for table in tables {
-      guard end <= table.0 || offset >= table.1 else {
-        raise Invalid("\{kind} \{i} overlaps a TIFF directory")
-      }
+    while index < tables.length() && tables[index].1 <= offset {
+      index += 1
+    }
+    guard index == tables.length() || end <= tables[index].0 else {
+      raise Invalid("\{kind} \{i} overlaps TIFF metadata")
     }
     if compression == 1 {
       let rows = layout.stored_rows(i, height)

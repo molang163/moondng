@@ -172,6 +172,30 @@ fn Ifd::text(self : Ifd, tag : Int32) -> String raise DngError {
 }
 
 ///|
+// Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
+// can otherwise turn a ColorMatrix (or any other field) into sensor data.
+// Ignore unknown types here. Reads of the fields we use have stricter checks.
+fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
+  ranges.push((self.offset, self.offset + 6 + 12 * self.entries.length()))
+  for _, at in self.entries {
+    let size = match self.file.short(at + 2) {
+      1 | 2 | 6 | 7 => 1
+      3 | 8 => 2
+      4 | 9 | 11 | 13 => 4
+      5 | 10 | 12 => 8
+      _ => continue
+    }
+    let count = self.file.word(at + 4)
+    let start = self.file.word(at + 8)
+    if count > 4 / size &&
+      start >= 8 &&
+      count <= (self.file.data.length() - start) / size {
+      ranges.push((start, start + count * size))
+    }
+  }
+}
+
+///|
 // Choose by image role and resolution before looking at compression. A
 // decodable thumbnail must never stand in for a compressed main image.
 fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
@@ -197,7 +221,7 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i]) }
-    tables.push((dir.offset, dir.offset + 6 + 12 * dir.entries.length()))
+    dir.reserve_metadata(tables)
     if dir.scalar(254, default=0) == 0 && dir.scalar(262, default=0) == 32803 {
       let w = dir.scalar(256)
       let h = dir.scalar(257)

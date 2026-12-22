@@ -12,14 +12,14 @@ CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
 
 
-def fixture():
+def fixture(strip_offset=8):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
     payload = RAMP + matrix + neutral
     entries = [
         (256, 4, 1, 4), (257, 4, 1, 3), (258, 3, 1, 16),
-        (259, 3, 1, 1), (262, 3, 1, 32803), (273, 4, 1, 8),
+        (259, 3, 1, 1), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
         (274, 3, 1, 6), (277, 3, 1, 1), (278, 4, 1, 3),
         (279, 4, 1, len(RAMP)), (33421, 3, 2, 0x00020002),
         (33422, 1, 4, 0x00010102), (50706, 1, 4, 0x00000401),
@@ -51,6 +51,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual((self.folder / "original.raw").read_bytes(), RAMP)
         self.cli("raw", self.source, self.source, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_strip_cannot_alias_external_metadata(self):
+        # The 24-byte sensor strip is immediately followed by ColorMatrix1.
+        for offset in (9, 32):
+            self.source.write_bytes(fixture(strip_offset=offset))
+            self.cli("info", self.source, status=1)
+            self.cli("raw", self.source, "invalid.raw", status=1)
+            self.assertFalse((self.folder / "invalid.raw").exists())
 
     def test_develop(self):
         args = ("--stage", "sensor", "--tone", "linear")
