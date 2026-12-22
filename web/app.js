@@ -118,6 +118,8 @@ function metadata(info, time) {
   text("decodeTime", timeText(time));
   const corrections = [];
   if (info.bad_pixel_constant != null) corrections.push("坏点修复");
+  if (info.bad_point_count) corrections.push(info.bad_point_count + " 个坏点");
+  if (info.bad_rect_count) corrections.push(info.bad_rect_count + " 个坏点区域");
   if (info.gain_map_count) corrections.push(info.gain_map_count + " 张 Bayer 增益图");
   if (info.rgb_gain_map_count) corrections.push(info.rgb_gain_map_count + " 张 RGB 增益图");
   if (info.vignette_count) corrections.push("暗角补偿");

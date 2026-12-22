@@ -85,6 +85,8 @@ pub struct Metadata {
   linearization_entries : Int32
   hue_sat_maps : Int32
   bad_pixel_constant : Int32?
+  bad_point_count : Int32
+  bad_rect_count : Int32
   gain_map_count : Int32
   rgb_gain_map_count : Int32
   vignette_count : Int32

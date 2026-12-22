@@ -130,8 +130,16 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
         np.clip(signal, 0, 1, out=signal)
         correct_bayer(signal, tags)
         warp, effects, lens_flags = rgb_opcodes(tags)
-        for tag, kind in ((51008, 4), (51009, 9)):
-            lens_flags.extend(flags for op, flags, _ in opcodes(tags, tag) if op == kind)
+        points = rects = 0
+        marker = None
+        for op, flags, payload in opcodes(tags, 51008):
+            if op in (4, 5):
+                lens_flags.append(flags)
+                if op == 4:
+                    marker = int.from_bytes(payload[:4], 'big')
+                else:
+                    points, rects = map(int, np.frombuffer(payload, ">u4", count=2, offset=4))
+        lens_flags.extend(flags for op, flags, _ in opcodes(tags, 51009) if op == 9)
         manual_gains = None
         if advanced:
             manual_gains, manual_srgb = camera(root.tags, 4500, 17)
@@ -142,6 +150,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
             "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
             "hue_sat_maps": sum(f"ProfileHueSatMapData{i}" in root.tags for i in (1, 2)),
+            "bad_pixel_constant": marker, "bad_point_count": points, "bad_rect_count": rects,
             "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
             "vignette_count": sum(op == 3 for op, _ in effects),
             "warp_planes": len(warp[0]) if warp is not None else 0,

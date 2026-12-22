@@ -384,7 +384,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (black, white) = raw.levels(bits)
   let (active, crop) = raw.geometry(width, height)
   let table = raw.linearization()
-  let lens = raw.lens(active)
+  let lens = raw.lens(active, width, height)
   let hue_sat = root.hue_sat_maps()
   let (layout, first_sof3) = raw.layout(
     width, height, bits, compression, active, tables,
@@ -419,7 +419,9 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     tile_count,
     linearization_entries: table.length(),
     hue_sat_maps: hue_sat.map(m => m.tables.length()).unwrap_or(0),
-    bad_pixel_constant: lens.bad.map(b => b.marker),
+    bad_pixel_constant: lens.bad.bind(b => b.marker),
+    bad_point_count: lens.bad.map(b => b.point_count).unwrap_or(0),
+    bad_rect_count: lens.bad.map(b => b.rect_count).unwrap_or(0),
     gain_map_count: lens.maps.length(),
     vignette_count: lens.rgb.filter(op => op is Radial(_)).length(),
     rgb_gain_map_count: lens.rgb.filter(op => op is Multiply(_)).length(),

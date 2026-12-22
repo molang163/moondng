@@ -12,7 +12,7 @@ pub struct Mosaic {
 }
 
 ///|
-/// Repair sites marked by FixBadPixelsConstant, then apply any
+/// Repair constant-marked or listed sites, then apply any
 /// LinearizationTable. These operations leave stored samples untouched.
 /// Subtract the site-specific black level and normalize in double precision.
 /// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
@@ -46,7 +46,7 @@ pub fn RawImage::linearize(
   let factors = FixedArray::makei(4, i => gains[bayer.channel(i % 2, i / 2)])
   let bad = self.lens.bad
   let marker = if bad is Some(b) && (lens || b.required) {
-    b.marker
+    b.marker.unwrap_or(-1)
   } else {
     -1
   }
@@ -73,6 +73,28 @@ pub fn RawImage::linearize(
         max=1.0,
       )
       values[dest + x] = if correct { v } else { v * factors[site] }
+    }
+  }
+  // Recompute only the listed sites from repaired stored codes. This avoids
+  // both a sensor-sized copy and a hash lookup per pixel in the common path.
+  if bad is Some(b) && (lens || b.required) && b.marker is None {
+    for i in b.sites.keys() {
+      let x = i % meta.width - area.x
+      let y = i / meta.width - area.y
+      if x >= 0 && x < width && y >= 0 && y < height {
+        let code = self.repair(x + area.x, y + area.y, b)
+        let site = (y & 1) * 2 + (x & 1)
+        let sample = if last < 0 {
+          code
+        } else {
+          table[code.to_int().min(last)]
+        }
+        let v = ((sample.to_double() - black[site]) * scale).clamp(
+          min=0.0,
+          max=1.0,
+        )
+        values[y * width + x] = if correct { v } else { v * factors[site] }
+      }
     }
   }
   if correct {
