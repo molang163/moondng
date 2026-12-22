@@ -119,6 +119,7 @@ pub fn render(
   preview_edge : Int32,
   hue_sat : Int32,
   highlights : Int32,
+  profile_gain : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
@@ -150,6 +151,7 @@ pub fn render(
     tint~,
     single=single != 0,
     hue_sat=hue_sat != 0,
+    profile_gain=profile_gain != 0,
     highlights=highlights != 0,
     lens~,
     brightness~,
@@ -186,6 +188,7 @@ pub fn draft(
   brightness : Double,
   saturation : Double,
   hue_sat : Int32,
+  profile_gain : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   guard frame.val is Some(f) && f.image.preview is Some(p) else {
@@ -197,6 +200,7 @@ pub fn draft(
     tint~,
     single=single != 0,
     hue_sat=hue_sat != 0,
+    profile_gain=profile_gain != 0,
     brightness~,
     saturation~,
     tone=tone_mode(tone),
@@ -261,11 +265,12 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   }
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
+  let codes : @dng.Samples = raw.samples
   let site : Json = if meta.bayer == NoCFA {
-    let rgb = Array::makei(3, c => raw.samples[i + c].to_int())
+    let rgb = Array::makei(3, c => codes[i + c].to_int())
     { "x": sx, "y": sy, "rgb": rgb }
   } else {
-    { "x": sx, "y": sy, "channel": channel, "value": raw.samples[i].to_int() }
+    { "x": sx, "y": sy, "channel": channel, "value": codes[i].to_int() }
   }
   @utf8.encode(site.stringify())
 }

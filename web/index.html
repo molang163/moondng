@@ -9,6 +9,16 @@
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <!-- For 8-bit sRGB, clamp(1 - 255*(R+G+B)) is 1 only at black.
+         The complementary alpha mask selects white. Never change canvas data. -->
+    <filter id="markBlack" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix type="matrix" values="0 0 0 0 .10  0 0 0 0 .65  0 0 0 0 1  -255 -255 -255 0 1"/>
+      <feComposite in2="SourceGraphic" operator="over"/>
+    </filter>
+    <filter id="markWhite" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 .13  0 0 0 0 .27  255 255 255 0 -764"/>
+      <feComposite in2="SourceGraphic" operator="over"/>
+    </filter>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0 1 10 0v2M12 14v2"/><rect x="4" y="10" width="16" height="11" rx="3"/></symbol>
@@ -110,9 +120,12 @@
       <div class="panels">
         <section id="editor">
           <div class="graph">
-            <div class="row"><h2>RGB 直方图</h2><span id="duration">—</span></div>
+            <div class="row"><h2>RGB 直方图<span id="histogramSide" hidden> · B</span></h2><span id="duration">—</span></div>
             <canvas width="576" height="146" id="histogram" aria-label="当前显示画面 RGB 直方图"></canvas>
-            <div class="row rangeLabels"><span id="shadows">暗部</span><span id="lights">高光</span></div>
+            <div class="row rangeLabels">
+              <button id="shadows" aria-pressed="false" title="用蓝色标出预览里的纯黑像素">纯黑</button>
+              <button id="lights" aria-pressed="false" title="用红色标出预览里的纯白像素">纯白</button>
+            </div>
           </div>
           <fieldset id="controls" disabled>
             <section class="group">
@@ -134,6 +147,7 @@
                 <input type="range" id="brightness" min="-1" max="1" value="0" step="0.01"></label>
               <label class="slider">饱和度<output id="saturationValue" for="saturation"></output>
                 <input type="range" id="saturation" min="0" max="2" value="1" step="0.01"></label>
+              <label class="switch" id="profileGainRow" hidden title="根据相机记录的位置和亮度调整明暗，只对成片生效">局部亮度补偿<input id="profileGain" type="checkbox" checked></label>
               <label class="switch" title="只估算接近白色的过曝绿色采样，彩灯下可能失准">高光修复<input id="highlights" type="checkbox"></label>
             </section>
             <section class="group">
@@ -173,7 +187,8 @@
             <dt>黑 / 白电平</dt><dd id="levels"></dd><dt>线性化表</dt><dd id="lut"></dd>
             <dt>有效区域</dt><dd id="active"></dd><dt>默认裁剪</dt><dd id="crop"></dd>
             <dt>相机方向</dt><dd id="rotation"></dd><dt>基准曝光</dt><dd id="baseline"></dd>
-            <dt>镜头处理</dt><dd id="optics"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
+            <dt>镜头处理</dt><dd id="optics"></dd>
+            <dt>亮度补偿表</dt><dd id="profileGainGrid"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
           </dl>
           <button id="raw" disabled><svg><use href="#i-download"/></svg><span id="rawLabel">导出传感器 RAW</span></button>
           <p>包含未裁剪的全部原始码值，按行写成小端 uint16，无文件头，不减黑电平，不查线性化表。<span id="rawHint"></span></p>
@@ -189,7 +204,9 @@
     <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中 8–16 位的 Bayer 和三通道整数 LinearRaw，含条带、分块及无损 JPEG SOF3。暂不支持有损 JPEG、浮点 RAW、其他滤色阵列和部分镜头指令。大图请预留足够内存。</p>
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针读数来自未经处理的感光点，镜头变形校正后取绿色通道对应的最近点。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
+    <p>点击直方图下的「纯黑」或「纯白」，可用蓝色或红色标出预览中三通道同时为 0 或 255 的区域。按 J 一起开关。标记仅供观察，导出时不会写入照片。预览里的纯白也可能来自调色，不能据此判断传感器是否饱和。</p>
     <p>LinearRaw 每个像素已有三色，直接从「相机 RGB」开始。「高光修复」只用于 Bayer 的 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
+    <p>部分原片内置「局部亮度补偿」表。它按画面位置与原始明暗分别调整亮度，只在 sRGB 成片中生效。点「对比」后切换开关，可以查看天空和阴影的变化。</p>
     <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
     <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>
     <p><kbd>W</kbd> 取灰　<kbd>O</kbd> 打开　<kbd>1</kbd>–<kbd>4</kbd> 阶段　<kbd>C</kbd> 对比　<kbd>Z</kbd> 缩放　<kbd>R</kbd> 重置　<kbd>?</kbd> 帮助</p>

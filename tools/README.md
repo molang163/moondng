@@ -32,7 +32,7 @@ cache=~/.cache/moondng
 python3 tools/verify_raw.py --cache "$cache" --fetch-only
 ```
 
-For a small run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 53 manifest files. The quality test downloads one additional RGB reference separately. Allow a few GiB of disk for the cache and temporary full-frame files.
+For a small run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 61 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
 
 ## Prove what the sensor contained
 
@@ -42,10 +42,11 @@ Install a C++ compiler, pkg-config and the LibRaw development package (e.g. `lib
 python3 tools/verify_raw.py --cache "$cache" --cli "$cli"
 ```
 
-The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` after `open_file` and `unpack`, respecting `raw_pitch`. It checks the exact byte count and every uncropped value. The first mismatch is reported as zero-based x and y, followed by the total. No black subtraction, rotation or white balance is involved.
+The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` for single-channel images or the first three planes of `color3_image` or `color4_image` for RGB after `open_file` and `unpack`, respecting `raw_pitch`. It checks the exact byte count and every uncropped value. The first mismatch is reported as zero-based x and y, followed by the total. No black subtraction, rotation or white balance is involved.
 
 - `ok` compares `raw` directly with normal LibRaw unpack.
 - `lut` compares stored codes with an identity LibRaw curve, then `raw … --linearized` with unchanged LibRaw unpack. Both must pass. The summary counts the original sites only once.
+- `rgb` and `rgb-lut` use the same checks on all three stored channels per pixel. Row pitch may include a fourth word per pixel. On #6734, LibRaw reports data corruption but unpacks the same above-precision codes. moondng must warn and preserve them.
 - `lossy` requires `info`, `raw` and `develop` to reject the non-SOF3 primary image with an explicit error, empty stdout and no output file.
 
 For a comparison between two encodings of the same Canon frame, use #1022
@@ -64,6 +65,8 @@ cmp "$out/1022.raw" "$out/1024.raw"
 cmp "$out/1022.ppm" "$out/1024.ppm"
 ```
 
+For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
+
 ## Recompute the image independently
 
 Use a recent Python with wheels for the science packages. CI uses a virtual environment. The commands below were also tested with Python 3.12.
@@ -72,18 +75,19 @@ Use a recent Python with wheels for the science packages. CI uses a virtual envi
 python3 -m venv ~/.cache/moondng-env
 py=~/.cache/moondng-env/bin/python
 "$py" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
-"$py" tools/quality.py --cache "$cache" --fetch-only
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+"$py" -u tools/verify_linear.py --cache "$cache" --cli "$cli"
 "$py" -u tools/verify_render.py --cache "$cache" --cli "$cli" --advanced
 "$py" -u tools/verify_render.py --cache "$cache" --cli "$cli" --ahd --sample 2671 --sample 7280
 "$py" tools/verify_chart.py --cache "$cache" --cli "$cli"
 "$py" tools/quality.py --cache "$cache" --cli "$cli"
 ```
 
+- `verify_linear.py` checks the RGB LinearRaw subset against tifffile, imagecodecs and independent NumPy calculations. It verifies the layout, three-channel levels and six full renders, plus a separate render without ProfileGainTableMap when available. Use `--sample 4264` for an individual iPhone file.
 - `verify_render.py` reads the TIFF tags directly. tifffile and imagecodecs recover the mosaic except for legacy DNG 1.0, where the reference uses LibRaw stored codes. [NumPy](render_reference.py) calculates the expected unrounded values. The test reads the real CLI's four linear RGB16 PPM stages and default RGB8 PNG, reverses orientation and checks **every channel**, including crop edges. The tolerance is half a code plus 0.000001 for floating-point roundoff. It also damages a tiled SOF3 header and scan in separate temporary copies of files with uncompressed previews.
 - `--advanced` adds a 16-bit linear Malvar render at 4500 K, tint +17, −0.5 EV, brightness +0.25 and saturation 1.2. `--ahd` independently checks the adaptive demosaic in unbalanced linear RGB16. These switches can be combined. A full run can take tens of minutes.
 - `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays, unchanged color patches and the spatial extent of green highlight estimation after required vignetting correction on #915.
-- `quality.py` uses a separate CC0 three-channel LinearRaw reference, #1031. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
+- `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
 - To compare **different** renderers, install `dcraw_emu` and add `--libraw` to `verify_render.py`. It uses `dcraw_emu -w +M -4 -q 0 -o 1 -t 0` and requires matching active-area dimensions before aligning the default crop. It reports Pearson correlation of linear luminance, mean luminance for each renderer and mean absolute RGB error on a 0–1 scale. Each renderer retains its own exposure, color and lens choices. See the [comparison](../docs/verification.md#与-libraw-成片的差异).
 
 ## Exercise real backends and the offline page
@@ -92,12 +96,21 @@ Use Node.js 24+ and a Chrome/Chromium build with Wasm-GC. Playwright uses the in
 
 ```sh
 node tools/verify_backends.mjs "$cache/3864.dng" "$cache/2206.dng" "$cache/2919.dng"
-node tools/verify_backends.mjs --advanced "$cache/5098.dng" "$cache/2649.dng" "$cache/2599.dng" "$cache/7280.dng" "$cache/4169.dng"
+node tools/verify_backends.mjs --advanced "$cache/5098.dng" "$cache/2649.dng" "$cache/2599.dng" "$cache/7280.dng" "$cache/4169.dng" "$cache/4264.dng"
+node tools/verify_backends.mjs "$cache/7104.dng"
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli"
 ```
 
-The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. A failed load must invalidate the previous image.
+The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. For RGB LinearRaw it compares edited PNG16 without Bayer controls. The test transfers the preview buffer before encoding to catch detached data. A failed load must invalidate the previous image.
 
-The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry and two-finger zoom on a narrow layout. It compares downloads with the native CLI. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
+The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It compares downloads with the native CLI. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
+
+For a shorter cross-browser check, install a matching Playwright engine in the same environment. It opens #2649 and #4264 offline, applies +0.5 EV, compares each download with the native CLI and reads it back through a local file picker. This covers a WebKit failure to read a File passed to a worker from a file URL.
+
+```sh
+"$py" -m playwright install firefox webkit
+"$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine firefox
+"$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine webkit
+```
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

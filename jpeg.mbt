@@ -381,7 +381,7 @@ fn jpeg_extend(v : Int32, n : Int32) -> Int32 {
 fn Sof3::decode_scan(
   self : Sof3,
   scan : JpegScan,
-  out : FixedArray[UInt16],
+  out : Samples,
   legacy : Bool,
   rgb_overrange : Ref[Int32]?,
 ) -> Unit raise DngError {
@@ -478,10 +478,10 @@ fn decode_sof3(
   legacy : Bool,
   planes~ : Int32 = 1,
   rgb_overrange? : Ref[Int32],
-) -> FixedArray[UInt16] raise DngError {
+) -> Samples raise DngError {
   let jpeg = Sof3::open(data, offset, count, width, height, bits, planes~)
   let mut scan = jpeg.scan()
-  let out : FixedArray[UInt16] = FixedArray::make(jpeg.samples, 0)
+  let out = make_samples(jpeg.samples)
   while true {
     jpeg.decode_scan(
       scan,

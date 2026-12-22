@@ -22,8 +22,9 @@ function showHistogram(counts, shadows, lights, pixels) {
     ctx.lineWidth = 1.7;
     ctx.stroke();
   }
-  el("shadows").textContent = "纯黑 " + (100 * shadows / pixels).toFixed(1) + "%";
-  el("lights").textContent = "纯白 " + (100 * lights / pixels).toFixed(1) + "%";
+  const ratio = n => n > 0 && n / pixels < .001 ? "<0.1%" : (100 * n / pixels).toFixed(1) + "%";
+  el("shadows").textContent = "纯黑 " + ratio(shadows);
+  el("lights").textContent = "纯白 " + ratio(lights);
 }
 
 function paint(canvas, {width, height, pixels}) {
@@ -57,7 +58,7 @@ function createView(probe, sampleWhite) {
   const reference = el("reference"), draft = el("draft"), divider = el("divider");
   const handle = el("handle");
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-  let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption = "";
+  let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption, pinned;
   const pointers = new Map();
   let pinch, grayTap, currentGeometry, frozenGeometry;
   const fitScale = () => Math.min(1, viewport.clientWidth / photo.width, viewport.clientHeight / photo.height);
@@ -106,19 +107,40 @@ function createView(probe, sampleWhite) {
     place();
   }
 
+  function mark(id, active) {
+    surface.classList.toggle(id, active);
+    el(id).setAttribute("aria-pressed", String(active));
+  }
+
+  function warnings(active = !surface.matches(".shadows, .lights")) {
+    mark("shadows", active);
+    mark("lights", active);
+  }
+
+  for (const id of ["shadows", "lights"]) {
+    el(id).onclick = () => mark(id, !surface.classList.contains(id));
+  }
+
+  // On a narrow portrait, keep the changed setting instead of covering the sky.
+  function label(id, letter, details, brief) {
+    el(id).textContent = letter + "　" + details;
+    el(id).dataset.short = letter + " " + brief;
+  }
+
   function compare(on) {
     if (on) {
       frozenGeometry = currentGeometry;
       reference.width = photo.width;
       reference.height = photo.height;
       reference.getContext("2d", {alpha: false}).drawImage(photo, 0, 0);
-      el("aLabel").textContent = "A　" + caption;
-      el("bLabel").textContent = "B　调整参数后对比";
+      pinned = caption;
+      label("aLabel", "A", pinned.full, "参照");
+      label("bLabel", "B", "调整参数后对比", "当前");
     } else {
-      frozenGeometry = null;
+      frozenGeometry = pinned = null;
       reference.width = reference.height = 0;
     }
-    reference.hidden = divider.hidden = !on;
+    reference.hidden = divider.hidden = el("histogramSide").hidden = !on;
     if (!el("pickGuide").hidden) picking(true);
     el("compare").setAttribute("aria-pressed", String(on));
     el("compare").querySelector("span").textContent = on ? "退出对比" : "对比";
@@ -127,6 +149,7 @@ function createView(probe, sampleWhite) {
 
   function reset() {
     compare(false);
+    warnings(false);
     pointers.clear();
     pinch = grayTap = null;
     surface.classList.remove("dragging");
@@ -140,7 +163,9 @@ function createView(probe, sampleWhite) {
     for (const id of ["zoom", "out", "in", "compare"]) el(id).disabled = true;
     const graph = el("histogram");
     graph.getContext("2d").clearRect(0, 0, graph.width, graph.height);
-    el("lights").textContent = el("shadows").textContent = "";
+    for (const id of ["shadows", "lights"]) el(id).disabled = true;
+    el("lights").textContent = "纯白";
+    el("shadows").textContent = "纯黑";
   }
 
   function show(data, options) {
@@ -159,14 +184,22 @@ function createView(probe, sampleWhite) {
       el("duration").textContent = "显影 " + timeText(data.time);
       const stage = ["Bayer", options.linearRaw ? "相机 RGB" : "去马赛克", "白平衡", ""][options.stage];
       const algorithm = options.stage && !options.linearRaw ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
-      caption = [stage, algorithm, options.exposure + " EV", timeText(data.time)].filter(Boolean).join(" · ");
-      el("bLabel").textContent = "B　" + caption;
+      const local = options.stage === 3 && options.hasProfileGain ? (options.profileGain ? "补偿开" : "补偿关") : "";
+      const ev = options.exposure + " EV";
+      const full = [stage, algorithm, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
+      caption = {full, stage: stage || "成片", algorithm, local, ev};
+      if (pinned) {
+        const diff = ["stage", "algorithm", "local", "ev"].find(k => pinned[k] !== caption[k]);
+        label("aLabel", "A", pinned.full, pinned[diff] || "参照");
+        label("bLabel", "B", full, caption[diff] || "当前");
+      }
+      el("lights").disabled = el("shadows").disabled = false;
       el("zoom").disabled = false;
       surface.hidden = false;
     }
     draft.hidden = !quick;
     el("frameLabel").hidden = !quick || !divider.hidden;
-    if (quick && !divider.hidden) el("bLabel").textContent = "B　快速预览 · " + timeText(data.time);
+    if (quick && !divider.hidden) label("bLabel", "B", el("frameLabel").textContent, "预览");
     place();
   }
 
@@ -265,5 +298,5 @@ function createView(probe, sampleWhite) {
     }
   };
   new ResizeObserver(place).observe(viewport);
-  return {show, reset, fit: () => zoom(0), clearComparison: () => compare(false)};
+  return {show, reset, warnings, fit: () => zoom(0), clearComparison: () => compare(false)};
 }

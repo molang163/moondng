@@ -12,6 +12,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from build_demo import BUILD, ROOT
+from test_cli import fixture
 from verify_raw import read_samples, sample_file
 
 
@@ -99,7 +100,44 @@ def touch_zoom(page):
     expect(page.locator("#undo")).to_be_disabled()
 
 
-def exercise(page, cli, files, folder):
+def check_warnings(page, folder):
+    """Test the composed screen, including CSS effects invisible to getImageData."""
+    path = folder / "endpoints.dng"
+    # Orientation 6 turns the four horizontal bands into columns. The codes
+    # become 0, 1, 254 and 255 in the 8-bit sensor view.
+    bands = np.repeat(np.array([65535, 64955, 20, 0], dtype="<u2"), 32 * 128)
+    path.write_bytes(fixture(width=128, height=128, samples=bands.tobytes()))
+    page.locator("#file").set_input_files(path)
+    expect(page.locator("#png")).to_be_enabled()
+    page.keyboard.press("1")
+    page.locator("#tone").select_option("1")
+    expect(page.locator("#png")).to_be_enabled()
+    expect(page.locator("#lights")).to_have_text("纯白 25.0%")
+    expect(page.locator("#shadows")).to_have_text("纯黑 25.0%")
+
+    def check(left, right):
+        photo = page.locator("#photo")
+        image = imagecodecs.png_decode(photo.screenshot())
+        actual = image[64, 16::32, :3].astype(int)
+        expected = [left, [1] * 3, [254] * 3, right]
+        if np.max(np.abs(actual - expected)) > 1 or not np.array_equal(actual[1:3], expected[1:3]):
+            raise ValueError(f"unexpected display warnings {actual.tolist()}")
+
+    black, white = [0] * 3, [255] * 3
+    blue, red = [26, 166, 255], [255, 33, 69]
+    check(black, white)
+    page.locator("#shadows").click()
+    check(blue, white)
+    page.locator("#lights").click()
+    check(blue, red)
+    page.keyboard.press("j")
+    check(black, white)
+    page.keyboard.press("j")
+    check(blue, red)
+    return path
+
+
+def exercise(page, cli, files, folder, *, full=True):
     def control(name):
         return page.locator("#" + name)
 
@@ -122,7 +160,17 @@ def exercise(page, cli, files, folder):
             viewer = page.context.new_page()
             download = folder / "download.png"
             save.value.save_as(download)
-            viewer.goto(download.as_uri())
+            if full:
+                viewer.goto(download.as_uri())
+            else:
+                # WebKit treats a second file:// image as cross-origin when
+                # reading a canvas. Reopen the same download via a local picker.
+                viewer.set_content('<input type="file"><img>')
+                viewer.locator("input").set_input_files(download)
+                viewer.evaluate("""() => {
+                    const file = document.querySelector("input").files[0];
+                    document.querySelector("img").src = URL.createObjectURL(file);
+                }""")
             png_width, png_height, saved = display_samples(viewer.locator("img"))
             viewer.close()
             if (width, height) != (png_width, png_height) or not preview:
@@ -141,6 +189,22 @@ def exercise(page, cli, files, folder):
         control("surface").dispatch_event("pointermove", {"clientX": box["x"] + .02,
                                                         "clientY": box["y"] + .02})
         expect(control("point")).to_contain_text(expected)
+
+    if not full:
+        # No Chromium-only touch emulation. WebKit cannot read a File
+        # transferred directly from file:// to a Blob worker.
+        page.goto((BUILD / "moondng.html").as_uri())
+        for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
+            control("file").set_input_files(files[key])
+            ready()
+            expect(control("size")).to_have_text(size)
+            expect(page.locator(".stages")).to_have_css("opacity", "1")
+            control("compare").click()
+            control("ev").fill("0.5")
+            control("ev").dispatch_event("change")
+            ready()
+            export("png", files[key], "--exposure", "0.5")
+        return
 
     page.goto((BUILD / "moondng-example.html").as_uri())
     control("about").click()
@@ -316,12 +380,73 @@ def exercise(page, cli, files, folder):
     control("profile").select_option("single")
     ready()
     export("png", files["7280"], "--hue-sat", "off", "--profile", "single")
+    # LinearRaw has three stored values per pixel and no Bayer operations.
+    control("viewport").drop({"files": files["4264"]})
+    ready()
+    expect(control("size")).to_have_text("3024 × 4032")
+    expect(page.locator(".stages")).to_have_css("opacity", "1")
+    expect(control("methods")).to_be_hidden()
+    expect(control("highlights")).to_be_hidden()
+    expect(control("profileGain")).to_be_checked()
+    expect(control("hueRow")).to_be_hidden()
+    expect(control("undo")).to_be_disabled()
+    pick("(0, 3023) · RGB 151 / 361 / 213")
+    page.keyboard.press("1")
+    ready()
+    expect(control("profileGain")).to_be_disabled()
+    expect(control("description")).to_contain_text("相机 RGB")
+    page.keyboard.press("4")
+    ready()
+    expect(control("profileGain")).to_be_enabled()
+    control("compare").click()
+    before = display_samples(control("reference"))
+    control("profileGain").uncheck()
+    ready()
+    expect(control("aLabel")).to_contain_text("补偿开")
+    expect(control("bLabel")).to_contain_text("补偿关")
+    expect(control("histogramSide")).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    for label in ("aLabel", "bLabel"):
+        box = control(label).bounding_box()
+        if box["height"] > 30 or box["width"] * 2 >= control("divider").bounding_box()["width"]:
+            raise ValueError("comparison covers the narrow portrait")
+    page.set_viewport_size({"width": 1366, "height": 836})
+    if before == display_samples(control("photo")):
+        raise ValueError("profile gain switch had no effect")
+    export("png", files["4264"], "--profile-gain", "off")
+    page.keyboard.press("Escape")
+    expect(control("histogramSide")).to_be_hidden()
+    control("undo").click()
+    ready()
+    expect(control("profileGain")).to_be_checked()
+    if before != display_samples(control("photo")):
+        raise ValueError("undo did not restore local brightness")
+    control("bits").select_option("16")
+    ready()
+    export("png", files["4264"], "--bits", "16")
+    control("infoTab").click()
+    expect(control("profileGainGrid")).to_contain_text("6 行 × 8 列")
+    expect(control("rawLabel")).to_contain_text("RGB")
+    export("raw", files["4264"])
+    fit()
+    control("viewport").drop({"files": files["6734"]})
+    ready()
+    expect(control("profileGainRow")).to_be_hidden()
+    expect(control("undo")).to_be_disabled()
+    control("infoTab").click()
+    expect(control("codec")).to_contain_text("7489")
+    fit()
     with page.expect_file_chooser() as chooser:
         control("open").click()
     chooser.value.set_files(files["5098"])
     ready()
     expect(control("model")).to_contain_text("PowerShot")
     expect(control("hueRow")).to_be_hidden()
+    expect(control("methods")).to_be_visible()
+    expect(control("profileGainRow")).to_be_hidden()
+    expect(control("highlights")).to_be_visible()
+    expect(control("rawLabel")).to_have_text("导出传感器 RAW")
     fit()
 
     # Sample patch 22 of a real gray chart. The first (white) patch has
@@ -407,7 +532,11 @@ def exercise(page, cli, files, folder):
     page.keyboard.press("r")
     ready()
     expect(control("lens")).to_be_checked()
+    path = check_warnings(page, folder)
+    export("png", path, "--stage", "sensor", "--tone", "clip")
     control("home").click()
+    expect(control("shadows")).to_have_attribute("aria-pressed", "false")
+    expect(control("lights")).to_have_attribute("aria-pressed", "false")
     expect(control("welcome")).to_be_visible()
     fit()
 
@@ -416,27 +545,36 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--cli", required=True, type=Path)
-    parser.add_argument("--browser", help="Chromium or Chrome executable")
+    parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium",
+                        help="full Chromium suite or a shorter file and export test on other engines")
+    parser.add_argument("--browser", help="optional executable for the selected engine")
     args = parser.parse_args()
+    ids = ("2649", "4264")
+    if args.engine == "chromium":
+        ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
-             if s["id"] in ("3864", "5098", "2649", "7317", "7280", "5961", "4169")}
+             if s["id"] in ids}
     build = [sys.executable, ROOT / "tools/build_demo.py"]
     subprocess.run(build, check=True)
-    subprocess.run([*build, "--sample-cache", args.cache], check=True)
-    subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
-    executable = args.browser or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
+    full = args.engine == "chromium"
+    executable = args.browser
+    if full:
+        subprocess.run([*build, "--sample-cache", args.cache], check=True)
+        subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
+        executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
-        browser = p.chromium.launch(executable_path=executable)
+        browser = getattr(p, args.engine).launch(executable_path=executable)
         context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
         page = context.new_page()
         errors, remote = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("request", lambda r: remote.append(r.url) if r.url.startswith(("http:", "https:")) else None)
-        exercise(page, args.cli.resolve(), files, Path(folder))
+        exercise(page, args.cli.resolve(), files, Path(folder), full=full)
         browser.close()
         if errors or remote:
             raise ValueError(f"page errors {errors}, network requests {remote}")
-        print(f"Chromium {browser.version}: offline open, edit, probe, export and recovery passed")
+        scope = "open, edit, probe, export and recovery" if full else "open, edit and export"
+        print(f"{args.engine} {browser.version}: offline {scope} passed")
 
 
 if __name__ == "__main__":

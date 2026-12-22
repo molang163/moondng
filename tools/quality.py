@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Controlled re-mosaicing test on a full-color CC0 photograph.
+"""Controlled re-mosaicing tests on full-color CC0 photographs.
 
-The RGB reference is a LinearRaw DNG from Adobe DNG Converter. Only tifffile
-reads that reference. The CLI reads the original test mosaics made below.
+Only tifffile and imagecodecs read the LinearRaw references. The CLI reads
+the original test mosaics made below.
 """
 from argparse import ArgumentParser
 from pathlib import Path
@@ -16,17 +16,24 @@ from verify_raw import read_samples, sample_file
 from render_reference import numbers
 from verify_render import read_ppm16
 
-REFERENCE = next(s for s in read_samples() if s["id"] == "1031")
+REFERENCES = ("1031", "4264", "6728", "6734")
 
 
 def load_reference(path):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
-        page = next(p for p in root.pages if p.photometric == 34892)
+        page = root if root.photometric == 34892 else next(
+            p for p in root.pages if p.photometric == 34892 and p.subfiletype == 0)
         neutral = numbers(root.tags, "AsShotNeutral")
-        black = numbers(page.tags, "BlackLevel")
+        black = numbers(page.tags, "BlackLevel").reshape(-1, 3)
         white = numbers(page.tags, "WhiteLevel")
-        rgb = (page.asarray() - black) / (white - black)
+        if not np.all(black == black[0]):
+            raise ValueError("this experiment needs constant black per channel")
+        values = page.asarray(maxworkers=1)
+        if "LinearizationTable" in page.tags:
+            table = np.asarray(page.tags.valueof("LinearizationTable"), dtype=np.uint16)
+            values = np.take(table, values, mode="clip")
+        rgb = (values - black[0]) / (white - black[0])
     # Fully sampled balanced camera RGB. Quantize once before discarding two
     # channels per site, so the reference and simulated CFA agree exactly.
     return np.rint(np.clip(rgb * neutral[1] / neutral, 0, 1) * 65535).astype(np.uint16)
@@ -69,13 +76,16 @@ def main():
     args = parser.parse_args()
     if args.fetch_only:
         args.cache.mkdir(exist_ok=True, parents=True)
-    path = sample_file(REFERENCE, args.cache, args.fetch_only)
+    manifest = {s["id"]: s for s in read_samples()}
+    paths = [sample_file(manifest[i], args.cache, args.fetch_only) for i in REFERENCES]
     if args.cli:
-        rgb = load_reference(path)
-        print(f"#{path.stem} {rgb.shape[1]} x {rgb.shape[0]} linear RGB, full frame")
         with TemporaryDirectory() as folder:
-            for phase in ("RGGB", "GRBG", "GBRG", "BGGR"):
-                measure(args.cli.resolve(), rgb, phase, Path(folder))
+            for path in paths:
+                rgb = load_reference(path)
+                print(f"#{path.stem} {rgb.shape[1]} x {rgb.shape[0]} linear RGB, full frame")
+                for phase in ("RGGB", "GRBG", "GBRG", "BGGR"):
+                    measure(args.cli.resolve(), rgb, phase, Path(folder))
+                del rgb
             # A separate, deliberately difficult synthetic scene. Keeping the
             # saturated spokes exposes failures of directional interpolation.
             y, x = np.ogrid[-384:384, -384:384]
