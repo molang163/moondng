@@ -6,6 +6,11 @@
 export function createEngine(api) {
   function input(bytes) {
     const data = api.allocate(bytes.length);
+    // JS exports typed bytes. Wasm-GC keeps its arrays opaque.
+    if (data instanceof Uint8Array) {
+      data.set(bytes);
+      return data;
+    }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     let i = 0;
     for (; i + 4 <= bytes.length; i += 4) api.put32(data, i, view.getInt32(i, true));
@@ -16,6 +21,8 @@ export function createEngine(api) {
   }
 
   function output(data) {
+    // Keep ownership on the host even when it transfers this buffer to a worker.
+    if (data instanceof Uint8Array) return new Uint8Array(data);
     const length = api.length(data);
     const view = new DataView(new ArrayBuffer((length + 3) & ~3));
     for (let i = 0; i < length; i += 4) view.setInt32(i, api.get32(data, i), true);

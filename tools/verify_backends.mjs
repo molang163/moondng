@@ -64,6 +64,9 @@ function edited(path, folder, engines, rgb) {
       assert.equal(frame.profile.temperature, 4500);
       assert.equal(frame.profile.tint, 17);
       assert.equal(frame.pixels.length, frame.width * frame.height * 3);
+      // The page transfers the preview to another thread. Detaching that
+      // buffer must not detach the image retained by the encoder.
+      structuredClone(frame.pixels, {transfer: [frame.pixels.buffer]});
       const edit = engine.draft({...options, exposure: 0.5});
       assert.equal(edit.width, frame.draftWidth);
       assert.equal(edit.height, frame.draftHeight);
