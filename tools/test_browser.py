@@ -63,6 +63,42 @@ def compare_display(path, preview, viewer, linear):
     return error
 
 
+def touch_zoom(page):
+    """Pinch off center with the gray picker armed, then pan and fit again."""
+    photo = page.locator("#photo")
+    start = photo.bounding_box()
+    cx, cy = start["x"] + start["width"] * .43, start["y"] + start["height"] * .5
+    session = page.context.new_cdp_session(page)
+
+    def send(kind, *xs):
+        session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"x": x, "y": cy, "id": i + 1} for i, x in enumerate(xs)]})
+
+    page.keyboard.press("w")
+    expect(page.locator("#pickGuide")).to_be_visible()
+    send("touchStart", cx - 45, cx + 45)
+    send("touchMove", cx - 90, cx + 90)
+    send("touchEnd")
+    enlarged = photo.bounding_box()
+    if (abs(enlarged["width"] - 2 * start["width"]) > 2 or
+            abs(enlarged["x"] + enlarged["width"] * .43 - cx) > 2):
+        raise ValueError(f"pinch lost its focus or scale: {start} -> {enlarged}")
+    expect(page.locator("#pickGuide")).to_be_visible()
+    page.keyboard.press("Escape")
+    send("touchStart", cx)
+    send("touchMove", cx + 40)
+    send("touchEnd")
+    if abs(photo.bounding_box()["x"] - enlarged["x"] - 40) > 2:
+        raise ValueError("single-finger pan did not resume after pinch")
+    send("touchStart", cx - 90, cx + 90)
+    send("touchMove", cx - 30, cx + 30)
+    send("touchEnd")
+    session.detach()
+    if abs(photo.bounding_box()["width"] - start["width"]) > 2:
+        raise ValueError("pinch did not return to fit")
+    expect(page.locator("#undo")).to_be_disabled()
+
+
 def exercise(page, cli, files, folder):
     def control(name):
         return page.locator("#" + name)
@@ -240,6 +276,7 @@ def exercise(page, cli, files, folder):
     expect(control("undo")).to_be_disabled()
     expect(control("redo")).to_be_disabled()
     expect(control("size")).to_have_text("1904 × 1064")
+    touch_zoom(page)
     control("infoTab").click()
     expect(control("codec")).to_contain_text("SOF3")
     expect(control("storage")).to_contain_text("32 块")
@@ -293,11 +330,12 @@ def exercise(page, cli, files, folder):
     control("viewport").drop({"files": files["4169"]})
     ready()
 
-    def gray(x):
+    def gray(x, touch=False):
         control("picker").click()
         expect(control("pickGuide")).to_be_visible()
         box = control("photo").bounding_box()
-        page.mouse.click(box["x"] + x / 4056 * box["width"], box["y"] + 2284 / 3040 * box["height"])
+        click = page.touchscreen.tap if touch else page.mouse.click
+        click(box["x"] + x / 4056 * box["width"], box["y"] + 2284 / 3040 * box["height"])
 
     def spreads():
         return control("photo").evaluate("""canvas => [1832, 2732].map(x => {
@@ -316,7 +354,7 @@ def exercise(page, cli, files, folder):
     gray(932)
     expect(control("status")).to_contain_text("重新取灰")
     expect(control("white")).to_have_value("shot")
-    gray(2282)
+    gray(2282, touch=True)
     expect(control("white")).to_have_value("manual")
     ready()
     temperature, tint = [control(i).input_value() for i in ("temperature", "tint")]
@@ -389,7 +427,7 @@ def main():
     executable = args.browser or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
         browser = p.chromium.launch(executable_path=executable)
-        context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True)
+        context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
         page = context.new_page()
         errors, remote = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))

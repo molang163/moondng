@@ -58,7 +58,8 @@ function createView(probe, sampleWhite) {
   const handle = el("handle");
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption = "";
-  let drag, currentGeometry, frozenGeometry;
+  const pointers = new Map();
+  let pinch, grayTap, currentGeometry, frozenGeometry;
   const fitScale = () => Math.min(1, viewport.clientWidth / photo.width, viewport.clientHeight / photo.height);
   const canPan = () => photo.width * scale > viewport.clientWidth || photo.height * scale > viewport.clientHeight;
 
@@ -126,7 +127,9 @@ function createView(probe, sampleWhite) {
 
   function reset() {
     compare(false);
-    drag = null;
+    pointers.clear();
+    pinch = grayTap = null;
+    surface.classList.remove("dragging");
     fit = true;
     surface.hidden = draft.hidden = el("frameLabel").hidden = true;
     photo.width = photo.height = draft.width = draft.height = 0;
@@ -200,25 +203,54 @@ function createView(probe, sampleWhite) {
     if (sample) sampleWhite(px, py);
     else probe(px, py, currentGeometry);
   }
+  function fingers() {
+    const [a, b] = pointers.values(), box = viewport.getBoundingClientRect();
+    return {cx: (a.clientX + b.clientX) / 2 - box.left, cy: (a.clientY + b.clientY) / 2 - box.top,
+      span: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY))};
+  }
   surface.onpointerdown = e => {
-    if (e.button !== 0 || !e.isPrimary) return;
-    if (!el("pickGuide").hidden) return pick(e, true);
-    pick(e);
-    if (!canPan()) return;
-    drag = {x: e.clientX - x, y: e.clientY - y};
-    surface.classList.add("dragging");
+    if (e.button !== 0 || pointers.size >= 2) return;
+    const picking = !el("pickGuide").hidden;
+    if (picking && e.pointerType !== "touch") return pick(e, true);
+    pointers.set(e.pointerId, e);
     surface.setPointerCapture(e.pointerId);
+    // Wait for touch-up to distinguish a gray sample from the start of a pinch.
+    grayTap = picking && pointers.size === 1 ? e : null;
+    if (pointers.size === 2) {
+      const {cx, cy, span} = fingers();
+      pinch = {px: (cx - x) / scale, py: (cy - y) / scale, ratio: scale / span};
+    } else if (!picking) pick(e);
+    surface.classList.toggle("dragging", canPan() && !picking);
   };
   surface.onpointermove = e => {
-    if (!drag) return pick(e);
-    if (!surface.hasPointerCapture(e.pointerId)) return;
-    x = e.clientX - drag.x;
-    y = e.clientY - drag.y;
+    const last = pointers.get(e.pointerId);
+    if (!last) {
+      if (!pointers.size) pick(e);
+      return;
+    }
+    pointers.set(e.pointerId, e);
+    if (pinch) {
+      const {cx, cy, span} = fingers();
+      scale = clamp(pinch.ratio * span, fitScale(), 8);
+      fit = scale === fitScale();
+      x = cx - pinch.px * scale;
+      y = cy - pinch.py * scale;
+    } else {
+      if (grayTap && Math.hypot(e.clientX - grayTap.clientX, e.clientY - grayTap.clientY) > 6) {
+        grayTap = null;
+      }
+      if (grayTap || !canPan()) return;
+      x += e.clientX - last.clientX;
+      y += e.clientY - last.clientY;
+    }
     place();
   };
-  surface.onlostpointercapture = () => {
-    drag = null;
-    surface.classList.remove("dragging");
+  surface.onpointerup = surface.onpointercancel = surface.onlostpointercapture = e => {
+    if (e.type === "lostpointercapture" && e.target !== surface) return;
+    if (!pointers.delete(e.pointerId)) return;
+    if (grayTap && e.type === "pointerup" && !el("pickGuide").hidden) pick(e, true);
+    pinch = grayTap = null;
+    if (!pointers.size) surface.classList.remove("dragging");
   };
   handle.onpointerdown = e => handle.setPointerCapture(e.pointerId);
   handle.onpointermove = e => {
