@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 TOOLS = Path(__file__).resolve().parent
@@ -42,8 +44,18 @@ def sample_file(sample, cache, fetch):
         # Keep incomplete downloads out of the cache under their final names.
         with tempfile.TemporaryDirectory(dir=cache) as folder:
             temp = Path(folder) / path.name
-            with urlopen(sample["url"], timeout=60) as response, temp.open("wb") as out:
-                shutil.copyfileobj(response, out)
+            for attempt in range(3):
+                try:
+                    with urlopen(sample["url"], timeout=60) as response, temp.open("wb") as out:
+                        shutil.copyfileobj(response, out)
+                    break
+                except (URLError, TimeoutError, ConnectionError) as exc:
+                    if attempt == 2 or (isinstance(exc, HTTPError) and
+                                        exc.code < 500 and exc.code not in (408, 429)):
+                        raise
+                    delay = 5 * (attempt + 1)
+                    print(f"{exc}, retrying in {delay}s", file=sys.stderr)
+                    sleep(delay)
             verify_hash(temp, sample["sha256"])
             temp.replace(path)
     else:
@@ -93,11 +105,11 @@ def main():
     mode.add_argument("--fetch-only", action="store_true", help="download missing files and verify SHA-256")
     mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
     samples = read_samples()
-    parser.add_argument("--sample", choices=[s["id"] for s in samples],
-                        help="limit to one camera file")
+    parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
+                        help="restrict to a camera file, repeat for several")
     args = parser.parse_args()
     if args.sample:
-        samples = [s for s in samples if s["id"] == args.sample]
+        samples = [s for s in samples if s["id"] in args.sample]
     if args.fetch_only:
         args.cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
