@@ -51,7 +51,7 @@ function lock() {
   el("png").disabled = el("compare").disabled = !ready || exporting;
   el("picker").disabled = !ready || exporting || !rendered?.profile;
   if (!ready || exporting) picking(false);
-  for (const button of stages) button.disabled = !meta || exporting;
+  for (const button of stages) button.disabled = !meta || exporting || button.parentElement.hidden;
 }
 
 function settings() {
@@ -62,6 +62,7 @@ function settings() {
     saturation: +el("saturation").value, tint: +el("tint").value,
     temperature: el("white").value === "shot" ? 0 : +el("temperature").value,
     single: el("profile").value === "single", lens: el("lens").checked,
+    profileGain: el("profileGain").checked, hasProfileGain: !!meta?.profile_gain_dims.length,
     hueSat: el("hueSat").checked, highlights: el("highlights").checked, tone: +el("tone").value,
     orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: 900,
   };
@@ -84,7 +85,7 @@ function updateLabels(o) {
   for (const button of methods) button.disabled = !o.stage;
   el("saturation").disabled = !o.stage;
   for (const id of ["white", "tint", "temperature", "profile"]) el(id).disabled = o.stage < 2;
-  el("highlights").disabled = el("hueSat").disabled = o.stage !== 3;
+  el("profileGain").disabled = el("highlights").disabled = el("hueSat").disabled = o.stage !== 3;
   const profile = rendered?.profile;
   let message = o.stage < 2 ? "此阶段不应用白平衡。" : "";
   if (o.stage >= 2 && profile) {
@@ -99,7 +100,7 @@ function defaults() {
   stages[3].checked = methods[0].checked = true;
   for (const name of sliders) el(name).value = el(name).defaultValue;
   for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
-  el("hueSat").checked = true;
+  el("profileGain").checked = el("hueSat").checked = true;
   el("highlights").checked = false;
   el("lens").checked = !!meta?.lens_optional;
   updateLabels(settings());
@@ -148,6 +149,9 @@ function metadata(info, time) {
   el("lens").checked = info.lens_optional;
   el("lens").disabled = !info.lens_optional;
   el("hueRow").hidden = !info.hue_sat_maps;
+  const [rows, cols, levels] = info.profile_gain_dims;
+  el("profileGainRow").hidden = !levels;
+  text("profileGainGrid", levels ? rows + " 行 × " + cols + " 列 · 每条曲线 " + levels + " 点" : "无可用表");
 }
 
 // Keep only the latest requested edit. A draft may reuse a frame only if
@@ -188,6 +192,7 @@ function recall(index) {
   el("profile").value = o.single ? "single" : "auto";
   el("lens").checked = o.lens;
   el("hueSat").checked = o.hueSat;
+  el("profileGain").checked = o.profileGain;
   el("highlights").checked = o.highlights;
   cursor = index;
   historyButtons();
@@ -405,7 +410,7 @@ el("reset").onclick = () => {
   change();
 };
 for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
-                     el("profile"), el("lens"), el("hueSat"), el("highlights"), el("orientation")]) {
+                     el("profile"), el("lens"), el("hueSat"), el("profileGain"), el("highlights"), el("orientation")]) {
   input.onchange = () => {
     if (input.id === "orientation") {
       view.clearComparison();
