@@ -73,7 +73,8 @@ def render(cli, path, folder, w, h, orientation, advanced):
     if advanced:
         ppm = folder / "manual.ppm"
         subprocess.run([cli, "develop", path, ppm, "--algorithm", "malvar", "--temperature",
-                        "4500", "--tint", "17", "--tone", "linear", "--bits", "16"], check=True)
+                        "4500", "--tint", "17", "--exposure", "-0.5", "--brightness", "0.25",
+                        "--saturation", "1.2", "--tone", "linear", "--bits", "16"], check=True)
         outputs["manual"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
     subprocess.run([cli, "develop", path, png], check=True)
@@ -169,7 +170,11 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False):
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
         if advanced:
-            stages["manual"] = images[1] @ manual_matrix.T
+            value = (images[1] @ manual_matrix.T) / np.sqrt(2)
+            y = (value @ [.2126, .7152, .0722])[..., None]
+            a = y.clip(0, 1)
+            scale = 1 / (a + (1 - a) / np.sqrt(2))
+            stages["manual"] = (1.2*value - 0.2*y) * scale
         for name, data in stages.items():
             actual = outputs[name][start - y0:end - y0]
             ideal = np.clip(data, 0, 1) * (255 if name == "default" else 65535)
@@ -200,7 +205,7 @@ def main():
     parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
                         help="restrict to a camera file, repeat for several")
     parser.add_argument("--advanced", action="store_true",
-                        help="also check Malvar with manual 4500 K, +17 tint in linear RGB16")
+                        help="also check Malvar with 4500 K, +17 tint, -0.5 EV, +0.25 brightness and 1.2 saturation in RGB16")
     args = parser.parse_args()
     if not samples:
         raise ValueError("no supported samples in samples.tsv")

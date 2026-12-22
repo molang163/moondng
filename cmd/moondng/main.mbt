@@ -10,6 +10,8 @@ let help =
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
+  #|  --brightness N  Midtone adjustment, -1 to 1 (default 0)
+  #|  --saturation N  Chroma scale, 0 to 2 (default 1)
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
@@ -57,6 +59,8 @@ async fn develop(
     raise Usage("output filename must end in .ppm or .png")
   }
   let mut exposure = 0.0
+  let mut brightness = 0.0
+  let mut saturation = 1.0
   let mut temperature : Double? = None
   let mut tint = 0.0
   let mut single = false
@@ -71,20 +75,22 @@ async fn develop(
       [] => break
       [option, value, .. rest] => {
         match option {
-          "--exposure" =>
-            exposure = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after --exposure")
+          "--exposure"
+          | "--brightness"
+          | "--saturation"
+          | "--temperature"
+          | "--tint" => {
+            let number = @string.parse_double(value) catch {
+              _ => raise Usage("expected a number after \{option}")
             }
-          "--temperature" =>
-            temperature = Some(
-              @string.parse_double(value) catch {
-                _ => raise Usage("expected a number after --temperature")
-              },
-            )
-          "--tint" =>
-            tint = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after --tint")
+            match option {
+              "--exposure" => exposure = number
+              "--brightness" => brightness = number
+              "--saturation" => saturation = number
+              "--temperature" => temperature = Some(number)
+              _ => tint = number
             }
+          }
           "--profile" =>
             single = match value {
               "auto" => false
@@ -143,6 +149,8 @@ async fn develop(
   }
   let image = @dng.decode(read_input(path)).develop(
     exposure~,
+    brightness~,
+    saturation~,
     temperature?,
     tint~,
     single~,

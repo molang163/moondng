@@ -125,3 +125,35 @@ test "fast RGB8 rounding agrees with the analytic transfer on both sides of ever
     assert_eq(quantize(boundary, false, 255), i + 1)
   }
 }
+
+///|
+test "midtone adjustment holds endpoints and zero saturation keeps linear luma" {
+  let profile = color_fixture()
+  let mid = OutputTransform::new(
+    profile,
+    Demosaic,
+    Linear,
+    0.0,
+    0.5,
+    1.0,
+    false,
+    None,
+    0.0,
+  )
+  assert_eq(mid.apply(0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+  assert_eq(mid.apply(1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
+  let (r, g, b) = mid.apply(0.5, 0.5, 0.5)
+  assert_true((r - 2.0 / 3.0).abs() < 1.0e-12 && r == g && g == b)
+  let gray = OutputTransform::new(
+    profile,
+    Demosaic,
+    Linear,
+    0.0,
+    0.0,
+    0.0,
+    false,
+    None,
+    0.0,
+  )
+  assert_eq(gray.apply(1.0, 0.0, 0.0), (0.2126, 0.2126, 0.2126))
+}

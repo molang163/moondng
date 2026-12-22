@@ -190,8 +190,110 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 }
 
 ///|
+// The post-demosaic transform is shared with interactive previews. Keep
+// signed values through matrix conversion, and quantize only at the end.
+priv struct OutputTransform {
+  profile : ColorTransform?
+  stage : Stage
+  gains : Array[Double]
+  gain : Double
+  midtones : Double
+  saturation : Double
+  tone : Tone
+}
+
+///|
+fn OutputTransform::new(
+  camera : Camera,
+  stage : Stage,
+  tone : Tone,
+  exposure : Double,
+  brightness : Double,
+  saturation : Double,
+  single : Bool,
+  temperature : Double?,
+  tint : Double,
+) -> OutputTransform raise DngError {
+  guard exposure >= -16.0 && exposure <= 16.0 else {
+    raise InvalidOption("exposure must be between -16 and +16 stops")
+  }
+  guard brightness >= -1.0 && brightness <= 1.0 else {
+    raise InvalidOption("brightness must be between -1 and +1")
+  }
+  guard saturation >= 0.0 && saturation <= 2.0 else {
+    raise InvalidOption("saturation must be between 0 and 2")
+  }
+  let profile = match stage {
+    Balanced | SRGB =>
+      Some(color_transform(camera, single~, temperature?, tint~))
+    _ => None
+  }
+  let gains = match profile {
+    Some(t) => t.gains
+    None => [1.0, 1.0, 1.0]
+  }
+  let ev = if stage == SRGB { camera.baseline_ev } else { 0.0 }
+  guard ev >= -32.0 && ev <= 32.0 else {
+    raise Invalid("BaselineExposure out of range")
+  }
+  {
+    profile,
+    stage,
+    gains,
+    gain: @math.pow(2.0, exposure + ev),
+    midtones: @math.pow(2.0, 2.0 * brightness),
+    saturation,
+    tone,
+  }
+}
+
+///|
+fn OutputTransform::apply(
+  self : OutputTransform,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  let (r, g, b) = if self.stage == SRGB && self.profile is Some(t) {
+    let m = t.matrix
+    (
+      m[0] * r + m[1] * g + m[2] * b,
+      m[3] * r + m[4] * g + m[5] * b,
+      m[6] * r + m[7] * g + m[8] * b,
+    )
+  } else {
+    (r, g, b)
+  }
+  let r = r * self.gain
+  let g = g * self.gain
+  let b = b * self.gain
+  let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
+    (r, g, b)
+  } else {
+    // The rational midtone curve leaves black and white unchanged.
+    // Scaling around luma adjusts chroma without shifting neutrals.
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    let k = self.midtones
+    let scale = k / (1.0 + (k - 1.0) * y.clamp(min=0.0, max=1.0))
+    let s = self.saturation
+    (
+      (y + s * (r - y)) * scale,
+      (y + s * (g - y)) * scale,
+      (y + s * (b - y)) * scale,
+    )
+  }
+  if self.tone == Natural {
+    natural(r, g, b)
+  } else {
+    (r, g, b)
+  }
+}
+
+///|
 /// Render a cropped, oriented RGB image. Exposure is measured in stops
-/// relative to the camera baseline. Use tone=Linear and bits=16 to inspect
+/// relative to the camera baseline. Brightness (-1..1) adjusts midtones.
+/// Saturation ranges from 0 (gray) through 1 (unchanged) to 2.
+/// Use tone=Linear and bits=16 to inspect
 /// the linear intermediate stages without an sRGB transfer curve.
 /// Balanced and SRGB use color_transform with the supplied temperature,
 /// tint and profile selection. Omit temperature for as-shot white balance.
@@ -200,6 +302,8 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
+  brightness~ : Double = 0.0,
+  saturation~ : Double = 1.0,
   temperature? : Double,
   tint~ : Double = 0.0,
   single~ : Bool = false,
@@ -213,23 +317,23 @@ pub fn RawImage::develop(
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
-  guard exposure >= -16.0 && exposure <= 16.0 else {
-    raise InvalidOption("exposure must be between -16 and +16 stops")
-  }
   let meta = self.meta
   let crop = meta.crop
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
-  let transform = match stage {
-    Balanced | SRGB =>
-      Some(color_transform(meta.camera, single~, temperature?, tint~))
-    _ => None
-  }
-  let gains = match transform {
-    Some(t) => t.gains
-    None => [1.0, 1.0, 1.0]
-  }
+  let output = OutputTransform::new(
+    meta.camera,
+    stage,
+    tone,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+  )
+  let gains = output.gains
   let plane = self.linearize(gains~, lens~)
   let source = Reconstruction::new(plane, stage, algorithm)
   let warp = if stage != Sensor &&
@@ -245,11 +349,6 @@ pub fn RawImage::develop(
     None
   }
   let corrections = self.lens.rgb.filter(op => op.required() || lens)
-  let ev = if stage == SRGB { meta.camera.baseline_ev } else { 0.0 }
-  guard ev >= -32.0 && ev <= 32.0 else {
-    raise Invalid("BaselineExposure out of range")
-  }
-  let gain = @math.pow(2.0, exposure + ev)
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -322,21 +421,7 @@ pub fn RawImage::develop(
       } else {
         (r, g, b)
       }
-      let (r, g, b) = if stage == SRGB && transform is Some(t) {
-        let m = t.matrix
-        (
-          m[0] * r + m[1] * g + m[2] * b,
-          m[3] * r + m[4] * g + m[5] * b,
-          m[6] * r + m[7] * g + m[8] * b,
-        )
-      } else {
-        (r, g, b)
-      }
-      let (r, g, b) = if tone == Natural {
-        natural(r * gain, g * gain, b * gain)
-      } else {
-        (r * gain, g * gain, b * gain)
-      }
+      let (r, g, b) = output.apply(r, g, b)
       let ri = quantize(r, linear, max_code)
       let gi = quantize(g, linear, max_code)
       let bi = quantize(b, linear, max_code)

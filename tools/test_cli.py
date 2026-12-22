@@ -79,7 +79,8 @@ class CliTest(unittest.TestCase):
                  "--profile", "single", "--tint", "-10", "--algorithm", "malvar")
         self.assertNotEqual((self.folder / "as-shot.ppm").read_bytes(),
                             (self.folder / "daylight.ppm").read_bytes())
-        for option, value in [("--temperature", "1200"), ("--tint", "151")]:
+        for option, value in [("--temperature", "1200"), ("--tint", "151"),
+                              ("--saturation", "-0.1"), ("--brightness", "1.1")]:
             self.cli("develop", self.source, "bad.ppm", option, value, status=1)
             self.assertFalse((self.folder / "bad.ppm").exists())
 
