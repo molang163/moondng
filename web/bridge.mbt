@@ -119,6 +119,7 @@ pub fn render(
   preview_edge : Int32,
   hue_sat : Int32,
   highlights : Int32,
+  profile_gain : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
@@ -150,6 +151,7 @@ pub fn render(
     tint~,
     single=single != 0,
     hue_sat=hue_sat != 0,
+    profile_gain=profile_gain != 0,
     highlights=highlights != 0,
     lens~,
     brightness~,
@@ -186,6 +188,7 @@ pub fn draft(
   brightness : Double,
   saturation : Double,
   hue_sat : Int32,
+  profile_gain : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   guard frame.val is Some(f) && f.image.preview is Some(p) else {
@@ -197,6 +200,7 @@ pub fn draft(
     tint~,
     single=single != 0,
     hue_sat=hue_sat != 0,
+    profile_gain=profile_gain != 0,
     brightness~,
     saturation~,
     tone=tone_mode(tone),

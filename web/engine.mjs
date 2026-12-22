@@ -32,14 +32,14 @@ export function createEngine(api) {
     load(bytes) { return json(api.load(input(bytes))); },
     render({stage = 3, exposure = 0, orientation = 0, tone = 0, algorithm = 0,
             temperature = 0, tint = 0, single = false, lens = true, brightness = 0,
-            saturation = 1, bits = 8, previewEdge = 0, hueSat = true, highlights = false} = {}) {
+            saturation = 1, bits = 8, previewEdge = 0, hueSat = true, highlights = false, profileGain = true} = {}) {
       const size = json(api.render(stage, exposure, orientation, tone, algorithm, temperature,
-        tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat, +highlights));
+        tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat, +highlights, +profileGain));
       return {...size, pixels: output(api.pixels())};
     },
     draft({exposure = 0, tone = 0, temperature = 0, tint = 0, single = false,
-           brightness = 0, saturation = 1, hueSat = true} = {}) {
-      const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat));
+           brightness = 0, saturation = 1, hueSat = true, profileGain = true} = {}) {
+      const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat, +profileGain));
       return {...size, pixels: output(api.draft_pixels())};
     },
     probe(x, y, {stage = -1, lens = -1} = {}) {

@@ -159,7 +159,8 @@ function createView(probe, sampleWhite) {
       el("duration").textContent = "显影 " + timeText(data.time);
       const stage = ["Bayer", options.linearRaw ? "相机 RGB" : "去马赛克", "白平衡", ""][options.stage];
       const algorithm = options.stage && !options.linearRaw ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
-      caption = [stage, algorithm, options.exposure + " EV", timeText(data.time)].filter(Boolean).join(" · ");
+      const local = options.stage === 3 && options.hasProfileGain ? (options.profileGain ? "补偿开" : "补偿关") : "";
+      caption = [stage, algorithm, local, options.exposure + " EV", timeText(data.time)].filter(Boolean).join(" · ");
       el("bLabel").textContent = "B　" + caption;
       el("zoom").disabled = false;
       surface.hidden = false;
