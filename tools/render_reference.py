@@ -93,7 +93,47 @@ def tangent(t):
     return locus(t + 1e-12j).imag / 1e-12
 
 
-def camera(tags, temperature=None, tint=0, single=False):
+def profile_gain_table_map(data, byteorder, width, height):
+    """Decode a 52525 payload using the TIFF byte order ('<' or '>')."""
+    if len(data) < 64:
+        raise ValueError("truncated ProfileGainTableMap header")
+    rows, cols, sy, sx, oy, ox, n, *weights = unpack_from(byteorder + "2I4dI5f", data)
+    if not rows or not cols or not n or len(data) != 64 + 4 * rows * cols * n:
+        raise ValueError("invalid ProfileGainTableMap size")
+    if not np.isfinite([sy, sx, oy, ox, *weights]).all() or sy <= 0 or sx <= 0:
+        raise ValueError("invalid ProfileGainTableMap geometry or weights")
+    grid = np.frombuffer(data, byteorder + "f4", offset=64).reshape(rows, cols, n).astype(float)
+    if not np.isfinite(grid).all() or (grid < 0).any():
+        raise ValueError("invalid ProfileGainTableMap gain")
+
+    def axis(coord, size):
+        pos = np.clip(coord, 0, size - 1)
+        lo = pos.astype(np.intp)
+        return lo, np.minimum(lo + 1, size - 1), pos - lo
+
+    def apply(rimm, x, y):
+        """Linear RIMM after baseline EV. Use post-warp, ActiveArea-relative pixel positions."""
+        rgb = np.asarray(rimm, dtype=float)
+        u = ((np.asarray(x) + .5) / width - ox) / sx
+        v = ((np.asarray(y) + .5) / height - oy) / sy
+        value = rgb @ weights[:3] + rgb.min(-1) * weights[3] + rgb.max(-1) * weights[4]
+        i, ii, dx = axis(u, cols)
+        j, jj, dy = axis(v, rows)
+        # DNG p. 73: scale by N, holding the last sample at the upper edge.
+        k, kk, dk = axis(value * n, n)
+
+        def spatial(index):
+            top = (1 - dx) * grid[j, i, index] + dx * grid[j, ii, index]
+            bottom = (1 - dx) * grid[jj, i, index] + dx * grid[jj, ii, index]
+            return (1 - dy) * top + dy * bottom
+
+        gain = (1 - dk) * spatial(k) + dk * spatial(kk)
+        return rgb * gain[..., None]
+
+    return [rows, cols, n], apply
+
+
+def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     """Read original tags and map white-balanced RGB to exposed linear sRGB."""
     kelvins = {1: 5500, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
                13: 5050, 14: 4150, 15: 3525, 16: 2925, 17: 2856, 18: 4874,
@@ -167,21 +207,27 @@ def camera(tags, temperature=None, tint=0, single=False):
     ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
     tables = [numbers(tags, name) for name in ("ProfileHueSatMapData1", "ProfileHueSatMapData2")
               if name in tags]
-    if not tables:
+    if not tables and profile_gain is None:
         matrix = np.linalg.solve(srgb, to_d50) * np.exp2(ev)
-        return 1 / neutral, lambda rgb: rgb @ matrix.T
+        return 1 / neutral, lambda rgb, x=None, y=None: rgb @ matrix.T
 
-    # DNG pp. 49-51. Saturation varies fastest. Share the calibration weights.
-    hues, sats, levels = tags.valueof("ProfileHueSatMapDims")
-    data = tables[0] if len(tables) == 1 else w * tables[0] + (1 - w) * tables[1]
-    table = data.reshape(levels, hues, sats, 3)
-    encoding = tags.valueof("ProfileHueSatMapEncoding", 0)
+    if tables:
+        # DNG pp. 49-51. Saturation varies fastest. Share the calibration weights.
+        hues, sats, levels = tags.valueof("ProfileHueSatMapDims")
+        data = tables[0] if len(tables) == 1 else w * tables[0] + (1 - w) * tables[1]
+        table = data.reshape(levels, hues, sats, 3)
+        encoding = tags.valueof("ProfileHueSatMapEncoding", 0)
     prophoto = rgb_to_xyz(d50, (.7347, .2653), (.1596, .8404), (.0366, .0001))
     to_prophoto = np.linalg.solve(prophoto, to_d50)
-    to_srgb = np.linalg.solve(srgb, prophoto) * np.exp2(ev)
+    to_srgb = np.linalg.solve(srgb, prophoto)
 
-    def render(rgb):
-        mapped = hue_sat_map(rgb @ to_prophoto.T, table, encoding)
+    def render(rgb, x=None, y=None):
+        mapped = rgb @ to_prophoto.T
+        if tables:
+            mapped = hue_sat_map(mapped, table, encoding)
+        mapped *= np.exp2(ev)
+        if profile_gain is not None:
+            mapped = profile_gain(mapped, x, y)
         return mapped @ to_srgb.T
 
     return 1 / neutral, render

@@ -62,19 +62,24 @@ def compare_libraw(path, folder, image, width, height, x0, y0):
           f"mean Y={a.mean():.5f}/{b.mean():.5f} mean abs RGB={np.mean(errors):.5f}")
 
 
-def render(cli, path, folder, w, h, orientation, advanced, ahd, profile_options=()):
+def render(cli, path, folder, w, h, orientation, advanced, ahd, *, rgb=False, bypass_gain=False):
     if orientation >= 5:
         w, h = h, w
     outputs = {}
     for stage in ("sensor", "demosaic", "balanced", "srgb"):
         ppm = folder / f"{stage}.ppm"
-        options = profile_options if stage == "srgb" else ()
         subprocess.run([cli, "develop", path, ppm, "--stage", stage, "--tone", "linear",
-                        "--bits", "16", *options], check=True)
+                        "--bits", "16"], check=True)
         outputs[stage] = read_ppm16(ppm, w, h)
+    if bypass_gain:
+        ppm = folder / "unmapped.ppm"
+        subprocess.run([cli, "develop", path, ppm, "--tone", "linear", "--bits", "16",
+                        "--profile-gain", "off"], check=True)
+        outputs["unmapped"] = read_ppm16(ppm, w, h)
     if advanced:
         ppm = folder / "manual.ppm"
-        subprocess.run([cli, "develop", path, ppm, "--algorithm", "malvar", "--temperature",
+        algorithm = "bilinear" if rgb else "malvar"
+        subprocess.run([cli, "develop", path, ppm, "--algorithm", algorithm, "--temperature",
                         "4500", "--tint", "17", "--exposure", "-0.5", "--brightness", "0.25",
                         "--saturation", "1.2", "--tone", "linear", "--bits", "16"], check=True)
         outputs["manual"] = read_ppm16(ppm, w, h)
@@ -84,7 +89,7 @@ def render(cli, path, folder, w, h, orientation, advanced, ahd, profile_options=
                         "ahd", "--tone", "linear", "--bits", "16"], check=True)
         outputs["ahd"] = read_ppm16(ppm, w, h)
     png = folder / "default.png"
-    subprocess.run([cli, "develop", path, png, *profile_options], check=True)
+    subprocess.run([cli, "develop", path, png], check=True)
     with png.open("rb") as f, Image.open(png) as im:
         if (im.format, im.mode, im.size, f.read(26)[24:26]) != ("PNG", "RGB", (w, h), b"\x08\x02"):
             raise ValueError(f"expected {w}x{h} RGB8 PNG")
@@ -99,6 +104,15 @@ def render(cli, path, folder, w, h, orientation, advanced, ahd, profile_options=
             a = a[:, ::-1]
         outputs[name] = a
     return outputs
+
+
+def manual_edits(srgb):
+    """-0.5 EV, +0.25 brightness and 1.2 saturation in linear light."""
+    value = srgb / np.sqrt(2)
+    y = (value @ [.2126, .7152, .0722])[..., None]
+    a = y.clip(0, 1)
+    scale = 1 / (a + (1 - a) / np.sqrt(2))
+    return (1.2*value - 0.2*y) * scale
 
 
 def compare_strip(outputs, stages, worst, start, x0, y0):
@@ -233,11 +247,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
         if advanced:
-            value = manual_srgb(images[1]) / np.sqrt(2)
-            y = (value @ [.2126, .7152, .0722])[..., None]
-            a = y.clip(0, 1)
-            scale = 1 / (a + (1 - a) / np.sqrt(2))
-            stages["manual"] = (1.2*value - 0.2*y) * scale
+            stages["manual"] = manual_edits(manual_srgb(images[1]))
         if ahd:
             stages["ahd"] = images[-1]
         compare_strip(outputs, stages, worst, start, x0, y0)
