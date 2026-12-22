@@ -35,7 +35,9 @@ def main():
         path = sample_file(samples[key], args.sample_cache, False)
         data = b64encode(path.read_bytes()).decode("ascii")
         examples.append(f'<script id="raw-{key}" type="application/octet-stream">{data}</script>')
-    subprocess.run(["moon", "build", "web", "--release", "--target", "wasm-gc"], cwd=ROOT, check=True)
+    # A parent moon.work changes both the build root and the package path.
+    subprocess.run(["moon", "build", "web", "--release", "--target", "wasm-gc"],
+                   cwd=ROOT, env={**os.environ, "MOON_WORK": "off"}, check=True)
     binary = (BUILD / "wasm-gc/release/build/web/web.wasm").read_bytes()
     # A classic blob worker also runs directly from file:// origins.
     engine = source(WEB / "engine.mjs").replace("export function createEngine", "function createEngine")
