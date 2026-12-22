@@ -59,10 +59,8 @@ def verify(cli, path, folder):
         repeat = tags.valueof("BlackLevelRepeatDim", (1, 1))
         black = numbers(tags, "BlackLevel", np.zeros((*repeat, 3))).reshape(*repeat, 3)
         white = numbers(tags, "WhiteLevel", [(1 << raw.bitspersample) - 1] * 3)
-        dims, lookup = [], None
-        curves = tags.get(52525, root.tags.get(52525))
-        if curves is not None and 52544 not in root.tags:
-            dims, lookup = profile_gain_table_map(curves.value, tif.byteorder, width, height)
+        dims, lookup = profile_gain_table_map(root.tags, tags, tif.byteorder, width, height)
+        if lookup is not None:
             _, unmapped = camera(root.tags)
         maps = [(flags, payload) for op, flags, payload in opcodes(tags, 51009) if op == 9]
         scan = scan_info(tif, raw)

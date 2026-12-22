@@ -93,8 +93,12 @@ def tangent(t):
     return locus(t + 1e-12j).imag / 1e-12
 
 
-def profile_gain_table_map(data, byteorder, width, height):
+def profile_gain_table_map(root_tags, tags, byteorder, width, height):
     """Decode a 52525 payload using the TIFF byte order ('<' or '>')."""
+    curves = tags.get(52525, root_tags.get(52525))
+    if curves is None or 52544 in root_tags:
+        return [], None
+    data = curves.value
     if len(data) < 64:
         raise ValueError("truncated ProfileGainTableMap header")
     rows, cols, sy, sx, oy, ox, n, *weights = unpack_from(byteorder + "2I4dI5f", data)
