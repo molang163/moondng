@@ -17,6 +17,7 @@ let help =
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
   #|  --lens on|off   Apply optional DNG corrections (default on)
   #|  --highlights on|off   Estimate clipped green in neutral sRGB highlights (default off)
+  #|  --profile-gain on|off  Apply local ProfileGainTableMap curves (default on)
   #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
@@ -81,6 +82,7 @@ async fn develop(
   let mut single = false
   let mut lens = true
   let mut hue_sat = true
+  let mut profile_gain = true
   let mut highlights = false
   let mut stage : @dng.Stage = SRGB
   let mut tone : @dng.Tone = Natural
@@ -114,7 +116,7 @@ async fn develop(
               "single" => true
               _ => raise Usage("expected auto or single after --profile")
             }
-          "--lens" | "--hue-sat" | "--highlights" => {
+          "--lens" | "--hue-sat" | "--highlights" | "--profile-gain" => {
             let enabled = match value {
               "on" => true
               "off" => false
@@ -123,6 +125,7 @@ async fn develop(
             match option {
               "--lens" => lens = enabled
               "--highlights" => highlights = enabled
+              "--profile-gain" => profile_gain = enabled
               _ => hue_sat = enabled
             }
           }
@@ -179,6 +182,7 @@ async fn develop(
     single~,
     lens~,
     hue_sat~,
+    profile_gain~,
     highlights~,
     stage~,
     algorithm~,

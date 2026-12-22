@@ -31,7 +31,7 @@ fn Tiff::warp(
   let mut high = 0.0
   for c in 0..<n {
     let start = pos + 4 + 48 * c
-    let k = FixedArray::makei(6, i => self.opcode_double(start + 8 * i))
+    let k = FixedArray::makei(6, i => self.real64(start + 8 * i))
     // A sufficient test for strictly increasing radius: the Bernstein
     // coefficients of d(r*f(r²))/dr are all positive on 0 <= r² <= 1.
     let a = k[0]

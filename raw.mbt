@@ -13,6 +13,7 @@ pub struct RawImage {
   sof3_overrange : Int32
   priv lens : Lens
   priv hue_sat : HueSatMaps?
+  priv profile_gain : ProfileGainTable?
   priv table : FixedArray[UInt16]
 }
 
@@ -77,6 +78,7 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
     sof3_overrange: rgb_overrange.val,
     lens: parsed.lens,
     hue_sat: parsed.hue_sat,
+    profile_gain: parsed.profile_gain,
     table: parsed.table,
   }
 }

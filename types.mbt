@@ -66,6 +66,8 @@ pub struct Sof3Info {
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
 /// whose single strip reports only the active columns.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
+/// profile_gain_dims is [rows, columns, curve samples] for a usable 52525,
+/// or empty when absent or superseded by an unsupported 52544.
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -86,6 +88,7 @@ pub struct Metadata {
   tile_count : Int32
   linearization_entries : Int32
   hue_sat_maps : Int32
+  profile_gain_dims : Array[Int32]
   bad_pixel_constant : Int32?
   bad_point_count : Int32
   bad_rect_count : Int32
@@ -124,5 +127,6 @@ priv struct Parsed {
   legacy : Bool
   lens : Lens
   hue_sat : HueSatMaps?
+  profile_gain : ProfileGainTable?
   table : FixedArray[UInt16]
 }

@@ -12,7 +12,7 @@ CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
 
 
-def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP):
+def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -22,9 +22,15 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP):
         (259, 3, 1, 1), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
         (274, 3, 1, 6), (277, 3, 1, 1), (278, 4, 1, height),
         (279, 4, 1, len(samples)), (33421, 3, 2, 0x00020002),
-        (33422, 1, 4, 0x00010102), (50706, 1, 4, 0x00000401),
+        (33422, 1, 4, 0x00010102), (50706, 1, 4, 0x00000601 if profile_gain else 0x00000401),
         (50721, 10, 9, 8 + len(samples)), (50728, 5, 3, 8 + len(samples) + len(matrix)),
     ]
+    if profile_gain:
+        # Two knots per corner. Different horizontal, vertical and intensity gradients.
+        curves = pack("<2I4dI5f8f", 2, 2, 1, 1, 0, 0, 2, 0, 1, 0, 0, 0,
+                      2, 1, 1, .5, 1.5, .5, 3, 1)
+        entries.append((52525, 7, len(curves), 8 + len(payload)))
+        payload += curves
     return (pack("<2sHI", b"II", 42, 8 + len(payload)) + payload + pack("<H", len(entries))
             + b"".join(pack("<HHII", *entry) for entry in entries) + pack("<I", 0))
 
@@ -109,7 +115,7 @@ class CliTest(unittest.TestCase):
     def test_errors_leave_no_output(self):
         for options in [("--stage", "no"), ("--bits", "12"), ("--exposure", "?"),
                         ("--algorithm", "bicubic"), ("--profile", "dual"),
-                        ("--hue-sat", "wrong"), ("--lens", "no"), ("--highlights", "maybe"),
+                        ("--profile-gain", "invalid"), ("--hue-sat", "wrong"), ("--lens", "no"), ("--highlights", "maybe"),
                         ("--tint", "green"), ("--temperature", "sun"), ("--orientation", "9"), ("--tone",), ("--unknown", "x")]:
             with self.subTest(options=options):
                 self.cli("develop", self.source, "bad.png", *options, status=2)

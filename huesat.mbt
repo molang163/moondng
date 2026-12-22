@@ -100,14 +100,7 @@ fn HueSatMaps::prepare(
   } else {
     blend_matrix(self.tables[0], self.tables[1], profile.profile2_weight)
   }
-  // Linear ProPhoto RGB to XYZ. Scale the ISO 22028-2 primary columns
-  // (.7347, .2653), (.1596, .8404), (.0366, .0001) to sum to the D50
-  // white (.34567, .35850) normalized to Y = 1. Use the camera pipeline's
-  // Bradford adaptation and fold sRGB -> ProPhoto into the camera matrix.
-  let to_srgb = xyz_to_srgb([
-    0.7976672347917347, 0.13519223060072058, 0.031352529028744025, 0.28803745391349833,
-    0.7118768834388821, 0.0000856626476195192, 0.0, 0.0, 0.8251882845188284,
-  ])
+  let to_srgb = rimm_to_srgb()
   let to_prophoto = mul3(inverse3(to_srgb, "ProPhoto RGB"), profile.matrix)
   { maps: self, data, to_prophoto, to_srgb, }
 }

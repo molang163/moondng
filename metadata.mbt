@@ -411,6 +411,15 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let table = raw.linearization()
   let lens = raw.lens(active, width, height, planes~)
   let hue_sat = root.hue_sat_maps()
+  // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
+  // the documented Raw IFD and also accept its intended IFD 0 location.
+  let profile_gain = if root.entries.contains(52544) {
+    None
+  } else if raw.entries.contains(52525) {
+    raw.profile_gain_table(active)
+  } else {
+    root.profile_gain_table(active)
+  }
   let (layout, first_sof3) = raw.layout(
     width, height, bits, compression, active, tables, planes,
   )
@@ -444,6 +453,10 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     tile_count,
     linearization_entries: table.length(),
     hue_sat_maps: hue_sat.map(m => m.tables.length()).unwrap_or(0),
+    profile_gain_dims: match profile_gain {
+      Some(t) => [t.rows, t.cols, t.levels]
+      None => []
+    },
     bad_pixel_constant: lens.bad.bind(b => b.marker),
     bad_point_count: lens.bad.map(b => b.point_count).unwrap_or(0),
     bad_rect_count: lens.bad.map(b => b.rect_count).unwrap_or(0),
@@ -469,7 +482,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     orientation,
     camera: root.camera(),
   }
-  { meta, layout, legacy, lens, hue_sat, table, }
+  { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
 }
 
 ///|
