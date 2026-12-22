@@ -35,6 +35,19 @@ priv struct JpegScan {
 }
 
 ///|
+// TileByteCounts can include the unused end of a storage sector. A
+// 4 KiB page is allowed only when both ends of the block are page-aligned.
+fn jpeg_alignment(offset : Int32, count : Int32) -> Int32 {
+  if offset % 4096 == 0 && count % 4096 == 0 {
+    4096
+  } else if (offset + count) % 512 == 0 {
+    512
+  } else {
+    1
+  }
+}
+
+///|
 fn Sof3::open(
   data : Bytes,
   offset : Int32,
@@ -48,15 +61,15 @@ fn Sof3::open(
     raise Invalid("JPEG segment outside file or too short")
   }
   let mut block = data[offset:offset + count]
-  // Some writers include final block padding in TileByteCounts. Accept
-  // less than a page of zero fill, or the rest of one aligned disk sector
-  // whose unused contents may be arbitrary. Never treat it as scan data.
+  // Bound the header check to the last page. Zero padding need not be
+  // aligned. The decoder still requires EOI immediately after the scan.
   if !block.has_suffix(b"\xff\xd9") {
+    let alignment = jpeg_alignment(offset, count)
     let mut zeros = true
     for pad in 1..<count.min(4096) {
       let end = count - pad
       zeros = zeros && block[end] == 0
-      if !zeros && !(pad < 512 && (offset + count) % 512 == 0) {
+      if !zeros && pad >= alignment {
         break
       }
       if end >= 4 && block[end - 2] == 0xff && block[end - 1] == 0xd9 {
@@ -505,7 +518,13 @@ fn decode_sof3(
     jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00") {
     jpeg.pos += 2
   }
-  guard jpeg.marker() == 0xd9 && jpeg.pos == jpeg.data.length() else {
+  // Arbitrary sector padding may itself contain FF D9. Trust the marker
+  // reached by decoding, and recheck the gap against the original count.
+  guard jpeg.marker() == 0xd9 &&
+    (
+      jpeg.pos == jpeg.data.length() ||
+      count - jpeg.pos < jpeg_alignment(offset, count)
+    ) else {
     raise Invalid("expected JPEG EOI at end of strip or tile")
   }
   out

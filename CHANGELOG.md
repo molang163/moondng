@@ -7,6 +7,9 @@
 - Read integer RGB LinearRaw, including big-endian tiled ProRAW, interleaved
   SOF3 with row restarts and separate black and white levels. Export the
   original RGB codes and bypass Bayer interpolation. [Issue #13](https://github.com/molang163/moondng/issues/13)
+- Read page-aligned SOF3 tiles with nonzero trailing padding on the DJI
+  FC9287. Require the end marker directly after the decoded scan.
+  [Issue #22](https://github.com/molang163/moondng/issues/22)
 - Apply ProfileGainTableMap v1 in linear reference RGB at the prescribed
   position in the pipeline. Compare with `--profile-gain off` or use the
   darkroom switch. Warn when #6734 exceeds its nominal SOF3 precision.

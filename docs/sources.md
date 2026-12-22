@@ -40,7 +40,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## Fixtures and documentation images
 
-The synthetic fixtures are original test code. The 61 camera files, including two
+The synthetic fixtures are original test code. The 62 camera files, including two
 expected rejections, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these

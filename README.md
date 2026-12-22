@@ -124,7 +124,7 @@ Lossy JPEG, JPEG XL, Fujifilm X-Trans, BigTIFF and native CR3, NEF and ARW files
 
 ## Verification
 
-[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 52 Bayer and seven RGB LinearRaw CC0 files, **1,050,390,086 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Two lossy main images are explicit negative cases. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
+[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 53 Bayer and seven RGB LinearRaw CC0 files, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Two lossy main images are explicit negative cases. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 ## License
 
