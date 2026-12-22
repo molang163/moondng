@@ -443,8 +443,15 @@ fn check_sof3(
   width : Int32,
   height : Int32,
   bits : Int32,
-) -> Unit raise DngError {
-  ignore(Sof3::open(data, offset, count, width, height, bits).scan())
+) -> Sof3Info raise DngError {
+  let jpeg = Sof3::open(data, offset, count, width, height, bits)
+  let first = jpeg.scan()
+  {
+    precision: jpeg.precision,
+    components: jpeg.ids.length(),
+    predictor: first.predictor,
+    point_transform: first.point,
+  }
 }
 
 ///|

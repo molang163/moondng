@@ -234,7 +234,7 @@ fn Ifd::layout(
   bits : Int32,
   compression : Int32,
   tables : Array[(Int32, Int32)],
-) -> Storage raise DngError {
+) -> (Storage, Sof3Info?) raise DngError {
   guard self.scalar(50975, default=1) == 1 else {
     raise Unsupported("non-unit RowInterleaveFactor")
   }
@@ -280,6 +280,7 @@ fn Ifd::layout(
   }
   tables.sort_by_key(interval => interval.0)
   let mut index = 0
+  let mut first = None
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -307,7 +308,7 @@ fn Ifd::layout(
     } else {
       // Share the first-SOS checks between info and decode. A few bytes
       // of malformed JPEG must not trigger a full sensor allocation.
-      check_sof3(
+      let header = check_sof3(
         self.file.data,
         offset,
         count,
@@ -315,9 +316,12 @@ fn Ifd::layout(
         layout.stored_rows(i, height),
         bits,
       )
+      if i == 0 {
+        first = Some(header)
+      }
     }
   }
-  layout
+  (layout, first)
 }
 
 ///|
@@ -357,7 +361,9 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (active, crop) = raw.geometry(width, height)
   let table = raw.linearization()
   let lens = raw.lens(active)
-  let layout = raw.layout(width, height, bits, compression, tables)
+  let (layout, first_sof3) = raw.layout(
+    width, height, bits, compression, tables,
+  )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
     (0, 0, layout.width, layout.height, n)
@@ -379,6 +385,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     ifd_offset: raw.offset,
     bits,
     compression,
+    first_sof3,
     rows_per_strip,
     strip_count,
     tile_width,

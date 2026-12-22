@@ -115,7 +115,16 @@ test "SOF3 predicts independently for each interleaved component" {
     sos +
     b"\x40\xc2\xaf\xff\xd9"
   let data = b"before" + stream + b"after"
-  check_sof3(data, 6, stream.length(), 2, 4, 8)
+  let header = check_sof3(data, 6, stream.length(), 2, 4, 16)
+  assert_eq(
+    (
+      header.precision,
+      header.components,
+      header.predictor,
+      header.point_transform,
+    ),
+    (8, 2, 1, 0),
+  )
   let actual = decode_sof3(data, 6, stream.length(), 2, 4, 8, false)
   assert_eq(Array::makei(8, i => actual[i].to_int()), [
     129, 125, 128, 128, 128, 123, 129, 125,
@@ -341,7 +350,7 @@ test "SOF3 header bounds, truncated entropy and marker lengths cannot cross a se
     b"\x7f"
   let data = b"\xff\xd8" + body + b"\xff\xd9"
   let n = data.length()
-  check_sof3(data, 0, n, 1, 1, 8)
+  ignore(check_sof3(data, 0, n, 1, 1, 8))
   for
     (offset, size) in [
       (-1, n),
@@ -351,7 +360,7 @@ test "SOF3 header bounds, truncated entropy and marker lengths cannot cross a se
       (0x7fffffff, n),
       (1, 0x7fffffff),
     ] {
-    check_sof3(data, offset, size, 1, 1, 8) catch {
+    let _ = check_sof3(data, offset, size, 1, 1, 8) catch {
       Invalid(_) => continue
       e => raise e
     }
@@ -380,7 +389,7 @@ test "padded blocks still end at a real EOI after all samples" {
   let aligned = Bytes::make(512 - image.length(), 0xa5)
   for pad in [Bytes::make(972, 0), aligned] {
     let data = image + pad
-    check_sof3(data, 0, data.length(), 1, 1, 8)
+    ignore(check_sof3(data, 0, data.length(), 1, 1, 8))
     assert_eq(
       decode_sof3(data, 0, data.length(), 1, 1, 8, false)[0].to_int(),
       128,

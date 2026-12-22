@@ -45,6 +45,18 @@ pub(all) struct Camera {
 }
 
 ///|
+/// Frame and first scan of the first logical strip or tile. JPEG precision
+/// is independent of the TIFF container width and the camera white level.
+/// Other blocks and later scans can use different coding parameters.
+#derive(Debug, ToJson)
+pub struct Sof3Info {
+  precision : Int32
+  components : Int32
+  predictor : Int32
+  point_transform : Int32
+}
+
+///|
 /// Sensor geometry and camera metadata. Black values are expanded to 2x2,
 /// in row-major order relative to the active area. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
@@ -60,6 +72,7 @@ pub struct Metadata {
   ifd_offset : Int32
   bits : Int32
   compression : Int32
+  first_sof3 : Sof3Info?
   rows_per_strip : Int32
   strip_count : Int32
   tile_width : Int32

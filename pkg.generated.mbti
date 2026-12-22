@@ -101,6 +101,7 @@ pub struct Metadata {
   ifd_offset : Int32
   bits : Int32
   compression : Int32
+  first_sof3 : Sof3Info?
   rows_per_strip : Int32
   strip_count : Int32
   tile_width : Int32
@@ -159,6 +160,14 @@ pub(all) struct Rect {
 }
 pub fn Rect::layout(Self, Int32) -> Layout?
 pub fn Rect::sensor_position(Self, Int32, Int32, Int32) -> (Int32, Int32)?
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct Sof3Info {
+  precision : Int32
+  components : Int32
+  predictor : Int32
+  point_transform : Int32
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Stage {
