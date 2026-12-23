@@ -18,9 +18,9 @@ priv struct RenderGeometry {
 // A rational boundary such as 7/10 - 2/10 may land a few ulps on the
 // wrong side of a pixel or half-pixel. Correct only arithmetic roundoff,
 // retaining genuine fractional positions for filtering.
-fn pixel_boundary(value : Double) -> Double {
+fn pixel_boundary(value : Double, operand~ : Double = 0.0) -> Double {
   let nearest = value.round()
-  if (value - nearest).abs() <= 1.0e-15 * value.abs().max(1.0) {
+  if (value - nearest).abs() <= 1.0e-15 * value.abs().max(operand).max(1.0) {
     nearest
   } else {
     value
@@ -36,12 +36,18 @@ fn crop_axis(
   high : Double,
 ) -> (Double, Double, Double) {
   if low == 0.0 && high == 1.0 {
-    return (origin, extent, scaled.round())
+    return (origin, extent, (pixel_boundary(scaled * 2.0) * 0.5).round())
   }
   let first = pixel_boundary(origin + extent * low)
   let last = pixel_boundary(origin + extent * high)
-  let size = pixel_boundary(scaled * (high - low) * 2.0) * 0.5
-  (first, pixel_boundary(last - first), size.round())
+  // When subtracting nearby edges the absolute error comes from the
+  // original coordinates and can be many ulps of the short difference.
+  let size = pixel_boundary(
+      scaled * (high - low) * 2.0,
+      operand=scaled * high * 2.0,
+    ) *
+    0.5
+  (first, pixel_boundary(last - first, operand=last), size.round())
 }
 
 ///|

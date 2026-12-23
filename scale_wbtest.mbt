@@ -110,3 +110,25 @@ test "relative crop edges stay inside integral boundaries and half-pixels round 
   // A real fractional edge, even a narrow one, still includes its last site.
   assert_eq(footprint(6.0, 8.00000001, 16, 24, 15).end, 15)
 }
+
+///|
+test "half-pixel output sizes do not shrink when a narrow crop is translated" {
+  for
+    (width, lo, hi, den, expected) in [
+      (20, 538, 563, 1000, 1),
+      (50, 0, 5, 100, 3),
+      (50, 52, 57, 100, 3),
+      (6000, 6055, 7252, 12000, 599),
+      (50, 52000000, 56999999, 100000000, 2),
+    ] {
+    let w = width.to_double()
+    let (_, _, count) = crop_axis(
+      0.0,
+      w,
+      w,
+      lo.to_double() / den.to_double(),
+      hi.to_double() / den.to_double(),
+    )
+    assert_eq(count, expected.to_double())
+  }
+}
