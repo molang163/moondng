@@ -10,6 +10,9 @@ import unittest
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
+# The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
+JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
+                         "fbbf05575006385276f8eb9c73b130ec39d439ec43853d7b3075ce13c4c3b0c701")
 
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
@@ -62,9 +65,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), fixture())
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
-        # The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
-        stream = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
-                               "fbbf05575006385276f8eb9c73b130ec39d439ec43853d7b3075ce13c4c3b0c701")
+        stream = JXL_RAMP
         out = self.folder / "sensor.raw"
         for block, bits, width in [
                 (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),

@@ -8,6 +8,22 @@ release builds. Inputs are the public files in [the camera manifest](../tools/sa
 Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
 
+## JPEG XL on main (unreleased)
+
+2026-12-23 UTC, one observed run per operation on the machine above. The [JPEG XL inputs](../tools/verify_jxl.py) were already cached. Native `raw` writes a full uint16 raster. Native `develop` reopens the file and writes the default PPM. Both include I/O. Peak RSS comes from `wait4` for each new CLI process. Browser timing runs from file selection to the enabled PNG export button in a new, offline, software-rendered Chrome 159.0.8154.112 session at 1366 × 836. Browser memory is the peak sum of proportional set sizes of the new Chrome processes, sampled about every 130 ms, including the browser itself. RSS and PSS have different definitions.
+
+| Input | Native raw, s / MiB | Native develop, s / MiB | Browser first render, s / MiB PSS |
+| --- | ---: | ---: | ---: |
+| Samsung #7783 | 1.276 / 390 | 1.917 / 390 | 3.004 / 1,170 |
+| Galaxy S24, 12 MP | 1.328 / 352 | 2.342 / 352 | 4.397 / 906 |
+| Galaxy S24, 50 MP, 14 in 16 bits | 7.348 / 1,344 | 11.841 / 1,344 | 13.524 / 3,568 |
+| iPhone 15 Pro, 48.8 MP | 13.673 / 863 | 22.924 / 723 | 13.168 / 1,854 |
+| Canon #7023, 20.2 MP enhanced IFD | 7.037 / 401 | 9.448 / 343 | 9.656 / 1,234 |
+
+The 50 MP single strip needs substantial working memory. A low virtual address-space limit can also prevent the native allocator from reserving memory, even when observed RSS is lower. A browser can terminate a worker or a whole tab before reporting allocation failure. Use the native CLI when memory is limited. #7023 was measured using a temporary copy with the two full-size IFD roles exchanged. See [validation](verification.md#jpeg-xl-主图).
+
+`python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
+
 ## Lossy JPEG LinearRaw on main (unreleased)
 
 2026-12-23 UTC. Both Adobe DNG Converter files use tiled SOF0 and three

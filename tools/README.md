@@ -9,6 +9,7 @@ Run from the repository root with a current MoonBit toolchain. The core and the 
 ```sh
 export MOON_WORK=off
 moon version --all
+moon update  # populate the registry index on a fresh installation
 moon check --deny-warn
 moon check --target all --deny-warn
 moon fmt --check
@@ -79,6 +80,45 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 ```
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
+
+## JPEG XL on main
+
+Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](../.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
+
+```sh
+cache=~/.cache/moondng
+python3 tools/verify_jxl.py --cache "$cache" --fetch-only
+python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2649 --sample 1031
+"$py" tools/verify_jxl.py --cli "$cli" --cache "$cache"
+out=$(mktemp -d)
+"$py" tools/verify_jxl_repack.py --cli "$cli" --cache "$cache" --output "$out"
+"$py" tools/verify_jxl_depth.py --cli "$cli" --output "$out"
+node tools/verify_backends.mjs --advanced "$out"/*.dng
+node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,apple15,sam24-14,7783}.dng
+```
+
+`--output` is optional and never overwrites existing files. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
+
+### Known JPEG XL truncation case
+
+The current upstream decoder can miss an incomplete final hybrid integer when the entropy group and TOC are shortened together. To reproduce with the [original ramp](test_cli.py), run from the repository root.
+
+```sh
+work=$(mktemp -d)
+PYTHONPATH=tools python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+from test_cli import JXL_RAMP, fixture
+p = Path(sys.argv[1])
+short = JXL_RAMP[:12] + b"\xc8" + JXL_RAMP[13:-1]
+(p / "short.jxl").write_bytes(short)
+(p / "short.dng").write_bytes(fixture(width=6, height=5, samples=short, compression=52546))
+PY
+djxl "$work/short.jxl" "$work/short.pgm"
+"$cli" raw "$work/short.dng" "$work/short.raw"
+```
+
+`djxl` rejects the stream. With `suica/jxl 0.1.1`, the second command may succeed with a wrong final sample (observed 7288, original 7296). This is a known defect. After an upstream fix the regression should require rejection and no output file. Ordinary truncation without adjusting the TOC is already covered by the CLI and MoonBit tests.
 
 ## Recompute the image independently
 

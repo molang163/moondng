@@ -6,7 +6,7 @@
 
 **Develop Bayer and three-channel LinearRaw DNG photographs in pure MoonBit.** Use the library, CLI or an offline Wasm-GC darkroom. Read the original samples in lossless JPEG or uncompressed files, inspect the camera calibration, then export 8/16-bit PNG or PPM. The engine uses unsigned 16-bit sensor storage and double-precision image processing. It has no native codec dependency.
 
-**On `main`, unreleased** · Build from source to open [8-bit lossy JPEG LinearRaw DNGs](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 still covers stages 1–3.
+**On `main`, unreleased** · Build from source for [JPEG XL main images](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -24,9 +24,10 @@ Then [import the package and develop a PNG](#library-example). That section also
 
 ## Try a real DNG
 
-Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moon 0.1.20261207` and `moonc v1.0.0-rc2`. Python 3.9+ is only used here to fetch and check a public sample.
+Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moonc v1.0.0-rc2` and `v1.0.0-rc3`. On a fresh setup, update the Mooncakes index to resolve the JPEG XL dependency. Python 3.9+ is only used here to fetch and check a public sample.
 
 ```sh
+MOON_WORK=off moon update
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
@@ -90,7 +91,7 @@ The output extension selects PNG or binary PPM. On RGB LinearRaw, `sensor` and `
 
 ### Library example
 
-For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.3.0"` to the `import` block in your `moon.mod`. The version identifies this checkout. No registry download is required.
+For a local dependency, place this checkout beside your project and run `moon work init moondng myproject` from their parent for a new [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Add `"molang163/moondng@0.3.0"` to the `import` block in your `moon.mod`. The workspace resolves moondng locally. Moon needs `suica/jxl@0.1.1` from the registry or its cache.
 
 ```moonbit
 // moon.pkg
@@ -118,12 +119,18 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 1 | Completed · [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | Uncompressed Bayer in 16-bit containers |
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
-| 4 | In progress | On `main`, unreleased · 8-bit LinearRaw lossy JPEG (`Compression=34892`). Planned · lossless and lossy JPEG XL (`52546`) main images for LinearRaw and CFA, including CFA stored with `RowInterleaveFactor` and `ColumnInterleaveFactor`. |
+| 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
 | 5 | Planned | All remaining DNG 1.7.1.0 features, including non-2×2 CFA such as X-Trans, staggered layouts, monochrome, floating point, integers through 32 bits, Deflate, BigTIFF, separate planes, row and column black level deltas and the remaining opcodes. |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
-The new [sequential JPEG decoder](jpeg_dct.mbt) accepts self-contained strips and tiles with three components, 8-bit SOF0 or SOF1, Huffman coding and integral sampling ratios. Shared JPEG tables, progressive and arithmetic coding are still pending.
+### Additional support on main
+
+- `@dng.decode`, the CLI and the offline darkroom support [JPEG XL](jpeg_xl.mbt) in 8–16-bit integer Bayer and RGB LinearRaw strips and tiles. The pure MoonBit dependency [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) is used under MIT. [Source and notices](docs/sources.md#jpeg-xl). A first source build needs access to Mooncakes or a populated cache.
+- `raw` exports decoded codes before linearization. `info` reports TIFF `bits`, stream `jxl_bits` and any distance, effort or decode-speed tags. A missing distance leaves the compression mode unknown. Some cameras store narrower codes in a 16-bit stream. moondng checks the range without rescaling. This also rejects lossy highlights above the declared range.
+- Bare streams and containers can carry one complete still with low-frequency and patch references. Animation, extra channels, embedded previews, rotated streams, float samples and XYB requiring an ICC profile are rejected. Non-XYB ICC data keeps the stored codes. [Known limitations include entropy truncation with altered lengths and near-black PQ precision](docs/verification.md#jpeg-xl-主图).
+- `RowInterleaveFactor` and `ColumnInterleaveFactor` apply across strip and tile boundaries for every supported codec. Processing and exports see normal raster order.
+- DNG 1.7.1 pp. 18 and 21 describe baseline DCT and the 8-bit lossy JPEG case. The [sequential JPEG decoder](jpeg_dct.mbt) reads self-contained, three-component Huffman SOF0 or SOF1 blocks with integral sampling ratios. Progressive, arithmetic and blocks requiring external JPEG tables return an error.
 
 ### What 0.3.0 reads today
 
@@ -137,6 +144,8 @@ The new [sequential JPEG decoder](jpeg_dct.mbt) accepts self-contained strips an
 [Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 53 Bayer and seven RGB LinearRaw CC0 files, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 On `main`, two more files (#1033 and #1023) add **97,718,400 decoded RGB values**. The maximum absolute error was 0 against libjpeg-turbo at 8 bits and 0 against LibRaw 0.22.3 after applying the files’ curves in its 16-bit unpack domain. #7317 still fails explicitly because its 12-bit CFA uses DCT under compression 7.
+
+Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with `djxl`. All **221,817,600** Samsung values matched. The iPhone and Canon comparisons differed by at most one 16-bit code. [Measurements and synthetic cases](docs/verification.md#jpeg-xl-主图) · [Time and memory](docs/benchmarks.md#jpeg-xl-on-main-unreleased).
 
 ## License
 
