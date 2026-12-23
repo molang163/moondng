@@ -8,9 +8,12 @@
 let photo : Ref[@dng.RawImage?] = Ref(None)
 
 ///|
-// Retain the encoded file only when there are other images to select. A
-// switch drops the previous decoded image, preview cache and export frame.
+// Switching images drops the previous decoded pixels and preview. The
+// source is also needed for on-demand file checks and packet extraction.
 let source : Ref[Bytes] = Ref(b"")
+
+///|
+let packets : Ref[Array[@dng.MetadataPacket]] = Ref([])
 
 ///|
 let layer : Ref[@dng.AuxiliaryImage?] = Ref(None)
@@ -85,11 +88,52 @@ fn error_message(reason : String) -> Bytes {
 pub fn load(input : FixedArray[Byte]) -> Bytes {
   source.val = Bytes::from_array(input[:input.length() - 3])
   let result = select_layer(-1)
-  if photo.val is None ||
-    (photo.val is Some(raw) && raw.meta.auxiliary.is_empty()) {
+  packets.val = []
+  if photo.val is Some(raw) {
+    let c = raw.meta.capture
+    packets.val = c.packets
+    if raw.meta.auxiliary.is_empty() &&
+      packets.val.is_empty() &&
+      c.raw_image_digest is None &&
+      c.new_raw_image_digest is None &&
+      c.original_raw_file_digest is None {
+      source.val = b""
+    }
+  } else {
     source.val = b""
   }
   result
+}
+
+///|
+/// Verification always applies to the original file, even if another
+/// image is selected. It must leave the current render and edits intact.
+#export_name("verify")
+pub fn verify() -> Bytes {
+  if source.val.is_empty() {
+    return b"[]"
+  }
+  let checks = @dng.verify_digests(source.val) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  @utf8.encode(ToJson::to_json(checks).stringify())
+}
+
+///|
+/// Indices refer to the main image's capture.packets. The original-file
+/// entry returns its validated, decompressed data fork. Other packets
+/// retain their stored bytes. No path from the file is ever opened.
+#export_name("attachment")
+pub fn attachment(index : Int32) -> Bytes {
+  guard packets.val.get(index) is Some(packet) else { return b"" }
+  if packet.kind == "original" {
+    let archive = @dng.embedded_original(source.val) catch { _ => return b"" }
+    archive.raw
+  } else {
+    @dng.tag_bytes(source.val, packet.directory, packet.tag) catch {
+      _ => b""
+    }
+  }
 }
 
 ///|

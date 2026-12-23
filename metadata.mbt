@@ -525,10 +525,25 @@ priv struct DngFile {
 
 ///|
 fn DngFile::open(data : Bytes) -> DngFile raise DngError {
-  let other = []
-  let (root, raw, reserved) = raw_ifds(data, other~)
+  let (index, reserved) = TagIndex::open(data)
+  index.parse_image(reserved)
+}
+
+///|
+fn TagIndex::parse_image(
+  index : TagIndex,
+  reserved : Array[(Int32, Int32)],
+) -> DngFile raise DngError {
+  let { root, raw, other, .. } = index
   let extra = root.extra_profiles(reserved)
-  let main = parse_ifds(root, raw, reserved, extra~, other~)
+  let main = parse_ifds(
+    root,
+    raw,
+    reserved,
+    extra~,
+    other~,
+    capture=index.capture(),
+  )
   { root, raw, reserved, extra, other, main, }
 }
 
@@ -559,6 +574,7 @@ fn parse_ifds(
   root : Ifd,
   raw : Ifd,
   tables : Array[(Int32, Int32)],
+  capture~ : CaptureInfo,
   registered_preview~ : Bool = false,
   parent? : Metadata,
   profile_source? : Ifd,
@@ -894,6 +910,12 @@ fn parse_ifds(
     crop,
     default_crop_origin,
     default_crop_size,
+    default_user_crop: raw.user_crop(parent),
+    masked_areas: raw.masked_areas(width, height),
+    hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
+    sequence: root.image_sequence(),
+    capture,
+    image_stats: raw.image_stats(color_planes),
     default_scale,
     best_quality_scale,
     orientation,

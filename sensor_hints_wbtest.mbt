@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+test "DNG sensor hints use the image's noise model and preserve unknowns" {
+  for be in [false, true] {
+    let doubles = if be { [0x3fe00000, 0, 0, 0] } else { [0, 0x3fe00000, 0, 0] }
+    let data = container_fixture(
+      be~,
+      root_extra={
+        50731: (5, [3, 2]),
+        50732: (5, [1, 2]),
+        50734: (5, [3, 4]),
+        50935: (5, [1, 4]),
+        51041: (12, doubles),
+      },
+      extra={
+        50733: (4, [-1]),
+        50737: (5, [2, 1]),
+        50738: (5, [0, 1]),
+        50935: (5, [0, 0]),
+        50830: (3, [0, 0, 1, 6, 1, 0, 5, 1]),
+      },
+    )
+    let m = inspect_dng(data)
+    let h = m.hints
+    assert_eq(h.baseline_noise, 1.5)
+    assert_eq(h.baseline_sharpness, 0.5)
+    assert_eq(h.linear_response_limit, 0.75)
+    assert_eq(h.shadow_scale, 1.0)
+    assert_eq(h.bayer_green_split, 0xffff_ffffU)
+    assert_eq(h.chroma_blur_radius, Some(2.0))
+    assert_eq(h.anti_alias_strength, 0.0)
+    assert_eq(h.noise_reduction_applied, None)
+    assert_eq(h.noise_profile.length(), 1)
+    assert_eq(h.noise_profile[0].scale, 0.5)
+    assert_eq(h.noise_profile[0].offset, 0.0)
+    assert_eq(m.masked_areas, [
+      { x: 0, y: 0, width: 6, height: 1, },
+      { x: 0, y: 1, width: 1, height: 4, },
+    ])
+  }
+}
+
+///|
+test "reject bad noise, overlapping masks and invalid user crops" {
+  for
+    extra in [
+      { 51041: (12, [0, 0, 0, 0]) },
+      { 51041: (12, [0, 0x3ff00000, 0, 0x7ff00000]) },
+      { 51041: (12, [0, 0x3ff00000]) },
+      { 50738: (5, [2, 1]) },
+      { 50935: (5, [1, 0]) },
+      { 50935: (5, [2, 1]) },
+      { 50830: (3, [0, 0, 1, 1, 0, 0, 1, 2]) },
+      { 50830: (4, [0, 0, 1, 7]) },
+      { 50830: (3, [0, 1, 2]) },
+      { 51125: (5, [0, 1, 1, 2, 1, 1, 1, 2]) },
+      { 51125: (5, [0, 1, 0, 1, 3, 2, 1, 1]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
+  }
+}
+
+///|
+test "DefaultUserCrop selects the right column of a shifted crop before rotation" {
+  let full = decode(linear_fixture())
+  let raw = decode(
+    linear_fixture(extra={ 51125: (5, [0, 1, 1, 2, 1, 1, 1, 1]) }),
+  )
+  assert_eq(raw.to_le_bytes(), full.to_le_bytes())
+  let image = raw.develop(stage=Sensor, tone=Linear, bits=16)
+  assert_eq(raw.meta.display_size(), Some((2, 1)))
+  assert_eq(raw.source_position(0, 0), Some((2, 1)))
+  assert_eq(raw.source_position(1, 0), Some((2, 0)))
+  assert_eq(image.pixels, b"\xff\xff\x80\x00\x00\x00\xff\xff\x00\x00\x80\x00")
+}

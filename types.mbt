@@ -167,6 +167,13 @@ pub struct Metadata {
   crop : Rect
   default_crop_origin : Array[Double]
   default_crop_size : Array[Double]
+  // Top, left, bottom, right, relative to the default crop.
+  default_user_crop : Array[Double]
+  masked_areas : Array[Rect]
+  hints : SensorHints
+  capture : CaptureInfo
+  sequence : ImageSequenceInfo?
+  image_stats : ImageStats?
   default_scale : Array[Double]
   best_quality_scale : Double
   orientation : Int32
@@ -203,6 +210,18 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
           )
         }
       }
+    }
+    // A nested Option normally serializes as [] or [value]. Keep four
+    // explicit numeric/null positions in the CLI and browser lens tuple.
+    if fields.get("capture") is Some(Object(capture)) {
+      capture["lens_info"] = Json::array(
+        self.capture.lens_info.map(v => {
+          match v {
+            Some(n) => Json::number(n)
+            None => Json::null()
+          }
+        }),
+      )
     }
     fields.remove("ifd_offset64")
     if self.ifd_offset64 is Some(pos) {

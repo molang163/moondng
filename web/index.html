@@ -43,7 +43,7 @@
     <span class="local"><svg><use href="#i-lock"/></svg>照片仅在本机处理</span>
     <button id="about" class="icon" aria-label="使用说明与许可" title="使用说明与许可 (?)"><svg><use href="#i-info"/></svg></button>
     <button id="open" title="打开 DNG (O)"><svg><use href="#i-folder"/></svg><span>打开原片</span></button>
-    <input id="file" type="file" accept=".dng,image/x-adobe-dng" hidden>
+    <input id="file" type="file" accept=".dng,.tif,.tiff,image/x-adobe-dng,image/tiff" hidden>
     <div class="export" hidden>
       <select id="bits" aria-label="PNG 每通道位深" title="PNG 每通道位深"><option value="8">8 位</option><option value="16">16 位</option></select>
       <button id="png" class="primary" disabled><svg><use href="#i-download"/></svg>导出 PNG</button>
@@ -208,6 +208,21 @@
         </section>
         <section id="info" hidden>
           <h2 id="model">—</h2>
+          <p id="captureLine" hidden></p>
+          <dl id="captureDetails" hidden></dl>
+          <fieldset id="fileTools" aria-label="原片数据">
+            <div class="row">
+              <span id="checkResult" role="status"></span>
+              <button id="verify" hidden>校验原片</button>
+            </div>
+            <div id="attachmentRow" hidden>
+              <div class="row">
+                <select id="packet" aria-label="选择原片附件"></select>
+                <button id="attachment"><svg><use href="#i-download"/></svg>提取</button>
+              </div>
+              <p>附件可能包含位置、设备序列号等信息。请谨慎分享。</p>
+            </div>
+          </fieldset>
           <dl id="layerInfo" hidden>
             <dt>图像</dt><dd id="layerRole"></dd><dt>存储尺寸</dt><dd id="layerSize"></dd>
             <dt>数据类型</dt><dd id="layerType"></dd><dt>编码</dt><dd id="layerCodec"></dd>

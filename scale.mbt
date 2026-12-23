@@ -15,6 +15,42 @@ priv struct RenderGeometry {
 }
 
 ///|
+// A rational boundary such as 7/10 - 2/10 may land a few ulps on the
+// wrong side of a pixel or half-pixel. Correct only arithmetic roundoff,
+// retaining genuine fractional positions for filtering.
+fn pixel_boundary(value : Double, operand~ : Double = 0.0) -> Double {
+  let nearest = value.round()
+  if (value - nearest).abs() <= 1.0e-15 * value.abs().max(operand).max(1.0) {
+    nearest
+  } else {
+    value
+  }
+}
+
+///|
+fn crop_axis(
+  origin : Double,
+  extent : Double,
+  scaled : Double,
+  low : Double,
+  high : Double,
+) -> (Double, Double, Double) {
+  if low == 0.0 && high == 1.0 {
+    return (origin, extent, (pixel_boundary(scaled * 2.0) * 0.5).round())
+  }
+  let first = pixel_boundary(origin + extent * low)
+  let last = pixel_boundary(origin + extent * high)
+  // When subtracting nearby edges the absolute error comes from the
+  // original coordinates and can be many ulps of the short difference.
+  let size = pixel_boundary(
+      scaled * (high - low) * 2.0,
+      operand=scaled * high * 2.0,
+    ) *
+    0.5
+  (first, pixel_boundary(last - first, operand=last), size.round())
+}
+
+///|
 fn Metadata::render_geometry(
   self : Metadata,
   best : Bool,
@@ -34,9 +70,26 @@ fn Metadata::render_geometry(
   }
   x += self.active.x.to_double()
   y += self.active.y.to_double()
-  let w = (self.default_crop_size[0] * self.default_scale[0] * factor).round()
-  let h = (self.default_crop_size[1] * self.default_scale[1] * factor).round()
-  guard w >= 1.0 &&
+  // Apply relative edges before orientation. Keep fractional sensor positions
+  // until the resampler computes its footprints.
+  let edges = self.default_user_crop
+  let (x, width, w) = crop_axis(
+    x,
+    width,
+    self.default_crop_size[0] * self.default_scale[0] * factor,
+    edges[1],
+    edges[3],
+  )
+  let (y, height, h) = crop_axis(
+    y,
+    height,
+    self.default_crop_size[1] * self.default_scale[1] * factor,
+    edges[0],
+    edges[2],
+  )
+  guard width > 0.0 &&
+    height > 0.0 &&
+    w >= 1.0 &&
     h >= 1.0 &&
     w <= 100000.0 &&
     h <= 100000.0 &&
@@ -90,7 +143,7 @@ fn footprint(
   i : Int32,
 ) -> Footprint {
   let low = origin.floor().max(0.0)
-  let high = (origin + extent).ceil().min(limit.to_double())
+  let high = pixel_boundary(origin + extent).ceil().min(limit.to_double())
   let step = extent / count.to_double()
   let length = step.max(1.0).min(high - low)
   let center = origin + (i.to_double() + 0.5) * step

@@ -57,6 +57,12 @@ export function createEngine(api) {
       return json(api.probe(x, y, stage, +lens, sample));
     },
     sampleWhite(x, y, single = false) { return json(api.sample_white(x, y, +single)); },
+    verify() { return json(api.verify()); },
+    attachment(index) {
+      const data = output(api.attachment(index));
+      if (!data.length) throw new Error("附件为空、损坏或未通过内嵌原件校验");
+      return data;
+    },
     raw() { return output(api.samples()); },
     png() { return output(api.png()); },
   };

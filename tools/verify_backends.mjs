@@ -11,8 +11,9 @@ import * as js from "../_build/js/release/build/web/web.js";
 const advanced = process.argv[2] === "--advanced";
 const profiles = process.argv[2] === "--profiles";
 const auxiliary = process.argv[2] === "--auxiliary";
-const files = process.argv.slice(advanced || profiles || auxiliary ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary] INPUT.dng ...");
+const metadata = process.argv[2] === "--metadata";
+const files = process.argv.slice(advanced || profiles || auxiliary || metadata ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
 const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
@@ -139,6 +140,55 @@ function checkProfiles(path, folder, info) {
   console.log(path + ": " + modes.length + " profile renders match, including edited drafts");
 }
 
+function checkMetadata(path, folder) {
+  const input = read(path);
+  function json([cmd, ...args], op) {
+    return JSON.parse(execFileSync(cmd, [...args, op, path], {maxBuffer: 8 * 1024 * 1024}));
+  }
+  const info = json(native, "info");
+  const checks = json(native, "verify");
+  assert.ok(checks.length && checks.every(c => c.matches));
+  const keys = ["capture", "sequence", "image_stats", "default_user_crop", "masked_areas", "hints"];
+  const other = json(wasm, "info");
+  for (const k of keys) assert.deepEqual(other[k], info[k], "wasm " + k);
+  assert.deepEqual(json(wasm, "verify"), checks);
+  assert.deepEqual(json(wasm, "tags"), json(native, "tags"));
+  const packets = info.capture.packets.map((p, i) => {
+    const op = p.kind === "original" ? ["original", path] : ["tag", path, p.directory, String(p.tag)];
+    function get([cmd, ...args]) {
+      const dest = join(folder, cmd.split("/").pop() + "-" + i);
+      execFileSync(cmd, [...args, ...op, dest]);
+      return read(dest);
+    }
+    const expected = get(native);
+    compare(get(wasm), expected, "wasm " + p.kind);
+    return expected;
+  });
+  const damaged = Buffer.from(input);
+  const index = damaged.indexOf(Buffer.from(checks[0].expected, "hex"));
+  assert.ok(index >= 0);
+  damaged[index] ^= 1;
+  for (const [name, engine] of Object.entries(engines)) {
+    engine.load(damaged);
+    assert.ok(engine.verify().some(c => !c.matches), name + " missed a damaged checksum");
+    const m = engine.load(input);
+    for (const k of keys) assert.deepEqual(m[k], info[k], name + " " + k);
+    if (info.sequence?.id === "sequence") {
+      // verify_digests.write_packet_file uses sensor [7,17) at half size.
+      const frame = engine.render({stage: 0, tone: 2, orientation: 1, bits: 16});
+      assert.equal(frame.width, 5);
+      assert.deepEqual(Array.from({length: 5}, (_, x) => engine.probe(x, 0).x), [8, 10, 12, 14, 16]);
+    }
+    assert.deepEqual(engine.verify(), checks);
+    packets.forEach((expected, i) => compare(engine.attachment(i), expected, name + " packet " + i));
+    assert.throws(() => engine.attachment(packets.length));
+    assert.throws(() => engine.load(input.subarray(0, 7)));
+    assert.deepEqual(engine.verify(), []);
+    assert.throws(() => engine.attachment(0));
+  }
+  console.log(path + ": metadata, " + packets.length + " packets and " + checks.length + " checksums match on all four targets");
+}
+
 function checkAuxiliary(path, folder) {
   const info = JSON.parse(execFileSync(native[0], ["info", path]));
   assert.ok(info.auxiliary.length, "no auxiliary images in " + path);
@@ -222,6 +272,10 @@ function checkAuxiliary(path, folder) {
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
+    if (metadata) {
+      checkMetadata(path, folder);
+      continue;
+    }
     if (auxiliary) {
       checkAuxiliary(path, folder);
       continue;

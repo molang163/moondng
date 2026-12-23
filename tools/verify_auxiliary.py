@@ -30,7 +30,7 @@ def auxiliary_pages(tif, images):
     return dict(zip(images, (root, *root.pages), strict=True))
 
 
-def write_auxiliary(path, *, order="<", big=False, extra=(), float_alpha=False, ramp=False):
+def write_auxiliary(path, *, order="<", big=False, extra=(), root_extra=(), float_alpha=False, ramp=False):
     """Return arrays in IFD order, before crop, orientation or any mask resampling."""
     y, x = np.indices((18, 25))
     raw = np.stack((1000 + 1800*x, 2000 + 2500*y, 3000 + 800*x + 900*y), -1).astype("u2")
@@ -80,7 +80,7 @@ def write_auxiliary(path, *, order="<", big=False, extra=(), float_alpha=False, 
             tif.write(array, photometric="rgb" if array.ndim == 3 else "minisblack",
                       metadata=None, extratags=[(254, "I", 1, role, False), *tags], **kwargs)
 
-        plane("preview", 1, 2, root_tags, subifds=len(images)-1)
+        plane("preview", 1, 2, root_tags + list(root_extra), subifds=len(images)-1)
         plane("enhanced", 16, 34892, geometry + [(51182, "s", 0, "moondng inverted", False)])
         plane("reduced", 1, 34892)
         plane("small_alpha", 5, 4)

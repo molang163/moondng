@@ -8,6 +8,9 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## Specifications and runtime
 
+- [Exif 2.32](https://www.cipa.jp/std/documents/e/DC-X008-Translation-2019-E.pdf) defines camera, copyright, photographic sensitivity and GPS fields. [IPTC IIM 4.2](https://iptc.org/std/IIM/4.2/specification/IIMV4.2.pdf) describes the record and character-set encoding. [XMP](https://developer.adobe.com/xmp/docs/xmp-specifications/) is exposed as an intact packet.
+- DNG 1.7.1.0 pp. 42–43, 55, 66 and 88–93 describe the original-file archive, image and original digests, sequence and statistics. The private MoonBit digest routine implements [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html) for DNG interoperability only. It provides no authentication.
+
 - [Adobe DNG specification and patent license](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html).
   [DNG 1.7.1.0](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf),
   especially the tag descriptions and chapters 5–7, defines the sample
@@ -94,6 +97,8 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
   #5098 DNG or all four originals so the browser can decode them offline.
 
 ## Development tools
+
+- [dnglab 0.8.0](https://github.com/dnglab/dnglab/releases/tag/v0.8.0) (LGPL-2.1) embedded a CC0 source for the original-file recovery check. [Exiv2 0.28.9](https://exiv2.org/) (GPL-2.0-or-later) wrote IPTC records to temporary copies. Both ran as separate test tools. Their code and generated files are excluded from the distribution.
 
 These tools are used separately for tests and CI. They are not shipped as
 part of the MoonBit decoder or browser runtime.

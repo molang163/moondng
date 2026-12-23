@@ -1,0 +1,70 @@
+# Read and recover DNG metadata · 读取元数据和恢复原件
+
+This product includes DNG technology under license by Adobe.
+
+Build from [main](../README.md#try-a-real-dng). The following example uses the CC0 Canon EOS 5D Mark III DNG from that guide. Use a fresh output path each time.
+
+从[主分支编译并下载示例](../README.zh-CN.md)，用佳能 #2649 检查拍摄参数、提取 XMP 并校验原片。输出文件不能已存在。
+
+```sh
+cli=_build/native/release/build/cmd/moondng/moondng.exe
+photo=~/.cache/moondng/2649.dng
+"$cli" info "$photo"
+"$cli" tags "$photo"
+"$cli" tag "$photo" ifd0 700 _build/canon.xmp
+"$cli" verify "$photo"
+```
+
+Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The offline darkroom offers these file operations under **原片信息**. It checks the main file even while a preview or mask is selected. The download name for a recovered original ends in `-original.raw`, regardless of the stored filename or actual format.
+
+这份样片的感光度是 ISO 100，曝光时间是 1/53 秒，XMP 共 6,303 字节，有一项摘要可校验。离线暗房在**原片信息**中提供附件提取和校验。切到预览图或蒙版后，校验对象仍是整份文件中的原片。浏览器把内嵌原件保存为以 `-original.raw` 结尾的文件，不执行文件标签里的路径。
+
+**Privacy · 隐私**　Review JSON and extracted files before sharing them. They may contain GPS coordinates, serial numbers, authorship or a complete source photograph. The page works locally and omits location and serial numbers from its display. 分享前请检查 JSON 和附件。它们可能含有地点、序列号、署名或完整的原始照片。网页在本机处理，界面不展示坐标和序列号。
+
+## Fields · 字段
+
+The CLI `info` result mirrors [Metadata](../pkg.generated.mbti) from `inspect_dng`. Missing optional fields can be absent in JSON. TIFF/EP fields in IFD0 fill gaps in the dedicated Exif directory. The following names apply to both CLI and library.
+
+`info` 和库的 `inspect_dng` 用同一套字段名。优先读取独立 Exif 目录，缺项再从首目录找 TIFF/EP 信息。可选项在 JSON 中可能省略。
+
+| Field | Meaning · 用法 |
+| --- | --- |
+| `capture` | Camera, lens, date, seconds, f-number, ISO, focal length in mm, copyright, GPS in signed degrees, IDs and stored digests. Interrupted GPS fixes have no usable location. 相机、镜头、日期、曝光秒数、光圈、感光度、焦距、版权、经纬度、标识及文件自带的摘要。定位中断时不输出坐标。 |
+| `capture.packets`, `capture.iptc` | Packet locations and ordered IIM records. Repeated keywords stay separate. ASCII and declared UTF-8 application text are decoded when possible. 附件目录和有序 IPTC 数据集，保留重复关键词。其他编码或二进制内容可取原字节。 |
+| `hints`, `masked_areas` | Noise models, sensitivity to sharpening, linear range, shadow and other rendering hints, masked sensor rectangles. These describe the file. No automatic denoising or black re-estimation is inferred. 噪声模型、锐化、线性区间、阴影等提示和遮光矩形。保留相机黑电平，不擅自降噪或重估。 |
+| `default_user_crop` | Top, left, bottom and right as fractions of the default crop before orientation. Affects rendering, aligned masks and probes. Full RAW export stays uncropped. 相对于默认画框的上、左、下、右边界，先裁剪再旋转。显影、蒙版对齐和取样都会使用，原值导出保留完整传感器范围。 |
+| `sequence`, `image_stats` | Sequence ID and order (first frame 1, unknown index or count 0), per-plane and weighted means and distributions. 序列标识、帧次序、分通道及加权均值和分布。帧号从 1 开始，0 表示帧号或总数未知。 |
+
+## Tag bytes · 标签原文
+
+`tags` / `list_tags` return a directory, decimal tag, TIFF field type and element count. JSON encodes 64-bit `count` and packet `byte_count` as decimal strings. Pass the returned directory and tag to `tag` / `tag_bytes` for the value in file byte order, with no TIFF entry or alignment padding. An unknown field type can be listed but cannot be sized for extraction.
+
+`tags` / `list_tags` 给出目录名、十进制标签、TIFF 类型和元素数。JSON 用十进制字符串保存 64 位计数，元素数和字节数要分开看。`tag` / `tag_bytes` 按文件原字节序提取标签值，排除目录项和对齐填充。未知类型可列出，无法推断长度时拒绝提取。
+
+- `ifd0`, `raw`, `aux-N`, `exif`, `gps`, `interop` identify standard directories. A directory is listed once. `raw` can also address a main image in IFD0. 同一目录只列一次，主图在首目录时也能用 `raw` 读取。
+- Other image-chain directories use `ifd-N`. Private pointers typed IFD/IFD8 or Kodak tag 33424 use names such as `ifd0.65000.0`, followed by `.next` for a linked directory. Use the returned name. 依照明确的目录指针查私有目录，不把任意整数猜成偏移。
+- XMP (700), IPTC (33723), MakerNote (37500) and DNGPrivateData (50740) are available byte for byte. `parse_iptc` accepts an IIM stream. XMP stays an intact packet for an XML reader. MakerNote offsets can depend on the original file. `maker_note_safe` reports the writer's flag. XMP 原样交给 XML 阅读器。私有数据和厂商备注保留原文，不解释厂商协议。即使能导出，备注里的偏移也可能依赖原文件。
+
+## Originals and checks · 原件和摘要
+
+When `capture.packets` contains `original`, use `moondng original INPUT.dng OUTPUT` to recover the embedded file. This requires IFD0 tag 50828. The Canon example above has XMP only. Select a fork with `--part raw|resource|thm|thm-resource`. Missing parts fail before writing. `embedded_original` returns all four forks and their type and creator codes. `unpack_original` accepts just the compressed tag bytes and has no access to a separate digest.
+
+只有首目录带 50828 的文件能用 `original` 提取原件。上面的佳能示例只有 XMP 附件。`--part` 可选择原文件、资源分支、THM 伴随文件及其资源分支。缺少指定部分时不会写文件。库函数 `embedded_original` 返回全部分支和类型、创建者代码。直接传入压缩标签值的 `unpack_original` 不会读取外部摘要。
+
+`verify_digests` checks each stored digest independently. `verify` prints the tag, expected and computed values and `matches`. It exits with 1 on a mismatch or an empty list. Ordinary inspection and rendering do not trigger this extra read. A DNG checksum detects accidental changes and provides no proof of authorship.
+
+`verify` 逐项返回文件自带值、实算值和匹配结果。没有摘要时输出 `[]`，和发现不符一样返回 1。平时查看信息或显影不会自动做这次读取。摘要用于发现意外损坏，不能证明拍摄者身份。
+
+| IFD0 tag | Input to the DNG checksum · 校验对象 |
+| --- | --- |
+| 50972 | Legacy integer rows in little-endian order, before linearization. Floating point or a full transparency mask uses the newer tile rule. 旧版按行读取未线性化的整幅整数原值。浮点或带全尺寸透明蒙版时用新版分块规则。 |
+| 51111 | Logical tiles up to 256 × 256, in plane order within a tile. Combine the full-resolution transparency mask where present. 新版按逻辑块、通道、行、列计算，包含适用的全尺寸透明蒙版。 |
+| 50973 | Entire stored 50828 value including indices and compressed data. `original` checks this first if present. 比较压缩标签整体，含索引。若文件提供此摘要，恢复原件前会先检查。 |
+
+For main compression 34892 or 52546, both image tags use the stored compressed blocks instead, including shared JPEG tables when present. See [verification](verification.md#元数据与原件) for test coverage and limits. 主图使用这两种压缩时，两种图像摘要均按所存压缩块计算，另计适用的共享 JPEG 表。
+
+## Bounds · 资源限制
+
+Use `list_tags_at`, `tag_bytes_at`, `embedded_original_at` and `verify_digests_at` for large BigTIFF inputs with an `Int64` length and an async range reader. Each call has a cumulative 512 MiB read budget. A web input is limited to 256 MiB. The four original forks may expand to 512 MiB in total. The reader allows 64 linked metadata directories, 16 MiB and 65,536 DataSets for IPTC, 64 KiB for sequence info, 4,096 statistics records and 1,024 points per sampled distribution.
+
+大文件用带 `_at` 后缀的接口，传入 64 位文件长度和异步分段读取函数。每次调用累计读取上限 512 MiB，网页单文件 256 MiB，原件四个分支解压后合计最多 512 MiB。可追踪 64 个元数据目录。IPTC 最多 16 MiB、65,536 项，序列信息最多 64 KiB，统计记录最多 4,096 条，每组分布最多 1,024 个采样点。

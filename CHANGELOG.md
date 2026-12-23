@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Read [Exif, TIFF/EP, GPS, IPTC, noise models, statistics and sequence data](docs/metadata.md). List and extract tags, including XMP, MakerNote and private IFDs. Recover embedded RAW and THM files and check all three DNG digest tags in MoonBit. Use the new CLI commands or the offline file panel.
+- Apply default user crops to development, aligned layers and probes. Fix fractional crop rounding at pixel boundaries. Preserve unknown lens apertures, interrupted GPS fixes and Exif directories with a second link from the image chain. [Evidence](docs/verification.md#元数据与原件)
+
 - List, select and export [auxiliary DNG images](docs/auxiliary-images.md) in the library, CLI and offline darkroom. Develop enhanced or reduced RAW layers and composite aligned masks as RGBA or over black or white. [Issue #39](https://github.com/molang163/moondng/issues/39)
 - Decode shared JPEG tables, subsampled YCbCr previews, progressive and arithmetic DCT, and hierarchical LinearRaw. Add dual-channel camera support. Check [118 auxiliary images and synthetic edge cases](docs/verification.md#附加图像).
 

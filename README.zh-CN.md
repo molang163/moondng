@@ -6,7 +6,7 @@
 
 **用纯 MoonBit 读取和显影 DNG，支持 Bayer、X-Trans、单色和多通道 LinearRaw。** 库、命令行和离线暗房共用同一套解码和双精度显影算法。可以查看相机标定、导出未裁剪的原始采样，或生成 8/16 位 PNG、PPM。运行时无需外部解码器。
 
-**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)、[JPEG XL 主图](docs/verification.md#jpeg-xl-主图)、[8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)、[内嵌相机配置](docs/camera-profiles.md)和[附加图像](docs/auxiliary-images.md)。Mooncakes 上的 0.3.0 仍对应前三阶段。
+**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)、[JPEG XL 主图](docs/verification.md#jpeg-xl-主图)、[8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)、[内嵌相机配置](docs/camera-profiles.md)、[附加图像](docs/auxiliary-images.md)和[元数据与原件恢复](docs/metadata.md)。Mooncakes 上的 0.3.0 仍对应前三阶段。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -140,11 +140,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 | 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
-| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)、[相机配置](https://github.com/molang163/moondng/issues/37)、[附加图像](https://github.com/molang163/moondng/issues/39)，后续覆盖元数据和版本校验。 |
+| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)、[相机配置](https://github.com/molang163/moondng/issues/37)、[附加图像](https://github.com/molang163/moondng/issues/39)、[元数据](https://github.com/molang163/moondng/issues/41)，后续核对版本和必填标签。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
 ### 主分支新增能力
+
+- [查看元数据、提取内嵌原件和核对摘要](docs/metadata.md)。命令行可用 `tags`、`tag`、`original` 和 `verify`，离线暗房也能在本机提取附件、校验原片。分享 JSON 和附件前请留意地理位置和设备标识。
+- 显影时先按 `DefaultUserCrop` 裁剪，再按方向旋转。原值导出保留全幅。`info` 可查看曝光、镜头、噪声模型、遮光区、图像统计和序列帧号。
 
 - 解码一次就能切换[内嵌相机配置](docs/camera-profiles.md)。Pixel 8 Pro #7751 的一套配置有三种标定光源，Lumia 930 #2916 则有三套不同配置。支持自定光源、第二版局部增益表、HDR 配置、带蒙版的颜色表和部分 ICC v2/v4 变换。[实拍和合成验证范围](docs/verification.md#相机配置与颜色)
 - 按文件顺序处理[第 7 章的 14 种指令](docs/dng-coverage.md#7--opcode-processing--校正指令)，包括切向和鱼眼畸变、多次拜耳坏点修复、裁边、曲线和逐行逐列校正。`info` 和 `Metadata.opcode_lists` 列出默认及只执行必选指令时的选择。`RawImage::sensor_bounds` 返回裁边后保留的传感器区域。原始采样导出仍保留完整尺寸。

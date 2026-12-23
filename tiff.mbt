@@ -276,14 +276,18 @@ fn Ifd::numbers(
 }
 
 ///|
-fn Ifd::text(self : Ifd, tag : Int32) -> String raise DngError {
+fn Ifd::text(
+  self : Ifd,
+  tag : Int32,
+  multiple~ : Bool = false,
+) -> String raise DngError {
   if !self.entries.contains(tag) {
     return ""
   }
   let (_, n, pos) = self.field(tag, [1, 2])
   guard n <= 65536 else { raise Unsupported("tag \{tag} string too long") }
   let bytes = self.file.data[pos:pos + n]
-  let end = bytes.find(b"\x00").unwrap_or(n)
+  let end = if multiple { n } else { bytes.find(b"\x00").unwrap_or(n) }
   @utf8.decode(bytes[:end], ignore_bom=false) catch {
     _ => raise Invalid("invalid UTF-8 in tag \{tag}")
   }

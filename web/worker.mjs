@@ -28,10 +28,12 @@ self.onmessage = async ({data}) => {
       postMessage({kind, revision, profile: engine.sampleWhite(data.x, data.y, data.single)});
     } else if (kind === "probe") {
       postMessage({kind, revision, site: engine.probe(data.x, data.y, data.geometry)});
-    } else if (kind === "png" || kind === "raw") {
-      const bytes = kind === "png" ? engine.png() : engine.raw();
+    } else if (kind === "verify") {
+      postMessage({kind, checks: engine.verify()});
+    } else if (kind === "png" || kind === "raw" || kind === "attachment") {
+      const bytes = kind === "attachment" ? engine.attachment(data.index) : engine[kind]();
       if (!bytes.length) throw new Error("No image to export");
-      postMessage({kind, bytes}, [bytes.buffer]);
+      postMessage({kind, index: data.index, bytes}, [bytes.buffer]);
     }
   } catch (e) {
     postMessage({kind, revision, error: e instanceof WebAssembly.CompileError
