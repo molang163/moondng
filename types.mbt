@@ -220,6 +220,7 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
 priv struct Storage {
   jpeg_tables : JpegTables?
   baseline_preview : Bool
+  chroma : Chroma?
   tiled : Bool
   width : Int32
   height : Int32

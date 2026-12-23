@@ -327,6 +327,7 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
+  chroma? : Chroma,
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
@@ -397,6 +398,7 @@ fn Ifd::layout(
       None
     },
     baseline_preview,
+    chroma,
     tiled,
     width: w,
     height: h,
@@ -474,13 +476,14 @@ fn Ifd::layout(
       }
       jxl_bits = Some(depth)
     } else if compression == 34892 || baseline_preview {
+      let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
           self.file.data,
           offset,
           count,
-          w,
-          layout.stored_rows(i, height),
+          width,
+          rows,
           planes~,
           sector=layout.sector(i),
           preview=baseline_preview,
@@ -490,12 +493,13 @@ fn Ifd::layout(
     } else {
       // Share the first-SOS checks between info and decode. A few bytes
       // of malformed JPEG must not trigger a full sensor allocation.
+      let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       let header = check_sof3(
         self.file.data,
         offset,
         count,
-        w,
-        layout.stored_rows(i, height),
+        width,
+        rows,
         bits,
         planes~,
         sector=layout.sector(i),

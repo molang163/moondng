@@ -261,10 +261,22 @@ pub fn AuxiliaryImage::develop(
     for x in 0..<a.width {
       let j = (y * a.width + x) * n
       let dest = (row + x * layout.step_x) * stride
-      if color is Some(c) {
-        for i in 0..<n {
-          let value = (self.data[j + i] * scale).clamp(min=0.0, max=1.0)
-          values[i] = if a.photometric == 0 { 1.0 - value } else { value }
+      if color is Some((c, chroma)) {
+        if chroma is Some(k) {
+          // Lossless preview data remains YCbCr for sample export.
+          let (r, g, b) = k.rgb(
+            self.data[j],
+            self.data[j + 1],
+            self.data[j + 2],
+          )
+          values[0] = r
+          values[1] = g
+          values[2] = b
+        } else {
+          for i in 0..<n {
+            let value = (self.data[j + i] * scale).clamp(min=0.0, max=1.0)
+            values[i] = if a.photometric == 0 { 1.0 - value } else { value }
+          }
         }
         if c is SRGB {
           // Already sRGB. Bypass a redundant inverse/forward roundtrip.

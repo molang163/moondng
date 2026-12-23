@@ -211,8 +211,8 @@ fn Parsed::read_block(
   let layout = self.layout
   let offset = layout.offsets[i]
   let count = layout.counts[i]
-  let w = layout.width
-  match meta.compression {
+  let (w, lines) = layout.jpeg_size(i, rows)
+  let block : SampleData = match meta.compression {
     1 => {
       let block = SampleData::make(meta, w * rows * planes)
       file.read_rows(
@@ -250,8 +250,9 @@ fn Parsed::read_block(
           offset,
           count,
           w,
-          rows,
+          lines,
           planes~,
+          cosited=layout.chroma is Some({ cosited: true, .. }),
           sector=layout.sector(i),
           preview=layout.baseline_preview,
           shared?=layout.jpeg_tables,
@@ -264,7 +265,7 @@ fn Parsed::read_block(
           offset,
           count,
           w,
-          rows,
+          lines,
           meta.bits,
           self.legacy,
           planes~,
@@ -277,6 +278,13 @@ fn Parsed::read_block(
           },
         ),
       )
+  }
+  if (w != layout.width || lines != rows) &&
+    layout.chroma is Some(k) &&
+    block is U16(samples) {
+    U16(k.expand(samples, w, lines, layout.width, rows))
+  } else {
+    block
   }
 }
 

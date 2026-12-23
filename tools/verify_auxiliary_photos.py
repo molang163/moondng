@@ -70,7 +70,43 @@ def strip(page):
     return file.read(size)
 
 
+def cosited(data):
+    """TIFF 6.0 p. 92. Reconstruct chroma at zero offset, not at cell centers."""
+    with Image.open(BytesIO(data)) as jpeg:
+        y, cb, cr = (p[1:3] for p in jpeg.layer)
+    if cb != (1, 1) or cr != cb or y not in ((1, 1), (2, 1), (2, 2)):
+        raise ValueError(f"unexpected JPEG sampling {y}, {cb}, {cr}")
+    sx, sy = y
+    # libjpeg duplicates samples with fancy interpolation disabled. Average
+    # adjacent copies forward on each subsampled axis, rounding only once.
+    samples = imagecodecs.jpeg_decode(data, colorspace="YCbCr", outcolorspace="YCbCr",
+                                     fancyupsampling=False)
+    # TIFF full range, with libjpeg's 5 decimal places and 16 fraction bits.
+    r, g, b = .299, .587, .114
+    red, blue = 2*(1-r), 2*(1-b)
+    matrix = np.array([[0, red], [-b*blue/g, -r*red/g], [blue, 0]])
+    weights = np.rint(matrix.round(5)*65536).astype("i4").T
+    h, w = samples.shape[:2]
+    out = np.empty_like(samples)
+    for start in range(0, h, 64):
+        stop = min(start + 64, h)
+        luma = samples[start:stop, :, :1]
+        c = samples[start:stop+sy-1, :, 1:].astype("u2")
+        if sx == 2:
+            c += np.take(c, np.arange(1, w+1), axis=1, mode="clip")
+        if sy == 2:
+            c = c[:len(luma)] + np.take(c, np.arange(1, len(luma)+1), axis=0, mode="clip")
+        signed = ((c + sx*sy//2)//(sx*sy)).astype("i4") - 128
+        out[start:stop] = np.clip(luma + ((signed @ weights + 32768) >> 16), 0, 255)
+    return out
+
+
 def decode(page):
+    if page.photometric == 6 and page.tags.valueof(531) in (2, (2,)):
+        if page.tags.valueof(529) not in (None, (299, 1000, 587, 1000, 114, 1000)) or (
+                page.tags.valueof(532) not in (None, (0, 1, 255, 1, 128, 1, 255, 1, 128, 1, 255, 1))):
+            raise ValueError("cosited reference requires full-range BT.601")
+        return cosited(strip(page))
     if page.compression in (7, 34892):
         with Image.open(BytesIO(strip(page))) as image:
             return np.asarray(image)

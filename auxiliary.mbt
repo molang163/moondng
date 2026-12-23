@@ -12,7 +12,7 @@ pub struct AuxiliaryImage {
   camera_image : RawImage?
   priv main : Metadata
   priv lens : Lens
-  priv color : Result[PreviewColor, DngError]?
+  priv color : Result[(PreviewColor, Chroma?), DngError]?
 }
 
 ///|
@@ -212,8 +212,10 @@ fn Ifd::plain_layer(
     )
   }
   let baseline_preview = compression == 7 && bits == 8 && photo is (1 | 6)
-  guard photo != 6 || !baseline_preview || planar == 1 else {
-    raise Unsupported("separate YCbCr JPEG preview planes")
+  let chroma = if photo == 6 {
+    Some(dir.chroma(bits, planar == 2))
+  } else {
+    None
   }
   let predictor = dir.scalar(317, default=1)
   if predictor != 1 {
@@ -237,6 +239,7 @@ fn Ifd::plain_layer(
     source_offsets,
     registered_preview=!reserved.is_empty(),
     baseline_preview~,
+    chroma?,
   )
   let meta = {
     ..main.meta,
@@ -254,10 +257,10 @@ fn Ifd::plain_layer(
     sub_tile_rows: 1,
     sub_tile_cols: 1,
   }
-  let data = { ..main, meta, layout, legacy: false, }.unpack(
-    dir.file.data,
-    Ref(0),
-  )
+  let data = { ..main, meta, layout, }.unpack(dir.file.data, Ref(0))
+  if baseline_preview && chroma is Some(k) && data is U16(samples) {
+    k.convert8(samples)
+  }
   if alpha && data is F32(a) {
     for v in a {
       guard v >= 0.0 && v <= 1.0 else {
@@ -313,7 +316,12 @@ fn DngFile::decode_layer(
     )
     if info.preview is Some(_) {
       // A raw-code export is still useful if the embedded profile is unsupported.
-      color = Some(Ok(dir.preview_color(layout, info)) catch { e => Err(e) })
+      let chroma = if layout.baseline_preview { None } else { layout.chroma }
+      color = Some(
+        Ok((dir.preview_color(layout, info), chroma)) catch {
+          e => Err(e)
+        },
+      )
     }
     data
   }

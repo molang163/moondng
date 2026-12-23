@@ -114,6 +114,11 @@ fn DctFrame::header(
   guard width == self.width && height == self.height else {
     raise Invalid("lossy JPEG dimensions do not match strip or tile")
   }
+  guard !self.preview || !extended else {
+    raise Invalid(
+      "8-bit grayscale and YCbCr JPEG previews require baseline SOF0",
+    )
+  }
   self.extended = extended
   for i in 0..<n {
     let at = 6 + 3 * i
@@ -192,7 +197,7 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
       0xe0 => if jpeg.segment().has_prefix(b"JFIF\x00") { self.jfif = true }
       0xee => {
         let p = jpeg.segment()
-        if p.has_prefix(b"Adobe") {
+        if !self.preview && p.has_prefix(b"Adobe") {
           guard p.length() >= 12 && p[11] <= 1 else {
             raise Invalid("invalid three-component Adobe JPEG transform")
           }
@@ -436,8 +441,18 @@ fn DctPlane::sample(
   y : Int32,
   sx : Int32,
   sy : Int32,
+  cosited : Bool,
 ) -> Int32 {
   let w = self.width
+  if cosited && (sx > 1 || sy > 1) {
+    return chroma_sample(
+      x.to_double() / sx.to_double(),
+      y.to_double() / sy.to_double(),
+      w,
+      self.height,
+      i => self.pixels[i].to_int(),
+    )
+  }
   let u = x / sx
   let v = y / sy
   let center = self.pixels[v * w + u].to_int()
@@ -465,12 +480,17 @@ fn DctPlane::sample(
 }
 
 ///|
-fn DctFrame::rgb(self : DctFrame) -> Samples {
+fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
   let jpeg = self.reader
   // JFIF uses YCbCr. Adobe APP14 transform 0 and the literal R,G,B
   // channel labels can identify untransformed RGB instead.
-  let direct = !self.jfif &&
-    (self.adobe == 0 || (self.adobe < 0 && jpeg.ids == [82, 71, 66]))
+  // For TIFF JPEG previews, keep YCbCr until all planes are assembled.
+  // Neither APPn nor a component ID overrides PhotometricInterpretation.
+  let direct = self.preview ||
+    (
+      !self.jfif &&
+      (self.adobe == 0 || (self.adobe < 0 && jpeg.ids == [82, 71, 66]))
+    )
   let a = self.planes[0]
   let b = self.planes[1]
   let c = self.planes[2]
@@ -488,9 +508,9 @@ fn DctFrame::rgb(self : DctFrame) -> Samples {
         (a.pixels[i].to_int(), b.pixels[i].to_int(), c.pixels[i].to_int())
       } else {
         (
-          a.sample(x, y, self.max_h / a.h, self.max_v / a.v),
-          b.sample(x, y, self.max_h / b.h, self.max_v / b.v),
-          c.sample(x, y, self.max_h / c.h, self.max_v / c.v),
+          a.sample(x, y, self.max_h / a.h, self.max_v / a.v, cosited),
+          b.sample(x, y, self.max_h / b.h, self.max_v / b.v, cosited),
+          c.sample(x, y, self.max_h / c.h, self.max_v / c.v, cosited),
         )
       }
       if direct {
@@ -498,16 +518,7 @@ fn DctFrame::rgb(self : DctFrame) -> Samples {
         out[i * 3 + 1] = u.to_uint16()
         out[i * 3 + 2] = v.to_uint16()
       } else {
-        // Full-range YCbCr. Round once per RGB channel with 16
-        // fractional bits, combining both chroma terms for green.
-        let cb = u - 128
-        let cr = v - 128
-        let r = l + ((91881 * cr + 32768) >> 16)
-        let g = l + ((32768 - 22554 * cb - 46802 * cr) >> 16)
-        let blue = l + ((116130 * cb + 32768) >> 16)
-        out[i * 3] = r.clamp(min=0, max=255).to_uint16()
-        out[i * 3 + 1] = g.clamp(min=0, max=255).to_uint16()
-        out[i * 3 + 2] = blue.clamp(min=0, max=255).to_uint16()
+        jpeg_rgb8(out, i * 3, l, u, v)
       }
     }
   }
@@ -524,6 +535,7 @@ fn decode_dct(
   planes~ : Int32 = 3,
   sector? : Int32,
   preview~ : Bool = false,
+  cosited~ : Bool = false,
   shared? : JpegTables,
 ) -> Samples raise DngError {
   let (frame, first) = DctFrame::open(
@@ -554,5 +566,5 @@ fn decode_dct(
     }
     return out
   }
-  frame.rgb()
+  frame.interleave(cosited)
 }
