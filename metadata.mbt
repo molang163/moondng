@@ -269,6 +269,31 @@ fn Storage::row_bytes(self : Storage, bits : Int32, planes : Int32) -> Int32 {
 }
 
 ///|
+fn Storage::sector(self : Storage, i : Int32) -> Int32 {
+  let pos = if self.source_offsets.is_empty() {
+    self.offsets[i]
+  } else {
+    (self.source_offsets[i] % 4096UL).to_int()
+  }
+  jpeg_alignment(pos, self.counts[i])
+}
+
+///|
+fn short_active_strip(
+  width : Int32,
+  height : Int32,
+  active : Rect,
+  declared : UInt64,
+  to_eof : UInt64,
+) -> Bool {
+  active.x == 0 &&
+  active.width < width &&
+  active.height == height &&
+  declared == (2 * active.width * height).to_uint64() &&
+  to_eof == (2 * width * height).to_uint64()
+}
+
+///|
 fn Ifd::layout(
   self : Ifd,
   width : Int32,
@@ -280,6 +305,7 @@ fn Ifd::layout(
   samples_per_pixel : Int32,
   planar : Bool,
   sample_format : Int32,
+  source_offsets : Array[UInt64],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
@@ -321,11 +347,13 @@ fn Ifd::layout(
     n == 1 &&
     compression == 1 &&
     bits == 16 &&
-    active.x == 0 &&
-    active.width < width &&
-    active.height == height &&
-    counts[0] == 2 * active.width * height &&
-    offsets[0] == self.file.data.length() - 2 * width * height
+    short_active_strip(
+      width,
+      height,
+      active,
+      counts[0].to_uint64(),
+      (self.file.data.length() - offsets[0]).to_uint64(),
+    )
   if recovered_strip_size {
     counts[0] = 2 * width * height
   }
@@ -337,6 +365,7 @@ fn Ifd::layout(
     blocks_per_plane,
     block_planes: planes,
     offsets,
+    source_offsets,
     counts,
     recovered_strip_size,
   }
@@ -403,6 +432,7 @@ fn Ifd::layout(
           w,
           layout.stored_rows(i, height),
           planes~,
+          sector=layout.sector(i),
         ),
       )
     } else {
@@ -416,6 +446,7 @@ fn Ifd::layout(
         layout.stored_rows(i, height),
         bits,
         planes~,
+        sector=layout.sector(i),
       )
       if i == 0 {
         first = Some(header)
@@ -437,6 +468,7 @@ fn parse_ifds(
   raw : Ifd,
   tables : Array[(Int32, Int32)],
   source_offset? : Int64,
+  source_offsets~ : Array[UInt64] = [],
 ) -> Parsed raise DngError {
   let position = source_offset.unwrap_or(raw.offset.to_int64())
   let fits = position <= 0x7fffffffL
@@ -577,6 +609,7 @@ fn parse_ifds(
     planes,
     planar_configuration == 2,
     sample_format,
+    source_offsets,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")

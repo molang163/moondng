@@ -77,11 +77,67 @@ def compare(cli, source, path, sensor):
             assert new.read_bytes() == sensor, "strip bytes differ from original"
 
 
-def reject(cli, path, reason, status=1):
+def reject(cli, path, reason, status=1, message=b""):
     out = path.with_suffix(".raw")
     result = subprocess.run([*cli, "raw", path, out], capture_output=True, timeout=30)
-    if result.returncode != status or result.stdout or not result.stderr or out.exists():
+    if (result.returncode != status or result.stdout or not result.stderr
+            or message not in result.stderr or out.exists()):
         raise ValueError(f"{reason}: exit {result.returncode}, {result.stderr!r}, output={out.exists()}")
+
+
+def relocated_strips(cli, path):
+    """The same payload before and after 4 GiB must have the same padding rules."""
+    def write(pos, payload, *, jpeg=False, overlap=False):
+        fields = {
+            256: (4, 1, struct.pack("<I", 2 if jpeg else 6)),
+            257: (4, 1, struct.pack("<I", 2)),
+            258: (3, 1, struct.pack("<H", 8 if jpeg else 16)),
+            259: (3, 1, struct.pack("<H", 7 if jpeg else 1)),
+            262: (3, 1, struct.pack("<H", 32803)),
+            273: (16, 1, struct.pack("<Q", pos)),
+            278: (4, 1, struct.pack("<I", 2)),
+            279: (16, 1, struct.pack("<Q", len(payload) if jpeg else 8)),
+            33421: (3, 2, struct.pack("<HH", 2, 2)), 33422: (1, 4, bytes((0, 1, 1, 2))),
+            50706: (1, 4, bytes((1, 7, 1, 0))),
+        }
+        if not jpeg:
+            fields[50829] = (3, 4, struct.pack("<4H", 0, 0, 2, 2))
+        if overlap:
+            fields[65000] = (7, 9, bytes(9))
+        with path.open("wb") as f:
+            f.write(struct.pack("<2sHHHQ", b"II", 43, 8, 0, 16))
+            links = directory(f, 16, fields)
+            if overlap:
+                f.seek(links[65000][0])
+                f.write(struct.pack("<Q", pos + 8))
+            f.seek(pos)
+            f.write(payload)
+
+    def read():
+        out = path.with_suffix(".raw")
+        subprocess.run([*cli, "raw", path, out], check=True)
+        data = out.read_bytes()
+        out.unlink()
+        return data
+
+    # A 2x2 SOF3 image with zero residuals and one DC code.
+    stream = (bytes.fromhex("ffd8 ffc3 000b 08 0002 0002 01 011100 ffc4 0014 0001")
+              + bytes(16) + bytes.fromhex("ffda 0008 010100010000 0f ffd9"))
+    raw = struct.pack("<12H", *range(12))
+    for pos in (4096, (1 << 32) + 4096):
+        for count in (len(stream), 512, 4096):
+            write(pos, stream.ljust(count, b"\xa5"), jpeg=True)
+            assert read() == b"\x80\0" * 4
+        write(pos, stream.ljust(240, b"\xa5"), jpeg=True)
+        reject(cli, path, "unaligned padding", message=b"missing JPEG SOI or EOI")
+        write(pos, raw)
+        assert json.loads(subprocess.check_output([*cli, "info", path]))["recovered_strip_size"]
+        assert read() == raw
+        write(pos, raw + b"\0")
+        reject(cli, path, "not at EOF", message=b"invalid byte count")
+        write(pos, raw, overlap=True)
+        reject(cli, path, "recovered bytes overlap private tag", message=b"overlaps TIFF metadata")
+    print("SOF3 padding and active-column recovery match on both sides of 4 GiB")
 
 
 def exercise(cli, source, path):
@@ -145,6 +201,7 @@ def main():
     sample = next(s for s in read_samples() if s["id"] == "3864")
     source = sample_file(sample, args.cache, False)
     with tempfile.TemporaryDirectory() as folder:
+        relocated_strips(args.cli, Path(folder) / "strips.dng")
         exercise(args.cli, source, Path(folder) / "sparse.dng")
 
 

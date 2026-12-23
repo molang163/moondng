@@ -241,7 +241,18 @@ fn Parsed::read_block(
         U16(decode_jxl(stream, w, rows, meta.bits, planes))
       }
     }
-    34892 => U16(decode_dct(file.data, offset, count, w, rows, planes~))
+    34892 =>
+      U16(
+        decode_dct(
+          file.data,
+          offset,
+          count,
+          w,
+          rows,
+          planes~,
+          sector=layout.sector(i),
+        ),
+      )
     _ =>
       U16(
         decode_sof3(
@@ -253,6 +264,7 @@ fn Parsed::read_block(
           meta.bits,
           self.legacy,
           planes~,
+          sector=layout.sector(i),
           rgb_overrange?=if meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {

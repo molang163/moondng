@@ -162,6 +162,9 @@ priv struct Storage {
   blocks_per_plane : Int32
   block_planes : Int32
   offsets : Array[Int32]
+  // Only random access relocates blocks. JPEG padding is determined
+  // by their original file positions, never by the compact buffer.
+  source_offsets : Array[UInt64]
   counts : Array[Int32]
   recovered_strip_size : Bool
 }

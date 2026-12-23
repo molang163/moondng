@@ -47,9 +47,19 @@ fn DctFrame::open(
   width : Int32,
   height : Int32,
   planes~ : Int32 = 3,
+  sector? : Int32,
 ) -> (DctFrame, Array[DctPart]) raise DngError {
   let frame : DctFrame = {
-    reader: JpegReader::open(data, offset, count, width, height, 8, planes~),
+    reader: JpegReader::open(
+      data,
+      offset,
+      count,
+      width,
+      height,
+      8,
+      planes~,
+      sector?,
+    ),
     width,
     height,
     ac: FixedArray::make(4, None),
@@ -467,6 +477,7 @@ fn decode_dct(
   width : Int32,
   height : Int32,
   planes~ : Int32 = 3,
+  sector? : Int32,
 ) -> Samples raise DngError {
   let (frame, first) = DctFrame::open(
     data,
@@ -475,6 +486,7 @@ fn decode_dct(
     width,
     height,
     planes~,
+    sector?,
   )
   for p in frame.planes {
     p.pixels = FixedArray::make(p.width * p.height, 0)
@@ -483,7 +495,7 @@ fn decode_dct(
   while frame.reader.scanned != (1 << planes) - 1 {
     frame.decode_scan(frame.scan())
   }
-  frame.reader.finish(offset, count, allow_zero=false)
+  frame.reader.finish(count, allow_zero=false)
   if planes == 1 {
     // A planar LinearRaw block carries one channel, with no YCbCr conversion.
     let p = frame.planes[0].pixels

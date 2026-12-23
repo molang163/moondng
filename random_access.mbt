@@ -242,7 +242,7 @@ async fn BigSource::scan(self : BigSource) -> (Ifd, Ifd, Int64) {
 ///|
 // Validate the original (possibly discontiguous) ranges before copying
 // any sensor bytes. After compaction the original overlaps would be lost.
-async fn BigSource::load(self : BigSource, raw : Ifd) -> Ifd {
+async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
   let tag = if raw.entries.contains(324) { 324 } else { 273 }
   let (offsets, counts) = self.blocks(
     raw,
@@ -255,6 +255,23 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> Ifd {
     1_000_000,
   )
   let n = offsets.length()
+  // A writer may count only the active columns of a single 16-bit strip.
+  // Check the real EOF and extend the range *before* overlap and I/O
+  // checks. Keep the declared count in the IFD for the shared layout reader.
+  if tag == 273 &&
+    n == 1 &&
+    raw.entries.contains(50829) &&
+    raw.scalar(277, default=1) == 1 &&
+    raw.scalar(259, default=1) == 1 &&
+    raw.scalar(258) == 16 {
+    let width = raw.scalar(256)
+    let height = raw.scalar(257)
+    let (active, _) = raw.geometry(width, height)
+    let to_eof = self.size - offsets[0]
+    if short_active_strip(width, height, active, counts[0], to_eof) {
+      counts[0] = to_eof
+    }
+  }
   let order = Array::makei(n, i => i)
   if !offsets.is_sorted() {
     order.sort_by_key(i => offsets[i])
@@ -315,7 +332,7 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> Ifd {
     }
     self.append(packed, pos, length)
   }
-  { ..raw, file: { data: packed.to_bytes(), le, }, }
+  ({ ..raw, file: { data: packed.to_bytes(), le, }, }, offsets)
 }
 
 ///|
@@ -331,8 +348,11 @@ async fn parse_big(
     reserved: [],
   }
   let (root, raw, source_offset) = source.scan()
-  let image = source.load(raw)
-  (parse_ifds(root, image, [], source_offset~), image.file.data)
+  let (image, source_offsets) = source.load(raw)
+  (
+    parse_ifds(root, image, [], source_offset~, source_offsets~),
+    image.file.data,
+  )
 }
 
 ///|
