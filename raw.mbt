@@ -265,7 +265,7 @@ fn Parsed::read_block(
           self.legacy,
           planes~,
           sector=layout.sector(i),
-          rgb_overrange?=if meta.samples_per_pixel == 3 {
+          rgb_overrange?=if meta.bayer == NoCFA && meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {
             None

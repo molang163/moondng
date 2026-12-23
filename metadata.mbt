@@ -254,9 +254,13 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
-  if compression is (34892 | 52546) && !(planes is (1 | 3)) {
+  // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
+  if compression == 52546 && !(samples_per_pixel is (1 | 3)) {
+    raise Unsupported("JPEG XL requires one or three image planes")
+  }
+  if compression == 34892 && !(planes is (1 | 3)) {
     raise Unsupported(
-      "JPEG XL and lossy JPEG require one or three samples per block pixel",
+      "lossy JPEG requires one or three samples per block pixel",
     )
   }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))

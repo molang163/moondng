@@ -448,3 +448,25 @@ test "LinearRaw retains positive SOF3 headroom with a warning, never a wrapped n
   // 128 - 129 must not become a bright 65535.
   assert_true((Ok(rgb(b"\x3f\x7f")) catch { e => Err(e) }) is Err(Invalid(_)))
 }
+
+///|
+test "three CFA readings never inherit the LinearRaw SOF3 headroom exception" {
+  let stream = b"\xff\xd8" +
+    jpeg_frame(1, 1, channels=b"\x00\x11\x00\x01\x11\x00\x02\x11\x00") +
+    jpeg_part(0xc4, jpeg_table(b"\x08\x00", counts=b"\x02")) +
+    jpeg_scan(selectors=b"\x00\x00\x01\x00\x02\x00") +
+    b"\x40\x7f\xff\xd9"
+  let data = container_fixture(omit=[50829, 50719, 50720, 50713, 50714], extra={
+      256: (3, [1]),
+      257: (3, [1]),
+      258: (3, [8, 8, 8]),
+      259: (3, [7]),
+      273: (4, [700]),
+      277: (3, [3]),
+      278: (4, [1]),
+      279: (4, [stream.length()]),
+    }) +
+    stream
+  assert_eq(inspect_dng(data).samples_per_pixel, 3)
+  assert_true((Ok(decode(data)) catch { e => Err(e) }) is Err(Invalid(_)))
+}
