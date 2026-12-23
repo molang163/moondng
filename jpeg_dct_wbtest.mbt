@@ -75,16 +75,20 @@ test "sequential JPEG DC prediction, signed differences, RGB and full-range YCbC
 }
 
 ///|
-test "AC zigzag and quantization, SOF1 precision, separate component scans" {
+test "AC zigzag and quantization, SOF1 Huffman selectors, separate component scans" {
   // Y[0,1] = 8, all other coefficients zero. Round sqrt(2)*cos((2x+1)pi/16).
   let q = b"\x00\x01\x08" + Bytes::make(62, 1)
   let a = dct_read(dct_header(8, 8, q~) + dct_scan(b"\x50\x7f"))
-  let q16 = b"\x10\x00\x01\x00\x08" +
-    Bytes::from_array(Array::makei(124, i => (i % 2).to_byte()))
+  let extra = jpeg_part(
+    0xc4,
+    jpeg_table(b"\x00", id=2) +
+    jpeg_table(b"\x00\x01", counts=b"\x01\x01", id=0x13),
+  )
   let b = dct_read(
-    dct_header(8, 8, marker=0xc1, q=q16) +
+    dct_header(8, 8, marker=0xc1, q~) +
+    extra +
     dct_scan(b"\x3f", selectors=b"\x03\x00") +
-    dct_scan(b"\x57", selectors=b"\x01\x00") +
+    dct_scan(b"\x57", selectors=b"\x01\x23") +
     dct_scan(b"\x3f", selectors=b"\x02\x00"),
   )
   let expected : Array[UInt16] = [129, 129, 129, 128, 128, 127, 127, 127]
@@ -92,6 +96,13 @@ test "AC zigzag and quantization, SOF1 precision, separate component scans" {
     assert_eq(a[i], expected[i / 3 % 8])
     assert_eq(b[i], a[i])
   }
+}
+
+///|
+test "8-bit SOF1 must use 8-bit quantization tables (T.81 B.2.4.1)" {
+  let q = b"\x10" + Bytes::make(128, 1)
+  let stream = dct_header(8, 8, marker=0xc1, q~) + dct_scan(b"\x03")
+  assert_true((Ok(dct_read(stream)) catch { e => Err(e) }) is Err(Invalid(_)))
 }
 
 ///|

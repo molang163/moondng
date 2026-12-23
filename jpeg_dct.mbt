@@ -11,7 +11,7 @@ priv struct DctFrame {
   width : Int32
   height : Int32
   ac : FixedArray[JpegHuffman?]
-  quant : FixedArray[(Int32, FixedArray[Int32])?]
+  quant : FixedArray[FixedArray[Int32]?]
   planes : Array[DctPlane]
   mut extended : Bool
   mut max_h : Int32
@@ -129,24 +129,19 @@ fn DctFrame::quantizers(self : DctFrame, p : BytesView) -> Unit raise DngError {
   while i < p.length() {
     let selector = p[i].to_int()
     i += 1
-    let id = selector & 15
-    let size = (selector >> 4) + 1
-    guard id < 4 && size <= 2 && p.length() - i >= 64 * size else {
-      raise Invalid("invalid JPEG quantization table")
+    // T.81 B.2.4.1: Pq must be zero for all 8-bit frames, even SOF1.
+    guard selector < 4 && p.length() - i >= 64 else {
+      raise Invalid("invalid 8-bit JPEG quantization table")
     }
     // Both coefficients and quantizers arrive in zigzag order.
     let q = FixedArray::make(64, 0)
     for k in 0..<64 {
-      let value = if size == 1 {
-        p[i].to_int()
-      } else {
-        (p[i].to_int() << 8) | p[i + 1].to_int()
-      }
+      let value = p[i].to_int()
       guard value > 0 else { raise Invalid("zero JPEG quantizer") }
       q[k] = value
-      i += size
+      i += 1
     }
-    self.quant[id] = Some((size, q))
+    self.quant[selector] = Some(q)
   }
 }
 
@@ -215,11 +210,8 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
       a < limit &&
       jpeg.tables[d] is Some(dc) &&
       self.ac[a] is Some(ac) &&
-      self.quant[plane.table] is Some((size, quant)) else {
+      self.quant[plane.table] is Some(quant) else {
       raise Invalid("invalid or missing JPEG DCT table")
-    }
-    guard self.extended || size == 1 else {
-      raise Invalid("invalid baseline JPEG quantization precision")
     }
     units += plane.h * plane.v
     parts.push(DctPart::{ plane, dc, ac, quant, prediction: 0, })

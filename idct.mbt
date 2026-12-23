@@ -5,9 +5,9 @@
 ///|
 // Two separable 8-point inverse transforms, T.81 A.3.3. Write transposed
 // so the second pass can read columns again. Integer products and sums
-// are exact in Double on all backends, including JS. Even with 16-bit
+// are exact in Double on all backends, including JS. With 8-bit
 // quantizers, 11-bit coefficients and a row 1-norm <= 61,214, the
-// largest second-pass sum is < 2^47.
+// largest second-pass sum is < 2^39.
 fn idct_pass(
   src : FixedArray[Double],
   dst : FixedArray[Double],
