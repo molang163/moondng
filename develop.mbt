@@ -19,6 +19,7 @@ priv enum Reconstruction {
   Filter(Mosaic)
   Adaptive(Ahd)
   FullColor(LinearSource)
+  Pattern(PatternSource)
 }
 
 ///|
@@ -59,6 +60,7 @@ fn Reconstruction::pixel(
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
+    Pattern(p) => p.pixel(x, y)
   }
 }
 
@@ -420,13 +422,22 @@ pub fn RawImage::develop(
     )
   }
   let gains = output.gains
-  let (source, recovered) = if meta.bayer == NoCFA {
+  let (source, recovered) = if !meta.bayer.is_bayer() {
     guard algorithm == Bilinear && !highlights else {
       raise InvalidOption(
         "Malvar, AHD and green highlight recovery require a Bayer mosaic",
       )
     }
-    (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+    if meta.bayer == NoCFA {
+      (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+    } else {
+      let plane = self.mosaic(gains, lens, 0)
+      if stage == Sensor {
+        (Reconstruction::Gray(plane), None)
+      } else {
+        (Reconstruction::Pattern(PatternSource::new(meta, plane, gains)), None)
+      }
+    }
   } else {
     let plane = self.linearize(gains~, lens~)
     let recovered = if highlights && stage == SRGB {

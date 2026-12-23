@@ -263,7 +263,9 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
     is Some((sx, sy)) else {
     return error_message("outside the image")
   }
-  let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
+  let channel = meta
+    .color_at(sx - meta.active.x, sy - meta.active.y)
+    .unwrap_or(-1)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
   let codes = raw.data
   let site : Json = if meta.color_planes == 1 {

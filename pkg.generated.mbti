@@ -33,9 +33,12 @@ pub(all) enum Bayer {
   GRBG
   GBRG
   BGGR
+  XTrans
+  OtherCFA
   NoCFA
 }
 pub fn Bayer::channel(Self, Int32, Int32) -> Int32
+pub fn Bayer::is_bayer(Self) -> Bool
 pub impl Show for Bayer
 pub impl @json.ToJson for Bayer
 
@@ -144,6 +147,10 @@ pub struct Metadata {
   samples_per_pixel : Int32
   color_planes : Int32
   bayer : Bayer
+  cfa_repeat_dim : Array[Int32]
+  cfa_pattern : Array[Int32]
+  cfa_plane_color : Array[Int32]
+  cfa_layout : Int32
   black : Array[Double]
   black_repeat_dim : Array[Int32]
   black_delta_h : Array[Double]
@@ -157,6 +164,7 @@ pub struct Metadata {
   camera : Camera
 }
 pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
+pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
 pub fn Metadata::info_json(Self) -> @json.Json
 
 pub struct Mosaic {
@@ -186,6 +194,7 @@ pub struct RawImage {
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, preview_edge? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
+pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, lens? : Bool) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?

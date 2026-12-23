@@ -46,26 +46,6 @@ fn Ifd::version(
 }
 
 ///|
-fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
-  if self.entries.contains(50710) {
-    let (_, count, pos) = self.field(50710, [1])
-    guard count == 3 && self.file.data[pos:pos + 3] == b"\x00\x01\x02" else {
-      raise Unsupported("CFAPlaneColor must be RGB in that order")
-    }
-  }
-  guard self.scalar(50711, default=1) == 1 && self.ints(33421, 2) == [2, 2] else {
-    raise Unsupported("only rectangular 2x2 Bayer CFA is supported")
-  }
-  match self.ints(33422, 4, types=[1]) {
-    [0, 1, 1, 2] => RGGB
-    [1, 0, 2, 1] => GRBG
-    [1, 2, 0, 1] => GBRG
-    [2, 1, 1, 0] => BGGR
-    _ => raise Unsupported("non-Bayer CFAPattern")
-  }
-}
-
-///|
 fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
@@ -441,7 +421,6 @@ fn parse_ifds(
   let height = raw.scalar(257)
   let linear = raw.scalar(262) == 34892
   let planes = raw.scalar(277, default=1)
-  let color_planes = if linear { planes } else { 3 }
   let compression = raw.scalar(259, default=1)
   guard compression == 1 ||
     compression == 7 ||
@@ -547,7 +526,13 @@ fn parse_ifds(
   guard orientation >= 1 && orientation <= 8 else {
     raise Invalid("invalid Orientation")
   }
-  let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
+  let cfa = if linear {
+    Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
+  } else {
+    raw.cfa(root)
+  }
+  let color_planes = if linear { planes } else { cfa.colors.length() }
+  let bayer = cfa.kind
   let (active, crop) = raw.geometry(width, height)
   let levels = raw.levels(bits, planes, sample_format, active)
   let table = raw.linearization()
@@ -559,7 +544,7 @@ fn parse_ifds(
     width,
     height,
     planes~,
-    bayer=!linear,
+    bayer=bayer.is_bayer(),
     color_planes~,
   )
   let hue_sat = root.hue_sat_maps()
@@ -678,6 +663,10 @@ fn parse_ifds(
     samples_per_pixel: planes,
     color_planes,
     bayer,
+    cfa_repeat_dim: cfa.dim,
+    cfa_pattern: cfa.pattern,
+    cfa_plane_color: cfa.colors,
+    cfa_layout: cfa.layout,
     black: levels.base,
     black_repeat_dim: levels.repeat,
     black_delta_h: levels.horizontal,
@@ -688,7 +677,7 @@ fn parse_ifds(
     active,
     crop,
     orientation,
-    camera: root.camera(color_planes),
+    camera: root.camera(color_planes).rgb_order(cfa.colors),
   }
   { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
 }

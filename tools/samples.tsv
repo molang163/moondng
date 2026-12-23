@@ -67,3 +67,4 @@ id	compression	expected	sha256	url
 974	1	mono	149d5b3fbd5cd40d51c1f56d5e392a81870d129e047a6c8a596447590e7a0e4f	https://raw.pixls.us/getfile.php/974/nice/Leica%20-%20M%20Monochrom%20-%2016bit%20%283:2%29.DNG
 1087	7	mono	3fb74d1fc402daaa48a9c3f1d6279d7e85fb58dfdaf816f036927d49ab228977	https://raw.pixls.us/getfile.php/1087/nice/Leica%20-%20M%20Monochrom%20%28Typ%20246%29%20-%2012bit%20%283:2%29.DNG
 7081	7	mono	1afc1071451a3a3737c29ae319e1411551b6893d0e6a34db29903318266b0066	https://raw.pixls.us/getfile.php/7081/nice/Pentax%20-%20K-3%20Mark%20III%20Monochrome%20-%2014bit%20%283:2%29.DNG
+2644	7	xtrans	7adec564bbf74858c70b5a01a2b744000f8057303169fc70d91bde7cb435530f	https://raw.pixls.us/getfile.php/2644/nice/Fujifilm%20-%20X100S%20-%20NAN.dng

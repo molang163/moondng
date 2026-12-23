@@ -129,6 +129,10 @@ pub struct Metadata {
   samples_per_pixel : Int32
   color_planes : Int32
   bayer : Bayer
+  cfa_repeat_dim : Array[Int32]
+  cfa_pattern : Array[Int32]
+  cfa_plane_color : Array[Int32]
+  cfa_layout : Int32
   black : Array[Double]
   black_repeat_dim : Array[Int32]
   black_delta_h : Array[Double]

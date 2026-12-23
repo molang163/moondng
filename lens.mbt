@@ -354,7 +354,12 @@ fn GainMap::apply(
   values : FixedArray[Double],
   w : Int32,
   h : Int32,
+  sample~ : Int32 = 0,
 ) -> Unit {
+  let channel = sample - self.area.plane
+  if channel < 0 || channel >= self.area.planes {
+    return
+  }
   let right = self.area.right.min(w)
   let bottom = self.area.bottom.min(h)
   if self.area.left >= right || self.area.top >= bottom {
@@ -382,7 +387,7 @@ fn GainMap::apply(
       let x0 = ix[x]
       let x1 = (x0 + 1).min(cols - 1)
       let f = fx[x]
-      let gain = self.interpolate(top, low, x0, x1, f, fy, 0)
+      let gain = self.interpolate(top, low, x0, x1, f, fy, channel)
       let i = y * w + x
       values[i] = (values[i] * gain).min(1.0)
     }

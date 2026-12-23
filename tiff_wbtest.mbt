@@ -219,9 +219,7 @@ test "reject unsupported image layouts and excessive dimensions" {
       { 258: (3, [33]) },
       { 266: (3, [2]) },
       { 339: (3, [2]) },
-      { 50710: (1, [2, 1, 0]) },
-      { 50711: (3, [2]) },
-      { 33422: (1, [0, 0, 1, 2]) },
+      { 33421: (3, [100, 100]) },
       { 254: (4, [1]) },
     ] {
     assert_true(container_error(container_fixture(extra~)) is Unsupported(_))

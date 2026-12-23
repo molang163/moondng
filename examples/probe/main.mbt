@@ -24,8 +24,10 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   }
   let sx = x - meta.active.x
   let sy = y - meta.active.y
-  let channel = ["R", "G", "B"][meta.bayer.channel(sx, sy)]
+  guard meta.color_at(sx, sy) is Some(code) else { return }
+  let channel = ["R", "G", "B", "C", "M", "Y", "W"][code]
   println("display (0, 0) -> sensor (\{x}, \{y})  \{channel}=\{value}")
+  guard meta.bayer.is_bayer() else { return }
   let mosaic = photo.linearize()
   if mosaic.bilinear(sx, sy) is Some((r, g, b)) {
     println(
