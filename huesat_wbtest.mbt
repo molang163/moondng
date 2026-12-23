@@ -168,12 +168,9 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
 
 ///|
 test "unsupported maps can be bypassed without losing sensor access" {
-  let d = (4, [1, 2, 1])
   let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   for
     root_extra in [
-      { 50937: d, 50938: t, 52551: (7, [1, 0, 1, 0, 0, 0, 0, 0]) },
-      { 50937: d, 50938: t, 50939: t, 52537: t },
       { 50937: (4, [1, 2, 2]), 50938: (11, t.1 + t.1), 51107: (4, [2]) },
     ] {
     let sensor = decode(container_fixture(root_extra~))
@@ -183,5 +180,32 @@ test "unsupported maps can be bypassed without losing sensor access" {
     )
     assert_eq(raw.develop(stage=Balanced).pixels.length(), 27)
     assert_eq(raw.develop(hue_sat=false).pixels.length(), 27)
+  }
+}
+
+///|
+test "HDR profile maps keep overrange values and reject inconsistent calibration sets" {
+  let d = (4, [1, 2, 1])
+  let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
+  assert_true(
+    container_error(
+      container_fixture(root_extra={ 50937: d, 50938: t, 50939: t, 52537: t }),
+    )
+    is Invalid(_),
+  )
+  let hdr = (7, [1, 0, 1, 0, 0, 0, 0, 0])
+  let p = color_transform(color_fixture())
+  for
+    root_extra in [
+      { 50937: d, 50938: t, 52551: hdr },
+      { 50937: (4, [1, 2, 2]), 50938: (11, t.1 + t.1), 52551: hdr },
+    ] {
+    let raw = decode(container_fixture(root_extra~))
+    let map = raw.hue_sat.unwrap().prepare(p)
+    let (r, g, b) = map.map_rimm(20.0, 4.0, 0.1)
+    check_rgb([r, g, b], [20.0, 4.0, 0.1])
+  }
+  for x in [0.0, 1.0e-12, 1.0, 16.0, 35.0, -0.2] {
+    assert_true((hdr_decode(hdr_encode(x)) - x).abs() <= x.abs() * 1.0e-13)
   }
 }

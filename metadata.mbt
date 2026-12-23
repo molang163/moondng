@@ -111,11 +111,17 @@ fn Ifd::geometry(
 ///|
 fn Ifd::profile(
   self : Ifd,
+  root : Ifd,
   index : Int32,
   matched : Bool,
   channels : Int32,
 ) -> Profile raise DngError {
-  if channels <= 3 && self.entries.contains(50725 + index) {
+  let (ci, cm, cc, fm, rm) = if index == 2 {
+    (52529, 52531, 52530, 52532, 52538)
+  } else {
+    (50778 + index, 50721 + index, 50723 + index, 50964 + index, 50725 + index)
+  }
+  if channels <= 3 && self.entries.contains(rm) {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
   let identity = Array::makei(channels * channels, i => {
@@ -126,21 +132,31 @@ fn Ifd::profile(
     }
   })
   let calibration = if matched {
-    self.numbers(50723 + index, channels * channels, [10], default=identity)
+    root.numbers(cc, channels * channels, [10], default=identity)
   } else {
     identity
   }
+  let illuminant = if self.entries.contains(ci) {
+    self.ints(ci, 1, types=[3])[0]
+  } else {
+    0
+  }
   {
-    illuminant: self.scalar(50778 + index, default=0),
-    color: self.numbers(50721 + index, channels * 3, [10]),
+    illuminant,
+    illuminant_xy: self.illuminant_xy(index + 1, illuminant),
+    color: self.numbers(cm, channels * 3, [10]),
     calibration,
-    forward: self.numbers(50964 + index, channels * 3, [10]),
-    reduction: self.numbers(50725 + index, channels * 3, [10]),
+    forward: self.numbers(fm, channels * 3, [10]),
+    reduction: self.numbers(rm, channels * 3, [10]),
   }
 }
 
 ///|
-fn Ifd::camera(self : Ifd, channels : Int32) -> Camera raise DngError {
+fn Ifd::camera(
+  self : Ifd,
+  dir : Ifd,
+  channels : Int32,
+) -> Camera raise DngError {
   let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
   let analog = self.numbers(
@@ -161,24 +177,64 @@ fn Ifd::camera(self : Ifd, channels : Int32) -> Camera raise DngError {
       raise Invalid("invalid AsShotWhiteXY")
     }
   }
-  let matched = self.text(50931) == self.text(50932)
-  let profile2 = if [50722, 50724, 50726, 50779, 50965].any(tag => {
-      self.entries.contains(tag)
-    }) {
-    Some(self.profile(1, matched, channels))
+  let matched = self.text(50931) == dir.text(50932)
+  let profile1 = dir.profile(self, 0, matched, channels)
+  let profile2 = if [50722, 50726, 50779, 50965].any(tag => {
+      dir.entries.contains(tag)
+    }) ||
+    (dir.offset == self.offset && self.entries.contains(50724)) {
+    let second = dir.profile(self, 1, matched, channels)
+    if dir.entries.contains(50778) &&
+      dir.entries.contains(50779) &&
+      (profile1.illuminant == 0 || second.illuminant == 0) {
+      raise Invalid("paired CalibrationIlluminant tags cannot be Unknown")
+    }
+    Some(second)
   } else {
+    None
+  }
+  let profile3 = if dir.entries.contains(52529) {
+    guard profile2 is Some(second) &&
+      !profile1.color.is_empty() &&
+      !second.color.is_empty() &&
+      dir.entries.contains(52531) &&
+      dir.entries.contains(50778) &&
+      dir.entries.contains(50779) else {
+      raise Invalid("incomplete triple-illuminant camera profile")
+    }
+    for
+      tags in [
+        [50964, 50965, 52532],
+        [50725, 50726, 52538],
+        [50938, 50939, 52537],
+      ] {
+      let count = tags.filter(tag => dir.entries.contains(tag)).length()
+      guard count == 0 || count == 3 else {
+        raise Invalid(
+          "three calibrations require matching sets of matrices and maps",
+        )
+      }
+    }
+    let third = dir.profile(self, 2, matched, channels)
+    ignore(calibration_points(profile1, second, third))
+    Some(third)
+  } else {
+    guard ![52531, 52532, 52537, 52538].any(tag => dir.entries.contains(tag)) else {
+      raise Invalid("third calibration without CalibrationIlluminant3")
+    }
     None
   }
   {
     neutral,
     white_xy,
     analog,
-    profile1: self.profile(0, matched, channels),
+    profile1,
     profile2,
+    profile3,
     // The selected embedded profile shifts the camera exposure in stops.
     // Files use both RATIONAL and SRATIONAL for these tags.
     baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0] +
-    self.numbers(51109, 1, [5, 10], default=[0.0])[0],
+    dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
   }
 }
 
@@ -571,7 +627,8 @@ fn parse_ifds(
     bayer=bayer.is_bayer(),
     color_planes~,
   )
-  let hue_sat = root.hue_sat_maps()
+  let (hdr, _) = root.dynamic_range()
+  let hue_sat = root.hue_sat_maps(hdr)
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
   // the documented Raw IFD and also accept its intended IFD 0 location.
   let profile_gain = if root.entries.contains(52544) {
@@ -737,7 +794,7 @@ fn parse_ifds(
     default_scale,
     best_quality_scale,
     orientation,
-    camera: root.camera(color_planes).rgb_order(cfa.colors),
+    camera: root.camera(root, color_planes).rgb_order(cfa.colors),
   }
   guard meta.render_geometry(false) is Some(_) &&
     meta.render_geometry(true) is Some(_) else {

@@ -25,6 +25,8 @@ pub impl Show for DngError with fn output(self, logger) {
 #derive(Debug, ToJson)
 pub(all) struct Profile {
   illuminant : Int32
+  // Custom xy, integrated from the spectrum when needed. Otherwise empty.
+  illuminant_xy : Array[Double]
   color : Array[Double]
   calibration : Array[Double]
   forward : Array[Double]
@@ -42,6 +44,7 @@ pub(all) struct Camera {
   analog : Array[Double]
   profile1 : Profile
   profile2 : Profile?
+  profile3 : Profile?
   baseline_ev : Double
 }
 

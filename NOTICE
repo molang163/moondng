@@ -11,6 +11,18 @@ from public raw.pixls.us DNGs #1043, #5098, #2671 and #5961 (CC0 1.0).
 Original URLs and checksums are in tools/samples.tsv.
 https://creativecommons.org/publicdomain/zero/1.0/
 
+CIE 1931 standard observer data
+===============================
+Data © International Commission on Illumination (CIE).
+CIE 2019, Colour-matching functions of CIE 1931 standard colorimetric
+observer, International Commission on Illumination (CIE), Vienna, AT.
+https://doi.org/10.25039/CIE.DS.xvudnb9b
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The separate data table in illuminant_cie.mbt is distributed under
+CC BY-SA 4.0. The original values (360–830 nm at 1 nm intervals)
+were reformatted into a MoonBit array without changing the numbers.
+
 JPEG XL decoder and third-party software notices
 ================================================
 

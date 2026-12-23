@@ -32,6 +32,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)
   uses green and camera color differences and keeps measured sites unchanged.
+- CIE 2019, [Colour-matching functions of CIE 1931 standard colorimetric observer](https://doi.org/10.25039/CIE.DS.xvudnb9b), International Commission on Illumination (CIE), Vienna, AT. The [data table](../illuminant_cie.mbt) retains the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license and original values. The [CSV](https://files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv) has SHA-256 `fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1`. Each of its three functions is normalized to equal area when integrating a custom illuminant.
 - [Krystek (1985)](https://doi.org/10.1002/col.5080100109) for a rational
   approximation to the Planckian locus in CIE 1960 uv. See also
   [CIPA DC-X010](https://www.cipa.jp/std/documents/e/DC-X010-2017.pdf#page=18).

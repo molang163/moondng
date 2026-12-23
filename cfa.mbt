@@ -145,6 +145,7 @@ fn Camera::rgb_order(self : Camera, colors : Array[Int32]) -> Camera {
     analog: reorder(self.analog, true, false),
     profile1: profile(self.profile1),
     profile2: self.profile2.map(profile),
+    profile3: self.profile3.map(profile),
   }
 }
 

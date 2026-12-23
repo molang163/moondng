@@ -8,8 +8,8 @@
 /// obtain linear sRGB (D65). Neither stage clips or applies exposure.
 /// temperature and tint describe the selected white, estimated for as-shot
 /// balance. profile2_weight refers to tag order, including when only one
-/// calibration is used. dual distinguishes interpolation (including its
-/// clamped endpoints) from single-calibration processing.
+/// calibration is used. The third weight also follows tag order. dual and
+/// triple distinguish two- and three-light interpolation from single mode.
 #derive(Debug, ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
@@ -17,7 +17,9 @@ pub struct ColorTransform {
   temperature : Double
   tint : Double
   profile2_weight : Double
+  profile3_weight : Double
   dual : Bool
+  triple : Bool
 }
 
 ///|
@@ -170,7 +172,8 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// A temperature/tint pair must yield a physical white for this camera.
 ///
 /// By default, interpolate two complete calibrations in reciprocal kelvins
-/// (DNG 1.7.1 pp. 100–101). With single=true, unknown or identical color
+/// or three in reciprocal temperature and tint (DNG 1.7.1 pp. 100–101).
+/// With single=true, unknown or identical color
 /// temperatures, or incomplete pairs, select one calibration, preferring D65.
 /// Gain is relative to green for three channels. For wider profiles the
 /// largest neutral component is the reference, independent of plane order.
@@ -187,9 +190,12 @@ pub fn color_transform(
   check_channels(camera.analog, n, "AnalogBalance")
   let a = camera.profile1
   let b = camera.profile2.unwrap_or(a)
-  let t1 = illuminant_temperature(a.illuminant)
-  let t2 = illuminant_temperature(b.illuminant)
+  let c = camera.profile3.unwrap_or(a)
+  let triple = !single && camera.profile3 is Some(_)
+  let t1 = a.kelvin()
+  let t2 = b.kelvin()
   let dual = !single &&
+    !triple &&
     t1 > 0.0 &&
     t2 > 0.0 &&
     t1 != t2 &&
@@ -202,36 +208,78 @@ pub fn color_transform(
       a.color.is_empty() ||
       daylight_rank(b.illuminant) > daylight_rank(a.illuminant)
     )
-  if dual || !prefer_second {
+  let prefer_third = camera.profile3 is Some(_) &&
+    !c.color.is_empty() &&
+    daylight_rank(c.illuminant) >
+    daylight_rank(if prefer_second { b.illuminant } else { a.illuminant })
+  if dual || triple || (!prefer_second && !prefer_third) {
     check_profile(a, n)
   }
-  if dual || prefer_second {
+  if dual || triple || (prefer_second && !prefer_third) {
     check_profile(b, n)
   }
-  fn weight(k : Double) -> Double {
-    if dual {
-      ((1.0 / k - 1.0 / t1) / (1.0 / t2 - 1.0 / t1)).max(0.0).min(1.0)
-    } else if prefer_second {
-      1.0
-    } else {
-      0.0
+  if triple || prefer_third {
+    check_profile(c, n)
+  }
+  fn reference_matrix(w2 : Double, w3 : Double) -> Array[Double] {
+    mix_calibrations(a.calibration, b.calibration, c.calibration, w2, w3).mapi((
+      i,
+      x,
+    ) => x * camera.analog[i / n])
+  }
+  fn matrix(w2 : Double, w3 : Double) -> Array[Double] {
+    multiply(
+      reference_matrix(w2, w3),
+      mix_calibrations(a.color, b.color, c.color, w2, w3),
+      n,
+    )
+  }
+  let (temperature, tint, neutral, profile2_weight, profile3_weight) = if triple {
+    guard camera.profile2 is Some(_) &&
+      a.forward.length() == b.forward.length() &&
+      a.forward.length() == c.forward.length() &&
+      a.reduction.length() == b.reduction.length() &&
+      a.reduction.length() == c.reduction.length() else {
+      raise Invalid("incomplete triple-illuminant calibration")
     }
-  }
-
-  fn reference_matrix(w : Double) -> Array[Double] {
-    blend_matrix(a.calibration, b.calibration, w).mapi((i, x) => {
-      x * camera.analog[i / n]
+    triple_balance(
+      camera,
+      temperature,
+      tint,
+      calibration_points(a, b, c),
+      matrix,
+    )
+  } else {
+    fn weight(k : Double) -> Double {
+      if dual {
+        ((1.0 / k - 1.0 / t1) / (1.0 / t2 - 1.0 / t1)).max(0.0).min(1.0)
+      } else if prefer_second && !prefer_third {
+        1.0
+      } else {
+        0.0
+      }
+    }
+    let w3 = if prefer_third { 1.0 } else { 0.0 }
+    let (k, t, neutral) = white_balance(camera, temperature, tint, k => {
+      matrix(weight(k), w3)
     })
+    (k, t, neutral, weight(k), w3)
   }
-
-  let (temperature, tint, neutral) = white_balance(camera, temperature, tint, k => {
-    let w = weight(k)
-    multiply(reference_matrix(w), blend_matrix(a.color, b.color, w), n)
-  })
-  let profile2_weight = weight(temperature)
-  let calibration = reference_matrix(profile2_weight)
-  let color = blend_matrix(a.color, b.color, profile2_weight)
-  let forward = blend_matrix(a.forward, b.forward, profile2_weight)
+  let calibration = reference_matrix(profile2_weight, profile3_weight)
+  let color = mix_calibrations(
+    a.color,
+    b.color,
+    c.color,
+    profile2_weight,
+    profile3_weight,
+  )
+  let forward = mix_calibrations(
+    a.forward,
+    b.forward,
+    c.forward,
+    profile2_weight,
+    profile3_weight,
+  )
   let scale = if n == 3 {
     neutral[1]
   } else {
@@ -244,7 +292,13 @@ pub fn color_transform(
   let mut source_white : Array[Double]? = None
   let xyz = if forward.is_empty() && n > 3 {
     let m = multiply(calibration, color, n)
-    let reduction = blend_matrix(a.reduction, b.reduction, profile2_weight)
+    let reduction = mix_calibrations(
+      a.reduction,
+      b.reduction,
+      c.reduction,
+      profile2_weight,
+      profile3_weight,
+    )
     let to_xyz = if reduction.is_empty() {
       camera_inverse(m, "XYZ to camera")
     } else {
@@ -283,5 +337,14 @@ pub fn color_transform(
   guard matrix.all(x => x.is_finite()) else {
     raise Invalid("non-finite sRGB matrix")
   }
-  { gains, matrix, temperature, tint, profile2_weight, dual, }
+  {
+    gains,
+    matrix,
+    temperature,
+    tint,
+    profile2_weight,
+    profile3_weight,
+    dual,
+    triple,
+  }
 }

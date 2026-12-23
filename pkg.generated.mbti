@@ -49,6 +49,7 @@ pub(all) struct Camera {
   analog : Array[Double]
   profile1 : Profile
   profile2 : Profile?
+  profile3 : Profile?
   baseline_ev : Double
 }
 
@@ -59,7 +60,9 @@ pub struct ColorTransform {
   temperature : Double
   tint : Double
   profile2_weight : Double
+  profile3_weight : Double
   dual : Bool
+  triple : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -197,6 +200,7 @@ pub struct OpcodeInfo {
 #derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
   illuminant : Int32
+  illuminant_xy : Array[Double]
   color : Array[Double]
   calibration : Array[Double]
   forward : Array[Double]

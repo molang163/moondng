@@ -9,12 +9,14 @@ fn color_fixture() -> Camera {
   {
     profile1: {
       illuminant: 21,
+      illuminant_xy: [],
       color: [0.4, 0.1, 0.0, 0.1, 0.75, 0.15, 0.05, 0.05, 0.65],
       calibration: [0.9, 0.05, 0.0, 0.0, 1.0, 0.0, 0.1, 0.0, 0.9],
       forward: [],
       reduction: [],
     },
     profile2: None,
+    profile3: None,
     analog: [1.25, 1.0, 1.5],
     neutral: [1.25, 2.0, 2.175],
     white_xy: [],
@@ -118,6 +120,7 @@ test "invalid white balance and malformed matrices are reported" {
 fn tungsten_profile() -> Profile {
   {
     illuminant: 17,
+    illuminant_xy: [],
     color: [0.55, 0.06, -0.03, 0.06, 0.88, 0.1, -0.03, 0.08, 0.80],
     calibration: [0.95, -0.025, 0.01, 0.03, 1.03, 0.06, 0.015, 0.012, 1.02],
     forward: [],
