@@ -1,6 +1,6 @@
 # moondng
 
-[简体中文](README.zh-CN.md) · [API](pkg.generated.mbti) · [Validation](docs/verification.md) · [Benchmarks](docs/benchmarks.md) · [Reproduce the tests](tools/README.md) · [Changes](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [API](pkg.generated.mbti) · [DNG coverage](docs/dng-coverage.md) · [Validation](docs/verification.md) · [Benchmarks](docs/benchmarks.md) · [Reproduce the tests](tools/README.md) · [Changes](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -75,7 +75,7 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 | `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
 | `--profile` | `auto` interpolates two compatible calibrations, `single` prefers daylight |
-| `--lens`, `--hue-sat` | `on` (default) or `off` for optional correction opcodes and profile hue/saturation maps respectively. Required opcodes always run. |
+| `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. The `sensor` stage stops before OpcodeList3. `--hue-sat off` disables profile hue/saturation maps. |
 | `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
 | `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
 | `--exposure`, `--brightness`, `--saturation` | −16 to +16 EV, −1 to +1 midtones, 0 to 2 chroma. Defaults 0, 0, 1. |
@@ -107,15 +107,19 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 ## Scope
 
-moondng implements a subset of [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html). Each stage includes the preceding one.
+**The goal is full compatibility with [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html).** The published 0.3.0 library covers stages 1–3. It cannot yet decode a lossy JPEG or JPEG XL main image. The [chapter-by-chapter coverage table](docs/dng-coverage.md) separates working features from planned work, down to individual tags and opcodes.
 
-| Stage | Module version | Added support |
+| Stage | Status | Scope |
 | --- | --- | --- |
-| 1 | [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | Uncompressed Bayer in 16-bit containers |
-| 2 | [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
-| 3 | [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
+| 1 | Completed · [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | Uncompressed Bayer in 16-bit containers |
+| 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
+| 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
+| 4 | Planned | Main images using lossy JPEG (`Compression=34892`) or JPEG XL (`52546`). Lossless and lossy JPEG XL for LinearRaw and CFA, including CFA stored with `RowInterleaveFactor` and `ColumnInterleaveFactor`. |
+| 5 | Planned | All remaining DNG 1.7.1.0 features, including non-2×2 CFA such as X-Trans, staggered layouts, monochrome, floating point, integers through 32 bits, Deflate, BigTIFF, separate planes, row and column black level deltas and the remaining opcodes. |
 
-Lossy JPEG, JPEG XL, Fujifilm X-Trans, BigTIFF and native CR3, NEF and ARW files are outside the scope of these stages.
+Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
+
+### What 0.3.0 reads today
 
 - Classic TIFF in either byte order, IFD chains and SubIFDs, strips and tiles. Single-sample rectangular RGGB/GRBG/GBRG/BGGR Bayer and interleaved three-channel LinearRaw. Uncompressed 8–16 bits or lossless Huffman JPEG SOF3, 1–4 components with unit sampling, predictors 1–7 and whole-row restart intervals. [Real files and synthetic cases](docs/verification.md) are reported separately.
 - Linearization tables, up to 2 × 2 black levels, per-channel white levels, active area, default crop and all eight orientations. Selected DNG bad-pixel, gain, vignetting and radial warp opcodes. As-shot neutral or xy, dual illuminants, calibration signatures, forward matrices, Bradford adaptation and SDR hue/saturation maps.

@@ -9,13 +9,15 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 ## Specifications and runtime
 
 - [Adobe DNG specification and patent license](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html).
-  [DNG 1.7.1.0](https://helpx.adobe.com/content/dam/help/en/photoshop/pdf/DNG_Spec_1_7_1_0.pdf),
+  [DNG 1.7.1.0](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf),
   especially the tag descriptions and chapters 5–7, defines the sample
   normalization, color matrix direction, camera neutral, forward matrix and
   processing instructions. The lossless JPEG differences for older DNG
   versions come from the DNG compression rules. See also LinearRaw under
   PhotometricInterpretation, per-plane normalization in chapter 5 and
-  ProfileGainTableMap on pp. 71–73 and 88.
+  ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
+  uses the PDF under Adobe's specification download heading. Page 21
+  explicitly includes CFA (32803) for JPEG XL in this copy.
 - [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes B, C
   and H, for JPEG framing, canonical Huffman tables and lossless prediction.
 - [Malvar, He and Cutler (2004)](https://home.cis.rit.edu/~cnspci/references/dip/demosaicking/malvar2004.pdf)
