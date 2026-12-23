@@ -543,49 +543,62 @@ fn JpegReader::decode_scan(
   let step = self.ids.length()
   let pt = scan.point
   let initial = 1 << (self.precision - pt - 1)
-  fn restore(
-    i : Int32,
-    x : Int32,
-    stride : Int32,
+  // Predict in raster order on the current component grid. Use one
+  // call per row so the common 1x1 path can decode directly into place.
+  fn restore_row(
+    row : Int32,
+    width : Int32,
     first : Bool,
-    delta : Int32,
+    components : ArrayView[(Int32, JpegHuffman)],
   ) -> Unit raise DngError {
-    let prediction = if x == 0 {
-      if first {
-        initial
-      } else {
-        out[i - stride].to_int() >> pt
-      }
-    } else {
-      let a = out[i - step].to_int() >> pt
-      if first || scan.predictor == 1 {
-        a
-      } else {
-        let b = out[i - stride].to_int() >> pt
-        let c = out[i - stride - step].to_int() >> pt
-        match scan.predictor {
-          2 => b
-          3 => c
-          4 => a + b - c
-          5 => a + ((b - c) >> 1)
-          6 => b + ((a - c) >> 1)
-          _ => (a + b) >> 1
+    let stride = width * step
+    for x in 0..<width {
+      let pos = row * stride + x * step
+      for (channel, table) in components {
+        let i = pos + channel
+        let prediction = if x == 0 {
+          if first {
+            initial
+          } else {
+            out[i - stride].to_int() >> pt
+          }
+        } else {
+          let a = out[i - step].to_int() >> pt
+          if first || scan.predictor == 1 {
+            a
+          } else {
+            let b = out[i - stride].to_int() >> pt
+            let c = out[i - stride - step].to_int() >> pt
+            match scan.predictor {
+              2 => b
+              3 => c
+              4 => a + b - c
+              5 => a + ((b - c) >> 1)
+              6 => b + ((a - c) >> 1)
+              _ => (a + b) >> 1
+            }
+          }
         }
+        // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
+        let delta = if scan.grouped {
+          out[i].to_int() - 32768
+        } else {
+          self.difference(table, legacy)
+        }
+        let sum = prediction + delta
+        let v = sum & 0xffff
+        if v >= initial * 2 {
+          // Some LinearRaw encoders retain positive highlight headroom
+          // beyond the declared precision. Preserve and report such codes,
+          // but never reinterpret a negative residual sum as a highlight.
+          guard pt == 0 && sum == v && rgb_overrange is Some(count) else {
+            raise Invalid("JPEG sample exceeds precision")
+          }
+          count.val += 1
+        }
+        out[i] = (v << pt).to_uint16()
       }
     }
-    // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
-    let sum = prediction + delta
-    let v = sum & 0xffff
-    if v >= initial * 2 {
-      // Some LinearRaw encoders retain positive highlight headroom
-      // beyond the declared precision. Preserve and report such codes,
-      // but never reinterpret a negative residual sum as a highlight.
-      guard pt == 0 && sum == v && rgb_overrange is Some(count) else {
-        raise Invalid("JPEG sample exceeds precision")
-      }
-      count.val += 1
-    }
-    out[i] = (v << pt).to_uint16()
   }
   let restart_rows = scan.restart_rows
   let mut rst = 0
@@ -598,20 +611,7 @@ fn JpegReader::decode_scan(
       rst = (rst + 1) & 7
     }
     if !scan.grouped {
-      // Includes separate chroma scans, each with its own stride.
-      let stride = scan.across * step
-      for x in 0..<scan.across {
-        let pos = y * stride + x * step
-        for (channel, table) in scan.components {
-          restore(
-            pos + channel,
-            x,
-            stride,
-            first,
-            self.difference(table, legacy),
-          )
-        }
-      }
+      restore_row(y, scan.across, first, scan.components[:])
       continue
     }
     // T.81 A.2.3–4. Reorder one MCU row in place. Each component uses
@@ -629,19 +629,11 @@ fn JpegReader::decode_scan(
         }
       }
     }
-    for (channel, _) in scan.components {
-      let p = self.sampling[channel]
-      for row in (y * p.v)..<((y + 1) * p.v).min(p.height) {
-        for x in 0..<p.width {
-          let i = (row * p.width + x) * step + channel
-          restore(
-            i,
-            x,
-            p.width * step,
-            first && row == y * p.v,
-            out[i].to_int() - 32768,
-          )
-        }
+    for k, component in scan.components {
+      let p = self.sampling[component.0]
+      let top = y * p.v
+      for row in top..<(top + p.v).min(p.height) {
+        restore_row(row, p.width, first && row == top, scan.components[k:k + 1])
       }
     }
   }
