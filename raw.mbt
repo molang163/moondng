@@ -271,7 +271,10 @@ fn Parsed::read_block(
           planes~,
           sector=layout.sector(i),
           shared?=layout.jpeg_tables,
-          rgb_overrange?=if meta.bayer == NoCFA && meta.samples_per_pixel == 3 {
+          chroma?=layout.chroma,
+          rgb_overrange?=if layout.chroma is None &&
+            meta.bayer == NoCFA &&
+            meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {
             None

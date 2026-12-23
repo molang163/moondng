@@ -16,6 +16,43 @@ def rational(values):
     return tuple(n for v in values for n in (v, 1))
 
 
+def lossless_chroma(interleaved):
+    """Separate 4:2:2 scans, or 4:2:0 with odd edges and a two-MCU-row restart."""
+    h, v = 2, 2 if interleaved else 1
+    w, rows = (15, 13) if interleaved else (16, 16)
+    cw, ch = (w + h - 1)//h, (rows + v - 1)//v
+    block = (bytes.fromhex("ffd8 ffc3 0011 10") + rows.to_bytes(2, "big") + w.to_bytes(2, "big")
+             + bytes([3, 1, h*16+v, 0, 2, 17, 0, 3, 17, 0]))
+    if interleaved:
+        # One Huffman symbol (category 1). Predictor 1, +1 on Y and Cr,
+        # -1 on Cb. Each row's first column predicts from above.
+        block += bytes.fromhex("ffc4 0014 00 01") + bytes(15) + b"\x01"
+        block += bytes.fromhex("ffdd 0004") + (2*cw).to_bytes(2, "big")
+        block += bytes.fromhex("ffda 000c 03 0100 0200 0300 010000")
+        for row in range(0, ch, 2):
+            if row:
+                block += bytes([255, 208 + row//2 - 1])
+            block += np.packbits(np.tile([0, 1]*4 + [0, 0, 0, 1], cw*min(2, ch-row))).tobytes()
+        y, x = np.indices((rows, w))
+        luma = 32768 + x + y % (2*v) + 1
+        y, x = np.indices((ch, cw))
+        diff = 1 + x + y % 2
+        planes = [luma, 32768-diff, 32768+diff]
+    else:
+        y, x = np.indices((ch, cw))
+        planes = [np.full((rows, w), 19000), 24000 + x*500 + y*32, 29000 + y*800]
+        for component, plane in enumerate(planes, 1):
+            jpeg = ic.jpeg_encode(plane.astype("u2"), lossless=True, bitspersample=16)
+            np.testing.assert_array_equal(ic.jpeg_decode(jpeg), plane)
+            sos = jpeg.index(b"\xff\xda")
+            block += jpeg[jpeg.index(b"\xff\xc4"):sos+5] + bytes([component]) + jpeg[sos+6:-2]
+    for i in [1, 2]:
+        for axis, factor, n in [(1, h, w), (0, v, rows)]:
+            sites = (np.arange(n) + .5)/factor - .5
+            planes[i] = np.apply_along_axis(lambda p: np.interp(sites, np.arange(len(p)), p), axis, planes[i])
+    return block + b"\xff\xd9", np.floor(np.dstack(planes)+.5).astype("u2"), (h, v)
+
+
 def fixture(src, case, bits, big):
     half = 1 << (bits-1)
     top = 2*half - 1
@@ -32,7 +69,10 @@ def fixture(src, case, bits, big):
         samples[:] = [half, half, half + half//2]
         kr, kg, kb = .2126, .7152, .0722
         tags.append((529, "2I", 3, (2126, 10000, 7152, 10000, 722, 10000), False))
-    if planar:
+    if case in ("422", "420"):
+        block, samples, factors = lossless_chroma(case == "420")
+        shape, blocks, kwargs = samples.shape, [block], dict(subsampling=factors)
+    elif planar:
         tags.extend([(530, "H", 2, (2, 2), False), (531, "H", 1, 2, False)])
         # Each chroma sample coincides with the even-indexed luma pixel (TIFF p. 92).
         chroma = np.tile(np.arange(8), (8, 1))*half//16 + half
@@ -125,7 +165,8 @@ def main():
         src = Path(folder)/"color.dng"
         for big in (False, True):
             for case, bits in (("limited", 8), ("app14", 8), ("coeff", 8), ("gray", 12),
-                               ("gray", 16), ("coeff", 16), ("separate", 8), ("separate", 12)):
+                               ("gray", 16), ("coeff", 16), ("separate", 8), ("separate", 12),
+                               ("422", 16), ("420", 16)):
                 check(args.cli, src, case, bits, big, args.sparse, args.output)
         for minor in (0, 1):
             legacy(src, minor)

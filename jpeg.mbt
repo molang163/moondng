@@ -14,8 +14,7 @@ priv struct JpegReader {
   mut remaining : Int32
   samples : Int32
   mut precision : Int32
-  mut columns : Int32
-  mut sampling : Int32
+  sampling : Array[LosslessPlane]
   ids : Array[Int32]
   shared : JpegTables?
   tables : FixedArray[JpegHuffman?]
@@ -32,12 +31,21 @@ priv struct JpegHuffman {
 }
 
 ///|
+priv struct LosslessPlane {
+  width : Int32
+  height : Int32
+  h : Int32
+  v : Int32
+}
+
+///|
 priv struct JpegScan {
   components : Array[(Int32, JpegHuffman)]
   predictor : Int32
   point : Int32
-  h : Int32
-  v : Int32
+  across : Int32
+  down : Int32
+  grouped : Bool
   restart_rows : Int32
 }
 
@@ -119,8 +127,7 @@ fn JpegReader::new(
     remaining: 0,
     samples,
     precision,
-    columns: 0,
-    sampling: 0x11,
+    sampling: [],
     ids: [],
     shared,
     tables: if shared is Some(t) {
@@ -180,6 +187,7 @@ fn JpegReader::segment(self : JpegReader) -> BytesView raise DngError {
 fn JpegReader::lossless_frame(
   self : JpegReader,
   p : BytesView,
+  ycbcr_width : Int32,
 ) -> Unit raise DngError {
   guard self.ids.is_empty() && p.length() >= 6 else {
     raise Invalid("duplicate or truncated JPEG frame")
@@ -202,8 +210,8 @@ fn JpegReader::lossless_frame(
   guard self.samples / stride == rows && self.samples % stride == 0 else {
     raise Invalid("JPEG sample count does not match strip or tile")
   }
-  self.sampling = p[7].to_int()
-  self.columns = columns
+  let max_h = p[7].to_int() >> 4
+  let max_v = p[7].to_int() & 15
   self.precision = precision
   for i in 0..<n {
     let k = 6 + 3 * i
@@ -217,11 +225,22 @@ fn JpegReader::lossless_frame(
     guard h >= 1 && h <= 4 && v >= 1 && v <= 4 else {
       raise Invalid("invalid lossless JPEG sampling factors")
     }
-    // DNG permits regrouping a full-resolution raster, but specifies
-    // no subsampled component layout for raw samples (T.81 A.1.1).
-    guard hv == self.sampling else {
-      raise Unsupported("subsampled lossless JPEG components")
+    // Only contiguous YCbCr previews have a mapping from subsampled
+    // components to TIFF pixels. Their first component is full-size Y.
+    if h != max_h || v != max_v {
+      guard ycbcr_width > 0 else {
+        raise Unsupported("subsampled lossless JPEG components")
+      }
+      guard columns == ycbcr_width && n == 3 && h <= max_h && v <= max_v else {
+        raise Invalid("invalid lossless JPEG chroma dimensions")
+      }
     }
+    self.sampling.push({
+      width: (columns * h + max_h - 1) / max_h,
+      height: (rows * v + max_v - 1) / max_v,
+      h,
+      v,
+    })
     // SOF3 never dequantizes. Some cameras fill this unused selector
     // with a table index instead of zero.
     guard p[k + 2] <= 3 else { raise Invalid("invalid JPEG table selector") }
@@ -325,10 +344,13 @@ fn JpegReader::interval(self : JpegReader) -> Unit raise DngError {
 }
 
 ///|
-fn JpegReader::lossless_scan(self : JpegReader) -> JpegScan raise DngError {
+fn JpegReader::lossless_scan(
+  self : JpegReader,
+  ycbcr_width : Int32,
+) -> JpegScan raise DngError {
   while true {
     match self.marker() {
-      0xc3 => self.lossless_frame(self.segment())
+      0xc3 => self.lossless_frame(self.segment(), ycbcr_width)
       0xc4 => self.huffman(self.segment())
       0xdd => self.interval()
       0xda => break
@@ -350,29 +372,6 @@ fn JpegReader::lossless_scan(self : JpegReader) -> JpegScan raise DngError {
   let n = p[0].to_int()
   guard n > 0 && n <= 4 && n <= self.ids.length() && p.length() == 4 + 2 * n else {
     raise Invalid("invalid JPEG scan component count")
-  }
-  // T.81 A.2, B.2.3: a single-component scan always has one sample
-  // per MCU. Interleaved scans use H x V samples per component.
-  let h = if n == 1 { 1 } else { self.sampling >> 4 }
-  let v = if n == 1 { 1 } else { self.sampling & 15 }
-  guard h * v * n <= 10 else { raise Invalid("too many samples per JPEG MCU") }
-  let across = (self.columns + h - 1) / h
-  guard self.restart % across == 0 else {
-    raise Invalid("lossless JPEG restart interval must span whole MCU rows")
-  }
-  let restart_rows = self.restart / across * v
-  // Even a constant image takes at least one Huffman bit per sample.
-  // Include the first scan's edge padding before allocating the output.
-  let plane = self.samples / self.ids.length()
-  let rows = plane / self.columns
-  let padded = across * h * ((rows + v - 1) / v) * v
-  let count = if self.scanned == 0 {
-    self.samples + (padded - plane) * n
-  } else {
-    padded * n
-  }
-  guard self.data.length() - self.pos - 2 >= (count + 7) / 8 else {
-    raise Invalid("truncated JPEG scan")
   }
   let components = []
   let mut prev = -1
@@ -402,7 +401,50 @@ fn JpegReader::lossless_scan(self : JpegReader) -> JpegScan raise DngError {
     point < self.precision else {
     raise Invalid("invalid JPEG predictor or point transform")
   }
-  { components, predictor, point, h, v, restart_rows, }
+  // T.81 A.2. A single-component MCU is one sample on that
+  // component's grid. An interleaved scan uses the frame's MCU grid.
+  let first = self.sampling[0]
+  let single = self.sampling[components[0].0]
+  let across = if n == 1 {
+    single.width
+  } else {
+    (first.width + first.h - 1) / first.h
+  }
+  let down = if n == 1 {
+    single.height
+  } else {
+    (first.height + first.v - 1) / first.v
+  }
+  let grouped = n > 1 && (first.h > 1 || first.v > 1)
+  let mut units = 0
+  for (channel, _) in components {
+    let plane = self.sampling[channel]
+    units += if n == 1 { 1 } else { plane.h * plane.v }
+  }
+  guard units <= 10 else { raise Invalid("too many samples per JPEG MCU") }
+  guard self.restart % across == 0 else {
+    raise Invalid("lossless JPEG restart interval must span whole MCU rows")
+  }
+  // Even a constant image takes one Huffman bit per coded sample.
+  // Include the remaining components before allocating the output.
+  let mut count = units * across * down
+  for i, plane in self.sampling {
+    if self.ids[i] != -1 {
+      count += plane.width * plane.height
+    }
+  }
+  guard self.data.length() - self.pos - 2 >= (count + 7) / 8 else {
+    raise Invalid("truncated JPEG scan")
+  }
+  {
+    components,
+    predictor,
+    point,
+    across,
+    down,
+    grouped,
+    restart_rows: self.restart / across,
+  }
 }
 
 ///|
@@ -499,14 +541,55 @@ fn JpegReader::decode_scan(
   rgb_overrange : Ref[Int32]?,
 ) -> Unit raise DngError {
   let step = self.ids.length()
-  let stride = self.columns * step
-  let rows = self.samples / stride
-  let restart_rows = scan.restart_rows
-  let grouped = scan.h != 1 || scan.v != 1
   let pt = scan.point
   let initial = 1 << (self.precision - pt - 1)
+  fn restore(
+    i : Int32,
+    x : Int32,
+    stride : Int32,
+    first : Bool,
+    delta : Int32,
+  ) -> Unit raise DngError {
+    let prediction = if x == 0 {
+      if first {
+        initial
+      } else {
+        out[i - stride].to_int() >> pt
+      }
+    } else {
+      let a = out[i - step].to_int() >> pt
+      if first || scan.predictor == 1 {
+        a
+      } else {
+        let b = out[i - stride].to_int() >> pt
+        let c = out[i - stride - step].to_int() >> pt
+        match scan.predictor {
+          2 => b
+          3 => c
+          4 => a + b - c
+          5 => a + ((b - c) >> 1)
+          6 => b + ((a - c) >> 1)
+          _ => (a + b) >> 1
+        }
+      }
+    }
+    // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
+    let sum = prediction + delta
+    let v = sum & 0xffff
+    if v >= initial * 2 {
+      // Some LinearRaw encoders retain positive highlight headroom
+      // beyond the declared precision. Preserve and report such codes,
+      // but never reinterpret a negative residual sum as a highlight.
+      guard pt == 0 && sum == v && rgb_overrange is Some(count) else {
+        raise Invalid("JPEG sample exceeds precision")
+      }
+      count.val += 1
+    }
+    out[i] = (v << pt).to_uint16()
+  }
+  let restart_rows = scan.restart_rows
   let mut rst = 0
-  for y in 0..<rows {
+  for y in 0..<scan.down {
     let first = y == 0 || (restart_rows > 0 && y % restart_rows == 0)
     if first && y != 0 {
       guard self.marker() == 0xd0 + rst else {
@@ -514,67 +597,82 @@ fn JpegReader::decode_scan(
       }
       rst = (rst + 1) & 7
     }
-    if grouped && y % scan.v == 0 {
-      // T.81 A.2.3–4. Reorder one MCU row in place, biasing signed
-      // differences to fit UInt16. Discard right/bottom extension samples.
-      for left = 0; left < self.columns; left = left + scan.h {
+    if !scan.grouped {
+      // Includes separate chroma scans, each with its own stride.
+      let stride = scan.across * step
+      for x in 0..<scan.across {
+        let pos = y * stride + x * step
         for (channel, table) in scan.components {
-          for row in y..<(y + scan.v) {
-            for col in left..<(left + scan.h) {
-              let delta = self.difference(table, legacy)
-              if row < rows && col < self.columns {
-                out[row * stride + col * step + channel] = (delta + 32768).to_uint16()
-              }
+          restore(
+            pos + channel,
+            x,
+            stride,
+            first,
+            self.difference(table, legacy),
+          )
+        }
+      }
+      continue
+    }
+    // T.81 A.2.3–4. Reorder one MCU row in place. Each component uses
+    // a dense prefix of its interleaved slots. Ignore edge padding.
+    for x in 0..<scan.across {
+      for (channel, table) in scan.components {
+        let p = self.sampling[channel]
+        for row in (y * p.v)..<((y + 1) * p.v) {
+          for col in (x * p.h)..<((x + 1) * p.h) {
+            let delta = self.difference(table, legacy)
+            if row < p.height && col < p.width {
+              out[(row * p.width + col) * step + channel] = (delta + 32768).to_uint16()
             }
           }
         }
       }
     }
-    for x in 0..<self.columns {
-      let pos = y * stride + x * step
-      for (channel, table) in scan.components {
-        let i = pos + channel
-        let prediction = if x == 0 {
-          if first {
-            initial
-          } else {
-            out[i - stride].to_int() >> pt
-          }
-        } else {
-          let a = out[i - step].to_int() >> pt
-          if first || scan.predictor == 1 {
-            a
-          } else {
-            let b = out[i - stride].to_int() >> pt
-            let c = out[i - stride - step].to_int() >> pt
-            match scan.predictor {
-              2 => b
-              3 => c
-              4 => a + b - c
-              5 => a + ((b - c) >> 1)
-              6 => b + ((a - c) >> 1)
-              _ => (a + b) >> 1
-            }
-          }
+    for (channel, _) in scan.components {
+      let p = self.sampling[channel]
+      for row in (y * p.v)..<((y + 1) * p.v).min(p.height) {
+        for x in 0..<p.width {
+          let i = (row * p.width + x) * step + channel
+          restore(
+            i,
+            x,
+            p.width * step,
+            first && row == y * p.v,
+            out[i].to_int() - 32768,
+          )
         }
-        // T.81 H.2.2 adds modulo 2^16, even for lower precision input.
-        let delta = if grouped {
-          out[i].to_int() - 32768
-        } else {
-          self.difference(table, legacy)
-        }
-        let sum = prediction + delta
-        let v = sum & 0xffff
-        if v >= initial * 2 {
-          // Some LinearRaw encoders retain positive highlight headroom
-          // beyond the declared precision. Preserve and report such codes,
-          // but never reinterpret a negative residual sum as a highlight.
-          guard pt == 0 && sum == v && rgb_overrange is Some(count) else {
-            raise Invalid("JPEG sample exceeds precision")
-          }
-          count.val += 1
-        }
-        out[i] = (v << pt).to_uint16()
+      }
+    }
+  }
+}
+
+///|
+/// A smaller plane occupies the start of its channel. Expanding from
+/// bottom right preserves all source samples needed by subsequent pixels.
+fn JpegReader::expand_chroma(
+  self : JpegReader,
+  out : Samples,
+  cosited : Bool,
+) -> Unit {
+  let luma = self.sampling[0]
+  let d = if cosited { 0.0 } else { 0.5 }
+  for c, p in self.sampling {
+    if p.h == luma.h && p.v == luma.v {
+      continue
+    }
+    let read = i => out[i * 3 + c].to_int()
+    for y = luma.height - 1; y >= 0; y = y - 1 {
+      let v = (y.to_double() + d) * p.v.to_double() / luma.v.to_double() - d
+      for x = luma.width - 1; x >= 0; x = x - 1 {
+        let u = (x.to_double() + d) * p.h.to_double() / luma.h.to_double() - d
+        out[(y * luma.width + x) * 3 + c] = chroma_sample(
+          u,
+          v,
+          p.width,
+          p.height,
+          read,
+        ).to_uint16()
       }
     }
   }
@@ -593,6 +691,7 @@ fn check_sof3(
   planes~ : Int32 = 1,
   sector? : Int32,
   shared? : JpegTables,
+  chroma? : Chroma,
 ) -> Sof3Info raise DngError {
   let jpeg = JpegReader::open(
     data,
@@ -605,7 +704,13 @@ fn check_sof3(
     sector?,
     shared?,
   )
-  let first = jpeg.lossless_scan()
+  let first = jpeg.lossless_scan(
+    if planes == 3 && chroma is Some(_) {
+      width
+    } else {
+      0
+    },
+  )
   {
     precision: jpeg.precision,
     components: jpeg.ids.length(),
@@ -627,6 +732,7 @@ fn decode_sof3(
   sector? : Int32,
   shared? : JpegTables,
   rgb_overrange? : Ref[Int32],
+  chroma? : Chroma,
 ) -> Samples raise DngError {
   let jpeg = JpegReader::open(
     data,
@@ -639,14 +745,15 @@ fn decode_sof3(
     sector?,
     shared?,
   )
-  let mut scan = jpeg.lossless_scan()
+  let ycbcr_width = if planes == 3 && chroma is Some(_) { width } else { 0 }
+  let mut scan = jpeg.lossless_scan(ycbcr_width)
   let out = make_samples(jpeg.samples)
   while true {
     jpeg.decode_scan(scan, out, legacy, rgb_overrange)
     if jpeg.scanned == jpeg.ids.length() {
       break
     }
-    scan = jpeg.lossless_scan()
+    scan = jpeg.lossless_scan(ycbcr_width)
   }
   // Some older writers append one stuffed fill byte even if the
   // entropy data already ended on a byte boundary.
@@ -656,6 +763,9 @@ fn decode_sof3(
     jpeg.pos += 2
   }
   jpeg.finish(count)
+  if chroma is Some(k) && ycbcr_width > 0 {
+    jpeg.expand_chroma(out, k.cosited)
+  }
   out
 }
 

@@ -502,6 +502,7 @@ fn Ifd::layout(
         planes~,
         sector=layout.sector(i),
         shared?=layout.jpeg_tables,
+        chroma?=layout.chroma,
       )
       if i == 0 {
         first = Some(header)
