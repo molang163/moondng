@@ -127,7 +127,7 @@ test "a missing same-phase donor fails required repair and preserves optional si
 }
 
 ///|
-test "reject malformed FixBadPixelsList counts, coordinates and wrong stage" {
+test "reject malformed FixBadPixelsList, allow a repair while the image is still Bayer" {
   for
     words in [
       [1, 1],
@@ -148,8 +148,16 @@ test "reject malformed FixBadPixelsList counts, coordinates and wrong stage" {
     )
   }
   let code = bad_list([0, 1, 0, 0, 1])
+  let raw = decode(container_fixture(extra={ 51009: (7, code) }))
+  raw.samples.fill(100)
+  raw.samples[8] = 0
+  assert_eq(raw.linearize().values[1], raw.linearize().values[3])
   assert_true(
-    container_error(container_fixture(extra={ 51009: (7, code) }))
+    container_error(container_fixture(extra={ 51022: (7, code) }))
+    is Unsupported(_),
+  )
+  assert_true(
+    container_error(linear_fixture(extra={ 51009: (7, code) }))
     is Unsupported(_),
   )
 }
@@ -163,14 +171,34 @@ test "an optional list cannot hide required constant repair" {
     for i in 4..<constant.length() {
       code.push(constant[i])
     }
-    let data = container_fixture(extra={ 51008: (7, code) })
-    if optional {
-      let meta = inspect_dng(data)
-      assert_eq(meta.bad_pixel_constant, Some(0))
-      assert_eq(meta.bad_point_count, 0)
-      assert_true(meta.lens_required)
-    } else {
-      assert_true(container_error(data) is Unsupported(_))
-    }
+    let raw = decode(
+      container_fixture(extra={
+        51008: (7, code),
+        50714: (3, [0, 0]),
+        50717: (3, [100]),
+      }),
+    )
+    assert_eq(raw.meta.bad_pixel_constant, Some(0))
+    assert_eq(raw.meta.bad_point_count, 1)
+    assert_true(raw.meta.lens_required)
+    assert_eq(raw.meta.lens_optional, optional)
+    raw.samples.fill(80)
+    raw.samples[7] = 20
+    raw.samples[9] = 0
+    // The first pass replaces 20 by round((80+80+0)/3) = 53. The
+    // second sees the repaired value, averaging it with four 80s.
+    let full = raw.linearize()
+    assert_eq(full.values[0], 0.53)
+    assert_eq(full.values[2], 0.75)
+    assert_eq(
+      raw.linearize(lens=false).values[2],
+      if optional {
+        0.68
+      } else {
+        0.75
+      },
+    )
+    assert_eq(raw.samples[7], 20)
+    assert_eq(raw.samples[9], 0)
   }
 }

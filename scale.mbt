@@ -8,16 +8,34 @@ priv struct RenderGeometry {
   bounds : Rect
   x : Double
   y : Double
+  width : Double
+  height : Double
   step_x : Double
   step_y : Double
 }
 
 ///|
-fn Metadata::render_geometry(self : Metadata, best : Bool) -> RenderGeometry? {
+fn Metadata::render_geometry(
+  self : Metadata,
+  best : Bool,
+  lens~ : Bool = true,
+) -> RenderGeometry? {
   let factor = if best { self.best_quality_scale } else { 1.0 }
-  let size = self.default_crop_size
-  let w = (size[0] * self.default_scale[0] * factor).round()
-  let h = (size[1] * self.default_scale[1] * factor).round()
+  let mut x = self.default_crop_origin[0]
+  let mut y = self.default_crop_origin[1]
+  let mut width = self.default_crop_size[0]
+  let mut height = self.default_crop_size[1]
+  let trim = if lens { self.opcode_bounds } else { self.required_bounds }
+  if trim is Some(b) {
+    width = width.min(b.width.to_double())
+    height = height.min(b.height.to_double())
+    x = x.min(b.width.to_double() - width)
+    y = y.min(b.height.to_double() - height)
+  }
+  x += self.active.x.to_double()
+  y += self.active.y.to_double()
+  let w = (self.default_crop_size[0] * self.default_scale[0] * factor).round()
+  let h = (self.default_crop_size[1] * self.default_scale[1] * factor).round()
   guard w >= 1.0 &&
     h >= 1.0 &&
     w <= 100000.0 &&
@@ -27,10 +45,12 @@ fn Metadata::render_geometry(self : Metadata, best : Bool) -> RenderGeometry? {
   }
   Some({
     bounds: { x: 0, y: 0, width: w.to_int(), height: h.to_int(), },
-    x: self.active.x.to_double() + self.default_crop_origin[0],
-    y: self.active.y.to_double() + self.default_crop_origin[1],
-    step_x: size[0] / w,
-    step_y: size[1] / h,
+    x,
+    y,
+    width,
+    height,
+    step_x: width / w,
+    step_y: height / h,
   })
 }
 
@@ -40,9 +60,10 @@ fn Metadata::render_geometry(self : Metadata, best : Bool) -> RenderGeometry? {
 pub fn Metadata::display_size(
   self : Metadata,
   best_quality~ : Bool = false,
+  lens~ : Bool = true,
   orientation? : Int32,
 ) -> (Int32, Int32)? {
-  guard self.render_geometry(best_quality) is Some(g) &&
+  guard self.render_geometry(best_quality, lens~) is Some(g) &&
     g.bounds.layout(orientation.unwrap_or(self.orientation)) is Some(layout) else {
     return None
   }
@@ -61,22 +82,31 @@ priv struct Footprint {
 }
 
 ///|
+fn footprint(
+  origin : Double,
+  extent : Double,
+  count : Int32,
+  limit : Int32,
+  i : Int32,
+) -> Footprint {
+  let low = origin.floor().max(0.0)
+  let high = (origin + extent).ceil().min(limit.to_double())
+  let step = extent / count.to_double()
+  let length = step.max(1.0).min(high - low)
+  let center = origin + (i.to_double() + 0.5) * step
+  let left = (center - length * 0.5).clamp(min=low, max=high - length)
+  let right = (left + length).min(high)
+  { first: left.to_int(), end: right.ceil().to_int(), left, right, }
+}
+
+///|
 fn footprints(
   origin : Double,
   extent : Double,
   count : Int32,
   limit : Int32,
 ) -> FixedArray[Footprint] {
-  let low = origin.floor().max(0.0)
-  let high = (origin + extent).ceil().min(limit.to_double())
-  let step = extent / count.to_double()
-  let length = step.max(1.0).min(high - low)
-  FixedArray::makei(count, i => {
-    let center = origin + (i.to_double() + 0.5) * step
-    let left = (center - length * 0.5).clamp(min=low, max=high - length)
-    let right = (left + length).min(high)
-    { first: left.to_int(), end: right.ceil().to_int(), left, right, }
-  })
+  FixedArray::makei(count, i => footprint(origin, extent, count, limit, i))
 }
 
 ///|
@@ -109,18 +139,8 @@ fn ScaleRows::new(meta : Metadata, g : RenderGeometry) -> ScaleRows? {
   let channels = meta.color_planes.max(3)
   let n = channels * g.bounds.width
   Some({
-    horizontal: footprints(
-      x,
-      meta.default_crop_size[0],
-      g.bounds.width,
-      meta.active.width,
-    ),
-    vertical: footprints(
-      y,
-      meta.default_crop_size[1],
-      g.bounds.height,
-      meta.active.height,
-    ),
+    horizontal: footprints(x, g.width, g.bounds.width, meta.active.width),
+    vertical: footprints(y, g.height, g.bounds.height, meta.active.height),
     input: FixedArray::make(channels * meta.active.width, 0.0),
     rows: FixedArray::makei(2, _ => FixedArray::make(n, 0.0)),
     values: FixedArray::make(n, 0.0),

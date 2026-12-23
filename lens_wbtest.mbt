@@ -102,7 +102,9 @@ test "FixVignetteRadial normalizes around an off-center axis in the full active 
   let code = one_opcode(3, buf.to_bytes())
   let raw = decode(container_fixture(extra={ 51022: (7, code) }))
   assert_eq(raw.meta.vignette_count, 1)
-  guard raw.lens.rgb[0] is Radial(op) else { fail("missing radial opcode") }
+  guard raw.lens.full.rgb[0] is Radial(op) else {
+    fail("missing radial opcode")
+  }
   assert_eq(op.gain(4, 0), 1.0)
   assert_eq(op.gain(0, 3), 2.5)
   let t = 9.0 / 25.0
@@ -112,7 +114,7 @@ test "FixVignetteRadial normalizes around an off-center axis in the full active 
 }
 
 ///|
-test "malformed grids, wrong stage, unknown versions and corrupt vignette fail" {
+test "malformed grids, stored gain, unknown versions and corrupt vignette fail" {
   for
     data in [
       gain_grid(spacing=0.0),
@@ -128,10 +130,11 @@ test "malformed grids, wrong stage, unknown versions and corrupt vignette fail" 
     )
   }
   let op = one_opcode(9, gain_grid())
-  assert_true(
-    container_error(container_fixture(extra={ 51008: (7, op) }))
-    is Unsupported(_),
+  let raw = decode(
+    container_fixture(extra={ 51008: (7, op), 50714: (3, [0, 0]) }),
   )
+  raw.samples.fill(100)
+  assert_true(raw.linearize().values[5] > 100.0 / 65535.0)
   op[8] = 2
   assert_true(
     container_error(container_fixture(extra={ 51009: (7, op) }))
@@ -224,7 +227,7 @@ test "RGB GainMap respects plane range, repeated last gain, and the selected rec
     assert_eq(raw.meta.gain_map_count, 0)
     assert_eq(raw.meta.rgb_gain_map_count, 1)
     assert_true(raw.meta.lens_optional)
-    guard raw.lens.rgb[0] is Multiply(m) else { fail("missing RGB map") }
+    guard raw.lens.full.rgb[0] is Multiply(m) else { fail("missing RGB map") }
     let gains = [1.0, 1.0, 2.0]
     assert_eq(
       m.apply_rgb(1, 1, 5, 4, 0.25, 0.5, 0.25, gains),

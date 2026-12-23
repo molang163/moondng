@@ -19,27 +19,49 @@ fn RawImage::repair(
   x : Int32,
   y : Int32,
   bad : BadPixels,
+  sample : Int32,
 ) -> Double raise DngError {
-  let w = self.meta.width
-  let h = self.meta.height
+  let frame : Rect = {
+    x: 0,
+    y: 0,
+    width: self.meta.width,
+    height: self.meta.height,
+  }
+  bad.repair(x, y, frame, self.meta.width, self.meta.sample_format != 3, i => {
+    self.data[i * self.meta.samples_per_pixel + sample]
+  })
+}
+
+///|
+fn BadPixels::repair(
+  self : BadPixels,
+  x : Int32,
+  y : Int32,
+  bounds : Rect,
+  w : Int32,
+  integer : Bool,
+  read : (Int32) -> Double,
+) -> Double raise DngError {
   for radius = 2; radius <= 8; radius = radius + 2 {
     let mut sum = 0.0
     let mut count = 0
     for dy = -radius; dy <= radius; dy = dy + 2 {
       let row = y + dy
-      if row < 0 || row >= h {
+      if row < bounds.y || row >= bounds.y + bounds.height {
         continue
       }
       for dx = -radius; dx <= radius; dx = dx + 2 {
         let col = x + dx
-        if col < 0 || col >= w || (dx.abs() != radius && dy.abs() != radius) {
+        if col < bounds.x ||
+          col >= bounds.x + bounds.width ||
+          (dx.abs() != radius && dy.abs() != radius) {
           continue
         }
         let i = row * w + col
-        let v = self.data[i]
-        let usable = match bad.marker {
+        let v = read(i)
+        let usable = match self.marker {
           Some(marker) => v != marker.to_double()
-          None => !bad.sites.contains(i)
+          None => !self.sites.contains(i)
         }
         if usable {
           sum += v
@@ -49,13 +71,13 @@ fn RawImage::repair(
     }
     if count > 0 {
       let mean = sum / count.to_double()
-      return if self.meta.sample_format == 3 { mean } else { mean.round() }
+      return if integer { mean.round() } else { mean }
     }
   }
-  if bad.required {
+  if self.required {
     raise Unsupported("no valid same-phase neighbor for bad pixel")
   }
-  self.data[y * w + x]
+  read(y * w + x)
 }
 
 ///|
@@ -83,7 +105,7 @@ fn Tiff::bad_pixels_constant(
 }
 
 ///|
-// DNG 1.7.1 p.112. Coordinates refer to the full stored plane. Keep masked
+// DNG 1.7.1 p.112. Coordinates refer to the image at the given stage. Keep masked
 // sites in the exclusion set even though only active pixels are rendered.
 fn Tiff::bad_pixels_list(
   self : Tiff,
@@ -92,6 +114,7 @@ fn Tiff::bad_pixels_list(
   width : Int32,
   height : Int32,
   required : Bool,
+  site_budget : Ref[Int32],
 ) -> BadPixels raise DngError {
   guard n >= 12 else { raise Invalid("truncated FixBadPixelsList") }
   let phase = self.word(pos)
@@ -108,7 +131,7 @@ fn Tiff::bad_pixels_list(
     raise Invalid("invalid FixBadPixelsList counts")
   }
   // Bound the expansion of rectangles, including overlapping regions.
-  let mut remaining = 1_000_000 - point_count
+  let mut remaining = site_budget.val - point_count
   guard remaining >= 0 else { raise Unsupported("FixBadPixelsList too large") }
   let sites = Map([])
   let mut at = pos + 12
@@ -145,5 +168,6 @@ fn Tiff::bad_pixels_list(
     }
     at += 16
   }
+  site_budget.val = remaining
   { marker: None, sites, point_count, rect_count, required, }
 }

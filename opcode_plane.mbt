@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Work one plane at a time. A warp or repair reads a snapshot of its
+// predecessor. Point operations can overwrite the working buffer.
+fn apply_plane(
+  input : FixedArray[Double],
+  frame : Rect,
+  ops : Array[Correction],
+  c : Int32,
+  maximum : Double,
+  stored~ : Bool = false,
+  integer~ : Bool = false,
+  normalized~ : Bool = false,
+) -> FixedArray[Double] raise DngError {
+  let mut values = input
+  let mut width = frame.width
+  let mut height = frame.height
+  for op in ops {
+    match op {
+      Trim(t) => {
+        let src = values
+        values = FixedArray::makei(t.width * t.height, i => {
+          src[(i / t.width + t.y) * width + i % t.width + t.x].clamp(
+            min=0.0,
+            max=maximum,
+          )
+        })
+        width = t.width
+        height = t.height
+      }
+      Deform(warp, bounds) => {
+        let src = values
+        values = FixedArray::makei(width * height, i => {
+          let at = warp.position(i % width, i / width, c)
+          let v = at
+            .filter(bounds, 1, height)
+            .plane(src, width)
+            .clamp(min=0.0, max=maximum)
+          if integer {
+            v.round()
+          } else {
+            v
+          }
+        })
+      }
+      Repair(bad, bounds) => {
+        let src = values
+        let dst = FixedArray::make(src.length(), 0.0)
+        for i, v in src {
+          let defective = match bad.marker {
+            Some(marker) => v == marker.to_double()
+            None => bad.sites.contains(i)
+          }
+          let value = if defective {
+            bad.repair(i % width, i / width, bounds, width, integer, j => src[j])
+          } else {
+            v
+          }
+          dst[i] = value.clamp(min=0.0, max=maximum)
+        }
+        values = dst
+      }
+      Multiply(m) if normalized => m.apply(values, width, height, sample=c)
+      _ => {
+        let float_table = stored && !integer
+        for y in 0..<height {
+          for x in 0..<width {
+            let i = y * width + x
+            let v = if float_table &&
+              op is Lookup(area, _) &&
+              area.applies(x, y, c) {
+              op.value(x, y, width, height, c, 1.0, values[i], false)
+            } else {
+              op.value(x, y, width, height, c, maximum, values[i], stored)
+            }
+            values[i] = if integer { v.round() } else { v }
+          }
+        }
+      }
+    }
+  }
+  values
+}
+
+///|
+// Keep the original sensor buffer immutable. The common single Bayer
+// repair needs no extra stored-code copy. Other list-1 combinations use
+// the result of each preceding instruction, including repeated repairs.
+fn RawImage::normalized(
+  self : RawImage,
+  plan : OpcodePlan,
+  sample : Int32,
+) -> FixedArray[Double] raise DngError {
+  let m = self.meta
+  let active = m.active
+  let scale = 1.0 / (m.white_levels[sample] - m.black_max[sample])
+  let step = m.samples_per_pixel
+  let bad = match plan.stored {
+    [Repair(b, _)] if m.sample_format == 1 => Some(b)
+    _ => None
+  }
+  let codes = if plan.stored.is_empty() || bad is Some(_) {
+    None
+  } else {
+    let values = FixedArray::makei(m.width * m.height, i => {
+      self.data[i * step + sample]
+    })
+    Some(
+      apply_plane(
+        values,
+        { x: 0, y: 0, width: m.width, height: m.height, },
+        plan.stored,
+        sample,
+        if m.bits > 16 {
+          4294967295.0
+        } else {
+          65535.0
+        },
+        stored=true,
+        integer=m.sample_format == 1,
+      ),
+    )
+  }
+  let marker = bad.bind(b => b.marker)
+  let values = FixedArray::make(active.width * active.height, 0.0)
+  for y in 0..<active.height {
+    let source = (y + active.y) * plan.raw.width + active.x
+    let dest = y * active.width
+    for x in 0..<active.width {
+      let code = if codes is Some(a) {
+        a[source + x]
+      } else {
+        let stored = self.data[(source + x) * step + sample]
+        if marker is Some(value) &&
+          stored == value.to_double() &&
+          bad is Some(b) {
+          self.repair(x + active.x, y + active.y, b, sample)
+        } else {
+          stored
+        }
+      }
+      let linear = self.linear_code(code)
+      values[dest + x] = ((linear - m.black_level(x, y, sample)) * scale).clamp(
+        min=0.0,
+        max=1.0,
+      )
+    }
+  }
+  if bad is Some(b) && b.marker is None {
+    for i in b.sites.keys() {
+      let x = i % m.width - active.x
+      let y = i / m.width - active.y
+      if x >= 0 && x < active.width && y >= 0 && y < active.height {
+        let code = self.repair(x + active.x, y + active.y, b, sample)
+        let v = self.linear_code(code)
+        values[y * active.width + x] = ((v - m.black_level(x, y, sample)) *
+        scale).clamp(min=0.0, max=1.0)
+      }
+    }
+  }
+  apply_plane(
+    values,
+    active.raster(),
+    plan.linear,
+    sample,
+    1.0,
+    normalized=true,
+  )
+}
+
+///|
+// A non-monotone row footprint or more than one warp cannot reuse a ring
+// of source rows. Reconstruct once in scan order (including AHD), then
+// process each camera plane without retaining every intermediate image.
+fn Reconstruction::corrected(
+  self : Reconstruction,
+  plan : OpcodePlan,
+  meta : Metadata,
+  gains : Array[Double],
+) -> Reconstruction raise DngError {
+  let channels = meta.color_planes
+  let b = plan.sensor
+  let n = b.width * b.height
+  guard n <= 150_000_000 / channels else {
+    raise Unsupported("too many samples for buffered lens correction")
+  }
+  let planes = Array::makei(channels, _ => FixedArray::make(n, 0.0))
+  for y in 0..<b.height {
+    self.prepare(y)
+    for x in 0..<b.width {
+      let i = y * b.width + x
+      if channels > 3 {
+        for c in 0..<channels {
+          planes[c][i] = self.channel(x, y, c)
+        }
+      } else {
+        let (r, g, blue) = self.pixel(x, y)
+        planes[0][i] = r
+        if channels > 1 {
+          planes[1][i] = g
+          planes[2][i] = blue
+        }
+      }
+    }
+  }
+  for c in 0..<channels {
+    planes[c] = apply_plane(
+      planes[c],
+      b,
+      plan.rgb,
+      meta.opcode_plane(c),
+      gains[c],
+    )
+  }
+  Buffered(planes, plan.bounds.width)
+}

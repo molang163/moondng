@@ -28,7 +28,7 @@ test "rectilinear warp uses active coordinates, per-channel curves and unwarped 
     assert_eq(raw.meta.warp_planes, 3)
     assert_eq(raw.meta.lens_optional, optional)
     assert_eq(raw.meta.lens_required, !optional)
-    guard raw.lens.warp is Some(op) else { fail("missing warp") }
+    guard raw.lens.full.rgb[0] is Deform(op, _) else { fail("missing warp") }
     for channel, expected in [2.0, 1.0, 0.5] {
       let { u, v, } = op.position(2, 2, channel)
       assert_eq((u, v), (expected, expected))
@@ -62,7 +62,7 @@ test "only identical radial curves share a filter, preserving the declared plane
     let code = one_opcode(1, warp_payload(scales))
     let raw = decode(container_fixture(extra={ 51022: (7, code) }))
     assert_eq(raw.meta.warp_planes, scales.length())
-    guard raw.lens.warp is Some(op) else { fail("missing warp") }
+    guard raw.lens.full.rgb[0] is Deform(op, _) else { fail("missing warp") }
     let rows = WarpRows::new(op, 6, 6)
     rows.prepare(source, 4, [], [1.0, 1.0, 1.0])
     let (r, g, b) = rows.pixel(4, 4)
@@ -82,9 +82,11 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
   })
   let source = Gray(Mosaic::{ width, height, bayer: BGGR, values, })
   let op = Warp::{
+    kind: 1,
+    reciprocal: false,
+    streaming: true,
     center: { cx: 15.0, cy: 41.0, scale: 1.0 / (15.0 * 15.0 + 41.0 * 41.0), },
     curves: [FixedArray::from_array([0.85, 0.35, 0.0, 0.0])],
-    required: true,
     low: 0.85,
     high: 1.2,
   }
@@ -123,11 +125,14 @@ test "warp rejects impossible sizes and cannot silently omit unsupported require
       is Invalid(_),
     )
   }
-  for
-    payload in [
-      warp_payload([1.0], tangential=0.02),
-      warp_payload([1.0], radial=-0.8),
-    ] {
+  let offset = one_opcode(1, warp_payload([1.0], tangential=0.02))
+  let raw = decode(container_fixture(extra={ 51022: (7, offset) }))
+  assert_eq(raw.meta.warp_planes, 1)
+  guard raw.lens.full.rgb[0] is Deform(op, _) else {
+    fail("missing tangential warp")
+  }
+  assert_false(op.streaming)
+  for payload in [warp_payload([1.0], radial=-0.8)] {
     assert_true(
       container_error(
         container_fixture(extra={ 51022: (7, one_opcode(1, payload)) }),

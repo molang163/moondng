@@ -47,30 +47,36 @@ fn RawImage::recover_green(
   plane : Mosaic,
   gains : Array[Double],
   shot : Array[Double],
+  plan~ : OpcodePlan = self.lens.full,
+  sample~ : Int32 = 0,
 ) -> Unit {
   let p = plane.values
   let w = plane.width
   let meta = self.meta
   let (rr, bb) = plane.green_ratios(gains, shot)
-  fn clipped(i : Int32) -> Bool {
-    self.linear_code(self.data[i]) >= meta.white
+  fn clipped(x : Int32, y : Int32) -> Bool {
+    let (sx, sy) = WarpPoint::{ u: x.to_double(), v: y.to_double(), }.stored_site(
+      meta, plan, sample,
+    )
+    self.linear_code(
+      self.data[(sy * meta.width + sx) * meta.samples_per_pixel + sample],
+    ) >=
+    meta.white_levels[sample]
   }
   for y in 1..<(plane.height - 1) {
     let start = if plane.bayer.channel(1, y) == 1 { 1 } else { 2 }
     let dr = if plane.bayer.channel(start - 1, y) == 0 { 1 } else { w }
     let db = if dr == 1 { w } else { 1 }
-    let row = (y + meta.active.y) * meta.width + meta.active.x
     for x = start; x < w - 1; x = x + 2 {
       let i = y * w + x
       if p[i] < 1.0 - 1.0e-12 {
         continue
       }
-      let site = row + x
-      if !clipped(site) ||
-        clipped(site - 1) ||
-        clipped(site + 1) ||
-        clipped(site - meta.width) ||
-        clipped(site + meta.width) ||
+      if !clipped(x, y) ||
+        clipped(x - 1, y) ||
+        clipped(x + 1, y) ||
+        clipped(x, y - 1) ||
+        clipped(x, y + 1) ||
         p[i - dr].max(p[i + dr]) >= gains[0] * (1.0 - 1.0e-12) ||
         p[i - db].max(p[i + db]) >= gains[2] * (1.0 - 1.0e-12) {
         continue
@@ -100,10 +106,12 @@ fn Mosaic::highlight_green(
   self : Mosaic,
   x : Int32,
   y : Int32,
-  warp : Warp?,
+  ops : Array[Correction],
+  green : Int32,
 ) -> Double {
-  guard warp is Some(op) else { return self.interpolate(x, y).1 }
-  let { u, v, } = op.position(x, y, 1)
+  let { u, v, } = WarpPoint::{ u: x.to_double(), v: y.to_double(), }.backwards(
+    ops, green,
+  )
   let sx = u.clamp(min=0.0, max=(self.width - 1).to_double())
   let sy = v.clamp(min=0.0, max=(self.height - 1).to_double())
   let i = sx.to_int()

@@ -58,6 +58,19 @@ pub struct Sof3Info {
 }
 
 ///|
+/// One opcode header in file order. Version and flags retain all four
+/// big-endian bytes as unsigned integers. The selection fields describe the
+/// normal and lens=false pipelines, including the DNG 1.6 fallback rule.
+#derive(Debug, ToJson)
+pub struct OpcodeInfo {
+  id : UInt32
+  version : UInt32
+  flags : UInt32
+  applied : Bool
+  required_only : Bool
+}
+
+///|
 /// Sensor geometry and camera metadata. black_repeat_dim is [rows, columns].
 /// black is interleaved in row-column-sample order, expanded to 2x2 only
 /// for periods fitting that shape. Empty deltas mean zero. black_max
@@ -127,6 +140,9 @@ pub struct Metadata {
   rgb_gain_map_count : Int32
   vignette_count : Int32
   warp_planes : Int32
+  opcode_lists : Array[Array[OpcodeInfo]]
+  opcode_bounds : Rect?
+  required_bounds : Rect?
   lens_optional : Bool
   lens_required : Bool
   samples_per_pixel : Int32
