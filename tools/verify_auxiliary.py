@@ -19,7 +19,7 @@ import tifffile
 
 from render_reference import srgb_encode
 from verify_icc import curve, profile
-from verify_opcodes import trim
+from verify_opcodes import opcode, trim
 from verify_rgb_tables import mask_weights
 from verify_warp import Warp
 
@@ -295,6 +295,69 @@ def verify_composite(cli, src):
         compare(result, np.repeat(((4 + x) * (10/255))[..., None], 4, axis=2))
 
 
+def write_edge(src, fill, tag=None, cfa=False, soft=False):
+    # Only change what DNG p. 16 declares undefined. No visible pixel
+    # may depend on the values in this area, before or after interpolation.
+    y, x = np.indices((16, 16))
+    defined = (x < 7) & (y < 11)
+    alpha = np.where(defined, 255, 0).astype("u1")
+    if soft:
+        alpha[(x == 6) & defined] = 128
+    matrix = (32405, -15371, -4985, -9693, 18760, 415, 556, -2040, 10572)
+    tags = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
+            (50707, "B", 4, (1, 4, 0, 0), False), (50708, "s", 0, "Transparent edge", False),
+            (50778, "H", 1, 21, False), (50728, "2I", 3, (1, 1)*3, False),
+            (50721, "2i", 9, tuple(n for v in matrix for n in (v, 10000)), False)]
+    if tag:
+        ops = pack(">I", 1) + Warp(1, ((.8, 0, 0, 0, 0, 0),), (.5, .5), optional=True).encode()
+        tags.append((tag, 7, len(ops), ops, False))
+    codes = np.where(defined, 32768, fill).astype("u2")
+    if cfa:
+        # The nearest same-phase sites to the right and below the defect
+        # are undefined. The repair must only use the visible neighbors.
+        if tag is None:
+            codes[10, 6] = 777
+            repair = pack(">I", 1) + opcode(4, pack(">II", 777, 0))
+            tags.append((51008, 7, len(repair), repair, False))
+        tags.extend([(33421, "H", 2, (2, 2), False), (33422, "B", 4, (0, 1, 1, 2), False)])
+    else:
+        codes = np.repeat(codes[..., None], 3, axis=-1)
+    with tifffile.TiffWriter(src) as tif:
+        tif.write(codes, photometric="minisblack" if cfa else "rgb", metadata=None,
+                  subifds=1, extratags=tags)
+        tif.write(alpha, photometric="minisblack", metadata=None, extratags=[(254, "I", 1, 4, False)])
+    with tifffile.TiffFile(src, mode="r+") as tif:
+        root = tif.pages[0]
+        root.tags[262].overwrite(32803 if cfa else 34892)
+        root.pages[0].tags[262].overwrite(4)
+    return alpha/255
+
+
+def verify_edges(cli, src, folder):
+    for tag, algorithm in [(t, None) for t in (51008, 51009, 51022)] + [
+            (None, a) for a in ("bilinear", "malvar", "ahd")] + [(51022, "malvar")]:
+        args = ["--stage", "demosaic", "--bits", 16, "--tone", "linear", "--mask", 0]
+        if algorithm:
+            args += ["--algorithm", algorithm]
+        for fill in (0, 65535):
+            alpha = write_edge(src, fill, tag, bool(algorithm), soft=bool(tag))
+            if tag:
+                # WarpRectilinear is an affine shrink about the center in this fixture.
+                src_at = 7.5 + .8*(np.arange(16)-7.5)
+                for axis in (0, 1):
+                    alpha = np.apply_along_axis(lambda row: np.interp(src_at, np.arange(16), row),
+                                                axis, alpha)
+            rgba = output(cli, src, "develop", *args)
+            compare(rgba[..., 3:], alpha[..., None])
+            visible = rgba[alpha > 0, :3]
+            np.testing.assert_array_equal(visible, np.full_like(visible, 32768))
+            black = output(cli, src, "develop", *args, "--background", "black")
+            compare(black, alpha*32768/65535)
+        if folder and tag == 51022:
+            shutil.copyfile(src, folder / ("edge-cfa.dng" if algorithm else "edge-linear.dng"))
+    print("Transparent edges independent of hidden samples for all three lists and Bayer algorithms")
+
+
 def verify_errors(cli, src):
     write_auxiliary(src)
     for opts in [("extract", 9), ("extract", 0, "--align"), ("develop", "--image", 0),
@@ -349,6 +412,7 @@ def main():
             if args.output:
                 shutil.copyfile(src, args.output / ("gain-icc.dng" if gray else "gain-hue.dng"))
         print("RawToPreviewGain restored before HueSatMap and both ICC profiles")
+        verify_edges(args.cli, src, args.output)
         verify_errors(args.cli, src)
         print("96 mask composites, resize, trim, warp and invalid inputs passed")
 

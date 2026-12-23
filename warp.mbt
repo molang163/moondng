@@ -376,6 +376,8 @@ priv struct WarpRows {
   op : Warp
   shared : Bool
   channels : Int32
+  stride : Int32
+  opacity : Opacity?
   width : Int32
   height : Int32
   rows : FixedArray[FixedArray[Double]]
@@ -388,18 +390,21 @@ fn WarpRows::new(
   w : Int32,
   h : Int32,
   channels~ : Int32 = 3,
+  opacity? : Opacity,
 ) -> WarpRows raise DngError {
   let cy = op.center.cy
   let span = (op.high - op.low) * cy.max((h - 1).to_double() - cy)
   let n = (span.to_int() + 7).min(h)
-  guard n <= 36_000_000 / channels / w else {
+  let stride = if opacity is Some(_) { channels + 1 } else { channels }
+  guard n <= 36_000_000 / stride / w else {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
-  let rows = FixedArray::makei(n, _ => FixedArray::make(channels * w, 0.0))
+  let rows = FixedArray::makei(n, _ => FixedArray::make(stride * w, 0.0))
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
-  { op, shared, channels, width: w, height: h, rows, next: 0, }
+  let opacity = opacity.map(a => { ..a, sensor: true, })
+  { op, shared, channels, stride, opacity, width: w, height: h, rows, next: 0, }
 }
 
 ///|
@@ -422,9 +427,10 @@ fn WarpRows::prepare(
     source.prepare(row)
     let dst = self.rows[row % self.rows.length()]
     for x in 0..<self.width {
+      let i = x * self.stride
       if self.channels > 3 {
         for c in 0..<self.channels {
-          dst[x * self.channels + c] = correct_channel(
+          dst[i + c] = correct_channel(
             before,
             x,
             row,
@@ -435,17 +441,24 @@ fn WarpRows::prepare(
             source.channel(x, row, c),
           )
         }
-        continue
-      }
-      let (r, g, b) = source.pixel(x, row)
-      let (r, g, b) = if !before.is_empty() {
-        correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
       } else {
-        (r, g, b)
+        let (r, g, b) = source.pixel(x, row)
+        let (r, g, b) = if !before.is_empty() {
+          correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
+        } else {
+          (r, g, b)
+        }
+        dst[i] = r
+        dst[i + 1] = g
+        dst[i + 2] = b
       }
-      dst[3 * x] = r
-      dst[3 * x + 1] = g
-      dst[3 * x + 2] = b
+      if self.opacity is Some(a) {
+        let weight = a.at(x, row)
+        for c in 0..<self.channels {
+          dst[i + c] *= weight
+        }
+        dst[i + self.channels] = weight
+      }
     }
   }
   self.next = end
@@ -485,7 +498,7 @@ fn WarpRows::filter(
   c : Int32,
 ) -> WarpFilter {
   let b : Rect = { x: 0, y: 0, width: self.width, height: self.height, }
-  self.op.position(x, y, c).filter(b, self.channels, self.rows.length())
+  self.op.position(x, y, c).filter(b, self.stride, self.rows.length())
 }
 
 ///|
@@ -547,6 +560,16 @@ fn WarpFilter::line(
 
 ///|
 fn WarpRows::sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
+  let v = self.raw_sample(f, c)
+  if self.opacity is Some(_) {
+    unpremultiply(v, self.raw_sample(f, self.channels))
+  } else {
+    v
+  }
+}
+
+///|
+fn WarpRows::raw_sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
   cubic(
     f.line(self.rows[f.y0], c),
     f.line(self.rows[f.y1], c),

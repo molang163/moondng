@@ -18,6 +18,7 @@ fn LinearSource::new(
   raw : RawImage,
   gains : Array[Double],
   lens : Bool,
+  opacity? : Opacity,
 ) -> LinearSource raise DngError {
   let scales = FixedArray::makei(raw.meta.samples_per_pixel, c => {
     1.0 / (raw.meta.white_levels[c] - raw.meta.black_max[c])
@@ -29,7 +30,7 @@ fn LinearSource::new(
   let ops = if !plan.stored.is_empty() ||
     plan.linear.any(op => op is (Deform(_, _) | Trim(_))) {
     for c in 0..<raw.meta.samples_per_pixel {
-      planes.push(raw.normalized(plan, c))
+      planes.push(raw.normalized(plan, c, opacity?))
     }
     []
   } else {

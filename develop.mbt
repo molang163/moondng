@@ -832,9 +832,14 @@ fn RawImage::render(
       )
     }
     if meta.bayer == NoCFA {
-      (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+      (
+        Reconstruction::FullColor(
+          LinearSource::new(self, gains, lens, opacity?),
+        ),
+        None,
+      )
     } else {
-      let plane = self.mosaic(gains, lens, sample)
+      let plane = self.mosaic(gains, lens, sample, opacity?)
       if stage == Sensor {
         (Reconstruction::Gray(plane), None)
       } else {
@@ -847,7 +852,7 @@ fn RawImage::render(
       }
     }
   } else {
-    let plane = self.mosaic(gains, lens, sample)
+    let plane = self.mosaic(gains, lens, sample, opacity?)
     let recovered = if highlights && stage == SRGB {
       let shot = if (temperature is None && tint == 0.0 && !single) ||
         (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
@@ -855,7 +860,7 @@ fn RawImage::render(
       } else {
         color_transform(meta.camera).gains
       }
-      self.recover_green(plane, gains, shot, plan~, sample~)
+      self.recover_green(plane, gains, shot, plan~, sample~, opacity?)
       Some(plane)
     } else {
       None
@@ -872,7 +877,7 @@ fn RawImage::render(
   let before = []
   let after = []
   let source = if buffered {
-    source.corrected(plan, meta, gains)
+    source.corrected(plan, meta, gains, opacity?)
   } else {
     let has_warp = ops.any(op => op is Deform(_, _))
     for op in ops {
@@ -894,6 +899,7 @@ fn RawImage::render(
         plan.sensor.width,
         plan.sensor.height,
         channels=meta.color_planes.max(3),
+        opacity?,
       ),
     )
   } else {

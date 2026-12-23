@@ -49,6 +49,7 @@ fn RawImage::recover_green(
   shot : Array[Double],
   plan~ : OpcodePlan = self.lens.full,
   sample~ : Int32 = 0,
+  opacity? : Opacity,
 ) -> Unit {
   let p = plane.values
   let w = plane.width
@@ -58,6 +59,9 @@ fn RawImage::recover_green(
     let (sx, sy) = WarpPoint::{ u: x.to_double(), v: y.to_double(), }.stored_site(
       meta, plan, sample,
     )
+    if opacity is Some(a) && a.plane.data[sy * meta.width + sx] == 0.0 {
+      return true
+    }
     self.linear_code(
       self.data[(sy * meta.width + sx) * meta.samples_per_pixel + sample],
     ) >=
