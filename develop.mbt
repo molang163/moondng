@@ -813,6 +813,17 @@ fn RawImage::render(
       ),
     )
   }
+  // RawToPreviewGain scales the stored preview samples (DNG p. 67).
+  // Restore camera values before ICC, value-dependent HSV tables and the
+  // edit cache. Keep the sensor and intermediate views in their own units.
+  let preview_gain = if stage == SRGB {
+    self.chosen().preview_gain
+  } else {
+    1.0
+  }
+  guard preview_gain >= 1.0 / 4294967296.0 && preview_gain <= 4294967296.0 else {
+    raise Invalid("RawToPreviewGain exceeds the rendering range of ±32 stops")
+  }
   let gains = output.gains
   let (source, recovered) = if !meta.bayer.is_bayer() {
     guard algorithm == Bilinear && !highlights else {
@@ -947,6 +958,11 @@ fn RawImage::render(
       }
       if selection is Some(plane) {
         a = plane.weight(u, v)
+      }
+      if preview_gain != 1.0 {
+        for c in 0..<values.length() {
+          values[c] /= preview_gain
+        }
       }
       if preview is Some(p) {
         p.add(x, y, values)

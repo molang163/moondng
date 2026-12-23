@@ -18,6 +18,7 @@ import numpy as np
 import tifffile
 
 from render_reference import srgb_encode
+from verify_icc import curve, profile
 from verify_opcodes import trim
 from verify_rgb_tables import mask_weights
 from verify_warp import Warp
@@ -182,6 +183,47 @@ def compare(actual, expected, bits=16):
         raise AssertionError(f"error {err[at]} at {at}, got {actual[at]}, expected {expected[at]}")
 
 
+def verify_preview_gain(cli, src, gray):
+    # A camera preview stores *twice* the scene codes, without clipping.
+    # Correcting after a nonlinear transform gives a different hue or luminance.
+    tags = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
+            (50707, "B", 4, (1, 4, 0, 0), False), (50708, "s", 0, "Preview gain", False)]
+    if gray:
+        photo, raw = "minisblack", np.full((16, 16), 16384, dtype="u2")
+        icc = profile(2, b"GRAY", b"XYZ ", {b"kTRC": curve(512)})
+        tags.extend((t, 7, len(icc), icc, False) for t in (50831, 50833))
+        options = [("--icc", name) for name in ("off", "as-shot", "current")]
+    else:
+        photo, raw = "rgb", np.full((16, 16, 3), (22000, 7600, 4000), dtype="u2")
+        matrix = (32405, -15371, -4985, -9693, 18760, 415, 556, -2040, 10572)
+        tags.extend([(50778, "H", 1, 21, False), (50728, "2I", 3, (1, 1)*3, False),
+                     (50721, "2i", 9, tuple(n for v in matrix for n in (v, 10000)), False),
+                     (50937, "I", 3, (1, 2, 2), False),
+                     (50938, "f", 12, (0., 1., 1.)*3 + (60., 1., 1.), False)])
+        options = [(), ("--hue-sat", "off")]
+    reduced = raw[::2, ::2]*2
+    with tifffile.TiffWriter(src, bigtiff=gray) as tif:
+        tif.write(raw, photometric=photo, metadata=None, subifds=1, extratags=tags)
+        tif.write(reduced, photometric=photo, metadata=None, subfiletype=1,
+                  extratags=[(51112, "d", 1, 2., False)])
+    with tifffile.TiffFile(src, mode="r+") as tif:
+        root = tif.pages[0]
+        for page in (root, root.pages[0]):
+            page.tags[262].overwrite(34892)
+    if output(cli, src, "extract", "preview", suffix="raw") != reduced.astype("<u2").tobytes():
+        raise AssertionError("preview gain changed the stored samples")
+    for flags in options:
+        args = ("--tone", "linear", "--bits", 16, *flags)
+        main = output(cli, src, "develop", *args)[::2, ::2]
+        preview = output(cli, src, "develop", "--image", 0, *args)
+        if not np.array_equal(main, preview):
+            raise AssertionError(("preview gain", flags, main[0, 0], preview[0, 0]))
+        if gray:
+            compare(preview, (raw[::2, ::2]/65535)**(1 if flags[-1] == "off" else 2))
+    np.testing.assert_array_equal(output(cli, src, "extract", "preview"),
+                                  output(cli, src, "develop")[::2, ::2])
+
+
 def verify_file(cli, src, images):
     meta = json.loads(subprocess.check_output([*cli, "info", src]))
     layers = meta["auxiliary"]
@@ -302,6 +344,11 @@ def main():
         verify_composite(args.cli, src)
         if args.output:
             shutil.copyfile(src, args.output / "aux-warp.dng")
+        for gray in (False, True):
+            verify_preview_gain(args.cli, src, gray)
+            if args.output:
+                shutil.copyfile(src, args.output / ("gain-icc.dng" if gray else "gain-hue.dng"))
+        print("RawToPreviewGain restored before HueSatMap and both ICC profiles")
         verify_errors(args.cli, src)
         print("96 mask composites, resize, trim, warp and invalid inputs passed")
 
