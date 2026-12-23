@@ -205,8 +205,9 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
         points = rects = 0
         marker = None
         for op, flags, payload in opcodes(tags, 51008):
-            if op in (4, 5):
+            if op in (3, 4, 5):
                 lens_flags.append(flags)
+            if op in (4, 5):
                 if op == 4:
                     marker = int.from_bytes(payload[:4], 'big')
                 else:
