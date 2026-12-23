@@ -25,7 +25,8 @@ let help =
   #|  --algorithm NAME  bilinear (default), malvar or ahd
   #|  --tone NAME     natural (default), clip or linear
   #|
-  #|info writes JSON. raw writes uncropped little-endian uint16 codes.
+  #|info writes JSON. raw writes uncropped little-endian samples, using
+  #|uint16 for 8-16 bit unsigned, uint32 for 17-32 bit unsigned, float32 for floats.
   #|LinearRaw exports interleaved RGB. Sensor and demosaic show unbalanced RGB.
   #|For lossy JPEG, raw exports reconstructed RGB (0–255) before OpcodeList2.
   #|Malvar, AHD and green highlight recovery require Bayer data.

@@ -194,6 +194,8 @@ test "reject malformed directories, strips, levels and geometry" {
       { 273: (4, [-1, 640]) },
       { 273: (4, [663, 640]) },
       { 279: (3, [36, 23]) },
+      { 258: (3, [17]) }, // packed rows do not fit the old byte counts
+      { 339: (3, [3]) }, // default floating white is below these black levels
       { 278: (4, [0]) },
       { 322: (4, [2]) },
       { 259: (3, [7]), 279: (4, [0, 24]) },
@@ -214,9 +216,9 @@ test "reject unsupported image layouts and excessive dimensions" {
       { 256: (4, [100_001]) },
       { 256: (4, [100_000]), 257: (4, [100_000]) },
       { 258: (3, [7]) },
-      { 258: (3, [17]) },
+      { 258: (3, [33]) },
       { 266: (3, [2]) },
-      { 339: (3, [3]) },
+      { 339: (3, [2]) },
       { 50710: (1, [2, 1, 0]) },
       { 50711: (3, [2]) },
       { 33422: (1, [0, 0, 1, 2]) },

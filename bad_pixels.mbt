@@ -19,11 +19,11 @@ fn RawImage::repair(
   x : Int32,
   y : Int32,
   bad : BadPixels,
-) -> UInt16 raise DngError {
+) -> Double raise DngError {
   let w = self.meta.width
   let h = self.meta.height
   for radius = 2; radius <= 8; radius = radius + 2 {
-    let mut sum = 0
+    let mut sum = 0.0
     let mut count = 0
     for dy = -radius; dy <= radius; dy = dy + 2 {
       let row = y + dy
@@ -36,9 +36,9 @@ fn RawImage::repair(
           continue
         }
         let i = row * w + col
-        let v = self.samples[i].to_int()
+        let v = self.data[i]
         let usable = match bad.marker {
-          Some(marker) => v != marker
+          Some(marker) => v != marker.to_double()
           None => !bad.sites.contains(i)
         }
         if usable {
@@ -48,13 +48,14 @@ fn RawImage::repair(
       }
     }
     if count > 0 {
-      return ((sum + count / 2) / count).to_uint16()
+      let mean = sum / count.to_double()
+      return if self.meta.sample_format == 3 { mean } else { mean.round() }
     }
   }
   if bad.required {
     raise Unsupported("no valid same-phase neighbor for bad pixel")
   }
-  self.samples[y * w + x]
+  self.data[y * w + x]
 }
 
 ///|

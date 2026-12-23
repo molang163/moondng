@@ -103,6 +103,7 @@ pub struct Metadata {
   big_tiff : Bool
   ifd_offset : Int32
   bits : Int32
+  sample_format : Int32
   compression : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32
@@ -160,6 +161,7 @@ pub(all) struct Profile {
 
 pub struct RawImage {
   meta : Metadata
+  data : SampleData
   samples : FixedArray[UInt16]
   sof3_overrange : Int32
   // private fields
@@ -169,6 +171,7 @@ pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, lens? : Bool) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
+pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {
@@ -179,6 +182,15 @@ pub(all) struct Rect {
 }
 pub fn Rect::layout(Self, Int32) -> Layout?
 pub fn Rect::sensor_position(Self, Int32, Int32, Int32) -> (Int32, Int32)?
+
+pub enum SampleData {
+  U16(FixedArray[UInt16])
+  U32(FixedArray[UInt32])
+  F32(FixedArray[Float])
+}
+#alias("_[_]")
+pub fn SampleData::at(Self, Int32) -> Double
+pub fn SampleData::length(Self) -> Int32
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct Sof3Info {

@@ -68,6 +68,7 @@ pub struct Sof3Info {
 /// first_sof3 is present only for lossless JPEG. polynomial_count
 /// counts MapPolynomial operations in OpcodeList2.
 /// jxl_bits is the JPEG XL codestream precision, which can exceed bits.
+/// sample_format is TIFF SampleFormat (1 unsigned, 3 floating point).
 /// jxl_distance, jxl_effort and jxl_decode_speed are optional encoder hints.
 /// Missing distance does not establish whether compression was lossless.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
@@ -86,6 +87,7 @@ pub struct Metadata {
   big_tiff : Bool
   ifd_offset : Int32
   bits : Int32
+  sample_format : Int32
   compression : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32

@@ -9,6 +9,8 @@
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
+  data : SampleData
+  // Compatibility view of U16 data. Empty for U32 and F32.
   samples : Samples
   // Positive over-precision LinearRaw codes, including coded tile padding.
   sof3_overrange : Int32
@@ -21,13 +23,39 @@ pub struct RawImage {
 ///|
 /// Read one decoded code in uncropped coordinates, including masked margins.
 /// Plane 0 is the only plane of a Bayer mosaic. LinearRaw planes 0..2 are RGB.
-/// Returns None for a coordinate or plane outside this image.
+/// Returns None for a coordinate or plane outside this image or for
+/// wide/float storage. Use value_at for all input formats.
 pub fn RawImage::sample_at(
   self : RawImage,
   x : Int32,
   y : Int32,
   plane~ : Int32 = 0,
 ) -> UInt16? {
+  guard self.data is U16(a) else { return None }
+  guard self.sample_index(x, y, plane) is Some(i) else { return None }
+  Some(a[i])
+}
+
+///|
+/// Read an unscaled sample as Double at an uncropped sensor coordinate.
+/// Outside the image or its channel range this returns None.
+pub fn RawImage::value_at(
+  self : RawImage,
+  x : Int32,
+  y : Int32,
+  plane~ : Int32 = 0,
+) -> Double? {
+  guard self.sample_index(x, y, plane) is Some(i) else { return None }
+  Some(self.data[i])
+}
+
+///|
+fn RawImage::sample_index(
+  self : RawImage,
+  x : Int32,
+  y : Int32,
+  plane : Int32,
+) -> Int32? {
   let m = self.meta
   guard x >= 0 &&
     x < m.width &&
@@ -37,7 +65,7 @@ pub fn RawImage::sample_at(
     plane < m.samples_per_pixel else {
     return None
   }
-  Some(self.samples[(y * m.width + x) * m.samples_per_pixel + plane])
+  Some((y * m.width + x) * m.samples_per_pixel + plane)
 }
 
 ///|
@@ -89,16 +117,20 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// Decode integer Bayer or RGB LinearRaw strips or tiles. Lossy JPEG
+/// Decode Bayer or RGB LinearRaw strips or tiles at their stored precision. Lossy JPEG
 /// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
   let parsed = parse_dng(data)
   let rgb_overrange = Ref(0)
-  let samples = parsed.unpack(data, rgb_overrange)
+  let pixels = parsed.unpack(data, rgb_overrange)
   {
     meta: parsed.meta,
-    samples,
+    data: pixels,
+    samples: match pixels {
+      U16(a) => a
+      _ => make_samples(0)
+    },
     sof3_overrange: rgb_overrange.val,
     lens: parsed.lens,
     hue_sat: parsed.hue_sat,
@@ -127,133 +159,195 @@ fn field_order(length : Int32, factor : Int32) -> FixedArray[Int32] {
 }
 
 ///|
+fn Tiff::read_rows(
+  self : Tiff,
+  start : Int32,
+  bits : Int32,
+  stride : Int32,
+  output : SampleData,
+  first : Int32,
+  pitch : Int32,
+  samples : Int32,
+  rows : Int32,
+) -> Unit raise DngError {
+  for y in 0..<rows {
+    let pos = start + y * stride
+    let dest = first + y * pitch
+    match output {
+      U16(a) => self.unpack_row(pos, bits, a, dest, samples)
+      U32(a) => self.unpack_unsigned(pos, bits, a, dest, samples)
+      F32(a) => {
+        let step = bits / 8
+        for x in 0..<samples {
+          a[dest + x] = expand_float(
+            self.float_code(pos + x * step, bits),
+            bits,
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+fn Parsed::read_block(
+  self : Parsed,
+  file : Tiff,
+  i : Int32,
+  rows : Int32,
+  planes : Int32,
+  rgb_overrange : Ref[Int32],
+) -> SampleData raise DngError {
+  let meta = self.meta
+  let layout = self.layout
+  let offset = layout.offsets[i]
+  let count = layout.counts[i]
+  let w = layout.width
+  match meta.compression {
+    1 => {
+      let block = SampleData::make(meta, w * rows * planes)
+      file.read_rows(
+        offset,
+        meta.bits,
+        layout.row_bytes(meta.bits, planes),
+        block,
+        0,
+        w * planes,
+        w * planes,
+        rows,
+      )
+      block
+    }
+    52546 =>
+      U16(
+        decode_jxl(file.data[offset:offset + count], w, rows, meta.bits, planes),
+      )
+    34892 => U16(decode_dct(file.data, offset, count, w, rows))
+    _ =>
+      U16(
+        decode_sof3(
+          file.data,
+          offset,
+          count,
+          w,
+          rows,
+          meta.bits,
+          self.legacy,
+          planes~,
+          rgb_overrange~,
+        ),
+      )
+  }
+}
+
+///|
 fn Parsed::unpack(
   parsed : Parsed,
   data : Bytes,
   rgb_overrange : Ref[Int32],
-) -> Samples raise DngError {
+) -> SampleData raise DngError {
   let meta = parsed.meta
   let layout = parsed.layout
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
-  fn decompress(i : Int32) -> Samples raise DngError {
-    if meta.compression == 52546 {
-      let start = layout.offsets[i]
-      return decode_jxl(
-        data[start:start + layout.counts[i]],
-        layout.width,
-        layout.stored_rows(i, meta.height),
-        meta.bits,
-        planes,
-      )
-    }
-    if meta.compression == 34892 {
-      return decode_dct(
-        data,
-        layout.offsets[i],
-        layout.counts[i],
-        layout.width,
-        layout.stored_rows(i, meta.height),
-      )
-    }
-    decode_sof3(
-      data,
-      layout.offsets[i],
-      layout.counts[i],
-      layout.width,
-      layout.stored_rows(i, meta.height),
-      meta.bits,
-      parsed.legacy,
-      planes~,
-      rgb_overrange~,
-    )
-  }
-  // A single full strip or unpadded tile is already in raster order.
-  // Reuse it directly, especially for multi-channel phone captures.
-  if meta.compression != 1 &&
-    meta.row_interleave_factor == 1 &&
-    meta.column_interleave_factor == 1 &&
-    layout.width == meta.width &&
-    layout.height == meta.height {
-    return decompress(0)
-  }
-  let stride = layout.row_bytes(meta.bits, planes)
-  let samples = make_samples(meta.width * meta.height * planes)
   let rows = field_order(meta.height, meta.row_interleave_factor)
   let columns = field_order(meta.width, meta.column_interleave_factor)
-  let scratch = make_samples(
-    if meta.compression == 1 && columns.length() > 0 {
-      layout.width.min(meta.width) * planes
-    } else {
-      0
-    },
-  )
+  let contiguous = rows.length() == 0 && columns.length() == 0
+  if contiguous && layout.width == meta.width && layout.height == meta.height {
+    return parsed.read_block(file, 0, meta.height, planes, rgb_overrange)
+  }
+  let stride = layout.row_bytes(meta.bits, planes)
+  let pitch = meta.width * planes
+  let pixels = SampleData::make(meta, pitch * meta.height)
   for i, offset in layout.offsets {
     let x = i % layout.across * layout.width
     let y = i / layout.across * layout.height
     let width = layout.width.min(meta.width - x)
     let height = layout.height.min(meta.height - y)
-    let block = if meta.compression == 1 { scratch } else { decompress(i) }
+    if contiguous && meta.compression == 1 {
+      file.read_rows(
+        offset,
+        meta.bits,
+        stride,
+        pixels,
+        y * pitch + x * planes,
+        pitch,
+        width * planes,
+        height,
+      )
+      continue
+    }
+    let block = parsed.read_block(
+      file,
+      i,
+      layout.stored_rows(i, meta.height),
+      planes,
+      rgb_overrange,
+    )
     for row in 0..<height {
       let dest_y = if rows.length() == 0 { y + row } else { rows[y + row] }
-      let dest = dest_y * meta.width * planes
+      let dest = dest_y * pitch
+      let src = row * layout.width * planes
       if columns.length() == 0 {
-        if meta.compression == 1 {
-          file.unpack_row(
-            offset + row * stride,
-            meta.bits,
-            samples,
-            dest + x * planes,
-            width * planes,
-          )
-        } else {
-          block.blit_to(
-            samples,
-            src_offset=row * layout.width * planes,
-            dst_offset=dest + x * planes,
-            len=width * planes,
-          )
-        }
-        continue
-      }
-      let start = if meta.compression == 1 {
-        file.unpack_row(
-          offset + row * stride,
-          meta.bits,
-          block,
-          0,
-          width * planes,
-        )
-        0
+        block.copy_to(pixels, src, dest + x * planes, width * planes)
       } else {
-        row * layout.width * planes
-      }
-      for col in 0..<width {
-        let target = dest + columns[x + col] * planes
-        for c in 0..<planes {
-          samples[target + c] = block[start + col * planes + c]
+        for col in 0..<width {
+          block.copy_to(
+            pixels,
+            src + col * planes,
+            dest + columns[x + col] * planes,
+            planes,
+          )
         }
       }
     }
   }
-  samples
+  pixels
 }
 
 ///|
-/// Headerless little-endian uint16, in raster order, regardless of input endian.
-/// Set linearized=true to expand a LinearizationTable without subtracting
-/// black, cropping, or applying any gain or polynomial correction.
+// DNG 1.7.1 p. 99: out-of-table stored codes use the last entry.
+// Bound the index in Double before narrowing an unsigned 32-bit sample.
+fn RawImage::linear_code(self : RawImage, v : Double) -> Double {
+  if self.table.length() == 0 {
+    v
+  } else {
+    self.table[v.min((self.table.length() - 1).to_double()).to_int()].to_double()
+  }
+}
+
+///|
+/// Headerless little-endian uint16 (8–16-bit integer input), uint32
+/// (17–32-bit integer input), or binary32 (all floating input), in raster
+/// order. linearized=true expands a nonempty lookup table to uint16
+/// without subtracting black, cropping, or applying any corrections.
 pub fn RawImage::to_le_bytes(
   self : RawImage,
   linearized~ : Bool = false,
 ) -> Bytes {
-  let last = self.table.length() - 1
-  if !linearized || last < 0 {
-    return stored_bytes(self.samples)
+  let n = self.data.length()
+  if linearized && self.table.length() > 0 {
+    let out = @buffer.Buffer(capacity=n * 2)
+    for i in 0..<n {
+      out.write_uint16_le(self.linear_code(self.data[i]).to_int().to_uint16())
+    }
+    return out.to_bytes()
   }
-  let out = @buffer.Buffer(capacity=self.samples.length() * 2)
-  for sample in self.samples {
-    out.write_uint16_le(self.table[sample.to_int().min(last)])
+  match self.data {
+    U16(samples) => stored_bytes(samples)
+    U32(a) => {
+      let out = @buffer.Buffer(capacity=n * 4)
+      for v in a {
+        out.write_uint_le(v)
+      }
+      out.to_bytes()
+    }
+    F32(a) => {
+      let out = @buffer.Buffer(capacity=n * 4)
+      for v in a {
+        out.write_float_le(v)
+      }
+      out.to_bytes()
+    }
   }
-  out.to_bytes()
 }

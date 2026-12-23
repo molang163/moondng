@@ -35,15 +35,9 @@ fn LinearSource::sample(
   site : Int32,
   c : Int32,
 ) -> Double {
-  let code = self.raw.samples[i + c]
-  let table = self.raw.table
-  let value = if table.length() == 0 {
-    code
-  } else {
-    table[code.to_int().min(table.length() - 1)]
-  }
+  let value = self.raw.linear_code(self.raw.data[i + c])
   let black = self.raw.meta.black[site + c]
-  ((value.to_double() - black) * self.scales[c]).clamp(min=0.0, max=1.0)
+  ((value - black) * self.scales[c]).clamp(min=0.0, max=1.0)
 }
 
 ///|

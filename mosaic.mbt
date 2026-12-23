@@ -49,12 +49,10 @@ pub fn RawImage::linearize(
   let factors = FixedArray::makei(4, i => gains[bayer.channel(i % 2, i / 2)])
   let bad = self.lens.bad
   let marker = if bad is Some(b) && (lens || b.required) {
-    b.marker.unwrap_or(-1)
+    b.marker
   } else {
-    -1
+    None
   }
-  let table = self.table
-  let last = table.length() - 1
   let ops = self.lens.linear
   let correct = ops.any(op => op.required() || lens)
   let values = FixedArray::make(width * height, 0.0)
@@ -64,17 +62,16 @@ pub fn RawImage::linearize(
     let row = (y & 1) * 2
     for x in 0..<width {
       let site = row + (x & 1)
-      let stored = self.samples[source + x]
-      let code = if stored.to_int() == marker && bad is Some(b) {
+      let stored = self.data[source + x]
+      let code = if marker is Some(value) &&
+        stored == value.to_double() &&
+        bad is Some(b) {
         self.repair(x + area.x, y + area.y, b)
       } else {
         stored
       }
-      let sample = if last < 0 { code } else { table[code.to_int().min(last)] }
-      let v = ((sample.to_double() - black[site]) * scale).clamp(
-        min=0.0,
-        max=1.0,
-      )
+      let sample = self.linear_code(code)
+      let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
       values[dest + x] = if correct { v } else { v * factors[site] }
     }
   }
@@ -87,15 +84,8 @@ pub fn RawImage::linearize(
       if x >= 0 && x < width && y >= 0 && y < height {
         let code = self.repair(x + area.x, y + area.y, b)
         let site = (y & 1) * 2 + (x & 1)
-        let sample = if last < 0 {
-          code
-        } else {
-          table[code.to_int().min(last)]
-        }
-        let v = ((sample.to_double() - black[site]) * scale).clamp(
-          min=0.0,
-          max=1.0,
-        )
+        let sample = self.linear_code(code)
+        let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
         values[y * width + x] = if correct { v } else { v * factors[site] }
       }
     }

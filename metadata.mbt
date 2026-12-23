@@ -53,6 +53,7 @@ fn Ifd::levels(
   self : Ifd,
   bits : Int32,
   planes : Int32,
+  sample_format : Int32,
 ) -> (Array[Double], Array[Double]) raise DngError {
   if self.entries.contains(50715) || self.entries.contains(50716) {
     raise Unsupported("per-column or per-row black level deltas")
@@ -74,15 +75,17 @@ fn Ifd::levels(
     [3, 4, 5],
     default=Array::make(rows * cols * planes, 0.0),
   )
+  let max_code = (0xffff_ffffU >> (32 - bits)).to_double()
   let white = self.numbers(
     50717,
     planes,
     [3, 4],
-    default=Array::make(planes, ((1 << bits) - 1).to_double()),
+    default=Array::make(planes, if sample_format == 3 { 1.0 } else { max_code }),
   )
   for i, v in base {
-    guard white[i % planes] <= 65535.0 && v < white[i % planes] else {
-      raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
+    let w = white[i % planes]
+    guard v < w && (sample_format == 3 || w <= max_code.max(65535.0)) else {
+      raise Invalid("invalid WhiteLevel or BlackLevel")
     }
   }
   let black = Array::makei(4 * planes, i => {
@@ -420,12 +423,33 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   guard compression != 34892 || bits == 8 else {
     raise Unsupported("lossy JPEG requires 8-bit LinearRaw")
   }
-  guard bits >= 8 && bits <= 16 else {
-    raise Unsupported("BitsPerSample \{bits}, expected 8 to 16")
+  let formats = if raw.entries.contains(339) {
+    raw.ints(339, planes)
+  } else {
+    Array::make(planes, 1)
   }
-  guard !raw.entries.contains(339) ||
-    raw.ints(339, planes).all(kind => kind == 1) else {
-    raise Unsupported("expected unsigned integer samples")
+  let sample_format = formats[0]
+  guard formats.all(v => v == sample_format) else {
+    raise Unsupported("mixed SampleFormat values")
+  }
+  match sample_format {
+    1 => {
+      guard bits >= 8 && bits <= 32 else {
+        raise Unsupported("BitsPerSample \{bits}, expected 8 to 32")
+      }
+      guard bits <= 16 || compression == 1 else {
+        raise Unsupported("JPEG integer samples must fit in 16 bits")
+      }
+    }
+    3 => {
+      guard bits == 16 || bits == 24 || bits == 32 else {
+        raise Unsupported("floating-point samples require 16, 24 or 32 bits")
+      }
+      guard compression == 1 else {
+        raise Unsupported("floating-point compression \{compression}")
+      }
+    }
+    _ => raise Unsupported("SampleFormat \{sample_format}")
   }
   guard raw.scalar(266, default=1) == 1 &&
     raw.scalar(317, default=1) == 1 &&
@@ -452,9 +476,12 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raise Invalid("invalid Orientation")
   }
   let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
-  let (black, white_levels) = raw.levels(bits, planes)
+  let (black, white_levels) = raw.levels(bits, planes, sample_format)
   let (active, crop) = raw.geometry(width, height)
   let table = raw.linearization()
+  guard sample_format != 3 || table.length() == 0 else {
+    raise Unsupported("LinearizationTable requires integer indices")
+  }
   let lens = raw.lens(active, width, height, planes~)
   let hue_sat = root.hue_sat_maps()
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
@@ -503,6 +530,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     big_tiff: raw.big,
     ifd_offset: raw.offset,
     bits,
+    sample_format,
     compression,
     row_interleave_factor,
     column_interleave_factor,

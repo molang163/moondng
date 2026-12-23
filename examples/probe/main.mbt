@@ -8,11 +8,11 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   let photo = @dng.decode(data)
   let meta = photo.meta
   guard photo.source_position(0, 0) is Some((x, y)) else { return }
-  guard photo.sample_at(x, y) is Some(value) else { return }
+  guard photo.value_at(x, y) is Some(value) else { return }
   println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
   if meta.bayer == NoCFA {
-    guard photo.sample_at(x, y, plane=1) is Some(g) &&
-      photo.sample_at(x, y, plane=2) is Some(b) else {
+    guard photo.value_at(x, y, plane=1) is Some(g) &&
+      photo.value_at(x, y, plane=2) is Some(b) else {
       return
     }
     println("display (0, 0) -> sensor (\{x}, \{y})  RGB=(\{value}, \{g}, \{b})")
