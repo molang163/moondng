@@ -6,6 +6,9 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
+  #|  moondng tags INPUT.dng
+  #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
+  #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
@@ -425,6 +428,23 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
       println(info.info_json().stringify(indent=2))
+    }
+    ["tags", path] => {
+      let tags = read_input(path, @dng.list_tags, @dng.list_tags_at)
+      println(ToJson::to_json(tags).stringify(indent=2))
+    }
+    ["tag", path, dir, number, output] => {
+      let tag = @string.parse_int(number) catch {
+        _ => raise Usage("expected a numeric TIFF tag")
+      }
+      guard tag >= 0 && tag <= 65535 else {
+        raise Usage("TIFF tag must be 0 to 65535")
+      }
+      let data = read_input(path, bytes => @dng.tag_bytes(bytes, dir, tag), (
+        size,
+        read,
+      ) => @dng.tag_bytes_at(size, read, dir, tag))
+      save(output, data)
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)

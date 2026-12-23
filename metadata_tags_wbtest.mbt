@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Exif IFD at 700, interoperability IFD at 742, user IFD at 760.
+// The latter contains a byte field and no image tags.
+fn exif_fixture(
+  note~ : Int32 = 778,
+  interop~ : Int32 = 742,
+  private_ifd~ : Int32 = 760,
+) -> Bytes {
+  let buf = @buffer.Buffer()
+  buf.write_bytesview(
+    container_fixture(be=true, root_extra={
+      34665: (4, [700]),
+      65000: (13, [private_ifd]),
+      34855: (3, [50]),
+      50741: (3, [0]),
+    }),
+  )
+  fn field(tag : Int32, ty : Int32, n : Int32, slot : Int32) -> Unit {
+    buf.write_uint16_be(tag.to_uint16())
+    buf.write_uint16_be(ty.to_uint16())
+    buf.write_int_be(n)
+    buf.write_int_be(slot)
+  }
+  buf.write_uint16_be(3)
+  field(34855, 3, 1, 800 << 16)
+  field(37500, 7, 6, note)
+  field(40965, 4, 1, interop)
+  buf.write_int_be(0)
+  buf.write_uint16_be(1)
+  field(1, 2, 4, 0x52393800)
+  buf.write_int_be(0)
+  buf.write_uint16_be(1)
+  field(65001, 1, 3, 0x12345600)
+  buf.write_int_be(0)
+  buf.write_bytesview(b"maker!")
+  buf.to_bytes()
+}
+
+///|
+test "list and extract Exif, interoperability and explicitly typed private IFD tags" {
+  let data = exif_fixture()
+  let fields = list_tags(data)
+  assert_eq(fields.filter(v => v.directory == "exif").length(), 3)
+  assert_eq(tag_bytes(data, "exif", 37500), b"maker!")
+  assert_eq(tag_bytes(data, "interop", 1), b"R98\x00")
+  assert_eq(tag_bytes(data, "ifd0.65000.0", 65001), b"\x12\x34\x56")
+  assert_eq(tag_bytes(data, "ifd0", 34855), b"\x00\x32")
+  assert_eq(tag_bytes(data, "raw", 258), b"\x00\x10")
+  let missing = Ok(tag_bytes(data, "ifd0", 37500)) catch { e => Err(e) }
+  assert_true(missing is Err(DngError::InvalidOption(_)))
+  assert_eq(inspect_dng(data).ifd_offset, 192)
+}
+
+///|
+test "nested metadata cannot form cycles, escape the input or alias the sensor" {
+  for
+    data in [
+      exif_fixture(note=779),
+      exif_fixture(note=640),
+      exif_fixture(interop=700),
+      exif_fixture(interop=8),
+      exif_fixture(private_ifd=192),
+      exif_fixture(private_ifd=789),
+      exif_fixture(private_ifd=742),
+    ] {
+    assert_true(container_error(data) is Invalid(_))
+  }
+}
+
+///|
+async test "BigTIFF lists tags without loading the high MakerNote or sensor" {
+  let high = 4294967296L
+  for be in [true, false] {
+    let bytes = big_tiff_fixture(be~).to_array()
+    for _ in 500..<565 {
+      bytes.push(0)
+    }
+    fn put(pos : Int32, n : Int32, value : Int32) -> Unit {
+      store_tiff_uint(bytes, pos, value, n, !be)
+    }
+    put(144, 2, 34665)
+    put(146, 2, 18)
+    put(148, 8, 1)
+    put(156, 8, 504)
+    bytes[156 + (if be { 3 } else { 4 })] = 1
+    put(504, 8, 1)
+    put(512, 2, 37500)
+    put(514, 2, 7)
+    put(516, 8, 13)
+    put(524, 8, 552)
+    bytes[524 + (if be { 3 } else { 4 })] = 1
+    let expected = b"Hello camera!"
+    for i in 0..<13 {
+      bytes[552 + i] = expected[i]
+    }
+    let data = Bytes::from_array(bytes)
+    let mut payload = 0
+    async fn read(pos : Int64, n : Int32) -> Bytes {
+      @async.pause()
+      let i = (pos % high).to_int()
+      assert_true(pos < 480L || pos >= high + 504L)
+      if i >= 552 {
+        payload += n
+      }
+      data[i:i + n].to_owned()
+    }
+    let fields = list_tags_at(high + 565L, read)
+    assert_true(
+      fields.any(f => f.directory == "exif" && f.tag == 37500 && f.count == 13),
+    )
+    assert_eq(payload, 0)
+    assert_eq(tag_bytes_at(high + 565L, read, "exif", 37500), expected)
+    assert_eq(payload, 13)
+  }
+}

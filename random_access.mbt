@@ -102,6 +102,7 @@ async fn BigSource::directory(
   root~ : Bool = false,
   best~ : Int32 = 0,
   base~ : UInt64 = 0UL,
+  metadata~ : Bool = false,
 ) -> (Ifd, Int32, UInt64) {
   guard pos >= 16 else { raise Invalid("IFD overlaps BigTIFF header") }
   // Embedded CR profiles keep classic TIFF widths and their own byte
@@ -125,8 +126,9 @@ async fn BigSource::directory(
   }
   let next = if big { file.uint64(dir.end - 8) } else { 0UL }
   self.reserved.push((pos, pos + prefix_size + length))
-  let area = if big { dir.raw_area() } else { 0 }
+  let area = if big && !metadata { dir.raw_area() } else { 0 }
   let auxiliary = big &&
+    !metadata &&
     area == 0 &&
     image_role(dir.scalar(254, default=0)) is Some(_)
   let bytes = file.data.to_array()
@@ -136,6 +138,9 @@ async fn BigSource::directory(
     let count = dir.entry_count(at)
     if width == 0 || count <= (inline / width).to_uint64() {
       continue
+    }
+    if big && directory_pointer(tag, file.short(at + 2)) && count > 64 {
+      raise Unsupported("too many metadata IFD pointers")
     }
     match tag {
       50933 if root && count > 63 =>
@@ -159,11 +164,10 @@ async fn BigSource::directory(
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
-    let address = if big_field_needed(
-        tag,
-        !big || root || area > best,
-        root,
-        auxiliary,
+    let address = if (big && directory_pointer(tag, file.short(at + 2))) ||
+      (
+        !metadata &&
+        big_field_needed(tag, !big || root || area > best, root, auxiliary)
       ) {
       if (root || !big) && profile_table_tags.contains(tag) {
         guard length <= self.profile_budget else {
@@ -193,7 +197,13 @@ fn Ifd::addresses(
   tag : Int32,
   max : Int32,
 ) -> Array[UInt64] raise DngError {
-  let types = if tag == 330 { [4, 13, 16, 18] } else { self.int_types(tag) }
+  let types = if tag is (273 | 279 | 324 | 325 | 513 | 514) {
+    self.int_types(tag)
+  } else if self.big {
+    [4, 13, 16, 18]
+  } else {
+    [4, 13]
+  }
   let (kind, n, pos) = self.field(tag, types)
   guard n <= max else { raise Unsupported("too many entries for tag \{tag}") }
   Array::makei(n, i => {
@@ -402,20 +412,85 @@ async fn BigSource::load(
 }
 
 ///|
-async fn open_big(
+fn BigSource::new(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
-) -> (BigSource, DngFile) {
+) -> BigSource raise DngError {
   guard size >= 16 else { raise Invalid("truncated BigTIFF header") }
-  let source = BigSource::{
+  BigSource::{
     size: size.reinterpret_as_uint64(),
     read_at,
     remaining: 536870912,
     profile_budget: 134217728UL,
     reserved: [],
   }
+}
+
+///|
+async fn BigSource::tag_index(self : BigSource) -> TagIndex {
   let other = []
-  let (root, raw) = source.scan(other)
+  let (root, raw) = self.scan(other)
+  let index = TagIndex::new(root, raw, other)
+  let queue = index.start()
+  let header = Tiff::{ data: root.file.data[:16].to_owned(), le: root.file.le, }
+  for i = 0; i < queue.length(); i = i + 1 {
+    let (name, pos) = queue[i]
+    let (dir, _, _) = self.directory(header, pos, metadata=true)
+    index.add(name, dir, queue)
+  }
+  index
+}
+
+///|
+/// Read the BigTIFF tag inventory without fetching image blocks or archives.
+pub async fn list_tags_at(
+  size : Int64,
+  read_at : async (Int64, Int32) -> Bytes,
+) -> Array[TagInfo] {
+  BigSource::new(size, read_at).tag_index().list()
+}
+
+///|
+async fn BigSource::tag_value(self : BigSource, dir : Ifd, at : Int32) -> Bytes {
+  let width = tiff_type_size(dir.file.short(at + 2), true)
+  guard width > 0 else { raise Unsupported("unknown TIFF field type") }
+  let count = dir.entry_count(at)
+  guard count <= self.size / width.to_uint64() else {
+    raise Invalid("tag outside file")
+  }
+  let length = count * width.to_uint64()
+  if length <= 8 {
+    return dir.file.data[at + 12:at + 12 + length.to_int()].to_owned()
+  }
+  // The compact IFD relocates offsets. Fetch the original slot to read
+  // exactly one requested field, even when the block was deliberately skipped.
+  let slot = dir.position.reinterpret_as_uint64() +
+    (at + 12 - dir.offset).to_uint64()
+  let value = Tiff::{ data: self.read(slot, 8), le: dir.file.le, }
+  self.read(value.uint64(0), length)
+}
+
+///|
+/// Random-access counterpart to tag_bytes for a BigTIFF file.
+pub async fn tag_bytes_at(
+  size : Int64,
+  read_at : async (Int64, Int32) -> Bytes,
+  directory : String,
+  tag : Int32,
+) -> Bytes {
+  let source = BigSource::new(size, read_at)
+  let (dir, at) = source.tag_index().lookup(directory, tag)
+  source.tag_value(dir, at)
+}
+
+///|
+async fn open_big(
+  size : Int64,
+  read_at : async (Int64, Int32) -> Bytes,
+) -> (BigSource, DngFile) {
+  let source = BigSource::new(size, read_at)
+  let index = source.tag_index()
+  let { root, raw, other, .. } = index
   let extra = []
   for base in root.profile_offsets() {
     let (header, relative) = profile_header(source.read(base, 8), 0)

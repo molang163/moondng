@@ -21,6 +21,14 @@ pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
 
+pub fn list_tags(Bytes) -> Array[TagInfo] raise DngError
+
+pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo]
+
+pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
+
+pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
+
 // Errors
 #derive(@debug.Debug)
 pub suberror DngError {
@@ -451,6 +459,14 @@ pub(all) enum Stage {
   Demosaic
   Balanced
   SRGB
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct TagInfo {
+  directory : String
+  tag : Int32
+  field_type : Int32
+  count : UInt64
 }
 
 #derive(Eq, @debug.Debug)
