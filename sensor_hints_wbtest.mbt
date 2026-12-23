@@ -44,6 +44,12 @@ test "DNG sensor hints use the image's noise model and preserve unknowns" {
 
 ///|
 test "reject bad noise, overlapping masks and invalid user crops" {
+  assert_true(
+    container_error(
+      container_fixture(omit=[50829], extra={ 50830: (3, [0, 0, 1, 6]) }),
+    )
+    is Invalid("MaskedAreas requires ActiveArea"),
+  )
   for
     extra in [
       { 51041: (12, [0, 0, 0, 0]) },
@@ -53,6 +59,7 @@ test "reject bad noise, overlapping masks and invalid user crops" {
       { 50935: (5, [1, 0]) },
       { 50935: (5, [2, 1]) },
       { 50830: (3, [0, 0, 1, 1, 0, 0, 1, 2]) },
+      { 50830: (3, [0, 0, 2, 2]) },
       { 50830: (4, [0, 0, 1, 7]) },
       { 50830: (3, [0, 1, 2]) },
       { 51125: (5, [0, 1, 1, 2, 1, 1, 1, 2]) },

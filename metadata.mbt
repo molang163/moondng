@@ -911,7 +911,7 @@ fn parse_ifds(
     default_crop_origin,
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
-    masked_areas: raw.masked_areas(width, height),
+    masked_areas: raw.masked_areas(width, height, active),
     hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
     sequence: root.image_sequence(),
     capture,
