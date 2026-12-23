@@ -93,3 +93,20 @@ test "shrinking can require more input rows than the rolling cache" {
   let image = raw.develop(stage=Sensor, tone=Linear)
   assert_eq(image.pixels, b"\x33\x33\x33")
 }
+
+///|
+test "relative crop edges stay inside integral boundaries and half-pixels round up" {
+  let (start, span, count) = crop_axis(5.0, 14.0, 21.0, 2.0 / 10.0, 7.0 / 10.0)
+  assert_true((start - 7.8).abs() < 1.0e-14)
+  assert_eq((span, count), (7.0, 11.0))
+  assert_eq(
+    crop_axis(5.0, 14.0, 7.0, 2.0 / 14.0, 12.0 / 14.0),
+    (7.0, 10.0, 5.0),
+  )
+  let (left, width, n) = crop_axis(5.0, 14.0, 28.0, 1.0 / 14.0, 9.0 / 14.0)
+  assert_eq((left, width, n), (6.0, 8.0, 16.0))
+  let last = footprint(left, width, n.to_int(), 24, 15)
+  assert_eq((last.first, last.end), (13, 14))
+  // A real fractional edge, even a narrow one, still includes its last site.
+  assert_eq(footprint(6.0, 8.00000001, 16, 24, 15).end, 15)
+}
