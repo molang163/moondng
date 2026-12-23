@@ -13,7 +13,8 @@ moon check --deny-warn
 moon check --target all --deny-warn
 moon fmt --check
 moon info
-git diff --exit-code -- '*.mbti'
+# moonc rc2 and rc3 use different generated-file comments.
+git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$" -- '*.mbti'
 moon test --target all
 moon test --target all --release
 moon build --release --target all
