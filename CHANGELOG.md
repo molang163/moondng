@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Decode unsigned 17–32-bit and floating 16/24/32-bit main images, Deflate with all seven DNG predictors, separate planes and sub-tile blocks. Support BigTIFF with exact random reads for large files. [Issue #31](https://github.com/molang163/moondng/issues/31)
+- Expose `RawImage.data`, `value_at`, `inspect_dng_at` and `decode_at`. Preserve full unsigned bad-pixel markers. The legacy sample view is empty for wider formats. CLI and darkroom exports use little-endian uint16, uint32 or float32 according to the source. [Export formats](README.md#cli-and-library)
+- Decode selected IEEE binary16 JPEG XL paths. Reject single-row Gabor filters across multiple samples in any frame before they can silently change the output. [Remaining JPEG XL limitations](docs/jpeg-xl-limits.md)
+- Verify [HDRMerge floats and six renderings](docs/verification.md#浮点与分块存储), repacked layouts, sparse files above 4 GiB and half-precision JPEG XL in CI.
+
 - Open 8-bit RGB LinearRaw DNG main images using lossy JPEG compression
   34892. Decode self-contained SOF0 and SOF1 strips and tiles in MoonBit.
   `raw` exports reconstructed RGB codes before the camera curves.
