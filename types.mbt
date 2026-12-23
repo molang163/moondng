@@ -211,6 +211,18 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
         }
       }
     }
+    // A nested Option normally serializes as [] or [value]. Keep four
+    // explicit numeric/null positions in the CLI and browser lens tuple.
+    if fields.get("capture") is Some(Object(capture)) {
+      capture["lens_info"] = Json::array(
+        self.capture.lens_info.map(v => {
+          match v {
+            Some(n) => Json::number(n)
+            None => Json::null()
+          }
+        }),
+      )
+    }
     fields.remove("ifd_offset64")
     if self.ifd_offset64 is Some(pos) {
       fields["ifd_offset"] = Json::number(pos.to_double(), repr=pos.to_string())

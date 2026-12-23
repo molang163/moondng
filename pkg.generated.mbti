@@ -140,7 +140,7 @@ pub struct CaptureInfo {
   lens_serial_number : String?
   exposure_time : Double?
   f_number : Double?
-  iso : Int32?
+  iso : UInt32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
@@ -228,6 +228,7 @@ pub fn FloatImage::pfm(Self) -> Bytes
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct GpsInfo {
+  status : String?
   latitude : Double?
   longitude : Double?
   altitude : Double?

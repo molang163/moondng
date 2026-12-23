@@ -107,3 +107,61 @@ test "IPTC IIM repetition, UTF-8, binary values, extended sizes and LONG padding
     assert_true(err is Err(DngError::Invalid(_)))
   }
 }
+
+///|
+test "ISO overflow follows the designated long value, and APEX fills missing exposure fields" {
+  for be in [false, true] {
+    let c = inspect_dng(
+        container_fixture(be~, root_extra={
+          34855: (3, [65535]),
+          34864: (3, [3]),
+          34867: (4, [102400]),
+          37377: (10, [-2, 1]),
+          37378: (5, [4, 1]),
+        }),
+      ).capture
+    assert_eq(c.iso, Some(102400U))
+    assert_eq(c.exposure_time, Some(4.0))
+    assert_eq(c.f_number, Some(4.0))
+    for (kind, tag) in [(1, 34865), (2, 34866), (5, 34867), (7, 34866)] {
+      let tags = { 34855: (3, [65535]), 34864: (3, [kind]) }
+      tags[tag] = (4, [204800])
+      assert_eq(
+        inspect_dng(container_fixture(be~, root_extra=tags)).capture.iso,
+        Some(204800U),
+      )
+    }
+    let info = inspect_dng(
+      container_fixture(be~, root_extra={
+        34855: (3, [65535]),
+        34864: (3, [1]),
+        34867: (4, [123456]),
+        41989: (3, [0]),
+        50736: (5, [24, 1, 70, 1, 0, 0, 0, 0]),
+      }),
+    )
+    assert_eq(info.capture.iso, Some(65535U))
+    assert_eq(info.capture.focal_length_35mm, None)
+    guard info.info_json() is Object(fields) &&
+      fields.get("capture") is Some(Object(capture)) else {
+      fail("no capture")
+    }
+    assert_eq(capture["lens_info"].stringify(), "[24,70,null,null]")
+  }
+}
+
+///|
+test "interrupted GPS fixes are marked and raw fields remain readable" {
+  let data = container_fixture(root_extra={
+    1: (2, [78, 0]),
+    2: (5, [35, 1, 30, 1, 0, 1]),
+    6: (5, [100, 1]),
+    9: (2, [86, 0]),
+  })
+  let (root, _, _) = raw_ifds(data)
+  let gps = root.gps_info()
+  assert_eq(gps.status, Some("V"))
+  assert_eq(gps.latitude, None)
+  assert_eq(gps.altitude, None)
+  assert_eq(tag_bytes(data, "ifd0", 6).length(), 8)
+}

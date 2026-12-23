@@ -15,8 +15,11 @@ pub struct MetadataPacket {
 ///|
 /// Signed decimal degrees, meters above sea level and the GPS date as stored.
 /// Unknown coordinates (including 0/0 or absent hemisphere) stay absent.
+/// An interrupted fix (status "V") has no usable location. Original
+/// GPS fields are always available through tag_bytes.
 #derive(Debug, ToJson)
 pub struct GpsInfo {
+  status : String?
   latitude : Double?
   longitude : Double?
   altitude : Double?
@@ -38,7 +41,7 @@ pub struct CaptureInfo {
   lens_serial_number : String?
   exposure_time : Double?
   f_number : Double?
-  iso : Int32?
+  iso : UInt32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
@@ -111,6 +114,11 @@ fn Ifd::gps_info(self : Ifd) -> GpsInfo raise DngError {
     }
     Some(if direction == minus { -value } else { value })
   }
+  let status = self.label(9)
+  let date = self.label(29)
+  if status is Some("V") {
+    return { status, latitude: None, longitude: None, altitude: None, date, }
+  }
   let altitude = if self.nonempty(6) {
     let (_, _, pos) = self.field(6, [5], count=1)
     let code = if self.nonempty(5) {
@@ -128,10 +136,11 @@ fn Ifd::gps_info(self : Ifd) -> GpsInfo raise DngError {
     None
   }
   {
+    status,
     latitude: degrees(2, "N", "S", 90.0),
     longitude: degrees(4, "E", "W", 180.0),
     altitude,
-    date: self.label(29),
+    date,
   }
 }
 
@@ -161,6 +170,14 @@ fn TagIndex::packets(
 ) -> Array[MetadataPacket] raise DngError {
   let packets = []
   for directory, dir in self.dirs {
+    // Numbers in interoperability and manufacturer IFDs have their own
+    // meaning. They remain accessible by directory and tag.
+    if directory != "ifd0" &&
+      directory != "raw" &&
+      directory != "exif" &&
+      !(directory.has_prefix("aux-") && !directory.contains(".")) {
+      continue
+    }
     for
       (tag, kind) in [
         (700, "xmp"),
@@ -210,7 +227,11 @@ fn TagIndex::capture(
     if !dir.nonempty(tag) {
       return None
     }
-    dir.numbers(tag, 1, if tag == 37380 { [10, 5] } else { [5] }).get(0)
+    if tag is (37377 | 37380) {
+      return dir.numbers(tag, 1, [10, 5]).get(0)
+    }
+    let (_, _, pos) = dir.field(tag, [5], count=1)
+    dir.file.optional_ratio(pos, tag)
   }
   fn short(tag : Int32) -> Int32? raise DngError {
     let dir = source(tag)
@@ -222,6 +243,62 @@ fn TagIndex::capture(
       raise Invalid("invalid count for Exif tag \{tag}")
     }
     Some(dir.file.short(pos))
+  }
+  // CIPA DC-X008 Annex G: a SHORT of 65535 may be saturated. Only use
+  // long values designated by SensitivityType, never a different measure.
+  fn sensitivity() -> UInt32? raise DngError {
+    let value = short(34855)
+    if value is Some(n) && n > 0 && n < 65535 {
+      return Some(n.reinterpret_as_uint())
+    }
+    let kind = short(34864).unwrap_or(0)
+    let candidates = match kind {
+      1 => [34865]
+      2 => [34866]
+      3 => [34867]
+      4 => [34865, 34866]
+      5 => [34867, 34865]
+      6 => [34867, 34866]
+      7 => [34867, 34865, 34866]
+      _ => []
+    }
+    for tag in candidates {
+      let dir = source(tag)
+      if dir.nonempty(tag) {
+        let (_, _, pos) = dir.field(tag, [4], count=1)
+        let extended = dir.file.word(pos).reinterpret_as_uint()
+        if extended > 0 && (value != Some(65535) || extended >= 65535) {
+          return Some(extended)
+        }
+      }
+    }
+    if value == Some(65535) {
+      Some(65535U)
+    } else {
+      None
+    }
+  }
+  fn positive(tag : Int32) -> Double? raise DngError {
+    guard number(tag) is Some(n) && n > 0.0 else { return None }
+    Some(n)
+  }
+  // Prefer the measured quantities. Some cameras supply only APEX Tv or Av.
+  let focal = positive(37386)
+  fn exposure(tag : Int32, apex : Int32) -> Double? raise DngError {
+    if positive(tag) is Some(n) {
+      return Some(n)
+    }
+    guard number(apex) is Some(v) else { return None }
+    // Lensless images often have zero for both aperture and focal length.
+    if apex == 37378 && v == 0.0 && focal is None {
+      return None
+    }
+    let n = @math.pow(2.0, if apex == 37377 { -v } else { v * 0.5 })
+    if n.is_finite() && n > 0.0 {
+      Some(n)
+    } else {
+      None
+    }
   }
   let safety = if root.entries.contains(50741) {
     root.ints(50741, 1, types=[3])[0]
@@ -257,12 +334,15 @@ fn TagIndex::capture(
     lens_make: source(42035).label(42035),
     lens_model: source(42036).label(42036),
     lens_serial_number: source(42037).label(42037),
-    exposure_time: number(33434),
-    f_number: number(33437),
-    iso: short(34855),
+    exposure_time: exposure(33434, 37377),
+    f_number: exposure(33437, 37378),
+    iso: sensitivity(),
     exposure_bias: number(37380),
-    focal_length: number(37386),
-    focal_length_35mm: short(41989),
+    focal_length: focal,
+    focal_length_35mm: match short(41989) {
+      Some(0) => None
+      n => n
+    },
     flash: short(37385),
     metering_mode: short(37383),
     date_time_original: source(36867).label(36867),
