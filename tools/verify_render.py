@@ -161,7 +161,7 @@ def check_damaged_main(cli, path, folder, root, raw):
     print(f"intact preview, {len(edits)} damaged main tiles rejected,", end=" ", flush=True)
 
 
-def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False):
+def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False, *, stored=None):
     with tifffile.TiffFile(path) as tif:
         root = tif.pages[0]
         raw = root if root.photometric == 32803 else next(
@@ -170,7 +170,11 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
             check_damaged_main(cli, path, folder, root, raw)
         tags = raw.tags
         top, left, bottom, right = tags.valueof("ActiveArea", (0, 0, *raw.shape))
-        if raw.compression == 7 and root.tags.valueof("DNGVersion")[:2] == b"\x01\x00":
+        if stored is not None:
+            # Independent sample decoder supplied by verify_storage (FP24).
+            if stored.shape != raw.shape:
+                raise ValueError("reference raster does not match the CFA dimensions")
+        elif raw.compression == 7 and root.tags.valueof("DNGVersion")[:2] == b"\x01\x00":
             # Legacy category 16 has 16 following bits, unlike T.81 and imagecodecs.
             data = subprocess.check_output([reference, path, "-", "--stored"])
             stored = np.frombuffer(data, dtype=np.uint16).reshape(raw.shape)
