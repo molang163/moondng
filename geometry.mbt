@@ -97,7 +97,8 @@ pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
 
 ///|
 /// Map a zero-based pixel of the oriented image back to full sensor coordinates.
-/// Call this on Metadata.crop to inspect the original site under a cursor.
+/// This handles integer crops only. For a rendered image including scale,
+/// fractional crops or lens corrections use RawImage::source_position.
 pub fn Rect::sensor_position(
   self : Rect,
   x : Int32,

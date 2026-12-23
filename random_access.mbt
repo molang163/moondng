@@ -266,7 +266,7 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
     raw.scalar(258) == 16 {
     let width = raw.scalar(256)
     let height = raw.scalar(257)
-    let (active, _) = raw.geometry(width, height)
+    let (active, _, _, _) = raw.geometry(width, height)
     let to_eof = self.size - offsets[0]
     if short_active_strip(width, height, active, counts[0], to_eof) {
       counts[0] = to_eof

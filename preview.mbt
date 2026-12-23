@@ -13,7 +13,7 @@ pub struct EditPreview {
   priv hue_sat : HueSatMaps?
   priv profile_gain : ProfileGainTable?
   priv stage : Stage
-  priv crop : Rect
+  priv geometry : RenderGeometry
   priv orientation : Int32
   priv step : Int32
   priv across : Int32
@@ -28,11 +28,12 @@ fn EditPreview::new(
   output : OutputTransform,
   orientation : Int32,
   edge : Int32,
+  geometry : RenderGeometry,
 ) -> EditPreview raise DngError {
   guard edge >= 1 && edge <= 2048 else {
     raise InvalidOption("preview_edge must be between 0 and 2048")
   }
-  let crop = raw.meta.crop
+  let crop = geometry.bounds
   let channels = raw.meta.color_planes.max(3)
   let step = (crop.width.max(crop.height) - 1) / edge + 1
   let across = (crop.width - 1) / step + 1
@@ -49,7 +50,7 @@ fn EditPreview::new(
     hue_sat: raw.hue_sat,
     profile_gain: raw.profile_gain,
     stage: output.stage,
-    crop,
+    geometry,
     orientation,
     step,
     across,
@@ -114,12 +115,13 @@ pub fn EditPreview::adjust(
     0,
   )
   let values = FixedArray::make(self.channels, 0.0)
-  let down = (self.crop.height - 1) / step + 1
+  let geometry = self.geometry
+  let down = (geometry.bounds.height - 1) / step + 1
   for y in 0..<down {
-    let h = (self.crop.height - y * step).min(step)
+    let h = (geometry.bounds.height - y * step).min(step)
     let row = layout.origin + y * layout.step_y
     for x in 0..<self.across {
-      let w = (self.crop.width - x * step).min(step)
+      let w = (geometry.bounds.width - x * step).min(step)
       let count = (w * h).to_double()
       let i = (y * self.across + x) * self.channels
       for c in 0..<self.channels {
@@ -128,8 +130,10 @@ pub fn EditPreview::adjust(
       let (r, g, b) = out.project(values)
       // Position the reduced pixel at the center of its actual footprint.
       let (r, g, b) = out.apply(
-        (self.crop.x + x * step).to_double() + w.to_double() * 0.5,
-        (self.crop.y + y * step).to_double() + h.to_double() * 0.5,
+        geometry.x +
+        ((x * step).to_double() + w.to_double() * 0.5) * geometry.step_x,
+        geometry.y +
+        ((y * step).to_double() + h.to_double() * 0.5) * geometry.step_y,
         r,
         g,
         b,
@@ -157,7 +161,7 @@ pub fn EditPreview::sample_white(
   guard self.profile is Some(profile) else {
     raise InvalidOption("pick a neutral patch in the balanced or sRGB view")
   }
-  let crop = self.crop
+  let crop = self.geometry.bounds
   guard crop.sensor_position(x, y, self.orientation) is Some((sx, sy)) else {
     raise InvalidOption("white balance patch outside image")
   }

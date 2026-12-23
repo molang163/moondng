@@ -64,9 +64,7 @@ fn Ifd::geometry(
   self : Ifd,
   width : Int32,
   height : Int32,
-) -> (Rect, Rect) raise DngError {
-  let scale = self.numbers(50718, 2, [5], default=[1.0, 1.0])
-  guard scale == [1.0, 1.0] else { raise Unsupported("non-unit DefaultScale") }
+) -> (Rect, Rect, Array[Double], Array[Double]) raise DngError {
   let bounds = if self.entries.contains(50829) {
     self.ints(50829, 4)
   } else {
@@ -107,7 +105,7 @@ fn Ifd::geometry(
   guard crop.width > 0 && crop.height > 0 else {
     raise Invalid("empty DefaultCrop")
   }
-  (active, crop)
+  (active, crop, origin, size)
 }
 
 ///|
@@ -552,7 +550,14 @@ fn parse_ifds(
   }
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
-  let (active, crop) = raw.geometry(width, height)
+  let (active, crop, default_crop_origin, default_crop_size) = raw.geometry(
+    width, height,
+  )
+  let default_scale = raw.numbers(50718, 2, [5], default=[1.0, 1.0])
+  let best_quality_scale = raw.numbers(50780, 1, [5], default=[1.0])[0]
+  guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
+    raise Invalid("DefaultScale and BestQualityScale must be positive")
+  }
   let levels = raw.levels(bits, planes, sample_format, active)
   let table = raw.linearization()
   guard sample_format != 3 || table.length() == 0 else {
@@ -695,8 +700,16 @@ fn parse_ifds(
     white_levels: levels.white,
     active,
     crop,
+    default_crop_origin,
+    default_crop_size,
+    default_scale,
+    best_quality_scale,
     orientation,
     camera: root.camera(color_planes).rgb_order(cfa.colors),
+  }
+  guard meta.render_geometry(false) is Some(_) &&
+    meta.render_geometry(true) is Some(_) else {
+    raise Unsupported("scaled crop is empty or exceeds image limits")
   }
   { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
 }

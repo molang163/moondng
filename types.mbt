@@ -63,7 +63,9 @@ pub struct Sof3Info {
 /// for periods fitting that shape. Empty deltas mean zero. black_max
 /// contains each sample plane's peak including both active-area deltas.
 /// white_levels contains one value per sample plane. The original white
-/// field is the first of these. Crop is absolute.
+/// field is the first of these. Crop is absolute with rounded edges.
+/// default_crop_origin is relative to ActiveArea. The two crop arrays
+/// retain fractional edges. default_scale is horizontal, then vertical.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
 /// Row/column interleave factors describe the file. Decoded samples are
@@ -143,6 +145,10 @@ pub struct Metadata {
   white_levels : Array[Double]
   active : Rect
   crop : Rect
+  default_crop_origin : Array[Double]
+  default_crop_size : Array[Double]
+  default_scale : Array[Double]
+  best_quality_scale : Double
   orientation : Int32
   camera : Camera
 }

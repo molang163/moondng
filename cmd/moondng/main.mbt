@@ -21,6 +21,7 @@ let help =
   #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
+  #|  --best-quality  Apply the additional camera BestQualityScale
   #|  --sample N      Zero-based reading at each CFA site (default 0)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
   #|  --algorithm NAME  bilinear (default), malvar or ahd
@@ -103,10 +104,15 @@ async fn develop(
   let mut algorithm : @dng.Demosaicer = Bilinear
   let mut bits = 8
   let mut sample = 0
+  let mut best_quality = false
   let mut orientation : Int32? = None
   for args = options {
     match args {
       [] => break
+      ["--best-quality", .. rest] => {
+        best_quality = true
+        continue rest
+      }
       [option, value, .. rest] => {
         match option {
           "--exposure"
@@ -194,6 +200,7 @@ async fn develop(
   }
   let image = read_photo(path).develop(
     sample~,
+    best_quality~,
     exposure~,
     brightness~,
     saturation~,

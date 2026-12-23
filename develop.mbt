@@ -371,25 +371,22 @@ priv struct RenderSource {
 
 ///|
 fn RenderSource::prepare(self : RenderSource, y : Int32) -> Unit {
-  let sy = self.meta.crop.y - self.meta.active.y + y
   if self.rows is Some(cache) {
-    cache.prepare(self.source, sy, self.before, self.gains)
+    cache.prepare(self.source, y, self.before, self.gains)
   } else {
-    self.source.prepare(sy)
+    self.source.prepare(y)
   }
 }
 
 ///|
 fn RenderSource::read(
   self : RenderSource,
-  x : Int32,
-  y : Int32,
+  source_x : Int32,
+  source_y : Int32,
   dst : FixedArray[Double],
   i : Int32,
 ) -> Unit {
   let meta = self.meta
-  let source_x = meta.crop.x - meta.active.x + x
-  let source_y = meta.crop.y - meta.active.y + y
   let gains = self.gains
   let after = self.after
   if meta.color_planes > 3 {
@@ -473,6 +470,8 @@ fn RenderSource::read(
 /// highlights before demosaicing. Only the SRGB stage uses this estimate.
 /// Set preview_edge to 1..2048 to retain an editable, downsampled view.
 /// The default of zero requires no preview storage.
+/// DefaultScale corrects the pixel aspect ratio. Set best_quality=true
+/// to also apply the suggested BestQualityScale before orientation.
 /// Select a zero-based sample for a CFA with more than one reading per site.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
@@ -493,6 +492,7 @@ pub fn RawImage::develop(
   bits~ : Int32 = 8,
   orientation? : Int32,
   sample~ : Int32 = 0,
+  best_quality~ : Bool = false,
   preview_edge~ : Int32 = 0,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
@@ -503,7 +503,10 @@ pub fn RawImage::develop(
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
     raise InvalidOption("expected a valid CFA sample plane")
   }
-  let crop = meta.crop
+  guard meta.render_geometry(best_quality) is Some(geometry) else {
+    raise Invalid("invalid render geometry")
+  }
+  let crop = geometry.bounds
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
@@ -529,6 +532,7 @@ pub fn RawImage::develop(
         output,
         orientation.unwrap_or(meta.orientation),
         preview_edge,
+        geometry,
       ),
     )
   }
@@ -621,18 +625,31 @@ pub fn RawImage::develop(
     gains,
   }
   let values = FixedArray::make(meta.color_planes.max(3), 0.0)
+  let scale = ScaleRows::new(meta, geometry)
+  let start_x = meta.crop.x - meta.active.x
+  let start_y = meta.crop.y - meta.active.y
   for y in 0..<crop.height {
-    frame.prepare(y)
+    if scale is Some(s) {
+      s.prepare(frame, y)
+    } else {
+      frame.prepare(start_y + y)
+    }
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
-      frame.read(x, y, values, 0)
+      if scale is Some(s) {
+        for c in 0..<values.length() {
+          values[c] = s.values[x * s.channels + c]
+        }
+      } else {
+        frame.read(start_x + x, start_y + y, values, 0)
+      }
       if preview is Some(p) {
         p.add(x, y, values)
       }
       let (r, g, b) = output.project(values)
       let (r, g, b) = output.apply(
-        (crop.x + x).to_double() + 0.5,
-        (crop.y + y).to_double() + 0.5,
+        geometry.x + (x.to_double() + 0.5) * geometry.step_x,
+        geometry.y + (y.to_double() + 0.5) * geometry.step_y,
         r,
         g,
         b,

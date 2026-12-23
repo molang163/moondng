@@ -249,7 +249,7 @@ test "an in-file strip must not cover the preview or sensor directory" {
 }
 
 ///|
-test "invalid sub-tile dimensions, planar tags and non-square pixel spacing" {
+test "sub-tile dimensions, planar tags and non-square pixel spacing" {
   for
     extra in [
       { 50974: (3, [0, 1]) },
@@ -265,8 +265,16 @@ test "invalid sub-tile dimensions, planar tags and non-square pixel spacing" {
     50974: (4, [2, 2]),
   })
   assert_true(container_error(old) is Invalid(_))
+  let scaled = inspect_dng(
+    container_fixture(extra={ 50718: (5, [2, 1, 1, 1]) }),
+  )
+  assert_eq(scaled.display_size(), Some((3, 6)))
   assert_true(
-    container_error(container_fixture(extra={ 50718: (5, [2, 1, 1, 1]) }))
+    container_error(container_fixture(extra={ 50718: (5, [0, 1, 1, 1]) }))
+    is Invalid(_),
+  )
+  assert_true(
+    container_error(container_fixture(extra={ 50780: (5, [100000, 1]) }))
     is Unsupported(_),
   )
   let standard = container_fixture(extra={

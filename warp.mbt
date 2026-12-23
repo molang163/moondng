@@ -81,9 +81,19 @@ fn Warp::position(
   y : Int32,
   channel : Int32,
 ) -> WarpPoint {
+  self.position_at(x.to_double(), y.to_double(), channel)
+}
+
+///|
+fn Warp::position_at(
+  self : Warp,
+  x : Double,
+  y : Double,
+  channel : Int32,
+) -> WarpPoint {
   let center = self.center
-  let dx = x.to_double() - center.cx
-  let dy = y.to_double() - center.cy
+  let dx = x - center.cx
+  let dy = y - center.cy
   let q = (dx * dx + dy * dy) * center.scale
   let k = self.curves[if self.curves.length() == 1 { 0 } else { channel }]
   let f = k[0] + q * (k[1] + q * (k[2] + q * k[3]))
@@ -100,18 +110,25 @@ pub fn RawImage::source_position(
   y : Int32,
   orientation? : Int32,
   stage~ : Stage = SRGB,
+  best_quality~ : Bool = false,
   lens~ : Bool = true,
 ) -> (Int32, Int32)? {
   let meta = self.meta
-  guard meta.crop.sensor_position(x, y, orientation.unwrap_or(meta.orientation))
+  guard meta.render_geometry(best_quality) is Some(g) &&
+    g.bounds.sensor_position(x, y, orientation.unwrap_or(meta.orientation))
     is Some((sx, sy)) else {
     return None
   }
-  guard stage != Sensor && self.lens.warp is Some(op) && (lens || op.required) else {
-    return Some((sx, sy))
-  }
   let a = meta.active
-  let { u, v, } = op.position(sx - a.x, sy - a.y, 1)
+  let dx = g.x - a.x.to_double() + (sx.to_double() + 0.5) * g.step_x - 0.5
+  let dy = g.y - a.y.to_double() + (sy.to_double() + 0.5) * g.step_y - 0.5
+  let { u, v, } = if stage != Sensor &&
+    self.lens.warp is Some(op) &&
+    (lens || op.required) {
+    op.position_at(dx, dy, 1)
+  } else {
+    WarpPoint::{ u: dx, v: dy, }
+  }
   Some(
     (
       a.x + (u + 0.5).to_int().clamp(min=0, max=a.width - 1),
