@@ -88,7 +88,8 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// Decode integer Bayer or RGB LinearRaw strips or tiles, uncompressed or SOF3.
+/// Decode integer Bayer or RGB LinearRaw strips or tiles. Lossy JPEG
+/// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
   let parsed = parse_dng(data)
@@ -116,6 +117,15 @@ fn Parsed::unpack(
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
   fn decompress(i : Int32) -> Samples raise DngError {
+    if meta.compression == 34892 {
+      return decode_dct(
+        data,
+        layout.offsets[i],
+        layout.counts[i],
+        layout.width,
+        layout.stored_rows(i, meta.height),
+      )
+    }
     decode_sof3(
       data,
       layout.offsets[i],
@@ -130,7 +140,7 @@ fn Parsed::unpack(
   }
   // A single full strip or unpadded tile is already in raster order.
   // Reuse it directly, especially for multi-channel phone captures.
-  if meta.compression == 7 &&
+  if meta.compression != 1 &&
     layout.width == meta.width &&
     layout.height == meta.height {
     return decompress(0)

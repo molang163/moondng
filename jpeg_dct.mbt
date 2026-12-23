@@ -1,0 +1,486 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Compression 34892, sequential Huffman JPEG (T.81 B, E, F). Each
+// component has its own raster. Allocate it only after checking the
+// frame, tables and first scan against the enclosing TIFF block.
+priv struct DctFrame {
+  reader : JpegReader
+  width : Int32
+  height : Int32
+  ac : FixedArray[JpegHuffman?]
+  quant : FixedArray[(Int32, FixedArray[Int32])?]
+  planes : Array[DctPlane]
+  mut extended : Bool
+  mut max_h : Int32
+  mut max_v : Int32
+  mut adobe : Int32
+  mut jfif : Bool
+}
+
+///|
+priv struct DctPlane {
+  h : Int32
+  v : Int32
+  table : Int32
+  width : Int32
+  height : Int32
+  mut pixels : FixedArray[Byte]
+}
+
+///|
+priv struct DctPart {
+  plane : DctPlane
+  dc : JpegHuffman
+  ac : JpegHuffman
+  quant : FixedArray[Int32]
+  mut prediction : Int32
+}
+
+///|
+fn DctFrame::open(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+  width : Int32,
+  height : Int32,
+) -> (DctFrame, Array[DctPart]) raise DngError {
+  let frame : DctFrame = {
+    reader: JpegReader::open(data, offset, count, width, height, 8, planes=3),
+    width,
+    height,
+    ac: FixedArray::make(4, None),
+    quant: FixedArray::make(4, None),
+    planes: [],
+    extended: false,
+    max_h: 0,
+    max_v: 0,
+    adobe: -1,
+    jfif: false,
+  }
+  let scan = frame.scan()
+  // Each block needs at least a DC category and an AC symbol. Check
+  // all three components before allocating even for separate scans.
+  let mut blocks = 0
+  for p in frame.planes {
+    blocks += (p.width + 7) / 8 * ((p.height + 7) / 8)
+  }
+  guard (blocks + 3) / 4 <= frame.reader.data.length() - frame.reader.pos - 2 else {
+    raise Invalid("truncated JPEG DCT scan")
+  }
+  (frame, scan)
+}
+
+///|
+fn DctFrame::header(
+  self : DctFrame,
+  p : BytesView,
+  extended : Bool,
+) -> Unit raise DngError {
+  guard self.planes.is_empty() && p.length() == 15 && p[5] == 3 else {
+    raise Invalid("expected one three-component JPEG frame")
+  }
+  guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
+  let height = (p[1].to_int() << 8) | p[2].to_int()
+  let width = (p[3].to_int() << 8) | p[4].to_int()
+  guard width == self.width && height == self.height else {
+    raise Invalid("lossy JPEG dimensions do not match strip or tile")
+  }
+  self.extended = extended
+  for i in 0..<3 {
+    let at = 6 + 3 * i
+    let id = p[at].to_int()
+    guard !self.reader.ids.contains(id) else {
+      raise Invalid("duplicate JPEG component")
+    }
+    self.reader.ids.push(id)
+    let h = p[at + 1].to_int() >> 4
+    let v = p[at + 1].to_int() & 15
+    guard h >= 1 && h <= 4 && v >= 1 && v <= 4 && p[at + 2] <= 3 else {
+      raise Invalid("invalid JPEG sampling or quantizer selector")
+    }
+    self.max_h = self.max_h.max(h)
+    self.max_v = self.max_v.max(v)
+  }
+  for i in 0..<3 {
+    let at = 6 + 3 * i
+    let h = p[at + 1].to_int() >> 4
+    let v = p[at + 1].to_int() & 15
+    guard self.max_h % h == 0 && self.max_v % v == 0 else {
+      raise Unsupported("fractional JPEG component sampling")
+    }
+    self.planes.push({
+      h,
+      v,
+      table: p[at + 2].to_int(),
+      width: (width * h + self.max_h - 1) / self.max_h,
+      height: (height * v + self.max_v - 1) / self.max_v,
+      pixels: FixedArray::make(0, 0),
+    })
+  }
+}
+
+///|
+fn DctFrame::quantizers(self : DctFrame, p : BytesView) -> Unit raise DngError {
+  guard !p.is_empty() else { raise Invalid("empty JPEG DQT") }
+  let mut i = 0
+  while i < p.length() {
+    let selector = p[i].to_int()
+    i += 1
+    let id = selector & 15
+    let size = (selector >> 4) + 1
+    guard id < 4 && size <= 2 && p.length() - i >= 64 * size else {
+      raise Invalid("invalid JPEG quantization table")
+    }
+    // Both coefficients and quantizers arrive in zigzag order.
+    let q = FixedArray::make(64, 0)
+    for k in 0..<64 {
+      let value = if size == 1 {
+        p[i].to_int()
+      } else {
+        (p[i].to_int() << 8) | p[i + 1].to_int()
+      }
+      guard value > 0 else { raise Invalid("zero JPEG quantizer") }
+      q[k] = value
+      i += size
+    }
+    self.quant[id] = Some((size, q))
+  }
+}
+
+///|
+fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
+  let jpeg = self.reader
+  while true {
+    let marker = jpeg.marker(allow_zero=false)
+    match marker {
+      0xc0 | 0xc1 => self.header(jpeg.segment(), marker == 0xc1)
+      0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
+      0xdb => self.quantizers(jpeg.segment())
+      0xdd => jpeg.interval()
+      0xda => break
+      0xe0 => if jpeg.segment().has_prefix(b"JFIF\x00") { self.jfif = true }
+      0xee => {
+        let p = jpeg.segment()
+        if p.has_prefix(b"Adobe") {
+          guard p.length() >= 12 && p[11] <= 1 else {
+            raise Invalid("invalid three-component Adobe JPEG transform")
+          }
+          let transform = p[11].to_int()
+          guard self.adobe < 0 || self.adobe == transform else {
+            raise Invalid("conflicting Adobe JPEG transforms")
+          }
+          self.adobe = transform
+        }
+      }
+      0xe1..<=0xed | 0xef | 0xfe => ignore(jpeg.segment())
+      0xc0..<=0xcf =>
+        raise Unsupported(
+          "expected sequential Huffman JPEG (SOF0 or 8-bit SOF1)",
+        )
+      _ => raise Invalid("unexpected marker before JPEG DCT scan")
+    }
+  }
+  let p = jpeg.segment()
+  guard !self.planes.is_empty() && !p.is_empty() else {
+    raise Invalid("missing JPEG frame or scan header")
+  }
+  let n = p[0].to_int()
+  guard n > 0 &&
+    n <= 3 &&
+    p.length() == 4 + 2 * n &&
+    p[1 + 2 * n:] == b"\x00\x3f\x00" else {
+    raise Invalid("invalid sequential JPEG scan")
+  }
+  let parts = []
+  let mut prev = -1
+  let mut units = 0
+  for i in 0..<n {
+    let id = p[1 + 2 * i].to_int()
+    guard jpeg.ids.search(id) is Some(index) &&
+      index > prev &&
+      (jpeg.scanned & (1 << index)) == 0 else {
+      raise Invalid("invalid JPEG scan component or order")
+    }
+    prev = index
+    jpeg.scanned = jpeg.scanned | (1 << index)
+    let plane = self.planes[index]
+    let selector = p[2 + 2 * i].to_int()
+    let d = selector >> 4
+    let a = selector & 15
+    let limit = if self.extended { 4 } else { 2 }
+    guard d < limit &&
+      a < limit &&
+      jpeg.tables[d] is Some(dc) &&
+      self.ac[a] is Some(ac) &&
+      self.quant[plane.table] is Some((size, quant)) else {
+      raise Invalid("invalid or missing JPEG DCT table")
+    }
+    guard self.extended || size == 1 else {
+      raise Invalid("invalid baseline JPEG quantization precision")
+    }
+    units += plane.h * plane.v
+    parts.push(DctPart::{ plane, dc, ac, quant, prediction: 0, })
+  }
+  guard n == 1 || units <= 10 else {
+    raise Invalid("too many blocks per JPEG MCU")
+  }
+  parts
+}
+
+///|
+// T.81 A.3.6, index of the raster coefficient at each zigzag position.
+let jpeg_zigzag : FixedArray[Int32] = [
+  0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48,
+  41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15,
+  23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62,
+  63,
+]
+
+///|
+fn JpegReader::dct_symbol(
+  self : JpegReader,
+  table : JpegHuffman,
+) -> Int32 raise DngError {
+  self.prefetch()
+  if self.remaining >= 8 {
+    let entry = table.prefix[(self.cache >> (self.remaining - 8)) & 255]
+    if entry != 0 {
+      self.remaining -= entry & 31
+      return entry >> 5
+    }
+  }
+  self.category(table)
+}
+
+///|
+// Decode one 8x8 data unit. Quantized coefficients of an 8-bit frame
+// have 11-bit signed precision (T.81 F.1.1.4), including the DC predictor.
+fn DctPart::block(
+  self : DctPart,
+  jpeg : JpegReader,
+  x : Int32,
+  y : Int32,
+  coefficients : FixedArray[Double],
+  temp : FixedArray[Double],
+) -> Unit raise DngError {
+  let n = jpeg.dct_symbol(self.dc)
+  let dc = self.prediction + jpeg_extend(jpeg.bits(n), n)
+  guard dc >= -1024 && dc <= 1023 else {
+    raise Invalid("JPEG DC coefficient exceeds 11 bits")
+  }
+  self.prediction = dc
+  let level = dc * self.quant[0]
+  let mut k = 1
+  while k < 64 {
+    let symbol = jpeg.dct_symbol(self.ac)
+    if symbol == 0 {
+      break
+    }
+    if k == 1 {
+      coefficients.fill(0.0)
+    }
+    if symbol == 0xf0 {
+      k += 16
+      guard k <= 64 else { raise Invalid("JPEG zero run past block") }
+    } else {
+      k += symbol >> 4
+      guard k < 64 else { raise Invalid("JPEG AC run past block") }
+      let size = symbol & 15
+      let value = jpeg_extend(jpeg.bits(size), size)
+      coefficients[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
+      k += 1
+    }
+  }
+  // Entropy and prediction include dummy units on the right and bottom.
+  let p = self.plane
+  if x >= p.width || y >= p.height {
+    return
+  }
+  let w = (p.width - x).min(8)
+  let h = (p.height - y).min(8)
+  if k == 1 {
+    let value = (((level + 4) >> 3) + 128).clamp(min=0, max=255).to_byte()
+    for v in 0..<h {
+      let at = (y + v) * p.width + x
+      for u in 0..<w {
+        p.pixels[at + u] = value
+      }
+    }
+    return
+  }
+  coefficients[0] = level.to_double()
+  idct_pass(coefficients, temp, false)
+  idct_pass(temp, coefficients, true)
+  for v in 0..<h {
+    let at = (y + v) * p.width + x
+    for u in 0..<w {
+      p.pixels[at + u] = (coefficients[8 * v + u].to_int() + 128)
+        .clamp(min=0, max=255)
+        .to_byte()
+    }
+  }
+}
+
+///|
+fn DctFrame::decode_scan(
+  self : DctFrame,
+  scan : Array[DctPart],
+) -> Unit raise DngError {
+  let jpeg = self.reader
+  let interleaved = scan.length() > 1
+  // In a single-component scan an MCU is always one data unit, even
+  // for components with a nominal sampling factor greater than one.
+  let (cols, rows) = if interleaved {
+    (
+      1 + (self.width - 1) / (8 * self.max_h),
+      1 + (self.height - 1) / (8 * self.max_v),
+    )
+  } else {
+    let plane = scan[0].plane
+    ((plane.width + 7) / 8, (plane.height + 7) / 8)
+  }
+  let coefficients = FixedArray::make(64, 0.0)
+  let temp = FixedArray::make(64, 0.0)
+  let mut rst = 0
+  let mut left = jpeg.restart
+  for my in 0..<rows {
+    for mx in 0..<cols {
+      if jpeg.restart > 0 && left == 0 {
+        guard jpeg.marker(allow_zero=false) == 0xd0 + rst else {
+          raise Invalid("missing or out-of-sequence JPEG restart")
+        }
+        rst = (rst + 1) & 7
+        left = jpeg.restart
+        for part in scan {
+          part.prediction = 0
+        }
+      }
+      for part in scan {
+        let h = if interleaved { part.plane.h } else { 1 }
+        let v = if interleaved { part.plane.v } else { 1 }
+        for row in 0..<v {
+          for col in 0..<h {
+            part.block(
+              jpeg,
+              8 * (mx * h + col),
+              8 * (my * v + row),
+              coefficients,
+              temp,
+            )
+          }
+        }
+      }
+      left -= 1
+    }
+  }
+}
+
+///|
+// Centered chroma reconstruction. For 2:1 ratios use a separable
+// 3:1 filter with replicated edges and alternating half-step rounding.
+fn DctPlane::sample(
+  self : DctPlane,
+  x : Int32,
+  y : Int32,
+  sx : Int32,
+  sy : Int32,
+) -> Int32 {
+  let w = self.width
+  let u = x / sx
+  let v = y / sy
+  let center = self.pixels[v * w + u].to_int()
+  let horizontal = sx == 2 && w > 2
+  let vertical = sy == 2
+  if sx > 2 || sy > 2 || (sx == 2 && !horizontal) || (!horizontal && !vertical) {
+    return center
+  }
+  let ix = if x % 2 == 0 { (u - 1).max(0) } else { (u + 1).min(w - 1) }
+  let iy = if y % 2 == 0 {
+    (v - 1).max(0)
+  } else {
+    (v + 1).min(self.height - 1)
+  }
+  if !vertical {
+    (3 * center + self.pixels[v * w + ix].to_int() + 1 + x % 2) >> 2
+  } else if !horizontal {
+    (3 * center + self.pixels[iy * w + u].to_int() + 1 + y % 2) >> 2
+  } else {
+    let a = 3 * center + self.pixels[iy * w + u].to_int()
+    let b = 3 * self.pixels[v * w + ix].to_int() +
+      self.pixels[iy * w + ix].to_int()
+    (3 * a + b + 8 - x % 2) >> 4
+  }
+}
+
+///|
+fn DctFrame::rgb(self : DctFrame) -> Samples {
+  let jpeg = self.reader
+  // JFIF uses YCbCr. Adobe APP14 transform 0 and the literal R,G,B
+  // channel labels can identify untransformed RGB instead.
+  let direct = !self.jfif &&
+    (self.adobe == 0 || (self.adobe < 0 && jpeg.ids == [82, 71, 66]))
+  let a = self.planes[0]
+  let b = self.planes[1]
+  let c = self.planes[2]
+  let full = a.width == self.width &&
+    a.height == self.height &&
+    b.width == self.width &&
+    b.height == self.height &&
+    c.width == self.width &&
+    c.height == self.height
+  let out = make_samples(jpeg.samples)
+  for y in 0..<self.height {
+    for x in 0..<self.width {
+      let i = y * self.width + x
+      let (l, u, v) = if full {
+        (a.pixels[i].to_int(), b.pixels[i].to_int(), c.pixels[i].to_int())
+      } else {
+        (
+          a.sample(x, y, self.max_h / a.h, self.max_v / a.v),
+          b.sample(x, y, self.max_h / b.h, self.max_v / b.v),
+          c.sample(x, y, self.max_h / c.h, self.max_v / c.v),
+        )
+      }
+      if direct {
+        out[i * 3] = l.to_uint16()
+        out[i * 3 + 1] = u.to_uint16()
+        out[i * 3 + 2] = v.to_uint16()
+      } else {
+        // Full-range YCbCr. Round once per RGB channel with 16
+        // fractional bits, combining both chroma terms for green.
+        let cb = u - 128
+        let cr = v - 128
+        let r = l + ((91881 * cr + 32768) >> 16)
+        let g = l + ((32768 - 22554 * cb - 46802 * cr) >> 16)
+        let blue = l + ((116130 * cb + 32768) >> 16)
+        out[i * 3] = r.clamp(min=0, max=255).to_uint16()
+        out[i * 3 + 1] = g.clamp(min=0, max=255).to_uint16()
+        out[i * 3 + 2] = blue.clamp(min=0, max=255).to_uint16()
+      }
+    }
+  }
+  out
+}
+
+///|
+fn decode_dct(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+  width : Int32,
+  height : Int32,
+) -> Samples raise DngError {
+  let (frame, first) = DctFrame::open(data, offset, count, width, height)
+  for p in frame.planes {
+    p.pixels = FixedArray::make(p.width * p.height, 0)
+  }
+  frame.decode_scan(first)
+  while frame.reader.scanned != 7 {
+    frame.decode_scan(frame.scan())
+  }
+  frame.reader.finish(offset, count, allow_zero=false)
+  frame.rgb()
+}

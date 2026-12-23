@@ -340,6 +340,16 @@ fn Ifd::layout(
         (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
+    } else if compression == 34892 {
+      ignore(
+        DctFrame::open(
+          self.file.data,
+          offset,
+          count,
+          w,
+          layout.stored_rows(i, height),
+        ),
+      )
     } else {
       // Share the first-SOS checks between info and decode. A few bytes
       // of malformed JPEG must not trigger a full sensor allocation.
@@ -368,7 +378,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let linear = raw.scalar(262) == 34892
   let planes = if linear { 3 } else { 1 }
   let compression = raw.scalar(259, default=1)
-  guard compression == 1 || compression == 7 else {
+  guard compression == 1 || compression == 7 || (compression == 34892 && linear) else {
     let kind = if linear { "LinearRaw" } else { "CFA" }
     raise Unsupported(
       "compression \{compression} in \{width}x\{height} \{kind} image",
@@ -383,6 +393,9 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let bits = depths[0]
   guard depths.all(d => d == bits) else {
     raise Unsupported("unequal channel depths")
+  }
+  guard compression != 34892 || bits == 8 else {
+    raise Unsupported("lossy JPEG requires 8-bit LinearRaw")
   }
   guard bits >= 8 && bits <= 16 else {
     raise Unsupported("BitsPerSample \{bits}, expected 8 to 16")

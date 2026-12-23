@@ -1,0 +1,227 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// DC codes 0 and 10 denote categories 0 and 4. AC 0 ends a block,
+// AC 10 is a single nonzero coefficient. The bit strings are hand packed.
+fn dct_header(
+  w : Int32,
+  h : Int32,
+  marker~ : Int32 = 0xc0,
+  bits~ : Int32 = 8,
+  channels~ : Bytes = b"\x01\x11\x00\x02\x11\x00\x03\x11\x00",
+  dc~ : Int32 = 4,
+  ac~ : Int32 = 1,
+  q~ : Bytes = b"\x00" + Bytes::make(64, 1),
+) -> Bytes {
+  b"\xff\xd8" +
+  jpeg_frame(w, h, marker~, bits~, channels~) +
+  jpeg_part(0xdb, q) +
+  jpeg_part(
+    0xc4,
+    jpeg_table(Bytes::from_array([0, dc.to_byte()]), counts=b"\x01\x01") +
+    jpeg_table(Bytes::from_array([0, ac.to_byte()]), counts=b"\x01\x01", id=16),
+  )
+}
+
+///|
+fn dct_scan(
+  data : Bytes,
+  selectors~ : Bytes = b"\x01\x00\x02\x00\x03\x00",
+) -> Bytes {
+  jpeg_part(
+    0xda,
+    Bytes::make(1, (selectors.length() / 2).to_byte()) +
+    selectors +
+    b"\x00\x3f\x00",
+  ) +
+  data
+}
+
+///|
+fn dct_read(
+  data : Bytes,
+  w~ : Int32 = 8,
+  h~ : Int32 = 8,
+) -> Samples raise DngError {
+  let jpeg = data + b"\xff\xd9"
+  decode_dct(jpeg, 0, jpeg.length(), w, h)
+}
+
+///|
+test "sequential JPEG DC prediction, signed differences, RGB and full-range YCbCr" {
+  let head = dct_header(8, 8)
+  let adobe = jpeg_part(0xee, b"Adobe\x00\x64\x00\x00\x00\x00\x00")
+  // Cr = 129, Y and Cb = 128. With transform 0 only the last plane changes.
+  let a = dct_read(head + dct_scan(b"\x0a\x1f"))
+  let b = dct_read(head + adobe + dct_scan(b"\x0a\x1f"))
+  let c = dct_read(head + dct_scan(b"\x9c\x1f"))
+  for i in 0..<64 {
+    assert_eq([a[i * 3], a[i * 3 + 1], a[i * 3 + 2]], [129, 127, 128])
+    assert_eq([b[i * 3], b[i * 3 + 1], b[i * 3 + 2]], [128, 128, 129])
+    assert_eq(c[i * 3], 127)
+  }
+  // Carry +8 to the next block, then repeat with a restart mid-row.
+  let wide = dct_header(11, 8)
+  let carried = dct_read(wide + dct_scan(b"\xa0\x00\x7f"), w=11)
+  let restarted = dct_read(
+    wide + jpeg_part(0xdd, b"\x00\x01") + dct_scan(b"\xa0\x1f\xff\xd0\x03"),
+    w=11,
+  )
+  assert_eq(carried[3 * 11 * 8 - 1], 129)
+  assert_eq(restarted[3 * 11 * 8 - 1], 128)
+  assert_eq(restarted[7 * 3], 129)
+}
+
+///|
+test "AC zigzag and quantization, SOF1 precision, separate component scans" {
+  // Y[0,1] = 8, all other coefficients zero. Round sqrt(2)*cos((2x+1)pi/16).
+  let q = b"\x00\x01\x08" + Bytes::make(62, 1)
+  let a = dct_read(dct_header(8, 8, q~) + dct_scan(b"\x50\x7f"))
+  let q16 = b"\x10\x00\x01\x00\x08" +
+    Bytes::from_array(Array::makei(124, i => (i % 2).to_byte()))
+  let b = dct_read(
+    dct_header(8, 8, marker=0xc1, q=q16) +
+    dct_scan(b"\x3f", selectors=b"\x03\x00") +
+    dct_scan(b"\x57", selectors=b"\x01\x00") +
+    dct_scan(b"\x3f", selectors=b"\x02\x00"),
+  )
+  let expected : Array[UInt16] = [129, 129, 129, 128, 128, 127, 127, 127]
+  for i in 0..<(64 * 3) {
+    assert_eq(a[i], expected[i / 3 % 8])
+    assert_eq(b[i], a[i])
+  }
+}
+
+///|
+test "lossy JPEG rejects malformed tables, overflow, illegal scans, padding and markers" {
+  let head = dct_header(8, 8)
+  let gray = dct_scan(b"\x03")
+  let one = dct_scan(b"\x3f", selectors=b"\x01\x00")
+  for
+    bad in [
+      dct_header(8, 8, bits=12) + gray,
+      dct_header(8, 8, marker=0xc2) + gray,
+      dct_header(8, 8, marker=0xc3) + gray,
+      dct_header(7, 8) + gray,
+      dct_header(8, 8, channels=b"\x01\x11\x00\x01\x11\x00\x03\x11\x00") + gray,
+      dct_header(8, 8, channels=b"\x01\x11\x00\x02\x01\x00\x03\x11\x00") + gray,
+      dct_header(8, 8, channels=b"\x01\x44\x00\x02\x11\x00\x03\x11\x00") + gray,
+      dct_header(8, 8, q=b"\x00" + Bytes::make(63, 1)) + gray,
+      dct_header(8, 8, q=Bytes::make(65, 0)) + gray,
+      dct_header(8, 8, q=b"\x10" + Bytes::make(128, 1)) + gray,
+      dct_header(8, 8, dc=12) + gray,
+      dct_header(8, 8, ac=0x10) + gray,
+      dct_header(8, 8, ac=0x0b) + gray,
+      dct_header(8, 8, dc=11) + dct_scan(b"\xa0\x00\x3f"), // +1024
+      dct_header(8, 8, ac=0xf0) + dct_scan(b"\x55\x7f"), // four ZRL
+      head + jpeg_part(0xc4, jpeg_table(b"\x00\x01", counts=b"\x02")) + gray,
+      head + one,
+      head + one + one,
+      head + dct_scan(b"\x03", selectors=b"\x01\x00\x03\x00\x02\x00"),
+      head + dct_scan(b"\x03", selectors=b"\x01\x01\x02\x00\x03\x00"),
+      head + jpeg_scan() + b"\x03",
+      head + dct_scan(b"\x00"),
+      head + dct_scan(b"\x03\x00"),
+      head + dct_scan(b"\xa0"),
+      head + dct_scan(b"\xff\xd0"),
+    ] {
+    assert_true((Ok(dct_read(bad)) catch { e => Err(e) }) is Err(_))
+  }
+  let wrong = dct_header(11, 8) +
+    jpeg_part(0xdd, b"\x00\x01") +
+    dct_scan(b"\xa0\x1f\xff\xd1\x03")
+  assert_true(
+    (Ok(dct_read(wrong, w=11)) catch { e => Err(e) }) is Err(Invalid(_)),
+  )
+  // A tiny segment cannot cause an allocation for a 100 Mpixel image.
+  let tiny = dct_header(10000, 10000) + gray + b"\xff\xd9"
+  assert_true(
+    (Ok(DctFrame::open(tiny, 0, tiny.length(), 10000, 10000)) catch {
+      e => Err(e)
+    })
+    is Err(Invalid(_)),
+  )
+}
+
+///|
+// Store the second segment first. A tiled image has a partial right
+// and bottom edge. A stripped image has a shorter final strip.
+fn dct_fixture(
+  tiled~ : Bool = false,
+  bits~ : Int32 = 8,
+  compression~ : Int32 = 34892,
+) -> Bytes {
+  let (w, h) = if tiled { (11, 5) } else { (6, 5) }
+  let (cols, rows) = if tiled { (8, 8) } else { (w, 3) }
+  let first = dct_header(cols, rows) + dct_scan(b"\xa0\x1f") + b"\xff\xd9"
+  let second = dct_header(cols, if tiled { rows } else { h - rows }) +
+    dct_scan(b"\x9c\x1f") +
+    b"\xff\xd9"
+  let tags = {
+    256: (4, [w]),
+    257: (4, [h]),
+    258: (3, [bits, bits, bits]),
+    259: (3, [compression]),
+    262: (3, [34892]),
+    277: (3, [3]),
+    50713: (3, [1, 1]),
+    50714: (3, [0, 0, 0]),
+    50719: (3, [0, 0]),
+    50720: (3, [w, h]),
+  }
+  let offsets = (4, [1024 + second.length(), 1024])
+  let counts = (4, [first.length(), second.length()])
+  if tiled {
+    tags[322] = (4, [cols])
+    tags[323] = (4, [rows])
+    tags[324] = offsets
+    tags[325] = counts
+  } else {
+    tags[273] = offsets
+    tags[278] = (4, [rows])
+    tags[279] = counts
+  }
+  let tiff = container_fixture(
+    omit=[273, 278, 279, 33421, 33422, 50829],
+    extra=tags,
+  )
+  tiff + Bytes::make(1024 - tiff.length(), 0) + second + first
+}
+
+///|
+test "Compression 34892 selects LinearRaw over preview, respects TIFF order and tile padding" {
+  for tiled in [false, true] {
+    let data = dct_fixture(tiled~)
+    let m = inspect_dng(data)
+    assert_eq(m.compression, 34892)
+    assert_eq(m.samples_per_pixel, 3)
+    assert_eq(m.tile_count, if tiled { 2 } else { 0 })
+    assert_true(m.first_sof3 is None)
+    let image = decode(data)
+    assert_eq(image.samples.length(), m.width * m.height * 3)
+    for y in 0..<m.height {
+      for x in 0..<m.width {
+        let second = if tiled { x >= 8 } else { y >= 3 }
+        for plane in 0..<3 {
+          assert_eq(
+            image.sample_at(x, y, plane~),
+            Some(if second { 127 } else { 129 }),
+          )
+        }
+      }
+    }
+    let end = data.length() - 1
+    assert_true(container_error(data[:end].to_owned()) is Invalid(_))
+    let broken = data.to_array()
+    broken[1024] = 0
+    assert_true(container_error(Bytes::from_array(broken)) is Invalid(_))
+  }
+  assert_true(container_error(dct_fixture(bits=16)) is Unsupported(_))
+  assert_true(container_error(dct_fixture(compression=7)) is Unsupported(_))
+  assert_true(
+    container_error(container_fixture(extra={ 259: (3, [34892]) }))
+    is Unsupported(_),
+  )
+}
