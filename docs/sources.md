@@ -18,8 +18,14 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
   uses the PDF under Adobe's specification download heading. Page 21
   explicitly includes CFA (32803) for JPEG XL in this copy.
-- [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes B, C
-  and H, for JPEG framing, canonical Huffman tables and lossless prediction.
+- [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes A, B,
+  C, E, F and H, for the cosine transform, JPEG framing, Huffman tables,
+  scans, sequential DCT decoding and lossless prediction. The [inverse
+  transform](../idct.mbt) factors the eight-point cosine matrix in A.3.3,
+  rounds the factors to 13 fractional bits and retains two fractional bits
+  between passes. B.2.4.1 requires 8-bit quantizers for 8-bit samples.
+  DNG 1.7.1.0 pp. 20–21 and 114 describe the permitted compression and
+  MapPolynomial.
 - [Malvar, He and Cutler (2004)](https://home.cis.rit.edu/~cnspci/references/dip/demosaicking/malvar2004.pdf)
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)
@@ -42,12 +48,12 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## Fixtures and documentation images
 
-The synthetic fixtures are original test code. The 62 camera files, including two
-expected rejections, are downloaded on demand from
+The synthetic fixtures are original test code. The 63 camera files, including one
+expected rejection, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these
 entries [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) on
-2026-12-22 UTC. The [manifest](../tools/samples.tsv) records source URLs and SHA-256,
+2026-12-23 UTC. The [manifest](../tools/samples.tsv) records source URLs and SHA-256,
 including all four [quality experiment](../tools/quality.py) inputs.
 No DNG files are tracked. The [ColorChecker layout](https://calibrite.com/wp-content/uploads/2023/08/ColorChecker-Passport-Photo-2-Guide_-EN_0123.pdf#page=2)
 identifies the photographed patches in #1376 and #4169. Their absolute
@@ -76,7 +82,8 @@ part of the MoonBit decoder or browser runtime.
 | [LibRaw](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT) | RAW unpack reference and optional `dcraw_emu` comparison, LGPL 2.1 or CDDL 1.0 |
 | [NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) | Independent numerical computation, BSD-3-Clause with bundled notices |
 | [tifffile](https://github.com/cgohlke/tifffile/blob/master/LICENSE) | Independent TIFF tag and strip reading, BSD-3-Clause |
-| [imagecodecs](https://github.com/cgohlke/imagecodecs/blob/master/LICENSE) | Packed samples, lossless JPEG and PNG reference decoding, BSD-3-Clause with bundled codec notices |
+| [imagecodecs](https://github.com/cgohlke/imagecodecs/blob/master/LICENSE) | Packed samples, JPEG and PNG reference decoding, synthetic JPEG encoding, BSD-3-Clause with bundled codec notices |
+| [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md) | 8-bit sequential JPEG reference via imagecodecs (3.2.1/8.0 locally), IJG and modified BSD licenses with bundled notices |
 | [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) | PNG verification, MIT-CMU |
 | [Playwright for Python](https://github.com/microsoft/playwright-python/blob/main/LICENSE) | Local offline Chrome tests, Apache-2.0 |
 | [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](../.github/workflows/ci.yml). |

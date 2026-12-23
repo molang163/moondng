@@ -4,11 +4,11 @@
 
 [复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
 
-2026-12-22 UTC，在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
+2026-12-22 至 23 日（UTC），在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
 
 ## 传感器原值
 
-60 张能打开的原片合计 **1,088,138,822 个存储码值**，全部与 LibRaw 逐值一致。这里按文件计数，包含同一张照片的不同存法。Bayer 每个位置算一个数，三通道 LinearRaw 算三个。另外两张有损主图，0.3.0 的三个命令都按预期拒绝。表内数字不包含额外的线性化复验。
+0.3.0 支持的 60 份文件合计 **1,088,138,822 个存储码值**，全部与 LibRaw 逐值一致。这里按文件计数，包含同一张照片的不同存法。Bayer 每个位置算一个数，三通道 LinearRaw 算三个。0.3.0 还对 #1033、#7317 做了拒绝测试。主分支新增的[有损 JPEG 结果](#有损-jpeg-主图)单独统计。表内数字不包含额外的线性化复验。
 
 ### Bayer
 
@@ -40,7 +40,7 @@
 
 SOF3 先按块读取 Huffman 差值，再用本分量已还原的邻居预测。每块重新起算，边缘块完整解码，只把有效列和行放回主图。旧版 DNG 1.0 的差值类别 16 有单独分支。#2599 用通用 JPEG 参考路径时曾有 98,179 个采样不同，因此旧版文件的显影参考也从 LibRaw 读取原码。
 
-**两张有损主图的拒绝原因不同。** [#1033](../tools/samples.tsv#L62) 是 8 位 LinearRaw，压缩值为 34892，帧头为 SOF0，属于第四阶段要支持的有损 JPEG。[#7317](../tools/samples.tsv#L13) 是 12 位 CFA，压缩值为 7，按[规范第 21 页](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf#page=21)须使用无损 JPEG，实际却是 DCT 编码的 SOF1。因此第四阶段仍应由 `info`、`raw`、`develop` 明确拒绝。
+**压缩值 7 的反例。** [#7317](../tools/samples.tsv#L13) 是 12 位 CFA，压缩值为 7，按[规范第 21 页](https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf#page=21)须使用无损 JPEG，实际却是 DCT 编码的 SOF1。主分支和 0.3.0 的 `info`、`raw`、`develop` 均明确拒绝，未留下输出。
 
 **损坏输入也要能识别。** 对 #2649、#2599、#2640、#1988、#1024，仅在临时副本里破坏最后一块的帧头或扫描数据，保留完整预览。帧头损坏时三个命令都要失败。扫描数据损坏时两个实际解码命令都要失败，并且不能留下文件。`info` 只读结构和扫描头，不承诺检查整条熵流。
 
@@ -59,6 +59,25 @@ SOF3 先按块读取 Huffman 差值，再用本分量已还原的邻居预测。
 | #6734 Galaxy S23 | 12 位 SOF3 的 7,489 个值超过 4095，最大 4183。LibRaw 报告数据异常后仍输出，和 imagecodecs 解出的结果一致。保留这批原始值，在完整解码后发出警告，校正电平时再限幅。 |
 
 [三通道参考程序](../tools/verify_linear.py)独立读取像素、黑白电平和标定。每个颜色按自己的白电平与最大黑电平归一化。没有缺色，`sensor` 与 `demosaic` 两阶段输出相同。逐张核对这两种输出、白平衡、线性 sRGB、手动调色和默认 PNG。带局部亮度表的四张还核对关闭补偿的一份成片。每个通道都在半码加 0.000001 的舍入误差内。
+
+### 有损 JPEG 主图
+
+**2026-12-23 UTC，`main` 已支持，尚未发布。** 这两份 CC0 文件都来自 Adobe DNG Converter 和 Canon EOS 5D Mark III，属于同一机型。0.3.0 的三个命令都拒绝它们。现在 `info`、`raw` 和 `develop` 都能处理压缩值为 34892 的三通道主图。两份文件还各有一张和主图一样大的 JPEG 预览，因此除了尺寸，还要独立核对目录偏移和每个解码值。
+
+| 文件 | 主图和存储 | 解码 RGB 值个数 | 与 libjpeg-turbo 的最大绝对差（8 位） | 与 LibRaw 的最大绝对差（换算后 16 位） |
+| --- | --- | ---: | ---: | ---: |
+| [#1033](../tools/samples.tsv#L62) | 3960 × 2640，40 块 496 × 528，最右端填充 8 列 | 31,363,200 | 0 | 0 |
+| [#1023](../tools/samples.tsv#L66) | 5760 × 3840，96 块 480 × 480 | 66,355,200 | 0 | 0 |
+
+**先比较解码，再比较相机曲线。** 两张都是 8 位 SOF0、YCbCr 4:4:4，每块都有重启标记。[解码器](../jpeg_dct.mbt)按通道恢复 DC 差分和 AC 系数，反量化、[逆余弦变换](../idct.mbt)后转回 RGB。`raw` 用小端 uint16 保存 0–255 的解码值。[验证程序](../tools/verify_raw.py)用 tifffile 和 imagecodecs 里的 libjpeg-turbo 3.2.1/8.0 独立解码主图，再检查所有通道。
+
+LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次曲线。对这两张图，每通道从 8 位码值 `v` 到 `color4_image` 前三通道的换算是 `floor(65535 × clip(P(v / 255), 0, 1))`。NumPy 从文件读取系数，独立算出每个通道的 256 项，再把 CLI 的输出换算到同一范围。相邻两项至少相差 16，换算不会掩盖不同的输入码值。用 LibRaw 0.21.2 和 0.21.5 复测，最大绝对差也为 0。故意把 #1033 左上角的红色从 58 改为 59，第一项检查准确报出 1 个差异、位置和通道。**这些结果只检验压缩后的重建值，无法找回有损压缩丢弃的信息。**
+
+**显影和错误处理。** [独立计算](../tools/verify_linear.py)从解码值开始算黑白电平，在白平衡前按文件顺序执行曲线和增益图。两图的四个线性阶段、默认 PNG、手动调整共六种输出都在原有的半个码值加 0.000001 舍入容差内。两张图都没有线性化表，`raw --linearized` 与 `raw` 输出相同。关闭可选校正后必选曲线仍生效，默认 PNG 与 `--lens off` 输出相同。分别在副本中破坏最后一块的帧头、熵数据或截掉尾部，首目录预览保持完好，两个解码命令均报错且不留文件。
+
+**条带与扩展模式。** 真实文件都是分块存储。每份取上下相邻两块的 JPEG 字节，原样封装成两个条带，逐通道检查 `raw` 和 16 位线性 `sensor` 输出。另用 37 × 27 合成图验证 4:4:4、4:2:2、4:4:0、4:2:0、4:1:1 和直接 RGB，末条带只有 11 行。SOF1 和分扫描用[合成数据](../jpeg_dct_wbtest.mbt)验证，另用 cjpeg 生成带重启的混合扫描做本地对照。最初 SOF1 误收 16 位量化表，按 [T.81 B.2.4.1](https://www.w3.org/Graphics/JPEG/itu-t81.pdf)修正。8 位 SOF0 和 SOF1 只接受 8 位量化表，SOF1 仍能用扩展 Huffman 表号。
+
+**四个后端与暗房。** Native、Wasm、Wasm-GC、JS 的两份解码数据、默认 RGB8 和调色 PNG16 分别逐字节相同。离线 Chrome 159 中取消 #1023 后打开 #1033，核对探针、三条曲线和下载内容。#1033 抽查 1,148 个预览像素，最大通道差 0。另一次打开 #1023，加 0.5 EV，下载 PNG 与 Native 输出逐字节相同。用软件渲染验证，未接触外部网络。[测试方法](../tools/README.md) · [实际耗时](benchmarks.md)
 
 ### 局部亮度补偿
 
@@ -158,6 +177,7 @@ SOF3 先按块读取 Huffman 差值，再用本分量已还原的邻居预测。
 
 ## 不回退的检查
 
+- 独立编译 [0.3.0 的源码](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158)和加入有损 JPEG 支持后的代码，用同一套 rc2 工具链构建 Native release。对 60 份原有正例分别比较 `raw`、默认 PNG、四个线性 RGB16 阶段和一份手动调色的 PPM，另对 53 份 Bayer 比较 AHD 插值阶段。共 60 × 7 + 53 = 473 份输出，逐文件 SHA-256 全部相同。
 - [第一阶段源码](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)单独编译。#3864、#2989、#1297、#3060、#5098、#2206、#2919 在 `--profile single --lens off --hue-sat off` 下与第一阶段默认 PPM 逐字节相同。新版默认会利用更多相机信息，部分照片的亮度和颜色会改变。
 - 先校验 JPEG 头再分配传感器。错误偏移落进 IFD、标签值或预览数据时拒绝读取。缓存 SHA-256、参考值的首个不同坐标、镜头处理顺序、漏做高光恢复和导出文件残留都用故意破坏的输入或结果验证过报错路径。
 - [浏览器测试](../tools/test_browser.py)从 `file://` 离线打开三个 HTML，实测 Chromium 159。覆盖换图、错误恢复、拖动、撤销、取灰、三通道 RGB 探针、局部补偿开关、纯黑纯白标记、分屏坐标、双指缩放、窄屏操作及下载。原始数据和 PNG 与 Native 对照。桌面和窄屏由同一台电脑运行，未在实体手机上测内存和速度。
