@@ -245,3 +245,26 @@ test "RGB GainMap respects plane range, repeated last gain, and the selected rec
     )
   }
 }
+
+///|
+test "Bayer list 2 applies degree eight by active pitch, before the channel gain" {
+  let code = one_opcode(
+    8,
+    polynomial_payload([0.125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], region=[
+      0, 1, 9, 9, 0, 1, 2, 2,
+    ]),
+  )
+  let raw = decode(
+    container_fixture(extra={
+      50714: (3, [0, 0]),
+      50717: (3, [100]),
+      51009: (7, code),
+    }),
+  )
+  raw.samples.fill(50)
+  let m = raw.linearize(gains=[1.0, 1.0, 2.0], lens=false)
+  assert_eq(m.values[0], 0.5)
+  assert_eq(m.values[1], 0.2578125)
+  assert_eq(m.values[6], 0.5)
+  assert_eq(m.values[13], 0.2578125)
+}

@@ -63,6 +63,8 @@ pub struct Sof3Info {
 /// field is the first of these. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
+/// first_sof3 is present only for lossless JPEG. polynomial_count
+/// counts MapPolynomial operations in OpcodeList2.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
 /// whose single strip reports only the active columns.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
@@ -92,6 +94,7 @@ pub struct Metadata {
   bad_pixel_constant : Int32?
   bad_point_count : Int32
   bad_rect_count : Int32
+  polynomial_count : Int32
   gain_map_count : Int32
   rgb_gain_map_count : Int32
   vignette_count : Int32

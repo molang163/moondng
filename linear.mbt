@@ -8,7 +8,7 @@ priv struct LinearSource {
   raw : RawImage
   scales : FixedArray[Double]
   gains : Array[Double]
-  maps : Array[GainMap]
+  ops : Array[LinearCorrection]
 }
 
 ///|
@@ -22,10 +22,10 @@ fn LinearSource::new(
     let peak = black[c].max(black[3 + c]).max(black[6 + c]).max(black[9 + c])
     1.0 / (raw.meta.white_levels[c] - peak)
   })
-  let maps = raw.lens.maps.filter(m => {
-    (lens || m.required) && !m.gains.all(g => g == 1.0)
+  let ops = raw.lens.linear.filter(op => {
+    (lens || op.required()) && !(op is Spatial(m) && m.gains.all(g => g == 1.0))
   })
-  { raw, scales, gains, maps, }
+  { raw, scales, gains, ops, }
 }
 
 ///|
@@ -43,8 +43,7 @@ fn LinearSource::sample(
     table[code.to_int().min(table.length() - 1)]
   }
   let black = self.raw.meta.black[site + c]
-  ((value.to_double() - black) * self.scales[c]).clamp(min=0.0, max=1.0) *
-  self.gains[c]
+  ((value.to_double() - black) * self.scales[c]).clamp(min=0.0, max=1.0)
 }
 
 ///|
@@ -59,20 +58,44 @@ fn LinearSource::pixel(
   let mut r = self.sample(i, site, 0)
   let mut g = self.sample(i, site, 1)
   let mut b = self.sample(i, site, 2)
-  for m in self.maps {
-    let (rr, gg, bb) = m.apply_rgb(
-      x,
-      y,
-      area.width,
-      area.height,
-      r,
-      g,
-      b,
-      self.gains,
-    )
-    r = rr
-    g = gg
-    b = bb
+  // A polynomial is nonlinear. Keep every list-2 operation before WB,
+  // in source order, with each intermediate clipped to the unit interval.
+  for op in self.ops {
+    match op {
+      Spatial(m) => {
+        let (rr, gg, bb) = m.apply_rgb(
+          x,
+          y,
+          area.width,
+          area.height,
+          r,
+          g,
+          b,
+          unity_rgb,
+        )
+        r = rr
+        g = gg
+        b = bb
+      }
+      Curve(p) => {
+        let a = p.area
+        if a.contains(x, y) {
+          let end = a.plane + a.planes
+          if a.plane == 0 {
+            r = p.eval(r)
+          }
+          if a.plane <= 1 && end > 1 {
+            g = p.eval(g)
+          }
+          if end > 2 {
+            b = p.eval(b)
+          }
+        }
+      }
+    }
   }
-  (r, g, b)
+  (r * self.gains[0], g * self.gains[1], b * self.gains[2])
 }
+
+///|
+let unity_rgb : Array[Double] = [1.0, 1.0, 1.0]

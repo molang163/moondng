@@ -1,4 +1,4 @@
-# Sources and SHA-256: https://raw.pixls.us/json/getrepository.php (2026-12-22)
+# Sources and SHA-256: https://raw.pixls.us/json/getrepository.php (2026-12-23)
 # All listed DNGs: CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 id	compression	expected	sha256	url
 3864	1	ok	be58e948626b193538217e96bc6d9ff5fdeb91a3a8a8af65624dab41ae39895f	https://raw.pixls.us/getfile.php/3864/nice/LG%20-%20LG-H850%20-%2016bit%20%284:3%29.dng
@@ -10,7 +10,7 @@ id	compression	expected	sha256	url
 2919	1	ok	cdb7ac8f515f2f8bfd0fe308d3247e217a417f1ff0577c4b2d7f672775b3ce85	https://raw.pixls.us/getfile.php/2919/nice/HUAWEI%20-%20AUM-L29%20-%2016bit%20%284:3%29.dng
 2649	7	ok	bc29ac8a37c800346749b9a5a1adc2722357f7f0e49df05a7104454881604b92	https://raw.pixls.us/getfile.php/2649/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2016bit%20%2816:9%29.dng
 2599	7	ok	b588a612b4c8c4c8dc4199ea2c7e792dee69c1a5017fecf731a6ab19969412fc	https://raw.pixls.us/getfile.php/2599/nice/XIAOYI%20-%20YI%204K%20-%2016bit%20%2816:9%29.DNG
-7317	7	lossy	4c65b8cda205087cfb94d8931811e53e15eb4df538ad67c1b4a3e76c1185b277	https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng
+7317	7	reject-dct	4c65b8cda205087cfb94d8931811e53e15eb4df538ad67c1b4a3e76c1185b277	https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng
 2671	7	ok	5d826ccdde8f31569c4f147f97610e423107cba3cbb26edcb89df86055824d97	https://raw.pixls.us/getfile.php/2671/nice/Canon%20-%20EOS%2060D%20-%2014bit%20%2816:9%29.dng
 2640	7	ok	ac7ffeacc04b40201eede7f69e72bdead578d274cff78907e6d11a4fe5c534e1	https://raw.pixls.us/getfile.php/2640/nice/Panasonic%20-%20DMC-LX1%20-%2016bit%20%2816:9%29.dng
 873	7	ok	aa41f0d9ab8d3e21e468b4c61d4d1ddae6a4fbe37f629b78159246cbb94dd56b	https://raw.pixls.us/getfile.php/873/nice/Pentax%20-%20K-5%20II%20-%2014bit%20%283:2%29.DNG
@@ -59,7 +59,8 @@ id	compression	expected	sha256	url
 7104	7	rgb-lut	e53a7b2afd6f2e298ca9343c2e7411f321e4329ae0132c4f615aa22b72d09986	https://raw.pixls.us/getfile.php/7104/nice/Samsung%20-%20Galaxy%20S23%20Ultra%20-%204:3.dng
 1031	1	rgb	357e664b2a59da2bfa1e6d729be7314e5efdb4ea8610b9c4fa37546437540686	https://raw.pixls.us/getfile.php/1031/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20uncompressed%2C%20rgb%20%283:2%29.DNG
 1032	7	rgb	0608c9f277307b745530e61b589c465540611df22f9a1fe2d01237c5b2b4c13b	https://raw.pixls.us/getfile.php/1032/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossless%20JPEG%20compression%2C%20rgb%20%283:2%29.DNG
-1033	34892	lossy	b22f1e36331f679abb8b13e433b9bbde3988723adf10fee7aa0dda6381016a98	https://raw.pixls.us/getfile.php/1033/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossy%20JPEG%20compression%2C%20rgb%20%283:2%29.DNG
+1033	34892	rgb-dct	b22f1e36331f679abb8b13e433b9bbde3988723adf10fee7aa0dda6381016a98	https://raw.pixls.us/getfile.php/1033/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossy%20JPEG%20compression%2C%20rgb%20%283:2%29.DNG
 6261	7	rgb	53e7f83a94c965495ba32d3ea6021ef08ed02244ce64d111d1329bbd01fd5581	https://raw.pixls.us/getfile.php/6261/nice/Samsung%20-%20Galaxy%20S22%20Ulra%20-%204:3.dng
 6728	7	rgb	5baeb5f0c4a125647df03b82c2d38b0f02784393bd39eff1a5b23d8f5308dc5e	https://raw.pixls.us/getfile.php/6728/nice/Samsung%20-%20Galaxy%20S21%20Ultra%20-%204:3.dng
 6734	7	rgb	873184113210f9c4f684ad1eccea587a973b2c4d4ca88036b6962a1f6ca513bb	https://raw.pixls.us/getfile.php/6734/nice/Samsung%20-%20Galaxy%20S23%20-%2016:9.dng
+1023	34892	rgb-dct	159326856c29073e845c3c5a9ecf98c6474f43ca15798a88ad5e2baecd0664b7	https://raw.pixls.us/getfile.php/1023/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossy%20JPEG%20compression%20%283:2%29.DNG

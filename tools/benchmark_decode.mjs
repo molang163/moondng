@@ -85,7 +85,9 @@ if (values.render) {
     const meta = engine.load(dng);
     const ms = performance.now() - start;
     const bytes = engine.raw();
-    if (bytes.length !== meta.width * meta.height * 2) throw new Error("unexpected Web RAW size");
+    if (bytes.length !== meta.width * meta.height * meta.samples_per_pixel * 2) {
+      throw new Error("unexpected Web RAW size");
+    }
     return {ms, bytes};
   });
 }

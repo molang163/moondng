@@ -4,6 +4,7 @@
 Download once: python3 tools/verify_raw.py --cache /tmp/dngs --fetch-only
 Run offline:   python3 tools/verify_raw.py --cache /tmp/dngs --cli ./moondng
 Requires Python 3.9+, plus c++, pkg-config and LibRaw headers for the offline run.
+Lossy JPEG comparisons also use numpy, tifffile and imagecodecs.
 """
 import argparse
 import csv
@@ -71,24 +72,73 @@ def build_reference(folder):
     return binary
 
 
+def check_dct(source, output, info, reference):
+    """Check the 8-bit codes directly, then in LibRaw's 16-bit unpack domain."""
+    import imagecodecs
+    import numpy as np
+    import tifffile
+    from render_reference import opcodes, polynomial
+
+    with tifffile.TiffFile(source) as tif:
+        page = next(p for p in tif.pages[0].pages if p.photometric == 34892 and not p.subfiletype)
+        shape = (info["height"], info["width"], 3)
+        if (page.shape != shape or page.bitspersample != 8 or page.compression != 34892
+                or info["bits"] != 8 or info["ifd_offset"] != page.offset):
+            raise ValueError("expected an 8-bit lossy JPEG LinearRaw main image")
+        pixels = page.asarray(maxworkers=1)
+        codes = np.fromfile(output, "<u2").reshape(shape)
+        delta = np.abs(codes.astype(np.int32) - pixels)
+        count, peak = np.count_nonzero(delta), delta.max()
+        print(f"{imagecodecs.jpeg8_version()} RGB8: differences={count}/{codes.size}, "
+              f"max_abs={peak}", flush=True)
+        if count:
+            y, x, c = np.unravel_index(delta.argmax(), shape)
+            raise ValueError(f"JPEG mismatch at ({x},{y}) channel {c}: "
+                             f"moondng={codes[y,x,c]}, reference={pixels[y,x,c]}")
+        del delta, pixels
+
+        # These fixtures carry one full-frame polynomial per plane. LibRaw
+        # applies them during unpack, truncating to uint16. Prove that every
+        # 8-bit code remains distinguishable before comparing all the words.
+        curves = list(opcodes(page.tags, 51009))
+        if len(curves) != 3 or info["polynomial_count"] != 3:
+            raise ValueError("expected three MapPolynomial opcodes")
+        lut = np.empty((256, 3), dtype="<u2")
+        for c, (op, flags, payload) in enumerate(curves):
+            if op != 8 or flags & 1:
+                raise ValueError("expected required MapPolynomial")
+            area, coeffs = polynomial(payload)
+            if area != (0, 0, *shape[:2], c, 1, 1, 1):
+                raise ValueError("expected a full-frame per-channel curve")
+            mapped = np.polynomial.polynomial.polyval(np.arange(256) / 255, coeffs)
+            lut[:, c] = mapped.clip(0, 1) * 65535
+        if not np.all(lut[1:] > lut[:-1]):
+            raise ValueError("ambiguous LibRaw curve, distinct RGB8 codes required")
+        expanded = output.with_suffix(".mapped")
+        lut[codes, np.arange(3)].tofile(expanded)
+        subprocess.run([reference, source, expanded], check=True)
+        expanded.unlink()
+
+
 def check_raw(cli, reference, source, sample, output):
     expected = sample["expected"]
-    if expected == "lossy":
-        reason = "SOF3" if sample["compression"] == "7" else "compression " + sample["compression"]
+    if expected == "reject-dct":
         for command in (["info", source], ["raw", source, output],
                         ["develop", source, output.with_suffix(".png")]):
             result = subprocess.run([cli, *command], capture_output=True, text=True)
-            if result.returncode != 1 or reason not in result.stderr:
+            if result.returncode != 1 or "SOF3" not in result.stderr:
                 raise ValueError(f"{command[0]}: expected unsupported JPEG error, "
                                  f"exit={result.returncode}: {result.stderr}")
             if result.stdout or (len(command) > 2 and command[2].exists()):
-                raise ValueError(f"{command[0]} produced output for a lossy main image")
-        print("info/raw/develop rejected non-SOF3 JPEG with no output")
+                raise ValueError(f"{command[0]} produced output for DCT under compression 7")
+        print("info/raw/develop rejected DCT in compression 7 with no output")
         return 0
     info = json.loads(subprocess.check_output([cli, "info", source]))
     has_lut = info["linearization_entries"] > 0
     rgb = info["samples_per_pixel"] == 3
     kind = ("rgb-lut" if has_lut else "rgb") if rgb else ("lut" if has_lut else "ok")
+    if rgb and not has_lut and info["compression"] == 34892:
+        kind = "rgb-dct"
     if (str(info["compression"]) != sample["compression"] or expected != kind or
             info["samples_per_pixel"] not in (1, 3) or rgb != (info["bayer"] == "NoCFA")):
         raise ValueError(f"unexpected compression, layout or linearization table for {source.name}")
@@ -96,7 +146,9 @@ def check_raw(cli, reference, source, sample, output):
         options = ["--linearized"] if expand else []
         subprocess.run([cli, "raw", source, output, *options], check=True)
         mode = ["--stored"] if has_lut and not expand else []
-        if subprocess.run([reference, source, output, *mode]).returncode:
+        if kind == "rgb-dct":
+            check_dct(source, output, info, reference)
+        elif subprocess.run([reference, source, output, *mode]).returncode:
             raise ValueError(f"LibRaw comparison failed for {source.name}")
         output.unlink()
     return info["width"] * info["height"] * info["samples_per_pixel"]
@@ -130,8 +182,8 @@ def main():
                 positives += n > 0
                 total += n
         if args.cli:
-            rgb = sum(s["expected"] in ("rgb", "rgb-lut") for s in samples)
-            print(f"{positives - rgb} Bayer + {rgb} LinearRaw DNGs, {total:,} stored samples, "
+            rgb = sum(s["expected"].startswith("rgb") for s in samples)
+            print(f"{positives - rgb} Bayer + {rgb} LinearRaw DNGs, {total:,} decoded values, "
                   f"{len(samples) - positives} expected rejections")
 
 

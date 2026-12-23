@@ -2,9 +2,10 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// All stored sensor samples, including optically masked margins.
+/// All decoded main-image samples, including optically masked margins.
 /// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
 /// For LinearRaw the three channels are consecutive camera RGB codes.
+/// Lossy JPEG codes are reconstructed from the compressed main image.
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
@@ -18,7 +19,7 @@ pub struct RawImage {
 }
 
 ///|
-/// Read one stored code in full sensor coordinates, including masked margins.
+/// Read one decoded code in uncropped coordinates, including masked margins.
 /// Plane 0 is the only plane of a Bayer mosaic. LinearRaw planes 0..2 are RGB.
 /// Returns None for a coordinate or plane outside this image.
 pub fn RawImage::sample_at(
@@ -88,7 +89,8 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// Decode integer Bayer or RGB LinearRaw strips or tiles, uncompressed or SOF3.
+/// Decode integer Bayer or RGB LinearRaw strips or tiles. Lossy JPEG
+/// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
   let parsed = parse_dng(data)
@@ -116,6 +118,15 @@ fn Parsed::unpack(
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
   fn decompress(i : Int32) -> Samples raise DngError {
+    if meta.compression == 34892 {
+      return decode_dct(
+        data,
+        layout.offsets[i],
+        layout.counts[i],
+        layout.width,
+        layout.stored_rows(i, meta.height),
+      )
+    }
     decode_sof3(
       data,
       layout.offsets[i],
@@ -130,7 +141,7 @@ fn Parsed::unpack(
   }
   // A single full strip or unpadded tile is already in raster order.
   // Reuse it directly, especially for multi-channel phone captures.
-  if meta.compression == 7 &&
+  if meta.compression != 1 &&
     layout.width == meta.width &&
     layout.height == meta.height {
     return decompress(0)
@@ -170,7 +181,7 @@ fn Parsed::unpack(
 ///|
 /// Headerless little-endian uint16, in raster order, regardless of input endian.
 /// Set linearized=true to expand a LinearizationTable without subtracting
-/// black, cropping, or applying any gain.
+/// black, cropping, or applying any gain or polynomial correction.
 pub fn RawImage::to_le_bytes(
   self : RawImage,
   linearized~ : Bool = false,

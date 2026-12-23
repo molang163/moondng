@@ -18,6 +18,7 @@ fn jpeg_part(marker : Int32, payload : Bytes) -> Bytes {
 fn jpeg_frame(
   cols : Int32,
   rows : Int32,
+  marker~ : Int32 = 0xc3,
   bits~ : Int32 = 8,
   channels~ : Bytes = b"\x00\x11\x00",
 ) -> Bytes {
@@ -27,7 +28,7 @@ fn jpeg_frame(
   buf.write_uint16_be(cols.to_uint16())
   buf.write_byte((channels.length() / 3).to_byte())
   buf.write_bytesview(channels)
-  jpeg_part(0xc3, buf.to_bytes())
+  jpeg_part(marker, buf.to_bytes())
 }
 
 ///|

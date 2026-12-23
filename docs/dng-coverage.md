@@ -10,10 +10,11 @@
 
 | Key / 标记 | Meaning / 含义 |
 | --- | --- |
-| **0.3.0** | Available within the stated limits · 当前可用，以本行限制为准 |
-| **4** | Planned main-image codecs and layout · 第四阶段，有损 JPEG 和 JPEG XL 主图及相关存储方式 |
+| **0.3.0** | Published, within the stated limits · 已发布，以本行限制为准 |
+| **main** | Available from source, unreleased · 主分支已支持，尚未发布 |
+| **4** | Remaining stage 4 main-image codec and layout work · 第四阶段剩余的主图解码和相关存储方式 |
 | **5** | All remaining DNG features and combinations · 第五阶段，标准内其余全部功能及组合 |
-| — | Not implemented in 0.3.0 · 当前未实现 |
+| — | Not implemented in 0.3.0 · 0.3.0 未实现 |
 
 Page numbers refer to the [PDF][spec] under **DNG 1.7.1.0 Specification** on [Adobe's download page][adobe]. Its [p. 21][jxl] lists CFA (32803) for JPEG XL. For a feature spanning stages, read across the row. For example, a floating-point JPEG XL file also needs stage 5 sample support.
 
@@ -39,14 +40,14 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 ## 3 · TIFF tags and codecs · TIFF 标签与编码
 
-| PDF · Field / 字段 | 0.3.0 | Planned / 后续 |
+| PDF · Field / 字段 | 0.3.0 | main and later / 主分支与后续 |
 | --- | --- | --- |
 | 20 · `NewSubFileType` | Largest CFA or LinearRaw IFD with value 0 or absent · 选取面积最大的全分辨率 RAW 主图 | **5** · Primary/reduced and alternative previews (1, 0x10001), transparency (4, 5), depth (8, 9), enhanced (16), semantic (0x10004) · 各类预览及附加图像 |
 | 20 · `BitsPerSample`, `SampleFormat` | Equal unsigned 8–16 bits, MSB-first packing at 9–15 bits · 各通道等位深，非整字节高位在前 | **5** · Unsigned 17–32 bits, float 16/24/32 · 更高位深整数及浮点 |
 | 20 · `Compression` 1 | Uncompressed strips and tiles · 未压缩条带与分块 | **5** · Remaining sample and plane layouts · 其余采样和分平面布局 |
 | 20–21 · 7 | Huffman lossless JPEG SOF3, 1–4 components, 1×1 sampling, predictors 1–7, point transform, multiple scans, whole-row restarts · 无损，限整行重启 | **5** · Remaining legal lossless layouts and baseline DCT for 8-bit BlackIsZero or 8/8/8 YCbCr previews · 其余合法无损布局及规定的基线预览 |
 | 18, 21–22 · 8 and `Predictor` | — | **5** · Deflate for float, 32-bit integers, transparency, depth and semantic masks. Predictors 1, 2, 3, 34892–34895 · 按图像类型解压并还原差分 |
-| 18, 21 · 34892 | — | **4** · Lossy JPEG for 8-bit integer LinearRaw main images · 8 位整数有损 JPEG 主图。**5** · 8-bit semantic masks (52527) · 语义蒙版 |
+| 18, 21 · 34892 | — | **main** · 8-bit integer RGB LinearRaw main image, self-contained JPEG strips and tiles, sequential Huffman SOF0 or SOF1 with integral sampling ratios · 8 位整数三通道主图，每条带或分块独立带表，顺序式编码和整数采样比。**5** · Remaining layouts and processes, 8-bit semantic masks (52527) · 其余布局和编码方式、语义蒙版 |
 | 18, 21–22 · 52546 | — | **4** · Lossless and lossy JPEG XL main images, integer CFA and LinearRaw, bare codestreams and containers, row/column interleaving · 无损与有损主图、裸码流与容器、行列交错。**5** · Float, further layouts and auxiliary images · 浮点、其余布局与附加图像 |
 | 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **5** · Monochrome, X-Trans and other mosaics, staggered and multicolor sensors, planar samples, preview and mask interpretations · 单色、其他阵列、错位、多色、分平面及附加图像类型 |
 | 23 · `Orientation` | All eight orientations, including mirrors. Missing values fall back to 1 · 八种方向含镜像，缺失时按 1 处理 | **5** · Required-tag validation · 必填性检查 |
@@ -55,17 +56,17 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 同一个数字 `34892` 在三个字段中分别表示 LinearRaw、有损 JPEG 和跨两列水平差分。**0.3.0** 对压缩值 1 和 7 只接受 TIFF 默认值 `Predictor=1`，这与 SOF3 内部的预测器相互独立。JPEG XL 限一或三平面、8–16 位无符号整数或 16 位浮点，具体还受图像用途和[第 21 页][jxl]类型清单约束。
 
-**0.3.0** rejects both [#1033](../tools/samples.tsv#L62) and [#7317](../tools/samples.tsv#L13). Stage 4 targets #1033 (8-bit LinearRaw, compression 34892). The 12-bit CFA in #7317 uses DCT under compression 7, where lossless JPEG is required. It should still be rejected.
+**main** also requires TIFF `Predictor=1` for compression 34892. It decodes [#1033](../tools/samples.tsv#L62) and [#1023](../tools/samples.tsv#L66), which **0.3.0** rejects. It still rejects [#7317](../tools/samples.tsv#L13). Its 12-bit CFA uses DCT under compression 7, where lossless JPEG is required.
 
-**0.3.0** 目前拒绝这两张实拍。第四阶段要支持 [#1033](../tools/samples.tsv#L62) 的 8 位 LinearRaw 有损 JPEG 主图。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍应拒绝。
+**main** 对压缩值 34892 也要求 TIFF `Predictor=1`。已能解码 **0.3.0** 无法打开的 [#1033](../tools/samples.tsv#L62) 和 [#1023](../tools/samples.tsv#L66)。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍明确拒绝。
 
-[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt)
+[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [SOF0 / SOF1](../jpeg_dct.mbt)
 
 ## 4 · DNG tags · DNG 专用标签
 
-All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0** label are pending, even when 0.3.0 checks the value or accepts its default. Numbers in the first column are PDF pages.
+All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0** or **main** label are pending, even when the reader checks the value or accepts its default. Numbers in the first column are PDF pages.
 
-以下按用途列出第 24–98 页的 118 个标签。未标 **0.3.0** 的标签仍待实现，即使当前程序检查了这个值或允许默认值。首列是 PDF 页码。
+以下按用途列出第 24–98 页的 118 个标签。未标 **0.3.0** 或 **main** 的标签仍待实现，即使当前程序检查了这个值或允许默认值。首列是 PDF 页码。
 
 ### Base tags · 基础标签
 
@@ -103,7 +104,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 56 | `SubTileBlockSize` | **5** · Sub-tile block ordering. Only 1×1 today · 子块重排，当前仅接受 1×1 |
 | 56 | `RowInterleaveFactor` | **4** · Reassemble CFA rows for JPEG XL. Only 1 today · 还原交错行，当前只接受 1。**5** · Remaining layout combinations · 其余布局组合 |
 | 56–57, 63 | `ProfileLookTableDims`, `ProfileLookTableData`, `ProfileLookTableEncoding` | **5** · Apply the profile look before the tone curve · 在色调曲线前应用风格表 |
-| 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**5** · Complete all lists, see chapter 7 · 补齐第 7 章指令 |
+| 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**main** · Adds ID 8 in list 2 · 第二表新增多项式映射。**5** · Complete all lists, see chapter 7 · 补齐第 7 章指令 |
 | 62 | `DefaultUserCrop`, `DefaultBlackRender` | **5** · User crop and black rendering policy · 用户裁剪和黑色渲染策略 |
 | 63 | `BaselineExposureOffset` | **0.3.0** · Add the profile offset to the exposure baseline · 将配置偏移加入基准曝光 |
 | 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **5** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
@@ -161,7 +162,7 @@ The three lists act on stored codes, linear reference values and demosaiced pixe
 | 5 · 112 | `FixBadPixelsList` | **0.3.0** · Bayer points and rectangles in list 1 · 第一表支持点和矩形。**5** · Multiple repairs across IDs 4 and 5 · 补齐两种指令的多次修复 |
 | 6 · 113 | `TrimBounds` | **5** · Trim image bounds · 裁边 |
 | 7 · 113 | `MapTable` | **5** · Table mapping · 指令查表 |
-| 8 · 114 | `MapPolynomial` | **5** · Polynomial mapping · 多项式映射 |
+| 8 · 114 | `MapPolynomial` | **main** · List 2, degrees 0–8, region, planes and pitches, in order with gain maps before white balance · 第二表支持 0–8 次多项式、区域、通道和步长，白平衡前与增益图按原序执行。**5** · Other placements / 其余位置 |
 | 9 · 115 | `GainMap` | **0.3.0** · Spatial gain in lists 2 and 3 · 第二、三表空间增益 |
 | 10 · 116 | `DeltaPerRow` | **5** · Per-row offset · 逐行偏移 |
 | 11 · 117 | `DeltaPerColumn` | **5** · Per-column offset · 逐列偏移 |
@@ -189,7 +190,7 @@ The numbers below follow Adobe's 20 compatibility notes. The version column conc
 | 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | **5** |
 | 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | **5** |
 | 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | **5** |
-| 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | **4** |
+| 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | **main** · SOF0 / SOF1 · **5** · remaining cases / 其余 |
 | 12 · 125 | Optional depth map · 深度图本身不提高最低版本 | **5** |
 | 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | **5** |
 | 14 · 125 | Optional semantic mask · 语义蒙版本身不提高最低版本 | **5** |

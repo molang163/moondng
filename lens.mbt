@@ -2,32 +2,68 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// DNG 1.7.1, ch. 7. The Bayer plane receives OpcodeList2 after normalization.
+// DNG 1.7.1, ch. 7. OpcodeList2 acts on normalized values before white balance.
 // OpcodeList3 operates on reconstructed RGB, still in ActiveArea coordinates.
 priv struct Lens {
   bad : BadPixels?
-  maps : Array[GainMap]
+  linear : Array[LinearCorrection]
   warp : Warp?
   warp_at : Int32
   rgb : Array[RgbCorrection]
 }
 
 ///|
-priv struct GainMap {
+priv enum LinearCorrection {
+  Spatial(GainMap)
+  Curve(MapPolynomial)
+}
+
+///|
+fn LinearCorrection::required(self : LinearCorrection) -> Bool {
+  match self {
+    Spatial(m) => m.required
+    Curve(p) => p.required
+  }
+}
+
+///|
+priv struct OpArea {
   top : Int32
   left : Int32
   bottom : Int32
   right : Int32
-  rows : Int32
-  cols : Int32
   row_pitch : Int32
   col_pitch : Int32
+  plane : Int32
+  planes : Int32
+}
+
+///|
+fn OpArea::contains(self : OpArea, x : Int32, y : Int32) -> Bool {
+  x >= self.left &&
+  x < self.right &&
+  y >= self.top &&
+  y < self.bottom &&
+  (x - self.left) % self.col_pitch == 0 &&
+  (y - self.top) % self.row_pitch == 0
+}
+
+///|
+priv struct MapPolynomial {
+  area : OpArea
+  coeffs : FixedArray[Double]
+  required : Bool
+}
+
+///|
+priv struct GainMap {
+  area : OpArea
+  rows : Int32
+  cols : Int32
   origin_y : Double
   origin_x : Double
   spacing_y : Double
   spacing_x : Double
-  plane : Int32
-  planes : Int32
   channels : Int32
   gains : FixedArray[Double]
   required : Bool
@@ -62,14 +98,11 @@ priv struct Vignette {
 }
 
 ///|
-fn Tiff::gain_map(
+fn Tiff::op_area(
   self : Tiff,
   pos : Int32,
-  n : Int32,
-  required : Bool,
   image_planes : Int32,
-) -> GainMap raise DngError {
-  guard n >= 76 else { raise Invalid("truncated GainMap") }
+) -> OpArea raise DngError {
   let top = self.word(pos)
   let left = self.word(pos + 4)
   let bottom = self.word(pos + 8)
@@ -78,18 +111,8 @@ fn Tiff::gain_map(
   let planes = self.word(pos + 20)
   let row_pitch = self.word(pos + 24)
   let col_pitch = self.word(pos + 28)
-  let rows = self.word(pos + 32)
-  let cols = self.word(pos + 36)
-  let spacing_y = self.real64(pos + 40)
-  let spacing_x = self.real64(pos + 48)
-  let origin_y = self.real64(pos + 56)
-  let origin_x = self.real64(pos + 64)
-  let channels = self.word(pos + 72)
-  guard plane >= 0 &&
-    planes > 0 &&
-    plane <= image_planes - planes &&
-    channels >= 1 else {
-    raise Invalid("invalid GainMap planes")
+  guard plane >= 0 && planes > 0 && plane <= image_planes - planes else {
+    raise Invalid("invalid opcode planes")
   }
   guard left >= 0 &&
     top >= 0 &&
@@ -99,8 +122,61 @@ fn Tiff::gain_map(
     row_pitch <= 100000 &&
     col_pitch > 0 &&
     col_pitch <= 100000 else {
-    raise Invalid("invalid GainMap area or pitch")
+    raise Invalid("invalid opcode area or pitch")
   }
+  { top, left, bottom, right, plane, planes, row_pitch, col_pitch, }
+}
+
+///|
+// DNG 1.7.1 p. 114. Coefficients start with the constant term.
+fn Tiff::polynomial(
+  self : Tiff,
+  pos : Int32,
+  n : Int32,
+  required : Bool,
+  image_planes : Int32,
+) -> MapPolynomial raise DngError {
+  guard n >= 36 else { raise Invalid("truncated MapPolynomial") }
+  let degree = self.word(pos + 32)
+  guard degree >= 0 && degree <= 8 && n == 36 + (degree + 1) * 8 else {
+    raise Invalid("invalid MapPolynomial degree or length")
+  }
+  let area = self.op_area(pos, image_planes)
+  let coeffs = FixedArray::make(degree + 1, 0.0)
+  for i in 0..<=degree {
+    coeffs[i] = self.real64(pos + 36 + 8 * i)
+  }
+  { area, coeffs, required, }
+}
+
+///|
+fn MapPolynomial::eval(self : MapPolynomial, x : Double) -> Double {
+  let c = self.coeffs
+  let mut value = c[c.length() - 1]
+  for i = c.length() - 2; i >= 0; i = i - 1 {
+    value = value * x + c[i]
+  }
+  value.clamp(min=0.0, max=1.0)
+}
+
+///|
+fn Tiff::gain_map(
+  self : Tiff,
+  pos : Int32,
+  n : Int32,
+  required : Bool,
+  image_planes : Int32,
+) -> GainMap raise DngError {
+  guard n >= 76 else { raise Invalid("truncated GainMap") }
+  let area = self.op_area(pos, image_planes)
+  let rows = self.word(pos + 32)
+  let cols = self.word(pos + 36)
+  let spacing_y = self.real64(pos + 40)
+  let spacing_x = self.real64(pos + 48)
+  let origin_y = self.real64(pos + 56)
+  let origin_x = self.real64(pos + 64)
+  let channels = self.word(pos + 72)
+  guard channels >= 1 else { raise Invalid("invalid GainMap channels") }
   guard spacing_x > 0.0 && spacing_y > 0.0 else {
     raise Invalid("invalid GainMap spacing")
   }
@@ -119,20 +195,13 @@ fn Tiff::gain_map(
     gains[i] = v
   }
   {
-    top,
-    left,
-    bottom,
-    right,
+    area,
     rows,
     cols,
-    row_pitch,
-    col_pitch,
     origin_y,
     origin_x,
     spacing_y,
     spacing_x,
-    plane,
-    planes,
     channels,
     gains,
     required,
@@ -191,7 +260,7 @@ fn Ifd::lens(
 ) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
-  let maps = []
+  let linear : Array[LinearCorrection] = []
   let mut warp : Warp? = None
   let mut warp_at = 0
   let rgb : Array[RgbCorrection] = []
@@ -236,11 +305,17 @@ fn Ifd::lens(
         } else if required {
           raise Unsupported("multiple required bad pixel opcodes")
         }
-      } else if version <= 0x01070100U && tag == 51009 && kind == 9 {
-        guard maps.length() < 32 && n <= 16 * 1024 * 1024 else {
-          raise Unsupported("GainMap list too large")
+      } else if version <= 0x01070100U &&
+        tag == 51009 &&
+        (kind == 8 || kind == 9) {
+        guard linear.length() < 32 && n <= 16 * 1024 * 1024 else {
+          raise Unsupported("linear correction list too large")
         }
-        maps.push(be.gain_map(pos, length, required, planes))
+        if kind == 8 {
+          linear.push(Curve(be.polynomial(pos, length, required, planes)))
+        } else {
+          linear.push(Spatial(be.gain_map(pos, length, required, planes)))
+        }
       } else if version <= 0x01070100U &&
         tag == 51022 &&
         kind == 1 &&
@@ -265,7 +340,7 @@ fn Ifd::lens(
     }
     guard pos == end else { raise Invalid("invalid opcode list length") }
   }
-  { bad, maps, warp, warp_at, rgb, }
+  { bad, linear, warp, warp_at, rgb, }
 }
 
 ///|
@@ -277,22 +352,22 @@ fn GainMap::apply(
   w : Int32,
   h : Int32,
 ) -> Unit {
-  let right = self.right.min(w)
-  let bottom = self.bottom.min(h)
-  if self.left >= right || self.top >= bottom {
+  let right = self.area.right.min(w)
+  let bottom = self.area.bottom.min(h)
+  if self.area.left >= right || self.area.top >= bottom {
     return
   }
   let cols = self.cols
   let ix = FixedArray::make(right, 0)
   let fx = FixedArray::make(right, 0.0)
-  for x = self.left; x < right; x = x + self.col_pitch {
+  for x = self.area.left; x < right; x = x + self.area.col_pitch {
     let u = ((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
       self.spacing_x
     let a = u.clamp(min=0.0, max=(cols - 1).to_double())
     ix[x] = a.to_int()
     fx[x] = a - ix[x].to_double()
   }
-  for y = self.top; y < bottom; y = y + self.row_pitch {
+  for y = self.area.top; y < bottom; y = y + self.area.row_pitch {
     let v = ((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
       self.spacing_y
     let b = v.clamp(min=0.0, max=(self.rows - 1).to_double())
@@ -300,7 +375,7 @@ fn GainMap::apply(
     let fy = b - row.to_double()
     let top = row * cols
     let low = (row + 1).min(self.rows - 1) * cols
-    for x = self.left; x < right; x = x + self.col_pitch {
+    for x = self.area.left; x < right; x = x + self.area.col_pitch {
       let x0 = ix[x]
       let x1 = (x0 + 1).min(cols - 1)
       let f = fx[x]
@@ -354,14 +429,7 @@ fn GainMap::apply_rgb(
   b : Double,
   gains : Array[Double],
 ) -> (Double, Double, Double) {
-  guard x >= self.left &&
-    x < self.right &&
-    y >= self.top &&
-    y < self.bottom &&
-    (x - self.left) % self.col_pitch == 0 &&
-    (y - self.top) % self.row_pitch == 0 else {
-    return (r, g, b)
-  }
+  guard self.area.contains(x, y) else { return (r, g, b) }
   let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
   self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
   let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
@@ -374,8 +442,8 @@ fn GainMap::apply_rgb(
   let fx = u - x0.to_double()
   let fy = v - y0.to_double()
   fn correct(value : Double, c : Int32) -> Double {
-    let i = c - self.plane
-    if i < 0 || i >= self.planes {
+    let i = c - self.area.plane
+    if i < 0 || i >= self.area.planes {
       return value
     }
     let scale = self.interpolate(top, low, x0, x1, fx, fy, i)

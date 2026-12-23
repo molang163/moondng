@@ -1,5 +1,7 @@
 // Test-only reference. Compare sensor samples before any crop or rendering.
 #include <libraw.h>
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -54,6 +56,7 @@ int main(int argc, char **argv) {
     }
     actual.seekg(0);
     size_t differences = 0;
+    int max_abs = 0;
     std::vector<unsigned char> row(2 * width * channels);
     for (size_t y = 0; y < height; ++y) {
         if (!actual.read(reinterpret_cast<char *>(row.data()), row.size())) {
@@ -68,6 +71,7 @@ int main(int argc, char **argv) {
                                               data.color4_image[start + x][c];
             const int sample = row[2 * i] | (row[2 * i + 1] << 8);
             if (sample == expected) continue;
+            max_abs = std::max(max_abs, std::abs(sample - int(expected)));
             ++differences;
             if (differences == 1) {
                 std::cerr << "First mismatch at x=" << x << " y=" << y
@@ -78,6 +82,6 @@ int main(int argc, char **argv) {
     }
     std::cout << (stored ? "Stored, identity curve: " : "Unpack: ") << "LibRaw " << LibRaw::version() << ", " << width << 'x' << height
               << 'x' << channels << ", pitch=" << pitch << ", differences=" << differences
-              << '/' << width * height * channels << '\n';
+              << '/' << width * height * channels << ", max_abs=" << max_abs << '\n';
     return differences ? 1 : 0;
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Open 8-bit RGB LinearRaw DNG main images using lossy JPEG compression
+  34892. Decode self-contained SOF0 and SOF1 strips and tiles in MoonBit.
+  `raw` exports reconstructed RGB codes before the camera curves.
+  [Issue #27](https://github.com/molang163/moondng/issues/27)
+- Apply `OpcodeList2` MapPolynomial operations in file order with GainMap
+  before white balance. `info` reports `polynomial_count`. The darkroom
+  identifies the codec and explains the exported values.
+- Check both RGB8 and the LibRaw unpack domain for two CC0 files, with
+  separate tests for damaged main images, repacked strips and offline export.
+  [Verification](docs/verification.md#有损-jpeg-主图) · [Benchmarks](docs/benchmarks.md)
+
 ## 0.3.0 · RGB LinearRaw
 
 Published 2026-12-22 at 15:47 UTC · [Mooncakes 0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) · [Source](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158) · [Installation checks](docs/verification.md#mooncakes-030)

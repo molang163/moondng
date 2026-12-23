@@ -2,11 +2,37 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-Measured on 2026-12-22 UTC, Arch Linux x86_64, AMD Ryzen 7 6800H, 30 GiB of RAM.
+Measured on 2026-12-22 UTC unless noted, Arch Linux x86_64, AMD Ryzen 7 6800H, 30 GiB of RAM.
 MoonBit CLI 0.1.20261207, moonc v1.0.0-rc2, Node.js 26.15.1. All builds are
 release builds. Inputs are the public files in [the camera manifest](../tools/samples.tsv).
 Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
+
+## Lossy JPEG LinearRaw on main (unreleased)
+
+2026-12-23 UTC. Both Adobe DNG Converter files use tiled SOF0 and three
+required polynomial curves. Each operation has one warm-up. The first two
+columns of times use five measured runs, the last two use three.
+
+| File | Full image | Native raw (ms) | Wasm-GC load (ms) | Native PPM (s) | Native PNG (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #1033 | 3960 × 2640 | 332.8 | 259.3 | 1.739 | 2.031 |
+| #1023 | 5760 × 3840 | 806.8 | 602.4 | 3.766 | 4.549 |
+
+The Native CLI includes startup and file I/O. Each PPM or PNG run decodes
+the DNG again and develops the full image at the default settings. Wasm-GC
+measures a warm Node instance loading bytes through the web adapter, excluding
+copying RGB back and displaying the image. The timers cover different work.
+All timed runs and warm-ups were checked by SHA-256, including a comparison
+of both backends’ exported RGB codes.
+
+```sh
+moon build --release --target all
+for id in 1033 1023; do
+  node tools/benchmark_decode.mjs "$HOME/.cache/moondng/$id.dng" --runs 5
+  python3 tools/benchmark.py "$HOME/.cache/moondng/$id.dng" --runs 3 --target native
+done
+```
 
 ## SOF3 decoding
 
