@@ -208,3 +208,31 @@ test "MapPolynomial rejects invalid degree, size, planes, pitch and non-finite c
     )
   }
 }
+
+///|
+test "monochrome LinearRaw keeps one stored plane and never applies an RGB profile" {
+  let raw = decode(
+    container_fixture(
+      omit=[33421, 33422],
+      root_extra={ 50723: (10, [1, 1]), 50730: (10, [-1, 1]) },
+      extra={ 262: (3, [34892]), 50714: (3, [0, 0]), 50717: (3, [200]) },
+    ),
+  )
+  assert_eq(raw.meta.color_planes, 1)
+  assert_eq(raw.meta.camera.analog, [1.0])
+  assert_eq(raw.sample_at(5, 4, plane=1), None)
+  raw.samples.fill(100)
+  for stage in [Sensor, Demosaic, Balanced, SRGB] {
+    let image = raw.develop(stage~, tone=Linear, preview_edge=3)
+    let expected = if stage == SRGB { b'\x40' } else { b'\x80' }
+    assert_true(image.pixels.iter().all(v => v == expected))
+    guard image.preview is Some(p) else { fail("missing preview") }
+    assert_true(p.profile is None)
+    assert_eq(p.adjust(tone=Linear), image.preview_rgb8())
+  }
+  assert_true(
+    (Ok(raw.develop(temperature=4200.0)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
+  assert_eq(raw.to_le_bytes().length(), 60)
+}

@@ -3,13 +3,15 @@
 
 ///|
 /// Row-major color filter pattern at the top left of ActiveArea.
-/// NoCFA indicates that the file already stores three camera channels at every site.
+/// NoCFA indicates LinearRaw, including a single monochrome plane.
 #derive(Eq, Debug)
 pub(all) enum Bayer {
   RGGB
   GRBG
   GBRG
   BGGR
+  XTrans
+  OtherCFA
   NoCFA
 }
 
@@ -21,6 +23,8 @@ pub impl Show for Bayer with fn output(self, logger) {
       GRBG => "GRBG"
       GBRG => "GBRG"
       BGGR => "BGGR"
+      XTrans => "XTrans"
+      OtherCFA => "OtherCFA"
       NoCFA => "NoCFA"
     },
   )
@@ -32,7 +36,8 @@ pub impl ToJson for Bayer with fn to_json(self) {
 }
 
 ///|
-/// Index into an RGB triplet (0 red, 1 green, 2 blue), or -1 for NoCFA.
+/// RGB channel for a rectangular 2x2 Bayer array, or -1 for other layouts.
+/// Use Metadata::color_at for an arbitrary CFA, including X-Trans.
 /// x and y are relative to the active area, before cropping or rotation.
 pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
   // The red site has parity (0,0), (1,0), (0,1) or (1,1) respectively.
@@ -42,7 +47,7 @@ pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
     GRBG => 1
     GBRG => 2
     BGGR => 3
-    NoCFA => return -1
+    NoCFA | XTrans | OtherCFA => return -1
   }
   ((x ^ red) & 1) + ((y ^ (red >> 1)) & 1)
 }
@@ -92,7 +97,8 @@ pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
 
 ///|
 /// Map a zero-based pixel of the oriented image back to full sensor coordinates.
-/// Call this on Metadata.crop to inspect the original site under a cursor.
+/// This handles integer crops only. For a rendered image including scale,
+/// fractional crops or lens corrections use RawImage::source_position.
 pub fn Rect::sensor_position(
   self : Rect,
   x : Int32,

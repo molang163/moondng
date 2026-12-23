@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Develop monochrome LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings per site and multichannel LinearRaw. Check `meta.bayer.is_bayer()` before using a Bayer-only algorithm. New enum cases are `XTrans` and `OtherCFA`. [Issue #33](https://github.com/molang163/moondng/issues/33)
+- Apply larger black repeat tables, column and row deltas, fractional crop and pixel scaling. Select a reading with `--sample N` or opt into the camera's `--best-quality` size. The offline darkroom, split view and probe follow the sensor and size.
+- Verify three real monochrome cameras and one X-Trans camera against LibRaw. Compare [additional layouts and multichannel projection](docs/verification.md#单色与非拜耳阵列) with synthetic references.
+
 - Decode unsigned 17–32-bit and floating 16/24/32-bit main images, Deflate with all seven DNG predictors, separate planes and sub-tile blocks. Support BigTIFF with exact random reads for large files. [Issue #31](https://github.com/molang163/moondng/issues/31)
 - Expose `RawImage.data`, `value_at`, `inspect_dng_at` and `decode_at`. Preserve full unsigned bad-pixel markers. The legacy sample view is empty for wider formats. CLI and darkroom exports use little-endian uint16, uint32 or float32 according to the source. [Export formats](README.md#cli-and-library)
 - Decode selected IEEE binary16 JPEG XL paths. Reject single-row Gabor filters across multiple samples in any frame before they can silently change the output. [Remaining JPEG XL limitations](docs/jpeg-xl-limits.md)

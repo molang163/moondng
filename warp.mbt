@@ -19,10 +19,11 @@ fn Tiff::warp(
   size : Int32,
   active : Rect,
   required : Bool,
+  channels : Int32,
 ) -> Warp? raise DngError {
   guard size >= 4 else { raise Invalid("truncated WarpRectilinear") }
   let n = self.word(pos)
-  guard (n == 1 || n == 3) && size == 20 + 48 * n else {
+  guard (n == 1 || n == channels) && size == 20 + 48 * n else {
     raise Invalid("invalid WarpRectilinear size or planes")
   }
   let center = self.optical_center(pos + 4 + 48 * n, active)
@@ -80,9 +81,19 @@ fn Warp::position(
   y : Int32,
   channel : Int32,
 ) -> WarpPoint {
+  self.position_at(x.to_double(), y.to_double(), channel)
+}
+
+///|
+fn Warp::position_at(
+  self : Warp,
+  x : Double,
+  y : Double,
+  channel : Int32,
+) -> WarpPoint {
   let center = self.center
-  let dx = x.to_double() - center.cx
-  let dy = y.to_double() - center.cy
+  let dx = x - center.cx
+  let dy = y - center.cy
   let q = (dx * dx + dy * dy) * center.scale
   let k = self.curves[if self.curves.length() == 1 { 0 } else { channel }]
   let f = k[0] + q * (k[1] + q * (k[2] + q * k[3]))
@@ -99,18 +110,25 @@ pub fn RawImage::source_position(
   y : Int32,
   orientation? : Int32,
   stage~ : Stage = SRGB,
+  best_quality~ : Bool = false,
   lens~ : Bool = true,
 ) -> (Int32, Int32)? {
   let meta = self.meta
-  guard meta.crop.sensor_position(x, y, orientation.unwrap_or(meta.orientation))
+  guard meta.render_geometry(best_quality) is Some(g) &&
+    g.bounds.sensor_position(x, y, orientation.unwrap_or(meta.orientation))
     is Some((sx, sy)) else {
     return None
   }
-  guard stage != Sensor && self.lens.warp is Some(op) && (lens || op.required) else {
-    return Some((sx, sy))
-  }
   let a = meta.active
-  let { u, v, } = op.position(sx - a.x, sy - a.y, 1)
+  let dx = g.x - a.x.to_double() + (sx.to_double() + 0.5) * g.step_x - 0.5
+  let dy = g.y - a.y.to_double() + (sy.to_double() + 0.5) * g.step_y - 0.5
+  let { u, v, } = if stage != Sensor &&
+    self.lens.warp is Some(op) &&
+    (lens || op.required) {
+    op.position_at(dx, dy, 1)
+  } else {
+    WarpPoint::{ u: dx, v: dy, }
+  }
   Some(
     (
       a.x + (u + 0.5).to_int().clamp(min=0, max=a.width - 1),
@@ -125,6 +143,7 @@ pub fn RawImage::source_position(
 priv struct WarpRows {
   op : Warp
   shared : Bool
+  channels : Int32
   width : Int32
   height : Int32
   rows : FixedArray[FixedArray[Double]]
@@ -132,18 +151,23 @@ priv struct WarpRows {
 }
 
 ///|
-fn WarpRows::new(op : Warp, w : Int32, h : Int32) -> WarpRows raise DngError {
+fn WarpRows::new(
+  op : Warp,
+  w : Int32,
+  h : Int32,
+  channels~ : Int32 = 3,
+) -> WarpRows raise DngError {
   let cy = op.center.cy
   let span = (op.high - op.low) * cy.max((h - 1).to_double() - cy)
   let n = (span.to_int() + 7).min(h)
-  guard n <= 12_000_000 / w else {
+  guard n <= 36_000_000 / channels / w else {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
-  let rows = FixedArray::makei(n, _ => FixedArray::make(3 * w, 0.0))
+  let rows = FixedArray::makei(n, _ => FixedArray::make(channels * w, 0.0))
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
-  let shared = k.length() == 1 || (k[0] == k[1] && k[0] == k[2])
-  { op, shared, width: w, height: h, rows, next: 0, }
+  let shared = k.all(curve => curve == k[0])
+  { op, shared, channels, width: w, height: h, rows, next: 0, }
 }
 
 ///|
@@ -166,6 +190,21 @@ fn WarpRows::prepare(
     source.prepare(row)
     let dst = self.rows[row % self.rows.length()]
     for x in 0..<self.width {
+      if self.channels > 3 {
+        for c in 0..<self.channels {
+          dst[x * self.channels + c] = correct_channel(
+            before,
+            x,
+            row,
+            self.width,
+            self.height,
+            c,
+            gains[c],
+            source.channel(x, row, c),
+          )
+        }
+        continue
+      }
       let (r, g, b) = source.pixel(x, row)
       let (r, g, b) = if !before.is_empty() {
         correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
@@ -220,10 +259,10 @@ fn WarpRows::filter(
   let j = sy.to_int()
   let n = self.rows.length()
   {
-    x0: (i - 1).max(0) * 3,
-    x1: i * 3,
-    x2: (i + 1).min(self.width - 1) * 3,
-    x3: (i + 2).min(self.width - 1) * 3,
+    x0: (i - 1).max(0) * self.channels,
+    x1: i * self.channels,
+    x2: (i + 1).min(self.width - 1) * self.channels,
+    x3: (i + 2).min(self.width - 1) * self.channels,
     y0: (j - 1).max(0) % n,
     y1: j % n,
     y2: (j + 1).min(self.height - 1) % n,

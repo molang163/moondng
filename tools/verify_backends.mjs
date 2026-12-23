@@ -40,12 +40,18 @@ function run([command, ...args], input, dir) {
 }
 
 // The 16-bit download must be the full render even after editing a draft.
-function edited(path, folder, engines, rgb) {
-  const args = ["--orientation", "8", "--exposure", "-0.5", "--temperature", "4500",
-                "--tint", "17", "--brightness", "0.25", "--saturation", "1.2"];
-  const options = {orientation: 8, exposure: -0.5, temperature: 4500, tint: 17,
+function edited(path, folder, engines, info, bayer) {
+  const mono = info.color_planes === 1;
+  const sample = info.bayer === "NoCFA" ? 0 : info.samples_per_pixel - 1;
+  const args = ["--orientation", "8", "--exposure", "-0.5", "--best-quality",
+                "--sample", String(sample), "--brightness", "0.25", "--saturation", "1.2"];
+  const options = {orientation: 8, exposure: -0.5, bestQuality: true, sample,
                    brightness: 0.25, saturation: 1.2, previewEdge: 480};
-  const edits = rgb ? [["bilinear", 0, 16]] : [["malvar", 1, 16], ["ahd", 2, 8]];
+  if (!mono) {
+    args.push("--temperature", "4500", "--tint", "17");
+    Object.assign(options, {temperature: 4500, tint: 17});
+  }
+  const edits = bayer ? [["malvar", 1, 16], ["ahd", 2, 8]] : [["bilinear", 0, 16]];
   for (const [method, algorithm, bits] of edits) {
     const highlights = algorithm === 2;
     const command = [...args, "--algorithm", method, "--bits", String(bits),
@@ -61,8 +67,13 @@ function edited(path, folder, engines, rgb) {
     let draft;
     for (const [name, engine] of Object.entries(engines)) {
       const frame = engine.render({...options, algorithm, bits, highlights});
-      assert.equal(frame.profile.temperature, 4500);
-      assert.equal(frame.profile.tint, 17);
+      if (mono) assert.equal(frame.profile, null);
+      else {
+        assert.equal(frame.profile.temperature, 4500);
+        assert.equal(frame.profile.tint, 17);
+        assert.equal(frame.profile.gains.length, info.color_planes);
+      }
+      if (sample) assert.equal(engine.probe(0, 0).sample, sample);
       assert.equal(frame.pixels.length, frame.width * frame.height * 3);
       // The page transfers the preview to another thread. Detaching that
       // buffer must not detach the image retained by the encoder.
@@ -91,13 +102,15 @@ for (const path of files) {
     compare(other.color, expected.color, "wasm RGB");
     const dng = read(path);
     const info = JSON.parse(execFileSync(native[0], ["info", path]));
-    const rgb = info.samples_per_pixel === 3;
+    const bayer = ["RGGB", "BGGR", "GBRG", "GRBG"].includes(info.bayer);
     const size = info.sample_format === 3 || info.bits > 16 ? 4 : 2;
     const sample = pos => info.sample_format === 3 ? expected.raw.readFloatLE(pos) :
       size === 4 ? expected.raw.readUInt32LE(pos) : expected.raw.readUInt16LE(pos);
     for (const [name, engine] of Object.entries(engines)) {
       const meta = engine.load(dng);
-      assert.equal(meta.samples_per_pixel, rgb ? 3 : 1);
+      for (const key of ["samples_per_pixel", "color_planes", "bayer", "cfa_layout", "cfa_repeat_dim",
+                         "cfa_pattern", "cfa_plane_color", "default_scale", "best_quality_scale"])
+        assert.deepEqual(meta[key], info[key], name + " " + key);
       for (const key of ["width", "height", "big_tiff", "bits", "sample_format", "compression",
                          "predictor", "planar_configuration", "sub_tile_rows", "sub_tile_cols"])
         assert.equal(meta[key], info[key], name + " " + key);
@@ -106,18 +119,21 @@ for (const path of files) {
       const {width, height, pixels} = engine.render();
       const site = engine.probe(0, 0);
       const offset = (site.y * meta.width + site.x) * size * meta.samples_per_pixel;
-      if (rgb) {
-        assert.deepEqual(site.rgb, [0, 1, 2].map(i => sample(offset + i * size)));
-        assert.equal(meta.bayer, "NoCFA");
+      if (info.color_planes === 1) {
+        assert.equal(site.mono, sample(offset));
+      } else if (info.bayer === "NoCFA") {
+        assert.deepEqual(site.rgb, Array.from({length: info.color_planes}, (_, i) => sample(offset + i * size)));
       } else {
         assert.equal(site.value, sample(offset));
-        const phase = ((site.y - meta.active.y) & 1) * 2 + ((site.x - meta.active.x) & 1);
-        assert.equal("RGB"[site.channel], meta.bayer[phase]);
+        const [rows, cols] = meta.cfa_repeat_dim;
+        const phase = ((site.y - meta.active.y) % rows) * cols + (site.x - meta.active.x) % cols;
+        assert.equal(site.channel, meta.cfa_pattern[phase]);
+        if (bayer) assert.equal("RGB"[site.channel], meta.bayer[phase]);
       }
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
     }
-    if (advanced) edited(path, folder, engines, rgb);
+    if (advanced) edited(path, folder, engines, info, bayer);
     for (const engine of Object.values(engines)) {
       // Reopening a bad input must not leave stale data in the worker.
       assert.throws(() => engine.load(dng.subarray(0, 7)), /truncated TIFF/);
@@ -126,7 +142,7 @@ for (const path of files) {
       assert.equal(engine.png().length, 0);
       assert.equal(engine.raw().length, 0);
     }
-    console.log(path + ": matching RAW, RGB8" + (advanced ? (rgb ? ", edited PNG16" : ", Malvar PNG16 and AHD PNG8") : "") +
+    console.log(path + ": matching RAW, RGB8" + (advanced ? (!bayer ? ", edited PNG16" : ", Malvar PNG16 and AHD PNG8") : "") +
                 " on native, wasm, wasm-gc, js");
   } finally {
     rmSync(folder, {recursive: true, force: true});

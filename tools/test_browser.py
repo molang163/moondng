@@ -28,8 +28,8 @@ def display_samples(element):
         ctx.drawImage(source, 0, 0);
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         const samples = [];
-        for (let y = 40; y < canvas.height; y += 96) {
-            for (let x = 40; x < canvas.width; x += 96) {
+        for (let y = canvas.height <= 40 ? 0 : 40; y < canvas.height; y += canvas.height <= 40 ? 1 : 96) {
+            for (let x = canvas.width <= 40 ? 0 : 40; x < canvas.width; x += canvas.width <= 40 ? 1 : 96) {
                 const i = (y * canvas.width + x) * 4;
                 samples.push(pixels[i], pixels[i + 1], pixels[i + 2]);
             }
@@ -40,7 +40,9 @@ def display_samples(element):
 
 def compare_display(path, preview, viewer, linear):
     # Read the actual PNG samples, independent of the browser's color pipeline.
-    raw = imagecodecs.png_decode(path.read_bytes())[40::96, 40::96].ravel()
+    image = imagecodecs.png_decode(path.read_bytes())
+    y, x = (slice(None) if side <= 40 else slice(40, None, 96) for side in image.shape[:2])
+    raw = image[y, x].ravel()
 
     def display(channel):
         v = channel / np.iinfo(channel.dtype).max
@@ -431,6 +433,77 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("rawLabel")).to_contain_text("RGB")
     export("raw", files["4264"])
     fit()
+    # Switching among sensor types must clear stale controls and readings.
+    control("file").set_input_files(files["974"])
+    ready()
+    expect(control("white")).to_be_hidden()
+    expect(control("saturation")).to_be_hidden()
+    expect(control("methods")).to_be_hidden()
+    expect(control("size")).to_have_text("5212 × 3468")
+    pick("(2, 2) · 单色 · 原值 4298")
+    page.keyboard.press("1")
+    ready()
+    page.keyboard.press("3")
+    expect(page.locator('input[name="stage"]:checked')).to_have_value("0")
+    page.keyboard.press("4")
+    ready()
+    export("png", files["974"])
+    control("viewport").drop({"files": files["2644"]})
+    ready()
+    expect(control("methods")).to_be_hidden()
+    expect(control("methodHint")).to_contain_text("绿色引导")
+    expect(control("white")).to_be_enabled()
+    expect(control("size")).to_have_text("4896 × 3264")
+    pick("(20, 16) · G · 原值 1327")
+    export("png", files["2644"])
+
+    from verify_multicolor import four_plane, write, write_dual
+    from verify_sensor import fixture as sensor_fixture
+    wide = folder / "four-plane.dng"
+    samples, tags, _ = four_plane()
+    write(wide, samples, tags)
+    control("file").set_input_files(wide)
+    ready()
+    expect(control("description")).to_contain_text("全部 4 个通道")
+    pick("通道 0 / 0 / 0 / 0")
+    export("png", wide)
+    dual = folder / "two-readings.dng"
+    write_dual(dual)
+    control("file").set_input_files(dual)
+    ready()
+    pick("(0, 0) · R 第 1 路 · 原值 640")
+    control("compare").click()
+    control("sampleIndex").select_option("1")
+    ready()
+    expect(control("aLabel")).to_contain_text("第 1 路")
+    expect(control("bLabel")).to_contain_text("第 2 路")
+    pick("(0, 0) · R 第 1 路 · 原值 640")
+    page.keyboard.press("Escape")
+    pick("(0, 0) · R 第 2 路 · 原值 9000")
+    export("png", dual, "--sample", "1")
+    control("undo").click()
+    ready()
+    expect(control("sampleIndex")).to_have_value("0")
+    scale = folder / "scaled.dng"
+    sensor_fixture(scale, "rgb", scaled=True)
+    control("file").set_input_files(scale)
+    ready()
+    expect(control("sampleIndex")).to_be_hidden()
+    expect(control("size")).to_have_text("8 × 24")
+    control("compare").click()
+    control("bestQuality").check()
+    ready()
+    expect(control("reference")).to_be_hidden()
+    expect(control("size")).to_have_text("12 × 36")
+    control("undo").click()
+    ready()
+    expect(control("size")).to_have_text("8 × 24")
+    control("redo").click()
+    ready()
+    export("png", scale, "--best-quality")
+    control("infoTab").click()
+    expect(control("pixelScale")).to_contain_text("1.5 × 0.66667 · 最佳质量再乘 1.5")
+    fit()
     # Close while a large lossy main image is loading. A late worker
     # message must never overwrite the next image or enable stale exports.
     control("viewport").drop({"files": files["1023"]})
@@ -641,7 +714,7 @@ def main():
     args = parser.parse_args()
     ids = ("2649", "4264")
     if args.engine == "chromium":
-        ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
+        ids += ("974", "2644", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

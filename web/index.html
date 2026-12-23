@@ -59,7 +59,7 @@
           <button id="choose" class="primary"><svg><use href="#i-folder"/></svg>选择本地文件</button>
           <button id="try" hidden><svg><use href="#i-eye"/></svg><span>显影雪山样片</span></button>
         </div>
-        <span class="formats">Bayer 与 LinearRaw　·　8–32 位整数 / 16、24、32 位浮点</span>
+        <span class="formats">Bayer、X-Trans、单色与多通道　·　整数 / 浮点</span>
       </div>
       <span class="byline">LG H815　 /　 10 bit　 /　 raw.pixls.us #1043 · CC0</span>
     </div>
@@ -135,6 +135,10 @@
                 <label title="5×5 梯度校正"><input type="radio" name="algorithm" value="1"><span>Malvar</span></label>
                 <label title="自适应选择插值方向"><input type="radio" name="algorithm" value="2"><span>AHD</span></label>
               </div>
+              <div class="row setting" id="sampleRow" hidden>
+                <label for="sampleIndex">每个感光点的读数</label>
+                <select id="sampleIndex"><option value="0">第 1 路</option></select>
+              </div>
               <p id="description"></p>
             </section>
             <section class="group">
@@ -173,6 +177,8 @@
                   <option value="6">顺时针 90°</option><option value="7">副对角线翻转</option><option value="8">逆时针 90°</option>
                 </select>
               </div>
+              <label class="switch" id="qualityRow" hidden title="按相机建议的最佳质量尺寸显影，可能需要更多内存">
+                <span id="qualityLabel">最佳质量尺寸</span><input id="bestQuality" type="checkbox"></label>
               <label class="switch">可选校正指令<input id="lens" type="checkbox" checked></label>
               <p id="correction"></p>
             </section>
@@ -186,6 +192,7 @@
             <dt>TIFF 位深</dt><dd id="depth"></dd><dt>编码</dt><dd id="codec"></dd>
             <dt>黑 / 白电平</dt><dd id="levels"></dd><dt>线性化表</dt><dd id="lut"></dd>
             <dt>有效区域</dt><dd id="active"></dd><dt>默认裁剪</dt><dd id="crop"></dd>
+            <dt>像素缩放</dt><dd id="pixelScale"></dd>
             <dt>相机方向</dt><dd id="rotation"></dd><dt>基准曝光</dt><dd id="baseline"></dd>
             <dt>校正指令</dt><dd id="optics"></dd>
             <dt>亮度补偿表</dt><dd id="profileGainGrid"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
@@ -201,14 +208,14 @@
   <dialog id="licenses">
     <form method="dialog"><button autofocus>关闭</button></form>
     <h2>moondng · 离线暗房</h2>
-    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 和 BigTIFF 中的 Bayer 和三通道 LinearRaw，含条带、分块和分平面存储。网页版单张上限 256 MiB，更大的 BigTIFF 可用命令行按需读取。</p>
+    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 和 BigTIFF 中的 Bayer、X-Trans、错位 CFA、单色和多通道 LinearRaw，含条带、分块和分平面存储。网页版单张上限 256 MiB，更大的 BigTIFF 可用命令行按需读取。</p>
     <p>未压缩图像支持 8–32 位无符号整数和 16、24、32 位浮点。Deflate 支持浮点和 32 位整数。无损 JPEG SOF3 支持 8–16 位整数。8 位 LinearRaw 还支持有损 JPEG（34892，顺序式 SOF0 / SOF1）。暂不支持其他滤色阵列和部分校正指令。</p>
     <p>JPEG XL 支持 8–16 位整数和部分 16 位浮点图像。遇到无法正确还原的单行 Gabor 滤镜、部分辅助帧或颜色配置时会提示具体原因。</p>
     <p>JPEG XL 使用纯 MoonBit 库 suica/jxl 0.1.1（MIT）。文件未写入距离参数时，信息页不标注有损或无损。有损压缩只能导出解码值。TIFF 位深与码流位深可能不同，导出时保留实际码值。</p>
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针显示校正前的码值，镜头变形校正后取绿色通道对应的最近点。有损 JPEG 显示和导出的是解码所得的 RGB，无法还原压缩前的数据。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>
     <p>点击直方图下的「纯黑」或「纯白」，可用蓝色或红色标出预览中三通道同时为 0 或 255 的区域。按 J 一起开关。标记仅供观察，导出时不会写入照片。预览里的纯白也可能来自调色，不能据此判断传感器是否饱和。</p>
-    <p>LinearRaw 每个像素已有三色，直接从「相机 RGB」开始。「高光修复」只用于 Bayer 的 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
+    <p>单色照片可以查看传感器灰度和成片。LinearRaw 直接读取每个像素的通道值。多于三色时，中间阶段展示前三路，成片用全部通道转换颜色。多读数 CFA 可切换采样通道，RAW 始终导出全部读数。「高光修复」只用于 Bayer 的 sRGB 成片。绿色感光点过曝时，从附近未饱和的红蓝读数估算亮度。多个通道过曝时无法找回细节，混合光和彩灯下可能出现偏色。</p>
     <p>部分原片内置「局部亮度补偿」表。它按画面位置与原始明暗分别调整亮度，只在 sRGB 成片中生效。点「对比」后切换开关，可以查看天空和阴影的变化。</p>
     <p>「取灰」会用当前画面一小块区域估算白平衡。选中性灰面，避开彩色物体、强光和暗部。估算会使用曝光、色彩调整前的相机数据。</p>
     <p>用 <kbd>Ctrl</kbd> 或 <kbd>⌘</kbd> 加 <kbd>Z</kbd> 撤销，加 <kbd>Shift</kbd> 重做。记录只保存在当前页面，关闭或重开照片时清空。</p>

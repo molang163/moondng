@@ -3,8 +3,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Apply gains in RGB order to linear Bayer samples before demosaicing.
-/// Then multiply the balanced RGB column by the row-major 3x3 matrix to
+/// Apply gains in camera channel order to linear samples before demosaicing.
+/// Then multiply the balanced column by the row-major 3 x ColorPlanes matrix to
 /// obtain linear sRGB (D65). Neither stage clips or applies exposure.
 /// temperature and tint describe the selected white, estimated for as-shot
 /// balance. profile2_weight refers to tag order, including when only one
@@ -33,10 +33,10 @@ fn daylight_rank(illuminant : Int32) -> Int32 {
 }
 
 ///|
-/// Multiply a row-major 3x3 matrix by either a 3x3 matrix or a 3x1 column.
+/// Multiply row-major matrices with inner dimension three.
 fn mul3(a : Array[Double], b : Array[Double]) -> Array[Double] {
   let cols = b.length() / 3
-  Array::makei(b.length(), i => {
+  Array::makei(a.length() / 3 * cols, i => {
     let row = i / cols * 3
     let col = i % cols
     a[row] * b[col] +
@@ -81,14 +81,30 @@ fn check_positive3(v : Array[Double], tag : String) -> Unit raise DngError {
 }
 
 ///|
-fn check_profile(p : Profile) -> Unit raise DngError {
+fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
   if p.color.is_empty() {
     raise Unsupported("missing ColorMatrix")
   }
-  ignore(checked_det3(p.color, "ColorMatrix"))
-  ignore(checked_det3(p.calibration, "CameraCalibration"))
+  guard p.color.length() == 3 * n &&
+    (p.forward.is_empty() || p.forward.length() == 3 * n) &&
+    (p.reduction.is_empty() || p.reduction.length() == 3 * n) else {
+    raise Invalid("matrix dimensions do not match color plane count")
+  }
+  ignore(camera_inverse(p.color, "ColorMatrix"))
+  guard p.calibration.length() == n * n && p.calibration.all(v => v.is_finite()) else {
+    raise Invalid("invalid CameraCalibration dimensions or values")
+  }
+  // Without a forward matrix only the n-by-3 product must have full
+  // column rank. A calibration may legitimately combine redundant planes.
+  if n == 3 || !p.forward.is_empty() {
+    ignore(inverse_square(p.calibration, n, "CameraCalibration"))
+  }
+  if !p.reduction.is_empty() && n <= 3 {
+    raise Invalid("ReductionMatrix requires more than three color planes")
+  }
   if !p.forward.is_empty() {
-    ignore(checked_det3(p.forward, "ForwardMatrix"))
+    let transpose = Array::makei(3 * n, i => p.forward[i % 3 * n + i / 3])
+    ignore(camera_inverse(transpose, "ForwardMatrix"))
   }
 }
 
@@ -112,15 +128,22 @@ fn blend_matrix(
 /// In linear Bradford space two successive adaptations via D50 cancel
 /// the intermediate white. For ForwardMatrix, use its actual D50 row sums
 /// to account for quantization of rational tag values.
-fn xyz_to_srgb(xyz : Array[Double]) -> Array[Double] raise DngError {
+fn xyz_to_srgb(
+  xyz : Array[Double],
+  source_white? : Array[Double],
+) -> Array[Double] raise DngError {
   let bradford = [
     0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296,
   ]
   let cones = mul3(bradford, xyz)
-  let white = mul3(cones, [1.0, 1.0, 1.0])
+  let n = cones.length() / 3
+  let white = match source_white {
+    Some(xyz) => mul3(bradford, xyz)
+    None => multiply(cones, Array::make(n, 1.0), n)
+  }
   check_positive3(white, "Bradford white response")
   let d65 = mul3(bradford, [0.3127 / 0.3290, 1.0, 0.3583 / 0.3290])
-  let adapted = cones.mapi((i, x) => x * d65[i / 3] / white[i / 3])
+  let adapted = cones.mapi((i, x) => x * d65[i / n] / white[i / n])
   // Inverse of the linear sRGB primary matrix at D65 (IEC 61966-2-1).
   let srgb = [
     3.240969941905, -1.537383177570, -0.498610760293, -0.969243636281, 1.875967501508,
@@ -149,14 +172,19 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// By default, interpolate two complete calibrations in reciprocal kelvins
 /// (DNG 1.7.1 pp. 100–101). With single=true, unknown or identical color
 /// temperatures, or incomplete pairs, select one calibration, preferring D65.
-/// Gain is relative to green, so neutral pixels retain their green value.
+/// Gain is relative to green for three channels. For wider profiles the
+/// largest neutral component is the reference, independent of plane order.
 pub fn color_transform(
   camera : Camera,
   single~ : Bool = false,
   temperature? : Double,
   tint~ : Double = 0.0,
 ) -> ColorTransform raise DngError {
-  check_positive3(camera.analog, "AnalogBalance")
+  let n = camera.analog.length()
+  guard n >= 3 && n <= 16 else {
+    raise Invalid("expected 3 to 16 color planes")
+  }
+  check_channels(camera.analog, n, "AnalogBalance")
   let a = camera.profile1
   let b = camera.profile2.unwrap_or(a)
   let t1 = illuminant_temperature(a.illuminant)
@@ -167,17 +195,18 @@ pub fn color_transform(
     t1 != t2 &&
     !a.color.is_empty() &&
     !b.color.is_empty() &&
-    a.forward.is_empty() == b.forward.is_empty()
+    a.forward.is_empty() == b.forward.is_empty() &&
+    (n == 3 || a.reduction.is_empty() == b.reduction.is_empty())
   let prefer_second = !b.color.is_empty() &&
     (
       a.color.is_empty() ||
       daylight_rank(b.illuminant) > daylight_rank(a.illuminant)
     )
   if dual || !prefer_second {
-    check_profile(a)
+    check_profile(a, n)
   }
   if dual || prefer_second {
-    check_profile(b)
+    check_profile(b, n)
   }
   fn weight(k : Double) -> Double {
     if dual {
@@ -191,39 +220,66 @@ pub fn color_transform(
 
   fn reference_matrix(w : Double) -> Array[Double] {
     blend_matrix(a.calibration, b.calibration, w).mapi((i, x) => {
-      x * camera.analog[i / 3]
+      x * camera.analog[i / n]
     })
   }
 
   let (temperature, tint, neutral) = white_balance(camera, temperature, tint, k => {
     let w = weight(k)
-    mul3(reference_matrix(w), blend_matrix(a.color, b.color, w))
+    multiply(reference_matrix(w), blend_matrix(a.color, b.color, w), n)
   })
   let profile2_weight = weight(temperature)
-  let camera_to_reference = inverse3(
-    reference_matrix(profile2_weight),
-    "AnalogBalance * CameraCalibration",
-  )
-  let reference_to_xyz = inverse3(
-    blend_matrix(a.color, b.color, profile2_weight),
-    "ColorMatrix",
-  )
+  let calibration = reference_matrix(profile2_weight)
+  let color = blend_matrix(a.color, b.color, profile2_weight)
   let forward = blend_matrix(a.forward, b.forward, profile2_weight)
-  let gains = neutral.map(x => neutral[1] / x)
-  check_positive3(gains, "white balance gains")
-  // DNG's camera-to-XYZ transform expects unbalanced pixels. Divide its
-  // columns by the sensor gains so demosaiced RGB is balanced only once.
-  let reference = camera_to_reference.mapi((i, x) => x / gains[i % 3])
-  let xyz = if forward.is_empty() {
-    mul3(reference_to_xyz, reference)
+  let scale = if n == 3 {
+    neutral[1]
   } else {
-    ignore(checked_det3(forward, "ForwardMatrix"))
-    let ref_white = mul3(reference, [1.0, 1.0, 1.0])
-    check_positive3(ref_white, "reference camera neutral")
-    let balanced = reference.mapi((i, x) => x / ref_white[i / 3])
-    mul3(forward, balanced)
+    neutral.fold(init=0.0, (a, b) => a.max(b))
   }
-  let matrix = xyz_to_srgb(xyz)
+  let gains = neutral.map(x => scale / x)
+  check_channels(gains, n, "white balance gains")
+  // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the
+  // matrix columns to avoid applying gains a second time.
+  let mut source_white : Array[Double]? = None
+  let xyz = if forward.is_empty() && n > 3 {
+    let m = multiply(calibration, color, n)
+    let reduction = blend_matrix(a.reduction, b.reduction, profile2_weight)
+    let to_xyz = if reduction.is_empty() {
+      camera_inverse(m, "XYZ to camera")
+    } else {
+      // DNG p. 102 uses the least-squares inverse to find white xy.
+      // RM changes the projection of colors, never that illuminant.
+      source_white = Some(
+        multiply(
+          camera_inverse(m, "XYZ to camera"),
+          neutral.map(v => v / scale),
+          n,
+        ),
+      )
+      mul3(
+        inverse3(multiply(reduction, m, n), "ReductionMatrix * XYZ to camera"),
+        reduction,
+      )
+    }
+    to_xyz.mapi((i, x) => x / gains[i % n])
+  } else {
+    let camera_to_reference = inverse_square(
+      calibration, n, "AnalogBalance * CameraCalibration",
+    )
+    let reference = camera_to_reference.mapi((i, x) => x / gains[i % n])
+    if forward.is_empty() {
+      mul3(inverse3(color, "ColorMatrix"), reference)
+    } else {
+      let transpose = Array::makei(3 * n, i => forward[i % 3 * n + i / 3])
+      ignore(camera_inverse(transpose, "ForwardMatrix"))
+      let ref_white = multiply(reference, Array::make(n, 1.0), n)
+      check_channels(ref_white, n, "reference camera neutral")
+      let balanced = reference.mapi((i, x) => x / ref_white[i / n])
+      multiply(forward, balanced, n)
+    }
+  }
+  let matrix = xyz_to_srgb(xyz, source_white?)
   guard matrix.all(x => x.is_finite()) else {
     raise Invalid("non-finite sRGB matrix")
   }

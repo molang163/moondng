@@ -168,7 +168,8 @@ class CliTest(unittest.TestCase):
         self.assertNotEqual((self.folder / "as-shot.ppm").read_bytes(),
                             (self.folder / "daylight.ppm").read_bytes())
         for option, value in [("--temperature", "1200"), ("--tint", "151"),
-                              ("--saturation", "-0.1"), ("--brightness", "1.1")]:
+                              ("--saturation", "-0.1"), ("--brightness", "1.1"),
+                              ("--sample", "-1"), ("--sample", "1")]:
             self.cli("develop", self.source, "bad.ppm", option, value, status=1)
             self.assertFalse((self.folder / "bad.ppm").exists())
 
@@ -180,7 +181,7 @@ class CliTest(unittest.TestCase):
 
     def test_errors_leave_no_output(self):
         for options in [("--stage", "no"), ("--bits", "12"), ("--exposure", "?"),
-                        ("--algorithm", "bicubic"), ("--profile", "dual"),
+                        ("--algorithm", "bicubic"), ("--profile", "dual"), ("--sample", "x"), ("--sample",),
                         ("--profile-gain", "invalid"), ("--hue-sat", "wrong"), ("--lens", "no"), ("--highlights", "maybe"),
                         ("--tint", "green"), ("--temperature", "sun"), ("--orientation", "9"), ("--tone",), ("--unknown", "x")]:
             with self.subTest(options=options):

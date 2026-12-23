@@ -4,7 +4,7 @@
 ///|
 /// All decoded main-image samples, including optically masked margins.
 /// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
-/// For LinearRaw the three channels are consecutive camera RGB codes.
+/// For LinearRaw the consecutive channels are in camera order.
 /// Lossy JPEG and JPEG XL codes are reconstructed from the compressed main image.
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
@@ -22,7 +22,7 @@ pub struct RawImage {
 
 ///|
 /// Read one decoded code in uncropped coordinates, including masked margins.
-/// Plane 0 is the only plane of a Bayer mosaic. LinearRaw planes 0..2 are RGB.
+/// For a multi-sample CFA each plane records the same filter color.
 /// Returns None for a coordinate or plane outside this image or for
 /// wide/float storage. Use value_at for all input formats.
 pub fn RawImage::sample_at(
@@ -117,7 +117,7 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// Decode Bayer or RGB LinearRaw strips or tiles at their stored precision. Lossy JPEG
+/// Decode CFA or LinearRaw strips or tiles at their stored precision. Lossy JPEG
 /// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
@@ -265,7 +265,7 @@ fn Parsed::read_block(
           self.legacy,
           planes~,
           sector=layout.sector(i),
-          rgb_overrange?=if meta.samples_per_pixel == 3 {
+          rgb_overrange?=if meta.bayer == NoCFA && meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {
             None

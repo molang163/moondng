@@ -256,7 +256,9 @@ fn Ifd::lens(
   active : Rect,
   width : Int32,
   height : Int32,
-  planes~ : Int32 = 1,
+  planes~ : Int32,
+  bayer~ : Bool,
+  color_planes~ : Int32,
 ) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
@@ -288,7 +290,8 @@ fn Ifd::lens(
       guard length >= 0 && length <= end - pos else {
         raise Invalid("invalid opcode length")
       }
-      if planes == 1 &&
+      if bayer &&
+        planes == 1 &&
         version <= 0x01070100U &&
         tag == 51008 &&
         (kind == 4 || kind == 5) {
@@ -320,7 +323,7 @@ fn Ifd::lens(
         tag == 51022 &&
         kind == 1 &&
         warp is None {
-        warp = be.warp(pos, length, active, required)
+        warp = be.warp(pos, length, active, required, color_planes)
         warp_at = rgb.length()
       } else if version <= 0x01070100U &&
         tag == 51022 &&
@@ -331,7 +334,7 @@ fn Ifd::lens(
         if kind == 3 {
           rgb.push(Radial(be.vignette(pos, length, active, required)))
         } else {
-          rgb.push(Multiply(be.gain_map(pos, length, required, 3)))
+          rgb.push(Multiply(be.gain_map(pos, length, required, color_planes)))
         }
       } else if required {
         raise Unsupported("required DNG opcode \{kind} in tag \{tag}")
@@ -351,7 +354,12 @@ fn GainMap::apply(
   values : FixedArray[Double],
   w : Int32,
   h : Int32,
+  sample~ : Int32 = 0,
 ) -> Unit {
+  let channel = sample - self.area.plane
+  if channel < 0 || channel >= self.area.planes {
+    return
+  }
   let right = self.area.right.min(w)
   let bottom = self.area.bottom.min(h)
   if self.area.left >= right || self.area.top >= bottom {
@@ -379,7 +387,7 @@ fn GainMap::apply(
       let x0 = ix[x]
       let x1 = (x0 + 1).min(cols - 1)
       let f = fx[x]
-      let gain = self.interpolate(top, low, x0, x1, f, fy, 0)
+      let gain = self.interpolate(top, low, x0, x1, f, fy, channel)
       let i = y * w + x
       values[i] = (values[i] * gain).min(1.0)
     }
@@ -488,4 +496,56 @@ fn correct_rgb(
     }
   }
   (r, g, b)
+}
+
+///|
+fn GainMap::factor(
+  self : GainMap,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  c : Int32,
+) -> Double {
+  let channel = c - self.area.plane
+  if channel < 0 || channel >= self.area.planes || !self.area.contains(x, y) {
+    return 1.0
+  }
+  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
+  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
+  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
+  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
+  let x0 = u.to_int()
+  let y0 = v.to_int()
+  self.interpolate(
+    y0 * self.cols,
+    (y0 + 1).min(self.rows - 1) * self.cols,
+    x0,
+    (x0 + 1).min(self.cols - 1),
+    u - x0.to_double(),
+    v - y0.to_double(),
+    channel,
+  )
+}
+
+///|
+fn correct_channel(
+  corrections : Array[RgbCorrection],
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  c : Int32,
+  maximum : Double,
+  value : Double,
+) -> Double {
+  let mut v = value
+  for op in corrections {
+    let f = match op {
+      Radial(r) => r.gain(x, y)
+      Multiply(m) => m.factor(x, y, width, height, c)
+    }
+    v = (v * f).clamp(min=0.0, max=maximum)
+  }
+  v
 }

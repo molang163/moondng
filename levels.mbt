@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+priv struct Levels {
+  repeat : Array[Int32]
+  base : Array[Double]
+  horizontal : Array[Double]
+  vertical : Array[Double]
+  peak : Array[Double]
+  white : Array[Double]
+}
+
+///|
+// A column and row can coincide only within their respective phases.
+// Taking three separate global maxima would invent a black level that
+// need not occur anywhere in the active area (DNG 1.7.1, chapter 5).
+fn phase_maxima(delta : Array[Double], period : Int32) -> Array[Double] {
+  let peak = Array::make(period, 0.0)
+  for i, value in delta {
+    let phase = i % period
+    if i < period || peak[phase] < value {
+      peak[phase] = value
+    }
+  }
+  peak
+}
+
+///|
+fn Ifd::levels(
+  self : Ifd,
+  bits : Int32,
+  planes : Int32,
+  sample_format : Int32,
+  active : Rect,
+) -> Levels raise DngError {
+  let repeat = if self.entries.contains(50713) {
+    let (_, n, _) = self.field(50713, [3])
+    // Some single-sample files encode the singleton pattern with one
+    // SHORT. Require an explicit single BlackLevel to remove ambiguity.
+    if n == 1 && planes == 1 && self.scalar(50713) == 1 {
+      ignore(self.field(50714, [3, 4, 5], count=1))
+      [1, 1]
+    } else {
+      self.ints(50713, 2)
+    }
+  } else {
+    [1, 1]
+  }
+  let rows = repeat[0]
+  let cols = repeat[1]
+  guard rows > 0 && cols > 0 else { raise Invalid("zero BlackLevelRepeatDim") }
+  guard rows <= 1_000_000 / cols / planes else {
+    raise Unsupported("too many BlackLevel entries")
+  }
+  let count = rows * cols * planes
+  let base = if self.entries.contains(50714) {
+    self.numbers(50714, count, [3, 4, 5])
+  } else {
+    Array::make(count, 0.0)
+  }
+  let horizontal = self.numbers(50715, active.width, [10])
+  let vertical = self.numbers(50716, active.height, [10])
+  let h = phase_maxima(horizontal, cols)
+  let v = phase_maxima(vertical, rows)
+  let peak = Array::makei(planes, c => base[c] + h[0] + v[0])
+  for row in 0..<rows.min(active.height) {
+    for col in 0..<cols.min(active.width) {
+      let offset = (row * cols + col) * planes
+      for c in 0..<planes {
+        peak[c] = peak[c].max(base[offset + c] + h[col] + v[row])
+      }
+    }
+  }
+  let max_code = (0xffff_ffffU >> (32 - bits)).to_double()
+  let white = self.numbers(
+    50717,
+    planes,
+    [3, 4],
+    default=Array::make(planes, if sample_format == 3 { 1.0 } else { max_code }),
+  )
+  for c, w in white {
+    guard w > 0.0 &&
+      peak[c] < w &&
+      (sample_format == 3 || w <= max_code.max(65535.0)) else {
+      raise Invalid("invalid WhiteLevel or BlackLevel")
+    }
+  }
+  let expanded = if rows <= 2 && cols <= 2 {
+    Array::makei(4 * planes, i => {
+      let cell = i / planes
+      base[(cell / 2 % rows * cols + cell % cols) * planes + i % planes]
+    })
+  } else {
+    base
+  }
+  { repeat, base: expanded, horizontal, vertical, peak, white, }
+}
+
+///|
+fn Metadata::black_level(
+  self : Metadata,
+  x : Int32,
+  y : Int32,
+  sample : Int32,
+) -> Double {
+  let rows = self.black_repeat_dim[0]
+  let cols = self.black_repeat_dim[1]
+  let cell = if rows <= 2 && cols <= 2 {
+    (y & 1) * 2 + (x & 1)
+  } else {
+    y % rows * cols + x % cols
+  }
+  let mut value = self.black[cell * self.samples_per_pixel + sample]
+  if !self.black_delta_h.is_empty() {
+    value += self.black_delta_h[x]
+  }
+  if !self.black_delta_v.is_empty() {
+    value += self.black_delta_v[y]
+  }
+  value
+}
+
+///|
+/// Effective black level at an ActiveArea-relative site and storage plane.
+pub fn Metadata::black_at(
+  self : Metadata,
+  x : Int32,
+  y : Int32,
+  sample~ : Int32 = 0,
+) -> Double? {
+  guard x >= 0 &&
+    x < self.active.width &&
+    y >= 0 &&
+    y < self.active.height &&
+    sample >= 0 &&
+    sample < self.samples_per_pixel else {
+    return None
+  }
+  Some(self.black_level(x, y, sample))
+}

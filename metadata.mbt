@@ -46,73 +46,6 @@ fn Ifd::version(
 }
 
 ///|
-fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
-  if self.entries.contains(50710) {
-    let (_, count, pos) = self.field(50710, [1])
-    guard count == 3 && self.file.data[pos:pos + 3] == b"\x00\x01\x02" else {
-      raise Unsupported("CFAPlaneColor must be RGB in that order")
-    }
-  }
-  guard self.scalar(50711, default=1) == 1 && self.ints(33421, 2) == [2, 2] else {
-    raise Unsupported("only rectangular 2x2 Bayer CFA is supported")
-  }
-  match self.ints(33422, 4, types=[1]) {
-    [0, 1, 1, 2] => RGGB
-    [1, 0, 2, 1] => GRBG
-    [1, 2, 0, 1] => GBRG
-    [2, 1, 1, 0] => BGGR
-    _ => raise Unsupported("non-Bayer CFAPattern")
-  }
-}
-
-///|
-fn Ifd::levels(
-  self : Ifd,
-  bits : Int32,
-  planes : Int32,
-  sample_format : Int32,
-) -> (Array[Double], Array[Double]) raise DngError {
-  if self.entries.contains(50715) || self.entries.contains(50716) {
-    raise Unsupported("per-column or per-row black level deltas")
-  }
-  let repeat = if self.entries.contains(50713) {
-    self.ints(50713, 2)
-  } else {
-    [1, 1]
-  }
-  let rows = repeat[0]
-  let cols = repeat[1]
-  guard rows > 0 && cols > 0 else { raise Invalid("zero BlackLevelRepeatDim") }
-  guard rows <= 2 && cols <= 2 else {
-    raise Unsupported("BlackLevelRepeatDim larger than Bayer pattern")
-  }
-  let base = self.numbers(
-    50714,
-    rows * cols * planes,
-    [3, 4, 5],
-    default=Array::make(rows * cols * planes, 0.0),
-  )
-  let max_code = (0xffff_ffffU >> (32 - bits)).to_double()
-  let white = self.numbers(
-    50717,
-    planes,
-    [3, 4],
-    default=Array::make(planes, if sample_format == 3 { 1.0 } else { max_code }),
-  )
-  for i, v in base {
-    let w = white[i % planes]
-    guard v < w && (sample_format == 3 || w <= max_code.max(65535.0)) else {
-      raise Invalid("invalid WhiteLevel or BlackLevel")
-    }
-  }
-  let black = Array::makei(4 * planes, i => {
-    let cell = i / planes
-    base[(cell / 2 % rows * cols + cell % cols) * planes + i % planes]
-  })
-  (black, white)
-}
-
-///|
 fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
@@ -131,9 +64,7 @@ fn Ifd::geometry(
   self : Ifd,
   width : Int32,
   height : Int32,
-) -> (Rect, Rect) raise DngError {
-  let scale = self.numbers(50718, 2, [5], default=[1.0, 1.0])
-  guard scale == [1.0, 1.0] else { raise Unsupported("non-unit DefaultScale") }
+) -> (Rect, Rect, Array[Double], Array[Double]) raise DngError {
   let bounds = if self.entries.contains(50829) {
     self.ints(50829, 4)
   } else {
@@ -174,7 +105,7 @@ fn Ifd::geometry(
   guard crop.width > 0 && crop.height > 0 else {
     raise Invalid("empty DefaultCrop")
   }
-  (active, crop)
+  (active, crop, origin, size)
 }
 
 ///|
@@ -182,26 +113,42 @@ fn Ifd::profile(
   self : Ifd,
   index : Int32,
   matched : Bool,
+  channels : Int32,
 ) -> Profile raise DngError {
-  let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  if channels <= 3 && self.entries.contains(50725 + index) {
+    raise Invalid("ReductionMatrix requires more than three color planes")
+  }
+  let identity = Array::makei(channels * channels, i => {
+    if i / channels == i % channels {
+      1.0
+    } else {
+      0.0
+    }
+  })
   let calibration = if matched {
-    self.numbers(50723 + index, 9, [10], default=identity)
+    self.numbers(50723 + index, channels * channels, [10], default=identity)
   } else {
     identity
   }
   {
     illuminant: self.scalar(50778 + index, default=0),
-    color: self.numbers(50721 + index, 9, [10]),
+    color: self.numbers(50721 + index, channels * 3, [10]),
     calibration,
-    forward: self.numbers(50964 + index, 9, [10]),
+    forward: self.numbers(50964 + index, channels * 3, [10]),
+    reduction: self.numbers(50725 + index, channels * 3, [10]),
   }
 }
 
 ///|
-fn Ifd::camera(self : Ifd) -> Camera raise DngError {
-  let neutral = self.numbers(50728, 3, [3, 5])
+fn Ifd::camera(self : Ifd, channels : Int32) -> Camera raise DngError {
+  let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
-  let analog = self.numbers(50727, 3, [5], default=[1.0, 1.0, 1.0])
+  let analog = self.numbers(
+    50727,
+    channels,
+    [5],
+    default=Array::make(channels, 1.0),
+  )
   guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
   guard neutral.all(v => v > 0.0) else {
     raise Invalid("invalid AsShotNeutral")
@@ -215,10 +162,10 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
     }
   }
   let matched = self.text(50931) == self.text(50932)
-  let profile2 = if [50722, 50724, 50779, 50965].any(tag => {
+  let profile2 = if [50722, 50724, 50726, 50779, 50965].any(tag => {
       self.entries.contains(tag)
     }) {
-    Some(self.profile(1, matched))
+    Some(self.profile(1, matched, channels))
   } else {
     None
   }
@@ -226,7 +173,7 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
     neutral,
     white_xy,
     analog,
-    profile1: self.profile(0, matched),
+    profile1: self.profile(0, matched, channels),
     profile2,
     // The selected embedded profile shifts the camera exposure in stops.
     // Files use both RATIONAL and SRATIONAL for these tags.
@@ -308,6 +255,15 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
+  // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
+  if compression == 52546 && !(samples_per_pixel is (1 | 3)) {
+    raise Unsupported("JPEG XL requires one or three image planes")
+  }
+  if compression == 34892 && !(planes is (1 | 3)) {
+    raise Unsupported(
+      "lossy JPEG requires one or three samples per block pixel",
+    )
+  }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -327,6 +283,9 @@ fn Ifd::layout(
     let rows = r.min(height.to_double()).to_int()
     guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
     (width, rows)
+  }
+  guard w <= 300_000_000 / h / planes else {
+    raise Unsupported("too many samples in padded tile")
   }
   // The number of blocks cannot exceed the validated sensor sample count.
   let across = 1 + (width - 1) / w
@@ -475,7 +434,7 @@ fn parse_ifds(
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let linear = raw.scalar(262) == 34892
-  let planes = if linear { 3 } else { 1 }
+  let planes = raw.scalar(277, default=1)
   let compression = raw.scalar(259, default=1)
   guard compression == 1 ||
     compression == 7 ||
@@ -487,8 +446,11 @@ fn parse_ifds(
       "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  guard raw.scalar(277, default=1) == planes else {
-    raise Unsupported("expected one Bayer or three LinearRaw samples")
+  guard planes > 0 && planes <= 16 && !(linear && planes == 2) else {
+    raise Unsupported("unexpected SamplesPerPixel")
+  }
+  guard width <= 300_000_000 / height / planes else {
+    raise Unsupported("too many stored samples")
   }
   let depths = raw.ints(258, planes)
   let bits = depths[0]
@@ -581,14 +543,34 @@ fn parse_ifds(
   guard orientation >= 1 && orientation <= 8 else {
     raise Invalid("invalid Orientation")
   }
-  let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
-  let (black, white_levels) = raw.levels(bits, planes, sample_format)
-  let (active, crop) = raw.geometry(width, height)
+  let cfa = if linear {
+    Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
+  } else {
+    raw.cfa(root)
+  }
+  let color_planes = if linear { planes } else { cfa.colors.length() }
+  let bayer = cfa.kind
+  let (active, crop, default_crop_origin, default_crop_size) = raw.geometry(
+    width, height,
+  )
+  let default_scale = raw.numbers(50718, 2, [5], default=[1.0, 1.0])
+  let best_quality_scale = raw.numbers(50780, 1, [5], default=[1.0])[0]
+  guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
+    raise Invalid("DefaultScale and BestQualityScale must be positive")
+  }
+  let levels = raw.levels(bits, planes, sample_format, active)
   let table = raw.linearization()
   guard sample_format != 3 || table.length() == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
   }
-  let lens = raw.lens(active, width, height, planes~)
+  let lens = raw.lens(
+    active,
+    width,
+    height,
+    planes~,
+    bayer=bayer.is_bayer(),
+    color_planes~,
+  )
   let hue_sat = root.hue_sat_maps()
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
   // the documented Raw IFD and also accept its intended IFD 0 location.
@@ -619,7 +601,7 @@ fn parse_ifds(
   if table.length() == 0 &&
     jxl_bits is Some(depth) &&
     depth != bits &&
-    white_levels.any(v => v > ((1 << bits) - 1).to_double()) {
+    levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
     raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = if compression == 52546 {
@@ -703,14 +685,31 @@ fn parse_ifds(
     lens.linear.any(op => op.required()) ||
     lens.rgb.any(op => op.required()),
     samples_per_pixel: planes,
+    color_planes,
     bayer,
-    black,
-    white: white_levels[0],
-    white_levels,
+    cfa_repeat_dim: cfa.dim,
+    cfa_pattern: cfa.pattern,
+    cfa_plane_color: cfa.colors,
+    cfa_layout: cfa.layout,
+    black: levels.base,
+    black_repeat_dim: levels.repeat,
+    black_delta_h: levels.horizontal,
+    black_delta_v: levels.vertical,
+    black_max: levels.peak,
+    white: levels.white[0],
+    white_levels: levels.white,
     active,
     crop,
+    default_crop_origin,
+    default_crop_size,
+    default_scale,
+    best_quality_scale,
     orientation,
-    camera: root.camera(),
+    camera: root.camera(color_planes).rgb_order(cfa.colors),
+  }
+  guard meta.render_geometry(false) is Some(_) &&
+    meta.render_geometry(true) is Some(_) else {
+    raise Unsupported("scaled crop is empty or exceeds image limits")
   }
   { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
 }

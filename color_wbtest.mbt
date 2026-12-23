@@ -12,6 +12,7 @@ fn color_fixture() -> Camera {
       color: [0.4, 0.1, 0.0, 0.1, 0.75, 0.15, 0.05, 0.05, 0.65],
       calibration: [0.9, 0.05, 0.0, 0.0, 1.0, 0.0, 0.1, 0.0, 0.9],
       forward: [],
+      reduction: [],
     },
     profile2: None,
     analog: [1.25, 1.0, 1.5],
@@ -120,6 +121,7 @@ fn tungsten_profile() -> Profile {
     color: [0.55, 0.06, -0.03, 0.06, 0.88, 0.1, -0.03, 0.08, 0.80],
     calibration: [0.95, -0.025, 0.01, 0.03, 1.03, 0.06, 0.015, 0.012, 1.02],
     forward: [],
+    reduction: [],
   }
 }
 
@@ -286,4 +288,31 @@ test "a valid warm neutral can project outside XYZ under the initial daylight gu
   let t = color_transform(camera)
   assert_true((t.temperature - 2000.0).abs() < 0.001)
   assert_eq(t.profile2_weight, 0.0)
+}
+
+///|
+test "redundant camera readings can share calibration and use a distinct reduction" {
+  let camera = {
+    ..color_fixture(),
+    analog: [1.0, 1.0, 1.0, 1.0],
+    neutral: [0.9, 1.0, 1.0, 1.0],
+    profile1: {
+      ..color_fixture().profile1,
+      color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+      calibration: [
+        0.5, 0.0, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.0,
+        0.5,
+      ],
+      reduction: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    },
+  }
+  let t = color_transform(camera)
+  let values = [0.95, 1.0, 1.0, 0.95].mapi((i, v) => v * t.gains[i])
+  check_rgb(multiply(t.matrix, values, 4), [1.0, 1.0, 1.0])
+  assert_true(
+    container_error(
+      container_fixture(root_extra={ 50725: (10, Array::make(18, 1)) }),
+    )
+    is Invalid(_),
+  )
 }

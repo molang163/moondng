@@ -19,6 +19,7 @@ priv enum Reconstruction {
   Filter(Mosaic)
   Adaptive(Ahd)
   FullColor(LinearSource)
+  Pattern(PatternSource)
 }
 
 ///|
@@ -59,6 +60,7 @@ fn Reconstruction::pixel(
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
+    Pattern(p) => p.pixel(x, y)
   }
 }
 
@@ -239,12 +241,19 @@ fn OutputTransform::new(
   guard saturation >= 0.0 && saturation <= 2.0 else {
     raise InvalidOption("saturation must be between 0 and 2")
   }
-  let profile = match stage {
-    Balanced | SRGB =>
-      Some(color_transform(camera, single~, temperature?, tint~))
-    _ => {
-      check_white_options(temperature, tint)
-      None
+  let profile = if camera.analog.length() == 1 {
+    guard temperature is None && tint == 0.0 else {
+      raise InvalidOption("monochrome data has no white balance")
+    }
+    None
+  } else {
+    match stage {
+      Balanced | SRGB =>
+        Some(color_transform(camera, single~, temperature?, tint~))
+      _ => {
+        check_white_options(temperature, tint)
+        None
+      }
     }
   }
   let hue_sat = if stage == SRGB && profile is Some(t) && maps is Some(m) {
@@ -254,7 +263,7 @@ fn OutputTransform::new(
   }
   let gains = match profile {
     Some(t) => t.gains
-    None => [1.0, 1.0, 1.0]
+    None => Array::make(camera.analog.length().max(3), 1.0)
   }
   let ev = if stage == SRGB { camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
@@ -306,7 +315,9 @@ fn OutputTransform::apply(
 ) -> (Double, Double, Double) {
   let (r, g, b) = if self.hue_sat is Some(m) {
     m.apply(r, g, b)
-  } else if self.stage == SRGB && self.profile is Some(t) {
+  } else if self.stage == SRGB &&
+    self.gains.length() == 3 &&
+    self.profile is Some(t) {
     matrix_rgb(t.matrix, r, g, b)
   } else {
     (r, g, b)
@@ -345,6 +356,106 @@ fn OutputTransform::apply(
 }
 
 ///|
+// Camera values after interpolation, before the color transform. Both
+// full-resolution and resampled output must run the same lens operations.
+priv struct RenderSource {
+  meta : Metadata
+  source : Reconstruction
+  rows : WarpRows?
+  before : Array[RgbCorrection]
+  after : Array[RgbCorrection]
+  warp : Warp?
+  restore_green : Mosaic?
+  gains : Array[Double]
+}
+
+///|
+fn RenderSource::prepare(self : RenderSource, y : Int32) -> Unit {
+  if self.rows is Some(cache) {
+    cache.prepare(self.source, y, self.before, self.gains)
+  } else {
+    self.source.prepare(y)
+  }
+}
+
+///|
+fn RenderSource::read(
+  self : RenderSource,
+  source_x : Int32,
+  source_y : Int32,
+  dst : FixedArray[Double],
+  i : Int32,
+) -> Unit {
+  let meta = self.meta
+  let gains = self.gains
+  let after = self.after
+  if meta.color_planes > 3 {
+    for c in 0..<meta.color_planes {
+      let value = if self.rows is Some(cache) {
+        cache.sample(cache.filter(source_x, source_y, c), c)
+      } else {
+        self.source.channel(source_x, source_y, c)
+      }
+      let value = if self.warp is Some(_) {
+        value.clamp(min=0.0, max=gains[c])
+      } else {
+        value
+      }
+      dst[i + c] = correct_channel(
+        after,
+        source_x,
+        source_y,
+        meta.active.width,
+        meta.active.height,
+        c,
+        gains[c],
+        value,
+      )
+    }
+    return
+  }
+  let (r, g, b) = if self.rows is Some(cache) {
+    cache.pixel(source_x, source_y)
+  } else {
+    self.source.pixel(source_x, source_y)
+  }
+  let (r, g, b) = if self.warp is Some(_) {
+    (
+      r.clamp(min=0.0, max=gains[0]),
+      g.clamp(min=0.0, max=gains[1]),
+      b.clamp(min=0.0, max=gains[2]),
+    )
+  } else {
+    (r, g, b)
+  }
+  let (r, g, b) = if !after.is_empty() {
+    correct_rgb(
+      after,
+      source_x,
+      source_y,
+      meta.active.width,
+      meta.active.height,
+      gains,
+      r,
+      g,
+      b,
+    )
+  } else {
+    (r, g, b)
+  }
+  let (g, b) = if meta.color_planes == 1 { (r, r) } else { (g, b) }
+  // Fuse the optional estimate only after the final DNG opcode.
+  let g = if g == 1.0 && self.restore_green is Some(plane) {
+    g.max(plane.highlight_green(source_x, source_y, self.warp))
+  } else {
+    g
+  }
+  dst[i] = r
+  dst[i + 1] = g
+  dst[i + 2] = b
+}
+
+///|
 /// Render a cropped, oriented RGB image. Exposure is measured in stops
 /// relative to the camera baseline. Brightness (-1..1) adjusts midtones.
 /// Saturation ranges from 0 (gray) through 1 (unchanged) to 2.
@@ -359,6 +470,9 @@ fn OutputTransform::apply(
 /// highlights before demosaicing. Only the SRGB stage uses this estimate.
 /// Set preview_edge to 1..2048 to retain an editable, downsampled view.
 /// The default of zero requires no preview storage.
+/// DefaultScale corrects the pixel aspect ratio. Set best_quality=true
+/// to also apply the suggested BestQualityScale before orientation.
+/// Select a zero-based sample for a CFA with more than one reading per site.
 /// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
 pub fn RawImage::develop(
   self : RawImage,
@@ -377,13 +491,22 @@ pub fn RawImage::develop(
   tone~ : Tone = Natural,
   bits~ : Int32 = 8,
   orientation? : Int32,
+  sample~ : Int32 = 0,
+  best_quality~ : Bool = false,
   preview_edge~ : Int32 = 0,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
   let meta = self.meta
-  let crop = meta.crop
+  guard sample == 0 ||
+    (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
+    raise InvalidOption("expected a valid CFA sample plane")
+  }
+  guard meta.render_geometry(best_quality) is Some(geometry) else {
+    raise Invalid("invalid render geometry")
+  }
+  let crop = geometry.bounds
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
@@ -409,19 +532,29 @@ pub fn RawImage::develop(
         output,
         orientation.unwrap_or(meta.orientation),
         preview_edge,
+        geometry,
       ),
     )
   }
   let gains = output.gains
-  let (source, recovered) = if meta.bayer == NoCFA {
+  let (source, recovered) = if !meta.bayer.is_bayer() {
     guard algorithm == Bilinear && !highlights else {
       raise InvalidOption(
         "Malvar, AHD and green highlight recovery require a Bayer mosaic",
       )
     }
-    (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+    if meta.bayer == NoCFA {
+      (Reconstruction::FullColor(LinearSource::new(self, gains, lens)), None)
+    } else {
+      let plane = self.mosaic(gains, lens, sample)
+      if stage == Sensor {
+        (Reconstruction::Gray(plane), None)
+      } else {
+        (Reconstruction::Pattern(PatternSource::new(meta, plane, gains)), None)
+      }
+    }
   } else {
-    let plane = self.linearize(gains~, lens~)
+    let plane = self.mosaic(gains, lens, sample)
     let recovered = if highlights && stage == SRGB {
       let shot = if (temperature is None && tint == 0.0 && !single) ||
         (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
@@ -458,7 +591,14 @@ pub fn RawImage::develop(
   }
   let rows = if warp is Some(op) &&
     (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
-    Some(WarpRows::new(op, meta.active.width, meta.active.height))
+    Some(
+      WarpRows::new(
+        op,
+        meta.active.width,
+        meta.active.height,
+        channels=meta.color_planes.max(3),
+      ),
+    )
   } else {
     None
   }
@@ -474,59 +614,42 @@ pub fn RawImage::develop(
     crop.width * crop.height * stride,
     0,
   )
-  let start_x = crop.x - meta.active.x
-  let start_y = crop.y - meta.active.y
+  let frame = RenderSource::{
+    meta,
+    source,
+    rows,
+    before,
+    after,
+    warp,
+    restore_green,
+    gains,
+  }
+  let values = FixedArray::make(meta.color_planes.max(3), 0.0)
+  let scale = ScaleRows::new(meta, geometry)
+  let start_x = meta.crop.x - meta.active.x
+  let start_y = meta.crop.y - meta.active.y
   for y in 0..<crop.height {
-    let source_y = start_y + y
-    if rows is Some(cache) {
-      cache.prepare(source, source_y, before, gains)
+    if scale is Some(s) {
+      s.prepare(frame, y)
     } else {
-      source.prepare(source_y)
+      frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
-      let source_x = start_x + x
-      let (r, g, b) = if rows is Some(cache) {
-        cache.pixel(source_x, source_y)
+      if scale is Some(s) {
+        for c in 0..<values.length() {
+          values[c] = s.values[x * s.channels + c]
+        }
       } else {
-        source.pixel(source_x, source_y)
-      }
-      let (r, g, b) = if warp is Some(_) {
-        (
-          r.clamp(min=0.0, max=gains[0]),
-          g.clamp(min=0.0, max=gains[1]),
-          b.clamp(min=0.0, max=gains[2]),
-        )
-      } else {
-        (r, g, b)
-      }
-      let (r, g, b) = if !after.is_empty() {
-        correct_rgb(
-          after,
-          source_x,
-          source_y,
-          meta.active.width,
-          meta.active.height,
-          gains,
-          r,
-          g,
-          b,
-        )
-      } else {
-        (r, g, b)
-      }
-      // Fuse the optional estimate only after the final DNG opcode.
-      let g = if g == 1.0 && restore_green is Some(plane) {
-        g.max(plane.highlight_green(source_x, source_y, warp))
-      } else {
-        g
+        frame.read(start_x + x, start_y + y, values, 0)
       }
       if preview is Some(p) {
-        p.add(x, y, r, g, b)
+        p.add(x, y, values)
       }
+      let (r, g, b) = output.project(values)
       let (r, g, b) = output.apply(
-        (crop.x + x).to_double() + 0.5,
-        (crop.y + y).to_double() + 0.5,
+        geometry.x + (x.to_double() + 0.5) * geometry.step_x,
+        geometry.y + (y.to_double() + 0.5) * geometry.step_y,
         r,
         g,
         b,

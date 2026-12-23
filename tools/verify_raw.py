@@ -139,8 +139,13 @@ def check_raw(cli, reference, source, sample, output):
     kind = ("rgb-lut" if has_lut else "rgb") if rgb else ("lut" if has_lut else "ok")
     if rgb and not has_lut and info["compression"] == 34892:
         kind = "rgb-dct"
+    if not has_lut and info["samples_per_pixel"] == 1 and info["bayer"] == "NoCFA":
+        kind = "mono"
+    if not has_lut and info["samples_per_pixel"] == 1 and info["bayer"] == "XTrans":
+        kind = "xtrans"
     if (str(info["compression"]) != sample["compression"] or expected != kind or
-            info["samples_per_pixel"] not in (1, 3) or rgb != (info["bayer"] == "NoCFA")):
+            info["samples_per_pixel"] not in (1, 3) or (rgb or kind == "mono") != (info["bayer"] == "NoCFA") or
+            info["color_planes"] != (1 if kind == "mono" else 3)):
         raise ValueError(f"unexpected compression, layout or linearization table for {source.name}")
     for expand in ([False, True] if has_lut else [False]):
         options = ["--linearized"] if expand else []
@@ -183,7 +188,11 @@ def main():
                 total += n
         if args.cli:
             rgb = sum(s["expected"].startswith("rgb") for s in samples)
-            print(f"{positives - rgb} Bayer + {rgb} LinearRaw DNGs, {total:,} decoded values, "
+            mono = sum(s["expected"] == "mono" for s in samples)
+            xtrans = sum(s["expected"] == "xtrans" for s in samples)
+            print(f"{positives - rgb - mono - xtrans} Bayer + {xtrans} X-Trans + {rgb} RGB + "
+                  f"{mono} monochrome DNGs, "
+                  f"{total:,} decoded values, "
                   f"{len(samples) - positives} expected rejections")
 
 

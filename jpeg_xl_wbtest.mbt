@@ -426,3 +426,28 @@ test "JPEG XL Gabor checks the sampled height of each frame" {
   // A 36x5 image's level-1 LF helper has 5x1 samples.
   reject(b"\xff\x0a\x20\x00\x46\xe0\x07\x28\x5a\x04\x0a\x00\x04\x00", 36, 5, 1)
 }
+
+///|
+test "JPEG XL plane count applies to the IFD, including separately stored planes" {
+  for n in [2, 3, 4] {
+    let size = jxl_mono.length()
+    let data = jxl_fixture(jxl_mono, extra={
+        258: (3, Array::make(n, 16)),
+        273: (4, Array::makei(n, i => 700 + i * size)),
+        277: (3, [n]),
+        279: (4, Array::make(n, size)),
+        284: (3, [2]),
+        50714: (3, Array::make(n * 2, 0)),
+      }) +
+      jxl_mono +
+      jxl_mono +
+      jxl_mono
+    if n == 3 {
+      assert_eq(decode(data).samples.length(), 90)
+    } else {
+      assert_true(
+        (Ok(decode(data)) catch { e => Err(e) }) is Err(Unsupported(_)),
+      )
+    }
+  }
+}

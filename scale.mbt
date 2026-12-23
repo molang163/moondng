@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Coordinates are pixel edges in the original sensor. The output raster
+// is in square pixels and is oriented only after this mapping.
+priv struct RenderGeometry {
+  bounds : Rect
+  x : Double
+  y : Double
+  step_x : Double
+  step_y : Double
+}
+
+///|
+fn Metadata::render_geometry(self : Metadata, best : Bool) -> RenderGeometry? {
+  let factor = if best { self.best_quality_scale } else { 1.0 }
+  let size = self.default_crop_size
+  let w = (size[0] * self.default_scale[0] * factor).round()
+  let h = (size[1] * self.default_scale[1] * factor).round()
+  guard w >= 1.0 &&
+    h >= 1.0 &&
+    w <= 100000.0 &&
+    h <= 100000.0 &&
+    w * h <= 100000000.0 else {
+    return None
+  }
+  Some({
+    bounds: { x: 0, y: 0, width: w.to_int(), height: h.to_int(), },
+    x: self.active.x.to_double() + self.default_crop_origin[0],
+    y: self.active.y.to_double() + self.default_crop_origin[1],
+    step_x: size[0] / w,
+    step_y: size[1] / h,
+  })
+}
+
+///|
+/// Output dimensions after default crop, scale and orientation. Set
+/// best_quality=true to include BestQualityScale. Invalid overrides give None.
+pub fn Metadata::display_size(
+  self : Metadata,
+  best_quality~ : Bool = false,
+  orientation? : Int32,
+) -> (Int32, Int32)? {
+  guard self.render_geometry(best_quality) is Some(g) &&
+    g.bounds.layout(orientation.unwrap_or(self.orientation)) is Some(layout) else {
+    return None
+  }
+  Some((layout.width, layout.height))
+}
+
+///|
+// Integrate the overlap with each source pixel when reducing. For
+// enlargement a one-site footprint gives bilinear interpolation between
+// pixel centers, replicating the boundary of the enclosing crop.
+priv struct Footprint {
+  first : Int32
+  end : Int32
+  left : Double
+  right : Double
+}
+
+///|
+fn footprints(
+  origin : Double,
+  extent : Double,
+  count : Int32,
+  limit : Int32,
+) -> FixedArray[Footprint] {
+  let low = origin.floor().max(0.0)
+  let high = (origin + extent).ceil().min(limit.to_double())
+  let step = extent / count.to_double()
+  let length = step.max(1.0).min(high - low)
+  FixedArray::makei(count, i => {
+    let center = origin + (i.to_double() + 0.5) * step
+    let left = (center - length * 0.5).clamp(min=low, max=high - length)
+    let right = (left + length).min(high)
+    { first: left.to_int(), end: right.ceil().to_int(), left, right, }
+  })
+}
+
+///|
+fn Footprint::weight(self : Footprint, i : Int32) -> Double {
+  ((i + 1).to_double().min(self.right) - i.to_double().max(self.left)) /
+  (self.right - self.left)
+}
+
+///|
+// A shrinking footprint can span many rows, but adjacent footprints
+// share at most one. During enlargement the same pair may be read many
+// times. Two cached rows suffice in both cases and preserve AHD scan order.
+priv struct ScaleRows {
+  horizontal : FixedArray[Footprint]
+  vertical : FixedArray[Footprint]
+  input : FixedArray[Double]
+  rows : FixedArray[FixedArray[Double]]
+  values : FixedArray[Double]
+  channels : Int32
+  mut next : Int32
+}
+
+///|
+fn ScaleRows::new(meta : Metadata, g : RenderGeometry) -> ScaleRows? {
+  let x = g.x - meta.active.x.to_double()
+  let y = g.y - meta.active.y.to_double()
+  if g.step_x == 1.0 && g.step_y == 1.0 && x == x.floor() && y == y.floor() {
+    return None
+  }
+  let channels = meta.color_planes.max(3)
+  let n = channels * g.bounds.width
+  Some({
+    horizontal: footprints(
+      x,
+      meta.default_crop_size[0],
+      g.bounds.width,
+      meta.active.width,
+    ),
+    vertical: footprints(
+      y,
+      meta.default_crop_size[1],
+      g.bounds.height,
+      meta.active.height,
+    ),
+    input: FixedArray::make(channels * meta.active.width, 0.0),
+    rows: FixedArray::makei(2, _ => FixedArray::make(n, 0.0)),
+    values: FixedArray::make(n, 0.0),
+    channels,
+    next: 0,
+  })
+}
+
+///|
+fn ScaleRows::prepare(
+  self : ScaleRows,
+  frame : RenderSource,
+  y : Int32,
+) -> Unit {
+  let n = self.channels
+  let taps = self.horizontal
+  let along = self.vertical[y]
+  self.values.fill(0.0)
+  for sy in along.first..<along.end {
+    let row = self.rows[sy % 2]
+    if sy >= self.next {
+      frame.prepare(sy)
+      for sx in taps[0].first..<taps[taps.length() - 1].end {
+        frame.read(sx, sy, self.input, sx * n)
+      }
+      row.fill(0.0)
+      for x, t in taps {
+        for sx in t.first..<t.end {
+          let w = t.weight(sx)
+          for c in 0..<n {
+            row[x * n + c] += self.input[sx * n + c] * w
+          }
+        }
+      }
+      self.next = sy + 1
+    }
+    let w = along.weight(sy)
+    for i, v in row {
+      self.values[i] += v * w
+    }
+  }
+}

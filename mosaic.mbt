@@ -24,21 +24,41 @@ pub fn RawImage::linearize(
   lens~ : Bool = true,
   gains~ : Array[Double] = [1.0, 1.0, 1.0],
 ) -> Mosaic raise DngError {
-  guard gains.length() == 3 && gains.all(v => v.is_finite() && v > 0.0) else {
-    raise InvalidOption("expected three positive finite white balance gains")
+  guard self.meta.bayer.is_bayer() else {
+    raise InvalidOption("linearize requires rectangular 2x2 Bayer data")
   }
+  self.mosaic(gains, lens, 0)
+}
+
+///|
+/// A normalized single-channel raster covering ActiveArea, before white
+/// balance and interpolation. Applies to every CFA, including X-Trans.
+pub fn RawImage::sensor_plane(
+  self : RawImage,
+  lens~ : Bool = true,
+  sample~ : Int32 = 0,
+) -> FixedArray[Double] raise DngError {
+  self.mosaic(Array::make(self.meta.color_planes, 1.0), lens, sample).values
+}
+
+///|
+fn RawImage::mosaic(
+  self : RawImage,
+  gains : Array[Double],
+  lens : Bool,
+  sample : Int32,
+) -> Mosaic raise DngError {
   let meta = self.meta
-  guard meta.bayer != NoCFA else {
-    raise InvalidOption("LinearRaw has no Bayer mosaic")
+  guard meta.bayer != NoCFA && sample >= 0 && sample < meta.samples_per_pixel else {
+    raise InvalidOption("expected a valid CFA sample plane")
   }
-  let black = meta.black
-  guard black.length() == 4 && black.all(v => v >= 0.0 && v < meta.white) else {
-    raise Invalid("invalid 2x2 black levels")
+  guard gains.length() == meta.color_planes &&
+    gains.all(v => v.is_finite() && v > 0.0) else {
+    raise InvalidOption("expected a positive finite gain for each CFA color")
   }
-  let max_black = black.fold(init=0.0, (a, b) => a.max(b))
-  let scale = 1.0 / (meta.white - max_black)
+  let scale = 1.0 / (meta.white_levels[sample] - meta.black_max[sample])
   let area = meta.active
-  guard area.width >= 2 && area.height >= 2 else {
+  guard !meta.bayer.is_bayer() || (area.width >= 2 && area.height >= 2) else {
     raise Unsupported(
       "Bayer reconstruction needs an active area of at least 2x2",
     )
@@ -46,7 +66,10 @@ pub fn RawImage::linearize(
   let width = area.width
   let height = area.height
   let bayer = meta.bayer
-  let factors = FixedArray::makei(4, i => gains[bayer.channel(i % 2, i / 2)])
+  let factors = meta.plane_pattern().map(c => gains[c])
+  let rows = meta.cfa_repeat_dim[0]
+  let cols = meta.cfa_repeat_dim[1]
+  let step = meta.samples_per_pixel
   let bad = self.lens.bad
   let marker = if bad is Some(b) && (lens || b.required) {
     b.marker
@@ -57,12 +80,12 @@ pub fn RawImage::linearize(
   let correct = ops.any(op => op.required() || lens)
   let values = FixedArray::make(width * height, 0.0)
   for y in 0..<height {
-    let source = (y + area.y) * meta.width + area.x
+    let source = ((y + area.y) * meta.width + area.x) * step + sample
     let dest = y * width
-    let row = (y & 1) * 2
+    let row = y % rows * cols
     for x in 0..<width {
-      let site = row + (x & 1)
-      let stored = self.data[source + x]
+      let site = row + x % cols
+      let stored = self.data[source + x * step]
       let code = if marker is Some(value) &&
         stored == value.to_double() &&
         bad is Some(b) {
@@ -70,8 +93,11 @@ pub fn RawImage::linearize(
       } else {
         stored
       }
-      let sample = self.linear_code(code)
-      let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
+      let value = self.linear_code(code)
+      let v = ((value - meta.black_level(x, y, sample)) * scale).clamp(
+        min=0.0,
+        max=1.0,
+      )
       values[dest + x] = if correct { v } else { v * factors[site] }
     }
   }
@@ -83,9 +109,12 @@ pub fn RawImage::linearize(
       let y = i / meta.width - area.y
       if x >= 0 && x < width && y >= 0 && y < height {
         let code = self.repair(x + area.x, y + area.y, b)
-        let site = (y & 1) * 2 + (x & 1)
-        let sample = self.linear_code(code)
-        let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
+        let site = y % rows * cols + x % cols
+        let value = self.linear_code(code)
+        let v = ((value - meta.black_level(x, y, sample)) * scale).clamp(
+          min=0.0,
+          max=1.0,
+        )
         values[y * width + x] = if correct { v } else { v * factors[site] }
       }
     }
@@ -96,9 +125,12 @@ pub fn RawImage::linearize(
         continue
       }
       match op {
-        Spatial(map) => map.apply(values, width, height)
+        Spatial(map) => map.apply(values, width, height, sample~)
         Curve(p) => {
           let a = p.area
+          if sample < a.plane || sample >= a.plane + a.planes {
+            continue
+          }
           for y = a.top; y < a.bottom.min(height); y = y + a.row_pitch {
             for x = a.left; x < a.right.min(width); x = x + a.col_pitch {
               let i = y * width + x
@@ -108,11 +140,11 @@ pub fn RawImage::linearize(
         }
       }
     }
-    if gains != [1.0, 1.0, 1.0] {
+    if gains.any(g => g != 1.0) {
       for y in 0..<height {
-        let row = (y & 1) * 2
+        let row = y % rows * cols
         for x in 0..<width {
-          values[y * width + x] *= factors[row + (x & 1)]
+          values[y * width + x] *= factors[row + x % cols]
         }
       }
     }

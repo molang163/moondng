@@ -101,7 +101,13 @@ fn HueSatMaps::prepare(
     blend_matrix(self.tables[0], self.tables[1], profile.profile2_weight)
   }
   let to_srgb = rimm_to_srgb()
-  let to_prophoto = mul3(inverse3(to_srgb, "ProPhoto RGB"), profile.matrix)
+  let inverse = inverse3(to_srgb, "ProPhoto RGB")
+  // Wider profiles have already projected all planes into linear sRGB.
+  let to_prophoto = if profile.gains.length() > 3 {
+    inverse
+  } else {
+    mul3(inverse, profile.matrix)
+  }
   { maps: self, data, to_prophoto, to_srgb, }
 }
 

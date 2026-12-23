@@ -110,7 +110,7 @@ fn white_balance(
     guard camera.white_xy.is_empty() else {
       raise Invalid("AsShotNeutral and AsShotWhiteXY are mutually exclusive")
     }
-    check_positive3(camera.neutral, "AsShotNeutral")
+    check_channels(camera.neutral, camera.analog.length(), "AsShotNeutral")
     None
   } else {
     guard !camera.white_xy.is_empty() else {
@@ -124,7 +124,12 @@ fn white_balance(
   fn xyz_at(k : Double) -> Array[Double] raise DngError {
     match white {
       Some(xyz) => xyz
-      None => mul3(inverse3(xyz_to_camera(k), "XYZ to camera"), camera.neutral)
+      None =>
+        multiply(
+          camera_inverse(xyz_to_camera(k), "XYZ to camera"),
+          camera.neutral,
+          camera.analog.length(),
+        )
     }
   }
 
@@ -162,7 +167,11 @@ fn white_balance(
     adjusted_neutral(k, u, v)
   } else if white is Some(xyz) {
     let result = mul3(xyz_to_camera(k), xyz)
-    check_positive3(result, "camera neutral from AsShotWhiteXY")
+    check_channels(
+      result,
+      camera.analog.length(),
+      "camera neutral from AsShotWhiteXY",
+    )
     result
   } else {
     // Keep the exact as-shot gains, even for an out-of-range estimate.

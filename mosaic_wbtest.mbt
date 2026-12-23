@@ -69,3 +69,46 @@ test "bilinear preserves measured sites and weights real neighbors at the edge" 
   assert_eq(m.bilinear(2, 1), Some((35.0, 3.0, 24.0)))
   assert_eq(m.bilinear(1, 0), Some((15.0, 8.0, 16.0)))
 }
+
+///|
+test "black deltas combine only at reachable row and column phases" {
+  let raw = decode(
+    container_fixture(extra={
+      50713: (3, [3, 2]),
+      50714: (3, [8, 15, 1, 2, 3, 4]),
+      50715: (10, [-6, 1, -8, 1, -1, 1, -20, 1, -3, 1]),
+      50716: (10, [-9, 1, -7, 1, 12, 1, -2, 1]),
+      50717: (3, [114]),
+    }),
+  )
+  // max(8-1-2, 15-8-2, 1-1-7, 2-8-7, 3-1+12, 4-8+12) = 14.
+  assert_eq(raw.meta.black_max, [14.0])
+  assert_eq(raw.meta.black_at(0, 0), Some(-7.0))
+  assert_eq(raw.meta.black_at(2, 2), Some(14.0))
+  assert_eq(raw.meta.black_at(1, 3), Some(5.0))
+  assert_eq(raw.meta.black_at(0, 4), None)
+  assert_eq(raw.meta.black_at(1, 1, sample=1), None)
+  raw.samples[7] = 43
+  let mosaic = raw.linearize()
+  assert_eq(mosaic.values[0], 0.5)
+}
+
+///|
+test "singleton BlackLevelRepeatDim requires a single explicit level" {
+  let meta = inspect_dng(
+    container_fixture(extra={ 50713: (3, [1]), 50714: (4, [64]) }),
+  )
+  assert_eq(meta.black_repeat_dim, [1, 1])
+  assert_eq(meta.black, [64.0, 64.0, 64.0, 64.0])
+  for
+    extra in [
+      { 50713: (3, [1]) },
+      { 50713: (3, [2]), 50714: (4, [64]) },
+      { 50713: (3, [0, 1]) },
+      { 50715: (10, [1, 1]) },
+      { 50716: (10, [1, 1, 1, 1, 1, 0, 1, 1]) },
+      { 50715: (10, [0, 1, 0, 1, 0, 1, 1, 1, 0, 1]), 50717: (3, [33]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
+  }
+}

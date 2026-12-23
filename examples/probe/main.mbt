@@ -10,6 +10,19 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   guard photo.source_position(0, 0) is Some((x, y)) else { return }
   guard photo.value_at(x, y) is Some(value) else { return }
   println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
+  if meta.color_planes == 1 {
+    println("display (0, 0) -> sensor (\{x}, \{y})  gray=\{value}")
+    return
+  }
+  if meta.samples_per_pixel > 3 ||
+    (meta.bayer != NoCFA && meta.samples_per_pixel > 1) {
+    let readings = Array::makei(meta.samples_per_pixel, c => {
+      photo.data[(y * meta.width + x) * meta.samples_per_pixel + c]
+    })
+    let values = readings.map(v => v.to_string()).join(", ")
+    println("display (0, 0) -> sensor (\{x}, \{y})  samples=(\{values})")
+    return
+  }
   if meta.bayer == NoCFA {
     guard photo.value_at(x, y, plane=1) is Some(g) &&
       photo.value_at(x, y, plane=2) is Some(b) else {
@@ -20,8 +33,10 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   }
   let sx = x - meta.active.x
   let sy = y - meta.active.y
-  let channel = ["R", "G", "B"][meta.bayer.channel(sx, sy)]
+  guard meta.color_at(sx, sy) is Some(code) else { return }
+  let channel = ["R", "G", "B", "C", "M", "Y", "W"][code]
   println("display (0, 0) -> sensor (\{x}, \{y})  \{channel}=\{value}")
+  guard meta.bayer.is_bayer() else { return }
   let mosaic = photo.linearize()
   if mosaic.bilinear(sx, sy) is Some((r, g, b)) {
     println(
