@@ -261,6 +261,16 @@ def repair(stored, tags, bounds):
     top, left, bottom, right = bounds
     active = stored[top:bottom, left:right]
     for op, flags, payload in opcodes(tags, 51008):
+        if op == 3:
+            # A stored-code correction uses the full raster, including margins.
+            updated = stored.copy()
+            for y0 in range(0, len(stored), 96):
+                y, x = np.ogrid[y0:min(len(stored), y0+96), :stored.shape[1]]
+                gain = shading(payload, y, x, *stored.shape)[..., 0]
+                updated[y0:y0+96] = np.floor(np.clip(stored[y0:y0+96] * gain, 0, 65535) + .5)
+            stored = updated
+            active = stored[top:bottom, left:right]
+            continue
         if op == 4:
             marker, _ = unpack_from(">II", payload)
             defects = stored == marker

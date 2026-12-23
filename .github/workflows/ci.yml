@@ -67,6 +67,7 @@ jobs:
       - name: Check monochrome levels, X-Trans sites, color conversion and LibRaw interpolation
         run: |
           python3 -u tools/verify_monochrome.py --cache ~/.cache/moondng --cli "$CLI"
+          python3 -u tools/verify_vignette.py --cache ~/.cache/moondng --cli "$CLI"
           python3 -u tools/verify_xtrans.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Match Canon strip and lossless tile pairs for both Bayer and LinearRaw
         run: |
@@ -88,7 +89,7 @@ jobs:
         run: |
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
-          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{974,1087,7081,2644}.dng
+          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{974,1087,7081,2644,1955}.dng
       - name: Exercise all three local HTML builds and downloads in offline Chrome
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
@@ -161,6 +162,12 @@ jobs:
           out=$(mktemp -d)
           python3 tools/verify_sensor.py --cli "$CLI" --output "$out"
           python3 tools/verify_multicolor.py --cli "$CLI" --output "$out"
+          node tools/verify_backends.mjs --advanced "$out"/*.dng
+      - name: Compare all three opcode lists with NumPy and check four backends
+        run: |
+          out=$(mktemp -d)
+          python3 tools/verify_opcodes.py --cli "$CLI" --output "$out"
+          python3 tools/verify_warp.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng
 
   jxl:

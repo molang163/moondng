@@ -159,3 +159,17 @@ fn Metadata::plane_pattern(self : Metadata) -> Array[Int32] {
   }
   self.cfa_pattern.map(code => index[code])
 }
+
+///|
+// OpcodeList3 uses the file's plane order. RGB reconstruction and camera
+// matrices use canonical RGB order, even for a permuted CFAPlaneColor.
+fn Metadata::opcode_plane(self : Metadata, channel : Int32) -> Int32 {
+  if rgb_filters(self.cfa_plane_color) {
+    for i, c in self.cfa_plane_color {
+      if c == channel {
+        return i
+      }
+    }
+  }
+  channel
+}

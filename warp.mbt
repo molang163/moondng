@@ -2,14 +2,125 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// WarpRectilinear in OpcodeList3 (DNG 1.7.1 pp. 106–108). The first plane
-// may describe the whole image, or each channel may have its own geometry.
+// DNG 1.7.1 pp. 106–110, 120–121. Each curve describes either the
+// whole image or a single image plane. Only streaming curves use low/high.
 priv struct Warp {
   center : OpticalCenter
   curves : Array[FixedArray[Double]]
+  kind : Int32
+  reciprocal : Bool
+  streaming : Bool
   low : Double
   high : Double
-  required : Bool
+}
+
+///|
+// Bound both the scale f and the derivative of r*f on a box. For the
+// division model, the derivative is (f-r*f') / f². Fisheye uses atan(r)
+// instead of r, so only the sign of its angular derivative matters.
+fn valid_warp_curve(
+  k : FixedArray[Double],
+  kind : Int32,
+  reciprocal : Bool,
+  center : OpticalCenter,
+  active : Rect,
+) -> Bool {
+  let degree = if kind == 14 { 14 } else { 3 }
+  let (ty, tx) = if kind == 2 {
+    (0.0, 0.0)
+  } else {
+    (k[degree + 1], k[degree + 2])
+  }
+  let side = active.width.max(active.height).to_double()
+  // Leave room for powers and pixel offsets, including fractional probes
+  // just outside the first and last pixel centers.
+  guard k.all(v => (v * side * 256.0).is_finite()) else { return false }
+  // Bound the cost of a degenerate or numerically ambiguous curve.
+  let mut budget = 4096
+  fn check(
+    x0 : Double,
+    x1 : Double,
+    y0 : Double,
+    y1 : Double,
+    depth : Int32,
+  ) -> Bool {
+    budget -= 1
+    guard budget >= 0 else { return false }
+    let x = 0.0.clamp(min=x0, max=x1)
+    let y = 0.0.clamp(min=y0, max=y1)
+    let near = x * x + y * y
+    let far = (x0 * x0).max(x1 * x1) + (y0 * y0).max(y1 * y1)
+    let (lo, hi) = if kind == 14 {
+      (
+        near.sqrt().clamp(min=k[17], max=k[18]),
+        far.sqrt().clamp(min=k[17], max=k[18]),
+      )
+    } else {
+      (near, far)
+    }
+    // Interval Horner evaluation on nonnegative radii. Subdivide only
+    // when the bounds cannot certify the whole region at once.
+    let mut f = 0.0
+    let mut upper = 0.0
+    let mut d = 0.0
+    let mut slope = 0.0
+    for i = degree; i >= 0; i = i - 1 {
+      let power = if kind == 14 { i } else { 2 * i }
+      let factor = if reciprocal { 1 - power } else { 1 + power }
+      f = k[i] + f * (if f < 0.0 { hi } else { lo })
+      upper = k[i] + upper * (if upper < 0.0 { lo } else { hi })
+      // Write D(z) = D(lo) + (z-lo)*slope(z) to keep the bound
+      // tight near a shallow minimum of the radial derivative.
+      slope = d + slope * (if slope < 0.0 { hi } else { lo })
+      d = factor.to_double() * k[i] + d * lo
+    }
+    d += (hi - lo) * slope.min(0.0)
+    if f > 0.0 && d > 0.0 && (!reciprocal || (2.0 * side / f).is_finite()) {
+      if tx == 0.0 && ty == 0.0 {
+        return true
+      }
+      if reciprocal {
+        f = 1.0 / upper
+        d = d / upper / upper
+      }
+      // In the radial and perpendicular basis, the symmetric Jacobian
+      // has diagonal (d+6p, f+2p) and off-diagonal 2q. Positive definiteness
+      // throughout the image implies injectivity and increasing axes.
+      let p = (tx * x0).min(tx * x1) + (ty * y0).min(ty * y1)
+      let q = ((ty * x0).min(ty * x1) - (tx * y0).max(tx * y1))
+        .abs()
+        .max(((ty * x0).max(ty * x1) - (tx * y0).min(tx * y1)).abs())
+      // Outside the valid range, r*f(clamp(r)) has derivative f.
+      if kind == 14 && (near.sqrt() < k[17] || far.sqrt() > k[18]) {
+        d = d.min(f)
+      }
+      let a = d + 6.0 * p
+      let b = f + 2.0 * p
+      if a > 0.0 && b > 0.0 && a.sqrt() * b.sqrt() > 2.0 * q {
+        return true
+      }
+    }
+    guard depth > 0 else { return false }
+    if x1 - x0 >= y1 - y0 {
+      let mid = (x0 + x1) * 0.5
+      check(x0, mid, y0, y1, depth - 1) && check(mid, x1, y0, y1, depth - 1)
+    } else {
+      let mid = (y0 + y1) * 0.5
+      check(x0, x1, y0, mid, depth - 1) && check(x0, x1, mid, y1, depth - 1)
+    }
+  }
+  if tx == 0.0 && ty == 0.0 {
+    let far = if kind == 2 { @math.atan(1.0) } else { 1.0 }
+    return check(0.0, far, 0.0, 0.0, 48)
+  }
+  let scale = center.scale.sqrt()
+  check(
+    -center.cx * scale,
+    ((active.width - 1).to_double() - center.cx) * scale,
+    -center.cy * scale,
+    ((active.height - 1).to_double() - center.cy) * scale,
+    48,
+  )
 }
 
 ///|
@@ -20,51 +131,56 @@ fn Tiff::warp(
   active : Rect,
   required : Bool,
   channels : Int32,
+  kind~ : Int32 = 1,
 ) -> Warp? raise DngError {
-  guard size >= 4 else { raise Invalid("truncated WarpRectilinear") }
-  let n = self.word(pos)
-  guard (n == 1 || n == channels) && size == 20 + 48 * n else {
-    raise Invalid("invalid WarpRectilinear size or planes")
+  let count = match kind {
+    1 => 6
+    2 => 4
+    14 => 19
+    _ => raise Unsupported("unknown warp opcode")
   }
-  let center = self.optical_center(pos + 4 + 48 * n, active)
+  guard size >= 4 else { raise Invalid("truncated warp") }
+  let n = self.word(pos)
+  let stride = 8 * count
+  let extra = if kind == 14 { 24 } else { 20 }
+  guard n > 0 && (n == 1 || n == channels) && size == extra + stride * n else {
+    raise Invalid("invalid warp size or planes")
+  }
+  let end = pos + 4 + stride * n
+  let center = self.optical_center(end, active)
+  let reciprocal = kind == 14 && self.word(end + 16) != 0
   let curves = []
-  let mut low = 1.0e10
+  let mut streaming = kind == 1
+  let mut low = 16.0
   let mut high = 0.0
   for c in 0..<n {
-    let start = pos + 4 + 48 * c
-    let k = FixedArray::makei(6, i => self.real64(start + 8 * i))
-    // A sufficient test for strictly increasing radius: the Bernstein
-    // coefficients of d(r*f(r²))/dr are all positive on 0 <= r² <= 1.
-    let a = k[0]
-    let b = k[1]
-    let d = k[2]
-    let e = k[3]
-    guard k[4] == 0.0 &&
-      k[5] == 0.0 &&
-      a > 0.0 &&
-      a + b > 0.0 &&
-      a + 2.0 * b + 5.0 * d / 3.0 > 0.0 &&
-      a + 3.0 * b + 5.0 * d + 7.0 * e > 0.0 else {
+    let start = pos + 4 + stride * c
+    let k = FixedArray::makei(count, i => self.real64(start + 8 * i))
+    guard kind != 14 || (k[17] >= 0.0 && k[17] < k[18] && k[18] <= 1.0) else {
+      raise Invalid("invalid WarpRectilinear2 radius range")
+    }
+    guard valid_warp_curve(k, kind, reciprocal, center, active) else {
       if !required {
         return None
       }
-      raise Unsupported("non-radial or unverified WarpRectilinear curve")
+      raise Unsupported("non-increasing or unbounded warp curve")
     }
-    // The Bernstein convex hull also bounds the source rows we will
-    // need simultaneously. Guard the bound before converting to Int32.
-    for v in [a, a + b / 3.0, a + (2.0 * b + d) / 3.0, a + b + d + e] {
-      guard v > 0.0 && v <= 16.0 else {
-        if !required {
-          return None
-        }
-        raise Unsupported("extreme WarpRectilinear scale")
+    // The Bernstein convex hull bounds the scanlines needed for each
+    // output row. Wider or tangential curves use the full image instead.
+    if streaming {
+      let a = k[0]
+      let b = k[1]
+      let d = k[2]
+      streaming = k[4] == 0.0 && k[5] == 0.0
+      for v in [a, a + b / 3.0, a + (2.0 * b + d) / 3.0, a + b + d + k[3]] {
+        low = low.min(v)
+        high = high.max(v)
       }
-      low = low.min(v)
-      high = high.max(v)
+      streaming = streaming && low > 0.0 && high <= 16.0
     }
     curves.push(k)
   }
-  Some({ center, curves, low, high, required, })
+  Some({ center, curves, kind, reciprocal, streaming, low, high, })
 }
 
 ///|
@@ -96,8 +212,45 @@ fn Warp::position_at(
   let dy = y - center.cy
   let q = (dx * dx + dy * dy) * center.scale
   let k = self.curves[if self.curves.length() == 1 { 0 } else { channel }]
-  let f = k[0] + q * (k[1] + q * (k[2] + q * k[3]))
-  { u: center.cx + dx * f, v: center.cy + dy * f, }
+  if self.kind == 2 {
+    if q == 0.0 {
+      return { u: center.cx, v: center.cy, }
+    }
+    let r = q.sqrt()
+    let theta = @math.atan(r)
+    let t = theta * theta
+    let f = theta / r * (k[0] + t * (k[1] + t * (k[2] + t * k[3])))
+    return { u: center.cx + dx * f, v: center.cy + dy * f, }
+  }
+  let f = if self.kind == 14 {
+    let r = q.sqrt().clamp(min=k[17], max=k[18])
+    let mut f = k[14]
+    for i = 13; i >= 0; i = i - 1 {
+      f = k[i] + r * f
+    }
+    if self.reciprocal {
+      1.0 / f
+    } else {
+      f
+    }
+  } else {
+    k[0] + q * (k[1] + q * (k[2] + q * k[3]))
+  }
+  let i = if self.kind == 14 { 15 } else { 4 }
+  let u = center.cx + dx * f
+  let v = center.cy + dy * f
+  if self.streaming || (k[i] == 0.0 && k[i + 1] == 0.0) {
+    return { u, v, }
+  }
+  // With offsets in pixels, the quadratic terms only need one factor 1/m.
+  let scale = center.scale.sqrt()
+  let xy = scale * (2.0 * dx * dy)
+  let xx = scale * (dx * dx)
+  let yy = scale * (dy * dy)
+  {
+    u: u + (k[i] * xy + k[i + 1] * (3.0 * xx + yy)),
+    v: v + (k[i + 1] * xy + k[i] * (xx + 3.0 * yy)),
+  }
 }
 
 ///|
@@ -112,29 +265,98 @@ pub fn RawImage::source_position(
   stage~ : Stage = SRGB,
   best_quality~ : Bool = false,
   lens~ : Bool = true,
+  sample~ : Int32 = 0,
 ) -> (Int32, Int32)? {
   let meta = self.meta
-  guard meta.render_geometry(best_quality) is Some(g) &&
+  guard sample >= 0 &&
+    sample < meta.samples_per_pixel &&
+    meta.render_geometry(best_quality, lens~) is Some(g) &&
     g.bounds.sensor_position(x, y, orientation.unwrap_or(meta.orientation))
     is Some((sx, sy)) else {
     return None
   }
   let a = meta.active
-  let dx = g.x - a.x.to_double() + (sx.to_double() + 0.5) * g.step_x - 0.5
-  let dy = g.y - a.y.to_double() + (sy.to_double() + 0.5) * g.step_y - 0.5
-  let { u, v, } = if stage != Sensor &&
-    self.lens.warp is Some(op) &&
-    (lens || op.required) {
-    op.position_at(dx, dy, 1)
-  } else {
-    WarpPoint::{ u: dx, v: dy, }
-  }
-  Some(
-    (
-      a.x + (u + 0.5).to_int().clamp(min=0, max=a.width - 1),
-      a.y + (v + 0.5).to_int().clamp(min=0, max=a.height - 1),
-    ),
+  let fx = footprint(
+    g.x - a.x.to_double(),
+    g.width,
+    g.bounds.width,
+    a.width,
+    sx,
   )
+  let fy = footprint(
+    g.y - a.y.to_double(),
+    g.height,
+    g.bounds.height,
+    a.height,
+    sy,
+  )
+  let dx = (fx.left + fx.right - 1.0) * 0.5
+  let dy = (fy.left + fy.right - 1.0) * 0.5
+  let plan = self.lens.select(lens, sensor=stage == Sensor) catch {
+    _ => return None
+  }
+  let point = WarpPoint::{ u: dx, v: dy, }
+  let rgb = if stage == Sensor {
+    WarpPoint::{
+      u: dx + (plan.bounds.x - plan.sensor.x).to_double(),
+      v: dy + (plan.bounds.y - plan.sensor.y).to_double(),
+    }
+  } else {
+    point.backwards(plan.rgb, meta.opcode_plane(1))
+  }
+  let c = if meta.bayer == NoCFA {
+    (meta.samples_per_pixel - 1).min(1)
+  } else {
+    sample
+  }
+  Some(rgb.stored_site(meta, plan, c))
+}
+
+///|
+fn WarpPoint::stored_site(
+  self : WarpPoint,
+  meta : Metadata,
+  plan : OpcodePlan,
+  c : Int32,
+) -> (Int32, Int32) {
+  let a = meta.active
+  let linear = self.backwards(plan.linear, c)
+  let stored = WarpPoint::{
+    u: linear.u + a.x.to_double(),
+    v: linear.v + a.y.to_double(),
+  }
+  let site = stored.backwards(plan.stored, c)
+  (
+    site.u.round().clamp(min=0.0, max=(meta.width - 1).to_double()).to_int(),
+    site.v.round().clamp(min=0.0, max=(meta.height - 1).to_double()).to_int(),
+  )
+}
+
+///|
+fn WarpPoint::backwards(
+  self : WarpPoint,
+  ops : Array[Correction],
+  c : Int32,
+) -> WarpPoint {
+  let mut point = self
+  for i = ops.length() - 1; i >= 0; i = i - 1 {
+    if ops[i] is Trim(t) {
+      point = { u: point.u + t.x.to_double(), v: point.v + t.y.to_double(), }
+    } else if ops[i] is Deform(w, bounds) {
+      let src = w.position_at(point.u, point.v, c)
+      point = {
+        u: src.u.clamp(
+          min=bounds.x.to_double(),
+          max=(bounds.x + bounds.width - 1).to_double(),
+        ),
+        v: src.v.clamp(
+          min=bounds.y.to_double(),
+          max=(bounds.y + bounds.height - 1).to_double(),
+        ),
+      }
+    }
+  }
+  point
 }
 
 ///|
@@ -175,7 +397,7 @@ fn WarpRows::prepare(
   self : WarpRows,
   source : Reconstruction,
   y : Int32,
-  before : Array[RgbCorrection],
+  before : Array[Correction],
   gains : Array[Double],
 ) -> Unit {
   let cy = self.op.center.cy
@@ -252,24 +474,50 @@ fn WarpRows::filter(
   y : Int32,
   c : Int32,
 ) -> WarpFilter {
-  let { u, v, } = self.op.position(x, y, c)
-  let sx = u.clamp(min=0.0, max=(self.width - 1).to_double())
-  let sy = v.clamp(min=0.0, max=(self.height - 1).to_double())
+  let b : Rect = { x: 0, y: 0, width: self.width, height: self.height, }
+  self.op.position(x, y, c).filter(b, self.channels, self.rows.length())
+}
+
+///|
+fn WarpPoint::filter(
+  self : WarpPoint,
+  b : Rect,
+  channels : Int32,
+  n : Int32,
+) -> WarpFilter {
+  let right = b.x + b.width - 1
+  let bottom = b.y + b.height - 1
+  let sx = self.u.clamp(min=b.x.to_double(), max=right.to_double())
+  let sy = self.v.clamp(min=b.y.to_double(), max=bottom.to_double())
   let i = sx.to_int()
   let j = sy.to_int()
-  let n = self.rows.length()
   {
-    x0: (i - 1).max(0) * self.channels,
-    x1: i * self.channels,
-    x2: (i + 1).min(self.width - 1) * self.channels,
-    x3: (i + 2).min(self.width - 1) * self.channels,
-    y0: (j - 1).max(0) % n,
+    x0: (i - 1).max(b.x) * channels,
+    x1: i * channels,
+    x2: (i + 1).min(right) * channels,
+    x3: (i + 2).min(right) * channels,
+    y0: (j - 1).max(b.y) % n,
     y1: j % n,
-    y2: (j + 1).min(self.height - 1) % n,
-    y3: (j + 2).min(self.height - 1) % n,
+    y2: (j + 1).min(bottom) % n,
+    y3: (j + 2).min(bottom) % n,
     tx: sx - i.to_double(),
     ty: sy - j.to_double(),
   }
+}
+
+///|
+fn WarpFilter::plane(
+  self : WarpFilter,
+  values : FixedArray[Double],
+  width : Int32,
+) -> Double {
+  cubic(
+    self.line(values, self.y0 * width),
+    self.line(values, self.y1 * width),
+    self.line(values, self.y2 * width),
+    self.line(values, self.y3 * width),
+    self.ty,
+  )
 }
 
 ///|

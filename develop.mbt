@@ -20,6 +20,7 @@ priv enum Reconstruction {
   Adaptive(Ahd)
   FullColor(LinearSource)
   Pattern(PatternSource)
+  Buffered(Array[FixedArray[Double]], Int32)
 }
 
 ///|
@@ -60,6 +61,15 @@ fn Reconstruction::pixel(
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
+    Buffered(planes, width) => {
+      let i = y * width + x
+      let r = planes[0][i]
+      if planes.length() == 1 {
+        (r, r, r)
+      } else {
+        (r, planes[1][i], planes[2][i])
+      }
+    }
     Pattern(p) => p.pixel(x, y)
   }
 }
@@ -362,10 +372,11 @@ priv struct RenderSource {
   meta : Metadata
   source : Reconstruction
   rows : WarpRows?
-  before : Array[RgbCorrection]
-  after : Array[RgbCorrection]
+  before : Array[Correction]
+  after : Array[Correction]
   warp : Warp?
   restore_green : Mosaic?
+  geometry_ops : Array[Correction]
   gains : Array[Double]
 }
 
@@ -446,7 +457,14 @@ fn RenderSource::read(
   let (g, b) = if meta.color_planes == 1 { (r, r) } else { (g, b) }
   // Fuse the optional estimate only after the final DNG opcode.
   let g = if g == 1.0 && self.restore_green is Some(plane) {
-    g.max(plane.highlight_green(source_x, source_y, self.warp))
+    g.max(
+      plane.highlight_green(
+        source_x,
+        source_y,
+        self.geometry_ops,
+        meta.opcode_plane(1),
+      ),
+    )
   } else {
     g
   }
@@ -503,8 +521,20 @@ pub fn RawImage::develop(
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
     raise InvalidOption("expected a valid CFA sample plane")
   }
-  guard meta.render_geometry(best_quality) is Some(geometry) else {
+  let plan = self.lens.select(lens, sensor=stage == Sensor)
+  guard meta.render_geometry(best_quality, lens~) is Some(g) else {
     raise Invalid("invalid render geometry")
+  }
+  // Diagnostic stages share the final field of view. In the sensor view
+  // account for list-3 trims, but do not apply its RGB mappings or warps.
+  let geometry = if stage == Sensor {
+    {
+      ..g,
+      x: g.x + (plan.bounds.x - plan.sensor.x).to_double(),
+      y: g.y + (plan.bounds.y - plan.sensor.y).to_double(),
+    }
+  } else {
+    g
   }
   let crop = geometry.bounds
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
@@ -550,7 +580,12 @@ pub fn RawImage::develop(
       if stage == Sensor {
         (Reconstruction::Gray(plane), None)
       } else {
-        (Reconstruction::Pattern(PatternSource::new(meta, plane, gains)), None)
+        (
+          Reconstruction::Pattern(
+            PatternSource::new({ ..meta, active: plan.sensor, }, plane, gains),
+          ),
+          None,
+        )
       }
     }
   } else {
@@ -562,51 +597,51 @@ pub fn RawImage::develop(
       } else {
         color_transform(meta.camera).gains
       }
-      self.recover_green(plane, gains, shot)
+      self.recover_green(plane, gains, shot, plan~, sample~)
       Some(plane)
     } else {
       None
     }
     (Reconstruction::new(plane, stage, algorithm), recovered)
   }
-  let warp = if stage != Sensor &&
-    self.lens.warp is Some(op) &&
-    (op.required || lens) {
-    Some(op)
-  } else {
-    None
-  }
+  let ops = if stage == Sensor { [] } else { plan.rgb }
+  let permuted = rgb_filters(meta.cfa_plane_color) &&
+    meta.cfa_plane_color != [0, 1, 2]
+  let buffered = (permuted && !ops.is_empty()) ||
+    ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
+    ops.filter(op => op is Deform(_, _)).length() > 1
+  let mut warp : Warp? = None
   let before = []
   let after = []
-  if stage != Sensor {
-    for i, op in self.lens.rgb {
-      if lens || op.required() {
-        if warp is Some(_) && i < self.lens.warp_at {
-          before.push(op)
-        } else {
-          after.push(op)
-        }
+  let source = if buffered {
+    source.corrected(plan, meta, gains)
+  } else {
+    let has_warp = ops.any(op => op is Deform(_, _))
+    for op in ops {
+      if op is Deform(w, _) {
+        warp = Some(w)
+      } else if has_warp && warp is None {
+        before.push(op)
+      } else {
+        after.push(op)
       }
     }
+    source
   }
   let rows = if warp is Some(op) &&
     (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
     Some(
       WarpRows::new(
         op,
-        meta.active.width,
-        meta.active.height,
+        plan.sensor.width,
+        plan.sensor.height,
         channels=meta.color_planes.max(3),
       ),
     )
   } else {
     None
   }
-  let restore_green = if warp is Some(_) || !after.is_empty() {
-    recovered
-  } else {
-    None
-  }
+  let restore_green = if !ops.is_empty() { recovered } else { None }
   let stride = if bits == 8 { 3 } else { 6 }
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -615,7 +650,8 @@ pub fn RawImage::develop(
     0,
   )
   let frame = RenderSource::{
-    meta,
+    meta: { ..meta, active: plan.sensor, },
+    geometry_ops: ops,
     source,
     rows,
     before,
@@ -626,8 +662,8 @@ pub fn RawImage::develop(
   }
   let values = FixedArray::make(meta.color_planes.max(3), 0.0)
   let scale = ScaleRows::new(meta, geometry)
-  let start_x = meta.crop.x - meta.active.x
-  let start_y = meta.crop.y - meta.active.y
+  let start_x = geometry.x.to_int() - meta.active.x
+  let start_y = geometry.y.to_int() - meta.active.y
   for y in 0..<crop.height {
     if scale is Some(s) {
       s.prepare(frame, y)

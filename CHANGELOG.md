@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Apply all 14 DNG opcode types in order at their applicable stages, including per-plane warps, trims, table mapping, repeated Bayer repairs and row/column corrections. Read the [limits](docs/dng-coverage.md#7--opcode-processing--校正指令) before processing large images. [Issue #35](https://github.com/molang163/moondng/issues/35)
+- Report the default and required-only plans in `info` and the library. The darkroom shows active corrections and tracks source coordinates through trims and warps.
+- Decode Ricoh GR II #1955 with its required pre-linearization vignette correction. Fujifilm #2644 now applies optional linear-light vignetting by default. Its RAW export and `--lens off` output are unchanged. [Verification](docs/verification.md#校正指令与坐标)
+
 - Develop monochrome LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings per site and multichannel LinearRaw. Check `meta.bayer.is_bayer()` before using a Bayer-only algorithm. New enum cases are `XTrans` and `OtherCFA`. [Issue #33](https://github.com/molang163/moondng/issues/33)
 - Apply larger black repeat tables, column and row deltas, fractional crop and pixel scaling. Select a reading with `--sample N` or opt into the camera's `--best-quality` size. The offline darkroom, split view and probe follow the sensor and size.
 - Verify three real monochrome cameras and one X-Trans camera against LibRaw. Compare [additional layouts and multichannel projection](docs/verification.md#单色与非拜耳阵列) with synthetic references.

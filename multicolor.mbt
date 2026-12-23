@@ -11,6 +11,7 @@ fn Reconstruction::channel(
   c : Int32,
 ) -> Double {
   match self {
+    Buffered(planes, width) => planes[c][y * width + x]
     FullColor(p) => p.channel(x, y, c)
     Pattern(p) => {
       let phase = y % p.rows * p.cols + x % p.cols

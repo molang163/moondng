@@ -72,6 +72,35 @@ function settings() {
   };
 }
 
+const opcodeNames = ["", "直线畸变校正", "鱼眼校正", "暗角补偿", "标记坏点修复", "指定坏点修复",
+  "裁边", "查表映射", "多项式校正曲线", "增益图", "逐行偏移", "逐列偏移", "逐行缩放", "逐列缩放", "扩展畸变校正"];
+
+function showCorrections(o) {
+  if (!meta) return;
+  const steps = [];
+  for (const [stage, list] of meta.opcode_lists.entries()) {
+    const groups = [];
+    for (const op of list) {
+      if (!(o.lens ? op.applied : op.required_only)) continue;
+      // The sensor view shares the final crop but skips reconstructed RGB operations.
+      if (stage === 2 && !o.stage && op.id !== 6) continue;
+      if (groups.at(-1)?.id === op.id) groups.at(-1).count++;
+      else groups.push({id: op.id, count: 1});
+    }
+    if (!groups.length) continue;
+    const names = groups.map(({id, count}) => {
+      const unit = id === 8 ? "条" : id === 9 ? "张" : "次";
+      return (count > 1 ? count + " " + unit : "") + opcodeNames[id];
+    });
+    steps.push(["原始码值", "线性数据", "重建图像"][stage] + " · " + names.join(" → "));
+  }
+  text("optics", steps.join(" / ") || "无");
+  const empty = !meta.lens_optional && !meta.lens_required ? "没有可用的校正指令。" :
+    !o.lens && meta.lens_optional ? "可选校正已关闭。" : "此阶段没有校正指令。";
+  text("correction", steps.length ? steps.join("。") +
+    (meta.lens_required ? "。必选指令始终执行。" : "。") : empty);
+}
+
 function updateLabels(o) {
   text("evValue", signed(o.exposure, 2) + " EV");
   text("brightnessValue", signed(Math.round(o.brightness * 100)));
@@ -189,18 +218,6 @@ function metadata(info, time) {
   text("rotation", el("orientation").options[info.orientation].text);
   text("baseline", signed(info.camera.baseline_ev, 2) + " EV");
   text("decodeTime", timeText(time));
-  const corrections = [];
-  if (info.bad_pixel_constant != null) corrections.push("坏点修复");
-  if (info.bad_point_count) corrections.push(info.bad_point_count + " 个坏点");
-  if (info.bad_rect_count) corrections.push(info.bad_rect_count + " 个坏点区域");
-  if (info.polynomial_count) corrections.push(info.polynomial_count + " 条多项式校正曲线");
-  if (info.gain_map_count) corrections.push(info.gain_map_count + (linear ? " 张线性增益图" : " 张 CFA 增益图"));
-  if (info.rgb_gain_map_count) corrections.push(info.rgb_gain_map_count + " 张 RGB 增益图");
-  if (info.vignette_count) corrections.push("暗角补偿");
-  if (info.warp_planes) corrections.push(info.warp_planes + " 通道径向畸变");
-  text("optics", corrections.join("、") || "无");
-  text("correction", !info.lens_optional && !info.lens_required ? "没有可用的校正指令。" :
-    corrections.join("、") + (info.lens_required ? "。必选指令始终执行。" : "。"));
   el("lens").checked = info.lens_optional;
   el("lens").disabled = !info.lens_optional;
   el("hueRow").hidden = !info.hue_sat_maps;
@@ -264,6 +281,7 @@ function change(quick = false) {
   const options = settings();
   if (!quick) remember(options);
   updateLabels(options);
+  if (!quick) showCorrections(options);
   revision++;
   ready = false;
   text("point", meta.compression === 34892 || meta.compression === 52546 ?
@@ -346,7 +364,7 @@ function receive({data}) {
     const format = v => meta.sample_format !== 3 ? v : Object.is(v, -0) ? "-0" : Number(v.toPrecision(9));
     reading.textContent = s.rgb ? (s.rgb.length === 3 ? rgb : " · 通道 ") + s.rgb.map(format).join(" / ") :
       s.mono != null ? " · 单色" + label + format(s.mono) :
-      " · " + "RGBCMYW"[s.channel] + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
+      " · " + ("RGBCMYW"[s.channel] || "边界") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
     reading.title = reading.textContent.trim();
     el("point").replaceChildren((s.rgb ? "主图 (" : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {

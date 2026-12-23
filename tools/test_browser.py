@@ -455,7 +455,41 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("white")).to_be_enabled()
     expect(control("size")).to_have_text("4896 × 3264")
     pick("(20, 16) · G · 原值 1327")
+    expect(control("optics")).to_have_text("线性数据 · 暗角补偿 / 重建图像 · 直线畸变校正")
     export("png", files["2644"])
+    control("editTab").click()
+    control("lens").uncheck()
+    ready()
+    expect(control("correction")).to_have_text("可选校正已关闭。")
+    export("png", files["2644"], "--lens", "off")
+    control("undo").click()
+    ready()
+    expect(control("lens")).to_be_checked()
+    expect(control("correction")).to_contain_text("暗角补偿")
+    control("file").set_input_files(files["1955"])
+    ready()
+    expect(control("lens")).to_be_disabled()
+    expect(control("optics")).to_have_text("原始码值 · 暗角补偿")
+    expect(control("correction")).to_contain_text("必选指令始终执行")
+    expect(control("size")).to_have_text("3936 × 2608")
+    export("png", files["1955"])
+    fit()
+
+    from verify_opcodes import cfa_trim, write as write_opcodes
+    trimmed = folder / "trimmed.dng"
+    write_opcodes(trimmed, *cfa_trim())
+    control("file").set_input_files(trimmed)
+    ready()
+    # The top-left pixel of the RGB crop is blue in the declared RGGB
+    # pattern. List 2 changes its physical row, list 3 doesn't reset the CFA.
+    pick("(2, 3) · B · 原值 30000")
+    control("compare").click()
+    control("lens").uncheck()
+    ready()
+    pick("(2, 3) · B · 原值 30000")
+    page.keyboard.press("Escape")
+    pick("(2, 2) · B · 原值 20000")
+    export("png", trimmed, "--lens", "off")
 
     from verify_multicolor import four_plane, write, write_dual
     from verify_sensor import fixture as sensor_fixture
@@ -714,7 +748,7 @@ def main():
     args = parser.parse_args()
     ids = ("2649", "4264")
     if args.engine == "chromium":
-        ids += ("974", "2644", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
+        ids += ("974", "2644", "1955", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

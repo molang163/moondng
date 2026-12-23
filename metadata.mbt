@@ -616,6 +616,38 @@ fn parse_ifds(
     (layout.height, n, 0, 0, 0)
   }
   let model = root.text(272)
+  let mut marker = None
+  let mut points = 0
+  let mut rectangles = 0
+  for ops in [lens.full.stored, lens.full.linear] {
+    for op in ops {
+      if op is Repair(b, _) {
+        if marker is None {
+          marker = b.marker
+        }
+        points += b.point_count
+        rectangles += b.rect_count
+      }
+    }
+  }
+  let mut warp_planes = 0
+  for op in lens.full.rgb {
+    if op is Deform(w, _) {
+      warp_planes = w.curves.length().max(warp_planes)
+    }
+  }
+  fn sensor_bounds(plan : OpcodePlan) -> Rect? {
+    let b = plan.bounds
+    if b == active.raster() && plan.raw.x == 0 && plan.raw.y == 0 {
+      None
+    } else {
+      Some({
+        ..b,
+        x: b.x + active.x + plan.raw.x,
+        y: b.y + active.y + plan.raw.y,
+      })
+    }
+  }
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
@@ -664,26 +696,25 @@ fn parse_ifds(
       Some(t) => [t.rows, t.cols, t.levels]
       None => []
     },
-    bad_pixel_constant: match lens.bad.bind(b => b.marker) {
+    bad_pixel_constant: match marker {
       Some(code) if code <= 0x7fff_ffffU => Some(code.reinterpret_as_int())
       _ => None
     },
-    bad_pixel_marker: lens.bad.bind(b => b.marker),
-    bad_point_count: lens.bad.map(b => b.point_count).unwrap_or(0),
-    bad_rect_count: lens.bad.map(b => b.rect_count).unwrap_or(0),
-    polynomial_count: lens.linear.filter(op => op is Curve(_)).length(),
-    gain_map_count: lens.linear.filter(op => op is Spatial(_)).length(),
-    vignette_count: lens.rgb.filter(op => op is Radial(_)).length(),
-    rgb_gain_map_count: lens.rgb.filter(op => op is Multiply(_)).length(),
-    warp_planes: lens.warp.map(op => op.curves.length()).unwrap_or(0),
-    lens_optional: (lens.warp is Some(op) && !op.required) ||
-    (lens.bad is Some(b) && !b.required) ||
-    lens.linear.any(op => !op.required()) ||
-    lens.rgb.any(op => !op.required()),
-    lens_required: (lens.warp is Some(op) && op.required) ||
-    (lens.bad is Some(b) && b.required) ||
-    lens.linear.any(op => op.required()) ||
-    lens.rgb.any(op => op.required()),
+    bad_pixel_marker: marker,
+    bad_point_count: points,
+    bad_rect_count: rectangles,
+    polynomial_count: lens.full.linear.filter(op => op is Curve(_)).length(),
+    gain_map_count: lens.full.linear.filter(op => op is Multiply(_)).length(),
+    vignette_count: lens.full.rgb.filter(op => op is Radial(_)).length(),
+    rgb_gain_map_count: lens.full.rgb.filter(op => op is Multiply(_)).length(),
+    warp_planes,
+    opcode_lists: lens.lists,
+    opcode_bounds: sensor_bounds(lens.full),
+    required_bounds: sensor_bounds(lens.required),
+    lens_optional: lens.lists.any(ops => {
+      ops.any(op => op.applied && !op.required_only)
+    }),
+    lens_required: lens.lists.any(ops => ops.any(op => op.required_only)),
     samples_per_pixel: planes,
     color_planes,
     bayer,

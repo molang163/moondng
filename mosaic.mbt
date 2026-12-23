@@ -2,7 +2,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Linear sensor samples in ActiveArea coordinates, prior to DefaultCrop.
+/// Linear samples after the first two opcode lists, prior to DefaultCrop.
 /// Values above 1 after white balance are intentional.
 pub struct Mosaic {
   width : Int32
@@ -12,13 +12,13 @@ pub struct Mosaic {
 }
 
 ///|
-/// Repair constant-marked or listed sites, then apply any
-/// LinearizationTable. These operations leave stored samples untouched.
+/// Run OpcodeList1, then apply any LinearizationTable.
+/// These operations leave stored samples untouched.
 /// Subtract the site-specific black level and normalize in double precision.
 /// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
 /// has one plane, so all four sites use WhiteLevel minus the maximum black.
-/// Apply OpcodeList2 curves and gain maps after clipping and before white
-/// balance. Setting lens=false skips optional repairs, curves and maps.
+/// Run OpcodeList2 after clipping and before white balance.
+/// Setting lens=false skips only optional opcodes.
 pub fn RawImage::linearize(
   self : RawImage,
   lens~ : Bool = true,
@@ -31,7 +31,23 @@ pub fn RawImage::linearize(
 }
 
 ///|
-/// A normalized single-channel raster covering ActiveArea, before white
+/// Dimensions and origin of sensor_plane after OpcodeList2. The origin
+/// includes all list 1 and 2 trims. For warps use source_position to
+/// resolve the original stored site of a displayed pixel.
+pub fn RawImage::sensor_bounds(
+  self : RawImage,
+  lens~ : Bool = true,
+) -> Rect raise DngError {
+  let plan = self.lens.select(lens, sensor=true)
+  {
+    ..plan.sensor,
+    x: self.meta.active.x + plan.raw.x + plan.sensor.x,
+    y: self.meta.active.y + plan.raw.y + plan.sensor.y,
+  }
+}
+
+///|
+/// A normalized single-channel raster after OpcodeList2, before white
 /// balance and interpolation. Applies to every CFA, including X-Trans.
 pub fn RawImage::sensor_plane(
   self : RawImage,
@@ -56,96 +72,25 @@ fn RawImage::mosaic(
     gains.all(v => v.is_finite() && v > 0.0) else {
     raise InvalidOption("expected a positive finite gain for each CFA color")
   }
-  let scale = 1.0 / (meta.white_levels[sample] - meta.black_max[sample])
-  let area = meta.active
-  guard !meta.bayer.is_bayer() || (area.width >= 2 && area.height >= 2) else {
+  let plan = self.lens.select(lens, sensor=true)
+  let area = plan.sensor
+  let width = area.width
+  let height = area.height
+  let bayer = meta.bayer
+  guard !bayer.is_bayer() || (width >= 2 && height >= 2) else {
     raise Unsupported(
       "Bayer reconstruction needs an active area of at least 2x2",
     )
   }
-  let width = area.width
-  let height = area.height
-  let bayer = meta.bayer
-  let factors = meta.plane_pattern().map(c => gains[c])
-  let rows = meta.cfa_repeat_dim[0]
-  let cols = meta.cfa_repeat_dim[1]
-  let step = meta.samples_per_pixel
-  let bad = self.lens.bad
-  let marker = if bad is Some(b) && (lens || b.required) {
-    b.marker
-  } else {
-    None
-  }
-  let ops = self.lens.linear
-  let correct = ops.any(op => op.required() || lens)
-  let values = FixedArray::make(width * height, 0.0)
-  for y in 0..<height {
-    let source = ((y + area.y) * meta.width + area.x) * step + sample
-    let dest = y * width
-    let row = y % rows * cols
-    for x in 0..<width {
-      let site = row + x % cols
-      let stored = self.data[source + x * step]
-      let code = if marker is Some(value) &&
-        stored == value.to_double() &&
-        bad is Some(b) {
-        self.repair(x + area.x, y + area.y, b)
-      } else {
-        stored
-      }
-      let value = self.linear_code(code)
-      let v = ((value - meta.black_level(x, y, sample)) * scale).clamp(
-        min=0.0,
-        max=1.0,
-      )
-      values[dest + x] = if correct { v } else { v * factors[site] }
-    }
-  }
-  // Recompute only the listed sites from repaired stored codes. This avoids
-  // both a sensor-sized copy and a hash lookup per pixel in the common path.
-  if bad is Some(b) && (lens || b.required) && b.marker is None {
-    for i in b.sites.keys() {
-      let x = i % meta.width - area.x
-      let y = i / meta.width - area.y
-      if x >= 0 && x < width && y >= 0 && y < height {
-        let code = self.repair(x + area.x, y + area.y, b)
-        let site = y % rows * cols + x % cols
-        let value = self.linear_code(code)
-        let v = ((value - meta.black_level(x, y, sample)) * scale).clamp(
-          min=0.0,
-          max=1.0,
-        )
-        values[y * width + x] = if correct { v } else { v * factors[site] }
-      }
-    }
-  }
-  if correct {
-    for op in ops {
-      if !lens && !op.required() {
-        continue
-      }
-      match op {
-        Spatial(map) => map.apply(values, width, height, sample~)
-        Curve(p) => {
-          let a = p.area
-          if sample < a.plane || sample >= a.plane + a.planes {
-            continue
-          }
-          for y = a.top; y < a.bottom.min(height); y = y + a.row_pitch {
-            for x = a.left; x < a.right.min(width); x = x + a.col_pitch {
-              let i = y * width + x
-              values[i] = p.eval(values[i])
-            }
-          }
-        }
-      }
-    }
-    if gains.any(g => g != 1.0) {
-      for y in 0..<height {
-        let row = y % rows * cols
-        for x in 0..<width {
-          values[y * width + x] *= factors[row + x % cols]
-        }
+  let values = self.normalized(plan, sample)
+  if gains.any(g => g != 1.0) {
+    let factors = meta.plane_pattern().map(c => gains[c])
+    let rows = meta.cfa_repeat_dim[0]
+    let cols = meta.cfa_repeat_dim[1]
+    for y in 0..<height {
+      let row = y % rows * cols
+      for x in 0..<width {
+        values[y * width + x] *= factors[row + x % cols]
       }
     }
   }

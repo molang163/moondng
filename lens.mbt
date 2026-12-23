@@ -2,31 +2,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// DNG 1.7.1, ch. 7. OpcodeList2 acts on normalized values before white balance.
-// OpcodeList3 operates on reconstructed RGB, still in ActiveArea coordinates.
-priv struct Lens {
-  bad : BadPixels?
-  linear : Array[LinearCorrection]
-  warp : Warp?
-  warp_at : Int32
-  rgb : Array[RgbCorrection]
-}
-
-///|
-priv enum LinearCorrection {
-  Spatial(GainMap)
-  Curve(MapPolynomial)
-}
-
-///|
-fn LinearCorrection::required(self : LinearCorrection) -> Bool {
-  match self {
-    Spatial(m) => m.required
-    Curve(p) => p.required
-  }
-}
-
-///|
 priv struct OpArea {
   top : Int32
   left : Int32
@@ -52,7 +27,6 @@ fn OpArea::contains(self : OpArea, x : Int32, y : Int32) -> Bool {
 priv struct MapPolynomial {
   area : OpArea
   coeffs : FixedArray[Double]
-  required : Bool
 }
 
 ///|
@@ -66,21 +40,6 @@ priv struct GainMap {
   spacing_x : Double
   channels : Int32
   gains : FixedArray[Double]
-  required : Bool
-}
-
-///|
-priv enum RgbCorrection {
-  Radial(Vignette)
-  Multiply(GainMap)
-}
-
-///|
-fn RgbCorrection::required(self : RgbCorrection) -> Bool {
-  match self {
-    Radial(v) => v.required
-    Multiply(m) => m.required
-  }
 }
 
 ///|
@@ -94,7 +53,6 @@ priv struct OpticalCenter {
 priv struct Vignette {
   k : FixedArray[Double]
   center : OpticalCenter
-  required : Bool
 }
 
 ///|
@@ -133,7 +91,6 @@ fn Tiff::polynomial(
   self : Tiff,
   pos : Int32,
   n : Int32,
-  required : Bool,
   image_planes : Int32,
 ) -> MapPolynomial raise DngError {
   guard n >= 36 else { raise Invalid("truncated MapPolynomial") }
@@ -146,17 +103,21 @@ fn Tiff::polynomial(
   for i in 0..<=degree {
     coeffs[i] = self.real64(pos + 36 + 8 * i)
   }
-  { area, coeffs, required, }
+  { area, coeffs, }
 }
 
 ///|
-fn MapPolynomial::eval(self : MapPolynomial, x : Double) -> Double {
+fn MapPolynomial::eval(
+  self : MapPolynomial,
+  x : Double,
+  maximum~ : Double = 1.0,
+) -> Double {
   let c = self.coeffs
   let mut value = c[c.length() - 1]
   for i = c.length() - 2; i >= 0; i = i - 1 {
     value = value * x + c[i]
   }
-  value.clamp(min=0.0, max=1.0)
+  value.clamp(min=0.0, max=maximum)
 }
 
 ///|
@@ -164,7 +125,6 @@ fn Tiff::gain_map(
   self : Tiff,
   pos : Int32,
   n : Int32,
-  required : Bool,
   image_planes : Int32,
 ) -> GainMap raise DngError {
   guard n >= 76 else { raise Invalid("truncated GainMap") }
@@ -204,7 +164,6 @@ fn Tiff::gain_map(
     spacing_x,
     channels,
     gains,
-    required,
   }
 }
 
@@ -214,7 +173,6 @@ fn Tiff::vignette(
   pos : Int32,
   n : Int32,
   active : Rect,
-  required : Bool,
 ) -> Vignette raise DngError {
   guard n == 56 else { raise Invalid("invalid FixVignetteRadial size") }
   let k = FixedArray::make(5, 0.0)
@@ -225,7 +183,7 @@ fn Tiff::vignette(
     }
     k[i] = v
   }
-  { k, center: self.optical_center(pos + 40, active), required, }
+  { k, center: self.optical_center(pos + 40, active), }
 }
 
 ///|
@@ -239,6 +197,11 @@ fn Tiff::optical_center(
   guard x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0 else {
     raise Invalid("invalid optical center")
   }
+  optical_center(x, y, active)
+}
+
+///|
+fn optical_center(x : Double, y : Double, active : Rect) -> OpticalCenter {
   let w = (active.width - 1).to_double()
   let h = (active.height - 1).to_double()
   let cx = x * w
@@ -248,102 +211,6 @@ fn Tiff::optical_center(
   let norm = mx * mx + my * my
   let scale = if norm > 0.0 { 1.0 / norm } else { 0.0 }
   { cx, cy, scale, }
-}
-
-///|
-fn Ifd::lens(
-  self : Ifd,
-  active : Rect,
-  width : Int32,
-  height : Int32,
-  planes~ : Int32,
-  bayer~ : Bool,
-  color_planes~ : Int32,
-) -> Lens raise DngError {
-  let be = Tiff::{ data: self.file.data, le: false, }
-  let mut bad : BadPixels? = None
-  let linear : Array[LinearCorrection] = []
-  let mut warp : Warp? = None
-  let mut warp_at = 0
-  let rgb : Array[RgbCorrection] = []
-  for tag in [51008, 51009, 51022] {
-    if !self.entries.contains(tag) {
-      continue
-    }
-    // Some Android writers declare the opaque payload BYTE instead of UNDEFINED.
-    let (_, n, start) = self.field(tag, [7, 1])
-    guard n >= 4 else { raise Invalid("truncated opcode list") }
-    let count = be.word(start)
-    guard count >= 0 && count <= (n - 4) / 16 else {
-      raise Invalid("invalid opcode count")
-    }
-    guard count <= 1024 else { raise Unsupported("too many opcodes") }
-    let end = start + n
-    let mut pos = start + 4
-    for _ in 0..<count {
-      guard pos <= end - 16 else { raise Invalid("truncated opcode") }
-      let kind = be.word(pos)
-      let version = be.word(pos + 4).reinterpret_as_uint()
-      let required = (be.word(pos + 8) & 1) == 0
-      let length = be.word(pos + 12)
-      pos += 16
-      guard length >= 0 && length <= end - pos else {
-        raise Invalid("invalid opcode length")
-      }
-      if bayer &&
-        planes == 1 &&
-        version <= 0x01070100U &&
-        tag == 51008 &&
-        (kind == 4 || kind == 5) {
-        // Support one repair pass. An optional opcode must not displace a
-        // required one. Never merge separate lists into a single operation.
-        if bad is None || (required && bad is Some(op) && !op.required) {
-          bad = Some(
-            if kind == 4 {
-              be.bad_pixels_constant(pos, length, required)
-            } else {
-              be.bad_pixels_list(pos, length, width, height, required)
-            },
-          )
-        } else if required {
-          raise Unsupported("multiple required bad pixel opcodes")
-        }
-      } else if version <= 0x01070100U &&
-        tag == 51009 &&
-        (kind == 8 || kind == 9) {
-        guard linear.length() < 32 && n <= 16 * 1024 * 1024 else {
-          raise Unsupported("linear correction list too large")
-        }
-        if kind == 8 {
-          linear.push(Curve(be.polynomial(pos, length, required, planes)))
-        } else {
-          linear.push(Spatial(be.gain_map(pos, length, required, planes)))
-        }
-      } else if version <= 0x01070100U &&
-        tag == 51022 &&
-        kind == 1 &&
-        warp is None {
-        warp = be.warp(pos, length, active, required, color_planes)
-        warp_at = rgb.length()
-      } else if version <= 0x01070100U &&
-        tag == 51022 &&
-        (kind == 3 || kind == 9) {
-        guard rgb.length() < 32 && n <= 16 * 1024 * 1024 else {
-          raise Unsupported("RGB correction list too large")
-        }
-        if kind == 3 {
-          rgb.push(Radial(be.vignette(pos, length, active, required)))
-        } else {
-          rgb.push(Multiply(be.gain_map(pos, length, required, color_planes)))
-        }
-      } else if required {
-        raise Unsupported("required DNG opcode \{kind} in tag \{tag}")
-      }
-      pos += length
-    }
-    guard pos == end else { raise Invalid("invalid opcode list length") }
-  }
-  { bad, linear, warp, warp_at, rgb, }
 }
 
 ///|
@@ -437,7 +304,13 @@ fn GainMap::apply_rgb(
   b : Double,
   gains : Array[Double],
 ) -> (Double, Double, Double) {
-  guard self.area.contains(x, y) else { return (r, g, b) }
+  guard self.area.contains(x, y) else {
+    return (
+      r.clamp(min=0.0, max=gains[0]),
+      g.clamp(min=0.0, max=gains[1]),
+      b.clamp(min=0.0, max=gains[2]),
+    )
+  }
   let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
   self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
   let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
@@ -452,7 +325,7 @@ fn GainMap::apply_rgb(
   fn correct(value : Double, c : Int32) -> Double {
     let i = c - self.area.plane
     if i < 0 || i >= self.area.planes {
-      return value
+      return value.clamp(min=0.0, max=gains[c])
     }
     let scale = self.interpolate(top, low, x0, x1, fx, fy, i)
     (value * scale).clamp(min=0.0, max=gains[c])
@@ -464,7 +337,7 @@ fn GainMap::apply_rgb(
 // Evaluate pointwise operations on the side of the warp where they
 // occur in the file. DNG requires clipping after each operation.
 fn correct_rgb(
-  corrections : Array[RgbCorrection],
+  corrections : Array[Correction],
   x : Int32,
   y : Int32,
   width : Int32,
@@ -492,6 +365,11 @@ fn correct_rgb(
         r = rr
         g = gg
         b = bb
+      }
+      _ => {
+        r = op.value(x, y, width, height, 0, gains[0], r, false)
+        g = op.value(x, y, width, height, 1, gains[1], g, false)
+        b = op.value(x, y, width, height, 2, gains[2], b, false)
       }
     }
   }
@@ -530,7 +408,7 @@ fn GainMap::factor(
 
 ///|
 fn correct_channel(
-  corrections : Array[RgbCorrection],
+  corrections : Array[Correction],
   x : Int32,
   y : Int32,
   width : Int32,
@@ -541,11 +419,75 @@ fn correct_channel(
 ) -> Double {
   let mut v = value
   for op in corrections {
-    let f = match op {
-      Radial(r) => r.gain(x, y)
-      Multiply(m) => m.factor(x, y, width, height, c)
-    }
-    v = (v * f).clamp(min=0.0, max=maximum)
+    v = op.value(x, y, width, height, c, maximum, v, false)
   }
   v
+}
+
+///|
+fn OpArea::applies(self : OpArea, x : Int32, y : Int32, c : Int32) -> Bool {
+  c >= self.plane && c < self.plane + self.planes && self.contains(x, y)
+}
+
+///|
+// In list 1 polynomial coefficients and offsets use sensor codes. In
+// lists 2/3 they use linear light. Undo the premultiplied white balance for
+// a nonlinear operation, then restore it before proceeding.
+fn Correction::value(
+  self : Correction,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  c : Int32,
+  maximum : Double,
+  value : Double,
+  stored : Bool,
+) -> Double {
+  let v = match self {
+    Radial(r) => value * r.gain(x, y)
+    Multiply(m) => value * m.factor(x, y, w, h, c)
+    Curve(p) if p.area.applies(x, y, c) =>
+      if stored {
+        p.eval(value, maximum~)
+      } else {
+        p.eval(value / maximum) * maximum
+      }
+    Lookup(a, table) if a.applies(x, y, c) => {
+      // DNG 1.7.1 p. 113 specifies a 16-bit lookup. For wide integer
+      // codes use the low word, matching dng_validate 1.7.1 (build 2835).
+      let code = if stored {
+        value - (value / 65536.0).floor() * 65536.0
+      } else {
+        value * (65535.0 / maximum)
+      }
+      let index = code
+        .round()
+        .clamp(min=0.0, max=(table.length() - 1).to_double())
+        .to_int()
+      let mapped = table[index].to_double()
+      if stored {
+        mapped
+      } else {
+        mapped / 65535.0 * maximum
+      }
+    }
+    Axis(a, values, rows, scale) if a.applies(x, y, c) => {
+      let i = if rows {
+        (y - a.top) / a.row_pitch
+      } else {
+        (x - a.left) / a.col_pitch
+      }
+      let amount = values[i]
+      if scale {
+        value * amount
+      } else if stored {
+        value + amount
+      } else {
+        value + amount * maximum
+      }
+    }
+    _ => value
+  }
+  v.clamp(min=0.0, max=maximum)
 }
