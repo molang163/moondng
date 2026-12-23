@@ -274,3 +274,46 @@ test "camera preview fill and terminal restart do not relax DNG image scans" {
     )
   }
 }
+
+///|
+test "LinearRaw preserves component order across SOSes and fractional sampling" {
+  // Four samples in the first MCU and a fifth camera channel in its own scan.
+  let data = dct_header(
+      8,
+      8,
+      marker=0xc1,
+      channels=b"\x01\x11\x00\x02\x11\x00\x03\x11\x00\x04\x11\x00\x05\x11\x00",
+    ) +
+    dct_scan(b"\x02\x87", selectors=b"\x01\x00\x02\x00\x03\x00\x04\x00") +
+    dct_scan(b"\x3f", selectors=b"\x05\x00") +
+    b"\xff\xd9"
+  let five = decode_dct(data, 0, data.length(), 8, 8, planes=5)
+  assert_eq(five.length(), 320)
+  for i in 0..<320 {
+    assert_eq(five[i], if i % 5 == 3 { 129 } else { 128 })
+  }
+  // Three blocks at full resolution, then two with a step of 8 at x=8.
+  let pair = dct_header(
+      24,
+      8,
+      marker=0xc1,
+      channels=b"\x01\x31\x00\x02\x21\x00",
+      q=b"\x00" + Bytes::make(64, 8),
+    ) +
+    dct_scan(b"\x00\xa1", selectors=b"\x01\x00\x02\x00") +
+    b"\xff\xd9"
+  let two = decode_dct(pair, 0, pair.length(), 24, 8, planes=2)
+  assert_eq([two[21], two[23], two[25], two[27]], [128, 129, 135, 136])
+  assert_eq(two[382], 128)
+  assert_eq(two[383], 136)
+  let aligned = decode_dct(
+    pair,
+    0,
+    pair.length(),
+    24,
+    8,
+    planes=2,
+    cosited=true,
+  )
+  assert_eq([aligned[21], aligned[23], aligned[25]], [128, 131, 136])
+}

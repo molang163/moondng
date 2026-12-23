@@ -3,7 +3,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// Compression 34892, Huffman JPEG (T.81 B, E, F, G). Each
+// Compression 34892, DCT JPEG (T.81 B, D–G). Each
 // component has its own raster. Allocate it only after checking the
 // frame, tables and first scan against the enclosing TIFF block.
 priv struct DctFrame {
@@ -179,9 +179,6 @@ fn DctFrame::header(
     let at = 6 + 3 * i
     let h = p[at + 1].to_int() >> 4
     let v = p[at + 1].to_int() & 15
-    guard self.max_h % h == 0 && self.max_v % v == 0 else {
-      raise Unsupported("fractional JPEG component sampling")
-    }
     self.planes.push({
       h,
       v,
@@ -588,20 +585,25 @@ fn DctPlane::sample(
   self : DctPlane,
   x : Int32,
   y : Int32,
-  sx : Int32,
-  sy : Int32,
+  max_h : Int32,
+  max_v : Int32,
   cosited : Bool,
 ) -> Int32 {
   let w = self.width
-  if cosited && (sx > 1 || sy > 1) {
+  if max_h % self.h != 0 ||
+    max_v % self.v != 0 ||
+    (cosited && (max_h != self.h || max_v != self.v)) {
+    let d = if cosited { 0.0 } else { 0.5 }
     return chroma_sample(
-      x.to_double() / sx.to_double(),
-      y.to_double() / sy.to_double(),
+      (x.to_double() + d) * self.h.to_double() / max_h.to_double() - d,
+      (y.to_double() + d) * self.v.to_double() / max_v.to_double() - d,
       w,
       self.height,
       i => self.pixels[i].to_int(),
     )
   }
+  let sx = max_h / self.h
+  let sy = max_v / self.v
   let u = x / sx
   let v = y / sy
   let center = self.pixels[v * w + u].to_int()
@@ -631,6 +633,22 @@ fn DctPlane::sample(
 ///|
 fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
   let jpeg = self.reader
+  // Only three-component LinearRaw blocks have an implicit RGB conversion.
+  // Retain camera channel order, including when a frame needs several SOSes.
+  let n = self.planes.length()
+  if n != 3 {
+    let out = make_samples(jpeg.samples)
+    for channel, p in self.planes {
+      for y in 0..<self.height {
+        for x in 0..<self.width {
+          out[(y * self.width + x) * n + channel] = p
+            .sample(x, y, self.max_h, self.max_v, cosited)
+            .to_uint16()
+        }
+      }
+    }
+    return out
+  }
   // JFIF uses YCbCr. Adobe APP14 transform 0 and the literal R,G,B
   // channel labels can identify untransformed RGB instead.
   // For TIFF JPEG previews, keep YCbCr until all planes are assembled.
@@ -657,9 +675,9 @@ fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
         (a.pixels[i].to_int(), b.pixels[i].to_int(), c.pixels[i].to_int())
       } else {
         (
-          a.sample(x, y, self.max_h / a.h, self.max_v / a.v, cosited),
-          b.sample(x, y, self.max_h / b.h, self.max_v / b.v, cosited),
-          c.sample(x, y, self.max_h / c.h, self.max_v / c.v, cosited),
+          a.sample(x, y, self.max_h, self.max_v, cosited),
+          b.sample(x, y, self.max_h, self.max_v, cosited),
+          c.sample(x, y, self.max_h, self.max_v, cosited),
         )
       }
       if direct {

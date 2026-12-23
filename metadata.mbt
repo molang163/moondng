@@ -334,11 +334,6 @@ fn Ifd::layout(
   if compression == 52546 && !(samples_per_pixel is (1 | 3)) {
     raise Unsupported("JPEG XL requires one or three image planes")
   }
-  if compression == 34892 && !(planes is (1 | 3)) {
-    raise Unsupported(
-      "lossy JPEG requires one or three samples per block pixel",
-    )
-  }
   // DNG pp. 18, 21. Only the semantic-mask use of 34892 mandates SOF0.
   let baseline_only = compression == 34892 && self.scalar(262) == 52527
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
