@@ -121,7 +121,14 @@ fn Tiff::unpack_row(
 /// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
-  let parsed = parse_dng(data)
+  parse_dng(data).decode_image(data)
+}
+
+///|
+fn Parsed::decode_image(
+  parsed : Parsed,
+  data : Bytes,
+) -> RawImage raise DngError {
   let rgb_overrange = Ref(0)
   let pixels = parsed.unpack(data, rgb_overrange)
   {

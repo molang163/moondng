@@ -127,17 +127,23 @@ fn Ifd::entry_count(self : Ifd, at : Int32) -> UInt64 {
 }
 
 ///|
-// Resolve a field the same way for consumers and for overlap checks.
-// Up to one offset's worth of data is stored directly in the entry.
-fn Ifd::payload(self : Ifd, at : Int32, kind : Int32) -> (Int32, Int32, Int32)? {
-  let size = match kind {
+fn tiff_type_size(kind : Int32, big : Bool) -> Int32 {
+  match kind {
     1 | 2 | 6 | 7 => 1
     3 | 8 => 2
     4 | 9 | 11 | 13 => 4
     5 | 10 | 12 => 8
-    16 | 17 | 18 if self.big => 8 // LONG8, SLONG8, IFD8
-    _ => return None
+    16 | 17 | 18 if big => 8 // LONG8, SLONG8, IFD8
+    _ => 0
   }
+}
+
+///|
+// Resolve a field the same way for consumers and for overlap checks.
+// Up to one offset's worth of data is stored directly in the entry.
+fn Ifd::payload(self : Ifd, at : Int32, kind : Int32) -> (Int32, Int32, Int32)? {
+  let size = tiff_type_size(kind, self.big)
+  guard size > 0 else { return None }
   let count = self.entry_count(at)
   let limit = self.file.data.length()
   guard count > 0 && count <= (limit / size).to_uint64() else { return None }
@@ -314,9 +320,7 @@ fn Ifd::reserve_preview(
 }
 
 ///|
-// Choose by image role and resolution before looking at compression. A
-// decodable thumbnail must never stand in for a compressed main image.
-fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
+fn tiff_header(data : Bytes) -> (Tiff, Bool) raise DngError {
   guard data.length() >= 8 else { raise Invalid("truncated TIFF header") }
   let le = match data[:2] {
     b"II" => true
@@ -337,6 +341,33 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
     }
     _ => raise Invalid("invalid TIFF magic")
   }
+  (file, big)
+}
+
+///|
+fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
+  let photo = if self.scalar(254, default=0) == 0 {
+    self.scalar(262, default=0)
+  } else {
+    0
+  }
+  if photo == 32803 || photo == 34892 {
+    let w = self.scalar(256)
+    let h = self.scalar(257)
+    guard w > 0 && h > 0 else { raise Invalid("empty raw image") }
+    guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
+      raise Unsupported("raw image too large: \{w}x\{h}")
+    }
+    return w * h
+  }
+  0
+}
+
+///|
+// Choose by image role and resolution before looking at compression. A
+// decodable thumbnail must never stand in for a compressed main image.
+fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
+  let (file, big) = tiff_header(data)
   let first = file.index(if big { 8 } else { 4 }, big)
   let root = file.directory(first, big)
   guard root.entries.contains(50706) else {
@@ -349,23 +380,11 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i], big) }
     dir.reserve_metadata(tables)
-    let photo = if dir.scalar(254, default=0) == 0 {
-      dir.scalar(262, default=0)
-    } else {
-      0
-    }
-    if photo == 32803 || photo == 34892 {
-      let w = dir.scalar(256)
-      let h = dir.scalar(257)
-      guard w > 0 && h > 0 else { raise Invalid("empty raw image") }
-      guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
-        raise Unsupported("raw image too large: \{w}x\{h}")
-      }
-      if w * h > area {
-        best = dir
-        area = w * h
-      }
-    } else {
+    let candidate = dir.raw_area()
+    if candidate > area {
+      best = dir
+      area = candidate
+    } else if candidate == 0 {
       dir.reserve_preview(tables)
     }
     let children = [dir.next]

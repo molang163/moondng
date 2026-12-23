@@ -86,6 +86,8 @@ pub struct Metadata {
   little_endian : Bool
   big_tiff : Bool
   ifd_offset : Int32
+  // Set only when the file position does not fit in ifd_offset (-1).
+  ifd_offset64 : Int64?
   bits : Int32
   sample_format : Int32
   compression : Int32

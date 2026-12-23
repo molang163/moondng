@@ -15,3 +15,7 @@ import {
 options(
   "allow-experimental-packages": [ "moonbitlang/core/compress/zlib" ],
 )
+
+import {
+  "moonbitlang/core/async",
+} for "wbtest"

@@ -39,16 +39,27 @@ priv suberror Usage {
 }
 
 ///|
-async fn read_input(path : String) -> Bytes {
-  guard @fs.file_size(path) <= 536870912L else {
+async fn[A] read_input(
+  path : String,
+  small : (Bytes) -> A raise @dng.DngError,
+  large : async (Int64, async (Int64, Int32) -> Bytes) -> A,
+) -> A {
+  let file = @fs.open(path, mode=ReadOnly)
+  defer file.close()
+  let size = file.size()
+  if size <= 536870912L {
+    return small(file.read_exactly(size.to_int()))
+  }
+  let magic = file.at(0).read_exactly(4)
+  guard magic == b"II\x2b\x00" || magic == b"MM\x00\x2b" else {
     raise Usage("input exceeds the 512 MiB CLI limit")
   }
-  @fs.read_binary(path)
+  large(size, (pos, n) => file.at(pos).read_exactly(n))
 }
 
 ///|
 async fn read_photo(path : String) -> @dng.RawImage {
-  let raw = @dng.decode(read_input(path))
+  let raw = read_input(path, @dng.decode, @dng.decode_at)
   if raw.sof3_overrange > 0 {
     @stdio.stderr.text.write(
       "moondng: warning: preserved \{raw.sof3_overrange} LinearRaw codes above SOF3 precision\n",
@@ -200,8 +211,18 @@ async fn run(args : ArrayView[String]) -> Unit {
   match args {
     ["--help"] | ["-h"] => println(help)
     ["info", path] => {
-      let info = @dng.inspect_dng(read_input(path))
-      println(ToJson::to_json(info).stringify(indent=2))
+      let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
+      let json = ToJson::to_json(info)
+      if json is Object(fields) {
+        fields.remove("ifd_offset64")
+        if info.ifd_offset64 is Some(pos) {
+          fields["ifd_offset"] = Json::number(
+            pos.to_double(),
+            repr=pos.to_string(),
+          )
+        }
+      }
+      println(json.stringify(indent=2))
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {

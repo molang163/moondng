@@ -11,7 +11,11 @@ pub fn color_transform(Camera, single? : Bool, temperature? : Double, tint? : Do
 
 pub fn decode(Bytes) -> RawImage raise DngError
 
+pub async fn decode_at(Int64, async (Int64, Int32) -> Bytes) -> RawImage
+
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
+
+pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
 
 // Errors
 #derive(@debug.Debug)
@@ -102,6 +106,7 @@ pub struct Metadata {
   little_endian : Bool
   big_tiff : Bool
   ifd_offset : Int32
+  ifd_offset64 : Int64?
   bits : Int32
   sample_format : Int32
   compression : Int32

@@ -409,6 +409,18 @@ fn Ifd::layout(
 ///|
 fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (root, raw, tables) = raw_ifds(data)
+  parse_ifds(root, raw, tables)
+}
+
+///|
+fn parse_ifds(
+  root : Ifd,
+  raw : Ifd,
+  tables : Array[(Int32, Int32)],
+  source_offset? : Int64,
+) -> Parsed raise DngError {
+  let position = source_offset.unwrap_or(raw.offset.to_int64())
+  let fits = position <= 0x7fffffffL
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let linear = raw.scalar(262) == 34892
@@ -577,7 +589,16 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     height,
     little_endian: raw.file.le,
     big_tiff: raw.big,
-    ifd_offset: raw.offset,
+    ifd_offset: if fits {
+      position.to_int()
+    } else {
+      -1
+    },
+    ifd_offset64: if fits {
+      None
+    } else {
+      Some(position)
+    },
     bits,
     sample_format,
     compression,
