@@ -218,6 +218,14 @@ fn Parsed::read_block(
       )
       block
     }
+    8 =>
+      decode_deflate(
+        file.data[offset:offset + count],
+        meta,
+        w * planes,
+        rows,
+        planes,
+      )
     52546 =>
       U16(
         decode_jxl(file.data[offset:offset + count], w, rows, meta.bits, planes),

@@ -351,6 +351,8 @@ fn Ifd::layout(
         (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
+    } else if compression == 8 {
+      check_deflate(self.file.data[offset:offset + count])
     } else if compression == 52546 {
       let depth = check_jxl(
         self.file.data[offset:end],
@@ -403,6 +405,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let compression = raw.scalar(259, default=1)
   guard compression == 1 ||
     compression == 7 ||
+    compression == 8 ||
     compression == 52546 ||
     (compression == 34892 && linear) else {
     let kind = if linear { "LinearRaw" } else { "CFA" }
@@ -437,7 +440,10 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
       guard bits >= 8 && bits <= 32 else {
         raise Unsupported("BitsPerSample \{bits}, expected 8 to 32")
       }
-      guard bits <= 16 || compression == 1 else {
+      guard compression != 8 || bits == 32 else {
+        raise Unsupported("Deflate integer RAW requires 32-bit samples")
+      }
+      guard bits <= 16 || compression == 1 || compression == 8 else {
         raise Unsupported("JPEG integer samples must fit in 16 bits")
       }
     }
@@ -445,16 +451,24 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
       guard bits == 16 || bits == 24 || bits == 32 else {
         raise Unsupported("floating-point samples require 16, 24 or 32 bits")
       }
-      guard compression == 1 else {
+      guard compression == 1 || compression == 8 else {
         raise Unsupported("floating-point compression \{compression}")
       }
     }
     _ => raise Unsupported("SampleFormat \{sample_format}")
   }
-  guard raw.scalar(266, default=1) == 1 &&
-    raw.scalar(317, default=1) == 1 &&
-    raw.scalar(284, default=1) == 1 else {
-    raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
+  guard raw.scalar(266, default=1) == 1 && raw.scalar(284, default=1) == 1 else {
+    raise Unsupported("non-default FillOrder or PlanarConfiguration")
+  }
+  let predictor = raw.scalar(317, default=1)
+  if predictor != 1 {
+    guard compression == 8 else { raise Invalid("Predictor requires Deflate") }
+    guard (sample_format == 1 && predictor is (2 | 34892 | 34893)) ||
+      (sample_format == 3 && predictor is (3 | 34894 | 34895)) else {
+      raise Unsupported(
+        "Predictor \{predictor} with SampleFormat \{sample_format}",
+      )
+    }
   }
   let row_interleave_factor = raw.scalar(50975, default=1)
   let column_interleave_factor = raw.scalar(52547, default=1)
@@ -532,6 +546,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     bits,
     sample_format,
     compression,
+    predictor,
     row_interleave_factor,
     column_interleave_factor,
     first_sof3,

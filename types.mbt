@@ -89,6 +89,7 @@ pub struct Metadata {
   bits : Int32
   sample_format : Int32
   compression : Int32
+  predictor : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32
   first_sof3 : Sof3Info?

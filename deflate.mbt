@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// TIFF Deflate is one complete RFC 1950 stream per strip/tile, without
+// a preset dictionary. Header inspection doesn't inflate the image.
+fn check_deflate(block : BytesView) -> Unit raise DngError {
+  guard block.length() >= 6 else { raise Invalid("truncated Deflate stream") }
+  let cmf = block[0].to_int()
+  let flg = block[1].to_int()
+  guard (cmf & 15) == 8 &&
+    cmf < 128 &&
+    (flg & 32) == 0 &&
+    (cmf * 256 + flg) % 31 == 0 else {
+    raise Invalid("invalid Deflate header")
+  }
+}
+
+///|
+// DNG 1.7.1 p. 22. Horizontal differences wrap at the precision of one
+// sample. Floating predictors instead difference the shuffled bytes of
+// an entire row, continuing across the boundaries between byte planes.
+fn decode_deflate(
+  block : BytesView,
+  meta : Metadata,
+  samples : Int32,
+  rows : Int32,
+  planes : Int32,
+) -> SampleData raise DngError {
+  let bytes = meta.bits / 8
+  let stride = samples * bytes
+  let size = rows * stride
+  let data = @zlib.decompress(block, max_output_bytes=size) catch {
+    e => raise Invalid("invalid Deflate stream: \{e}")
+  }
+  guard data.length() == size else { raise Invalid("short Deflate output") }
+  let tiff = Tiff::{ data, le: meta.little_endian, }
+  let out = SampleData::make(meta, samples * rows)
+  if meta.predictor == 1 {
+    tiff.read_rows(0, meta.bits, stride, out, 0, samples, samples, rows)
+    return out
+  }
+  let step = planes *
+    (match meta.predictor {
+      34892 | 34894 => 2
+      34893 | 34895 => 4
+      _ => 1
+    })
+  match out {
+    U32(a) =>
+      for y in 0..<rows {
+        let start = y * samples
+        for i in 0..<samples {
+          let pos = start + i
+          let diff = tiff.word(4 * pos).reinterpret_as_uint()
+          a[pos] = if i < step { diff } else { diff + a[pos - step] }
+        }
+      }
+    F32(a) => {
+      let row = FixedArray::make(stride, b'\x00')
+      for y in 0..<rows {
+        let start = y * stride
+        for j in 0..<stride {
+          let delta = data[start + j]
+          row[j] = if j < step {
+            delta
+          } else {
+            (delta.to_int() + row[j - step].to_int()).to_byte()
+          }
+        }
+        // The first plane always contains the most significant bytes,
+        // independent of the byte order used for other TIFF fields.
+        for i in 0..<samples {
+          let mut code = row[i].to_int()
+          for b in 1..<bytes {
+            code = (code << 8) | row[i + b * samples].to_int()
+          }
+          a[y * samples + i] = expand_float(code, meta.bits)
+        }
+      }
+    }
+    U16(_) => raise Unsupported("Deflate predictor for narrow integers")
+  }
+  out
+}
