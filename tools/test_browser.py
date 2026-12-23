@@ -140,6 +140,107 @@ def check_warnings(page, folder):
     return path
 
 
+def check_layers(page, cli, folder, source):
+    """Start on #4264's main image, then exercise real and generated layers."""
+    import tifffile
+
+    from verify_auxiliary import auxiliary_pages, write_auxiliary
+
+    def control(name):
+        return page.locator("#" + name)
+
+    def ready():
+        expect(control("png")).to_be_enabled(timeout=60000)
+        expect(control("status")).to_be_hidden()
+
+    def export(kind, image, index, *args):
+        dest = folder / ("layer." + kind)
+        if index is None:
+            op = [cli, "develop", image, dest]
+        else:
+            op = [cli, "extract", image, str(index), dest]
+        subprocess.run([*op, *args], check=True)
+        with page.expect_download(timeout=60000) as save:
+            control(kind).click()
+        download = save.value
+        suffix = "-mask-1" if index is None else f"-layer-{index}"
+        if download.suggested_filename != image.stem + suffix + "." + kind:
+            raise ValueError(f"unexpected layer filename {download.suggested_filename}")
+        if download.path().read_bytes() != dest.read_bytes():
+            raise ValueError(f"browser {kind} differs from native {op} {args}")
+        dest.unlink()
+
+    control("editTab").click()
+    expect(control("maskRow")).to_be_visible()
+    control("mask").select_option("1")
+    ready()
+    expect(control("picker")).to_be_disabled()
+    expect(control("layerHint")).to_contain_text("透明度")
+    export("png", source, None, "--mask", "1", "--bits", "16")
+    control("layer").select_option("1")
+    ready()
+    expect(control("size")).to_have_text("1512 × 2016")
+    expect(control("ev")).to_be_hidden()
+    expect(control("undo")).to_be_disabled()
+    control("align").check()
+    ready()
+    expect(control("size")).to_have_text("3024 × 4032")
+    control("photo").hover()
+    expect(control("point")).to_contain_text("对齐值")
+    export("png", source, 1, "--align")
+    control("infoTab").click()
+    expect(control("layerSource")).to_contain_text("semanticskymatte")
+    export("raw", source, 1)
+    control("editTab").click()
+    control("layer").select_option("-1")
+    ready()
+    expect(control("mask")).to_have_value("1")
+    expect(control("bits")).to_have_value("16")
+    control("undo").click()
+    ready()
+    expect(control("mask")).to_have_value("-1")
+    expect(control("picker")).to_be_enabled()
+
+    path = folder / "planes.dng"
+    images = write_auxiliary(path, big=True)
+    # The broken semantic plane is not needed by the main profile.
+    with tifffile.TiffFile(path, mode="r+") as tif:
+        auxiliary_pages(tif, images)["person_b"].tags[262].overwrite(4)
+    control("file").set_input_files(path)
+    ready()
+    expect(control("mask")).to_have_value("-1")
+    expect(control("bits")).to_have_value("8")
+    page.set_viewport_size({"width": 320, "height": 568})
+    for i in [0, 1, 2, 6]:
+        control("layer").select_option(str(i))
+        ready()
+        if i == 2:
+            control("mask").select_option("3")
+            ready()
+            control("background").select_option("2")
+            ready()
+            expect(control("layerHint")).to_contain_text("合成")
+        else:
+            export("png", path, i)
+        control("layer").scroll_into_view_if_needed()
+        if page.locator(".panels").evaluate("node => node.scrollWidth > node.clientWidth"):
+            raise ValueError("layer selection overflows the mobile panel")
+    control("photo").hover()
+    expect(control("point")).to_contain_text(" m")
+    control("layer").select_option("8")
+    expect(control("status")).to_contain_text("无法读取")
+    expect(control("png")).to_be_disabled()
+    expect(control("raw")).to_be_disabled()
+    expect(control("photo")).to_be_hidden()
+    control("layer").select_option("-1")
+    ready()
+    expect(control("mask")).to_have_value("-1")
+    expect(control("ev")).to_be_visible()
+    page.set_viewport_size({"width": 1366, "height": 836})
+    print("Sky PNG16, aligned sky, layer samples, preview, enhanced, depth, per-layer history and recovery matched")
+
+
+
 def exercise(page, cli, files, folder, *, full=True):
     def control(name):
         return page.locator("#" + name)
@@ -494,6 +595,7 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("rawLabel")).to_contain_text("RGB")
     export("raw", files["4264"])
     fit()
+    check_layers(page, cli, folder, files["4264"])
     # Switching among sensor types must clear stale controls and readings.
     control("file").set_input_files(files["974"])
     ready()

@@ -27,7 +27,7 @@ function showHistogram(counts, shadows, lights, pixels) {
   el("lights").textContent = "纯白 " + ratio(lights);
 }
 
-function paint(canvas, {width, height, pixels}) {
+function paint(canvas, {width, height, pixels, alpha}) {
   if (width !== canvas.width || height !== canvas.height) {
     canvas.width = width;
     canvas.height = height;
@@ -39,9 +39,20 @@ function paint(canvas, {width, height, pixels}) {
   let shadows = 0, lights = 0;
   for (let src = 0, dst = 0; src < pixels.length; src += 3, dst += 4) {
     const r = pixels[src], g = pixels[src + 1], b = pixels[src + 2];
-    rgba[dst] = r;
-    rgba[dst + 1] = g;
-    rgba[dst + 2] = b;
+    // Checkerboard is display-only. Keep unassociated RGB in the histogram
+    // and export the worker's original 8/16-bit alpha plane in the PNG.
+    if (alpha) {
+      const i = dst >> 2, x = i % width, y = (i / width) | 0;
+      const bg = ((x >> 5) ^ (y >> 5)) & 1 ? 70 : 50;
+      const a = alpha[i] / 255;
+      rgba[dst] = bg + a * (r - bg);
+      rgba[dst + 1] = bg + a * (g - bg);
+      rgba[dst + 2] = bg + a * (b - bg);
+    } else {
+      rgba[dst] = r;
+      rgba[dst + 1] = g;
+      rgba[dst + 2] = b;
+    }
     rgba[dst + 3] = 255;
     counts[r]++;
     counts[256 + g]++;
@@ -195,10 +206,11 @@ function createView(probe, sampleWhite) {
         if (options.creative) look = options.look ? "风格开" : "风格关";
         else if (options.hueSat) look = options.look ? "保留高光色相" : "高光先裁切";
       }
-      const full = [stage, reading, algorithm, profile, look, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
-      caption = {full, stage: stage || "成片", reading, algorithm, profile, look, local, ev};
+      const full = (options.plain ? [options.layerName, options.align ? "已对齐" : "", timeText(data.time)] :
+        [options.layerName, stage, reading, algorithm, profile, look, local, options.maskLabel, ev, timeText(data.time)]).filter(Boolean).join(" · ");
+      caption = {full, maskLabel: options.maskLabel, stage: stage || "成片", reading, algorithm, profile, look, local, ev};
       if (pinned) {
-        const diff = ["stage", "reading", "algorithm", "profile", "look", "local", "ev"].find(k => pinned[k] !== caption[k]);
+        const diff = ["stage", "reading", "algorithm", "profile", "look", "local", "maskLabel", "ev"].find(k => pinned[k] !== caption[k]);
         label("aLabel", "A", pinned.full, pinned[diff] || "参照");
         label("bLabel", "B", full, caption[diff] || "当前");
       }

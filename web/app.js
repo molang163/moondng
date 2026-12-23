@@ -21,6 +21,105 @@ const view = createView((x, y, geometry) => {
   worker.postMessage({kind: "white", revision, x, y, single: settings().single});
 });
 
+// Keep settings per image, never a second full-resolution decoded frame.
+let fileInfo, activeLayer, selecting = false, plain = false;
+const histories = new Map();
+const indexOfLayer = () => activeLayer?.index ?? -1;
+const dimensions = image => image.width + " × " + image.height;
+const isCamera = a => [32803, 34892].includes(a.photometric);
+const isMap = a => a && !a.preview && !isCamera(a);
+function layerName(a) {
+  if (!a) return "RAW 主图";
+  if (a.role === "semantic") {
+    const subject = a.semantic_name.split(":").at(-1);
+    return /semanticskymatte/i.test(subject) ? "天空蒙版" : "语义蒙版 · " + subject;
+  }
+  if (a.role === "enhanced") return "增强图";
+  if (a.preview && isCamera(a)) return a.role === "alternative" ? "备选 RAW" : "缩小 RAW";
+  return {preview: "相机预览", alternative: "备选预览", transparency: "透明度",
+    reduced_transparency: "缩小透明度", depth: "深度图", reduced_depth: "缩小深度图"}[a.role];
+}
+
+function layerOption(a) {
+  return new Option(a.index + " · " + layerName(a) + "　" + dimensions(a), a.index);
+}
+
+function showLayer(info, time) {
+  plain = !!info.role;
+  meta = plain ? fileInfo : info;
+  metadata(meta, time);
+  document.body.classList.toggle("plainLayer", plain);
+  document.querySelector(".stages").hidden = plain;
+  el("layerBadge").hidden = el("layerInfo").hidden = !plain;
+  el("cameraInfo").hidden = el("cameraHint").hidden = plain;
+  el("alignRow").hidden = !isMap(activeLayer);
+  text("sensorLabel", activeLayer ? layerName(activeLayer) + "尺寸" : "主图尺寸");
+  const masks = plain ? [] : fileInfo.auxiliary.filter(a =>
+    a.role === "semantic" || (!activeLayer && a.role === "transparency") ||
+    (activeLayer?.preview && a.role === "reduced_transparency" && a.width === info.width && a.height === info.height));
+  el("mask").replaceChildren(new Option("不使用", -1), ...masks.map(layerOption));
+  el("maskRow").hidden = !masks.length;
+  if (plain) {
+    text("layerBadge", layerName(info) + "　" + dimensions(info));
+    text("layerRole", info.index + " · " + layerName(info));
+    text("layerSize", dimensions(info));
+    text("layerType", info.bits + " 位" + (info.sample_format === 3 ? "浮点" : "整数") + " · " + info.samples_per_pixel + " 通道");
+    const jpeg = info.bits === 8 && [1, 6].includes(info.photometric) ? "JPEG" : "无损 JPEG SOF3";
+    text("layerCodec", {1: "未压缩", 7: jpeg, 8: "Deflate", 34892: "有损 JPEG", 52546: "JPEG XL"}[info.compression]);
+    text("layerOrientation", el("orientation").options[info.orientation].text);
+    const origin = info.preview;
+    const depth = info.role.endsWith("depth") ? fileInfo.depth : null;
+    text("layerSource", [info.semantic_name, info.semantic_instance_id, origin?.application, origin?.version,
+      origin?.settings, origin?.date_time, depth && ["几何未知", "沿光轴测距", "沿像素光线测距"][depth.measure_type]]
+      .filter(Boolean).join(" · ") || "DNG 内嵌图像");
+    text("layerTime", timeText(time));
+    text("rawLabel", "导出图像数据");
+    text("rawType", info.sample_format === 3 ? "float32" : info.bits > 16 ? "uint32" : "uint16");
+    text("rawHint", info.samples_per_pixel === 3 ? " 按 RGB 顺序写入解码值，未转换到显示色域。" : " 保存图像自身的解码值，不应用对齐和方向调整。");
+  }
+  const saved = histories.get(indexOfLayer());
+  defaults();
+  if (saved) {
+    edits = saved.edits;
+    recall(saved.cursor);
+  } else {
+    change();
+  }
+}
+
+function updateLayer(o) {
+  document.body.classList.toggle("aligned", o.align);
+  el("backgroundRow").hidden = o.mask < 0;
+  const hint = o.mask >= 0 ? (o.background === 0 ?
+    "棋盘格表示透明区域。PNG 保留透明度，直方图统计原有 RGB。" : "在转为显示颜色前，按蒙版覆盖率与背景合成。") :
+    o.plain ? (isMap(activeLayer) ? (o.align ? "按 RAW 的裁剪和方向对齐，指针显示对齐后的灰度值。" :
+      "显示原始范围，PNG 保存线性灰度。指向图像可查看解码值。") :
+      "使用预览自身的颜色信息，导出 sRGB。") : activeLayer?.enhance_params || "";
+  text("layerHint", hint);
+  el("layerHint").hidden = !hint;
+}
+
+el("layer").onchange = () => {
+  const index = +el("layer").value;
+  if (!fileInfo || selecting || exporting || running || pending) {
+    el("layer").value = indexOfLayer();
+    return;
+  }
+  if (meta && cursor >= 0) histories.set(indexOfLayer(), {edits, cursor});
+  activeLayer = fileInfo.auxiliary[index];
+  edits = [];
+  cursor = -1;
+  clickStart = undefined;
+  meta = rendered = null;
+  selecting = true;
+  ready = false;
+  view.reset();
+  lock();
+  status("正在读取" + layerName(activeLayer) + "…");
+  worker.postMessage({kind: "select", revision: ++revision, index});
+};
+
+
 function picking(active) {
   el("picker").setAttribute("aria-pressed", String(active));
   el("surface").classList.toggle("picking", active);
@@ -46,12 +145,15 @@ function historyButtons() {
 
 function lock() {
   historyButtons();
+  el("layer").disabled = !fileInfo || selecting || exporting || !!pending || !!running;
+  el("mask").disabled = el("background").disabled = el("align").disabled = !meta || exporting;
+  el("infoTab").disabled = !meta;
   el("controls").disabled = el("reset").disabled = el("bits").disabled = !meta || exporting;
   el("raw").disabled = !meta || exporting || !!pending || !!running || (!ready && !!rendered);
   el("png").disabled = el("compare").disabled = !ready || exporting;
   el("picker").disabled = !ready || exporting || !rendered?.profile;
   if (!ready || exporting) picking(false);
-  for (const button of stages) button.disabled = !meta || exporting || button.parentElement.hidden;
+  for (const button of stages) button.disabled = !meta || plain || exporting || button.parentElement.hidden;
 }
 
 const isBayer = info => ["RGGB", "GRBG", "GBRG", "BGGR"].includes(info?.bayer);
@@ -61,9 +163,13 @@ function settings() {
   const stage = stages.findIndex(button => button.checked);
   const icc = +el("icc").value;
   const useIcc = stage === 3 && icc !== 0;
+  const mask = +el("mask").value;
+  const background = mask < 0 ? 0 : +el("background").value;
   const creative = !!(selected?.look_dims.length || selected?.tone_points || selected?.rgb_tables.length);
   const hasLook = creative || !!(selected?.hue_sat_maps && !selected.hdr);
   return {
+    plain, layerName: activeLayer ? layerName(activeLayer) : "", align: el("align").checked, mask, background,
+    maskLabel: mask < 0 ? "" : layerName(fileInfo.auxiliary[mask]) + " · " + ["透明", "黑底", "白底"][background],
     stage, cameraProfile, icc, useIcc, creative, hasLook, look: el("look").checked,
     profileName: meta?.camera_profiles.length > 1 ? selected?.name : "",
     linearRaw: meta?.bayer === "NoCFA",
@@ -77,7 +183,7 @@ function settings() {
     single: el("profile").value === "single", lens: el("lens").checked,
     profileGain: el("profileGain").checked, hasProfileGain: !useIcc && !!selected?.profile_gain_dims.length,
     hueSat: el("hueSat").checked, highlights: el("highlights").checked, tone: +el("tone").value,
-    orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: 900,
+    orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: mask >= 0 || plain ? 0 : 900,
   };
 }
 
@@ -134,6 +240,8 @@ function showProfile(o) {
 }
 
 function updateLabels(o) {
+  updateLayer(o);
+  if (o.plain) return;
   showProfile(o);
   text("evValue", signed(o.exposure, 2) + " EV");
   text("brightnessValue", signed(Math.round(o.brightness * 100)));
@@ -175,6 +283,9 @@ function updateLabels(o) {
 }
 
 function defaults() {
+  el("mask").value = -1;
+  el("background").value = 0;
+  el("align").checked = false;
   stages[3].checked = methods[0].checked = true;
   for (const name of sliders) el(name).value = el(name).defaultValue;
   for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
@@ -308,7 +419,7 @@ function remember(options) {
 function recall(index) {
   if (!meta || exporting || !edits[index]) return;
   const o = edits[index];
-  if (o.orientation !== +el("orientation").value || o.bestQuality !== el("bestQuality").checked) {
+  if (o.orientation !== +el("orientation").value || o.bestQuality !== el("bestQuality").checked || o.align !== el("align").checked) {
     view.clearComparison();
     view.fit();
   }
@@ -316,6 +427,9 @@ function recall(index) {
   for (const id of ["brightness", "saturation", "tint", "tone", "orientation", "bits"]) {
     el(id).value = o[id];
   }
+  el("align").checked = o.align;
+  el("mask").value = o.mask;
+  el("background").value = o.background;
   el("ev").value = o.exposure;
   if (o.temperature) el("temperature").value = o.temperature;
   el("white").value = o.temperature ? "manual" : "shot";
@@ -348,7 +462,8 @@ function change(quick = false) {
   text("point", meta.compression === 34892 || meta.compression === 52546 ?
     meta.bayer === "NoCFA" && meta.color_planes === 3 ? "指向照片查看解码 RGB" : "指向照片查看解码值" :
     "指向照片查看原值");
-  if (quick && rendered && running?.kind !== "render") {
+  if (plain) text("point", options.align ? "指向图像查看对齐值" : "指向图像查看解码值");
+  if (quick && !plain && options.mask < 0 && rendered && rendered.options.mask < 0 && running?.kind !== "render") {
     if (["stage", "orientation", "algorithm", "lens", "highlights", "sample", "bestQuality", "cameraProfile", "icc"].every(k => options[k] === rendered.options[k])) {
       pending = {kind: "draft", revision, options};
       pump();
@@ -356,7 +471,7 @@ function change(quick = false) {
     }
   }
   pending = {kind: "render", revision, options};
-  status("正在显影全图…");
+  status(plain ? "正在绘制图像…" : "正在显影全图…");
   pump();
 }
 
@@ -419,6 +534,17 @@ function receive({data}) {
     if (!ready || error || data.revision !== revision) return;
     const s = data.site;
     const reading = document.createElement("span");
+    if (plain) {
+      let value = s.aligned != null ? "对齐值 " + s.aligned + " / " + (2 ** s.bits - 1) :
+        "解码值 " + s.codes.map(v => Number(v.toPrecision(9))).join(" / ");
+      if (s.distance != null) {
+        const distance = typeof s.distance === "number" ? Number(s.distance.toPrecision(5)) : s.distance;
+        value += " · " + distance + (fileInfo.depth?.units === 1 ? " m" : "（单位未知）");
+      }
+      reading.textContent = " · " + value;
+      el("point").replaceChildren((s.aligned != null ? "输出" : "图像") + " (" + s.x + ", " + s.y + ")", reading);
+      return;
+    }
     const rgb = meta.compression === 34892 || meta.compression === 52546 ? " · 解码 RGB " : " · RGB ";
     const label = meta.compression === 52546 || meta.compression === 34892 ? " · 解码值 " : " · 原值 ";
     // Nine significant digits round-trip finite binary32, including tiny sensor values.
@@ -427,7 +553,7 @@ function receive({data}) {
       s.mono != null ? " · 单色" + label + format(s.mono) :
       " · " + ("RGBCMYW"[s.channel] || "边界") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
     reading.title = reading.textContent.trim();
-    el("point").replaceChildren((s.rgb ? "主图 (" : "传感器 (") + s.x + ", " + s.y + ")", reading);
+    el("point").replaceChildren((s.rgb ? (activeLayer ? "图像 (" : "主图 (") : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
     if (!ready || data.revision !== revision || exporting) return;
     if (error) return status("这块区域过暗、过亮或偏色太强。请重新取灰。", true);
@@ -439,9 +565,19 @@ function receive({data}) {
     complete(data);
   } else if (kind === "load") {
     if (error) return closePhoto(errorText(error));
-    meta = data.meta;
-    metadata(meta, data.time);
-    change();
+    fileInfo = data.meta;
+    el("layer").replaceChildren(new Option("RAW 主图　" + dimensions(fileInfo), -1), ...fileInfo.auxiliary.map(layerOption));
+    el("layers").hidden = !fileInfo.auxiliary.length;
+    showLayer(fileInfo, data.time);
+  } else if (kind === "select") {
+    if (data.revision !== revision) return;
+    selecting = false;
+    if (error) {
+      for (const id of ["maskRow", "backgroundRow", "alignRow", "layerBadge", "layerHint"]) el(id).hidden = true;
+      lock();
+      return status("无法读取这张图像，可切换到其他图像。" + error, true);
+    }
+    showLayer(data.meta, data.time);
   } else {
     exporting = false;
     lock();
@@ -449,7 +585,9 @@ function receive({data}) {
     const link = document.createElement("a");
     const type = kind === "png" ? "image/png" : "application/octet-stream";
     link.href = URL.createObjectURL(new Blob([data.bytes], {type}));
-    link.download = stem + "." + kind;
+    const layer = activeLayer ? "-layer-" + indexOfLayer() : "";
+    const mask = kind === "png" && rendered.options.mask >= 0 ? "-mask-" + rendered.options.mask : "";
+    link.download = stem + layer + mask + "." + kind;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     status();
@@ -465,6 +603,12 @@ function panel(info) {
 }
 
 function closePhoto(error = "") {
+  histories.clear();
+  fileInfo = activeLayer = null;
+  selecting = plain = false;
+  el("layers").hidden = el("layerBadge").hidden = true;
+  document.querySelector(".stages").hidden = false;
+  document.body.classList.remove("plainLayer", "aligned");
   edits.length = 0;
   clickStart = undefined;
   cursor = -1;
@@ -499,7 +643,6 @@ async function openPhoto(file) {
   worker = session;
   worker.onmessage = e => {
     if (session !== worker) return;
-    if (e.data.kind === "load") el("infoTab").disabled = false;
     receive(e);
   };
   worker.onerror = () => {
@@ -565,10 +708,10 @@ el("reset").onclick = () => {
   view.fit();
   change();
 };
-for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
+for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"), el("align"), el("mask"), el("background"),
                      el("cameraProfile"), el("look"), el("icc"), el("profile"), el("lens"), el("hueSat"), el("profileGain"), el("highlights"), el("sampleIndex"), el("bestQuality"), el("orientation")]) {
   input.onchange = () => {
-    if (input.id === "orientation" || input.id === "bestQuality") {
+    if (input.id === "orientation" || input.id === "bestQuality" || input.id === "align") {
       view.clearComparison();
       view.fit();
     }
