@@ -58,15 +58,16 @@ fn DctScan::progressive_block(
 ) -> Unit raise DngError {
   let jpeg = frame.reader
   let coeff = part.plane.coeff
+  let limit = if frame.differential() { 2048 } else { 1024 }
   if self.ss == 0 {
     let dc = if self.ah == 0 {
       let n = jpeg.dct_symbol(jpeg.tables[part.dc].unwrap())
-      part.prediction += jpeg_extend(jpeg.bits(n), n)
-      part.prediction << self.al
+      part.dc_value(jpeg_extend(jpeg.bits(n), n), frame.differential()) <<
+      self.al
     } else {
       coeff[at] | (jpeg.bits(1) << self.al)
     }
-    guard dc >= -1024 && dc <= 1023 else {
+    guard dc >= -limit && dc < limit else {
       raise Invalid("progressive JPEG DC coefficient exceeds 11 bits")
     }
     coeff[at] = dc
@@ -89,7 +90,7 @@ fn DctScan::progressive_block(
     // A new coefficient's sign precedes correction bits. For ZRL
     // the same loop skips 15 zeros and writes zero at the 16th.
     let value = jpeg_extend(jpeg.bits(size), size) << self.al
-    guard value >= -1023 && value <= 1023 else {
+    guard value > -limit && value < limit else {
       raise Invalid("progressive JPEG AC coefficient exceeds 10 magnitude bits")
     }
     while k <= end {
@@ -137,7 +138,9 @@ fn DctCoefficients::correct(
 
 ///|
 fn DctPlane::reconstruct(self : DctPlane) -> Unit {
-  self.pixels = FixedArray::make(self.width * self.height, 0)
+  if self.reference is None {
+    self.pixels = FixedArray::make(self.width * self.height, 0)
+  }
   let block = FixedArray::make(64, 0.0)
   let temp = FixedArray::make(64, 0.0)
   for by in 0..<((self.height + 7) / 8) {

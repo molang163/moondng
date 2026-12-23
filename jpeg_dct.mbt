@@ -11,8 +11,9 @@ priv struct DctFrame {
   dac : JpegDac
   preview : Bool
   baseline_only : Bool
-  width : Int32
-  height : Int32
+  mut width : Int32
+  mut height : Int32
+  mut hierarchy : DctHierarchy?
   ac : FixedArray[JpegHuffman?]
   quant : FixedArray[FixedArray[Int32]?]
   planes : Array[DctPlane]
@@ -31,6 +32,7 @@ priv struct DctPlane {
   width : Int32
   height : Int32
   mut pixels : FixedArray[Byte]
+  mut reference : DctCoefficients?
   mut quant : FixedArray[Int32]
   // Progressive scans share the most recent bit position per band and
   // keep the partially decoded coefficients until the entire frame ends.
@@ -59,12 +61,12 @@ priv struct DctScan {
 
 ///|
 fn DctFrame::progressive(self : DctFrame) -> Bool {
-  self.sof is (0xc2 | 0xca)
+  self.sof is (0xc2 | 0xc6 | 0xca | 0xce)
 }
 
 ///|
 fn DctFrame::arithmetic(self : DctFrame) -> Bool {
-  self.sof is (0xc9 | 0xca)
+  self.sof is (0xc9 | 0xca | 0xcd..<=0xcf)
 }
 
 ///|
@@ -84,6 +86,7 @@ fn DctFrame::open(
     preview,
     baseline_only: baseline_only || preview,
     dac: JpegDac::new(),
+    hierarchy: None,
     reader: JpegReader::open(
       data,
       offset,
@@ -207,8 +210,11 @@ fn DctFrame::header(
   p : BytesView,
   sof : Int32,
 ) -> Unit raise DngError {
-  let n = self.reader.samples / (self.width * self.height)
-  guard self.planes.is_empty() && p.length() == 6 + 3 * n && p[5].to_int() == n else {
+  guard self.planes.is_empty() && p.length() >= 6 else {
+    raise Invalid("invalid JPEG frame header")
+  }
+  let n = p[5].to_int()
+  guard n > 0 && n <= 16 && p.length() == 6 + 3 * n else {
     raise Invalid("JPEG components do not match TIFF block")
   }
   guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
@@ -216,18 +222,43 @@ fn DctFrame::header(
   let width = (p[3].to_int() << 8) | p[4].to_int()
   // A 34892 source can define or revise its height at the end of scan 1.
   // TIFF JPEG (Compression 7) disallows DNL.
-  let height = if !self.preview && lines != self.height {
+  let height = if sof == 0xde {
+    if lines == 0 {
+      self.height
+    } else {
+      lines
+    }
+  } else if !self.preview && (self.hierarchy is Some(_) || lines != self.height) {
     self.reader.declared_lines(lines)
   } else {
     lines
   }
-  guard width == self.width && height == self.height else {
-    raise Invalid("lossy JPEG dimensions do not match strip or tile")
+  if self.hierarchy is Some(grid) {
+    guard width > 0 &&
+      width <= grid.width &&
+      height > 0 &&
+      height <= grid.height &&
+      n <= grid.ids.length() else {
+      raise Invalid("JPEG frame exceeds DHP dimensions")
+    }
+    self.width = width
+    self.height = height
+  } else {
+    guard width == self.width &&
+      height == self.height &&
+      n == self.reader.samples / (width * height) else {
+      raise Invalid(
+        "lossy JPEG dimensions or channels do not match strip or tile",
+      )
+    }
   }
   guard !self.baseline_only || sof == 0xc0 else {
     raise Invalid("JPEG previews and semantic masks require baseline SOF0")
   }
   self.sof = sof
+  guard !self.differential() || self.hierarchy is Some(_) else {
+    raise Invalid("JPEG differential frame without DHP")
+  }
   guard !self.progressive() || n <= 4 else {
     raise Invalid("progressive JPEG supports at most four frame components")
   }
@@ -243,6 +274,9 @@ fn DctFrame::header(
     guard h >= 1 && h <= 4 && v >= 1 && v <= 4 && p[at + 2] <= 3 else {
       raise Invalid("invalid JPEG sampling or quantizer selector")
     }
+    if (sof == 0xde || self.residual()) && p[at + 2] != 0 {
+      raise Invalid("nonzero JPEG DHP or lossless quantizer selector")
+    }
     self.max_h = self.max_h.max(h)
     self.max_v = self.max_v.max(v)
   }
@@ -257,6 +291,7 @@ fn DctFrame::header(
       width: (width * h + self.max_h - 1) / self.max_h,
       height: (height * v + self.max_v - 1) / self.max_v,
       pixels: FixedArray::make(0, 0),
+      reference: None,
       quant: [],
       bits: FixedArray::make(if self.progressive() { 64 } else { 0 }, -1),
       coeff: DctCoefficients(make_samples(0)),
@@ -264,6 +299,9 @@ fn DctFrame::header(
       // scans omit these, but still address blocks with the same stride.
       stride: (1 + (width - 1) / (8 * self.max_h)) * h,
     })
+  }
+  if self.hierarchy is Some(grid) {
+    grid.check_frame(self)
   }
 }
 
@@ -303,7 +341,10 @@ fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
   while true {
     let marker = jpeg.marker(allow_zero=self.preview)
     match marker {
-      0xc0 | 0xc1 | 0xc2 | 0xc9 | 0xca => self.header(jpeg.segment(), marker)
+      0xde => self.hierarchy_header(jpeg.segment())
+      0xdf => self.expand_header(jpeg.segment())
+      0xc0..<=0xc2 | 0xc5..<=0xc7 | 0xc9 | 0xca | 0xcd..<=0xcf =>
+        self.header(jpeg.segment(), marker)
       0xcc => self.dac.parse(jpeg.segment())
       0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
       0xdb => jpeg.quantizers(jpeg.segment(), self.quant)
@@ -353,7 +394,11 @@ fn DctFrame::scan_header(
   let al = p[3 + 2 * n].to_int() & 15
   let scan : DctScan = { parts: [], ss, se, ah, al, eob: 0, }
   let progressive = self.progressive()
-  if progressive {
+  if self.residual() {
+    guard ss == 0 && se == 0 && ah == 0 && al < 8 else {
+      raise Invalid("invalid JPEG lossless differential scan")
+    }
+  } else if progressive {
     guard (if ss == 0 { se == 0 } else { n == 1 && ss <= se && se <= 63 }) else {
       raise Invalid("invalid progressive JPEG spectral selection")
     }
@@ -363,18 +408,6 @@ fn DctFrame::scan_header(
   } else {
     guard ss == 0 && se == 63 && ah == 0 && al == 0 else {
       raise Invalid("invalid sequential JPEG scan")
-    }
-  }
-  if !progressive && !self.arithmetic() {
-    // A DHT or JPEGTables may have been read before the SOF marker.
-    for table in self.ac {
-      if table is Some(ac) {
-        for symbol in ac.symbols {
-          guard symbol == 0 || symbol == 0xf0 || (symbol.to_int() & 15) != 0 else {
-            raise Invalid("JPEG EOB run in sequential AC table")
-          }
-        }
-      }
     }
   }
   let mut prev = -1
@@ -392,23 +425,48 @@ fn DctFrame::scan_header(
     let dc = selector >> 4
     let ac = selector & 15
     let limit = if self.sof == 0xc0 { 2 } else { 4 }
-    guard dc < limit && ac < limit else {
+    guard dc < limit && ac < limit && (!self.residual() || ac == 0) else {
       raise Invalid("invalid JPEG entropy table selector")
     }
     // DC refinement has one raw bit per block, no Huffman table.
-    if !self.arithmetic() && ss == 0 && ah == 0 && jpeg.tables[dc] is None {
-      raise Invalid("missing JPEG DC Huffman table")
+    if !self.arithmetic() && ss == 0 && ah == 0 {
+      guard jpeg.tables[dc] is Some(table) else {
+        raise Invalid("missing JPEG DC Huffman table")
+      }
+      if !self.residual() {
+        for category in table.symbols {
+          guard category <= 11 else {
+            raise Invalid("invalid JPEG DC difference category")
+          }
+        }
+      }
     }
-    if !self.arithmetic() && se > 0 && self.ac[ac] is None {
-      raise Invalid("missing JPEG AC Huffman table")
+    if !self.arithmetic() && se > 0 {
+      guard self.ac[ac] is Some(table) else {
+        raise Invalid("missing JPEG AC Huffman table")
+      }
+      // AC magnitude may carry one additional bit in a differential frame (J.1.4).
+      for symbol in table.symbols {
+        let size = symbol.to_int() & 15
+        guard size <= 10 || self.differential() else {
+          raise Invalid("invalid JPEG AC magnitude")
+        }
+        guard progressive || symbol == 0 || symbol == 0xf0 || size != 0 else {
+          raise Invalid("JPEG EOB run in sequential AC table")
+        }
+      }
     }
-    guard self.quant[plane.table] is Some(quant) else {
-      raise Invalid("missing JPEG quantization table")
+    if !self.residual() {
+      guard self.quant[plane.table] is Some(quant) else {
+        raise Invalid("missing JPEG quantization table")
+      }
+      if !plane.quant.is_empty() && plane.quant != quant {
+        raise Invalid(
+          "changed JPEG quantization table between progressive scans",
+        )
+      }
+      plane.quant = quant
     }
-    if !plane.quant.is_empty() && plane.quant != quant {
-      raise Invalid("changed JPEG quantization table between progressive scans")
-    }
-    plane.quant = quant
     if !progressive || plane.advance(scan) {
       jpeg.scanned = jpeg.scanned | (1 << index)
     }
@@ -447,6 +505,23 @@ fn JpegReader::dct_symbol(
 }
 
 ///|
+fn DctPart::dc_value(
+  self : DctPart,
+  delta : Int32,
+  differential : Bool,
+) -> Int32 raise DngError {
+  if differential {
+    return delta
+  }
+  let value = self.prediction + delta
+  guard value >= -1024 && value <= 1023 else {
+    raise Invalid("JPEG DC coefficient exceeds 11 bits")
+  }
+  self.prediction = value
+  value
+}
+
+///|
 // Decode one 8x8 data unit. Quantized coefficients of an 8-bit frame
 // have 11-bit signed precision (T.81 F.1.1.4), including the DC predictor.
 fn DctPart::block(
@@ -459,11 +534,7 @@ fn DctPart::block(
 ) -> Unit raise DngError {
   let jpeg = frame.reader
   let n = jpeg.dct_symbol(jpeg.tables[self.dc].unwrap())
-  let dc = self.prediction + jpeg_extend(jpeg.bits(n), n)
-  guard dc >= -1024 && dc <= 1023 else {
-    raise Invalid("JPEG DC coefficient exceeds 11 bits")
-  }
-  self.prediction = dc
+  let dc = self.dc_value(jpeg_extend(jpeg.bits(n), n), frame.differential())
   let quant = self.plane.quant
   let level = dc * quant[0]
   let ac = frame.ac[self.ac].unwrap()
@@ -507,6 +578,25 @@ fn DctPlane::store(
   }
   let w = (p.width - x).min(8)
   let h = (p.height - y).min(8)
+  if p.reference is Some(base) {
+    if !dc_only {
+      coefficients[0] = level.to_double()
+      idct_pass(coefficients, temp, false)
+      idct_pass(temp, coefficients, true)
+    }
+    for v in 0..<h {
+      let at = (y + v) * p.width + x
+      for u in 0..<w {
+        let diff = if dc_only {
+          (level + 4) >> 3
+        } else {
+          coefficients[8 * v + u].to_int()
+        }
+        base[at + u] = base[at + u] + diff
+      }
+    }
+    return
+  }
   if dc_only {
     let value = (((level + 4) >> 3) + 128).clamp(min=0, max=255).to_byte()
     for v in 0..<h {
@@ -536,6 +626,9 @@ fn DctFrame::decode_scan(
   scan : DctScan,
 ) -> Unit raise DngError {
   let jpeg = self.reader
+  if self.residual() {
+    return self.lossless_residual(scan)
+  }
   let arithmetic = if self.arithmetic() {
     if !self.progressive() {
       for part in scan.parts {
@@ -607,6 +700,7 @@ fn DctFrame::decode_scan(
                 scan.al,
                 part.plane.coeff,
                 at,
+                differential=self.differential(),
               )
               if !self.progressive() {
                 part.plane.render_block(bx, by, at, coefficients, temp)
@@ -787,29 +881,23 @@ fn decode_dct(
     preview~,
     shared?,
   )
-  for p in frame.planes {
-    if frame.progressive() {
-      let rows = (1 + (height - 1) / (8 * frame.max_v)) * p.v
-      p.coeff = DctCoefficients(make_samples(p.stride * rows * 64))
-    } else {
-      p.pixels = FixedArray::make(p.width * p.height, 0)
+  let mut scan = first
+  while true {
+    if frame.hierarchy is Some(grid) {
+      grid.begin(frame)
     }
-  }
-  frame.decode_scan(first)
-  if !frame.preview && frame.reader.consume_marker(0xdc) {
-    guard frame.reader.line_count() == frame.height else {
-      raise Invalid("JPEG DNL height does not match frame")
+    frame.decode_frame(scan)
+    guard frame.hierarchy is Some(grid) else { break }
+    grid.save(frame)
+    let pos = frame.reader.pos
+    if frame.reader.consume_marker(0xd9) {
+      frame.reader.pos = pos
+      grid.compose(frame)
+      break
     }
-  }
-  while frame.reader.scanned != (1 << planes) - 1 {
-    frame.decode_scan(frame.scan())
+    scan = frame.scan()
   }
   frame.reader.finish(count, allow_zero=preview, preview~)
-  if frame.progressive() {
-    for p in frame.planes {
-      p.reconstruct()
-    }
-  }
   if planes == 1 {
     // A planar LinearRaw block carries one channel, with no YCbCr conversion.
     let p = frame.planes[0].pixels
@@ -820,4 +908,33 @@ fn decode_dct(
     return out
   }
   frame.interleave(cosited)
+}
+
+///|
+fn DctFrame::decode_frame(
+  frame : DctFrame,
+  first : DctScan,
+) -> Unit raise DngError {
+  for p in frame.planes {
+    if frame.progressive() {
+      let rows = (1 + (frame.height - 1) / (8 * frame.max_v)) * p.v
+      p.coeff = DctCoefficients(make_samples(p.stride * rows * 64))
+    } else if p.reference is None {
+      p.pixels = FixedArray::make(p.width * p.height, 0)
+    }
+  }
+  frame.decode_scan(first)
+  if !frame.preview && frame.reader.consume_marker(0xdc) {
+    guard frame.reader.line_count() == frame.height else {
+      raise Invalid("JPEG DNL height does not match frame")
+    }
+  }
+  while frame.reader.scanned != (1 << frame.planes.length()) - 1 {
+    frame.decode_scan(frame.scan())
+  }
+  if frame.progressive() {
+    for p in frame.planes {
+      p.reconstruct()
+    }
+  }
 }

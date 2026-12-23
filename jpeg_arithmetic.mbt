@@ -228,6 +228,23 @@ fn JpegArith::magnitude(
 }
 
 ///|
+fn JpegArith::classify(
+  self : JpegArith,
+  dc : Int32,
+  value : Int32,
+  sign : Int32,
+) -> Int32 {
+  let bounds = self.dac.dc[dc]
+  if value <= 1 << (bounds & 15) >> 1 {
+    0
+  } else if value <= 1 << (bounds >> 4) {
+    1 + sign
+  } else {
+    3 + sign
+  }
+}
+
+///|
 // F.1.4.4.1. The probability bins belong to the table. The previous
 // difference class and predictor belong to each individual component.
 fn JpegArith::difference(
@@ -243,16 +260,7 @@ fn JpegArith::difference(
   }
   let sign = self.bit(s + 1)
   let value = self.magnitude(s + 2 + sign, base + 20, base + 21)
-  let bounds = self.dac.dc[dc]
-  let low = 1 << (bounds & 15) >> 1
-  let high = 1 << (bounds >> 4)
-  self.context[component] = if value <= low {
-    0
-  } else if value <= high {
-    4 + 4 * sign
-  } else {
-    12 + 4 * sign
-  }
+  self.context[component] = 4 * self.classify(dc, value, sign)
   if sign == 0 {
     value
   } else {
