@@ -430,12 +430,37 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("rawLabel")).to_contain_text("RGB")
     export("raw", files["4264"])
     fit()
+    # Close while a large lossy main image is loading. A late worker
+    # message must never overwrite the next image or enable stale exports.
+    control("viewport").drop({"files": files["1023"]})
+    expect(control("status")).to_contain_text("正在解码")
+    control("home").click()
+    expect(control("welcome")).to_be_visible()
+    expect(control("raw")).to_be_disabled()
+    expect(control("png")).to_be_disabled()
+    control("welcome").drop({"files": files["1033"]})
+    ready()
+    expect(control("size")).to_have_text("3960 × 2640")
+    expect(control("methods")).to_be_hidden()
+    expect(control("lens")).to_be_disabled()
+    expect(control("correction")).to_contain_text("必选指令始终执行")
+    expect(control("point")).to_contain_text("解码 RGB")
+    pick("主图 (0, 0) · 解码 RGB 58 / 54 / 51")
+    control("infoTab").click()
+    expect(control("codec")).to_have_text("有损 JPEG · 8 位")
+    expect(control("optics")).to_contain_text("3 条多项式校正曲线")
+    expect(control("rawHint")).to_contain_text("0–255")
+    export("raw", files["1033"])
+    control("editTab").click()
+    export("png", files["1033"])
+    fit()
     control("viewport").drop({"files": files["6734"]})
     ready()
     expect(control("profileGainRow")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
     control("infoTab").click()
     expect(control("codec")).to_contain_text("7489")
+    expect(control("rawHint")).not_to_contain_text("JPEG")
     fit()
     with page.expect_file_chooser() as chooser:
         control("open").click()
@@ -551,7 +576,7 @@ def main():
     args = parser.parse_args()
     ids = ("2649", "4264")
     if args.engine == "chromium":
-        ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734")
+        ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     build = [sys.executable, ROOT / "tools/build_demo.py"]
@@ -563,7 +588,8 @@ def main():
         subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
         executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
-        browser = getattr(p, args.engine).launch(executable_path=executable)
+        flags = ["--disable-gpu", "--disable-gpu-compositing", "--ozone-platform=headless"] if full else []
+        browser = getattr(p, args.engine).launch(executable_path=executable, args=flags)
         context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
         page = context.new_page()
         errors, remote = [], []

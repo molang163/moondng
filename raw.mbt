@@ -2,9 +2,10 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// All stored sensor samples, including optically masked margins.
+/// All decoded main-image samples, including optically masked margins.
 /// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
 /// For LinearRaw the three channels are consecutive camera RGB codes.
+/// Lossy JPEG codes are reconstructed from the compressed main image.
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
@@ -18,7 +19,7 @@ pub struct RawImage {
 }
 
 ///|
-/// Read one stored code in full sensor coordinates, including masked margins.
+/// Read one decoded code in uncropped coordinates, including masked margins.
 /// Plane 0 is the only plane of a Bayer mosaic. LinearRaw planes 0..2 are RGB.
 /// Returns None for a coordinate or plane outside this image.
 pub fn RawImage::sample_at(
@@ -180,7 +181,7 @@ fn Parsed::unpack(
 ///|
 /// Headerless little-endian uint16, in raster order, regardless of input endian.
 /// Set linearized=true to expand a LinearizationTable without subtracting
-/// black, cropping, or applying any gain.
+/// black, cropping, or applying any gain or polynomial correction.
 pub fn RawImage::to_le_bytes(
   self : RawImage,
   linearized~ : Bool = false,

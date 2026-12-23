@@ -110,6 +110,7 @@ function metadata(info, time) {
   const dims = r => r.width + " × " + r.height;
   const area = r => dims(r) + "　(" + r.x + ", " + r.y + ")";
   const j = info.first_sof3;
+  const lossy = info.compression === 34892;
   text("model", info.model.trim() || info.make.trim() || "未知机型");
   text("sensor", dims(info));
   const rgb = info.samples_per_pixel === 3;
@@ -119,13 +120,14 @@ function metadata(info, time) {
   stages[1].parentElement.title = rgb ? "直接读取三通道相机数据 (1 / 2)" : "重建相机三色通道 (2)";
   text("methodTitle", rgb ? "三通道原片" : "去马赛克算法");
   el("methods").hidden = el("highlights").parentElement.hidden = rgb;
-  text("rawLabel", rgb ? "导出 RGB 原码" : "导出传感器 RAW");
-  text("rawHint", rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" : "");
+  text("rawLabel", lossy ? "导出解码 RGB" : rgb ? "导出 RGB 原码" : "导出传感器 RAW");
+  text("rawHint", lossy ? " 每个像素写入 JPEG 解码后的 R、G、B，范围 0–255，尚未应用校正曲线。" :
+    rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" : "");
   text("version", info.version);
   text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
     info.tile_height : info.strip_count + " 个条带" + (info.recovered_strip_size ? " · 按整行修正长度" : ""));
   text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
-  text("codec", j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+  text("codec", lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + [...new Set(info.white_levels)].join(", "));
@@ -139,12 +141,13 @@ function metadata(info, time) {
   if (info.bad_pixel_constant != null) corrections.push("坏点修复");
   if (info.bad_point_count) corrections.push(info.bad_point_count + " 个坏点");
   if (info.bad_rect_count) corrections.push(info.bad_rect_count + " 个坏点区域");
+  if (info.polynomial_count) corrections.push(info.polynomial_count + " 条多项式校正曲线");
   if (info.gain_map_count) corrections.push(info.gain_map_count + (rgb ? " 张线性增益图" : " 张 Bayer 增益图"));
   if (info.rgb_gain_map_count) corrections.push(info.rgb_gain_map_count + " 张 RGB 增益图");
   if (info.vignette_count) corrections.push("暗角补偿");
   if (info.warp_planes) corrections.push(info.warp_planes + " 通道径向畸变");
   text("optics", corrections.join("、") || "无");
-  text("correction", !info.lens_optional && !info.lens_required ? "没有可用的镜头指令。" :
+  text("correction", !info.lens_optional && !info.lens_required ? "没有可用的校正指令。" :
     corrections.join("、") + (info.lens_required ? "。必选指令始终执行。" : "。"));
   el("lens").checked = info.lens_optional;
   el("lens").disabled = !info.lens_optional;
@@ -209,7 +212,7 @@ function change(quick = false) {
   updateLabels(options);
   revision++;
   ready = false;
-  text("point", "指向照片查看原值");
+  text("point", meta.compression === 34892 ? "指向照片查看解码 RGB" : "指向照片查看原值");
   if (quick && rendered && running?.kind !== "render") {
     if (["stage", "orientation", "algorithm", "lens", "highlights"].every(k => options[k] === rendered.options[k])) {
       pending = {kind: "draft", revision, options};
@@ -278,8 +281,9 @@ function receive({data}) {
     if (!ready || error || data.revision !== revision) return;
     const s = data.site;
     const reading = document.createElement("span");
-    reading.textContent = s.rgb ? " · RGB " + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + " · 原值 " + s.value;
-    el("point").replaceChildren("传感器 (" + s.x + ", " + s.y + ")", reading);
+    const rgb = meta.compression === 34892 ? " · 解码 RGB " : " · RGB ";
+    reading.textContent = s.rgb ? rgb + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + " · 原值 " + s.value;
+    el("point").replaceChildren((s.rgb ? "主图 (" : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
     if (!ready || data.revision !== revision || exporting) return;
     if (error) return status("这块区域过暗、过亮或偏色太强。请重新取灰。", true);
@@ -337,7 +341,7 @@ async function openPhoto(file) {
   if (!file) return;
   closePhoto();
   if (file.size > 256 * 1024 * 1024) return status("文件超过浏览器版的 256 MiB 上限", true);
-  status("正在解码传感器数据…");
+  status("正在解码 DNG 主图…");
   stem = file.name.replace(/\.dng$/i, "") || "photo";
   text("filename", file.name);
   el("welcome").hidden = true;
