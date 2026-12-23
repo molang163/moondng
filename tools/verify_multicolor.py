@@ -112,14 +112,42 @@ def write(path, samples, tags, planar=False):
         if kind in ("2i", "2I"):
             data = np.column_stack([np.rint(data * 1e6), np.full(count, 1e6)]).astype(int).ravel()
         extra.append((code, kind, count, data.tolist(), False))
-    linear = samples.ndim == 3
+    multi = samples.ndim == 3
+    linear = 33421 not in tags
     data = np.moveaxis(samples, -1, 0) if planar else samples
-    tifffile.imwrite(path, data, photometric="separated" if linear else "cfa",
+    tifffile.imwrite(path, data, photometric="separated" if linear else "minisblack" if multi else "cfa",
                      planarconfig=2 if planar else 1, rowsperstrip=7, metadata=None, extratags=extra)
-    if linear:
-        # Four color planes without TIFF ExtraSamples, as in verify_layouts.py.
+    if multi:
+        # tifffile only writes single-sample CFA. Restore DNG's interpretation.
         with tifffile.TiffFile(path, mode="r+") as tif:
-            tif.pages[0].tags[262].overwrite(34892)
+            tif.pages[0].tags[262].overwrite(34892 if linear else 32803)
+
+
+def write_dual(path):
+    # Two distinct readings on a staggered RGBG/BGRG grid. Synthetic, with
+    # the pattern and offsets of the S3 Pro, but separate ramps per reading.
+    y, x = np.indices((96, 128))
+    samples = np.stack((640 + x + 8*y, 9000 - 3*x - 10*y), axis=-1).astype("u2")
+    black, white = np.array([64, 1024]), np.array([4095, 12000])
+    tags = {33421: ("H", (2, 4)), 33422: ("B", (0, 1, 2, 1, 2, 1, 0, 1)),
+            50711: ("H", 2), 50714: ("I", black), 50717: ("I", white),
+            50721: ("2i", np.eye(3)), 50728: ("2I", np.ones(3))}
+    write(path, samples, tags)
+    return samples, (samples - black) / (white - black)
+
+
+def check_readings(cli, path):
+    samples, signal = write_dual(path)
+    raw = path.with_suffix(".raw")
+    subprocess.run([cli, "raw", path, raw], check=True)
+    np.testing.assert_array_equal(np.fromfile(raw, "<u2"), samples.ravel())
+    for i in range(2):
+        ppm = path.with_suffix(f".{i}.ppm")
+        subprocess.run([cli, "develop", path, ppm, "--sample", str(i), "--stage", "sensor",
+                        "--tone", "linear", "--bits", "16"], check=True)
+        target = np.repeat(signal[:, :, i, None], 3, axis=2) * 65535
+        np.testing.assert_allclose(read_ppm16(ppm, 128, 96), target, rtol=0, atol=.500001)
+    print(f"{path.name}: interleaved RAW and both separately normalized readings match")
 
 
 def check(cli, path, samples, tags, expected, planar=False):
@@ -170,6 +198,14 @@ def main():
         run("linear-reduction-wb", four_plane(reduction=True, custom=True))
         run("linear-reduction", four_plane(reduction=True), planar=True)
         run("linear-forward", four_plane(reduction=True, forward=True))
+        dual = Path(folder) / "sensor-dual.dng"
+        check_readings(cli, dual)
+        keep.append(dual)
+        for source, index in [(dual, 2), (Path(folder) / "sensor-linear-pinv.dng", 1)]:
+            out = Path(folder) / "bad-sample.png"
+            result = subprocess.run([cli, "develop", source, out, "--sample", str(index)], capture_output=True)
+            if result.returncode != 1 or b"moondng:" not in result.stderr or out.exists():
+                raise ValueError(f"{source.name}: invalid reading {index} was not rejected cleanly")
 
         samples, tags, _ = four_plane(cfa=True)
         invalid = {

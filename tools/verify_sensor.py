@@ -152,7 +152,9 @@ def check_invalid(cli, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
-    cli = parser.parse_args().cli.resolve()
+    parser.add_argument("--output", type=Path, help="keep valid DNGs for verify_backends.mjs")
+    args = parser.parse_args()
+    cli = args.cli.resolve()
     with tempfile.TemporaryDirectory() as folder:
         for kind in ("cfa", "rgb", "mono"):
             sub = Path(folder) / kind
@@ -160,6 +162,11 @@ def main():
             check(cli, sub, kind)
         for fractional in (False, True):
             check_scale(cli, Path(folder), fractional)
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+            for path in Path(folder).rglob("*.dng"):
+                with (args.output / path.name).open("xb") as out:
+                    out.write(path.read_bytes())
         check_invalid(cli, Path(folder))
 
 
