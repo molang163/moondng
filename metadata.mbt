@@ -66,53 +66,6 @@ fn Ifd::bayer(self : Ifd) -> Bayer raise DngError {
 }
 
 ///|
-fn Ifd::levels(
-  self : Ifd,
-  bits : Int32,
-  planes : Int32,
-  sample_format : Int32,
-) -> (Array[Double], Array[Double]) raise DngError {
-  if self.entries.contains(50715) || self.entries.contains(50716) {
-    raise Unsupported("per-column or per-row black level deltas")
-  }
-  let repeat = if self.entries.contains(50713) {
-    self.ints(50713, 2)
-  } else {
-    [1, 1]
-  }
-  let rows = repeat[0]
-  let cols = repeat[1]
-  guard rows > 0 && cols > 0 else { raise Invalid("zero BlackLevelRepeatDim") }
-  guard rows <= 2 && cols <= 2 else {
-    raise Unsupported("BlackLevelRepeatDim larger than Bayer pattern")
-  }
-  let base = self.numbers(
-    50714,
-    rows * cols * planes,
-    [3, 4, 5],
-    default=Array::make(rows * cols * planes, 0.0),
-  )
-  let max_code = (0xffff_ffffU >> (32 - bits)).to_double()
-  let white = self.numbers(
-    50717,
-    planes,
-    [3, 4],
-    default=Array::make(planes, if sample_format == 3 { 1.0 } else { max_code }),
-  )
-  for i, v in base {
-    let w = white[i % planes]
-    guard v < w && (sample_format == 3 || w <= max_code.max(65535.0)) else {
-      raise Invalid("invalid WhiteLevel or BlackLevel")
-    }
-  }
-  let black = Array::makei(4 * planes, i => {
-    let cell = i / planes
-    base[(cell / 2 % rows * cols + cell % cols) * planes + i % planes]
-  })
-  (black, white)
-}
-
-///|
 fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
@@ -582,8 +535,8 @@ fn parse_ifds(
     raise Invalid("invalid Orientation")
   }
   let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
-  let (black, white_levels) = raw.levels(bits, planes, sample_format)
   let (active, crop) = raw.geometry(width, height)
+  let levels = raw.levels(bits, planes, sample_format, active)
   let table = raw.linearization()
   guard sample_format != 3 || table.length() == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
@@ -619,7 +572,7 @@ fn parse_ifds(
   if table.length() == 0 &&
     jxl_bits is Some(depth) &&
     depth != bits &&
-    white_levels.any(v => v > ((1 << bits) - 1).to_double()) {
+    levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
     raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = if compression == 52546 {
@@ -704,9 +657,13 @@ fn parse_ifds(
     lens.rgb.any(op => op.required()),
     samples_per_pixel: planes,
     bayer,
-    black,
-    white: white_levels[0],
-    white_levels,
+    black: levels.base,
+    black_repeat_dim: levels.repeat,
+    black_delta_h: levels.horizontal,
+    black_delta_v: levels.vertical,
+    black_max: levels.peak,
+    white: levels.white[0],
+    white_levels: levels.white,
     active,
     crop,
     orientation,

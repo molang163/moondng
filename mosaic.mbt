@@ -31,12 +31,7 @@ pub fn RawImage::linearize(
   guard meta.bayer != NoCFA else {
     raise InvalidOption("LinearRaw has no Bayer mosaic")
   }
-  let black = meta.black
-  guard black.length() == 4 && black.all(v => v >= 0.0 && v < meta.white) else {
-    raise Invalid("invalid 2x2 black levels")
-  }
-  let max_black = black.fold(init=0.0, (a, b) => a.max(b))
-  let scale = 1.0 / (meta.white - max_black)
+  let scale = 1.0 / (meta.white - meta.black_max[0])
   let area = meta.active
   guard area.width >= 2 && area.height >= 2 else {
     raise Unsupported(
@@ -71,7 +66,10 @@ pub fn RawImage::linearize(
         stored
       }
       let sample = self.linear_code(code)
-      let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
+      let v = ((sample - meta.black_level(x, y, 0)) * scale).clamp(
+        min=0.0,
+        max=1.0,
+      )
       values[dest + x] = if correct { v } else { v * factors[site] }
     }
   }
@@ -85,7 +83,10 @@ pub fn RawImage::linearize(
         let code = self.repair(x + area.x, y + area.y, b)
         let site = (y & 1) * 2 + (x & 1)
         let sample = self.linear_code(code)
-        let v = ((sample - black[site]) * scale).clamp(min=0.0, max=1.0)
+        let v = ((sample - meta.black_level(x, y, 0)) * scale).clamp(
+          min=0.0,
+          max=1.0,
+        )
         values[y * width + x] = if correct { v } else { v * factors[site] }
       }
     }

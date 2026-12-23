@@ -144,6 +144,10 @@ pub struct Metadata {
   samples_per_pixel : Int32
   bayer : Bayer
   black : Array[Double]
+  black_repeat_dim : Array[Int32]
+  black_delta_h : Array[Double]
+  black_delta_v : Array[Double]
+  black_max : Array[Double]
   white : Double
   white_levels : Array[Double]
   active : Rect
@@ -151,6 +155,7 @@ pub struct Metadata {
   orientation : Int32
   camera : Camera
 }
+pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
 pub fn Metadata::info_json(Self) -> @json.Json
 
 pub struct Mosaic {

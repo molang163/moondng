@@ -57,8 +57,10 @@ pub struct Sof3Info {
 }
 
 ///|
-/// Sensor geometry and camera metadata. Black values are expanded to 2x2,
-/// in row-major order relative to the active area, interleaved for LinearRaw.
+/// Sensor geometry and camera metadata. black_repeat_dim is [rows, columns].
+/// black is interleaved in row-column-sample order, expanded to 2x2 only
+/// for periods fitting that shape. Empty deltas mean zero. black_max
+/// contains each sample plane's peak including both active-area deltas.
 /// white_levels contains one value per sample plane. The original white
 /// field is the first of these. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
@@ -127,6 +129,10 @@ pub struct Metadata {
   samples_per_pixel : Int32
   bayer : Bayer
   black : Array[Double]
+  black_repeat_dim : Array[Int32]
+  black_delta_h : Array[Double]
+  black_delta_v : Array[Double]
+  black_max : Array[Double]
   white : Double
   white_levels : Array[Double]
   active : Rect
