@@ -63,12 +63,7 @@ fn Reconstruction::pixel(
     FullColor(p) => p.pixel(x, y)
     Buffered(planes, width) => {
       let i = y * width + x
-      let r = planes[0][i]
-      if planes.length() == 1 {
-        (r, r, r)
-      } else {
-        (r, planes[1][i], planes[2][i])
-      }
+      (planes[0][i], planes[1][i], planes[2][i])
     }
     Pattern(p) => p.pixel(x, y)
   }
@@ -76,7 +71,9 @@ fn Reconstruction::pixel(
 
 ///|
 /// Diagnostic stages retain the final crop and orientation for comparison.
-/// LinearRaw uses unbalanced RGB for Sensor and Demosaic, without interpolation.
+/// LinearRaw uses unbalanced camera values for Sensor and Demosaic.
+/// Two-plane diagnostics use R and G for the two camera planes and zero B.
+/// A CFA Sensor view always shows the measured value in gray.
 /// Only SRGB applies the camera matrix, profile tables and BaselineExposure.
 #derive(Eq, Debug)
 pub(all) enum Stage {
@@ -301,7 +298,7 @@ fn OutputTransform::new(
   }
   let gains = match profile {
     Some(t) => t.gains
-    None => Array::make(camera.analog.length().max(3), 1.0)
+    None => Array::make(camera.analog.length(), 1.0)
   }
   let ev = if stage == SRGB && icc is None { camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
@@ -417,6 +414,7 @@ fn OutputTransform::apply(
 // full-resolution and resampled output must run the same lens operations.
 priv struct RenderSource {
   meta : Metadata
+  channels : Int32
   source : Reconstruction
   rows : WarpRows?
   before : Array[Correction]
@@ -447,8 +445,8 @@ fn RenderSource::read(
   let meta = self.meta
   let gains = self.gains
   let after = self.after
-  if meta.color_planes > 3 {
-    for c in 0..<meta.color_planes {
+  if self.channels != 3 {
+    for c in 0..<self.channels {
       let value = if self.rows is Some(cache) {
         cache.sample(cache.filter(source_x, source_y, c), c)
       } else {
@@ -501,7 +499,6 @@ fn RenderSource::read(
   } else {
     (r, g, b)
   }
-  let (g, b) = if meta.color_planes == 1 { (r, r) } else { (g, b) }
   // Fuse the optional estimate only after the final DNG opcode.
   let g = if g == 1.0 && self.restore_green is Some(plane) {
     g.max(
@@ -799,6 +796,13 @@ fn RawImage::render(
         _ => raise InvalidOption("expected a transparency or semantic mask")
       }
   }
+  // Keep only the measured plane in CFA Sensor views. Other stages retain
+  // the camera's actual plane count through correction, scaling and edits.
+  let channels = if stage == Sensor && meta.bayer != NoCFA {
+    1
+  } else {
+    meta.color_planes
+  }
   let preview = if preview_edge == 0 {
     None
   } else {
@@ -810,6 +814,7 @@ fn RawImage::render(
         preview_edge,
         profile_geometry,
         masks,
+        channels,
       ),
     )
   }
@@ -898,7 +903,7 @@ fn RawImage::render(
         op,
         plan.sensor.width,
         plan.sensor.height,
-        channels=meta.color_planes.max(3),
+        channels~,
         opacity?,
       ),
     )
@@ -914,6 +919,7 @@ fn RawImage::render(
     0,
   )
   let frame = RenderSource::{
+    channels,
     meta: { ..meta, active: plan.sensor, },
     geometry_ops: ops,
     source,
@@ -924,13 +930,13 @@ fn RawImage::render(
     restore_green,
     gains,
   }
-  let values = FixedArray::make(meta.color_planes.max(3), 0.0)
+  let values = FixedArray::make(channels, 0.0)
   let alpha = if mask is Some(_) && background == Transparent {
     Some(FixedArray::make(crop.width * crop.height * (bits / 8), b'\x00'))
   } else {
     None
   }
-  let scale = ScaleRows::new(meta, geometry, opacity is Some(_))
+  let scale = ScaleRows::new(meta, geometry, channels, opacity is Some(_))
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
   for y in 0..<crop.height {

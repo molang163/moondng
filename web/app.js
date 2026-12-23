@@ -247,12 +247,14 @@ function updateLabels(o) {
   text("brightnessValue", signed(Math.round(o.brightness * 100)));
   text("saturationValue", Math.round(o.saturation * 100) + "%");
   text("temperatureValue", o.temperature ? o.temperature + " K" :
-    rendered?.profile ? "约 " + Math.round(rendered.profile.temperature) + " K" : "拍摄时");
+    rendered?.profile?.temperature ? "约 " + Math.round(rendered.profile.temperature) + " K" :
+    rendered?.profile ? "未知" : "拍摄时");
   text("tintValue", signed(o.tint));
   const interpolation = o.mosaic === "XTrans" ? "绿色引导色差" : "按感光点位置插值";
   text("methodHint", o.linearRaw ? "LinearRaw" : !o.stage ? "单色采样" :
     !o.bayer ? interpolation : ["邻域平均", "5 × 5 梯度修正", "自适应方向"][o.algorithm]);
-  const camera = o.wide ? "前三个相机通道" : "相机 RGB";
+  const camera = meta?.color_planes === 2 ? "两个相机通道（分别以红、绿显示）" :
+    o.wide ? "前三个相机通道" : "相机 RGB";
   text("description", [
     "按黑白电平归一化，每个位置显示一个感光点的亮度。",
     (o.linearRaw ? "逐通道校正电平，显示" : "插值后显示") + "未经白平衡的" + camera + "。",
@@ -498,7 +500,7 @@ function complete(data) {
     view.show(data, request.options);
     ready = data.kind === "render";
     if (ready) {
-      if (data.profile && !request.options.temperature) {
+      if (data.profile?.temperature && !request.options.temperature) {
         el("temperature").value = Math.round(data.profile.temperature);
       }
       updateLabels(request.options);

@@ -226,17 +226,15 @@ fn Reconstruction::corrected(
     self.prepare(y)
     for x in 0..<b.width {
       let i = y * b.width + x
-      if channels > 3 {
+      if channels != 3 {
         for c in 0..<channels {
           planes[c][i] = self.channel(x, y, c)
         }
       } else {
         let (r, g, blue) = self.pixel(x, y)
         planes[0][i] = r
-        if channels > 1 {
-          planes[1][i] = g
-          planes[2][i] = blue
-        }
+        planes[1][i] = g
+        planes[2][i] = blue
       }
     }
   }

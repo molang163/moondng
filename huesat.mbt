@@ -101,8 +101,8 @@ fn HueSatMaps::prepare(
   }
   let to_srgb = rimm_to_srgb()
   let inverse = inverse3(to_srgb, "ProPhoto RGB")
-  // Wider profiles have already projected all planes into linear sRGB.
-  let to_prophoto = if profile.gains.length() > 3 {
+  // Non-three-plane profiles already projected their planes into linear sRGB.
+  let to_prophoto = if profile.gains.length() != 3 {
     inverse
   } else {
     mul3(inverse, profile.matrix)

@@ -583,7 +583,7 @@ fn parse_ifds(
       "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  guard planes > 0 && planes <= 16 && !(linear && planes == 2) else {
+  guard planes > 0 && planes <= 16 else {
     raise Unsupported("unexpected SamplesPerPixel")
   }
   guard width <= 300_000_000 / height / planes else {

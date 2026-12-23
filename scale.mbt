@@ -133,6 +133,7 @@ priv struct ScaleRows {
 fn ScaleRows::new(
   meta : Metadata,
   g : RenderGeometry,
+  planes : Int32,
   with_alpha : Bool,
 ) -> ScaleRows? {
   let x = g.x - meta.active.x.to_double()
@@ -140,7 +141,7 @@ fn ScaleRows::new(
   if g.step_x == 1.0 && g.step_y == 1.0 && x == x.floor() && y == y.floor() {
     return None
   }
-  let channels = meta.color_planes.max(3) + (if with_alpha { 1 } else { 0 })
+  let channels = planes + (if with_alpha { 1 } else { 0 })
   let n = channels * g.bounds.width
   Some({
     horizontal: footprints(x, g.width, g.bounds.width, meta.active.width),

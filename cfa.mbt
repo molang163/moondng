@@ -75,7 +75,7 @@ fn Ifd::cfa(self : Ifd, root : Ifd) -> Cfa raise DngError {
   let pattern = self.ints(33422, dim[0] * dim[1], types=[1])
   let colors = if self.entries.contains(50710) {
     let (_, n, _) = self.field(50710, [1])
-    guard n >= 3 && n <= 7 else { raise Invalid("invalid CFAPlaneColor count") }
+    guard n >= 2 && n <= 7 else { raise Invalid("invalid CFAPlaneColor count") }
     self.ints(50710, n, types=[1])
   } else {
     [0, 1, 2]

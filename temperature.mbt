@@ -80,13 +80,14 @@ fn white_balance(
   temperature : Double?,
   tint : Double,
   xyz_to_camera : (Double) -> Array[Double],
-) -> (Double, Double, Array[Double]) raise DngError {
+  direct_forward~ : Bool,
+) -> (Double, Double, Array[Double], Array[Double]?) raise DngError {
   check_white_options(temperature, tint)
   fn adjusted_neutral(
     k : Double,
     u : Double,
     v : Double,
-  ) -> Array[Double] raise DngError {
+  ) -> (Array[Double], Array[Double]?) raise DngError {
     let (_, _, nx, ny) = planckian(k)
     let u = u + nx * tint / 3000.0
     let v = v + ny * tint / 3000.0
@@ -95,18 +96,20 @@ fn white_balance(
     guard x > 0.0 && z > 0.0 else {
       raise InvalidOption("temperature and tint give an impossible white point")
     }
-    let neutral = mul3(xyz_to_camera(k), [x, 1.0, z])
+    let xyz = [x, 1.0, z]
+    let neutral = mul3(xyz_to_camera(k), xyz)
     guard neutral.all(x => x > 0.0 && x.is_finite()) else {
       raise InvalidOption(
         "temperature and tint are outside this camera's range",
       )
     }
-    neutral
+    (neutral, Some(xyz))
   }
 
   if temperature is Some(k) {
     let (u, v, _, _) = planckian(k)
-    return (k, tint, adjusted_neutral(k, u, v))
+    let (neutral, xyz) = adjusted_neutral(k, u, v)
+    return (k, tint, neutral, xyz)
   }
   let white = if !camera.neutral.is_empty() {
     guard camera.white_xy.is_empty() else {
@@ -133,6 +136,15 @@ fn white_balance(
           camera.analog.length(),
         )
     }
+  }
+
+  // A single ForwardMatrix needs only the measured camera neutral (p. 103).
+  // A two-plane pseudoinverse may give no physical white to report as CCT.
+  if direct_forward &&
+    tint == 0.0 &&
+    white is None &&
+    !xyz_at(0.0).all(v => v.is_finite() && v > 0.0) {
+    return (0.0, 0.0, camera.neutral, None)
   }
 
   fn uv(xyz : Array[Double]) -> (Double, Double) raise DngError {
@@ -165,7 +177,7 @@ fn white_balance(
   let (u, v) = uv(xyz)
   let (u0, v0, nx, ny) = planckian(k)
   let shot_tint = 3000.0 * ((u - u0) * nx + (v - v0) * ny)
-  let neutral = if tint != 0.0 {
+  let (neutral, selected) = if tint != 0.0 {
     adjusted_neutral(k, u, v)
   } else if white is Some(xyz) {
     let result = mul3(xyz_to_camera(k), xyz)
@@ -174,10 +186,10 @@ fn white_balance(
       camera.analog.length(),
       "camera neutral from AsShotWhiteXY",
     )
-    result
+    (result, white)
   } else {
     // Keep the exact as-shot gains, even for an out-of-range estimate.
-    camera.neutral
+    (camera.neutral, None)
   }
-  (k, shot_tint + tint, neutral)
+  (k, shot_tint + tint, neutral, selected)
 }

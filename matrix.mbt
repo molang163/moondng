@@ -73,7 +73,8 @@ fn inverse_square(
 }
 
 ///|
-// Full-column-rank n x 3 pseudoinverse using thin QR. Reorthogonalize
+// Full-rank n x 3 pseudoinverse using thin QR. For two planes, factor
+// the transpose and transpose its pseudoinverse back. Reorthogonalize
 // each column to keep close sensor responses distinguishable without
 // squaring the condition number through normal equations.
 fn camera_inverse(
@@ -83,21 +84,27 @@ fn camera_inverse(
   if m.length() == 9 {
     return inverse3(m, tag)
   }
-  let n = m.length() / 3
-  guard n > 3 && m.length() == n * 3 && m.all(x => x.is_finite()) else {
+  let planes = m.length() / 3
+  guard planes >= 2 && m.length() == planes * 3 && m.all(x => x.is_finite()) else {
     raise Invalid("invalid \{tag} dimensions")
   }
-  let q = Array::makei(n * 3, i => m[i % n * 3 + i / n])
-  let r = Array::make(9, 0.0)
+  let n = planes.max(3)
+  let cols = planes.min(3)
+  let q = if planes == 2 {
+    m.copy()
+  } else {
+    Array::makei(n * 3, i => m[i % n * 3 + i / n])
+  }
+  let r = Array::make(cols * cols, 0.0)
   let scale = m.fold(init=0.0, (a, b) => a.max(b.abs()))
-  for col in 0..<3 {
+  for col in 0..<cols {
     for _ in 0..<2 {
       for j in 0..<col {
         let mut dot = 0.0
         for i in 0..<n {
           dot += q[j * n + i] * q[col * n + i]
         }
-        r[j * 3 + col] += dot
+        r[j * cols + col] += dot
         for i in 0..<n {
           q[col * n + i] -= dot * q[j * n + i]
         }
@@ -109,14 +116,19 @@ fn camera_inverse(
     }
     norm = norm.sqrt()
     guard norm > 1.0e-12 * scale else {
-      raise Invalid("\{tag} lacks three independent components")
+      raise Invalid("\{tag} lacks \{cols} independent components")
     }
-    r[col * 3 + col] = norm
+    r[col * cols + col] = norm
     for i in 0..<n {
       q[col * n + i] /= norm
     }
   }
-  mul3(inverse3(r, tag), q)
+  let inverse = multiply(inverse_square(r, cols, tag), q, cols)
+  if planes == 2 {
+    Array::makei(6, i => inverse[i % 2 * 3 + i / 2])
+  } else {
+    inverse
+  }
 }
 
 ///|

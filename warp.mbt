@@ -428,7 +428,7 @@ fn WarpRows::prepare(
     let dst = self.rows[row % self.rows.length()]
     for x in 0..<self.width {
       let i = x * self.stride
-      if self.channels > 3 {
+      if self.channels != 3 {
         for c in 0..<self.channels {
           dst[i + c] = correct_channel(
             before,
