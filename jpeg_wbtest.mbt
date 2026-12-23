@@ -167,6 +167,100 @@ test "SOF3 four tables, byte stuffing and multiple scans in frame order" {
 }
 
 ///|
+test "SOF3 counts frame components separately from scan components" {
+  let ids = @buffer.Buffer()
+  let scans = @buffer.Buffer()
+  for id in 0..<255 {
+    ids.write_bytesview(Bytes::from_array([id.to_byte(), 0x11, 0]))
+    scans.write_bytesview(
+      jpeg_scan(selectors=Bytes::from_array([id.to_byte(), 0])),
+    )
+    scans.write_byte(if id % 2 == 0 { 0x7f } else { 0x3f })
+  }
+  let channels = ids.to_bytes()
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x01"))
+  let frame = jpeg_frame(1, 1, channels~) + dht
+  assert_eq(
+    jpeg_read(frame + scans.to_bytes(), 255),
+    Array::makei(255, i => if i % 2 == 0 { 129 } else { 127 }),
+  )
+  let five = jpeg_scan(selectors=b"\x00\x00\x01\x00\x02\x00\x03\x00\x04\x00")
+  let small = jpeg_frame(1, 1, channels=channels[:15].to_owned()) + dht
+  assert_true(jpeg_error(small + five + b"\x55\x7f", count=5) is Invalid(_))
+}
+
+///|
+test "SOF3 2x2 interleave drops coded edge samples and restarts at MCU rows" {
+  let header = jpeg_frame(3, 3, channels=b"\x00\x22\x00\x01\x22\x00") +
+    jpeg_part(0xc4, jpeg_table(b"\x01"))
+  let scan = jpeg_scan(predictor=2, selectors=b"\x00\x00\x01\x00")
+  // One byte per 2x2 component, 01 for +1 and 00 for -1. Only the
+  // top line of each two-line MCU row uses the horizontal predictor.
+  let entropy = b"\x45\x04\x41\x15\xff\xd0\x15\x51\x55\x00"
+  let start = header + jpeg_part(0xdd, b"\x00\x02") + scan
+  assert_eq(jpeg_read(start + entropy, 18), [
+    129, 127, 128, 126, 129, 125, 130, 128, 129, 125, 128, 126, 127, 129, 128, 130,
+    129, 129,
+  ])
+  for
+    bad in [
+      header + jpeg_part(0xdd, b"\x00\x03") + scan + entropy,
+      start + entropy[:9].to_owned(),
+      start + b"\x45\x04\x41\x15\xff\xd1\x15\x51\x55\x00",
+    ] {
+    assert_true(jpeg_error(bad, count=18) is Invalid(_))
+  }
+}
+
+///|
+test "SOF3 noninterleaved scans always use one sample per MCU" {
+  let frame = jpeg_frame(2, 2, channels=b"\x00\x21\x00\x01\x21\x00\x02\x21\x00")
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x01"))
+  let both = jpeg_part(0xdd, b"\x00\x01") +
+    jpeg_scan(selectors=b"\x00\x00\x01\x00") +
+    b"\x54\xff\xd0\x01"
+  let last = jpeg_part(0xdd, b"\x00\x02") +
+    jpeg_scan(point=1, selectors=b"\x02\x00") +
+    b"\x1f\xff\xd0\x5f"
+  assert_eq(jpeg_read(frame + dht + both + last, 12), [
+    129, 129, 126, 130, 128, 128, 127, 127, 130, 126, 128, 132,
+  ])
+  let single = jpeg_frame(2, 2, channels=b"\x00\x44\x00") +
+    dht +
+    jpeg_scan() +
+    b"\x54"
+  assert_eq(jpeg_read(single, 4), [129, 130, 130, 129])
+}
+
+///|
+test "grouped SOF3 preserves the full signed difference range" {
+  let frame = jpeg_frame(2, 1, bits=16, channels=b"\x00\x21\x00\x01\x21\x00")
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x10") + jpeg_table(b"\x0f", id=1))
+  let sos = jpeg_scan(selectors=b"\x00\x00\x01\x10")
+  // Two category-16 codes (-32768), then two category-15 codes (+32767).
+  let body = frame + dht + sos + b"\x1f\xff\x00\xdf\xff\x00\xff\x00"
+  assert_eq(jpeg_read(body, 4, bits=16), [0, 65535, 32768, 32766])
+}
+
+///|
+test "SOF3 rejects malformed factors, oversized MCUs and subsampled raw planes" {
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x00"))
+  let both = dht + jpeg_scan(selectors=b"\x00\x00\x01\x00")
+  for hv in [0x10, 0x01, 0x51, 0x15] {
+    let frame = jpeg_frame(
+      1,
+      1,
+      channels=Bytes::from_array([0, hv.to_byte(), 0]),
+    )
+    assert_true(jpeg_error(frame + dht + jpeg_scan() + b"\x7f") is Invalid(_))
+  }
+  let large = jpeg_frame(2, 3, channels=b"\x00\x23\x00\x01\x23\x00")
+  assert_true(jpeg_error(large + both + b"\x00\x0f", count=12) is Invalid(_))
+  let mixed = jpeg_frame(2, 1, channels=b"\x00\x21\x00\x01\x11\x00")
+  assert_true(jpeg_error(mixed + both + b"\x0f", count=4) is Unsupported(_))
+}
+
+///|
 test "SOF3 wide arithmetic, modulo 65536 and 16-bit Huffman code words" {
   // Differences +32767,-1,0,+2. The last predictor averages 65535 and
   // 65534 with a 17-bit sum. Adding two then wraps to zero.
@@ -291,18 +385,21 @@ test "reject invalid SOF3 fields, missing tables, unsupported JPEG modes and mal
   let dht = jpeg_part(0xc4, table)
   let scan = jpeg_scan()
   let tail = dht + scan + b"\x7f"
+  // This used to be rejected even though a single-component scan ignores H/V.
+  assert_eq(jpeg_read(jpeg_frame(1, 1, channels=b"\x00\x21\x00") + tail, 1), [
+    128,
+  ])
   for marker in [0xc0, 0xc1, 0xc2, 0xcb] {
     assert_true(jpeg_error(jpeg_part(marker, b"") + tail) is Unsupported(_))
   }
-  assert_true(
-    jpeg_error(jpeg_frame(1, 1, channels=b"\x00\x21\x00") + tail)
-    is Unsupported(_),
-  )
   for
     bad in [
       tail,
       frame + frame + tail,
       jpeg_frame(0, 1) + tail,
+      // Adobe TIFF Technical Notes p. 6 forbids DNL, even for SOF3.
+      jpeg_frame(1, 0) + tail + jpeg_part(0xdc, b"\x00\x01"),
+      frame + tail + jpeg_part(0xdc, b"\x00\x01"),
       jpeg_frame(65535, 65535) + tail,
       jpeg_frame(1, 1, bits=9) + tail,
       frame + scan + b"\x7f",
