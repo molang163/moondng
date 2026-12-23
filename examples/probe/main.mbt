@@ -10,6 +10,10 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   guard photo.source_position(0, 0) is Some((x, y)) else { return }
   guard photo.value_at(x, y) is Some(value) else { return }
   println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
+  if meta.color_planes == 1 {
+    println("display (0, 0) -> sensor (\{x}, \{y})  gray=\{value}")
+    return
+  }
   if meta.bayer == NoCFA {
     guard photo.value_at(x, y, plane=1) is Some(g) &&
       photo.value_at(x, y, plane=2) is Some(b) else {

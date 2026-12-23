@@ -239,12 +239,19 @@ fn OutputTransform::new(
   guard saturation >= 0.0 && saturation <= 2.0 else {
     raise InvalidOption("saturation must be between 0 and 2")
   }
-  let profile = match stage {
-    Balanced | SRGB =>
-      Some(color_transform(camera, single~, temperature?, tint~))
-    _ => {
-      check_white_options(temperature, tint)
-      None
+  let profile = if camera.analog.length() == 1 {
+    guard temperature is None && tint == 0.0 else {
+      raise InvalidOption("monochrome data has no white balance")
+    }
+    None
+  } else {
+    match stage {
+      Balanced | SRGB =>
+        Some(color_transform(camera, single~, temperature?, tint~))
+      _ => {
+        check_white_options(temperature, tint)
+        None
+      }
     }
   }
   let hue_sat = if stage == SRGB && profile is Some(t) && maps is Some(m) {
@@ -515,6 +522,7 @@ pub fn RawImage::develop(
       } else {
         (r, g, b)
       }
+      let (g, b) = if meta.color_planes == 1 { (r, r) } else { (g, b) }
       // Fuse the optional estimate only after the final DNG opcode.
       let g = if g == 1.0 && restore_green is Some(plane) {
         g.max(plane.highlight_green(source_x, source_y, warp))

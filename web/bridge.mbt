@@ -266,8 +266,10 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
   let codes = raw.data
-  let site : Json = if meta.bayer == NoCFA {
-    let rgb = Array::makei(3, c => codes[i + c])
+  let site : Json = if meta.color_planes == 1 {
+    { "x": sx, "y": sy, "mono": codes[i] }
+  } else if meta.bayer == NoCFA {
+    let rgb = Array::makei(meta.samples_per_pixel, c => codes[i + c])
     { "x": sx, "y": sy, "rgb": rgb }
   } else {
     { "x": sx, "y": sy, "channel": channel, "value": codes[i] }

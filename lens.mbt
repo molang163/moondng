@@ -256,7 +256,9 @@ fn Ifd::lens(
   active : Rect,
   width : Int32,
   height : Int32,
-  planes~ : Int32 = 1,
+  planes~ : Int32,
+  bayer~ : Bool,
+  color_planes~ : Int32,
 ) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
   let mut bad : BadPixels? = None
@@ -288,7 +290,8 @@ fn Ifd::lens(
       guard length >= 0 && length <= end - pos else {
         raise Invalid("invalid opcode length")
       }
-      if planes == 1 &&
+      if bayer &&
+        planes == 1 &&
         version <= 0x01070100U &&
         tag == 51008 &&
         (kind == 4 || kind == 5) {
@@ -331,7 +334,7 @@ fn Ifd::lens(
         if kind == 3 {
           rgb.push(Radial(be.vignette(pos, length, active, required)))
         } else {
-          rgb.push(Multiply(be.gain_map(pos, length, required, 3)))
+          rgb.push(Multiply(be.gain_map(pos, length, required, color_planes)))
         }
       } else if required {
         raise Unsupported("required DNG opcode \{kind} in tag \{tag}")

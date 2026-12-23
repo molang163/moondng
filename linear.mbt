@@ -2,8 +2,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// LinearRaw already has one full camera RGB triplet per pixel. Evaluate
-// only the requested sites instead of allocating three full Double planes.
+// Evaluate LinearRaw directly at the requested site. A monochrome camera
+// stores one sample. Replicate its corrected value only at the RGB boundary.
 priv struct LinearSource {
   raw : RawImage
   scales : FixedArray[Double]
@@ -46,10 +46,11 @@ fn LinearSource::pixel(
   y : Int32,
 ) -> (Double, Double, Double) {
   let area = self.raw.meta.active
-  let i = ((y + area.y) * self.raw.meta.width + x + area.x) * 3
+  let planes = self.raw.meta.samples_per_pixel
+  let i = ((y + area.y) * self.raw.meta.width + x + area.x) * planes
   let mut r = self.sample(i, x, y, 0)
-  let mut g = self.sample(i, x, y, 1)
-  let mut b = self.sample(i, x, y, 2)
+  let mut g = if planes == 1 { r } else { self.sample(i, x, y, 1) }
+  let mut b = if planes == 1 { r } else { self.sample(i, x, y, 2) }
   // A polynomial is nonlinear. Keep every list-2 operation before WB,
   // in source order, with each intermediate clipped to the unit interval.
   for op in self.ops {
@@ -86,7 +87,11 @@ fn LinearSource::pixel(
       }
     }
   }
-  (r * self.gains[0], g * self.gains[1], b * self.gains[2])
+  if planes == 1 {
+    (r, r, r)
+  } else {
+    (r * self.gains[0], g * self.gains[1], b * self.gains[2])
+  }
 }
 
 ///|

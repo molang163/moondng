@@ -64,3 +64,6 @@ id	compression	expected	sha256	url
 6728	7	rgb	5baeb5f0c4a125647df03b82c2d38b0f02784393bd39eff1a5b23d8f5308dc5e	https://raw.pixls.us/getfile.php/6728/nice/Samsung%20-%20Galaxy%20S21%20Ultra%20-%204:3.dng
 6734	7	rgb	873184113210f9c4f684ad1eccea587a973b2c4d4ca88036b6962a1f6ca513bb	https://raw.pixls.us/getfile.php/6734/nice/Samsung%20-%20Galaxy%20S23%20-%2016:9.dng
 1023	34892	rgb-dct	159326856c29073e845c3c5a9ecf98c6474f43ca15798a88ad5e2baecd0664b7	https://raw.pixls.us/getfile.php/1023/nice/Adobe%20DNG%20Converter%20-%20Canon%20EOS%205D%20Mark%20III%20-%20Lossy%20JPEG%20compression%20%283:2%29.DNG
+974	1	mono	149d5b3fbd5cd40d51c1f56d5e392a81870d129e047a6c8a596447590e7a0e4f	https://raw.pixls.us/getfile.php/974/nice/Leica%20-%20M%20Monochrom%20-%2016bit%20%283:2%29.DNG
+1087	7	mono	3fb74d1fc402daaa48a9c3f1d6279d7e85fb58dfdaf816f036927d49ab228977	https://raw.pixls.us/getfile.php/1087/nice/Leica%20-%20M%20Monochrom%20%28Typ%20246%29%20-%2012bit%20%283:2%29.DNG
+7081	7	mono	1afc1071451a3a3737c29ae319e1411551b6893d0e6a34db29903318266b0066	https://raw.pixls.us/getfile.php/7081/nice/Pentax%20-%20K-3%20Mark%20III%20Monochrome%20-%2014bit%20%283:2%29.DNG

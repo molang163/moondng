@@ -135,26 +135,38 @@ fn Ifd::profile(
   self : Ifd,
   index : Int32,
   matched : Bool,
+  channels : Int32,
 ) -> Profile raise DngError {
-  let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  let identity = Array::makei(channels * channels, i => {
+    if i / channels == i % channels {
+      1.0
+    } else {
+      0.0
+    }
+  })
   let calibration = if matched {
-    self.numbers(50723 + index, 9, [10], default=identity)
+    self.numbers(50723 + index, channels * channels, [10], default=identity)
   } else {
     identity
   }
   {
     illuminant: self.scalar(50778 + index, default=0),
-    color: self.numbers(50721 + index, 9, [10]),
+    color: self.numbers(50721 + index, channels * 3, [10]),
     calibration,
-    forward: self.numbers(50964 + index, 9, [10]),
+    forward: self.numbers(50964 + index, channels * 3, [10]),
   }
 }
 
 ///|
-fn Ifd::camera(self : Ifd) -> Camera raise DngError {
-  let neutral = self.numbers(50728, 3, [3, 5])
+fn Ifd::camera(self : Ifd, channels : Int32) -> Camera raise DngError {
+  let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
-  let analog = self.numbers(50727, 3, [5], default=[1.0, 1.0, 1.0])
+  let analog = self.numbers(
+    50727,
+    channels,
+    [5],
+    default=Array::make(channels, 1.0),
+  )
   guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
   guard neutral.all(v => v > 0.0) else {
     raise Invalid("invalid AsShotNeutral")
@@ -171,7 +183,7 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
   let profile2 = if [50722, 50724, 50779, 50965].any(tag => {
       self.entries.contains(tag)
     }) {
-    Some(self.profile(1, matched))
+    Some(self.profile(1, matched, channels))
   } else {
     None
   }
@@ -179,7 +191,7 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
     neutral,
     white_xy,
     analog,
-    profile1: self.profile(0, matched),
+    profile1: self.profile(0, matched, channels),
     profile2,
     // The selected embedded profile shifts the camera exposure in stops.
     // Files use both RATIONAL and SRATIONAL for these tags.
@@ -428,7 +440,8 @@ fn parse_ifds(
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let linear = raw.scalar(262) == 34892
-  let planes = if linear { 3 } else { 1 }
+  let planes = raw.scalar(277, default=1)
+  let color_planes = if linear { planes } else { 3 }
   let compression = raw.scalar(259, default=1)
   guard compression == 1 ||
     compression == 7 ||
@@ -440,8 +453,8 @@ fn parse_ifds(
       "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  guard raw.scalar(277, default=1) == planes else {
-    raise Unsupported("expected one Bayer or three LinearRaw samples")
+  guard planes == 1 || (linear && planes == 3) else {
+    raise Unsupported("unexpected SamplesPerPixel")
   }
   let depths = raw.ints(258, planes)
   let bits = depths[0]
@@ -541,7 +554,14 @@ fn parse_ifds(
   guard sample_format != 3 || table.length() == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
   }
-  let lens = raw.lens(active, width, height, planes~)
+  let lens = raw.lens(
+    active,
+    width,
+    height,
+    planes~,
+    bayer=!linear,
+    color_planes~,
+  )
   let hue_sat = root.hue_sat_maps()
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
   // the documented Raw IFD and also accept its intended IFD 0 location.
@@ -656,6 +676,7 @@ fn parse_ifds(
     lens.linear.any(op => op.required()) ||
     lens.rgb.any(op => op.required()),
     samples_per_pixel: planes,
+    color_planes,
     bayer,
     black: levels.base,
     black_repeat_dim: levels.repeat,
@@ -667,7 +688,7 @@ fn parse_ifds(
     active,
     crop,
     orientation,
-    camera: root.camera(),
+    camera: root.camera(color_planes),
   }
   { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
 }

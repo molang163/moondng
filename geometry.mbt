@@ -3,7 +3,7 @@
 
 ///|
 /// Row-major color filter pattern at the top left of ActiveArea.
-/// NoCFA indicates that the file already stores three camera channels at every site.
+/// NoCFA indicates LinearRaw, including a single monochrome plane.
 #derive(Eq, Debug)
 pub(all) enum Bayer {
   RGGB

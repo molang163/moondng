@@ -142,6 +142,7 @@ pub struct Metadata {
   lens_optional : Bool
   lens_required : Bool
   samples_per_pixel : Int32
+  color_planes : Int32
   bayer : Bayer
   black : Array[Double]
   black_repeat_dim : Array[Int32]
