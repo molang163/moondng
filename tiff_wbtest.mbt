@@ -238,13 +238,7 @@ test "an in-file strip must not cover the preview or sensor directory" {
 
 ///|
 test "nonstandard storage or pixel spacing cannot be treated as regular scan lines" {
-  for
-    extra in [
-      { 50974: (4, [2, 2]) },
-      { 50975: (3, [2]) },
-      { 52547: (4, [2]) },
-      { 50718: (5, [2, 1, 1, 1]) },
-    ] {
+  for extra in [{ 50974: (4, [2, 2]) }, { 50718: (5, [2, 1, 1, 1]) }] {
     assert_true(container_error(container_fixture(extra~)) is Unsupported(_))
   }
   let standard = container_fixture(extra={
@@ -254,6 +248,28 @@ test "nonstandard storage or pixel spacing cannot be treated as regular scan lin
     50718: (5, [1, 1, 2, 2]),
   })
   assert_eq(inspect_dng(standard).width, 6)
+}
+
+///|
+test "interleave counts must fit the axis and the DNG backward version" {
+  for
+    extra in [
+      { 50975: (3, [0]) },
+      { 50975: (4, [6]) },
+      { 52547: (3, [0]) },
+      { 52547: (4, [7]) },
+      { 50975: (4, [1, 2]) },
+      { 52547: (1, [2]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
+  }
+  for (tag, minor) in [(50975, 1), (52547, 7)] {
+    let data = container_fixture(
+      root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, minor, 0, 0]) },
+      extra=Map([(tag, (3, [2]))]),
+    )
+    assert_true(container_error(data) is Invalid(_))
+  }
 }
 
 ///|

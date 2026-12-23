@@ -3,7 +3,11 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::version(self : Ifd) -> (String, Bool) raise DngError {
+fn Ifd::version(
+  self : Ifd,
+  row_factor : Int32,
+  column_factor : Int32,
+) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
     self.ints(50707, 4, types=[1])
@@ -14,6 +18,12 @@ fn Ifd::version(self : Ifd) -> (String, Bool) raise DngError {
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  if row_factor > 1 && minimum < [1, 2, 0, 0] {
+    raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
+  }
+  if column_factor > 1 && minimum < [1, 7, 1, 0] {
+    raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1")
+  }
   // DNG 1.0 used a different convention for lossless JPEG category 16.
   ("\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}", v[1] == 0)
 }
@@ -246,12 +256,6 @@ fn Ifd::layout(
   tables : Array[(Int32, Int32)],
   planes : Int32,
 ) -> (Storage, Sof3Info?) raise DngError {
-  guard self.scalar(50975, default=1) == 1 else {
-    raise Unsupported("non-unit RowInterleaveFactor")
-  }
-  guard self.scalar(52547, default=1) == 1 else {
-    raise Unsupported("non-unit ColumnInterleaveFactor")
-  }
   if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
     raise Unsupported("non-unit SubTileBlockSize")
   }
@@ -409,7 +413,17 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raw.scalar(284, default=1) == 1 else {
     raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
   }
-  let (version, legacy) = root.version()
+  let row_interleave_factor = raw.scalar(50975, default=1)
+  let column_interleave_factor = raw.scalar(52547, default=1)
+  guard row_interleave_factor >= 1 && row_interleave_factor <= height else {
+    raise Invalid("RowInterleaveFactor outside image height")
+  }
+  guard column_interleave_factor >= 1 && column_interleave_factor <= width else {
+    raise Invalid("ColumnInterleaveFactor outside image width")
+  }
+  let (version, legacy) = root.version(
+    row_interleave_factor, column_interleave_factor,
+  )
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
   } else {
@@ -457,6 +471,8 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     ifd_offset: raw.offset,
     bits,
     compression,
+    row_interleave_factor,
+    column_interleave_factor,
     first_sof3,
     recovered_strip_size: layout.recovered_strip_size,
     rows_per_strip,

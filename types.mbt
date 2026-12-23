@@ -63,6 +63,8 @@ pub struct Sof3Info {
 /// field is the first of these. Crop is absolute.
 /// Strip fields are zero for tiles, tile fields are zero for strips.
 /// Tile dimensions include padding at the right and bottom edges.
+/// Row/column interleave factors describe the file. Decoded samples are
+/// always in raster order, regardless of these factors.
 /// first_sof3 is present only for lossless JPEG. polynomial_count
 /// counts MapPolynomial operations in OpcodeList2.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
@@ -81,6 +83,8 @@ pub struct Metadata {
   ifd_offset : Int32
   bits : Int32
   compression : Int32
+  row_interleave_factor : Int32
+  column_interleave_factor : Int32
   first_sof3 : Sof3Info?
   recovered_strip_size : Bool
   rows_per_strip : Int32

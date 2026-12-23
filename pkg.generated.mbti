@@ -103,6 +103,8 @@ pub struct Metadata {
   ifd_offset : Int32
   bits : Int32
   compression : Int32
+  row_interleave_factor : Int32
+  column_interleave_factor : Int32
   first_sof3 : Sof3Info?
   recovered_strip_size : Bool
   rows_per_strip : Int32

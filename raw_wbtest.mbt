@@ -128,6 +128,29 @@ test "single packed strip tolerates a short trailer but not row padding" {
 }
 
 ///|
+test "uncompressed fields span strips and keep odd edges in uncropped coordinates" {
+  for be in [true, false] {
+    let data = container_fixture(
+      be~,
+      root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 1, 0]) },
+      extra={ 50975: (4, [2]), 52547: (3, [4]) },
+    ).to_array()
+    for y, row in [0, 2, 4, 1, 3] {
+      let pos = if y < 3 { 664 + y * 12 } else { 640 + (y - 3) * 12 }
+      for x, col in [0, 4, 1, 5, 2, 3] {
+        data[pos + x * 2 + (if be { 1 } else { 0 })] = (row * 6 + col).to_byte()
+      }
+    }
+    let raw = decode(Bytes::from_array(data))
+    assert_eq(raw.meta.row_interleave_factor, 2)
+    assert_eq(raw.meta.column_interleave_factor, 4)
+    for i in 0..<30 {
+      assert_eq(raw.samples[i].to_int(), i)
+    }
+  }
+}
+
+///|
 test "lossless JPEG decodes a short last strip and a padded last tile" {
   // One Huffman code (0) for category 1 followed by a positive delta bit.
   // Predictor 1 gives a diagonal ramp starting at 513 in every block.
@@ -157,6 +180,19 @@ test "lossless JPEG decodes a short last strip and a padded last tile" {
     assert_eq(raw.samples.length(), 30)
     for i in 0..<30 {
       assert_eq(raw.samples[i].to_int(), 513 + i % 6 + i / 6 % 3)
+    }
+    extra[50975] = (3, [3])
+    extra[52547] = (4, [2])
+    let interleaved = container_fixture(
+      omit=[273, 278, 279],
+      root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 1, 0]) },
+      extra~,
+    )
+    let restored = decode(interleaved + full + last)
+    for y, row in [0, 3, 1, 4, 2] {
+      for x, col in [0, 2, 4, 1, 3, 5] {
+        assert_eq(restored.samples[row * 6 + col].to_int(), 513 + x + y % 3)
+      }
     }
   }
 }
