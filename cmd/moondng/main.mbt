@@ -6,6 +6,7 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
+  #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
@@ -428,6 +429,24 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
       println(info.info_json().stringify(indent=2))
+    }
+    ["original", path, output, .. opts] => {
+      let part = match opts {
+        [] => "raw"
+        ["--part", "raw" | "resource" | "thm" | "thm-resource" as name] => name
+        _ => raise Usage("expected --part raw, resource, thm or thm-resource")
+      }
+      let archive = read_input(
+        path, @dng.embedded_original, @dng.embedded_original_at,
+      )
+      let bytes = match part {
+        "resource" => archive.resource
+        "thm" => archive.thm
+        "thm-resource" => archive.thm_resource
+        _ => archive.raw
+      }
+      guard !bytes.is_empty() else { raise Usage("missing embedded file part") }
+      save(output, bytes)
     }
     ["tags", path] => {
       let tags = read_input(path, @dng.list_tags, @dng.list_tags_at)

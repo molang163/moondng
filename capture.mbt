@@ -55,6 +55,9 @@ pub struct CaptureInfo {
   maker_note_safe : Bool
   private_owner : String?
   raw_data_unique_id : String?
+  raw_image_digest : String?
+  new_raw_image_digest : String?
+  original_raw_file_digest : String?
   original_raw_file_name : String?
   packets : Array[MetadataPacket]
   iptc : Array[IptcDataset]
@@ -273,6 +276,9 @@ fn TagIndex::capture(
     maker_note_safe: safety == 1,
     private_owner: owner,
     raw_data_unique_id: id.identifier(50781),
+    raw_image_digest: root.identifier(50972),
+    new_raw_image_digest: root.identifier(51111),
+    original_raw_file_digest: root.identifier(50973),
     original_raw_file_name: root.label(50827),
     packets,
     iptc: root.iptc(),

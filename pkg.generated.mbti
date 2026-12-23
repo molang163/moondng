@@ -17,6 +17,10 @@ pub fn decode_auxiliary(Bytes, index? : Int32) -> AuxiliaryImage raise DngError
 
 pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> AuxiliaryImage
 
+pub fn embedded_original(Bytes) -> OriginalArchive raise DngError
+
+pub async fn embedded_original_at(Int64, async (Int64, Int32) -> Bytes) -> OriginalArchive
+
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
@@ -30,6 +34,8 @@ pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
 pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
+
+pub fn unpack_original(BytesView) -> OriginalArchive raise DngError
 
 // Errors
 #derive(@debug.Debug)
@@ -147,6 +153,9 @@ pub struct CaptureInfo {
   maker_note_safe : Bool
   private_owner : String?
   raw_data_unique_id : String?
+  raw_image_digest : String?
+  new_raw_image_digest : String?
+  original_raw_file_digest : String?
   original_raw_file_name : String?
   packets : Array[MetadataPacket]
   iptc : Array[IptcDataset]
@@ -424,6 +433,18 @@ pub struct OpcodeInfo {
   flags : UInt32
   applied : Bool
   required_only : Bool
+}
+
+#derive(@debug.Debug)
+pub struct OriginalArchive {
+  raw : Bytes
+  resource : Bytes
+  raw_type : UInt32
+  raw_creator : UInt32
+  thm : Bytes
+  thm_resource : Bytes
+  thm_type : UInt32
+  thm_creator : UInt32
 }
 
 #derive(@debug.Debug, @json.ToJson)
