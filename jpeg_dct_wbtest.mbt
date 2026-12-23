@@ -317,3 +317,34 @@ test "LinearRaw preserves component order across SOSes and fractional sampling" 
   )
   assert_eq([aligned[21], aligned[23], aligned[25]], [128, 131, 136])
 }
+
+///|
+test "DNL defines or revises LinearRaw height only at the end of scan one" {
+  let lines = jpeg_part(0xdc, b"\x00\x08")
+  let gray = dct_scan(b"\x03")
+  for h in [0, 7, 8] {
+    let body = dct_header(8, h) + gray + lines
+    assert_eq(dct_read(body)[191], 128)
+    let stream = body + b"\xff\xd9"
+    assert_true(
+      (Ok(decode_dct(stream, 0, stream.length(), 8, 8, preview=true)) catch {
+        e => Err(e)
+      })
+      is Err(_),
+    )
+  }
+  let one = dct_scan(b"\x3f", selectors=b"\x01\x00")
+  let two = dct_scan(b"\x0f", selectors=b"\x02\x00\x03\x00")
+  assert_eq(dct_read(dct_header(8, 0) + one + lines + two)[191], 128)
+  for
+    bad in [
+      dct_header(8, 0) + gray,
+      dct_header(8, 8) + one + two + lines,
+      dct_header(8, 8) + gray + lines + lines,
+      dct_header(8, 0) + gray + jpeg_part(0xdc, b"\x08"),
+      dct_header(8, 8) + gray + jpeg_part(0xdc, b"\x00\x09"),
+      dct_header(8, 0) + gray + jpeg_part(0xdc, b"\x00\x00"),
+    ] {
+    assert_true((Ok(dct_read(bad)) catch { e => Err(e) }) is Err(Invalid(_)))
+  }
+}

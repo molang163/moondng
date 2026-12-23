@@ -138,6 +138,70 @@ fn DctFrame::open(
 }
 
 ///|
+// T.81 B.2.5. Inspect the first scan terminator only when its value is
+// needed to size the frame. Entropy decoding still verifies the exact MCU
+// count, padding and marker position.
+fn JpegReader::declared_lines(
+  self : JpegReader,
+  lines : Int32,
+) -> Int32 raise DngError {
+  let start = self.pos
+  defer {
+    self.pos = start
+  }
+  while true {
+    let m = self.marker()
+    if m == 0xda {
+      ignore(self.segment())
+      break
+    }
+    guard m is (0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe) else {
+      raise Invalid("expected JPEG first scan before DNL")
+    }
+    ignore(self.segment())
+  }
+  while true {
+    if self.byte() != 0xff {
+      continue
+    }
+    let mut code = self.byte()
+    while code == 0xff {
+      code = self.byte()
+    }
+    if code == 0xdc {
+      return self.line_count()
+    }
+    if code != 0 && !(code is (0xd0..<=0xd7)) {
+      break
+    }
+  }
+  guard lines > 0 else { raise Invalid("missing JPEG DNL for zero height") }
+  lines
+}
+
+///|
+fn JpegReader::line_count(self : JpegReader) -> Int32 raise DngError {
+  let p = self.segment()
+  guard p.length() == 2 && (p[0] != 0 || p[1] != 0) else {
+    raise Invalid("invalid JPEG DNL")
+  }
+  (p[0].to_int() << 8) | p[1].to_int()
+}
+
+///|
+fn JpegReader::consume_marker(
+  self : JpegReader,
+  code : Int32,
+) -> Bool raise DngError {
+  let start = self.pos
+  if self.marker(allow_zero=false) == code {
+    return true
+  }
+  self.pos = start
+  false
+}
+
+///|
 fn DctFrame::header(
   self : DctFrame,
   p : BytesView,
@@ -148,8 +212,15 @@ fn DctFrame::header(
     raise Invalid("JPEG components do not match TIFF block")
   }
   guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
-  let height = (p[1].to_int() << 8) | p[2].to_int()
+  let lines = (p[1].to_int() << 8) | p[2].to_int()
   let width = (p[3].to_int() << 8) | p[4].to_int()
+  // A 34892 source can define or revise its height at the end of scan 1.
+  // TIFF JPEG (Compression 7) disallows DNL.
+  let height = if !self.preview && lines != self.height {
+    self.reader.declared_lines(lines)
+  } else {
+    lines
+  }
   guard width == self.width && height == self.height else {
     raise Invalid("lossy JPEG dimensions do not match strip or tile")
   }
@@ -725,6 +796,11 @@ fn decode_dct(
     }
   }
   frame.decode_scan(first)
+  if !frame.preview && frame.reader.consume_marker(0xdc) {
+    guard frame.reader.line_count() == frame.height else {
+      raise Invalid("JPEG DNL height does not match frame")
+    }
+  }
   while frame.reader.scanned != (1 << planes) - 1 {
     frame.decode_scan(frame.scan())
   }
