@@ -165,3 +165,28 @@ test "interrupted GPS fixes are marked and raw fields remain readable" {
   assert_eq(gps.altitude, None)
   assert_eq(tag_bytes(data, "ifd0", 6).length(), 8)
 }
+
+///|
+test "preserve both Exif notices and distinguish the editor-only space" {
+  for
+    (value, photographer, editor) in [
+      (b"Alice\x00Bob\x00", Some("Alice"), Some("Bob")),
+      (b" \x00Editor\x00", None, Some("Editor")),
+      (b"Carol\x00", Some("Carol"), None),
+      (b" \x00", None, None),
+    ] {
+    let data = container_fixture(root_extra={
+      33432: (2, value.to_array().map(v => v.to_int())),
+    })
+    let c = inspect_dng(data).capture
+    assert_eq((c.copyright, c.editor_copyright), (photographer, editor))
+    assert_eq(tag_bytes(data, "ifd0", 33432), value)
+  }
+}
+
+///|
+test "an archive outside IFD0 is not offered as the validated original" {
+  let data = container_fixture(extra={ 50828: (7, [1, 2]) })
+  assert_eq(inspect_dng(data).capture.packets.length(), 0)
+  assert_eq(tag_bytes(data, "raw", 50828), b"\x01\x02")
+}

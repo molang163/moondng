@@ -33,12 +33,18 @@ fn TagIndex::new(
     dirs["raw"] = raw
   }
   let mut index = 0
+  let mut unclassified = 0
   for dir in other {
     if image_role(dir.scalar(254, default=0)) is Some(_) {
       if dir.position != root.position {
         dirs["aux-\{index}"] = dir
       }
       index += 1
+    } else if dir.position != root.position {
+      // A SubIFD can contain only private fields. List it without
+      // changing indices used to select previews and other images.
+      dirs["ifd-\{unclassified}"] = dir
+      unclassified += 1
     }
   }
   { root, raw, other, dirs, }

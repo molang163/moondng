@@ -116,3 +116,19 @@ async test "BigTIFF lists tags without loading the high MakerNote or sensor" {
     assert_eq(payload, 13)
   }
 }
+
+///|
+test "inventory a private SubIFD without making it selectable as a preview" {
+  let buf = @buffer.Buffer()
+  buf.write_bytesview(
+    container_fixture(be=true, root_extra={ 330: (13, [700, 192]) }),
+  )
+  // One private BYTE[3] field, no image and no next directory.
+  buf.write_bytesview(
+    b"\x00\x01\xfd\xe9\x00\x01\x00\x00\x00\x03abc\x00\x00\x00\x00\x00",
+  )
+  let data = buf.to_bytes()
+  assert_eq(tag_bytes(data, "ifd-0", 65001), b"abc")
+  assert_eq(list_tags(data).filter(t => t.directory == "ifd-0").length(), 1)
+  assert_eq(inspect_dng(data).auxiliary.length(), 1)
+}

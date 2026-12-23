@@ -30,6 +30,7 @@ pub struct GpsInfo {
 /// Camera and capture fields. Dedicated Exif values take precedence over
 /// TIFF/EP fields in IFD0. Exposure time is in seconds, lens lengths in mm.
 /// lens_info is [shortest, longest, f-number at shortest, f-number at longest].
+/// copyright and editor_copyright hold the photographer and editor notices.
 #derive(Debug, ToJson)
 pub struct CaptureInfo {
   unique_camera_model : String?
@@ -54,6 +55,7 @@ pub struct CaptureInfo {
   software : String?
   artist : String?
   copyright : String?
+  editor_copyright : String?
   gps : GpsInfo?
   maker_note_safe : Bool
   private_owner : String?
@@ -80,6 +82,22 @@ fn Ifd::label(self : Ifd, tag : Int32) -> String? raise DngError {
   } else {
     Some(text)
   }
+}
+
+///|
+// Exif 2.32 §4.6.4, Copyright: a single space in the first slot
+// means only an editor's notice follows the NUL.
+fn Ifd::copyrights(self : Ifd) -> (String?, String?) raise DngError {
+  guard self.nonempty(33432) else { return (None, None) }
+  let notices = self.text(33432, multiple=true).split("\u0000")
+  fn notice() -> String? {
+    guard notices.next() is Some(value) && !value.trim().is_empty() else {
+      return None
+    }
+    Some(value.to_owned())
+  }
+  let photographer = notice()
+  (photographer, notice())
 }
 
 ///|
@@ -186,6 +204,11 @@ fn TagIndex::packets(
         (50740, "private"),
         (50828, "original"),
       ] {
+      // OriginalRawFileDigest and the validated archive refer to IFD0.
+      // A field with the same number elsewhere remains available by tag.
+      if tag == 50828 && directory != "ifd0" {
+        continue
+      }
       guard dir.entries.get(tag) is Some(at) && dir.entry_count(at) != 0 else {
         continue
       }
@@ -314,6 +337,7 @@ fn TagIndex::capture(
     owner
   }
   let id = if root.entries.contains(50781) { root } else { self.raw }
+  let (copyright, editor_copyright) = root.copyrights()
   let gps = match self.dirs.get("gps") {
     Some(dir) => Some(dir.gps_info())
     None => None
@@ -351,7 +375,8 @@ fn TagIndex::capture(
     description: root.label(270),
     software: root.label(305),
     artist: root.label(315),
-    copyright: root.label(33432),
+    copyright,
+    editor_copyright,
     gps,
     maker_note_safe: safety == 1,
     private_owner: owner,

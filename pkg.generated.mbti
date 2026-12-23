@@ -153,6 +153,7 @@ pub struct CaptureInfo {
   software : String?
   artist : String?
   copyright : String?
+  editor_copyright : String?
   gps : GpsInfo?
   maker_note_safe : Bool
   private_owner : String?
