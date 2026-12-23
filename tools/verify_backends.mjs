@@ -131,8 +131,10 @@ for (const path of files) {
         // TrimBounds in the first two lists moves the CFA origin. A third-list
         // trim applies to the reconstructed image and cannot move that origin.
         const phase = ((site.y - sensorBounds.y) % rows) * cols + (site.x - sensorBounds.x) % cols;
-        assert.equal(site.channel, meta.cfa_pattern[phase]);
-        if (bayer) assert.equal("RGB"[meta.cfa_plane_color[site.channel]], meta.bayer[phase]);
+        // The probe and CFAPattern both use physical color codes. CFAPlaneColor
+        // describes the camera's plane order, which may be GBR even for GRBG.
+        assert.equal(site.channel, meta.cfa_pattern[phase], name + " CFA probe " + path);
+        if (bayer) assert.equal("RGB"[site.channel], meta.bayer[phase], name + " Bayer phase " + path);
       }
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
