@@ -220,7 +220,7 @@ fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
   guard self.entries.get(50712) is Some(at) else { return [] }
   // Some phones explicitly store an empty SHORT table. Keep count checks
   // strict for all other fields, invalid types and nonempty tables.
-  if self.file.short(at + 2) == 3 && self.file.word(at + 4) == 0 {
+  if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
     return []
   }
   let (_, n, pos) = self.field(50712, [3])
@@ -500,6 +500,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     width,
     height,
     little_endian: raw.file.le,
+    big_tiff: raw.big,
     ifd_offset: raw.offset,
     bits,
     compression,

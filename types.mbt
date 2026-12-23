@@ -83,6 +83,7 @@ pub struct Metadata {
   width : Int32
   height : Int32
   little_endian : Bool
+  big_tiff : Bool
   ifd_offset : Int32
   bits : Int32
   compression : Int32

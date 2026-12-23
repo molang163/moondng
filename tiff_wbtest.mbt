@@ -162,6 +162,8 @@ test "a nonnegative signed NewSubfileType can identify an HDRMerge raw IFD" {
     assert_eq(inspect_dng(data).ifd_offset, 192)
     let invalid = container_fixture(be~, extra={ 254: (9, [-1]) })
     assert_true(container_error(invalid) is Invalid(_))
+    let wrong = container_fixture(be~, extra={ 256: (9, [6]) })
+    assert_true(container_error(wrong) is Invalid(_))
   }
 }
 

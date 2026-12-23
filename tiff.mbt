@@ -10,7 +10,6 @@ priv struct Tiff {
 
 ///|
 // The header, directory or field enclosing a read is checked as a whole.
-// A 32-bit offset with its top bit set cannot index a MoonBit Bytes value.
 fn Tiff::short(self : Tiff, at : Int32) -> Int32 {
   let a = self.data[at].to_int()
   let b = self.data[at + 1].to_int()
@@ -33,13 +32,36 @@ fn Tiff::word(self : Tiff, at : Int32) -> Int32 {
 }
 
 ///|
+fn Tiff::uint64(self : Tiff, pos : Int32) -> UInt64 {
+  let a = self.word(pos).reinterpret_as_uint().to_uint64()
+  let b = self.word(pos + 4).reinterpret_as_uint().to_uint64()
+  if self.le {
+    (b << 32) | a
+  } else {
+    (a << 32) | b
+  }
+}
+
+///|
+// A Bytes index is signed 32-bit. Map unrepresentable BigTIFF offsets
+// and byte counts to an invalid index before any narrowing conversion.
+fn Tiff::index(self : Tiff, pos : Int32, wide : Bool) -> Int32 {
+  if !wide {
+    return self.word(pos)
+  }
+  let value = self.uint64(pos)
+  if value <= self.data.length().to_uint64() {
+    value.to_int()
+  } else {
+    -1
+  }
+}
+
+///|
 // TIFF fields follow the file order. Opcode readers pass a big-endian
 // view because DNG opcode headers and payloads use network byte order.
 fn Tiff::real64(self : Tiff, pos : Int32) -> Double raise DngError {
-  let a = self.word(pos).reinterpret_as_uint().to_uint64()
-  let b = self.word(pos + 4).reinterpret_as_uint().to_uint64()
-  let bits = if self.le { (b << 32) | a } else { (a << 32) | b }
-  let v = bits.reinterpret_as_double()
+  let v = self.uint64(pos).reinterpret_as_double()
   guard v.is_finite() else { raise Invalid("non-finite DOUBLE parameter") }
   v
 }
@@ -47,34 +69,92 @@ fn Tiff::real64(self : Tiff, pos : Int32) -> Double raise DngError {
 ///|
 priv struct Ifd {
   file : Tiff
+  big : Bool
   offset : Int32
+  end : Int32
   entries : Map[Int32, Int32]
   next : Int32
 }
 
 ///|
-fn Tiff::directory(self : Tiff, offset : Int32) -> Ifd raise DngError {
-  guard offset >= 8 && offset <= self.data.length() - 6 else {
+// DNG 1.7.1 pp. 18–19. A BigTIFF directory has an eight-byte tag
+// count, twenty bytes per tag, then an eight-byte next-IFD link.
+fn Tiff::directory(
+  self : Tiff,
+  offset : Int32,
+  big : Bool,
+) -> Ifd raise DngError {
+  let (prefix, stride, tail) = if big { (8, 20, 8) } else { (2, 12, 4) }
+  guard offset >= 2 * tail && offset <= self.data.length() - prefix - tail else {
     raise Invalid("IFD offset outside file")
   }
-  let n = self.short(offset)
-  guard n <= 4096 else { raise Unsupported("too many TIFF tags") }
-  guard n * 12 <= self.data.length() - offset - 6 else {
+  let count = if big {
+    self.uint64(offset)
+  } else {
+    self.short(offset).to_uint64()
+  }
+  guard count <= 4096 else { raise Unsupported("too many TIFF tags") }
+  let n = count.to_int()
+  let first = offset + prefix
+  guard n * stride <= self.data.length() - first - tail else {
     raise Invalid("truncated TIFF directory")
   }
   let entries = Map([])
   for i in 0..<n {
-    let at = offset + 2 + 12 * i
+    let at = first + stride * i
     let tag = self.short(at)
     guard !entries.contains(tag) else { raise Invalid("duplicate tag \{tag}") }
     entries[tag] = at
   }
-  { file: self, offset, entries, next: self.word(offset + 2 + 12 * n), }
+  let link = first + stride * n
+  {
+    file: self,
+    big,
+    offset,
+    end: link + tail,
+    entries,
+    next: self.index(link, big),
+  }
 }
 
 ///|
-// Resolve only tags used in the current IFD. TIFF stores payloads of at
-// most four bytes in the entry itself, including in big-endian files.
+fn Ifd::entry_count(self : Ifd, at : Int32) -> UInt64 {
+  if self.big {
+    self.file.uint64(at + 4)
+  } else {
+    self.file.word(at + 4).reinterpret_as_uint().to_uint64()
+  }
+}
+
+///|
+// Resolve a field the same way for consumers and for overlap checks.
+// Up to one offset's worth of data is stored directly in the entry.
+fn Ifd::payload(self : Ifd, at : Int32, kind : Int32) -> (Int32, Int32, Int32)? {
+  let size = match kind {
+    1 | 2 | 6 | 7 => 1
+    3 | 8 => 2
+    4 | 9 | 11 | 13 => 4
+    5 | 10 | 12 => 8
+    16 | 17 | 18 if self.big => 8 // LONG8, SLONG8, IFD8
+    _ => return None
+  }
+  let count = self.entry_count(at)
+  let limit = self.file.data.length()
+  guard count > 0 && count <= (limit / size).to_uint64() else { return None }
+  let n = count.to_int()
+  let bytes = n * size
+  let width = if self.big { 8 } else { 4 }
+  let slot = at + 4 + width
+  let start = if bytes <= width {
+    slot
+  } else {
+    self.file.index(slot, self.big)
+  }
+  guard start >= 2 * width && start <= limit - bytes else { return None }
+  Some((n, start, bytes))
+}
+
+///|
 fn Ifd::field(
   self : Ifd,
   tag : Int32,
@@ -88,21 +168,24 @@ fn Ifd::field(
   guard types.contains(kind) else {
     raise Invalid("invalid type for tag \{tag}")
   }
-  let n = self.file.word(at + 4)
-  guard n > 0 && count.unwrap_or(n) == n else {
+  guard self.payload(at, kind) is Some((n, start, _)) else {
+    raise Invalid("tag \{tag} outside file or empty")
+  }
+  guard count.unwrap_or(n) == n else {
     raise Invalid("invalid count for tag \{tag}")
   }
-  let size = match kind {
-    1 | 2 | 7 => 1 // BYTE, ASCII, UNDEFINED
-    3 => 2 // SHORT
-    4 | 9 | 11 | 13 => 4 // LONG, SLONG, FLOAT, IFD
-    _ => 8 // RATIONAL, SRATIONAL
-  }
-  let start = if n <= 4 / size { at + 8 } else { self.file.word(at + 8) }
-  guard start >= 8 && n <= (self.file.data.length() - start) / size else {
-    raise Invalid("tag \{tag} outside file")
-  }
   (kind, n, start)
+}
+
+///|
+// Only storage offsets and byte counts gain LONG8 as an alternative
+// to SHORT and LONG. Keep the original types for dimensions and flags.
+fn Ifd::int_types(self : Ifd, tag : Int32) -> Array[Int32] {
+  match tag {
+    254 => [3, 4, 9] // HDRMerge stores nonnegative NewSubfileType as SLONG.
+    273 | 279 | 324 | 325 | 513 | 514 if self.big => [3, 4, 16]
+    _ => [3, 4]
+  }
 }
 
 ///|
@@ -110,15 +193,20 @@ fn Ifd::ints(
   self : Ifd,
   tag : Int32,
   count : Int32,
-  types~ : Array[Int32] = [3, 4],
+  types? : Array[Int32],
 ) -> Array[Int32] raise DngError {
-  let (kind, _, pos) = self.field(tag, types, count~)
+  let (kind, _, pos) = self.field(
+    tag,
+    types.unwrap_or(self.int_types(tag)),
+    count~,
+  )
   Array::makei(count, i => {
     match kind {
       1 => self.file.data[pos + i].to_int()
       3 => self.file.short(pos + 2 * i)
       _ => {
-        let v = self.file.word(pos + 4 * i)
+        let wide = kind == 16 || kind == 18
+        let v = self.file.index(pos + (if wide { 8 } else { 4 }) * i, wide)
         guard v >= 0 else { raise Invalid("tag \{tag} out of range") }
         v
       }
@@ -135,13 +223,7 @@ fn Ifd::scalar(
   if !self.entries.contains(tag) && default is Some(value) {
     return value
   }
-  // HDRMerge stores a nonnegative NewSubfileType as SLONG in some
-  // compressed IFDs. Keep the unsigned range check in ints().
-  if tag == 254 {
-    self.ints(tag, 1, types=[3, 4, 9])[0]
-  } else {
-    self.ints(tag, 1)[0]
-  }
+  self.ints(tag, 1)[0]
 }
 
 ///|
@@ -194,21 +276,12 @@ fn Ifd::text(self : Ifd, tag : Int32) -> String raise DngError {
 // can otherwise turn a ColorMatrix (or any other field) into sensor data.
 // Ignore unknown types here. Reads of the fields we use have stricter checks.
 fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
-  ranges.push((self.offset, self.offset + 6 + 12 * self.entries.length()))
+  ranges.push((self.offset, self.end))
+  let inline = if self.big { 8 } else { 4 }
   for _, at in self.entries {
-    let size = match self.file.short(at + 2) {
-      1 | 2 | 6 | 7 => 1
-      3 | 8 => 2
-      4 | 9 | 11 | 13 => 4
-      5 | 10 | 12 => 8
-      _ => continue
-    }
-    let count = self.file.word(at + 4)
-    let start = self.file.word(at + 8)
-    if count > 4 / size &&
-      start >= 8 &&
-      count <= (self.file.data.length() - start) / size {
-      ranges.push((start, start + count * size))
+    let kind = self.file.short(at + 2)
+    if self.payload(at, kind) is Some((_, start, bytes)) && bytes > inline {
+      ranges.push((start, start + bytes))
     }
   }
 }
@@ -220,11 +293,12 @@ fn Ifd::reserve_preview(
   self : Ifd,
   ranges : Array[(Int32, Int32)],
 ) -> Unit raise DngError {
+  let header = if self.big { 16 } else { 8 }
   for (a, b) in [(273, 279), (324, 325), (513, 514)] {
     if !self.entries.contains(a) || !self.entries.contains(b) {
       continue
     }
-    let (_, n, _) = self.field(a, [3, 4])
+    let (_, n, _) = self.field(a, self.int_types(a))
     guard n <= 1_000_000 - ranges.length() else {
       raise Unsupported("too many preview blocks")
     }
@@ -232,7 +306,7 @@ fn Ifd::reserve_preview(
     let counts = self.ints(b, n)
     for i, pos in offsets {
       let size = counts[i]
-      if pos >= 8 && size > 0 && pos <= self.file.data.length() - size {
+      if pos >= header && size > 0 && pos <= self.file.data.length() - size {
         ranges.push((pos, pos + size))
       }
     }
@@ -250,21 +324,30 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
     _ => raise Invalid("invalid TIFF byte order")
   }
   let file = { data, le, }
-  match file.short(2) {
-    42 => ()
-    43 => raise Unsupported("BigTIFF")
+  let big = match file.short(2) {
+    42 => false
+    43 => {
+      guard data.length() >= 16 else {
+        raise Invalid("truncated BigTIFF header")
+      }
+      guard file.short(4) == 8 && file.short(6) == 0 else {
+        raise Invalid("invalid BigTIFF offset size or reserved field")
+      }
+      true
+    }
     _ => raise Invalid("invalid TIFF magic")
   }
-  let root = file.directory(file.word(4))
+  let first = file.index(if big { 8 } else { 4 }, big)
+  let root = file.directory(first, big)
   guard root.entries.contains(50706) else {
     raise Invalid("missing DNGVersion")
   }
-  let tables = []
+  let tables = [(0, if big { 16 } else { 8 })]
   let queue = [root.offset]
   let mut best = root
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
-    let dir = if i == 0 { root } else { file.directory(queue[i]) }
+    let dir = if i == 0 { root } else { file.directory(queue[i], big) }
     dir.reserve_metadata(tables)
     let photo = if dir.scalar(254, default=0) == 0 {
       dir.scalar(262, default=0)
@@ -286,11 +369,12 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
       dir.reserve_preview(tables)
     }
     let children = [dir.next]
-    if dir.entries.contains(330) {
-      let (_, n, pos) = dir.field(330, [4, 13])
+    if dir.entries.get(330) is Some(at) {
+      let n = dir.entry_count(at)
       guard n <= 64 else { raise Unsupported("too many SubIFDs") }
-      for j in 0..<n {
-        children.push(file.word(pos + j * 4))
+      let types = if big { [4, 13, 16, 18] } else { [4, 13] }
+      for ptr in dir.ints(330, n.to_int(), types~) {
+        children.push(ptr)
       }
     }
     for ptr in children {
