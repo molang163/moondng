@@ -29,9 +29,9 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 | PDF | 0.3.0 | Planned / 后续 |
 | --- | --- | --- |
-| 13 | Byte-based input, Classic TIFF II/MM, IFD links, SubIFD trees, strips and tiles · 按内容读取，支持大小端、目录树、条带和分块 | **5** · Full TIFF/EP handling for DNG, including .TIF in the browser picker · 补齐 DNG 涉及的 TIFF/EP 规则和网页选取 .TIF |
-| 13–14 | Preserve masked borders on raw export, use the active area for rendering, repair selected defects · 原值保留遮光边，显影使用有效区，可修复部分坏点 | **5** · Mask rectangles and remaining defect cases · 遮光区域及其余坏点处理 |
-| 14 | Selected TIFF/EP and camera fields in IFD0 · 首目录中的部分相机信息 | **5** · Remaining TIFF/EP, Exif IFD, IPTC, XMP, private tags, private IFDs and MakerNote handling · 其余元数据及私有数据 |
+| 13 | Byte-based input, Classic TIFF II/MM, IFD links, SubIFD trees, strips and tiles · 按内容读取，支持大小端、目录树、条带和分块 | **main** · Accept DNG in .TIF/.TIFF files in the browser too · 网页也可选用 TIF/TIFF 后缀的 DNG |
+| 13–14 | Preserve masked borders on raw export, use the active area for rendering, repair selected defects · 原值保留遮光边，显影使用有效区，可修复部分坏点 | **main** · Validate MaskedAreas and apply OpcodeList1 bad-pixel repairs · 校验遮光矩形，按第一张指令表修补坏点 |
+| 14 | Selected TIFF/EP and camera fields in IFD0 · 首目录中的部分相机信息 | **main** · [Exif, TIFF/EP, GPS, IPTC, XMP bytes, private IFDs and opaque MakerNotes](metadata.md) · 拍摄信息、数据包和私有目录，厂商备注按原文提取 |
 | 14–15 | Primary and extra profiles, all opcode types · 主配置、附加配置和全部指令 | **main** · Named selection and chapter 7 operations · 按名称选取配置，第 7 章校正指令 |
 | 16 | — | **main** · Finite FP16/24/32, unassociated alpha and proxy dimensions · 有限浮点、非预乘透明度和代理图原始尺寸 |
 | 16–18 | Auxiliary IFDs are skipped during main-image selection · 选主图时跳过附加图像 | **main** · [Preview selection, depth, enhanced RAW, semantics and alignment](auxiliary-images.md) · 选择预览、读取深度和增强图、对齐并合成蒙版 |
@@ -82,7 +82,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | PDF | Tags / 标签 | Status and limits / 阶段与范围 |
 | --- | --- | --- |
 | 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · Version 1.x, minimum reader version ≤ 1.7.1.0 and ≤ file version · 检查声明的最低读取版本。**5** · Feature-specific validation · 按功能核对版本 |
-| 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**5** · Required ID and localized names · 必填机型标识及本地化名称 |
+| 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**main** · Report both names · 提供两种机型名称。**5** · Required ID / 必填机型标识 |
 | 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**main** · Pattern up to 64 × 64, 2–7 distinct colors, layouts 1–9 · 最大 64 × 64 周期，2–7 色和全部九种布局 |
 | 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern, per-plane white · 共用查表，黑电平最大 2×2，白电平分通道。**main** · Unsigned 32-bit ranges and default float white of 1 · 无符号 32 位及浮点默认白电平。**main** · Up to 1,000,000 entries across all planes · 各平面共最多 100 万项 |
 | 28–29 | `BlackLevelDeltaH`, `BlackLevelDeltaV` | **main** · Signed per-column and per-row corrections relative to ActiveArea · 以有效区为准的有符号行列差量 |
@@ -91,10 +91,10 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 31–34 | `CalibrationIlluminant1`, `CalibrationIlluminant2`, `ColorMatrix1`, `ColorMatrix2`, `CameraCalibration1`, `CameraCalibration2` | **0.3.0** · One or two RGB calibrations, 3×3 matrices · 一至两组 RGB 标定。**main** · Multichannel matrices · 多通道矩阵。**main** · Custom illuminants · 自定光源 |
 | 34–35 | `ReductionMatrix1`, `ReductionMatrix2` | **main** · Explicit 3 × N reduction for N > 3 when no forward matrix is used · 无前向矩阵时按指定矩阵降维 |
 | 35–36 | `AnalogBalance`, `AsShotNeutral`, `AsShotWhiteXY`, `BaselineExposure` | **0.3.0** · RGB analog balance, neutral or xy white, exposure in EV · 模拟平衡、拍摄白平衡、基准曝光。**main** · N-channel balance and neutral · 多通道平衡和中性向量 |
-| 37–40 | `BaselineNoise`, `BaselineSharpness`, `BayerGreenSplit`, `LinearResponseLimit`, `ChromaBlurRadius`, `AntiAliasStrength`, `ShadowScale` | **5** · Sensor and rendering hints · 噪声、锐化、绿色差异、线性范围、色度、抗锯齿与阴影提示 |
-| 39–42 | `CameraSerialNumber`, `LensInfo`, `DNGPrivateData`, `MakerNoteSafety`, `RawDataUniqueID` | **5** · Equipment, private payload handling and raw identity · 设备信息、私有数据处理和原片标识 |
-| 42–43 | `OriginalRawFileName`, `OriginalRawFileData` | **5** · Recover embedded originals and companion data · 提取内嵌原文件及附属数据 |
-| 44 | `ActiveArea`, `MaskedAreas` | **0.3.0** · The former defines the active sensor rectangle · 前者确定有效区。**5** · Read the separate masked rectangles · 读取后者指定的遮光矩形 |
+| 37–40 | `BaselineNoise`, `BaselineSharpness`, `BayerGreenSplit`, `LinearResponseLimit`, `ChromaBlurRadius`, `AntiAliasStrength`, `ShadowScale` | **main** · Sensor and rendering hints · 噪声、锐化、绿色差异、线性范围、色度、抗锯齿与阴影提示 |
+| 39–42 | `CameraSerialNumber`, `LensInfo`, `DNGPrivateData`, `MakerNoteSafety`, `RawDataUniqueID` | **main** · Equipment, private payload handling and raw identity · 设备信息、私有数据处理和原片标识 |
+| 42–43 | `OriginalRawFileName`, `OriginalRawFileData` | **main** · Recover embedded originals and companion data · 提取内嵌原文件及附属数据 |
+| 44 | `ActiveArea`, `MaskedAreas` | **0.3.0** · The former defines the active sensor rectangle · 前者确定有效区。**main** · Read the separate masked rectangles · 读取后者指定的遮光矩形 |
 | 45–46 | `AsShotICCProfile`, `AsShotPreProfileMatrix`, `CurrentICCProfile`, `CurrentPreProfileMatrix` | **main** · Embedded ICC v2/v4 matrix, gray or A2B0 with optional pre-matrix · 内嵌 ICC 矩阵、灰度或查表路径及前置矩阵 |
 
 ### 1.2–1.4
@@ -104,17 +104,17 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 47 | `ColorimetricReference` | **main** · Scene, output and HDR-capable output. Skip scene tone mapping for both output modes · 区分场景和两种输出参考，后两者跳过场景色调映射 |
 | 47–48 | `CameraCalibrationSignature`, `ProfileCalibrationSignature` | **0.3.0** · Use camera calibration on signature match, else identity · 签名不匹配时改用单位矩阵 |
 | 48–49 | `ExtraCameraProfiles`, `AsShotProfileName`, `ProfileName` | **main** · CR directories, as-shot name, explicit name or index · 附加配置目录、拍摄时名称和手动选择 |
-| 49, 59–61 | `NoiseReductionApplied`, `NoiseProfile` | **5** · Prior denoising and noise models · 既有降噪程度和噪声模型 |
+| 49, 59–61 | `NoiseReductionApplied`, `NoiseProfile` | **main** · Prior denoising and noise models · 既有降噪程度和噪声模型 |
 | 49–50, 64 | `ProfileHueSatMapDims`, `ProfileHueSatMapData1`, `ProfileHueSatMapData2`, `ProfileHueSatMapEncoding` | **0.3.0** · One or two SDR tables, linear or sRGB value encoding · 一至两张 SDR 表，支持线性或 sRGB 明度编码。**main** · HDR and three-table use · HDR 和三表处理 |
 | 51–52 | `ProfileToneCurve`, `ProfileEmbedPolicy`, `ProfileCopyright` | **main** · Natural cubic spline and metadata. No profile export · 自然三次样条与嵌入策略、版权信息，不单独导出配置 |
 | 52–53 | `ForwardMatrix1`, `ForwardMatrix2` | **0.3.0** · White-balanced RGB to D50 XYZ · 白平衡后的 RGB 转 D50 XYZ。**main** · N-channel forward transform · 多通道前向变换 |
 | 53–55 | `PreviewApplicationName`, `PreviewApplicationVersion`, `PreviewSettingsName`, `PreviewSettingsDigest`, `PreviewColorSpace`, `PreviewDateTime` | **main** · Embedded preview metadata, settings and color · 内嵌预览的生成信息、设置和色域 |
-| 55, 66 | `RawImageDigest`, `OriginalRawFileDigest`, `NewRawImageDigest` | **5** · Validate stored image and original-file digests · 校验图像及内嵌原文件摘要 |
+| 55, 66 | `RawImageDigest`, `OriginalRawFileDigest`, `NewRawImageDigest` | **main** · Validate stored image and original-file digests · 校验图像及内嵌原文件摘要 |
 | 56 | `SubTileBlockSize` | **main** · Restore local blocks including partial edges before interleaving · 重排子块及边缘余块，再还原行列 |
 | 56 | `RowInterleaveFactor` | **main** · Restore rows across strips and tiles for 1, 7, 8, 34892 and 52546 · 全部已支持的压缩方式都按整图还原交错行 |
 | 56–57, 63 | `ProfileLookTableDims`, `ProfileLookTableData`, `ProfileLookTableEncoding` | **main** · Optional look before the tone curve (linear or sRGB V) · 曲线前使用可选的风格表，支持两种明度编码 |
 | 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**main** · All three lists, see chapter 7 for placement and limits · 三张表的适用位置和限制见第 7 章 |
-| 62 | `DefaultUserCrop`, `DefaultBlackRender` | **5** · User crop · 用户裁剪。**main** · Validate and report the black rendering hint · 检查并提供黑色渲染提示 |
+| 62 | `DefaultUserCrop`, `DefaultBlackRender` | **main** · Apply the user crop before orientation and report the black rendering hint · 在方向校正前应用用户裁剪，提供黑色渲染提示 |
 | 63 | `BaselineExposureOffset` | **0.3.0** · Add the profile offset to the exposure baseline · 将配置偏移加入基准曝光 |
 | 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **main** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
 
@@ -128,12 +128,12 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 81–83 | `CalibrationIlluminant3`, `ColorMatrix3`, `CameraCalibration3`, `ReductionMatrix3`, `ProfileHueSatMapData3`, `ForwardMatrix3` | **main** · Third calibration and shared weights for matrices and hue maps · 第三组标定，矩阵和色相表共用权重 |
 | 83–85 | `IlluminantData1`, `IlluminantData2`, `IlluminantData3` | **main** · Custom xy or spectral data, CIE 1931 observer · xy 或光谱自定光源，采用 CIE 1931 标准观察者 |
 | 86–88 | `ProfileGainTableMap2` | **main** · Byte, short, half or float gain values, range and gamma · 四种增益格式、值域和伽马 |
-| 88–93 | `ImageSequenceInfo`, `ImageStats` | **5** · Sequence identity, frame order, weighted and per-plane statistics · 序列标识、帧顺序、加权和分通道统计 |
+| 88–93 | `ImageSequenceInfo`, `ImageStats` | **main** · Sequence identity, frame order, weighted and per-plane statistics · 序列标识、帧顺序、加权和分通道统计 |
 | 94–96 | `ProfileDynamicRange`, `ProfileGroupName` | **main** · HDR transfer, output hint and group. Preserve overrange in float PFM · HDR 编解码、输出提示和分组，浮点 PFM 保留超范围结果 |
 | 97 | `ColumnInterleaveFactor` | **main** · Restore columns across strips and tiles for 1, 7, 8, 34892 and 52546 · 全部已支持的压缩方式都按整图还原交错列 |
 | 97–98 | `JXLDistance`, `JXLEffort`, `JXLDecodeSpeed` | **main** · Optional JPEG XL encoding parameters. Distance 0 indicates lossless, a positive value indicates lossy · 可选编码参数，距离为 0 表示无损，正值表示有损 |
 
-[Metadata / 元数据](../metadata.mbt) · [Profile gain / 局部增益](../profile_gain.mbt) · [Hue and saturation / 色相饱和度](../huesat.mbt)
+[Metadata guide / 元数据用法](metadata.md) · [Metadata / 元数据](../metadata.mbt) · [Profile gain / 局部增益](../profile_gain.mbt) · [Hue and saturation / 色相饱和度](../huesat.mbt)
 
 ## 5 · Stored samples to linear values · 从原始码值到线性值
 

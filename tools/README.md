@@ -82,6 +82,27 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
 
+## Metadata and recovery on main
+
+Start with the four release builds, Python environment and CC0 cache above. The default set uses eleven images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
+
+```sh
+"$py" tools/verify_metadata.py --cache "$cache" --cli "$cli"
+out=$(mktemp -d)
+"$py" tools/verify_digests.py --cli "$cli" --output "$out/metadata"
+"$py" tools/verify_user_crop.py --cache "$cache" --cli "$cli"
+node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
+  "$cache/2649.dng" "$cache/1033.dng" "$out/metadata"/classic-*.dng "$out/metadata"/big-*.dng
+```
+
+```sh
+# Optional full survey, including the JPEG XL and storage fixtures
+"$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only --all
+"$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" --all
+```
+
+[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
+
 ## Auxiliary images on main
 
 Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [11 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejections #1110 and #7317.

@@ -6,7 +6,7 @@
 
 **Develop DNG photographs in pure MoonBit, including Bayer, X-Trans, monochrome and multichannel LinearRaw.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图), [embedded profiles](docs/camera-profiles.md) and [auxiliary images](docs/auxiliary-images.md). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图), [embedded profiles](docs/camera-profiles.md), [auxiliary images](docs/auxiliary-images.md) and [metadata recovery](docs/metadata.md). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -138,11 +138,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), [auxiliary images](https://github.com/molang163/moondng/issues/39), then metadata and version checks |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), [auxiliary images](https://github.com/molang163/moondng/issues/39), [metadata](https://github.com/molang163/moondng/issues/41), then version and required-tag checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
 ### Additional support on main
+
+- [Inspect metadata, recover embedded files and verify digests](docs/metadata.md). Try `tags`, `tag`, `original` and `verify`. The darkroom can also extract attachments and verify the current file locally. Review JSON and attachments for location and equipment IDs before sharing.
+- Rendering follows `DefaultUserCrop` before orientation. `info` reports exposure, lens, noise models, masked rectangles, image statistics and sequence order. Sensor exports retain the full frame.
 
 - Select [embedded camera profiles](docs/camera-profiles.md) without decoding the sensor again. Try the three calibrations in Pixel 8 Pro #7751 or the three separate profiles in Lumia 930 #2916. Includes custom illuminants, profile gain v2, HDR profile math, masked color tables and selected ICC v2/v4 transforms. [Tested scope](docs/verification.md#相机配置与颜色)
 - Process the [14 DNG opcodes](docs/dng-coverage.md#7--opcode-processing--校正指令) in file order. This includes tangential and fisheye warps, repeated Bayer repairs, trims, curves and per-row or per-column adjustments. `info` and `Metadata.opcode_lists` show the default and required-only choices. `RawImage::sensor_bounds` reports the surviving sensor region. RAW exports retain the original dimensions.
