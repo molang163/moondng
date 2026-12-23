@@ -110,3 +110,101 @@ test "LinearRaw rejects mixed depths, planar formats, short strips and inconsist
     let _ = container_error(linear_fixture(extra~))
   }
 }
+
+///|
+fn polynomial_payload(
+  coeffs : Array[Double],
+  region~ : Array[Int32] = [0, 0, 2, 3, 0, 3, 1, 1],
+) -> Bytes {
+  let buf = @buffer.Buffer()
+  for v in region {
+    buf.write_int_be(v)
+  }
+  buf.write_int_be(coeffs.length() - 1)
+  for c in coeffs {
+    buf.write_double_be(c)
+  }
+  buf.to_bytes()
+}
+
+///|
+test "MapPolynomial uses active coordinates and normalized values before white balance" {
+  let payload = polynomial_payload([0.125, 0.0, 0.5], region=[
+    0, 1, 2, 3, 0, 2, 1, 2,
+  ])
+  for optional in [true, false] {
+    let code = one_opcode(8, payload, optional~)
+    let raw = decode(linear_fixture(be=optional, extra={ 51009: (7, code) }))
+    let gains = [2.0, 1.0, 3.0]
+    let src = LinearSource::new(raw, gains, true)
+    assert_eq(src.pixel(1, 0), (0.5, 0.15625, 3.0))
+    assert_eq(src.pixel(2, 0), (2.0, 0.0, 1.5))
+    assert_eq(raw.meta.lens_required, !optional)
+    assert_eq(raw.meta.lens_optional, optional)
+    assert_eq(raw.meta.gain_map_count, 0)
+    assert_eq(raw.meta.polynomial_count, 1)
+    assert_eq(
+      LinearSource::new(raw, gains, false).pixel(1, 0),
+      if optional {
+        (1.0, 0.25, 3.0)
+      } else {
+        (0.5, 0.15625, 3.0)
+      },
+    )
+    assert_eq(raw.samples[3], 54)
+    assert_eq(raw.to_le_bytes(linearized=true), raw.to_le_bytes())
+  }
+}
+
+///|
+test "OpcodeList2 keeps the order of maps and curves and clips each result" {
+  let curve = one_opcode(8, polynomial_payload([-0.25, 1.0]))
+  let buf = @buffer.Buffer()
+  for v in [0, 0, 2, 3, 0, 3, 1, 1, 1, 1] {
+    buf.write_int_be(v)
+  }
+  for v in [1.0, 1.0, 0.0, 0.0] {
+    buf.write_double_be(v)
+  }
+  buf.write_int_be(1)
+  buf.write_float_be(2.0F)
+  let gain = one_opcode(9, buf.to_bytes())
+  for first in [true, false] {
+    let (a, b) = if first { (curve, gain) } else { (gain, curve) }
+    let list = a.copy()
+    list[3] = 2
+    for i in 4..<b.length() {
+      list.push(b[i])
+    }
+    let raw = decode(linear_fixture(extra={ 51009: (7, list) }))
+    let src = LinearSource::new(raw, [1.0, 1.0, 1.0], false)
+    assert_eq(
+      src.pixel(1, 0),
+      if first {
+        (0.5, 0.0, 1.0)
+      } else {
+        (0.75, 0.25, 0.75)
+      },
+    )
+  }
+}
+
+///|
+test "MapPolynomial rejects invalid degree, size, planes, pitch and non-finite coefficients" {
+  for
+    payload in [
+      b"",
+      polynomial_payload(Array::make(10, 1.0)),
+      polynomial_payload([1.0]) + b"\x00",
+      polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 3, 1, 1]),
+      polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 1, 0, 1]),
+      polynomial_payload([0.0 / 0.0]),
+    ] {
+    assert_true(
+      container_error(
+        linear_fixture(extra={ 51009: (7, one_opcode(8, payload)) }),
+      )
+      is Invalid(_),
+    )
+  }
+}

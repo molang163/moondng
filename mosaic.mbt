@@ -17,8 +17,8 @@ pub struct Mosaic {
 /// Subtract the site-specific black level and normalize in double precision.
 /// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
 /// has one plane, so all four sites use WhiteLevel minus the maximum black.
-/// Apply OpcodeList2 GainMaps after clipping and before any white balance
-/// gains. Setting lens=false skips optional repairs and maps.
+/// Apply OpcodeList2 curves and gain maps after clipping and before white
+/// balance. Setting lens=false skips optional repairs, curves and maps.
 pub fn RawImage::linearize(
   self : RawImage,
   lens~ : Bool = true,
@@ -55,8 +55,8 @@ pub fn RawImage::linearize(
   }
   let table = self.table
   let last = table.length() - 1
-  let maps = self.lens.maps
-  let correct = maps.any(m => m.required || lens)
+  let ops = self.lens.linear
+  let correct = ops.any(op => op.required() || lens)
   let values = FixedArray::make(width * height, 0.0)
   for y in 0..<height {
     let source = (y + area.y) * meta.width + area.x
@@ -101,9 +101,21 @@ pub fn RawImage::linearize(
     }
   }
   if correct {
-    for map in maps {
-      if map.required || lens {
-        map.apply(values, width, height)
+    for op in ops {
+      if !lens && !op.required() {
+        continue
+      }
+      match op {
+        Spatial(map) => map.apply(values, width, height)
+        Curve(p) => {
+          let a = p.area
+          for y = a.top; y < a.bottom.min(height); y = y + a.row_pitch {
+            for x = a.left; x < a.right.min(width); x = x + a.col_pitch {
+              let i = y * width + x
+              values[i] = p.eval(values[i])
+            }
+          }
+        }
       }
     }
     if gains != [1.0, 1.0, 1.0] {
