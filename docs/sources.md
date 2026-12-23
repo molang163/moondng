@@ -39,6 +39,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   Tint units and the bounds of the editable white are choices in moondng.
   [ICC ROMM RGB](https://registry.color.org/rgb-registry/files/ROMMRGB.pdf)
   documents the D50 RGB space used for profile hue/saturation maps.
+- The [ICC v2 specifications](https://www.color.org/v2spec/) and [ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) define device-to-PCS transforms. The [test tool](../tools/verify_icc.py) calls the system [Little CMS 2](https://github.com/mm2/Little-CMS) library (MIT) for an independent comparison. No Little CMS code or profile is shipped. The custom illuminant and three-light checks also use measurements from a separately installed Adobe DNG SDK tool. See [profile details](camera-profiles.md).
 - [W3C PNG specification](https://www.w3.org/TR/png-3/) for chunk framing,
   CRC and scanline filtering. [CSS Color 4](https://www.w3.org/TR/css-color-4/)
   describes sRGB primaries, transfer functions and chromatic adaptation.
@@ -61,7 +62,7 @@ The synthetic fixtures are original test code. The two-reading fixture follows t
 [documented SuperCCD pattern](https://www.barrypearson.co.uk/articles/dng/specification.htm).
 The [four-color layout examples](https://www.barrypearson.co.uk/articles/dng/innovation.htm)
 provide context for interpreting the filter tags. No photographs or code from
-these pages are included. The 67 files in `samples.tsv`, including one
+these pages are included. The 69 files in `samples.tsv`, including one
 expected rejection, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these
