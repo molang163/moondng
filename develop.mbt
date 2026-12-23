@@ -97,13 +97,25 @@ pub(all) enum Tone {
 }
 
 ///|
-/// Interleaved RGB in display order. For 16-bit output the high byte comes
+/// Background for a selected transparency or semantic mask. Transparent
+/// preserves unassociated RGB and a separate alpha plane for PNG export.
+#derive(Eq, Debug)
+pub(all) enum MaskBackground {
+  Transparent
+  Black
+  White
+}
+
+///|
+/// Interleaved RGB in display order. Alpha, if present, uses the same bit depth.
+/// PPM carries only the color planes. For 16-bit output the high byte comes
 /// first, matching the PNG and PPM file formats.
 pub struct Image {
   width : Int32
   height : Int32
   bits : Int32
   pixels : Bytes
+  alpha : Bytes?
   stage : Stage
   tone : Tone
   preview : EditPreview?
@@ -551,6 +563,8 @@ pub fn RawImage::develop(
   sample~ : Int32 = 0,
   best_quality~ : Bool = false,
   preview_edge~ : Int32 = 0,
+  mask? : AuxiliaryImage,
+  background~ : MaskBackground = Transparent,
 ) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
@@ -576,6 +590,8 @@ pub fn RawImage::develop(
     tone~,
     bits~,
     preview_edge~,
+    mask?,
+    background~,
   )
   {
     width: result.width,
@@ -584,6 +600,7 @@ pub fn RawImage::develop(
     pixels: result.pixels,
     stage,
     tone: result.tone,
+    alpha: result.alpha,
     preview: result.preview,
   }
 }
@@ -651,6 +668,7 @@ priv struct Rendered {
   width : Int32
   height : Int32
   pixels : Bytes
+  alpha : Bytes?
   tone : Tone
   preview : EditPreview?
 }
@@ -694,6 +712,8 @@ fn RawImage::render(
   sample~ : Int32,
   best_quality~ : Bool,
   preview_edge~ : Int32,
+  mask? : AuxiliaryImage,
+  background~ : MaskBackground = Transparent,
 ) -> Rendered raise DngError {
   let meta = self.meta
   guard sample == 0 ||
@@ -728,6 +748,11 @@ fn RawImage::render(
     raise InvalidOption("a camera look requires the sRGB stage")
   }
   let icc = self.icc.select(icc)
+  let masks = if look || preview_edge != 0 {
+    self.masks.map(m => m.for_output(meta, plan, stage == Sensor, sample))
+  } else {
+    self.masks
+  }
   let output = OutputTransform::new(
     meta.camera,
     stage,
@@ -740,7 +765,7 @@ fn RawImage::render(
     tint,
     icc~,
     output_referred=meta.colorimetric_reference != 0,
-    look=if look { self.chosen().prepare_look(self.masks) } else { None },
+    look=if look { self.chosen().prepare_look(masks) } else { None },
     maps=if hue_sat { self.chosen().hue_sat } else { None },
     profile_gain=if profile_gain { self.chosen().gain } else { None },
   )
@@ -752,6 +777,28 @@ fn RawImage::render(
     x: g.x + plan.bounds.x.to_double(),
     y: g.y + plan.bounds.y.to_double(),
   }
+  guard mask is Some(_) || background == Transparent else {
+    raise InvalidOption("a background requires a mask")
+  }
+  guard mask is None || preview_edge == 0 else {
+    raise InvalidOption("a masked render requires full resolution")
+  }
+  let (opacity, selection) = match mask {
+    None => (None, None)
+    Some(layer) =>
+      match layer.info.role {
+        Transparency | ReducedTransparency =>
+          (Some(Opacity::new(layer, meta, plan, stage == Sensor, sample)), None)
+        Semantic =>
+          (
+            None,
+            Some(
+              layer.plane(meta).for_output(meta, plan, stage == Sensor, sample),
+            ),
+          )
+        _ => raise InvalidOption("expected a transparency or semantic mask")
+      }
+  }
   let preview = if preview_edge == 0 {
     None
   } else {
@@ -762,6 +809,7 @@ fn RawImage::render(
         orientation.unwrap_or(meta.orientation),
         preview_edge,
         profile_geometry,
+        masks,
       ),
     )
   }
@@ -860,40 +908,80 @@ fn RawImage::render(
     gains,
   }
   let values = FixedArray::make(meta.color_planes.max(3), 0.0)
-  let scale = ScaleRows::new(meta, geometry)
+  let alpha = if mask is Some(_) && background == Transparent {
+    Some(FixedArray::make(crop.width * crop.height * (bits / 8), b'\x00'))
+  } else {
+    None
+  }
+  let scale = ScaleRows::new(meta, geometry, opacity is Some(_))
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
   for y in 0..<crop.height {
     if scale is Some(s) {
-      s.prepare(frame, y)
+      s.prepare(frame, y, opacity)
     } else {
       frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
     for x in 0..<crop.width {
+      let u = profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x
+      let v = profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y
+      let mut a = 1.0
       if scale is Some(s) {
-        for c in 0..<values.length() {
-          values[c] = s.values[x * s.channels + c]
+        let base = x * s.channels
+        if opacity is Some(_) {
+          a = s.values[base + s.channels - 1]
+          for c in 0..<values.length() {
+            values[c] = if a > 0.0 { s.values[base + c] / a } else { 0.0 }
+          }
+        } else {
+          for c in 0..<values.length() {
+            values[c] = s.values[base + c]
+          }
         }
       } else {
         frame.read(start_x + x, start_y + y, values, 0)
+        if opacity is Some(layer) {
+          a = layer.at(start_x + x, start_y + y)
+        }
+      }
+      if selection is Some(plane) {
+        a = plane.weight(u, v)
       }
       if preview is Some(p) {
         p.add(x, y, values)
       }
       let (r, g, b) = output.project(values)
-      let (r, g, b) = output.apply(
-        profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x,
-        profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y,
-        r,
-        g,
-        b,
-      )
+      let (r, g, b) = output.apply(u, v, r, g, b)
       let i = (row + x * layout.step_x) * stride
       if bits == 32 {
         store_float(pixels, i, r)
         store_float(pixels, i + 4, g)
         store_float(pixels, i + 8, b)
+        continue
+      }
+      if alpha is Some(plane) {
+        let code = quantize(a, true, max_code)
+        let offset = i / 3
+        if bits == 8 {
+          plane[offset] = code.to_byte()
+        } else {
+          plane[offset] = (code >> 8).to_byte()
+          plane[offset + 1] = code.to_byte()
+        }
+      } else if background != Transparent {
+        // Composite in linear light, before the sRGB transfer function.
+        let bg = if background == White { 1.0 - a } else { 0.0 }
+        store_rgb(
+          pixels,
+          i,
+          bits,
+          linear,
+          max_code,
+          r.clamp(min=0.0, max=1.0) * a + bg,
+          g.clamp(min=0.0, max=1.0) * a + bg,
+          b.clamp(min=0.0, max=1.0) * a + bg,
+        )
         continue
       }
       store_rgb(pixels, i, bits, linear, max_code, r, g, b)
@@ -904,6 +992,7 @@ fn RawImage::render(
     height: layout.height,
     pixels: Bytes::from_array(pixels[:]),
     tone: output.tone,
+    alpha: alpha.map(a => Bytes::from_array(a[:])),
     preview,
   }
 }

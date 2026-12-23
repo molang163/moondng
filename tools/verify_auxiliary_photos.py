@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Check every auxiliary image in cached CC0 DNGs against independent decoders.
+
+Prepare the caches with verify_raw.py and verify_jxl.py --fetch-only.
+Run: python3 tools/verify_auxiliary_photos.py --cli ./moondng --cache /tmp/dngs
+Use --jxl-cache DIR if JPEG XL samples are stored separately.
+"""
+import argparse
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import imagecodecs
+import numpy as np
+from PIL import Image, ImageCms
+import tifffile
+
+from render_reference import numbers
+from verify_jxl import SAMPLES as JXL_SAMPLES
+from verify_raw import read_samples, sample_file
+from verify_render import read_ppm16
+from verify_rgb_tables import resample
+
+
+# NewSubfileType values present in these photographs.
+ROLES = {1: "preview", 65537: "alternative", 16: "enhanced", 65540: "semantic"}
+
+
+def layers(pages):
+    for page in pages:
+        if page.subfiletype in ROLES:
+            yield page
+        if page.pages:
+            yield from layers(page.pages)
+
+
+def check_info(info, pages):
+    actual = info.get("auxiliary", [])
+    if not pages:
+        raise ValueError("no auxiliary images in this sample")
+    if len(actual) != len(pages):
+        raise ValueError(f"expected {len(pages)} auxiliary IFDs, got {len(actual)}")
+    for i, (page, item) in enumerate(zip(pages, actual)):
+        expected = dict(index=i, role=ROLES[page.subfiletype], ifd_offset=page.offset,
+                        width=page.imagewidth, height=page.imagelength,
+                        compression=page.compression, photometric=page.photometric,
+                        samples_per_pixel=page.samplesperpixel, subfile_type=page.subfiletype)
+        if page.subfiletype == 65540:
+            expected["semantic_name"] = page.tags.valueof(52526)
+        if page.subfiletype == 16:
+            expected["enhance_params"] = page.tags.valueof(51182)
+        for name, value in expected.items():
+            if item.get(name) != value:
+                raise ValueError(f"layer {i} {name}: expected {value}, got {item.get(name)}")
+    # Prefer the largest rendered primary, even when a reduced RAW is larger (#7023).
+    rendered = [i for i, p in enumerate(pages) if p.subfiletype == 1 and p.photometric in (2, 6)]
+    best = max(rendered, key=lambda i: pages[i].imagewidth * pages[i].imagelength)
+    if info.get("preferred_preview") != best:
+        raise ValueError(f"expected preview {best}, got {info.get('preferred_preview')}")
+
+
+def strip(page):
+    offset, = page.dataoffsets
+    size, = page.databytecounts
+    file = page.parent.filehandle
+    file.seek(offset)
+    return file.read(size)
+
+
+def decode(page):
+    if page.compression in (7, 34892):
+        with Image.open(BytesIO(strip(page))) as image:
+            return np.asarray(image)
+    if page.tags.valueof(258) == (8, 0, 8):
+        # LG #1043 stores a single packed RGB8 strip despite the zero green width.
+        return np.frombuffer(strip(page), dtype="u1").reshape(page.imagelength, page.imagewidth, 3)
+    return page.asarray(maxworkers=1)
+
+
+def compare(label, actual, expected, limit=0, *, lut=None):
+    if actual.shape != expected.shape:
+        raise ValueError(f"{label}: expected {expected.shape}, got {actual.shape}")
+    peak = changed = 0
+    for row in range(0, len(actual), 64):
+        rows = slice(row, row + 64)
+        block = expected[rows] if lut is None else lut[expected[rows]]
+        delta = np.abs(np.subtract(actual[rows], block, dtype=np.int32))
+        peak = max(peak, int(delta.max()))
+        changed += np.count_nonzero(delta)
+    print(f"  {label}: {actual.size:,} values, changed={changed}, max_abs={peak}", flush=True)
+    if peak > limit:
+        raise ValueError(f"{label}: error {peak} exceeds {limit}")
+
+
+def check_sky(cli, source, work, page, mask):
+    path = work / "sky.ppm"
+    subprocess.run([cli, "extract", source, "1", path, "--align", "--bits", "16"], check=True)
+    # #4264 covers the whole LinearRaw frame. Undo orientation 6 on the CLI output.
+    h, w = page.parent.pages[0].pages[0].shape[:2]
+    actual = np.rot90(read_ppm16(path, h, w))
+    expected = np.empty((h, w, 1), dtype="u2")
+    for start in range(0, h, 64):
+        stop = min(start + 64, h)
+        expected[start:stop] = resample(mask, (h, w), start, stop) * 257 + .5
+    compare("aligned sky RGB16", actual, np.broadcast_to(expected, actual.shape), 1)
+    dest = work / "cutout.png"
+    subprocess.run([cli, "develop", source, dest, "--mask", "1", "--bits", "16"], check=True)
+    rgba = imagecodecs.png_decode(dest.read_bytes())
+    if rgba.dtype != np.uint16 or rgba.shape != (w, h, 4):
+        raise ValueError("expected the full-size RGBA16 cutout")
+    compare("exported sky alpha", np.rot90(rgba[..., 3]), expected[..., 0], 1)
+
+
+def check_preview(cli, source, work, page, selector, pixels):
+    path = work / f"{selector}.ppm"
+    subprocess.run([cli, "extract", source, selector, path], check=True)
+    h, w, _ = pixels.shape
+    if source.stem == "4264":
+        h, w = w, h
+    header = f"P6\n{w} {h}\n255\n".encode()
+    with path.open("rb") as f:
+        if f.read(len(header)) != header or path.stat().st_size != len(header) + w * h * 3:
+            raise ValueError(f"{selector}: expected {w}x{h} RGB8 PPM")
+    actual = np.memmap(path, mode="r", dtype="u1", offset=len(header), shape=(h, w, 3))
+    if source.stem == "4264":
+        # Pillow assembles the Display P3 ICC profile from the JPEG APP2 markers.
+        with Image.open(BytesIO(strip(page))) as jpeg:
+            profile = ImageCms.ImageCmsProfile(BytesIO(jpeg.info["icc_profile"]))
+            rgb = ImageCms.profileToProfile(jpeg, profile, ImageCms.createProfile("sRGB"),
+                                            flags=ImageCms.Flags.NOOPTIMIZE)
+        compare("preview ICC RGB8", np.rot90(actual), np.asarray(rgb), 1)
+    else:
+        compare(f"extract {selector} RGB8", actual, pixels)
+
+
+def check_enhanced(cli, source, work, page, pixels):
+    path = work / "sensor.ppm"
+    subprocess.run([cli, "develop", source, path, "--image", "1", "--stage", "sensor",
+                    "--tone", "linear", "--bits", "16"], check=True)
+    # #7023's enhanced image already spans ActiveArea. Inherit only the main crop.
+    main = page.parent.pages[0].pages[0]
+    x, y = numbers(main.tags, "DefaultCropOrigin").astype(int)
+    w, h = numbers(main.tags, "DefaultCropSize").astype(int)
+    black = numbers(page.tags, "BlackLevel")[0]
+    white = (1 << page.bitspersample) - 1
+    normalized = np.clip((np.arange(white + 1) - black) / (white - black), 0, 1)
+    codes = (normalized * 65535 + .5).astype("u2")
+    # A one-code JPEG XL difference can span two output codes after black subtraction.
+    compare("enhanced sensor RGB16", read_ppm16(path, w, h), pixels[y:y+h, x:x+w], 2, lut=codes)
+
+
+def verify(cli, source, work):
+    with tifffile.TiffFile(source) as tif:
+        pages = list(layers(tif.pages))
+        check_info(json.loads(subprocess.check_output([cli, "info", source])), pages)
+        for i, page in enumerate(pages):
+            path = work / "layer.raw"
+            subprocess.run([cli, "extract", source, str(i), path], check=True)
+            pixels = decode(page)
+            if path.stat().st_size != 2 * pixels.size:
+                raise ValueError(f"layer {i}: expected {2 * pixels.size} raw bytes")
+            raw = np.memmap(path, mode="r", dtype="<u2", shape=pixels.shape)
+            compare(f"{i} {ROLES[page.subfiletype]} raw", raw, pixels,
+                    1 if page.compression == 52546 else 0)
+            del raw
+            path.unlink()
+            if source.stem == "4264" and i == 1:
+                check_sky(cli, source, work, page, pixels)
+            elif source.stem == "7023" and i == 1:
+                check_enhanced(cli, source, work, page, pixels)
+            elif (source.stem, i) in (("4264", 0), ("7273", 1), ("7273", 2)):
+                selector = "2" if i == 2 else "preview"
+                check_preview(cli, source, work, page, selector, pixels)
+            del pixels
+
+
+def main():
+    samples = {s["id"]: s for s in read_samples() + JXL_SAMPLES}
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--jxl-cache", type=Path, help="JPEG XL samples (default: --cache)")
+    parser.add_argument("--sample", action="append", choices=samples,
+                        help="repeat for several files with auxiliary images (default: 4264 7273 7023)")
+    args = parser.parse_args()
+    for key in args.sample or ["4264", "7273", "7023"]:
+        print(f"#{key}", flush=True)
+        sample = samples[key]
+        cache = args.jxl_cache if args.jxl_cache and sample in JXL_SAMPLES else args.cache
+        source = sample_file(sample, cache, False)
+        with tempfile.TemporaryDirectory() as folder:
+            verify(args.cli.resolve(), source, Path(folder))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"FAIL: {exc}")

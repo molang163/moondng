@@ -55,6 +55,7 @@ fn AuxiliaryImage::plane(
   let area = a.mask_sub_area
   {
     name: a.semantic_name,
+    mapping: None,
     active,
     width: a.width,
     height: a.height,
@@ -154,7 +155,7 @@ fn AuxiliaryImage::aligned_plane(
     g.bounds.layout(orientation.unwrap_or(m.orientation)) is Some(layout) else {
     raise InvalidOption("invalid alignment geometry or orientation")
   }
-  let plane = self.plane(m)
+  let plane = self.plane(m).for_output(m, plan, false, 0)
   let alpha = self.info.role is (Transparency | ReducedTransparency)
   let coverage = if alpha {
     Some(Opacity::new(self, m, plan, false, 0))
@@ -212,6 +213,7 @@ fn AuxiliaryImage::aligned_plane(
     pixels: Bytes::from_array(pixels[:]),
     stage: Sensor,
     tone: Linear,
+    alpha: None,
     preview: None,
   }
 }
@@ -302,6 +304,7 @@ pub fn AuxiliaryImage::develop(
     } else {
       Clip
     },
+    alpha: None,
     preview: None,
   }
 }

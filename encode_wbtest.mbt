@@ -6,6 +6,7 @@ test "binary PPM and truecolor PNG carry big-endian 16-bit samples" {
     bits: 16,
     stage: SRGB,
     tone: Linear,
+    alpha: None,
     preview: None,
     pixels: b"\x00\xff\x01\x00\xff\xff\x01\x03\xff\xff\x00\x00",
   }
@@ -22,6 +23,12 @@ test "binary PPM and truecolor PNG carry big-endian 16-bit samples" {
   let row = @zlib.decompress(png[start:png.length() - 16])
   assert_eq(row, b"\x01\x00\xff\x01\x00\xff\xff\x01\x04\xfe\xff\x01\x01")
   assert_true(png.has_suffix(b"IEND\xae\x42\x60\x82"))
+  let rgba = { ..img, alpha: Some(b"\x00\x80\xff\x01"), }.png()
+  assert_eq(rgba[25].to_int(), 6)
+  let row = @zlib.decompress(rgba[start:rgba.length() - 16])
+  assert_eq(
+    row, b"\x01\x00\xff\x01\x00\xff\xff\x00\x80\x01\x04\xfe\xff\x01\x01\xff\x81",
+  )
 }
 
 ///|
@@ -32,6 +39,7 @@ test "8-bit sRGB PNG names its color space" {
     bits: 8,
     stage: SRGB,
     tone: Natural,
+    alpha: None,
     preview: None,
     pixels: b"\xf0\xab\x05",
   }

@@ -251,14 +251,14 @@ pub struct DepthInfo {
 /// Convert a normalized code in [0,1] to distance in the recorded units.
 /// None means unknown. An infinite endpoint gives positive infinity at 1.
 pub fn DepthInfo::distance(self : DepthInfo, t : Double) -> Double? {
-  guard t >= 0.0 && t <= 1.0 && self.format != 0 else { return None }
+  guard t >= 0.0 && t <= 1.0 else { return None }
   if t == 0.0 {
     return self.near
   }
   if t == 1.0 {
     return if self.far_infinite { Some(@double.infinity) } else { self.far }
   }
-  guard self.near is Some(n) else { return None }
+  guard self.format != 0 && self.near is Some(n) else { return None }
   if self.far_infinite {
     return Some(n / (1.0 - t))
   }

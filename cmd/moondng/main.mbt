@@ -13,6 +13,8 @@ let help =
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm [options]
   #|
   #|  --image INDEX   Develop an enhanced image or reduced RAW instead of the main sensor
+  #|  --mask INDEX    Use a transparency or semantic mask as alpha
+  #|  --background NAME  transparent (PNG default), black or white (PNG/PPM)
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
   #|  --brightness N  Midtone adjustment, -1 to 1 (default 0)
@@ -201,6 +203,8 @@ async fn develop(
   let mut single = false
   let mut selected : String? = None
   let mut layer_index : Int32? = None
+  let mut mask_index : Int32? = None
+  let mut backdrop : @dng.MaskBackground? = None
   let mut look = false
   let mut icc : @dng.IccMode = Off
   let mut lens = true
@@ -241,6 +245,19 @@ async fn develop(
           }
           "--camera-profile" => selected = Some(value)
           "--image" => layer_index = Some(image_index(value))
+          "--mask" => mask_index = Some(image_index(value))
+          "--background" =>
+            backdrop = Some(
+              match value {
+                "transparent" => Transparent
+                "black" => Black
+                "white" => White
+                _ =>
+                  raise Usage(
+                    "expected transparent, black or white after --background",
+                  )
+              },
+            )
           "--icc" =>
             icc = match value {
               "off" => Off
@@ -326,6 +343,18 @@ async fn develop(
   guard icc == Off || selected is None else {
     raise Usage("choose either --icc or --camera-profile")
   }
+  guard mask_index is Some(_) || backdrop is None else {
+    raise Usage("--background requires --mask")
+  }
+  let background = backdrop.unwrap_or(Transparent)
+  guard mask_index is None || !pfm else {
+    raise Usage("PFM does not support masks")
+  }
+  guard mask_index is None || png || background != Transparent else {
+    raise Usage(
+      "transparent output requires PNG, or set --background black or white",
+    )
+  }
   let raw = if layer_index is Some(i) {
     guard read_layer(path, Some(i)).camera_image is Some(raw) else {
       raise Usage("--image requires a reduced RAW or enhanced image")
@@ -358,7 +387,14 @@ async fn develop(
     save(output, image.pfm())
     return
   }
+  let mask = if mask_index is Some(i) {
+    Some(read_layer(path, Some(i)))
+  } else {
+    None
+  }
   let image = raw.develop(
+    mask?,
+    background~,
     sample~,
     best_quality~,
     exposure~,

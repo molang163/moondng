@@ -178,6 +178,7 @@ pub struct Image {
   height : Int32
   bits : Int32
   pixels : Bytes
+  alpha : Bytes?
   stage : Stage
   tone : Tone
   preview : EditPreview?
@@ -205,6 +206,13 @@ pub struct Layout {
   origin : Int32
   step_x : Int32
   step_y : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MaskBackground {
+  Transparent
+  Black
+  White
 }
 
 #derive(@debug.Debug, @json.ToJson)
@@ -349,7 +357,7 @@ pub struct RawImage {
   sof3_overrange : Int32
   // private fields
 }
-pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
 pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, orientation? : Int32, sample? : Int32, best_quality? : Bool) -> FloatImage raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?

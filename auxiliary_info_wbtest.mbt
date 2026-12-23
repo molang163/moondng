@@ -66,6 +66,10 @@ test "inverse distance, zero over zero and an infinite far endpoint stay distinc
     assert_eq(d.distance(0.75), Some(2.0))
     assert_eq(d.distance(1.0), Some(@double.infinity))
     assert_eq(d.distance(-0.01), None)
+    let unspecified = { ..d, format: 0, }
+    assert_eq(unspecified.distance(0.0), Some(0.5))
+    assert_eq(unspecified.distance(0.5), None)
+    assert_eq(unspecified.distance(1.0), Some(@double.infinity))
     fields[51177] = (3, [1])
     assert_true(
       (Ok(inspect_dng(container_fixture(be~, root_extra=fields))) catch {

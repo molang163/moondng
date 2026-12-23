@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Encode binary PPM (P6), using two big-endian bytes per channel at 16 bits.
+/// Encode RGB as binary PPM (P6), using big-endian channels at 16 bits.
+/// PPM omits alpha. Select a solid background when developing to flatten.
 pub fn Image::ppm(self : Image) -> Bytes {
   let maxval = if self.bits == 8 { 255 } else { 65535 }
   let out = @buffer.Buffer(capacity=self.pixels.length() + 32)
@@ -45,11 +46,36 @@ fn png_chunk(out : @buffer.Buffer, tag : Bytes, data : Bytes) -> Unit {
 pub fn Image::png(self : Image) -> Bytes {
   let stride = if self.bits == 8 { 3 } else { 6 }
   let row_size = self.width * stride
-  let scanlines = @buffer.Buffer(capacity=(row_size + 1) * self.height)
+  let capacity = (row_size + 1) * self.height +
+    (match self.alpha {
+      Some(a) => a.length()
+      None => 0
+    })
+  let scanlines = @buffer.Buffer(capacity~)
   for y in 0..<self.height {
     // PNG Sub works on bytes, including both bytes of each 16-bit channel.
     let start = y * row_size
     scanlines.write_byte(1)
+    if self.alpha is Some(alpha) {
+      // Interleave straight alpha while filtering, without an RGBA copy.
+      let size = self.bits / 8
+      scanlines.write_bytesview(self.pixels[start:start + stride])
+      scanlines.write_bytesview(alpha[start / 3:start / 3 + size])
+      for x in 1..<self.width {
+        let p = start + x * stride
+        for i in p..<(p + stride) {
+          scanlines.write_byte(
+            (self.pixels[i].to_int() - self.pixels[i - stride].to_int()).to_byte(),
+          )
+        }
+        for i in (p / 3)..<(p / 3 + size) {
+          scanlines.write_byte(
+            (alpha[i].to_int() - alpha[i - size].to_int()).to_byte(),
+          )
+        }
+      }
+      continue
+    }
     scanlines.write_bytesview(self.pixels[start:start + stride])
     for i in (start + stride)..<(start + row_size) {
       scanlines.write_byte(
@@ -67,7 +93,8 @@ pub fn Image::png(self : Image) -> Bytes {
   header.write_int_be(self.width)
   header.write_int_be(self.height)
   header.write_byte(self.bits.to_byte())
-  header.write_bytesview(b"\x02\x00\x00\x00")
+  header.write_byte(if self.alpha is Some(_) { 6 } else { 2 })
+  header.write_bytesview(b"\x00\x00\x00")
   png_chunk(out, b"IHDR", header.to_bytes())
   if self.tone == Linear {
     png_chunk(out, b"gAMA", b"\x00\x01\x86\xa0")
