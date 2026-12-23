@@ -41,6 +41,7 @@ fn BadPixels::repair(
   w : Int32,
   integer : Bool,
   read : (Int32) -> Double,
+  valid? : (Int32) -> Bool,
 ) -> Double raise DngError {
   for radius = 2; radius <= 8; radius = radius + 2 {
     let mut sum = 0.0
@@ -63,7 +64,7 @@ fn BadPixels::repair(
           Some(marker) => v != marker.to_double()
           None => !self.sites.contains(i)
         }
-        if usable {
+        if usable && valid.map_or(true, defined => defined(i)) {
           sum += v
           count += 1
         }

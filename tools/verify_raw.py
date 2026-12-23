@@ -23,11 +23,11 @@ from urllib.request import urlopen
 TOOLS = Path(__file__).resolve().parent
 
 
-def read_samples():
-    with (TOOLS / "samples.tsv").open(encoding="utf-8") as f:
+def read_samples(filename="samples.tsv"):
+    with (TOOLS / filename).open(encoding="utf-8") as f:
         samples = list(csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"))
     if not samples:
-        raise ValueError("empty samples.tsv")
+        raise ValueError(f"empty {filename}")
     return samples
 
 

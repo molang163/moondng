@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Compare synthetic DNG preview color with djxl (8-bit SDR RGB or gray)."""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+import numpy as np
+from PIL import ImageCms
+import tifffile
+
+from verify_auxiliary import output
+from verify_icc import curve, fixed, profile
+from verify_jxl_depth import pnm
+
+
+def preview(path, streams, shape, pcs=None, outer=None):
+    tags = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
+            (50707, "B", 4, (1, 7, 0, 0), False), (50708, "s", 0, "JXL preview", False)]
+    if pcs is not None:
+        tags.append((50970, "I", 1, pcs, False))
+    with tifffile.TiffWriter(path) as tif:
+        tif.write(iter(streams), shape=(shape[0]*len(streams), *shape[1:]), dtype="u1",
+                  compression=52546, rowsperstrip=shape[0], metadata=None, subfiletype=1,
+                  subifds=1, photometric="rgb" if len(shape) == 3 else "minisblack",
+                  iccprofile=outer, extratags=tags)
+        tif.write(np.zeros((32, 32, 3), "u2"), photometric="rgb", metadata=None)
+    with tifffile.TiffFile(path, mode="r+") as tif:
+        tif.pages[0].pages[0].tags[262].overwrite(34892)
+
+
+def stream(folder, pixels, encoding, *, lossy=False, container=False):
+    src, jxl, dst = (folder / name for name in ("input.pnm", "block.jxl", "ref.pnm"))
+    src.write_bytes(pnm(pixels, 8))
+    subprocess.run(["cjxl", src, jxl, "-e", "3", "-d", str(int(lossy)), "--num_threads=0",
+                    "--quiet", f"--container={int(container)}", "-x", encoding], check=True)
+    gray = pixels.ndim == 2
+    color = "Gra_D65_Rel_SRG" if gray else "RGB_D65_SRG_Rel_SRG"
+    subprocess.run(["djxl", jxl, dst, f"--color_space={color}", "--bits_per_sample=8",
+                    "--num_threads=0", "--quiet"], check=True)
+    header, data = dst.read_bytes().rsplit(b"\n255\n", 1)
+    if header != (b"P5\n8 8" if gray else b"P6\n8 8"):
+        raise AssertionError(header)
+    ref = np.frombuffer(data, "u1").reshape(pixels.shape)
+    return jxl.read_bytes(), np.repeat(ref[..., None], 3, axis=-1) if gray else ref
+
+
+def check(cli, folder, dest):
+    # An explicit D50-adapted RGB matrix with identity curves forces an
+    # embedded ICC, distinct from a linear enum with similar color.
+    fields = {}
+    for channel, xyz in zip((b"r", b"g", b"b"), [[.4361, .2225, .0139],
+                            [.3851, .7169, .0971], [.1430, .0606, .7139]], strict=True):
+        fields[channel + b"XYZ"] = b"XYZ " + bytes(4) + fixed(xyz)
+        fields[channel + b"TRC"] = curve()
+    icc = folder / "linear.icc"
+    icc.write_bytes(profile(4, b"RGB ", b"XYZ ", fields))
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    rgb = np.tile(np.array([[128, 128, 128], [64, 128, 224]], "u1"), (8, 4, 1))
+    gray = rgb[..., 0]
+    src = folder / "input.dng"
+    samples = {}
+    for name, pixels, encoding in [
+            ("linear", rgb, "color_space=RGB_D65_SRG_Rel_Lin"),
+            ("p3", rgb, "color_space=RGB_D65_DCI_Rel_SRG"),
+            ("xyb-p3", rgb, "color_space=RGB_D65_DCI_Rel_SRG"),
+            ("gray", gray, "color_space=Gra_D65_Rel_Lin"),
+            ("icc", rgb, f"icc_pathname={icc}"),
+            ("container", rgb, f"icc_pathname={icc}")]:
+        block, expected = stream(folder, pixels, encoding, lossy=name == "xyb-p3",
+                                 container=name == "container")
+        samples[name] = block
+        preview(src, [block], pixels.shape, pcs=0 if name == "icc" else None)
+        if name != "xyb-p3":
+            raw = output(cli, src, "extract", "preview", suffix="raw")
+            if raw != pixels.astype("<u2").tobytes():
+                raise AssertionError(f"{name}: color transform changed original samples")
+        got = output(cli, src, "extract", "preview")
+        np.testing.assert_allclose(got, expected, atol=1, rtol=0)
+        print(name, "max error vs djxl", np.abs(got.astype(int)-expected).max())
+        if dest:
+            shutil.copyfile(src, dest / f"preview-jxl-{name}.dng")
+    # Outer ICC beats an inner ICC. A declared DNG space beats a stream
+    # enum. Conflicting strip profiles still allow a raw-code export.
+    for key, pcs, outer in [("icc", 3, srgb), ("linear", 2, None)]:
+        preview(src, [samples[key]], rgb.shape, pcs, outer)
+        np.testing.assert_array_equal(output(cli, src, "extract", 0), rgb)
+    preview(src, [samples["linear"], samples["p3"]], rgb.shape)
+    output(cli, src, "extract", 0, reject=True)
+    assert output(cli, src, "extract", 0, suffix="raw") == rgb.astype("<u2").tobytes()*2
+    print("ICC precedence, explicit PreviewColorSpace and mismatched strips passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", required=True)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.output:
+        args.output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        check([args.cli], Path(tmp), args.output)

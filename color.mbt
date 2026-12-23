@@ -7,9 +7,11 @@
 /// Then multiply the balanced column by the row-major 3 x ColorPlanes matrix to
 /// obtain linear sRGB (D65). Neither stage clips or applies exposure.
 /// temperature and tint describe the selected white, estimated for as-shot
-/// balance. profile2_weight refers to tag order, including when only one
-/// calibration is used. The third weight also follows tag order. dual and
-/// triple distinguish two- and three-light interpolation from single mode.
+/// balance. Zero kelvins indicates an unavailable estimate when a single
+/// two-plane ForwardMatrix can use AsShotNeutral directly. profile2_weight
+/// and profile3_weight refer to tag order, including when only one
+/// calibration is used. dual and triple distinguish two- and three-light
+/// interpolation from single mode.
 #derive(Debug, ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
@@ -96,9 +98,9 @@ fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
   guard p.calibration.length() == n * n && p.calibration.all(v => v.is_finite()) else {
     raise Invalid("invalid CameraCalibration dimensions or values")
   }
-  // Without a forward matrix only the n-by-3 product must have full
-  // column rank. A calibration may legitimately combine redundant planes.
-  if n == 3 || !p.forward.is_empty() {
+  // Above three planes a calibration may combine redundant planes when
+  // only the n-by-3 product needs to have full column rank.
+  if n <= 3 || !p.forward.is_empty() {
     ignore(inverse_square(p.calibration, n, "CameraCalibration"))
   }
   if !p.reduction.is_empty() && n <= 3 {
@@ -175,7 +177,7 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// or three in reciprocal temperature and tint (DNG 1.7.1 pp. 100–101).
 /// With single=true, unknown or identical color
 /// temperatures, or incomplete pairs, select one calibration, preferring D65.
-/// Gain is relative to green for three channels. For wider profiles the
+/// Gain is relative to green for three channels. For other plane counts the
 /// largest neutral component is the reference, independent of plane order.
 pub fn color_transform(
   camera : Camera,
@@ -184,8 +186,8 @@ pub fn color_transform(
   tint~ : Double = 0.0,
 ) -> ColorTransform raise DngError {
   let n = camera.analog.length()
-  guard n >= 3 && n <= 16 else {
-    raise Invalid("expected 3 to 16 color planes")
+  guard n >= 2 && n <= 16 else {
+    raise Invalid("expected 2 to 16 color planes")
   }
   check_channels(camera.analog, n, "AnalogBalance")
   let a = camera.profile1
@@ -232,7 +234,7 @@ pub fn color_transform(
       n,
     )
   }
-  let (temperature, tint, neutral, profile2_weight, profile3_weight) = if triple {
+  let (temperature, tint, neutral, white, profile2_weight, profile3_weight) = if triple {
     guard camera.profile2 is Some(_) &&
       a.forward.length() == b.forward.length() &&
       a.forward.length() == c.forward.length() &&
@@ -258,10 +260,15 @@ pub fn color_transform(
       }
     }
     let w3 = if prefer_third { 1.0 } else { 0.0 }
-    let (k, t, neutral) = white_balance(camera, temperature, tint, k => {
-      matrix(weight(k), w3)
-    })
-    (k, t, neutral, weight(k), w3)
+    let selected = if prefer_third { c } else if prefer_second { b } else { a }
+    let (k, t, neutral, white) = white_balance(
+      camera,
+      temperature,
+      tint,
+      k => matrix(weight(k), w3),
+      direct_forward=n == 2 && !dual && !selected.forward.is_empty(),
+    )
+    (k, t, neutral, white, weight(k), w3)
   }
   let calibration = reference_matrix(profile2_weight, profile3_weight)
   let color = mix_calibrations(
@@ -297,7 +304,12 @@ pub fn color_transform(
   // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the
   // matrix columns to avoid applying gains a second time.
   let mut source_white : Array[Double]? = None
-  let xyz = if forward.is_empty() && n > 3 {
+  let xyz = if forward.is_empty() && n != 3 {
+    // With two inputs, projecting explicit XYZ through the camera and back
+    // loses a dimension. Bradford adaptation must use the selected white.
+    if n == 2 {
+      source_white = white.map(xyz => xyz.map(x => x / scale))
+    }
     let m = multiply(calibration, color, n)
     let reduction = optional_matrix(a.reduction, b.reduction, c.reduction)
     let to_xyz = if reduction.is_empty() {

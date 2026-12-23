@@ -15,6 +15,7 @@ from verify_raw import read_samples, sample_file
 
 RAW_IFD = (1 << 32) + 16
 PIXELS = (2 << 32) + 65536
+PREVIEW = bytes((0, 1, 37, 127, 128, 201, 254, 255))
 
 
 def lg_fields(source):
@@ -67,7 +68,20 @@ def compare(cli, source, path, sensor):
     a, b = info(source), info(path)
     assert not a.pop("big_tiff") and b.pop("big_tiff")
     assert a.pop("ifd_offset") == 8 and b.pop("ifd_offset") == RAW_IFD
+    # Only the rewrapped file has a preview in IFD0.
+    assert a.pop("auxiliary") == [] and "preferred_preview" not in a
+    layer, = b.pop("auxiliary")
+    assert b.pop("preferred_preview") == layer["index"] == 0
+    expected = dict(role="preview", subfile_type=1, ifd_offset=16, width=4, height=2,
+                    bits=8, photometric=1, compression=1, sample_format=1,
+                    samples_per_pixel=1, orientation=a["orientation"])
+    for key, value in expected.items():
+        assert layer[key] == value, f"preview {key}: {layer[key]} != {value}"
+    assert layer["preview"]["color_space"] == 1
     assert a == b, "metadata differs after rewrapping"
+    preview = path.with_name("preview.raw")
+    subprocess.run([*cli, "extract", path, "preview", preview], check=True)
+    assert preview.read_bytes() == struct.pack("<8H", *PREVIEW), "preview samples differ"
     for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
         old, new = (path.with_name(name + suffix) for name in ("original", "rewrapped"))
         for name, out in ((source, old), (path, new)):
@@ -144,16 +158,47 @@ def exercise(cli, source, path):
     fields, sensor = lg_fields(source)
     root = {k: v for k, v in fields.items() if k in (271, 272, 274) or
             50706 <= k <= 50708 or 50721 <= k <= 50731 or k in (50778, 50779, 50964, 50965)}
-    root.update({254: (4, 1, struct.pack("<I", 1)), 273: (16, 1, struct.pack("<Q", 4096)),
-                 279: (16, 1, struct.pack("<Q", 8)), 330: (18, 1, struct.pack("<Q", RAW_IFD))})
+    root.update({
+        254: (4, 1, struct.pack("<I", 1)),
+        273: (16, 1, struct.pack("<Q", 4096)),
+        279: (16, 1, struct.pack("<Q", len(PREVIEW))),
+        330: (18, 1, struct.pack("<Q", RAW_IFD)),
+    })
     with path.open("wb") as f:
         f.write(struct.pack("<2sHHHQ", b"II", 43, 8, 0, 16))
-        links = directory(f, 16, root)
+        directory(f, 16, root)
         f.seek(4096)
         f.write(b"preview!")
         main = directory(f, RAW_IFD, fields)
         f.seek(PIXELS)
         f.write(sensor)
+
+    # Keep the original dimensionless placeholder. It must not hide the RAW
+    # or become eligible for automatic selection.
+    meta = json.loads(subprocess.check_output([*cli, "info", path]))
+    layer, = meta["auxiliary"]
+    assert layer["role"] == "preview" and layer["width"] == layer["height"] == 0
+    assert "preferred_preview" not in meta
+    out = path.with_name("placeholder.raw")
+    result = subprocess.run([*cli, "extract", path, "0", out], capture_output=True)
+    assert result.returncode == 1 and b"empty auxiliary image" in result.stderr and not out.exists()
+    subprocess.run([*cli, "raw", path, out], check=True)
+    assert out.read_bytes() == sensor
+
+    # Give the same strip a complete BlackIsZero directory and known gray levels.
+    root.update({
+        256: (4, 1, struct.pack("<I", 4)),
+        257: (4, 1, struct.pack("<I", 2)),
+        258: (3, 1, struct.pack("<H", 8)),
+        259: (3, 1, struct.pack("<H", 1)),
+        262: (3, 1, struct.pack("<H", 1)),
+        277: (3, 1, struct.pack("<H", 1)),
+        278: (4, 1, struct.pack("<I", 2)),
+    })
+    with path.open("r+b") as f:
+        links = directory(f, 16, root)
+        f.seek(4096)
+        f.write(PREVIEW)
     compare(cli, source, path, sensor)
     length = path.stat().st_size
     ptr, offsets = main[273]
@@ -188,7 +233,7 @@ def exercise(cli, source, path):
         f.truncate(536870913)
     reject(cli, path, "oversized classic TIFF", 2)
     print(f"LG #3864: {length} bytes, raw IFD at {RAW_IFD}, pixels at {PIXELS}, "
-          "RAW and PPM identical, 12 bad inputs rejected")
+          "placeholder rejected, 4x2 preview verified, RAW and PPM identical, 12 bad inputs rejected")
 
 
 def main():

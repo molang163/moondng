@@ -82,6 +82,7 @@
           <label title="平衡后的相机 RGB (3)"><input type="radio" name="stage" value="2"><span>白平衡</span></label>
           <label title="转换到 sRGB 的成片 (4)"><input type="radio" name="stage" value="3" checked><span>sRGB 成片</span></label>
         </div>
+        <span id="layerBadge" hidden></span>
         <button id="compare" title="固定当前画面，再调参数对比 (C)" aria-pressed="false" disabled><svg><use href="#i-split"/></svg><span>对比</span></button>
       </div>
       <div id="viewport">
@@ -127,6 +128,19 @@
               <button id="lights" aria-pressed="false" title="用红色标出预览里的纯白像素">纯白</button>
             </div>
           </div>
+          <section id="layers" class="group" hidden>
+            <div class="row setting"><label for="layer">图像</label>
+              <select id="layer" disabled><option value="-1">RAW 主图</option></select>
+            </div>
+            <div id="maskRow" class="row setting" hidden><label for="mask">蒙版</label>
+              <select id="mask"><option value="-1">不使用</option></select>
+            </div>
+            <div id="backgroundRow" class="row setting" hidden><label for="background">蒙版外</label>
+              <select id="background"><option value="0">透明</option><option value="1">黑色</option><option value="2">白色</option></select>
+            </div>
+            <label class="switch" id="alignRow" hidden>对齐 RAW 裁剪<input id="align" type="checkbox"></label>
+            <p id="layerHint" hidden></p>
+          </section>
           <fieldset id="controls" disabled>
             <section class="group">
               <div class="row"><h2 id="methodTitle">去马赛克算法</h2><span id="methodHint"></span></div>
@@ -194,8 +208,14 @@
         </section>
         <section id="info" hidden>
           <h2 id="model">—</h2>
-          <dl>
-            <dt>主图尺寸</dt><dd id="sensor"></dd><dt>采样方式</dt><dd id="cfa"></dd>
+          <dl id="layerInfo" hidden>
+            <dt>图像</dt><dd id="layerRole"></dd><dt>存储尺寸</dt><dd id="layerSize"></dd>
+            <dt>数据类型</dt><dd id="layerType"></dd><dt>编码</dt><dd id="layerCodec"></dd>
+            <dt>方向</dt><dd id="layerOrientation"></dd><dt>来源</dt><dd id="layerSource"></dd>
+            <dt>解码耗时</dt><dd id="layerTime"></dd>
+          </dl>
+          <dl id="cameraInfo">
+            <dt id="sensorLabel">主图尺寸</dt><dd id="sensor"></dd><dt>采样方式</dt><dd id="cfa"></dd>
             <dt>DNG 版本</dt><dd id="version"></dd><dt>存储方式</dt><dd id="storage"></dd>
             <dt>TIFF 位深</dt><dd id="depth"></dd><dt>编码</dt><dd id="codec"></dd>
             <dt>黑 / 白电平</dt><dd id="levels"></dd><dt>线性化表</dt><dd id="lut"></dd>
@@ -210,7 +230,7 @@
             <dt>亮度补偿表</dt><dd id="profileGainGrid"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
           </dl>
           <button id="raw" disabled><svg><use href="#i-download"/></svg><span id="rawLabel">导出传感器 RAW</span></button>
-          <p>导出未裁剪的整幅数据，按行写成小端 <span id="rawType">uint16</span>，无文件头，不减黑电平，不查线性化表。<span id="rawHint"></span></p>
+          <p>导出未裁剪的整幅数据，按行写成小端 <span id="rawType">uint16</span>，无文件头<span id="cameraHint">，不减黑电平，不查线性化表</span>。<span id="rawHint"></span></p>
         </section>
       </div>
     </aside>

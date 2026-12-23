@@ -63,6 +63,7 @@ fn RawImage::mosaic(
   gains : Array[Double],
   lens : Bool,
   sample : Int32,
+  opacity? : Opacity,
 ) -> Mosaic raise DngError {
   let meta = self.meta
   guard meta.bayer != NoCFA && sample >= 0 && sample < meta.samples_per_pixel else {
@@ -82,7 +83,10 @@ fn RawImage::mosaic(
       "Bayer reconstruction needs an active area of at least 2x2",
     )
   }
-  let values = self.normalized(plan, sample)
+  let values = self.normalized(plan, sample, opacity?)
+  if opacity is Some(a) && !a.sensor {
+    a.extend_cfa(values)
+  }
   if gains.any(g => g != 1.0) {
     let factors = meta.plane_pattern().map(c => gains[c])
     let rows = meta.cfa_repeat_dim[0]

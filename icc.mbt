@@ -125,6 +125,18 @@ fn Ifd::icc_profile(
   let (_, len, at) = self.field(tag, [7])
   // LUT and tone-curve views can outlive the RAW buffer in an EditPreview.
   let data = self.file.data[at:at + len].to_owned()[:]
+  Some(decode_icc(data, planes, camera=(self, tag + 1)))
+}
+
+///|
+// Only AsShotICCProfile and CurrentICCProfile may project camera planes
+// through a PreProfileMatrix. A rendered preview already supplies the
+// exact encoded channels of a GRAY or RGB device.
+fn decode_icc(
+  data : BytesView,
+  planes : Int32,
+  camera? : (Ifd, Int32),
+) -> IccProfile raise DngError {
   let tags = icc_tags(data)
   let major = data[8].to_int()
   let minor = data[9].to_int()
@@ -141,9 +153,17 @@ fn Ifd::icc_profile(
     b"XYZ " => "XYZ"
     _ => raise Unsupported("ICC profile connection space")
   }
-  let pre_matrix = self.numbers(tag + 1, channels * planes, [10])
-  guard channels == planes || (channels == 3 && !pre_matrix.is_empty()) else {
-    raise Invalid("ICC channels do not match ColorPlanes or PreProfileMatrix")
+  let pre_matrix = if camera is Some((dir, tag)) {
+    let matrix = dir.numbers(tag, channels * planes, [10])
+    guard channels == planes || (channels == 3 && !matrix.is_empty()) else {
+      raise Invalid("ICC channels do not match ColorPlanes or PreProfileMatrix")
+    }
+    matrix
+  } else {
+    guard channels == planes && space is (b"GRAY" | b"RGB ") else {
+      raise Invalid("ICC input space does not match rendered preview")
+    }
+    []
   }
   fn required(key : BytesView) -> BytesView raise DngError {
     guard tags.get(key) is Some(v) else {
@@ -194,7 +214,7 @@ fn Ifd::icc_profile(
     transform,
     pre_matrix,
   }
-  Some({ info, input_matrix: pre_matrix, path, to_srgb, })
+  { info, input_matrix: pre_matrix, path, to_srgb, }
 }
 
 ///|

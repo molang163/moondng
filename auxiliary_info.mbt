@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Image roles from NewSubFileType (DNG 1.7.1, p. 20). A Preview can
+/// itself be camera data. Only explicit selection exposes an Alternative.
+#derive(Eq, Debug)
+pub(all) enum ImageRole {
+  Preview
+  Alternative
+  Transparency
+  ReducedTransparency
+  Depth
+  ReducedDepth
+  Enhanced
+  Semantic
+}
+
+///|
+pub impl ToJson for ImageRole with fn to_json(self) {
+  let name = match self {
+    Preview => "preview"
+    Alternative => "alternative"
+    Transparency => "transparency"
+    ReducedTransparency => "reduced_transparency"
+    Depth => "depth"
+    ReducedDepth => "reduced_depth"
+    Enhanced => "enhanced"
+    Semantic => "semantic"
+  }
+  ToJson::to_json(name)
+}
+
+///|
+fn image_role(value : Int32) -> ImageRole? {
+  match value {
+    1 => Some(Preview)
+    65537 => Some(Alternative)
+    4 => Some(Transparency)
+    5 => Some(ReducedTransparency)
+    8 => Some(Depth)
+    9 => Some(ReducedDepth)
+    16 => Some(Enhanced)
+    65540 => Some(Semantic)
+    _ => None
+  }
+}
+
+///|
+/// Preview provenance (DNG pp. 53–55, 66–67). color_space describes a
+/// rendered image, never the camera samples of a reduced RAW.
+#derive(Debug, ToJson)
+pub struct PreviewInfo {
+  application : String
+  version : String
+  settings : String
+  digest : Array[Int32]
+  date_time : String
+  color_space : Int32
+  raw_to_preview_gain : Double
+}
+
+///|
+fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
+  let gain = if self.entries.contains(51112) {
+    let (_, _, pos) = self.field(51112, [12], count=1)
+    self.file.real64(pos)
+  } else {
+    1.0
+  }
+  guard gain > 0.0 else { raise Invalid("RawToPreviewGain must be positive") }
+  {
+    application: self.text(50966),
+    version: self.text(50967),
+    settings: self.text(50968),
+    digest: if self.entries.contains(50969) {
+      self.ints(50969, 16, types=[1])
+    } else {
+      []
+    },
+    date_time: self.text(50971),
+    color_space: self.scalar(
+      50970,
+      default=match photo {
+        0 | 1 => 1
+        2 | 6 => 2
+        _ => 0
+      },
+    ),
+    raw_to_preview_gain: gain,
+  }
+}
+
+///|
+/// index is stable across byte-buffer and random-access reads. Dimensions
+/// are stored dimensions (before orientation). mask_sub_area contains
+/// [top, left, full width, full height] in mask space, never a pixel buffer.
+#derive(Debug, ToJson)
+pub struct AuxiliaryInfo {
+  index : Int32
+  role : ImageRole
+  subfile_type : Int32
+  ifd_offset : Int64
+  width : Int32
+  height : Int32
+  samples_per_pixel : Int32
+  bits : Int32
+  sample_format : Int32
+  compression : Int32
+  photometric : Int32
+  orientation : Int32
+  preview : PreviewInfo?
+  enhance_params : String
+  semantic_name : String
+  semantic_instance_id : String
+  mask_sub_area : Array[Double]
+}
+
+///|
+/// A reduced CFA/LinearRaw image and an enhanced image are in camera space.
+pub fn AuxiliaryInfo::is_raw(self : AuxiliaryInfo) -> Bool {
+  self.photometric is (32803 | 34892)
+}
+
+///|
+/// Prefer the largest primary rendered preview, then a reduced RAW.
+/// Never silently select an alternate rendering or an enhanced image.
+pub fn Metadata::preferred_preview(self : Metadata) -> Int32? {
+  let mut best : AuxiliaryInfo? = None
+  for info in self.auxiliary {
+    if info.role != Preview || info.width <= 0 || info.height <= 0 {
+      continue
+    }
+    if best is Some(prev) {
+      if prev.is_raw() != info.is_raw() {
+        if info.is_raw() {
+          continue
+        }
+      } else if prev.width.to_int64() * prev.height.to_int64() >=
+        info.width.to_int64() * info.height.to_int64() {
+        continue
+      }
+    }
+    best = Some(info)
+  }
+  best.map(image => image.index)
+}
+
+///|
+fn Ifd::mask_area(
+  self : Ifd,
+  width : Int32,
+  height : Int32,
+) -> Array[Double] raise DngError {
+  let w = width.to_double()
+  let h = height.to_double()
+  if self.entries.contains(52536) {
+    let area = self.numbers(52536, 4, [4])
+    // The four LONGs describe a virtual canvas. Ignore out-of-bounds
+    // rectangles as specified on p. 74, without allocating that canvas.
+    if area[0] + h <= area[3] && area[1] + w <= area[2] {
+      return area
+    }
+  }
+  [0.0, 0.0, w, h]
+}
+
+///|
+fn Ifd::first_component(
+  self : Ifd,
+  tag : Int32,
+  fallback : Int32,
+) -> Int32 raise DngError {
+  if !self.entries.contains(tag) {
+    return fallback
+  }
+  let (_, n, _) = self.field(tag, [3, 4])
+  guard n <= 16 else { raise Unsupported("too many components for tag \{tag}") }
+  self.ints(tag, n)[0]
+}
+
+///|
+fn auxiliary_info(
+  dirs : Array[Ifd],
+  orientation : Int32,
+) -> Array[AuxiliaryInfo] raise DngError {
+  let items = []
+  for dir in dirs {
+    let code = dir.scalar(254, default=0)
+    guard image_role(code) is Some(role) else { continue }
+    let width = dir.scalar(256, default=0)
+    let height = dir.scalar(257, default=0)
+    let photo = dir.scalar(262, default=0)
+    items.push(AuxiliaryInfo::{
+      index: items.length(),
+      role,
+      subfile_type: code,
+      ifd_offset: dir.position,
+      width,
+      height,
+      samples_per_pixel: dir.scalar(277, default=1),
+      bits: dir.first_component(258, 0),
+      sample_format: dir.first_component(339, 1),
+      compression: dir.scalar(259, default=1),
+      photometric: photo,
+      orientation: dir.scalar(274, default=orientation),
+      preview: if role is (Preview | Alternative) {
+        Some(dir.preview_info(photo))
+      } else {
+        None
+      },
+      enhance_params: if role == Enhanced {
+        dir.text(51182)
+      } else {
+        ""
+      },
+      semantic_name: if role == Semantic {
+        dir.text(52526)
+      } else {
+        ""
+      },
+      semantic_instance_id: if role == Semantic {
+        dir.text(52528)
+      } else {
+        ""
+      },
+      mask_sub_area: if role == Semantic {
+        dir.mask_area(width, height)
+      } else {
+        []
+      },
+    })
+  }
+  items
+}
+
+///|
+/// DNG depth calibration (pp. 68–70). 0/0 is unknown. Only DepthFar
+/// can distinguish infinity (1/0) from an unknown endpoint.
+#derive(Debug, ToJson)
+pub struct DepthInfo {
+  format : Int32
+  near : Double?
+  far : Double?
+  far_infinite : Bool
+  units : Int32
+  measure_type : Int32
+}
+
+///|
+/// Convert a normalized code in [0,1] to distance in the recorded units.
+/// None means unknown. An infinite endpoint gives positive infinity at 1.
+pub fn DepthInfo::distance(self : DepthInfo, t : Double) -> Double? {
+  guard t >= 0.0 && t <= 1.0 else { return None }
+  if t == 0.0 {
+    return self.near
+  }
+  if t == 1.0 {
+    return if self.far_infinite { Some(@double.infinity) } else { self.far }
+  }
+  guard self.format != 0 && self.near is Some(n) else { return None }
+  if self.far_infinite {
+    return Some(n / (1.0 - t))
+  }
+  guard self.far is Some(f) else { return None }
+  if self.format == 1 {
+    Some(n + t * (f - n))
+  } else {
+    Some(1.0 / ((1.0 - t) / n + t / f))
+  }
+}
+
+///|
+fn Ifd::depth_endpoint(
+  self : Ifd,
+  tag : Int32,
+) -> (Double?, Bool) raise DngError {
+  if !self.entries.contains(tag) {
+    return (None, false)
+  }
+  let (_, _, pos) = self.field(tag, [5], count=1)
+  let a = self.file.word(pos).reinterpret_as_uint()
+  let b = self.file.word(pos + 4).reinterpret_as_uint()
+  if b == 0 {
+    if a == 0 {
+      return (None, false)
+    }
+    guard tag == 51179 && a == 1 else {
+      raise Invalid("invalid depth endpoint in tag \{tag}")
+    }
+    return (None, true)
+  }
+  (Some(a.to_double() / b.to_double()), false)
+}
+
+///|
+fn Ifd::depth_info(
+  self : Ifd,
+  images : Array[AuxiliaryInfo],
+) -> DepthInfo? raise DngError {
+  if !images.any(i => i.role is (Depth | ReducedDepth)) &&
+    ![51177, 51178, 51179, 51180, 51181].any(tag => self.entries.contains(tag)) {
+    return None
+  }
+  let format = self.scalar(51177, default=0)
+  let units = self.scalar(51180, default=0)
+  let measure_type = self.scalar(51181, default=0)
+  let (near, _) = self.depth_endpoint(51178)
+  let (far, far_infinite) = self.depth_endpoint(51179)
+  guard format <= 2 && units <= 1 && measure_type <= 2 else {
+    raise Invalid("unknown depth encoding, units or geometry")
+  }
+  guard !far_infinite || format != 1 else {
+    raise Invalid("linear depth cannot have infinite DepthFar")
+  }
+  if format == 2 && near is Some(0.0) {
+    raise Invalid("inverse depth requires positive DepthNear")
+  }
+  if near is Some(n) && far is Some(f) && f <= n {
+    raise Invalid("DepthFar must exceed DepthNear")
+  }
+  Some({ format, near, far, far_infinite, units, measure_type, })
+}
+
+///|
+/// Original dimensions recorded by a DNG proxy. All pairs are [width, height].
+#derive(Debug, ToJson)
+pub struct ProxyInfo {
+  default_final_size : Array[Double]
+  best_quality_final_size : Array[Double]
+  default_crop_size : Array[Double]
+}
+
+///|
+// Several camera writers reserve all-zero size tags, including 0/0 pairs
+// (#1052, #3009). Only a completely empty field means "not supplied".
+fn Ifd::proxy_pair(self : Ifd, tag : Int32) -> Array[Double]? raise DngError {
+  if !self.entries.contains(tag) {
+    return None
+  }
+  let types = if tag == 51091 { [3, 4, 5] } else { [3, 4] }
+  let (kind, _, pos) = self.field(tag, types, count=2)
+  let len = 2 * tiff_type_size(kind, self.big)
+  for b in self.file.data[pos:pos + len] {
+    if b != 0 {
+      let pair = self.numbers(tag, 2, types)
+      guard pair.all(n => n > 0.0) else {
+        raise Invalid("empty proxy dimensions")
+      }
+      return Some(pair)
+    }
+  }
+  None
+}
+
+///|
+fn Ifd::proxy_info(
+  self : Ifd,
+  raw : Ifd,
+  crop : Array[Double],
+  scale : Array[Double],
+  best : Double,
+) -> ProxyInfo? raise DngError {
+  let first = if raw.entries.contains(51089) { raw } else { self }
+  let second = if raw.entries.contains(51090) { raw } else { self }
+  let original = first.proxy_pair(51089)
+  let quality = second.proxy_pair(51090)
+  let original_crop = self.proxy_pair(51091)
+  if original is None && quality is None && original_crop is None {
+    return None
+  }
+  let calculated = [crop[0] * scale[0], crop[1] * scale[1]]
+  Some({
+    default_final_size: original.unwrap_or(calculated.map(x => x.round())),
+    best_quality_final_size: quality.unwrap_or(
+      original.unwrap_or(calculated.map(x => (x * best).round())),
+    ),
+    default_crop_size: original_crop.unwrap_or(original.unwrap_or(crop)),
+  })
+}

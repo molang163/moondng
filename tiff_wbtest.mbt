@@ -9,6 +9,7 @@ fn container_fixture(
   be~ : Bool = false,
   via_next~ : Bool = false,
   omit~ : Array[Int32] = [],
+  root_omit~ : Array[Int32] = [],
   profile~ : Int32 = 65,
   root_extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
   extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
@@ -81,6 +82,9 @@ fn container_fixture(
     50730: (10, [-1, 2]),
     50931: (2, [65, 0]),
     50932: (2, [profile, 0]),
+  }
+  for tag in root_omit {
+    root.remove(tag)
   }
   for tag, field in root_extra {
     root[tag] = field

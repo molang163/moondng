@@ -110,6 +110,16 @@ test "semantic masks share the one-channel JPEG and JPEG XL decoders" {
       assert_eq(m.data[i], 128.0)
     }
   }
+  // 8-bit SOF1 is valid in a LinearRaw strip, but DNG p. 18 explicitly
+  // restricts semantic masks using Compression 34892 to baseline DCT.
+  let extended = dct_header(6, 5, marker=0xc1, channels=b"\x01\x11\x00") +
+    dct_scan(b"\x3f", selectors=b"\x01\x00") +
+    b"\xff\xd9"
+  let mask = semantic_fixture(extended, extra={ 259: (3, [34892]) })
+  assert_true(
+    (Ok(semantic_masks([mask], ["Sky"], raw)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
   let dir = semantic_fixture(jxl_mono, bits=16, extra={ 259: (3, [52546]) })
   let m = semantic_masks([dir], ["Sky"], raw)[0]
   for i in 0..<30 {

@@ -32,12 +32,13 @@ fn EditPreview::new(
   orientation : Int32,
   edge : Int32,
   geometry : RenderGeometry,
+  masks : Array[SemanticMask],
+  channels : Int32,
 ) -> EditPreview raise DngError {
   guard edge >= 1 && edge <= 2048 else {
     raise InvalidOption("preview_edge must be between 0 and 2048")
   }
   let crop = geometry.bounds
-  let channels = raw.meta.color_planes.max(3)
   let step = (crop.width.max(crop.height) - 1) / edge + 1
   let across = (crop.width - 1) / step + 1
   let down = (crop.height - 1) / step + 1
@@ -51,7 +52,7 @@ fn EditPreview::new(
     profile: output.profile,
     camera: raw.meta.camera,
     selected: raw.chosen(),
-    masks: raw.masks,
+    masks,
     icc: output.icc,
     output_referred: raw.meta.colorimetric_reference != 0,
     stage: output.stage,

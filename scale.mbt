@@ -130,13 +130,18 @@ priv struct ScaleRows {
 }
 
 ///|
-fn ScaleRows::new(meta : Metadata, g : RenderGeometry) -> ScaleRows? {
+fn ScaleRows::new(
+  meta : Metadata,
+  g : RenderGeometry,
+  planes : Int32,
+  with_alpha : Bool,
+) -> ScaleRows? {
   let x = g.x - meta.active.x.to_double()
   let y = g.y - meta.active.y.to_double()
   if g.step_x == 1.0 && g.step_y == 1.0 && x == x.floor() && y == y.floor() {
     return None
   }
-  let channels = meta.color_planes.max(3)
+  let channels = planes + (if with_alpha { 1 } else { 0 })
   let n = channels * g.bounds.width
   Some({
     horizontal: footprints(x, g.width, g.bounds.width, meta.active.width),
@@ -154,6 +159,7 @@ fn ScaleRows::prepare(
   self : ScaleRows,
   frame : RenderSource,
   y : Int32,
+  opacity : Opacity?,
 ) -> Unit {
   let n = self.channels
   let taps = self.horizontal
@@ -164,7 +170,17 @@ fn ScaleRows::prepare(
     if sy >= self.next {
       frame.prepare(sy)
       for sx in taps[0].first..<taps[taps.length() - 1].end {
-        frame.read(sx, sy, self.input, sx * n)
+        let base = sx * n
+        frame.read(sx, sy, self.input, base)
+        // Only defined pixels contribute color. Interpolate coverage with
+        // the same weights, then unassociate once after both filters.
+        if opacity is Some(mask) {
+          let a = mask.at(sx, sy)
+          for c in 0..<(n - 1) {
+            self.input[base + c] *= a
+          }
+          self.input[base + n - 1] = a
+        }
       }
       row.fill(0.0)
       for x, t in taps {

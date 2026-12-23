@@ -29,6 +29,7 @@ pub struct CameraProfileInfo {
 priv struct CameraProfile {
   info : CameraProfileInfo
   camera : Camera
+  preview_gain : Double
   hue_sat : HueSatMaps?
   gain : ProfileGainTable?
   look : HueSatMaps?
@@ -119,6 +120,7 @@ fn Ifd::camera_profiles(
   planes : Int32,
   colors : Array[Int32],
   active : Rect,
+  preview_gain~ : Double = 1.0,
 ) -> (Array[CameraProfile], Int32) raise DngError {
   let shot = root.text(50934)
   let mut selected = 0
@@ -205,7 +207,16 @@ fn Ifd::camera_profiles(
       rgb_tables: rgb.map(m => m.names.copy()).unwrap_or([]),
       sequential: rgb.map(m => m.sequential).unwrap_or(false),
     }
-    profiles.push({ info, camera, hue_sat, gain, look, curve, rgb, })
+    profiles.push({
+      info,
+      camera,
+      preview_gain,
+      hue_sat,
+      gain,
+      look,
+      curve,
+      rgb,
+    })
   }
   (profiles, selected)
 }

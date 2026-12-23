@@ -2,8 +2,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// More than three camera planes must survive demosaicing and lens
-// corrections before the 3 x n color transform reduces them to RGB.
+// Keep each camera plane through demosaicing and lens corrections.
+// Only the final 3 x n color transform maps these samples to RGB.
 fn Reconstruction::channel(
   self : Reconstruction,
   x : Int32,
@@ -39,14 +39,15 @@ fn OutputTransform::project(
   if self.icc is Some(icc) {
     return icc.apply(values)
   }
-  // Diagnostic RGB images show the first three camera planes. Raw export
-  // and edit previews keep all channels, as does the final color transform.
-  guard values.length() > 3 &&
-    self.stage == SRGB &&
-    self.profile is Some(profile) else {
-    return (values[0], values[1], values[2])
-  }
   let n = values.length()
+  if n == 1 {
+    return (values[0], values[0], values[0])
+  }
+  // Diagnostic RGB images show up to three camera planes. With two planes
+  // leave the unused blue component at zero. RGB uses the fused path in apply.
+  guard n != 3 && self.stage == SRGB && self.profile is Some(profile) else {
+    return (values[0], values[1], if n == 2 { 0.0 } else { values[2] })
+  }
   let m = profile.matrix
   let mut r = 0.0
   let mut g = 0.0

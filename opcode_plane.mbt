@@ -13,11 +13,12 @@ fn apply_plane(
   stored~ : Bool = false,
   integer~ : Bool = false,
   normalized~ : Bool = false,
+  opacity? : Opacity,
 ) -> FixedArray[Double] raise DngError {
   let mut values = input
   let mut width = frame.width
   let mut height = frame.height
-  for op in ops {
+  for index, op in ops {
     match op {
       Trim(t) => {
         let src = values
@@ -32,12 +33,28 @@ fn apply_plane(
       }
       Deform(warp, bounds) => {
         let src = values
+        let weights = if opacity is Some(layer) {
+          let read = layer.before(ops, index, stored, normalized)
+          Some(
+            FixedArray::makei(src.length(), i => {
+              let a = read(i % width, i / width)
+              src[i] *= a
+              a
+            }),
+          )
+        } else {
+          None
+        }
         values = FixedArray::makei(width * height, i => {
           let at = warp.position(i % width, i / width, c)
-          let v = at
-            .filter(bounds, 1, height)
-            .plane(src, width)
-            .clamp(min=0.0, max=maximum)
+          let filter = at.filter(bounds, 1, height)
+          let v = filter.plane(src, width)
+          let color = if weights is Some(a) {
+            unpremultiply(v, filter.plane(a, width))
+          } else {
+            v
+          }
+          let v = color.clamp(min=0.0, max=maximum)
           if integer {
             v.round()
           } else {
@@ -47,14 +64,28 @@ fn apply_plane(
       }
       Repair(bad, bounds) => {
         let src = values
+        let valid : ((Int32) -> Bool)? = if opacity is Some(layer) {
+          let read = layer.before(ops, index, stored, normalized)
+          Some(i => read(i % width, i / width) > 0.0)
+        } else {
+          None
+        }
         let dst = FixedArray::make(src.length(), 0.0)
         for i, v in src {
           let defective = match bad.marker {
             Some(marker) => v == marker.to_double()
             None => bad.sites.contains(i)
           }
-          let value = if defective {
-            bad.repair(i % width, i / width, bounds, width, integer, j => src[j])
+          let value = if defective && valid.map_or(true, defined => defined(i)) {
+            bad.repair(
+              i % width,
+              i / width,
+              bounds,
+              width,
+              integer,
+              j => src[j],
+              valid?,
+            )
           } else {
             v
           }
@@ -92,13 +123,14 @@ fn RawImage::normalized(
   self : RawImage,
   plan : OpcodePlan,
   sample : Int32,
+  opacity? : Opacity,
 ) -> FixedArray[Double] raise DngError {
   let m = self.meta
   let active = m.active
   let scale = 1.0 / (m.white_levels[sample] - m.black_max[sample])
   let step = m.samples_per_pixel
   let bad = match plan.stored {
-    [Repair(b, _)] if m.sample_format == 1 => Some(b)
+    [Repair(b, _)] if m.sample_format == 1 && opacity is None => Some(b)
     _ => None
   }
   let codes = if plan.stored.is_empty() || bad is Some(_) {
@@ -120,6 +152,7 @@ fn RawImage::normalized(
         },
         stored=true,
         integer=m.sample_format == 1,
+        opacity?,
       ),
     )
   }
@@ -167,6 +200,7 @@ fn RawImage::normalized(
     sample,
     1.0,
     normalized=true,
+    opacity?,
   )
 }
 
@@ -179,6 +213,7 @@ fn Reconstruction::corrected(
   plan : OpcodePlan,
   meta : Metadata,
   gains : Array[Double],
+  opacity? : Opacity,
 ) -> Reconstruction raise DngError {
   let channels = meta.color_planes
   let b = plan.sensor
@@ -191,17 +226,15 @@ fn Reconstruction::corrected(
     self.prepare(y)
     for x in 0..<b.width {
       let i = y * b.width + x
-      if channels > 3 {
+      if channels != 3 {
         for c in 0..<channels {
           planes[c][i] = self.channel(x, y, c)
         }
       } else {
         let (r, g, blue) = self.pixel(x, y)
         planes[0][i] = r
-        if channels > 1 {
-          planes[1][i] = g
-          planes[2][i] = blue
-        }
+        planes[1][i] = g
+        planes[2][i] = blue
       }
     }
   }
@@ -212,6 +245,7 @@ fn Reconstruction::corrected(
       plan.rgb,
       meta.opcode_plane(c),
       gains[c],
+      opacity?,
     )
   }
   Buffered(planes, plan.bounds.width)

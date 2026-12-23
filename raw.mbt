@@ -211,8 +211,8 @@ fn Parsed::read_block(
   let layout = self.layout
   let offset = layout.offsets[i]
   let count = layout.counts[i]
-  let w = layout.width
-  match meta.compression {
+  let (w, lines) = layout.jpeg_size(i, rows)
+  let block : SampleData = match meta.compression {
     1 => {
       let block = SampleData::make(meta, w * rows * planes)
       file.read_rows(
@@ -243,16 +243,19 @@ fn Parsed::read_block(
         U16(decode_jxl(stream, w, rows, meta.bits, planes))
       }
     }
-    34892 =>
+    7 | 34892 if layout.baseline_preview || meta.compression == 34892 =>
       U16(
         decode_dct(
           file.data,
           offset,
           count,
           w,
-          rows,
+          lines,
           planes~,
+          cosited=layout.chroma is Some({ cosited: true, .. }),
           sector=layout.sector(i),
+          preview=layout.baseline_preview,
+          shared?=layout.jpeg_tables,
         ),
       )
     _ =>
@@ -262,18 +265,29 @@ fn Parsed::read_block(
           offset,
           count,
           w,
-          rows,
+          lines,
           meta.bits,
           self.legacy,
           planes~,
           sector=layout.sector(i),
-          rgb_overrange?=if meta.bayer == NoCFA && meta.samples_per_pixel == 3 {
+          shared?=layout.jpeg_tables,
+          chroma?=layout.chroma,
+          rgb_overrange?=if layout.chroma is None &&
+            meta.bayer == NoCFA &&
+            meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {
             None
           },
         ),
       )
+  }
+  if (w != layout.width || lines != rows) &&
+    layout.chroma is Some(k) &&
+    block is U16(samples) {
+    U16(k.expand(samples, w, lines, layout.width, rows))
+  } else {
+    block
   }
 }
 
@@ -388,7 +402,14 @@ pub fn RawImage::to_le_bytes(
     }
     return out.to_bytes()
   }
-  match self.data {
+  self.data.to_le_bytes()
+}
+
+///|
+/// Export native sample codes in raster order (uint16, uint32 or binary32).
+pub fn SampleData::to_le_bytes(self : SampleData) -> Bytes {
+  let n = self.length()
+  match self {
     U16(samples) => stored_bytes(samples)
     U32(a) => {
       let out = @buffer.Buffer(capacity=n * 4)

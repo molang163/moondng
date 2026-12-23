@@ -22,6 +22,7 @@ from verify_opcodes import trim
 from verify_raw import read_samples, sample_file
 from verify_render import compare_strip, read_ppm16
 from verify_sensor import rational
+from verify_warp import Warp
 
 
 D65, D50 = xyz(.3127, .329), xyz(.34567, .35850)
@@ -194,6 +195,14 @@ def cases():
     yield "cropped-zip-sequential", "<", first, cropped, True, False
 
 
+def mask_tables(name, order):
+    """Solid white subject, black background. Renders the mask weight itself."""
+    payload = pack(order+"II", 2, 0)
+    for label, value in [(name, 255), (b"", 0)]:
+        payload += pack(order+"H", len(label)) + label + bytes([2, 0, 0, 0, 0]) + bytes([value])*24
+    return payload
+
+
 def sky_fixture(cache, destination):
     sample = next(s for s in read_samples() if s["id"] == "4264")
     source = sample_file(sample, cache, False)
@@ -209,9 +218,7 @@ def sky_fixture(cache, destination):
         h, w = raw.shape[:2]
     # Solid white sky, black background. Relocate IFD0 to append the new
     # entry without modifying any original image, SubIFD or metadata offsets.
-    payload = pack(order+"II", 2, 0)
-    for label, value in [(name, 255), (b"", 0)]:
-        payload += pack(order+"H", len(label)) + label + bytes([2, 0, 0, 0, 0]) + bytes([value])*24
+    payload = mask_tables(name, order)
     if len(data) % 2:
         data.append(0)
     end = start + 2 + count * 12
@@ -266,6 +273,20 @@ def main():
         print("Two trims and orientation 6 matched")
         if args.output:
             shutil.copyfile(source, args.output / "tables-trim.dng")
+        # A uniform 0.8x inverse warp about (8, 6) also moves the subject.
+        warp = Warp(1, ((.8, 0, 0, 0, 0, 0),), (.5, .5))
+        ops = pack(">I", 1) + warp.encode()
+        write(source, "<", mask_tables(b"sky", "<"), masks, False, [(51022, 7, len(ops), ops, False)])
+        y, x = np.indices((13, 17))
+        weight = ((6 + .8*(y-6))*17 + (8 + .8*(x-8))) / 255
+        subprocess.run([*command, "--look", "on"], check=True)
+        actual = read_ppm16(ppm, 17, 13)
+        compare_strip({"on": actual}, {"on": weight[..., None]}, worst, 0, 0, 0)
+        del actual
+        ppm.unlink()
+        print("Warped RGBTables mask matched")
+        if args.output:
+            shutil.copyfile(source, args.output / "tables-warp.dng")
         write(source, order, payload[:-1], masks, hdr)
         result = subprocess.run([*command, "--look", "on"], text=True, capture_output=True)
         if not result.returncode or "RGBTables" not in result.stderr or ppm.exists():

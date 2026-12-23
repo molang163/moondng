@@ -13,6 +13,10 @@ pub fn decode(Bytes) -> RawImage raise DngError
 
 pub async fn decode_at(Int64, async (Int64, Int32) -> Bytes) -> RawImage
 
+pub fn decode_auxiliary(Bytes, index? : Int32) -> AuxiliaryImage raise DngError
+
+pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> AuxiliaryImage
+
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
@@ -27,6 +31,37 @@ pub suberror DngError {
 pub impl Show for DngError
 
 // Types and methods
+pub struct AuxiliaryImage {
+  info : AuxiliaryInfo
+  data : SampleData
+  camera_image : RawImage?
+  // private fields
+}
+pub fn AuxiliaryImage::develop(Self, bits? : Int32, orientation? : Int32, align? : Bool, best_quality? : Bool, lens? : Bool) -> Image raise DngError
+pub fn AuxiliaryImage::distance_at(Self, Int32, Int32) -> Double?
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct AuxiliaryInfo {
+  index : Int32
+  role : ImageRole
+  subfile_type : Int32
+  ifd_offset : Int64
+  width : Int32
+  height : Int32
+  samples_per_pixel : Int32
+  bits : Int32
+  sample_format : Int32
+  compression : Int32
+  photometric : Int32
+  orientation : Int32
+  preview : PreviewInfo?
+  enhance_params : String
+  semantic_name : String
+  semantic_instance_id : String
+  mask_sub_area : Array[Double]
+}
+pub fn AuxiliaryInfo::is_raw(Self) -> Bool
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Bayer {
   RGGB
@@ -93,6 +128,17 @@ pub(all) enum Demosaicer {
   AHD
 }
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct DepthInfo {
+  format : Int32
+  near : Double?
+  far : Double?
+  far_infinite : Bool
+  units : Int32
+  measure_type : Int32
+}
+pub fn DepthInfo::distance(Self, Double) -> Double?
+
 pub struct EditPreview {
   width : Int32
   height : Int32
@@ -132,6 +178,7 @@ pub struct Image {
   height : Int32
   bits : Int32
   pixels : Bytes
+  alpha : Bytes?
   stage : Stage
   tone : Tone
   preview : EditPreview?
@@ -140,12 +187,32 @@ pub fn Image::png(Self) -> Bytes
 pub fn Image::ppm(Self) -> Bytes
 pub fn Image::preview_rgb8(Self) -> Bytes
 
+#derive(Eq, @debug.Debug)
+pub(all) enum ImageRole {
+  Preview
+  Alternative
+  Transparency
+  ReducedTransparency
+  Depth
+  ReducedDepth
+  Enhanced
+  Semantic
+}
+pub impl @json.ToJson for ImageRole
+
 pub struct Layout {
   width : Int32
   height : Int32
   origin : Int32
   step_x : Int32
   step_y : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MaskBackground {
+  Transparent
+  Black
+  White
 }
 
 #derive(@debug.Debug, @json.ToJson)
@@ -227,11 +294,15 @@ pub struct Metadata {
   as_shot_icc : IccInfo?
   current_icc : IccInfo?
   icc_warnings : Array[String]
+  auxiliary : Array[AuxiliaryInfo]
+  depth : DepthInfo?
+  proxy : ProxyInfo?
 }
 pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
 pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
 pub fn Metadata::display_size(Self, best_quality? : Bool, lens? : Bool, orientation? : Int32) -> (Int32, Int32)?
 pub fn Metadata::info_json(Self) -> @json.Json
+pub fn Metadata::preferred_preview(Self) -> Int32?
 
 pub struct Mosaic {
   width : Int32
@@ -252,6 +323,17 @@ pub struct OpcodeInfo {
 }
 
 #derive(@debug.Debug, @json.ToJson)
+pub struct PreviewInfo {
+  application : String
+  version : String
+  settings : String
+  digest : Array[Int32]
+  date_time : String
+  color_space : Int32
+  raw_to_preview_gain : Double
+}
+
+#derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
   illuminant : Int32
   illuminant_xy : Array[Double]
@@ -261,6 +343,13 @@ pub(all) struct Profile {
   reduction : Array[Double]
 }
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct ProxyInfo {
+  default_final_size : Array[Double]
+  best_quality_final_size : Array[Double]
+  default_crop_size : Array[Double]
+}
+
 pub struct RawImage {
   meta : Metadata
   data : SampleData
@@ -268,7 +357,7 @@ pub struct RawImage {
   sof3_overrange : Int32
   // private fields
 }
-pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
 pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, orientation? : Int32, sample? : Int32, best_quality? : Bool) -> FloatImage raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
@@ -297,6 +386,7 @@ pub enum SampleData {
 #alias("_[_]")
 pub fn SampleData::at(Self, Int32) -> Double
 pub fn SampleData::length(Self) -> Int32
+pub fn SampleData::to_le_bytes(Self) -> Bytes
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct Sof3Info {

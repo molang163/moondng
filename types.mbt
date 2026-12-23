@@ -179,6 +179,9 @@ pub struct Metadata {
   as_shot_icc : IccInfo?
   current_icc : IccInfo?
   icc_warnings : Array[String]
+  auxiliary : Array[AuxiliaryInfo]
+  depth : DepthInfo?
+  proxy : ProxyInfo?
 }
 
 ///|
@@ -187,6 +190,20 @@ pub struct Metadata {
 pub fn Metadata::info_json(self : Metadata) -> Json {
   let json = ToJson::to_json(self)
   if json is Object(fields) {
+    if self.preferred_preview() is Some(index) {
+      fields["preferred_preview"] = ToJson::to_json(index)
+    }
+    if fields.get("auxiliary") is Some(Array(images)) {
+      for i, image in images {
+        if image is Object(item) {
+          let pos = self.auxiliary[i].ifd_offset
+          item["ifd_offset"] = Json::number(
+            pos.to_double(),
+            repr=pos.to_string(),
+          )
+        }
+      }
+    }
     fields.remove("ifd_offset64")
     if self.ifd_offset64 is Some(pos) {
       fields["ifd_offset"] = Json::number(pos.to_double(), repr=pos.to_string())
@@ -201,6 +218,9 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
 
 ///|
 priv struct Storage {
+  jpeg_tables : JpegTables?
+  baseline_preview : Bool
+  chroma : Chroma?
   tiled : Bool
   width : Int32
   height : Int32

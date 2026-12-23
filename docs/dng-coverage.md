@@ -33,22 +33,22 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 | 13–14 | Preserve masked borders on raw export, use the active area for rendering, repair selected defects · 原值保留遮光边，显影使用有效区，可修复部分坏点 | **5** · Mask rectangles and remaining defect cases · 遮光区域及其余坏点处理 |
 | 14 | Selected TIFF/EP and camera fields in IFD0 · 首目录中的部分相机信息 | **5** · Remaining TIFF/EP, Exif IFD, IPTC, XMP, private tags, private IFDs and MakerNote handling · 其余元数据及私有数据 |
 | 14–15 | Primary and extra profiles, all opcode types · 主配置、附加配置和全部指令 | **main** · Named selection and chapter 7 operations · 按名称选取配置，第 7 章校正指令 |
-| 16 | — | **main** · Finite FP16/24/32 main samples · 主图有限浮点采样。**5** · Unassociated transparency and proxy dimensions · 非预乘透明度和代理图原始尺寸 |
-| 16–18 | Auxiliary IFDs are skipped during main-image selection · 选主图时跳过附加图像 | **5** · Depth maps, enhanced images, semantic masks, alignment and compositing · 深度图、增强图、语义蒙版及其对齐与合成 |
+| 16 | — | **main** · Finite FP16/24/32, unassociated alpha and proxy dimensions · 有限浮点、非预乘透明度和代理图原始尺寸 |
+| 16–18 | Auxiliary IFDs are skipped during main-image selection · 选主图时跳过附加图像 | **main** · [Preview selection, depth, enhanced RAW, semantics and alignment](auxiliary-images.md) · 选择预览、读取深度和增强图、对齐并合成蒙版 |
 | 18–19 | 32-bit offsets · 32 位偏移 | **main** · BigTIFF II/MM, 64-bit counts, offsets, types 16–18 and bounded [random reads](../random_access.mbt) · 大小端、64 位目录、计数、偏移和按需读取，累计 512 MiB 上限 |
 
 ## 3 · TIFF tags and codecs · TIFF 标签与编码
 
 | PDF · Field / 字段 | 0.3.0 | main and later / 主分支与后续 |
 | --- | --- | --- |
-| 20 · `NewSubFileType` | Largest CFA or LinearRaw IFD with value 0 or absent · 选取面积最大的全分辨率 RAW 主图 | **5** · Primary/reduced and alternative previews (1, 0x10001), transparency (4, 5), depth (8, 9), enhanced (16), semantic (0x10004) · 各类预览及附加图像 |
+| 20 · `NewSubFileType` | Largest CFA or LinearRaw IFD with value 0 or absent · 选取面积最大的全分辨率 RAW 主图 | **main** · Primary/reduced and alternative previews (1, 0x10001), transparency (4, 5), depth (8, 9), enhanced (16), semantic (0x10004) · 各类预览及附加图像 |
 | 20 · `BitsPerSample`, `SampleFormat` | Equal unsigned 8–16 bits, MSB-first packing at 9–15 bits · 各通道等位深，非整字节高位在前 | **main** · Unsigned 17–32 bits and FP16/24/32. Equal precision and format per plane · 每平面位深和类型须相同 |
 | 20 · `Compression` 1 | Uncompressed strips and tiles · 未压缩条带与分块 | **main** · Wide and floating samples, separate planes · 高位深整数、浮点及分平面 |
-| 20–21 · 7 | Huffman lossless JPEG SOF3, 1–4 components, 1×1 sampling, predictors 1–7, point transform, multiple scans, whole-row restarts · 无损，限整行重启 | **main** · Separate RGB planes · 分平面 RGB。**5** · Other legal lossless layouts and baseline DCT for 8-bit BlackIsZero or 8/8/8 YCbCr previews · 其余合法无损布局及规定的基线预览 |
-| 18, 21–22 · 8 and `Predictor` | — | **main** · Deflate for 32-bit unsigned (1, 2, 34892, 34893) and floats (1, 3, 34894, 34895), planar or chunky · 整数和浮点按类型还原差分。**main** · Mask input for RGB tables / 供颜色表使用的蒙版。**5** · Transparency, depth and standalone masks · 透明度、深度及语义蒙版 |
-| 18, 21 · 34892 | — | **main** · 8-bit RGB LinearRaw, independent SOF0/1 Huffman blocks, integral sampling ratios or separate grey planes · 8 位三通道、独立带表的顺序式编码、整数采样比或分平面。**main** · 8-bit semantic masks for RGB tables / 颜色表所用的 8 位语义蒙版。**5** · Shared tables and other layouts / 共享表和其余布局 |
-| 18, 21–22 · 52546 | — | **main** · Lossless and lossy 8–16 bit CFA and RGB, binary16 subset, planar and chunky · 整数及部分半精度主图。**5** · [Unsupported frame and color combinations](jpeg-xl-limits.md), auxiliary images · 其余帧、颜色组合和附加图像 |
-| 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **main** · Monochrome and multichannel LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings and separate planes · 单色、多通道、非拜耳阵列、错位、多色、多路读数及分平面。**5** · Previews and masks · 预览及蒙版 |
+| 20–21 · 7 | Huffman lossless JPEG SOF3, 1–4 components, 1×1 sampling, predictors 1–7, point transform, multiple scans, whole-row restarts · 无损，限整行重启 | **main** · SOF3 with 1–255 components, 1–4 per scan, whole MCU row restarts and shared tables. SOF0 for 8-bit BlackIsZero and YCbCr previews, SOF3 with chroma subsampling at higher precision · 无损支持多分量、整行重启及共享表。8 位灰度及 YCbCr 预览用基线编码，高位深 YCbCr 支持无损色度子采样 |
+| 18, 21–22 · 8 and `Predictor` | — | **main** · Unsigned 32-bit and floating RAW, planar or chunky, predictors 1, 2, 3 and 34892–34895 by type. Also transparency, depth and semantic masks · 主图整数和浮点按类型还原差分，另支持透明度、深度及语义蒙版 |
+| 18, 21 · 34892 | — | **main** · 8-bit LinearRaw with sequential, progressive, arithmetic and hierarchical DCT, planar, interleaved and shared tables. 8-bit semantic masks require baseline · 8 位 LinearRaw 的顺序、渐进、算术和分层 DCT，分平面、交错、共享表。8 位语义蒙版限基线编码 |
+| 18, 21–22 · 52546 | — | **main** · Integer and binary16 subset, including enhanced and preview IFDs · 整数和部分半精度，含增强图和预览。**5** · [Unsupported frame and color combinations](jpeg-xl-limits.md) / 部分帧及颜色组合未支持 |
+| 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **main** · Mono and multichannel LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings, separate planes, previews and masks · 单色、多通道、非拜耳和错位阵列、多路读数、分平面、预览和蒙版 |
 | 23 · `Orientation` | All eight orientations, including mirrors. Missing values fall back to 1 · 八种方向含镜像，缺失时按 1 处理 | **5** · Required-tag validation · 必填性检查 |
 
 `34892` means LinearRaw in the photometric field, lossy JPEG in the compression field and horizontal differencing at stride two in the predictor field. For compression 1 and 7, **0.3.0** accepts only TIFF `Predictor=1` (the default), independent of the SOF3 predictor. JPEG XL permits one or three planes, unsigned 8–16 bits or float16, subject to the image role and the list on [p. 21][jxl].
@@ -69,7 +69,7 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 浮点、Deflate 和有损 JPEG 要求 `DNGVersion` 至少为 1.4，JPEG XL 至少为 1.7。非默认子块、行列交错的标签定义明确要求最低 `DNGBackwardVersion`，读取时会检查。压缩方式在附录中另有针对写入方的向后兼容版本建议，部分实拍文件保留了较早的声明，读取时允许这种情况。
 
-[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [SOF0 / SOF1](../jpeg_dct.mbt) · [JPEG XL](../jpeg_xl.mbt)
+[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [DCT](../jpeg_dct.mbt) · [Hierarchy / 分层](../jpeg_hierarchical.mbt) · [JPEGTables](../jpeg_tables.mbt) · [JPEG XL](../jpeg_xl.mbt)
 
 ## 4 · DNG tags · DNG 专用标签
 
@@ -83,7 +83,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | --- | --- | --- |
 | 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · Version 1.x, minimum reader version ≤ 1.7.1.0 and ≤ file version · 检查声明的最低读取版本。**5** · Feature-specific validation · 按功能核对版本 |
 | 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**5** · Required ID and localized names · 必填机型标识及本地化名称 |
-| 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**main** · Pattern up to 64 × 64, 3–7 distinct colors, layouts 1–9 · 最大 64 × 64 周期，3–7 色和全部九种布局 |
+| 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**main** · Pattern up to 64 × 64, 2–7 distinct colors, layouts 1–9 · 最大 64 × 64 周期，2–7 色和全部九种布局 |
 | 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern, per-plane white · 共用查表，黑电平最大 2×2，白电平分通道。**main** · Unsigned 32-bit ranges and default float white of 1 · 无符号 32 位及浮点默认白电平。**main** · Up to 1,000,000 entries across all planes · 各平面共最多 100 万项 |
 | 28–29 | `BlackLevelDeltaH`, `BlackLevelDeltaV` | **main** · Signed per-column and per-row corrections relative to ActiveArea · 以有效区为准的有符号行列差量 |
 | 30 | `DefaultScale`, `BestQualityScale` | **main** · Default pixel scaling and optional best-quality size before orientation · 先按默认或最佳质量缩放，再修正方向 |
@@ -108,7 +108,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 49–50, 64 | `ProfileHueSatMapDims`, `ProfileHueSatMapData1`, `ProfileHueSatMapData2`, `ProfileHueSatMapEncoding` | **0.3.0** · One or two SDR tables, linear or sRGB value encoding · 一至两张 SDR 表，支持线性或 sRGB 明度编码。**main** · HDR and three-table use · HDR 和三表处理 |
 | 51–52 | `ProfileToneCurve`, `ProfileEmbedPolicy`, `ProfileCopyright` | **main** · Natural cubic spline and metadata. No profile export · 自然三次样条与嵌入策略、版权信息，不单独导出配置 |
 | 52–53 | `ForwardMatrix1`, `ForwardMatrix2` | **0.3.0** · White-balanced RGB to D50 XYZ · 白平衡后的 RGB 转 D50 XYZ。**main** · N-channel forward transform · 多通道前向变换 |
-| 53–55 | `PreviewApplicationName`, `PreviewApplicationVersion`, `PreviewSettingsName`, `PreviewSettingsDigest`, `PreviewColorSpace`, `PreviewDateTime` | **5** · Embedded preview metadata, settings and color · 内嵌预览的生成信息、设置和色域 |
+| 53–55 | `PreviewApplicationName`, `PreviewApplicationVersion`, `PreviewSettingsName`, `PreviewSettingsDigest`, `PreviewColorSpace`, `PreviewDateTime` | **main** · Embedded preview metadata, settings and color · 内嵌预览的生成信息、设置和色域 |
 | 55, 66 | `RawImageDigest`, `OriginalRawFileDigest`, `NewRawImageDigest` | **5** · Validate stored image and original-file digests · 校验图像及内嵌原文件摘要 |
 | 56 | `SubTileBlockSize` | **main** · Restore local blocks including partial edges before interleaving · 重排子块及边缘余块，再还原行列 |
 | 56 | `RowInterleaveFactor` | **main** · Restore rows across strips and tiles for 1, 7, 8, 34892 and 52546 · 全部已支持的压缩方式都按整图还原交错行 |
@@ -116,15 +116,15 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**main** · All three lists, see chapter 7 for placement and limits · 三张表的适用位置和限制见第 7 章 |
 | 62 | `DefaultUserCrop`, `DefaultBlackRender` | **5** · User crop · 用户裁剪。**main** · Validate and report the black rendering hint · 检查并提供黑色渲染提示 |
 | 63 | `BaselineExposureOffset` | **0.3.0** · Add the profile offset to the exposure baseline · 将配置偏移加入基准曝光 |
-| 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **5** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
+| 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **main** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
 
 ### 1.5–1.7.1
 
 | PDF | Tags / 标签 | Status and limits / 阶段与范围 |
 | --- | --- | --- |
-| 68–70 | `DepthFormat`, `DepthNear`, `DepthFar`, `DepthUnits`, `DepthMeasureType`, `EnhanceParams` | **5** · Depth interpretation and enhanced image parameters · 深度换算与增强图参数 |
+| 68–70 | `DepthFormat`, `DepthNear`, `DepthFar`, `DepthUnits`, `DepthMeasureType`, `EnhanceParams` | **main** · Depth interpretation and enhanced image parameters · 深度换算与增强图参数 |
 | 71–73 | `ProfileGainTableMap` | **0.3.0** · V1 spatial gain in linear reference RGB, Raw IFD then IFD0 · 第一版局部增益。**main** · Prefer V2 in the chosen profile, then V2 in IFD0 · 选中配置的第二版优先，其次为主目录的第二版 |
-| 73–81 | `SemanticName`, `SemanticInstanceID`, `MaskSubArea`, `RGBTables` | **main** · Weighted or sequential tables with names and cropped mask placement · 按语义名称定位裁剪蒙版，用加权或顺序方式合成颜色表。**5** · Instance identifiers and standalone export · 实例编号和独立导出 |
+| 73–81 | `SemanticName`, `SemanticInstanceID`, `MaskSubArea`, `RGBTables` | **main** · Instance IDs, cropped mask placement, standalone export and weighted or sequential color tables · 实例编号、裁剪蒙版定位、独立导出、加权或顺序应用颜色表 |
 | 81–83 | `CalibrationIlluminant3`, `ColorMatrix3`, `CameraCalibration3`, `ReductionMatrix3`, `ProfileHueSatMapData3`, `ForwardMatrix3` | **main** · Third calibration and shared weights for matrices and hue maps · 第三组标定，矩阵和色相表共用权重 |
 | 83–85 | `IlluminantData1`, `IlluminantData2`, `IlluminantData3` | **main** · Custom xy or spectral data, CIE 1931 observer · xy 或光谱自定光源，采用 CIE 1931 标准观察者 |
 | 86–88 | `ProfileGainTableMap2` | **main** · Byte, short, half or float gain values, range and gamma · 四种增益格式、值域和伽马 |
@@ -203,7 +203,7 @@ The numbers below follow Adobe's 20 compatibility notes. The version column conc
 | 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | **main** · Require `DNGVersion` ≥ 1.4. **5** · Backward-version diagnostics / 已核文件版本，待补向后兼容版本诊断 |
 | 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | **5** |
 | 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | **main** · Require `DNGVersion` ≥ 1.4. **5** · Backward-version diagnostics / 已核文件版本，待补向后兼容版本诊断 |
-| 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | **main** · SOF0 / SOF1 · **5** · remaining cases / 其余 |
+| 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | **main** · 8-bit LinearRaw / 8 位线性相机数据 |
 | 12 · 125 | Optional depth map · 深度图本身不提高最低版本 | **5** |
 | 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | **5** |
 | 14 · 125 | Optional semantic mask · 语义蒙版本身不提高最低版本 | **5** |

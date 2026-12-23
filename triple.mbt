@@ -139,7 +139,7 @@ fn triple_balance(
   tint : Double,
   points : Array[(Double, Double)],
   matrix : (Double, Double) -> Array[Double],
-) -> (Double, Double, Array[Double], Double, Double) raise DngError {
+) -> (Double, Double, Array[Double], Array[Double]?, Double, Double) raise DngError {
   check_white_options(temperature, tint)
   let n = camera.analog.length()
   let (u, v) = if temperature is Some(k) {
@@ -211,19 +211,20 @@ fn triple_balance(
   let u = u + nx * tint / 3000.0
   let v = v + ny * tint / 3000.0
   let (w2, w3) = three_weights(points, k, shot + tint)
-  let neutral = if temperature is None &&
+  let (neutral, white) = if temperature is None &&
     tint == 0.0 &&
     !camera.neutral.is_empty() {
-    camera.neutral
+    (camera.neutral, None)
   } else {
     let x = 1.5 * u / v
     let z = (6.0 / v - x - 15.0) / 3.0
     guard x > 0.0 && z > 0.0 else {
       raise InvalidOption("impossible white point")
     }
-    let values = mul3(matrix(w2, w3), [x, 1.0, z])
+    let xyz = [x, 1.0, z]
+    let values = mul3(matrix(w2, w3), xyz)
     check_channels(values, n, "camera neutral")
-    values
+    (values, Some(xyz))
   }
-  (k, shot + tint, neutral, w2, w3)
+  (k, shot + tint, neutral, white, w2, w3)
 }

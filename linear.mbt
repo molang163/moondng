@@ -2,8 +2,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// Evaluate LinearRaw directly at the requested site. A monochrome camera
-// stores one sample. Replicate its corrected value only at the RGB boundary.
+// Evaluate LinearRaw directly at the requested site. Use pixel only
+// for three camera planes and channel for all other plane counts.
 priv struct LinearSource {
   raw : RawImage
   scales : FixedArray[Double]
@@ -18,6 +18,7 @@ fn LinearSource::new(
   raw : RawImage,
   gains : Array[Double],
   lens : Bool,
+  opacity? : Opacity,
 ) -> LinearSource raise DngError {
   let scales = FixedArray::makei(raw.meta.samples_per_pixel, c => {
     1.0 / (raw.meta.white_levels[c] - raw.meta.black_max[c])
@@ -29,7 +30,7 @@ fn LinearSource::new(
   let ops = if !plan.stored.is_empty() ||
     plan.linear.any(op => op is (Deform(_, _) | Trim(_))) {
     for c in 0..<raw.meta.samples_per_pixel {
-      planes.push(raw.normalized(plan, c))
+      planes.push(raw.normalized(plan, c, opacity?))
     }
     []
   } else {
@@ -61,11 +62,10 @@ fn LinearSource::pixel(
   y : Int32,
 ) -> (Double, Double, Double) {
   let area = self.raw.meta.active
-  let planes = self.raw.meta.samples_per_pixel
-  let i = ((y + area.y) * self.raw.meta.width + x + area.x) * planes
+  let i = ((y + area.y) * self.raw.meta.width + x + area.x) * 3
   let mut r = self.sample(i, x, y, 0)
-  let mut g = if planes == 1 { r } else { self.sample(i, x, y, 1) }
-  let mut b = if planes == 1 { r } else { self.sample(i, x, y, 2) }
+  let mut g = self.sample(i, x, y, 1)
+  let mut b = self.sample(i, x, y, 2)
   if !self.ops.is_empty() {
     let (rr, gg, bb) = correct_rgb(
       self.ops,
@@ -82,11 +82,7 @@ fn LinearSource::pixel(
     g = gg
     b = bb
   }
-  if planes == 1 {
-    (r, r, r)
-  } else {
-    (r * self.gains[0], g * self.gains[1], b * self.gains[2])
-  }
+  (r * self.gains[0], g * self.gains[1], b * self.gains[2])
 }
 
 ///|

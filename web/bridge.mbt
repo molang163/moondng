@@ -8,6 +8,17 @@
 let photo : Ref[@dng.RawImage?] = Ref(None)
 
 ///|
+// Retain the encoded file only when there are other images to select. A
+// switch drops the previous decoded image, preview cache and export frame.
+let source : Ref[Bytes] = Ref(b"")
+
+///|
+let layer : Ref[@dng.AuxiliaryImage?] = Ref(None)
+
+///|
+let mask : Ref[@dng.AuxiliaryImage?] = Ref(None)
+
+///|
 priv struct Frame {
   image : @dng.Image
   sensor : @dng.Rect
@@ -15,6 +26,7 @@ priv struct Frame {
   lens : Bool
   sample : Int32
   best_quality : Bool
+  aligned : Bool
 }
 
 ///|
@@ -71,12 +83,38 @@ fn error_message(reason : String) -> Bytes {
 ///|
 #export_name("load")
 pub fn load(input : FixedArray[Byte]) -> Bytes {
+  source.val = Bytes::from_array(input[:input.length() - 3])
+  let result = select_layer(-1)
+  if photo.val is None ||
+    (photo.val is Some(raw) && raw.meta.auxiliary.is_empty()) {
+    source.val = b""
+  }
+  result
+}
+
+///|
+/// Index -1 selects the main camera image. Other indices are those from info.
+#export_name("select_layer")
+pub fn select_layer(index : Int32) -> Bytes {
   draft_rgb.val = b""
   photo.val = None
   frame.val = None
-  let bytes = Bytes::from_array(input[:input.length() - 3])
-  let raw = @dng.decode(bytes) catch {
-    e => return error_message(Show::to_string(e))
+  layer.val = None
+  mask.val = None
+  let bytes = source.val
+  let raw = if index == -1 {
+    @dng.decode(bytes) catch {
+      e => return error_message(Show::to_string(e))
+    }
+  } else {
+    let decoded = @dng.decode_auxiliary(bytes, index~) catch {
+      e => return error_message(Show::to_string(e))
+    }
+    guard decoded.camera_image is Some(raw) else {
+      layer.val = Some(decoded)
+      return @utf8.encode(ToJson::to_json(decoded.info).stringify())
+    }
+    raw
   }
   photo.val = Some(raw)
   let info = raw.meta.info_json()
@@ -128,10 +166,71 @@ pub fn render(
   camera_profile : Int32,
   look : Int32,
   icc : Int32,
+  align : Int32,
+  mask_index : Int32,
+  background : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
+  if layer.val is Some(aux) {
+    guard mask_index == -1 && background == 0 else {
+      return error_message("a mask requires a RAW image")
+    }
+    let image = aux.develop(
+      bits~,
+      orientation?=if orientation == 0 { None } else { Some(orientation) },
+      align=align != 0,
+      best_quality=best_quality != 0,
+      lens=lens != 0,
+    ) catch {
+      e => return error_message(Show::to_string(e))
+    }
+    let sensor = @dng.Rect::{
+      x: 0,
+      y: 0,
+      width: aux.info.width,
+      height: aux.info.height,
+    }
+    let orientation = if orientation == 0 {
+      aux.info.orientation
+    } else {
+      orientation
+    }
+    return display({
+      image,
+      sensor,
+      orientation,
+      lens: lens != 0,
+      sample: 0,
+      best_quality: best_quality != 0,
+      aligned: align != 0,
+    })
+  }
   guard photo.val is Some(raw) else { return error_message("open a DNG first") }
+  guard align == 0 else {
+    return error_message("alignment requires a mask or depth map")
+  }
+  let background : @dng.MaskBackground = match background {
+    0 => Transparent
+    1 => Black
+    2 => White
+    _ => return error_message("invalid mask background")
+  }
+  if mask_index == -1 {
+    mask.val = None
+  } else if !(mask.val is Some(m) && m.info.index == mask_index) {
+    guard mask_index >= 0 &&
+      mask_index < raw.meta.auxiliary.length() &&
+      raw.meta.auxiliary[mask_index].role
+      is (Transparency | ReducedTransparency | Semantic) else {
+      return error_message("expected a transparency or semantic mask")
+    }
+    mask.val = None
+    let decoded = @dng.decode_auxiliary(source.val, index=mask_index) catch {
+      e => return error_message(Show::to_string(e))
+    }
+    mask.val = Some(decoded)
+  }
   let raw = if camera_profile == -1 {
     raw
   } else {
@@ -184,18 +283,36 @@ pub fn render(
     saturation~,
     bits~,
     preview_edge~,
+    mask?=mask.val,
+    background~,
   ) catch {
     e => return error_message(Show::to_string(e))
   }
   let sensor = raw.sensor_bounds(lens~) catch {
     e => return error_message(Show::to_string(e))
   }
-  frame.val = Some({ image, sensor, orientation, lens, sample, best_quality, })
+  display({
+    image,
+    sensor,
+    orientation,
+    lens,
+    sample,
+    best_quality,
+    aligned: false,
+  })
+}
+
+///|
+fn display(f : Frame) -> Bytes {
+  frame.val = Some(f)
+  let image = f.image
+  let sensor = f.sensor
   let preview = image.preview
   let size : Json = {
     "width": image.width,
     "height": image.height,
     "sensorBounds": ToJson::to_json(sensor),
+    "hasAlpha": image.alpha is Some(_),
     "draftWidth": preview.map(p => p.width).unwrap_or(0),
     "draftHeight": preview.map(p => p.height).unwrap_or(0),
     "profile": match preview.bind(p => p.profile) {
@@ -257,6 +374,21 @@ pub fn pixels() -> Bytes {
 }
 
 ///|
+#export_name("alpha")
+pub fn alpha() -> Bytes {
+  guard frame.val is Some({ image, .. }) && image.alpha is Some(a) else {
+    return b""
+  }
+  if image.bits == 8 {
+    return a
+  }
+  Bytes::makei(a.length() / 2, i => {
+    let value = (a[i * 2].to_int() << 8) | a[i * 2 + 1].to_int()
+    ((value + 128) / 257).to_byte()
+  })
+}
+
+///|
 #export_name("png")
 pub fn png() -> Bytes {
   guard frame.val is Some({ image, .. }) else { return b"" }
@@ -266,6 +398,9 @@ pub fn png() -> Bytes {
 ///|
 #export_name("samples")
 pub fn samples() -> Bytes {
+  if layer.val is Some(aux) {
+    return aux.data.to_le_bytes()
+  }
   guard photo.val is Some(raw) else { return b"" }
   raw.to_le_bytes()
 }
@@ -280,9 +415,44 @@ pub fn probe(
   lens : Int32,
   sample : Int32,
 ) -> Bytes {
-  guard photo.val is Some(raw) && frame.val is Some(f) else {
+  guard frame.val is Some(f) else {
     return error_message("render a preview first")
   }
+  if layer.val is Some(aux) {
+    if f.aligned {
+      let image = f.image
+      guard x >= 0 && y >= 0 && x < image.width && y < image.height else {
+        return error_message("outside the image")
+      }
+      let j = (y * image.width + x) * 3
+      let v = if image.bits == 8 {
+        image.pixels[j].to_int()
+      } else {
+        (image.pixels[2 * j].to_int() << 8) | image.pixels[2 * j + 1].to_int()
+      }
+      let site : Json = { "x": x, "y": y, "aligned": v, "bits": image.bits }
+      return @utf8.encode(site.stringify())
+    }
+    guard f.sensor.sensor_position(x, y, f.orientation) is Some((sx, sy)) else {
+      return error_message("outside the image")
+    }
+    let n = aux.info.samples_per_pixel
+    let start = (sy * aux.info.width + sx) * n
+    let values = Array::makei(n, c => aux.data[start + c])
+    let distance : Json = match aux.distance_at(sx, sy) {
+      None => Json::null()
+      Some(v) if v.is_inf() => Json::string("∞")
+      Some(v) => ToJson::to_json(v)
+    }
+    let site : Json = {
+      "x": sx,
+      "y": sy,
+      "codes": values,
+      "distance": distance,
+    }
+    return @utf8.encode(site.stringify())
+  }
+  guard photo.val is Some(raw) else { return error_message("open a DNG first") }
   let meta = raw.meta
   let optics = if lens < 0 { f.lens } else { lens != 0 }
   guard raw.source_position(

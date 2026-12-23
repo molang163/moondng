@@ -21,6 +21,7 @@ test "linear samples get a display transfer only in the RGB8 preview" {
     bits: 8,
     stage: SRGB,
     tone: Linear,
+    alpha: None,
     preview: None,
     pixels: b"\x1e\x20\x0b",
   }

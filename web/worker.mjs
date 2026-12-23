@@ -13,11 +13,17 @@ self.onmessage = async ({data}) => {
       const start = performance.now();
       const meta = engine.load(bytes);
       postMessage({kind, meta, time: performance.now() - start});
+    } else if (kind === "select") {
+      const start = performance.now();
+      const meta = engine.select(data.index);
+      postMessage({kind, revision, meta, time: performance.now() - start});
     } else if (kind === "render" || kind === "draft") {
       const start = performance.now();
       const frame = engine[kind](data.options);
       const time = performance.now() - start;
-      postMessage({kind, revision, time, ...frame}, [frame.pixels.buffer]);
+      const transfer = [frame.pixels.buffer];
+      if (frame.alpha) transfer.push(frame.alpha.buffer);
+      postMessage({kind, revision, time, ...frame}, transfer);
     } else if (kind === "white") {
       postMessage({kind, revision, profile: engine.sampleWhite(data.x, data.y, data.single)});
     } else if (kind === "probe") {

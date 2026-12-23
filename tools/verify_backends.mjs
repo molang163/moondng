@@ -10,8 +10,9 @@ import * as js from "../_build/js/release/build/web/web.js";
 
 const advanced = process.argv[2] === "--advanced";
 const profiles = process.argv[2] === "--profiles";
-const files = process.argv.slice(advanced || profiles ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles] INPUT.dng ...");
+const auxiliary = process.argv[2] === "--auxiliary";
+const files = process.argv.slice(advanced || profiles || auxiliary ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
 const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
@@ -138,9 +139,93 @@ function checkProfiles(path, folder, info) {
   console.log(path + ": " + modes.length + " profile renders match, including edited drafts");
 }
 
+function checkAuxiliary(path, folder) {
+  const info = JSON.parse(execFileSync(native[0], ["info", path]));
+  assert.ok(info.auxiliary.length, "no auxiliary images in " + path);
+  const input = read(path);
+  for (const engine of Object.values(engines)) {
+    const m = engine.load(input);
+    assert.deepEqual(m.auxiliary, info.auxiliary);
+    assert.equal(m.preferred_preview, info.preferred_preview);
+    assert.deepEqual(m.depth, info.depth);
+  }
+
+  function reference(op, args, suffix = "png") {
+    function get([command, ...prefix]) {
+      const dest = join(folder, "output." + suffix);
+      const index = op === "extract" ? [args[0]] : [];
+      execFileSync(command, [...prefix, op, path, ...index, dest, ...args.slice(index.length)]);
+      const bytes = read(dest);
+      rmSync(dest);
+      return bytes;
+    }
+    const result = get(native);
+    compare(get(wasm), result, "wasm " + op + " " + args.join(" "));
+    return result;
+  }
+
+  // Exercise the real bridge, including download state, not just its decoder.
+  for (const a of info.auxiliary) {
+    const index = String(a.index);
+    const camera = [32803, 34892].includes(a.photometric);
+    const align = !camera && !a.preview;
+    const bits = a.bits > 8 || align ? 16 : 8;
+    const decoded = reference("extract", [index], "raw");
+    const options = ["--bits", String(bits), ...(align ? ["--align"] : [])];
+    const png = reference("extract", [index, ...options]);
+    for (const [name, engine] of Object.entries(engines)) {
+      const m = engine.select(a.index);
+      assert.equal(m.width, a.width);
+      assert.equal(m.height, a.height);
+      if (!camera) assert.equal(m.role, a.role);
+      assert.equal(engine.png().length, 0);
+      compare(engine.raw(), decoded, name + " samples " + index);
+      const frame = engine.render({bits, align});
+      assert.equal(frame.alpha, null);
+      assert.equal(frame.pixels.length, frame.width * frame.height * 3);
+      compare(engine.png(), png, name + " layer PNG " + index);
+      const site = engine.probe(0, 0);
+      if (align) {
+        assert.equal(site.bits, bits);
+        assert.ok(site.aligned >= 0 && site.aligned < 2 ** bits);
+      } else if (!camera) {
+        const i = (site.y * a.width + site.x) * a.samples_per_pixel;
+        const at = j => a.sample_format === 3 ? decoded.readFloatLE(4 * j) :
+          a.bits > 16 ? decoded.readUInt32LE(4 * j) : decoded.readUInt16LE(2 * j);
+        assert.deepEqual(site.codes, Array.from({length: a.samples_per_pixel}, (_, c) => at(i + c)));
+      }
+    }
+    console.log(path + " layer " + index + " " + a.role + ": samples and PNG" + bits + (align ? " aligned" : "") + " match");
+  }
+  for (const engine of Object.values(engines)) {
+    assert.throws(() => engine.select(info.auxiliary.length), /index/);
+    assert.equal(engine.png().length, 0);
+    assert.equal(engine.raw().length, 0);
+    assert.equal(engine.select(-1).width, info.width);
+  }
+  for (const a of info.auxiliary.filter(a => ["transparency", "semantic"].includes(a.role))) {
+    const mask = a.index;
+    const background = a.role === "transparency" ? 2 : 0;
+    const png = reference("develop", ["--mask", String(mask), "--bits", "16",
+      "--background", background ? "white" : "transparent"]);
+    for (const [name, engine] of Object.entries(engines)) {
+      const frame = engine.render({bits: 16, mask, background});
+      if (background) assert.equal(frame.alpha, null);
+      else assert.equal(frame.alpha.length, frame.width * frame.height);
+      compare(engine.png(), png, name + " composite " + mask);
+    }
+  }
+  console.log(path + ": all layers, composites and recovery match on native, wasm, wasm-gc, js");
+}
+
+
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
+    if (auxiliary) {
+      checkAuxiliary(path, folder);
+      continue;
+    }
     const expected = run(native, path, folder);
     // Each executable must create its own new files.
     const other = run(wasm, path, mkdtempSync(join(folder, "wasm-")));

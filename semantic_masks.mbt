@@ -15,6 +15,7 @@ priv struct SemanticMask {
   full_height : Double
   data : SampleData
   scale : Double
+  mapping : ((Double, Double) -> WarpPoint)?
 }
 
 ///|
@@ -27,12 +28,57 @@ fn SemanticMask::sample(self : SemanticMask, x : Int32, y : Int32) -> Double {
 }
 
 ///|
+// Depth and semantic planes describe ActiveArea, after the stored-code
+// operations. Reverse the linear and RGB warps from the same pixel center
+// as the renderer. The supplied profile coordinates already include trims.
+fn SemanticMask::for_output(
+  self : SemanticMask,
+  meta : Metadata,
+  plan : OpcodePlan,
+  sensor : Bool,
+  sample : Int32,
+) -> SemanticMask {
+  let rgb = if sensor { [] } else { plan.rgb }
+  guard rgb.any(op => op is Deform(_, _)) ||
+    plan.linear.any(op => op is Deform(_, _)) else {
+    return self
+  }
+  // Drafts retain just the geometric operations.
+  let rgb = rgb.filter(op => op is (Trim(_) | Deform(_, _)))
+  let linear = plan.linear.filter(op => op is (Trim(_) | Deform(_, _)))
+  let origin = if sensor { plan.sensor } else { plan.bounds }
+  let green = meta.opcode_plane(1)
+  let channel = if meta.bayer == NoCFA {
+    (meta.samples_per_pixel - 1).min(1)
+  } else {
+    sample
+  }
+  let mapping = (x : Double, y : Double) => {
+    let relative = WarpPoint::{
+      u: x - origin.x.to_double() - 0.5,
+      v: y - origin.y.to_double() - 0.5,
+    }
+    let q = relative.backwards(rgb, green).backwards(linear, channel)
+    WarpPoint::{ u: q.u + 0.5, v: q.v + 0.5, }
+  }
+  { ..self, mapping: Some(mapping), }
+}
+
+///|
 // Map absolute sensor centers to pixel centers in the *full* mask first.
 // Extend the outside canvas edges, but use zero for omitted crop samples.
 fn SemanticMask::weight(self : SemanticMask, x : Double, y : Double) -> Double {
   let area = self.active
-  let u = (x - area.x.to_double()) * self.full_width / area.width.to_double()
-  let v = (y - area.y.to_double()) * self.full_height / area.height.to_double()
+  let x = x - area.x.to_double()
+  let y = y - area.y.to_double()
+  let (x, y) = if self.mapping is Some(map) {
+    let q = map(x, y)
+    (q.u, q.v)
+  } else {
+    (x, y)
+  }
+  let u = x * self.full_width / area.width.to_double()
+  let v = y * self.full_height / area.height.to_double()
   let u = (u - 0.5).clamp(min=0.0, max=self.full_width - 1.0) - self.left
   let v = (v - 0.5).clamp(min=0.0, max=self.full_height - 1.0) - self.top
   guard u > -1.0 &&
@@ -106,29 +152,11 @@ fn Ifd::semantic_mask(
       raise Unsupported("invalid semantic mask Predictor")
     }
   }
-  let w = width.to_double()
-  let h = height.to_double()
-  let (top, left, full_width, full_height) = if self.entries.contains(52536) {
-    let area = self.numbers(52536, 4, [4])
-    // Ignore a rectangle that does not fit its declared canvas (p. 74).
-    if area[0] + h <= area[3] && area[1] + w <= area[2] {
-      (area[0], area[1], area[2], area[3])
-    } else {
-      (0.0, 0.0, w, h)
-    }
-  } else {
-    (0.0, 0.0, w, h)
-  }
+  let area = self.mask_area(width, height)
   // Random-access reads have already validated the original file's
   // ranges before compacting each directory into a separate allocation.
   let registered_preview = !reserved.is_empty()
-  let reserved = if registered_preview {
-    reserved
-  } else {
-    let compact = [(0, if self.big { 16 } else { 8 })]
-    self.reserve_metadata(compact)
-    compact
-  }
+  let reserved = self.auxiliary_ranges(reserved)
   let (layout, _, _) = self.layout(
     width,
     height,
@@ -176,10 +204,11 @@ fn Ifd::semantic_mask(
     active: parsed.meta.active,
     width,
     height,
-    top,
-    left,
-    full_width,
-    full_height,
+    top: area[0],
+    left: area[1],
+    mapping: None,
+    full_width: area[2],
+    full_height: area[3],
     data,
     scale: if format == 3 {
       1.0

@@ -64,6 +64,7 @@ fn Ifd::geometry(
   self : Ifd,
   width : Int32,
   height : Int32,
+  enhanced? : Metadata,
 ) -> (Rect, Rect, Array[Double], Array[Double]) raise DngError {
   let bounds = if self.entries.contains(50829) {
     self.ints(50829, 4)
@@ -82,11 +83,26 @@ fn Ifd::geometry(
     active.height > 0 else {
     raise Invalid("invalid ActiveArea")
   }
-  let origin = self.crop_origin()
-  let size = self.numbers(50720, 2, [3, 4, 5], default=[
-    active.width.to_double(),
-    active.height.to_double(),
-  ])
+  // Enhanced data may already have lost the optically masked borders.
+  // Apply the original crop once, relative to its own active image.
+  let (origin, size) = if enhanced is Some(m) &&
+    !self.entries.contains(50719) &&
+    !self.entries.contains(50720) {
+    let x = active.width.to_double() / m.active.width.to_double()
+    let y = active.height.to_double() / m.active.height.to_double()
+    (
+      [m.default_crop_origin[0] * x, m.default_crop_origin[1] * y],
+      [m.default_crop_size[0] * x, m.default_crop_size[1] * y],
+    )
+  } else {
+    (
+      self.crop_origin(),
+      self.numbers(50720, 2, [3, 4, 5], default=[
+        active.width.to_double(),
+        active.height.to_double(),
+      ]),
+    )
+  }
   // DNG stores horizontal/vertical offsets relative to ActiveArea. Check the
   // original coordinates before snapping both edges to whole pixels.
   let right = origin[0] + size[0]
@@ -310,17 +326,16 @@ fn Ifd::layout(
   sample_format : Int32,
   source_offsets : Array[UInt64],
   registered_preview~ : Bool = false,
+  baseline_preview~ : Bool = false,
+  chroma? : Chroma,
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
   if compression == 52546 && !(samples_per_pixel is (1 | 3)) {
     raise Unsupported("JPEG XL requires one or three image planes")
   }
-  if compression == 34892 && !(planes is (1 | 3)) {
-    raise Unsupported(
-      "lossy JPEG requires one or three samples per block pixel",
-    )
-  }
+  // DNG pp. 18, 21. Only the semantic-mask use of 34892 mandates SOF0.
+  let baseline_only = compression == 34892 && self.scalar(262) == 52527
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -374,6 +389,13 @@ fn Ifd::layout(
     counts[0] = 2 * width * height
   }
   let layout = Storage::{
+    jpeg_tables: if compression is (7 | 34892) {
+      self.jpeg_tables(compression == 7 && !baseline_preview)
+    } else {
+      None
+    },
+    baseline_preview,
+    chroma,
     tiled,
     width: w,
     height: h,
@@ -410,12 +432,12 @@ fn Ifd::layout(
     while index < tables.length() && tables[index].1 <= offset {
       index += 1
     }
-    // The raw layout sorted all reservations, including each mask's
+    // The raw layout sorted all reservations, including each auxiliary image's
     // own blocks. Skip exactly one matching range. A second or partial
     // overlap still belongs to metadata or a different image.
     if registered_preview {
       guard index < tables.length() && tables[index] == (offset, end) else {
-        raise Invalid("mask overlaps TIFF metadata or a preview")
+        raise Invalid("auxiliary image overlaps TIFF metadata or a preview")
       }
       index += 1
     }
@@ -450,30 +472,37 @@ fn Ifd::layout(
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
       jxl_bits = Some(depth)
-    } else if compression == 34892 {
+    } else if compression == 34892 || baseline_preview {
+      let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
           self.file.data,
           offset,
           count,
-          w,
-          layout.stored_rows(i, height),
+          width,
+          rows,
           planes~,
           sector=layout.sector(i),
+          preview=baseline_preview,
+          baseline_only~,
+          shared?=layout.jpeg_tables,
         ),
       )
     } else {
       // Share the first-SOS checks between info and decode. A few bytes
       // of malformed JPEG must not trigger a full sensor allocation.
+      let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       let header = check_sof3(
         self.file.data,
         offset,
         count,
-        w,
-        layout.stored_rows(i, height),
+        width,
+        rows,
         bits,
         planes~,
         sector=layout.sector(i),
+        shared?=layout.jpeg_tables,
+        chroma?=layout.chroma,
       )
       if i == 0 {
         first = Some(header)
@@ -484,17 +513,41 @@ fn Ifd::layout(
 }
 
 ///|
+// Keep the original directories available during image selection only.
+priv struct DngFile {
+  root : Ifd
+  raw : Ifd
+  other : Array[Ifd]
+  extra : Array[Ifd]
+  reserved : Array[(Int32, Int32)]
+  main : Parsed
+}
+
+///|
+fn DngFile::open(data : Bytes) -> DngFile raise DngError {
+  let other = []
+  let (root, raw, reserved) = raw_ifds(data, other~)
+  let extra = root.extra_profiles(reserved)
+  let main = parse_ifds(root, raw, reserved, extra~, other~)
+  { root, raw, reserved, extra, other, main, }
+}
+
+///|
 fn parse_dng(
   data : Bytes,
   decode_masks~ : Bool = false,
 ) -> Parsed raise DngError {
-  let other = []
-  let (root, raw, tables) = raw_ifds(data, other~)
-  let parsed = parse_ifds(root, raw, tables, extra=root.extra_profiles(tables))
+  let file = DngFile::open(data)
+  let parsed = file.main
   if decode_masks {
     {
       ..parsed,
-      masks: semantic_masks(other, parsed.mask_names(), parsed, reserved=tables),
+      masks: semantic_masks(
+        file.other,
+        parsed.mask_names(),
+        parsed,
+        reserved=file.reserved,
+      ),
     }
   } else {
     parsed
@@ -506,11 +559,15 @@ fn parse_ifds(
   root : Ifd,
   raw : Ifd,
   tables : Array[(Int32, Int32)],
-  source_offset? : Int64,
+  registered_preview~ : Bool = false,
+  parent? : Metadata,
+  profile_source? : Ifd,
+  preview_gain~ : Double = 1.0,
+  other~ : Array[Ifd] = [],
   extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
 ) -> Parsed raise DngError {
-  let position = source_offset.unwrap_or(raw.offset.to_int64())
+  let position = raw.position
   let fits = position <= 0x7fffffffL
   let width = raw.scalar(256)
   let height = raw.scalar(257)
@@ -527,7 +584,7 @@ fn parse_ifds(
       "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  guard planes > 0 && planes <= 16 && !(linear && planes == 2) else {
+  guard planes > 0 && planes <= 16 else {
     raise Unsupported("unexpected SamplesPerPixel")
   }
   guard width <= 300_000_000 / height / planes else {
@@ -632,10 +689,25 @@ fn parse_ifds(
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
   let (active, crop, default_crop_origin, default_crop_size) = raw.geometry(
-    width, height,
+    width,
+    height,
+    enhanced?=parent,
   )
-  let default_scale = raw.numbers(50718, 2, [5], default=[1.0, 1.0])
-  let best_quality_scale = raw.numbers(50780, 1, [5], default=[1.0])[0]
+  let default_scale = raw.numbers(
+    50718,
+    2,
+    [5],
+    default=match parent {
+      None => [1.0, 1.0]
+      Some(m) => m.default_scale
+    },
+  )
+  let best_quality_scale = raw.numbers(50780, 1, [5], default=[
+      match parent {
+        None => 1.0
+        Some(m) => m.best_quality_scale
+      },
+    ])[0]
   guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
@@ -661,11 +733,12 @@ fn parse_ifds(
     raise Invalid("invalid ColorimetricReference")
   }
   let (profiles, selected_profile) = root.camera_profiles(
-    raw,
+    profile_source.unwrap_or(raw),
     extra,
     color_planes,
     cfa.colors,
     active,
+    preview_gain~,
   )
   let selected = profiles[selected_profile]
   let icc = root.embedded_icc(color_planes, cfa.colors)
@@ -680,6 +753,7 @@ fn parse_ifds(
     planar_configuration == 2,
     sample_format,
     source_offsets,
+    registered_preview~,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")
@@ -736,6 +810,7 @@ fn parse_ifds(
       })
     }
   }
+  let auxiliary = auxiliary_info(other, orientation)
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
@@ -831,6 +906,11 @@ fn parse_ifds(
     as_shot_icc: icc.shot.map(p => p.info),
     current_icc: icc.current.map(p => p.info),
     icc_warnings: icc.warnings,
+    auxiliary,
+    depth: root.depth_info(auxiliary),
+    proxy: root.proxy_info(
+      raw, default_crop_size, default_scale, best_quality_scale,
+    ),
   }
   guard meta.render_geometry(false) is Some(_) &&
     meta.render_geometry(true) is Some(_) else {

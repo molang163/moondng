@@ -236,3 +236,115 @@ test "Compression 34892 selects LinearRaw over preview, respects TIFF order and 
     is Unsupported(_),
   )
 }
+
+///|
+test "camera preview fill and terminal restart do not relax DNG image scans" {
+  let interval = jpeg_part(0xdd, b"\x00\x01")
+  let head = dct_header(8, 8) + interval
+  let wide = dct_header(11, 8) + interval
+  let end = b"\xff\xd9"
+  // Zero pad bits (#6261, #6728, #6734), a final restart (#7023)
+  // and stuffed FF fill before a restart (#7104 and Galaxy 24).
+  for
+    (width, jpeg) in [
+      (8, head + dct_scan(b"\x00") + end),
+      (8, head + dct_scan(b"\x03\xff\xd0") + end),
+      (11, wide + dct_scan(b"\xa0\x1f\xff\x00\xff\xd0\x03") + end),
+    ] {
+    let decoded = decode_dct(jpeg, 0, jpeg.length(), width, 8, preview=true)
+    assert_eq(decoded[width * 8 * 3 - 1], 128)
+    assert_true(
+      (Ok(decode_dct(jpeg, 0, jpeg.length(), width, 8)) catch { e => Err(e) })
+      is Err(_),
+    )
+  }
+  for
+    jpeg in [
+      head + dct_scan(b"\x03\xff\xd1") + end,
+      head + dct_scan(b"\x03\xff\x00\xff\xd1") + end,
+      head + dct_scan(b"\x03\xff\xd0"),
+      head + dct_scan(b"\x03\x00") + end,
+      head + dct_scan(b"\x01") + end,
+    ] {
+    assert_true(
+      (Ok(decode_dct(jpeg, 0, jpeg.length(), 8, 8, preview=true)) catch {
+        e => Err(e)
+      })
+      is Err(_),
+    )
+  }
+}
+
+///|
+test "LinearRaw preserves component order across SOSes and fractional sampling" {
+  // Four samples in the first MCU and a fifth camera channel in its own scan.
+  let data = dct_header(
+      8,
+      8,
+      marker=0xc1,
+      channels=b"\x01\x11\x00\x02\x11\x00\x03\x11\x00\x04\x11\x00\x05\x11\x00",
+    ) +
+    dct_scan(b"\x02\x87", selectors=b"\x01\x00\x02\x00\x03\x00\x04\x00") +
+    dct_scan(b"\x3f", selectors=b"\x05\x00") +
+    b"\xff\xd9"
+  let five = decode_dct(data, 0, data.length(), 8, 8, planes=5)
+  assert_eq(five.length(), 320)
+  for i in 0..<320 {
+    assert_eq(five[i], if i % 5 == 3 { 129 } else { 128 })
+  }
+  // Three blocks at full resolution, then two with a step of 8 at x=8.
+  let pair = dct_header(
+      24,
+      8,
+      marker=0xc1,
+      channels=b"\x01\x31\x00\x02\x21\x00",
+      q=b"\x00" + Bytes::make(64, 8),
+    ) +
+    dct_scan(b"\x00\xa1", selectors=b"\x01\x00\x02\x00") +
+    b"\xff\xd9"
+  let two = decode_dct(pair, 0, pair.length(), 24, 8, planes=2)
+  assert_eq([two[21], two[23], two[25], two[27]], [128, 129, 135, 136])
+  assert_eq(two[382], 128)
+  assert_eq(two[383], 136)
+  let aligned = decode_dct(
+    pair,
+    0,
+    pair.length(),
+    24,
+    8,
+    planes=2,
+    cosited=true,
+  )
+  assert_eq([aligned[21], aligned[23], aligned[25]], [128, 131, 136])
+}
+
+///|
+test "DNL defines or revises LinearRaw height only at the end of scan one" {
+  let lines = jpeg_part(0xdc, b"\x00\x08")
+  let gray = dct_scan(b"\x03")
+  for h in [0, 7, 8] {
+    let body = dct_header(8, h) + gray + lines
+    assert_eq(dct_read(body)[191], 128)
+    let stream = body + b"\xff\xd9"
+    assert_true(
+      (Ok(decode_dct(stream, 0, stream.length(), 8, 8, preview=true)) catch {
+        e => Err(e)
+      })
+      is Err(_),
+    )
+  }
+  let one = dct_scan(b"\x3f", selectors=b"\x01\x00")
+  let two = dct_scan(b"\x0f", selectors=b"\x02\x00\x03\x00")
+  assert_eq(dct_read(dct_header(8, 0) + one + lines + two)[191], 128)
+  for
+    bad in [
+      dct_header(8, 0) + gray,
+      dct_header(8, 8) + one + two + lines,
+      dct_header(8, 8) + gray + lines + lines,
+      dct_header(8, 0) + gray + jpeg_part(0xdc, b"\x08"),
+      dct_header(8, 8) + gray + jpeg_part(0xdc, b"\x00\x09"),
+      dct_header(8, 0) + gray + jpeg_part(0xdc, b"\x00\x00"),
+    ] {
+    assert_true((Ok(dct_read(bad)) catch { e => Err(e) }) is Err(Invalid(_)))
+  }
+}
