@@ -13,3 +13,7 @@ keywords = [ "dng", "raw", "bayer", "linearraw", "photography" ]
 preferred_target = "native"
 
 description = "Pure MoonBit Bayer and LinearRaw DNG decoder and RAW developer with lossless JPEG, lens corrections and sRGB output"
+
+import {
+  "suica/jxl@0.1.1",
+}

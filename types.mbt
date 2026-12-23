@@ -67,6 +67,9 @@ pub struct Sof3Info {
 /// always in raster order, regardless of these factors.
 /// first_sof3 is present only for lossless JPEG. polynomial_count
 /// counts MapPolynomial operations in OpcodeList2.
+/// jxl_bits is the JPEG XL codestream precision, which can exceed bits.
+/// jxl_distance, jxl_effort and jxl_decode_speed are optional encoder hints.
+/// Missing distance does not establish whether compression was lossless.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
 /// whose single strip reports only the active columns.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
@@ -86,6 +89,10 @@ pub struct Metadata {
   row_interleave_factor : Int32
   column_interleave_factor : Int32
   first_sof3 : Sof3Info?
+  jxl_bits : Int32?
+  jxl_distance : Double?
+  jxl_effort : Int32?
+  jxl_decode_speed : Int32?
   recovered_strip_size : Bool
   rows_per_strip : Int32
   strip_count : Int32

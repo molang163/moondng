@@ -158,14 +158,14 @@ fn container_error(data : Bytes) -> DngError raise {
 ///|
 test "compression error names the main CFA image before reading tiles or malformed crop" {
   let data = container_fixture(extra={
-    259: (3, [52546]),
+    259: (3, [32773]),
     322: (4, [2]),
     50719: (5, [0, 0, 1, 1]),
   })
   guard container_error(data) is Unsupported(msg) else {
     fail("expected unsupported compression")
   }
-  assert_true(msg.contains("compression 52546"))
+  assert_true(msg.contains("compression 32773"))
   assert_true(msg.contains("6x5"))
 }
 

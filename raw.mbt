@@ -5,7 +5,7 @@
 /// All decoded main-image samples, including optically masked margins.
 /// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
 /// For LinearRaw the three channels are consecutive camera RGB codes.
-/// Lossy JPEG codes are reconstructed from the compressed main image.
+/// Lossy JPEG and JPEG XL codes are reconstructed from the compressed main image.
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
@@ -137,6 +137,16 @@ fn Parsed::unpack(
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
   fn decompress(i : Int32) -> Samples raise DngError {
+    if meta.compression == 52546 {
+      let start = layout.offsets[i]
+      return decode_jxl(
+        data[start:start + layout.counts[i]],
+        layout.width,
+        layout.stored_rows(i, meta.height),
+        meta.bits,
+        planes,
+      )
+    }
     if meta.compression == 34892 {
       return decode_dct(
         data,
