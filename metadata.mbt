@@ -575,7 +575,7 @@ fn parse_ifds(
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
   // the documented Raw IFD and also accept its intended IFD 0 location.
   let profile_gain = if root.entries.contains(52544) {
-    None
+    root.profile_gain_table(active)
   } else if raw.entries.contains(52525) {
     raw.profile_gain_table(active)
   } else {
@@ -692,6 +692,7 @@ fn parse_ifds(
     tile_count,
     linearization_entries: table.length(),
     hue_sat_maps: hue_sat.map(m => m.tables.length()).unwrap_or(0),
+    profile_gain_version: profile_gain.map(m => m.version).unwrap_or(0),
     profile_gain_dims: match profile_gain {
       Some(t) => [t.rows, t.cols, t.levels]
       None => []

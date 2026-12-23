@@ -94,8 +94,8 @@ pub struct OpcodeInfo {
 /// bad_pixel_marker is the full unsigned FixBadPixelsConstant value.
 /// The older bad_pixel_constant is absent when it would overflow Int32.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
-/// profile_gain_dims is [rows, columns, curve samples] for a usable 52525,
-/// or empty when absent or superseded by an unsupported 52544.
+/// profile_gain_dims is [rows, columns, curve samples] for the selected map.
+/// profile_gain_version is 0 (absent), 1 (52525) or 2 (52544).
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -131,6 +131,7 @@ pub struct Metadata {
   linearization_entries : Int32
   hue_sat_maps : Int32
   profile_gain_dims : Array[Int32]
+  profile_gain_version : Int32
   bad_pixel_constant : Int32?
   bad_pixel_marker : UInt32?
   bad_point_count : Int32
