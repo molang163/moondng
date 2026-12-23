@@ -109,14 +109,16 @@ for (const path of files) {
     for (const [name, engine] of Object.entries(engines)) {
       const meta = engine.load(dng);
       for (const key of ["samples_per_pixel", "color_planes", "bayer", "cfa_layout", "cfa_repeat_dim",
-                         "cfa_pattern", "cfa_plane_color", "default_scale", "best_quality_scale"])
+                         "cfa_pattern", "cfa_plane_color", "default_scale", "best_quality_scale",
+                         "opcode_lists", "opcode_bounds", "required_bounds"])
         assert.deepEqual(meta[key], info[key], name + " " + key);
       for (const key of ["width", "height", "big_tiff", "bits", "sample_format", "compression",
                          "predictor", "planar_configuration", "sub_tile_rows", "sub_tile_cols"])
         assert.equal(meta[key], info[key], name + " " + key);
       assert.equal(meta.width * meta.height * meta.samples_per_pixel * size, expected.raw.length);
       compare(engine.raw(), expected.raw, name + " sensor");
-      const {width, height, pixels} = engine.render();
+      const {width, height, pixels, sensorBounds} = engine.render();
+      if (!meta.opcode_bounds) assert.deepEqual(sensorBounds, meta.active);
       const site = engine.probe(0, 0);
       const offset = (site.y * meta.width + site.x) * size * meta.samples_per_pixel;
       if (info.color_planes === 1) {
@@ -126,9 +128,11 @@ for (const path of files) {
       } else {
         assert.equal(site.value, sample(offset));
         const [rows, cols] = meta.cfa_repeat_dim;
-        const phase = ((site.y - meta.active.y) % rows) * cols + (site.x - meta.active.x) % cols;
+        // TrimBounds in the first two lists moves the CFA origin. A third-list
+        // trim applies to the reconstructed image and cannot move that origin.
+        const phase = ((site.y - sensorBounds.y) % rows) * cols + (site.x - sensorBounds.x) % cols;
         assert.equal(site.channel, meta.cfa_pattern[phase]);
-        if (bayer) assert.equal("RGB"[site.channel], meta.bayer[phase]);
+        if (bayer) assert.equal("RGB"[meta.cfa_plane_color[site.channel]], meta.bayer[phase]);
       }
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");

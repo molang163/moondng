@@ -10,6 +10,7 @@ let photo : Ref[@dng.RawImage?] = Ref(None)
 ///|
 priv struct Frame {
   image : @dng.Image
+  sensor : @dng.Rect
   orientation : Int32
   lens : Bool
   sample : Int32
@@ -168,11 +169,15 @@ pub fn render(
   ) catch {
     e => return error_message(Show::to_string(e))
   }
-  frame.val = Some({ image, orientation, lens, sample, best_quality, })
+  let sensor = raw.sensor_bounds(lens~) catch {
+    e => return error_message(Show::to_string(e))
+  }
+  frame.val = Some({ image, sensor, orientation, lens, sample, best_quality, })
   let preview = image.preview
   let size : Json = {
     "width": image.width,
     "height": image.height,
+    "sensorBounds": ToJson::to_json(sensor),
     "draftWidth": preview.map(p => p.width).unwrap_or(0),
     "draftHeight": preview.map(p => p.height).unwrap_or(0),
     "profile": match preview.bind(p => p.profile) {
@@ -259,6 +264,7 @@ pub fn probe(
     return error_message("render a preview first")
   }
   let meta = raw.meta
+  let optics = if lens < 0 { f.lens } else { lens != 0 }
   guard raw.source_position(
       x,
       y,
@@ -272,14 +278,20 @@ pub fn probe(
       } else {
         SRGB
       },
-      lens=if lens < 0 { f.lens } else { lens != 0 },
+      lens=optics,
+      sample=if sample < 0 { f.sample } else { sample },
     )
     is Some((sx, sy)) else {
     return error_message("outside the image")
   }
-  let channel = meta
-    .color_at(sx - meta.active.x, sy - meta.active.y)
-    .unwrap_or(-1)
+  let area = if optics == f.lens {
+    f.sensor
+  } else {
+    raw.sensor_bounds(lens=optics) catch {
+      e => return error_message(Show::to_string(e))
+    }
+  }
+  let channel = meta.color_at(sx - area.x, sy - area.y).unwrap_or(-1)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
   let codes = raw.data
   let site : Json = if meta.color_planes == 1 {
