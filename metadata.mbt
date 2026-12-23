@@ -528,7 +528,14 @@ fn DngFile::open(data : Bytes) -> DngFile raise DngError {
   let (index, reserved) = TagIndex::open(data)
   let { root, raw, other, .. } = index
   let extra = root.extra_profiles(reserved)
-  let main = parse_ifds(root, raw, reserved, extra~, other~)
+  let main = parse_ifds(
+    root,
+    raw,
+    reserved,
+    extra~,
+    other~,
+    capture=index.capture(),
+  )
   { root, raw, reserved, extra, other, main, }
 }
 
@@ -559,6 +566,7 @@ fn parse_ifds(
   root : Ifd,
   raw : Ifd,
   tables : Array[(Int32, Int32)],
+  capture~ : CaptureInfo,
   registered_preview~ : Bool = false,
   parent? : Metadata,
   profile_source? : Ifd,
@@ -898,6 +906,7 @@ fn parse_ifds(
     masked_areas: raw.masked_areas(width, height),
     hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
     sequence: root.image_sequence(),
+    capture,
     image_stats: raw.image_stats(color_planes),
     default_scale,
     best_quality_scale,

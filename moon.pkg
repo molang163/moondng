@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/buffer",
   "moonbitlang/core/compress/zlib",
   "moonbitlang/core/math",

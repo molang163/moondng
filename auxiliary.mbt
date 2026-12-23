@@ -97,6 +97,7 @@ fn DngFile::camera_layer(
     self.root,
     dir,
     dir.auxiliary_ranges(self.reserved),
+    capture=m.capture,
     registered_preview=!self.reserved.is_empty(),
     parent?=if enhanced { Some(m) } else { None },
     profile_source=if dir.entries.contains(52525) { dir } else { self.raw },

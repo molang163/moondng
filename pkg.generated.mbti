@@ -25,6 +25,8 @@ pub fn list_tags(Bytes) -> Array[TagInfo] raise DngError
 
 pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo]
 
+pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
+
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
 pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
@@ -118,6 +120,39 @@ pub struct CameraProfileInfo {
 }
 
 #derive(@debug.Debug, @json.ToJson)
+pub struct CaptureInfo {
+  unique_camera_model : String?
+  localized_camera_model : String?
+  camera_serial_number : String?
+  lens_info : Array[Double?]
+  lens_make : String?
+  lens_model : String?
+  lens_serial_number : String?
+  exposure_time : Double?
+  f_number : Double?
+  iso : Int32?
+  exposure_bias : Double?
+  focal_length : Double?
+  focal_length_35mm : Int32?
+  flash : Int32?
+  metering_mode : Int32?
+  date_time_original : String?
+  offset_time_original : String?
+  date_time : String?
+  description : String?
+  software : String?
+  artist : String?
+  copyright : String?
+  gps : GpsInfo?
+  maker_note_safe : Bool
+  private_owner : String?
+  raw_data_unique_id : String?
+  original_raw_file_name : String?
+  packets : Array[MetadataPacket]
+  iptc : Array[IptcDataset]
+}
+
+#derive(@debug.Debug, @json.ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
   matrix : Array[Double]
@@ -169,6 +204,14 @@ pub struct FloatImage {
   stage : Stage
 }
 pub fn FloatImage::pfm(Self) -> Bytes
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct GpsInfo {
+  latitude : Double?
+  longitude : Double?
+  altitude : Double?
+  date : String?
+}
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct IccInfo {
@@ -231,6 +274,14 @@ pub struct ImageStats {
   weights : Array[Double]
   averages : Array[Double]
   samples : Array[DistributionSample]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct IptcDataset {
+  record : Int32
+  dataset : Int32
+  size : Int32
+  text : String?
 }
 
 pub struct Layout {
@@ -318,6 +369,7 @@ pub struct Metadata {
   default_user_crop : Array[Double]
   masked_areas : Array[Rect]
   hints : SensorHints
+  capture : CaptureInfo
   sequence : ImageSequenceInfo?
   image_stats : ImageStats?
   default_scale : Array[Double]
@@ -341,6 +393,14 @@ pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
 pub fn Metadata::display_size(Self, best_quality? : Bool, lens? : Bool, orientation? : Int32) -> (Int32, Int32)?
 pub fn Metadata::info_json(Self) -> @json.Json
 pub fn Metadata::preferred_preview(Self) -> Int32?
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct MetadataPacket {
+  directory : String
+  tag : Int32
+  kind : String
+  byte_count : UInt64
+}
 
 pub struct Mosaic {
   width : Int32

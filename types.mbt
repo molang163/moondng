@@ -171,6 +171,7 @@ pub struct Metadata {
   default_user_crop : Array[Double]
   masked_areas : Array[Rect]
   hints : SensorHints
+  capture : CaptureInfo
   sequence : ImageSequenceInfo?
   image_stats : ImageStats?
   default_scale : Array[Double]

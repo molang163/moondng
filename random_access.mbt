@@ -66,8 +66,43 @@ fn store_tiff_uint(
 }
 
 ///|
-// Retain directory structure, image fields and DNG metadata. Do not load
-// XMP, EXIF, private camera data or the original RAW archive.
+// Keep only the capture fields used by info. Large packets, including
+// MakerNotes, XMP and embedded originals, are read on demand.
+fn capture_field(tag : Int32) -> Bool {
+  match tag {
+    1
+    | 2
+    | 3
+    | 4
+    | 5
+    | 6
+    | 29
+    | 270
+    | 305
+    | 306
+    | 315
+    | 33432
+    | 33434
+    | 33437
+    | 33723
+    | 34855
+    | 36867
+    | 36881
+    | 37380
+    | 37383
+    | 37385
+    | 37386
+    | 41989
+    | 42033
+    | 42034
+    | 42035
+    | 42036
+    | 42037 => true
+    _ => false
+  }
+}
+
+///|
 fn big_field_needed(
   tag : Int32,
   image : Bool,
@@ -165,6 +200,7 @@ async fn BigSource::directory(
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
     let address = if (big && directory_pointer(tag, file.short(at + 2))) ||
+      ((metadata || root) && capture_field(tag)) ||
       (
         !metadata &&
         big_field_needed(tag, !big || root || area > best, root, auxiliary)
@@ -451,7 +487,12 @@ pub async fn list_tags_at(
 }
 
 ///|
-async fn BigSource::tag_value(self : BigSource, dir : Ifd, at : Int32) -> Bytes {
+async fn BigSource::tag_value(
+  self : BigSource,
+  dir : Ifd,
+  at : Int32,
+  limit~ : UInt64 = 0xffff_ffff_ffff_ffffUL,
+) -> Bytes {
   let width = tiff_type_size(dir.file.short(at + 2), true)
   guard width > 0 else { raise Unsupported("unknown TIFF field type") }
   let count = dir.entry_count(at)
@@ -467,7 +508,7 @@ async fn BigSource::tag_value(self : BigSource, dir : Ifd, at : Int32) -> Bytes 
   let slot = dir.position.reinterpret_as_uint64() +
     (at + 12 - dir.offset).to_uint64()
   let value = Tiff::{ data: self.read(slot, 8), le: dir.file.le, }
-  self.read(value.uint64(0), length)
+  self.read(value.uint64(0), length.min(limit))
 }
 
 ///|
@@ -500,7 +541,21 @@ async fn open_big(
   }
   source.reserved.sort_by_key(range => range.0)
   let (image, source_offsets) = source.load(raw)
-  let parsed = parse_ifds(root, image, [], extra~, other~, source_offsets~)
+  let owner = if root.entries.get(50740) is Some(at) {
+    private_owner(source.tag_value(root, at, limit=256))
+  } else {
+    None
+  }
+  let capture = index.capture(compact=true, owner?)
+  let parsed = parse_ifds(
+    root,
+    image,
+    [],
+    extra~,
+    other~,
+    source_offsets~,
+    capture~,
+  )
   (source, { root, raw: image, other, extra, reserved: [], main: parsed, })
 }
 

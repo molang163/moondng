@@ -78,6 +78,7 @@ def compare(cli, source, path, sensor):
     for key, value in expected.items():
         assert layer[key] == value, f"preview {key}: {layer[key]} != {value}"
     assert layer["preview"]["color_space"] == 1
+    assert a["capture"]["iso"] == 118 and a["capture"]["exposure_time"] > 0
     assert a == b, "metadata differs after rewrapping"
     preview = path.with_name("preview.raw")
     subprocess.run([*cli, "extract", path, "preview", preview], check=True)
@@ -156,7 +157,10 @@ def relocated_strips(cli, path):
 
 def exercise(cli, source, path):
     fields, sensor = lg_fields(source)
-    root = {k: v for k, v in fields.items() if k in (271, 272, 274) or
+    # Moving the sensor into a SubIFD must leave the LG TIFF/EP capture
+    # fields in IFD0, including the rational exposure and both dates.
+    capture = {270, 271, 272, 274, 305, 306, 33432, 33434, 33437, 34855, 36867, 37386, 37398}
+    root = {k: v for k, v in fields.items() if k in capture or
             50706 <= k <= 50708 or 50721 <= k <= 50731 or k in (50778, 50779, 50964, 50965)}
     root.update({
         254: (4, 1, struct.pack("<I", 1)),
