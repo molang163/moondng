@@ -241,6 +241,82 @@ def check_layers(page, cli, folder, source):
 
 
 
+def check_file_tools(page, source, folder):
+    """Use real Exif/XMP, then a damaged copy and an independent four-fork packet."""
+    import tifffile
+    from verify_digests import PARTS, damage, write_packet_file
+
+    def control(name):
+        return page.locator("#" + name)
+
+    def open_info(path):
+        control("file").set_input_files(path)
+        expect(control("png")).to_be_enabled(timeout=45000)
+        control("infoTab").click()
+
+    def verify(expected):
+        control("verify").click()
+        expect(control("checkResult")).to_have_text(expected, timeout=45000)
+        expect(control("png")).to_be_enabled()
+
+    def download(kind):
+        with page.expect_download(timeout=45000) as event:
+            control(kind).click()
+        return event.value.suggested_filename, event.value.path().read_bytes()
+
+    page.goto((BUILD / "moondng.html").as_uri())
+    bad = folder / "bad-digest.dng"
+    damage(source, bad, 50972)
+    open_info(bad)
+    verify("摘要不符 · 50972")
+    open_info(source)
+    expect(control("checkResult")).to_have_text("1 项摘要待校验")
+    expect(control("captureLine")).to_contain_text("ISO 100")
+    expect(control("captureLine")).to_contain_text("1/53 s")
+    before = download("png")
+    verify("1 项摘要一致")
+    with tifffile.TiffFile(source) as tif:
+        xmp = tif.pages[0].tags[700].value
+    if download("attachment") != (source.stem + ".xmp", xmp) or download("png") != before:
+        raise ValueError("XMP extraction or unchanged render after verification failed")
+
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 320, "height": 640})
+    archive = folder / "packed.tiff"
+    write_packet_file(archive, big=True, order=">")
+    broken = folder / "broken.dng"
+    damage(archive, broken, 50828)
+    open_info(broken)
+    verify("摘要不符 · 50973")
+    control("packet").select_option("1")
+    control("attachment").click()
+    expect(control("status")).to_contain_text("导出失败")
+    open_info(archive)
+    expect(control("captureLine")).to_contain_text("102400")
+    expect(control("captureDetails")).to_contain_text("Burst")
+    if control("info").evaluate("e => e.scrollWidth > e.clientWidth"):
+        raise ValueError("metadata overflows the narrow panel")
+    control("editTab").click()
+    control("layer").select_option("0")
+    expect(control("png")).to_be_enabled(timeout=45000)
+    control("infoTab").click()
+    verify("3 项摘要一致")
+    control("packet").select_option("1")
+    if download("attachment") != ("packed-original.raw", PARTS["raw"]):
+        raise ValueError("attachment name or embedded original differs on a preview")
+    control("home").click()
+    plain = folder / "plain.dng"
+    plain.write_bytes(fixture())
+    open_info(plain)
+    expect(control("verify")).to_be_hidden()
+    expect(control("attachmentRow")).to_be_hidden()
+    expect(control("captureLine")).to_be_hidden()
+    expect(control("checkResult")).to_contain_text("未写入")
+    control("home").click()
+    page.set_viewport_size(viewport)
+    print("Exif, XMP, damaged digest, archive recovery, layer selection and metadata reset passed")
+
+
 def exercise(page, cli, files, folder, *, full=True):
     def control(name):
         return page.locator("#" + name)
@@ -294,6 +370,7 @@ def exercise(page, cli, files, folder, *, full=True):
                                                         "clientY": box["y"] + .02})
         expect(control("point")).to_contain_text(expected)
 
+    check_file_tools(page, files["2649"], folder)
     if not full:
         # No Chromium-only touch emulation. WebKit cannot read a File
         # transferred directly from file:// to a Blob worker.

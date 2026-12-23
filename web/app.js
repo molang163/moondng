@@ -150,6 +150,7 @@ function lock() {
   el("infoTab").disabled = !meta;
   el("controls").disabled = el("reset").disabled = el("bits").disabled = !meta || exporting;
   el("raw").disabled = !meta || exporting || !!pending || !!running || (!ready && !!rendered);
+  el("fileTools").disabled = el("raw").disabled || selecting;
   el("png").disabled = el("compare").disabled = !ready || exporting;
   el("picker").disabled = !ready || exporting || !rendered?.profile;
   if (!ready || exporting) picking(false);
@@ -299,6 +300,53 @@ function defaults() {
   el("sampleIndex").selectedIndex = 0;
   el("lens").checked = !!meta?.lens_optional;
   updateLabels(settings());
+}
+
+const attachments = {
+  xmp: ["XMP", ".xmp"], iptc: ["IPTC", ".iptc.bin"],
+  "maker-note": ["MakerNote", ".maker-note.bin"], private: ["相机私有数据", ".private.bin"],
+  original: ["内嵌原件", "-original.raw"],
+};
+
+function fileMetadata(info) {
+  const c = info.capture, t = c.exposure_time, seq = info.sequence, stats = info.image_stats;
+  const line = [c.focal_length && +c.focal_length.toFixed(1) + " mm",
+    c.f_number && "ƒ/" + +c.f_number.toFixed(1),
+    t && (t < 0.25 ? "1/" + Math.round(1 / t) : +t.toFixed(2)) + " s",
+    c.iso && "ISO " + c.iso].filter(Boolean).join("　");
+  text("captureLine", line);
+  el("captureLine").hidden = !line;
+  const details = el("captureDetails");
+  details.replaceChildren();
+  function row(label, value) {
+    if (!value) return;
+    const key = document.createElement("dt"), data = document.createElement("dd");
+    key.textContent = label;
+    data.textContent = value;
+    details.append(key, data);
+  }
+  row("镜头", c.lens_model);
+  if (c.date_time_original) row("拍摄时间", c.date_time_original + (c.offset_time_original || ""));
+  const [top, left, bottom, right] = info.default_user_crop;
+  const percent = v => +(100 * v).toFixed(2) + "%";
+  if (top || left || bottom !== 1 || right !== 1)
+    row("用户裁剪", percent(right - left) + " × " + percent(bottom - top));
+  if (info.masked_areas.length) row("遮光区域", info.masked_areas.length + " 处");
+  if (info.hints.noise_profile.length) row("噪声模型", info.hints.noise_profile.length + " 组");
+  if (seq) row("拍摄序列", seq.sequence_type + " · " + (seq.index || "?") + " / " + (seq.count || "?"));
+  if (stats) row("图像统计", stats.weighted_average != null
+    ? "加权均值 " + +stats.weighted_average.toPrecision(4) : "已写入");
+  details.hidden = !details.childElementCount;
+  const checks = [c.raw_image_digest, c.new_raw_image_digest, c.original_raw_file_digest].filter(Boolean);
+  el("verify").hidden = !checks.length;
+  el("checkResult").className = "";
+  text("checkResult", checks.length ? checks.length + " 项摘要待校验" : "原片未写入校验摘要");
+  el("packet").replaceChildren(...c.packets.map((p, index) => {
+    const n = Number(p.byte_count);
+    const size = n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : (n / 1048576).toFixed(1) + " MiB";
+    return new Option(attachments[p.kind][0] + " · " + size, index);
+  }));
+  el("attachmentRow").hidden = !c.packets.length;
 }
 
 function metadata(info, time) {
@@ -568,6 +616,7 @@ function receive({data}) {
   } else if (kind === "load") {
     if (error) return closePhoto(errorText(error));
     fileInfo = data.meta;
+    fileMetadata(fileInfo);
     el("layer").replaceChildren(new Option("RAW 主图　" + dimensions(fileInfo), -1), ...fileInfo.auxiliary.map(layerOption));
     el("layers").hidden = !fileInfo.auxiliary.length;
     showLayer(fileInfo, data.time);
@@ -583,13 +632,22 @@ function receive({data}) {
   } else {
     exporting = false;
     lock();
+    if (kind === "verify") {
+      const bad = data.checks?.filter(check => !check.matches);
+      const ok = !error && data.checks?.length && !bad.length;
+      el("checkResult").className = ok ? "good" : "error";
+      text("checkResult", ok ? data.checks.length + " 项摘要一致" :
+        bad?.length ? "摘要不符 · " + bad.map(check => check.tag).join("、") : "校验失败");
+      return status(error || "", !!error);
+    }
     if (error) return status("导出失败 · " + error, true);
     const link = document.createElement("a");
     const type = kind === "png" ? "image/png" : "application/octet-stream";
     link.href = URL.createObjectURL(new Blob([data.bytes], {type}));
     const layer = activeLayer ? "-layer-" + indexOfLayer() : "";
     const mask = kind === "png" && rendered.options.mask >= 0 ? "-mask-" + rendered.options.mask : "";
-    link.download = stem + layer + mask + "." + kind;
+    link.download = kind === "attachment" ? stem + attachments[fileInfo.capture.packets[data.index].kind][1]
+      : stem + layer + mask + "." + kind;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     status();
@@ -607,6 +665,10 @@ function panel(info) {
 function closePhoto(error = "") {
   histories.clear();
   fileInfo = activeLayer = null;
+  el("packet").replaceChildren();
+  el("captureDetails").replaceChildren();
+  text("captureLine", "");
+  text("checkResult", "");
   selecting = plain = false;
   el("layers").hidden = el("layerBadge").hidden = true;
   document.querySelector(".stages").hidden = false;
@@ -632,7 +694,7 @@ async function openPhoto(file) {
   closePhoto();
   if (file.size > 256 * 1024 * 1024) return status("文件超过浏览器版的 256 MiB 上限", true);
   status("正在解码 DNG 主图…");
-  stem = file.name.replace(/\.dng$/i, "") || "photo";
+  stem = file.name.replace(/\.(?:dng|tiff?)$/i, "") || "photo";
   text("filename", file.name);
   el("welcome").hidden = true;
   el("work").hidden = el("home").hidden = el("filename").hidden = false;
@@ -752,12 +814,13 @@ for (const name of sliders) {
     change();
   };
 }
-for (const kind of ["png", "raw"]) {
+for (const kind of ["png", "raw", "attachment", "verify"]) {
   el(kind).onclick = () => {
     exporting = true;
     lock();
-    status("正在导出 " + kind.toUpperCase() + "…");
-    worker.postMessage({kind});
+    status(kind === "verify" ? "正在校验原片…" : kind === "attachment" ? "正在提取附件…" :
+      "正在导出 " + kind.toUpperCase() + "…");
+    worker.postMessage({kind, index: +el("packet").value});
   };
 }
 window.onkeydown = event => {

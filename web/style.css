@@ -161,6 +161,15 @@ input[type=range]:disabled {cursor:default}
 .switch input:checked {justify-content:flex-end;background:var(--accent)}
 .switch input:checked::before {background:#1a344e}
 #info h2 {font-size:18px;overflow-wrap:anywhere}
+#captureLine {color:var(--accent);font-size:13px;font-variant-numeric:tabular-nums}
+#captureDetails {margin:6px 0 0}
+#fileTools {padding:14px 0;border-bottom:1px solid #31353c;font-size:13px}
+#fileTools button {flex:none}
+#attachmentRow {margin-top:10px}
+#packet {flex:1;min-width:0;text-overflow:ellipsis}
+#checkResult {color:var(--dim);overflow-wrap:anywhere}
+#checkResult.good {color:var(--accent)}
+#checkResult.error {color:#ffb0a5}
 dl {margin:12px 0 20px;display:grid;grid-template-columns:auto 1fr;gap:0;font-size:13px}
 dt,dd {padding:10px 0;border-bottom:1px solid #2c3036}
 dt {color:var(--dim)}
