@@ -1,0 +1,14 @@
+# CC0 1.0, raw.pixls.us. Verified 2026-12-23 against https://raw.pixls.us/json/getrepository.php?set=all
+# Additional DNG files for the auxiliary and metadata survey, including invalid Orientation (#1110).
+id	sha256	url
+1110	006bb472cf71157b1c2562263d9306714acb284a7adaab9e9fda6b231c0077c9	https://raw.pixls.us/getfile.php/1110/nice/LG%20-%20Nexus%205X%20-%2016bit%20(4:3).dng
+2153	c771556eddd3aa92839df3cb3c4b1cc7b9a57a4e958e7a9e95952e5d1f88f57e	https://raw.pixls.us/getfile.php/2153/nice/Light%20-%20L16%20-%204:3.dng
+2204	1d77dcc6cdb839b10c1948f0b4471984ab48cf15e973fb77520584cee72b603e	https://raw.pixls.us/getfile.php/2204/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2014bit%2014bit%20(2.3471882640587).dng
+2835	75cc053e427c3ca2dfa8526dc6c9c77fdb265bc5d005af1fd408b5084250a9fc	https://raw.pixls.us/getfile.php/2835/nice/Apple%20-%20iPhone%208%20-%2016bit%20(4:3).dng
+3502	0c03a6c93b4b8593cd0e4426166e6389710007238b82eb23861ef191322f0c54	https://raw.pixls.us/getfile.php/3502/nice/Google%20-%20Pixel%204%20XL%20-%2016bit%20(4:3).dng
+4176	11b38186ee3455376291bcdb3049728a3f9dcd94b9e82ff76855d9f3430e44be	https://raw.pixls.us/getfile.php/4176/nice/Google%20-%20Pixel%204a%20-%2016bit%20(4:3).dng
+4354	a5c06d82b458da23965a04ab53277369e3cb01ee1dfc4130cda56f8f21dee9f7	https://raw.pixls.us/getfile.php/4354/nice/Blackmagic%20-%20Blackmagic%20Pocket%20Cinema%20Camera%204k%20-%2012bit%20(16:9).dng
+7281	2f28f7037bf123012174285a566555c833acc7bd9f0b43dee99bb603824956d3	https://raw.pixls.us/getfile.php/7281/nice/Sigma%20-%20fp%20-%2012bit%20(16:9).DNG
+7282	4785a8ab38e5a28db9382cc0749f9b6c0bcbe3ba04da4280cadf965f34fed8d2	https://raw.pixls.us/getfile.php/7282/nice/Sigma%20-%20fp%20-%2010bit%20(16:9).DNG
+7283	b7e44ca41c5c5a01324967b2bd86175c7534f3df98cc3724d02edd29adb1942b	https://raw.pixls.us/getfile.php/7283/nice/Sigma%20-%20fp%20-%208bit%20(16:9).DNG
+939	e8c7ebd8f22f7281d165496b91c8fea8a8e79c8113172fb499e1d66d6045332e	https://raw.pixls.us/getfile.php/939/nice/Apple%20-%20iPhone%207%20Plus%20-%2016bit%20(4:3).DNG

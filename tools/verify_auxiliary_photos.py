@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check every auxiliary image in cached CC0 DNGs against independent decoders.
 
-Prepare the caches with verify_raw.py and verify_jxl.py --fetch-only.
+Fetch: python3 tools/verify_auxiliary_photos.py --cache /tmp/dngs --fetch-only
 Run: python3 tools/verify_auxiliary_photos.py --cli ./moondng --cache /tmp/dngs
-Use --jxl-cache DIR if JPEG XL samples are stored separately.
+Add --all to both steps for the full survey, or --jxl-cache DIR for a separate JPEG XL cache.
 """
 import argparse
 from io import BytesIO
@@ -23,6 +23,7 @@ from verify_jxl import SAMPLES as JXL_SAMPLES
 from verify_raw import read_samples, sample_file
 from verify_render import read_ppm16
 from verify_rgb_tables import resample
+from verify_storage import SAMPLES as STORAGE_SAMPLES
 
 
 # NewSubfileType values present in these photographs.
@@ -37,9 +38,9 @@ def layers(pages):
             yield from layers(page.pages)
 
 
-def check_info(info, pages):
+def check_info(info, pages, *, allow_empty):
     actual = info.get("auxiliary", [])
-    if not pages:
+    if not pages and not allow_empty:
         raise ValueError("no auxiliary images in this sample")
     if len(actual) != len(pages):
         raise ValueError(f"expected {len(pages)} auxiliary IFDs, got {len(actual)}")
@@ -57,7 +58,7 @@ def check_info(info, pages):
                 raise ValueError(f"layer {i} {name}: expected {value}, got {item.get(name)}")
     # Prefer the largest rendered primary, even when a reduced RAW is larger (#7023).
     rendered = [i for i, p in enumerate(pages) if p.subfiletype == 1 and p.photometric in (2, 6)]
-    best = max(rendered, key=lambda i: pages[i].imagewidth * pages[i].imagelength)
+    best = max(rendered, default=None, key=lambda i: pages[i].imagewidth * pages[i].imagelength)
     if info.get("preferred_preview") != best:
         raise ValueError(f"expected preview {best}, got {info.get('preferred_preview')}")
 
@@ -188,10 +189,10 @@ def check_enhanced(cli, source, work, page, pixels):
     compare("enhanced sensor RGB16", read_ppm16(path, w, h), pixels[y:y+h, x:x+w], 2, lut=codes)
 
 
-def verify(cli, source, work):
+def verify(cli, source, work, *, allow_empty):
     with tifffile.TiffFile(source) as tif:
         pages = list(layers(tif.pages))
-        check_info(json.loads(subprocess.check_output([cli, "info", source])), pages)
+        check_info(json.loads(subprocess.check_output([cli, "info", source])), pages, allow_empty=allow_empty)
         for i, page in enumerate(pages):
             path = work / "layer.raw"
             subprocess.run([cli, "extract", source, str(i), path], check=True)
@@ -211,24 +212,48 @@ def verify(cli, source, work):
                 selector = "2" if i == 2 else "preview"
                 check_preview(cli, source, work, page, selector, pixels)
             del pixels
+        return len(pages)
 
 
 def main():
-    samples = {s["id"]: s for s in read_samples() + JXL_SAMPLES}
+    corpus = read_samples() + JXL_SAMPLES + STORAGE_SAMPLES + read_samples("extra_samples.tsv")
+    samples = {s["id"]: s for s in corpus}
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--fetch-only", action="store_true", help="download and verify file hashes, then stop")
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--jxl-cache", type=Path, help="JPEG XL samples (default: --cache)")
-    parser.add_argument("--sample", action="append", choices=samples,
-                        help="repeat for several files with auxiliary images (default: 4264 7273 7023)")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--all", action="store_true", help="include files without auxiliary images and expected rejections")
+    selection.add_argument("--sample", action="append", choices=samples,
+                           help="repeat for several files with auxiliary images (default: 4264 7273 7023)")
     args = parser.parse_args()
-    for key in args.sample or ["4264", "7273", "7023"]:
+    if not args.fetch_only and not args.cli:
+        parser.error("--cli is required for offline checks")
+    keys = list(samples) if args.all else args.sample or ["4264", "7273", "7023"]
+    total = rejected = 0
+    for key in keys:
         print(f"#{key}", flush=True)
         sample = samples[key]
         cache = args.jxl_cache if args.jxl_cache and sample in JXL_SAMPLES else args.cache
-        source = sample_file(sample, cache, False)
+        if args.fetch_only:
+            cache.mkdir(parents=True, exist_ok=True)
+        source = sample_file(sample, cache, args.fetch_only)
+        if args.fetch_only:
+            continue
+        cli = args.cli.resolve()
+        reason = {"1110": "invalid Orientation", "7317": "expected lossless Huffman JPEG (SOF3)"}.get(key)
+        if reason:
+            result = subprocess.run([cli, "info", source], capture_output=True, text=True)
+            if result.returncode != 1 or reason not in result.stderr:
+                raise ValueError(f"expected rejection for {reason}, got {result.returncode} {result.stderr}")
+            rejected += 1
+            print(f"expected rejection: {reason}")
+            continue
         with tempfile.TemporaryDirectory() as folder:
-            verify(args.cli.resolve(), source, Path(folder))
+            total += verify(cli, source, Path(folder), allow_empty=args.all)
+    if not args.fetch_only:
+        print(f"{len(keys)} files, {rejected} expected rejections, {total} auxiliary images checked")
 
 
 if __name__ == "__main__":
