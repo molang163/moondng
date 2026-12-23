@@ -98,3 +98,63 @@ test "three hue maps share exactly the matrix weights" {
   let expected = 10.0 * t.profile2_weight + 30.0 * t.profile3_weight
   assert_eq(maps.prepare(t).lookup(0.0, 1.0, 1.0).0, expected)
 }
+
+///|
+test "three whites converge across a steep blue-axis change and accept EXIF fluorescent" {
+  let c = triple_fixture()
+  fn light(code : Int32, blue : Double) -> Profile {
+    {
+      ..c.profile1,
+      illuminant: code,
+      illuminant_xy: [],
+      color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, blue],
+    }
+  }
+  let camera = {
+    ..c,
+    profile1: light(17, 1.0),
+    profile2: Some(light(21, 1.1)),
+    profile3: Some(light(23, 0.9)),
+    white_xy: [],
+    neutral: [0.96, 1.0, 0.94],
+  }
+  let shot = color_transform(camera)
+  let xy = color_transform({
+    ..camera,
+    neutral: [],
+    white_xy: [0.3296948, 0.3434320],
+  })
+  assert_true((xy.profile3_weight - shot.profile3_weight).abs() < 0.00001)
+  assert_true((xy.profile2_weight - shot.profile2_weight).abs() < 0.00001)
+  let fluorescent = color_transform({ ..camera, profile3: Some(light(2, 1.0)), })
+  assert_true(fluorescent.triple)
+}
+
+///|
+test "one optional forward matrix does not disable dual color and white calibration" {
+  let c = triple_fixture()
+  let warm = { ..c.profile1, illuminant: 17, illuminant_xy: [], }
+  let daylight = {
+    ..warm,
+    illuminant: 21,
+    color: [0.92, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.11],
+  }
+  let f = [0.6, 0.25, 0.11421, 0.2, 0.7, 0.1, 0.1, 0.1, 0.62519]
+  let pair = { ..c, profile1: warm, profile2: Some(daylight), profile3: None, }
+  let a = { ..warm, forward: f, }
+  let b = { ..daylight, forward: f, }
+  for k in [2200.0, 4500.0, 7500.0] {
+    let plain = color_transform(pair, temperature=k)
+    let both = color_transform(
+      { ..pair, profile1: a, profile2: Some(b), },
+      temperature=k,
+    )
+    for camera in [{ ..pair, profile1: a, }, { ..pair, profile2: Some(b), }] {
+      let one = color_transform(camera, temperature=k)
+      assert_true(one.dual)
+      assert_eq(one.profile2_weight, plain.profile2_weight)
+      assert_eq(one.gains, plain.gains)
+      assert_eq(one.matrix, both.matrix)
+    }
+  }
+}

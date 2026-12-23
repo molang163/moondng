@@ -174,7 +174,7 @@ def triple_weights(tags, uv):
 
 def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     """Read original tags and map white-balanced RGB to exposed linear sRGB."""
-    kelvins = {1: 5500, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
+    kelvins = {1: 5500, 2: 4200, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
                13: 5050, 14: 4150, 15: 3525, 16: 2925, 17: 2856, 18: 4874,
                19: 6774, 20: 5500, 21: 6500, 22: 7500, 23: 5000, 24: 3200}
     analog = np.diag(numbers(tags, "AnalogBalance", [1, 1, 1]))
@@ -195,12 +195,13 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
         return (light == 21, light in (1, 9, 10, 11, 20, 22, 23), light not in (3, 17))
 
     def matrices(t):
-        if single or not t1 or not t2 or t1 == t2 or first[2].size != second[2].size:
+        if single or not t1 or not t2 or t1 == t2:
             w = 0 if rank(b) > rank(a) else 1
             cc, cm, fm = first if w else second
         else:
             w = np.clip(t1 * (t2 - t) / (t * (t2 - t1)), 0, 1)
-            cc, cm, fm = (w * x + (1 - w) * y for x, y in zip(first, second))
+            cc, cm, fm = (w*x + (1-w)*y if x.size == y.size else x if x.size else y
+                          for x, y in zip(first, second))
         return analog @ cc, cm, fm, w
 
     neutral = numbers(tags, "AsShotNeutral")

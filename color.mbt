@@ -200,9 +200,7 @@ pub fn color_transform(
     t2 > 0.0 &&
     t1 != t2 &&
     !a.color.is_empty() &&
-    !b.color.is_empty() &&
-    a.forward.is_empty() == b.forward.is_empty() &&
-    (n == 3 || a.reduction.is_empty() == b.reduction.is_empty())
+    !b.color.is_empty()
   let prefer_second = !b.color.is_empty() &&
     (
       a.color.is_empty() ||
@@ -273,13 +271,22 @@ pub fn color_transform(
     profile2_weight,
     profile3_weight,
   )
-  let forward = mix_calibrations(
-    a.forward,
-    b.forward,
-    c.forward,
-    profile2_weight,
-    profile3_weight,
-  )
+  // A single optional matrix can serve both lights. Its absence on one
+  // side must not change the white, CM, CC or hue map interpolation.
+  fn optional_matrix(
+    left : Array[Double],
+    right : Array[Double],
+    third : Array[Double],
+  ) -> Array[Double] {
+    if dual && left.is_empty() {
+      right
+    } else if dual && right.is_empty() {
+      left
+    } else {
+      mix_calibrations(left, right, third, profile2_weight, profile3_weight)
+    }
+  }
+  let forward = optional_matrix(a.forward, b.forward, c.forward)
   let scale = if n == 3 {
     neutral[1]
   } else {
@@ -292,13 +299,7 @@ pub fn color_transform(
   let mut source_white : Array[Double]? = None
   let xyz = if forward.is_empty() && n > 3 {
     let m = multiply(calibration, color, n)
-    let reduction = mix_calibrations(
-      a.reduction,
-      b.reduction,
-      c.reduction,
-      profile2_weight,
-      profile3_weight,
-    )
+    let reduction = optional_matrix(a.reduction, b.reduction, c.reduction)
     let to_xyz = if reduction.is_empty() {
       camera_inverse(m, "XYZ to camera")
     } else {

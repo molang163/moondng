@@ -75,11 +75,18 @@ test "ForwardMatrix uses the selected calibration and reference neutral" {
     calibration: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
   }
   for (first, second) in [(daylight, tungsten), (tungsten, daylight)] {
-    let t = color_transform({
-      ..camera,
-      profile1: first,
-      profile2: Some(second),
+    let pair = { ..camera, profile1: first, profile2: Some(second), }
+    let both = color_transform({
+      ..pair,
+      profile1: { ..first, forward: daylight.forward, },
+      profile2: Some({ ..second, forward: daylight.forward, }),
     })
+    let auto = color_transform(pair)
+    assert_true(auto.dual)
+    assert_eq(auto.matrix, both.matrix)
+    check_rgb(transformed_rgb(auto, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
+    // Explicit single mode still picks daylight in either tag order.
+    let t = color_transform(pair, single=true)
     assert_false(t.dual)
     check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
     check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [

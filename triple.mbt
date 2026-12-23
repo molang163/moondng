@@ -163,7 +163,10 @@ fn triple_balance(
     let mut u = 0.2092
     let mut v = 0.3254
     let mut converged = false
-    for _ in 0..<64 {
+    let mut step = 0.65
+    let mut last_u = 0.0
+    let mut last_v = 0.0
+    for _ in 0..<160 {
       let (k, t) = white_coordinates(u, v)
       let (w2, w3) = three_weights(points, k, t)
       let xyz = multiply(
@@ -177,13 +180,23 @@ fn triple_balance(
       }
       let du = 4.0 * xyz[0] / d - u
       let dv = 6.0 * xyz[1] / d - v
-      if du.abs() + dv.abs() < 1.0e-12 {
+      let residual = du.abs() + dv.abs()
+      if residual < 1.0e-12 {
         check_positive3(xyz, "white point XYZ")
         converged = true
         break
       }
-      u += 0.65 * du
-      v += 0.65 * dv
+      // When close calibration whites give a steep change of weights,
+      // two successive corrections may point in opposite directions
+      // and barely shrink. Reduce the step on these oscillations.
+      if du * last_u + dv * last_v < 0.0 &&
+        residual > 0.5 * (last_u.abs() + last_v.abs()) {
+        step = (step * 0.5).max(0.025)
+      }
+      last_u = du
+      last_v = dv
+      u += step * du
+      v += step * dv
     }
     guard converged else {
       raise Invalid("triple-illuminant white did not converge")
