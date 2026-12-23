@@ -111,6 +111,7 @@ function metadata(info, time) {
   const area = r => dims(r) + "　(" + r.x + ", " + r.y + ")";
   const j = info.first_sof3;
   const lossy = info.compression === 34892;
+  const xl = info.compression === 52546;
   text("model", info.model.trim() || info.make.trim() || "未知机型");
   text("sensor", dims(info));
   const rgb = info.samples_per_pixel === 3;
@@ -120,14 +121,20 @@ function metadata(info, time) {
   stages[1].parentElement.title = rgb ? "直接读取三通道相机数据 (1 / 2)" : "重建相机三色通道 (2)";
   text("methodTitle", rgb ? "三通道原片" : "去马赛克算法");
   el("methods").hidden = el("highlights").parentElement.hidden = rgb;
-  text("rawLabel", lossy ? "导出解码 RGB" : rgb ? "导出 RGB 原码" : "导出传感器 RAW");
-  text("rawHint", lossy ? " 每个像素写入 JPEG 解码后的 R、G、B，范围 0–255，尚未应用校正曲线。" :
+  text("rawLabel", xl || lossy ? (rgb ? "导出解码 RGB" : "导出解码 RAW") : rgb ? "导出 RGB 原码" : "导出传感器 RAW");
+  text("rawHint", xl ? " 写入 JPEG XL 解码后的" + (rgb ? " R、G、B。" : "单通道码值。") +
+    (info.jxl_distance === 0 ? "" : "有损压缩丢失的细节无法恢复。") :
+    lossy ? " 每个像素写入 JPEG 解码后的 R、G、B，范围 0–255，尚未应用校正曲线。" :
     rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" : "");
   text("version", info.version);
   text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
     info.tile_height : info.strip_count + " 个条带" + (info.recovered_strip_size ? " · 按整行修正长度" : ""));
   text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
-  text("codec", lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+  const xlInfo = xl ? ["JPEG XL", info.jxl_bits + " 位码流",
+    info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
+    info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
+    info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ") : "";
+  text("codec", xl ? xlInfo : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + [...new Set(info.white_levels)].join(", "));
@@ -212,7 +219,8 @@ function change(quick = false) {
   updateLabels(options);
   revision++;
   ready = false;
-  text("point", meta.compression === 34892 ? "指向照片查看解码 RGB" : "指向照片查看原值");
+  text("point", meta.compression === 52546 && meta.samples_per_pixel === 1 ? "指向照片查看解码值" :
+    meta.compression === 34892 || meta.compression === 52546 ? "指向照片查看解码 RGB" : "指向照片查看原值");
   if (quick && rendered && running?.kind !== "render") {
     if (["stage", "orientation", "algorithm", "lens", "highlights"].every(k => options[k] === rendered.options[k])) {
       pending = {kind: "draft", revision, options};
@@ -259,6 +267,9 @@ function complete(data) {
 }
 
 function errorText(message) {
+  if (/out of memory|memory limit|allocation failed|array buffer allocation/i.test(message)) {
+    return "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。";
+  }
   if (message.includes("SOF3")) return "主图不是支持的无损 JPEG SOF3，无法解码。";
   if (message.includes("temperature") || message.includes("tint")) {
     return "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。";
@@ -281,8 +292,9 @@ function receive({data}) {
     if (!ready || error || data.revision !== revision) return;
     const s = data.site;
     const reading = document.createElement("span");
-    const rgb = meta.compression === 34892 ? " · 解码 RGB " : " · RGB ";
-    reading.textContent = s.rgb ? rgb + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + " · 原值 " + s.value;
+    const rgb = meta.compression === 34892 || meta.compression === 52546 ? " · 解码 RGB " : " · RGB ";
+    const label = meta.compression === 52546 ? " · 解码值 " : " · 原值 ";
+    reading.textContent = s.rgb ? rgb + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + label + s.value;
     el("point").replaceChildren((s.rgb ? "主图 (" : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
     if (!ready || data.revision !== revision || exporting) return;
@@ -359,7 +371,7 @@ async function openPhoto(file) {
     receive(e);
   };
   worker.onerror = () => {
-    if (session === worker) closePhoto("显影线程意外停止，请重新打开原片。");
+    if (session === worker) closePhoto("显影线程意外停止。大图可能需要更多内存，请关闭其他标签页后重试。");
   };
   // WebKit cannot reliably read a File cloned into a Blob worker on file://.
   // Transfer the bytes and ignore a late read after switching photographs.

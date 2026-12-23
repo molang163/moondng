@@ -462,8 +462,32 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("codec")).to_contain_text("7489")
     expect(control("rawHint")).not_to_contain_text("JPEG")
     fit()
+    # A 14-bit Bayer ramp in a 16-bit JPEG XL stream, without JXLDistance.
+    # The page must not infer a lossless encoding from the bit depth.
+    ramp = np.arange(128 * 128, dtype=np.uint16).reshape(128, 128)
+    block = imagecodecs.jpegxl_encode(ramp, lossless=True, numthreads=1)
+    source = folder / "ramp-xl.dng"
+    source.write_bytes(fixture(width=128, height=128, compression=52546, bits=14, samples=block))
     with page.expect_file_chooser() as chooser:
         control("open").click()
+    chooser.value.set_files(source)
+    ready()
+    expect(control("point")).to_contain_text("解码值")
+    pick("解码值 16256")
+    control("infoTab").click()
+    expect(control("depth")).to_contain_text("14 位")
+    expect(control("codec")).to_have_text("JPEG XL · 16 位码流")
+    expect(control("rawHint")).to_contain_text("单通道码值")
+    export("raw", source)
+    fit()
+    broken = folder / "short-xl.dng"
+    broken.write_bytes(fixture(width=128, height=128, compression=52546, samples=block[:-1]))
+    control("file").set_input_files(broken)
+    expect(control("status")).to_contain_text("JPEG XL")
+    expect(control("raw")).to_be_disabled()
+    expect(control("welcome")).to_be_visible()
+    with page.expect_file_chooser() as chooser:
+        control("choose").click()
     chooser.value.set_files(files["5098"])
     ready()
     expect(control("model")).to_contain_text("PowerShot")
