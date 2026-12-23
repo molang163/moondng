@@ -24,11 +24,13 @@ RM = np.array([[1, .1, 0, .4], [0, 1, .04, .1], [0, .02, .95, .3]])
 FM = np.array([[.13, .42, .35, .064212], [.26, .12, .32, .30], [.47, .29, .04, .025188]])
 
 
-def srgb(planes, to_xyz, neutral):
+def srgb(planes, to_xyz, neutral, white=None):
     """Unbalanced camera values to linear sRGB, via a Bradford adaptation."""
     d65 = xyz(.3127, .3290)
     primaries = rgb_to_xyz(d65, (.64, .33), (.30, .60), (.15, .06))
-    matrix = np.linalg.solve(primaries, adapt(to_xyz @ neutral, d65) @ to_xyz)
+    if white is None:
+        white = to_xyz @ neutral
+    matrix = np.linalg.solve(primaries, adapt(white, d65) @ to_xyz)
     return np.rint(np.clip(planes @ matrix.T, 0, 1) * 65535).astype(int)
 
 
@@ -70,12 +72,16 @@ def four_plane(cfa=False, reduction=False, forward=False, custom=False):
     to_camera = calibration @ CM
     if reduction:
         tags[50725] = ("2i", RM)
+    white = None
     if forward:
         tags[50964] = ("2i", FM)
         inv = np.linalg.inv(calibration)
         to_xyz = FM @ np.diag(1 / (inv @ neutral)) @ inv
     elif reduction:
         to_xyz = np.linalg.solve(RM @ to_camera, RM)
+        # The white balance xy comes from the least-squares inverse, even
+        # when a separate reduction matrix is used on scene colors (p. 102).
+        white = np.linalg.lstsq(to_camera, neutral, rcond=None)[0]
     else:
         to_xyz = np.linalg.pinv(to_camera)
 
@@ -87,14 +93,14 @@ def four_plane(cfa=False, reduction=False, forward=False, custom=False):
         scene = np.broadcast_to([c, m, y, g], (*samples.shape, 4)) / 65535
     else:
         black = np.array([40, 124, 80, 92])
-        white = np.array([54000, 59000, 61200, 64400])
-        tags.update({50714: ("I", black), 50717: ("I", white)})
+        levels = np.array([54000, 59000, 61200, 64400])
+        tags.update({50714: ("I", black), 50717: ("I", levels)})
         # Vary each channel independently, including the fourth.
         scene = np.random.default_rng(50710).uniform(.37, .43, (13, 17, 4))
-        samples = np.rint(scene * (white - black) + black)
+        samples = np.rint(scene * (levels - black) + black)
         samples[0, 0], samples[0, 1] = 0, 65535
-        scene = np.clip((samples - black) / (white - black), 0, 1)
-    return samples.astype("u2"), tags, srgb(scene, to_xyz, neutral)
+        scene = np.clip((samples - black) / (levels - black), 0, 1)
+    return samples.astype("u2"), tags, srgb(scene, to_xyz, neutral, white)
 
 
 def write(path, samples, tags, planar=False):
@@ -161,6 +167,7 @@ def main():
         run("linear-pinv", four_plane())
         run("linear-wb", four_plane(custom=True))
         run("linear-forward-wb", four_plane(forward=True, custom=True))
+        run("linear-reduction-wb", four_plane(reduction=True, custom=True))
         run("linear-reduction", four_plane(reduction=True), planar=True)
         run("linear-forward", four_plane(reduction=True, forward=True))
 

@@ -117,6 +117,9 @@ fn Ifd::profile(
   matched : Bool,
   channels : Int32,
 ) -> Profile raise DngError {
+  if channels <= 3 && self.entries.contains(50725 + index) {
+    raise Invalid("ReductionMatrix requires more than three color planes")
+  }
   let identity = Array::makei(channels * channels, i => {
     if i / channels == i % channels {
       1.0

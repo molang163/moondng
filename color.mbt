@@ -91,7 +91,17 @@ fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
     raise Invalid("matrix dimensions do not match color plane count")
   }
   ignore(camera_inverse(p.color, "ColorMatrix"))
-  ignore(inverse_square(p.calibration, n, "CameraCalibration"))
+  guard p.calibration.length() == n * n && p.calibration.all(v => v.is_finite()) else {
+    raise Invalid("invalid CameraCalibration dimensions or values")
+  }
+  // Without a forward matrix only the n-by-3 product must have full
+  // column rank. A calibration may legitimately combine redundant planes.
+  if n == 3 || !p.forward.is_empty() {
+    ignore(inverse_square(p.calibration, n, "CameraCalibration"))
+  }
+  if !p.reduction.is_empty() && n <= 3 {
+    raise Invalid("ReductionMatrix requires more than three color planes")
+  }
   if !p.forward.is_empty() {
     let transpose = Array::makei(3 * n, i => p.forward[i % 3 * n + i / 3])
     ignore(camera_inverse(transpose, "ForwardMatrix"))
@@ -118,13 +128,19 @@ fn blend_matrix(
 /// In linear Bradford space two successive adaptations via D50 cancel
 /// the intermediate white. For ForwardMatrix, use its actual D50 row sums
 /// to account for quantization of rational tag values.
-fn xyz_to_srgb(xyz : Array[Double]) -> Array[Double] raise DngError {
+fn xyz_to_srgb(
+  xyz : Array[Double],
+  source_white? : Array[Double],
+) -> Array[Double] raise DngError {
   let bradford = [
     0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296,
   ]
   let cones = mul3(bradford, xyz)
   let n = cones.length() / 3
-  let white = multiply(cones, Array::make(n, 1.0), n)
+  let white = match source_white {
+    Some(xyz) => mul3(bradford, xyz)
+    None => multiply(cones, Array::make(n, 1.0), n)
+  }
   check_positive3(white, "Bradford white response")
   let d65 = mul3(bradford, [0.3127 / 0.3290, 1.0, 0.3583 / 0.3290])
   let adapted = cones.mapi((i, x) => x * d65[i / n] / white[i / n])
@@ -225,12 +241,22 @@ pub fn color_transform(
   check_channels(gains, n, "white balance gains")
   // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the
   // matrix columns to avoid applying gains a second time.
+  let mut source_white : Array[Double]? = None
   let xyz = if forward.is_empty() && n > 3 {
     let m = multiply(calibration, color, n)
     let reduction = blend_matrix(a.reduction, b.reduction, profile2_weight)
     let to_xyz = if reduction.is_empty() {
       camera_inverse(m, "XYZ to camera")
     } else {
+      // DNG p. 102 uses the least-squares inverse to find white xy.
+      // RM changes the projection of colors, never that illuminant.
+      source_white = Some(
+        multiply(
+          camera_inverse(m, "XYZ to camera"),
+          neutral.map(v => v / scale),
+          n,
+        ),
+      )
       mul3(
         inverse3(multiply(reduction, m, n), "ReductionMatrix * XYZ to camera"),
         reduction,
@@ -253,7 +279,7 @@ pub fn color_transform(
       multiply(forward, balanced, n)
     }
   }
-  let matrix = xyz_to_srgb(xyz)
+  let matrix = xyz_to_srgb(xyz, source_white?)
   guard matrix.all(x => x.is_finite()) else {
     raise Invalid("non-finite sRGB matrix")
   }
