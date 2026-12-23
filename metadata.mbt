@@ -391,6 +391,11 @@ fn Ifd::layout(
     counts[0] = 2 * width * height
   }
   let layout = Storage::{
+    jpeg_tables: if compression is (7 | 34892) {
+      self.jpeg_tables(compression == 7 && !baseline_preview)
+    } else {
+      None
+    },
     baseline_preview,
     tiled,
     width: w,
@@ -479,6 +484,7 @@ fn Ifd::layout(
           planes~,
           sector=layout.sector(i),
           preview=baseline_preview,
+          shared?=layout.jpeg_tables,
         ),
       )
     } else {
@@ -493,6 +499,7 @@ fn Ifd::layout(
         bits,
         planes~,
         sector=layout.sector(i),
+        shared?=layout.jpeg_tables,
       )
       if i == 0 {
         first = Some(header)

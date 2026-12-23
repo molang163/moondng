@@ -254,6 +254,7 @@ fn Parsed::read_block(
           planes~,
           sector=layout.sector(i),
           preview=layout.baseline_preview,
+          shared?=layout.jpeg_tables,
         ),
       )
     _ =>
@@ -268,6 +269,7 @@ fn Parsed::read_block(
           self.legacy,
           planes~,
           sector=layout.sector(i),
+          shared?=layout.jpeg_tables,
           rgb_overrange?=if meta.bayer == NoCFA && meta.samples_per_pixel == 3 {
             Some(rgb_overrange)
           } else {

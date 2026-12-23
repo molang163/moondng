@@ -78,7 +78,8 @@ fn big_field_needed(
     273 | 279 | 324 | 325 | 330 | 513 | 514 => true
     50740 | 50828 => false
     50831 | 50832 | 50833 | 50834 | 50933 => root
-    347 | 34675 | 52526 | 52528 | 52536 => auxiliary
+    347 => image || auxiliary
+    34675 | 52526 | 52528 | 52536 => auxiliary
     _ =>
       (image || auxiliary) &&
       (

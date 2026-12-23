@@ -16,6 +16,7 @@ priv struct JpegReader {
   mut precision : Int32
   mut columns : Int32
   ids : Array[Int32]
+  shared : JpegTables?
   tables : FixedArray[JpegHuffman?]
   mut restart : Int32
   mut scanned : Int32
@@ -60,6 +61,7 @@ fn JpegReader::open(
   planes~ : Int32 = 1,
   sector? : Int32,
   preview~ : Bool = false,
+  shared? : JpegTables,
 ) -> JpegReader raise DngError {
   guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
     raise Invalid("JPEG segment outside file or too short")
@@ -94,17 +96,33 @@ fn JpegReader::open(
     width <= 300_000_000 / height / planes else {
     raise Invalid("invalid JPEG segment dimensions")
   }
+  JpegReader::new(block, alignment, width * height * planes, bits, shared)
+}
+
+///|
+fn JpegReader::new(
+  data : BytesView,
+  sector : Int32,
+  samples : Int32,
+  precision : Int32,
+  shared : JpegTables?,
+) -> JpegReader {
   {
-    data: block,
-    sector: alignment,
+    data,
+    sector,
     pos: 2,
     cache: 0,
     remaining: 0,
-    samples: width * height * planes,
-    precision: bits,
+    samples,
+    precision,
     columns: 0,
     ids: [],
-    tables: FixedArray::make(4, None),
+    shared,
+    tables: if shared is Some(t) {
+      t.dc.copy()
+    } else {
+      FixedArray::make(4, None)
+    },
     restart: 0,
     scanned: 0,
   }
@@ -205,6 +223,7 @@ fn JpegReader::huffman(
   self : JpegReader,
   p : BytesView,
   ac? : FixedArray[JpegHuffman?],
+  sof3~ : Bool = false,
 ) -> Unit raise DngError {
   guard !p.is_empty() else { raise Invalid("empty JPEG DHT") }
   let mut start = 0
@@ -226,7 +245,11 @@ fn JpegReader::huffman(
     } else {
       self.tables
     }
-    let lossless = ac is None
+    if self.shared is Some(t) &&
+      (if is_ac { t.ac[id] } else { t.dc[id] }) is Some(_) {
+      raise Invalid("JPEG block redefines a shared Huffman table")
+    }
+    let lossless = ac is None || (sof3 && !is_ac)
     let limit = FixedArray::make(17, 0)
     let base = FixedArray::make(17, 0)
     let mut count = 0
@@ -293,7 +316,13 @@ fn JpegReader::lossless_scan(self : JpegReader) -> JpegScan raise DngError {
       0xc4 => self.huffman(self.segment())
       0xdd => self.interval()
       0xda => break
-      0xdb | 0xe0..<=0xef | 0xfe => ignore(self.segment()) // DQT, APPn, COM
+      0xdb => {
+        let p = self.segment()
+        if self.shared is Some(_) {
+          self.quantizers(p, FixedArray::make(4, None))
+        }
+      }
+      0xe0..<=0xef | 0xfe => ignore(self.segment())
       0xc0..<=0xcf => raise Unsupported("expected lossless Huffman JPEG (SOF3)")
       _ => raise Invalid("unexpected JPEG marker before SOS")
     }
@@ -514,6 +543,7 @@ fn check_sof3(
   bits : Int32,
   planes~ : Int32 = 1,
   sector? : Int32,
+  shared? : JpegTables,
 ) -> Sof3Info raise DngError {
   let jpeg = JpegReader::open(
     data,
@@ -524,6 +554,7 @@ fn check_sof3(
     bits,
     planes~,
     sector?,
+    shared?,
   )
   let first = jpeg.lossless_scan()
   {
@@ -545,6 +576,7 @@ fn decode_sof3(
   legacy : Bool,
   planes~ : Int32 = 1,
   sector? : Int32,
+  shared? : JpegTables,
   rgb_overrange? : Ref[Int32],
 ) -> Samples raise DngError {
   let jpeg = JpegReader::open(
@@ -556,6 +588,7 @@ fn decode_sof3(
     bits,
     planes~,
     sector?,
+    shared?,
   )
   let mut scan = jpeg.lossless_scan()
   let out = make_samples(jpeg.samples)

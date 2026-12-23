@@ -50,6 +50,7 @@ fn DctFrame::open(
   planes~ : Int32 = 3,
   sector? : Int32,
   preview~ : Bool = false,
+  shared? : JpegTables,
 ) -> (DctFrame, Array[DctPart]) raise DngError {
   let frame : DctFrame = {
     preview,
@@ -63,11 +64,20 @@ fn DctFrame::open(
       planes~,
       sector?,
       preview~,
+      shared?,
     ),
     width,
     height,
-    ac: FixedArray::make(4, None),
-    quant: FixedArray::make(4, None),
+    ac: if shared is Some(t) {
+      t.ac.copy()
+    } else {
+      FixedArray::make(4, None)
+    },
+    quant: if shared is Some(t) {
+      t.quant.copy()
+    } else {
+      FixedArray::make(4, None)
+    },
     planes: [],
     extended: false,
     max_h: 0,
@@ -139,7 +149,11 @@ fn DctFrame::header(
 }
 
 ///|
-fn DctFrame::quantizers(self : DctFrame, p : BytesView) -> Unit raise DngError {
+fn JpegReader::quantizers(
+  self : JpegReader,
+  p : BytesView,
+  quant : FixedArray[FixedArray[Int32]?],
+) -> Unit raise DngError {
   guard !p.is_empty() else { raise Invalid("empty JPEG DQT") }
   let mut i = 0
   while i < p.length() {
@@ -157,7 +171,10 @@ fn DctFrame::quantizers(self : DctFrame, p : BytesView) -> Unit raise DngError {
       q[k] = value
       i += 1
     }
-    self.quant[selector] = Some(q)
+    if self.shared is Some(t) && t.quant[selector] is Some(_) {
+      raise Invalid("JPEG block redefines a shared quantization table")
+    }
+    quant[selector] = Some(q)
   }
 }
 
@@ -169,7 +186,7 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
     match marker {
       0xc0 | 0xc1 => self.header(jpeg.segment(), marker == 0xc1)
       0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
-      0xdb => self.quantizers(jpeg.segment())
+      0xdb => jpeg.quantizers(jpeg.segment(), self.quant)
       0xdd => jpeg.interval()
       0xda => break
       0xe0 => if jpeg.segment().has_prefix(b"JFIF\x00") { self.jfif = true }
@@ -507,6 +524,7 @@ fn decode_dct(
   planes~ : Int32 = 3,
   sector? : Int32,
   preview~ : Bool = false,
+  shared? : JpegTables,
 ) -> Samples raise DngError {
   let (frame, first) = DctFrame::open(
     data,
@@ -517,6 +535,7 @@ fn decode_dct(
     planes~,
     sector?,
     preview~,
+    shared?,
   )
   for p in frame.planes {
     p.pixels = FixedArray::make(p.width * p.height, 0)
