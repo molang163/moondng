@@ -40,15 +40,15 @@ export function createEngine(api) {
     render({stage = 3, exposure = 0, orientation = 0, tone = 0, algorithm = 0,
             temperature = 0, tint = 0, single = false, lens = true, brightness = 0,
             saturation = 1, bits = 8, previewEdge = 0, hueSat = true, highlights = false, profileGain = true,
-            sample = 0, bestQuality = false} = {}) {
+            sample = 0, bestQuality = false, cameraProfile = -1, look = false, icc = 0} = {}) {
       const size = json(api.render(stage, exposure, orientation, tone, algorithm, temperature,
         tint, +single, +lens, brightness, saturation, bits, previewEdge, +hueSat, +highlights, +profileGain,
-        sample, +bestQuality));
+        sample, +bestQuality, cameraProfile, +look, icc));
       return {...size, pixels: output(api.pixels())};
     },
     draft({exposure = 0, tone = 0, temperature = 0, tint = 0, single = false,
-           brightness = 0, saturation = 1, hueSat = true, profileGain = true} = {}) {
-      const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat, +profileGain));
+           brightness = 0, saturation = 1, hueSat = true, profileGain = true, look = false} = {}) {
+      const size = json(api.draft(exposure, tone, temperature, tint, +single, brightness, saturation, +hueSat, +profileGain, +look));
       return {...size, pixels: output(api.draft_pixels())};
     },
     probe(x, y, {stage = -1, lens = -1, sample = -1} = {}) {

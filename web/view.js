@@ -188,10 +188,17 @@ function createView(probe, sampleWhite) {
       const local = options.stage === 3 && options.hasProfileGain ? (options.profileGain ? "补偿开" : "补偿关") : "";
       const ev = options.exposure + " EV";
       const reading = options.multi ? "第 " + (options.sample + 1) + " 路" : "";
-      const full = [stage, reading, algorithm, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
-      caption = {full, stage: stage || "成片", reading, algorithm, local, ev};
+      const profile = options.useIcc ? (options.icc === 1 ? "拍摄时 ICC" : "当前 ICC") :
+        options.stage >= 2 ? options.profileName : "";
+      let look = "";
+      if (options.stage === 3 && !options.useIcc && options.hasLook) {
+        if (options.creative) look = options.look ? "风格开" : "风格关";
+        else if (options.hueSat) look = options.look ? "保留高光色相" : "高光先裁切";
+      }
+      const full = [stage, reading, algorithm, profile, look, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
+      caption = {full, stage: stage || "成片", reading, algorithm, profile, look, local, ev};
       if (pinned) {
-        const diff = ["stage", "reading", "algorithm", "local", "ev"].find(k => pinned[k] !== caption[k]);
+        const diff = ["stage", "reading", "algorithm", "profile", "look", "local", "ev"].find(k => pinned[k] !== caption[k]);
         label("aLabel", "A", pinned.full, pinned[diff] || "参照");
         label("bLabel", "B", full, caption[diff] || "当前");
       }

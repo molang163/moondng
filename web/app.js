@@ -56,8 +56,17 @@ function lock() {
 
 const isBayer = info => ["RGGB", "GRBG", "GBRG", "BGGR"].includes(info?.bayer);
 function settings() {
+  const cameraProfile = +el("cameraProfile").value;
+  const selected = meta?.camera_profiles[cameraProfile];
+  const stage = stages.findIndex(button => button.checked);
+  const icc = +el("icc").value;
+  const useIcc = stage === 3 && icc !== 0;
+  const creative = !!(selected?.look_dims.length || selected?.tone_points || selected?.rgb_tables.length);
+  const hasLook = creative || !!(selected?.hue_sat_maps && !selected.hdr);
   return {
-    stage: stages.findIndex(button => button.checked), linearRaw: meta?.bayer === "NoCFA",
+    stage, cameraProfile, icc, useIcc, creative, hasLook, look: el("look").checked,
+    profileName: meta?.camera_profiles.length > 1 ? selected?.name : "",
+    linearRaw: meta?.bayer === "NoCFA",
     bayer: isBayer(meta), mono: meta?.color_planes === 1, wide: meta?.color_planes > 3,
     mosaic: meta?.bayer, multi: el("sampleIndex").length > 1,
     sample: +el("sampleIndex").value, bestQuality: el("bestQuality").checked,
@@ -66,7 +75,7 @@ function settings() {
     saturation: +el("saturation").value, tint: +el("tint").value,
     temperature: el("white").value === "shot" ? 0 : +el("temperature").value,
     single: el("profile").value === "single", lens: el("lens").checked,
-    profileGain: el("profileGain").checked, hasProfileGain: !!meta?.profile_gain_dims.length,
+    profileGain: el("profileGain").checked, hasProfileGain: !useIcc && !!selected?.profile_gain_dims.length,
     hueSat: el("hueSat").checked, highlights: el("highlights").checked, tone: +el("tone").value,
     orientation: +el("orientation").value, bits: +el("bits").value, previewEdge: 900,
   };
@@ -101,7 +110,31 @@ function showCorrections(o) {
     (meta.lens_required ? "。必选指令始终执行。" : "。") : empty);
 }
 
+function showProfile(o) {
+  if (!meta) return;
+  const p = meta.camera_profiles[o.cameraProfile];
+  const [rows, cols, levels] = p.profile_gain_dims;
+  el("profileGainRow").hidden = !levels;
+  el("hueRow").hidden = !p.hue_sat_maps;
+  el("lookRow").hidden = !o.hasLook;
+  text("lookLabel", p.hdr ? "相机风格 · HDR" : o.creative ? "相机风格" : "保留高光色相");
+  text("profileGainGrid", levels ? rows + " 行 × " + cols + " 列 · 每条曲线 " + levels + " 点" : "无可用表");
+  text("baseline", o.useIcc ? "ICC 模式下停用" : signed(p.baseline_ev, 2) + " EV");
+  text("profileName", [p.group, p.name || "默认", p.hdr ? "HDR" : "",
+    o.useIcc ? "已切换到 ICC" : ""].filter(Boolean).join(" · "));
+  text("lookInfo", [p.look_dims.length ? "风格表 " + p.look_dims.join(" × ") : "",
+    p.tone_points ? p.tone_points + " 点曲线" : "",
+    p.rgb_tables.length ? p.rgb_tables.length + " 张 RGB 表" : ""].filter(Boolean).join(" · ") || "无");
+  el("cameraProfile").disabled = o.stage < 2 || o.useIcc;
+  el("icc").disabled = o.stage !== 3;
+  el("look").disabled = o.stage !== 3 || o.useIcc || (!o.creative && !o.hueSat);
+  el("tone").options[0].text = o.useIcc ? "ICC 色调" :
+    o.stage === 3 && o.look && p.tone_points ? "相机曲线" :
+    o.stage === 3 && meta.colorimetric_reference ? "原有色调" : "自然";
+}
+
 function updateLabels(o) {
+  showProfile(o);
   text("evValue", signed(o.exposure, 2) + " EV");
   text("brightnessValue", signed(Math.round(o.brightness * 100)));
   text("saturationValue", Math.round(o.saturation * 100) + "%");
@@ -116,20 +149,27 @@ function updateLabels(o) {
     "按黑白电平归一化，每个位置显示一个感光点的亮度。",
     (o.linearRaw ? "逐通道校正电平，显示" : "插值后显示") + "未经白平衡的" + camera + "。",
     "白平衡后的" + camera + "，尚未转换到 sRGB。",
+    o.useIcc ? "使用内嵌 ICC 转换到 sRGB。白平衡和相机风格由该配置接管。" :
     o.mono ? "保留单色亮度，应用相机基准曝光与色调曲线。" :
       (o.wide ? "使用全部 " + meta.color_planes + " 个通道" : "按相机标定") + "转换到 sRGB，并应用相机基准曝光。",
   ][o.stage] + (o.tone === 2 ? " 预览加 sRGB 曲线，导出保留线性值。" : ""));
   for (const button of methods) button.disabled = !o.stage || !o.bayer;
   el("saturation").disabled = !o.stage || o.mono;
-  for (const id of ["white", "tint", "temperature", "profile"]) el(id).disabled = o.stage < 2 || o.mono;
-  el("profileGain").disabled = el("hueSat").disabled = o.stage !== 3;
-  el("highlights").disabled = o.stage !== 3 || !o.bayer;
+  for (const id of ["white", "tint", "temperature", "profile"]) el(id).disabled = o.stage < 2 || o.mono || o.useIcc;
+  el("profileGain").disabled = el("hueSat").disabled = o.stage !== 3 || o.useIcc;
+  el("highlights").disabled = o.stage !== 3 || !o.bayer || o.useIcc;
   const profile = rendered?.profile;
   let message = o.stage < 2 ? "此阶段不应用白平衡。" : "";
-  if (o.stage >= 2 && profile) {
+  if (o.useIcc) {
+    message = o.icc === 1 ? "拍摄时 ICC 已启用" : "当前 ICC 已启用";
+  } else if (o.stage >= 2 && profile) {
     const mix = Math.round(profile.profile2_weight * 100);
-    message = profile.dual ? "双光源插值　" + (100 - mix) + "% / " + mix + "%" :
-      "采用第 " + (mix ? 2 : 1) + " 组标定";
+    const third = Math.round(profile.profile3_weight * 100);
+    const weights = [1 - profile.profile2_weight - profile.profile3_weight,
+      profile.profile2_weight, profile.profile3_weight];
+    message = profile.triple ? "三光源插值　" + weights.map(w => Math.round(w * 100) + "%").join(" / ") :
+      profile.dual ? "双光源插值　" + (100 - mix) + "% / " + mix + "%" :
+      "采用第 " + (third ? 3 : mix ? 2 : 1) + " 组标定";
   }
   text("calibration", message);
 }
@@ -139,6 +179,9 @@ function defaults() {
   for (const name of sliders) el(name).value = el(name).defaultValue;
   for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
   el("profileGain").checked = el("hueSat").checked = true;
+  el("look").checked = false;
+  el("icc").value = 0;
+  el("cameraProfile").value = meta?.selected_profile ?? 0;
   el("bestQuality").checked = el("highlights").checked = false;
   el("sampleIndex").selectedIndex = 0;
   el("lens").checked = !!meta?.lens_optional;
@@ -216,14 +259,24 @@ function metadata(info, time) {
   text("pixelScale", info.default_scale.map(v => Number(v.toPrecision(5))).join(" × ") +
     (info.best_quality_scale === 1 ? "" : " · 最佳质量再乘 " + Number(info.best_quality_scale.toPrecision(5))));
   text("rotation", el("orientation").options[info.orientation].text);
-  text("baseline", signed(info.camera.baseline_ev, 2) + " EV");
+  el("cameraProfile").replaceChildren(...info.camera_profiles.map((p, i) =>
+    new Option(p.name || "默认", i)));
+  el("cameraProfile").value = info.selected_profile;
+  el("cameraProfileRow").hidden = info.camera_profiles.length < 2;
+  const icc = el("icc");
+  icc.replaceChildren(new Option("DNG 相机配置", 0));
+  const descriptions = [];
+  for (const [profile, name, index] of [[info.as_shot_icc, "拍摄时", 1], [info.current_icc, "当前", 2]]) {
+    if (!profile) continue;
+    icc.add(new Option(name + " ICC", index));
+    descriptions.push(name + " " + profile.input_space + " → " + profile.pcs + " · " + profile.transform);
+  }
+  el("iccRow").hidden = icc.length === 1;
+  text("colorimetricReference", ["场景", "输出（ICC）", "输出（可含 HDR）"][info.colorimetric_reference]);
+  text("iccInfo", [...descriptions, ...info.icc_warnings].join(" / ") || "无");
   text("decodeTime", timeText(time));
   el("lens").checked = info.lens_optional;
   el("lens").disabled = !info.lens_optional;
-  el("hueRow").hidden = !info.hue_sat_maps;
-  const [rows, cols, levels] = info.profile_gain_dims;
-  el("profileGainRow").hidden = !levels;
-  text("profileGainGrid", levels ? rows + " 行 × " + cols + " 列 · 每条曲线 " + levels + " 点" : "无可用表");
 }
 
 // Keep only the latest requested edit. A draft may reuse a frame only if
@@ -233,7 +286,12 @@ function pump() {
   running = pending;
   pending = null;
   lock();
-  worker.postMessage(running);
+  // Keep inactive controls in undo history, but never send a DNG white
+  // balance or highlight estimate into the independent ICC path.
+  const o = running.options;
+  const options = o.useIcc ? {...o, temperature: 0, tint: 0, single: false, highlights: false,
+    cameraProfile: -1, look: false} : {...o, icc: 0, look: o.stage === 3 && o.hasLook && o.look};
+  worker.postMessage({...running, options});
 }
 
 // Store settings only. A released drag, including its final return to
@@ -263,6 +321,9 @@ function recall(index) {
   el("white").value = o.temperature ? "manual" : "shot";
   el("profile").value = o.single ? "single" : "auto";
   el("lens").checked = o.lens;
+  el("cameraProfile").value = o.cameraProfile;
+  el("icc").value = o.icc;
+  el("look").checked = o.look;
   el("hueSat").checked = o.hueSat;
   el("profileGain").checked = o.profileGain;
   el("highlights").checked = o.highlights;
@@ -288,7 +349,7 @@ function change(quick = false) {
     meta.bayer === "NoCFA" && meta.color_planes === 3 ? "指向照片查看解码 RGB" : "指向照片查看解码值" :
     "指向照片查看原值");
   if (quick && rendered && running?.kind !== "render") {
-    if (["stage", "orientation", "algorithm", "lens", "highlights", "sample", "bestQuality"].every(k => options[k] === rendered.options[k])) {
+    if (["stage", "orientation", "algorithm", "lens", "highlights", "sample", "bestQuality", "cameraProfile", "icc"].every(k => options[k] === rendered.options[k])) {
       pending = {kind: "draft", revision, options};
       pump();
       return;
@@ -505,7 +566,7 @@ el("reset").onclick = () => {
   change();
 };
 for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
-                     el("profile"), el("lens"), el("hueSat"), el("profileGain"), el("highlights"), el("sampleIndex"), el("bestQuality"), el("orientation")]) {
+                     el("cameraProfile"), el("look"), el("icc"), el("profile"), el("lens"), el("hueSat"), el("profileGain"), el("highlights"), el("sampleIndex"), el("bestQuality"), el("orientation")]) {
   input.onchange = () => {
     if (input.id === "orientation" || input.id === "bestQuality") {
       view.clearComparison();

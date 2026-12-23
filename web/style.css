@@ -149,7 +149,8 @@ input[type=range]:disabled {cursor:default}
 #saturation {--track:linear-gradient(90deg,#666f79,#a5acb6,#bf838a,#dbab60)}
 #brightness,#ev {--track:linear-gradient(90deg,#414a55,#a6b2c0)}
 .switch,.setting {font-size:13px;color:#d6dae1}
-.slider+.setting,.switch {margin-top:13px}
+.slider+.setting,.setting+.setting,.switch {margin-top:13px}
+#cameraProfile,#icc {min-width:0;max-width:66%;text-overflow:ellipsis}
 .switch input {appearance:none;cursor:pointer;margin:0;width:32px;height:18px;background:#535963;border-radius:10px;display:flex;align-items:center;padding:3px}
 .switch input::before {content:"";width:12px;height:12px;border-radius:50%;background:white}
 .switch input:checked {justify-content:flex-end;background:var(--accent)}
@@ -281,7 +282,7 @@ pre {font-size:12px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere
   #point {font-size:11px;line-height:1.35}
   #point span {display:block;color:var(--ink)}
 }
-@container split (max-width: 355px) {
+@container split (max-width: 620px) {
   #divider span {font-size:0;top:6px;padding:4px 6px;max-width:calc(50% - 8px)}
   #aLabel {left:5px}
   #bLabel {right:5px}
