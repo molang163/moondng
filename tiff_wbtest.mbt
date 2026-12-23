@@ -156,6 +156,16 @@ fn container_error(data : Bytes) -> DngError raise {
 }
 
 ///|
+test "a nonnegative signed NewSubfileType can identify an HDRMerge raw IFD" {
+  for be in [true, false] {
+    let data = container_fixture(be~, extra={ 254: (9, [0]) })
+    assert_eq(inspect_dng(data).ifd_offset, 192)
+    let invalid = container_fixture(be~, extra={ 254: (9, [-1]) })
+    assert_true(container_error(invalid) is Invalid(_))
+  }
+}
+
+///|
 test "compression error names the main CFA image before reading tiles or malformed crop" {
   let data = container_fixture(extra={
     259: (3, [32773]),

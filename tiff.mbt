@@ -95,7 +95,7 @@ fn Ifd::field(
   let size = match kind {
     1 | 2 | 7 => 1 // BYTE, ASCII, UNDEFINED
     3 => 2 // SHORT
-    4 | 11 | 13 => 4 // LONG, FLOAT, IFD
+    4 | 9 | 11 | 13 => 4 // LONG, SLONG, FLOAT, IFD
     _ => 8 // RATIONAL, SRATIONAL
   }
   let start = if n <= 4 / size { at + 8 } else { self.file.word(at + 8) }
@@ -135,7 +135,13 @@ fn Ifd::scalar(
   if !self.entries.contains(tag) && default is Some(value) {
     return value
   }
-  self.ints(tag, 1)[0]
+  // HDRMerge stores a nonnegative NewSubfileType as SLONG in some
+  // compressed IFDs. Keep the unsigned range check in ints().
+  if tag == 254 {
+    self.ints(tag, 1, types=[3, 4, 9])[0]
+  } else {
+    self.ints(tag, 1)[0]
+  }
 }
 
 ///|
