@@ -87,7 +87,9 @@ fn JpegReader::open(
   guard width > 0 &&
     height > 0 &&
     width <= 100_000_000 / height &&
-    (planes == 1 || planes == 3) else {
+    planes >= 1 &&
+    planes <= 16 &&
+    width <= 300_000_000 / height / planes else {
     raise Invalid("invalid JPEG segment dimensions")
   }
   {

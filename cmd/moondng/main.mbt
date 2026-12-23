@@ -3,7 +3,7 @@
 
 ///|
 let help =
-  #|moondng — read Bayer and RGB LinearRaw DNG files
+  #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
@@ -21,13 +21,14 @@ let help =
   #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
   #|  --bits N        8 (default) or 16 bits per channel
   #|  --orientation N   Override the TIFF orientation (1–8)
+  #|  --sample N      Zero-based reading at each CFA site (default 0)
   #|  --stage NAME    sensor, demosaic, balanced or srgb (default)
   #|  --algorithm NAME  bilinear (default), malvar or ahd
   #|  --tone NAME     natural (default), clip or linear
   #|
   #|info writes JSON. raw writes uncropped little-endian samples, using
   #|uint16 for 8-16 bit unsigned, uint32 for 17-32 bit unsigned, float32 for floats.
-  #|LinearRaw exports interleaved RGB. Sensor and demosaic show unbalanced RGB.
+  #|Raw export interleaves all samples. Diagnostics show up to three camera planes.
   #|For lossy JPEG, raw exports reconstructed RGB (0–255) before OpcodeList2.
   #|Malvar, AHD and green highlight recovery require Bayer data.
   #|--linearized applies only the DNG lookup table, if present.
@@ -101,6 +102,7 @@ async fn develop(
   let mut tone : @dng.Tone = Natural
   let mut algorithm : @dng.Demosaicer = Bilinear
   let mut bits = 8
+  let mut sample = 0
   let mut orientation : Int32? = None
   for args = options {
     match args {
@@ -142,6 +144,10 @@ async fn develop(
               _ => hue_sat = enabled
             }
           }
+          "--sample" =>
+            sample = @string.parse_int(value) catch {
+              _ => raise Usage("expected a sample index after --sample")
+            }
           "--bits" =>
             bits = match value {
               "8" => 8
@@ -187,6 +193,7 @@ async fn develop(
     }
   }
   let image = read_photo(path).develop(
+    sample~,
     exposure~,
     brightness~,
     saturation~,

@@ -182,6 +182,7 @@ pub(all) struct Profile {
   color : Array[Double]
   calibration : Array[Double]
   forward : Array[Double]
+  reduction : Array[Double]
 }
 
 pub struct RawImage {
@@ -191,7 +192,7 @@ pub struct RawImage {
   sof3_overrange : Int32
   // private fields
 }
-pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, preview_edge? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, preview_edge? : Int32) -> Image raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError

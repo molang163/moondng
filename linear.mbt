@@ -96,3 +96,30 @@ fn LinearSource::pixel(
 
 ///|
 let unity_rgb : Array[Double] = [1.0, 1.0, 1.0]
+
+///|
+fn LinearSource::channel(
+  self : LinearSource,
+  x : Int32,
+  y : Int32,
+  c : Int32,
+) -> Double {
+  let meta = self.raw.meta
+  let a = meta.active
+  let i = ((y + a.y) * meta.width + x + a.x) * meta.samples_per_pixel
+  let mut v = self.sample(i, x, y, c)
+  for op in self.ops {
+    match op {
+      Spatial(m) => v = (v * m.factor(x, y, a.width, a.height, c)).min(1.0)
+      Curve(p) => {
+        let area = p.area
+        if area.contains(x, y) &&
+          c >= area.plane &&
+          c < area.plane + area.planes {
+          v = p.eval(v)
+        }
+      }
+    }
+  }
+  v * self.gains[c]
+}

@@ -28,6 +28,7 @@ pub(all) struct Profile {
   color : Array[Double]
   calibration : Array[Double]
   forward : Array[Double]
+  reduction : Array[Double]
 }
 
 ///|

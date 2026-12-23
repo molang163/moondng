@@ -2,7 +2,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// A box-filtered view of linear camera RGB, before exposure, matrix and
+/// A box-filtered view of linear camera planes, before exposure, matrix and
 /// tone mapping. No source bytes, full-size buffers or export codes are kept.
 /// Width and height reflect the orientation of the original render.
 pub struct EditPreview {
@@ -18,6 +18,7 @@ pub struct EditPreview {
   priv step : Int32
   priv across : Int32
   priv layout : Layout
+  priv channels : Int32
   priv sums : FixedArray[Double]
 }
 
@@ -32,6 +33,7 @@ fn EditPreview::new(
     raise InvalidOption("preview_edge must be between 0 and 2048")
   }
   let crop = raw.meta.crop
+  let channels = raw.meta.color_planes.max(3)
   let step = (crop.width.max(crop.height) - 1) / edge + 1
   let across = (crop.width - 1) / step + 1
   let down = (crop.height - 1) / step + 1
@@ -52,7 +54,8 @@ fn EditPreview::new(
     step,
     across,
     layout,
-    sums: FixedArray::make(across * down * 3, 0.0),
+    channels,
+    sums: FixedArray::make(across * down * channels, 0.0),
   }
 }
 
@@ -61,14 +64,12 @@ fn EditPreview::add(
   self : EditPreview,
   x : Int32,
   y : Int32,
-  r : Double,
-  g : Double,
-  b : Double,
+  values : FixedArray[Double],
 ) -> Unit {
-  let i = (y / self.step * self.across + x / self.step) * 3
-  self.sums[i] += r
-  self.sums[i + 1] += g
-  self.sums[i + 2] += b
+  let i = (y / self.step * self.across + x / self.step) * self.channels
+  for c in 0..<self.channels {
+    self.sums[i + c] += values[c]
+  }
 }
 
 ///|
@@ -103,12 +104,16 @@ pub fn EditPreview::adjust(
     profile_gain=if profile_gain { self.profile_gain } else { None },
   )
   let gains = match self.profile {
-    Some(old) => Array::makei(3, i => out.gains[i] / old.gains[i])
+    Some(old) => Array::makei(self.channels, i => out.gains[i] / old.gains[i])
     None => out.gains
   }
   let step = self.step
   let layout = self.layout
-  let pixels : FixedArray[Byte] = FixedArray::make(self.sums.length(), 0)
+  let pixels : FixedArray[Byte] = FixedArray::make(
+    self.sums.length() / self.channels * 3,
+    0,
+  )
+  let values = FixedArray::make(self.channels, 0.0)
   let down = (self.crop.height - 1) / step + 1
   for y in 0..<down {
     let h = (self.crop.height - y * step).min(step)
@@ -116,14 +121,18 @@ pub fn EditPreview::adjust(
     for x in 0..<self.across {
       let w = (self.crop.width - x * step).min(step)
       let count = (w * h).to_double()
-      let i = (y * self.across + x) * 3
+      let i = (y * self.across + x) * self.channels
+      for c in 0..<self.channels {
+        values[c] = self.sums[i + c] / count * gains[c]
+      }
+      let (r, g, b) = out.project(values)
       // Position the reduced pixel at the center of its actual footprint.
       let (r, g, b) = out.apply(
         (self.crop.x + x * step).to_double() + w.to_double() * 0.5,
         (self.crop.y + y * step).to_double() + h.to_double() * 0.5,
-        self.sums[i] / count * gains[0],
-        self.sums[i + 1] / count * gains[1],
-        self.sums[i + 2] / count * gains[2],
+        r,
+        g,
+        b,
       )
       let j = (row + x * layout.step_x) * 3
       pixels[j] = quantize(r, false, 255).to_byte()
@@ -158,20 +167,20 @@ pub fn EditPreview::sample_white(
   let last_y = (crop.height - 1) / step
   // Use entire preview cells, weighted by area including partial edge cells.
   let radius = 16 / step
-  let sums = [0.0, 0.0, 0.0]
+  let sums = Array::make(self.channels, 0.0)
   let mut count = 0.0
   for row in (cy - radius).max(0)..<=(cy + radius).min(last_y) {
     let h = (crop.height - row * step).min(step)
     for col in (cx - radius).max(0)..<=(cx + radius).min(self.across - 1) {
       let w = (crop.width - col * step).min(step)
-      let start = (row * self.across + col) * 3
-      for c in 0..<3 {
+      let start = (row * self.across + col) * self.channels
+      for c in 0..<self.channels {
         sums[c] += self.sums[start + c]
       }
       count += (w * h).to_double()
     }
   }
-  // The cached camera RGB already includes this frame's white balance.
+  // The cached camera data already includes this frame's white balance.
   let neutral = sums.mapi((c, v) => v / (count * profile.gains[c]))
   guard neutral.all(v => v > 0.002 && v < 0.98) else {
     raise InvalidOption("neutral patch too dark or close to clipping")

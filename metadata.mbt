@@ -134,6 +134,7 @@ fn Ifd::profile(
     color: self.numbers(50721 + index, channels * 3, [10]),
     calibration,
     forward: self.numbers(50964 + index, channels * 3, [10]),
+    reduction: self.numbers(50725 + index, channels * 3, [10]),
   }
 }
 
@@ -160,7 +161,7 @@ fn Ifd::camera(self : Ifd, channels : Int32) -> Camera raise DngError {
     }
   }
   let matched = self.text(50931) == self.text(50932)
-  let profile2 = if [50722, 50724, 50779, 50965].any(tag => {
+  let profile2 = if [50722, 50724, 50726, 50779, 50965].any(tag => {
       self.entries.contains(tag)
     }) {
     Some(self.profile(1, matched, channels))
@@ -253,6 +254,11 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
+  if compression is (34892 | 52546) && !(planes is (1 | 3)) {
+    raise Unsupported(
+      "JPEG XL and lossy JPEG require one or three samples per block pixel",
+    )
+  }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -272,6 +278,9 @@ fn Ifd::layout(
     let rows = r.min(height.to_double()).to_int()
     guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
     (width, rows)
+  }
+  guard w <= 300_000_000 / h / planes else {
+    raise Unsupported("too many samples in padded tile")
   }
   // The number of blocks cannot exceed the validated sensor sample count.
   let across = 1 + (width - 1) / w
@@ -432,8 +441,11 @@ fn parse_ifds(
       "compression \{compression} in \{width}x\{height} \{kind} image",
     )
   }
-  guard planes == 1 || (linear && planes == 3) else {
+  guard planes > 0 && planes <= 16 && !(linear && planes == 2) else {
     raise Unsupported("unexpected SamplesPerPixel")
+  }
+  guard width <= 300_000_000 / height / planes else {
+    raise Unsupported("too many stored samples")
   }
   let depths = raw.ints(258, planes)
   let bits = depths[0]

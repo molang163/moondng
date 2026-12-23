@@ -116,3 +116,84 @@ test "a sparse odd CFA period still uses only real neighbors" {
     is Err(Invalid(_)),
   )
 }
+
+///|
+test "independent CFA readings preserve their own black and white levels" {
+  let raw = decode(
+    container_fixture(omit=[50829], extra={
+      256: (4, [3]),
+      257: (4, [4]),
+      258: (3, [16, 16]),
+      277: (3, [2]),
+      278: (3, [2]),
+      279: (4, [24, 24]),
+      50713: (3, [1, 1]),
+      50714: (3, [10, 20]),
+      50717: (3, [110, 220]),
+      50719: (3, [0, 0]),
+      50720: (3, [3, 4]),
+    }),
+  )
+  for i in 0..<12 {
+    raw.samples[i * 2] = 30
+    raw.samples[i * 2 + 1] = 180
+  }
+  let a = raw.develop(stage=Sensor, tone=Linear)
+  let b = raw.develop(stage=Demosaic, tone=Linear, sample=1)
+  assert_true(a.pixels.iter().all(v => v == 51))
+  assert_true(b.pixels.iter().all(v => v == 204))
+  assert_true(
+    (Ok(raw.develop(sample=2)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(raw.sensor_plane(sample=-1)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
+}
+
+///|
+test "a fourth filter influences the export, editable preview and white picker" {
+  let raw = decode(
+    container_fixture(
+      profile=66,
+      root_extra={
+        50721: (
+          10,
+          [
+            1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 2, 1, 2, 0,
+            1,
+          ],
+        ),
+        50728: (3, [1, 1, 1, 1]),
+        50778: (3, [21]),
+      },
+      extra={
+        33422: (1, [0, 3, 1, 2]),
+        50710: (1, [0, 1, 2, 3]),
+        50714: (3, [0, 0]),
+        50717: (3, [100]),
+      },
+    ),
+  )
+  raw.samples.fill(40)
+  let neutral = raw.develop(preview_edge=8)
+  let p = neutral.preview.unwrap()
+  assert_eq(p.adjust(), neutral.pixels)
+  assert_eq(p.sample_white(1, 1).gains.length(), 4)
+  for y in 0..<4 {
+    for x in 0..<5 {
+      if raw.meta.color_at(x, y) == Some(3) {
+        raw.samples[(y + 1) * 6 + x + 1] = 60
+      }
+    }
+  }
+  let changed = raw.develop(preview_edge=8)
+  assert_false(changed.pixels == neutral.pixels)
+  let preview = changed.preview.unwrap()
+  assert_eq(preview.adjust(), changed.pixels)
+  assert_eq(
+    preview.adjust(temperature=5200.0),
+    raw.develop(temperature=5200.0).pixels,
+  )
+  assert_eq(preview.adjust(), changed.pixels)
+}

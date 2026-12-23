@@ -323,7 +323,7 @@ fn Ifd::lens(
         tag == 51022 &&
         kind == 1 &&
         warp is None {
-        warp = be.warp(pos, length, active, required)
+        warp = be.warp(pos, length, active, required, color_planes)
         warp_at = rgb.length()
       } else if version <= 0x01070100U &&
         tag == 51022 &&
@@ -496,4 +496,56 @@ fn correct_rgb(
     }
   }
   (r, g, b)
+}
+
+///|
+fn GainMap::factor(
+  self : GainMap,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+  c : Int32,
+) -> Double {
+  let channel = c - self.area.plane
+  if channel < 0 || channel >= self.area.planes || !self.area.contains(x, y) {
+    return 1.0
+  }
+  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
+  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
+  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
+  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
+  let x0 = u.to_int()
+  let y0 = v.to_int()
+  self.interpolate(
+    y0 * self.cols,
+    (y0 + 1).min(self.rows - 1) * self.cols,
+    x0,
+    (x0 + 1).min(self.cols - 1),
+    u - x0.to_double(),
+    v - y0.to_double(),
+    channel,
+  )
+}
+
+///|
+fn correct_channel(
+  corrections : Array[RgbCorrection],
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  c : Int32,
+  maximum : Double,
+  value : Double,
+) -> Double {
+  let mut v = value
+  for op in corrections {
+    let f = match op {
+      Radial(r) => r.gain(x, y)
+      Multiply(m) => m.factor(x, y, width, height, c)
+    }
+    v = (v * f).clamp(min=0.0, max=maximum)
+  }
+  v
 }

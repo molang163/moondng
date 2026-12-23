@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Check staggered CFA geometry and four-plane color against synthetic DNGs.
+
+Run: python3 tools/verify_multicolor.py --cli ./moondng
+Uses the verify_render.py environment. No downloads or camera files needed.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+import tifffile
+
+from render_reference import adapt, rgb_to_xyz, xyz
+from verify_render import read_ppm16
+
+# Plane order C, M, Y, G. The physical filter tile below is C Y / G M.
+CM = np.array([[.10, .30, .40], [.40, .10, .50], [.66, .55, .04], [.03, .92, .05]])
+AB = np.array([1.25, 1., .8, 1.])
+CC = np.array([[.95, .04, 0, 0], [0, .86, 0, .14], [0, .05, .96, 0], [0, .10, 0, .90]])
+RM = np.array([[1, .1, 0, .4], [0, 1, .04, .1], [0, .02, .95, .3]])
+FM = np.array([[.13, .42, .35, .064212], [.26, .12, .32, .30], [.47, .29, .04, .025188]])
+
+
+def srgb(planes, to_xyz, neutral):
+    """Unbalanced camera values to linear sRGB, via a Bradford adaptation."""
+    d65 = xyz(.3127, .3290)
+    primaries = rgb_to_xyz(d65, (.64, .33), (.30, .60), (.15, .06))
+    matrix = np.linalg.solve(primaries, adapt(to_xyz @ neutral, d65) @ to_xyz)
+    return np.rint(np.clip(planes @ matrix.T, 0, 1) * 65535).astype(int)
+
+
+def bayer(layout, order):
+    # DNG 1.7.1 pp. 22, 26. The ActiveArea origin is (0, 0) here, so
+    # one-based even rows/columns have odd array indices. GR/BG places R
+    # and B on different parities. The two gradients distinguish both axes.
+    y, x = np.indices((25, 29))
+    row, col = (y % 2) / 2, (x % 2) / 2
+    dy, dx = {1: (0, 0), 2: (col, 0), 3: (-col, 0), 4: (0, row), 5: (0, -row),
+              6: (-row, -col), 7: (-row, col), 8: (row, -col), 9: (row, col)}[layout]
+
+    def field(y, x):
+        return np.stack([16500 + 90*x + 200*y, np.full(x.shape, 28000),
+                         18500 - 124*x + 80*y], axis=-1)
+
+    pattern = np.array([[1, 0], [2, 1]])
+    sites = field(y + dy, x + dx)[y, x, pattern[y % 2, x % 2]]
+    # Odd margins detect accidental use of TIFF or crop coordinates for phase.
+    samples = np.pad(sites, ((1, 0), (3, 0))).astype("u2")
+    neutral = np.array([.78, 1., .72])
+    tags = {33421: ("H", (2, 2)), 33422: ("B", pattern), 50710: ("B", order),
+            50711: ("H", layout), 50829: ("I", (1, 3, *samples.shape)),
+            50719: ("I", (5, 5)), 50720: ("I", (19, 15)),
+            50721: ("2i", np.eye(3)[order]), 50728: ("2I", neutral[order])}
+    # Evaluate the continuous scene at the regular output centers. No
+    # interpolation kernel or boundary extension is assumed by the oracle.
+    target = field(y, x)[5:-5, 5:-5] / 65535
+    return samples, tags, srgb(target, np.eye(3), neutral)
+
+
+def four_plane(cfa=False, reduction=False, forward=False, custom=False):
+    # DNG pp. 99-103. AB * CC * CM maps XYZ (1,1,1) exactly to the
+    # all-ones neutral. The scene also varies outside this matrix's range,
+    # so least squares, explicit reduction and forward mapping must differ.
+    neutral = np.array([.82, .93, 1., .9]) if custom else np.ones(4)
+    tags = {50721: ("2i", CM), 50723: ("2i", CC), 50727: ("2I", AB), 50728: ("2I", neutral)}
+    calibration = np.diag(AB) @ CC
+    to_camera = calibration @ CM
+    if reduction:
+        tags[50725] = ("2i", RM)
+    if forward:
+        tags[50964] = ("2i", FM)
+        inv = np.linalg.inv(calibration)
+        to_xyz = FM @ np.diag(1 / (inv @ neutral)) @ inv
+    elif reduction:
+        to_xyz = np.linalg.solve(RM @ to_camera, RM)
+    else:
+        to_xyz = np.linalg.pinv(to_camera)
+
+    if cfa:
+        tags.update({33421: ("H", (2, 2)), 33422: ("B", (3, 5, 1, 4)),
+                     50710: ("B", (3, 4, 5, 1))})
+        c, m, y, g = 24900, 27500, 26800, 26200
+        samples = np.tile([[c, y], [g, m]], (8, 10))
+        scene = np.broadcast_to([c, m, y, g], (*samples.shape, 4)) / 65535
+    else:
+        black = np.array([40, 124, 80, 92])
+        white = np.array([54000, 59000, 61200, 64400])
+        tags.update({50714: ("I", black), 50717: ("I", white)})
+        # Vary each channel independently, including the fourth.
+        scene = np.random.default_rng(50710).uniform(.37, .43, (13, 17, 4))
+        samples = np.rint(scene * (white - black) + black)
+        samples[0, 0], samples[0, 1] = 0, 65535
+        scene = np.clip((samples - black) / (white - black), 0, 1)
+    return samples.astype("u2"), tags, srgb(scene, to_xyz, neutral)
+
+
+def write(path, samples, tags, planar=False):
+    extra = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
+             (50708, "s", 0, "moondng synthetic", False), (50778, "H", 1, 21, False)]
+    for code, (kind, values) in tags.items():
+        data = np.asarray(values).ravel()
+        count = data.size
+        if kind in ("2i", "2I"):
+            data = np.column_stack([np.rint(data * 1e6), np.full(count, 1e6)]).astype(int).ravel()
+        extra.append((code, kind, count, data.tolist(), False))
+    linear = samples.ndim == 3
+    data = np.moveaxis(samples, -1, 0) if planar else samples
+    tifffile.imwrite(path, data, photometric="separated" if linear else "cfa",
+                     planarconfig=2 if planar else 1, rowsperstrip=7, metadata=None, extratags=extra)
+    if linear:
+        # Four color planes without TIFF ExtraSamples, as in verify_layouts.py.
+        with tifffile.TiffFile(path, mode="r+") as tif:
+            tif.pages[0].tags[262].overwrite(34892)
+
+
+def check(cli, path, samples, tags, expected, planar=False):
+    write(path, samples, tags, planar)
+    ppm = path.with_suffix(".ppm")
+    cmd = [cli, "develop", path, ppm, "--stage", "srgb", "--tone", "linear", "--bits", "16"]
+    if expected is None:
+        result = subprocess.run(cmd, capture_output=True)
+        if result.returncode != 1 or b"moondng:" not in result.stderr or ppm.exists():
+            raise ValueError(f"{path.name}: expected clean refusal, got {result.returncode}")
+        return
+    raw = path.with_suffix(".raw")
+    subprocess.run([cli, "raw", path, raw], check=True)
+    if raw.read_bytes() != samples.astype("<u2").tobytes():
+        raise ValueError(f"{path.name}: uncropped raw samples changed")
+    subprocess.run(cmd, check=True)
+    h, w = expected.shape[:2]
+    actual = read_ppm16(ppm, w, h).astype(int)
+    diff = np.abs(actual - expected)
+    print(f"{path.name}: max_abs RGB16={diff.max()}")
+    if diff.max() > 1:
+        y, x, c = np.unravel_index(diff.argmax(), diff.shape)
+        raise ValueError(f"{path.name}: x={x} y={y} channel={c}: "
+                         f"got {actual[y, x, c]}, expected {expected[y, x, c]}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="keep valid DNGs for verify_backends.mjs")
+    args = parser.parse_args()
+    cli = args.cli.resolve()
+    with tempfile.TemporaryDirectory() as folder:
+        keep = []
+
+        def run(name, case, planar=False):
+            path = Path(folder) / f"sensor-{name}.dng"
+            check(cli, path, *case, planar)
+            keep.append(path)
+
+        for layout in range(1, 10):
+            run(f"layout-{layout}", bayer(layout, [0, 1, 2]))
+        run("planes-GBR", bayer(1, [1, 2, 0]))
+        run("CYGM", four_plane(cfa=True))
+        run("linear-pinv", four_plane())
+        run("linear-wb", four_plane(custom=True))
+        run("linear-forward-wb", four_plane(forward=True, custom=True))
+        run("linear-reduction", four_plane(reduction=True), planar=True)
+        run("linear-forward", four_plane(reduction=True, forward=True))
+
+        samples, tags, _ = four_plane(cfa=True)
+        invalid = {
+            "layout-10": {50711: ("H", 10)},
+            "duplicate-color": {50710: ("B", (3, 4, 4, 1))},
+            "undeclared-color": {33422: ("B", (3, 5, 6, 4))},
+            "short-color": {50721: ("2i", CM[:3])},
+            "short-reduction": {50725: ("2i", RM[:, :3])},
+            "short-forward": {50964: ("2i", FM[:, :3])},
+            "singular-forward": {50964: ("2i", FM[[0, 1, 1]])},
+            "singular-color": {50721: ("2i", CM[:, [0, 1, 1]])},
+            "singular-reduction": {50725: ("2i", RM[[0, 1, 1]])},
+        }
+        for name, override in invalid.items():
+            check(cli, Path(folder) / f"{name}.dng", samples, tags | override, None)
+        print(f"{len(invalid)} malformed DNGs rejected without output")
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+            for path in keep:
+                with (args.output / path.name).open("xb") as out:
+                    out.write(path.read_bytes())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"FAIL: {exc}")
