@@ -34,7 +34,7 @@ cache=~/.cache/moondng
 python3 tools/verify_raw.py --cache "$cache" --fetch-only
 ```
 
-For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 63 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
+For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 67 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
 
 ## Compare stored samples and lossy JPEG codes
 
@@ -50,6 +50,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 
 The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` for single-channel images or the first three planes of `color3_image` or `color4_image` for RGB after `open_file` and `unpack`, respecting `raw_pitch`. It checks the exact byte count and every uncropped value. The first mismatch is reported as zero-based x and y, followed by the total. No black subtraction, rotation or white balance is involved.
 
+- `mono` and `xtrans` check the declared layout and compare all stored samples to LibRaw.
 - `ok` compares `raw` directly with normal LibRaw unpack.
 - `lut` compares stored codes with an identity LibRaw curve, then `raw … --linearized` with unchanged LibRaw unpack. Both must pass. The summary counts the original sites only once.
 - `rgb` and `rgb-lut` use the same checks on all three stored channels per pixel. Row pitch may include a fourth word per pixel. On #6734, LibRaw reports data corruption but unpacks the same above-precision codes. moondng must warn and preserve them.
@@ -80,6 +81,22 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 ```
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
+
+## Sensor geometry, monochrome and X-Trans on main
+
+Use the same Python environment, release builds for all targets, Node.js 24+, LibRaw and its `dcraw_emu` example (Ubuntu package `libraw-bin`). After fetching the manifest, the checks run offline.
+
+```sh
+"$py" tools/verify_monochrome.py --cache "$cache" --cli "$cli"
+"$py" tools/verify_xtrans.py --cache "$cache" --cli "$cli"
+node tools/verify_backends.mjs --advanced "$cache/974.dng" "$cache/1087.dng" "$cache/7081.dng" "$cache/2644.dng"
+out=$(mktemp -d)
+"$py" tools/verify_sensor.py --cli "$cli" --output "$out"
+"$py" tools/verify_multicolor.py --cli "$cli" --output "$out"
+node tools/verify_backends.mjs --advanced "$out"/*.dng
+```
+
+The monochrome check compares five entire renders. The X-Trans check compares measured sites exactly up to quantization, checks the color matrix on unclipped pixels and measures differences from LibRaw interpolation with the same color transform. It disables optional optics and profile maps for this comparison. The final three commands need no camera downloads. They test computed black levels, crop and scale, nine CFA layouts, additional channels, two distinct readings per site and invalid inputs. Omit `--output` for a temporary-only Python run.
 
 ## Numeric storage on main
 
@@ -172,7 +189,7 @@ node tools/verify_backends.mjs --advanced "$cache/1033.dng" "$cache/1023.dng"
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli"
 ```
 
-The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. For RGB LinearRaw it compares edited PNG16 without Bayer controls. The test transfers the preview buffer before encoding to catch detached data. A failed load must invalidate the previous image.
+The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. Other sensors use edited PNG16 without Bayer controls, the last reading of a multi-sample CFA and the best-quality size when present. The test transfers the preview buffer before encoding to catch detached data. A failed load must invalidate the previous image.
 
 The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It cancels #1023, opens #1033, checks its three curves and RGB probe, compares downloads with the native CLI and checks that the next photo has fresh metadata. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
 

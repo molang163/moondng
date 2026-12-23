@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**用纯 MoonBit 读取和显影 Bayer 与三通道 LinearRaw DNG。** 库、命令行和离线暗房共用同一套解码和双精度显影算法。可以查看相机标定、导出未裁剪的原始采样，或生成 8/16 位 PNG、PPM。运行时无需外部解码器。
+**用纯 MoonBit 读取和显影 DNG，支持 Bayer、X-Trans、单色和多通道 LinearRaw。** 库、命令行和离线暗房共用同一套解码和双精度显影算法。可以查看相机标定、导出未裁剪的原始采样，或生成 8/16 位 PNG、PPM。运行时无需外部解码器。
 
-**`main` 已支持，尚未发布** · 从源码构建可使用[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)，也能打开 [JPEG XL 主图](docs/verification.md#jpeg-xl-主图)和 [8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)。Mooncakes 上的 0.3.0 仍对应前三阶段。
+**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)，也能打开 [JPEG XL 主图](docs/verification.md#jpeg-xl-主图)和 [8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)。Mooncakes 上的 0.3.0 仍对应前三阶段。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -66,13 +66,14 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 - 用 **1–4** 切换 Bayer 灰度、去马赛克、白平衡和 sRGB 成片。按 **Z** 看原大，用滚轮或双指缩放，单指拖动画面平移。指向照片可查看校正前的采样值。
 - 按 **C** 固定左侧 A，在右侧 B 更换去马赛克算法，拖动分界线看树枝、头发等细节。旁边可以看直方图和显影时间。按 **W** 或点“取灰”，在中灰位置取样来校正白平衡。
 - 按 **J** 用蓝色和红色标出预览中的纯黑和纯白，或在直方图下分开切换。分屏时直方图统计 B。标记不会写进导出文件，也不能据此判断传感器是否饱和。
+- 单色原片按 **1** 看传感器灰度，按 **4** 看成片。富士 X-Trans 以绿色通道引导色差插值。每个感光点有多路读数时可以切换、对比。相机提供额外缩放系数时，可选择最佳质量尺寸。
 - 打开 iPhone 等设备的三通道 LinearRaw 时，按 **1** 或 **2** 直接查看未做白平衡的相机 RGB，探针显示三个读数。有损 JPEG 显示解码后的 RGB。带局部亮度表的照片可以在成片阶段开关亮度补偿。
 - 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
 - 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
 
 ## 命令行和库
 
-`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。Bayer 每个位置写一个数。三通道 LinearRaw 每个像素按 R、G、B 交错写三个数，即使原文件按颜色分开存储。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
+`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 
 | 主分支 `info` 字段 | `raw` 和网页原值导出类型 | 每个采样占用字节数 |
 | --- | --- | --- |
@@ -95,6 +96,8 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
 | `--exposure`、`--brightness`、`--saturation` | 曝光 −16 到 +16 EV，中间调 −1 到 +1，饱和度 0 到 2。默认分别为 0、0、1 |
 | `--tone`、`--bits` | `natural`（默认）、`clip`、`linear`。每通道 8 位（默认）或 16 位 |
+| `--sample N` | 选择 CFA 每个感光点的第几路读数，从 0 开始，默认 0。导出 RAW 保留全部读数 |
+| `--best-quality` | 两个方向的默认缩放系数再乘 BestQualityScale，然后旋转 |
 | `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。1 保持未旋转方向 |
 
 输出扩展名选择 PNG 或二进制 PPM。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
@@ -118,7 +121,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 }
 ```
 
-`inspect_dng` 校验布局和首个扫描头，无需分配整幅采样数组。`decode` 解码完整主图。主分支用 `raw.value_at(x, y, plane=0)` 按未裁剪坐标读取，越界返回 `None`。`raw.data[i]` 返回 `Double`，底层 `SampleData` 有 `U16`、`U32`、`F32` 三种存法。0.3.0 的 `raw.samples` 和 `raw.sample_at` 仍可读取 `U16`。对于更宽的整数和浮点，旧接口分别返回空数组和 `None`，避免截断。`linearize` 只用于 Bayer 有效区马赛克。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
+`inspect_dng` 校验布局和首个扫描头，无需分配整幅采样数组。`decode` 解码完整主图。主分支用 `raw.value_at(x, y, plane=0)` 按未裁剪坐标读取，越界返回 `None`。`raw.data[i]` 返回 `Double`，底层 `SampleData` 有 `U16`、`U32`、`F32` 三种存法。0.3.0 的 `raw.samples` 和 `raw.sample_at` 仍可读取 `U16`。对于更宽的整数和浮点，旧接口分别返回空数组和 `None`，避免截断。`linearize` 只用于 Bayer 有效区马赛克。任意 CFA 均可用 `raw.sensor_plane(sample=0)`。以有效区左上角为原点，`meta.color_at(x, y)` 查询滤色片，`meta.black_at(x, y, sample=0)` 查询黑电平。用 `meta.display_size(best_quality=true)` 获取 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
 
 ## 支持边界
 
@@ -130,11 +133,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 | 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
-| 第五阶段 | 开发中 | 从[数据类型与存储](https://github.com/molang163/moondng/issues/31)开始，后续覆盖更多传感器、校正指令、相机配置、附加图像、元数据和版本校验。 |
+| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)，后续覆盖校正指令、相机配置、附加图像、元数据和版本校验。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
 ### 主分支新增能力
+
+- 单色 LinearRaw 直接保留亮度，成片三个通道相等。CFA 按文件里的滤色片排列还原，包括 X-Trans、布局 1–9 和 3–7 种不同滤色片。排列周期最大 64 × 64，每个感光点最多 16 路读数。LinearRaw 支持 1 或 3–16 个通道，具体还受压缩格式限制。中间图显示最多三个相机通道，成片用前向矩阵、降维矩阵或最小二乘法处理全部通道。
+- 黑电平周期表包含各路读数，最多 100 万项。行列差量参与扣黑和各通道可用范围计算。支持小数裁剪、非方形像素和最佳质量缩放，最后修正方向。[哪些用实拍验证，哪些用合成图验证](docs/verification.md#单色与非拜耳阵列)。
 
 - Classic TIFF 和 BigTIFF 都支持大小端。超过 512 MiB 的 BigTIFF 由命令行按需读取。库的 `inspect_dng_at`、`decode_at` 接受 `Int64` 文件大小和异步读取函数，按偏移和长度取数据，累计读取上限 512 MiB。网页单文件上限 256 MiB。目录地址超出有符号 32 位时，`meta.ifd_offset` 为 −1，原始地址保存在 `meta.ifd_offset64`。
 - 未压缩支持 8–32 位无符号整数和 16、24、32 位浮点。Deflate 适用于 32 位无符号整数和浮点，按类型支持预测器 1、2、3、34892–34895。支持交错和分平面存储、条带、分块与 `SubTileBlockSize`。先还原每块内部的子块顺序，再按整图还原交错行列。
@@ -154,6 +160,8 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 ## 如何验证
 
 见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
+
+三份单色原片和一份富士 X100S 的 X-Trans 原片新增 **84,943,104 个采样值**，与 LibRaw 逐值一致。错位排列和四色转换使用合成文件验证。
 
 `main` 新增 #1033 和 #1023 两份有损主图，合计 **97,718,400 个解码后的 RGB 值**。与 libjpeg-turbo 的 8 位结果相比，最大绝对差为 0。按文件里的曲线换算到 LibRaw 0.22.3 解包时使用的 16 位数值后，最大绝对差也为 0。#7317 在压缩值 7 下使用 12 位 CFA 的有损 DCT，仍明确拒绝。
 

@@ -48,7 +48,7 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 | 18, 21–22 · 8 and `Predictor` | — | **main** · Deflate for 32-bit unsigned (1, 2, 34892, 34893) and floats (1, 3, 34894, 34895), planar or chunky · 整数和浮点按类型还原差分。**5** · Transparency, depth and semantic masks · 透明度、深度及语义蒙版 |
 | 18, 21 · 34892 | — | **main** · 8-bit RGB LinearRaw, independent SOF0/1 Huffman blocks, integral sampling ratios or separate grey planes · 8 位三通道、独立带表的顺序式编码、整数采样比或分平面。**5** · Shared tables, other layouts and 8-bit semantic masks · 共享表、其余布局和语义蒙版 |
 | 18, 21–22 · 52546 | — | **main** · Lossless and lossy 8–16 bit CFA and RGB, binary16 subset, planar and chunky · 整数及部分半精度主图。**5** · [Unsupported frame and color combinations](jpeg-xl-limits.md), auxiliary images · 其余帧、颜色组合和附加图像 |
-| 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **main** · Planar RGB · 分平面。**5** · Monochrome, X-Trans and other mosaics, staggered and multicolor sensors, previews and masks · 单色、其他阵列、错位、多色、预览及蒙版 |
+| 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **main** · Monochrome and multichannel LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings and separate planes · 单色、多通道、非拜耳阵列、错位、多色、多路读数及分平面。**5** · Previews and masks · 预览及蒙版 |
 | 23 · `Orientation` | All eight orientations, including mirrors. Missing values fall back to 1 · 八种方向含镜像，缺失时按 1 处理 | **5** · Required-tag validation · 必填性检查 |
 
 `34892` means LinearRaw in the photometric field, lossy JPEG in the compression field and horizontal differencing at stride two in the predictor field. For compression 1 and 7, **0.3.0** accepts only TIFF `Predictor=1` (the default), independent of the SOF3 predictor. JPEG XL permits one or three planes, unsigned 8–16 bits or float16, subject to the image role and the list on [p. 21][jxl].
@@ -83,14 +83,14 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | --- | --- | --- |
 | 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · Version 1.x, minimum reader version ≤ 1.7.1.0 and ≤ file version · 检查声明的最低读取版本。**5** · Feature-specific validation · 按功能核对版本 |
 | 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**5** · Required ID and localized names · 必填机型标识及本地化名称 |
-| 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**5** · Other plane mappings and layouts 2–9 · 其他颜色映射与错位排列 |
-| 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern, per-plane white · 共用查表，黑电平最大 2×2，白电平分通道。**main** · Unsigned 32-bit ranges and default float white of 1 · 无符号 32 位及浮点默认白电平。**5** · Larger patterns · 更大周期 |
-| 28–29 | `BlackLevelDeltaH`, `BlackLevelDeltaV` | **5** · Per-column and per-row corrections, currently rejected even when zero · 行列差量，当前出现即拒绝 |
-| 30 | `DefaultScale`, `BestQualityScale` | **5** · Non-square pixels and quality scaling. Only unit default scale passes today · 非方形像素和最佳质量缩放，当前只接受单位默认缩放 |
-| 31 | `DefaultCropOrigin`, `DefaultCropSize` | **0.3.0** · Relative to active area, rounded edges · 相对有效区，边界取整。**5** · Fractional resampling · 亚像素重采样 |
-| 31–34 | `CalibrationIlluminant1`, `CalibrationIlluminant2`, `ColorMatrix1`, `ColorMatrix2`, `CameraCalibration1`, `CameraCalibration2` | **0.3.0** · One or two RGB calibrations, 3×3 matrices · 一至两组 RGB 标定。**5** · Other color dimensions and illuminants · 更多颜色通道和光源 |
-| 34–35 | `ReductionMatrix1`, `ReductionMatrix2` | **5** · Reduction to three channels · 多通道降维 |
-| 35–36 | `AnalogBalance`, `AsShotNeutral`, `AsShotWhiteXY`, `BaselineExposure` | **0.3.0** · RGB analog balance, neutral or xy white, exposure in EV · 模拟平衡、拍摄白平衡、基准曝光 |
+| 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**main** · Pattern up to 64 × 64, 3–7 distinct colors, layouts 1–9 · 最大 64 × 64 周期，3–7 色和全部九种布局 |
+| 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern, per-plane white · 共用查表，黑电平最大 2×2，白电平分通道。**main** · Unsigned 32-bit ranges and default float white of 1 · 无符号 32 位及浮点默认白电平。**main** · Up to 1,000,000 entries across all planes · 各平面共最多 100 万项 |
+| 28–29 | `BlackLevelDeltaH`, `BlackLevelDeltaV` | **main** · Signed per-column and per-row corrections relative to ActiveArea · 以有效区为准的有符号行列差量 |
+| 30 | `DefaultScale`, `BestQualityScale` | **main** · Default pixel scaling and optional best-quality size before orientation · 先按默认或最佳质量缩放，再修正方向 |
+| 31 | `DefaultCropOrigin`, `DefaultCropSize` | **0.3.0** · Relative to active area, rounded edges · 相对有效区，边界取整。**main** · Fractional origin and size, area reduction and bilinear enlargement · 小数起点与尺寸，面积缩小、双线性放大 |
+| 31–34 | `CalibrationIlluminant1`, `CalibrationIlluminant2`, `ColorMatrix1`, `ColorMatrix2`, `CameraCalibration1`, `CameraCalibration2` | **0.3.0** · One or two RGB calibrations, 3×3 matrices · 一至两组 RGB 标定。**main** · Multichannel matrices · 多通道矩阵。**5** · Custom illuminants · 自定光源 |
+| 34–35 | `ReductionMatrix1`, `ReductionMatrix2` | **main** · Explicit 3 × N reduction for N > 3 when no forward matrix is used · 无前向矩阵时按指定矩阵降维 |
+| 35–36 | `AnalogBalance`, `AsShotNeutral`, `AsShotWhiteXY`, `BaselineExposure` | **0.3.0** · RGB analog balance, neutral or xy white, exposure in EV · 模拟平衡、拍摄白平衡、基准曝光。**main** · N-channel balance and neutral · 多通道平衡和中性向量 |
 | 37–40 | `BaselineNoise`, `BaselineSharpness`, `BayerGreenSplit`, `LinearResponseLimit`, `ChromaBlurRadius`, `AntiAliasStrength`, `ShadowScale` | **5** · Sensor and rendering hints · 噪声、锐化、绿色差异、线性范围、色度、抗锯齿与阴影提示 |
 | 39–42 | `CameraSerialNumber`, `LensInfo`, `DNGPrivateData`, `MakerNoteSafety`, `RawDataUniqueID` | **5** · Equipment, private payload handling and raw identity · 设备信息、私有数据处理和原片标识 |
 | 42–43 | `OriginalRawFileName`, `OriginalRawFileData` | **5** · Recover embedded originals and companion data · 提取内嵌原文件及附属数据 |
@@ -107,7 +107,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 49, 59–61 | `NoiseReductionApplied`, `NoiseProfile` | **5** · Prior denoising and noise models · 既有降噪程度和噪声模型 |
 | 49–50, 64 | `ProfileHueSatMapDims`, `ProfileHueSatMapData1`, `ProfileHueSatMapData2`, `ProfileHueSatMapEncoding` | **0.3.0** · One or two SDR tables, linear or sRGB value encoding · 一至两张 SDR 表，支持线性或 sRGB 明度编码。**5** · HDR and three-table use · HDR 和三表处理 |
 | 51–52 | `ProfileToneCurve`, `ProfileEmbedPolicy`, `ProfileCopyright` | **5** · Profile curve, embedding policy and copyright · 配置曲线、嵌入策略和版权 |
-| 52–53 | `ForwardMatrix1`, `ForwardMatrix2` | **0.3.0** · White-balanced RGB to D50 XYZ · 白平衡后的 RGB 转 D50 XYZ |
+| 52–53 | `ForwardMatrix1`, `ForwardMatrix2` | **0.3.0** · White-balanced RGB to D50 XYZ · 白平衡后的 RGB 转 D50 XYZ。**main** · N-channel forward transform · 多通道前向变换 |
 | 53–55 | `PreviewApplicationName`, `PreviewApplicationVersion`, `PreviewSettingsName`, `PreviewSettingsDigest`, `PreviewColorSpace`, `PreviewDateTime` | **5** · Embedded preview metadata, settings and color · 内嵌预览的生成信息、设置和色域 |
 | 55, 66 | `RawImageDigest`, `OriginalRawFileDigest`, `NewRawImageDigest` | **5** · Validate stored image and original-file digests · 校验图像及内嵌原文件摘要 |
 | 56 | `SubTileBlockSize` | **main** · Restore local blocks including partial edges before interleaving · 重排子块及边缘余块，再还原行列 |
@@ -140,18 +140,18 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | PDF | 0.3.0 | Planned / 后续 |
 | --- | --- | --- |
 | 99 · Linearization / 线性化 | Apply the lookup table, using the last entry above its range · 超出范围时取表尾 | **main** · Includes unsigned 17–32-bit indices. Nonempty tables on float inputs are rejected · 支持宽整数索引，浮点图像出现非空表会报错 |
-| 99 · Black subtraction / 扣黑 | Use the repeating pattern relative to the active area · 从有效区左上角计算周期 | **5** · Larger patterns and horizontal/vertical deltas · 更大周期和行列差量 |
-| 99 · Normalization and clipping / 归一化与裁切 | Divide by white minus the maximum black for that plane, clamp to [0, 1] · 各平面独立归一化 | **main** · Floating and wide integer ranges · 浮点及高位深整数。**5** · Include deltas in the maximum · 将行列差量计入最大黑电平 |
+| 99 · Black subtraction / 扣黑 | Use the repeating pattern relative to the active area · 从有效区左上角计算周期 | **main** · Larger patterns and horizontal/vertical deltas · 更大周期和行列差量 |
+| 99 · Normalization and clipping / 归一化与裁切 | Divide by white minus the maximum black for that plane, clamp to [0, 1] · 各平面独立归一化 | **main** · Floating and wide integer ranges · 浮点及高位深整数。**main** · Maximum over realizable phases including both deltas · 计入两项差量，求实际存在的相位最大值 |
 
-[Stored samples / 原始采样](../raw.mbt) · [Bayer](../mosaic.mbt) · [LinearRaw](../linear.mbt) · [Independent reference / 独立对照](../tools/render_reference.py)
+[Stored samples / 原始采样](../raw.mbt) · [CFA](../mosaic.mbt) · [X-Trans and other arrays / 非拜耳阵列](../pattern.mbt) · [Camera and synthetic checks / 实拍与合成验证](verification.md#单色与非拜耳阵列) · [LinearRaw](../linear.mbt) · [Independent reference / 独立对照](../tools/render_reference.py)
 
 ## 6 · Camera color to CIE XYZ · 相机色彩转换
 
 | PDF | 0.3.0 | Planned / 后续 |
 | --- | --- | --- |
-| 100–101 | Three-channel matrix model, calibration signatures, one or two illuminants, interpolation in reciprocal temperature · 三通道矩阵、签名、单光源或双光源倒色温插值 | **5** · Three calibrations, custom illuminants and other channel counts · 三光源、自定光源及其他通道数 |
-| 101–102 | xy white ↔ camera neutral, iterative white estimation · 白点和相机中性色双向换算 | **5** · Extend to the remaining calibration models · 覆盖其余标定方式 |
-| 102–103 | Forward matrix or inverse transform with Bradford adaptation, then sRGB · 前向矩阵或逆变换与色适应 | **5** · Reduction and pseudoinverse for more than three channels · 多通道降维和伪逆 |
+| 100–101 | Three-channel matrix model, calibration signatures, one or two illuminants, interpolation in reciprocal temperature · 三通道矩阵、签名、单光源或双光源倒色温插值 | **main** · N-channel model · 多通道标定。**5** · Three calibrations and custom illuminants · 三光源和自定光源 |
+| 101–102 | xy white ↔ camera neutral, iterative white estimation · 白点和相机中性色双向换算 | **main** · Least-squares white point for N > 3 · 多通道最小二乘法求白点。**5** · Three illuminants · 三光源 |
+| 102–103 | Forward matrix or inverse transform with Bradford adaptation, then sRGB · 前向矩阵或逆变换与色适应 | **main** · Reduction, pseudoinverse and rectangular forward matrices · 多通道降维、伪逆及非方形前向矩阵 |
 | 103–104 | SDR hue, saturation and value mapping in RIMM RGB · 在 RIMM RGB 中应用 SDR 色相、饱和度与明度映射 | **5** · HDR, full profile pipeline and the DNG 1.2 fallback for newer profiles · HDR、完整配置流程及新配置对 1.2 的兼容处理 |
 
 [White balance / 白平衡](../temperature.mbt) · [Matrices / 矩阵](../color.mbt) · [Processing order / 处理顺序](../develop.mbt)

@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**Develop Bayer and three-channel LinearRaw DNG photographs in pure MoonBit.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
+**Develop DNG photographs in pure MoonBit, including Bayer, X-Trans, monochrome and multichannel LinearRaw.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -65,12 +65,13 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 - **C** pins edit A. Change the method on B and drag the divider to compare edges. The histogram and elapsed times describe the current render. Select **取灰** and click a mid-gray area of B for white balance.
 - Dragging uses an approximate linear-light preview up to 900 px on the long edge. Release to recompute the full image. Only the full render can be exported. Double-click a slider to reset it. Undo/redo up to 64 edits with Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z. Opening another photo clears that history.
 - Press **J** to mark pure black and pure white in the displayed image, or toggle each warning below the histogram. In split view the histogram follows B. These display aids do not change the export or measure sensor saturation.
+- Monochrome files offer **1** for sensor brightness and **4** for the final image. X-Trans uses green-guided color differences. For sites with multiple readings the selector switches between them, including in a pinned comparison. Best-quality size appears when the camera specifies an extra scale.
 - For RGB LinearRaw, **1** and **2** show unbalanced camera RGB. The probe reads three codes, reconstructed from JPEG when the source is lossy. Toggle local brightness compensation at the final stage on images with a profile gain table.
 - The Chinese UI saves 8/16-bit PNG and uncropped RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
 
 ## CLI and library
 
-`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Bayer has one value per site. RGB LinearRaw always exports R, G, B per pixel, even for separate planes. The camera may already have interpolated or combined frames.
+`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Each pixel contributes `samples_per_pixel` interleaved values even for separate planes. Typical Bayer, X-Trans and monochrome images have one value per site, RGB LinearRaw has three. The camera may already have interpolated or combined frames.
 
 | `info` on `main` | `raw` and browser export | Bytes per sample |
 | --- | --- | --- |
@@ -93,6 +94,8 @@ For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0�
 | `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
 | `--exposure`, `--brightness`, `--saturation` | −16 to +16 EV, −1 to +1 midtones, 0 to 2 chroma. Defaults 0, 0, 1. |
 | `--tone`, `--bits` | `natural` (default), `clip`, `linear`. 8 (default) or 16 bits per RGB channel. |
+| `--sample N` | Choose a zero-based CFA reading (default 0). RAW export keeps all readings. |
+| `--best-quality` | Multiply both default scale factors by the file's BestQualityScale before rotation. |
 | `--orientation` | Override the file's orientation with TIFF 1–8. Use 1 for unrotated output. |
 
 The output extension selects PNG or binary PPM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
@@ -116,7 +119,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 }
 ```
 
-`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. On `main` use `raw.value_at(x, y, plane=0)` for uncropped coordinates (`None` outside the image) or `raw.data[i]` for a `Double`. The underlying `SampleData` variants are `U16`, `U32` and `F32`. The 0.3.0 accessors `raw.samples` and `raw.sample_at` still work for `U16`. Wider integers and floats return an empty legacy array and `None` to avoid narrowing. `linearize` produces the active mosaic for Bayer only. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
+`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. On `main` use `raw.value_at(x, y, plane=0)` for uncropped coordinates (`None` outside the image) or `raw.data[i]` for a `Double`. The underlying `SampleData` variants are `U16`, `U32` and `F32`. The 0.3.0 accessors `raw.samples` and `raw.sample_at` still work for `U16`. Wider integers and floats return an empty legacy array and `None` to avoid narrowing. `linearize` produces the active mosaic for Bayer only. Use `raw.sensor_plane(sample=0)` for any CFA. Coordinates for `meta.color_at(x, y)` and `meta.black_at(x, y, sample=0)` start at the active area. Use `meta.display_size(best_quality=true)` for the size of `raw.develop(best_quality=true)`. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
 
 ## Scope
 
@@ -128,11 +131,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), then sensor layouts, opcodes, profiles, auxiliary images, metadata and version checks |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), then opcodes, profiles, auxiliary images, metadata and version checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
 ### Additional support on main
+
+- Monochrome LinearRaw preserves the same value in all three output channels. CFA uses the file’s filter pattern, including X-Trans, layouts 1–9 and 3–7 distinct filter colors. Limits are 64 × 64 sites per period and 16 readings per site. LinearRaw accepts 1 or 3–16 channels, subject to codec limits. The diagnostic RGB views show up to three camera channels. The final color transform uses all of them, with forward matrices, explicit reduction or least squares.
+- Black repeats can have up to 1,000,000 entries across all readings. Per-row and per-column deltas participate in both subtraction and the per-plane white range. Fractional crop, DefaultScale and optional BestQualityScale are applied before orientation. [Camera evidence and synthetic coverage](docs/verification.md#单色与非拜耳阵列).
 
 - Classic TIFF and BigTIFF support both byte orders. For BigTIFF above 512 MiB the CLI uses random reads. `inspect_dng_at` and `decode_at` take an `Int64` size and an asynchronous `(offset, length)` reader. The cumulative read budget is 512 MiB and the browser file limit is 256 MiB. When the directory address exceeds signed 32 bits, `meta.ifd_offset` is −1 and `meta.ifd_offset64` contains the original address.
 - Uncompressed 8–32-bit unsigned or 16/24/32-bit floating-point data. Deflate supports 32-bit unsigned and floating samples, with predictors 1, 2, 3 and 34892–34895 as applicable. Interleaved and separate planes, strips, tiles and `SubTileBlockSize` are supported. The engine restores the block order before undoing whole-image row and column interleaving.
@@ -152,6 +158,8 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 ## Verification
 
 [Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 53 Bayer and seven RGB LinearRaw CC0 files, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
+
+Three monochrome files and one X100S X-Trans image add **84,943,104 stored samples**, all equal to LibRaw. Staggered grids and four-color transforms have synthetic tests.
 
 On `main`, two more files (#1033 and #1023) add **97,718,400 decoded RGB values**. The maximum absolute error was 0 against libjpeg-turbo at 8 bits and 0 against LibRaw 0.22.3 after applying the files’ curves in its 16-bit unpack domain. #7317 still fails explicitly because its 12-bit CFA uses DCT under compression 7.
 

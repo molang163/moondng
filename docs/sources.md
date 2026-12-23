@@ -55,7 +55,11 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## Fixtures and documentation images
 
-The synthetic fixtures are original test code. The 63 files in `samples.tsv`, including one
+The synthetic fixtures are original test code. The two-reading fixture follows the
+[documented SuperCCD pattern](https://www.barrypearson.co.uk/articles/dng/specification.htm).
+The [four-color layout examples](https://www.barrypearson.co.uk/articles/dng/innovation.htm)
+provide context for interpreting the filter tags. No photographs or code from
+these pages are included. The 67 files in `samples.tsv`, including one
 expected rejection, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these
