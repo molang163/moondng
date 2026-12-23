@@ -15,57 +15,52 @@ priv struct HueSatMaps {
 }
 
 ///|
-fn Ifd::hue_sat_maps(self : Ifd) -> HueSatMaps? raise DngError {
-  let tags = [50938, 50939, 52537].filter(tag => self.entries.contains(tag))
+fn Ifd::hue_sat_maps(
+  self : Ifd,
+  hdr : Bool,
+  look~ : Bool = false,
+) -> HueSatMaps? raise DngError {
+  let (dim, params, data_tags) = if look {
+    (50981, 51108, [50982])
+  } else {
+    (50937, 51107, [50938, 50939, 52537])
+  }
+  let tags = data_tags.filter(tag => self.entries.contains(tag))
   if tags.is_empty() {
-    guard !self.entries.contains(50937) else {
-      raise Invalid("ProfileHueSatMapDims without map data")
+    guard !self.entries.contains(dim) else {
+      raise Invalid("table dimensions without map data")
     }
     return None
   }
-  guard !self.entries.contains(52537) || tags.length() == 3 else {
+  guard look || !self.entries.contains(52537) || tags.length() == 3 else {
     raise Invalid("incomplete triple-illuminant ProfileHueSatMap")
   }
-  let dims = self.ints(50937, 3, types=[4])
+  let dims = self.ints(dim, 3, types=[4])
   let hues = dims[0]
   let sats = dims[1]
   let values = dims[2]
   guard hues >= 1 && sats >= 2 && values >= 1 else {
-    raise Invalid("invalid ProfileHueSatMapDims")
+    raise Invalid("invalid HSV table dimensions")
   }
   // Limit decoded doubles and check by division before multiplying dimensions.
   guard hues <= 1_000_000 / sats / values else {
-    raise Unsupported("ProfileHueSatMap exceeds one million entries")
+    raise Unsupported("HSV table exceeds one million entries")
   }
   let count = 3 * hues * sats * values
-  let encoding = if values > 1 && self.entries.contains(51107) {
-    self.ints(51107, 1, types=[4])[0]
+  let encoding = if values > 1 && self.entries.contains(params) {
+    self.ints(params, 1, types=[4])[0]
   } else {
     0
-  }
-  let hdr = if self.entries.contains(52551) {
-    let (_, _, pos) = self.field(52551, [7], count=8)
-    let range = self.file.short(pos + 2)
-    guard self.file.short(pos) == 1 && range <= 1 else {
-      raise Unsupported("unknown ProfileDynamicRange")
-    }
-    let hint = Float::reinterpret_from_int(self.file.word(pos + 4)).to_double()
-    guard hint.is_finite() && (range == 1 || hint <= 1.0) else {
-      raise Invalid("invalid ProfileDynamicRange hint")
-    }
-    range == 1
-  } else {
-    false
   }
   let tables = tags.map(tag => {
     let (_, _, pos) = self.field(tag, [11], count~)
     Array::makei(count, i => {
       let x = Float::reinterpret_from_int(self.file.word(pos + 4 * i)).to_double()
       guard x.is_finite() && (i % 3 == 0 || x >= 0.0) else {
-        raise Invalid("invalid ProfileHueSatMap shift or scale")
+        raise Invalid("invalid HSV table shift or scale")
       }
       guard i % (sats * 3) != 2 || x == 1.0 else {
-        raise Invalid("ProfileHueSatMap must preserve neutral values")
+        raise Invalid("HSV table must preserve neutral values")
       }
       x
     })
@@ -88,15 +83,19 @@ fn HueSatMaps::prepare(
   self : HueSatMaps,
   profile : ColorTransform,
 ) -> HueSatTransform raise DngError {
-  guard !self.hdr else { raise Unsupported("HDR ProfileHueSatMap") }
-  guard self.tables.length() <= 2 else {
-    raise Unsupported("triple-illuminant ProfileHueSatMap")
-  }
   guard self.encoding <= 1 else {
     raise Unsupported("ProfileHueSatMapEncoding \{self.encoding}")
   }
   let data = if self.tables.length() == 1 {
     self.tables[0]
+  } else if self.tables.length() == 3 {
+    mix_calibrations(
+      self.tables[0],
+      self.tables[1],
+      self.tables[2],
+      profile.profile2_weight,
+      profile.profile3_weight,
+    )
   } else {
     blend_matrix(self.tables[0], self.tables[1], profile.profile2_weight)
   }
@@ -123,7 +122,7 @@ fn HueSatTransform::lookup(
   let m = self.maps
   let h = hue * m.hues.to_double() / 6.0
   let s = sat * (m.sats - 1).to_double()
-  let v = value * (m.values - 1).to_double()
+  let v = value.min(1.0) * (m.values - 1).to_double()
   let h0 = h.to_int().min(m.hues - 1)
   let h1 = if h0 + 1 == m.hues { 0 } else { h0 + 1 }
   let s0 = s.to_int().min(m.sats - 2)
@@ -162,7 +161,8 @@ fn HueSatTransform::map_rgb(
   let peak = r.max(g).max(b)
   let chroma = peak - r.min(g).min(b)
   if chroma == 0.0 {
-    return (peak, peak, peak)
+    let v = if self.maps.hdr { peak } else { peak.min(1.0) }
+    return (v, v, v)
   }
   let h = if peak == r {
     (g - b) / chroma + (if g < b { 6.0 } else { 0.0 })
@@ -178,7 +178,11 @@ fn HueSatTransform::map_rgb(
   let h = (h + shift / 60.0) % 6.0
   let h = if h < 0.0 { h + 6.0 } else { h }
   let s = (s * sat_scale).min(1.0)
-  let v = (v * value_scale).min(1.0)
+  let v = if self.maps.hdr {
+    v * value_scale
+  } else {
+    (v * value_scale).min(1.0)
+  }
   let v = if self.maps.encoding == 1 { srgb_decode(v) } else { v }
   let sector = h.to_int().min(5)
   let d = v * s
@@ -200,12 +204,34 @@ fn HueSatTransform::apply(
   r : Double,
   g : Double,
   b : Double,
+  full_profile : Bool,
 ) -> (Double, Double, Double) {
   let (r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
-  let (r, g, b) = self.map_rgb(
-    r.clamp(min=0.0, max=1.0),
-    g.clamp(min=0.0, max=1.0),
-    b.clamp(min=0.0, max=1.0),
-  )
+  // Preserve the bounded SDR camera-calibration input used since 0.3.0.
+  // The full profile path retains ratios until the adjusted V is clipped.
+  let (r, g, b) = if self.maps.hdr || full_profile {
+    self.map_rimm(r, g, b)
+  } else {
+    self.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))
+  }
   matrix_rgb(self.to_srgb, r, g, b)
+}
+
+///|
+// DNG p. 103. HDR tables with one value plane leave the value domain
+// linear. For deeper tables wrap the entire HSV operation in f and f⁻¹.
+fn HueSatTransform::map_rimm(
+  self : HueSatTransform,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  let r = r.max(0.0)
+  let g = g.max(0.0)
+  let b = b.max(0.0)
+  if !self.maps.hdr || self.maps.values == 1 {
+    return self.map_rgb(r, g, b)
+  }
+  let (r, g, b) = self.map_rgb(hdr_encode(r), hdr_encode(g), hdr_encode(b))
+  (hdr_decode(r), hdr_decode(g), hdr_decode(b))
 }

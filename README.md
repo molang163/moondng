@@ -6,7 +6,7 @@
 
 **Develop DNG photographs in pure MoonBit, including Bayer, X-Trans, monochrome and multichannel LinearRaw.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图) and [embedded camera profiles](docs/camera-profiles.md). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -68,6 +68,7 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 - Monochrome files offer **1** for sensor brightness and **4** for the final image. X-Trans uses green-guided color differences. For sites with multiple readings the selector switches between them, including in a pinned comparison. Best-quality size appears when the camera specifies an extra scale.
 - For RGB LinearRaw, **1** and **2** show unbalanced camera RGB. The probe reads three codes, reconstructed from JPEG when the source is lossy. Toggle local brightness compensation at the final stage on images with a profile gain table.
 - The Chinese UI saves 8/16-bit PNG and uncropped RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
+- On the final image, select a camera profile or enable its look, tone curve and local color tables. A file with an embedded ICC transform offers that as a separate rendering choice. Profile edits participate in undo, comparison and full-size PNG export.
 
 ## CLI and library
 
@@ -88,7 +89,10 @@ For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0�
 | `--stage` | `sensor`, `demosaic`, `balanced` or `srgb` (default) |
 | `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
-| `--profile` | `auto` interpolates two compatible calibrations, `single` prefers daylight |
+| `--camera-profile` | Select the exact profile name or zero-based index from `info`. Defaults to the as-shot name when found, then profile 0. |
+| `--profile` | `auto` combines up to three illuminants within that profile. `single` prefers daylight. |
+| `--look` | `on` preserves highlight ratios in SDR hue correction and applies the profile look, tone curve and RGB tables. Defaults to `off` for compatibility. |
+| `--icc` | `as-shot` or `current` uses the corresponding embedded input transform. Default `off` uses DNG calibration. |
 | `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. `sensor` shares the final trim but skips list 3 channel corrections. `--hue-sat off` disables profile hue/saturation maps. |
 | `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
 | `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
@@ -98,7 +102,7 @@ For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0�
 | `--best-quality` | Multiply both default scale factors by the file's BestQualityScale before rotation. |
 | `--orientation` | Override the file's orientation with TIFF 1–8. Use 1 for unrotated output. |
 
-The output extension selects PNG or binary PPM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop, orientation and user tone settings. Use `--tone linear --bits 16` for numerical inspection.
+The extension selects PNG, binary PPM or floating-point PFM. Use `--tone linear --bits 16` for normalized integer output. PFM uses linear float32 and retains negative and above-white output values. Omit `--bits` for PFM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop and orientation.
 
 ### Library example
 
@@ -131,12 +135,13 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), then profiles, auxiliary images, metadata and version checks |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), then auxiliary images, metadata and version checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
 ### Additional support on main
 
+- Select [embedded camera profiles](docs/camera-profiles.md) without decoding the sensor again. Try the three calibrations in Pixel 8 Pro #7751 or the three separate profiles in Lumia 930 #2916. Includes custom illuminants, profile gain v2, HDR profile math, masked color tables and selected ICC v2/v4 transforms. [Tested scope](docs/verification.md#相机配置与颜色)
 - Process the [14 DNG opcodes](docs/dng-coverage.md#7--opcode-processing--校正指令) in file order. This includes tangential and fisheye warps, repeated Bayer repairs, trims, curves and per-row or per-column adjustments. `info` and `Metadata.opcode_lists` show the default and required-only choices. `RawImage::sensor_bounds` reports the surviving sensor region. RAW exports retain the original dimensions.
 - On #2644 (X100S), default rendering now corrects the optional list 2 vignetting. `--lens off` retains the previous result. #1955 (GR II) requires the correction in list 1 even with `--lens off`.
 - Monochrome LinearRaw preserves the same value in all three output channels. CFA uses the file’s filter pattern, including X-Trans, layouts 1–9 and 3–7 distinct filter colors. Limits are 64 × 64 sites per period and 16 readings per site. LinearRaw accepts 1 or 3–16 channels, subject to codec limits. The diagnostic RGB views show up to three camera channels. The final color transform uses all of them, with forward matrices, explicit reduction or least squares.

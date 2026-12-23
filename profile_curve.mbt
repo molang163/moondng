@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Natural cubic spline through non-uniform linear or HDR-encoded knots.
+// Second derivatives vanish at the two ends. DNG 1.7.1 p. 51.
+priv struct ProfileCurve {
+  x : FixedArray[Double]
+  y : FixedArray[Double]
+  second : FixedArray[Double]
+  hdr : Bool
+}
+
+///|
+fn Ifd::profile_curve(self : Ifd, hdr : Bool) -> ProfileCurve? raise DngError {
+  if !self.entries.contains(50940) {
+    return None
+  }
+  let (_, count, pos) = self.field(50940, [11])
+  guard count >= 4 && count % 2 == 0 else {
+    raise Invalid("ProfileToneCurve needs at least two pairs")
+  }
+  let n = count / 2
+  guard n <= 65536 else {
+    raise Unsupported("ProfileToneCurve exceeds 65536 knots")
+  }
+  let x = FixedArray::make(n, 0.0)
+  let y = FixedArray::make(n, 0.0)
+  for i in 0..<n {
+    let a = Float::reinterpret_from_int(self.file.word(pos + 8 * i)).to_double()
+    let b = Float::reinterpret_from_int(self.file.word(pos + 8 * i + 4)).to_double()
+    guard a >= 0.0 &&
+      a <= 1.0 &&
+      b >= 0.0 &&
+      b <= 1.0 &&
+      (i == 0 || a > x[i - 1]) else {
+      raise Invalid("invalid or unordered ProfileToneCurve point")
+    }
+    x[i] = a
+    y[i] = b
+  }
+  guard x[0] == 0.0 &&
+    y[0] == 0.0 &&
+    (hdr || (x[n - 1] == 1.0 && y[n - 1] == 1.0)) else {
+    raise Invalid("invalid ProfileToneCurve endpoints")
+  }
+  // Eliminate the lower diagonal of the spline continuity equations,
+  // then back-substitute once. No per-pixel system solve.
+  let upper = FixedArray::make(n, 0.0)
+  let second = FixedArray::make(n, 0.0)
+  for i in 1..<(n - 1) {
+    let left = x[i] - x[i - 1]
+    let right = x[i + 1] - x[i]
+    let pivot = 2.0 * (left + right) - left * upper[i - 1]
+    let change = (y[i + 1] - y[i]) / right - (y[i] - y[i - 1]) / left
+    upper[i] = right / pivot
+    second[i] = (6.0 * change - left * second[i - 1]) / pivot
+  }
+  for i = n - 2; i > 0; i = i - 1 {
+    second[i] -= upper[i] * second[i + 1]
+  }
+  Some({ x, y, second, hdr, })
+}
+
+///|
+fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
+  let x = self.x
+  let y = self.y
+  let d = self.second
+  let mut left = 0
+  let mut right = x.length() - 1
+  if t <= 0.0 {
+    return 0.0
+  }
+  if t >= x[right] {
+    if !self.hdr {
+      return y[right]
+    }
+    let h = x[right] - x[right - 1]
+    let slope = (y[right] - y[right - 1]) / h + d[right - 1] * h / 6.0
+    return y[right] + slope * (t - x[right])
+  }
+  while right - left > 1 {
+    let mid = (right + left) / 2
+    if t < x[mid] {
+      right = mid
+    } else {
+      left = mid
+    }
+  }
+  let h = x[right] - x[left]
+  let b = (t - x[left]) / h
+  let a = 1.0 - b
+  let v = a * y[left] +
+    b * y[right] +
+    h * h / 6.0 * (a * (a * a - 1.0) * d[left] + b * (b * b - 1.0) * d[right])
+  if self.hdr {
+    v
+  } else {
+    v.clamp(min=0.0, max=1.0)
+  }
+}
+
+///|
+// Apply the curve to two endpoints and preserve the intermediate
+// component's position between them. This avoids rotating hue.
+fn ProfileCurve::apply(
+  self : ProfileCurve,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> (Double, Double, Double) {
+  fn input(v : Double) -> Double {
+    if self.hdr {
+      hdr_encode(v.max(0.0))
+    } else {
+      v.clamp(min=0.0, max=1.0)
+    }
+  }
+  let r = input(r)
+  let g = input(g)
+  let b = input(b)
+  let low = r.min(g).min(b)
+  let high = r.max(g).max(b)
+  let a = self.value(low)
+  let slope = if high > low {
+    (self.value(high) - a) / (high - low)
+  } else {
+    0.0
+  }
+  fn channel(v : Double) -> Double {
+    let result = a + slope * (v - low)
+    if self.hdr {
+      hdr_decode(result)
+    } else {
+      result
+    }
+  }
+  (channel(r), channel(g), channel(b))
+}

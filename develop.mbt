@@ -217,6 +217,8 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 // signed values through matrix conversion, and quantize only at the end.
 priv struct OutputTransform {
   profile : ColorTransform?
+  look : ProfileLook?
+  icc : IccProfile?
   hue_sat : HueSatTransform?
   profile_gain : ProfileGainTable?
   to_rimm : Array[Double]
@@ -241,6 +243,9 @@ fn OutputTransform::new(
   tint : Double,
   maps~ : HueSatMaps? = None,
   profile_gain~ : ProfileGainTable? = None,
+  look~ : ProfileLook? = None,
+  icc~ : IccProfile? = None,
+  output_referred~ : Bool = false,
 ) -> OutputTransform raise DngError {
   guard exposure >= -16.0 && exposure <= 16.0 else {
     raise InvalidOption("exposure must be between -16 and +16 stops")
@@ -251,7 +256,18 @@ fn OutputTransform::new(
   guard saturation >= 0.0 && saturation <= 2.0 else {
     raise InvalidOption("saturation must be between 0 and 2")
   }
-  let profile = if camera.analog.length() == 1 {
+  let profile = if icc is Some(_) {
+    guard stage == SRGB &&
+      temperature is None &&
+      tint == 0.0 &&
+      !single &&
+      look is None else {
+      raise InvalidOption(
+        "ICC requires sRGB without a DNG look or white balance override",
+      )
+    }
+    None
+  } else if camera.analog.length() == 1 {
     guard temperature is None && tint == 0.0 else {
       raise InvalidOption("monochrome data has no white balance")
     }
@@ -275,11 +291,15 @@ fn OutputTransform::new(
     Some(t) => t.gains
     None => Array::make(camera.analog.length().max(3), 1.0)
   }
-  let ev = if stage == SRGB { camera.baseline_ev } else { 0.0 }
+  let ev = if stage == SRGB && icc is None { camera.baseline_ev } else { 0.0 }
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
   }
-  let profile_gain = if stage == SRGB { profile_gain } else { None }
+  let profile_gain = if stage == SRGB && icc is None {
+    profile_gain
+  } else {
+    None
+  }
   let to_rimm = if profile_gain is Some(_) {
     let baseline = @math.pow(2.0, ev)
     inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
@@ -288,6 +308,8 @@ fn OutputTransform::new(
   }
   {
     profile,
+    look,
+    icc,
     hue_sat,
     profile_gain,
     to_rimm,
@@ -296,7 +318,18 @@ fn OutputTransform::new(
     gain: @math.pow(2.0, exposure + ev),
     midtones: @math.pow(2.0, 2.0 * brightness),
     saturation,
-    tone,
+    // A profile curve or device transform supplies its own rendering.
+    // Output-referred XYZ (DNG p. 47) also needs no scene tone mapping.
+    tone: if tone == Natural &&
+      (
+        (stage == SRGB && output_referred) ||
+        icc is Some(_) ||
+        (look is Some(l) && l.curve is Some(_))
+      ) {
+      Clip
+    } else {
+      tone
+    },
   }
 }
 
@@ -324,7 +357,7 @@ fn OutputTransform::apply(
   b : Double,
 ) -> (Double, Double, Double) {
   let (r, g, b) = if self.hue_sat is Some(m) {
-    m.apply(r, g, b)
+    m.apply(r, g, b, self.look is Some(_))
   } else if self.stage == SRGB &&
     self.gains.length() == 3 &&
     self.profile is Some(t) {
@@ -340,9 +373,11 @@ fn OutputTransform::apply(
   } else {
     self.gain
   }
-  let r = r * gain
-  let g = g * gain
-  let b = b * gain
+  let (r, g, b) = if self.look is Some(look) {
+    look.apply(x, y, r * gain, g * gain, b * gain)
+  } else {
+    (r * gain, g * gain, b * gain)
+  }
   let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
     (r, g, b)
   } else {
@@ -482,7 +517,9 @@ fn RenderSource::read(
 /// Balanced and SRGB use color_transform with the supplied temperature,
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
-/// SRGB applies embedded SDR HueSatMaps before exposure unless hue_sat=false.
+/// SRGB applies embedded HueSatMaps before exposure unless hue_sat=false.
+/// Set look=true to apply the embedded look table, tone curve and RGB tables.
+/// An explicit ICC transform replaces DNG white balance, matrix, gain and look.
 /// Set profile_gain=false to omit the spatial ProfileGainTableMap in SRGB.
 /// Set highlights=true to estimate clipped green sites in near-neutral
 /// highlights before demosaicing. Only the SRGB stage uses this estimate.
@@ -502,6 +539,8 @@ pub fn RawImage::develop(
   single~ : Bool = false,
   hue_sat~ : Bool = true,
   profile_gain~ : Bool = true,
+  look~ : Bool = false,
+  icc~ : IccMode = Off,
   highlights~ : Bool = false,
   lens~ : Bool = true,
   stage~ : Stage = SRGB,
@@ -516,6 +555,146 @@ pub fn RawImage::develop(
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
+  let result = self.render(
+    exposure~,
+    brightness~,
+    saturation~,
+    temperature?,
+    tint~,
+    single~,
+    hue_sat~,
+    profile_gain~,
+    look~,
+    icc~,
+    highlights~,
+    lens~,
+    stage~,
+    algorithm~,
+    orientation?,
+    sample~,
+    best_quality~,
+    tone~,
+    bits~,
+    preview_edge~,
+  )
+  {
+    width: result.width,
+    height: result.height,
+    bits,
+    pixels: result.pixels,
+    stage,
+    tone: result.tone,
+    preview: result.preview,
+  }
+}
+
+///|
+/// Linear RGB as little-endian IEEE 754 binary32, left to right and top to
+/// bottom. Negative components and highlights above display white survive.
+pub struct FloatImage {
+  width : Int32
+  height : Int32
+  pixels : Bytes
+  stage : Stage
+}
+
+///|
+/// Render without an output transfer curve, display clipping or integer
+/// quantization. Exposure and the optional camera look still take effect.
+pub fn RawImage::develop_float(
+  self : RawImage,
+  exposure~ : Double = 0.0,
+  brightness~ : Double = 0.0,
+  saturation~ : Double = 1.0,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  single~ : Bool = false,
+  hue_sat~ : Bool = true,
+  profile_gain~ : Bool = true,
+  look~ : Bool = false,
+  icc~ : IccMode = Off,
+  highlights~ : Bool = false,
+  lens~ : Bool = true,
+  stage~ : Stage = SRGB,
+  algorithm~ : Demosaicer = Bilinear,
+  orientation? : Int32,
+  sample~ : Int32 = 0,
+  best_quality~ : Bool = false,
+) -> FloatImage raise DngError {
+  let result = self.render(
+    exposure~,
+    brightness~,
+    saturation~,
+    temperature?,
+    tint~,
+    single~,
+    hue_sat~,
+    profile_gain~,
+    look~,
+    icc~,
+    highlights~,
+    lens~,
+    stage~,
+    algorithm~,
+    orientation?,
+    sample~,
+    best_quality~,
+    tone=Linear,
+    bits=32,
+    preview_edge=0,
+  )
+  { width: result.width, height: result.height, pixels: result.pixels, stage, }
+}
+
+///|
+priv struct Rendered {
+  width : Int32
+  height : Int32
+  pixels : Bytes
+  tone : Tone
+  preview : EditPreview?
+}
+
+///|
+fn store_float(
+  pixels : FixedArray[Byte],
+  i : Int32,
+  value : Double,
+) -> Unit raise DngError {
+  let bits = Float::from_double(value).reinterpret_as_int()
+  guard (bits & 0x7f800000) != 0x7f800000 else {
+    raise Invalid("linear output exceeds finite Float32 range")
+  }
+  pixels[i] = bits.to_byte()
+  pixels[i + 1] = (bits >> 8).to_byte()
+  pixels[i + 2] = (bits >> 16).to_byte()
+  pixels[i + 3] = (bits >> 24).to_byte()
+}
+
+///|
+fn RawImage::render(
+  self : RawImage,
+  exposure~ : Double,
+  brightness~ : Double,
+  saturation~ : Double,
+  temperature? : Double,
+  tint~ : Double,
+  single~ : Bool,
+  hue_sat~ : Bool,
+  profile_gain~ : Bool,
+  look~ : Bool,
+  icc~ : IccMode,
+  highlights~ : Bool,
+  lens~ : Bool,
+  stage~ : Stage,
+  algorithm~ : Demosaicer,
+  tone~ : Tone,
+  bits~ : Int32,
+  orientation? : Int32,
+  sample~ : Int32,
+  best_quality~ : Bool,
+  preview_edge~ : Int32,
+) -> Rendered raise DngError {
   let meta = self.meta
   guard sample == 0 ||
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
@@ -540,6 +719,15 @@ pub fn RawImage::develop(
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
+  guard icc == Off || (!highlights && !look) else {
+    raise InvalidOption(
+      "ICC cannot be combined with highlight recovery or a DNG look",
+    )
+  }
+  guard stage == SRGB || !look else {
+    raise InvalidOption("a camera look requires the sRGB stage")
+  }
+  let icc = self.icc.select(icc)
   let output = OutputTransform::new(
     meta.camera,
     stage,
@@ -550,9 +738,20 @@ pub fn RawImage::develop(
     single,
     temperature,
     tint,
-    maps=if hue_sat { self.hue_sat } else { None },
-    profile_gain=if profile_gain { self.profile_gain } else { None },
+    icc~,
+    output_referred=meta.colorimetric_reference != 0,
+    look=if look { self.chosen().prepare_look(self.masks) } else { None },
+    maps=if hue_sat { self.chosen().hue_sat } else { None },
+    profile_gain=if profile_gain { self.chosen().gain } else { None },
   )
+  // The reconstruction buffer starts at the trimmed origin. Spatial
+  // profiles and semantic masks remain registered to ActiveArea after
+  // List 2 and 3 trims (DNG pp. 18, 72). Do not shift the sample reads.
+  let profile_geometry = {
+    ..g,
+    x: g.x + plan.bounds.x.to_double(),
+    y: g.y + plan.bounds.y.to_double(),
+  }
   let preview = if preview_edge == 0 {
     None
   } else {
@@ -562,7 +761,7 @@ pub fn RawImage::develop(
         output,
         orientation.unwrap_or(meta.orientation),
         preview_edge,
-        geometry,
+        profile_geometry,
       ),
     )
   }
@@ -642,7 +841,7 @@ pub fn RawImage::develop(
     None
   }
   let restore_green = if !ops.is_empty() { recovered } else { None }
-  let stride = if bits == 8 { 3 } else { 6 }
+  let stride = 3 * (bits / 8)
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
   let pixels : FixedArray[Byte] = FixedArray::make(
@@ -684,16 +883,22 @@ pub fn RawImage::develop(
       }
       let (r, g, b) = output.project(values)
       let (r, g, b) = output.apply(
-        geometry.x + (x.to_double() + 0.5) * geometry.step_x,
-        geometry.y + (y.to_double() + 0.5) * geometry.step_y,
+        profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x,
+        profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y,
         r,
         g,
         b,
       )
+      let i = (row + x * layout.step_x) * stride
+      if bits == 32 {
+        store_float(pixels, i, r)
+        store_float(pixels, i + 4, g)
+        store_float(pixels, i + 8, b)
+        continue
+      }
       let ri = quantize(r, linear, max_code)
       let gi = quantize(g, linear, max_code)
       let bi = quantize(b, linear, max_code)
-      let i = (row + x * layout.step_x) * stride
       if bits == 8 {
         pixels[i] = ri.to_byte()
         pixels[i + 1] = gi.to_byte()
@@ -711,10 +916,8 @@ pub fn RawImage::develop(
   {
     width: layout.width,
     height: layout.height,
-    bits,
     pixels: Bytes::from_array(pixels[:]),
-    stage,
-    tone,
+    tone: output.tone,
     preview,
   }
 }

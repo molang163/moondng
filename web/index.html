@@ -151,6 +151,14 @@
                 <input type="range" id="brightness" min="-1" max="1" value="0" step="0.01"></label>
               <label class="slider">饱和度<output id="saturationValue" for="saturation"></output>
                 <input type="range" id="saturation" min="0" max="2" value="1" step="0.01"></label>
+              <div class="row setting" id="iccRow" hidden><label for="icc">颜色转换</label>
+                <select id="icc"><option value="0">DNG 相机配置</option></select>
+              </div>
+              <div class="row setting" id="cameraProfileRow" hidden><label for="cameraProfile">相机配置</label>
+                <select id="cameraProfile"></select>
+              </div>
+              <label class="switch" id="lookRow" hidden title="应用相机提供的风格表、色调曲线和局部颜色表">
+                <span id="lookLabel">相机风格</span><input id="look" type="checkbox"></label>
               <label class="switch" id="profileGainRow" hidden title="根据相机记录的位置和亮度调整明暗，只对成片生效">局部亮度补偿<input id="profileGain" type="checkbox" checked></label>
               <label class="switch" title="只估算接近白色的过曝绿色采样，彩灯下可能失准">高光修复<input id="highlights" type="checkbox"></label>
             </section>
@@ -194,6 +202,10 @@
             <dt>有效区域</dt><dd id="active"></dd><dt>默认裁剪</dt><dd id="crop"></dd>
             <dt>像素缩放</dt><dd id="pixelScale"></dd>
             <dt>相机方向</dt><dd id="rotation"></dd><dt>基准曝光</dt><dd id="baseline"></dd>
+            <dt>相机配置</dt><dd id="profileName"></dd>
+            <dt>风格与曲线</dt><dd id="lookInfo"></dd>
+            <dt>色度参考</dt><dd id="colorimetricReference"></dd>
+            <dt>内嵌 ICC</dt><dd id="iccInfo"></dd>
             <dt>校正指令</dt><dd id="optics"></dd>
             <dt>亮度补偿表</dt><dd id="profileGainGrid"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
           </dl>

@@ -78,3 +78,16 @@ pub fn Image::png(self : Image) -> Bytes {
   png_chunk(out, b"IEND", b"")
   out.to_bytes()
 }
+
+///|
+/// Encode a Portable Float Map with scale 1. PFM stores the bottom row
+/// first. A negative scale declares little-endian components.
+pub fn FloatImage::pfm(self : FloatImage) -> Bytes {
+  let out = @buffer.Buffer(capacity=self.pixels.length() + 40)
+  out.write_string_utf8("PF\n\{self.width} \{self.height}\n-1.0\n")
+  let stride = self.width * 12
+  for y = self.height - 1; y >= 0; y = y - 1 {
+    out.write_bytesview(self.pixels[y * stride:(y + 1) * stride])
+  }
+  out.to_bytes()
+}

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Develop [embedded camera profiles](docs/camera-profiles.md), including custom and triple illuminants, HDR hue maps and ProfileGainTableMap2. Choose a profile by name or index. The optional look applies the camera's color tables, curve and semantic masks. [Issue #37](https://github.com/molang163/moondng/issues/37)
+- Add embedded ICC input transforms, floating-point PFM output and the corresponding library APIs. The offline darkroom supports profile and ICC selection. [Verification and limits](docs/verification.md#相机配置与颜色)
+
 - Apply all 14 DNG opcode types in order at their applicable stages, including per-plane warps, trims, table mapping, repeated Bayer repairs and row/column corrections. Read the [limits](docs/dng-coverage.md#7--opcode-processing--校正指令) before processing large images. [Issue #35](https://github.com/molang163/moondng/issues/35)
 - Report the default and required-only plans in `info` and the library. The darkroom shows active corrections and tracks source coordinates through trims and warps.
 - Decode Ricoh GR II #1955 with its required pre-linearization vignette correction. Fujifilm #2644 now applies optional linear-light vignetting by default. Its RAW export and `--lens off` output are unchanged. [Verification](docs/verification.md#校正指令与坐标)

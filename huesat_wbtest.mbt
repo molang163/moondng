@@ -25,7 +25,9 @@ test "ProfileHueSatMap samples saturation first and interpolates through red" {
       }),
     )
     assert_eq(raw.meta.hue_sat_maps, 1)
-    let map = raw.hue_sat.unwrap().prepare(color_transform(color_fixture()))
+    let map = raw.chosen().hue_sat
+      .unwrap()
+      .prepare(color_transform(color_fixture()))
     // 330° lies 3/4 of the way from the blue plane to the red plane.
     assert_eq(map.lookup(5.5, 0.25, 0.25), (5.5, 1.34375, 1.109375))
     assert_eq(map.lookup(6.0, 1.0, 1.0), (14.0, 1.875, 1.875))
@@ -43,7 +45,7 @@ test "one table applies at every white, ignores 2D encoding and wraps hue shifts
     fields[tag] = hue_sat_field([-420.0, 0.5, 1.0, -420.0, 0.5, 0.5])
     let raw = decode(container_fixture(root_extra=fields))
     for weight in [0.0, 0.5, 1.0] {
-      let map = raw.hue_sat
+      let map = raw.chosen().hue_sat
         .unwrap()
         .prepare({ ..profile, profile2_weight: weight, })
       assert_eq(map.map_rgb(0.5, 0.0, 0.0), (0.25, 0.125, 0.25))
@@ -56,7 +58,7 @@ test "one table applies at every white, ignores 2D encoding and wraps hue shifts
       50938: hue_sat_field([120.0, 3.0, 1.0, 120.0, 3.0, 3.0]),
     }),
   )
-  let map = raw.hue_sat.unwrap().prepare(profile)
+  let map = raw.chosen().hue_sat.unwrap().prepare(profile)
   assert_eq(map.map_rgb(0.5, 0.5, 1.0), (1.0, 0.0, 0.0))
 }
 
@@ -72,7 +74,9 @@ test "3D sRGB encoding affects both the lookup and the multiplication of V" {
         51107: (4, [encoding]),
       }),
     )
-    let map = raw.hue_sat.unwrap().prepare(color_transform(color_fixture()))
+    let map = raw.chosen().hue_sat
+      .unwrap()
+      .prepare(color_transform(color_fixture()))
     // At full saturation the value scale is 1 - V/2 in the selected space.
     for (v, encoded) in [(0.25, 0.12791997579259323), (0.001, 0.00099354)] {
       let expected = if encoding == 0 { v * (1.0 - v / 2.0) } else { encoded }
@@ -127,7 +131,10 @@ test "dual maps in D50 ProPhoto precede exposure and are reselected for previews
   }
   let plain = raw.develop(hue_sat=false, preview_edge=3)
   let preview = plain.preview.unwrap()
-  assert_eq(plain.pixels, { ..raw, hue_sat: None, }.develop().pixels)
+  assert_eq(
+    plain.pixels,
+    { ..raw, profiles: [{ ..raw.chosen(), hue_sat: None, }], }.develop().pixels,
+  )
   assert_true(plain.pixels != raw.develop().pixels)
   for temperature in [2856.0, 4100.0, 6500.0] {
     let image = raw.develop(temperature~)
@@ -168,12 +175,9 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
 
 ///|
 test "unsupported maps can be bypassed without losing sensor access" {
-  let d = (4, [1, 2, 1])
   let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   for
     root_extra in [
-      { 50937: d, 50938: t, 52551: (7, [1, 0, 1, 0, 0, 0, 0, 0]) },
-      { 50937: d, 50938: t, 50939: t, 52537: t },
       { 50937: (4, [1, 2, 2]), 50938: (11, t.1 + t.1), 51107: (4, [2]) },
     ] {
     let sensor = decode(container_fixture(root_extra~))
@@ -184,4 +188,46 @@ test "unsupported maps can be bypassed without losing sensor access" {
     assert_eq(raw.develop(stage=Balanced).pixels.length(), 27)
     assert_eq(raw.develop(hue_sat=false).pixels.length(), 27)
   }
+}
+
+///|
+test "HDR profile maps keep overrange values and reject inconsistent calibration sets" {
+  let d = (4, [1, 2, 1])
+  let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
+  assert_true(
+    container_error(
+      container_fixture(root_extra={ 50937: d, 50938: t, 50939: t, 52537: t }),
+    )
+    is Invalid(_),
+  )
+  let hdr = (7, [1, 0, 1, 0, 0, 0, 0, 0])
+  let p = color_transform(color_fixture())
+  for
+    root_extra in [
+      { 50937: d, 50938: t, 52551: hdr },
+      { 50937: (4, [1, 2, 2]), 50938: (11, t.1 + t.1), 52551: hdr },
+    ] {
+    let raw = decode(container_fixture(root_extra~))
+    let map = raw.chosen().hue_sat.unwrap().prepare(p)
+    let (r, g, b) = map.map_rimm(20.0, 4.0, 0.1)
+    check_rgb([r, g, b], [20.0, 4.0, 0.1])
+  }
+  for x in [0.0, 1.0e-12, 1.0, 16.0, 35.0, -0.2] {
+    assert_true((hdr_decode(hdr_encode(x)) - x).abs() <= x.abs() * 1.0e-13)
+  }
+}
+
+///|
+test "SDR look clips the adjusted value and keeps highlight hue and saturation" {
+  let raw = decode(
+    container_fixture(root_extra={
+      50981: (4, [1, 2, 1]),
+      50982: hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0]),
+    }),
+  )
+  let look = raw.chosen().prepare_look([]).unwrap().table.unwrap()
+  let (r, g, b) = look.map_rimm(1.5, 0.5, 0.5)
+  assert_eq(r, 1.0)
+  assert_true((g - 1.0 / 3.0).abs() < 1.0e-12 && g == b)
+  assert_eq(look.map_rimm(1.5, 1.5, 1.5), (1.0, 1.0, 1.0))
 }

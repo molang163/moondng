@@ -32,12 +32,14 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)
   uses green and camera color differences and keeps measured sites unchanged.
+- CIE 2019, [Colour-matching functions of CIE 1931 standard colorimetric observer](https://doi.org/10.25039/CIE.DS.xvudnb9b), International Commission on Illumination (CIE), Vienna, AT. The [data table](../illuminant_cie.mbt) retains the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license and original values. The [CSV](https://files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv) has SHA-256 `fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1`. Each of its three functions is normalized to equal area when integrating a custom illuminant.
 - [Krystek (1985)](https://doi.org/10.1002/col.5080100109) for a rational
   approximation to the Planckian locus in CIE 1960 uv. See also
   [CIPA DC-X010](https://www.cipa.jp/std/documents/e/DC-X010-2017.pdf#page=18).
   Tint units and the bounds of the editable white are choices in moondng.
   [ICC ROMM RGB](https://registry.color.org/rgb-registry/files/ROMMRGB.pdf)
   documents the D50 RGB space used for profile hue/saturation maps.
+- The [ICC v2 specifications](https://www.color.org/v2spec/) and [ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) define device-to-PCS transforms. The [test tool](../tools/verify_icc.py) calls the system [Little CMS 2](https://github.com/mm2/Little-CMS) library (MIT) for an independent comparison. No Little CMS code or profile is shipped. The custom illuminant and three-light checks also use measurements from a separately installed Adobe DNG SDK tool. See [profile details](camera-profiles.md).
 - [W3C PNG specification](https://www.w3.org/TR/png-3/) for chunk framing,
   CRC and scanline filtering. [CSS Color 4](https://www.w3.org/TR/css-color-4/)
   describes sRGB primaries, transfer functions and chromatic adaptation.
@@ -60,7 +62,7 @@ The synthetic fixtures are original test code. The two-reading fixture follows t
 [documented SuperCCD pattern](https://www.barrypearson.co.uk/articles/dng/specification.htm).
 The [four-color layout examples](https://www.barrypearson.co.uk/articles/dng/innovation.htm)
 provide context for interpreting the filter tags. No photographs or code from
-these pages are included. The 67 files in `samples.tsv`, including one
+these pages are included. The 69 files in `samples.tsv`, including one
 expected rejection, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these

@@ -9,6 +9,8 @@
 fn illuminant_temperature(light : Int32) -> Double {
   match light {
     1 | 4 | 9 | 20 => 5500.0
+    // EXIF 2 does not specify a subtype. Approximate cool-white fluorescent.
+    2 => 4200.0
     3 | 17 => 2856.0
     10 | 21 => 6500.0
     11 | 22 => 7500.0

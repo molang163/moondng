@@ -43,7 +43,7 @@ test "ProfileGainTableMap interpolates location, min/max and N-scaled curves in 
     let curves = gain_curves(be~)
     let raw = decode(container_fixture(be~, extra={ 52525: curves }))
     assert_eq(raw.meta.profile_gain_dims, [2, 2, 2])
-    let m = raw.profile_gain.unwrap()
+    let m = raw.chosen().gain.unwrap()
     // Center of ActiveArea. Weighted input .25 gives index .5.
     assert_eq(m.gain(3.5, 3.0, 0.5, 0.25, 0.0), 3.5)
     assert_eq(m.gain(1.5, 1.5, -0.2, -0.1, -0.3), 1.0)
@@ -51,12 +51,12 @@ test "ProfileGainTableMap interpolates location, min/max and N-scaled curves in 
     assert_eq(m.gain(5.5, 1.5, 0.5, 0.5, 0.5), 4.0)
     let root = inspect_dng(container_fixture(be~, root_extra={ 52525: curves }))
     assert_eq(root.profile_gain_dims, [2, 2, 2])
-    let superseded = inspect_dng(
+    let truncated = container_error(
       container_fixture(be~, root_extra={ 52544: (7, [1]) }, extra={
         52525: curves,
       }),
     )
-    assert_true(superseded.profile_gain_dims.is_empty())
+    assert_true(truncated is Invalid(_))
   }
 }
 
@@ -138,5 +138,107 @@ test "invalid ProfileGainTableMap geometry, weight, count and gain fail inspecti
       container_error(container_fixture(extra={ 52525: (7, bytes) }))
       is Invalid(_),
     )
+  }
+}
+
+///|
+fn gain_map2(
+  kind : Int32,
+  gamma : Float,
+  be~ : Bool = false,
+) -> (Int32, Array[Int32]) {
+  let (_, header) = gain_curves(be~)
+  let data = header[:64].to_owned()
+  fn word(v : Int32, n : Int32) -> Unit {
+    for i in 0..<n {
+      let index = if be { n - i - 1 } else { i }
+      data.push((v >> (index * 8)) & 255)
+    }
+  }
+  word(kind, 4)
+  for v in [gamma, 1.0F, 3.0F] {
+    word(v.reinterpret_as_int(), 4)
+  }
+  for _ in 0..<4 {
+    match kind {
+      0 => {
+        word(0, 1)
+        word(255, 1)
+      }
+      1 => {
+        word(0, 2)
+        word(65535, 2)
+      }
+      2 => {
+        word(0x3c00, 2)
+        word(0x4200, 2)
+      }
+      _ => {
+        word(0x3f800000, 4)
+        word(0x40400000, 4)
+      }
+    }
+  }
+  (7, data)
+}
+
+///|
+test "ProfileGainTableMap2 takes precedence, all encodings use gamma before N-scaled lookup" {
+  for be in [true, false] {
+    for kind in 0..<4 {
+      let raw = decode(
+        container_fixture(
+          be~,
+          root_extra={ 52544: gain_map2(kind, 2.0F, be~) },
+          extra={ 52525: (7, [1]) },
+        ),
+      )
+      let map = raw.chosen().gain.unwrap()
+      assert_eq(map.version, 2)
+      assert_eq(map.gain(3.5, 3.0, 0.5, 0.5, 0.5), 2.0)
+      assert_eq(map.gain(1.5, 1.5, -0.5, -0.5, -0.5), 1.0)
+      assert_eq(map.gain(5.5, 4.5, 2.0, 2.0, 2.0), 3.0)
+    }
+  }
+  for (kind, gamma) in [(4, 1.0F), (0, 0.24F), (1, 4.01F)] {
+    assert_true(
+      container_error(
+        container_fixture(root_extra={ 52544: gain_map2(kind, gamma) }),
+      )
+      is Invalid(_),
+    )
+  }
+}
+
+///|
+test "TrimBounds retains the ActiveArea origin of spatial profiles in exports and drafts" {
+  fn frame(
+    extra : Map[Int32, (Int32, Array[Int32])],
+  ) -> RawImage raise DngError {
+    extra[52525] = gain_curves()
+    extra[50714] = (3, [0, 0])
+    extra[50717] = (3, [12800])
+    let raw = decode(container_fixture(extra~))
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = 800
+    }
+    { ..raw, meta: { ..raw.meta, camera: color_fixture(), }, }
+  }
+  // Cropping the same 3x3 region with a trim or a crop moves neither
+  // the sensor nor the profile's spatial grid.
+  let plain = frame({})
+  for tag in [51009, 51022] {
+    let extra = { 50719: (3, [0, 0]) }
+    extra[tag] = (7, one_opcode(6, opcode_words([1, 1, 4, 5])))
+    let trimmed = frame(extra)
+    for edge in [2, 3] {
+      let expected = plain.develop(preview_edge=edge)
+      let actual = trimmed.develop(preview_edge=edge)
+      assert_eq(actual.pixels, expected.pixels)
+      assert_eq(
+        actual.preview.unwrap().adjust(),
+        expected.preview.unwrap().adjust(),
+      )
+    }
   }
 }

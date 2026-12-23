@@ -2,7 +2,7 @@
 """Exercise the built CLI on a small, original Bayer ramp, without downloads."""
 import json
 from pathlib import Path
-from struct import pack
+from struct import pack, unpack
 import subprocess
 import sys
 import tempfile
@@ -17,7 +17,7 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
-            compression=1, bits=16, sample_format=1, predictor=1):
+            compression=1, bits=16, sample_format=1, predictor=1, profiles=False):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -42,6 +42,18 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
                       2, 1, 1, .5, 1.5, .5, 3, 1)
         entries.append((52525, 7, len(curves), 8 + len(payload)))
         payload += curves
+    if profiles:
+        # Different byte order, a gap before the IFD, and all CR fields
+        # relative to the start of this embedded profile (not the TIFF).
+        base = 8 + len(payload)
+        entries.extend([(50933, 4, 1, base), (50934, 2, 7, base+160),
+                        (50936, 2, 4, int.from_bytes(b"Day\0", "little"))])
+        directory = [(50721, 10, 9, 88), (50778, 3, 1, 21 << 16),
+                     (50936, 2, 7, 160), (50940, 11, 6, 168), (51109, 10, 1, 192)]
+        cr = pack(">2sHI8xH", b"MM", 0x4352, 16, len(directory))
+        cr += b"".join(pack(">HHII", *entry) for entry in directory) + bytes(10)
+        cr += b"".join(pack(">ii", int(i % 4 == 0), 1) for i in range(9))
+        payload += cr + b"Studio\0\0" + pack(">6fii", 0, 0, .5, .75, 1, 1, 1, 1)
     return (pack("<2sHI", b"II", 42, 8 + len(payload)) + payload + pack("<H", len(entries))
             + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
 
@@ -144,6 +156,57 @@ class CliTest(unittest.TestCase):
         self.cli("develop", self.source, "color.PNG")
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
+
+    def test_profiles_and_look(self):
+        photo = fixture(profiles=True)
+        self.source.write_bytes(photo)
+        info = json.loads(self.cli("info", self.source))
+        self.assertEqual([p["name"] for p in info["camera_profiles"]], ["Day", "Studio"])
+        self.assertEqual(info["selected_profile"], 1)
+        self.assertEqual(info["camera"]["baseline_ev"], 1)
+        self.assertEqual(info["camera_profiles"][1]["tone_points"], 3)
+
+        def pixels(name, *opts):
+            self.cli("develop", self.source, name, *opts)
+            return (self.folder / name).read_bytes()
+
+        default = pixels("default.ppm")
+        self.assertEqual(default, pixels("named.ppm", "--camera-profile", "Studio"))
+        self.assertEqual(default, pixels("index.ppm", "--camera-profile", "1"))
+        self.assertNotEqual(default, pixels("base.ppm", "--camera-profile", "0"))
+        self.assertNotEqual(default, pixels("look.ppm", "--look", "on"))
+        self.assertEqual(pixels("original.raw.ppm", "--stage", "sensor"),
+                         pixels("sensor.ppm", "--camera-profile", "Day", "--stage", "sensor"))
+        for status, options in [(2, ["--camera-profile", "studio"]), (1, ["--camera-profile", "2"]),
+                                (1, ["--camera-profile", "-1"]), (2, ["--icc", "bad"]),
+                                (2, ["--camera-profile", "0", "--icc", "current"]),
+                                (1, ["--icc", "as-shot"]), (1, ["--look", "on", "--stage", "balanced"]),
+                                (2, ["--look", "bad"])]:
+            self.cli("develop", self.source, "bad.png", *options, status=status)
+            self.assertFalse((self.folder / "bad.png").exists())
+        base = photo.index(b"MMCR")
+        for pos, replacement in [(0, b"IM"), (2, b"xx"), (4, pack(">I", 4)),
+                                 (4, pack(">I", 0xffffffff)), (26, pack(">I", 3)),
+                                 (50, pack(">I", len(photo))), (78, pack(">I", 16))]:
+            damaged = bytearray(photo)
+            damaged[base+pos:base+pos+len(replacement)] = replacement
+            self.source.write_bytes(damaged)
+            self.cli("develop", self.source, "bad.png", status=1)
+            self.assertFalse((self.folder / "bad.png").exists())
+
+    def test_float_export(self):
+        self.cli("develop", self.source, "sensor.pfm", "--stage", "sensor")
+        data = (self.folder / "sensor.pfm").read_bytes()
+        header = b"PF\n3 4\n-1.0\n"
+        self.assertTrue(data.startswith(header), data[:16])
+        # Orientation 6 followed by the PFM bottom-to-top scan order.
+        values = unpack("<36f", data[len(header):])
+        for i, code in enumerate((11, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0)):
+            for value in values[3*i:3*i+3]:
+                self.assertAlmostEqual(value, code / 255, places=8)
+        for options in [("--bits", "16"), ("--tone", "clip"), ("--tone", "natural")]:
+            self.cli("develop", self.source, "bad.pfm", *options, status=2)
+            self.assertFalse((self.folder / "bad.pfm").exists())
 
     def test_demosaicer_selection(self):
         # At (6,6) this BGGR step has one interior AHD pixel, a measured blue.

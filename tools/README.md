@@ -34,7 +34,7 @@ cache=~/.cache/moondng
 python3 tools/verify_raw.py --cache "$cache" --fetch-only
 ```
 
-For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 68 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
+For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 69 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
 
 ## Compare stored samples and lossy JPEG codes
 
@@ -81,6 +81,24 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 ```
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
+
+## Camera profiles on main
+
+Use the same Python environment, the system Little CMS 2 shared library (`liblcms2-2` on Ubuntu), a release build of all targets and Node 24. Only the test harness loads Little CMS. For a smaller real-data run, add `--sample 7280` to `verify_profiles.py` and pass just that file to Node.
+
+```sh
+fixtures=$(mktemp -d)
+"$py" tools/verify_icc.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_profile_math.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_rgb_tables.py --cli "$cli" --cache "$cache" --output "$fixtures"
+node tools/verify_backends.mjs --profiles "$fixtures"/*.dng
+"$py" -u tools/verify_profiles.py --cache "$cache" --cli "$cli"
+for id in 7280 1031 2916 7751; do
+  node --max-old-space-size=6144 tools/verify_backends.mjs --profiles "$cache/$id.dng"
+done
+```
+
+`verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
 
 ## Opcode lists on main
 

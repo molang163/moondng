@@ -125,10 +125,26 @@ pub fn render(
   profile_gain : Int32,
   sample : Int32,
   best_quality : Int32,
+  camera_profile : Int32,
+  look : Int32,
+  icc : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
   guard photo.val is Some(raw) else { return error_message("open a DNG first") }
+  let raw = if camera_profile == -1 {
+    raw
+  } else {
+    raw.with_profile(camera_profile) catch {
+      e => return error_message(Show::to_string(e))
+    }
+  }
+  let icc : @dng.IccMode = match icc {
+    0 => Off
+    1 => AsShot
+    2 => Current
+    _ => return error_message("invalid ICC selection")
+  }
   let stage : @dng.Stage = match stage {
     0 => Sensor
     1 => Demosaic
@@ -160,6 +176,8 @@ pub fn render(
     single=single != 0,
     hue_sat=hue_sat != 0,
     profile_gain=profile_gain != 0,
+    look=look != 0,
+    icc~,
     highlights=highlights != 0,
     lens~,
     brightness~,
@@ -201,6 +219,7 @@ pub fn draft(
   saturation : Double,
   hue_sat : Int32,
   profile_gain : Int32,
+  look : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   guard frame.val is Some(f) && f.image.preview is Some(p) else {
@@ -213,6 +232,7 @@ pub fn draft(
     single=single != 0,
     hue_sat=hue_sat != 0,
     profile_gain=profile_gain != 0,
+    look=look != 0,
     brightness~,
     saturation~,
     tone=tone_mode(tone),

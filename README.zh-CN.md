@@ -6,7 +6,7 @@
 
 **用纯 MoonBit 读取和显影 DNG，支持 Bayer、X-Trans、单色和多通道 LinearRaw。** 库、命令行和离线暗房共用同一套解码和双精度显影算法。可以查看相机标定、导出未裁剪的原始采样，或生成 8/16 位 PNG、PPM。运行时无需外部解码器。
 
-**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)，也能打开 [JPEG XL 主图](docs/verification.md#jpeg-xl-主图)和 [8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)。Mooncakes 上的 0.3.0 仍对应前三阶段。
+**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)、[JPEG XL 主图](docs/verification.md#jpeg-xl-主图)、[8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)和[内嵌相机配置](docs/camera-profiles.md)。Mooncakes 上的 0.3.0 仍对应前三阶段。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -70,10 +70,11 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 - 打开 iPhone 等设备的三通道 LinearRaw 时，按 **1** 或 **2** 直接查看未做白平衡的相机 RGB，探针显示三个读数。有损 JPEG 显示解码后的 RGB。带局部亮度表的照片可以在成片阶段开关亮度补偿。
 - 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
 - 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
+- 在成片页切换相机配置，可开启相机风格、色调曲线和局部颜色表。原片带可用 ICC 时，可以单独选拍摄时或当前 ICC。配置切换支持撤销、对比和全尺寸 PNG 导出。
 
 ## 命令行和库
 
-`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
+`info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、相机配置、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 
 | 主分支 `info` 字段 | `raw` 和网页原值导出类型 | 每个采样占用字节数 |
 | --- | --- | --- |
@@ -90,7 +91,10 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--stage` | `sensor`、`demosaic`、`balanced`、`srgb`，默认成片 |
 | `--algorithm` | `bilinear` 双线性，默认值。`malvar` 采用 5 × 5 滤波。`ahd` 按局部纹理选方向 |
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
-| `--profile` | `auto` 在两套可用标定间插值。`single` 优先选择日光标定 |
+| `--camera-profile` | 输入 `info` 列出的完整配置名或从 0 开始的序号。默认匹配拍摄时的名称，未匹配时用第 0 套 |
+| `--profile` | `auto` 在当前配置的最多三套光源标定间插值。`single` 优先选择日光标定 |
+| `--look` | `on` 在 SDR 色相校正时保留高光通道比例，再应用风格表、曲线和局部颜色表。为兼容旧版，默认 `off` |
+| `--icc` | 选 `as-shot`（拍摄时）或 `current`（当前）的内嵌 ICC。默认 `off` 使用 DNG 标定 |
 | `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 沿用第三表裁边结果，跳过该表的通道校正。`--hue-sat off` 关闭相机色相饱和度表 |
 | `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
 | `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
@@ -100,7 +104,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--best-quality` | 两个方向的默认缩放系数再乘 BestQualityScale，然后旋转 |
 | `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。1 保持未旋转方向 |
 
-输出扩展名选择 PNG 或二进制 PPM。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪、方向和用户色调设置。需要观察线性数值时用 `--tone linear --bits 16`。
+扩展名可选 PNG、二进制 PPM 或浮点 PFM。观察线性整数值用 `--tone linear --bits 16`。要保留变换后的负值和超白值，直接输出 `.pfm`，它使用线性 float32，不能加 `--bits`。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪和方向。
 
 ### 库调用示例
 
@@ -133,12 +137,13 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 | 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
-| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)，后续覆盖相机配置、附加图像、元数据和版本校验。 |
+| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)、[相机配置](https://github.com/molang163/moondng/issues/37)，后续覆盖附加图像、元数据和版本校验。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
 ### 主分支新增能力
 
+- 解码一次就能切换[内嵌相机配置](docs/camera-profiles.md)。Pixel 8 Pro #7751 的一套配置有三种标定光源，Lumia 930 #2916 则有三套不同配置。支持自定光源、第二版局部增益表、HDR 配置、带蒙版的颜色表和部分 ICC v2/v4 变换。[实拍和合成验证范围](docs/verification.md#相机配置与颜色)
 - 按文件顺序处理[第 7 章的 14 种指令](docs/dng-coverage.md#7--opcode-processing--校正指令)，包括切向和鱼眼畸变、多次拜耳坏点修复、裁边、曲线和逐行逐列校正。`info` 和 `Metadata.opcode_lists` 列出默认及只执行必选指令时的选择。`RawImage::sensor_bounds` 返回裁边后保留的传感器区域。原始采样导出仍保留完整尺寸。
 - 富士 X100S #2644 默认启用第二表的可选暗角补偿，`--lens off` 与旧版关闭校正时一致。理光 GR II #1955 在第一表要求执行暗角补偿，关闭可选校正也会执行。
 - 单色 LinearRaw 直接保留亮度，成片三个通道相等。CFA 按文件里的滤色片排列还原，包括 X-Trans、布局 1–9 和 3–7 种不同滤色片。排列周期最大 64 × 64，每个感光点最多 16 路读数。LinearRaw 支持 1 或 3–16 个通道，具体还受压缩格式限制。中间图显示最多三个相机通道，成片用前向矩阵、降维矩阵或最小二乘法处理全部通道。

@@ -35,10 +35,10 @@ def srgb_encode(v):
     return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
 
 
-def hue_sat_map(rgb, table, encoding):
+def hue_sat_map(rgb, table, encoding, *, preserve_ratios=False):
     """DNG 1.7.1 pp. 64-65, 103. Apply an SDR table in linear ProPhoto RGB."""
     levels, hues, sats, _ = table.shape
-    rgb = np.clip(rgb, 0, 1)
+    rgb = np.maximum(rgb, 0) if preserve_ratios else np.clip(rgb, 0, 1)
     r, g, b = np.moveaxis(rgb, -1, 0)
     v = rgb.max(axis=-1)
     chroma = v - rgb.min(axis=-1)
@@ -65,7 +65,7 @@ def hue_sat_map(rgb, table, encoding):
             v = srgb_encode(v)
         elif encoding != 0:
             raise ValueError(f"unknown ProfileHueSatMapEncoding {encoding}")
-        vp = v * (levels - 1)
+        vp = np.minimum(v, 1) * (levels - 1)
         k = np.minimum(vp.astype(int), levels - 2)
         correction = blend(plane(k), plane(k+1), vp - k)
 
@@ -137,9 +137,44 @@ def profile_gain_table_map(root_tags, tags, byteorder, width, height):
     return [rows, cols, n], apply
 
 
-def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
+def triple_weights(tags, uv):
+    """Independent reciprocal-temperature projection of the three calibration whites."""
+    def coordinates(white):
+        lo, hi = 1/15000, 1/1667
+        for _ in range(52):
+            m = (lo + hi) / 2
+            t = 1/m
+            if (white - locus(t)) @ tangent(t) > 0:
+                hi = m
+            else:
+                lo = m
+        dx, dy = tangent(t)
+        return np.array([1e6*m, 1e4 * (white-locus(t)) @ [dy, -dx] / np.hypot(dx, dy)])
+
+    points = []
+    for i in (1, 2, 3):
+        light = tags.valueof(f"CalibrationIlluminant{i}")
+        if light == 255:
+            blob = tags.valueof(f"IlluminantData{i}")
+            if len(blob) != 18 or blob[:2] != bytes(2):
+                raise ValueError("this reference expects a custom xy calibration")
+            x, a, y, b = unpack_from(tags[50706].parent.byteorder + "4I", blob, 2)
+            x, y = x/a, y/b
+        else:
+            x, y = {17: (.44757, .40745), 20: (.33242, .34743), 21: (.3127, .329),
+                    22: (.29902, .31485), 23: (.34567, .3585)}[light]
+        points.append(coordinates(np.array([4*x, 6*y]) / (3 - 2*x + 12*y)))
+    distance = np.linalg.norm(np.array(points) - coordinates(uv), axis=1)
+    if distance.min() <= 1e-9:
+        return np.eye(3)[distance.argmin()]
+    w = distance**-1.5
+    w = np.maximum(w/w.sum() - 1/9, 0)**1.63
+    return w/w.sum()
+
+
+def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, full_profile=False):
     """Read original tags and map white-balanced RGB to exposed linear sRGB."""
-    kelvins = {1: 5500, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
+    kelvins = {1: 5500, 2: 4200, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
                13: 5050, 14: 4150, 15: 3525, 16: 2925, 17: 2856, 18: 4874,
                19: 6774, 20: 5500, 21: 6500, 22: 7500, 23: 5000, 24: 3200}
     analog = np.diag(numbers(tags, "AnalogBalance", [1, 1, 1]))
@@ -160,12 +195,13 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
         return (light == 21, light in (1, 9, 10, 11, 20, 22, 23), light not in (3, 17))
 
     def matrices(t):
-        if single or not t1 or not t2 or t1 == t2 or first[2].size != second[2].size:
+        if single or not t1 or not t2 or t1 == t2:
             w = 0 if rank(b) > rank(a) else 1
             cc, cm, fm = first if w else second
         else:
             w = np.clip(t1 * (t2 - t) / (t * (t2 - t1)), 0, 1)
-            cc, cm, fm = (w * x + (1 - w) * y for x, y in zip(first, second))
+            cc, cm, fm = (w*x + (1-w)*y if x.size == y.size else x if x.size else y
+                          for x, y in zip(first, second))
         return analog @ cc, cm, fm, w
 
     neutral = numbers(tags, "AsShotNeutral")
@@ -188,6 +224,16 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
             else:
                 lo = m
     cc, cm, fm, w = matrices(k)
+    weights = np.array([w, 1-w])
+    if 52529 in tags and not single:
+        if not white.size:
+            raise ValueError("three-light reference requires AsShotWhiteXY")
+        base = locus(k) if temperature is not None else white_uv(k)
+        dx, dy = tangent(k)
+        weights = triple_weights(tags, base + np.array([dy, -dx]) * tint / (3000 * np.hypot(dx, dy)))
+        _, third = read(3)
+        cc, cm, fm = [np.tensordot(weights, parts, axes=1) for parts in zip(first, second, third)]
+        cc = analog @ cc
     if temperature is not None or tint:
         dx, dy = tangent(k)
         base = locus(k) if temperature is not None else white_uv(k)
@@ -209,7 +255,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz @ np.diag(neutral)
     srgb = adapt(d65, d50) @ rgb_to_xyz(d65, (.64, .33), (.30, .60), (.15, .06))
     ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
-    tables = [numbers(tags, name) for name in ("ProfileHueSatMapData1", "ProfileHueSatMapData2")
+    tables = [numbers(tags, name) for name in ("ProfileHueSatMapData1", "ProfileHueSatMapData2", "ProfileHueSatMapData3")
               if name in tags]
     if not tables and profile_gain is None:
         matrix = np.linalg.solve(srgb, to_d50) * np.exp2(ev)
@@ -218,7 +264,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     if tables:
         # DNG pp. 49-51. Saturation varies fastest. Share the calibration weights.
         hues, sats, levels = tags.valueof("ProfileHueSatMapDims")
-        data = tables[0] if len(tables) == 1 else w * tables[0] + (1 - w) * tables[1]
+        data = tables[0] if len(tables) == 1 else np.tensordot(weights[:len(tables)], tables, axes=1)
         table = data.reshape(levels, hues, sats, 3)
         encoding = tags.valueof("ProfileHueSatMapEncoding", 0)
     prophoto = rgb_to_xyz(d50, (.7347, .2653), (.1596, .8404), (.0366, .0001))
@@ -228,7 +274,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     def render(rgb, x=None, y=None):
         mapped = rgb @ to_prophoto.T
         if tables:
-            mapped = hue_sat_map(mapped, table, encoding)
+            mapped = hue_sat_map(mapped, table, encoding, preserve_ratios=full_profile)
         mapped *= np.exp2(ev)
         if profile_gain is not None:
             mapped = profile_gain(mapped, x, y)

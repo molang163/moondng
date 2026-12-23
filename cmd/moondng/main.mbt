@@ -7,19 +7,22 @@ let help =
   #|
   #|  moondng info INPUT.dng
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
-  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm [options]
+  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm [options]
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
   #|  --brightness N  Midtone adjustment, -1 to 1 (default 0)
   #|  --saturation N  Chroma scale, 0 to 2 (default 1)
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
+  #|  --camera-profile NAME  Select an embedded profile by name or zero-based index
+  #|  --look on|off   Apply the selected look, curve and RGB tables (default off)
+  #|  --icc NAME      off (default), as-shot or current instead of DNG color
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
   #|  --lens on|off   Apply optional DNG corrections (default on)
   #|  --highlights on|off   Estimate clipped green in neutral sRGB highlights (default off)
   #|  --profile-gain on|off  Apply local ProfileGainTableMap curves (default on)
   #|  --hue-sat on|off   Use embedded camera hue/saturation maps (default on)
-  #|  --bits N        8 (default) or 16 bits per channel
+  #|  --bits N        PNG/PPM only, 8 (default) or 16. PFM is linear Float32.
   #|  --orientation N   Override the TIFF orientation (1–8)
   #|  --best-quality  Apply the additional camera BestQualityScale
   #|  --sample N      Zero-based reading at each CFA site (default 0)
@@ -79,6 +82,27 @@ async fn save(path : String, data : Bytes) -> Unit {
 }
 
 ///|
+fn select_profile(raw : @dng.RawImage, value : String) -> @dng.RawImage raise {
+  let mut found = -1
+  for i, profile in raw.meta.camera_profiles {
+    if !value.is_empty() && profile.name == value {
+      guard found == -1 else {
+        raise Usage("duplicate camera profile name, use an index")
+      }
+      found = i
+    }
+  }
+  let index = if found >= 0 {
+    found
+  } else {
+    @string.parse_int(value) catch {
+      _ => raise Usage("unknown camera profile '\{value}'")
+    }
+  }
+  raw.with_profile(index)
+}
+
+///|
 async fn develop(
   path : String,
   output : String,
@@ -86,8 +110,9 @@ async fn develop(
 ) -> Unit {
   let suffix = output.to_lower()
   let png = suffix.has_suffix(".png")
-  guard png || suffix.has_suffix(".ppm") else {
-    raise Usage("output filename must end in .ppm or .png")
+  let pfm = suffix.has_suffix(".pfm")
+  guard png || pfm || suffix.has_suffix(".ppm") else {
+    raise Usage("output filename must end in .ppm, .png or .pfm")
   }
   let mut exposure = 0.0
   let mut brightness = 0.0
@@ -95,12 +120,15 @@ async fn develop(
   let mut temperature : Double? = None
   let mut tint = 0.0
   let mut single = false
+  let mut selected : String? = None
+  let mut look = false
+  let mut icc : @dng.IccMode = Off
   let mut lens = true
   let mut hue_sat = true
   let mut profile_gain = true
   let mut highlights = false
   let mut stage : @dng.Stage = SRGB
-  let mut tone : @dng.Tone = Natural
+  let mut tone : @dng.Tone = if pfm { Linear } else { Natural }
   let mut algorithm : @dng.Demosaicer = Bilinear
   let mut bits = 8
   let mut sample = 0
@@ -131,19 +159,32 @@ async fn develop(
               _ => tint = number
             }
           }
+          "--camera-profile" => selected = Some(value)
+          "--icc" =>
+            icc = match value {
+              "off" => Off
+              "as-shot" => AsShot
+              "current" => Current
+              _ => raise Usage("expected off, as-shot or current after --icc")
+            }
           "--profile" =>
             single = match value {
               "auto" => false
               "single" => true
               _ => raise Usage("expected auto or single after --profile")
             }
-          "--lens" | "--hue-sat" | "--highlights" | "--profile-gain" => {
+          "--look"
+          | "--lens"
+          | "--hue-sat"
+          | "--highlights"
+          | "--profile-gain" => {
             let enabled = match value {
               "on" => true
               "off" => false
               _ => raise Usage("expected on or off after \{option}")
             }
             match option {
+              "--look" => look = enabled
               "--lens" => lens = enabled
               "--highlights" => highlights = enabled
               "--profile-gain" => profile_gain = enabled
@@ -154,6 +195,8 @@ async fn develop(
             sample = @string.parse_int(value) catch {
               _ => raise Usage("expected a sample index after --sample")
             }
+          "--bits" if pfm =>
+            raise Usage("PFM always stores 32-bit floats, omit --bits")
           "--bits" =>
             bits = match value {
               "8" => 8
@@ -198,7 +241,36 @@ async fn develop(
       [option] => raise Usage("missing value for '\{option}'")
     }
   }
-  let image = read_photo(path).develop(
+  guard !pfm || tone == Linear else { raise Usage("PFM requires linear tone") }
+  guard icc == Off || selected is None else {
+    raise Usage("choose either --icc or --camera-profile")
+  }
+  let raw = read_photo(path)
+  let raw = if selected is Some(name) { select_profile(raw, name) } else { raw }
+  if pfm {
+    let image = raw.develop_float(
+      sample~,
+      best_quality~,
+      exposure~,
+      brightness~,
+      saturation~,
+      temperature?,
+      tint~,
+      single~,
+      lens~,
+      hue_sat~,
+      profile_gain~,
+      highlights~,
+      stage~,
+      algorithm~,
+      look~,
+      icc~,
+      orientation?,
+    )
+    save(output, image.pfm())
+    return
+  }
+  let image = raw.develop(
     sample~,
     best_quality~,
     exposure~,
@@ -213,9 +285,11 @@ async fn develop(
     highlights~,
     stage~,
     algorithm~,
+    look~,
+    icc~,
+    orientation?,
     tone~,
     bits~,
-    orientation?,
   )
   save(output, if png { image.png() } else { image.ppm() })
 }

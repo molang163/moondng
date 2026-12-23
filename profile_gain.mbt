@@ -2,10 +2,12 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// DNG 1.7.1 pp. 71–73. Each spatial node stores a curve, unlike the
+// DNG 1.7.1 pp. 71–73, 86–88. Each spatial node stores a curve, unlike the
 // per-channel scalar gains in an OpcodeList2 or OpcodeList3 GainMap.
 priv struct ProfileGainTable {
   area : Rect
+  version : Int32
+  gamma : Double
   rows : Int32
   cols : Int32
   levels : Int32
@@ -22,20 +24,48 @@ fn Ifd::profile_gain_table(
   self : Ifd,
   area : Rect,
 ) -> ProfileGainTable? raise DngError {
-  if !self.entries.contains(52525) {
+  let v2 = self.entries.contains(52544)
+  if !v2 && !self.entries.contains(52525) {
     return None
   }
-  let (_, n, p) = self.field(52525, [7])
-  guard n >= 64 else { raise Invalid("truncated ProfileGainTableMap") }
+  let (_, n, p) = self.field(if v2 { 52544 } else { 52525 }, [7])
+  let header = if v2 { 80 } else { 64 }
+  guard n >= header else { raise Invalid("truncated ProfileGainTableMap") }
   let f = self.file
+  let kind = if v2 { f.word(p + 64) } else { 3 }
+  let width = match kind {
+    0 => 1
+    1 | 2 => 2
+    3 => 4
+    _ => raise Invalid("invalid ProfileGainTableMap2 DataType")
+  }
+  let gamma = if v2 {
+    Float::reinterpret_from_int(f.word(p + 68)).to_double()
+  } else {
+    1.0
+  }
+  guard gamma >= 0.25 && gamma <= 4.0 else {
+    raise Invalid("invalid ProfileGainTableMap2 Gamma")
+  }
+  // Affine scaling commutes with linear interpolation along all three axes.
+  let (low, span) = if kind < 2 {
+    let a = Float::reinterpret_from_int(f.word(p + 72)).to_double()
+    let b = Float::reinterpret_from_int(f.word(p + 76)).to_double()
+    guard a >= 0.0 && b >= a && b.is_finite() else {
+      raise Invalid("invalid ProfileGainTableMap2 gain range")
+    }
+    (a, b - a)
+  } else {
+    (0.0, 0.0)
+  }
   let rows = f.word(p)
   let cols = f.word(p + 4)
   let levels = f.word(p + 40)
   guard rows > 0 &&
     cols > 0 &&
     levels > 0 &&
-    rows <= (n - 64) / 4 / cols / levels &&
-    rows * cols * levels * 4 == n - 64 else {
+    rows <= (n - header) / width / cols / levels &&
+    rows * cols * levels * width == n - header else {
     raise Invalid("invalid ProfileGainTableMap dimensions")
   }
   guard rows * cols * levels <= 4_194_304 else {
@@ -58,7 +88,13 @@ fn Ifd::profile_gain_table(
   }
   let gains = FixedArray::make(rows * cols * levels, 0.0)
   for i in 0..<gains.length() {
-    let v = Float::reinterpret_from_int(f.word(p + 64 + i * 4)).to_double()
+    let at = p + header + i * width
+    let v = match kind {
+      0 => low + f.data[at].to_int().to_double() / 255.0 * span
+      1 => low + f.short(at).to_double() / 65535.0 * span
+      2 => expand_float(f.short(at), 16).to_double()
+      _ => Float::reinterpret_from_int(f.word(at)).to_double()
+    }
     guard v.is_finite() && v >= 0.0 else {
       raise Invalid("invalid ProfileGainTableMap gain")
     }
@@ -66,6 +102,12 @@ fn Ifd::profile_gain_table(
   }
   Some({
     area,
+    version: if v2 {
+      2
+    } else {
+      1
+    },
+    gamma,
     rows,
     cols,
     levels,
@@ -113,7 +155,12 @@ fn ProfileGainTable::gain(
     r.max(g).max(b) * w[4]
   // The specified floating-point index is value * N, not value * (N-1).
   let n = self.levels
-  let z = (value * n.to_double()).clamp(min=0.0, max=(n - 1).to_double())
+  let index = if self.gamma == 1.0 {
+    value
+  } else {
+    @math.pow(value.clamp(min=0.0, max=1.0), self.gamma)
+  }
+  let z = (index * n.to_double()).clamp(min=0.0, max=(n - 1).to_double())
   let i = u.to_int()
   let j = v.to_int()
   let k = z.to_int()

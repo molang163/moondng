@@ -271,3 +271,35 @@ test "pick a neutral patch in linear camera space without reapplying the current
     )
   }
 }
+
+///|
+test "output-referred XYZ bypasses a second scene curve in full and draft rendering" {
+  assert_eq(inspect_dng(container_fixture()).colorimetric_reference, 0)
+  for reference in [0, 1, 2] {
+    let sensor = decode(
+      container_fixture(root_extra={ 50879: (3, [reference]) }, extra={
+        50714: (3, [0, 0]),
+        50717: (3, [10000]),
+      }),
+    )
+    assert_eq(sensor.meta.colorimetric_reference, reference)
+    let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = 2000
+    }
+    let frame = raw.develop(preview_edge=3)
+    assert_eq(frame.pixels == raw.develop(tone=Clip).pixels, reference != 0)
+    assert_eq(frame.preview.unwrap().adjust(), frame.pixels)
+    assert_eq(
+      frame.preview.unwrap().adjust(exposure=1.0),
+      raw.develop(exposure=1.0).pixels,
+    )
+    assert_eq(raw.develop(stage=Sensor).tone, Natural)
+  }
+  for field in [(3, [3]), (4, [1]), (3, [1, 2])] {
+    let result = Ok(inspect_dng(container_fixture(root_extra={ 50879: field }))) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(Invalid(_)))
+  }
+}

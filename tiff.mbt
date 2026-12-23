@@ -70,6 +70,7 @@ fn Tiff::real64(self : Tiff, pos : Int32) -> Double raise DngError {
 priv struct Ifd {
   file : Tiff
   big : Bool
+  base : Int32
   offset : Int32
   end : Int32
   entries : Map[Int32, Int32]
@@ -83,9 +84,12 @@ fn Tiff::directory(
   self : Tiff,
   offset : Int32,
   big : Bool,
+  base~ : Int32 = 0,
 ) -> Ifd raise DngError {
   let (prefix, stride, tail) = if big { (8, 20, 8) } else { (2, 12, 4) }
-  guard offset >= 2 * tail && offset <= self.data.length() - prefix - tail else {
+  guard offset >= base &&
+    offset - base >= 2 * tail &&
+    offset <= self.data.length() - prefix - tail else {
     raise Invalid("IFD offset outside file")
   }
   let count = if big {
@@ -110,6 +114,7 @@ fn Tiff::directory(
   {
     file: self,
     big,
+    base,
     offset,
     end: link + tail,
     entries,
@@ -154,7 +159,11 @@ fn Ifd::payload(self : Ifd, at : Int32, kind : Int32) -> (Int32, Int32, Int32)? 
   let start = if bytes <= width {
     slot
   } else {
-    self.file.index(slot, self.big)
+    let relative = self.file.index(slot, self.big)
+    guard relative >= 2 * width && relative <= limit - self.base else {
+      return None
+    }
+    self.base + relative
   }
   guard start >= 2 * width && start <= limit - bytes else { return None }
   Some((n, start, bytes))
@@ -366,7 +375,10 @@ fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
 ///|
 // Choose by image role and resolution before looking at compression. A
 // decodable thumbnail must never stand in for a compressed main image.
-fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
+fn raw_ifds(
+  data : Bytes,
+  other~ : Array[Ifd] = [],
+) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let (file, big) = tiff_header(data)
   let first = file.index(if big { 8 } else { 4 }, big)
   let root = file.directory(first, big)
@@ -385,6 +397,7 @@ fn raw_ifds(data : Bytes) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
       best = dir
       area = candidate
     } else if candidate == 0 {
+      other.push(dir)
       dir.reserve_preview(tables)
     }
     let children = [dir.next]

@@ -226,7 +226,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,
             "bits": raw.bitspersample, "little_endian": tif.byteorder == "<",
             "compression": raw.compression, "linearization_entries": 0 if table is None else len(table),
-            "hue_sat_maps": sum(f"ProfileHueSatMapData{i}" in root.tags for i in (1, 2)),
+            "hue_sat_maps": sum(f"ProfileHueSatMapData{i}" in root.tags for i in (1, 2, 3)),
             "bad_pixel_constant": marker, "bad_point_count": points, "bad_rect_count": rects,
             "gain_map_count": sum(op == 9 for op, _, _ in opcodes(tags, 51009)),
             "vignette_count": sum(op == 3 for op, _ in effects),

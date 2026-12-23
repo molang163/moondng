@@ -15,8 +15,9 @@ pub struct RawImage {
   // Positive over-precision LinearRaw codes, including coded tile padding.
   sof3_overrange : Int32
   priv lens : Lens
-  priv hue_sat : HueSatMaps?
-  priv profile_gain : ProfileGainTable?
+  priv profiles : Array[CameraProfile]
+  priv icc : EmbeddedIcc
+  priv masks : Array[SemanticMask]
   priv table : FixedArray[UInt16]
 }
 
@@ -121,7 +122,7 @@ fn Tiff::unpack_row(
 /// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
 /// Check the block layout before allocating the sensor plane.
 pub fn decode(data : Bytes) -> RawImage raise DngError {
-  parse_dng(data).decode_image(data)
+  parse_dng(data, decode_masks=true).decode_image(data)
 }
 
 ///|
@@ -140,8 +141,9 @@ fn Parsed::decode_image(
     },
     sof3_overrange: rgb_overrange.val,
     lens: parsed.lens,
-    hue_sat: parsed.hue_sat,
-    profile_gain: parsed.profile_gain,
+    profiles: parsed.profiles,
+    icc: parsed.icc,
+    masks: parsed.masks,
     table: parsed.table,
   }
 }
