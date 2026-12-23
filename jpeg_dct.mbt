@@ -3,18 +3,19 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// Compression 34892, sequential Huffman JPEG (T.81 B, E, F). Each
+// Compression 34892, Huffman JPEG (T.81 B, E, F, G). Each
 // component has its own raster. Allocate it only after checking the
 // frame, tables and first scan against the enclosing TIFF block.
 priv struct DctFrame {
   reader : JpegReader
   preview : Bool
+  baseline_only : Bool
   width : Int32
   height : Int32
   ac : FixedArray[JpegHuffman?]
   quant : FixedArray[FixedArray[Int32]?]
   planes : Array[DctPlane]
-  mut extended : Bool
+  mut sof : Int32
   mut max_h : Int32
   mut max_v : Int32
   mut adobe : Int32
@@ -29,15 +30,35 @@ priv struct DctPlane {
   width : Int32
   height : Int32
   mut pixels : FixedArray[Byte]
+  mut quant : FixedArray[Int32]
+  // Progressive scans share the most recent bit position per band and
+  // keep the partially decoded coefficients until the entire frame ends.
+  bits : FixedArray[Int32]
+  mut coeff : DctCoefficients
+  stride : Int32
 }
 
 ///|
 priv struct DctPart {
   plane : DctPlane
-  dc : JpegHuffman
-  ac : JpegHuffman
-  quant : FixedArray[Int32]
+  dc : Int32
+  ac : Int32
   mut prediction : Int32
+}
+
+///|
+priv struct DctScan {
+  parts : Array[DctPart]
+  ss : Int32
+  se : Int32
+  ah : Int32
+  al : Int32
+  mut eob : Int32
+}
+
+///|
+fn DctFrame::progressive(self : DctFrame) -> Bool {
+  self.sof == 0xc2
 }
 
 ///|
@@ -50,10 +71,12 @@ fn DctFrame::open(
   planes~ : Int32 = 3,
   sector? : Int32,
   preview~ : Bool = false,
+  baseline_only~ : Bool = false,
   shared? : JpegTables,
-) -> (DctFrame, Array[DctPart]) raise DngError {
+) -> (DctFrame, DctScan) raise DngError {
   let frame : DctFrame = {
     preview,
+    baseline_only: baseline_only || preview,
     reader: JpegReader::open(
       data,
       offset,
@@ -79,20 +102,25 @@ fn DctFrame::open(
       FixedArray::make(4, None)
     },
     planes: [],
-    extended: false,
+    sof: 0,
     max_h: 0,
     max_v: 0,
     adobe: -1,
     jfif: false,
   }
   let scan = frame.scan()
-  // Each block needs at least a DC category and an AC symbol. Check
-  // all components before allocating even for separate scans.
+  // Every block needs a DC category. Sequential scans also need at
+  // least one AC symbol per block. Progressive EOB runs can span blocks.
   let mut blocks = 0
   for p in frame.planes {
     blocks += (p.width + 7) / 8 * ((p.height + 7) / 8)
   }
-  guard (blocks + 3) / 4 <= frame.reader.data.length() - frame.reader.pos - 2 else {
+  let minimum = if frame.progressive() {
+    (blocks + 7) / 8
+  } else {
+    (blocks + 3) / 4
+  }
+  guard minimum <= frame.reader.data.length() - frame.reader.pos - 2 else {
     raise Invalid("truncated JPEG DCT scan")
   }
   (frame, scan)
@@ -102,7 +130,7 @@ fn DctFrame::open(
 fn DctFrame::header(
   self : DctFrame,
   p : BytesView,
-  extended : Bool,
+  sof : Int32,
 ) -> Unit raise DngError {
   let n = self.reader.samples / (self.width * self.height)
   guard self.planes.is_empty() && p.length() == 6 + 3 * n && p[5].to_int() == n else {
@@ -114,12 +142,13 @@ fn DctFrame::header(
   guard width == self.width && height == self.height else {
     raise Invalid("lossy JPEG dimensions do not match strip or tile")
   }
-  guard !self.preview || !extended else {
-    raise Invalid(
-      "8-bit grayscale and YCbCr JPEG previews require baseline SOF0",
-    )
+  guard !self.baseline_only || sof == 0xc0 else {
+    raise Invalid("JPEG previews and semantic masks require baseline SOF0")
   }
-  self.extended = extended
+  self.sof = sof
+  guard !self.progressive() || n <= 4 else {
+    raise Invalid("progressive JPEG supports at most four frame components")
+  }
   for i in 0..<n {
     let at = 6 + 3 * i
     let id = p[at].to_int()
@@ -149,6 +178,12 @@ fn DctFrame::header(
       width: (width * h + self.max_h - 1) / self.max_h,
       height: (height * v + self.max_v - 1) / self.max_v,
       pixels: FixedArray::make(0, 0),
+      quant: [],
+      bits: FixedArray::make(if self.progressive() { 64 } else { 0 }, -1),
+      coeff: DctCoefficients(make_samples(0)),
+      // Include dummy edge units for interleaved DC scans. Single-component
+      // scans omit these, but still address blocks with the same stride.
+      stride: (1 + (width - 1) / (8 * self.max_h)) * h,
     })
   }
 }
@@ -184,12 +219,12 @@ fn JpegReader::quantizers(
 }
 
 ///|
-fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
+fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
   let jpeg = self.reader
   while true {
     let marker = jpeg.marker(allow_zero=self.preview)
     match marker {
-      0xc0 | 0xc1 => self.header(jpeg.segment(), marker == 0xc1)
+      0xc0 | 0xc1 | 0xc2 => self.header(jpeg.segment(), marker)
       0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
       0xdb => jpeg.quantizers(jpeg.segment(), self.quant)
       0xdd => jpeg.interval()
@@ -211,23 +246,57 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
       0xe1..<=0xed | 0xef | 0xfe => ignore(jpeg.segment())
       0xc0..<=0xcf =>
         raise Unsupported(
-          "expected sequential Huffman JPEG (SOF0 or 8-bit SOF1)",
+          "expected 8-bit Huffman DCT JPEG (SOF0, SOF1 or SOF2)",
         )
+      0xd9 if self.progressive() =>
+        raise Invalid("incomplete progressive JPEG scans at EOI")
       _ => raise Invalid("unexpected marker before JPEG DCT scan")
     }
   }
-  let p = jpeg.segment()
+  self.scan_header(jpeg.segment())
+}
+
+///|
+fn DctFrame::scan_header(
+  self : DctFrame,
+  p : BytesView,
+) -> DctScan raise DngError {
+  let jpeg = self.reader
   guard !self.planes.is_empty() && !p.is_empty() else {
     raise Invalid("missing JPEG frame or scan header")
   }
   let n = p[0].to_int()
-  guard n > 0 &&
-    n <= self.planes.length() &&
-    p.length() == 4 + 2 * n &&
-    p[1 + 2 * n:] == b"\x00\x3f\x00" else {
-    raise Invalid("invalid sequential JPEG scan")
+  guard n > 0 && n <= 4 && n <= self.planes.length() && p.length() == 4 + 2 * n else {
+    raise Invalid("invalid JPEG scan component count")
   }
-  let parts = []
+  let ss = p[1 + 2 * n].to_int()
+  let se = p[2 + 2 * n].to_int()
+  let ah = p[3 + 2 * n].to_int() >> 4
+  let al = p[3 + 2 * n].to_int() & 15
+  let scan : DctScan = { parts: [], ss, se, ah, al, eob: 0, }
+  let progressive = self.progressive()
+  if progressive {
+    guard (if ss == 0 { se == 0 } else { n == 1 && ss <= se && se <= 63 }) else {
+      raise Invalid("invalid progressive JPEG spectral selection")
+    }
+    guard ah <= 13 && al <= 13 && (ah == 0 || al + 1 == ah) else {
+      raise Invalid("invalid progressive JPEG successive approximation")
+    }
+  } else {
+    guard ss == 0 && se == 63 && ah == 0 && al == 0 else {
+      raise Invalid("invalid sequential JPEG scan")
+    }
+    // A DHT or JPEGTables may have been read before the SOF marker.
+    for table in self.ac {
+      if table is Some(ac) {
+        for symbol in ac.symbols {
+          guard symbol == 0 || symbol == 0xf0 || (symbol.to_int() & 15) != 0 else {
+            raise Invalid("JPEG EOB run in sequential AC table")
+          }
+        }
+      }
+    }
+  }
   let mut prev = -1
   let mut units = 0
   for i in 0..<n {
@@ -238,26 +307,38 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
       raise Invalid("invalid JPEG scan component or order")
     }
     prev = index
-    jpeg.scanned = jpeg.scanned | (1 << index)
     let plane = self.planes[index]
     let selector = p[2 + 2 * i].to_int()
-    let d = selector >> 4
-    let a = selector & 15
-    let limit = if self.extended { 4 } else { 2 }
-    guard d < limit &&
-      a < limit &&
-      jpeg.tables[d] is Some(dc) &&
-      self.ac[a] is Some(ac) &&
-      self.quant[plane.table] is Some(quant) else {
-      raise Invalid("invalid or missing JPEG DCT table")
+    let dc = selector >> 4
+    let ac = selector & 15
+    let limit = if self.sof == 0xc0 { 2 } else { 4 }
+    guard dc < limit && ac < limit else {
+      raise Invalid("invalid JPEG entropy table selector")
+    }
+    // DC refinement has one raw bit per block, no Huffman table.
+    if ss == 0 && ah == 0 && jpeg.tables[dc] is None {
+      raise Invalid("missing JPEG DC Huffman table")
+    }
+    if se > 0 && self.ac[ac] is None {
+      raise Invalid("missing JPEG AC Huffman table")
+    }
+    guard self.quant[plane.table] is Some(quant) else {
+      raise Invalid("missing JPEG quantization table")
+    }
+    if !plane.quant.is_empty() && plane.quant != quant {
+      raise Invalid("changed JPEG quantization table between progressive scans")
+    }
+    plane.quant = quant
+    if !progressive || plane.advance(scan) {
+      jpeg.scanned = jpeg.scanned | (1 << index)
     }
     units += plane.h * plane.v
-    parts.push(DctPart::{ plane, dc, ac, quant, prediction: 0, })
+    scan.parts.push({ plane, dc, ac, prediction: 0, })
   }
   guard n == 1 || units <= 10 else {
     raise Invalid("too many blocks per JPEG MCU")
   }
-  parts
+  scan
 }
 
 ///|
@@ -290,22 +371,25 @@ fn JpegReader::dct_symbol(
 // have 11-bit signed precision (T.81 F.1.1.4), including the DC predictor.
 fn DctPart::block(
   self : DctPart,
-  jpeg : JpegReader,
+  frame : DctFrame,
   x : Int32,
   y : Int32,
   coefficients : FixedArray[Double],
   temp : FixedArray[Double],
 ) -> Unit raise DngError {
-  let n = jpeg.dct_symbol(self.dc)
+  let jpeg = frame.reader
+  let n = jpeg.dct_symbol(jpeg.tables[self.dc].unwrap())
   let dc = self.prediction + jpeg_extend(jpeg.bits(n), n)
   guard dc >= -1024 && dc <= 1023 else {
     raise Invalid("JPEG DC coefficient exceeds 11 bits")
   }
   self.prediction = dc
-  let level = dc * self.quant[0]
+  let quant = self.plane.quant
+  let level = dc * quant[0]
+  let ac = frame.ac[self.ac].unwrap()
   let mut k = 1
   while k < 64 {
-    let symbol = jpeg.dct_symbol(self.ac)
+    let symbol = jpeg.dct_symbol(ac)
     if symbol == 0 {
       break
     }
@@ -320,18 +404,30 @@ fn DctPart::block(
       guard k < 64 else { raise Invalid("JPEG AC run past block") }
       let size = symbol & 15
       let value = jpeg_extend(jpeg.bits(size), size)
-      coefficients[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
+      coefficients[jpeg_zigzag[k]] = (value * quant[k]).to_double()
       k += 1
     }
   }
+  self.plane.store(x, y, level, k == 1, coefficients, temp)
+}
+
+///|
+fn DctPlane::store(
+  p : DctPlane,
+  x : Int32,
+  y : Int32,
+  level : Int32,
+  dc_only : Bool,
+  coefficients : FixedArray[Double],
+  temp : FixedArray[Double],
+) -> Unit {
   // Entropy and prediction include dummy units on the right and bottom.
-  let p = self.plane
   if x >= p.width || y >= p.height {
     return
   }
   let w = (p.width - x).min(8)
   let h = (p.height - y).min(8)
-  if k == 1 {
+  if dc_only {
     let value = (((level + 4) >> 3) + 128).clamp(min=0, max=255).to_byte()
     for v in 0..<h {
       let at = (y + v) * p.width + x
@@ -357,10 +453,10 @@ fn DctPart::block(
 ///|
 fn DctFrame::decode_scan(
   self : DctFrame,
-  scan : Array[DctPart],
+  scan : DctScan,
 ) -> Unit raise DngError {
   let jpeg = self.reader
-  let interleaved = scan.length() > 1
+  let interleaved = scan.parts.length() > 1
   // In a single-component scan an MCU is always one data unit, even
   // for components with a nominal sampling factor greater than one.
   let (cols, rows) = if interleaved {
@@ -369,7 +465,7 @@ fn DctFrame::decode_scan(
       1 + (self.height - 1) / (8 * self.max_v),
     )
   } else {
-    let plane = scan[0].plane
+    let plane = scan.parts[0].plane
     ((plane.width + 7) / 8, (plane.height + 7) / 8)
   }
   let coefficients = FixedArray::make(64, 0.0)
@@ -379,6 +475,9 @@ fn DctFrame::decode_scan(
   for my in 0..<rows {
     for mx in 0..<cols {
       if jpeg.restart > 0 && left == 0 {
+        guard scan.eob == 0 else {
+          raise Invalid("JPEG EOB run crosses restart")
+        }
         if self.preview {
           jpeg.skip_preview_fill()
         }
@@ -387,28 +486,30 @@ fn DctFrame::decode_scan(
         }
         rst = (rst + 1) & 7
         left = jpeg.restart
-        for part in scan {
+        for part in scan.parts {
           part.prediction = 0
         }
       }
-      for part in scan {
+      for part in scan.parts {
         let h = if interleaved { part.plane.h } else { 1 }
         let v = if interleaved { part.plane.v } else { 1 }
         for row in 0..<v {
           for col in 0..<h {
-            part.block(
-              jpeg,
-              8 * (mx * h + col),
-              8 * (my * v + row),
-              coefficients,
-              temp,
-            )
+            let bx = mx * h + col
+            let by = my * v + row
+            if self.progressive() {
+              let at = (by * part.plane.stride + bx) * 64
+              scan.progressive_block(self, part, at)
+            } else {
+              part.block(self, bx * 8, by * 8, coefficients, temp)
+            }
           }
         }
       }
       left -= 1
     }
   }
+  guard scan.eob == 0 else { raise Invalid("JPEG EOB run past end of scan") }
   if self.preview {
     jpeg.skip_preview_fill()
     // Some previews emit a restart after the final complete interval
@@ -550,13 +651,23 @@ fn decode_dct(
     shared?,
   )
   for p in frame.planes {
-    p.pixels = FixedArray::make(p.width * p.height, 0)
+    if frame.progressive() {
+      let rows = (1 + (height - 1) / (8 * frame.max_v)) * p.v
+      p.coeff = DctCoefficients(make_samples(p.stride * rows * 64))
+    } else {
+      p.pixels = FixedArray::make(p.width * p.height, 0)
+    }
   }
   frame.decode_scan(first)
   while frame.reader.scanned != (1 << planes) - 1 {
     frame.decode_scan(frame.scan())
   }
   frame.reader.finish(count, allow_zero=preview, preview~)
+  if frame.progressive() {
+    for p in frame.planes {
+      p.reconstruct()
+    }
+  }
   if planes == 1 {
     // A planar LinearRaw block carries one channel, with no YCbCr conversion.
     let p = frame.planes[0].pixels

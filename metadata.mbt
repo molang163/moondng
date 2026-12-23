@@ -339,6 +339,8 @@ fn Ifd::layout(
       "lossy JPEG requires one or three samples per block pixel",
     )
   }
+  // DNG pp. 18, 21. Only the semantic-mask use of 34892 mandates SOF0.
+  let baseline_only = compression == 34892 && self.scalar(262) == 52527
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -487,6 +489,7 @@ fn Ifd::layout(
           planes~,
           sector=layout.sector(i),
           preview=baseline_preview,
+          baseline_only~,
           shared?=layout.jpeg_tables,
         ),
       )

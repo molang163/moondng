@@ -285,7 +285,9 @@ fn JpegReader::huffman(
     for symbol in symbols {
       if is_ac {
         let size = symbol.to_int() & 15
-        guard symbol == 0 || symbol == 0xf0 || (size > 0 && size <= 10) else {
+        // A DHT may precede the frame. Only progressive scans allow
+        // zero sizes 0x10..0xe0 (EOB runs), checked once SOF is known.
+        guard size <= 10 && (!sof3 || size > 0 || symbol == 0 || symbol == 0xf0) else {
           raise Invalid("invalid 8-bit JPEG AC run or size")
         }
       } else if symbol.to_int() > (if lossless { 16 } else { 11 }) {
