@@ -9,6 +9,7 @@ priv struct BigSource {
   size : UInt64
   read_at : async (Int64, Int32) -> Bytes
   mut remaining : Int32
+  mut profile_budget : UInt64
   reserved : Array[(UInt64, UInt64)]
 }
 
@@ -66,11 +67,18 @@ fn store_tiff_uint(
 
 ///|
 // Retain directory structure, image fields and DNG metadata. Do not load
-// XMP, EXIF, private camera data, ICC profiles or the original RAW archive.
-fn big_field_needed(tag : Int32, image : Bool) -> Bool {
+// XMP, EXIF, private camera data or the original RAW archive.
+fn big_field_needed(
+  tag : Int32,
+  image : Bool,
+  root : Bool,
+  mask : Bool,
+) -> Bool {
   match tag {
     273 | 279 | 324 | 325 | 330 | 513 | 514 => true
-    50740 | 50828 | 50831 | 50833 => false
+    50740 | 50828 => false
+    50831 | 50832 | 50833 | 50834 | 50933 => root
+    52526 | 52536 => mask
     _ =>
       image &&
       (
@@ -90,55 +98,94 @@ async fn BigSource::directory(
   self : BigSource,
   header : Tiff,
   pos : UInt64,
-  root : Bool,
-  best : Int32,
+  root~ : Bool = false,
+  best~ : Int32 = 0,
+  masks? : Array[Ifd],
+  base~ : UInt64 = 0UL,
 ) -> (Ifd, Int32, UInt64) {
   guard pos >= 16 else { raise Invalid("IFD overlaps BigTIFF header") }
-  let prefix = self.read(pos, 8)
-  let n = Tiff::{ data: prefix, le: header.le, }.uint64(0)
+  // Embedded CR profiles keep classic TIFF widths and their own byte
+  // order. Compact the IFD right after its header even if there was a gap.
+  let big = base == 0
+  let (prefix_size, stride, inline) = if big {
+    (8UL, 20UL, 8)
+  } else {
+    (2UL, 12UL, 4)
+  }
+  let prefix = self.read(pos, prefix_size)
+  let count = Tiff::{ data: prefix, le: header.le, }
+  let n = if big { count.uint64(0) } else { count.short(0).to_uint64() }
   guard n <= 4096 else { raise Unsupported("too many TIFF tags") }
-  let body = self.read(pos + 8, 20 * n + 8)
+  let length = stride * n + inline.to_uint64()
+  let body = self.read(pos + prefix_size, length)
   let file = Tiff::{ data: header.data + prefix + body, le: header.le, }
-  let dir = file.directory(16, true)
-  let next = file.uint64(dir.end - 8)
-  self.reserved.push((pos, pos + 16 + 20 * n))
-  let area = dir.raw_area()
+  let dir = file.directory(header.data.length(), big)
+  guard big || dir.next == 0 else {
+    raise Invalid("unexpected chained camera profile IFD")
+  }
+  let next = if big { file.uint64(dir.end - 8) } else { 0UL }
+  self.reserved.push((pos, pos + prefix_size + length))
+  let area = if big { dir.raw_area() } else { 0 }
+  let mask = masks is Some(_) && dir.scalar(254, default=0) == 65540
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
   for tag, at in dir.entries {
-    let width = tiff_type_size(file.short(at + 2), true)
+    let width = tiff_type_size(file.short(at + 2), big)
     let count = dir.entry_count(at)
-    if width == 0 || count <= (8 / width).to_uint64() {
+    if width == 0 || count <= (inline / width).to_uint64() {
       continue
     }
     match tag {
+      50933 if root && count > 63 =>
+        raise Unsupported("too many embedded camera profiles")
       330 if count > 64 => raise Unsupported("too many SubIFDs")
       273 | 279 | 324 | 325 | 513 | 514 if count > 1_000_000 =>
         raise Unsupported("too many BigTIFF blocks")
       _ => ()
     }
-    let start = file.uint64(at + 12)
-    guard start >= 16 &&
+    let slot = at + 4 + inline
+    let relative = if big {
+      file.uint64(slot)
+    } else {
+      file.word(slot).reinterpret_as_uint().to_uint64()
+    }
+    let start = base + relative
+    guard relative >= header.data.length().to_uint64() &&
       start <= self.size &&
       count <= (self.size - start) / width.to_uint64() else {
       raise Invalid("tag \{tag} outside file")
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
-    let address = if big_field_needed(tag, root || area > best) {
+    let address = if big_field_needed(
+        tag,
+        !big || root || area > best,
+        root,
+        mask,
+      ) {
+      if (root || !big) && profile_table_tags.contains(tag) {
+        guard length <= self.profile_budget else {
+          raise Unsupported("camera profile tables exceed 128 MiB")
+        }
+        self.profile_budget -= length
+      }
       let compact = bytes.length() + extra.length()
       self.append(extra, start, length)
       compact
     } else {
       0
     }
-    store_tiff_uint(bytes, at + 12, address, 8, file.le)
+    store_tiff_uint(bytes, slot, address, inline, file.le)
   }
   let compact = Tiff::{
     data: Bytes::from_array(bytes) + extra.to_bytes(),
     le: file.le,
   }
-  ({ ..dir, file: compact, }, area, next)
+  let dir = { ..dir, file: compact, }
+  if mask && masks is Some(out) {
+    out.push(dir)
+  }
+  (dir, area, next)
 }
 
 ///|
@@ -181,7 +228,10 @@ fn BigSource::blocks(
 }
 
 ///|
-async fn BigSource::scan(self : BigSource) -> (Ifd, Ifd, Int64) {
+async fn BigSource::scan(
+  self : BigSource,
+  masks? : Array[Ifd],
+) -> (Ifd, Ifd, Int64) {
   let (header, big) = tiff_header(self.read(0, 16))
   guard big else { raise Unsupported("random access requires BigTIFF") }
   let queue = [header.uint64(8)]
@@ -189,7 +239,13 @@ async fn BigSource::scan(self : BigSource) -> (Ifd, Ifd, Int64) {
   let mut best = None
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
-    let (dir, candidate, next) = self.directory(header, queue[i], i == 0, area)
+    let (dir, candidate, next) = self.directory(
+      header,
+      queue[i],
+      root=i == 0,
+      best=area,
+      masks?,
+    )
     if i == 0 {
       guard dir.entries.contains(50706) else {
         raise Invalid("missing DNGVersion")
@@ -242,7 +298,11 @@ async fn BigSource::scan(self : BigSource) -> (Ifd, Ifd, Int64) {
 ///|
 // Validate the original (possibly discontiguous) ranges before copying
 // any sensor bytes. After compaction the original overlaps would be lost.
-async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
+async fn BigSource::load(
+  self : BigSource,
+  raw : Ifd,
+  mask~ : Bool = false,
+) -> (Ifd, Array[UInt64]) {
   let tag = if raw.entries.contains(324) { 324 } else { 273 }
   let (offsets, counts) = self.blocks(
     raw,
@@ -258,7 +318,8 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
   // A writer may count only the active columns of a single 16-bit strip.
   // Check the real EOF and extend the range *before* overlap and I/O
   // checks. Keep the declared count in the IFD for the shared layout reader.
-  if tag == 273 &&
+  if !mask &&
+    tag == 273 &&
     n == 1 &&
     raw.entries.contains(50829) &&
     raw.scalar(277, default=1) == 1 &&
@@ -276,7 +337,6 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
   if !offsets.is_sorted() {
     order.sort_by_key(i => offsets[i])
   }
-  self.reserved.sort_by_key(range => range.0)
   let mut end = 0UL
   let mut index = 0
   let mut total = 0UL
@@ -287,6 +347,14 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
     }
     end = pos + counts[i]
     while index < self.reserved.length() && self.reserved[index].1 <= pos {
+      index += 1
+    }
+    // scan reserved every non-raw block. Skip exactly this mask's own
+    // reservation. Any earlier, later or identical alias still conflicts.
+    if mask {
+      guard index < self.reserved.length() && self.reserved[index] == (pos, end) else {
+        raise Invalid("BigTIFF mask overlaps TIFF metadata or a preview")
+      }
       index += 1
     }
     guard index == self.reserved.length() || end <= self.reserved[index].0 else {
@@ -339,20 +407,54 @@ async fn BigSource::load(self : BigSource, raw : Ifd) -> (Ifd, Array[UInt64]) {
 async fn parse_big(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
+  decode_masks~ : Bool = false,
 ) -> (Parsed, Bytes) {
   guard size >= 16 else { raise Invalid("truncated BigTIFF header") }
   let source = BigSource::{
     size: size.reinterpret_as_uint64(),
     read_at,
     remaining: 536870912,
+    profile_budget: 134217728UL,
     reserved: [],
   }
-  let (root, raw, source_offset) = source.scan()
-  let (image, source_offsets) = source.load(raw)
-  (
-    parse_ifds(root, image, [], source_offset~, source_offsets~),
-    image.file.data,
+  let masks = []
+  let (root, raw, source_offset) = source.scan(
+    masks?=if decode_masks { Some(masks) } else { None },
   )
+  let extra = []
+  for base in root.profile_offsets() {
+    let (header, relative) = profile_header(source.read(base, 8), 0)
+    source.reserved.push((base, base + 8))
+    let (dir, _, _) = source.directory(header, base + relative, base~)
+    extra.push(dir)
+  }
+  source.reserved.sort_by_key(range => range.0)
+  let (image, source_offsets) = source.load(raw)
+  let parsed = parse_ifds(
+    root,
+    image,
+    [],
+    extra~,
+    source_offset~,
+    source_offsets~,
+  )
+  if masks.is_empty() {
+    return (parsed, image.file.data)
+  }
+  let names = parsed.mask_names()
+  let loaded = []
+  let offsets = Map([])
+  if !names.is_empty() {
+    for dir in masks {
+      if names.contains(dir.text(52526)) {
+        let (mask, original) = source.load(dir, mask=true)
+        offsets[loaded.length()] = original
+        loaded.push(mask)
+      }
+    }
+  }
+  let masks = semantic_masks(loaded, names, parsed, source_offsets=offsets)
+  ({ ..parsed, masks, }, image.file.data)
 }
 
 ///|
@@ -373,6 +475,6 @@ pub async fn decode_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
 ) -> RawImage {
-  let (parsed, bytes) = parse_big(size, read_at)
+  let (parsed, bytes) = parse_big(size, read_at, decode_masks=true)
   parsed.decode_image(bytes)
 }

@@ -161,7 +161,8 @@ fn HueSatTransform::map_rgb(
   let peak = r.max(g).max(b)
   let chroma = peak - r.min(g).min(b)
   if chroma == 0.0 {
-    return (peak, peak, peak)
+    let v = if self.maps.hdr { peak } else { peak.min(1.0) }
+    return (v, v, v)
   }
   let h = if peak == r {
     (g - b) / chroma + (if g < b { 6.0 } else { 0.0 })
@@ -203,9 +204,16 @@ fn HueSatTransform::apply(
   r : Double,
   g : Double,
   b : Double,
+  full_profile : Bool,
 ) -> (Double, Double, Double) {
   let (r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
-  let (r, g, b) = self.map_rimm(r, g, b)
+  // Preserve the bounded SDR camera-calibration input used since 0.3.0.
+  // The full profile path retains ratios until the adjusted V is clipped.
+  let (r, g, b) = if self.maps.hdr || full_profile {
+    self.map_rimm(r, g, b)
+  } else {
+    self.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))
+  }
   matrix_rgb(self.to_srgb, r, g, b)
 }
 
@@ -218,17 +226,10 @@ fn HueSatTransform::map_rimm(
   g : Double,
   b : Double,
 ) -> (Double, Double, Double) {
-  if !self.maps.hdr {
-    return self.map_rgb(
-      r.clamp(min=0.0, max=1.0),
-      g.clamp(min=0.0, max=1.0),
-      b.clamp(min=0.0, max=1.0),
-    )
-  }
   let r = r.max(0.0)
   let g = g.max(0.0)
   let b = b.max(0.0)
-  if self.maps.values == 1 {
+  if !self.maps.hdr || self.maps.values == 1 {
     return self.map_rgb(r, g, b)
   }
   let (r, g, b) = self.map_rgb(hdr_encode(r), hdr_encode(g), hdr_encode(b))

@@ -309,6 +309,7 @@ fn Ifd::layout(
   planar : Bool,
   sample_format : Int32,
   source_offsets : Array[UInt64],
+  registered_preview~ : Bool = false,
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
@@ -391,7 +392,9 @@ fn Ifd::layout(
   if !offsets.is_sorted() {
     physical.sort_by_key(i => offsets[i])
   }
-  tables.sort_by_key(interval => interval.0)
+  if !registered_preview {
+    tables.sort_by_key(interval => interval.0)
+  }
   let mut index = 0
   let mut first = None
   let mut jxl_bits = None
@@ -405,6 +408,15 @@ fn Ifd::layout(
     guard offset >= end else { raise Invalid("overlapping \{kind}s") }
     end = offset + count
     while index < tables.length() && tables[index].1 <= offset {
+      index += 1
+    }
+    // The raw layout sorted all reservations, including each mask's
+    // own blocks. Skip exactly one matching range. A second or partial
+    // overlap still belongs to metadata or a different image.
+    if registered_preview {
+      guard index < tables.length() && tables[index] == (offset, end) else {
+        raise Invalid("mask overlaps TIFF metadata or a preview")
+      }
       index += 1
     }
     guard index == tables.length() || end <= tables[index].0 else {
@@ -472,9 +484,21 @@ fn Ifd::layout(
 }
 
 ///|
-fn parse_dng(data : Bytes) -> Parsed raise DngError {
-  let (root, raw, tables) = raw_ifds(data)
-  parse_ifds(root, raw, tables)
+fn parse_dng(
+  data : Bytes,
+  decode_masks~ : Bool = false,
+) -> Parsed raise DngError {
+  let other = []
+  let (root, raw, tables) = raw_ifds(data, other~)
+  let parsed = parse_ifds(root, raw, tables, extra=root.extra_profiles(tables))
+  if decode_masks {
+    {
+      ..parsed,
+      masks: semantic_masks(other, parsed.mask_names(), parsed, reserved=tables),
+    }
+  } else {
+    parsed
+  }
 }
 
 ///|
@@ -483,6 +507,7 @@ fn parse_ifds(
   raw : Ifd,
   tables : Array[(Int32, Int32)],
   source_offset? : Int64,
+  extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
 ) -> Parsed raise DngError {
   let position = source_offset.unwrap_or(raw.offset.to_int64())
@@ -627,17 +652,23 @@ fn parse_ifds(
     bayer=bayer.is_bayer(),
     color_planes~,
   )
-  let (hdr, _) = root.dynamic_range()
-  let hue_sat = root.hue_sat_maps(hdr)
-  // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
-  // the documented Raw IFD and also accept its intended IFD 0 location.
-  let profile_gain = if root.entries.contains(52544) {
-    root.profile_gain_table(active)
-  } else if raw.entries.contains(52525) {
-    raw.profile_gain_table(active)
+  let colorimetric_reference = if root.entries.contains(50879) {
+    root.ints(50879, 1, types=[3])[0]
   } else {
-    root.profile_gain_table(active)
+    0
   }
+  guard colorimetric_reference <= 2 else {
+    raise Invalid("invalid ColorimetricReference")
+  }
+  let (profiles, selected_profile) = root.camera_profiles(
+    raw,
+    extra,
+    color_planes,
+    cfa.colors,
+    active,
+  )
+  let selected = profiles[selected_profile]
+  let icc = root.embedded_icc(color_planes, cfa.colors)
   let (layout, first_sof3, jxl_bits) = raw.layout(
     width,
     height,
@@ -748,12 +779,9 @@ fn parse_ifds(
     tile_height,
     tile_count,
     linearization_entries: table.length(),
-    hue_sat_maps: hue_sat.map(m => m.tables.length()).unwrap_or(0),
-    profile_gain_version: profile_gain.map(m => m.version).unwrap_or(0),
-    profile_gain_dims: match profile_gain {
-      Some(t) => [t.rows, t.cols, t.levels]
-      None => []
-    },
+    hue_sat_maps: selected.info.hue_sat_maps,
+    profile_gain_version: selected.info.profile_gain_version,
+    profile_gain_dims: selected.info.profile_gain_dims,
     bad_pixel_constant: match marker {
       Some(code) if code <= 0x7fff_ffffU => Some(code.reinterpret_as_int())
       _ => None
@@ -794,13 +822,21 @@ fn parse_ifds(
     default_scale,
     best_quality_scale,
     orientation,
-    camera: root.camera(root, color_planes).rgb_order(cfa.colors),
+    camera: selected.camera,
+    camera_calibration_signature: root.text(50931),
+    colorimetric_reference,
+    as_shot_profile_name: root.text(50934),
+    camera_profiles: profiles.map(p => p.info),
+    selected_profile,
+    as_shot_icc: icc.shot.map(p => p.info),
+    current_icc: icc.current.map(p => p.info),
+    icc_warnings: icc.warnings,
   }
   guard meta.render_geometry(false) is Some(_) &&
     meta.render_geometry(true) is Some(_) else {
     raise Unsupported("scaled crop is empty or exceeds image limits")
   }
-  { meta, layout, legacy, lens, hue_sat, profile_gain, table, }
+  { meta, layout, legacy, lens, profiles, icc, masks: [], table, }
 }
 
 ///|

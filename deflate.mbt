@@ -79,7 +79,19 @@ fn decode_deflate(
         }
       }
     }
-    U16(_) => raise Unsupported("Deflate predictor for narrow integers")
+    // Semantic masks permit both 8- and 16-bit Deflate, unlike main
+    // integer RAW images. Unpack in file order before undoing differences.
+    U16(a) => {
+      let mask = (1 << meta.bits) - 1
+      for y in 0..<rows {
+        let start = y * samples
+        tiff.unpack_row(y * stride, meta.bits, a, start, samples)
+        for i in step..<samples {
+          let pos = start + i
+          a[pos] = ((a[pos].to_int() + a[pos - step].to_int()) & mask).to_uint16()
+        }
+      }
+    }
   }
   out
 }

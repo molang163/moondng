@@ -3,15 +3,18 @@
 
 ///|
 /// A box-filtered view of linear camera planes, before exposure, matrix and
-/// tone mapping. No source bytes, full-size buffers or export codes are kept.
+/// tone mapping. Retains the selected profile and its correction data, but
+/// neither the source DNG nor the full-size camera and output planes.
 /// Width and height reflect the orientation of the original render.
 pub struct EditPreview {
   width : Int32
   height : Int32
   profile : ColorTransform?
   priv camera : Camera
-  priv hue_sat : HueSatMaps?
-  priv profile_gain : ProfileGainTable?
+  priv selected : CameraProfile
+  priv masks : Array[SemanticMask]
+  priv icc : IccProfile?
+  priv output_referred : Bool
   priv stage : Stage
   priv geometry : RenderGeometry
   priv orientation : Int32
@@ -47,8 +50,10 @@ fn EditPreview::new(
     height: layout.height,
     profile: output.profile,
     camera: raw.meta.camera,
-    hue_sat: raw.hue_sat,
-    profile_gain: raw.profile_gain,
+    selected: raw.chosen(),
+    masks: raw.masks,
+    icc: output.icc,
+    output_referred: raw.meta.colorimetric_reference != 0,
     stage: output.stage,
     geometry,
     orientation,
@@ -89,8 +94,12 @@ pub fn EditPreview::adjust(
   single~ : Bool = false,
   hue_sat~ : Bool = true,
   profile_gain~ : Bool = true,
+  look~ : Bool = false,
   tone~ : Tone = Natural,
 ) -> Bytes raise DngError {
+  guard !look || (self.icc is None && self.stage == SRGB) else {
+    raise InvalidOption("a camera look requires the sRGB stage without ICC")
+  }
   let out = OutputTransform::new(
     self.camera,
     self.stage,
@@ -101,8 +110,11 @@ pub fn EditPreview::adjust(
     single,
     temperature,
     tint,
-    maps=if hue_sat { self.hue_sat } else { None },
-    profile_gain=if profile_gain { self.profile_gain } else { None },
+    icc=self.icc,
+    output_referred=self.output_referred,
+    look=if look { self.selected.prepare_look(self.masks) } else { None },
+    maps=if hue_sat { self.selected.hue_sat } else { None },
+    profile_gain=if profile_gain { self.selected.gain } else { None },
   )
   let gains = match self.profile {
     Some(old) => Array::makei(self.channels, i => out.gains[i] / old.gains[i])

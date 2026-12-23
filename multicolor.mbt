@@ -36,6 +36,9 @@ fn OutputTransform::project(
   self : OutputTransform,
   values : FixedArray[Double],
 ) -> (Double, Double, Double) {
+  if self.icc is Some(icc) {
+    return icc.apply(values)
+  }
   // Diagnostic RGB images show the first three camera planes. Raw export
   // and edit previews keep all channels, as does the final color transform.
   guard values.length() > 3 &&

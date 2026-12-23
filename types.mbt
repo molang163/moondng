@@ -96,7 +96,7 @@ pub struct OpcodeInfo {
 /// whose single strip reports only the active columns.
 /// bad_pixel_marker is the full unsigned FixBadPixelsConstant value.
 /// The older bad_pixel_constant is absent when it would overflow Int32.
-/// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
+/// hue_sat_maps counts the selected profile’s ProfileHueSatMap tables.
 /// profile_gain_dims is [rows, columns, curve samples] for the selected map.
 /// profile_gain_version is 0 (absent), 1 (52525) or 2 (52544).
 #derive(Debug, ToJson)
@@ -171,6 +171,14 @@ pub struct Metadata {
   best_quality_scale : Double
   orientation : Int32
   camera : Camera
+  camera_calibration_signature : String
+  colorimetric_reference : Int32
+  as_shot_profile_name : String
+  camera_profiles : Array[CameraProfileInfo]
+  selected_profile : Int32
+  as_shot_icc : IccInfo?
+  current_icc : IccInfo?
+  icc_warnings : Array[String]
 }
 
 ///|
@@ -213,7 +221,8 @@ priv struct Parsed {
   layout : Storage
   legacy : Bool
   lens : Lens
-  hue_sat : HueSatMaps?
-  profile_gain : ProfileGainTable?
+  profiles : Array[CameraProfile]
+  icc : EmbeddedIcc
+  masks : Array[SemanticMask]
   table : FixedArray[UInt16]
 }

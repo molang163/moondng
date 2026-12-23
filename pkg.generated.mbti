@@ -54,6 +54,27 @@ pub(all) struct Camera {
 }
 
 #derive(@debug.Debug, @json.ToJson)
+pub struct CameraProfileInfo {
+  name : String
+  group : String
+  copyright : String
+  embed_policy : Int32
+  calibration_signature : String
+  default_black_render : Int32
+  baseline_ev : Double
+  hdr : Bool
+  max_output_hint : Double?
+  illuminants : Array[Int32]
+  hue_sat_maps : Int32
+  look_dims : Array[Int32]
+  tone_points : Int32
+  profile_gain_version : Int32
+  profile_gain_dims : Array[Int32]
+  rgb_tables : Array[String]
+  sequential : Bool
+}
+
+#derive(@debug.Debug, @json.ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
   matrix : Array[Double]
@@ -78,8 +99,33 @@ pub struct EditPreview {
   profile : ColorTransform?
   // private fields
 }
-pub fn EditPreview::adjust(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, tone? : Tone) -> Bytes raise DngError
+pub fn EditPreview::adjust(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, tone? : Tone) -> Bytes raise DngError
 pub fn EditPreview::sample_white(Self, Int32, Int32, single? : Bool) -> ColorTransform raise DngError
+
+pub struct FloatImage {
+  width : Int32
+  height : Int32
+  pixels : Bytes
+  stage : Stage
+}
+pub fn FloatImage::pfm(Self) -> Bytes
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct IccInfo {
+  version : String
+  input_space : String
+  channels : Int32
+  pcs : String
+  transform : String
+  pre_matrix : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IccMode {
+  Off
+  AsShot
+  Current
+}
 
 pub struct Image {
   width : Int32
@@ -173,6 +219,14 @@ pub struct Metadata {
   best_quality_scale : Double
   orientation : Int32
   camera : Camera
+  camera_calibration_signature : String
+  colorimetric_reference : Int32
+  as_shot_profile_name : String
+  camera_profiles : Array[CameraProfileInfo]
+  selected_profile : Int32
+  as_shot_icc : IccInfo?
+  current_icc : IccInfo?
+  icc_warnings : Array[String]
 }
 pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
 pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
@@ -214,7 +268,8 @@ pub struct RawImage {
   sof3_overrange : Int32
   // private fields
 }
-pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32) -> Image raise DngError
+pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32) -> Image raise DngError
+pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, orientation? : Int32, sample? : Int32, best_quality? : Bool) -> FloatImage raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
@@ -222,6 +277,7 @@ pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
+pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {

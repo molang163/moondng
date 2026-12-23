@@ -43,7 +43,7 @@ test "ProfileGainTableMap interpolates location, min/max and N-scaled curves in 
     let curves = gain_curves(be~)
     let raw = decode(container_fixture(be~, extra={ 52525: curves }))
     assert_eq(raw.meta.profile_gain_dims, [2, 2, 2])
-    let m = raw.profile_gain.unwrap()
+    let m = raw.chosen().gain.unwrap()
     // Center of ActiveArea. Weighted input .25 gives index .5.
     assert_eq(m.gain(3.5, 3.0, 0.5, 0.25, 0.0), 3.5)
     assert_eq(m.gain(1.5, 1.5, -0.2, -0.1, -0.3), 1.0)
@@ -193,7 +193,7 @@ test "ProfileGainTableMap2 takes precedence, all encodings use gamma before N-sc
           extra={ 52525: (7, [1]) },
         ),
       )
-      let map = raw.profile_gain.unwrap()
+      let map = raw.chosen().gain.unwrap()
       assert_eq(map.version, 2)
       assert_eq(map.gain(3.5, 3.0, 0.5, 0.5, 0.5), 2.0)
       assert_eq(map.gain(1.5, 1.5, -0.5, -0.5, -0.5), 1.0)
@@ -207,5 +207,38 @@ test "ProfileGainTableMap2 takes precedence, all encodings use gamma before N-sc
       )
       is Invalid(_),
     )
+  }
+}
+
+///|
+test "TrimBounds retains the ActiveArea origin of spatial profiles in exports and drafts" {
+  fn frame(
+    extra : Map[Int32, (Int32, Array[Int32])],
+  ) -> RawImage raise DngError {
+    extra[52525] = gain_curves()
+    extra[50714] = (3, [0, 0])
+    extra[50717] = (3, [12800])
+    let raw = decode(container_fixture(extra~))
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = 800
+    }
+    { ..raw, meta: { ..raw.meta, camera: color_fixture(), }, }
+  }
+  // Cropping the same 3x3 region with a trim or a crop moves neither
+  // the sensor nor the profile's spatial grid.
+  let plain = frame({})
+  for tag in [51009, 51022] {
+    let extra = { 50719: (3, [0, 0]) }
+    extra[tag] = (7, one_opcode(6, opcode_words([1, 1, 4, 5])))
+    let trimmed = frame(extra)
+    for edge in [2, 3] {
+      let expected = plain.develop(preview_edge=edge)
+      let actual = trimmed.develop(preview_edge=edge)
+      assert_eq(actual.pixels, expected.pixels)
+      assert_eq(
+        actual.preview.unwrap().adjust(),
+        expected.preview.unwrap().adjust(),
+      )
+    }
   }
 }
