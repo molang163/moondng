@@ -8,6 +8,7 @@
 // frame, tables and first scan against the enclosing TIFF block.
 priv struct DctFrame {
   reader : JpegReader
+  dac : JpegDac
   preview : Bool
   baseline_only : Bool
   width : Int32
@@ -58,7 +59,12 @@ priv struct DctScan {
 
 ///|
 fn DctFrame::progressive(self : DctFrame) -> Bool {
-  self.sof == 0xc2
+  self.sof is (0xc2 | 0xca)
+}
+
+///|
+fn DctFrame::arithmetic(self : DctFrame) -> Bool {
+  self.sof is (0xc9 | 0xca)
 }
 
 ///|
@@ -77,6 +83,7 @@ fn DctFrame::open(
   let frame : DctFrame = {
     preview,
     baseline_only: baseline_only || preview,
+    dac: JpegDac::new(),
     reader: JpegReader::open(
       data,
       offset,
@@ -109,6 +116,10 @@ fn DctFrame::open(
     jfif: false,
   }
   let scan = frame.scan()
+  // T.81 D.1.8: an arithmetic segment may discard trailing zero bytes.
+  if frame.arithmetic() {
+    return (frame, scan)
+  }
   // Every block needs a DC category. Sequential scans also need at
   // least one AC symbol per block. Progressive EOB runs can span blocks.
   let mut blocks = 0
@@ -224,7 +235,8 @@ fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
   while true {
     let marker = jpeg.marker(allow_zero=self.preview)
     match marker {
-      0xc0 | 0xc1 | 0xc2 => self.header(jpeg.segment(), marker)
+      0xc0 | 0xc1 | 0xc2 | 0xc9 | 0xca => self.header(jpeg.segment(), marker)
+      0xcc => self.dac.parse(jpeg.segment())
       0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
       0xdb => jpeg.quantizers(jpeg.segment(), self.quant)
       0xdd => jpeg.interval()
@@ -245,9 +257,7 @@ fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
       }
       0xe1..<=0xed | 0xef | 0xfe => ignore(jpeg.segment())
       0xc0..<=0xcf =>
-        raise Unsupported(
-          "expected 8-bit Huffman DCT JPEG (SOF0, SOF1 or SOF2)",
-        )
+        raise Unsupported("expected 8-bit sequential or progressive DCT JPEG")
       0xd9 if self.progressive() =>
         raise Invalid("incomplete progressive JPEG scans at EOI")
       _ => raise Invalid("unexpected marker before JPEG DCT scan")
@@ -286,6 +296,8 @@ fn DctFrame::scan_header(
     guard ss == 0 && se == 63 && ah == 0 && al == 0 else {
       raise Invalid("invalid sequential JPEG scan")
     }
+  }
+  if !progressive && !self.arithmetic() {
     // A DHT or JPEGTables may have been read before the SOF marker.
     for table in self.ac {
       if table is Some(ac) {
@@ -316,10 +328,10 @@ fn DctFrame::scan_header(
       raise Invalid("invalid JPEG entropy table selector")
     }
     // DC refinement has one raw bit per block, no Huffman table.
-    if ss == 0 && ah == 0 && jpeg.tables[dc] is None {
+    if !self.arithmetic() && ss == 0 && ah == 0 && jpeg.tables[dc] is None {
       raise Invalid("missing JPEG DC Huffman table")
     }
-    if se > 0 && self.ac[ac] is None {
+    if !self.arithmetic() && se > 0 && self.ac[ac] is None {
       raise Invalid("missing JPEG AC Huffman table")
     }
     guard self.quant[plane.table] is Some(quant) else {
@@ -456,6 +468,16 @@ fn DctFrame::decode_scan(
   scan : DctScan,
 ) -> Unit raise DngError {
   let jpeg = self.reader
+  let arithmetic = if self.arithmetic() {
+    if !self.progressive() {
+      for part in scan.parts {
+        part.plane.coeff = DctCoefficients(make_samples(64))
+      }
+    }
+    Some(JpegArith::new(jpeg, self.dac))
+  } else {
+    None
+  }
   let interleaved = scan.parts.length() > 1
   // In a single-component scan an MCU is always one data unit, even
   // for components with a nominal sampling factor greater than one.
@@ -475,14 +497,18 @@ fn DctFrame::decode_scan(
   for my in 0..<rows {
     for mx in 0..<cols {
       if jpeg.restart > 0 && left == 0 {
-        guard scan.eob == 0 else {
-          raise Invalid("JPEG EOB run crosses restart")
-        }
-        if self.preview {
-          jpeg.skip_preview_fill()
-        }
-        guard jpeg.marker(allow_zero=self.preview) == 0xd0 + rst else {
-          raise Invalid("missing or out-of-sequence JPEG restart")
+        if arithmetic is Some(a) {
+          a.restart(rst)
+        } else {
+          guard scan.eob == 0 else {
+            raise Invalid("JPEG EOB run crosses restart")
+          }
+          if self.preview {
+            jpeg.skip_preview_fill()
+          }
+          guard jpeg.marker(allow_zero=self.preview) == 0xd0 + rst else {
+            raise Invalid("missing or out-of-sequence JPEG restart")
+          }
         }
         rst = (rst + 1) & 7
         left = jpeg.restart
@@ -490,15 +516,34 @@ fn DctFrame::decode_scan(
           part.prediction = 0
         }
       }
-      for part in scan.parts {
+      for component, part in scan.parts {
         let h = if interleaved { part.plane.h } else { 1 }
         let v = if interleaved { part.plane.v } else { 1 }
         for row in 0..<v {
           for col in 0..<h {
             let bx = mx * h + col
             let by = my * v + row
-            if self.progressive() {
-              let at = (by * part.plane.stride + bx) * 64
+            let at = if self.progressive() {
+              (by * part.plane.stride + bx) * 64
+            } else {
+              0
+            }
+            if arithmetic is Some(a) {
+              a.block(
+                component,
+                part.dc,
+                part.ac,
+                scan.ss,
+                scan.se,
+                scan.ah,
+                scan.al,
+                part.plane.coeff,
+                at,
+              )
+              if !self.progressive() {
+                part.plane.render_block(bx, by, at, coefficients, temp)
+              }
+            } else if self.progressive() {
               scan.progressive_block(self, part, at)
             } else {
               part.block(self, bx * 8, by * 8, coefficients, temp)
@@ -510,6 +555,9 @@ fn DctFrame::decode_scan(
     }
   }
   guard scan.eob == 0 else { raise Invalid("JPEG EOB run past end of scan") }
+  if arithmetic is Some(a) {
+    a.finish()
+  }
   if self.preview {
     jpeg.skip_preview_fill()
     // Some previews emit a restart after the final complete interval

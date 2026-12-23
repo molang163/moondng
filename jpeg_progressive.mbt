@@ -143,17 +143,29 @@ fn DctPlane::reconstruct(self : DctPlane) -> Unit {
   for by in 0..<((self.height + 7) / 8) {
     for bx in 0..<((self.width + 7) / 8) {
       let at = (by * self.stride + bx) * 64
-      let level = self.coeff[at] * self.quant[0]
-      let mut dc_only = true
-      for k in 1..<64 {
-        let value = self.coeff[at + k]
-        if value != 0 {
-          dc_only = false
-        }
-        block[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
-      }
-      self.store(bx * 8, by * 8, level, dc_only, block, temp)
+      self.render_block(bx, by, at, block, temp)
     }
   }
   self.coeff = DctCoefficients(make_samples(0))
+}
+
+///|
+fn DctPlane::render_block(
+  self : DctPlane,
+  bx : Int32,
+  by : Int32,
+  at : Int32,
+  block : FixedArray[Double],
+  temp : FixedArray[Double],
+) -> Unit {
+  let level = self.coeff[at] * self.quant[0]
+  let mut dc_only = true
+  for k in 1..<64 {
+    let value = self.coeff[at + k]
+    if value != 0 {
+      dc_only = false
+    }
+    block[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
+  }
+  self.store(bx * 8, by * 8, level, dc_only, block, temp)
 }
