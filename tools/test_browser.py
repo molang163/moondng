@@ -308,6 +308,13 @@ def exercise(page, cli, files, folder, *, full=True):
             control("ev").dispatch_event("change")
             ready()
             export("png", files[key], "--exposure", "0.5")
+        # Reopen after comparison so the mask export starts at the original exposure.
+        page.reload()
+        control("file").set_input_files(files["4264"])
+        ready()
+        control("bits").select_option("16")
+        ready()
+        check_layers(page, cli, folder, files["4264"])
         return
 
     page.goto((BUILD / "moondng-example.html").as_uri())
@@ -906,7 +913,7 @@ def main():
     parser.add_argument("--storage-cache", type=Path, help="also export the HDRMerge FP24 Deflate sample in Chromium")
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium",
-                        help="full Chromium suite or a shorter file and export test on other engines")
+                        help="full Chromium suite or a shorter photo, layer and export test on other engines")
     parser.add_argument("--browser", help="optional executable for the selected engine")
     args = parser.parse_args()
     ids = ("2649", "4264")
@@ -939,7 +946,7 @@ def main():
         browser.close()
         if errors or remote:
             raise ValueError(f"page errors {errors}, network requests {remote}")
-        scope = "open, edit, probe, export and recovery" if full else "open, edit and export"
+        scope = "open, edit, probe, export and recovery" if full else "open, edit, layer export and recovery"
         print(f"{args.engine} {browser.version}: offline {scope} passed")
 
 
