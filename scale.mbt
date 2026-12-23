@@ -34,8 +34,17 @@ fn Metadata::render_geometry(
   }
   x += self.active.x.to_double()
   y += self.active.y.to_double()
-  let w = (self.default_crop_size[0] * self.default_scale[0] * factor).round()
-  let h = (self.default_crop_size[1] * self.default_scale[1] * factor).round()
+  // Apply relative edges before orientation. Keep fractional sensor positions
+  // until the resampler computes its footprints.
+  let edges = self.default_user_crop
+  let dx = edges[3] - edges[1]
+  let dy = edges[2] - edges[0]
+  x += width * edges[1]
+  y += height * edges[0]
+  width *= dx
+  height *= dy
+  let w = (self.default_crop_size[0] * dx * self.default_scale[0] * factor).round()
+  let h = (self.default_crop_size[1] * dy * self.default_scale[1] * factor).round()
   guard w >= 1.0 &&
     h >= 1.0 &&
     w <= 100000.0 &&

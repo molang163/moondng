@@ -139,6 +139,12 @@ pub struct DepthInfo {
 }
 pub fn DepthInfo::distance(Self, Double) -> Double?
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct DistributionSample {
+  position : Double
+  values : Array[Double]
+}
+
 pub struct EditPreview {
   width : Int32
   height : Int32
@@ -199,6 +205,25 @@ pub(all) enum ImageRole {
   Semantic
 }
 pub impl @json.ToJson for ImageRole
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct ImageSequenceInfo {
+  id : String
+  sequence_type : String
+  frame_info : String
+  index : UInt32
+  count : UInt32
+  is_final : Bool?
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct ImageStats {
+  weighted_average : Double?
+  weighted_samples : Array[DistributionSample]
+  weights : Array[Double]
+  averages : Array[Double]
+  samples : Array[DistributionSample]
+}
 
 pub struct Layout {
   width : Int32
@@ -282,6 +307,11 @@ pub struct Metadata {
   crop : Rect
   default_crop_origin : Array[Double]
   default_crop_size : Array[Double]
+  default_user_crop : Array[Double]
+  masked_areas : Array[Rect]
+  hints : SensorHints
+  sequence : ImageSequenceInfo?
+  image_stats : ImageStats?
   default_scale : Array[Double]
   best_quality_scale : Double
   orientation : Int32
@@ -312,6 +342,12 @@ pub struct Mosaic {
 }
 pub fn Mosaic::bilinear(Self, Int32, Int32) -> (Double, Double, Double)?
 pub fn Mosaic::malvar(Self, Int32, Int32) -> (Double, Double, Double)?
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct NoiseModel {
+  scale : Double
+  offset : Double
+}
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct OpcodeInfo {
@@ -387,6 +423,19 @@ pub enum SampleData {
 pub fn SampleData::at(Self, Int32) -> Double
 pub fn SampleData::length(Self) -> Int32
 pub fn SampleData::to_le_bytes(Self) -> Bytes
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct SensorHints {
+  baseline_noise : Double
+  baseline_sharpness : Double
+  bayer_green_split : UInt32
+  linear_response_limit : Double
+  chroma_blur_radius : Double?
+  anti_alias_strength : Double
+  shadow_scale : Double
+  noise_reduction_applied : Double?
+  noise_profile : Array[NoiseModel]
+}
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct Sof3Info {

@@ -44,7 +44,7 @@ fn container_fixture(
       put(pos + 2, kind, 2)
       put(
         pos + 4,
-        if kind == 5 || kind == 10 {
+        if kind == 5 || kind == 10 || kind == 12 {
           values.length() / 2
         } else {
           values.length()

@@ -167,6 +167,12 @@ pub struct Metadata {
   crop : Rect
   default_crop_origin : Array[Double]
   default_crop_size : Array[Double]
+  // Top, left, bottom, right, relative to the default crop.
+  default_user_crop : Array[Double]
+  masked_areas : Array[Rect]
+  hints : SensorHints
+  sequence : ImageSequenceInfo?
+  image_stats : ImageStats?
   default_scale : Array[Double]
   best_quality_scale : Double
   orientation : Int32
