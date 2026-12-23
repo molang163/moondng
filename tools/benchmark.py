@@ -17,7 +17,7 @@ TARGETS = {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path, help="a supported Bayer DNG")
+    parser.add_argument("input", type=Path, help="a supported Bayer or LinearRaw DNG")
     parser.add_argument("--runs", type=int, default=3, help="measured runs after one warm-up")
     parser.add_argument("--target", choices=[*TARGETS, "all"], default="all")
     parser.add_argument("--algorithm", choices=["bilinear", "malvar", "ahd"], default="bilinear")

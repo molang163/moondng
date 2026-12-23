@@ -248,6 +248,15 @@ def opcodes(tags, tag):
             pos += size
 
 
+def polynomial(payload):
+    """Return the affected area and constant-first coefficients (DNG p. 114)."""
+    *area, degree = unpack_from(">9I", payload)
+    coefficients = np.frombuffer(payload, ">f8", offset=36)
+    if degree > 8 or len(coefficients) != degree + 1:
+        raise ValueError("invalid MapPolynomial fixture")
+    return tuple(area), coefficients
+
+
 def repair(stored, tags, bounds):
     top, left, bottom, right = bounds
     active = stored[top:bottom, left:right]

@@ -133,28 +133,32 @@ def compare_strip(outputs, stages, worst, start, x0, y0):
 
 
 def check_damaged_main(cli, path, folder, root, raw):
-    # Keep the first IFD untouched and damage the final CFA tile, once
-    # before the first scan and once inside its entropy-coded payload.
+    # Keep the first IFD untouched and damage the final main-image tile.
     offset, size = raw.dataoffsets[-1], raw.databytecounts[-1]
     original = path.read_bytes()
     sos = original.index(b"\xff\xda", offset, offset + size) + 2
     entropy = sos + int.from_bytes(original[sos:sos+2], "big")
     damaged = folder / "damaged.dng"
-    for pos in (offset, entropy):
-        damaged.write_bytes(original[:pos] + b"\xff\xd9" + original[pos+2:])
+    # Both lossy fixtures put their final tile after all the previews.
+    edits = [(offset, b"JPEG"), (entropy, b"JPEG")]
+    if raw.compression == 34892:
+        edits.append((offset + size - 1, b"outside file"))
+    for pos, reason in edits:
+        damaged.write_bytes(original[:pos] + b"\xff\xd9" + original[pos+2:]
+                            if pos in (offset, entropy) else original[:pos])
         with tifffile.TiffFile(damaged) as f:
             if not np.array_equal(root.asarray(), f.pages[0].asarray()):
-                raise ValueError("test damage did not preserve the uncompressed preview")
+                raise ValueError("test damage did not preserve the preview")
         commands = [["raw", damaged, folder / "bad.raw"], ["develop", damaged, folder / "bad.png"]]
-        if pos == offset:  # info reads the tile header, not the coded samples
+        if pos != entropy:  # info reads the tile header, not the coded samples
             commands.insert(0, ["info", damaged])
         for command in commands:
             result = subprocess.run([cli, *command], capture_output=True)
-            if (result.returncode != 1 or b"JPEG" not in result.stderr or result.stdout or
+            if (result.returncode != 1 or reason not in result.stderr or result.stdout or
                     (len(command) == 3 and command[2].exists())):
-                raise ValueError(f"{command[0]}: expected damaged CFA tile rejection at byte {pos}, "
+                raise ValueError(f"{command[0]}: expected damaged tile rejection at byte {pos}, "
                                  f"exit={result.returncode}: {result.stderr!r}")
-    print("intact preview, damaged SOF3 header and payload rejected,", end=" ")
+    print(f"intact preview, {len(edits)} damaged main tiles rejected,", end=" ", flush=True)
 
 
 def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False):
