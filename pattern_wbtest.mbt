@@ -197,3 +197,23 @@ test "a fourth filter influences the export, editable preview and white picker" 
   )
   assert_eq(preview.adjust(), changed.pixels)
 }
+
+///|
+test "nearest visible repeat at a staggered corner uses physical distances" {
+  let pattern = Array::makei(36, i => i / 18 + i % 6 / 3)
+  let raw = decode(
+    container_fixture(omit=[50829], extra={
+      33421: (3, [6, 6]),
+      33422: (1, pattern),
+      50711: (3, [7]),
+      50714: (3, [0, 0]),
+      50719: (3, [0, 0]),
+      50720: (3, [6, 5]),
+    }),
+  )
+  raw.samples.fill(500)
+  raw.samples[3] = 9000
+  raw.samples[18] = 3000
+  let image = raw.develop(stage=Demosaic, tone=Linear, bits=16, orientation=1)
+  assert_eq(image.pixels[:6].to_owned(), b"\x01\xf4\x0b\xb8\x01\xf4")
+}

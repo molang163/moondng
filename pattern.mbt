@@ -127,6 +127,7 @@ fn make_kernel(
 priv struct PatternSource {
   mosaic : Mosaic
   pattern : Array[Int32]
+  layout : Int32
   rows : Int32
   cols : Int32
   channels : Int32
@@ -168,6 +169,7 @@ fn PatternSource::new(
   let source : PatternSource = {
     mosaic,
     pattern: phases,
+    layout: meta.cfa_layout,
     rows,
     cols,
     channels,
@@ -225,17 +227,22 @@ fn PatternSource::boundary(
     if code != c || row >= h || col >= w {
       continue
     }
+    // The combined repeat includes the stagger period. Offset the
+    // origin before rounding to the closest repeat in half-site units.
+    let (sx, sy) = site_shift(self.layout, col, row)
     let xx = col +
-      ((x - col + self.cols / 2) / self.cols)
+      ((2 * (x - col) - sx + self.cols) / (2 * self.cols))
       .max(0)
       .min((w - 1 - col) / self.cols) *
       self.cols
     let yy = row +
-      ((y - row + self.rows / 2) / self.rows)
+      ((2 * (y - row) - sy + self.rows) / (2 * self.rows))
       .max(0)
       .min((h - 1 - row) / self.rows) *
       self.rows
-    let d = (xx - x) * (xx - x) + (yy - y) * (yy - y)
+    let u = 2 * (xx - x) + sx
+    let v = 2 * (yy - y) + sy
+    let d = u * u + v * v
     if d < best {
       best = d
       index = yy * w + xx
