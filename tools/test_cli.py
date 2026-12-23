@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
@@ -16,7 +17,7 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
-            compression=1, bits=16):
+            compression=1, bits=16, sample_format=1, predictor=1):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -31,6 +32,10 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
+    if predictor != 1:
+        entries.append((317, 3, 1, predictor))
+    if sample_format != 1:
+        entries.append((339, 3, 1, sample_format))
     if profile_gain:
         # Two knots per corner. Different horizontal, vertical and intensity gradients.
         curves = pack("<2I4dI5f8f", 2, 2, 1, 1, 0, 0, 2, 0, 1, 0, 0, 0,
@@ -38,7 +43,7 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         entries.append((52525, 7, len(curves), 8 + len(payload)))
         payload += curves
     return (pack("<2sHI", b"II", 42, 8 + len(payload)) + payload + pack("<H", len(entries))
-            + b"".join(pack("<HHII", *entry) for entry in entries) + pack("<I", 0))
+            + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
 
 
 class CliTest(unittest.TestCase):
@@ -63,6 +68,44 @@ class CliTest(unittest.TestCase):
         self.assertEqual((self.folder / "original.raw").read_bytes(), RAMP)
         self.cli("raw", self.source, self.source, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_wide_exports_preserve_codes_and_signed_zero(self):
+        for bits, row, expected in (
+            (16, pack("<4e", -0., -.25, 2**-24, 1.25), (-0., -.25, 2**-24, 1.25)),
+            (24, bytes.fromhex("000080 0000bd 010000 00403f"), (-0., -.25, 2**-78, 1.25)),
+            (32, pack("<4f", -0., -.25, 2**-149, 1.25), (-0., -.25, 2**-149, 1.25)),
+        ):
+            with self.subTest(bits=bits):
+                self.source.write_bytes(fixture(bits=bits, sample_format=3, compression=8,
+                                                samples=zlib.compress(row * 3)))
+                meta = json.loads(self.cli("info", self.source))
+                self.assertEqual((meta["bits"], meta["sample_format"], meta["predictor"]), (bits, 3, 1))
+                path = self.folder / f"fp{bits}.raw"
+                self.cli("raw", self.source, path)
+                self.assertEqual(path.read_bytes(), pack("<4f", *expected) * 3)
+                self.cli("develop", self.source, f"fp{bits}.png")
+        codes = pack("<4I", 0, 65536, 2**31, 2**32-1) * 3
+        self.source.write_bytes(fixture(bits=32, samples=codes))
+        self.cli("raw", self.source, "wide.raw")
+        self.assertEqual((self.folder / "wide.raw").read_bytes(), codes)
+
+    def test_bad_float_and_deflate_leave_no_output(self):
+        block = zlib.compress(bytes(48))
+        for name, data, predictor in [
+            ("NaN", zlib.compress(pack("<f", float("nan")) * 12), 1),
+            ("infinity", zlib.compress(pack("<f", -float("inf")) * 12), 1),
+            ("checksum", block[:-1] + bytes([block[-1] ^ 1]), 1),
+            ("short", zlib.compress(bytes(47)), 1),
+            ("long", zlib.compress(bytes(49)), 1),
+            ("wrong predictor", block, 2),
+        ]:
+            with self.subTest(name=name):
+                original = fixture(bits=32, sample_format=3, compression=8, predictor=predictor, samples=data)
+                self.source.write_bytes(original)
+                for command, file in (("raw", "bad.raw"), ("develop", "bad.png")):
+                    self.cli(command, self.source, file, status=1)
+                    self.assertFalse((self.folder / file).exists())
+                self.assertEqual(self.source.read_bytes(), original)
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP

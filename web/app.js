@@ -112,6 +112,7 @@ function metadata(info, time) {
   const j = info.first_sof3;
   const lossy = info.compression === 34892;
   const xl = info.compression === 52546;
+  const floating = info.sample_format === 3;
   text("model", info.model.trim() || info.make.trim() || "未知机型");
   text("sensor", dims(info));
   const rgb = info.samples_per_pixel === 3;
@@ -122,19 +123,28 @@ function metadata(info, time) {
   text("methodTitle", rgb ? "三通道原片" : "去马赛克算法");
   el("methods").hidden = el("highlights").parentElement.hidden = rgb;
   text("rawLabel", xl || lossy ? (rgb ? "导出解码 RGB" : "导出解码 RAW") : rgb ? "导出 RGB 原码" : "导出传感器 RAW");
+  text("rawType", floating ? "float32" : info.bits > 16 ? "uint32" : "uint16");
   text("rawHint", xl ? " 写入 JPEG XL 解码后的" + (rgb ? " R、G、B。" : "单通道码值。") +
     (info.jxl_distance === 0 ? "" : "有损压缩丢失的细节无法恢复。") :
     lossy ? " 每个像素写入 JPEG 解码后的 R、G、B，范围 0–255，尚未应用校正曲线。" :
     rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" : "");
   text("version", info.version);
-  text("storage", info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
-    info.tile_height : info.strip_count + " 个条带" + (info.recovered_strip_size ? " · 按整行修正长度" : ""));
-  text("depth", info.bits + " 位 · " + (info.little_endian ? "小端" : "大端"));
+  const layout = [info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
+    info.tile_height : info.strip_count + " 个条带"];
+  if (info.big_tiff) layout.unshift("BigTIFF");
+  if (info.planar_configuration === 2) layout.push("分平面");
+  if (info.sub_tile_cols > 1 || info.sub_tile_rows > 1) layout.push("子块 " + info.sub_tile_cols + " × " + info.sub_tile_rows);
+  if (info.row_interleave_factor > 1) layout.push("行交错 ×" + info.row_interleave_factor);
+  if (info.column_interleave_factor > 1) layout.push("列交错 ×" + info.column_interleave_factor);
+  if (info.recovered_strip_size) layout.push("按整行修正长度");
+  text("storage", layout.join(" · "));
+  text("depth", info.bits + (floating ? " 位浮点" : " 位无符号整数") + " · " + (info.little_endian ? "小端" : "大端"));
   const xlInfo = xl ? ["JPEG XL", info.jxl_bits + " 位码流",
     info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
     info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
     info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ") : "";
-  text("codec", xl ? xlInfo : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+  text("codec", info.compression === 8 ? "Deflate · 预测器 " + info.predictor :
+    xl ? xlInfo : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   text("levels", [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") + " / " + [...new Set(info.white_levels)].join(", "));
@@ -294,7 +304,10 @@ function receive({data}) {
     const reading = document.createElement("span");
     const rgb = meta.compression === 34892 || meta.compression === 52546 ? " · 解码 RGB " : " · RGB ";
     const label = meta.compression === 52546 ? " · 解码值 " : " · 原值 ";
-    reading.textContent = s.rgb ? rgb + s.rgb.join(" / ") : " · " + "RGB"[s.channel] + label + s.value;
+    // Nine significant digits round-trip finite binary32, including tiny sensor values.
+    const format = v => meta.sample_format !== 3 ? v : Object.is(v, -0) ? "-0" : Number(v.toPrecision(9));
+    reading.textContent = s.rgb ? rgb + s.rgb.map(format).join(" / ") : " · " + "RGB"[s.channel] + label + format(s.value);
+    reading.title = reading.textContent.trim();
     el("point").replaceChildren((s.rgb ? "主图 (" : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
     if (!ready || data.revision !== revision || exporting) return;
