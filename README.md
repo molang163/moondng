@@ -6,7 +6,7 @@
 
 **Develop DNG photographs in pure MoonBit, including Bayer, X-Trans, monochrome and multichannel LinearRaw.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图) and [embedded camera profiles](docs/camera-profiles.md). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图), [embedded profiles](docs/camera-profiles.md) and [auxiliary images](docs/auxiliary-images.md). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -33,13 +33,14 @@ python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
 photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
+"$cli" extract "$photo" preview _build/preview.png
 "$cli" raw "$photo" _build/sensor.raw
 "$cli" develop "$photo" _build/photo.png --algorithm malvar
 "$cli" develop "$photo" _build/linear.ppm --algorithm ahd --bits 16 --tone linear
 MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 ```
 
-The Canon EOS 5D Mark III file contains an uncompressed 256 × 143 preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
+The Canon EOS 5D Mark III file contains a 256 × 143 uncompressed thumbnail, a 1904 × 1064 JPEG preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. `extract … preview` chooses the larger preview. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
 
 ### What the TIFF readers return
 
@@ -82,10 +83,12 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 
 `raw … --linearized` applies only the DNG lookup table. A nonempty table produces `uint16`. With no table this is identical to `raw`. Both modes preserve black levels and omit correction opcodes.
 
-For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0–255) before the camera curves. Compression has already discarded information. `develop` applies required `OpcodeList2` curves after normalization and before white balance, even with `--lens off`.
+For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0–255) of each channel before the camera curves. Compression has already discarded information. `develop` applies required `OpcodeList2` curves after normalization and before white balance, even with `--lens off`.
 
 | `develop` option | Effect |
 | --- | --- |
+| `--image N` | Develop the enhanced or reduced RAW at index N from [`info`](docs/auxiliary-images.md). Defaults to the main RAW. |
+| `--mask N`, `--background` | Use a matching alpha or semantic mask. Output transparent PNG by default, or choose `black` or `white` for PNG or PPM. |
 | `--stage` | `sensor`, `demosaic`, `balanced` or `srgb` (default) |
 | `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
@@ -135,7 +138,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), then auxiliary images, metadata and version checks |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), [auxiliary images](https://github.com/molang163/moondng/issues/39), then metadata and version checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
@@ -144,7 +147,7 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 - Select [embedded camera profiles](docs/camera-profiles.md) without decoding the sensor again. Try the three calibrations in Pixel 8 Pro #7751 or the three separate profiles in Lumia 930 #2916. Includes custom illuminants, profile gain v2, HDR profile math, masked color tables and selected ICC v2/v4 transforms. [Tested scope](docs/verification.md#相机配置与颜色)
 - Process the [14 DNG opcodes](docs/dng-coverage.md#7--opcode-processing--校正指令) in file order. This includes tangential and fisheye warps, repeated Bayer repairs, trims, curves and per-row or per-column adjustments. `info` and `Metadata.opcode_lists` show the default and required-only choices. `RawImage::sensor_bounds` reports the surviving sensor region. RAW exports retain the original dimensions.
 - On #2644 (X100S), default rendering now corrects the optional list 2 vignetting. `--lens off` retains the previous result. #1955 (GR II) requires the correction in list 1 even with `--lens off`.
-- Monochrome LinearRaw preserves the same value in all three output channels. CFA uses the file’s filter pattern, including X-Trans, layouts 1–9 and 3–7 distinct filter colors. Limits are 64 × 64 sites per period and 16 readings per site. LinearRaw accepts 1 or 3–16 channels, subject to codec limits. The diagnostic RGB views show up to three camera channels. The final color transform uses all of them, with forward matrices, explicit reduction or least squares.
+- Monochrome LinearRaw preserves the same value in all three output channels. CFA uses the file’s filter pattern, including X-Trans, layouts 1–9 and 2–7 distinct filter colors. Limits are 64 × 64 sites per period and 16 readings per site. LinearRaw accepts 1–16 channels, subject to codec limits. The diagnostic RGB views show up to three camera channels. The final color transform uses all of them, with forward matrices, explicit reduction or least squares.
 - Black repeats can have up to 1,000,000 entries across all readings. Per-row and per-column deltas participate in both subtraction and the per-plane white range. Fractional crop, DefaultScale and optional BestQualityScale are applied before orientation. [Camera evidence and synthetic coverage](docs/verification.md#单色与非拜耳阵列).
 
 - Classic TIFF and BigTIFF support both byte orders. For BigTIFF above 512 MiB the CLI uses random reads. `inspect_dng_at` and `decode_at` take an `Int64` size and an asynchronous `(offset, length)` reader. The cumulative read budget is 512 MiB and the browser file limit is 256 MiB. When the directory address exceeds signed 32 bits, `meta.ifd_offset` is −1 and `meta.ifd_offset64` contains the original address.
@@ -153,7 +156,8 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 - `raw` exports decoded codes before linearization. `info` reports TIFF `bits`, stream `jxl_bits` and any distance, effort or decode-speed tags. A missing distance leaves the compression mode unknown. Some cameras store narrower codes in a 16-bit stream. moondng checks the range without rescaling. This also rejects lossy highlights above the declared range.
 - Integer JPEG XL accepts one complete still in a bare stream or container, including low-frequency and patch references. Non-XYB ICC data keeps its codes. Animation, extra channels, embedded previews, rotated streams, XYB with ICC and single-row Gabor filtering across multiple samples are rejected. Half precision has [additional limits and test cases](docs/jpeg-xl-limits.md).
 - `info` reports `predictor`, `planar_configuration`, block dimensions, interleave factors and `big_tiff`. Uncompressed and Deflate predictor 1 use TIFF byte order for FP24, matching HDRMerge and the Adobe reader. Packed unsigned 24-bit codes use high bits first.
-- DNG 1.7.1 pp. 18 and 21 describe baseline DCT and the 8-bit lossy JPEG case. The [sequential JPEG decoder](jpeg_dct.mbt) reads self-contained single-plane or three-component Huffman SOF0 or SOF1 blocks with integral sampling ratios. Progressive, arithmetic and blocks requiring external JPEG tables return an error.
+- Use [`extract`](docs/auxiliary-images.md) for primary and alternative previews, reduced RAW, enhanced images, depth, transparency and semantic masks. `develop --image` edits another RAW layer. `--mask` exports transparent PNG or composites over black or white. The offline darkroom exposes the same layer and mask choices.
+- The [JPEG decoder](jpeg_dct.mbt) accepts shared TIFF tables and in-stream tables. 8-bit LinearRaw under 34892 supports sequential, progressive, arithmetic and hierarchical JPEG. Under compression 7, 8-bit gray and YCbCr previews use baseline JPEG and high-precision YCbCr uses lossless SOF3. [Photographs and synthetic tests](docs/verification.md#附加图像)
 
 ### What 0.3.0 reads today
 
@@ -173,6 +177,8 @@ On `main`, two more files (#1033 and #1023) add **97,718,400 decoded RGB values*
 Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with `djxl`. All **221,817,600** Samsung values matched. The iPhone and Canon comparisons differed by at most one 16-bit code. [Measurements and synthetic cases](docs/verification.md#jpeg-xl-主图) · [Time and memory](docs/benchmarks.md#jpeg-xl-on-main-unreleased).
 
 Six CC0 [HDRMerge DNGs](docs/verification.md#浮点与分块存储) contain **140,304,000 floating-point samples**. The binary32 exports matched LibRaw 0.22.3 and tifffile/imagecodecs bit for bit. These are six encodings of one scene. The sparse 8.6 GB BigTIFF, separate planes and half-precision JPEG XL cases are repacked or synthetic tests.
+
+The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files.
 
 ## License
 

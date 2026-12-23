@@ -1,0 +1,71 @@
+# Auxiliary images · 附加图像
+
+**This product includes DNG technology under license by Adobe.**
+
+[English](#read-and-develop-a-layer) · [中文](#选择和显影附图) · [API](../pkg.generated.mbti) · [Tests / 复现](../tools/README.md#auxiliary-images-on-main) · [Measurements / 数据](verification.md#附加图像)
+
+## Read and develop a layer
+
+Build from source. The published 0.3.0 library predates these APIs. The following examples use three CC0 files. The [verification environment](../tools/README.md#compare-stored-samples-and-lossy-jpeg-codes) supplies the Python dependencies for downloading and checking them.
+
+```sh
+MOON_WORK=off moon build --release --target native
+cli=_build/native/release/build/cmd/moondng/moondng.exe
+cache=~/.cache/moondng
+out=$(mktemp -d)
+python3 tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only
+
+"$cli" info "$cache/7023.dng"
+"$cli" extract "$cache/7023.dng" preview "$out/preview.png"
+"$cli" extract "$cache/7023.dng" 1 "$out/enhanced.raw"
+"$cli" develop "$cache/7023.dng" "$out/enhanced.png" --image 1 --bits 16 --exposure 0.5
+"$cli" extract "$cache/7273.dng" 2 "$out/alternative.ppm"
+"$cli" extract "$cache/4264.dng" 1 "$out/sky.png" --align --bits 16
+"$cli" develop "$cache/4264.dng" "$out/sky-only.png" --mask 1 --bits 16
+"$cli" develop "$cache/4264.dng" "$out/white.ppm" --mask 1 --background white
+echo "$out"
+```
+
+Read the zero-based `auxiliary[].index` from `info` each time. It identifies a directory in one file. The CLI never overwrites an existing path. `raw`, `decode` and `develop` without `--image` always use the main RAW. `extract … preview` chooses the largest primary rendered preview, falling back to a reduced RAW. It never picks an alternative or enhanced image. `preferred_preview` is absent when neither choice exists.
+
+| CC0 file | Layers by index | What the commands demonstrate |
+| --- | --- | --- |
+| #7023 | 0 RGB thumbnail, 1 enhanced LinearRaw, 2 YCbCr preview, 3–5 smaller LinearRaw images | Select 2 automatically, save the stored codes of 1 and edit 1 in camera space |
+| #7273 | 0 thumbnail, 1 primary preview, 2 alternative rendering | Open 2 explicitly even though 1 has more pixels |
+| #4264 | 0 color preview with an ICC profile, 1 sky mask | Export the aligned sky map or use it as alpha on the developed RAW |
+
+### MoonBit
+
+Import `molang163/moondng` as `@dng` in a project using the [local checkout](../README.md#library-example). Both functions take the full contents of a file. Use the second with a semantic mask or a matching transparency image.
+
+```mbt
+fn preview_png(bytes : Bytes) -> Bytes raise @dng.DngError {
+  let layer = @dng.decode_auxiliary(bytes)
+  layer.develop().png()
+}
+
+fn masked_png(bytes : Bytes, index : Int32) -> Bytes raise @dng.DngError {
+  let raw = @dng.decode(bytes)
+  let mask = @dng.decode_auxiliary(bytes, index~)
+  raw.develop(bits=16, mask~).png()
+}
+```
+
+- `inspect_dng(bytes).auxiliary` lists the directories. `Metadata::preferred_preview()` returns an optional index. Selection and full payload validation are separate operations. A listed layer can fail to decode.
+- `decode_auxiliary_at(size, read_at, index~)` reads selected BigTIFF ranges with 64-bit offsets. It shares the [random access limits](dng-coverage.md) of the main decoder.
+- `layer.data.to_le_bytes()` and `extract … .raw` return uncropped, unoriented, interleaved values in the [CLI numeric format](../README.md#cli-and-library). A baseline DCT preview yields gray or RGB8 codes in 16-bit words. A lossless YCbCr preview yields full-size Y, Cb, Cr after chroma interpolation. Both exports contain decoded samples.
+- `layer.camera_image` is present for rendered-from-RAW layers. Use its `develop` method to adjust exposure, white balance and applicable RAW controls. `EnhanceParams` describes processing already present in the enhanced data. moondng does not run the named denoiser.
+- A numeric layer renders as linear grayscale. `layer.develop(align=true)` projects its values onto the relevant RAW crop. `layer.distance_at(x,y)` uses stored depth coordinates and the reported distance units. An unknown calibration can yield `None`. An infinite far endpoint can yield positive infinity.
+- `Image.alpha` holds straight alpha separately from `pixels`, in the image's bit depth and big-endian order for 16 bits. `png()` preserves alpha. `ppm()` carries only RGB. Select `background=Black` or `background=White` during development to flatten. The CLI requires opaque output for PPM and rejects masks on PFM. Masked development uses the full image.
+
+## 选择和显影附图
+
+同一个 DNG 可以包含多张用途不同的图。上方命令从源码构建，下载并校验三份公开样片，输出写到新建的临时目录。`info` 里的 `auxiliary` 按文件列出每张附图的编号、尺寸、用途和编码。编号从 0 开始，只对这份文件有意义。列出目录时不会预先解码每一张图。
+
+- **主图和预览**。直接用 `raw` 或 `develop` 始终读主图。`extract … preview` 优先取面积最大的普通成品预览，其次取缩小的 RAW。备选预览和增强图需要明确指定编号。以 #7023 为例，自动选择的是 2 号预览，1 号是降噪后的增强图。#7273 的 2 号是另一种预览效果。
+- **导出原值**。`extract … .raw` 按原图坐标逐行输出小端、交错的解码值。8 位 DCT 预览解成灰度或 RGB，每个值占两字节。无损 YCbCr 导出补齐色度分辨率的 Y、Cb、Cr。要看存储方向的成片用 `--orientation 1`。文件名为 `.png` 或 `.ppm` 时可选 `--bits 8` 或 `--bits 16`。
+- **显影**。缩小 RAW 和增强图支持 `develop --image`。增强图用本层的黑白电平，并继承适用的相机标定和裁剪。读取 `EnhanceParams` 可以知道已有的处理。照片里已保存的降噪结果可以继续调色。缩小 RAW 的 `RawToPreviewGain` 在相机色彩变换前恢复。`Metadata.proxy` 提供代理图对应的原始尺寸。
+- **颜色**。成品预览使用自身的 ICC 或 `PreviewColorSpace`，支持灰度 γ2.2、sRGB、Adobe RGB 和 ProPhoto RGB。优先看 IFD 内的 ICC，再看码流内的配置。JPEG XL 的显式 DNG 色域优先于码流内的通用颜色枚举。缺省灰度取 γ2.2，缺省彩色取 sRGB。未知色域没有可用配置、不同块的色彩信息冲突或超出 [ICC 支持范围](camera-profiles.md)时，仍能单独取原值，转换颜色会报错。另见 [JPEG XL 限制](jpeg-xl-limits.md)。
+- **深度与蒙版**。`--align` 把深度、透明度或语义蒙版映射到对应 RAW 的显影裁剪，考虑有效区、`MaskSubArea`、畸变、缩放和方向。未对齐时输出本层的线性灰度。库的 `distance_at` 按线性或倒数距离换算，单位和测量方式见 `Metadata.depth`，校准未知时可能没有结果。
+- **合成**。`--mask` 接受语义蒙版或与当前 RAW 匹配的透明度图。不同实例可以同名，选择时看编号与 `semantic_instance_id`。透明 PNG 保留独立的透明度通道。黑白背景在线性光下合成。缩放和变形时按透明度加权，避免无效边缘渗色。深度图不能用作透明度。PPM 需选黑或白，PFM 不支持蒙版。
+- **离线暗房**。打开 DNG 后在「图像」中选层，在「蒙版」中选区域。可以单看蒙版、对齐 RAW 裁剪、切换背景或导出。棋盘格只在屏幕上表示透明。每层单独保留编辑历史，回到主图可继续先前的调整。

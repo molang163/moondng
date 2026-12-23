@@ -82,6 +82,41 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
 
+## Auxiliary images on main
+
+Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [11 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejections #1110 and #7317.
+
+```sh
+"$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only
+"$py" tools/verify_auxiliary_photos.py --cache "$cache" --cli "$cli"
+for id in 4264 7273 7023
+do
+  node --max-old-space-size=6144 tools/verify_backends.mjs --auxiliary "$cache/$id.dng"
+done
+```
+
+The photo checker uses imagecodecs, tifffile, Pillow and NumPy. It verifies directory identity, automatic preview selection, unpacked samples and selected rendered outputs. A missing layer, a wrong orientation or an error outside the [measured bounds](../docs/verification.md#附加图像) fails the corresponding check. See [layer selection and PNG export](../docs/auxiliary-images.md).
+
+The following checks use the same release builds. Install `cjpeg` and `jpegtran` (Ubuntu `libjpeg-turbo-progs`), plus `cjxl` and `djxl` from libjxl 0.13.0 for the JPEG XL cases. Fetch #1033 and #1023 with `verify_raw.py --fetch-only` first. The optional `--sparse` checks need a filesystem that supports sparse files larger than 4 GiB.
+
+```sh
+out=$(mktemp -d)
+mkdir "$out/aux" "$out/jpeg" "$out/two"
+"$py" tools/verify_auxiliary.py --cli "$cli" --sparse --output "$out/aux"
+"$py" tools/verify_preview_color.py --cli "$cli" --sparse --output "$out/aux"
+"$py" tools/verify_jpeg_tables.py --cli "$cli" --output "$out/aux"
+"$py" tools/verify_jxl_previews.py --cli "$cli" --output "$out/aux"
+node tools/verify_backends.mjs --auxiliary "$out/aux"/*.dng
+"$py" tools/verify_progressive.py --cli "$cli"
+"$py" tools/verify_dct_modes.py --cache "$cache" --cli "$cli" --output "$out/jpeg"
+"$py" tools/verify_hierarchical.py --cache "$cache" --cli "$cli" --output "$out/jpeg"
+node tools/verify_backends.mjs "$out/jpeg"/*.dng
+"$py" tools/verify_two_channel.py --cli "$cli" --output "$out/two"
+node tools/verify_backends.mjs --advanced "$out/two"/*.dng
+```
+
+The synthetic checks cover cropped masks, repeated instance names, RGBA output, black and white backgrounds, depth interpretation, preview color and shared tables. The JPEG tests change scan structure on public coefficients and add original small bitstreams. The two-channel check uses independent NumPy projection. The resulting DNGs can be reused in the offline darkroom.
+
 ## Camera profiles on main
 
 Use the same Python environment, the system Little CMS 2 shared library (`liblcms2-2` on Ubuntu), a release build of all targets and Node 24. Only the test harness loads Little CMS. For a smaller real-data run, add `--sample 7280` to `verify_profiles.py` and pass just that file to Node.

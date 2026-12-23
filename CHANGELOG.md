@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- List, select and export [auxiliary DNG images](docs/auxiliary-images.md) in the library, CLI and offline darkroom. Develop enhanced or reduced RAW layers and composite aligned masks as RGBA or over black or white. [Issue #39](https://github.com/molang163/moondng/issues/39)
+- Decode shared JPEG tables, subsampled YCbCr previews, progressive and arithmetic DCT, and hierarchical LinearRaw. Add dual-channel camera support. Check [118 auxiliary images and synthetic edge cases](docs/verification.md#附加图像).
+
 - Develop [embedded camera profiles](docs/camera-profiles.md), including custom and triple illuminants, HDR hue maps and ProfileGainTableMap2. Choose a profile by name or index. The optional look applies the camera's color tables, curve and semantic masks. [Issue #37](https://github.com/molang163/moondng/issues/37)
 - Add embedded ICC input transforms, floating-point PFM output and the corresponding library APIs. The offline darkroom supports profile and ICC selection. [Verification and limits](docs/verification.md#相机配置与颜色)
 
