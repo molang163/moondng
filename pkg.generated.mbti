@@ -37,6 +37,10 @@ pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -
 
 pub fn unpack_original(BytesView) -> OriginalArchive raise DngError
 
+pub fn verify_digests(Bytes) -> Array[DigestCheck] raise DngError
+
+pub async fn verify_digests_at(Int64, async (Int64, Int32) -> Bytes) -> Array[DigestCheck]
+
 // Errors
 #derive(@debug.Debug)
 pub suberror DngError {
@@ -190,6 +194,14 @@ pub struct DepthInfo {
   measure_type : Int32
 }
 pub fn DepthInfo::distance(Self, Double) -> Double?
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct DigestCheck {
+  tag : Int32
+  expected : String
+  actual : String
+  matches : Bool
+}
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct DistributionSample {

@@ -6,6 +6,7 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
+  #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
@@ -429,6 +430,19 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
       println(info.info_json().stringify(indent=2))
+    }
+    ["verify", path] => {
+      let checks = read_input(path, @dng.verify_digests, @dng.verify_digests_at)
+      println(ToJson::to_json(checks).stringify(indent=2))
+      if checks.is_empty() || checks.any(c => !c.matches) {
+        let reason = if checks.is_empty() {
+          "no stored digests"
+        } else {
+          "digest mismatch"
+        }
+        @stdio.stderr.text.write("moondng: \{reason}\n")
+        @env.exit(1)
+      }
     }
     ["original", path, output, .. opts] => {
       let part = match opts {

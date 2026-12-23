@@ -531,6 +531,14 @@ async fn open_big(
 ) -> (BigSource, DngFile) {
   let source = BigSource::new(size, read_at)
   let index = source.tag_index()
+  (source, source.parse_image(index))
+}
+
+///|
+async fn BigSource::parse_image(
+  source : BigSource,
+  index : TagIndex,
+) -> DngFile {
   let { root, raw, other, .. } = index
   let extra = []
   for base in root.profile_offsets() {
@@ -556,7 +564,7 @@ async fn open_big(
     source_offsets~,
     capture~,
   )
-  (source, { root, raw: image, other, extra, reserved: [], main: parsed, })
+  { root, raw: image, other, extra, reserved: [], main: parsed, }
 }
 
 ///|

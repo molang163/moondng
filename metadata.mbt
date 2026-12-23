@@ -526,6 +526,14 @@ priv struct DngFile {
 ///|
 fn DngFile::open(data : Bytes) -> DngFile raise DngError {
   let (index, reserved) = TagIndex::open(data)
+  index.parse_image(reserved)
+}
+
+///|
+fn TagIndex::parse_image(
+  index : TagIndex,
+  reserved : Array[(Int32, Int32)],
+) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let extra = root.extra_profiles(reserved)
   let main = parse_ifds(
