@@ -83,6 +83,14 @@ fn Ifd::preview_color(
     }
     return Embedded(decode_icc(self.file.data[at:at + n].to_owned()[:], planes))
   }
+  // A planar RGB strip is a single-channel codestream, not a profile
+  // for all three channels of its enclosing preview.
+  if info.compression == 52546 && layout.block_planes == planes {
+    let declared = self.entries.contains(50970) && preview.color_space != 0
+    if self.jxl_preview_space(layout, declared) is Some(space) {
+      return space.color(planes)
+    }
+  }
   if info.compression == 7 {
     let mut profile = None
     for i, offset in layout.offsets {
@@ -115,6 +123,83 @@ fn Ifd::preview_color(
     1..<=4 => raise Invalid("PreviewColorSpace does not match preview channels")
     n => raise Unsupported("PreviewColorSpace \{n}")
   }
+}
+
+///|
+#derive(Eq)
+priv enum JxlPreviewSpace {
+  Profile(Bytes)
+  Encoding(@image.EnumColourEncoding)
+}
+
+///|
+// ISO/IEC 18181-1 Annex E. The raw decoder restores codes in the
+// codestream's color encoding. An ICC payload identifies those codes.
+// Prefer an explicit DNG preview tag over a generic enum, which may
+// have been supplied by the compressor. All strips must agree.
+fn Ifd::jxl_preview_space(
+  self : Ifd,
+  layout : Storage,
+  declared : Bool,
+) -> JxlPreviewSpace? raise DngError {
+  let mut space = None
+  for i, offset in layout.offsets {
+    let stream = jxl_codestream(
+      self.file.data[offset:offset + layout.counts[i]],
+    )
+    let bs = @bitstream.Bitstream::new_range(
+      stream.data(),
+      stream.start_offset(),
+      stream.length(),
+    )
+    let encoding = @image.ImageHeader::parse(bs).metadata.colour_encoding catch {
+        _ => raise Invalid("invalid JPEG XL preview header")
+      }
+    let current : JxlPreviewSpace? = match encoding {
+      IccProfile(_) => {
+        let profile = @color.decode_icc(@color.read_icc(bs)) catch {
+          _ => raise Invalid("invalid JPEG XL preview ICC profile")
+        }
+        guard profile.length() <= 134217728 else {
+          raise Unsupported("preview ICC profile exceeds 128 MiB")
+        }
+        Some(Profile(profile))
+      }
+      Enum(enc) if declared || enc.tf == Unknown => None
+      Enum(enc) => Some(Encoding(enc))
+    }
+    guard i == 0 || current == space else {
+      raise Invalid("conflicting JPEG XL color encodings in preview blocks")
+    }
+    space = current
+  }
+  space
+}
+
+///|
+fn JxlPreviewSpace::color(
+  self : JxlPreviewSpace,
+  planes : Int32,
+) -> PreviewColor raise DngError {
+  let profile = match self {
+    Profile(data) => data
+    Encoding(enc) => {
+      if planes == 3 && enc.is_srgb() {
+        return SRGB
+      }
+      // The encoder for matrix/TRC profiles expects a defined RGB or
+      // gray color space and a non-zero transfer exponent.
+      guard enc.colour_space is (Rgb | Grey) && enc.tf != Unknown else {
+        raise Unsupported("unknown JPEG XL preview color encoding")
+      }
+      if enc.tf is Gamma(g~, inverted~) &&
+        (g <= 0 || (inverted && g > 10000000)) {
+        raise Invalid("invalid JPEG XL preview gamma")
+      }
+      @color.colour_encoding_to_icc(enc)
+    }
+  }
+  Embedded(decode_icc(profile[:], planes))
 }
 
 ///|
