@@ -18,12 +18,23 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
       "\{mark} profile \{index}: \{name}  lights=[\{lights}]  tone points=\{profile.tone_points}",
     )
   }
+  for layer in meta.auxiliary {
+    let role = ToJson::to_json(layer.role).stringify()
+    let label = if layer.semantic_name.is_empty() {
+      ""
+    } else {
+      "  " + layer.semantic_name
+    }
+    println(
+      "  image \{layer.index}  \{role}  \{layer.width}x\{layer.height}\{label}",
+    )
+  }
   if meta.color_planes == 1 {
     println("display (0, 0) -> sensor (\{x}, \{y})  gray=\{value}")
     return
   }
-  if meta.samples_per_pixel > 3 ||
-    (meta.bayer != NoCFA && meta.samples_per_pixel > 1) {
+  if meta.samples_per_pixel > 1 &&
+    (meta.bayer != NoCFA || meta.samples_per_pixel != 3) {
     let readings = Array::makei(meta.samples_per_pixel, c => {
       photo.data[(y * meta.width + x) * meta.samples_per_pixel + c]
     })
