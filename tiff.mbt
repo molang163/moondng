@@ -72,6 +72,8 @@ priv struct Ifd {
   big : Bool
   base : Int32
   offset : Int32
+  // Original file position, preserved when a large IFD is relocated.
+  position : Int64
   end : Int32
   entries : Map[Int32, Int32]
   next : Int32
@@ -116,6 +118,7 @@ fn Tiff::directory(
     big,
     base,
     offset,
+    position: offset.to_int64(),
     end: link + tail,
     entries,
     next: self.index(link, big),

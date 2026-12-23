@@ -3,6 +3,7 @@ import {
   "moonbitlang/core/buffer",
   "moonbitlang/core/compress/zlib",
   "moonbitlang/core/math",
+  "moonbitlang/core/double",
   "suica/jxl",
   "suica/jxl/bitstream",
   "suica/jxl/color",

@@ -490,7 +490,13 @@ fn parse_dng(
 ) -> Parsed raise DngError {
   let other = []
   let (root, raw, tables) = raw_ifds(data, other~)
-  let parsed = parse_ifds(root, raw, tables, extra=root.extra_profiles(tables))
+  let parsed = parse_ifds(
+    root,
+    raw,
+    tables,
+    extra=root.extra_profiles(tables),
+    other~,
+  )
   if decode_masks {
     {
       ..parsed,
@@ -506,11 +512,11 @@ fn parse_ifds(
   root : Ifd,
   raw : Ifd,
   tables : Array[(Int32, Int32)],
-  source_offset? : Int64,
+  other~ : Array[Ifd] = [],
   extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
 ) -> Parsed raise DngError {
-  let position = source_offset.unwrap_or(raw.offset.to_int64())
+  let position = raw.position
   let fits = position <= 0x7fffffffL
   let width = raw.scalar(256)
   let height = raw.scalar(257)
@@ -736,6 +742,7 @@ fn parse_ifds(
       })
     }
   }
+  let auxiliary = auxiliary_info(other, orientation)
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
@@ -831,6 +838,11 @@ fn parse_ifds(
     as_shot_icc: icc.shot.map(p => p.info),
     current_icc: icc.current.map(p => p.info),
     icc_warnings: icc.warnings,
+    auxiliary,
+    depth: root.depth_info(auxiliary),
+    proxy: root.proxy_info(
+      raw, default_crop_size, default_scale, best_quality_scale,
+    ),
   }
   guard meta.render_geometry(false) is Some(_) &&
     meta.render_geometry(true) is Some(_) else {

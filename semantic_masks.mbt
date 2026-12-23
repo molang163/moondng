@@ -106,19 +106,7 @@ fn Ifd::semantic_mask(
       raise Unsupported("invalid semantic mask Predictor")
     }
   }
-  let w = width.to_double()
-  let h = height.to_double()
-  let (top, left, full_width, full_height) = if self.entries.contains(52536) {
-    let area = self.numbers(52536, 4, [4])
-    // Ignore a rectangle that does not fit its declared canvas (p. 74).
-    if area[0] + h <= area[3] && area[1] + w <= area[2] {
-      (area[0], area[1], area[2], area[3])
-    } else {
-      (0.0, 0.0, w, h)
-    }
-  } else {
-    (0.0, 0.0, w, h)
-  }
+  let area = self.mask_area(width, height)
   // Random-access reads have already validated the original file's
   // ranges before compacting each directory into a separate allocation.
   let registered_preview = !reserved.is_empty()
@@ -176,10 +164,10 @@ fn Ifd::semantic_mask(
     active: parsed.meta.active,
     width,
     height,
-    top,
-    left,
-    full_width,
-    full_height,
+    top: area[0],
+    left: area[1],
+    full_width: area[2],
+    full_height: area[3],
     data,
     scale: if format == 3 {
       1.0

@@ -72,15 +72,15 @@ fn big_field_needed(
   tag : Int32,
   image : Bool,
   root : Bool,
-  mask : Bool,
+  auxiliary : Bool,
 ) -> Bool {
   match tag {
     273 | 279 | 324 | 325 | 330 | 513 | 514 => true
     50740 | 50828 => false
     50831 | 50832 | 50833 | 50834 | 50933 => root
-    52526 | 52536 => mask
+    347 | 34675 | 52526 | 52528 | 52536 => auxiliary
     _ =>
-      image &&
+      (image || auxiliary) &&
       (
         (tag >= 254 && tag <= 339) ||
         tag == 33421 ||
@@ -100,7 +100,6 @@ async fn BigSource::directory(
   pos : UInt64,
   root~ : Bool = false,
   best~ : Int32 = 0,
-  masks? : Array[Ifd],
   base~ : UInt64 = 0UL,
 ) -> (Ifd, Int32, UInt64) {
   guard pos >= 16 else { raise Invalid("IFD overlaps BigTIFF header") }
@@ -126,7 +125,9 @@ async fn BigSource::directory(
   let next = if big { file.uint64(dir.end - 8) } else { 0UL }
   self.reserved.push((pos, pos + prefix_size + length))
   let area = if big { dir.raw_area() } else { 0 }
-  let mask = masks is Some(_) && dir.scalar(254, default=0) == 65540
+  let auxiliary = big &&
+    area == 0 &&
+    image_role(dir.scalar(254, default=0)) is Some(_)
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
   for tag, at in dir.entries {
@@ -161,7 +162,7 @@ async fn BigSource::directory(
         tag,
         !big || root || area > best,
         root,
-        mask,
+        auxiliary,
       ) {
       if (root || !big) && profile_table_tags.contains(tag) {
         guard length <= self.profile_budget else {
@@ -181,10 +182,7 @@ async fn BigSource::directory(
     data: Bytes::from_array(bytes) + extra.to_bytes(),
     le: file.le,
   }
-  let dir = { ..dir, file: compact, }
-  if mask && masks is Some(out) {
-    out.push(dir)
-  }
+  let dir = { ..dir, file: compact, position: pos.reinterpret_as_int64(), }
   (dir, area, next)
 }
 
@@ -228,10 +226,7 @@ fn BigSource::blocks(
 }
 
 ///|
-async fn BigSource::scan(
-  self : BigSource,
-  masks? : Array[Ifd],
-) -> (Ifd, Ifd, Int64) {
+async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
   let (header, big) = tiff_header(self.read(0, 16))
   guard big else { raise Unsupported("random access requires BigTIFF") }
   let queue = [header.uint64(8)]
@@ -244,7 +239,6 @@ async fn BigSource::scan(
       queue[i],
       root=i == 0,
       best=area,
-      masks?,
     )
     if i == 0 {
       guard dir.entries.contains(50706) else {
@@ -254,8 +248,9 @@ async fn BigSource::scan(
     }
     if candidate > area {
       area = candidate
-      best = Some((dir, queue[i]))
+      best = Some(dir)
     } else if candidate == 0 {
+      other.push(dir)
       for (a, b) in [(273, 279), (324, 325), (513, 514)] {
         if dir.entries.contains(a) && dir.entries.contains(b) {
           let (offsets, counts) = self.blocks(
@@ -289,10 +284,10 @@ async fn BigSource::scan(
       queue.push(ptr)
     }
   }
-  guard root is Some(first) && best is Some((raw, position)) else {
+  guard root is Some(first) && best is Some(raw) else {
     raise Unsupported("no full-resolution CFA image or LinearRaw image")
   }
-  (first, raw, position.reinterpret_as_int64())
+  (first, raw)
 }
 
 ///|
@@ -417,10 +412,8 @@ async fn parse_big(
     profile_budget: 134217728UL,
     reserved: [],
   }
-  let masks = []
-  let (root, raw, source_offset) = source.scan(
-    masks?=if decode_masks { Some(masks) } else { None },
-  )
+  let other = []
+  let (root, raw) = source.scan(other)
   let extra = []
   for base in root.profile_offsets() {
     let (header, relative) = profile_header(source.read(base, 8), 0)
@@ -430,23 +423,16 @@ async fn parse_big(
   }
   source.reserved.sort_by_key(range => range.0)
   let (image, source_offsets) = source.load(raw)
-  let parsed = parse_ifds(
-    root,
-    image,
-    [],
-    extra~,
-    source_offset~,
-    source_offsets~,
-  )
-  if masks.is_empty() {
+  let parsed = parse_ifds(root, image, [], extra~, other~, source_offsets~)
+  if !decode_masks || other.is_empty() {
     return (parsed, image.file.data)
   }
   let names = parsed.mask_names()
   let loaded = []
   let offsets = Map([])
   if !names.is_empty() {
-    for dir in masks {
-      if names.contains(dir.text(52526)) {
+    for dir in other {
+      if dir.scalar(254, default=0) == 65540 && names.contains(dir.text(52526)) {
         let (mask, original) = source.load(dir, mask=true)
         offsets[loaded.length()] = original
         loaded.push(mask)

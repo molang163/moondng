@@ -27,6 +27,28 @@ pub suberror DngError {
 pub impl Show for DngError
 
 // Types and methods
+#derive(@debug.Debug, @json.ToJson)
+pub struct AuxiliaryInfo {
+  index : Int32
+  role : ImageRole
+  subfile_type : Int32
+  ifd_offset : Int64
+  width : Int32
+  height : Int32
+  samples_per_pixel : Int32
+  bits : Int32
+  sample_format : Int32
+  compression : Int32
+  photometric : Int32
+  orientation : Int32
+  preview : PreviewInfo?
+  enhance_params : String
+  semantic_name : String
+  semantic_instance_id : String
+  mask_sub_area : Array[Double]
+}
+pub fn AuxiliaryInfo::is_raw(Self) -> Bool
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Bayer {
   RGGB
@@ -93,6 +115,17 @@ pub(all) enum Demosaicer {
   AHD
 }
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct DepthInfo {
+  format : Int32
+  near : Double?
+  far : Double?
+  far_infinite : Bool
+  units : Int32
+  measure_type : Int32
+}
+pub fn DepthInfo::distance(Self, Double) -> Double?
+
 pub struct EditPreview {
   width : Int32
   height : Int32
@@ -139,6 +172,19 @@ pub struct Image {
 pub fn Image::png(Self) -> Bytes
 pub fn Image::ppm(Self) -> Bytes
 pub fn Image::preview_rgb8(Self) -> Bytes
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ImageRole {
+  Preview
+  Alternative
+  Transparency
+  ReducedTransparency
+  Depth
+  ReducedDepth
+  Enhanced
+  Semantic
+}
+pub impl @json.ToJson for ImageRole
 
 pub struct Layout {
   width : Int32
@@ -227,11 +273,15 @@ pub struct Metadata {
   as_shot_icc : IccInfo?
   current_icc : IccInfo?
   icc_warnings : Array[String]
+  auxiliary : Array[AuxiliaryInfo]
+  depth : DepthInfo?
+  proxy : ProxyInfo?
 }
 pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
 pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
 pub fn Metadata::display_size(Self, best_quality? : Bool, lens? : Bool, orientation? : Int32) -> (Int32, Int32)?
 pub fn Metadata::info_json(Self) -> @json.Json
+pub fn Metadata::preferred_preview(Self) -> Int32?
 
 pub struct Mosaic {
   width : Int32
@@ -252,6 +302,17 @@ pub struct OpcodeInfo {
 }
 
 #derive(@debug.Debug, @json.ToJson)
+pub struct PreviewInfo {
+  application : String
+  version : String
+  settings : String
+  digest : Array[Int32]
+  date_time : String
+  color_space : Int32
+  raw_to_preview_gain : Double
+}
+
+#derive(@debug.Debug, @json.ToJson)
 pub(all) struct Profile {
   illuminant : Int32
   illuminant_xy : Array[Double]
@@ -259,6 +320,13 @@ pub(all) struct Profile {
   calibration : Array[Double]
   forward : Array[Double]
   reduction : Array[Double]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct ProxyInfo {
+  default_final_size : Array[Double]
+  best_quality_final_size : Array[Double]
+  default_crop_size : Array[Double]
 }
 
 pub struct RawImage {
