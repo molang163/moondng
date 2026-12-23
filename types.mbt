@@ -68,10 +68,13 @@ pub struct Sof3Info {
 /// first_sof3 is present only for lossless JPEG. polynomial_count
 /// counts MapPolynomial operations in OpcodeList2.
 /// jxl_bits is the JPEG XL codestream precision, which can exceed bits.
+/// sample_format is TIFF SampleFormat (1 unsigned, 3 floating point).
 /// jxl_distance, jxl_effort and jxl_decode_speed are optional encoder hints.
 /// Missing distance does not establish whether compression was lossless.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
 /// whose single strip reports only the active columns.
+/// bad_pixel_marker is the full unsigned FixBadPixelsConstant value.
+/// The older bad_pixel_constant is absent when it would overflow Int32.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
 /// profile_gain_dims is [rows, columns, curve samples] for a usable 52525,
 /// or empty when absent or superseded by an unsupported 52544.
@@ -83,9 +86,17 @@ pub struct Metadata {
   width : Int32
   height : Int32
   little_endian : Bool
+  big_tiff : Bool
   ifd_offset : Int32
+  // Set only when the file position does not fit in ifd_offset (-1).
+  ifd_offset64 : Int64?
   bits : Int32
+  sample_format : Int32
   compression : Int32
+  predictor : Int32
+  planar_configuration : Int32
+  sub_tile_rows : Int32
+  sub_tile_cols : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32
   first_sof3 : Sof3Info?
@@ -103,6 +114,7 @@ pub struct Metadata {
   hue_sat_maps : Int32
   profile_gain_dims : Array[Int32]
   bad_pixel_constant : Int32?
+  bad_pixel_marker : UInt32?
   bad_point_count : Int32
   bad_rect_count : Int32
   polynomial_count : Int32
@@ -124,12 +136,35 @@ pub struct Metadata {
 }
 
 ///|
+/// Metadata for CLI and browser clients. Keep one JSON number per field
+/// even when the original MoonBit field is too narrow for its value.
+pub fn Metadata::info_json(self : Metadata) -> Json {
+  let json = ToJson::to_json(self)
+  if json is Object(fields) {
+    fields.remove("ifd_offset64")
+    if self.ifd_offset64 is Some(pos) {
+      fields["ifd_offset"] = Json::number(pos.to_double(), repr=pos.to_string())
+    }
+    fields.remove("bad_pixel_marker")
+    if self.bad_pixel_marker is Some(value) {
+      fields["bad_pixel_constant"] = Json::number(value.to_double())
+    }
+  }
+  json
+}
+
+///|
 priv struct Storage {
   tiled : Bool
   width : Int32
   height : Int32
   across : Int32
+  blocks_per_plane : Int32
+  block_planes : Int32
   offsets : Array[Int32]
+  // Only random access relocates blocks. JPEG padding is determined
+  // by their original file positions, never by the compact buffer.
+  source_offsets : Array[UInt64]
   counts : Array[Int32]
   recovered_strip_size : Bool
 }

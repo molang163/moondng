@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 import imagecodecs
 import numpy as np
@@ -486,6 +487,44 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("status")).to_contain_text("JPEG XL")
     expect(control("raw")).to_be_disabled()
     expect(control("welcome")).to_be_visible()
+    # A failed load must clear both the exporter and the interpretation of
+    # the next file. Exercise values that cannot be stored in a uint16.
+    for dtype, value, label in [("<u4", 4294967295, "uint32"), ("<f4", -0.125, "float32")]:
+        block = zlib.compress(np.full((128, 128), value, dtype=dtype).tobytes())
+        path = folder / f"{label}.dng"
+        path.write_bytes(fixture(width=128, height=128, compression=8, bits=32,
+                                 sample_format=3 if label == "float32" else 1, samples=block))
+        control("file").set_input_files(path)
+        ready()
+        pick(f"原值 {value}")
+        control("infoTab").click()
+        expect(control("rawType")).to_have_text(label)
+        expect(control("codec")).to_have_text("Deflate · 预测器 1")
+        export("raw", path)
+        fit()
+    damaged = folder / "checksum.dng"
+    damaged.write_bytes(fixture(width=128, height=128, compression=8, bits=32, sample_format=3,
+                                samples=block[:-1] + bytes([block[-1] ^ 1])))
+    control("file").set_input_files(damaged)
+    expect(control("status")).to_contain_text("Deflate")
+    expect(control("png")).to_be_disabled()
+    expect(control("raw")).to_be_disabled()
+    expect(control("welcome")).to_be_visible()
+    if "fp24-deflate" in files:
+        path = files["fp24-deflate"]
+        control("file").set_input_files(path)
+        ready()
+        expect(control("size")).to_have_text("5796 × 3870")
+        control("infoTab").click()
+        expect(control("depth")).to_have_text("24 位浮点 · 小端")
+        expect(control("codec")).to_have_text("Deflate · 预测器 34894")
+        expect(control("rawType")).to_have_text("float32")
+        export("raw", path)
+        control("editTab").click()
+        export("png", path)
+        fit()
+        control("home").click()
+        expect(control("welcome")).to_be_visible()
     with page.expect_file_chooser() as chooser:
         control("choose").click()
     chooser.value.set_files(files["5098"])
@@ -496,6 +535,7 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("profileGainRow")).to_be_hidden()
     expect(control("highlights")).to_be_visible()
     expect(control("rawLabel")).to_have_text("导出传感器 RAW")
+    expect(control("rawType")).to_have_text("uint16")
     fit()
 
     # Sample patch 22 of a real gray chart. The first (white) patch has
@@ -593,6 +633,7 @@ def exercise(page, cli, files, folder, *, full=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
+    parser.add_argument("--storage-cache", type=Path, help="also export the HDRMerge FP24 Deflate sample in Chromium")
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium",
                         help="full Chromium suite or a shorter file and export test on other engines")
@@ -603,6 +644,10 @@ def main():
         ids += ("3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
+    if args.engine == "chromium" and args.storage_cache:
+        from verify_storage import SAMPLES
+        sample = next(s for s in SAMPLES if s["id"] == "fp24-deflate")
+        files[sample["id"]] = sample_file(sample, args.storage_cache, False).resolve()
     build = [sys.executable, ROOT / "tools/build_demo.py"]
     subprocess.run(build, check=True)
     full = args.engine == "chromium"
@@ -612,7 +657,8 @@ def main():
         subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
         executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
-        flags = ["--disable-gpu", "--disable-gpu-compositing", "--ozone-platform=headless"] if full else []
+        flags = ["--disable-gpu", "--disable-gpu-compositing", "--disable-gpu-rasterization",
+                 "--disable-webgl", "--disable-vulkan", "--ozone-platform=headless"] if full else []
         browser = getattr(p, args.engine).launch(executable_path=executable, args=flags)
         context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
         page = context.new_page()

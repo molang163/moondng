@@ -59,7 +59,7 @@
           <button id="choose" class="primary"><svg><use href="#i-folder"/></svg>选择本地文件</button>
           <button id="try" hidden><svg><use href="#i-eye"/></svg><span>显影雪山样片</span></button>
         </div>
-        <span class="formats">Bayer 与 LinearRaw　·　8–16 位　·　未压缩 / JPEG</span>
+        <span class="formats">Bayer 与 LinearRaw　·　8–32 位整数 / 16、24、32 位浮点</span>
       </div>
       <span class="byline">LG H815　 /　 10 bit　 /　 raw.pixls.us #1043 · CC0</span>
     </div>
@@ -191,7 +191,7 @@
             <dt>亮度补偿表</dt><dd id="profileGainGrid"></dd><dt>解码耗时</dt><dd id="decodeTime"></dd>
           </dl>
           <button id="raw" disabled><svg><use href="#i-download"/></svg><span id="rawLabel">导出传感器 RAW</span></button>
-          <p>导出未裁剪的整幅数据，按行写成小端 uint16，无文件头，不减黑电平，不查线性化表。<span id="rawHint"></span></p>
+          <p>导出未裁剪的整幅数据，按行写成小端 <span id="rawType">uint16</span>，无文件头，不减黑电平，不查线性化表。<span id="rawHint"></span></p>
         </section>
       </div>
     </aside>
@@ -201,7 +201,9 @@
   <dialog id="licenses">
     <form method="dialog"><button autofocus>关闭</button></form>
     <h2>moondng · 离线暗房</h2>
-    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 中 8–16 位的 Bayer 和三通道整数 LinearRaw，含条带、分块、无损 JPEG SOF3 和 JPEG XL。8 位 LinearRaw 还支持有损 JPEG（34892，顺序式 SOF0 / SOF1）。暂不支持浮点 RAW、其他滤色阵列和部分校正指令。大图请预留足够内存。</p>
+    <p>纯 MoonBit 在本机用 Wasm-GC 解码。支持经典 TIFF 和 BigTIFF 中的 Bayer 和三通道 LinearRaw，含条带、分块和分平面存储。网页版单张上限 256 MiB，更大的 BigTIFF 可用命令行按需读取。</p>
+    <p>未压缩图像支持 8–32 位无符号整数和 16、24、32 位浮点。Deflate 支持浮点和 32 位整数。无损 JPEG SOF3 支持 8–16 位整数。8 位 LinearRaw 还支持有损 JPEG（34892，顺序式 SOF0 / SOF1）。暂不支持其他滤色阵列和部分校正指令。</p>
+    <p>JPEG XL 支持 8–16 位整数和部分 16 位浮点图像。遇到无法正确还原的单行 Gabor 滤镜、部分辅助帧或颜色配置时会提示具体原因。</p>
     <p>JPEG XL 使用纯 MoonBit 库 suica/jxl 0.1.1（MIT）。文件未写入距离参数时，信息页不标注有损或无损。有损压缩只能导出解码值。TIFF 位深与码流位深可能不同，导出时保留实际码值。</p>
     <p>点「对比」固定左侧画面，再换算法或调整参数。拖动分界线比较细节，滚轮缩放，放大后可拖动画面。切换方向会退出对比。指针显示校正前的码值，镜头变形校正后取绿色通道对应的最近点。有损 JPEG 显示和导出的是解码所得的 RGB，无法还原压缩前的数据。</p>
     <p>拖动时先显示近似小图，松手后按原分辨率重算。导出始终保存当前阶段全图，直方图按右侧当前画面的显示值统计。线性导出时，屏幕额外应用 sRGB 曲线，PNG 保留线性值。</p>

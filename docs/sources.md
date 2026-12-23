@@ -18,6 +18,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
   uses the PDF under Adobe's specification download heading. Page 21
   explicitly includes CFA (32803) for JPEG XL in this copy.
+- [TIFF 6.0 and BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html), [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) and DNG 1.7.1.0 pp. 16–22, 56 and 97 cover directory layouts, numeric samples, predictors and block order. For 24-bit floating-point byte order only, we also checked the Adobe DNG SDK reader (`dng_read_image.cpp`) against HDRMerge, LibRaw and tifffile. No SDK code is included.
 - [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes A, B,
   C, E, F and H, for the cosine transform, JPEG framing, Huffman tables,
   scans, sequential DCT decoding and lossless prediction. The [inverse
@@ -42,7 +43,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 - [MoonBit core](https://github.com/moonbitlang/core) is supplied by the toolchain
   under Apache-2.0 with its own [NOTICE](https://github.com/moonbitlang/core/blob/main/NOTICE).
   This includes the experimental `moonbitlang/core/compress/zlib` package used
-  for PNG. The HTML builder includes both projects' notices and the Apache
+  for PNG and Deflate DNG blocks. The HTML builder includes both projects' notices and the Apache
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
 
@@ -64,6 +65,8 @@ including all four [quality experiment](../tools/quality.py) inputs.
 No DNG files are tracked. The [ColorChecker layout](https://calibrite.com/wp-content/uploads/2023/08/ColorChecker-Passport-Photo-2-Guide_-EN_0123.pdf#page=2)
 identifies the photographed patches in #1376 and #4169. Their absolute
 reflectance and lighting are unknown.
+
+The [HDRMerge manifest](../tools/verify_storage.py) gives the six source URLs and SHA-256 values. [RawDB Canon EOS 5D Mark III](https://rawdb.dnglab.org/api/sets/Canon/EOS%205D%20Mark%20III) listed them as CC0 1.0 on 2026-12-23 UTC. Raw.pixls.us #4183, #884, #4178 and #883 have identical hashes to the 24-bit plain, 24-bit Deflate, 32-bit plain and 32-bit Deflate entries respectively. The BigTIFF rewrap uses LG #3864. The layout tests use #2649 and #1031. Half-precision JPEG XL tests use a re-encoded FP16 crop plus original synthetic data. The [LibRaw 0.22.3 source archive](https://www.libraw.org/data/LibRaw-0.22.3.tar.gz) is compiled only for testing and verified by SHA-256 in CI.
 
 The [JPEG XL manifest](../tools/verify_jxl.py) records URLs, checksums and sample-specific error bounds for five additional CC0 files, verified 2026-12-23 UTC. It includes [RawDB Samsung S24](https://rawdb.dnglab.org/api/sets/Samsung/S24), [RawDB Apple iPhone 15 Pro](https://rawdb.dnglab.org/api/sets/Apple/iPhone%2015%20Pro) and raw.pixls.us #7783 and #7023. Only #7023's enhanced IFD uses JPEG XL among the two full-resolution images tested there. The repacked crops come from #2649 and #1031. Artificial ramps, transfer tests and patches do not establish camera compatibility.
 

@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-**Develop Bayer and three-channel LinearRaw DNG photographs in pure MoonBit.** Use the library, CLI or an offline Wasm-GC darkroom. Read the original samples in lossless JPEG or uncompressed files, inspect the camera calibration, then export 8/16-bit PNG or PPM. The engine uses unsigned 16-bit sensor storage and double-precision image processing. It has no native codec dependency.
+**Develop Bayer and three-channel LinearRaw DNG photographs in pure MoonBit.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [JPEG XL main images](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图) and [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -70,7 +70,15 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 
 ## CLI and library
 
-`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian uint16 values, row by row, including masked margins. `raw … --linearized` applies just the DNG lookup table. Neither mode subtracts black or applies correction opcodes. Bayer stores a single value per site. RGB LinearRaw stores three interleaved values per pixel (R, G, B). The camera may already have interpolated or combined frames.
+`info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Bayer has one value per site. RGB LinearRaw always exports R, G, B per pixel, even for separate planes. The camera may already have interpolated or combined frames.
+
+| `info` on `main` | `raw` and browser export | Bytes per sample |
+| --- | --- | --- |
+| `sample_format=1`, `bits=8…16` | `uint16` as in 0.3.0 | 2 |
+| `sample_format=1`, `bits=17…32` | `uint32` | 4 |
+| `sample_format=3`, `bits=16, 24, 32` | IEEE `float32` | 4 |
+
+`raw … --linearized` applies only the DNG lookup table. A nonempty table produces `uint16`. With no table this is identical to `raw`. Both modes preserve black levels and omit correction opcodes.
 
 For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0–255) before the camera curves. Compression has already discarded information. `develop` applies required `OpcodeList2` curves after normalization and before white balance, even with `--lens off`.
 
@@ -108,7 +116,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 }
 ```
 
-`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. Use `raw.sample_at(x, y, plane=0)` for uncropped coordinates (`None` if out of range), or index `raw.samples` directly. Its type `@dng.Samples` stores 16-bit values in compact bytes on JS and aliases `FixedArray[UInt16]` elsewhere. `linearize` produces the active mosaic for Bayer only. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
+`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. On `main` use `raw.value_at(x, y, plane=0)` for uncropped coordinates (`None` outside the image) or `raw.data[i]` for a `Double`. The underlying `SampleData` variants are `U16`, `U32` and `F32`. The 0.3.0 accessors `raw.samples` and `raw.sample_at` still work for `U16`. Wider integers and floats return an empty legacy array and `None` to avoid narrowing. `linearize` produces the active mosaic for Bayer only. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
 
 ## Scope
 
@@ -120,17 +128,19 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | Planned | All remaining DNG 1.7.1.0 features, including non-2×2 CFA such as X-Trans, staggered layouts, monochrome, floating point, integers through 32 bits, Deflate, BigTIFF, separate planes, row and column black level deltas and the remaining opcodes. |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), then sensor layouts, opcodes, profiles, auxiliary images, metadata and version checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
 ### Additional support on main
 
-- `@dng.decode`, the CLI and the offline darkroom support [JPEG XL](jpeg_xl.mbt) in 8–16-bit integer Bayer and RGB LinearRaw strips and tiles. The pure MoonBit dependency [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) is used under MIT. [Source and notices](docs/sources.md#jpeg-xl). A first source build needs access to Mooncakes or a populated cache.
+- Classic TIFF and BigTIFF support both byte orders. For BigTIFF above 512 MiB the CLI uses random reads. `inspect_dng_at` and `decode_at` take an `Int64` size and an asynchronous `(offset, length)` reader. The cumulative read budget is 512 MiB and the browser file limit is 256 MiB. When the directory address exceeds signed 32 bits, `meta.ifd_offset` is −1 and `meta.ifd_offset64` contains the original address.
+- Uncompressed 8–32-bit unsigned or 16/24/32-bit floating-point data. Deflate supports 32-bit unsigned and floating samples, with predictors 1, 2, 3 and 34892–34895 as applicable. Interleaved and separate planes, strips, tiles and `SubTileBlockSize` are supported. The engine restores the block order before undoing whole-image row and column interleaving.
+- `@dng.decode`, the CLI and the offline darkroom support [JPEG XL](jpeg_xl.mbt) in 8–16-bit integer and selected binary16 Bayer and RGB LinearRaw strips and tiles. The pure MoonBit dependency [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) is used under MIT. [Source and notices](docs/sources.md#jpeg-xl). A first source build needs access to Mooncakes or a populated cache.
 - `raw` exports decoded codes before linearization. `info` reports TIFF `bits`, stream `jxl_bits` and any distance, effort or decode-speed tags. A missing distance leaves the compression mode unknown. Some cameras store narrower codes in a 16-bit stream. moondng checks the range without rescaling. This also rejects lossy highlights above the declared range.
-- Bare streams and containers can carry one complete still with low-frequency and patch references. Animation, extra channels, embedded previews, rotated streams, float samples and XYB requiring an ICC profile are rejected. Non-XYB ICC data keeps the stored codes. [Known limitations include entropy truncation with altered lengths and near-black PQ precision](docs/verification.md#jpeg-xl-主图).
-- `RowInterleaveFactor` and `ColumnInterleaveFactor` apply across strip and tile boundaries for every supported codec. Processing and exports see normal raster order.
-- DNG 1.7.1 pp. 18 and 21 describe baseline DCT and the 8-bit lossy JPEG case. The [sequential JPEG decoder](jpeg_dct.mbt) reads self-contained, three-component Huffman SOF0 or SOF1 blocks with integral sampling ratios. Progressive, arithmetic and blocks requiring external JPEG tables return an error.
+- Integer JPEG XL accepts one complete still in a bare stream or container, including low-frequency and patch references. Non-XYB ICC data keeps its codes. Animation, extra channels, embedded previews, rotated streams, XYB with ICC and single-row Gabor filtering across multiple samples are rejected. Half precision has [additional limits and test cases](docs/jpeg-xl-limits.md).
+- `info` reports `predictor`, `planar_configuration`, block dimensions, interleave factors and `big_tiff`. Uncompressed and Deflate predictor 1 use TIFF byte order for FP24, matching HDRMerge and the Adobe reader. Packed unsigned 24-bit codes use high bits first.
+- DNG 1.7.1 pp. 18 and 21 describe baseline DCT and the 8-bit lossy JPEG case. The [sequential JPEG decoder](jpeg_dct.mbt) reads self-contained single-plane or three-component Huffman SOF0 or SOF1 blocks with integral sampling ratios. Progressive, arithmetic and blocks requiring external JPEG tables return an error.
 
 ### What 0.3.0 reads today
 
@@ -146,6 +156,8 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 On `main`, two more files (#1033 and #1023) add **97,718,400 decoded RGB values**. The maximum absolute error was 0 against libjpeg-turbo at 8 bits and 0 against LibRaw 0.22.3 after applying the files’ curves in its 16-bit unpack domain. #7317 still fails explicitly because its 12-bit CFA uses DCT under compression 7.
 
 Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with `djxl`. All **221,817,600** Samsung values matched. The iPhone and Canon comparisons differed by at most one 16-bit code. [Measurements and synthetic cases](docs/verification.md#jpeg-xl-主图) · [Time and memory](docs/benchmarks.md#jpeg-xl-on-main-unreleased).
+
+Six CC0 [HDRMerge DNGs](docs/verification.md#浮点与分块存储) contain **140,304,000 floating-point samples**. The binary32 exports matched LibRaw 0.22.3 and tifffile/imagecodecs bit for bit. These are six encodings of one scene. The sparse 8.6 GB BigTIFF, separate planes and half-precision JPEG XL cases are repacked or synthetic tests.
 
 ## License
 

@@ -156,6 +156,18 @@ fn container_error(data : Bytes) -> DngError raise {
 }
 
 ///|
+test "a nonnegative signed NewSubfileType can identify an HDRMerge raw IFD" {
+  for be in [true, false] {
+    let data = container_fixture(be~, extra={ 254: (9, [0]) })
+    assert_eq(inspect_dng(data).ifd_offset, 192)
+    let invalid = container_fixture(be~, extra={ 254: (9, [-1]) })
+    assert_true(container_error(invalid) is Invalid(_))
+    let wrong = container_fixture(be~, extra={ 256: (9, [6]) })
+    assert_true(container_error(wrong) is Invalid(_))
+  }
+}
+
+///|
 test "compression error names the main CFA image before reading tiles or malformed crop" {
   let data = container_fixture(extra={
     259: (3, [32773]),
@@ -182,6 +194,8 @@ test "reject malformed directories, strips, levels and geometry" {
       { 273: (4, [-1, 640]) },
       { 273: (4, [663, 640]) },
       { 279: (3, [36, 23]) },
+      { 258: (3, [17]) }, // packed rows do not fit the old byte counts
+      { 339: (3, [3]) }, // default floating white is below these black levels
       { 278: (4, [0]) },
       { 322: (4, [2]) },
       { 259: (3, [7]), 279: (4, [0, 24]) },
@@ -202,9 +216,9 @@ test "reject unsupported image layouts and excessive dimensions" {
       { 256: (4, [100_001]) },
       { 256: (4, [100_000]), 257: (4, [100_000]) },
       { 258: (3, [7]) },
-      { 258: (3, [17]) },
+      { 258: (3, [33]) },
       { 266: (3, [2]) },
-      { 339: (3, [3]) },
+      { 339: (3, [2]) },
       { 50710: (1, [2, 1, 0]) },
       { 50711: (3, [2]) },
       { 33422: (1, [0, 0, 1, 2]) },
@@ -237,10 +251,26 @@ test "an in-file strip must not cover the preview or sensor directory" {
 }
 
 ///|
-test "nonstandard storage or pixel spacing cannot be treated as regular scan lines" {
-  for extra in [{ 50974: (4, [2, 2]) }, { 50718: (5, [2, 1, 1, 1]) }] {
-    assert_true(container_error(container_fixture(extra~)) is Unsupported(_))
+test "invalid sub-tile dimensions, planar tags and non-square pixel spacing" {
+  for
+    extra in [
+      { 50974: (3, [0, 1]) },
+      { 50974: (4, [3, 7]) },
+      { 50974: (3, [4, 2]) },
+      { 284: (3, [3]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
   }
+  let grouped = container_fixture(extra={ 50974: (4, [2, 2]) })
+  assert_eq(inspect_dng(grouped).sub_tile_cols, 2)
+  let old = container_fixture(root_extra={ 50707: (1, [1, 1, 0, 0]) }, extra={
+    50974: (4, [2, 2]),
+  })
+  assert_true(container_error(old) is Invalid(_))
+  assert_true(
+    container_error(container_fixture(extra={ 50718: (5, [2, 1, 1, 1]) }))
+    is Unsupported(_),
+  )
   let standard = container_fixture(extra={
     50974: (3, [1, 1]),
     50975: (4, [1]),

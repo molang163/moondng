@@ -46,9 +46,20 @@ fn DctFrame::open(
   count : Int32,
   width : Int32,
   height : Int32,
+  planes~ : Int32 = 3,
+  sector? : Int32,
 ) -> (DctFrame, Array[DctPart]) raise DngError {
   let frame : DctFrame = {
-    reader: JpegReader::open(data, offset, count, width, height, 8, planes=3),
+    reader: JpegReader::open(
+      data,
+      offset,
+      count,
+      width,
+      height,
+      8,
+      planes~,
+      sector?,
+    ),
     width,
     height,
     ac: FixedArray::make(4, None),
@@ -62,7 +73,7 @@ fn DctFrame::open(
   }
   let scan = frame.scan()
   // Each block needs at least a DC category and an AC symbol. Check
-  // all three components before allocating even for separate scans.
+  // all components before allocating even for separate scans.
   let mut blocks = 0
   for p in frame.planes {
     blocks += (p.width + 7) / 8 * ((p.height + 7) / 8)
@@ -79,8 +90,9 @@ fn DctFrame::header(
   p : BytesView,
   extended : Bool,
 ) -> Unit raise DngError {
-  guard self.planes.is_empty() && p.length() == 15 && p[5] == 3 else {
-    raise Invalid("expected one three-component JPEG frame")
+  let n = self.reader.samples / (self.width * self.height)
+  guard self.planes.is_empty() && p.length() == 6 + 3 * n && p[5].to_int() == n else {
+    raise Invalid("JPEG components do not match TIFF block")
   }
   guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
   let height = (p[1].to_int() << 8) | p[2].to_int()
@@ -89,7 +101,7 @@ fn DctFrame::header(
     raise Invalid("lossy JPEG dimensions do not match strip or tile")
   }
   self.extended = extended
-  for i in 0..<3 {
+  for i in 0..<n {
     let at = 6 + 3 * i
     let id = p[at].to_int()
     guard !self.reader.ids.contains(id) else {
@@ -104,7 +116,7 @@ fn DctFrame::header(
     self.max_h = self.max_h.max(h)
     self.max_v = self.max_v.max(v)
   }
-  for i in 0..<3 {
+  for i in 0..<n {
     let at = 6 + 3 * i
     let h = p[at + 1].to_int() >> 4
     let v = p[at + 1].to_int() & 15
@@ -184,7 +196,7 @@ fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
   }
   let n = p[0].to_int()
   guard n > 0 &&
-    n <= 3 &&
+    n <= self.planes.length() &&
     p.length() == 4 + 2 * n &&
     p[1 + 2 * n:] == b"\x00\x3f\x00" else {
     raise Invalid("invalid sequential JPEG scan")
@@ -464,15 +476,34 @@ fn decode_dct(
   count : Int32,
   width : Int32,
   height : Int32,
+  planes~ : Int32 = 3,
+  sector? : Int32,
 ) -> Samples raise DngError {
-  let (frame, first) = DctFrame::open(data, offset, count, width, height)
+  let (frame, first) = DctFrame::open(
+    data,
+    offset,
+    count,
+    width,
+    height,
+    planes~,
+    sector?,
+  )
   for p in frame.planes {
     p.pixels = FixedArray::make(p.width * p.height, 0)
   }
   frame.decode_scan(first)
-  while frame.reader.scanned != 7 {
+  while frame.reader.scanned != (1 << planes) - 1 {
     frame.decode_scan(frame.scan())
   }
-  frame.reader.finish(offset, count, allow_zero=false)
+  frame.reader.finish(count, allow_zero=false)
+  if planes == 1 {
+    // A planar LinearRaw block carries one channel, with no YCbCr conversion.
+    let p = frame.planes[0].pixels
+    let out = make_samples(p.length())
+    for i in 0..<p.length() {
+      out[i] = p[i].to_uint16()
+    }
+    return out
+  }
   frame.rgb()
 }

@@ -8,6 +8,7 @@
 // The sequential DCT path uses the same reader with separate AC tables.
 priv struct JpegReader {
   data : BytesView
+  sector : Int32
   mut pos : Int32
   mut cache : Int32
   mut remaining : Int32
@@ -57,15 +58,16 @@ fn JpegReader::open(
   height : Int32,
   bits : Int32,
   planes~ : Int32 = 1,
+  sector? : Int32,
 ) -> JpegReader raise DngError {
   guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
     raise Invalid("JPEG segment outside file or too short")
   }
   let mut block = data[offset:offset + count]
+  let alignment = sector.unwrap_or(jpeg_alignment(offset, count))
   // Bound the header check to the last page. Zero padding need not be
   // aligned. The decoder still requires EOI immediately after the scan.
   if !block.has_suffix(b"\xff\xd9") {
-    let alignment = jpeg_alignment(offset, count)
     let mut zeros = true
     for pad in 1..<count.min(4096) {
       let end = count - pad
@@ -90,6 +92,7 @@ fn JpegReader::open(
   }
   {
     data: block,
+    sector: alignment,
     pos: 2,
     cache: 0,
     remaining: 0,
@@ -506,8 +509,18 @@ fn check_sof3(
   height : Int32,
   bits : Int32,
   planes~ : Int32 = 1,
+  sector? : Int32,
 ) -> Sof3Info raise DngError {
-  let jpeg = JpegReader::open(data, offset, count, width, height, bits, planes~)
+  let jpeg = JpegReader::open(
+    data,
+    offset,
+    count,
+    width,
+    height,
+    bits,
+    planes~,
+    sector?,
+  )
   let first = jpeg.lossless_scan()
   {
     precision: jpeg.precision,
@@ -527,22 +540,23 @@ fn decode_sof3(
   bits : Int32,
   legacy : Bool,
   planes~ : Int32 = 1,
+  sector? : Int32,
   rgb_overrange? : Ref[Int32],
 ) -> Samples raise DngError {
-  let jpeg = JpegReader::open(data, offset, count, width, height, bits, planes~)
+  let jpeg = JpegReader::open(
+    data,
+    offset,
+    count,
+    width,
+    height,
+    bits,
+    planes~,
+    sector?,
+  )
   let mut scan = jpeg.lossless_scan()
   let out = make_samples(jpeg.samples)
   while true {
-    jpeg.decode_scan(
-      scan,
-      out,
-      legacy,
-      if planes == 3 {
-        rgb_overrange
-      } else {
-        None
-      },
-    )
+    jpeg.decode_scan(scan, out, legacy, rgb_overrange)
     if jpeg.scanned == (1 << jpeg.ids.length()) - 1 {
       break
     }
@@ -555,24 +569,20 @@ fn decode_sof3(
     jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00") {
     jpeg.pos += 2
   }
-  jpeg.finish(offset, count)
+  jpeg.finish(count)
   out
 }
 
 ///|
 fn JpegReader::finish(
   jpeg : JpegReader,
-  offset : Int32,
   count : Int32,
   allow_zero~ : Bool = true,
 ) -> Unit raise DngError {
   // Arbitrary sector padding may itself contain FF D9. Trust the marker
   // reached by decoding, and recheck the gap against the original count.
   guard jpeg.marker(allow_zero~) == 0xd9 &&
-    (
-      jpeg.pos == jpeg.data.length() ||
-      count - jpeg.pos < jpeg_alignment(offset, count)
-    ) else {
+    (jpeg.pos == jpeg.data.length() || count - jpeg.pos < jpeg.sector) else {
     raise Invalid("expected JPEG EOI at end of strip or tile")
   }
 }

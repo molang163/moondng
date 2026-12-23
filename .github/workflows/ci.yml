@@ -85,7 +85,9 @@ jobs:
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
       - name: Exercise all three local HTML builds and downloads in offline Chrome
-        run: python3 tools/test_browser.py --cache ~/.cache/moondng --cli "$CLI"
+        run: |
+          python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
+          python3 tools/test_browser.py --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
       - name: Measure neutral patches, clipped highlights and remosaicing quality
         run: |
           python3 tools/verify_chart.py --cache ~/.cache/moondng --cli "$CLI"
@@ -96,6 +98,59 @@ jobs:
         run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --advanced
       - name: Independently check adaptive interpolation and its borders
         run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --ahd --sample 2671 --sample 7280
+
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: 1
+      OMP_NUM_THREADS: 1
+      CLI: _build/native/release/build/cmd/moondng/moondng.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: moon update && moon build --release --target all
+      - name: Build the independent LibRaw reference with Deflate enabled
+        run: |
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev pkg-config
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o raw.tar.gz https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+          echo '789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4  raw.tar.gz' | sha256sum -c -
+          tar xzf raw.tar.gz
+          cd LibRaw-0.22.3
+          ./configure --prefix="$PWD/local" --enable-zlib --disable-openmp --disable-examples --disable-jpeg --disable-lcms --disable-static
+          make -j2
+          make install
+          echo "PKG_CONFIG_PATH=$PWD/local/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/local/lib" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/python" -m pip install numpy Pillow tifffile imagecodecs
+          echo "$RUNNER_TEMP/check/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng-storage
+          key: dng-storage-${{ hashFiles('tools/verify_storage.py', 'tools/samples.tsv') }}
+          restore-keys: dng-storage-
+      - name: Compare all six HDRMerge mosaics, renders and four backends
+        run: |
+          cache=~/.cache/moondng-storage
+          python3 tools/verify_storage.py --cache "$cache" --fetch-only
+          python3 -u tools/verify_storage.py --cache "$cache" --cli "$CLI" --libraw
+          node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
+      - name: Check large offsets, predictors, planar channels and block order
+        run: |
+          cache=~/.cache/moondng-storage
+          out=$(mktemp -d)
+          python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2649 --sample 1031 --sample 3864
+          python3 tools/verify_bigtiff.py --cache "$cache" --cli "$CLI"
+          python3 tools/verify_bigtiff.py --cache "$cache" --cli moonrun _build/wasm/release/build/cmd/moondng/moondng.wasm
+          python3 tools/verify_layouts.py --cache "$cache" --cli "$CLI" --output "$out"
+          node tools/verify_backends.mjs --advanced "$out"/*.dng
 
   jxl:
     runs-on: ubuntu-latest
@@ -146,4 +201,6 @@ jobs:
           python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2649 --sample 1031
           python3 tools/verify_jxl_repack.py --cli "$CLI" --cache "$cache" --output "$out"
           python3 tools/verify_jxl_depth.py --cli "$CLI" --output "$out"
+          python3 tools/verify_storage.py --cache "$cache" --fetch-only --sample fp16-plain
+          python3 tools/verify_jxl_half.py --cache "$cache" --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng

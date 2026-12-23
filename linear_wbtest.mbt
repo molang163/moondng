@@ -94,7 +94,7 @@ test "LinearRaw preserves the sensor codes when applying a short LUT and rejects
 }
 
 ///|
-test "LinearRaw rejects mixed depths, planar formats, short strips and inconsistent per-channel levels" {
+test "LinearRaw rejects mixed depths, incomplete planar strips, short strips and inconsistent per-channel levels" {
   for
     extra in [
       { 258: (3, [16, 16, 12]) },

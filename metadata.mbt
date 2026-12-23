@@ -7,6 +7,9 @@ fn Ifd::version(
   self : Ifd,
   row_factor : Int32,
   column_factor : Int32,
+  subtiles : Bool,
+  compression : Int32,
+  sample_format : Int32,
 ) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
@@ -18,6 +21,20 @@ fn Ifd::version(
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  // The file version introduces these encodings (pp. 20–21). The separate
+  // minimum-reader recommendations on pp. 124–125 address writers. A lower
+  // backward version occurs even on otherwise valid JPEG XL camera files.
+  if v[1] < 4 && (sample_format == 3 || compression is (8 | 34892)) {
+    raise Invalid(
+      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
+    )
+  }
+  if v[1] < 7 && compression == 52546 {
+    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
+  }
+  if subtiles && minimum < [1, 2, 0, 0] {
+    raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
+  }
   if row_factor > 1 && minimum < [1, 2, 0, 0] {
     raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
   }
@@ -53,6 +70,7 @@ fn Ifd::levels(
   self : Ifd,
   bits : Int32,
   planes : Int32,
+  sample_format : Int32,
 ) -> (Array[Double], Array[Double]) raise DngError {
   if self.entries.contains(50715) || self.entries.contains(50716) {
     raise Unsupported("per-column or per-row black level deltas")
@@ -74,15 +92,17 @@ fn Ifd::levels(
     [3, 4, 5],
     default=Array::make(rows * cols * planes, 0.0),
   )
+  let max_code = (0xffff_ffffU >> (32 - bits)).to_double()
   let white = self.numbers(
     50717,
     planes,
     [3, 4],
-    default=Array::make(planes, ((1 << bits) - 1).to_double()),
+    default=Array::make(planes, if sample_format == 3 { 1.0 } else { max_code }),
   )
   for i, v in base {
-    guard white[i % planes] <= 65535.0 && v < white[i % planes] else {
-      raise Invalid("expected 0 <= BlackLevel < WhiteLevel <= 65535")
+    let w = white[i % planes]
+    guard v < w && (sample_format == 3 || w <= max_code.max(65535.0)) else {
+      raise Invalid("invalid WhiteLevel or BlackLevel")
     }
   }
   let black = Array::makei(4 * planes, i => {
@@ -220,7 +240,7 @@ fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
   guard self.entries.get(50712) is Some(at) else { return [] }
   // Some phones explicitly store an empty SHORT table. Keep count checks
   // strict for all other fields, invalid types and nonempty tables.
-  if self.file.short(at + 2) == 3 && self.file.word(at + 4) == 0 {
+  if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
     return []
   }
   let (_, n, pos) = self.field(50712, [3])
@@ -239,13 +259,38 @@ fn Storage::stored_rows(
   if self.tiled {
     self.height
   } else {
-    self.height.min(image_height - i * self.height)
+    self.height.min(image_height - i % self.blocks_per_plane * self.height)
   }
 }
 
 ///|
 fn Storage::row_bytes(self : Storage, bits : Int32, planes : Int32) -> Int32 {
   (self.width * planes * bits + 7) / 8
+}
+
+///|
+fn Storage::sector(self : Storage, i : Int32) -> Int32 {
+  let pos = if self.source_offsets.is_empty() {
+    self.offsets[i]
+  } else {
+    (self.source_offsets[i] % 4096UL).to_int()
+  }
+  jpeg_alignment(pos, self.counts[i])
+}
+
+///|
+fn short_active_strip(
+  width : Int32,
+  height : Int32,
+  active : Rect,
+  declared : UInt64,
+  to_eof : UInt64,
+) -> Bool {
+  active.x == 0 &&
+  active.width < width &&
+  active.height == height &&
+  declared == (2 * active.width * height).to_uint64() &&
+  to_eof == (2 * width * height).to_uint64()
 }
 
 ///|
@@ -257,11 +302,12 @@ fn Ifd::layout(
   compression : Int32,
   active : Rect,
   tables : Array[(Int32, Int32)],
-  planes : Int32,
+  samples_per_pixel : Int32,
+  planar : Bool,
+  sample_format : Int32,
+  source_offsets : Array[UInt64],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
-  if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
-    raise Unsupported("non-unit SubTileBlockSize")
-  }
+  let planes = if planar { 1 } else { samples_per_pixel }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -284,7 +330,12 @@ fn Ifd::layout(
   }
   // The number of blocks cannot exceed the validated sensor sample count.
   let across = 1 + (width - 1) / w
-  let n = across * (1 + (height - 1) / h)
+  let blocks_per_plane = across * (1 + (height - 1) / h)
+  let n = if planar {
+    blocks_per_plane * samples_per_pixel
+  } else {
+    blocks_per_plane
+  }
   guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
   let offsets = self.ints(if tiled { 324 } else { 273 }, n)
   let counts = self.ints(if tiled { 325 } else { 279 }, n)
@@ -296,11 +347,13 @@ fn Ifd::layout(
     n == 1 &&
     compression == 1 &&
     bits == 16 &&
-    active.x == 0 &&
-    active.width < width &&
-    active.height == height &&
-    counts[0] == 2 * active.width * height &&
-    offsets[0] == self.file.data.length() - 2 * width * height
+    short_active_strip(
+      width,
+      height,
+      active,
+      counts[0].to_uint64(),
+      (self.file.data.length() - offsets[0]).to_uint64(),
+    )
   if recovered_strip_size {
     counts[0] = 2 * width * height
   }
@@ -309,7 +362,10 @@ fn Ifd::layout(
     width: w,
     height: h,
     across,
+    blocks_per_plane,
+    block_planes: planes,
     offsets,
+    source_offsets,
     counts,
     recovered_strip_size,
   }
@@ -348,6 +404,8 @@ fn Ifd::layout(
         (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
+    } else if compression == 8 {
+      check_deflate(self.file.data[offset:offset + count])
     } else if compression == 52546 {
       let depth = check_jxl(
         self.file.data[offset:end],
@@ -355,7 +413,12 @@ fn Ifd::layout(
         layout.stored_rows(i, height),
         bits,
         planes,
-      )
+        sample_format~,
+      ) catch {
+        Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
+        Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
+        e => raise e
+      }
       if jxl_bits is Some(previous) && previous != depth {
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
@@ -368,6 +431,8 @@ fn Ifd::layout(
           count,
           w,
           layout.stored_rows(i, height),
+          planes~,
+          sector=layout.sector(i),
         ),
       )
     } else {
@@ -381,6 +446,7 @@ fn Ifd::layout(
         layout.stored_rows(i, height),
         bits,
         planes~,
+        sector=layout.sector(i),
       )
       if i == 0 {
         first = Some(header)
@@ -393,6 +459,19 @@ fn Ifd::layout(
 ///|
 fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let (root, raw, tables) = raw_ifds(data)
+  parse_ifds(root, raw, tables)
+}
+
+///|
+fn parse_ifds(
+  root : Ifd,
+  raw : Ifd,
+  tables : Array[(Int32, Int32)],
+  source_offset? : Int64,
+  source_offsets~ : Array[UInt64] = [],
+) -> Parsed raise DngError {
+  let position = source_offset.unwrap_or(raw.offset.to_int64())
+  let fits = position <= 0x7fffffffL
   let width = raw.scalar(256)
   let height = raw.scalar(257)
   let linear = raw.scalar(262) == 34892
@@ -400,6 +479,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let compression = raw.scalar(259, default=1)
   guard compression == 1 ||
     compression == 7 ||
+    compression == 8 ||
     compression == 52546 ||
     (compression == 34892 && linear) else {
     let kind = if linear { "LinearRaw" } else { "CFA" }
@@ -408,9 +488,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     )
   }
   guard raw.scalar(277, default=1) == planes else {
-    raise Unsupported(
-      "expected one Bayer or three interleaved LinearRaw samples",
-    )
+    raise Unsupported("expected one Bayer or three LinearRaw samples")
   }
   let depths = raw.ints(258, planes)
   let bits = depths[0]
@@ -420,17 +498,65 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   guard compression != 34892 || bits == 8 else {
     raise Unsupported("lossy JPEG requires 8-bit LinearRaw")
   }
-  guard bits >= 8 && bits <= 16 else {
-    raise Unsupported("BitsPerSample \{bits}, expected 8 to 16")
+  let formats = if raw.entries.contains(339) {
+    raw.ints(339, planes)
+  } else {
+    Array::make(planes, 1)
   }
-  guard !raw.entries.contains(339) ||
-    raw.ints(339, planes).all(kind => kind == 1) else {
-    raise Unsupported("expected unsigned integer samples")
+  let sample_format = formats[0]
+  guard formats.all(v => v == sample_format) else {
+    raise Unsupported("mixed SampleFormat values")
   }
-  guard raw.scalar(266, default=1) == 1 &&
-    raw.scalar(317, default=1) == 1 &&
-    raw.scalar(284, default=1) == 1 else {
-    raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
+  match sample_format {
+    1 => {
+      guard bits >= 8 && bits <= 32 else {
+        raise Unsupported("BitsPerSample \{bits}, expected 8 to 32")
+      }
+      guard compression != 8 || bits == 32 else {
+        raise Unsupported("Deflate integer RAW requires 32-bit samples")
+      }
+      guard bits <= 16 || compression == 1 || compression == 8 else {
+        raise Unsupported("JPEG integer samples must fit in 16 bits")
+      }
+    }
+    3 => {
+      guard bits == 16 || bits == 24 || bits == 32 else {
+        raise Unsupported("floating-point samples require 16, 24 or 32 bits")
+      }
+      guard compression == 1 ||
+        compression == 8 ||
+        (compression == 52546 && bits == 16) else {
+        raise Unsupported("floating-point compression \{compression}")
+      }
+    }
+    _ => raise Unsupported("SampleFormat \{sample_format}")
+  }
+  guard raw.scalar(266, default=1) == 1 else {
+    raise Unsupported("non-default FillOrder")
+  }
+  let planar_configuration = raw.scalar(284, default=1)
+  guard planar_configuration is (1 | 2) else {
+    raise Invalid("invalid PlanarConfiguration")
+  }
+  let sub_tile = if raw.entries.contains(50974) {
+    raw.ints(50974, 2)
+  } else {
+    [1, 1]
+  }
+  let sub_tile_rows = sub_tile[0]
+  let sub_tile_cols = sub_tile[1]
+  guard sub_tile_rows > 0 && sub_tile_cols > 0 else {
+    raise Invalid("zero SubTileBlockSize")
+  }
+  let predictor = raw.scalar(317, default=1)
+  if predictor != 1 {
+    guard compression == 8 else { raise Invalid("Predictor requires Deflate") }
+    guard (sample_format == 1 && predictor is (2 | 34892 | 34893)) ||
+      (sample_format == 3 && predictor is (3 | 34894 | 34895)) else {
+      raise Unsupported(
+        "Predictor \{predictor} with SampleFormat \{sample_format}",
+      )
+    }
   }
   let row_interleave_factor = raw.scalar(50975, default=1)
   let column_interleave_factor = raw.scalar(52547, default=1)
@@ -441,7 +567,11 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raise Invalid("ColumnInterleaveFactor outside image width")
   }
   let (version, legacy) = root.version(
-    row_interleave_factor, column_interleave_factor,
+    row_interleave_factor,
+    column_interleave_factor,
+    sub_tile_rows > 1 || sub_tile_cols > 1,
+    compression,
+    sample_format,
   )
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
@@ -452,9 +582,12 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raise Invalid("invalid Orientation")
   }
   let bayer : Bayer = if linear { NoCFA } else { raw.bayer() }
-  let (black, white_levels) = raw.levels(bits, planes)
+  let (black, white_levels) = raw.levels(bits, planes, sample_format)
   let (active, crop) = raw.geometry(width, height)
   let table = raw.linearization()
+  guard sample_format != 3 || table.length() == 0 else {
+    raise Unsupported("LinearizationTable requires integer indices")
+  }
   let lens = raw.lens(active, width, height, planes~)
   let hue_sat = root.hue_sat_maps()
   // DNG 1.7.1 p. 88. Version 2 supersedes the v1 map. Prefer v1 in
@@ -467,8 +600,20 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     root.profile_gain_table(active)
   }
   let (layout, first_sof3, jxl_bits) = raw.layout(
-    width, height, bits, compression, active, tables, planes,
+    width,
+    height,
+    bits,
+    compression,
+    active,
+    tables,
+    planes,
+    planar_configuration == 2,
+    sample_format,
+    source_offsets,
   )
+  guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
+    raise Invalid("SubTileBlockSize exceeds block dimensions")
+  }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
   if table.length() == 0 &&
@@ -500,9 +645,24 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     width,
     height,
     little_endian: raw.file.le,
-    ifd_offset: raw.offset,
+    big_tiff: raw.big,
+    ifd_offset: if fits {
+      position.to_int()
+    } else {
+      -1
+    },
+    ifd_offset64: if fits {
+      None
+    } else {
+      Some(position)
+    },
     bits,
+    sample_format,
     compression,
+    predictor,
+    planar_configuration,
+    sub_tile_rows,
+    sub_tile_cols,
     row_interleave_factor,
     column_interleave_factor,
     first_sof3,
@@ -522,7 +682,11 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
       Some(t) => [t.rows, t.cols, t.levels]
       None => []
     },
-    bad_pixel_constant: lens.bad.bind(b => b.marker),
+    bad_pixel_constant: match lens.bad.bind(b => b.marker) {
+      Some(code) if code <= 0x7fff_ffffU => Some(code.reinterpret_as_int())
+      _ => None
+    },
+    bad_pixel_marker: lens.bad.bind(b => b.marker),
     bad_point_count: lens.bad.map(b => b.point_count).unwrap_or(0),
     bad_rect_count: lens.bad.map(b => b.rect_count).unwrap_or(0),
     polynomial_count: lens.linear.filter(op => op is Curve(_)).length(),

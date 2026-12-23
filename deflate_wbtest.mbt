@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn zip_fixture(
+  bits : Int32,
+  format : Int32,
+  predictor : Int32,
+  data : Bytes,
+  be~ : Bool = false,
+) -> Bytes {
+  numeric_fixture(bits, format, data, be~, extra={
+    259: (3, [8]),
+    317: (3, [predictor]),
+  })
+}
+
+///|
+test "Deflate integer predictors reset each row and wrap modulo 2^32" {
+  let row = [0xffff_ffffU, 0U, 1U, 0x7fff_ffffU, 0x8000_0000U, 7U]
+  for
+    (predictor, deltas) in [
+      (1, row),
+      (2, [0xffff_ffffU, 1U, 1U, 0x7fff_fffeU, 1U, 0x8000_0007U]),
+      (34892, [0xffff_ffffU, 0U, 2U, 0x7fff_ffffU, 0x7fff_ffffU, 0x8000_0008U]),
+      (34893, [0xffff_ffffU, 0U, 1U, 0x7fff_ffffU, 0x8000_0001U, 7U]),
+    ] {
+    for be in [true, false] {
+      let p = @buffer.Buffer()
+      for _ in 0..<5 {
+        for v in deltas {
+          if be {
+            p.write_uint_be(v)
+          } else {
+            p.write_uint_le(v)
+          }
+        }
+      }
+      let raw = decode(
+        zip_fixture(32, 1, predictor, @zlib.compress(p.to_bytes()), be~),
+      )
+      assert_eq(raw.meta.predictor, predictor)
+      for i in 0..<30 {
+        assert_eq(raw.data[i], row[i % 6].to_double())
+      }
+    }
+  }
+}
+
+///|
+test "floating predictors undo byte-plane differences across a plane boundary" {
+  let row = [1.0, -0.5, 2.0, -1.0, 0.0, 0.25]
+  for be in [true, false] {
+    let plain = if be {
+      b"\x3c\x00\xb8\x00\x40\x00\xbc\x00\x00\x00\x34\x00"
+    } else {
+      b"\x00\x3c\x00\xb8\x00\x40\x00\xbc\x00\x00\x00\x34"
+    }
+    for
+      (predictor, deltas) in [
+        (1, plain),
+        (3, b"\x3c\x7c\x88\x7c\x44\x34\xcc\x00\x00\x00\x00\x00"),
+        (34894, b"\x3c\xb8\x04\x04\xc0\x78\x00\xcc\x00\x00\x00\x00"),
+        (34895, b"\x3c\xb8\x40\xbc\xc4\x7c\xc0\x44\x00\xcc\x00\x00"),
+      ] {
+      let p = @buffer.Buffer()
+      for _ in 0..<5 {
+        p.write_bytesview(deltas)
+      }
+      let raw = decode(
+        zip_fixture(16, 3, predictor, @zlib.compress(p.to_bytes()), be~),
+      )
+      for i in 0..<30 {
+        assert_eq(raw.data[i], row[i % 6])
+      }
+    }
+  }
+}
+
+///|
+test "Deflate rejects invalid combinations, bad checksums and the wrong decoded length" {
+  let data = @zlib.compress(Bytes::make(60, 0))
+  for
+    (bits, format, predictor) in [
+      (16, 1, 2),
+      (32, 1, 3),
+      (32, 3, 2),
+      (16, 3, 34892),
+      (32, 1, 34895),
+      (16, 3, 42),
+    ] {
+    assert_true(
+      container_error(zip_fixture(bits, format, predictor, data))
+      is Unsupported(_),
+    )
+  }
+  assert_true(
+    container_error(container_fixture(extra={ 317: (3, [2]) })) is Invalid(_),
+  )
+  let damaged = data.to_array()
+  damaged[damaged.length() - 1] = 0xff
+  let appended = data.to_array()
+  appended.push(0)
+  for
+    bad in [
+      b"\x78\x9c",
+      b"broken",
+      Bytes::from_array(damaged),
+      data[:data.length() - 1].to_owned(),
+      Bytes::from_array(appended),
+      @zlib.compress(Bytes::make(59, 0)),
+      @zlib.compress(Bytes::make(61, 0)),
+    ] {
+    let result = Ok(decode(zip_fixture(16, 3, 1, bad))) catch { e => Err(e) }
+    assert_true(result is Err(Invalid(_)))
+  }
+}

@@ -51,12 +51,9 @@ fn RawImage::recover_green(
   let p = plane.values
   let w = plane.width
   let meta = self.meta
-  let last = self.table.length() - 1
   let (rr, bb) = plane.green_ratios(gains, shot)
   fn clipped(i : Int32) -> Bool {
-    let v = self.samples[i]
-    let code = if last < 0 { v } else { self.table[v.to_int().min(last)] }
-    code.to_double() >= meta.white
+    self.linear_code(self.data[i]) >= meta.white
   }
   for y in 1..<(plane.height - 1) {
     let start = if plane.bayer.channel(1, y) == 1 { 1 } else { 2 }

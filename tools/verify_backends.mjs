@@ -90,20 +90,27 @@ for (const path of files) {
     compare(other.raw, expected.raw, "wasm sensor");
     compare(other.color, expected.color, "wasm RGB");
     const dng = read(path);
-    const rgb = JSON.parse(execFileSync(native[0], ["info", path])).samples_per_pixel === 3;
+    const info = JSON.parse(execFileSync(native[0], ["info", path]));
+    const rgb = info.samples_per_pixel === 3;
+    const size = info.sample_format === 3 || info.bits > 16 ? 4 : 2;
+    const sample = pos => info.sample_format === 3 ? expected.raw.readFloatLE(pos) :
+      size === 4 ? expected.raw.readUInt32LE(pos) : expected.raw.readUInt16LE(pos);
     for (const [name, engine] of Object.entries(engines)) {
       const meta = engine.load(dng);
       assert.equal(meta.samples_per_pixel, rgb ? 3 : 1);
-      assert.equal(meta.width * meta.height * meta.samples_per_pixel * 2, expected.raw.length);
+      for (const key of ["width", "height", "big_tiff", "bits", "sample_format", "compression",
+                         "predictor", "planar_configuration", "sub_tile_rows", "sub_tile_cols"])
+        assert.equal(meta[key], info[key], name + " " + key);
+      assert.equal(meta.width * meta.height * meta.samples_per_pixel * size, expected.raw.length);
       compare(engine.raw(), expected.raw, name + " sensor");
       const {width, height, pixels} = engine.render();
       const site = engine.probe(0, 0);
-      const offset = (site.y * meta.width + site.x) * 2 * meta.samples_per_pixel;
+      const offset = (site.y * meta.width + site.x) * size * meta.samples_per_pixel;
       if (rgb) {
-        assert.deepEqual(site.rgb, [0, 2, 4].map(i => expected.raw.readUInt16LE(offset + i)));
+        assert.deepEqual(site.rgb, [0, 1, 2].map(i => sample(offset + i * size)));
         assert.equal(meta.bayer, "NoCFA");
       } else {
-        assert.equal(site.value, expected.raw.readUInt16LE(offset));
+        assert.equal(site.value, sample(offset));
         const phase = ((site.y - meta.active.y) & 1) * 2 + ((site.x - meta.active.x) & 1);
         assert.equal("RGB"[site.channel], meta.bayer[phase]);
       }

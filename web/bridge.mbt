@@ -76,7 +76,7 @@ pub fn load(input : FixedArray[Byte]) -> Bytes {
     e => return error_message(Show::to_string(e))
   }
   photo.val = Some(raw)
-  let info = ToJson::to_json(raw.meta)
+  let info = raw.meta.info_json()
   if info is Object(fields) {
     fields["sof3_overrange"] = ToJson::to_json(raw.sof3_overrange)
   }
@@ -265,12 +265,12 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
   }
   let channel = meta.bayer.channel(sx - meta.active.x, sy - meta.active.y)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
-  let codes : @dng.Samples = raw.samples
+  let codes = raw.data
   let site : Json = if meta.bayer == NoCFA {
-    let rgb = Array::makei(3, c => codes[i + c].to_int())
+    let rgb = Array::makei(3, c => codes[i + c])
     { "x": sx, "y": sy, "rgb": rgb }
   } else {
-    { "x": sx, "y": sy, "channel": channel, "value": codes[i].to_int() }
+    { "x": sx, "y": sy, "channel": channel, "value": codes[i] }
   }
   @utf8.encode(site.stringify())
 }

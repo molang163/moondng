@@ -81,6 +81,26 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
 
+## Numeric storage on main
+
+Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](../.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
+
+```sh
+cache=~/.cache/moondng
+python3 tools/verify_storage.py --cache "$cache" --fetch-only
+python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2649 --sample 1031 --sample 3864
+"$py" tools/verify_storage.py --cache "$cache" --cli "$cli" --libraw
+"$py" tools/verify_bigtiff.py --cache "$cache" --cli "$cli"
+"$py" tools/verify_bigtiff.py --cache "$cache" --cli moonrun _build/wasm/release/build/cmd/moondng/moondng.wasm
+out=$(mktemp -d)
+"$py" tools/verify_layouts.py --cache "$cache" --cli "$cli" --output "$out"
+"$py" tools/verify_jxl_half.py --cache "$cache" --cli "$cli" --output "$out"
+node tools/verify_backends.mjs --advanced "$out"/*.dng
+node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
+```
+
+The first command downloads six [CC0 inputs with pinned hashes](verify_storage.py). Restrict both fetch and verification with e.g. `--sample fp24-deflate`. After fetching the full camera cache, run `"$py" tools/test_browser.py --cache "$cache" --storage-cache "$cache" --cli "$cli"` to include FP24 exports and error recovery in offline Chromium. The output directory above contains only crops and generated test files. [Results](../docs/verification.md#浮点与分块存储) · [Remaining JPEG XL limitations](../docs/jpeg-xl-limits.md).
+
 ## JPEG XL on main
 
 Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](../.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
