@@ -91,7 +91,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--algorithm` | `bilinear` 双线性，默认值。`malvar` 采用 5 × 5 滤波。`ahd` 按局部纹理选方向 |
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
 | `--profile` | `auto` 在两套可用标定间插值。`single` 优先选择日光标定 |
-| `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 阶段尚未执行第三张指令表。`--hue-sat off` 关闭相机色相饱和度表 |
+| `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 沿用第三表裁边结果，跳过该表的通道校正。`--hue-sat off` 关闭相机色相饱和度表 |
 | `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
 | `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
 | `--exposure`、`--brightness`、`--saturation` | 曝光 −16 到 +16 EV，中间调 −1 到 +1，饱和度 0 到 2。默认分别为 0、0、1 |
@@ -133,12 +133,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 | 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
-| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)，后续覆盖校正指令、相机配置、附加图像、元数据和版本校验。 |
+| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)，后续覆盖相机配置、附加图像、元数据和版本校验。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
 ### 主分支新增能力
 
+- 按文件顺序处理[第 7 章的 14 种指令](docs/dng-coverage.md#7--opcode-processing--校正指令)，包括切向和鱼眼畸变、多次拜耳坏点修复、裁边、曲线和逐行逐列校正。`info` 和 `Metadata.opcode_lists` 列出默认及只执行必选指令时的选择。`RawImage::sensor_bounds` 返回裁边后保留的传感器区域。原始采样导出仍保留完整尺寸。
+- 富士 X100S #2644 默认启用第二表的可选暗角补偿，`--lens off` 与旧版关闭校正时一致。理光 GR II #1955 在第一表要求执行暗角补偿，关闭可选校正也会执行。
 - 单色 LinearRaw 直接保留亮度，成片三个通道相等。CFA 按文件里的滤色片排列还原，包括 X-Trans、布局 1–9 和 3–7 种不同滤色片。排列周期最大 64 × 64，每个感光点最多 16 路读数。LinearRaw 支持 1 或 3–16 个通道，具体还受压缩格式限制。中间图显示最多三个相机通道，成片用前向矩阵、降维矩阵或最小二乘法处理全部通道。
 - 黑电平周期表包含各路读数，最多 100 万项。行列差量参与扣黑和各通道可用范围计算。支持小数裁剪、非方形像素和最佳质量缩放，最后修正方向。[哪些用实拍验证，哪些用合成图验证](docs/verification.md#单色与非拜耳阵列)。
 
@@ -161,7 +163,7 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 
 见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
-三份单色原片和一份富士 X100S 的 X-Trans 原片新增 **84,943,104 个采样值**，与 LibRaw 逐值一致。错位排列和四色转换使用合成文件验证。
+三份单色原片和一份富士 X100S 的 X-Trans 原片新增 **84,943,104 个采样值**，与 LibRaw 逐值一致。错位排列和四色转换使用合成文件验证。理光 GR II 新增 **16,268,800 个采样值**，与 LibRaw 逐值一致。[校正指令对照](docs/verification.md#校正指令与坐标)分别说明了实拍和合成覆盖。
 
 `main` 新增 #1033 和 #1023 两份有损主图，合计 **97,718,400 个解码后的 RGB 值**。与 libjpeg-turbo 的 8 位结果相比，最大绝对差为 0。按文件里的曲线换算到 LibRaw 0.22.3 解包时使用的 16 位数值后，最大绝对差也为 0。#7317 在压缩值 7 下使用 12 位 CFA 的有损 DCT，仍明确拒绝。
 

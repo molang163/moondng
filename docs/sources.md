@@ -18,6 +18,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
   uses the PDF under Adobe's specification download heading. Page 21
   explicitly includes CFA (32803) for JPEG XL in this copy.
+- DNG 1.7.1.0 pp. 58–59 and 105–122 define the three opcode lists and their numeric domains. We used a local build of Adobe DNG SDK 1.7.1 `dng_validate` under the SDK license as an independent test tool for stage images and trim coordinates. Neither SDK sources nor binaries are distributed here. See [measurements](verification.md#校正指令与坐标).
 - [TIFF 6.0 and BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html), [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) and DNG 1.7.1.0 pp. 16–22, 56 and 97 cover directory layouts, numeric samples, predictors and block order. For 24-bit floating-point byte order only, we also checked the Adobe DNG SDK reader (`dng_read_image.cpp`) against HDRMerge, LibRaw and tifffile. No SDK code is included.
 - [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes A, B,
   C, E, F and H, for the cosine transform, JPEG framing, Huffman tables,

@@ -34,7 +34,7 @@ cache=~/.cache/moondng
 python3 tools/verify_raw.py --cache "$cache" --fetch-only
 ```
 
-For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 67 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
+For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 68 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
 
 ## Compare stored samples and lossy JPEG codes
 
@@ -81,6 +81,23 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 ```
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
+
+## Opcode lists on main
+
+Use the same virtual environment, cache and release builds. Keep the generated LinearRaw and Bayer fixtures in a new directory. The fixture scripts compare 16-bit CLI results with independent NumPy calculations. The Node script compares real outputs across four backends.
+
+```sh
+"$py" tools/verify_vignette.py --cache "$cache" --cli "$cli"
+"$py" tools/verify_render.py --cache "$cache" --cli "$cli" --advanced \
+  --sample 1955 --sample 4898 --sample 3009 --sample 5961
+fixtures=$(mktemp -d)
+"$py" tools/verify_opcodes.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_warp.py --cli "$cli" --output "$fixtures"
+node tools/verify_backends.mjs --advanced "$fixtures"/*.dng
+node tools/verify_backends.mjs --advanced "$cache/1955.dng" "$cache/2644.dng" "$cache/4898.dng" "$cache/5961.dng"
+```
+
+For the optional SDK comparison, use a separately licensed Adobe DNG SDK 1.7.1 `dng_validate -2 output-base input.dng`. Compare its stage 2 plane with the 16-bit `sensor` output. Crop the SDK image at (8, 8) to 3936 × 2608 for #1955 and at (20, 16) to 4896 × 3264 for #2644. [Reference domains and results](../docs/verification.md#校正指令与坐标).
 
 ## Sensor geometry, monochrome and X-Trans on main
 

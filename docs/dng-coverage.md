@@ -32,7 +32,7 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 | 13 | Byte-based input, Classic TIFF II/MM, IFD links, SubIFD trees, strips and tiles · 按内容读取，支持大小端、目录树、条带和分块 | **5** · Full TIFF/EP handling for DNG, including .TIF in the browser picker · 补齐 DNG 涉及的 TIFF/EP 规则和网页选取 .TIF |
 | 13–14 | Preserve masked borders on raw export, use the active area for rendering, repair selected defects · 原值保留遮光边，显影使用有效区，可修复部分坏点 | **5** · Mask rectangles and remaining defect cases · 遮光区域及其余坏点处理 |
 | 14 | Selected TIFF/EP and camera fields in IFD0 · 首目录中的部分相机信息 | **5** · Remaining TIFF/EP, Exif IFD, IPTC, XMP, private tags, private IFDs and MakerNote handling · 其余元数据及私有数据 |
-| 14–15 | Primary profile and selected opcodes · 主配置和部分指令 | **5** · Multiple embedded profiles and remaining operations · 多配置及其余指令 |
+| 14–15 | Primary profile and selected opcodes · 主配置和部分指令 | **main** · Chapter 7 operations · 第 7 章校正指令。**5** · Multiple embedded profiles · 多配置选择 |
 | 16 | — | **main** · Finite FP16/24/32 main samples · 主图有限浮点采样。**5** · Unassociated transparency and proxy dimensions · 非预乘透明度和代理图原始尺寸 |
 | 16–18 | Auxiliary IFDs are skipped during main-image selection · 选主图时跳过附加图像 | **5** · Depth maps, enhanced images, semantic masks, alignment and compositing · 深度图、增强图、语义蒙版及其对齐与合成 |
 | 18–19 | 32-bit offsets · 32 位偏移 | **main** · BigTIFF II/MM, 64-bit counts, offsets, types 16–18 and bounded [random reads](../random_access.mbt) · 大小端、64 位目录、计数、偏移和按需读取，累计 512 MiB 上限 |
@@ -113,7 +113,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 | 56 | `SubTileBlockSize` | **main** · Restore local blocks including partial edges before interleaving · 重排子块及边缘余块，再还原行列 |
 | 56 | `RowInterleaveFactor` | **main** · Restore rows across strips and tiles for 1, 7, 8, 34892 and 52546 · 全部已支持的压缩方式都按整图还原交错行 |
 | 56–57, 63 | `ProfileLookTableDims`, `ProfileLookTableData`, `ProfileLookTableEncoding` | **5** · Apply the profile look before the tone curve · 在色调曲线前应用风格表 |
-| 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**main** · Adds ID 8 in list 2 · 第二表新增多项式映射。**5** · Complete all lists, see chapter 7 · 补齐第 7 章指令 |
+| 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**main** · All three lists, see chapter 7 for placement and limits · 三张表的适用位置和限制见第 7 章 |
 | 62 | `DefaultUserCrop`, `DefaultBlackRender` | **5** · User crop and black rendering policy · 用户裁剪和黑色渲染策略 |
 | 63 | `BaselineExposureOffset` | **0.3.0** · Add the profile offset to the exposure baseline · 将配置偏移加入基准曝光 |
 | 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **5** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
@@ -158,28 +158,32 @@ All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0
 
 ## 7 · Opcode processing · 校正指令
 
-The three lists act on stored codes, linear reference values and demosaiced pixels respectively (pp. 58–59). **0.3.0** reads big-endian records in order, rejects unsupported required operations and may skip optional ones. **5** covers remaining placements and combinations, including the version, preview, per-operation clipping and skip rules on p. 105.
+The three lists act on stored codes, linear values and reconstructed channels, in order (pp. 58–59). **0.3.0** handled a subset. **main** reads the big-endian records and tracks both the default and required-only sequences. An unknown opcode or a minimum version above 1.7.1.0 is skipped if optional and rejected if required. Bit 1 permits omissions in a preview. The editor uses full-quality processing. Each operation clips its own result (p. 105). A malformed record boundary always fails.
 
-第 58–59 页规定三张指令表分别作用于原始码值、线性参考值和去马赛克后的像素。**0.3.0** 按大端读取，保留支持的操作顺序。无法执行的必选指令报错，可选指令可能跳过。**第五阶段**补齐其余适用位置和组合，包括第 105 页的版本、预览标志、逐条限幅和跳过规则。
+三张表分别处理存储码值、线性值和重建后的通道。**main** 按大端读表，分别记录默认和仅执行必选指令两条路径。未知指令或最低版本高于 1.7.1.0 时，可选的跳过，必选的报错。标志位 1 允许预览省略该项，暗房仍按完整质量计算。每条指令独立限幅，记录长度越界一律报错。`info` 的 `applied` 和 `required_only` 分别表示两条路径会执行的指令。
 
 | ID · PDF | Opcode / 指令 | Status and limits / 阶段与范围 |
 | --- | --- | --- |
-| 1 · 106–107 | `WarpRectilinear` | **0.3.0** · One radial warp in list 3, one or three curves · 第三表限一次纯径向变换。**5** · Tangential terms and remaining curves · 切向项和其余曲线 |
-| 2 · 108–109 | `WarpFisheye` | **5** · Fisheye correction · 鱼眼校正 |
-| 3 · 110 | `FixVignetteRadial` | **0.3.0** · Radial correction in list 3 · 第三表径向暗角校正 |
-| 4 · 111 | `FixBadPixelsConstant` | **0.3.0** · Bayer sentinel value in list 1 · 第一表按标记值修复拜耳坏点。**main** · Full unsigned LONG marker · 完整 32 位无符号标记 |
-| 5 · 112 | `FixBadPixelsList` | **0.3.0** · Bayer points and rectangles in list 1 · 第一表支持点和矩形。**5** · Multiple repairs across IDs 4 and 5 · 补齐两种指令的多次修复 |
-| 6 · 113 | `TrimBounds` | **5** · Trim image bounds · 裁边 |
-| 7 · 113 | `MapTable` | **5** · Table mapping · 指令查表 |
-| 8 · 114 | `MapPolynomial` | **main** · List 2, degrees 0–8, region, planes and pitches, in order with gain maps before white balance · 第二表支持 0–8 次多项式、区域、通道和步长，白平衡前与增益图按原序执行。**5** · Other placements / 其余位置 |
-| 9 · 115 | `GainMap` | **0.3.0** · Spatial gain in lists 2 and 3 · 第二、三表空间增益 |
-| 10 · 116 | `DeltaPerRow` | **5** · Per-row offset · 逐行偏移 |
-| 11 · 117 | `DeltaPerColumn` | **5** · Per-column offset · 逐列偏移 |
-| 12 · 118 | `ScalePerRow` | **5** · Per-row scale · 逐行缩放 |
-| 13 · 119 | `ScalePerColumn` | **5** · Per-column scale · 逐列缩放 |
-| 14 · 120–122 | `WarpRectilinear2` | **5** · After applying optional ID 14, skip ID 1 or 2 only if it immediately follows in the same list · 执行可选的扩展畸变校正后，只跳过同一张表中紧跟它的 1 或 2 号指令 |
+| 1 · 106–107 | `WarpRectilinear` | **main** · Radial and tangential terms, shared or per plane · 径向和切向，可共用或分通道 |
+| 2 · 108–109 | `WarpFisheye` | **main** · Angle polynomial, shared or per plane · 鱼眼角度多项式，可共用或分通道 |
+| 3 · 110 | `FixVignetteRadial` | **main** · All three lists · 三张表均可校正暗角 |
+| 4 · 111 | `FixBadPixelsConstant` | **main** · Bayer lists 1–2, unsigned LONG marker · 前两表的拜耳图，完整无符号标记 |
+| 5 · 112 | `FixBadPixelsList` | **main** · Bayer lists 1–2, points and rectangles, repeated repairs with ID 4 · 前两表的拜耳图，点、矩形及与 4 号组合的多次修复 |
+| 6 · 113 | `TrimBounds` | **main** · Each trim resets the origin for the next operation · 每次裁边后重设原点 |
+| 7 · 113 | `MapTable` | **main** · 1–65536 entries, extend short tables with the last entry · 短表延用最后一项 |
+| 8 · 114 | `MapPolynomial` | **main** · Degrees 0–8 · 0–8 次多项式 |
+| 9 · 115 | `GainMap` | **main** · Bilinear spatial gain · 双线性插值增益图 |
+| 10 · 116 | `DeltaPerRow` | **main** · Per-row offset · 逐行偏移 |
+| 11 · 117 | `DeltaPerColumn` | **main** · Per-column offset · 逐列偏移 |
+| 12 · 118 | `ScalePerRow` | **main** · Per-row scale · 逐行缩放 |
+| 13 · 119 | `ScalePerColumn` | **main** · Per-column scale · 逐列缩放 |
+| 14 · 120–122 | `WarpRectilinear2` | **main** · Radius and reciprocal model. After applying an optional ID 14, skip only an immediately following ID 1 or 2 in the same list · 自定半径和倒数模型。执行可选的 14 后，只跳过同表紧跟的 1 或 2 |
 
-[List handling / 指令表](../lens.mbt) · [Defects / 坏点](../bad_pixels.mbt) · [Warp / 畸变](../warp.mbt) · [Rendering checks / 显影验证](../tools/verify_render.py)
+IDs 7–13 honor the area, plane range and row/column pitches. IDs 4–5 require a Bayer mosaic, which is no longer present in list 3. Limits include 1024 records and 16 MiB per list, a one-million-site repair budget, 36 million channel samples in the warp row cache and 150 million in a full-frame buffer. A conservative derivative check with a 4096-interval budget can reject a valid but difficult warp. Unsupported required operations fail explicitly.
+
+7–13 号按区域、通道、行列步长执行。4、5 号只用于拜耳阵列，第三表的图像已经重建。每张表最多 1024 条、16 MiB，坏点展开预算 100 万个位置。畸变行缓存和整图缓存分别限制为 3600 万、1.5 亿个通道采样。畸变单调性检查最多处理 4096 个区间，可能保守拒绝难以证明的有效参数。无法执行的必选操作会报错。
+
+[Lists / 指令表](../opcodes.mbt) · [Planes / 整图运算](../opcode_plane.mbt) · [Point operations / 逐点运算](../lens.mbt) · [Defects / 坏点](../bad_pixels.mbt) · [Warp / 畸变](../warp.mbt) · [Evidence / 验证](verification.md#校正指令与坐标)
 
 ## Appendix A · Backward compatibility · 向后兼容
 
@@ -195,7 +199,7 @@ The numbers below follow Adobe's 20 compatibility notes. The version column conc
 | 4 · 124 | Non-default row interleaving, 1.2 · 非默认行交错 | **main** · Enforced for supported codecs / 适用于当前支持的压缩方式 |
 | 5 · 124 | Non-default preview color space, 1.2 · 非默认预览色域 | **5** |
 | 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | **5** |
-| 7 · 124 | Required opcodes set a version floor, starting at 1.3 · 按必选指令确定最低版本 | **0.3.0** · subset / 部分 · **5** · rest / 其余 |
+| 7 · 124 | Required opcodes set a version floor, starting at 1.3 · 按必选指令确定最低版本 | **main** · Opcode versions / 指令版本。**5** · File version cross-check / 文件声明核对 |
 | 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | **main** · Require `DNGVersion` ≥ 1.4. **5** · Backward-version diagnostics / 已核文件版本，待补向后兼容版本诊断 |
 | 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | **5** |
 | 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | **main** · Require `DNGVersion` ≥ 1.4. **5** · Backward-version diagnostics / 已核文件版本，待补向后兼容版本诊断 |
@@ -204,7 +208,7 @@ The numbers below follow Adobe's 20 compatibility notes. The version column conc
 | 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | **5** |
 | 14 · 125 | Optional semantic mask · 语义蒙版本身不提高最低版本 | **5** |
 | 15 · 125 | Optional spatial profile gain · 可选的局部增益表 | **0.3.0** · V1 / **5** · remaining cases / 其余 |
-| 16 · 125 | Required extended warp, 1.6 · 必选的第 14 号指令 | **5** |
+| 16 · 125 | Required extended warp, 1.6 · 必选的第 14 号指令 | **main** · Rendering / 显影。**5** · File version cross-check / 文件声明核对 |
 | 17 · 125 | Custom illuminant 255 in slot 1 or 2, 1.6. A third calibration alone does not raise the minimum · 前两组使用自定光源才触发此要求 | **5** |
 | 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | **main** · Read older declarations on real cameras. **5** · Report writer version mismatches / 兼容相机旧声明，待补版本诊断 |
 | 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | **main** · Enforced for supported codecs / 适用于当前支持的压缩方式 |

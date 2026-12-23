@@ -89,7 +89,7 @@ For lossy JPEG (`Compression=34892`), `raw` exports reconstructed RGB codes (0�
 | `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
 | `--profile` | `auto` interpolates two compatible calibrations, `single` prefers daylight |
-| `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. The `sensor` stage stops before OpcodeList3. `--hue-sat off` disables profile hue/saturation maps. |
+| `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. `sensor` shares the final trim but skips list 3 channel corrections. `--hue-sat off` disables profile hue/saturation maps. |
 | `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
 | `--highlights` | `on` estimates green in near-neutral clipped highlights in the final stage. Default `off`. |
 | `--exposure`, `--brightness`, `--saturation` | −16 to +16 EV, −1 to +1 midtones, 0 to 2 chroma. Defaults 0, 0, 1. |
@@ -131,12 +131,14 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), then opcodes, profiles, auxiliary images, metadata and version checks |
+| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), then profiles, auxiliary images, metadata and version checks |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
 ### Additional support on main
 
+- Process the [14 DNG opcodes](docs/dng-coverage.md#7--opcode-processing--校正指令) in file order. This includes tangential and fisheye warps, repeated Bayer repairs, trims, curves and per-row or per-column adjustments. `info` and `Metadata.opcode_lists` show the default and required-only choices. `RawImage::sensor_bounds` reports the surviving sensor region. RAW exports retain the original dimensions.
+- On #2644 (X100S), default rendering now corrects the optional list 2 vignetting. `--lens off` retains the previous result. #1955 (GR II) requires the correction in list 1 even with `--lens off`.
 - Monochrome LinearRaw preserves the same value in all three output channels. CFA uses the file’s filter pattern, including X-Trans, layouts 1–9 and 3–7 distinct filter colors. Limits are 64 × 64 sites per period and 16 readings per site. LinearRaw accepts 1 or 3–16 channels, subject to codec limits. The diagnostic RGB views show up to three camera channels. The final color transform uses all of them, with forward matrices, explicit reduction or least squares.
 - Black repeats can have up to 1,000,000 entries across all readings. Per-row and per-column deltas participate in both subtraction and the per-plane white range. Fractional crop, DefaultScale and optional BestQualityScale are applied before orientation. [Camera evidence and synthetic coverage](docs/verification.md#单色与非拜耳阵列).
 
@@ -159,7 +161,7 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 
 [Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 53 Bayer and seven RGB LinearRaw CC0 files, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
-Three monochrome files and one X100S X-Trans image add **84,943,104 stored samples**, all equal to LibRaw. Staggered grids and four-color transforms have synthetic tests.
+Three monochrome files and one X100S X-Trans image add **84,943,104 stored samples**, all equal to LibRaw. Staggered grids and four-color transforms have synthetic tests. The Ricoh GR II adds **16,268,800** matching samples. [Opcode checks](docs/verification.md#校正指令与坐标) compare both real and synthetic images against independent calculations.
 
 On `main`, two more files (#1033 and #1023) add **97,718,400 decoded RGB values**. The maximum absolute error was 0 against libjpeg-turbo at 8 bits and 0 against LibRaw 0.22.3 after applying the files’ curves in its 16-bit unpack domain. #7317 still fails explicitly because its 12-bit CFA uses DCT under compression 7.
 
