@@ -13,6 +13,10 @@
   separate tests for damaged main images, repacked strips and offline export.
   [Verification](docs/verification.md#有损-jpeg-主图) · [Benchmarks](docs/benchmarks.md)
 
+- Read lossless and lossy JPEG XL (`52546`) integer Bayer and RGB LinearRaw from self-contained strips and tiles. Preserve the original encoding, including right-aligned Samsung codes. Handle progressive and reference-only frames in stills. The pure MoonBit dependency [suica/jxl 0.1.1](docs/sources.md#jpeg-xl) is used under MIT. [Issue #29](https://github.com/molang163/moondng/issues/29)
+- Restore row and column interleaving across blocks for every supported codec. Accept empty SHORT linearization tables and check the white level after expansion. Report the JPEG XL precision separately from TIFF precision in `info` and in the offline darkroom.
+- Compare four JPEG XL main images and one enhanced image against `djxl`. Regression tests cover D50 Absolute, HLG black, ICC, non-255-nit XYB and cross-backend decoding. [Results and known limitations](docs/verification.md#jpeg-xl-主图) · [Timing and memory](docs/benchmarks.md#jpeg-xl-on-main-unreleased).
+
 ## 0.3.0 · RGB LinearRaw
 
 Published 2026-12-22 at 15:47 UTC · [Mooncakes 0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) · [Source](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158) · [Installation checks](docs/verification.md#mooncakes-030)

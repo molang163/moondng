@@ -3,7 +3,11 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::version(self : Ifd) -> (String, Bool) raise DngError {
+fn Ifd::version(
+  self : Ifd,
+  row_factor : Int32,
+  column_factor : Int32,
+) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
     self.ints(50707, 4, types=[1])
@@ -14,6 +18,12 @@ fn Ifd::version(self : Ifd) -> (String, Bool) raise DngError {
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  if row_factor > 1 && minimum < [1, 2, 0, 0] {
+    raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
+  }
+  if column_factor > 1 && minimum < [1, 7, 1, 0] {
+    raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1")
+  }
   // DNG 1.0 used a different convention for lossless JPEG category 16.
   ("\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}", v[1] == 0)
 }
@@ -207,7 +217,10 @@ fn Ifd::camera(self : Ifd) -> Camera raise DngError {
 
 ///|
 fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
-  if !self.entries.contains(50712) {
+  guard self.entries.get(50712) is Some(at) else { return [] }
+  // Some phones explicitly store an empty SHORT table. Keep count checks
+  // strict for all other fields, invalid types and nonempty tables.
+  if self.file.short(at + 2) == 3 && self.file.word(at + 4) == 0 {
     return []
   }
   let (_, n, pos) = self.field(50712, [3])
@@ -245,13 +258,7 @@ fn Ifd::layout(
   active : Rect,
   tables : Array[(Int32, Int32)],
   planes : Int32,
-) -> (Storage, Sof3Info?) raise DngError {
-  guard self.scalar(50975, default=1) == 1 else {
-    raise Unsupported("non-unit RowInterleaveFactor")
-  }
-  guard self.scalar(52547, default=1) == 1 else {
-    raise Unsupported("non-unit ColumnInterleaveFactor")
-  }
+) -> (Storage, Sof3Info?, Int32?) raise DngError {
   if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
     raise Unsupported("non-unit SubTileBlockSize")
   }
@@ -316,6 +323,7 @@ fn Ifd::layout(
   tables.sort_by_key(interval => interval.0)
   let mut index = 0
   let mut first = None
+  let mut jxl_bits = None
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -340,6 +348,18 @@ fn Ifd::layout(
         (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
+    } else if compression == 52546 {
+      let depth = check_jxl(
+        self.file.data[offset:end],
+        w,
+        layout.stored_rows(i, height),
+        bits,
+        planes,
+      )
+      if jxl_bits is Some(previous) && previous != depth {
+        raise Invalid("inconsistent JPEG XL precision between blocks")
+      }
+      jxl_bits = Some(depth)
     } else if compression == 34892 {
       ignore(
         DctFrame::open(
@@ -367,7 +387,7 @@ fn Ifd::layout(
       }
     }
   }
-  (layout, first)
+  (layout, first, jxl_bits)
 }
 
 ///|
@@ -378,7 +398,10 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   let linear = raw.scalar(262) == 34892
   let planes = if linear { 3 } else { 1 }
   let compression = raw.scalar(259, default=1)
-  guard compression == 1 || compression == 7 || (compression == 34892 && linear) else {
+  guard compression == 1 ||
+    compression == 7 ||
+    compression == 52546 ||
+    (compression == 34892 && linear) else {
     let kind = if linear { "LinearRaw" } else { "CFA" }
     raise Unsupported(
       "compression \{compression} in \{width}x\{height} \{kind} image",
@@ -409,7 +432,17 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raw.scalar(284, default=1) == 1 else {
     raise Unsupported("non-default FillOrder, Predictor or PlanarConfiguration")
   }
-  let (version, legacy) = root.version()
+  let row_interleave_factor = raw.scalar(50975, default=1)
+  let column_interleave_factor = raw.scalar(52547, default=1)
+  guard row_interleave_factor >= 1 && row_interleave_factor <= height else {
+    raise Invalid("RowInterleaveFactor outside image height")
+  }
+  guard column_interleave_factor >= 1 && column_interleave_factor <= width else {
+    raise Invalid("ColumnInterleaveFactor outside image width")
+  }
+  let (version, legacy) = root.version(
+    row_interleave_factor, column_interleave_factor,
+  )
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
   } else {
@@ -433,9 +466,22 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
   } else {
     root.profile_gain_table(active)
   }
-  let (layout, first_sof3) = raw.layout(
+  let (layout, first_sof3, jxl_bits) = raw.layout(
     width, height, bits, compression, active, tables, planes,
   )
+  // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
+  // A table may expand narrow codes to the entire 16-bit range.
+  if table.length() == 0 &&
+    jxl_bits is Some(depth) &&
+    depth != bits &&
+    white_levels.any(v => v > ((1 << bits) - 1).to_double()) {
+    raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
+  }
+  let (jxl_distance, jxl_effort, jxl_decode_speed) = if compression == 52546 {
+    raw.jxl_parameters()
+  } else {
+    (None, None, None)
+  }
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
     (0, 0, layout.width, layout.height, n)
@@ -457,7 +503,13 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     ifd_offset: raw.offset,
     bits,
     compression,
+    row_interleave_factor,
+    column_interleave_factor,
     first_sof3,
+    jxl_bits,
+    jxl_distance,
+    jxl_effort,
+    jxl_decode_speed,
     recovered_strip_size: layout.recovered_strip_size,
     rows_per_strip,
     strip_count,

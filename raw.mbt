@@ -5,7 +5,7 @@
 /// All decoded main-image samples, including optically masked margins.
 /// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
 /// For LinearRaw the three channels are consecutive camera RGB codes.
-/// Lossy JPEG codes are reconstructed from the compressed main image.
+/// Lossy JPEG and JPEG XL codes are reconstructed from the compressed main image.
 /// Samples have not been normalized or white balanced.
 pub struct RawImage {
   meta : Metadata
@@ -108,6 +108,25 @@ pub fn decode(data : Bytes) -> RawImage raise DngError {
 }
 
 ///|
+// DNG 1.7.1, pp. 56, 97. The stored axis is the concatenation of fields:
+// for length 5 and factor 2, stored positions map to 0, 2, 4, 1, 3.
+// The order spans the full image, even when a field crosses a tile edge.
+fn field_order(length : Int32, factor : Int32) -> FixedArray[Int32] {
+  if factor == 1 {
+    return []
+  }
+  let order = FixedArray::make(length, 0)
+  let mut i = 0
+  for field in 0..<factor {
+    for p = field; p < length; p = p + factor {
+      order[i] = p
+      i += 1
+    }
+  }
+  order
+}
+
+///|
 fn Parsed::unpack(
   parsed : Parsed,
   data : Bytes,
@@ -118,6 +137,16 @@ fn Parsed::unpack(
   let file = Tiff::{ data, le: meta.little_endian, }
   let planes = meta.samples_per_pixel
   fn decompress(i : Int32) -> Samples raise DngError {
+    if meta.compression == 52546 {
+      let start = layout.offsets[i]
+      return decode_jxl(
+        data[start:start + layout.counts[i]],
+        layout.width,
+        layout.stored_rows(i, meta.height),
+        meta.bits,
+        planes,
+      )
+    }
     if meta.compression == 34892 {
       return decode_dct(
         data,
@@ -142,36 +171,68 @@ fn Parsed::unpack(
   // A single full strip or unpadded tile is already in raster order.
   // Reuse it directly, especially for multi-channel phone captures.
   if meta.compression != 1 &&
+    meta.row_interleave_factor == 1 &&
+    meta.column_interleave_factor == 1 &&
     layout.width == meta.width &&
     layout.height == meta.height {
     return decompress(0)
   }
   let stride = layout.row_bytes(meta.bits, planes)
   let samples = make_samples(meta.width * meta.height * planes)
+  let rows = field_order(meta.height, meta.row_interleave_factor)
+  let columns = field_order(meta.width, meta.column_interleave_factor)
+  let scratch = make_samples(
+    if meta.compression == 1 && columns.length() > 0 {
+      layout.width.min(meta.width) * planes
+    } else {
+      0
+    },
+  )
   for i, offset in layout.offsets {
     let x = i % layout.across * layout.width
     let y = i / layout.across * layout.height
     let width = layout.width.min(meta.width - x)
     let height = layout.height.min(meta.height - y)
-    if meta.compression == 1 {
-      for row in 0..<height {
+    let block = if meta.compression == 1 { scratch } else { decompress(i) }
+    for row in 0..<height {
+      let dest_y = if rows.length() == 0 { y + row } else { rows[y + row] }
+      let dest = dest_y * meta.width * planes
+      if columns.length() == 0 {
+        if meta.compression == 1 {
+          file.unpack_row(
+            offset + row * stride,
+            meta.bits,
+            samples,
+            dest + x * planes,
+            width * planes,
+          )
+        } else {
+          block.blit_to(
+            samples,
+            src_offset=row * layout.width * planes,
+            dst_offset=dest + x * planes,
+            len=width * planes,
+          )
+        }
+        continue
+      }
+      let start = if meta.compression == 1 {
         file.unpack_row(
           offset + row * stride,
           meta.bits,
-          samples,
-          ((y + row) * meta.width + x) * planes,
+          block,
+          0,
           width * planes,
         )
+        0
+      } else {
+        row * layout.width * planes
       }
-    } else {
-      let block = decompress(i)
-      for row in 0..<height {
-        block.blit_to(
-          samples,
-          src_offset=row * layout.width * planes,
-          dst_offset=((y + row) * meta.width + x) * planes,
-          len=width * planes,
-        )
+      for col in 0..<width {
+        let target = dest + columns[x + col] * planes
+        for c in 0..<planes {
+          samples[target + c] = block[start + col * planes + c]
+        }
       }
     }
   }

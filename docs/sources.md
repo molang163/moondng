@@ -46,9 +46,15 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
 
+## JPEG XL
+
+- The [Mooncakes package suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) is a pure MoonBit port of jxl-oxide 0.12.6. We use the unmodified package under its MIT option. [Source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241), registry archive SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. The [NOTICE](../NOTICE) file contains the license and additional upstream notices. The offline darkroom embeds those notices.
+- [DNG 1.7.1.0](dng-coverage.md) pp. 21–22, 56, 97–99 and 125–126 cover compressed samples, interleaving, encoder tags and version compatibility. [ISO/IEC 18181-1:2024](https://www.iso.org/standard/85066.html), L.2.2, specifies the inverse XYB scaling. See [ITU-R BT.2100-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf), Tables 4, 5 and Note 5i, for PQ and HLG.
+- [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) tools `cjxl`, `djxl` and `jxlinfo` are independent test programs. The [CI workflow](../.github/workflows/ci.yml) checks the SHA-256 of the static Linux archive before extracting them. No native libjxl code is linked into moondng.
+
 ## Fixtures and documentation images
 
-The synthetic fixtures are original test code. The 63 camera files, including one
+The synthetic fixtures are original test code. The 63 files in `samples.tsv`, including one
 expected rejection, are downloaded on demand from
 [raw.pixls.us](https://raw.pixls.us/).
 The [public index](https://raw.pixls.us/json/getrepository.php) marked these
@@ -58,6 +64,8 @@ including all four [quality experiment](../tools/quality.py) inputs.
 No DNG files are tracked. The [ColorChecker layout](https://calibrite.com/wp-content/uploads/2023/08/ColorChecker-Passport-Photo-2-Guide_-EN_0123.pdf#page=2)
 identifies the photographed patches in #1376 and #4169. Their absolute
 reflectance and lighting are unknown.
+
+The [JPEG XL manifest](../tools/verify_jxl.py) records URLs, checksums and sample-specific error bounds for five additional CC0 files, verified 2026-12-23 UTC. It includes [RawDB Samsung S24](https://rawdb.dnglab.org/api/sets/Samsung/S24), [RawDB Apple iPhone 15 Pro](https://rawdb.dnglab.org/api/sets/Apple/iPhone%2015%20Pro) and raw.pixls.us #7783 and #7023. Only #7023's enhanced IFD uses JPEG XL among the two full-resolution images tested there. The repacked crops come from #2649 and #1031. Artificial ramps, transfer tests and patches do not establish camera compatibility.
 
 All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
 8.19.0 was used for thumbnail sizing and arranging the crops.

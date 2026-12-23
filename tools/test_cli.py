@@ -10,20 +10,26 @@ import unittest
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
+# The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
+JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
+                         "fbbf05575006385276f8eb9c73b130ec39d439ec43853d7b3075ce13c4c3b0c701")
 
 
-def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False):
+def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
+            compression=1, bits=16):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
-    payload = samples + matrix + neutral
+    strip = samples + bytes(len(samples) % 2)
+    payload = strip + matrix + neutral
+    version = 0x00000701 if compression == 52546 else 0x00000601 if profile_gain else 0x00000401
     entries = [
-        (256, 4, 1, width), (257, 4, 1, height), (258, 3, 1, 16),
-        (259, 3, 1, 1), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
+        (256, 4, 1, width), (257, 4, 1, height), (258, 3, 1, bits),
+        (259, 3, 1, compression), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
         (274, 3, 1, 6), (277, 3, 1, 1), (278, 4, 1, height),
         (279, 4, 1, len(samples)), (33421, 3, 2, 0x00020002),
-        (33422, 1, 4, 0x00010102), (50706, 1, 4, 0x00000601 if profile_gain else 0x00000401),
-        (50721, 10, 9, 8 + len(samples)), (50728, 5, 3, 8 + len(samples) + len(matrix)),
+        (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
+        (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
     if profile_gain:
         # Two knots per corner. Different horizontal, vertical and intensity gradients.
@@ -57,6 +63,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual((self.folder / "original.raw").read_bytes(), RAMP)
         self.cli("raw", self.source, self.source, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_jpeg_xl_blocks_and_clean_failures(self):
+        stream = JXL_RAMP
+        out = self.folder / "sensor.raw"
+        for block, bits, width in [
+                (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),
+                (stream, 8, 6), (stream, 12, 6),
+                # A complete TOC with an incomplete entropy-coded group.
+                (stream[:12] + b"\x9c" + stream[13:-12], 13, 6)]:
+            self.source.write_bytes(fixture(width=width, height=5, compression=52546,
+                                            bits=bits, samples=block))
+            self.cli("raw", self.source, out, status=1)
+            self.assertFalse(out.exists())
+        self.source.write_bytes(fixture(width=6, height=5, compression=52546,
+                                        bits=13, samples=stream))
+        self.cli("raw", self.source, out)
+        self.assertEqual(out.read_bytes(), pack("<30H", *(17 + 251*i for i in range(30))))
 
     def test_strip_cannot_alias_external_metadata(self):
         # The 24-byte sensor strip is immediately followed by ColorMatrix1.

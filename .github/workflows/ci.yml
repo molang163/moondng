@@ -16,13 +16,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - run: moon version --all
+      - run: moon update
       - run: moon check --deny-warn
       - run: moon check --target all --deny-warn
       - run: moon fmt --check
@@ -46,6 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - run: moon update
       - name: Install independent reference tools
         run: |
           sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
@@ -94,3 +96,54 @@ jobs:
         run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --advanced
       - name: Independently check adaptive interpolation and its borders
         run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --ahd --sample 2671 --sample 7280
+
+  jxl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: 1
+      OMP_NUM_THREADS: 1
+      CLI: _build/native/release/build/cmd/moondng/moondng.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - run: moon update
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install checksum-verified libjxl tools and Python references
+        run: |
+          sudo apt-get update && sudo apt-get install -y libarchive-tools
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o jxl.tar.lz https://github.com/libjxl/libjxl/releases/download/v0.13.0/jxl-linux-x86_64-static.tar.lz
+          echo '637599dae477dbb4e6d6ee71b0554e8a65c20dc25fd2892cf2bebb935d54d527  jxl.tar.lz' | sha256sum -c -
+          bsdtar -xf jxl.tar.lz tools/cjxl tools/djxl tools/jxlinfo
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/reference"
+          "$RUNNER_TEMP/reference/bin/python" -m pip install numpy Pillow tifffile imagecodecs
+          echo "$RUNNER_TEMP/reference/bin" >> "$GITHUB_PATH"
+      - name: Check the MoonBit decoder version and build all targets
+        run: |
+          moon tree | grep -F 'suica/jxl@0.1.1'
+          moon build --release --target all
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng-jxl
+          key: dng-jxl-${{ hashFiles('tools/samples.tsv', 'tools/verify_jxl.py') }}
+          restore-keys: dng-jxl-
+      - name: Check real JPEG XL images against djxl
+        run: |
+          cache=~/.cache/moondng-jxl
+          python3 tools/verify_jxl.py --cache "$cache" --fetch-only --sample sam24-16 --sample apple15
+          python3 tools/verify_jxl.py --cache "$cache" --cli "$CLI" --sample sam24-16 --sample apple15
+          node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,apple15}.dng
+      - name: Check original codes, ICC, progressive, interleaving and XYB on four backends
+        run: |
+          cache=~/.cache/moondng-jxl
+          out=$(mktemp -d)
+          python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2649 --sample 1031
+          python3 tools/verify_jxl_repack.py --cli "$CLI" --cache "$cache" --output "$out"
+          python3 tools/verify_jxl_depth.py --cli "$CLI" --output "$out"
+          node tools/verify_backends.mjs --advanced "$out"/*.dng

@@ -6,7 +6,7 @@
 
 **用纯 MoonBit 读取和显影 Bayer 与三通道 LinearRaw DNG。** 库、命令行和离线暗房共用同一套算法。可以打开无损 JPEG 压缩或未压缩的原片，查看相机标定，导出完整的原始采样或 8/16 位 PNG、PPM。原始码值按无符号 16 位读写，显影使用双精度浮点数，运行时无需外部解码器。
 
-**`main` 已支持，尚未发布** · 从源码构建可打开 [8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)。Mooncakes 上的 0.3.0 仍对应前三阶段。
+**`main` 已支持，尚未发布** · 从源码构建可打开 [JPEG XL 主图](docs/verification.md#jpeg-xl-主图)和 [8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)。Mooncakes 上的 0.3.0 仍对应前三阶段。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -24,9 +24,10 @@ moon add molang163/moondng@0.3.0
 
 ## 先显影一张真实照片
 
-安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。实测工具链为 `moon 0.1.20261207` 和 `moonc v1.0.0-rc2`。这里用 Python 3.9+ 下载样片并核对 SHA-256。
+安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。已在 `moonc v1.0.0-rc2` 和 `v1.0.0-rc3` 上实测。首次构建先更新 Mooncakes 索引，以便找到 JPEG XL 依赖。这里用 Python 3.9+ 下载样片并核对 SHA-256。
 
 ```sh
+MOON_WORK=off moon update
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
@@ -120,12 +121,18 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第一阶段 | 已完成 · [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | 未压缩的 16 位容器 Bayer 原片 |
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
-| 第四阶段 | 进行中 | `main` 已支持 8 位 LinearRaw 有损 JPEG 主图（`Compression=34892`），尚未发布。待实现 JPEG XL（`52546`）主图，包括无损与有损、LinearRaw 与 CFA，以及 CFA 的行列交错存储（`RowInterleaveFactor`、`ColumnInterleaveFactor`）。 |
+| 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
 | 第五阶段 | 计划中 | DNG 1.7.1.0 的其余全部内容，包括 X-Trans 等非 2×2 CFA、错位排列、单色、浮点、最高 32 位整数、Deflate、BigTIFF、分平面存储、行列黑电平差量和其余校正指令。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
-新增的[有损 JPEG 解码器](jpeg_dct.mbt)支持各自带表的条带和分块，限三分量、8 位顺序式 SOF0 或 SOF1、Huffman 编码和整数采样比。共享表、渐进式和算术编码仍待实现。
+### 主分支新增能力
+
+- `@dng.decode`、CLI 和离线暗房都能打开 [JPEG XL](jpeg_xl.mbt) 压缩的 8–16 位整数 Bayer 和三通道 LinearRaw 主图，支持条带与分块。解码使用纯 MoonBit 库 [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1)，采用 MIT 许可。[来源和声明](docs/sources.md#jpeg-xl)。首次从源码构建需要连接 Mooncakes 或已有本地缓存。
+- `raw` 导出查表前的解码值。`info` 同时显示 TIFF 位深 `bits` 和码流位深 `jxl_bits`。文件写了距离、编码档位或解码速度才显示对应参数。缺少距离时无法据此判断有损或无损。部分相机把较窄的原码放进 16 位码流，读取时逐值检查范围，不做缩放。有损压缩后高光超出声明范围也会报错。
+- 裸码流和容器都能读，允许一幅完整静态图使用低频辅助帧和补丁参考帧。拒绝动画、附加通道、流内预览、流内旋转、浮点和依赖 ICC 的 XYB。非 XYB 的 ICC 码流保留原码。[已知限制包括修改长度后截短熵数据和 PQ 近黑精度](docs/verification.md#jpeg-xl-主图)。
+- `RowInterleaveFactor` 和 `ColumnInterleaveFactor` 按整幅图还原行列顺序，可跨条带、跨分块，适用于当前支持的所有压缩方式。
+- DNG 1.7.1 第 18、21 页分别说明基线 DCT 和 8 位有损 JPEG 的使用范围。[顺序式 JPEG 解码器](jpeg_dct.mbt)支持各自带表的三分量条带和分块，限 8 位 Huffman SOF0 或 SOF1 和整数采样比。渐进式、算术编码和需要外部共享表的块会明确报错。
 
 ### 0.3.0 当前能读什么
 
@@ -139,6 +146,8 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 `main` 新增 #1033 和 #1023 两份有损主图，合计 **97,718,400 个解码后的 RGB 值**。与 libjpeg-turbo 的 8 位结果相比，最大绝对差为 0。按文件里的曲线换算到 LibRaw 0.22.3 解包时使用的 16 位数值后，最大绝对差也为 0。#7317 在压缩值 7 下使用 12 位 CFA 的有损 DCT，仍明确拒绝。
+
+另用 `djxl` 核对了四份 CC0 原片的 JPEG XL 主图和 #7023 的增强图。三星三份共 **221,817,600** 个值全部相同，iPhone 与 Canon 各自最大差 1 个 16 位码值。[实拍与合成验证](docs/verification.md#jpeg-xl-主图) · [耗时与内存](docs/benchmarks.md#jpeg-xl-on-main-unreleased)。
 
 ## 许可
 
