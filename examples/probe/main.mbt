@@ -10,6 +10,14 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
   guard photo.source_position(0, 0) is Some((x, y)) else { return }
   guard photo.value_at(x, y) is Some(value) else { return }
   println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
+  for index, profile in meta.camera_profiles {
+    let mark = if index == meta.selected_profile { "*" } else { " " }
+    let name = if profile.name.is_empty() { "(unnamed)" } else { profile.name }
+    let lights = profile.illuminants.map(n => n.to_string()).join(", ")
+    println(
+      "\{mark} profile \{index}: \{name}  lights=[\{lights}]  tone points=\{profile.tone_points}",
+    )
+  }
   if meta.color_planes == 1 {
     println("display (0, 0) -> sensor (\{x}, \{y})  gray=\{value}")
     return
