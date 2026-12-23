@@ -50,7 +50,7 @@ jobs:
       - run: moon update
       - name: Install independent reference tools
         run: |
-          sudo apt-get update && sudo apt-get install -y libraw-dev pkg-config
+          sudo apt-get update && sudo apt-get install -y libraw-dev libraw-bin pkg-config
           python3 -m venv "$RUNNER_TEMP/render"
           "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
           echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
@@ -64,6 +64,10 @@ jobs:
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Check monochrome levels, X-Trans sites, color conversion and LibRaw interpolation
+        run: |
+          python3 -u tools/verify_monochrome.py --cache ~/.cache/moondng --cli "$CLI"
+          python3 -u tools/verify_xtrans.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Match Canon strip and lossless tile pairs for both Bayer and LinearRaw
         run: |
           out=$(mktemp -d)
@@ -80,10 +84,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - name: Compare all four backends on Bayer, LinearRaw, SOF3, edited PNGs and drafts
+      - name: Compare raw values, edits and drafts on four backends across sensor types
         run: |
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
+          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{974,1087,7081,2644}.dng
       - name: Exercise all three local HTML builds and downloads in offline Chrome
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
@@ -150,6 +155,12 @@ jobs:
           python3 tools/verify_bigtiff.py --cache "$cache" --cli "$CLI"
           python3 tools/verify_bigtiff.py --cache "$cache" --cli moonrun _build/wasm/release/build/cmd/moondng/moondng.wasm
           python3 tools/verify_layouts.py --cache "$cache" --cli "$CLI" --output "$out"
+          node tools/verify_backends.mjs --advanced "$out"/*.dng
+      - name: Check staggered CFA, extra readings, multicolor transforms, black deltas and crop scaling
+        run: |
+          out=$(mktemp -d)
+          python3 tools/verify_sensor.py --cli "$CLI" --output "$out"
+          python3 tools/verify_multicolor.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng
 
   jxl:

@@ -12,6 +12,8 @@ priv struct Frame {
   image : @dng.Image
   orientation : Int32
   lens : Bool
+  sample : Int32
+  best_quality : Bool
 }
 
 ///|
@@ -120,6 +122,8 @@ pub fn render(
   hue_sat : Int32,
   highlights : Int32,
   profile_gain : Int32,
+  sample : Int32,
+  best_quality : Int32,
 ) -> Bytes {
   draft_rgb.val = b""
   frame.val = None
@@ -141,7 +145,10 @@ pub fn render(
   } else {
     orientation
   }
+  let best_quality = best_quality != 0
   let image = raw.develop(
+    sample~,
+    best_quality~,
     stage~,
     exposure~,
     orientation~,
@@ -161,7 +168,7 @@ pub fn render(
   ) catch {
     e => return error_message(Show::to_string(e))
   }
-  frame.val = Some({ image, orientation, lens, })
+  frame.val = Some({ image, orientation, lens, sample, best_quality, })
   let preview = image.preview
   let size : Json = {
     "width": image.width,
@@ -241,7 +248,13 @@ pub fn samples() -> Bytes {
 ///|
 /// Pick a real, uncorrected sensor site even on an oriented RGB preview.
 #export_name("probe")
-pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
+pub fn probe(
+  x : Int32,
+  y : Int32,
+  stage : Int32,
+  lens : Int32,
+  sample : Int32,
+) -> Bytes {
   guard photo.val is Some(raw) && frame.val is Some(f) else {
     return error_message("render a preview first")
   }
@@ -250,6 +263,7 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
       x,
       y,
       orientation=f.orientation,
+      best_quality=f.best_quality,
       // A frozen comparison shares orientation, but may have different optics.
       stage=if stage < 0 {
         f.image.stage
@@ -274,7 +288,11 @@ pub fn probe(x : Int32, y : Int32, stage : Int32, lens : Int32) -> Bytes {
     let rgb = Array::makei(meta.samples_per_pixel, c => codes[i + c])
     { "x": sx, "y": sy, "rgb": rgb }
   } else {
-    { "x": sx, "y": sy, "channel": channel, "value": codes[i] }
+    let c = if sample < 0 { f.sample } else { sample }
+    guard c < meta.samples_per_pixel else {
+      return error_message("invalid CFA sample index")
+    }
+    { "x": sx, "y": sy, "channel": channel, "sample": c, "value": codes[i + c] }
   }
   @utf8.encode(site.stringify())
 }

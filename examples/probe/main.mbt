@@ -14,6 +14,15 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
     println("display (0, 0) -> sensor (\{x}, \{y})  gray=\{value}")
     return
   }
+  if meta.samples_per_pixel > 3 ||
+    (meta.bayer != NoCFA && meta.samples_per_pixel > 1) {
+    let readings = Array::makei(meta.samples_per_pixel, c => {
+      photo.data[(y * meta.width + x) * meta.samples_per_pixel + c]
+    })
+    let values = readings.map(v => v.to_string()).join(", ")
+    println("display (0, 0) -> sensor (\{x}, \{y})  samples=(\{values})")
+    return
+  }
   if meta.bayer == NoCFA {
     guard photo.value_at(x, y, plane=1) is Some(g) &&
       photo.value_at(x, y, plane=2) is Some(b) else {

@@ -179,17 +179,19 @@ function createView(probe, sampleWhite) {
         compare(false);
       }
       paint(photo, data);
-      currentGeometry = {stage: options.stage, lens: options.lens};
+      currentGeometry = {stage: options.stage, lens: options.lens, sample: options.sample};
       el("size").textContent = data.width + " × " + data.height;
       el("duration").textContent = "显影 " + timeText(data.time);
-      const stage = ["Bayer", options.linearRaw ? "相机 RGB" : "去马赛克", "白平衡", ""][options.stage];
-      const algorithm = options.stage && !options.linearRaw ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
+      const stage = [options.bayer ? "Bayer" : "传感器灰度",
+        options.linearRaw ? (options.wide ? "相机通道" : "相机 RGB") : "去马赛克", "白平衡", ""][options.stage];
+      const algorithm = options.stage && options.bayer ? ["双线性", "Malvar", "AHD"][options.algorithm] : "";
       const local = options.stage === 3 && options.hasProfileGain ? (options.profileGain ? "补偿开" : "补偿关") : "";
       const ev = options.exposure + " EV";
-      const full = [stage, algorithm, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
-      caption = {full, stage: stage || "成片", algorithm, local, ev};
+      const reading = options.multi ? "第 " + (options.sample + 1) + " 路" : "";
+      const full = [stage, reading, algorithm, local, ev, timeText(data.time)].filter(Boolean).join(" · ");
+      caption = {full, stage: stage || "成片", reading, algorithm, local, ev};
       if (pinned) {
-        const diff = ["stage", "algorithm", "local", "ev"].find(k => pinned[k] !== caption[k]);
+        const diff = ["stage", "reading", "algorithm", "local", "ev"].find(k => pinned[k] !== caption[k]);
         label("aLabel", "A", pinned.full, pinned[diff] || "参照");
         label("bLabel", "B", full, caption[diff] || "当前");
       }
