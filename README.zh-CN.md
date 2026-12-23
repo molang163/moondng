@@ -1,6 +1,6 @@
 # moondng
 
-[English](README.md) · [公开接口](pkg.generated.mbti) · [实拍验收记录](docs/verification.md) · [性能测量](docs/benchmarks.md) · [复现实验](tools/README.md) · [变更记录](CHANGELOG.md)
+[English](README.md) · [公开接口](pkg.generated.mbti) · [DNG 标准覆盖表](docs/dng-coverage.md) · [实拍验收记录](docs/verification.md) · [性能测量](docs/benchmarks.md) · [复现实验](tools/README.md) · [变更记录](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -77,7 +77,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--algorithm` | `bilinear` 双线性，默认值。`malvar` 采用 5 × 5 滤波。`ahd` 按局部纹理选方向 |
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
 | `--profile` | `auto` 在两套可用标定间插值。`single` 优先选择日光标定 |
-| `--lens`、`--hue-sat` | 各自设 `on` 或 `off`，默认开。分别控制可选校正指令和相机色相饱和度表。必选指令始终执行 |
+| `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 阶段尚未执行第三张指令表。`--hue-sat off` 关闭相机色相饱和度表 |
 | `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
 | `--highlights` | 默认 `off`。设 `on` 尝试估算近中性亮部中已饱和的绿色，只影响成片 |
 | `--exposure`、`--brightness`、`--saturation` | 曝光 −16 到 +16 EV，中间调 −1 到 +1，饱和度 0 到 2。默认分别为 0、0、1 |
@@ -109,15 +109,19 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 
 ## 支持边界
 
-项目依据 [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) 实现其中一部分。后续阶段保留前一阶段的能力。
+**最终目标是完整兼容 [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html)。** 已发布的 0.3.0 包含第一至第三阶段的能力，尚不能解码有损 JPEG 或 JPEG XL 主图。[标准覆盖表](docs/dng-coverage.md)按章节、标签和校正指令列出了当前能力和后续计划。
 
-| 阶段 | 模块版本 | 新增支持 |
+| 阶段 | 状态 | 范围 |
 | --- | --- | --- |
-| 第一阶段 | [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | 未压缩的 16 位容器 Bayer 原片 |
-| 第二阶段 | [0.2.0](https://github.com/molang163/moondng/pull/12)（没有单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
-| 第三阶段 | [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
+| 第一阶段 | 已完成 · [0.1.0](https://mooncakes.io/docs/molang163/moondng@0.1.0) | 未压缩的 16 位容器 Bayer 原片 |
+| 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
+| 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
+| 第四阶段 | 计划中 | 有损 JPEG（`Compression=34892`）和 JPEG XL（`52546`）主图。JPEG XL 包括无损与有损、LinearRaw 与 CFA，以及 CFA 的行列交错存储（`RowInterleaveFactor`、`ColumnInterleaveFactor`）。 |
+| 第五阶段 | 计划中 | DNG 1.7.1.0 的其余全部内容，包括 X-Trans 等非 2×2 CFA、错位排列、单色、浮点、最高 32 位整数、Deflate、BigTIFF、分平面存储、行列黑电平差量和其余校正指令。 |
 
-这三个阶段不做有损 JPEG、JPEG XL、富士 X-Trans、BigTIFF，也不直接读取 CR3、NEF、ARW 原生格式。
+CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
+
+### 0.3.0 当前能读什么
 
 - Classic TIFF 大小端、IFD 链和 SubIFD、条带和分块。支持矩形 RGGB、GRBG、GBRG、BGGR 单通道马赛克和三通道交错 LinearRaw。未压缩支持 8–16 位。无损 JPEG 限 Huffman SOF3、1–4 个无子采样分量、预测器 1–7、整行重启。[实拍与合成覆盖分开列出](docs/verification.md)。
 - 线性化表、最大 2 × 2 黑电平、各通道白电平、有效区、默认裁剪、八种方向。支持部分坏点、增益图、暗角和径向畸变指令。支持拍摄中性值或 xy 白点、双光源插值、标定签名、前向矩阵、Bradford 色适应和 SDR 色相饱和度表。

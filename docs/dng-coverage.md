@@ -1,0 +1,205 @@
+# DNG 1.7.1.0 coverage · 标准覆盖表
+
+**This product includes DNG technology under license by Adobe.**
+
+[English scope](../README.md#scope) · [中文范围](../README.zh-CN.md#支持边界) · [Camera tests / 实拍验证](verification.md) · [Reproduce / 复现](../tools/README.md)
+
+**Full compatibility with Adobe DNG 1.7.1.0 is the goal.** [0.3.0](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158) covers stages 1–3. The tables describe what the reader and renderer actually use. A successful decode does not certify the whole file. An ignored tag, a default value or a rejected input does not count as an implemented feature.
+
+**最终目标是完整兼容 Adobe DNG 1.7.1.0。** 已发布的 0.3.0 覆盖前三阶段。表中只把实际能读取、处理的范围列为已支持。能打开主图，不代表能处理所有附加图像和标签，也不能用来判定整份文件合规。
+
+| Key / 标记 | Meaning / 含义 |
+| --- | --- |
+| **0.3.0** | Available within the stated limits · 当前可用，以本行限制为准 |
+| **4** | Planned main-image codecs and layout · 第四阶段，有损 JPEG 和 JPEG XL 主图及相关存储方式 |
+| **5** | All remaining DNG features and combinations · 第五阶段，标准内其余全部功能及组合 |
+| — | Not implemented in 0.3.0 · 当前未实现 |
+
+Page numbers refer to the [PDF][spec] under **DNG 1.7.1.0 Specification** on [Adobe's download page][adobe]. Its [p. 21][jxl] lists CFA (32803) for JPEG XL. For a feature spanning stages, read across the row. For example, a floating-point JPEG XL file also needs stage 5 sample support.
+
+页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。同一行可分阶段完成。例如第四阶段先处理整数 JPEG XL 主图，浮点 JPEG XL 还依赖第五阶段的浮点处理。
+
+## Preface and 1 · 前言与引言 · pp. 9–12
+
+DNG builds on TIFF 6.0 and TIFF/EP. The introduction explains RAW capture and interchange. The 1.7 and 1.7.1 changes are tracked below. Native CR3, NEF and ARW are separate formats. An original file embedded in a DNG is covered by chapter 4.
+
+DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格式的用途。下表包含 1.7 和 1.7.1 的变更。直接解码 CR3、NEF、ARW 等其他格式不在项目范围内，但 DNG 内嵌原文件的处理仍列入第 4 章。
+
+## 2 · File structure and image roles · 文件结构与图像用途
+
+| PDF | 0.3.0 | Planned / 后续 |
+| --- | --- | --- |
+| 13 | Byte-based input, Classic TIFF II/MM, IFD links, SubIFD trees, strips and tiles · 按内容读取，支持大小端、目录树、条带和分块 | **5** · Full TIFF/EP handling for DNG, including .TIF in the browser picker · 补齐 DNG 涉及的 TIFF/EP 规则和网页选取 .TIF |
+| 13–14 | Preserve masked borders on raw export, use the active area for rendering, repair selected defects · 原值保留遮光边，显影使用有效区，可修复部分坏点 | **5** · Mask rectangles and remaining defect cases · 遮光区域及其余坏点处理 |
+| 14 | Selected TIFF/EP and camera fields in IFD0 · 首目录中的部分相机信息 | **5** · Remaining TIFF/EP, Exif IFD, IPTC, XMP, private tags, private IFDs and MakerNote handling · 其余元数据及私有数据 |
+| 14–15 | Primary profile and selected opcodes · 主配置和部分指令 | **5** · Multiple embedded profiles and remaining operations · 多配置及其余指令 |
+| 16 | — | **5** · Floating point, unassociated transparency and proxy dimensions · 浮点、非预乘透明度和代理图原始尺寸 |
+| 16–18 | Auxiliary IFDs are skipped during main-image selection · 选主图时跳过附加图像 | **5** · Depth maps, enhanced images, semantic masks, alignment and compositing · 深度图、增强图、语义蒙版及其对齐与合成 |
+| 18–19 | 32-bit offsets · 32 位偏移 | **5** · BigTIFF, including 64-bit counts, offsets and types 16–18 · 64 位目录、计数、偏移和数据类型 |
+
+## 3 · TIFF tags and codecs · TIFF 标签与编码
+
+| PDF · Field / 字段 | 0.3.0 | Planned / 后续 |
+| --- | --- | --- |
+| 20 · `NewSubFileType` | Largest CFA or LinearRaw IFD with value 0 or absent · 选取面积最大的全分辨率 RAW 主图 | **5** · Primary/reduced and alternative previews (1, 0x10001), transparency (4, 5), depth (8, 9), enhanced (16), semantic (0x10004) · 各类预览及附加图像 |
+| 20 · `BitsPerSample`, `SampleFormat` | Equal unsigned 8–16 bits, MSB-first packing at 9–15 bits · 各通道等位深，非整字节高位在前 | **5** · Unsigned 17–32 bits, float 16/24/32 · 更高位深整数及浮点 |
+| 20 · `Compression` 1 | Uncompressed strips and tiles · 未压缩条带与分块 | **5** · Remaining sample and plane layouts · 其余采样和分平面布局 |
+| 20–21 · 7 | Huffman lossless JPEG SOF3, 1–4 components, 1×1 sampling, predictors 1–7, point transform, multiple scans, whole-row restarts · 无损，限整行重启 | **5** · Remaining legal lossless layouts and baseline DCT for 8-bit BlackIsZero or 8/8/8 YCbCr previews · 其余合法无损布局及规定的基线预览 |
+| 18, 21–22 · 8 and `Predictor` | — | **5** · Deflate for float, 32-bit integers, transparency, depth and semantic masks. Predictors 1, 2, 3, 34892–34895 · 按图像类型解压并还原差分 |
+| 18, 21 · 34892 | — | **4** · Lossy JPEG for 8-bit integer LinearRaw main images · 8 位整数有损 JPEG 主图。**5** · 8-bit semantic masks (52527) · 语义蒙版 |
+| 18, 21–22 · 52546 | — | **4** · Lossless and lossy JPEG XL main images, integer CFA and LinearRaw, bare codestreams and containers, row/column interleaving · 无损与有损主图、裸码流与容器、行列交错。**5** · Float, further layouts and auxiliary images · 浮点、其余布局与附加图像 |
+| 22–23 · `PhotometricInterpretation` | 32803 with `CFARepeatPatternDim` and `CFAPattern` for the four 2×2 Bayer patterns, or 34892 with interleaved RGB · 四种拜耳排列或交错三通道 | **5** · Monochrome, X-Trans and other mosaics, staggered and multicolor sensors, planar samples, preview and mask interpretations · 单色、其他阵列、错位、多色、分平面及附加图像类型 |
+| 23 · `Orientation` | All eight orientations, including mirrors. Missing values fall back to 1 · 八种方向含镜像，缺失时按 1 处理 | **5** · Required-tag validation · 必填性检查 |
+
+`34892` means LinearRaw in the photometric field, lossy JPEG in the compression field and horizontal differencing at stride two in the predictor field. For compression 1 and 7, **0.3.0** accepts only TIFF `Predictor=1` (the default), independent of the SOF3 predictor. JPEG XL permits one or three planes, unsigned 8–16 bits or float16, subject to the image role and the list on [p. 21][jxl].
+
+同一个数字 `34892` 在三个字段中分别表示 LinearRaw、有损 JPEG 和跨两列水平差分。**0.3.0** 对压缩值 1 和 7 只接受 TIFF 默认值 `Predictor=1`，这与 SOF3 内部的预测器相互独立。JPEG XL 限一或三平面、8–16 位无符号整数或 16 位浮点，具体还受图像用途和[第 21 页][jxl]类型清单约束。
+
+**0.3.0** rejects both [#1033](../tools/samples.tsv#L62) and [#7317](../tools/samples.tsv#L13). Stage 4 targets #1033 (8-bit LinearRaw, compression 34892). The 12-bit CFA in #7317 uses DCT under compression 7, where lossless JPEG is required. It should still be rejected.
+
+**0.3.0** 目前拒绝这两张实拍。第四阶段要支持 [#1033](../tools/samples.tsv#L62) 的 8 位 LinearRaw 有损 JPEG 主图。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍应拒绝。
+
+[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt)
+
+## 4 · DNG tags · DNG 专用标签
+
+All 118 tag definitions on pp. 24–98 are grouped below. Rows without a **0.3.0** label are pending, even when 0.3.0 checks the value or accepts its default. Numbers in the first column are PDF pages.
+
+以下按用途列出第 24–98 页的 118 个标签。未标 **0.3.0** 的标签仍待实现，即使当前程序检查了这个值或允许默认值。首列是 PDF 页码。
+
+### Base tags · 基础标签
+
+| PDF | Tags / 标签 | Status and limits / 阶段与范围 |
+| --- | --- | --- |
+| 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · Version 1.x, minimum reader version ≤ 1.7.1.0 and ≤ file version · 检查声明的最低读取版本。**5** · Feature-specific validation · 按功能核对版本 |
+| 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**5** · Required ID and localized names · 必填机型标识及本地化名称 |
+| 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**5** · Other plane mappings and layouts 2–9 · 其他颜色映射与错位排列 |
+| 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern, per-plane white · 共用查表，黑电平最大 2×2，白电平分通道。**5** · Larger patterns and further sample types · 更大周期和其余类型 |
+| 28–29 | `BlackLevelDeltaH`, `BlackLevelDeltaV` | **5** · Per-column and per-row corrections, currently rejected even when zero · 行列差量，当前出现即拒绝 |
+| 30 | `DefaultScale`, `BestQualityScale` | **5** · Non-square pixels and quality scaling. Only unit default scale passes today · 非方形像素和最佳质量缩放，当前只接受单位默认缩放 |
+| 31 | `DefaultCropOrigin`, `DefaultCropSize` | **0.3.0** · Relative to active area, rounded edges · 相对有效区，边界取整。**5** · Fractional resampling · 亚像素重采样 |
+| 31–34 | `CalibrationIlluminant1`, `CalibrationIlluminant2`, `ColorMatrix1`, `ColorMatrix2`, `CameraCalibration1`, `CameraCalibration2` | **0.3.0** · One or two RGB calibrations, 3×3 matrices · 一至两组 RGB 标定。**5** · Other color dimensions and illuminants · 更多颜色通道和光源 |
+| 34–35 | `ReductionMatrix1`, `ReductionMatrix2` | **5** · Reduction to three channels · 多通道降维 |
+| 35–36 | `AnalogBalance`, `AsShotNeutral`, `AsShotWhiteXY`, `BaselineExposure` | **0.3.0** · RGB analog balance, neutral or xy white, exposure in EV · 模拟平衡、拍摄白平衡、基准曝光 |
+| 37–40 | `BaselineNoise`, `BaselineSharpness`, `BayerGreenSplit`, `LinearResponseLimit`, `ChromaBlurRadius`, `AntiAliasStrength`, `ShadowScale` | **5** · Sensor and rendering hints · 噪声、锐化、绿色差异、线性范围、色度、抗锯齿与阴影提示 |
+| 39–42 | `CameraSerialNumber`, `LensInfo`, `DNGPrivateData`, `MakerNoteSafety`, `RawDataUniqueID` | **5** · Equipment, private payload handling and raw identity · 设备信息、私有数据处理和原片标识 |
+| 42–43 | `OriginalRawFileName`, `OriginalRawFileData` | **5** · Recover embedded originals and companion data · 提取内嵌原文件及附属数据 |
+| 44 | `ActiveArea`, `MaskedAreas` | **0.3.0** · The former defines the active sensor rectangle · 前者确定有效区。**5** · Read the separate masked rectangles · 读取后者指定的遮光矩形 |
+| 45–46 | `AsShotICCProfile`, `AsShotPreProfileMatrix`, `CurrentICCProfile`, `CurrentPreProfileMatrix` | **5** · Embedded ICC workflows · 拍摄与当前 ICC 配置及前置矩阵 |
+
+### 1.2–1.4
+
+| PDF | Tags / 标签 | Status and limits / 阶段与范围 |
+| --- | --- | --- |
+| 47 | `ColorimetricReference` | **5** · Distinguish scene, output and HDR references · 区分场景、输出和 HDR 参考 |
+| 47–48 | `CameraCalibrationSignature`, `ProfileCalibrationSignature` | **0.3.0** · Use camera calibration on signature match, else identity · 签名不匹配时改用单位矩阵 |
+| 48–49 | `ExtraCameraProfiles`, `AsShotProfileName`, `ProfileName` | **5** · Additional profile IFDs and named selection · 附加配置目录及按名称选取 |
+| 49, 59–61 | `NoiseReductionApplied`, `NoiseProfile` | **5** · Prior denoising and noise models · 既有降噪程度和噪声模型 |
+| 49–50, 64 | `ProfileHueSatMapDims`, `ProfileHueSatMapData1`, `ProfileHueSatMapData2`, `ProfileHueSatMapEncoding` | **0.3.0** · One or two SDR tables, linear or sRGB value encoding · 一至两张 SDR 表，支持线性或 sRGB 明度编码。**5** · HDR and three-table use · HDR 和三表处理 |
+| 51–52 | `ProfileToneCurve`, `ProfileEmbedPolicy`, `ProfileCopyright` | **5** · Profile curve, embedding policy and copyright · 配置曲线、嵌入策略和版权 |
+| 52–53 | `ForwardMatrix1`, `ForwardMatrix2` | **0.3.0** · White-balanced RGB to D50 XYZ · 白平衡后的 RGB 转 D50 XYZ |
+| 53–55 | `PreviewApplicationName`, `PreviewApplicationVersion`, `PreviewSettingsName`, `PreviewSettingsDigest`, `PreviewColorSpace`, `PreviewDateTime` | **5** · Embedded preview metadata, settings and color · 内嵌预览的生成信息、设置和色域 |
+| 55, 66 | `RawImageDigest`, `OriginalRawFileDigest`, `NewRawImageDigest` | **5** · Validate stored image and original-file digests · 校验图像及内嵌原文件摘要 |
+| 56 | `SubTileBlockSize` | **5** · Sub-tile block ordering. Only 1×1 today · 子块重排，当前仅接受 1×1 |
+| 56 | `RowInterleaveFactor` | **4** · Reassemble CFA rows for JPEG XL. Only 1 today · 还原交错行，当前只接受 1。**5** · Remaining layout combinations · 其余布局组合 |
+| 56–57, 63 | `ProfileLookTableDims`, `ProfileLookTableData`, `ProfileLookTableEncoding` | **5** · Apply the profile look before the tone curve · 在色调曲线前应用风格表 |
+| 58–59 | `OpcodeList1`, `OpcodeList2`, `OpcodeList3` | **0.3.0** · Selected operations in each list · 三张表均有部分实现。**5** · Complete all lists, see chapter 7 · 补齐第 7 章指令 |
+| 62 | `DefaultUserCrop`, `DefaultBlackRender` | **5** · User crop and black rendering policy · 用户裁剪和黑色渲染策略 |
+| 63 | `BaselineExposureOffset` | **0.3.0** · Add the profile offset to the exposure baseline · 将配置偏移加入基准曝光 |
+| 65–66 | `OriginalDefaultFinalSize`, `OriginalBestQualityFinalSize`, `OriginalDefaultCropSize`, `RawToPreviewGain` | **5** · Original dimensions for proxies and preview gain · 代理图对应的原始尺寸和预览增益 |
+
+### 1.5–1.7.1
+
+| PDF | Tags / 标签 | Status and limits / 阶段与范围 |
+| --- | --- | --- |
+| 68–70 | `DepthFormat`, `DepthNear`, `DepthFar`, `DepthUnits`, `DepthMeasureType`, `EnhanceParams` | **5** · Depth interpretation and enhanced image parameters · 深度换算与增强图参数 |
+| 71–73 | `ProfileGainTableMap` | **0.3.0** · V1 spatial gain in linear reference RGB, Raw IFD then IFD0 · 在参考 RGB 应用第一版增益表，优先查 RAW 目录。**5** · Profile IFD and full precedence rules · 配置目录及完整优先级 |
+| 73–81 | `SemanticName`, `SemanticInstanceID`, `MaskSubArea`, `RGBTables` | **5** · Mask names, instances, placement and masked color tables · 蒙版命名、实例、定位和局部颜色表 |
+| 81–83 | `CalibrationIlluminant3`, `ColorMatrix3`, `CameraCalibration3`, `ReductionMatrix3`, `ProfileHueSatMapData3`, `ForwardMatrix3` | **5** · Third calibration. 0.3.0 checks a third hue/saturation table but cannot apply it · 第三组标定，当前可检查第三张色相饱和度表，不能应用 |
+| 83–85 | `IlluminantData1`, `IlluminantData2`, `IlluminantData3` | **5** · Custom illuminants from xy or spectral data · 由 xy 或光谱定义的自定光源 |
+| 86–88 | `ProfileGainTableMap2` | **5** · V2 gain data and priority. Its presence in IFD0 currently suppresses V1 without applying V2 · 第二版增益表及优先级，当前只停用旧表 |
+| 88–93 | `ImageSequenceInfo`, `ImageStats` | **5** · Sequence identity, frame order, weighted and per-plane statistics · 序列标识、帧顺序、加权和分通道统计 |
+| 94–96 | `ProfileDynamicRange`, `ProfileGroupName` | **5** · HDR transfer and profile grouping. 0.3.0 rejects HDR hue/saturation maps when applied · HDR 传递函数和分组，当前应用 HDR 色相饱和度表时会报错 |
+| 97 | `ColumnInterleaveFactor` | **4** · Reassemble CFA columns for JPEG XL. Only 1 today · 还原交错列，当前只接受 1。**5** · Remaining layout combinations · 其余布局组合 |
+| 97–98 | `JXLDistance`, `JXLEffort`, `JXLDecodeSpeed` | **4** · Optional JPEG XL encoding parameters. Distance 0 indicates lossless, a positive value indicates lossy · 可选编码参数，距离为 0 表示无损，正值表示有损 |
+
+[Metadata / 元数据](../metadata.mbt) · [Profile gain / 局部增益](../profile_gain.mbt) · [Hue and saturation / 色相饱和度](../huesat.mbt)
+
+## 5 · Stored samples to linear values · 从原始码值到线性值
+
+| PDF | 0.3.0 | Planned / 后续 |
+| --- | --- | --- |
+| 99 · Linearization / 线性化 | Apply the lookup table, using the last entry above its range · 超出范围时取表尾 | **5** · Remaining sample formats · 其余采样格式 |
+| 99 · Black subtraction / 扣黑 | Use the repeating pattern relative to the active area · 从有效区左上角计算周期 | **5** · Larger patterns and horizontal/vertical deltas · 更大周期和行列差量 |
+| 99 · Normalization and clipping / 归一化与裁切 | Divide by white minus the maximum black for that plane, clamp to [0, 1] · 各平面独立归一化 | **5** · Include deltas in the maximum and handle floating-point ranges · 将行列差量计入最大黑电平并处理浮点范围 |
+
+[Stored samples / 原始采样](../raw.mbt) · [Bayer](../mosaic.mbt) · [LinearRaw](../linear.mbt) · [Independent reference / 独立对照](../tools/render_reference.py)
+
+## 6 · Camera color to CIE XYZ · 相机色彩转换
+
+| PDF | 0.3.0 | Planned / 后续 |
+| --- | --- | --- |
+| 100–101 | Three-channel matrix model, calibration signatures, one or two illuminants, interpolation in reciprocal temperature · 三通道矩阵、签名、单光源或双光源倒色温插值 | **5** · Three calibrations, custom illuminants and other channel counts · 三光源、自定光源及其他通道数 |
+| 101–102 | xy white ↔ camera neutral, iterative white estimation · 白点和相机中性色双向换算 | **5** · Extend to the remaining calibration models · 覆盖其余标定方式 |
+| 102–103 | Forward matrix or inverse transform with Bradford adaptation, then sRGB · 前向矩阵或逆变换与色适应 | **5** · Reduction and pseudoinverse for more than three channels · 多通道降维和伪逆 |
+| 103–104 | SDR hue, saturation and value mapping in RIMM RGB · 在 RIMM RGB 中应用 SDR 色相、饱和度与明度映射 | **5** · HDR, full profile pipeline and the DNG 1.2 fallback for newer profiles · HDR、完整配置流程及新配置对 1.2 的兼容处理 |
+
+[White balance / 白平衡](../temperature.mbt) · [Matrices / 矩阵](../color.mbt) · [Processing order / 处理顺序](../develop.mbt)
+
+## 7 · Opcode processing · 校正指令
+
+The three lists act on stored codes, linear reference values and demosaiced pixels respectively (pp. 58–59). **0.3.0** reads big-endian records in order, rejects unsupported required operations and may skip optional ones. **5** covers remaining placements and combinations, including the version, preview, per-operation clipping and skip rules on p. 105.
+
+第 58–59 页规定三张指令表分别作用于原始码值、线性参考值和去马赛克后的像素。**0.3.0** 按大端读取，保留支持的操作顺序。无法执行的必选指令报错，可选指令可能跳过。**第五阶段**补齐其余适用位置和组合，包括第 105 页的版本、预览标志、逐条限幅和跳过规则。
+
+| ID · PDF | Opcode / 指令 | Status and limits / 阶段与范围 |
+| --- | --- | --- |
+| 1 · 106–107 | `WarpRectilinear` | **0.3.0** · One radial warp in list 3, one or three curves · 第三表限一次纯径向变换。**5** · Tangential terms and remaining curves · 切向项和其余曲线 |
+| 2 · 108–109 | `WarpFisheye` | **5** · Fisheye correction · 鱼眼校正 |
+| 3 · 110 | `FixVignetteRadial` | **0.3.0** · Radial correction in list 3 · 第三表径向暗角校正 |
+| 4 · 111 | `FixBadPixelsConstant` | **0.3.0** · Bayer sentinel value in list 1 · 第一表按标记值修复拜耳坏点 |
+| 5 · 112 | `FixBadPixelsList` | **0.3.0** · Bayer points and rectangles in list 1 · 第一表支持点和矩形。**5** · Multiple repairs across IDs 4 and 5 · 补齐两种指令的多次修复 |
+| 6 · 113 | `TrimBounds` | **5** · Trim image bounds · 裁边 |
+| 7 · 113 | `MapTable` | **5** · Table mapping · 指令查表 |
+| 8 · 114 | `MapPolynomial` | **5** · Polynomial mapping · 多项式映射 |
+| 9 · 115 | `GainMap` | **0.3.0** · Spatial gain in lists 2 and 3 · 第二、三表空间增益 |
+| 10 · 116 | `DeltaPerRow` | **5** · Per-row offset · 逐行偏移 |
+| 11 · 117 | `DeltaPerColumn` | **5** · Per-column offset · 逐列偏移 |
+| 12 · 118 | `ScalePerRow` | **5** · Per-row scale · 逐行缩放 |
+| 13 · 119 | `ScalePerColumn` | **5** · Per-column scale · 逐列缩放 |
+| 14 · 120–122 | `WarpRectilinear2` | **5** · After applying optional ID 14, skip ID 1 or 2 only if it immediately follows in the same list · 执行可选的扩展畸变校正后，只跳过同一张表中紧跟它的 1 或 2 号指令 |
+
+[List handling / 指令表](../lens.mbt) · [Defects / 坏点](../bad_pixels.mbt) · [Warp / 畸变](../warp.mbt) · [Rendering checks / 显影验证](../tools/verify_render.py)
+
+## Appendix A · Backward compatibility · 向后兼容
+
+The numbers below follow Adobe's 20 compatibility notes. The version column concerns the file's minimum reader version. The last column tracks the underlying feature. **0.3.0** checks the declared version. **5** includes checking it against every feature actually used.
+
+下表按附录的 20 个问题编号。版本列指文件对读取器的最低版本要求，最后一列指对应功能的进度。**0.3.0** 检查文件声明的版本，**第五阶段**补齐按实际功能核对声明的规则。
+
+| No. · PDF | Feature and version rule / 功能与版本规则 | Stage / 阶段 |
+| --- | --- | --- |
+| 1 · 123 | Stored masked pixels require active bounds, minimum 1.1 · 保留遮光像素时指定有效区 | **0.3.0** |
+| 2 · 123 | Legacy category 16 for DNG 1.0, standard lossless JPEG from 1.1 · 旧版无损差值编码 | **0.3.0** |
+| 3 · 123 | Non-default sub-tile blocks, 1.2 · 非默认子块 | **5** |
+| 4 · 124 | Non-default row interleaving, 1.2 · 非默认行交错 | **4** · JPEG XL / **5** · other / 其他 |
+| 5 · 124 | Non-default preview color space, 1.2 · 非默认预览色域 | **5** |
+| 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | **5** |
+| 7 · 124 | Required opcodes set a version floor, starting at 1.3 · 按必选指令确定最低版本 | **0.3.0** · subset / 部分 · **5** · rest / 其余 |
+| 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | **5** |
+| 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | **5** |
+| 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | **5** |
+| 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | **4** |
+| 12 · 125 | Optional depth map · 深度图本身不提高最低版本 | **5** |
+| 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | **5** |
+| 14 · 125 | Optional semantic mask · 语义蒙版本身不提高最低版本 | **5** |
+| 15 · 125 | Optional spatial profile gain · 可选的局部增益表 | **0.3.0** · V1 / **5** · remaining cases / 其余 |
+| 16 · 125 | Required extended warp, 1.6 · 必选的第 14 号指令 | **5** |
+| 17 · 125 | Custom illuminant 255 in slot 1 or 2, 1.6. A third calibration alone does not raise the minimum · 前两组使用自定光源才触发此要求 | **5** |
+| 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | **4** |
+| 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | **4** · JPEG XL / **5** · other / 其他 |
+| 20 · 126 | Optional gain table in a camera profile IFD · 相机配置目录内的可选增益表 | **5** |
+
+[adobe]: https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
+[spec]: https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf
+[jxl]: https://helpx.adobe.com/content/dam/help/en/camera-raw/digital-negative/jcr_content/root/content/flex/items/position/position-par/download_section_733958301/download-1/DNG_Spec_1_7_1_0.pdf#page=21
