@@ -300,7 +300,7 @@ fn JpegArith::block(
     } else {
       coeff[at] | (self.bit(JPEG_FIXED_BIN) << al)
     }
-    guard value >= -limit && value < limit else {
+    guard jpeg_dc_in_range(value, limit, al) else {
       raise Invalid("JPEG arithmetic DC exceeds coefficient precision")
     }
     coeff[at] = value

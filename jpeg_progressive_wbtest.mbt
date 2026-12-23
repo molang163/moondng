@@ -155,3 +155,55 @@ test "progressive JPEG resets EOB runs at restart boundaries, keeps preview rest
     )
   }
 }
+
+///|
+test "high initial Al preserves negative DC in Huffman and arithmetic scans" {
+  // T.81 A.4: arithmetic shifts round -64 down to -1 at Al=13.
+  // Only the refinement scans recover the final DC (-64, pixel 120).
+  for arithmetic in [false, true] {
+    let head = dct_header(
+      8,
+      8,
+      marker=if arithmetic { 0xca } else { 0xc2 },
+      channels=b"\x01\x11\x00",
+      dc=1,
+    )
+    let first = if arithmetic { b"\xe0" } else { b"\x9f" }
+    let one = if arithmetic { b"\xc0" } else { b"\xff\x00" }
+    let zero = if arithmetic { b"" } else { b"\x7f" }
+    let mut jpeg = head + progressive_scan(0, 0, 13, first)
+    for bit = 13; bit > 0; bit = bit - 1 {
+      jpeg += progressive_scan(
+        0,
+        0,
+        (bit << 4) + bit - 1,
+        if bit > 6 {
+          one
+        } else {
+          zero
+        },
+      )
+    }
+    let ac = progressive_scan(
+      1,
+      63,
+      0,
+      if arithmetic {
+        b"\xc0"
+      } else {
+        b"\x7f"
+      },
+    )
+    for sample in progressive_read(jpeg + ac) {
+      assert_eq(sample, 120)
+    }
+    // A zero refinement down to Al=12 cannot produce a legal DC.
+    let bad = head +
+      progressive_scan(0, 0, 13, first) +
+      progressive_scan(0, 0, 0xdc, zero)
+    guard (Ok(progressive_read(bad)) catch { e => Err(e) }) is Err(Invalid(msg)) else {
+      fail("expected DC precision error")
+    }
+    assert_true(msg.contains("DC"), msg~)
+  }
+}

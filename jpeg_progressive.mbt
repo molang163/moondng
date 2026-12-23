@@ -67,7 +67,7 @@ fn DctScan::progressive_block(
     } else {
       coeff[at] | (jpeg.bits(1) << self.al)
     }
-    guard dc >= -limit && dc < limit else {
+    guard jpeg_dc_in_range(dc, limit, self.al) else {
       raise Invalid("progressive JPEG DC coefficient exceeds 11 bits")
     }
     coeff[at] = dc
@@ -171,4 +171,11 @@ fn DctPlane::render_block(
     block[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
   }
   self.store(bx * 8, by * 8, level, dc_only, block, temp)
+}
+
+///|
+/// T.81 A.4 drops low DC bits by arithmetic shift. Until the next
+/// refinement a negative value may be below the final lower limit.
+fn jpeg_dc_in_range(dc : Int32, limit : Int32, al : Int32) -> Bool {
+  dc >= -limit >> al << al && dc < limit
 }
