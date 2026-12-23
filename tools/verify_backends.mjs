@@ -9,8 +9,9 @@ import {createEngine} from "../web/engine.mjs";
 import * as js from "../_build/js/release/build/web/web.js";
 
 const advanced = process.argv[2] === "--advanced";
-const files = process.argv.slice(advanced ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced] INPUT.dng ...");
+const profiles = process.argv[2] === "--profiles";
+const files = process.argv.slice(advanced || profiles ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
 const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
@@ -92,6 +93,51 @@ function edited(path, folder, engines, info, bayer) {
   }
 }
 
+function checkProfiles(path, folder, info) {
+  const modes = [];
+  for (const [i, profile] of info.camera_profiles.entries()) {
+    const choice = ["--camera-profile", String(i), "--look", "on"];
+    modes.push([profile.name || String(i), choice, {cameraProfile: i, look: true}]);
+  }
+  if (info.as_shot_icc) modes.push(["shot", ["--icc", "as-shot"], {icc: 1}]);
+  if (info.current_icc) modes.push(["current", ["--icc", "current"], {icc: 2}]);
+  for (const [i, [label, args, settings]] of modes.entries()) {
+    const options = {...settings, previewEdge: 480, exposure: 0.5};
+    const output = (prefix, [cmd, ...command]) => {
+      const dest = join(folder, prefix + "-" + i + ".ppm");
+      execFileSync(cmd, [...command, "develop", path, dest, ...args, "--exposure", "0.5"]);
+      return read(dest);
+    };
+    const ppm = output("native", native);
+    compare(output("wasm", wasm), ppm, "wasm profile " + label);
+    let draft;
+    for (const [name, engine] of Object.entries(engines)) {
+      const frame = engine.render(options);
+      const header = Buffer.from("P6\n" + frame.width + " " + frame.height + "\n255\n");
+      compare(ppm.subarray(0, header.length), header, name + " dimensions");
+      compare(frame.pixels, ppm.subarray(header.length), name + " profile " + label);
+      if (settings.icc) {
+        assert.equal(frame.profile, null);
+        assert.throws(() => engine.sampleWhite(0, 0), /neutral patch/);
+      } else if (info.color_planes > 1) {
+        const p = info.camera_profiles[settings.cameraProfile];
+        assert.equal(frame.profile.triple, p.illuminants.length === 3);
+      }
+      const edit = engine.draft({...options, exposure: -0.5});
+      draft ??= Buffer.from(edit.pixels);
+      compare(edit.pixels, draft, name + " edited profile draft " + label);
+      if (frame.width <= 480 && frame.height <= 480)
+        compare(engine.draft(options).pixels, Buffer.from(frame.pixels), name + " unscaled draft " + label);
+    }
+  }
+  for (const engine of Object.values(engines)) {
+    assert.throws(() => engine.render({cameraProfile: info.camera_profiles.length}), /profile index/);
+    assert.equal(engine.png().length, 0);
+    if (info.as_shot_icc) assert.throws(() => engine.render({icc: 1, look: true}), /ICC/);
+  }
+  console.log(path + ": " + modes.length + " profile renders match, including edited drafts");
+}
+
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
@@ -110,7 +156,9 @@ for (const path of files) {
       const meta = engine.load(dng);
       for (const key of ["samples_per_pixel", "color_planes", "bayer", "cfa_layout", "cfa_repeat_dim",
                          "cfa_pattern", "cfa_plane_color", "default_scale", "best_quality_scale",
-                         "opcode_lists", "opcode_bounds", "required_bounds"])
+                         "opcode_lists", "opcode_bounds", "required_bounds", "colorimetric_reference",
+                         "camera_profiles", "selected_profile", "as_shot_profile_name",
+                         "camera_calibration_signature", "as_shot_icc", "current_icc", "icc_warnings"])
         assert.deepEqual(meta[key], info[key], name + " " + key);
       for (const key of ["width", "height", "big_tiff", "bits", "sample_format", "compression",
                          "predictor", "planar_configuration", "sub_tile_rows", "sub_tile_cols"])
@@ -140,6 +188,7 @@ for (const path of files) {
       compare(ppm, expected.color, name + " RGB");
     }
     if (advanced) edited(path, folder, engines, info, bayer);
+    if (profiles) checkProfiles(path, folder, info);
     for (const engine of Object.values(engines)) {
       // Reopening a bad input must not leave stale data in the worker.
       assert.throws(() => engine.load(dng.subarray(0, 7)), /truncated TIFF/);

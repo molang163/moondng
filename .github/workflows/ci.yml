@@ -123,7 +123,7 @@ jobs:
       - run: moon update && moon build --release --target all
       - name: Build the independent LibRaw reference with Deflate enabled
         run: |
-          sudo apt-get update && sudo apt-get install -y zlib1g-dev pkg-config
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev liblcms2-2 pkg-config
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o raw.tar.gz https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
           echo '789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4  raw.tar.gz' | sha256sum -c -
@@ -169,6 +169,19 @@ jobs:
           python3 tools/verify_opcodes.py --cli "$CLI" --output "$out"
           python3 tools/verify_warp.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng
+      - name: Compare camera profiles, tone curves, semantic masks and embedded ICC
+        run: |
+          cache=~/.cache/moondng-storage
+          python3 tools/verify_raw.py --cache "$cache" --fetch-only --sample 2916 --sample 4264 --sample 7280 --sample 7751
+          out=$(mktemp -d)
+          python3 tools/verify_icc.py --cli "$CLI" --output "$out"
+          python3 tools/verify_profile_math.py --cli "$CLI" --output "$out"
+          python3 tools/verify_rgb_tables.py --cache "$cache" --cli "$CLI" --output "$out"
+          node tools/verify_backends.mjs --profiles "$out"/*.dng
+          python3 -u tools/verify_profiles.py --cache "$cache" --cli "$CLI"
+          for id in 7280 1031 2916 7751; do
+            node --max-old-space-size=6144 tools/verify_backends.mjs --profiles "$cache/$id.dng"
+          done
 
   jxl:
     runs-on: ubuntu-latest
