@@ -33,18 +33,12 @@ fn TagIndex::new(
     dirs["raw"] = raw
   }
   let mut index = 0
-  let mut unclassified = 0
   for dir in other {
     if image_role(dir.scalar(254, default=0)) is Some(_) {
       if dir.position != root.position {
         dirs["aux-\{index}"] = dir
       }
       index += 1
-    } else if dir.position != root.position {
-      // A SubIFD can contain only private fields. List it without
-      // changing indices used to select previews and other images.
-      dirs["ifd-\{unclassified}"] = dir
-      unclassified += 1
     }
   }
   { root, raw, other, dirs, }
@@ -120,6 +114,20 @@ fn TagIndex::start(self : TagIndex) -> Array[(String, UInt64)] raise DngError {
   let queue = []
   for name, _ in self.dirs {
     self.links(name, queue)
+  }
+  // Some files (Blackmagic #4354) also link the Exif IFD through the
+  // main TIFF chain. Give explicit metadata links precedence. Only the
+  // remaining private directories need names outside the image indices.
+  let mut unclassified = 0
+  for dir in self.other {
+    if self.dirs.values().any(d => d.position == dir.position) ||
+      queue.any(entry => entry.1 == dir.position.reinterpret_as_uint64()) {
+      continue
+    }
+    let name = "ifd-\{unclassified}"
+    self.dirs[name] = dir
+    self.links(name, queue)
+    unclassified += 1
   }
   queue
 }

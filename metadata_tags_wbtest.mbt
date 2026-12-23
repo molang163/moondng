@@ -132,3 +132,22 @@ test "inventory a private SubIFD without making it selectable as a preview" {
   assert_eq(list_tags(data).filter(t => t.directory == "ifd-0").length(), 1)
   assert_eq(inspect_dng(data).auxiliary.length(), 1)
 }
+
+///|
+test "Exif reachable through the image chain is listed only once, as in Blackmagic 4354" {
+  let buf = @buffer.Buffer()
+  buf.write_bytesview(
+    container_fixture(be=true, root_extra={
+      330: (13, [700, 192]),
+      34665: (4, [700]),
+    }),
+  )
+  buf.write_bytesview(
+    b"\x00\x01\x88\x27\x00\x03\x00\x00\x00\x01\x03\x20\x00\x00\x00\x00\x00\x00",
+  )
+  let data = buf.to_bytes()
+  let iso = list_tags(data).filter(t => t.tag == 34855)
+  assert_eq(iso.length(), 1)
+  assert_eq(iso[0].directory, "exif")
+  assert_eq(inspect_dng(data).capture.iso, Some(800))
+}
