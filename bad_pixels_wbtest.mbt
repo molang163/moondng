@@ -11,6 +11,39 @@ fn bad_list(words : Array[Int32], optional~ : Bool = false) -> Array[Int32] {
 }
 
 ///|
+test "a LONG marker is compared without narrowing and does not change exported codes" {
+  for marker in [65536U, 0xffff_ffffU] {
+    let record = @buffer.Buffer()
+    record.write_uint_be(marker)
+    record.write_uint_be(0)
+    let payload = @buffer.Buffer()
+    for i in 0..<30 {
+      payload.write_uint_le(if i == 7 { marker } else { 0x8000_0000U })
+    }
+    let raw = decode(
+      numeric_fixture(32, 1, payload.to_bytes(), extra={
+        51008: (7, one_opcode(4, record.to_bytes())),
+      }),
+    )
+    assert_eq(raw.meta.bad_pixel_marker, Some(marker))
+    assert_eq(
+      raw.meta.bad_pixel_constant,
+      if marker == 65536U {
+        Some(65536)
+      } else {
+        None
+      },
+    )
+    let json = raw.meta.info_json().stringify()
+    assert_true(json.contains("\"bad_pixel_constant\":\{marker}"))
+    assert_false(json.contains("bad_pixel_marker"))
+    assert_eq(raw.data[7], marker.to_double())
+    assert_eq(raw.linearize().values[0], 2147483648.0 / 4294967295.0)
+    assert_eq(raw.to_le_bytes(), payload.to_bytes())
+  }
+}
+
+///|
 test "listed defects exclude masked and adjacent defects before the lookup table" {
   for optional in [false, true] {
     let code = bad_list([1, 3, 0, 2, 4, 0, 0, 2, 2], optional~)

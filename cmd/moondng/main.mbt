@@ -212,17 +212,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["--help"] | ["-h"] => println(help)
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
-      let json = ToJson::to_json(info)
-      if json is Object(fields) {
-        fields.remove("ifd_offset64")
-        if info.ifd_offset64 is Some(pos) {
-          fields["ifd_offset"] = Json::number(
-            pos.to_double(),
-            repr=pos.to_string(),
-          )
-        }
-      }
-      println(json.stringify(indent=2))
+      println(info.info_json().stringify(indent=2))
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {

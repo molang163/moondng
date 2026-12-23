@@ -76,7 +76,7 @@ pub fn load(input : FixedArray[Byte]) -> Bytes {
     e => return error_message(Show::to_string(e))
   }
   photo.val = Some(raw)
-  let info = ToJson::to_json(raw.meta)
+  let info = raw.meta.info_json()
   if info is Object(fields) {
     fields["sof3_overrange"] = ToJson::to_json(raw.sof3_overrange)
   }

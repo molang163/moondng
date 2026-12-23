@@ -7,6 +7,7 @@ fn numeric_fixture(
   format : Int32,
   payload : Bytes,
   be~ : Bool = false,
+  version~ : Array[Int32] = [1, 4, 0, 0],
   extra~ : Map[Int32, (Int32, Array[Int32])] = Map([]),
 ) -> Bytes {
   let tags = {
@@ -20,9 +21,67 @@ fn numeric_fixture(
     tags[k] = v
   }
   let out = @buffer.Buffer()
-  out.write_bytesview(container_fixture(be~, omit=[50713, 50714], extra=tags))
+  out.write_bytesview(
+    container_fixture(
+      be~,
+      omit=[50713, 50714],
+      root_extra={ 50706: (1, version) },
+      extra=tags,
+    ),
+  )
   out.write_bytesview(payload)
   out.to_bytes()
+}
+
+///|
+test "DNGVersion must introduce the actual encoding, irrespective of backward hints" {
+  for
+    (format, compression, version) in [
+      (3, 1, 3),
+      (1, 8, 3),
+      (3, 8, 3),
+      (1, 52546, 6),
+    ] {
+    let data = numeric_fixture(
+      if compression == 8 {
+        32
+      } else {
+        16
+      },
+      format,
+      b"invalid",
+      version=[1, version, 0, 0],
+      extra={ 259: (3, [compression]) },
+    )
+    guard container_error(data) is Invalid(msg) else {
+      fail("expected invalid DNG version")
+    }
+    assert_true(msg.contains("DNGVersion"))
+  }
+}
+
+///|
+test "FP24 without byte prediction follows TIFF order, unlike packed UINT24" {
+  for be in [false, true] {
+    let bytes = @buffer.Buffer()
+    for _ in 0..<30 {
+      bytes.write_bytesview(if be { b"\x3f\x00\x00" } else { b"\x00\x00\x3f" })
+    }
+    let data = bytes.to_bytes()
+    assert_eq(decode(numeric_fixture(24, 3, data, be~)).data[0], 1.0)
+    assert_eq(
+      decode(zip_fixture(24, 3, 1, @zlib.compress(data), be~)).data[0],
+      1.0,
+    )
+    assert_eq(
+      decode(numeric_fixture(24, 1, data, be~)).data[0],
+      if be {
+        4128768.0
+      } else {
+        63.0
+      },
+    )
+  }
 }
 
 ///|

@@ -258,7 +258,9 @@ test "JPEG XL cropped patch reference in a still image" {
 test "JPEG XL Modular preserves IEEE half values, signs and precision" {
   let half = b"\xff\x0a\x20\x20\x46\x40\xd1\x22\x08\x00\x01\x00\x28\x01\x4b\x18\x8b\x15\x42\x0a\x8a\x9d\x01\x98\xa6\xbf\x19\x00\x00\xf5\xff\xb9\xad\x34\x80\x07\x83\x72\xf3\x6c\x3a\xbc\xaf\x6a\x84\x69\x04\x8f\xd4\xbf\xe0\x9b\xb7\xff\xf7\xd8\xe4\xd7\x00\x00\x40\xff\x8f\xeb\xff\x9b\x68\x91\x6a\xec\x03\x9c\xb6\x3a\x8c\x24\xfe\x5c\x5d\x51\xaf\x07\xd8\x83\xfd\xbf\xaa\x02"
   assert_eq(check_jxl(half, 6, 5, 16, 1, sample_format=3), 16)
-  let dng = numeric_fixture(16, 3, half, extra={ 259: (3, [52546]) })
+  let dng = numeric_fixture(16, 3, half, version=[1, 7, 0, 0], extra={
+    259: (3, [52546]),
+  })
   let raw = decode(dng)
   assert_eq(raw.meta.jxl_bits, Some(16))
   guard raw.data is F32(samples) else { fail("JPEG XL half precision lost") }

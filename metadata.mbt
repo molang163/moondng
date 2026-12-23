@@ -8,6 +8,8 @@ fn Ifd::version(
   row_factor : Int32,
   column_factor : Int32,
   subtiles : Bool,
+  compression : Int32,
+  sample_format : Int32,
 ) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
@@ -19,6 +21,17 @@ fn Ifd::version(
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  // The file version introduces these encodings (pp. 20–21). The separate
+  // minimum-reader recommendations on pp. 124–125 address writers. A lower
+  // backward version occurs even on otherwise valid JPEG XL camera files.
+  if v[1] < 4 && (sample_format == 3 || compression is (8 | 34892)) {
+    raise Invalid(
+      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
+    )
+  }
+  if v[1] < 7 && compression == 52546 {
+    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
+  }
   if subtiles && minimum < [1, 2, 0, 0] {
     raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
   }
@@ -525,6 +538,8 @@ fn parse_ifds(
     row_interleave_factor,
     column_interleave_factor,
     sub_tile_rows > 1 || sub_tile_cols > 1,
+    compression,
+    sample_format,
   )
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
@@ -634,7 +649,11 @@ fn parse_ifds(
       Some(t) => [t.rows, t.cols, t.levels]
       None => []
     },
-    bad_pixel_constant: lens.bad.bind(b => b.marker),
+    bad_pixel_constant: match lens.bad.bind(b => b.marker) {
+      Some(code) if code <= 0x7fff_ffffU => Some(code.reinterpret_as_int())
+      _ => None
+    },
+    bad_pixel_marker: lens.bad.bind(b => b.marker),
     bad_point_count: lens.bad.map(b => b.point_count).unwrap_or(0),
     bad_rect_count: lens.bad.map(b => b.rect_count).unwrap_or(0),
     polynomial_count: lens.linear.filter(op => op is Curve(_)).length(),

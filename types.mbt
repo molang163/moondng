@@ -73,6 +73,8 @@ pub struct Sof3Info {
 /// Missing distance does not establish whether compression was lossless.
 /// recovered_strip_size marks a complete 16-bit sensor ending at EOF
 /// whose single strip reports only the active columns.
+/// bad_pixel_marker is the full unsigned FixBadPixelsConstant value.
+/// The older bad_pixel_constant is absent when it would overflow Int32.
 /// hue_sat_maps counts embedded ProfileHueSatMap tables in IFD 0.
 /// profile_gain_dims is [rows, columns, curve samples] for a usable 52525,
 /// or empty when absent or superseded by an unsupported 52544.
@@ -112,6 +114,7 @@ pub struct Metadata {
   hue_sat_maps : Int32
   profile_gain_dims : Array[Int32]
   bad_pixel_constant : Int32?
+  bad_pixel_marker : UInt32?
   bad_point_count : Int32
   bad_rect_count : Int32
   polynomial_count : Int32
@@ -130,6 +133,24 @@ pub struct Metadata {
   crop : Rect
   orientation : Int32
   camera : Camera
+}
+
+///|
+/// Metadata for CLI and browser clients. Keep one JSON number per field
+/// even when the original MoonBit field is too narrow for its value.
+pub fn Metadata::info_json(self : Metadata) -> Json {
+  let json = ToJson::to_json(self)
+  if json is Object(fields) {
+    fields.remove("ifd_offset64")
+    if self.ifd_offset64 is Some(pos) {
+      fields["ifd_offset"] = Json::number(pos.to_double(), repr=pos.to_string())
+    }
+    fields.remove("bad_pixel_marker")
+    if self.bad_pixel_marker is Some(value) {
+      fields["bad_pixel_constant"] = Json::number(value.to_double())
+    }
+  }
+  json
 }
 
 ///|

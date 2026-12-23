@@ -131,6 +131,7 @@ pub struct Metadata {
   hue_sat_maps : Int32
   profile_gain_dims : Array[Int32]
   bad_pixel_constant : Int32?
+  bad_pixel_marker : UInt32?
   bad_point_count : Int32
   bad_rect_count : Int32
   polynomial_count : Int32
@@ -150,6 +151,7 @@ pub struct Metadata {
   orientation : Int32
   camera : Camera
 }
+pub fn Metadata::info_json(Self) -> @json.Json
 
 pub struct Mosaic {
   width : Int32

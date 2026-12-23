@@ -3,7 +3,7 @@
 
 ///|
 priv struct BadPixels {
-  marker : Int32?
+  marker : UInt32?
   sites : Map[Int32, Unit]
   point_count : Int32
   rect_count : Int32
@@ -66,9 +66,11 @@ fn Tiff::bad_pixels_constant(
   required : Bool,
 ) -> BadPixels raise DngError {
   guard n == 8 else { raise Invalid("invalid FixBadPixelsConstant size") }
-  let marker = self.word(pos)
+  // DNG 1.7.1 p. 111 specifies an unsigned LONG, even for the
+  // all-ones sentinel used by a 32-bit sensor.
+  let marker = self.word(pos).reinterpret_as_uint()
   let phase = self.word(pos + 4)
-  guard marker >= 0 && marker <= 65535 && phase >= 0 && phase <= 3 else {
+  guard phase >= 0 && phase <= 3 else {
     raise Invalid("invalid FixBadPixelsConstant parameters")
   }
   {
