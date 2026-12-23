@@ -10,6 +10,7 @@ import {
   "suica/jxl/frame",
   "suica/jxl/grid",
   "suica/jxl/image",
+  "suica/jxl/render",
 }
 
 options(

@@ -233,10 +233,14 @@ fn Parsed::read_block(
         rows,
         planes,
       )
-    52546 =>
-      U16(
-        decode_jxl(file.data[offset:offset + count], w, rows, meta.bits, planes),
-      )
+    52546 => {
+      let stream = file.data[offset:offset + count]
+      if meta.sample_format == 3 {
+        F32(decode_jxl_float(stream, w, rows, planes))
+      } else {
+        U16(decode_jxl(stream, w, rows, meta.bits, planes))
+      }
+    }
     34892 => U16(decode_dct(file.data, offset, count, w, rows, planes~))
     _ =>
       U16(

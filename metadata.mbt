@@ -266,6 +266,7 @@ fn Ifd::layout(
   tables : Array[(Int32, Int32)],
   samples_per_pixel : Int32,
   planar : Bool,
+  sample_format : Int32,
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
@@ -370,7 +371,12 @@ fn Ifd::layout(
         layout.stored_rows(i, height),
         bits,
         planes,
-      )
+        sample_format~,
+      ) catch {
+        Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
+        Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
+        e => raise e
+      }
       if jxl_bits is Some(previous) && previous != depth {
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
@@ -472,7 +478,9 @@ fn parse_ifds(
       guard bits == 16 || bits == 24 || bits == 32 else {
         raise Unsupported("floating-point samples require 16, 24 or 32 bits")
       }
-      guard compression == 1 || compression == 8 else {
+      guard compression == 1 ||
+        compression == 8 ||
+        (compression == 52546 && bits == 16) else {
         raise Unsupported("floating-point compression \{compression}")
       }
     }
@@ -553,6 +561,7 @@ fn parse_ifds(
     tables,
     planes,
     planar_configuration == 2,
+    sample_format,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")

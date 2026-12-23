@@ -103,6 +103,7 @@ fn check_jxl(
   height : Int32,
   bits : Int32,
   planes : Int32,
+  sample_format~ : Int32 = 1,
 ) -> Int32 raise DngError {
   let stream = jxl_codestream(block)
   let bs = @bitstream.Bitstream::new_range(
@@ -129,13 +130,27 @@ fn check_jxl(
     (planes == 3 && m.colour_encoding.colour_space() == Rgb) else {
     raise Invalid("JPEG XL channels disagree with SamplesPerPixel")
   }
-  guard m.bit_depth is IntegerSample(bits_per_sample=depth) else {
-    raise Unsupported("floating-point JPEG XL")
-  }
-  // Some cameras put right-aligned N-bit integers in a 16-bit codestream.
-  // Do not rescale: check the actual values before returning the image.
-  guard depth == bits || (depth == 16 && bits >= 9 && bits < 16) else {
-    raise Invalid("JPEG XL precision disagrees with BitsPerSample")
+  let depth = match m.bit_depth {
+    IntegerSample(bits_per_sample=depth) => {
+      guard sample_format == 1 else {
+        raise Invalid("JPEG XL sample type disagrees with SampleFormat")
+      }
+      // Some cameras put right-aligned N-bit integers in a 16-bit codestream.
+      // Do not rescale: check the actual values before returning the image.
+      guard depth == bits || (depth == 16 && bits >= 9 && bits < 16) else {
+        raise Invalid("JPEG XL precision disagrees with BitsPerSample")
+      }
+      depth
+    }
+    FloatSample(bits_per_sample=16, exp_bits=5) => {
+      guard sample_format == 3 && bits == 16 else {
+        raise Invalid(
+          "JPEG XL half disagrees with SampleFormat or BitsPerSample",
+        )
+      }
+      16
+    }
+    FloatSample(..) => raise Unsupported("JPEG XL float requires IEEE binary16")
   }
   if m.colour_encoding.want_icc() {
     guard !m.xyb_encoded else {
@@ -183,6 +198,30 @@ fn check_jxl(
         )
       ) else {
       raise Unsupported("expected one complete JPEG XL frame per block")
+    }
+    // suica/jxl 0.1.1 uses an incorrect centre weight only in its
+    // single-row Gabor kernel. Single columns and 1x1 are unaffected.
+    if frame.restoration_filter.gab is Enabled(_) &&
+      frame.color_sample_height() == 1 &&
+      frame.color_sample_width() > 1 {
+      raise Unsupported("JPEG XL Gabor filter on a single row")
+    }
+    // Non-XYB Modular half bits must be expanded before filtering or
+    // compositing. This also applies to helpers consumed by VarDCT.
+    if sample_format == 3 && !m.xyb_encoded && frame.encoding == Modular {
+      guard frame.is_last && !frame.flags.use_lf_frame() else {
+        raise Unsupported("Modular JPEG XL half with auxiliary frames")
+      }
+      guard frame.resets_canvas &&
+        !frame.do_ycbcr &&
+        frame.upsampling == 1 &&
+        !frame.flags.noise() &&
+        !frame.flags.splines() &&
+        !frame.flags.patches() else {
+        raise Unsupported(
+          "Modular JPEG XL half with blending, YCbCr, upsampling, noise, splines or patches",
+        )
+      }
     }
     if frame.flags.use_lf_frame() && (lf_levels & (1 << frame.lf_level)) == 0 {
       raise Invalid("missing JPEG XL low-frequency frame")
@@ -305,18 +344,25 @@ fn jxl_transfer(
   }
   for c in 0..<planes {
     for i in 0..<count {
+      // Negative reconstruction residuals survive in floating-point DNG.
+      // sRGB and PQ use the signed curve; BT.709 keeps its linear toe.
       let x = buf[c][i].to_double()
-      if x <= 0.0 {
+      if x == 0.0 {
         continue
       }
       let value = match enc.tf {
-        Srgb => srgb_transfer(x)
+        Srgb => if x < 0 { -srgb_transfer(-x) } else { srgb_transfer(x) }
         Pq => {
-          let p = @math.pow(x * target / 10000.0, 2610.0 / 16384.0)
-          @math.pow(
+          let p = @math.pow(x.abs() * target / 10000.0, 2610.0 / 16384.0)
+          let y = @math.pow(
             (3424.0 + 2413.0 * 32.0 * p) / (4096.0 + 2392.0 * 32.0 * p),
             2523.0 / 32.0,
           )
+          if x < 0 {
+            -y
+          } else {
+            y
+          }
         }
         Bt709 =>
           if x < 0.018 {
@@ -324,10 +370,10 @@ fn jxl_transfer(
           } else {
             1.099 * @math.pow(x, 0.45) - 0.099
           }
-        Dci => @math.pow(x, 1.0 / 2.6)
+        Dci => @math.pow(x.max(0.0), 1.0 / 2.6)
         Gamma(g~, inverted~) => {
           let g = g.to_double() / 1.0e7
-          @math.pow(x, if inverted { g } else { 1.0 / g })
+          @math.pow(x.max(0.0), if inverted { g } else { 1.0 / g })
         }
         _ => raise Unsupported("JPEG XL transfer function")
       }
@@ -353,16 +399,53 @@ fn decode_jxl(
   bits : Int32,
   planes : Int32,
 ) -> Samples raise DngError {
+  let out = make_samples(width * height * planes)
+  decode_jxl_into(block, width, height, planes, Integer(out, 1 << bits))
+  out
+}
+
+///|
+fn decode_jxl_float(
+  block : BytesView,
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+) -> FixedArray[Float] raise DngError {
+  let out = FixedArray::make(width * height * planes, 0.0F)
+  decode_jxl_into(block, width, height, planes, Floating(out))
+  out
+}
+
+///|
+priv enum JxlOutput {
+  Integer(Samples, Int32)
+  Floating(FixedArray[Float])
+}
+
+///|
+fn decode_jxl_into(
+  block : BytesView,
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+  output : JxlOutput,
+) -> Unit raise DngError {
   let input = jxl_codestream(block)
   let image = @jxl.JxlImage::builder()
     .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L))
     .read(input.to_owned()) catch {
       e => raise jxl_error(e)
     }
-  guard image.is_loading_done() && image.num_loaded_keyframes() == 1 else {
+  guard image.is_loading_done() &&
+    image.num_loaded_keyframes() == 1 &&
+    image.frame_by_keyframe(0) is Some(indexed) else {
     raise Invalid("incomplete JPEG XL image")
   }
   let m = image.image_header().metadata
+  let frame = indexed.header()
+  if output is Floating(out) && !m.xyb_encoded && frame.encoding == Modular {
+    return jxl_modular_half(indexed, planes, out)
+  }
   let transforms = if m.xyb_encoded {
     guard m.colour_encoding is Enum(enc) && enc.tf != Unknown else {
       raise Unsupported("JPEG XL XYB requires an explicit color encoding")
@@ -384,17 +467,19 @@ fn decode_jxl(
     }
     None
   }
-  let stream = image.render_frame(0).stream() catch { e => raise jxl_error(e) }
-  let channels = if m.xyb_encoded { 3 } else { planes }
+  let render = image.render_frame(0) catch { e => raise jxl_error(e) }
+  let stream = render.stream()
+  let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
-    stream.channels() == channels else {
+    (
+      (!m.xyb_encoded && channels == planes) ||
+      (channels == 3 && (m.xyb_encoded || frame.encoding == VarDct))
+    ) else {
     raise Invalid("unexpected JPEG XL output layout")
   }
   let pixels = width * height
-  let out = make_samples(pixels * planes)
   let max_code = ((1 << m.bit_depth.bits_per_sample()) - 1).to_double()
-  let limit = 1 << bits
   // Keep scratch space bounded even for a full-resolution single strip.
   let chunk = pixels.min(4096)
   let tmp : FixedArray[Float] = FixedArray::make(chunk * channels, 0)
@@ -431,17 +516,99 @@ fn decode_jxl(
           tmp[planes * i + c] = buf[c][i]
         }
       }
+    } else if channels != planes {
+      // Non-XYB VarDCT grey may be delivered as three planes.
+      for i in 0..<count {
+        tmp[i] = tmp[3 * i]
+      }
     }
     for i in 0..<(count * planes) {
-      let v = tmp[i].to_double()
+      let v = tmp[i]
       guard v.is_finite() else { raise Invalid("non-finite JPEG XL sample") }
-      let code = (v.clamp(min=0.0, max=1.0) * max_code + 0.5).to_int()
-      guard code < limit else {
-        raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+      match output {
+        Floating(out) => out[pos * planes + i] = v
+        Integer(out, limit) => {
+          let code = (v.to_double().clamp(min=0.0, max=1.0) * max_code + 0.5).to_int()
+          guard code < limit else {
+            raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+          }
+          out[pos * planes + i] = code.to_uint16()
+        }
       }
-      out[pos * planes + i] = code.to_uint16()
     }
     pos += count
   }
-  out
+}
+
+///|
+// ISO/IEC 18181-1:2024 D.3.5. Non-XYB Modular stores the actual half
+// bits. suica/jxl 0.1.1's float stream treats exponent zero as normal,
+// so expand from the integer grids before any restoration filters.
+fn jxl_modular_half(
+  indexed : @render.IndexedFrame,
+  planes : Int32,
+  out : FixedArray[Float],
+) -> Unit raise DngError {
+  let frame = indexed.header()
+  let width = frame.width
+  let height = frame.height
+  let region = @render.Region::with_size(width, height)
+  let cache = @render.RenderCache::new(indexed)
+  let fb = @render.render_modular(indexed, cache, region) catch {
+    e => raise jxl_error(e)
+  }
+  guard fb.color_channels() == planes && fb.buffer().length() == planes else {
+    raise Invalid("unexpected JPEG XL channels")
+  }
+  let filters = frame.restoration_filter
+  let filter = filters.gab is Enabled(_) || filters.epf is Enabled(_)
+  fn alloc() -> @grid.Grid[Float] raise DngError {
+    @grid.Grid::with_alloc_tracker(width, height, 0.0F, indexed.alloc_tracker()) catch {
+      e => raise jxl_error(e)
+    }
+  }
+  for c in 0..<planes {
+    guard fb.buffer()[c] is I32(grid) &&
+      grid.width() == width &&
+      grid.height() == height else {
+      raise Invalid("unexpected Modular JPEG XL layout")
+    }
+    let codes = grid.buf()
+    // Write unfiltered images directly in DNG pixel order.
+    let (dst, offset, step) = if filter {
+      let channel = alloc()
+      fb.replace_channel(c, F32(channel), region)
+      (channel.buf(), 0, 1)
+    } else {
+      (out, c, planes)
+    }
+    for i in 0..<(width * height) {
+      dst[offset + i * step] = expand_float(codes[i] & 0xffff, 16)
+    }
+  }
+  if !filter {
+    return
+  }
+  // The restoration primitives operate on triplets, including for grey.
+  if planes == 1 {
+    fb.clone_gray() catch {
+      e => raise jxl_error(e)
+    }
+  }
+  let scratch : FixedArray[@grid.Grid[Float]] = [alloc(), alloc(), alloc()]
+  if filters.gab is Enabled(weights) {
+    @render.apply_gabor_like(fb, region, scratch, weights)
+  }
+  if filters.epf is Enabled(epf) {
+    @render.apply_epf(fb, scratch, region, cache.lf_groups, frame, epf)
+  }
+  for c in 0..<planes {
+    let samples = fb.buffer()[c].float().buf()
+    for i in 0..<(width * height) {
+      guard samples[i].is_finite() else {
+        raise Invalid("non-finite JPEG XL sample")
+      }
+      out[i * planes + c] = samples[i]
+    }
+  }
 }
