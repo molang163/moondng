@@ -35,10 +35,10 @@ def srgb_encode(v):
     return np.where(v <= .0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - .055)
 
 
-def hue_sat_map(rgb, table, encoding):
+def hue_sat_map(rgb, table, encoding, *, preserve_ratios=False):
     """DNG 1.7.1 pp. 64-65, 103. Apply an SDR table in linear ProPhoto RGB."""
     levels, hues, sats, _ = table.shape
-    rgb = np.clip(rgb, 0, 1)
+    rgb = np.maximum(rgb, 0) if preserve_ratios else np.clip(rgb, 0, 1)
     r, g, b = np.moveaxis(rgb, -1, 0)
     v = rgb.max(axis=-1)
     chroma = v - rgb.min(axis=-1)
@@ -65,7 +65,7 @@ def hue_sat_map(rgb, table, encoding):
             v = srgb_encode(v)
         elif encoding != 0:
             raise ValueError(f"unknown ProfileHueSatMapEncoding {encoding}")
-        vp = v * (levels - 1)
+        vp = np.minimum(v, 1) * (levels - 1)
         k = np.minimum(vp.astype(int), levels - 2)
         correction = blend(plane(k), plane(k+1), vp - k)
 
@@ -172,7 +172,7 @@ def triple_weights(tags, uv):
     return w/w.sum()
 
 
-def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
+def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, full_profile=False):
     """Read original tags and map white-balanced RGB to exposed linear sRGB."""
     kelvins = {1: 5500, 2: 4200, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
                13: 5050, 14: 4150, 15: 3525, 16: 2925, 17: 2856, 18: 4874,
@@ -274,7 +274,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None):
     def render(rgb, x=None, y=None):
         mapped = rgb @ to_prophoto.T
         if tables:
-            mapped = hue_sat_map(mapped, table, encoding)
+            mapped = hue_sat_map(mapped, table, encoding, preserve_ratios=full_profile)
         mapped *= np.exp2(ev)
         if profile_gain is not None:
             mapped = profile_gain(mapped, x, y)
