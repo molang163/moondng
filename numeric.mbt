@@ -54,9 +54,24 @@ fn SampleData::copy_to(
   count : Int32,
 ) -> Unit raise DngError {
   match (self, target) {
-    (U16(a), U16(b)) => a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
-    (U32(a), U32(b)) => a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
-    (F32(a), F32(b)) => a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
+    (U16(a), U16(b)) =>
+      if count == 1 {
+        b[dst] = a[src]
+      } else {
+        a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
+      }
+    (U32(a), U32(b)) =>
+      if count == 1 {
+        b[dst] = a[src]
+      } else {
+        a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
+      }
+    (F32(a), F32(b)) =>
+      if count == 1 {
+        b[dst] = a[src]
+      } else {
+        a.blit_to(b, src_offset=src, dst_offset=dst, len=count)
+      }
     _ => raise Invalid("inconsistent sample format between blocks")
   }
 }

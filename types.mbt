@@ -90,6 +90,9 @@ pub struct Metadata {
   sample_format : Int32
   compression : Int32
   predictor : Int32
+  planar_configuration : Int32
+  sub_tile_rows : Int32
+  sub_tile_cols : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32
   first_sof3 : Sof3Info?
@@ -133,6 +136,8 @@ priv struct Storage {
   width : Int32
   height : Int32
   across : Int32
+  blocks_per_plane : Int32
+  block_planes : Int32
   offsets : Array[Int32]
   counts : Array[Int32]
   recovered_strip_size : Bool

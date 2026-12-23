@@ -106,6 +106,9 @@ pub struct Metadata {
   sample_format : Int32
   compression : Int32
   predictor : Int32
+  planar_configuration : Int32
+  sub_tile_rows : Int32
+  sub_tile_cols : Int32
   row_interleave_factor : Int32
   column_interleave_factor : Int32
   first_sof3 : Sof3Info?

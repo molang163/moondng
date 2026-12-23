@@ -230,7 +230,7 @@ fn Parsed::read_block(
       U16(
         decode_jxl(file.data[offset:offset + count], w, rows, meta.bits, planes),
       )
-    34892 => U16(decode_dct(file.data, offset, count, w, rows))
+    34892 => U16(decode_dct(file.data, offset, count, w, rows, planes~))
     _ =>
       U16(
         decode_sof3(
@@ -242,7 +242,11 @@ fn Parsed::read_block(
           meta.bits,
           self.legacy,
           planes~,
-          rgb_overrange~,
+          rgb_overrange?=if meta.samples_per_pixel == 3 {
+            Some(rgb_overrange)
+          } else {
+            None
+          },
         ),
       )
   }
@@ -260,16 +264,24 @@ fn Parsed::unpack(
   let planes = meta.samples_per_pixel
   let rows = field_order(meta.height, meta.row_interleave_factor)
   let columns = field_order(meta.width, meta.column_interleave_factor)
-  let contiguous = rows.length() == 0 && columns.length() == 0
+  let grouped = meta.sub_tile_rows > 1 && meta.sub_tile_cols < layout.width
+  let packed = layout.block_planes == planes
+  let contiguous = packed &&
+    !grouped &&
+    rows.length() == 0 &&
+    columns.length() == 0
   if contiguous && layout.width == meta.width && layout.height == meta.height {
     return parsed.read_block(file, 0, meta.height, planes, rgb_overrange)
   }
-  let stride = layout.row_bytes(meta.bits, planes)
+  let stride = layout.row_bytes(meta.bits, layout.block_planes)
   let pitch = meta.width * planes
   let pixels = SampleData::make(meta, pitch * meta.height)
   for i, offset in layout.offsets {
-    let x = i % layout.across * layout.width
-    let y = i / layout.across * layout.height
+    // PlanarConfiguration 2 stores all blocks of one channel together.
+    let index = i % layout.blocks_per_plane
+    let channel = i / layout.blocks_per_plane
+    let x = index % layout.across * layout.width
+    let y = index / layout.across * layout.height
     let width = layout.width.min(meta.width - x)
     let height = layout.height.min(meta.height - y)
     if contiguous && meta.compression == 1 {
@@ -285,27 +297,37 @@ fn Parsed::unpack(
       )
       continue
     }
-    let block = parsed.read_block(
-      file,
-      i,
-      layout.stored_rows(i, meta.height),
-      planes,
-      rgb_overrange,
-    )
-    for row in 0..<height {
-      let dest_y = if rows.length() == 0 { y + row } else { rows[y + row] }
-      let dest = dest_y * pitch
-      let src = row * layout.width * planes
-      if columns.length() == 0 {
-        block.copy_to(pixels, src, dest + x * planes, width * planes)
-      } else {
-        for col in 0..<width {
-          block.copy_to(
-            pixels,
-            src + col * planes,
-            dest + columns[x + col] * planes,
-            planes,
-          )
+    let stored = layout.stored_rows(i, meta.height)
+    let n = layout.block_planes
+    let block = parsed.read_block(file, i, stored, n, rgb_overrange)
+    // Undo grouping inside each decompressed block before applying field
+    // order across the whole sensor. Tile padding consumes storage only.
+    let sy = if grouped { meta.sub_tile_rows } else { stored }
+    let sx = if grouped { meta.sub_tile_cols } else { layout.width }
+    for top = 0; top < height; top = top + sy {
+      let h = sy.min(stored - top)
+      for left = 0; left < width; left = left + sx {
+        let w = sx.min(layout.width - left)
+        let used = w.min(width - left)
+        let base = top * layout.width + left * h
+        for row in 0..<h.min(height - top) {
+          let field_y = y + top + row
+          let dest_y = if rows.length() == 0 { field_y } else { rows[field_y] }
+          let dest = dest_y * pitch + channel
+          let src = (base + row * w) * n
+          if packed && columns.length() == 0 {
+            block.copy_to(pixels, src, dest + (x + left) * planes, used * n)
+          } else {
+            for col in 0..<used {
+              let field_x = x + left + col
+              let dest_x = if columns.length() == 0 {
+                field_x
+              } else {
+                columns[field_x]
+              }
+              block.copy_to(pixels, src + col * n, dest + dest_x * planes, n)
+            }
+          }
         }
       }
     }

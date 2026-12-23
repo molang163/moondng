@@ -533,16 +533,7 @@ fn decode_sof3(
   let mut scan = jpeg.lossless_scan()
   let out = make_samples(jpeg.samples)
   while true {
-    jpeg.decode_scan(
-      scan,
-      out,
-      legacy,
-      if planes == 3 {
-        rgb_overrange
-      } else {
-        None
-      },
-    )
+    jpeg.decode_scan(scan, out, legacy, rgb_overrange)
     if jpeg.scanned == (1 << jpeg.ids.length()) - 1 {
       break
     }

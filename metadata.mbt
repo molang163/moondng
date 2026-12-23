@@ -7,6 +7,7 @@ fn Ifd::version(
   self : Ifd,
   row_factor : Int32,
   column_factor : Int32,
+  subtiles : Bool,
 ) -> (String, Bool) raise DngError {
   let v = self.ints(50706, 4, types=[1])
   let minimum = if self.entries.contains(50707) {
@@ -18,6 +19,9 @@ fn Ifd::version(
     raise Unsupported("DNG version")
   }
   guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
+  if subtiles && minimum < [1, 2, 0, 0] {
+    raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
+  }
   if row_factor > 1 && minimum < [1, 2, 0, 0] {
     raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
   }
@@ -242,7 +246,7 @@ fn Storage::stored_rows(
   if self.tiled {
     self.height
   } else {
-    self.height.min(image_height - i * self.height)
+    self.height.min(image_height - i % self.blocks_per_plane * self.height)
   }
 }
 
@@ -260,11 +264,10 @@ fn Ifd::layout(
   compression : Int32,
   active : Rect,
   tables : Array[(Int32, Int32)],
-  planes : Int32,
+  samples_per_pixel : Int32,
+  planar : Bool,
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
-  if self.entries.contains(50974) && self.ints(50974, 2) != [1, 1] {
-    raise Unsupported("non-unit SubTileBlockSize")
-  }
+  let planes = if planar { 1 } else { samples_per_pixel }
   let tiled = [322, 323, 324, 325].any(tag => self.entries.contains(tag))
   let (w, h) = if tiled {
     guard ![273, 278, 279].any(tag => self.entries.contains(tag)) else {
@@ -287,7 +290,12 @@ fn Ifd::layout(
   }
   // The number of blocks cannot exceed the validated sensor sample count.
   let across = 1 + (width - 1) / w
-  let n = across * (1 + (height - 1) / h)
+  let blocks_per_plane = across * (1 + (height - 1) / h)
+  let n = if planar {
+    blocks_per_plane * samples_per_pixel
+  } else {
+    blocks_per_plane
+  }
   guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
   let offsets = self.ints(if tiled { 324 } else { 273 }, n)
   let counts = self.ints(if tiled { 325 } else { 279 }, n)
@@ -312,6 +320,8 @@ fn Ifd::layout(
     width: w,
     height: h,
     across,
+    blocks_per_plane,
+    block_planes: planes,
     offsets,
     counts,
     recovered_strip_size,
@@ -373,6 +383,7 @@ fn Ifd::layout(
           count,
           w,
           layout.stored_rows(i, height),
+          planes~,
         ),
       )
     } else {
@@ -414,9 +425,7 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     )
   }
   guard raw.scalar(277, default=1) == planes else {
-    raise Unsupported(
-      "expected one Bayer or three interleaved LinearRaw samples",
-    )
+    raise Unsupported("expected one Bayer or three LinearRaw samples")
   }
   let depths = raw.ints(258, planes)
   let bits = depths[0]
@@ -457,8 +466,22 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     }
     _ => raise Unsupported("SampleFormat \{sample_format}")
   }
-  guard raw.scalar(266, default=1) == 1 && raw.scalar(284, default=1) == 1 else {
-    raise Unsupported("non-default FillOrder or PlanarConfiguration")
+  guard raw.scalar(266, default=1) == 1 else {
+    raise Unsupported("non-default FillOrder")
+  }
+  let planar_configuration = raw.scalar(284, default=1)
+  guard planar_configuration is (1 | 2) else {
+    raise Invalid("invalid PlanarConfiguration")
+  }
+  let sub_tile = if raw.entries.contains(50974) {
+    raw.ints(50974, 2)
+  } else {
+    [1, 1]
+  }
+  let sub_tile_rows = sub_tile[0]
+  let sub_tile_cols = sub_tile[1]
+  guard sub_tile_rows > 0 && sub_tile_cols > 0 else {
+    raise Invalid("zero SubTileBlockSize")
   }
   let predictor = raw.scalar(317, default=1)
   if predictor != 1 {
@@ -479,7 +502,9 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     raise Invalid("ColumnInterleaveFactor outside image width")
   }
   let (version, legacy) = root.version(
-    row_interleave_factor, column_interleave_factor,
+    row_interleave_factor,
+    column_interleave_factor,
+    sub_tile_rows > 1 || sub_tile_cols > 1,
   )
   let orientation = if root.entries.contains(274) {
     root.scalar(274)
@@ -508,8 +533,18 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     root.profile_gain_table(active)
   }
   let (layout, first_sof3, jxl_bits) = raw.layout(
-    width, height, bits, compression, active, tables, planes,
+    width,
+    height,
+    bits,
+    compression,
+    active,
+    tables,
+    planes,
+    planar_configuration == 2,
   )
+  guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
+    raise Invalid("SubTileBlockSize exceeds block dimensions")
+  }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
   if table.length() == 0 &&
@@ -547,6 +582,9 @@ fn parse_dng(data : Bytes) -> Parsed raise DngError {
     sample_format,
     compression,
     predictor,
+    planar_configuration,
+    sub_tile_rows,
+    sub_tile_cols,
     row_interleave_factor,
     column_interleave_factor,
     first_sof3,
