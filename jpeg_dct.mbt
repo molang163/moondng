@@ -8,6 +8,7 @@
 // frame, tables and first scan against the enclosing TIFF block.
 priv struct DctFrame {
   reader : JpegReader
+  preview : Bool
   width : Int32
   height : Int32
   ac : FixedArray[JpegHuffman?]
@@ -48,8 +49,10 @@ fn DctFrame::open(
   height : Int32,
   planes~ : Int32 = 3,
   sector? : Int32,
+  preview~ : Bool = false,
 ) -> (DctFrame, Array[DctPart]) raise DngError {
   let frame : DctFrame = {
+    preview,
     reader: JpegReader::open(
       data,
       offset,
@@ -59,6 +62,7 @@ fn DctFrame::open(
       8,
       planes~,
       sector?,
+      preview~,
     ),
     width,
     height,
@@ -161,7 +165,7 @@ fn DctFrame::quantizers(self : DctFrame, p : BytesView) -> Unit raise DngError {
 fn DctFrame::scan(self : DctFrame) -> Array[DctPart] raise DngError {
   let jpeg = self.reader
   while true {
-    let marker = jpeg.marker(allow_zero=false)
+    let marker = jpeg.marker(allow_zero=self.preview)
     match marker {
       0xc0 | 0xc1 => self.header(jpeg.segment(), marker == 0xc1)
       0xc4 => jpeg.huffman(jpeg.segment(), ac=self.ac)
@@ -353,7 +357,10 @@ fn DctFrame::decode_scan(
   for my in 0..<rows {
     for mx in 0..<cols {
       if jpeg.restart > 0 && left == 0 {
-        guard jpeg.marker(allow_zero=false) == 0xd0 + rst else {
+        if self.preview {
+          jpeg.skip_preview_fill()
+        }
+        guard jpeg.marker(allow_zero=self.preview) == 0xd0 + rst else {
           raise Invalid("missing or out-of-sequence JPEG restart")
         }
         rst = (rst + 1) & 7
@@ -379,6 +386,27 @@ fn DctFrame::decode_scan(
       }
       left -= 1
     }
+  }
+  if self.preview {
+    jpeg.skip_preview_fill()
+    // Some previews emit a restart after the final complete interval
+    // (#7023). Permit only the exact next RST and still require EOI.
+    if jpeg.restart > 0 &&
+      left == 0 &&
+      jpeg.pos + 1 < jpeg.data.length() &&
+      jpeg.data[jpeg.pos] == 0xff &&
+      jpeg.data[jpeg.pos + 1].to_int() == 0xd0 + rst {
+      ignore(jpeg.marker())
+    }
+  }
+}
+
+///|
+// A preview encoder may append a stuffed fill byte after padding
+// before the next marker. No resynchronization past arbitrary bytes.
+fn JpegReader::skip_preview_fill(jpeg : JpegReader) -> Unit {
+  if jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00\xff") {
+    jpeg.pos += 2
   }
 }
 
@@ -478,6 +506,7 @@ fn decode_dct(
   height : Int32,
   planes~ : Int32 = 3,
   sector? : Int32,
+  preview~ : Bool = false,
 ) -> Samples raise DngError {
   let (frame, first) = DctFrame::open(
     data,
@@ -487,6 +516,7 @@ fn decode_dct(
     height,
     planes~,
     sector?,
+    preview~,
   )
   for p in frame.planes {
     p.pixels = FixedArray::make(p.width * p.height, 0)
@@ -495,7 +525,7 @@ fn decode_dct(
   while frame.reader.scanned != (1 << planes) - 1 {
     frame.decode_scan(frame.scan())
   }
-  frame.reader.finish(count, allow_zero=false)
+  frame.reader.finish(count, allow_zero=preview, preview~)
   if planes == 1 {
     // A planar LinearRaw block carries one channel, with no YCbCr conversion.
     let p = frame.planes[0].pixels

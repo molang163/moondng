@@ -7,7 +7,12 @@ let help =
   #|
   #|  moondng info INPUT.dng
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
+  #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
+  #|    --align       Map a mask or depth image to the developed crop
+  #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm [options]
+  #|
+  #|  --image INDEX   Develop an enhanced image or reduced RAW instead of the main sensor
   #|
   #|  --exposure EV   Exposure in stops, -16 to 16 (default 0)
   #|  --brightness N  Midtone adjustment, -1 to 1 (default 0)
@@ -30,7 +35,9 @@ let help =
   #|  --algorithm NAME  bilinear (default), malvar or ahd
   #|  --tone NAME     natural (default), clip or linear
   #|
-  #|info writes JSON. raw writes uncropped little-endian samples, using
+  #|info lists auxiliary images by zero-based index. "preview" chooses the
+  #|largest primary rendered preview, then a reduced RAW, never an alternate.
+  #|raw and extract to .raw write uncropped little-endian samples, using
   #|uint16 for 8-16 bit unsigned, uint32 for 17-32 bit unsigned, float32 for floats.
   #|Raw export interleaves all samples. Diagnostics show up to three camera planes.
   #|For lossy JPEG, raw exports reconstructed RGB (0–255) before OpcodeList2.
@@ -103,6 +110,78 @@ fn select_profile(raw : @dng.RawImage, value : String) -> @dng.RawImage raise {
 }
 
 ///|
+fn image_index(text : String) -> Int32 raise Usage {
+  let i = @string.parse_int(text) catch {
+    _ => raise Usage("expected a zero-based auxiliary image index")
+  }
+  guard i >= 0 else { raise Usage("auxiliary image index must be nonnegative") }
+  i
+}
+
+///|
+async fn read_layer(path : String, index : Int32?) -> @dng.AuxiliaryImage {
+  read_input(path, bytes => @dng.decode_auxiliary(bytes, index?), (size, read) => {
+    @dng.decode_auxiliary_at(size, read, index?)
+  })
+}
+
+///|
+async fn extract(
+  path : String,
+  id : String,
+  output : String,
+  options : ArrayView[String],
+) -> Unit {
+  let index = if id == "preview" { None } else { Some(image_index(id)) }
+  let suffix = output.to_lower()
+  if suffix.has_suffix(".raw") {
+    guard options.is_empty() else {
+      raise Usage("raw auxiliary export takes no rendering options")
+    }
+    save(output, read_layer(path, index).data.to_le_bytes())
+    return
+  }
+  let png = suffix.has_suffix(".png")
+  guard png || suffix.has_suffix(".ppm") else {
+    raise Usage("extract output must end in .raw, .png or .ppm")
+  }
+  let mut bits = 8
+  let mut align = false
+  let mut orientation = None
+  for args = options {
+    match args {
+      [] => break
+      ["--align", .. rest] => {
+        align = true
+        continue rest
+      }
+      ["--bits", value, .. rest] => {
+        bits = match value {
+          "8" => 8
+          "16" => 16
+          _ => raise Usage("expected 8 or 16 after --bits")
+        }
+        continue rest
+      }
+      ["--orientation", value, .. rest] => {
+        let n = @string.parse_int(value) catch {
+          _ => raise Usage("expected orientation 1 to 8")
+        }
+        guard n >= 1 && n <= 8 else {
+          raise Usage("expected orientation 1 to 8")
+        }
+        orientation = Some(n)
+        continue rest
+      }
+      [option, ..] =>
+        raise Usage("invalid extract option or missing value '\{option}'")
+    }
+  }
+  let image = read_layer(path, index).develop(bits~, orientation?, align~)
+  save(output, if png { image.png() } else { image.ppm() })
+}
+
+///|
 async fn develop(
   path : String,
   output : String,
@@ -121,6 +200,7 @@ async fn develop(
   let mut tint = 0.0
   let mut single = false
   let mut selected : String? = None
+  let mut layer_index : Int32? = None
   let mut look = false
   let mut icc : @dng.IccMode = Off
   let mut lens = true
@@ -160,6 +240,7 @@ async fn develop(
             }
           }
           "--camera-profile" => selected = Some(value)
+          "--image" => layer_index = Some(image_index(value))
           "--icc" =>
             icc = match value {
               "off" => Off
@@ -245,7 +326,14 @@ async fn develop(
   guard icc == Off || selected is None else {
     raise Usage("choose either --icc or --camera-profile")
   }
-  let raw = read_photo(path)
+  let raw = if layer_index is Some(i) {
+    guard read_layer(path, Some(i)).camera_image is Some(raw) else {
+      raise Usage("--image requires a reduced RAW or enhanced image")
+    }
+    raw
+  } else {
+    read_photo(path)
+  }
   let raw = if selected is Some(name) { select_profile(raw, name) } else { raw }
   if pfm {
     let image = raw.develop_float(
@@ -303,6 +391,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       println(info.info_json().stringify(indent=2))
     }
     ["develop", path, output, .. opts] => develop(path, output, opts)
+    ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
       let raw = read_photo(path)
       save(output, raw.to_le_bytes(linearized=!opts.is_empty()))

@@ -896,21 +896,7 @@ fn RawImage::render(
         store_float(pixels, i + 8, b)
         continue
       }
-      let ri = quantize(r, linear, max_code)
-      let gi = quantize(g, linear, max_code)
-      let bi = quantize(b, linear, max_code)
-      if bits == 8 {
-        pixels[i] = ri.to_byte()
-        pixels[i + 1] = gi.to_byte()
-        pixels[i + 2] = bi.to_byte()
-      } else {
-        pixels[i] = (ri >> 8).to_byte()
-        pixels[i + 1] = ri.to_byte()
-        pixels[i + 2] = (gi >> 8).to_byte()
-        pixels[i + 3] = gi.to_byte()
-        pixels[i + 4] = (bi >> 8).to_byte()
-        pixels[i + 5] = bi.to_byte()
-      }
+      store_rgb(pixels, i, bits, linear, max_code, r, g, b)
     }
   }
   {
@@ -919,5 +905,33 @@ fn RawImage::render(
     pixels: Bytes::from_array(pixels[:]),
     tone: output.tone,
     preview,
+  }
+}
+
+///|
+fn store_rgb(
+  pixels : FixedArray[Byte],
+  i : Int32,
+  bits : Int32,
+  linear : Bool,
+  max_code : Int32,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> Unit {
+  let ri = quantize(r, linear, max_code)
+  let gi = quantize(g, linear, max_code)
+  let bi = quantize(b, linear, max_code)
+  if bits == 8 {
+    pixels[i] = ri.to_byte()
+    pixels[i + 1] = gi.to_byte()
+    pixels[i + 2] = bi.to_byte()
+  } else {
+    pixels[i] = (ri >> 8).to_byte()
+    pixels[i + 1] = ri.to_byte()
+    pixels[i + 2] = (gi >> 8).to_byte()
+    pixels[i + 3] = gi.to_byte()
+    pixels[i + 4] = (bi >> 8).to_byte()
+    pixels[i + 5] = bi.to_byte()
   }
 }

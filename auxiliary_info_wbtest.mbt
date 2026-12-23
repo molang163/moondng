@@ -84,3 +84,27 @@ test "inverse distance, zero over zero and an infinite far endpoint stay distinc
     assert_eq(unknown.distance(1.0), None)
   }
 }
+
+///|
+test "8/0/8 thumbnail requires exactly one complete RGB8 strip" {
+  let tags = {
+    256: (3, [2]),
+    257: (3, [1]),
+    258: (3, [8, 0, 8]),
+    273: (4, [700]),
+    277: (3, [3]),
+    279: (4, [6]),
+  }
+  let strip = b"\x01\x02\x03\x04\x05\x06"
+  let data = container_fixture(root_extra=tags, root_omit=[50931, 50932]) +
+    strip
+  assert_eq(decode_auxiliary(data).develop(orientation=1).pixels, strip)
+  for (bits, count) in [([8, 0, 8], 5), ([8, 0, 8], 7), ([8, 4, 8], 6)] {
+    tags[258] = (3, bits)
+    tags[279] = (4, [count])
+    let bad = container_fixture(root_extra=tags, root_omit=[50931, 50932]) +
+      strip +
+      b"\x07"
+    assert_true((Ok(decode_auxiliary(bad)) catch { e => Err(e) }) is Err(_))
+  }
+}

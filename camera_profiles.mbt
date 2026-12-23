@@ -119,6 +119,7 @@ fn Ifd::camera_profiles(
   planes : Int32,
   colors : Array[Int32],
   active : Rect,
+  preview_gain~ : Double = 1.0,
 ) -> (Array[CameraProfile], Int32) raise DngError {
   let shot = root.text(50934)
   let mut selected = 0
@@ -159,6 +160,13 @@ fn Ifd::camera_profiles(
       raise Invalid("invalid profile embed policy or black render hint")
     }
     let camera = root.camera(dir, planes).rgb_order(colors)
+    // The reduced RAW already includes RawToPreviewGain (p. 67).
+    // Remove it at rendering time, leaving decoded samples untouched.
+    let camera = if preview_gain == 1.0 {
+      camera
+    } else {
+      { ..camera, baseline_ev: camera.baseline_ev - @math.log2(preview_gain), }
+    }
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)

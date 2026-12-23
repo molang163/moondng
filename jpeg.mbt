@@ -59,6 +59,7 @@ fn JpegReader::open(
   bits : Int32,
   planes~ : Int32 = 1,
   sector? : Int32,
+  preview~ : Bool = false,
 ) -> JpegReader raise DngError {
   guard offset >= 0 && count >= 4 && offset <= data.length() - count else {
     raise Invalid("JPEG segment outside file or too short")
@@ -67,7 +68,7 @@ fn JpegReader::open(
   let alignment = sector.unwrap_or(jpeg_alignment(offset, count))
   // Bound the header check to the last page. Zero padding need not be
   // aligned. The decoder still requires EOI immediately after the scan.
-  if !block.has_suffix(b"\xff\xd9") {
+  if !preview && !block.has_suffix(b"\xff\xd9") {
     let mut zeros = true
     for pad in 1..<count.min(4096) {
       let end = count - pad
@@ -81,7 +82,8 @@ fn JpegReader::open(
       }
     }
   }
-  guard block.has_prefix(b"\xff\xd8") && block.has_suffix(b"\xff\xd9") else {
+  guard block.has_prefix(b"\xff\xd8") &&
+    (preview || block.has_suffix(b"\xff\xd9")) else {
     raise Invalid("missing JPEG SOI or EOI")
   }
   guard width > 0 &&
@@ -580,11 +582,18 @@ fn JpegReader::finish(
   jpeg : JpegReader,
   count : Int32,
   allow_zero~ : Bool = true,
+  preview~ : Bool = false,
 ) -> Unit raise DngError {
   // Arbitrary sector padding may itself contain FF D9. Trust the marker
   // reached by decoding, and recheck the gap against the original count.
   guard jpeg.marker(allow_zero~) == 0xd9 &&
-    (jpeg.pos == jpeg.data.length() || count - jpeg.pos < jpeg.sector) else {
+    // Preview strips can bundle another image (Apple MPF) or padding.
+    // Still require the first EOI immediately after the complete scan.
+    (
+      preview ||
+      jpeg.pos == jpeg.data.length() ||
+      count - jpeg.pos < jpeg.sector
+    ) else {
     raise Invalid("expected JPEG EOI at end of strip or tile")
   }
 }

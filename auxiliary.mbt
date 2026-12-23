@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// One auxiliary IFD, decoded without decoding the main sensor. data holds
+/// unrotated, unscaled samples. DCT JPEG yields grayscale or RGB codes.
+/// For reduced RAW and enhanced layers, camera_image shares the same data
+/// and supports the usual RAW development controls.
+pub struct AuxiliaryImage {
+  info : AuxiliaryInfo
+  data : SampleData
+  camera_image : RawImage?
+  priv main : Metadata
+  priv lens : Lens
+  priv color : Result[PreviewColor, DngError]?
+}
+
+///|
+fn DngFile::select_image(
+  self : DngFile,
+  index : Int32?,
+) -> (Ifd, AuxiliaryInfo) raise DngError {
+  let m = self.main.meta
+  let i = match index {
+    Some(i) => i
+    None =>
+      match m.preferred_preview() {
+        Some(i) => i
+        None => raise InvalidOption("no primary preview in this DNG")
+      }
+  }
+  guard i >= 0 && i < m.auxiliary.length() else {
+    raise InvalidOption("auxiliary image index out of range")
+  }
+  let info = m.auxiliary[i]
+  guard info.width > 0 && info.height > 0 else {
+    raise Invalid("empty auxiliary image")
+  }
+  guard info.width <= 100_000 &&
+    info.height <= 100_000 &&
+    info.width <= 100_000_000 / info.height else {
+    raise Unsupported("auxiliary image too large")
+  }
+  guard info.orientation >= 1 && info.orientation <= 8 else {
+    raise Invalid("invalid auxiliary image Orientation")
+  }
+  for dir in self.other {
+    if dir.position == info.ifd_offset {
+      return (dir, info)
+    }
+  }
+  raise Invalid("missing auxiliary directory")
+}
+
+///|
+// Pixel ranges for an in-memory TIFF were registered by raw_ifds. For
+// random access the original ranges were checked before compaction.
+fn Ifd::auxiliary_ranges(
+  self : Ifd,
+  reserved : Array[(Int32, Int32)],
+) -> Array[(Int32, Int32)] {
+  if !reserved.is_empty() {
+    return reserved
+  }
+  let ranges = [(0, if self.big { 16 } else { 8 })]
+  self.reserve_metadata(ranges)
+  ranges
+}
+
+///|
+fn DngFile::camera_layer(
+  self : DngFile,
+  dir : Ifd,
+  info : AuxiliaryInfo,
+  source_offsets : Array[UInt64],
+) -> Parsed raise DngError {
+  let m = self.main.meta
+  let enhanced = info.role == Enhanced
+  if enhanced {
+    guard info.photometric == 34892 &&
+      info.samples_per_pixel == m.color_planes &&
+      (
+        (info.sample_format == 1 && info.bits == 16) ||
+        (info.sample_format == 3 && info.bits is (16 | 24 | 32))
+      ) else {
+      raise Invalid(
+        "enhanced image requires LinearRaw in the main camera color space",
+      )
+    }
+    guard !info.enhance_params.is_empty() else {
+      raise Invalid("missing EnhanceParams")
+    }
+  } else if !(info.role is (Preview | Alternative)) {
+    raise Invalid("unexpected camera data in a mask or depth IFD")
+  }
+  let layer = parse_ifds(
+    self.root,
+    dir,
+    dir.auxiliary_ranges(self.reserved),
+    registered_preview=!self.reserved.is_empty(),
+    parent?=if enhanced { Some(m) } else { None },
+    profile_source=if dir.entries.contains(52525) { dir } else { self.raw },
+    preview_gain=match info.preview {
+      Some(p) => p.raw_to_preview_gain
+      None => 1.0
+    },
+    extra=self.extra,
+    source_offsets~,
+  )
+  let a = layer.meta
+  if enhanced {
+    guard a.linearization_entries == 0 &&
+      a.black_delta_h.is_empty() &&
+      a.black_delta_v.is_empty() &&
+      a.black.all(x => x == a.black[0]) &&
+      (a.sample_format == 1 || a.black[0] == 0.0) else {
+      raise Invalid(
+        "enhanced samples must be linear with a common integer black level",
+      )
+    }
+  }
+  {
+    ..layer,
+    meta: { ..a, orientation: info.orientation, auxiliary: m.auxiliary, },
+  }
+}
+
+///|
+fn Ifd::plain_layer(
+  dir : Ifd,
+  main : Parsed,
+  info : AuxiliaryInfo,
+  reserved : Array[(Int32, Int32)],
+  source_offsets : Array[UInt64],
+) -> (SampleData, Storage) raise DngError {
+  let w = info.width
+  let h = info.height
+  let bits = info.bits
+  let photo = info.photometric
+  let n = info.samples_per_pixel
+  let format = info.sample_format
+  let compression = info.compression
+  let alpha = info.role is (Transparency | ReducedTransparency)
+  let depth = info.role is (Depth | ReducedDepth)
+  let preview = info.role is (Preview | Alternative)
+  if alpha {
+    guard photo == 4 && n == 1 else {
+      raise Invalid("expected a single-channel transparency mask")
+    }
+    let m = main.meta
+    let matches = if info.role == Transparency {
+      m.width == w && m.height == h
+    } else {
+      m.auxiliary.any(i => {
+        i.role is (Preview | Alternative) &&
+        i.is_raw() &&
+        i.width == w &&
+        i.height == h
+      })
+    }
+    guard matches else {
+      raise Invalid("transparency dimensions do not match a RAW image")
+    }
+  } else if depth {
+    guard photo == 51177 && n == 1 && format == 1 && bits is (8 | 16) else {
+      raise Invalid("expected an 8- or 16-bit unsigned depth map")
+    }
+  } else {
+    guard preview &&
+      ((photo is (0 | 1) && n == 1) || (photo is (2 | 6) && n == 3)) else {
+      raise Invalid("invalid preview photometric interpretation or plane count")
+    }
+    guard photo != 6 || compression == 7 else {
+      raise Invalid("YCbCr requires JPEG")
+    }
+    guard photo != 0 || compression == 52546 else {
+      raise Invalid("WhiteIsZero requires JPEG XL")
+    }
+  }
+  let planar = dir.scalar(284, default=1)
+  guard planar is (1 | 2) && dir.scalar(266, default=1) == 1 else {
+    raise Unsupported("invalid auxiliary layout or FillOrder")
+  }
+  let depths = dir.ints(258, n)
+  // A nonconforming 8/0/8 tag occurs on otherwise complete RGB thumbnails.
+  // Accept it only when the contiguous uncompressed byte count proves RGB8.
+  if !depths.all(x => x == bits) {
+    guard photo == 2 &&
+      compression == 1 &&
+      planar == 1 &&
+      depths == [8, 0, 8] &&
+      dir.entries.contains(279) &&
+      dir.scalar(279) == w * h * 3 else {
+      raise Unsupported("unequal preview sample depths")
+    }
+  }
+  if dir.entries.contains(339) && !dir.ints(339, n).all(x => x == format) {
+    raise Unsupported("mixed auxiliary sample formats")
+  }
+  let integer = format == 1 && bits >= 8 && bits <= 32
+  let float = format == 3 && bits is (16 | 24 | 32)
+  let valid = match compression {
+    1 => integer || float
+    7 => integer && bits <= 16
+    8 => float || (integer && (bits == 32 || alpha || depth))
+    52546 => (integer && bits <= 16) || (float && bits == 16)
+    _ => false
+  }
+  guard valid else {
+    raise Unsupported(
+      "auxiliary compression \{compression}, format \{format}, \{bits} bits",
+    )
+  }
+  let baseline_preview = compression == 7 && bits == 8 && photo is (1 | 6)
+  guard photo != 6 || !baseline_preview || planar == 1 else {
+    raise Unsupported("separate YCbCr JPEG preview planes")
+  }
+  let predictor = dir.scalar(317, default=1)
+  if predictor != 1 {
+    guard compression == 8 else { raise Invalid("Predictor requires Deflate") }
+    guard (integer && predictor is (2 | 34892 | 34893)) ||
+      (float && predictor is (3 | 34894 | 34895)) else {
+      raise Unsupported("invalid auxiliary Predictor")
+    }
+  }
+  let active = Rect::{ x: 0, y: 0, width: w, height: h, }
+  let (layout, _, _) = dir.layout(
+    w,
+    h,
+    bits,
+    compression,
+    active,
+    dir.auxiliary_ranges(reserved),
+    n,
+    planar == 2,
+    format,
+    source_offsets,
+    registered_preview=!reserved.is_empty(),
+    baseline_preview~,
+  )
+  let meta = {
+    ..main.meta,
+    width: w,
+    height: h,
+    bits,
+    sample_format: format,
+    compression,
+    predictor,
+    little_endian: dir.file.le,
+    samples_per_pixel: n,
+    bayer: NoCFA,
+    row_interleave_factor: 1,
+    column_interleave_factor: 1,
+    sub_tile_rows: 1,
+    sub_tile_cols: 1,
+  }
+  let data = { ..main, meta, layout, legacy: false, }.unpack(
+    dir.file.data,
+    Ref(0),
+  )
+  if alpha && data is F32(a) {
+    for v in a {
+      guard v >= 0.0 && v <= 1.0 else {
+        raise Invalid("transparency sample outside [0, 1]")
+      }
+    }
+  }
+  (data, layout)
+}
+
+///|
+fn DngFile::decode_layer(
+  self : DngFile,
+  dir : Ifd,
+  info : AuxiliaryInfo,
+  source_offsets : Array[UInt64],
+  masks : Array[SemanticMask],
+) -> AuxiliaryImage raise DngError {
+  let main = self.main.meta
+  let lens = self.main.lens
+  if info.is_raw() || info.role == Enhanced {
+    let parsed = self.camera_layer(dir, info, source_offsets)
+    let masks = masks.map(m => { ..m, active: parsed.meta.active, })
+    let raw = { ..parsed, masks, }.decode_image(dir.file.data)
+    return {
+      info,
+      data: raw.data,
+      camera_image: Some(raw),
+      main,
+      lens,
+      color: None,
+    }
+  }
+  let mut color = None
+  let data = if info.role == Semantic {
+    guard !info.semantic_name.is_empty() else {
+      raise Invalid("missing SemanticName")
+    }
+    dir.semantic_mask(
+      info.semantic_name,
+      self.main,
+      100_000_000,
+      source_offsets,
+      self.reserved,
+    ).data
+  } else {
+    ignore(self.root.version(1, 1, false, info.compression, info.sample_format))
+    let (data, layout) = dir.plain_layer(
+      self.main,
+      info,
+      self.reserved,
+      source_offsets,
+    )
+    if info.preview is Some(_) {
+      // A raw-code export is still useful if the embedded profile is unsupported.
+      color = Some(Ok(dir.preview_color(layout, info)) catch { e => Err(e) })
+    }
+    data
+  }
+  { info, data, camera_image: None, main, lens, color, }
+}
+
+///|
+// NewSubFileType 5 pairs with a reduced RAW, never a same-size rendered
+// preview. Use that RAW's crop and lens geometry for aligned output.
+fn DngFile::reduced_partner(
+  self : DngFile,
+  mask : AuxiliaryInfo,
+) -> (Ifd, AuxiliaryInfo) raise DngError {
+  for i in self.main.meta.auxiliary {
+    if i.role is (Preview | Alternative) &&
+      i.is_raw() &&
+      i.width == mask.width &&
+      i.height == mask.height {
+      return self.select_image(Some(i.index))
+    }
+  }
+  raise Invalid("no reduced RAW matches the transparency mask")
+}
+
+///|
+/// Decode a single auxiliary image by its zero-based metadata index.
+/// Omit index to select the primary preview. Alternatives must be explicit.
+pub fn decode_auxiliary(
+  data : Bytes,
+  index? : Int32,
+) -> AuxiliaryImage raise DngError {
+  let file = DngFile::open(data)
+  let (dir, info) = file.select_image(index)
+  let masks = if info.is_raw() {
+    semantic_masks(
+      file.other,
+      file.main.mask_names(),
+      file.main,
+      reserved=file.reserved,
+    )
+  } else {
+    []
+  }
+  let layer = file.decode_layer(dir, info, [], masks)
+  if info.role == ReducedTransparency {
+    let (partner, selected) = file.reduced_partner(info)
+    let reference = file.camera_layer(partner, selected, [])
+    return { ..layer, main: reference.meta, lens: reference.lens, }
+  }
+  layer
+}
+
+///|
+/// Decode the same auxiliary selection through a BigTIFF range reader.
+pub async fn decode_auxiliary_at(
+  size : Int64,
+  read_at : async (Int64, Int32) -> Bytes,
+  index? : Int32,
+) -> AuxiliaryImage {
+  let (source, file) = open_big(size, read_at)
+  let (dir, info) = file.select_image(index)
+  let (image, offsets) = source.load(dir, auxiliary=true)
+  let masks = if info.is_raw() {
+    source.masks(file.other, file.main)
+  } else {
+    []
+  }
+  let layer = file.decode_layer(image, info, offsets, masks)
+  if info.role == ReducedTransparency {
+    let (partner, selected) = file.reduced_partner(info)
+    let (raw, original) = source.load(partner, auxiliary=true)
+    let reference = file.camera_layer(raw, selected, original)
+    return { ..layer, main: reference.meta, lens: reference.lens, }
+  }
+  layer
+}

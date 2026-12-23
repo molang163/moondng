@@ -110,13 +110,7 @@ fn Ifd::semantic_mask(
   // Random-access reads have already validated the original file's
   // ranges before compacting each directory into a separate allocation.
   let registered_preview = !reserved.is_empty()
-  let reserved = if registered_preview {
-    reserved
-  } else {
-    let compact = [(0, if self.big { 16 } else { 8 })]
-    self.reserve_metadata(compact)
-    compact
-  }
+  let reserved = self.auxiliary_ranges(reserved)
   let (layout, _, _) = self.layout(
     width,
     height,

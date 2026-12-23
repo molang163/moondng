@@ -319,17 +319,27 @@ fn WarpPoint::stored_site(
   plan : OpcodePlan,
   c : Int32,
 ) -> (Int32, Int32) {
+  let site = self.stored_point(meta, plan, c)
+  (
+    site.u.round().clamp(min=0.0, max=(meta.width - 1).to_double()).to_int(),
+    site.v.round().clamp(min=0.0, max=(meta.height - 1).to_double()).to_int(),
+  )
+}
+
+///|
+fn WarpPoint::stored_point(
+  self : WarpPoint,
+  meta : Metadata,
+  plan : OpcodePlan,
+  c : Int32,
+) -> WarpPoint {
   let a = meta.active
   let linear = self.backwards(plan.linear, c)
   let stored = WarpPoint::{
     u: linear.u + a.x.to_double(),
     v: linear.v + a.y.to_double(),
   }
-  let site = stored.backwards(plan.stored, c)
-  (
-    site.u.round().clamp(min=0.0, max=(meta.width - 1).to_double()).to_int(),
-    site.v.round().clamp(min=0.0, max=(meta.height - 1).to_double()).to_int(),
-  )
+  stored.backwards(plan.stored, c)
 }
 
 ///|

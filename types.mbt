@@ -218,6 +218,7 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
 
 ///|
 priv struct Storage {
+  baseline_preview : Bool
   tiled : Bool
   width : Int32
   height : Int32

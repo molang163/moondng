@@ -13,6 +13,10 @@ pub fn decode(Bytes) -> RawImage raise DngError
 
 pub async fn decode_at(Int64, async (Int64, Int32) -> Bytes) -> RawImage
 
+pub fn decode_auxiliary(Bytes, index? : Int32) -> AuxiliaryImage raise DngError
+
+pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> AuxiliaryImage
+
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
@@ -27,6 +31,15 @@ pub suberror DngError {
 pub impl Show for DngError
 
 // Types and methods
+pub struct AuxiliaryImage {
+  info : AuxiliaryInfo
+  data : SampleData
+  camera_image : RawImage?
+  // private fields
+}
+pub fn AuxiliaryImage::develop(Self, bits? : Int32, orientation? : Int32, align? : Bool, best_quality? : Bool, lens? : Bool) -> Image raise DngError
+pub fn AuxiliaryImage::distance_at(Self, Int32, Int32) -> Double?
+
 #derive(@debug.Debug, @json.ToJson)
 pub struct AuxiliaryInfo {
   index : Int32
@@ -365,6 +378,7 @@ pub enum SampleData {
 #alias("_[_]")
 pub fn SampleData::at(Self, Int32) -> Double
 pub fn SampleData::length(Self) -> Int32
+pub fn SampleData::to_le_bytes(Self) -> Bytes
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct Sof3Info {

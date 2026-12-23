@@ -236,3 +236,41 @@ test "Compression 34892 selects LinearRaw over preview, respects TIFF order and 
     is Unsupported(_),
   )
 }
+
+///|
+test "camera preview fill and terminal restart do not relax DNG image scans" {
+  let interval = jpeg_part(0xdd, b"\x00\x01")
+  let head = dct_header(8, 8) + interval
+  let wide = dct_header(11, 8) + interval
+  let end = b"\xff\xd9"
+  // Zero pad bits (#6261, #6728, #6734), a final restart (#7023)
+  // and stuffed FF fill before a restart (#7104 and Galaxy 24).
+  for
+    (width, jpeg) in [
+      (8, head + dct_scan(b"\x00") + end),
+      (8, head + dct_scan(b"\x03\xff\xd0") + end),
+      (11, wide + dct_scan(b"\xa0\x1f\xff\x00\xff\xd0\x03") + end),
+    ] {
+    let decoded = decode_dct(jpeg, 0, jpeg.length(), width, 8, preview=true)
+    assert_eq(decoded[width * 8 * 3 - 1], 128)
+    assert_true(
+      (Ok(decode_dct(jpeg, 0, jpeg.length(), width, 8)) catch { e => Err(e) })
+      is Err(_),
+    )
+  }
+  for
+    jpeg in [
+      head + dct_scan(b"\x03\xff\xd1") + end,
+      head + dct_scan(b"\x03\xff\x00\xff\xd1") + end,
+      head + dct_scan(b"\x03\xff\xd0"),
+      head + dct_scan(b"\x03\x00") + end,
+      head + dct_scan(b"\x01") + end,
+    ] {
+    assert_true(
+      (Ok(decode_dct(jpeg, 0, jpeg.length(), 8, 8, preview=true)) catch {
+        e => Err(e)
+      })
+      is Err(_),
+    )
+  }
+}

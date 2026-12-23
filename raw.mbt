@@ -243,7 +243,7 @@ fn Parsed::read_block(
         U16(decode_jxl(stream, w, rows, meta.bits, planes))
       }
     }
-    34892 =>
+    7 | 34892 if layout.baseline_preview || meta.compression == 34892 =>
       U16(
         decode_dct(
           file.data,
@@ -253,6 +253,7 @@ fn Parsed::read_block(
           rows,
           planes~,
           sector=layout.sector(i),
+          preview=layout.baseline_preview,
         ),
       )
     _ =>
@@ -388,7 +389,14 @@ pub fn RawImage::to_le_bytes(
     }
     return out.to_bytes()
   }
-  match self.data {
+  self.data.to_le_bytes()
+}
+
+///|
+/// Export native sample codes in raster order (uint16, uint32 or binary32).
+pub fn SampleData::to_le_bytes(self : SampleData) -> Bytes {
+  let n = self.length()
+  match self {
     U16(samples) => stored_bytes(samples)
     U32(a) => {
       let out = @buffer.Buffer(capacity=n * 4)

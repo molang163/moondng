@@ -28,7 +28,7 @@ fn decode_deflate(
   planes : Int32,
 ) -> SampleData raise DngError {
   let bytes = meta.bits / 8
-  let stride = samples * bytes
+  let stride = (samples * meta.bits + 7) / 8
   let size = rows * stride
   let data = @zlib.decompress(block, max_output_bytes=size) catch {
     e => raise Invalid("invalid Deflate stream: \{e}")
@@ -47,15 +47,17 @@ fn decode_deflate(
       _ => 1
     })
   match out {
-    U32(a) =>
+    U32(a) => {
+      let mask = 0xffff_ffffU >> (32 - meta.bits)
       for y in 0..<rows {
         let start = y * samples
-        for i in 0..<samples {
+        tiff.unpack_unsigned(y * stride, meta.bits, a, start, samples)
+        for i in step..<samples {
           let pos = start + i
-          let diff = tiff.word(4 * pos).reinterpret_as_uint()
-          a[pos] = if i < step { diff } else { diff + a[pos - step] }
+          a[pos] = (a[pos] + a[pos - step]) & mask
         }
       }
+    }
     F32(a) => {
       let row = FixedArray::make(stride, b'\x00')
       for y in 0..<rows {
@@ -79,7 +81,7 @@ fn decode_deflate(
         }
       }
     }
-    // Semantic masks permit both 8- and 16-bit Deflate, unlike main
+    // Masks permit packed and narrow Deflate samples, unlike main
     // integer RAW images. Unpack in file order before undoing differences.
     U16(a) => {
       let mask = (1 << meta.bits) - 1
