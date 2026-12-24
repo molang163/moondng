@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare tags, tag and info with tifffile on cached CC0 photographs.
+"""Compare tags, tag, info and check with tifffile on cached CC0 photographs.
 
 Run: python3 tools/verify_metadata.py --cache /tmp/dngs --cli ./moondng
 Use the verify_raw.py cache, or --all with the full verify_auxiliary_photos.py cache.
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+import numpy as np
 import tifffile
 
 from verify_digests import check_photo
@@ -23,8 +24,10 @@ from verify_storage import SAMPLES as STORAGE_SAMPLES
 
 
 # Interrupted GPS fixes, unknown coordinates, lens 0/0, TIFF/EP, active GPS,
-# big-endian Apple metadata, localized model and a rejected main image.
-DEFAULT = ["1087", "5140", "3496", "7273", "4169", "7823", "4264", "1797", "7317", "2649", "1033"]
+# big-endian Apple metadata, localized model, rejected main images, missing
+# required tags and required opcodes with a zero or understated version.
+DEFAULT = ["1087", "5140", "3496", "7273", "4169", "7823", "4264", "1797", "7317", "2649", "1033",
+           "882", "2989", "2599", "1372", "1955", "7751"]
 REJECT = {"1110": "invalid Orientation", "7317": "expected lossless Huffman JPEG (SOF3)"}
 PACKETS = {700: "xmp", 33723: "iptc", 37500: "maker-note", 50740: "private", 50828: "original"}
 EXTRACT = {33434, 33437, 34855, 36867, 36881, 37380, 37386, 42034, 50708, 50709, 50736, 50741}
@@ -127,14 +130,92 @@ def check_gps(gps, tags):
             latitude=degrees(2, ("N", "S")), longitude=degrees(4, ("E", "W")), altitude=altitude)
 
 
+def check_compatibility(report, dirs):
+    """Reconstruct the reader floor for the CC0 corpus from original TIFF values."""
+    root = dirs["ifd0"]
+    raw = dirs.get("raw", root)
+    version = payload(root[50706])
+    backward = payload(root[50707]) if 50707 in root else version[:2] + b"\0\0"
+    minima = [(1, 0, 0, 0)]
+
+    def value(tags, code, default=None):
+        return tags[code].value if code in tags else default
+
+    def dotted(v):
+        return ".".join(map(str, v))
+
+    full = (0, 0, value(raw, 257), value(raw, 256))
+    if tuple(value(raw, 50829, full)) != full:
+        minima.append((1, 1, 0, 0))
+    if value(raw, 50975, 1) != 1 or tuple(value(raw, 50974, (1, 1))) != (1, 1):
+        minima.append((1, 2, 0, 0))
+    if value(raw, 52547, 1) != 1:
+        minima.append((1, 7, 1, 0))
+    if value(raw, 50711, 1) >= 6:
+        minima.append((1, 3, 0, 0))
+    for code in (51008, 51009, 51022):
+        if code not in raw:
+            continue
+        data = payload(raw[code])
+        count, = struct.unpack_from(">I", data)
+        at = 4
+        for _ in range(count):
+            op, v, flags, length = struct.unpack_from(">I4sII", data, at)
+            if not flags & 1:
+                minima.extend([tuple(v), (1, 6 if op == 14 else 3, 0, 0)])
+            at += 16 + length
+    compression = value(raw, 259)
+    if compression in (8, 34892) or 3 in np.atleast_1d(value(raw, 339, 1)):
+        minima.append((1, 4, 0, 0))
+    if compression == 52546:
+        minima.append((1, 7, 0, 0))
+    if 255 in (value(root, 50778), value(root, 50779)):
+        minima.append((1, 6, 0, 0))
+    issues = []
+    for name, tags in dirs.items():
+        if name != "ifd0" and not name.startswith("aux-"):
+            continue
+        role = value(tags, 254, 0)
+        if role == 4:
+            minima.append((1, 4, 0, 0))
+        if role in (1, 65537) and 50970 in tags:
+            default = {0: 1, 1: 1, 2: 2, 6: 2}.get(value(tags, 262), 0)
+            if value(tags, 50970) != default:
+                minima.append((1, 2, 0, 0))
+        if role == 65540 and version < bytes((1, 6, 0, 0)):
+            issues.append("DNGVersion")
+    if 52525 in raw and version < bytes((1, 6, 0, 0)):
+        issues.append("DNGVersion")
+    if 274 not in root and 274 not in raw:
+        issues.append("Orientation")
+    if not label(root, 50708):
+        issues.append("UniqueCameraModel")
+    if 50721 not in root and (value(raw, 262) == 32803 or value(raw, 277, 1) > 1):
+        issues.append("ColorMatrix1")
+    if tuple(backward) < max(minima):
+        issues.append("DNGBackwardVersion")
+    compare(report, file_version=dotted(version), backward_version=dotted(backward),
+            backward_version_explicit=50707 in root, minimum_reader=dotted(max(minima)))
+    if sorted(i["field"] for i in report["issues"]) != sorted(issues):
+        raise ValueError("check: unexpected or missing diagnostic")
+    return len(issues)
+
+
 def check_info(cli, source, dirs):
     result = subprocess.run([cli, "info", source], capture_output=True, text=True)
+    check = subprocess.run([cli, "check", source], capture_output=True, text=True)
     if source.stem in REJECT:
-        if result.returncode != 1 or REJECT[source.stem] not in result.stderr:
-            raise ValueError("info: expected rejection missing or wrong reason")
-        return 0
+        for r in (result, check):
+            if r.returncode != 1 or REJECT[source.stem] not in r.stderr or r.stdout:
+                raise ValueError("info/check: expected rejection missing or wrong reason")
+        return 0, 0
     result.check_returncode()
-    cap = json.loads(result.stdout)["capture"]
+    info = json.loads(result.stdout)
+    issues = check_compatibility(info["compatibility"], dirs)
+    if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
+            or json.loads(check.stdout) != info["compatibility"]):
+        raise ValueError("check: wrong exit status or inconsistent report")
+    cap = info["capture"]
     root = dirs["ifd0"]
     tags = {**root, **dirs.get("exif", {})}
 
@@ -172,7 +253,7 @@ def check_info(cli, source, dirs):
                      for name, fields in dirs.items() for k, t in fields.items() if k in PACKETS and t.count)
     if packets != sorted((p["directory"], p["tag"], p["kind"], p["byte_count"]) for p in cap["packets"]):
         raise ValueError("info: packet inventory mismatch")
-    return 1
+    return 1, issues
 
 
 def main():
@@ -188,7 +269,7 @@ def main():
     cli = args.cli.resolve()
     keys = list(samples) if args.all else args.sample or DEFAULT
     logging.getLogger("tifffile").setLevel(logging.ERROR)
-    tags = extracts = size = accepted = digests = 0
+    tags = extracts = size = accepted = digests = issues = flagged = 0
     with tempfile.TemporaryDirectory() as folder:
         for key in keys:
             print(f"#{key}", flush=True)
@@ -199,10 +280,14 @@ def main():
                 tags += n
                 extracts += count
                 size += length
-                accepted += check_info(cli, source, dirs)
+                n, count = check_info(cli, source, dirs)
+                accepted += n
+                issues += count
+                flagged += count > 0
                 digests += check_photo(cli, source, tif, Path(folder))
     print(f"{len(keys)} files, {tags} tags, {extracts} extracts ({size} bytes), "
           f"{accepted} captures, {len(keys) - accepted} expected rejections, "
+          f"{issues} compatibility issues across {flagged} files, "
           f"{digests} digests with corresponding mismatches detected")
 
 

@@ -148,7 +148,7 @@ function checkMetadata(path, folder) {
   const info = json(native, "info");
   const checks = json(native, "verify");
   assert.ok(checks.length && checks.every(c => c.matches));
-  const keys = ["capture", "sequence", "image_stats", "default_user_crop", "masked_areas", "hints"];
+  const keys = ["compatibility", "capture", "sequence", "image_stats", "default_user_crop", "masked_areas", "hints"];
   const other = json(wasm, "info");
   for (const k of keys) assert.deepEqual(other[k], info[k], "wasm " + k);
   assert.deepEqual(json(wasm, "verify"), checks);
@@ -196,6 +196,7 @@ function checkAuxiliary(path, folder) {
   for (const engine of Object.values(engines)) {
     const m = engine.load(input);
     assert.deepEqual(m.auxiliary, info.auxiliary);
+    assert.deepEqual(m.compatibility, info.compatibility);
     assert.equal(m.preferred_preview, info.preferred_preview);
     assert.deepEqual(m.depth, info.depth);
   }
@@ -293,7 +294,7 @@ for (const path of files) {
       size === 4 ? expected.raw.readUInt32LE(pos) : expected.raw.readUInt16LE(pos);
     for (const [name, engine] of Object.entries(engines)) {
       const meta = engine.load(dng);
-      for (const key of ["samples_per_pixel", "color_planes", "bayer", "cfa_layout", "cfa_repeat_dim",
+      for (const key of ["compatibility", "samples_per_pixel", "color_planes", "bayer", "cfa_layout", "cfa_repeat_dim",
                          "cfa_pattern", "cfa_plane_color", "default_scale", "best_quality_scale",
                          "opcode_lists", "opcode_bounds", "required_bounds", "colorimetric_reference",
                          "camera_profiles", "selected_profile", "as_shot_profile_name",
