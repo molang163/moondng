@@ -65,7 +65,8 @@ function showLayer(info, time) {
     text("layerSize", dimensions(info));
     text("layerType", info.bits + " 位" + (info.sample_format === 3 ? "浮点" : "整数") + " · " + info.samples_per_pixel + " 通道");
     const jpeg = info.bits === 8 && [1, 6].includes(info.photometric) ? "JPEG" : "无损 JPEG SOF3";
-    text("layerCodec", {1: "未压缩", 7: jpeg, 8: "Deflate", 34892: "有损 JPEG", 52546: "JPEG XL"}[info.compression]);
+    text("layerCodec", info.compression === 52546 ? jpegXLDescription(info) :
+      {1: "未压缩", 7: jpeg, 8: "Deflate", 34892: "有损 JPEG"}[info.compression]);
     text("layerOrientation", el("orientation").options[info.orientation].text);
     const origin = info.preview;
     const depth = info.role.endsWith("depth") ? fileInfo.depth : null;
@@ -349,6 +350,13 @@ function fileMetadata(info) {
   el("attachmentRow").hidden = !c.packets.length;
 }
 
+function jpegXLDescription(info) {
+  return ["JPEG XL", info.jxl_bits ? info.jxl_bits + " 位码流" : "",
+    info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
+    info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
+    info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ");
+}
+
 function metadata(info, time) {
   const dims = r => r.width + " × " + r.height;
   const area = r => dims(r) + "　(" + r.x + ", " + r.y + ")";
@@ -400,12 +408,8 @@ function metadata(info, time) {
   if (info.recovered_strip_size) layout.push("按整行修正长度");
   text("storage", layout.join(" · "));
   text("depth", info.bits + (floating ? " 位浮点" : " 位无符号整数") + " · " + (info.little_endian ? "小端" : "大端"));
-  const xlInfo = xl ? ["JPEG XL", info.jxl_bits + " 位码流",
-    info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
-    info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
-    info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ") : "";
   text("codec", info.compression === 8 ? "Deflate · 预测器 " + info.predictor :
-    xl ? xlInfo : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+    xl ? jpegXLDescription(info) : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   const black = info.black.length <= 16 ? [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") :

@@ -2,6 +2,32 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+test "JPEG XL hints belong to each auxiliary IFD and never leak to the main RAW" {
+  for be in [true, false] {
+    let tags = {
+      259: (3, [52546]),
+      52553: (11, [0x40000000]),
+      52554: (4, [7]),
+      52555: (4, [2]),
+    }
+    let m = inspect_dng(container_fixture(be~, root_extra=tags))
+    assert_eq(m.jxl_distance, None)
+    let p = m.auxiliary[0]
+    assert_eq(p.jxl_distance, Some(2.0))
+    assert_eq(p.jxl_effort, Some(7))
+    assert_eq(p.jxl_decode_speed, Some(2))
+    tags[52554] = (4, [10])
+    assert_true(
+      container_error(container_fixture(be~, root_extra=tags))
+      is Invalid("invalid JXLEffort"),
+    )
+    tags[259] = (3, [7])
+    let jpeg = inspect_dng(container_fixture(be~, root_extra=tags))
+    assert_eq(jpeg.auxiliary[0].jxl_effort, None)
+  }
+}
+
+///|
 test "only primary previews are eligible, rendered before reduced camera data" {
   let m = inspect_dng(
     container_fixture(root_extra={

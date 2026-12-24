@@ -97,6 +97,7 @@ fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
 /// index is stable across byte-buffer and random-access reads. Dimensions
 /// are stored dimensions (before orientation). mask_sub_area contains
 /// [top, left, full width, full height] in mask space, never a pixel buffer.
+/// JPEG XL encoder hints come from this IFD only, without reading the stream.
 #derive(Debug, ToJson)
 pub struct AuxiliaryInfo {
   index : Int32
@@ -109,6 +110,9 @@ pub struct AuxiliaryInfo {
   bits : Int32
   sample_format : Int32
   compression : Int32
+  jxl_distance : Double?
+  jxl_effort : Int32?
+  jxl_decode_speed : Int32?
   photometric : Int32
   orientation : Int32
   preview : PreviewInfo?
@@ -193,6 +197,10 @@ fn auxiliary_info(
     let width = dir.scalar(256, default=0)
     let height = dir.scalar(257, default=0)
     let photo = dir.scalar(262, default=0)
+    let compression = dir.scalar(259, default=1)
+    let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
+      compression,
+    )
     items.push(AuxiliaryInfo::{
       index: items.length(),
       role,
@@ -203,7 +211,10 @@ fn auxiliary_info(
       samples_per_pixel: dir.scalar(277, default=1),
       bits: dir.first_component(258, 0),
       sample_format: dir.first_component(339, 1),
-      compression: dir.scalar(259, default=1),
+      compression,
+      jxl_distance,
+      jxl_effort,
+      jxl_decode_speed,
       photometric: photo,
       orientation: dir.scalar(274, default=orientation),
       preview: if role is (Preview | Alternative) {

@@ -739,11 +739,9 @@ fn parse_ifds(
     levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
     raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
   }
-  let (jxl_distance, jxl_effort, jxl_decode_speed) = if compression == 52546 {
-    raw.jxl_parameters()
-  } else {
-    (None, None, None)
-  }
+  let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
+    compression,
+  )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
     (0, 0, layout.width, layout.height, n)

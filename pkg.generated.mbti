@@ -72,6 +72,9 @@ pub struct AuxiliaryInfo {
   bits : Int32
   sample_format : Int32
   compression : Int32
+  jxl_distance : Double?
+  jxl_effort : Int32?
+  jxl_decode_speed : Int32?
   photometric : Int32
   orientation : Int32
   preview : PreviewInfo?
