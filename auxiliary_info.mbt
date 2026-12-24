@@ -61,6 +61,15 @@ pub struct PreviewInfo {
 }
 
 ///|
+fn preview_default_space(photo : Int32) -> Int32 {
+  match photo {
+    0 | 1 => 1
+    2 | 6 => 2
+    _ => 0
+  }
+}
+
+///|
 fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
   let gain = if self.entries.contains(51112) {
     let (_, _, pos) = self.field(51112, [12], count=1)
@@ -79,14 +88,7 @@ fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
       []
     },
     date_time: self.text(50971),
-    color_space: self.scalar(
-      50970,
-      default=match photo {
-        0 | 1 => 1
-        2 | 6 => 2
-        _ => 0
-      },
-    ),
+    color_space: self.scalar(50970, default=preview_default_space(photo)),
     raw_to_preview_gain: gain,
   }
 }

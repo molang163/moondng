@@ -3,49 +3,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::version(
-  self : Ifd,
-  row_factor : Int32,
-  column_factor : Int32,
-  subtiles : Bool,
-  compression : Int32,
-  sample_format : Int32,
-) -> (String, Bool) raise DngError {
-  let v = self.ints(50706, 4, types=[1])
-  let minimum = if self.entries.contains(50707) {
-    self.ints(50707, 4, types=[1])
-  } else {
-    [v[0], v[1], 0, 0]
-  }
-  guard v[0] == 1 && minimum[0] == 1 && minimum <= [1, 7, 1, 0] else {
-    raise Unsupported("DNG version")
-  }
-  guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
-  // The file version introduces these encodings (pp. 20–21). The separate
-  // minimum-reader recommendations on pp. 124–125 address writers. A lower
-  // backward version occurs even on otherwise valid JPEG XL camera files.
-  if v[1] < 4 && (sample_format == 3 || compression is (8 | 34892)) {
-    raise Invalid(
-      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
-    )
-  }
-  if v[1] < 7 && compression == 52546 {
-    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
-  }
-  if subtiles && minimum < [1, 2, 0, 0] {
-    raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
-  }
-  if row_factor > 1 && minimum < [1, 2, 0, 0] {
-    raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
-  }
-  if column_factor > 1 && minimum < [1, 7, 1, 0] {
-    raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1")
-  }
-  // DNG 1.0 used a different convention for lossless JPEG category 16.
-  ("\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}", v[1] == 0)
-}
-
-///|
 fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
@@ -682,7 +639,7 @@ fn parse_ifds(
   guard column_interleave_factor >= 1 && column_interleave_factor <= width else {
     raise Invalid("ColumnInterleaveFactor outside image width")
   }
-  let (version, legacy) = root.version(
+  let versions = root.version(
     row_interleave_factor,
     column_interleave_factor,
     sub_tile_rows > 1 || sub_tile_cols > 1,
@@ -827,6 +784,21 @@ fn parse_ifds(
     }
   }
   let auxiliary = auxiliary_info(other, orientation)
+  if active.width != width || active.height != height {
+    versions.uses("masked pixels", 0x01010000U)
+  }
+  if cfa.layout >= 6 {
+    versions.uses("CFALayout", 0x01030000U)
+  }
+  if raw.entries.contains(52525) || root.entries.contains(52525) {
+    versions.uses("ProfileGainTableMap", 0x01060000U, required=false)
+  }
+  versions.opcodes(lens.lists)
+  versions.profiles([root] + extra, color_planes)
+  versions.images(auxiliary)
+  let compatibility = versions.report(root, raw)
+  // Before 1.1, category 16 in lossless JPEG included extra bits.
+  let legacy = versions.file < 0x01010000U
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
@@ -834,7 +806,8 @@ fn parse_ifds(
     } else {
       model
     },
-    version,
+    version: compatibility.file_version,
+    compatibility,
     width,
     height,
     little_endian: raw.file.le,

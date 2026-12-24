@@ -178,6 +178,12 @@ pub struct ColorTransform {
   triple : Bool
 }
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct CompatibilityIssue {
+  field : String
+  message : String
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Demosaicer {
   Bilinear
@@ -208,6 +214,16 @@ pub struct DigestCheck {
 pub struct DistributionSample {
   position : Double
   values : Array[Double]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct DngCompatibility {
+  file_version : String
+  backward_version : String
+  backward_version_explicit : Bool
+  minimum_reader : String
+  requirements : Array[VersionRequirement]
+  issues : Array[CompatibilityIssue]
 }
 
 pub struct EditPreview {
@@ -327,6 +343,7 @@ pub struct Metadata {
   make : String
   model : String
   version : String
+  compatibility : DngCompatibility
   width : Int32
   height : Int32
   little_endian : Bool
@@ -569,6 +586,12 @@ pub(all) enum Tone {
   Natural
   Clip
   Linear
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct VersionRequirement {
+  feature : String
+  version : String
 }
 
 // Type aliases

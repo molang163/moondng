@@ -104,6 +104,7 @@ pub struct Metadata {
   make : String
   model : String
   version : String
+  compatibility : DngCompatibility
   width : Int32
   height : Int32
   little_endian : Bool

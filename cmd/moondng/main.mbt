@@ -6,6 +6,7 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
+  #|  moondng check INPUT.dng   (version and required-tag diagnostics, exit 1 on issues)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
@@ -430,6 +431,15 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
       println(info.info_json().stringify(indent=2))
+    }
+    ["check", path] => {
+      let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
+      let report = info.compatibility
+      println(ToJson::to_json(report).stringify(indent=2))
+      if !report.issues.is_empty() {
+        @stdio.stderr.text.write("moondng: DNG compatibility issues found\n")
+        @env.exit(1)
+      }
     }
     ["verify", path] => {
       let checks = read_input(path, @dng.verify_digests, @dng.verify_digests_at)

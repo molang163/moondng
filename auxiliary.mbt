@@ -122,7 +122,12 @@ fn DngFile::camera_layer(
   }
   {
     ..layer,
-    meta: { ..a, orientation: info.orientation, auxiliary: m.auxiliary, },
+    meta: {
+      ..a,
+      orientation: info.orientation,
+      auxiliary: m.auxiliary,
+      compatibility: m.compatibility,
+    },
   }
 }
 

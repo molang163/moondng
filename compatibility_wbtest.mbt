@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+test "require a BYTE version in IFD 0 and respect the writer's forward compatibility promise" {
+  assert_true(
+    container_error(
+      container_fixture(root_omit=[50706], extra={ 50706: (1, [1, 4, 0, 0]) }),
+    )
+    is Invalid(_),
+  )
+  for bad in [(1, [1, 4, 0]), (3, [1, 4, 0, 0])] {
+    for tag in [50706, 50707] {
+      assert_true(
+        container_error(container_fixture(root_extra=Map([(tag, bad)])))
+        is Invalid(_),
+      )
+    }
+  }
+  let tags = { 50706: (1, [1, 8, 0, 0]) }
+  assert_true(
+    container_error(container_fixture(root_extra=tags)) is Unsupported(_),
+  )
+  tags[50707] = (1, [1, 7, 1, 1])
+  assert_true(
+    container_error(container_fixture(root_extra=tags)) is Unsupported(_),
+  )
+  tags[50707] = (1, [1, 7, 1, 0])
+  let c = inspect_dng(container_fixture(root_extra=tags)).compatibility
+  assert_eq(c.file_version, "1.8.0.0")
+  assert_eq(c.backward_version, "1.7.1.0")
+}
+
+///|
+test "declared DNG versions and the main image reader floor are independent" {
+  for be in [true, false] {
+    let valid = container_fixture(
+      be~,
+      root_extra={
+        50706: (1, [1, 7, 1, 0]),
+        50708: (2, [65, 0]),
+        50721: (10, [1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
+      },
+      extra={ 50974: (3, [1, 1]), 50975: (4, [1]), 52547: (4, [1]) },
+    )
+    let c = inspect_dng(valid).compatibility
+    assert_eq(c.file_version, "1.7.1.0")
+    assert_eq(c.backward_version, "1.7.0.0")
+    assert_false(c.backward_version_explicit)
+    assert_eq(c.minimum_reader, "1.1.0.0")
+    assert_eq(c.requirements.map(r => r.feature), ["masked pixels"])
+    assert_true(c.issues.is_empty())
+    let interleaved = inspect_dng(
+        container_fixture(
+          be~,
+          root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 1, 0]) },
+          extra={ 50975: (4, [2]), 52547: (4, [2]) },
+        ),
+      ).compatibility
+    assert_true(interleaved.backward_version_explicit)
+    assert_eq(interleaved.minimum_reader, "1.7.1.0")
+    let full = inspect_dng(
+        container_fixture(be~, extra={ 50829: (4, [0, 0, 5, 6]) }),
+      ).compatibility
+    assert_eq(full.minimum_reader, "1.0.0.0")
+    assert_true(full.requirements.is_empty())
+  }
+}
+
+///|
+test "diagnose missing orientation, model and color matrix without withholding sensor data" {
+  let raw = decode(
+    container_fixture(root_omit=[274], root_extra={ 272: (2, [88, 0]) }),
+  )
+  assert_eq(raw.meta.model, "X")
+  assert_eq(raw.meta.orientation, 1)
+  assert_eq(raw.data.length(), 30)
+  let issues = raw.meta.compatibility.issues.map(i => i.field)
+  assert_eq(issues.length(), 3)
+  for field in ["Orientation", "UniqueCameraModel", "ColorMatrix1"] {
+    assert_true(issues.contains(field))
+  }
+  for
+    bad in [
+      (2, [0]),
+      (2, [32, 0]),
+      (1, [65, 0]),
+      (2, [65, 66]),
+      (2, [195, 169, 0]),
+    ] {
+    let c = inspect_dng(container_fixture(root_extra={ 50708: bad })).compatibility
+    assert_true(c.issues.any(i => i.field == "UniqueCameraModel"))
+  }
+  let m = inspect_dng(
+    container_fixture(root_omit=[274], extra={ 274: (3, [4]) }),
+  )
+  assert_eq(m.orientation, 4)
+  assert_false(m.compatibility.issues.any(i => i.field == "Orientation"))
+}
+
+///|
+test "non-default preview spaces, staggered layouts and full masks set the reader floor" {
+  for
+    (photo, space, minor) in [
+      (1, 1, 1),
+      (2, 2, 1),
+      (6, 2, 1),
+      (2, 3, 2),
+      (1, 0, 2),
+    ] {
+    let c = inspect_dng(
+        container_fixture(root_extra={
+          262: (3, [photo]),
+          50970: (4, [space]),
+          50707: (1, [1, 1, 0, 0]),
+        }),
+      ).compatibility
+    assert_eq(c.minimum_reader, "1.\{minor}.0.0")
+    assert_eq(c.issues.any(i => i.field == "DNGBackwardVersion"), minor > 1)
+  }
+  for (code, minor) in [(4, 4), (5, 1), (8, 1), (9, 1), (16, 1), (65540, 1)] {
+    let c = inspect_dng(
+        container_fixture(root_extra={
+          254: (4, [code]),
+          50707: (1, [1, 1, 0, 0]),
+        }),
+      ).compatibility
+    assert_eq(c.minimum_reader, "1.\{minor}.0.0")
+    assert_eq(c.issues.any(i => i.field == "DNGVersion"), code >= 8)
+    assert_eq(c.issues.any(i => i.field == "EnhanceParams"), code == 16)
+    assert_eq(c.issues.any(i => i.field == "SemanticName"), code == 65540)
+  }
+  for layout in 1..<=9 {
+    let c = inspect_dng(container_fixture(extra={ 50711: (3, [layout]) })).compatibility
+    assert_eq(c.minimum_reader, if layout < 6 { "1.1.0.0" } else { "1.3.0.0" })
+  }
+}
+
+///|
+test "only required opcodes contribute, including mandatory WarpRectilinear2 and preview-skippable ops" {
+  let curve = Array::make(19, 0.0)
+  curve[0] = 1.0
+  curve[18] = 1.0
+  let warp = one_opcode(14, warp_model_bytes([curve], division=0))
+  let trim = one_opcode(6, opcode_words([1, 0, 4, 5]))
+  let root_extra = { 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 5, 0, 0]) }
+  for (flags, minor) in [(0, 6), (1, 1), (2, 6), (3, 1)] {
+    warp[15] = flags
+    let c = inspect_dng(
+        container_fixture(root_extra~, extra={ 51022: (7, warp) }),
+      ).compatibility
+    assert_eq(c.minimum_reader, "1.\{minor}.0.0")
+    assert_eq(c.issues.any(i => i.field == "DNGBackwardVersion"), minor == 6)
+  }
+  trim[9] = 7
+  trim[10] = 1
+  let c = inspect_dng(
+      container_fixture(root_extra~, extra={
+        51009: (7, trim),
+        51022: (7, warp),
+      }),
+    ).compatibility
+  assert_eq(c.minimum_reader, "1.7.1.0")
+  trim[15] = 1
+  trim[8] = 2
+  let c = inspect_dng(
+      container_fixture(root_extra~, extra={ 51009: (7, trim) }),
+    ).compatibility
+  assert_eq(c.minimum_reader, "1.1.0.0")
+  assert_false(c.issues.any(i => i.field == "DNGVersion"))
+}
+
+///|
+test "custom first and second illuminants require DNG 1.6 regardless of selection" {
+  for slot in [0, 1] {
+    let fields = { 50706: (1, [1, 6, 0, 0]), 50707: (1, [1, 5, 0, 0]) }
+    fields[50778 + slot] = (3, [255])
+    fields[52533 + slot] = illuminant_payload(0, [32, 100, 32, 100])
+    let c = inspect_dng(container_fixture(root_extra=fields)).compatibility
+    assert_eq(c.minimum_reader, "1.6.0.0")
+    assert_true(c.issues.any(i => i.field == "DNGBackwardVersion"))
+  }
+}
+
+///|
+test "main image codecs set reader floors independently of optional images" {
+  let jxl = inspect_dng(jxl_fixture(jxl_mono)).compatibility
+  assert_eq(jxl.minimum_reader, "1.7.0.0")
+  let float_zip = inspect_dng(
+      zip_fixture(16, 3, 1, @zlib.compress(Bytes::make(60, 0))),
+    ).compatibility
+  assert_eq(float_zip.minimum_reader, "1.4.0.0")
+  assert_eq(float_zip.requirements.map(r => r.feature), [
+    "floating-point samples", "Deflate", "masked pixels",
+  ])
+  let preview = inspect_dng(
+      container_fixture(root_extra={
+        259: (3, [52546]),
+        50706: (1, [1, 7, 0, 0]),
+        50707: (1, [1, 1, 0, 0]),
+      }),
+    ).compatibility
+  assert_eq(preview.minimum_reader, "1.1.0.0")
+  assert_false(preview.issues.any(i => i.field == "DNGBackwardVersion"))
+}
