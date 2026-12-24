@@ -192,7 +192,8 @@ jobs:
       - name: Compare all three opcode lists with NumPy and check four backends
         run: |
           out=$(mktemp -d)
-          python3 tools/verify_opcodes.py --cli "$CLI" --output "$out"
+          python3 tools/verify_opcodes.py --cli "$CLI" --output "$out" \
+            --probe _build/native/release/build/examples/probe/probe.exe
           python3 tools/verify_warp.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng
       - name: Compare camera profiles, tone curves, semantic masks and embedded ICC

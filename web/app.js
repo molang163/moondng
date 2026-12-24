@@ -605,7 +605,7 @@ function receive({data}) {
     const format = v => meta.sample_format !== 3 ? v : Object.is(v, -0) ? "-0" : Number(v.toPrecision(9));
     reading.textContent = s.rgb ? (s.rgb.length === 3 ? rgb : " · 通道 ") + s.rgb.map(format).join(" / ") :
       s.mono != null ? " · 单色" + label + format(s.mono) :
-      " · " + ("RGBCMYW"[s.channel] || "边界") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
+      " · " + ("RGBCMYW"[s.channel] || "最近采样点") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
     reading.title = reading.textContent.trim();
     el("point").replaceChildren((s.rgb ? (activeLayer ? "图像 (" : "主图 (") : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {

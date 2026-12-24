@@ -3,13 +3,24 @@
 
 ///|
 /// Trace the top left pixel to the nearest site under the green-channel warp.
-/// Sensor coordinates include masked margins. The mosaic starts at ActiveArea.
+/// Sensor coordinates include masked margins. The mosaic starts after trims.
 fn probe(data : Bytes) -> Unit raise @dng.DngError {
   let photo = @dng.decode(data)
   let meta = photo.meta
   guard photo.source_position(0, 0) is Some((x, y)) else { return }
   guard photo.value_at(x, y) is Some(value) else { return }
   println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bayer}")
+  let report = meta.compatibility
+  let suffix = if report.backward_version_explicit { "" } else { " (default)" }
+  println(
+    "DNG \{report.file_version}  backward=\{report.backward_version}\{suffix}  minimum reader=\{report.minimum_reader}",
+  )
+  for item in report.requirements {
+    println("  \{item.feature}  minimum=\{item.version}")
+  }
+  for issue in report.issues {
+    println("  \{issue.field}: \{issue.message}")
+  }
   for index, profile in meta.camera_profiles {
     let mark = if index == meta.selected_profile { "*" } else { " " }
     let name = if profile.name.is_empty() { "(unnamed)" } else { profile.name }
@@ -50,8 +61,10 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
     println("display (0, 0) -> sensor (\{x}, \{y})  RGB=(\{value}, \{g}, \{b})")
     return
   }
-  let sx = x - meta.active.x
-  let sy = y - meta.active.y
+  guard photo.mosaic_site(x, y) is Some((sx, sy)) else {
+    println("display (0, 0) -> nearest sensor (\{x}, \{y})  code=\{value}")
+    return
+  }
   guard meta.color_at(sx, sy) is Some(code) else { return }
   let channel = ["R", "G", "B", "C", "M", "Y", "W"][code]
   println("display (0, 0) -> sensor (\{x}, \{y})  \{channel}=\{value}")

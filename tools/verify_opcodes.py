@@ -63,6 +63,12 @@ def cfa_trim():
 def cases():
     rgb = np.broadcast_to(np.array([10000, 20000, 30000]) / 65535, (16, 16, 3))
     yield "cfa-trim", *cfa_trim(), {"on": rgb}
+    # A warp in list 2 preserves a flat field, but the nearest stored
+    # sample cannot be assigned the color of the transformed mosaic site.
+    flat, lists, extra = cfa_trim()
+    flat.fill(20000)
+    lists[51009].append(opcode(1, pack(">I8d", 1, .5, 0, 0, 0, 0, 0, .5, .5)))
+    yield "cfa-warp", flat, lists, extra, {"on": np.full_like(rgb, 20000 / 65535)}
 
     y, x, c = np.indices((17, 23, 3))
     rgb = ((1569*x + 2531*y + 317*x*y + 13807*c) % 65536).astype("u2")
@@ -144,6 +150,24 @@ def cases():
     yield "stored-gain", mono, {51008: ops}, (), {"on": expected}
 
 
+def verify_probe(cli, probe, folder):
+    source = folder / "probe-trim.dng"
+    image, lists, extra = cfa_trim()
+    image[3, 2] = 45000  # distinguish the correct blue site from a nearby one
+    write(source, image, lists, extra)
+    report = subprocess.check_output([probe, source], text=True)
+    if "sensor (2, 3)  B=45000" not in report:
+        raise ValueError(f"incorrect probe site after three trims:\n{report}")
+    rgb = np.fromstring(report.strip().split(" = (")[-1].rstrip(")"), sep=",")
+    ppm = folder / "probe-trim.ppm"
+    subprocess.run([cli, "develop", source, ppm, "--stage", "demosaic", "--bits", "16",
+                    "--algorithm", "bilinear", "--tone", "linear"], check=True)
+    pixel = read_ppm16(ppm, 16, 16)[0, 0]
+    if not np.array_equal(pixel, [10000, 20000, 45000]) or not np.array_equal(np.rint(rgb * 65535), pixel):
+        raise ValueError(f"probe and RGB16 render disagree after trims: {pixel}\n{report}")
+    print("probe: displayed corner matches stored CFA site and demosaic RGB16")
+
+
 def verify(cli, folder, output):
     for name, image, lists, extra, results in cases():
         source = folder / f"ops-{name}.dng"
@@ -167,11 +191,14 @@ def verify(cli, folder, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--probe", type=Path, help="also verify the compiled examples/probe")
     parser.add_argument("--output", type=Path, help="save passing DNGs in a fresh directory")
     args = parser.parse_args()
     if args.output:
         args.output.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory() as folder:
+        if args.probe:
+            verify_probe(args.cli.resolve(), args.probe.resolve(), Path(folder))
         verify(args.cli.resolve(), Path(folder), args.output)
 
 

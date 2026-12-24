@@ -321,8 +321,10 @@ for (const path of files) {
         const phase = ((site.y - sensorBounds.y) % rows) * cols + (site.x - sensorBounds.x) % cols;
         // The probe and CFAPattern both use physical color codes. CFAPlaneColor
         // describes the camera's plane order, which may be GBR even for GRBG.
-        assert.equal(site.channel, meta.cfa_pattern[phase], name + " CFA probe " + path);
-        if (bayer) assert.equal("RGB"[site.channel], meta.bayer[phase], name + " Bayer phase " + path);
+        const warped = info.opcode_lists.slice(0, 2).some(list =>
+          list.some(op => op.applied && [1, 2, 14].includes(op.id)));
+        assert.equal(site.channel, warped ? -1 : meta.cfa_pattern[phase], name + " CFA probe " + path);
+        if (bayer && !warped) assert.equal("RGB"[site.channel], meta.bayer[phase], name + " Bayer phase " + path);
       }
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
