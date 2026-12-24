@@ -264,5 +264,5 @@ priv struct Parsed {
   profiles : Array[CameraProfile]
   icc : EmbeddedIcc
   masks : Array[SemanticMask]
-  table : FixedArray[UInt16]
+  table_offset : Int32
 }

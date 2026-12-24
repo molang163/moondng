@@ -212,16 +212,17 @@ fn Ifd::camera(
 }
 
 ///|
-fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
-  guard self.entries.get(50712) is Some(at) else { return [] }
+// DNG 1.7.1 pp. 27, 99. The entries are SHORTs, but the indices can
+// exceed 16 bits. Validate the full range here and defer the copy to decode.
+fn Ifd::linearization(self : Ifd) -> (Int32, Int32) raise DngError {
+  guard self.entries.get(50712) is Some(at) else { return (0, 0) }
   // Some phones explicitly store an empty SHORT table. Keep count checks
   // strict for all other fields, invalid types and nonempty tables.
   if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
-    return []
+    return (0, 0)
   }
   let (_, n, pos) = self.field(50712, [3])
-  guard n <= 65536 else { raise Invalid("oversized LinearizationTable") }
-  FixedArray::makei(n, i => self.file.short(pos + i * 2).to_uint16())
+  (n, pos)
 }
 
 ///|
@@ -685,8 +686,8 @@ fn parse_ifds(
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
   let levels = raw.levels(bits, planes, sample_format, active)
-  let table = raw.linearization()
-  guard sample_format != 3 || table.length() == 0 else {
+  let (linearization_entries, table_offset) = raw.linearization()
+  guard sample_format != 3 || linearization_entries == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
   }
   let lens = raw.lens(
@@ -733,7 +734,7 @@ fn parse_ifds(
   }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
-  if table.length() == 0 &&
+  if linearization_entries == 0 &&
     jxl_bits is Some(depth) &&
     depth != bits &&
     levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
@@ -840,7 +841,7 @@ fn parse_ifds(
     tile_width,
     tile_height,
     tile_count,
-    linearization_entries: table.length(),
+    linearization_entries,
     hue_sat_maps: selected.info.hue_sat_maps,
     profile_gain_version: selected.info.profile_gain_version,
     profile_gain_dims: selected.info.profile_gain_dims,
@@ -909,7 +910,7 @@ fn parse_ifds(
     meta.render_geometry(true) is Some(_) else {
     raise Unsupported("scaled crop is empty or exceeds image limits")
   }
-  { meta, layout, legacy, lens, profiles, icc, masks: [], table, }
+  { meta, layout, legacy, lens, profiles, icc, masks: [], table_offset, }
 }
 
 ///|

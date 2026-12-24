@@ -94,11 +94,20 @@ def encode(block, bits, compression, predictor, endian):
 
 
 def check(cli, path, sample, bits, compression=1, predictor=1, *,
-          floating=False, planar=False, tiled=False, endian="<"):
+          floating=False, planar=False, tiled=False, endian="<", lookup=False):
     values, tags = sample
     pixels = quantize(values, bits, floating)
     height, width = pixels.shape[:2]
     rgb = pixels.ndim == 3
+    if lookup:
+        # SHORT specifies the output width, not the number of indices.
+        # Exercise both sides of the old 16-bit boundary and the last entry.
+        pixels.flat[:4] = (65534, 65535, 65536, 65537)
+        table = (np.arange(65539, dtype="u4") // 2).astype("<u2")
+        channels = 3 if rgb else 1
+        # tifffile copies array payloads verbatim, including their byte order.
+        tags = tags + [(50712, "H", len(table), table.astype(endian + "u2").tobytes(), False),
+                       (50717, "I", channels, [65535] * channels, False)]
     expected = pixels.astype("<f4" if floating else "<u4" if bits > 16 else "<u2")
     planes = np.moveaxis(pixels, -1, 0) if planar else pixels[None]
     indices = list(positions(height, width, tiled))
@@ -125,6 +134,8 @@ def check(cli, path, sample, bits, compression=1, predictor=1, *,
                      planarconfig=2 if planar else 1, metadata=None, extratags=tags, **layout)
     with tifffile.TiffFile(path, mode="r+") as tif:
         page = tif.pages[0]
+        if lookup and not np.array_equal(page.tags[50712].value, table):
+            raise ValueError(f"{path.name}: lookup table did not survive repacking")
         if rgb:
             page.tags[262].overwrite(34892)  # LinearRaw without ExtraSamples
         if fp24:
@@ -134,7 +145,8 @@ def check(cli, path, sample, bits, compression=1, predictor=1, *,
 
     info = json.loads(subprocess.check_output([cli, "info", path]))
     fields = dict(width=width, height=height, version="1.7.1.0", little_endian=endian == "<",
-                  bits=bits, rows_per_strip=0 if tiled else STRIP_ROWS,
+                  bits=bits, linearization_entries=len(table) if lookup else 0,
+                  rows_per_strip=0 if tiled else STRIP_ROWS,
                   tile_height=TILE[0] if tiled else 0, tile_width=TILE[1] if tiled else 0,
                   samples_per_pixel=3 if rgb else 1, sample_format=3 if floating else 1,
                   compression=compression, predictor=predictor, planar_configuration=2 if planar else 1,
@@ -160,6 +172,11 @@ def check(cli, path, sample, bits, compression=1, predictor=1, *,
         ref = expected.ravel().view(codes.dtype)
         i = (codes != ref).argmax()
         raise ValueError(f"{path.name} sample {i}: got {codes[i]:#x}, expected {ref[i]:#x}")
+    if lookup:
+        linear = path.with_suffix(".linear")
+        subprocess.run([cli, "raw", path, linear, "--linearized"], check=True)
+        if linear.read_bytes() != table[np.minimum(pixels, len(table) - 1)].tobytes():
+            raise ValueError(f"{path.name}: wrong wide lookup or out-of-range clamping")
 
 
 def main():
@@ -186,6 +203,8 @@ def main():
         run("planar-u31", rgb, 31, planar=True, tiled=True, export=True)
         run("planar-u32", rgb, 32, planar=True)
         run("rgb-u32", rgb, 32, tiled=True, endian=">")
+        run("cfa-u17-table", cfa, 17, lookup=True, export=True)
+        run("rgb-u32-table", rgb, 32, planar=True, tiled=True, endian=">", lookup=True, export=True)
         for p in (1, 2, 34892, 34893):
             run(f"planar-u32-p{p}", rgb, 32, 8, p, planar=True, export=p == 34893)
             run(f"rgb-u32-p{p}", rgb, 32, 8, p, tiled=True, endian=">")
