@@ -309,7 +309,47 @@ const attachments = {
   original: ["内嵌原件", "-original.raw"],
 };
 
+function compatibility(report) {
+  const count = report.issues.length;
+  text("compatSummary", "DNG " + report.file_version + (count ? " · " + count + " 项提示" : ""));
+  el("compatSummary").classList.toggle("notice", count > 0);
+  text("version", report.file_version);
+  text("backwardVersion", report.backward_version + (report.backward_version_explicit ? "" : "（默认）"));
+  text("minimumReader", report.minimum_reader);
+  const names = {"masked pixels": "遮光像素", "floating-point samples": "浮点采样", "lossy JPEG": "有损 JPEG"};
+  el("requirements").replaceChildren(...report.requirements.map(({feature, version}) => {
+    const li = document.createElement("li");
+    li.textContent = (names[feature] || feature) + " · " + version;
+    return li;
+  }));
+  const messages = {
+    DNGVersion: "以下功能在更高版本中引入",
+    DNGBackwardVersion: "声明的最低版本偏低，旧软件可能无法读取主图",
+    Orientation: "方向信息缺失或格式有误",
+    UniqueCameraModel: "相机型号标识缺失或格式有误",
+    ColorMatrix1: "彩色相机配置缺少颜色矩阵",
+    SemanticName: "语义蒙版名称缺失或格式有误",
+    EnhanceParams: "增强图处理参数缺失或格式有误",
+    PhotometricInterpretation: "附图的颜色类型与用途不符",
+    BlackLevel: "有遮光像素，缺少黑电平估计值",
+  };
+  const groups = new Map();
+  for (const {field, message} of report.issues) {
+    if (!groups.has(field)) {
+      const li = document.createElement("li");
+      li.textContent = messages[field] || field;
+      li.title = field;
+      groups.set(field, li);
+    }
+    const detail = document.createElement("small");
+    detail.textContent = field === "DNGVersion" ? message : field + " · " + message;
+    groups.get(field).append(detail);
+  }
+  el("compatIssues").replaceChildren(...groups.values());
+}
+
 function fileMetadata(info) {
+  compatibility(info.compatibility);
   const c = info.capture, t = c.exposure_time, seq = info.sequence, stats = info.image_stats;
   const line = [c.focal_length && +c.focal_length.toFixed(1) + " mm",
     c.f_number && "ƒ/" + +c.f_number.toFixed(1),
@@ -397,7 +437,6 @@ function metadata(info, time) {
     lossy ? " 每个像素写入 JPEG 解码后的" + codes + "，范围 0–255，尚未应用校正曲线。" :
     rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" :
     info.samples_per_pixel > 1 ? " 每个像素按文件内的顺序交错写入全部 " + info.samples_per_pixel + " 路读数。" : "");
-  text("version", info.version);
   const layout = [info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
     info.tile_height : info.strip_count + " 个条带"];
   if (info.big_tiff) layout.unshift("BigTIFF");
@@ -671,6 +710,10 @@ function closePhoto(error = "") {
   fileInfo = activeLayer = null;
   el("packet").replaceChildren();
   el("captureDetails").replaceChildren();
+  el("compatibility").open = false;
+  el("requirements").replaceChildren();
+  el("compatIssues").replaceChildren();
+  for (const id of ["compatSummary", "version", "backwardVersion", "minimumReader"]) text(id, "");
   text("captureLine", "");
   text("checkResult", "");
   selecting = plain = false;
