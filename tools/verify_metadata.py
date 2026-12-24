@@ -144,6 +144,13 @@ def check_compatibility(report, dirs):
     def dotted(v):
         return ".".join(map(str, v))
 
+    def valid_ascii(tags, code):
+        if code not in tags or tags[code].dtype != 2:
+            return False
+        data = payload(tags[code])
+        return (data.isascii() and data.endswith(b"\0")
+                and bool(data.partition(b"\0")[0].strip()))
+
     full = (0, 0, value(raw, 257), value(raw, 256))
     if tuple(value(raw, 50829, full)) != full:
         minima.append((1, 1, 0, 0))
@@ -182,13 +189,31 @@ def check_compatibility(report, dirs):
             default = {0: 1, 1: 1, 2: 2, 6: 2}.get(value(tags, 262), 0)
             if value(tags, 50970) != default:
                 minima.append((1, 2, 0, 0))
-        if role == 65540 and version < bytes((1, 6, 0, 0)):
+        since = {65537: 2, 4: 4, 5: 4, 8: 5, 9: 5, 16: 5, 65540: 6}.get(role)
+        if since and version < bytes((1, since, 0, 0)):
             issues.append("DNGVersion")
-    if 52525 in raw and version < bytes((1, 6, 0, 0)):
+        photo = {4: 4, 5: 4, 8: 51177, 9: 51177, 16: 34892, 65540: 52527}.get(role)
+        if photo and value(tags, 262) != photo:
+            issues.append("PhotometricInterpretation")
+        if role == 16 and not valid_ascii(tags, 51182):
+            issues.append("EnhanceParams")
+        if role == 65540 and not valid_ascii(tags, 52526):
+            issues.append("SemanticName")
+        if role:
+            codec = value(tags, 259, 1)
+            floating = 3 in np.atleast_1d(value(tags, 339, 1))
+            if codec == 52546 and version < bytes((1, 7, 0, 0)):
+                issues.append("DNGVersion")
+            elif (floating or codec in (8, 34892)) and version < bytes((1, 4, 0, 0)):
+                issues.append("DNGVersion")
+    if (52525 in raw or 52525 in root) and version < bytes((1, 6, 0, 0)):
         issues.append("DNGVersion")
-    if 274 not in root and 274 not in raw:
+    if 50830 in raw and not {50714, 50715, 50716}.intersection(raw):
+        issues.append("BlackLevel")
+    orientation = root.get(274, raw.get(274))
+    if orientation is None or orientation.dtype != 3:
         issues.append("Orientation")
-    if not label(root, 50708):
+    if not valid_ascii(root, 50708):
         issues.append("UniqueCameraModel")
     if 50721 not in root and (value(raw, 262) == 32803 or value(raw, 277, 1) > 1):
         issues.append("ColorMatrix1")
@@ -197,7 +222,7 @@ def check_compatibility(report, dirs):
     compare(report, file_version=dotted(version), backward_version=dotted(backward),
             backward_version_explicit=50707 in root, minimum_reader=dotted(max(minima)))
     if sorted(i["field"] for i in report["issues"]) != sorted(issues):
-        raise ValueError("check: unexpected or missing diagnostic")
+        raise ValueError(f"check: expected {issues}, got {report['issues']}")
     return len(issues)
 
 

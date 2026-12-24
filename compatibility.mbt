@@ -218,50 +218,83 @@ fn VersionCheck::profiles(
 }
 
 ///|
-fn VersionCheck::images(
+fn VersionCheck::required_ascii(
   self : VersionCheck,
-  images : Array[AuxiliaryInfo],
-) -> Unit {
-  for image in images {
-    let label = "image \{image.index}"
-    if image.preview is Some(p) &&
-      p.color_space != preview_default_space(image.photometric) {
-      self.uses("PreviewColorSpace (\{label})", 0x01020000U)
+  dir : Ifd,
+  tag : Int32,
+  field : String,
+  location : String,
+) -> Unit raise DngError {
+  if !dir.nonempty(tag) || dir.text(tag).trim().is_empty() {
+    self.issues.push({ field, message: "missing or empty in \{location}", })
+    return
+  }
+  let (kind, n, pos) = dir.field(tag, [1, 2])
+  let value = dir.file.data[pos:pos + n]
+  if kind != 2 || value[n - 1] != 0 || value.iter().any(b => b >= 128) {
+    self.issues.push({
+      field,
+      message: "expected NUL-terminated ASCII in \{location}",
+    })
+  }
+}
+
+///|
+fn VersionCheck::image(
+  self : VersionCheck,
+  dir : Ifd,
+  image : AuxiliaryInfo,
+) -> Unit raise DngError {
+  let label = "image \{image.index}"
+  if image.preview is Some(p) &&
+    p.color_space != preview_default_space(image.photometric) {
+    self.uses("PreviewColorSpace (\{label})", 0x01020000U)
+  }
+  fn check_photo(expected : Int32) -> Unit {
+    if image.photometric != expected {
+      self.issues.push({
+        field: "PhotometricInterpretation",
+        message: "expected \{expected} in \{label}",
+      })
     }
-    match image.role {
-      Transparency | ReducedTransparency =>
-        self.uses(
-          "transparency (\{label})",
-          0x01040000U,
-          required=image.role == Transparency,
-        )
-      Depth | ReducedDepth =>
-        self.uses("depth (\{label})", 0x01050000U, required=false)
-      Enhanced => {
-        self.uses("enhanced RAW (\{label})", 0x01050000U, required=false)
-        if image.enhance_params.trim().is_empty() {
-          self.issues.push({
-            field: "EnhanceParams",
-            message: "missing or empty in \{label}",
-          })
-        }
-      }
-      Semantic => {
-        self.uses("semantic mask (\{label})", 0x01060000U, required=false)
-        if image.semantic_name.trim().is_empty() {
-          self.issues.push({
-            field: "SemanticName",
-            message: "missing or empty in \{label}",
-          })
-        }
-      }
-      Alternative =>
-        self.uses("alternate preview (\{label})", 0x01020000U, required=false)
-      Preview => ()
+  }
+  match image.role {
+    Transparency | ReducedTransparency => {
+      self.uses(
+        "transparency (\{label})",
+        0x01040000U,
+        required=image.role == Transparency,
+      )
+      check_photo(4)
     }
-    if image.compression == 52546 {
-      self.uses("JPEG XL (\{label})", 0x01070000U, required=false)
+    Depth | ReducedDepth => {
+      self.uses("depth (\{label})", 0x01050000U, required=false)
+      check_photo(51177)
     }
+    Enhanced => {
+      self.uses("enhanced RAW (\{label})", 0x01050000U, required=false)
+      check_photo(34892)
+      self.required_ascii(dir, 51182, "EnhanceParams", label)
+    }
+    Semantic => {
+      self.uses("semantic mask (\{label})", 0x01060000U, required=false)
+      check_photo(52527)
+      self.required_ascii(dir, 52526, "SemanticName", label)
+    }
+    Alternative =>
+      self.uses("alternate preview (\{label})", 0x01020000U, required=false)
+    Preview => ()
+  }
+  // Older readers may skip these IFDs. Their encodings must still be
+  // legal for the version of the file, just as on the extraction path.
+  if image.compression == 52546 {
+    self.uses("JPEG XL (\{label})", 0x01070000U, required=false)
+  } else if image.sample_format == 3 || image.compression is (8 | 34892) {
+    self.uses(
+      "floating point, Deflate or lossy JPEG (\{label})",
+      0x01040000U,
+      required=false,
+    )
   }
 }
 
@@ -279,20 +312,14 @@ fn VersionCheck::report(
   } else {
     self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
   }
-  if !root.nonempty(50708) || root.text(50708).trim().is_empty() {
+  self.required_ascii(root, 50708, "UniqueCameraModel", "IFD 0")
+  // MaskedAreas can help refine an estimate, but cannot replace it (p. 44).
+  if raw.entries.contains(50830) &&
+    ![50714, 50715, 50716].any(tag => raw.entries.contains(tag)) {
     self.issues.push({
-      field: "UniqueCameraModel",
-      message: "missing or empty in IFD 0",
+      field: "BlackLevel",
+      message: "MaskedAreas without a stored black level estimate, assuming zero",
     })
-  } else {
-    let (kind, n, pos) = root.field(50708, [1, 2])
-    let value = root.file.data[pos:pos + n]
-    if kind != 2 || value[n - 1] != 0 || value.iter().any(b => b >= 128) {
-      self.issues.push({
-        field: "UniqueCameraModel",
-        message: "expected NUL-terminated ASCII in IFD 0",
-      })
-    }
   }
   if self.backward < self.minimum {
     self.issues.push({

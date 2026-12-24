@@ -189,6 +189,7 @@ fn Ifd::first_component(
 fn auxiliary_info(
   dirs : Array[Ifd],
   orientation : Int32,
+  versions? : VersionCheck,
 ) -> Array[AuxiliaryInfo] raise DngError {
   let items = []
   for dir in dirs {
@@ -201,7 +202,7 @@ fn auxiliary_info(
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression,
     )
-    items.push(AuxiliaryInfo::{
+    let image = AuxiliaryInfo::{
       index: items.length(),
       role,
       subfile_type: code,
@@ -223,12 +224,12 @@ fn auxiliary_info(
         None
       },
       enhance_params: if role == Enhanced {
-        dir.text(51182)
+        dir.label(51182).unwrap_or("")
       } else {
         ""
       },
       semantic_name: if role == Semantic {
-        dir.text(52526)
+        dir.label(52526).unwrap_or("")
       } else {
         ""
       },
@@ -242,7 +243,11 @@ fn auxiliary_info(
       } else {
         []
       },
-    })
+    }
+    if versions is Some(check) {
+      check.image(dir, image)
+    }
+    items.push(image)
   }
   items
 }

@@ -782,7 +782,6 @@ fn parse_ifds(
       })
     }
   }
-  let auxiliary = auxiliary_info(other, orientation)
   if active.width != width || active.height != height {
     versions.uses("masked pixels", 0x01010000U)
   }
@@ -794,14 +793,14 @@ fn parse_ifds(
   }
   versions.opcodes(lens.lists)
   versions.profiles([root] + extra, color_planes)
-  versions.images(auxiliary)
+  let auxiliary = auxiliary_info(other, orientation, versions~)
   let compatibility = versions.report(root, raw)
   // Before 1.1, category 16 in lossless JPEG included extra bits.
   let legacy = versions.file < 0x01010000U
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
-      root.text(50708)
+      capture.unique_camera_model.unwrap_or("")
     } else {
       model
     },

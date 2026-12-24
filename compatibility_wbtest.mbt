@@ -82,6 +82,7 @@ test "diagnose missing orientation, model and color matrix without withholding s
   }
   for
     bad in [
+      (2, []),
       (2, [0]),
       (2, [32, 0]),
       (1, [65, 0]),
@@ -96,6 +97,72 @@ test "diagnose missing orientation, model and color matrix without withholding s
   )
   assert_eq(m.orientation, 4)
   assert_false(m.compatibility.issues.any(i => i.field == "Orientation"))
+}
+
+///|
+test "check auxiliary encodings against the file version without changing the reader floor" {
+  for (compression, format) in [(1, 3), (8, 1), (34892, 1), (52546, 1)] {
+    let c = inspect_dng(
+        container_fixture(root_extra={
+          50706: (1, [1, 3, 0, 0]),
+          259: (3, [compression]),
+          339: (3, [format]),
+        }),
+      ).compatibility
+    assert_eq(c.minimum_reader, "1.1.0.0")
+    assert_true(c.issues.any(i => i.field == "DNGVersion"))
+  }
+}
+
+///|
+test "diagnose an auxiliary IFD's interpretation and required ASCII at its own location" {
+  for
+    (role, photo) in [
+      (4, 4),
+      (5, 4),
+      (8, 51177),
+      (9, 51177),
+      (16, 34892),
+      (65540, 52527),
+    ] {
+    let t = { 254: (4, [role]), 50706: (1, [1, 6, 0, 0]) }
+    let bad = inspect_dng(container_fixture(root_extra=t)).compatibility
+    assert_true(bad.issues.any(i => i.field == "PhotometricInterpretation"))
+    t[262] = (3, [photo])
+    let ok = inspect_dng(container_fixture(root_extra=t)).compatibility
+    assert_false(ok.issues.any(i => i.field == "PhotometricInterpretation"))
+    if role is (16 | 65540) {
+      let (tag, name) = if role == 16 {
+        (51182, "EnhanceParams")
+      } else {
+        (52526, "SemanticName")
+      }
+      for
+        value in [
+          (2, []),
+          (1, [65, 0]),
+          (2, [65]),
+          (2, [195, 169, 0]),
+          (2, [65, 0]),
+        ] {
+        t[tag] = value
+        let c = inspect_dng(container_fixture(root_extra=t)).compatibility
+        assert_eq(c.issues.any(i => i.field == name), value != (2, [65, 0]))
+      }
+    }
+  }
+}
+
+///|
+test "masked areas do not replace a stored black level estimate" {
+  for missing in [true, false] {
+    let m = inspect_dng(
+      container_fixture(omit=if missing { [50714] } else { [] }, extra={
+        50830: (3, [0, 0, 1, 6]),
+      }),
+    )
+    assert_eq(m.compatibility.issues.any(i => i.field == "BlackLevel"), missing)
+  }
 }
 
 ///|
