@@ -6,7 +6,7 @@
 
 **Develop DNG photographs in pure MoonBit, including Bayer, X-Trans, monochrome and multichannel LinearRaw.** Inspect camera calibration, recover uncropped samples and export 8/16-bit PNG or PPM. The library, CLI and offline Wasm-GC darkroom share the same decoder and double-precision processing pipeline. No native codec is required.
 
-**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图), [embedded profiles](docs/camera-profiles.md), [auxiliary images](docs/auxiliary-images.md) and [metadata recovery](docs/metadata.md). Mooncakes 0.3.0 covers stages 1–3.
+**On `main`, unreleased** · Build from source for [additional sensors](docs/verification.md#单色与非拜耳阵列), [wide integers, floating point, Deflate and BigTIFF](docs/verification.md#浮点与分块存储), [JPEG XL](docs/verification.md#jpeg-xl-主图), [8-bit lossy JPEG LinearRaw](docs/verification.md#有损-jpeg-主图), [embedded profiles](docs/camera-profiles.md), [auxiliary images](docs/auxiliary-images.md) and [metadata recovery and compatibility checks](docs/metadata.md). Mooncakes 0.3.0 covers stages 1–3.
 
 ![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
 
@@ -33,6 +33,7 @@ python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
 photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
+"$cli" check "$photo"
 "$cli" extract "$photo" preview _build/preview.png
 "$cli" raw "$photo" _build/sensor.raw
 "$cli" develop "$photo" _build/photo.png --algorithm malvar
@@ -72,6 +73,8 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 - On the final image, select a camera profile or enable its look, tone curve and local color tables. A file with an embedded ICC transform offers that as a separate rendering choice. Profile edits participate in undo, comparison and full-size PNG export.
 
 ## CLI and library
+
+`check` prints [a compatibility report](docs/metadata.md#compatibility--读取兼容性) and exits with status 1 on a discrepancy. Open **原片信息 → 读取兼容性** in the darkroom or use `@dng.inspect_dng(data).compatibility` in MoonBit. A missing camera identifier, for example, can be reported while still allowing sample export. Use `verify` for embedded digests.
 
 `info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Each pixel contributes `samples_per_pixel` interleaved values even for separate planes. Typical Bayer, X-Trans and monochrome images have one value per site, RGB LinearRaw has three. The camera may already have interpolated or combined frames.
 
@@ -126,11 +129,11 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 }
 ```
 
-`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. On `main` use `raw.value_at(x, y, plane=0)` for uncropped coordinates (`None` outside the image) or `raw.data[i]` for a `Double`. The underlying `SampleData` variants are `U16`, `U32` and `F32`. The 0.3.0 accessors `raw.samples` and `raw.sample_at` still work for `U16`. Wider integers and floats return an empty legacy array and `None` to avoid narrowing. `linearize` produces the active mosaic for Bayer only. Use `raw.sensor_plane(sample=0)` for any CFA. Coordinates for `meta.color_at(x, y)` and `meta.black_at(x, y, sample=0)` start at the active area. Use `meta.display_size(best_quality=true)` for the size of `raw.develop(best_quality=true)`. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
+`inspect_dng` validates layout and initial scan headers without allocating the mosaic. `decode` reads every sample. On `main` use `raw.value_at(x, y, plane=0)` for uncropped coordinates (`None` outside the image) or `raw.data[i]` for a `Double`. The underlying `SampleData` variants are `U16`, `U32` and `F32`. The 0.3.0 accessors `raw.samples` and `raw.sample_at` still work for `U16`. Wider integers and floats return an empty legacy array and `None` to avoid narrowing. `linearize` produces the active mosaic for Bayer only. Use `raw.sensor_plane(sample=0)` for any CFA. `meta.black_at(x, y, sample=0)` starts at the active area. For `meta.color_at`, first translate stored coordinates through `raw.mosaic_site(x, y)` to account for trims before demosaicing. It returns `None` for a discarded site or when an early warp prevents an exact match. Use `meta.display_size(best_quality=true)` for the size of `raw.develop(best_quality=true)`. `color_transform` exposes the gains, matrix and interpolation weight. `develop(preview_edge=900)` returns an optional `EditPreview` for interactive edits. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
 
 ## Scope
 
-**The goal is full compatibility with [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html).** The published 0.3.0 library covers stages 1–3. It cannot yet decode a lossy JPEG or JPEG XL main image. The [chapter-by-chapter coverage table](docs/dng-coverage.md) separates working features from planned work, down to individual tags and opcodes.
+**The goal is full compatibility with [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html).** The published 0.3.0 library covers stages 1–3. It cannot yet decode a lossy JPEG or JPEG XL main image. The [coverage table](docs/dng-coverage.md) documents how the source handles each tag, opcode and compatibility rule. Some combinations have only synthetic tests. See [JPEG XL limits](docs/jpeg-xl-limits.md), including a truncated stream that can escape detection.
 
 | Stage | Status | Scope |
 | --- | --- | --- |
@@ -138,7 +141,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 2 | Completed · [0.2.0](https://github.com/molang163/moondng/pull/12) (no separate registry release) | Uncompressed 8–16-bit and lossless JPEG Bayer, including tiles |
 | 3 | Completed · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | Interleaved integer LinearRaw with red, green and blue samples at every pixel |
 | 4 | On `main`, unreleased | Lossy JPEG (`34892`), lossless and lossy JPEG XL (`52546`) and row/column interleaving |
-| 5 | In progress | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), [auxiliary images](https://github.com/molang163/moondng/issues/39), [metadata](https://github.com/molang163/moondng/issues/41), then version and required-tag checks |
+| 5 | On `main`, unreleased | [Storage and numeric formats](https://github.com/molang163/moondng/issues/31), [sensor layouts](https://github.com/molang163/moondng/issues/33), [opcodes](https://github.com/molang163/moondng/issues/35), [profiles](https://github.com/molang163/moondng/issues/37), [auxiliary images](https://github.com/molang163/moondng/issues/39), [metadata](https://github.com/molang163/moondng/issues/41) and [version and required-tag checks](https://github.com/molang163/moondng/issues/43) |
 
 Native CR3, NEF and ARW files are separate formats and fall outside the DNG project.
 
@@ -181,7 +184,7 @@ Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with 
 
 Six CC0 [HDRMerge DNGs](docs/verification.md#浮点与分块存储) contain **140,304,000 floating-point samples**. The binary32 exports matched LibRaw 0.22.3 and tifffile/imagecodecs bit for bit. These are six encodings of one scene. The sparse 8.6 GB BigTIFF, separate planes and half-precision JPEG XL cases are repacked or synthetic tests.
 
-The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files.
+The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files. [Compatibility checks](docs/verification.md#读取兼容性) found 10 discrepancies in nine of the 89 readable headers. Two other files failed for known reasons.
 
 ## License
 

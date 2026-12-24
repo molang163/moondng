@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Compare file and reader versions with the [DNG 1.7.1.0 compatibility rules](docs/dng-coverage.md#appendix-a--backward-compatibility--向后兼容). Use `moondng check FILE`, `Metadata.compatibility` or the offline darkroom. Report discrepancies without losing usable main images. [Issue #43](https://github.com/molang163/moondng/issues/43) · [Real-file checks](docs/verification.md#读取兼容性)
+- Reject overlapping masked areas, diagnose missing black estimates and expose JPEG XL settings per layer. Decode linearization tables with more than 65,536 entries on wide samples.
+- Add `RawImage::mosaic_site` for trimmed CFA coordinates. Correct the filter color shown by the probe after trims and avoid assigning a unique site through an early warp.
+
 - Read [Exif, TIFF/EP, GPS, IPTC, noise models, statistics and sequence data](docs/metadata.md). List and extract tags, including XMP, MakerNote and private IFDs. Recover embedded RAW and THM files and check all three DNG digest tags in MoonBit. Use the new CLI commands or the offline file panel.
 - Apply default user crops to development, aligned layers and probes. Fix fractional crop rounding at pixel boundaries. Preserve unknown lens apertures, interrupted GPS fixes and Exif directories with a second link from the image chain. [Evidence](docs/verification.md#元数据与原件)
 
