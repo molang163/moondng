@@ -55,7 +55,9 @@ The Canon EOS 5D Mark III file contains a 256 × 143 uncompressed thumbnail, a 1
 
 ### What the TIFF readers return
 
-On that same [Canon file](tools/samples.tsv#L11), [t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) (`read_tiff`, TIFF/BigTIFF directories and raster blocks) lists a 256 × 143 image. [moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) (`tiff.decode`, general TIFF image decoding) returns that preview. moondng follows the SubIFD to the 1920 × 1080 Bayer image, decodes the lossless JPEG tiles and uses the camera's black levels, white balance and color calibration to develop the photo.
+On [Canon #2649](tools/samples.tsv#L11), `t-ujiie-g/tiff`, `moonbitstack/moonimage` and `mizchi/image` returned the 256 × 143 thumbnail. `riantr/moonbit_image` stopped at an unsupported TIFF field type. moondng found the 1920 × 1080 Bayer image in a SubIFD and developed a 1904 × 1064 photograph.
+
+On LG #1043 and Sigma #7280, `t-ujiie-g/tiff` recovered every sensor value that `moondng raw` did. [See the four libraries, versions, entry points and reproducible comparisons](docs/tiff-readers.md).
 
 ## Offline darkroom
 

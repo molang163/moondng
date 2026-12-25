@@ -55,7 +55,9 @@ MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 
 ### 同一张照片，TIFF 库读到了什么
 
-实测上面这张[佳能原片](tools/samples.tsv#L11)，[t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) 提供 TIFF/BigTIFF 目录和栅格分块读取功能，它的 `read_tiff` 列出一张 256 × 143 的图。[moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) 支持通用 TIFF 图像解码，它的 `tiff.decode` 解出了这张预览图。moondng 继续从 SubIFD 找到 1920 × 1080 的 Bayer 主图，解开无损 JPEG 分块，再按相机的黑电平、白平衡和色彩标定参数显影。
+在[佳能 #2649](tools/samples.tsv#L11) 上，`t-ujiie-g/tiff`、`moonbitstack/moonimage` 和 `mizchi/image` 都读到了 256 × 143 的缩略图。`riantr/moonbit_image` 遇到不支持的 TIFF 字段类型。moondng 从 SubIFD 找到 1920 × 1080 的 Bayer 主图，显影成 1904 × 1064 的彩色照片。
+
+换成 LG #1043 和适马 #7280，`t-ujiie-g/tiff` 读出的原始采样与 `moondng raw` 逐值相同。详见[四个库的版本、调用入口和复现命令](docs/tiff-readers.md)。
 
 ## 在浏览器里使用暗房
 
