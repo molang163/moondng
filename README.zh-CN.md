@@ -24,10 +24,20 @@ moon add molang163/moondng@0.3.0
 
 ## 先显影一张真实照片
 
-安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。已在 `moonc v1.0.0-rc2` 和 `v1.0.0-rc3` 上实测。首次构建先更新 Mooncakes 索引，以便找到 JPEG XL 依赖。这里用 Python 3.9+ 下载样片并核对 SHA-256。
+安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面两条命令。[Wasm 示例](examples/develop/main.mbt)直接读取仓库里的 [Sigma fp 原片](docs/sources.md)（CC0），无需安装 C 编译器或 Python。首次运行需要联网更新 Mooncakes 索引和下载依赖。
 
 ```sh
-MOON_WORK=off moon update
+moon update
+moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
+```
+
+打开 `_build/fp.png`，能看到红光下的自行车和色卡。示例读取 1936 × 1090 的 Bayer 主图，显影后按相机建议裁成 1920 × 1080 的 PNG。再次运行请换个输出文件名。
+
+### 用原生命令行查看压缩原片
+
+编译原生版本需要 C 编译器。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
+
+```sh
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe

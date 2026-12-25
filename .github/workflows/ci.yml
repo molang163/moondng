@@ -34,6 +34,12 @@ jobs:
       - run: moon test --target all --release
       - run: moon build --release --target native
       - run: python3 tools/test_cli.py _build/native/release/build/cmd/moondng/moondng.exe
+      - name: Compare the Wasm quick start and the native CLI on the bundled Sigma DNG
+        shell: bash
+        run: |
+          moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
+          _build/native/release/build/cmd/moondng/moondng.exe develop examples/7280.dng _build/fp-native.png
+          git diff --no-index --exit-code _build/fp.png _build/fp-native.png
 
   raw:
     runs-on: ubuntu-latest

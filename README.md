@@ -24,10 +24,20 @@ Then [import the package and develop a PNG](#library-example). That section also
 
 ## Try a real DNG
 
-Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moonc v1.0.0-rc2` and `v1.0.0-rc3`. On a fresh setup, update the Mooncakes index to resolve the JPEG XL dependency. Python 3.9+ is only used here to fetch and check a public sample.
+Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands from the repository root. This [Wasm example](examples/develop/main.mbt) uses the bundled [Sigma fp DNG](docs/sources.md) (CC0). No C compiler or Python is needed. The first run needs network access for the Mooncakes index and dependencies.
 
 ```sh
-MOON_WORK=off moon update
+moon update
+moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
+```
+
+Open `_build/fp.png` to see a bicycle and color chart under red light. The example develops the 1936 × 1090 Bayer image and applies the camera crop to produce a 1920 × 1080 PNG. Choose a new output name to run it again.
+
+### Inspect a compressed DNG with the native CLI
+
+The native build requires a C compiler. This example uses Python 3.9+ to download and verify a Canon file.
+
+```sh
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe

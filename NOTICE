@@ -6,6 +6,8 @@ This product includes DNG technology under license by Adobe.
 DNG specification and patent license:
 https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
 
+The source repository includes an unmodified Sigma fp DNG from
+raw.pixls.us (#7280, CC0 1.0) at examples/7280.dng.
 The four welcome images in web/photos/ were developed with moondng
 from public raw.pixls.us DNGs #1043, #5098, #2671 and #5961 (CC0 1.0).
 Original URLs and checksums are in tools/samples.tsv.
