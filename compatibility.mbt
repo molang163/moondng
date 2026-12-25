@@ -47,6 +47,7 @@ fn version_text(v : UInt32) -> String {
 
 ///|
 priv struct VersionCheck {
+  root_position : Int64
   file : UInt32
   backward : UInt32
   mut minimum : UInt32
@@ -104,6 +105,7 @@ fn Ifd::version(
     raise Invalid("inconsistent DNGBackwardVersion")
   }
   let check : VersionCheck = {
+    root_position: self.position,
     file,
     backward,
     minimum: 0x01000000U,
@@ -246,6 +248,14 @@ fn VersionCheck::image(
   image : AuxiliaryInfo,
 ) -> Unit raise DngError {
   let label = "image \{image.index}"
+  // IFD 0 can also be a preview. Its orientation is diagnosed once
+  // in report, where the main image inherits it.
+  if dir.position != self.root_position && dir.scalar(274, default=1) == 9 {
+    self.issues.push({
+      field: "Orientation",
+      message: "unknown value 9 in \{label}, assuming 1",
+    })
+  }
   if image.preview is Some(p) &&
     p.color_space != preview_default_space(image.photometric) {
     self.uses("PreviewColorSpace (\{label})", 0x01020000U)

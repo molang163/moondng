@@ -281,6 +281,12 @@ test "unknown file orientation keeps stored positions and reports the original v
     ] {
     let raw = decode(bytes)
     assert_eq(raw.meta.orientation, 1)
+    assert_eq(
+      raw.meta.compatibility.issues
+      .filter(i => i.field == "Orientation")
+      .length(),
+      1,
+    )
     assert_true(
       raw.meta.compatibility.issues.any(i => {
         i.field == "Orientation" && i.message.contains("9")
@@ -300,4 +306,24 @@ test "unknown file orientation keeps stored positions and reports the original v
       is Invalid("invalid Orientation"),
     )
   }
+}
+
+///|
+test "unknown orientation on a preview SubIFD is reported at the preview" {
+  // IFD 0 has Orientation 6. Append a second preview with its own 9.
+  let data = container_fixture(root_extra={ 330: (13, [192, 700]) }) +
+    b"\x02\x00" +
+    b"\xfe\x00\x04\x00\x01\x00\x00\x00\x01\x00\x00\x00" +
+    b"\x12\x01\x03\x00\x01\x00\x00\x00\x09\x00\x00\x00" +
+    b"\x00\x00\x00\x00"
+  let m = inspect_dng(data)
+  assert_eq(m.orientation, 6)
+  assert_eq(m.auxiliary[1].orientation, 1)
+  assert_true(
+    m.compatibility.issues.any(i => {
+      i.field == "Orientation" &&
+      i.message.contains("9") &&
+      i.message.contains("image 1")
+    }),
+  )
 }
