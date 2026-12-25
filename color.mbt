@@ -314,6 +314,14 @@ fn Camera::transform(
     let m = multiply(calibration, color, n)
     let xyz = multiply(camera_inverse(m, "XYZ to camera"), neutral, n)
     let projected = mul3(m, xyz)
+    // Extra device channels can be used only by an ICC profile. A zero
+    // row carries no XYZ information from which to reconstruct a white.
+    for i in 0..<n {
+      let k = 3 * i
+      if m[k] == 0.0 && m[k + 1] == 0.0 && m[k + 2] == 0.0 {
+        projected[i] = neutral[i]
+      }
+    }
     check_channels(projected, n, "projected camera white")
     projected
   } else {

@@ -334,6 +334,26 @@ test "redundant camera readings can share calibration and use a distinct reducti
 }
 
 ///|
+test "an extra ICC channel with no XYZ sensitivity retains its measured white" {
+  let src = redundant_camera()
+  let camera = {
+    ..src,
+    profile1: {
+      ..src.profile1,
+      color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+      calibration: Array::makei(16, i => if i % 5 == 0 { 1.0 } else { 0.0 }),
+      reduction: [],
+    },
+    neutral: [0.8, 1.0, 0.6, 0.9],
+  }
+  let t = camera.transform(false, None, 0.0, display=true)
+  assert_eq(t.gains[3], 1.0 / 0.9)
+  for v in [0.0, 1.0] {
+    check_rgb(multiply(t.matrix, [1.0, 1.0, 1.0, v], 4), [1.0, 1.0, 1.0])
+  }
+}
+
+///|
 test "the first channel to saturate sets the white point irrespective of plane order or scale" {
   for neutral in [[1.0, 0.8, 0.4], [0.5, 1.0, 0.6], [0.704, 0.821, 1.0]] {
     let base = color_fixture()
