@@ -221,6 +221,8 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
             manual_gains, manual_srgb = camera(root.tags, 4500, 17, profile_gain=lookup)
         gains, to_srgb = camera(root.tags, profile_gain=lookup)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
+        if orientation == 9:
+            orientation = 1  # Unknown, display the stored order.
         expected = {
             "profile_gain_dims": dims,
             "ifd_offset": raw.offset, "width": raw.imagewidth, "height": raw.imagelength,

@@ -70,3 +70,4 @@ id	compression	expected	sha256	url
 2644	7	xtrans	7adec564bbf74858c70b5a01a2b744000f8057303169fc70d91bde7cb435530f	https://raw.pixls.us/getfile.php/2644/nice/Fujifilm%20-%20X100S%20-%20NAN.dng
 1955	7	ok	bc8e00ccfd8e4753e8ee0735255bff4dcca5fb8d1a1352adfa59b86806d03f44	https://raw.pixls.us/getfile.php/1955/nice/Ricoh%20-%20GR%20II%20-%2012bit%20%283:2%29.DNG
 7751	7	ok	45420c595401547cca950ae58d552bc82b32d31ce1d58c082df33004016197f5	https://raw.pixls.us/getfile.php/7751/nice/Google%20-%20Pixel%208%20Pro%20-%2016bit%20%284:3%29.dng
+1110	1	ok	006bb472cf71157b1c2562263d9306714acb284a7adaab9e9fda6b231c0077c9	https://raw.pixls.us/getfile.php/1110/nice/LG%20-%20Nexus%205X%20-%2016bit%20(4:3).dng

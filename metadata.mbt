@@ -647,11 +647,8 @@ fn parse_ifds(
     compression,
     sample_format,
   )
-  let orientation = if root.entries.contains(274) {
-    root.scalar(274)
-  } else {
-    raw.scalar(274, default=1)
-  }
+  let directory = if root.entries.contains(274) { root } else { raw }
+  let orientation = directory.display_orientation(1)
   guard orientation >= 1 && orientation <= 8 else {
     raise Invalid("invalid Orientation")
   }

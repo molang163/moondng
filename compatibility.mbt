@@ -299,6 +299,21 @@ fn VersionCheck::image(
 }
 
 ///|
+// Some cameras write 9 for an unknown orientation. Keep the stored order,
+// as dng_validate does, without allowing 9 as an explicit rotation request.
+fn Ifd::display_orientation(
+  self : Ifd,
+  fallback : Int32,
+) -> Int32 raise DngError {
+  let value = self.scalar(274, default=fallback)
+  if value == 9 {
+    1
+  } else {
+    value
+  }
+}
+
+///|
 fn VersionCheck::report(
   self : VersionCheck,
   root : Ifd,
@@ -308,6 +323,11 @@ fn VersionCheck::report(
   if dir.entries.get(274) is Some(at) {
     if dir.file.short(at + 2) != 3 {
       self.issues.push({ field: "Orientation", message: "expected SHORT", })
+    } else if dir.scalar(274) == 9 {
+      self.issues.push({
+        field: "Orientation",
+        message: "unknown value 9, assuming 1",
+      })
     }
   } else {
     self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
