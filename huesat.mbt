@@ -204,12 +204,12 @@ fn HueSatTransform::apply(
   r : Double,
   g : Double,
   b : Double,
-  full_profile : Bool,
+  preserve_ratios : Bool,
 ) -> (Double, Double, Double) {
   let (r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
-  // Preserve the bounded SDR camera-calibration input used since 0.3.0.
-  // The full profile path retains ratios until the adjusted V is clipped.
-  let (r, g, b) = if self.maps.hdr || full_profile {
+  // SDR display calibration has a bounded input regardless of the look.
+  // Linear full-profile exports retain ratios until adjusted V is clipped.
+  let (r, g, b) = if self.maps.hdr || preserve_ratios {
     self.map_rimm(r, g, b)
   } else {
     self.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))

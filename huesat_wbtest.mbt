@@ -230,4 +230,30 @@ test "SDR look clips the adjusted value and keeps highlight hue and saturation" 
   assert_eq(r, 1.0)
   assert_true((g - 1.0 / 3.0).abs() < 1.0e-12 && g == b)
   assert_eq(look.map_rimm(1.5, 1.5, 1.5), (1.0, 1.0, 1.0))
+  // On display the table must see white, even when three different
+  // channels crossed 1.0 under a positive exposure.
+  let profile = raw.chosen()
+  assert_true(profile.default_look(SRGB, Natural))
+  assert_false(profile.default_look(SRGB, Linear))
+  let hdr = { ..profile, info: { ..profile.info, hdr: true, }, }
+  assert_false(hdr.default_look(SRGB, Natural))
+  let display = profile.prepare_look([], display=true).unwrap()
+  let (r, g, b) = display.apply(0.5, 0.5, 3.0, 2.0, 1.5)
+  for v in [r, g, b] {
+    assert_true((v - 1.0).abs() < 0.0005)
+  }
+}
+
+///|
+test "a negative baseline bends only above quarter gray and preserves the middle channel's hue" {
+  let profile = decode(container_fixture()).chosen()
+  let look = profile
+    .prepare_look([], enabled=false, display=true, shadow_gain=0.5)
+    .unwrap()
+  assert_eq(look.map_tone(0.0, 0.125, 0.25), (0.0, 0.0625, 0.125))
+  assert_eq(look.map_tone(1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
+  let (r, g, b) = look.map_tone(0.9, 0.6, 0.3)
+  assert_true((r - 0.8255555555555556).abs() < 1.0e-12)
+  assert_true((b - 0.1522222222222222).abs() < 1.0e-12)
+  assert_true((g - (r + b) / 2.0).abs() < 1.0e-12)
 }

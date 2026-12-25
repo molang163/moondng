@@ -85,7 +85,8 @@ pub(all) enum Stage {
 
 ///|
 /// Natural lifts shadows and rolls bright colors towards white.
-/// Clip applies only the sRGB transfer. Linear omits the transfer as well.
+/// Clip skips this additional curve. Linear keeps baseline exposure linear
+/// and omits the sRGB transfer and automatic display look.
 #derive(Eq, Debug)
 pub(all) enum Tone {
   Natural
@@ -227,6 +228,8 @@ fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
 priv struct OutputTransform {
   profile : ColorTransform?
   look : ProfileLook?
+  clip_camera : Bool
+  preserve_ratios : Bool
   icc : IccProfile?
   hue_sat : HueSatTransform?
   profile_gain : ProfileGainTable?
@@ -250,9 +253,11 @@ fn OutputTransform::new(
   single : Bool,
   temperature : Double?,
   tint : Double,
-  maps~ : HueSatMaps? = None,
-  profile_gain~ : ProfileGainTable? = None,
-  look~ : ProfileLook? = None,
+  selected~ : CameraProfile,
+  masks~ : Array[SemanticMask] = [],
+  hue_sat~ : Bool = true,
+  profile_gain~ : Bool = true,
+  look~ : Bool = false,
   icc~ : IccProfile? = None,
   output_referred~ : Bool = false,
 ) -> OutputTransform raise DngError {
@@ -265,12 +270,16 @@ fn OutputTransform::new(
   guard saturation >= 0.0 && saturation <= 2.0 else {
     raise InvalidOption("saturation must be between 0 and 2")
   }
+  let display = stage == SRGB &&
+    tone != Linear &&
+    icc is None &&
+    !selected.info.hdr
   let profile = if icc is Some(_) {
     guard stage == SRGB &&
       temperature is None &&
       tint == 0.0 &&
       !single &&
-      look is None else {
+      !look else {
       raise InvalidOption(
         "ICC requires sRGB without a DNG look or white balance override",
       )
@@ -284,14 +293,17 @@ fn OutputTransform::new(
   } else {
     match stage {
       Balanced | SRGB =>
-        Some(color_transform(camera, single~, temperature?, tint~))
+        Some(camera.transform(single, temperature, tint, display~))
       _ => {
         check_white_options(temperature, tint)
         None
       }
     }
   }
-  let hue_sat = if stage == SRGB && profile is Some(t) && maps is Some(m) {
+  let hue_sat = if stage == SRGB &&
+    hue_sat &&
+    profile is Some(t) &&
+    selected.hue_sat is Some(m) {
     Some(m.prepare(t))
   } else {
     None
@@ -304,8 +316,8 @@ fn OutputTransform::new(
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
   }
-  let profile_gain = if stage == SRGB && icc is None {
-    profile_gain
+  let profile_gain = if stage == SRGB && icc is None && profile_gain {
+    selected.gain
   } else {
     None
   }
@@ -315,16 +327,28 @@ fn OutputTransform::new(
   } else {
     []
   }
+  // Keep a negative camera baseline in the display curve. User EV is
+  // always linear and does not move the spatial gain table's index.
+  let protect_white = display && ev < 0.0
+  let preserve_ratios = tone == Linear && look
+  let look = selected.prepare_look(
+    masks,
+    enabled=look,
+    display~,
+    shadow_gain=if protect_white { @math.pow(2.0, ev) } else { 1.0 },
+  )
   {
     profile,
     look,
+    clip_camera: display,
+    preserve_ratios,
     icc,
     hue_sat,
     profile_gain,
     to_rimm,
     stage,
     gains,
-    gain: @math.pow(2.0, exposure + ev),
+    gain: @math.pow(2.0, if protect_white { exposure } else { exposure + ev }),
     midtones: @math.pow(2.0, 2.0 * brightness),
     saturation,
     // A profile curve or device transform supplies its own rendering.
@@ -364,13 +388,35 @@ fn OutputTransform::apply(
   r : Double,
   g : Double,
   b : Double,
+  excess~ : Double = 0.0,
 ) -> (Double, Double, Double) {
+  // A clipped neutral must enter the matrix with equal camera channels.
+  // Multi-plane cameras do this in project, before the n-to-3 reduction.
+  // Only green above sensor saturation can open extra headroom. Keep the
+  // calibration table in its normal range and restore that factor afterwards.
+  let headroom = if excess > 0.0 && self.clip_camera {
+    1.0 + excess
+  } else {
+    1.0
+  }
+  let (r, g, b) = if headroom > 1.0 {
+    ((r / headroom).min(1.0), (g / headroom).min(1.0), (b / headroom).min(1.0))
+  } else if self.clip_camera && self.gains.length() == 3 {
+    (r.min(1.0), g.min(1.0), b.min(1.0))
+  } else {
+    (r, g, b)
+  }
   let (r, g, b) = if self.hue_sat is Some(m) {
-    m.apply(r, g, b, self.look is Some(_))
+    m.apply(r, g, b, self.preserve_ratios)
   } else if self.stage == SRGB &&
     self.gains.length() == 3 &&
     self.profile is Some(t) {
     matrix_rgb(t.matrix, r, g, b)
+  } else {
+    (r, g, b)
+  }
+  let (r, g, b) = if headroom > 1.0 {
+    (r * headroom, g * headroom, b * headroom)
   } else {
     (r, g, b)
   }
@@ -420,9 +466,10 @@ priv struct RenderSource {
   before : Array[Correction]
   after : Array[Correction]
   warp : Warp?
-  restore_green : Mosaic?
+  recovered : Mosaic?
   geometry_ops : Array[Correction]
   gains : Array[Double]
+  preview_gain : Double
 }
 
 ///|
@@ -441,7 +488,7 @@ fn RenderSource::read(
   source_y : Int32,
   dst : FixedArray[Double],
   i : Int32,
-) -> Unit {
+) -> Double {
   let meta = self.meta
   let gains = self.gains
   let after = self.after
@@ -468,7 +515,7 @@ fn RenderSource::read(
         value,
       )
     }
-    return
+    return 0.0
   }
   let (r, g, b) = if self.rows is Some(cache) {
     cache.pixel(source_x, source_y)
@@ -499,22 +546,36 @@ fn RenderSource::read(
   } else {
     (r, g, b)
   }
-  // Fuse the optional estimate only after the final DNG opcode.
-  let g = if g == gains[1] && self.restore_green is Some(plane) {
-    g.max(
+  // Malvar and AHD can overshoot even in a part of the image with no
+  // clipped sites. Only grant headroom supported by nearby recovered
+  // greens, using positive interpolation weights in sensor coordinates.
+  let mut excess = 0.0
+  let mut g = g
+  if g >= gains[1] && self.recovered is Some(plane) {
+    let estimate = if self.geometry_ops.is_empty() {
+      plane.interpolate(source_x, source_y).1
+    } else {
       plane.highlight_green(
         source_x,
         source_y,
         self.geometry_ops,
         meta.opcode_plane(1),
-      ),
+      )
+    }
+    // Reintroduce the optional estimate after the final clipping opcode.
+    if !self.geometry_ops.is_empty() && g == gains[1] {
+      g = g.max(estimate)
+    }
+    // Bound the estimate before any resampling. An average of a recovered
+    // highlight and a dark pixel need not itself be above saturation.
+    excess = (estimate.min(g).min(g / self.preview_gain) / gains[1] - 1.0).max(
+      0.0,
     )
-  } else {
-    g
   }
   dst[i] = r
   dst[i + 1] = g
   dst[i + 2] = b
+  excess
 }
 
 ///|
@@ -527,7 +588,9 @@ fn RenderSource::read(
 /// tint and profile selection. Omit temperature for as-shot white balance.
 /// Setting lens=false bypasses optional lens opcodes only.
 /// SRGB applies embedded HueSatMaps before exposure unless hue_sat=false.
-/// Set look=true to apply the embedded look table, tone curve and RGB tables.
+/// SRGB display output applies an embedded SDR look table or tone curve by
+/// default, including accompanying RGB tables. Use look=false to bypass
+/// the look, or look=true to opt into RGB tables alone or a linear look.
 /// An explicit ICC transform replaces DNG white balance, matrix, gain and look.
 /// Set profile_gain=false to omit the spatial ProfileGainTableMap in SRGB.
 /// Set highlights=true to estimate clipped green sites in near-neutral
@@ -548,7 +611,7 @@ pub fn RawImage::develop(
   single~ : Bool = false,
   hue_sat~ : Bool = true,
   profile_gain~ : Bool = true,
-  look~ : Bool = false,
+  look? : Bool,
   icc~ : IccMode = Off,
   highlights~ : Bool = false,
   lens~ : Bool = true,
@@ -566,6 +629,9 @@ pub fn RawImage::develop(
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
+  let look = look.unwrap_or(
+    icc == Off && self.chosen().default_look(stage, tone),
+  )
   let result = self.render(
     exposure~,
     brightness~,
@@ -745,6 +811,7 @@ fn RawImage::render(
     raise InvalidOption("a camera look requires the sRGB stage")
   }
   let icc = self.icc.select(icc)
+  let recover = highlights && stage == SRGB && meta.bayer.is_bayer()
   let masks = if look || preview_edge != 0 {
     self.masks.map(m => m.for_output(meta, plan, stage == Sensor, sample))
   } else {
@@ -762,9 +829,11 @@ fn RawImage::render(
     tint,
     icc~,
     output_referred=meta.colorimetric_reference != 0,
-    look=if look { self.chosen().prepare_look(masks) } else { None },
-    maps=if hue_sat { self.chosen().hue_sat } else { None },
-    profile_gain=if profile_gain { self.chosen().gain } else { None },
+    selected=self.chosen(),
+    masks~,
+    look~,
+    hue_sat~,
+    profile_gain~,
   )
   // The reconstruction buffer starts at the trimmed origin. Spatial
   // profiles and semantic masks remain registered to ActiveArea after
@@ -802,21 +871,6 @@ fn RawImage::render(
     1
   } else {
     meta.color_planes
-  }
-  let preview = if preview_edge == 0 {
-    None
-  } else {
-    Some(
-      EditPreview::new(
-        self,
-        output,
-        orientation.unwrap_or(meta.orientation),
-        preview_edge,
-        profile_geometry,
-        masks,
-        channels,
-      ),
-    )
   }
   // RawToPreviewGain scales the stored preview samples (DNG p. 67).
   // Restore camera values before ICC, value-dependent HSV tables and the
@@ -858,19 +912,76 @@ fn RawImage::render(
     }
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?)
-    let recovered = if highlights && stage == SRGB {
+    let recovered = if recover {
       let shot = if (temperature is None && tint == 0.0 && !single) ||
         (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
         gains
       } else {
         color_transform(meta.camera).gains
       }
-      self.recover_green(plane, gains, shot, plan~, sample~, opacity?)
-      Some(plane)
+      if self.recover_green(plane, gains, shot, plan~, sample~, opacity?) {
+        Some(plane)
+      } else {
+        None
+      }
     } else {
       None
     }
     (Reconstruction::new(plane, stage, algorithm), recovered)
+  }
+  // An editable SDR preview can switch between display and linear tone.
+  // Keep both averages when resizing, even if the first render is linear.
+  let edit_white = if preview_edge == 0 ||
+    stage != SRGB ||
+    channels == 1 ||
+    output.icc is Some(_) ||
+    self.chosen().info.hdr {
+    []
+  } else if channels > 3 && !output.clip_camera {
+    // A measured neutral may lie outside the range of XYZtoCamera.
+    // Express the SDR saturation point in this linear render's units.
+    try {
+      let sdr = meta.camera.transform(single, temperature, tint, display=true)
+      gains.mapi((c, gain) => gain / sdr.gains[c])
+    } catch {
+      // An invalid SDR projection must not prevent linear output. An
+      // actual switch to that profile will report the transform error.
+      _ => []
+    }
+  } else {
+    Array::make(channels, 1.0)
+  }
+  let edit_display = !edit_white.is_empty()
+  let has_recovery = recovered is Some(_)
+  let scale = ScaleRows::new(
+    meta,
+    geometry,
+    if has_recovery {
+      channels + 1
+    } else {
+      channels
+    },
+    opacity is Some(_),
+    output.clip_camera && channels > 1,
+    edit_white,
+  )
+  let preview = if preview_edge == 0 {
+    None
+  } else {
+    Some(
+      EditPreview::new(
+        self,
+        output,
+        orientation.unwrap_or(meta.orientation),
+        preview_edge,
+        profile_geometry,
+        masks,
+        channels,
+        has_recovery,
+        edit_white~,
+        scaled=scale is Some(_),
+      ),
+    )
   }
   let ops = if stage == Sensor { [] } else { plan.rgb }
   let permuted = rgb_filters(meta.cfa_plane_color) &&
@@ -910,7 +1021,6 @@ fn RawImage::render(
   } else {
     None
   }
-  let restore_green = if !ops.is_empty() { recovered } else { None }
   let stride = 3 * (bits / 8)
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -927,16 +1037,21 @@ fn RawImage::render(
     before,
     after,
     warp,
-    restore_green,
+    recovered,
     gains,
+    preview_gain,
   }
   let values = FixedArray::make(channels, 0.0)
+  let display = if scale is Some(_) && edit_display {
+    FixedArray::make(channels, 0.0)
+  } else {
+    values
+  }
   let alpha = if mask is Some(_) && background == Transparent {
     Some(FixedArray::make(crop.width * crop.height * (bits / 8), b'\x00'))
   } else {
     None
   }
-  let scale = ScaleRows::new(meta, geometry, channels, opacity is Some(_))
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
   for y in 0..<crop.height {
@@ -950,6 +1065,7 @@ fn RawImage::render(
       let u = profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x
       let v = profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y
       let mut a = 1.0
+      let mut excess = 0.0
       if scale is Some(s) {
         let base = x * s.channels
         if opacity is Some(_) {
@@ -961,9 +1077,17 @@ fn RawImage::render(
           for c in 0..<values.length() {
             values[c] = s.values[base + c]
           }
+          if edit_display {
+            for c in 0..<channels {
+              display[c] = s.values[base + s.display_offset + c] / preview_gain
+            }
+          }
+        }
+        if has_recovery && a > 0.0 {
+          excess = s.values[base + channels] / a
         }
       } else {
-        frame.read(start_x + x, start_y + y, values, 0)
+        excess = frame.read(start_x + x, start_y + y, values, 0)
         if opacity is Some(layer) {
           a = layer.at(start_x + x, start_y + y)
         }
@@ -977,10 +1101,16 @@ fn RawImage::render(
         }
       }
       if preview is Some(p) {
-        p.add(x, y, values)
+        p.add(x, y, values, display, excess)
       }
-      let (r, g, b) = output.project(values)
-      let (r, g, b) = output.apply(u, v, r, g, b)
+      let (r, g, b) = output.project(
+        if output.clip_camera {
+          display
+        } else {
+          values
+        },
+      )
+      let (r, g, b) = output.apply(u, v, r, g, b, excess~)
       let i = (row + x * layout.step_x) * stride
       if bits == 32 {
         store_float(pixels, i, r)

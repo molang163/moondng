@@ -85,13 +85,14 @@ def check(cli, folder, kind):
         rgb = camera_strip(signal[..., 0], cfa, None, None, [], 3, 15, 3, 19)[0]
     else:
         rgb = np.broadcast_to(sensor, (12, 16, 3))
-    balanced = srgb = rgb
+    balanced = srgb = display = rgb
     if kind != "mono":
         with tifffile.TiffFile(path) as tif:
             gains, transform = camera(tif.pages[0].tags)
         balanced = rgb * gains
         srgb = transform(balanced)
-    stages = dict(sensor=sensor, demosaic=rgb, balanced=balanced, srgb=srgb, default=natural(srgb))
+        display = transform(np.minimum(balanced, 1))
+    stages = dict(sensor=sensor, demosaic=rgb, balanced=balanced, srgb=srgb, default=natural(display))
     outputs = render(cli, path, folder, 16, 12, 6, False, False)
     worst = dict.fromkeys(stages, 0.)
     compare_strip(outputs, stages, worst, 3, 3, 3)

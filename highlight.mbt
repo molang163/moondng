@@ -51,7 +51,8 @@ fn RawImage::recover_green(
   plan~ : OpcodePlan = self.lens.full,
   sample~ : Int32 = 0,
   opacity? : Opacity,
-) -> Unit {
+) -> Bool {
+  let mut changed = false
   let p = plane.values
   let w = plane.width
   let meta = self.meta
@@ -96,10 +97,14 @@ fn RawImage::recover_green(
         let lo = r1.min(r2).min(b1).min(b2)
         let hi = r1.max(r2).max(b1).max(b2)
         let weight = (10.0 * lo / hi - 8.0).clamp(min=0.0, max=1.0)
-        p[i] += (target - gains[1]) * weight
+        if weight > 0.0 {
+          p[i] += (target - gains[1]) * weight
+          changed = true
+        }
       }
     }
   }
+  changed
 }
 
 ///|

@@ -303,8 +303,8 @@ test "a valid warm neutral can project outside XYZ under the initial daylight gu
 }
 
 ///|
-test "redundant camera readings can share calibration and use a distinct reduction" {
-  let camera = {
+fn redundant_camera() -> Camera {
+  {
     ..color_fixture(),
     analog: [1.0, 1.0, 1.0, 1.0],
     neutral: [0.9, 1.0, 1.0, 1.0],
@@ -318,7 +318,11 @@ test "redundant camera readings can share calibration and use a distinct reducti
       reduction: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
     },
   }
-  let t = color_transform(camera)
+}
+
+///|
+test "redundant camera readings can share calibration and use a distinct reduction" {
+  let t = color_transform(redundant_camera())
   let values = [0.95, 1.0, 1.0, 0.95].mapi((i, v) => v * t.gains[i])
   check_rgb(multiply(t.matrix, values, 4), [1.0, 1.0, 1.0])
   assert_true(

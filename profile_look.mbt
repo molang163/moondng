@@ -2,10 +2,12 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// Prepare the optional creative transform once per render. The HueSatMap
-// is a separate calibration step that runs before exposure.
+// Prepare the post-exposure steps once per render. The HueSatMap is a
+// separate calibration step that runs before exposure.
 priv struct ProfileLook {
   hdr : Bool
+  display : Bool
+  shadow_gain : Double
   table : HueSatTransform?
   curve : ProfileCurve?
   rgb : RgbTables?
@@ -16,19 +18,32 @@ priv struct ProfileLook {
 }
 
 ///|
+fn CameraProfile::default_look(
+  self : CameraProfile,
+  stage : Stage,
+  tone : Tone,
+) -> Bool {
+  !self.info.hdr &&
+  stage == SRGB &&
+  tone != Linear &&
+  (self.look is Some(_) || self.curve is Some(_))
+}
+
+///|
 fn CameraProfile::prepare_look(
   self : CameraProfile,
   masks : Array[SemanticMask],
+  enabled~ : Bool = true,
+  display~ : Bool = false,
+  shadow_gain~ : Double = 1.0,
 ) -> ProfileLook? raise DngError {
-  if self.hue_sat is None &&
-    self.look is None &&
-    self.curve is None &&
-    self.rgb is None {
+  if shadow_gain == 1.0 &&
+    (!enabled || (self.look is None && self.curve is None && self.rgb is None)) {
     return None
   }
   let to_srgb = rimm_to_srgb()
   let to_rimm = inverse3(to_srgb, "RIMM")
-  let table = if self.look is Some(maps) {
+  let table = if enabled && self.look is Some(maps) {
     guard maps.encoding <= 1 else {
       raise Unsupported("ProfileLookTableEncoding \{maps.encoding}")
     }
@@ -41,7 +56,8 @@ fn CameraProfile::prepare_look(
   } else {
     None
   }
-  let names = self.rgb.map(m => m.names).unwrap_or([])
+  let rgb = if enabled { self.rgb } else { None }
+  let names = rgb.map(m => m.names).unwrap_or([])
   let groups = names.map(name => {
     if name.is_empty() {
       []
@@ -51,9 +67,15 @@ fn CameraProfile::prepare_look(
   })
   Some({
     hdr: self.info.hdr,
+    display,
+    shadow_gain,
     table,
-    curve: self.curve,
-    rgb: self.rgb,
+    curve: if enabled {
+      self.curve
+    } else {
+      None
+    },
+    rgb,
     masks: groups,
     weights: FixedArray::make(groups.length(), 0.0),
     to_rimm,
@@ -70,18 +92,21 @@ fn ProfileLook::apply(
   g : Double,
   b : Double,
 ) -> (Double, Double, Double) {
-  let (r, g, b) = if self.table is Some(_) || self.curve is Some(_) {
+  let map_tone = self.curve is Some(_) || self.shadow_gain < 1.0
+  let (r, g, b) = if self.table is Some(_) || map_tone {
     let (r, g, b) = matrix_rgb(self.to_rimm, r, g, b)
     let (r, g, b) = if self.table is Some(table) {
-      table.map_rimm(r, g, b)
+      // Exposure can send the three channels beyond the table's white.
+      // Clip each display channel before computing hue and saturation.
+      if self.display {
+        table.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))
+      } else {
+        table.map_rimm(r, g, b)
+      }
     } else {
       (r, g, b)
     }
-    let (r, g, b) = if self.curve is Some(curve) {
-      curve.apply(r, g, b)
-    } else {
-      (r, g, b)
-    }
+    let (r, g, b) = if map_tone { self.map_tone(r, g, b) } else { (r, g, b) }
     matrix_rgb(self.to_srgb, r, g, b)
   } else {
     (r, g, b)

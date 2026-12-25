@@ -131,6 +131,7 @@ test "fast RGB8 rounding agrees with the analytic transfer on both sides of ever
 ///|
 test "midtone adjustment holds endpoints and zero saturation keeps linear luma" {
   let profile = color_fixture()
+  let selected = decode(container_fixture()).chosen()
   let mid = OutputTransform::new(
     profile,
     Demosaic,
@@ -141,6 +142,7 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
     false,
     None,
     0.0,
+    selected~,
   )
   assert_eq(mid.apply(0.5, 0.5, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
   assert_eq(mid.apply(0.5, 0.5, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
@@ -156,6 +158,7 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
     false,
     None,
     0.0,
+    selected~,
   )
   assert_eq(gray.apply(0.5, 0.5, 1.0, 0.0, 0.0), (0.2126, 0.2126, 0.2126))
 }
@@ -302,5 +305,66 @@ test "output-referred XYZ bypasses a second scene curve in full and draft render
       e => Err(e)
     }
     assert_true(result is Err(Invalid(_)))
+  }
+}
+
+///|
+test "SDR whites survive unequal gains and a negative baseline without touching linear values" {
+  let sensor = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) }),
+  )
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..sensor, meta: { ..sensor.meta, camera, }, }
+  raw.samples.fill(10000)
+  let frame = raw.develop(tone=Clip, preview_edge=3)
+  assert_eq(frame.pixels, Bytes::make(27, b'\xff'))
+  assert_eq(frame.preview.unwrap().adjust(tone=Clip), frame.pixels)
+  assert_true(
+    raw.develop(stage=Balanced, exposure=-1.0, tone=Linear).pixels[0] > 128,
+  )
+  // A neutral 0.87. Values above 1/4 gradually return to white.
+  let values : Array[UInt16] = [5000, 8000, 8700]
+  for y in 1..<5 {
+    for x in 1..<6 {
+      raw.samples[y * 6 + x] = values[raw.meta.bayer.channel(x - 1, y - 1)]
+    }
+  }
+  let bright = 0.435 + 0.5 * (0.62 / 0.75) * (0.62 / 0.75)
+  for v in raw.develop(tone=Clip).pixels {
+    assert_eq(v.to_int(), quantize(bright, false, 255))
+  }
+  for v in raw.develop(tone=Linear).pixels {
+    assert_eq(v.to_int(), quantize(0.435, true, 255))
+  }
+  let normal = {
+    ..raw,
+    meta: { ..raw.meta, camera: { ..camera, baseline_ev: 0.0, }, },
+  }
+  for v in normal.develop(tone=Clip, exposure=-1.0).pixels {
+    assert_eq(v.to_int(), quantize(0.435, false, 255))
+  }
+}
+
+///|
+test "an embedded tone curve is the display default and respects explicit opt-out" {
+  let sensor = decode(
+    container_fixture(
+      root_extra={ 50940: hue_sat_field([0.0, 0.0, 0.5, 0.75, 1.0, 1.0]) },
+      extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) },
+    ),
+  )
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  raw.samples.fill(2000)
+  let displayed = raw.develop(preview_edge=3)
+  assert_eq(displayed.pixels, raw.develop(look=true).pixels)
+  assert_true(displayed.pixels != raw.develop(look=false).pixels)
+  let preview = displayed.preview.unwrap()
+  assert_eq(preview.adjust(), displayed.pixels)
+  assert_eq(preview.adjust(look=false), raw.develop(look=false).pixels)
+  for stage in [Sensor, Balanced, Demosaic, SRGB] {
+    assert_eq(
+      raw.develop(stage~, tone=Linear).pixels,
+      raw.develop(stage~, tone=Linear, look=false).pixels,
+    )
   }
 }

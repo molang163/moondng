@@ -78,7 +78,7 @@ def check_reduction(cli, folder):
         render(cli, path, name, expected, "--temperature", str(kelvin))
 
 
-def write_rgb(path, extra, hdr=False, triple=False, bright=False):
+def write_rgb(path, extra, hdr=False, triple=False, bright=False, pixels=None):
     # Nearly ProPhoto primaries. Account for the rational ForwardMatrix's
     # actual white point and keep the reference independent of the CLI.
     scale = 2**20
@@ -101,9 +101,11 @@ def write_rgb(path, extra, hdr=False, triple=False, bright=False):
         tags.append((50728, "2I", 3, rational(neutral, 100), False))
     if hdr:
         tags.append((52551, 7, 8, pack("<HHf", 1, 1, 32.), False))
-    pixels = np.random.default_rng(52551).integers(100, 65536, (11, 17, 3), dtype="u2")
-    pixels[0, :4] = [[0, 0, 0], [2, 35, 7], [1200, 42000, 6000], [65535, 42000, 7000]]
-    tifffile.imwrite(path, pixels, byteorder="<", photometric="rgb", metadata=None, extratags=tags + extra)
+    if pixels is None:
+        pixels = np.random.default_rng(52551).integers(100, 65536, (11, 17, 3), dtype="u2")
+        pixels[0, :4] = [[0, 0, 0], [2, 35, 7], [1200, 42000, 6000], [65535, 42000, 7000]]
+    tifffile.imwrite(path, pixels, byteorder="<", photometric="rgb", subfiletype=0,
+                     metadata=None, extratags=tags + extra)
     with tifffile.TiffFile(path, mode="r+") as tif:
         tif.pages[0].tags[262].overwrite(34892)
     return pixels / 65535 / neutral @ np.linalg.solve(RIMM, adapt(fm.sum(1), D50) @ fm).T
@@ -246,15 +248,75 @@ def check_curve(cli, folder):
     render(cli, path, "hdr-curve", target, "--look", "on", pfm=True)
 
 
+def measure_baseline(sdk, path, pixels, target, gain):
+    # Independent observation in the same primaries. Undo ProPhoto RGB gamma
+    # and fit a line plus a smooth quadratic with an unknown starting point.
+    result = subprocess.run([sdk, "-cs3", "-16", "-tif", path.with_suffix(""), path],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    image = path.with_suffix(".tif")
+    if result.returncode or not image.is_file():
+        raise ValueError(f"dng_validate failed on {path.name}: {result.stdout}")
+    observed = (tifffile.imread(image) / 65535) ** 1.8
+    np.testing.assert_allclose(observed, target, rtol=0, atol=.0004, equal_nan=False)
+    if gain == 1:
+        return
+    x, y = pixels[1, :, 1] / 65535, observed[1, :, 1]
+
+    def fit(pivot):
+        basis = np.stack([x, np.maximum(0, x-pivot)**2], axis=1)
+        coef = np.linalg.lstsq(basis, y, rcond=None)[0]
+        return np.mean((basis @ coef - y)**2), pivot, coef[0]
+
+    error, pivot, slope = min(fit(t) for t in np.arange(.04, .76, .0005))
+    print(f"  Adobe ramp: bend {pivot:.4f}, slope {slope:.6f}, RMS {np.sqrt(error):.3g}")
+    if abs(pivot-.25) > .0005 or abs(slope-gain) > .0001 or error > 1e-10:
+        raise ValueError("unexpected negative exposure curve in the SDK render")
+
+
+def check_baseline(cli, folder, sdk):
+    # A 2049-step ramp, plus colors with distinct middle channels. Suppress
+    # the SDK's own contrast curve and automatic black point in this fixture.
+    values = np.tile(np.linspace(0, 1, 2049)[None, :, None], (12, 1, 3))
+    values[0, :7] = [[.9, .6, .3], [.5, .3, .15], [.7, .45, .1], [1, .4, .03],
+                     [.8, .3, .1], [.99, .52, .51], [.32, .31, .22]]
+    pixels = np.rint(65535 * values).astype("u2")
+    for i, (ev, offset) in enumerate([(0, 0), (-1, 0), (-.25, 0), (-1.7, 0),
+                                      (0, -.5), (-1, .25), (.5, -1)]):
+        path = folder / f"baseline-{i}.dng"
+        tags = [(50707, "B", 4, (1, 4, 0, 0), False),
+                (50730, "2i", 1, (round(ev*100), 100), False),
+                (51109, "2i", 1, (round(offset*100), 100), False),
+                (50940, "f", 4, (0., 0., 1., 1.), False), (51110, "I", 1, 1, False)]
+        rgb = write_rgb(path, tags, pixels=pixels).clip(0, 1)
+        gain = 2**(ev + offset)
+        # Preserve the middle channel's position between the two endpoints.
+        # Compute the lift separately from the linear contribution.
+        lo, hi = rgb.min(-1, keepdims=True), rgb.max(-1, keepdims=True)
+        f = np.divide(rgb-lo, hi-lo, out=np.zeros_like(rgb), where=hi > lo)
+        a, b = (np.maximum(0, 4*v-1)**2 / 9 for v in (lo, hi))
+        target = gain*rgb + (1-gain)*((1-f)*a + f*b)
+        out = path.with_suffix(".ppm")
+        subprocess.run([cli, "develop", path, out, "--bits", "16"], check=True)
+        expected = srgb_encode((target @ TO_SRGB.T).clip(0, 1))
+        actual = read_ppm16(out, pixels.shape[1], pixels.shape[0])
+        worst = {"ramp": 0.}
+        compare_strip({"ramp": actual}, {"ramp": expected}, worst, 0, 0, 0)
+        print(f"EV {ev} offset {offset}: max |code-ideal| {worst['ramp']:.6f}")
+        if sdk:
+            measure_baseline(sdk, path, pixels, target, gain)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--dng-validate", type=Path, help="also measure the DNG SDK 1.7.1 ramp")
     parser.add_argument("--output", type=Path, help="keep synthetic DNGs for verify_backends.mjs")
     args = parser.parse_args()
     cli = args.cli.resolve()
     with tempfile.TemporaryDirectory() as folder:
         for check in (check_gain, check_reduction, check_triple, check_tables, check_curve):
             check(cli, Path(folder))
+        check_baseline(cli, Path(folder), args.dng_validate and args.dng_validate.resolve())
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for path in Path(folder).glob("*.dng"):

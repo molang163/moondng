@@ -202,7 +202,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual(default, pixels("named.ppm", "--camera-profile", "Studio"))
         self.assertEqual(default, pixels("index.ppm", "--camera-profile", "1"))
         self.assertNotEqual(default, pixels("base.ppm", "--camera-profile", "0"))
-        self.assertNotEqual(default, pixels("look.ppm", "--look", "on"))
+        self.assertEqual(default, pixels("look.ppm", "--look", "on"))
+        self.assertNotEqual(default, pixels("no-look.ppm", "--look", "off"))
+        for name, flags in [("linear.ppm", ["--tone", "linear"]), ("scene.pfm", [])]:
+            linear = pixels(name, *flags)
+            self.assertEqual(linear, pixels("off-" + name, *flags, "--look", "off"))
+            self.assertNotEqual(linear, pixels("on-" + name, *flags, "--look", "on"))
         self.assertEqual(pixels("original.raw.ppm", "--stage", "sensor"),
                          pixels("sensor.ppm", "--camera-profile", "Day", "--stage", "sensor"))
         for status, options in [(2, ["--camera-profile", "studio"]), (1, ["--camera-profile", "2"]),

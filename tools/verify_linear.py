@@ -17,7 +17,8 @@ import tifffile
 
 from render_reference import camera, gain_map, numbers, opcodes, polynomial, profile_gain_table_map
 from verify_raw import read_samples, sample_file
-from verify_render import check_damaged_main, compare_strip, manual_edits, natural, read_ppm16, render
+from verify_render import (check_damaged_main, compare_strip, default_render, manual_edits,
+                           read_ppm16, render)
 
 
 def scan_info(tif, raw):
@@ -127,6 +128,7 @@ def verify(cli, path, folder):
             if info.get(key) != value:
                 raise ValueError(f"info.{key}: got {info.get(key)}, expected {value}")
         gains, to_srgb = camera(root.tags, profile_gain=lookup)
+        display = default_render(root.tags, lookup)
         manual_gains, manual_srgb = camera(root.tags, 4500, 17, profile_gain=lookup)
         stored = raw.asarray(maxworkers=1)
         if raw.compression == 34892:
@@ -170,9 +172,8 @@ def verify(cli, path, folder):
                 target = rgb[:, :, c:c+n]
                 target[mask] = np.polynomial.polynomial.polyval(target[mask], coeffs).clip(0, 1)
         balanced = rgb * gains
-        srgb = to_srgb(balanced, x, y)
         stages = {"sensor": rgb, "demosaic": rgb, "balanced": balanced,
-                  "srgb": srgb, "default": natural(srgb),
+                  "srgb": to_srgb(balanced, x, y), "default": display(balanced, x, y),
                   "manual": manual_edits(manual_srgb(rgb * manual_gains, x, y))}
         if lookup is not None:
             stages["unmapped"] = unmapped(balanced)

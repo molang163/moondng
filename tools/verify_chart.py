@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check two photographed ColorChecker Classic targets and an iPhone highlight.
+"""Check two ColorChecker Classic targets, clipped whites and an iPhone highlight.
 
 Run with --cli ./moondng --cache /path/to/verified/dngs. Requires the same
 Python packages as verify_render.py. No illuminant or absolute Lab reference
@@ -28,6 +28,20 @@ CHARTS = {
                             for r in range(2) for c in range(6)]),
     "4169": ((4056, 3040), [(932 + 450*c, 1856 + 428*r)
                             for r in range(2) for c in range(6)]),
+}
+
+# Largest square of adjacent 16x16 blocks whose means are >=250 in all
+# three channels in the independent Adobe render. Coordinates are (x, y, side)
+# after crop and orientation. No camera-specific logic in the decoder.
+WHITES = {
+    "4169": (768, 2128, 320),
+    "753": (3744, 0, 512),
+    "915": (1632, 0, 208),
+    "943": (2176, 0, 96),
+    "1988": (1392, 448, 64),
+    "1372": (2736, 1280, 80),
+    "8041": (2576, 3488, 112),
+    "1110": (1168, 2512, 432),
 }
 
 
@@ -60,7 +74,7 @@ def fit_white(source, centers):
         # Newton iteration with one-unit finite differences in the CLI controls.
         def residual(settings):
             gains, _ = camera(root.tags, *settings)
-            return (gains * measured - 1)[::2]
+            return (gains * measured / gains[1] - 1)[::2]
 
         settings = np.array([5500., 0.])
         for _ in range(6):
@@ -109,12 +123,26 @@ def verify(cli, source, folder, size, centers):
     recovered, _, regions = render("recovered", "--highlights", "on")
     corrected = luminance(recovered[6:])
     print(f"  recovered 19-24 RGB={recovered[6:].tolist()}, Y={corrected.round(5)}")
-    if not np.all(np.diff(corrected) < 0):
-        raise ValueError("highlight recovery did not restore the full gray ramp")
     # Even the real clipped yellow must not be treated as a white highlight.
     protected = clean | (np.arange(len(clean)) < 6)
     if not np.array_equal(regions[protected], original[protected]):
         raise ValueError("highlight recovery changed a color or unclipped gray patch")
+    if not clean[6]:
+        # In #4169, both lightest grays reach display white at 0 EV. Test
+        # the recovered separation with enough room to actually display it.
+        if not (np.all(gray[:2] == 255) and np.all(recovered[6:8] == 255)):
+            raise ValueError("clipped chart whites have a cast at 0 EV")
+        dim, _, plain = render("dim", "--exposure", "-1")
+        lifted, _, restored = render("lifted", "--exposure", "-1", "--highlights", "on")
+        if not np.array_equal(restored[protected], plain[protected]):
+            raise ValueError("highlight recovery changed protected patches at -1 EV")
+        corrected = luminance(lifted[6:])
+        before = luminance(dim[6:])
+        print(f"  -1 EV grays Y={before.round(5)} -> {corrected.round(5)}")
+        if corrected[0] - corrected[1] <= before[0] - before[1]:
+            raise ValueError("no recovered separation of the two brightest grays")
+    if not np.all(np.diff(corrected) < 0):
+        raise ValueError("highlight recovery did not restore the full gray ramp")
     manual, _, _ = render("manual", "--temperature", str(temperature), "--tint", str(tint))
     # Only compare held-out, unclipped grays adjacent to patch 22. In #4169
     # the white and light gray are already saturated in the sensor data.
@@ -154,9 +182,22 @@ def verify_vignette(cli, source, folder):
         raise ValueError("bilinear recovery affected pixels outside the clipped green cross")
     spreads = [np.median(np.ptp(image[green], axis=-1)) for image in (before, after)]
     print(f"#915 recovered {np.sum(green & changed)}/{green.sum()} eligible green sites, "
-          f"median RGB16 max-min {spreads[0]} -> {spreads[1]}")
+          f"median RGB16 max-min {spreads[0]} -> {spreads[1]}, {changed.sum()} changed pixels")
     if not spreads[1] < spreads[0]:
         raise ValueError("highlight recovery did not reduce the iPhone highlight cast")
+
+
+def verify_whites(cli, source, folder, box):
+    x, y, side = box
+    for mode, flags in (("default", []), ("look", ["--look", "on"])):
+        path = folder / f"{mode}.png"
+        subprocess.run([cli, "develop", source, path, *flags], check=True)
+        with Image.open(path) as image:
+            crop = np.asarray(image.crop((x, y, x+side, y+side)))
+        rgb = crop.mean(axis=(0, 1))
+        print(f"{source.name} {mode} white RGB8={rgb.round(2)}", flush=True)
+        if rgb.min() < 250 or np.ptp(rgb) > 4:
+            raise ValueError(f"{source.name} {mode} clipped white is dark or tinted")
 
 
 def main():
@@ -172,6 +213,10 @@ def main():
             verify(args.cli.resolve(), source, Path(folder), size, centers)
     with tempfile.TemporaryDirectory() as folder:
         verify_vignette(args.cli.resolve(), sample_file(samples["915"], args.cache, False), Path(folder))
+    for key, box in WHITES.items():
+        with tempfile.TemporaryDirectory() as folder:
+            verify_whites(args.cli.resolve(), sample_file(samples[key], args.cache, False),
+                          Path(folder), box)
 
 
 if __name__ == "__main__":

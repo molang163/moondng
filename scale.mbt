@@ -179,6 +179,8 @@ priv struct ScaleRows {
   rows : FixedArray[FixedArray[Double]]
   values : FixedArray[Double]
   channels : Int32
+  display_offset : Int32
+  display_white : Array[Double]
   mut next : Int32
 }
 
@@ -188,13 +190,19 @@ fn ScaleRows::new(
   g : RenderGeometry,
   planes : Int32,
   with_alpha : Bool,
+  clip : Bool,
+  edit_white : Array[Double],
 ) -> ScaleRows? {
   let x = g.x - meta.active.x.to_double()
   let y = g.y - meta.active.y.to_double()
   if g.step_x == 1.0 && g.step_y == 1.0 && x == x.floor() && y == y.floor() {
     return None
   }
-  let channels = planes + (if with_alpha { 1 } else { 0 })
+  let edit_display = !edit_white.is_empty()
+  let display_offset = if edit_display { planes } else if clip { 0 } else { -1 }
+  let channels = planes +
+    (if edit_display { meta.color_planes } else { 0 }) +
+    (if with_alpha { 1 } else { 0 })
   let n = channels * g.bounds.width
   Some({
     horizontal: footprints(x, g.width, g.bounds.width, meta.active.width),
@@ -203,6 +211,12 @@ fn ScaleRows::new(
     rows: FixedArray::makei(2, _ => FixedArray::make(n, 0.0)),
     values: FixedArray::make(n, 0.0),
     channels,
+    display_offset,
+    display_white: if clip && !edit_display {
+      Array::make(meta.color_planes, 1.0)
+    } else {
+      edit_white
+    },
     next: 0,
   })
 }
@@ -224,7 +238,20 @@ fn ScaleRows::prepare(
       frame.prepare(sy)
       for sx in taps[0].first..<taps[taps.length() - 1].end {
         let base = sx * n
-        frame.read(sx, sy, self.input, base)
+        let excess = frame.read(sx, sy, self.input, base)
+        if frame.recovered is Some(_) {
+          self.input[base + frame.channels] = excess
+        }
+        // Clip each source pixel at camera white before mixing it with
+        // darker neighbors. A separate copy is only needed for editing.
+        if self.display_offset >= 0 {
+          let limit = (1.0 + excess) * frame.preview_gain
+          for c in 0..<frame.channels {
+            self.input[base + self.display_offset + c] = self.input[base + c].min(
+              limit * self.display_white[c],
+            )
+          }
+        }
         // Only defined pixels contribute color. Interpolate coverage with
         // the same weights, then unassociate once after both filters.
         if opacity is Some(mask) {

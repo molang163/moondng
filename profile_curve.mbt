@@ -104,8 +104,8 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
 ///|
 // Apply the curve to two endpoints and preserve the intermediate
 // component's position between them. This avoids rotating hue.
-fn ProfileCurve::apply(
-  self : ProfileCurve,
+fn ProfileLook::map_tone(
+  self : ProfileLook,
   r : Double,
   g : Double,
   b : Double,
@@ -122,12 +122,25 @@ fn ProfileCurve::apply(
   let b = input(b)
   let low = r.min(g).min(b)
   let high = r.max(g).max(b)
-  let a = self.value(low)
-  let slope = if high > low {
-    (self.value(high) - a) / (high - low)
-  } else {
-    0.0
+  fn value(v : Double) -> Double {
+    // A measured dng_validate 1.7.1 rendering choice, not a DNG requirement.
+    // Negative baseline EV scales shadows, with a smooth quadratic return
+    // to white from 1/4. Both curves share the same hue interpolation.
+    let s = self.shadow_gain
+    let x = if s < 1.0 {
+      let t = (v - 0.25).max(0.0) / 0.75
+      s * v + (1.0 - s) * t * t
+    } else {
+      v
+    }
+    if self.curve is Some(curve) {
+      curve.value(x)
+    } else {
+      x
+    }
   }
+  let a = value(low)
+  let slope = if high > low { (value(high) - a) / (high - low) } else { 0.0 }
   fn channel(v : Double) -> Double {
     let result = a + slope * (v - low)
     if self.hdr {

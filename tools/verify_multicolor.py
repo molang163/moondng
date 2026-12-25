@@ -104,7 +104,7 @@ def four_plane(cfa=False, reduction=False, forward=False, custom=False):
 
 
 def write(path, samples, tags, planar=False):
-    extra = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
+    extra = [(254, "I", 1, 0, False), (274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
              (50708, "s", 0, "moondng synthetic", False), (50778, "H", 1, 21, False)]
     for code, (kind, values) in tags.items():
         data = np.asarray(values).ravel()
@@ -174,6 +174,17 @@ def check(cli, path, samples, tags, expected, planar=False):
                          f"got {actual[y, x, c]}, expected {expected[y, x, c]}")
 
 
+def check_display_white(cli, path):
+    # With four coordinates the recorded neutral need not be exactly in
+    # the range of XYZtoCamera. At saturation the projected white (not
+    # the raw four-vector) must reach all three display channels at once.
+    for tone in ("natural", "clip"):
+        ppm = path.with_suffix(f".{tone}.ppm")
+        subprocess.run([cli, "develop", path, ppm, "--tone", tone, "--bits", "16"], check=True)
+        white = read_ppm16(ppm, 17, 13)[0, 1]
+        np.testing.assert_array_equal(white, [65535] * 3, err_msg=f"{path.name} {tone}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -196,6 +207,7 @@ def main():
         run("linear-wb", four_plane(custom=True))
         run("linear-forward-wb", four_plane(forward=True, custom=True))
         run("linear-reduction-wb", four_plane(reduction=True, custom=True))
+        check_display_white(cli, keep[-1])
         run("linear-reduction", four_plane(reduction=True), planar=True)
         run("linear-forward", four_plane(reduction=True, forward=True))
         dual = Path(folder) / "sensor-dual.dng"

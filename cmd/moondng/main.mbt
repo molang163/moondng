@@ -28,7 +28,7 @@ let help =
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
   #|  --camera-profile NAME  Select an embedded profile by name or zero-based index
-  #|  --look on|off   Apply the selected look, curve and RGB tables (default off)
+  #|  --look on|off   Camera look, curve and RGB tables (auto for SDR display looks and curves)
   #|  --icc NAME      off (default), as-shot or current instead of DNG color
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
   #|  --lens on|off   Apply optional DNG corrections (default on)
@@ -211,7 +211,7 @@ async fn develop(
   let mut layer_index : Int32? = None
   let mut mask_index : Int32? = None
   let mut backdrop : @dng.MaskBackground? = None
-  let mut look = false
+  let mut look : Bool? = None
   let mut icc : @dng.IccMode = Off
   let mut lens = true
   let mut hue_sat = true
@@ -288,7 +288,7 @@ async fn develop(
               _ => raise Usage("expected on or off after \{option}")
             }
             match option {
-              "--look" => look = enabled
+              "--look" => look = Some(enabled)
               "--lens" => lens = enabled
               "--highlights" => highlights = enabled
               "--profile-gain" => profile_gain = enabled
@@ -386,7 +386,7 @@ async fn develop(
       highlights~,
       stage~,
       algorithm~,
-      look~,
+      look=look.unwrap_or(false),
       icc~,
       orientation?,
     )
@@ -415,7 +415,7 @@ async fn develop(
     highlights~,
     stage~,
     algorithm~,
-    look~,
+    look?,
     icc~,
     orientation?,
     tone~,

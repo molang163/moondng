@@ -185,6 +185,17 @@ pub fn color_transform(
   temperature? : Double,
   tint~ : Double = 0.0,
 ) -> ColorTransform raise DngError {
+  camera.transform(single, temperature, tint, display=false)
+}
+
+///|
+fn Camera::transform(
+  camera : Camera,
+  single : Bool,
+  temperature : Double?,
+  tint : Double,
+  display~ : Bool,
+) -> ColorTransform raise DngError {
   let n = camera.analog.length()
   guard n >= 2 && n <= 16 else {
     raise Invalid("expected 2 to 16 color planes")
@@ -294,6 +305,20 @@ pub fn color_transform(
     }
   }
   let forward = optional_matrix(a.forward, b.forward, c.forward)
+  // A measured n-channel neutral can lie outside the three-dimensional
+  // range of XYZtoCamera. For SDR clipping, round-trip the selected white
+  // through XYZ (DNG pp. 101–102) so even a separate ReductionMatrix
+  // maps the saturation point back to this white. Keep the measured
+  // gains for linear output and for a ForwardMatrix's own adaptation.
+  let neutral = if display && n > 3 && forward.is_empty() && white is None {
+    let m = multiply(calibration, color, n)
+    let xyz = multiply(camera_inverse(m, "XYZ to camera"), neutral, n)
+    let projected = mul3(m, xyz)
+    check_channels(projected, n, "projected camera white")
+    projected
+  } else {
+    neutral
+  }
   let scale = neutral.fold(init=0.0, (a, b) => a.max(b))
   let gains = neutral.map(x => scale / x)
   check_channels(gains, n, "white balance gains")
@@ -301,8 +326,6 @@ pub fn color_transform(
   // matrix columns to avoid applying gains a second time.
   let mut source_white : Array[Double]? = None
   let xyz = if forward.is_empty() && n != 3 {
-    // With two inputs, projecting explicit XYZ through the camera and back
-    // loses a dimension. Bradford adaptation must use the selected white.
     if n == 2 {
       source_white = white.map(xyz => xyz.map(x => x / scale))
     }
@@ -325,7 +348,18 @@ pub fn color_transform(
         reduction,
       )
     }
-    to_xyz.mapi((i, x) => x / gains[i % n])
+    let balanced = to_xyz.mapi((i, x) => x / gains[i % n])
+    if n == 2 && display && source_white is Some(target) {
+      // Two planes leave one XYZ dimension unobserved. The least-squares
+      // projection of a valid illuminant can even have a negative cone
+      // response. Restore its missing component in proportion to mean
+      // balanced intensity. The residual is in the camera's null space,
+      // so both measured responses are preserved and (1, 1) maps to white.
+      let projected = multiply(balanced, [1.0, 1.0], 2)
+      balanced.mapi((i, x) => x + (target[i / 2] - projected[i / 2]) * 0.5)
+    } else {
+      balanced
+    }
   } else {
     let camera_to_reference = inverse_square(
       calibration, n, "AnalogBalance * CameraCalibration",

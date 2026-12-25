@@ -34,6 +34,17 @@ def natural(rgb):
     return srgb_encode(v)
 
 
+def default_render(tags, profile_gain=None):
+    _, transform = camera(tags, profile_gain=profile_gain, display=True)
+    has_curve = 50940 in tags
+
+    def render(balanced, x, y):
+        srgb = transform(np.minimum(balanced, 1), x, y)
+        return srgb_encode(srgb.clip(0, 1)) if has_curve else natural(srgb)
+
+    return render
+
+
 def read_ppm16(ppm, w, h):
     header = f"P6\n{w} {h}\n65535\n".encode()
     with ppm.open("rb") as f:
@@ -220,6 +231,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
         if advanced:
             manual_gains, manual_srgb = camera(root.tags, 4500, 17, profile_gain=lookup)
         gains, to_srgb = camera(root.tags, profile_gain=lookup)
+        display = default_render(root.tags, lookup)
         orientation = root.tags.valueof("Orientation", tags.valueof("Orientation", 1))
         if orientation == 9:
             orientation = 1  # Unknown, display the stored order.
@@ -261,11 +273,12 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
         images = camera_strip(signal, cfa, manual_gains, warp, effects, start, end, x0, x1, ahd)
         rgb = images[0]
         y, x = np.ogrid[start:end, x0:x1]
-        srgb = to_srgb(rgb * gains, x, y)
+        balanced = rgb * gains
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
-                  "balanced": rgb * gains, "srgb": srgb, "default": natural(srgb)}
+                  "balanced": balanced, "srgb": to_srgb(balanced, x, y),
+                  "default": display(balanced, x, y)}
         if lookup is not None:
-            stages["unmapped"] = unmapped(rgb * gains)
+            stages["unmapped"] = unmapped(balanced)
         if advanced:
             stages["manual"] = manual_edits(manual_srgb(images[1], x, y))
         if ahd:

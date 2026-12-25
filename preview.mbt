@@ -14,6 +14,7 @@ pub struct EditPreview {
   priv selected : CameraProfile
   priv masks : Array[SemanticMask]
   priv icc : IccProfile?
+  priv excess : FixedArray[Double]
   priv output_referred : Bool
   priv stage : Stage
   priv geometry : RenderGeometry
@@ -23,6 +24,8 @@ pub struct EditPreview {
   priv layout : Layout
   priv channels : Int32
   priv sums : FixedArray[Double]
+  priv display_sums : FixedArray[Double]
+  priv display_white : Array[Double]
 }
 
 ///|
@@ -34,6 +37,9 @@ fn EditPreview::new(
   geometry : RenderGeometry,
   masks : Array[SemanticMask],
   channels : Int32,
+  highlights : Bool,
+  edit_white~ : Array[Double],
+  scaled~ : Bool,
 ) -> EditPreview raise DngError {
   guard edge >= 1 && edge <= 2048 else {
     raise InvalidOption("preview_edge must be between 0 and 2048")
@@ -54,6 +60,7 @@ fn EditPreview::new(
     selected: raw.chosen(),
     masks,
     icc: output.icc,
+    excess: FixedArray::make(if highlights { across * down } else { 0 }, 0.0),
     output_referred: raw.meta.colorimetric_reference != 0,
     stage: output.stage,
     geometry,
@@ -63,6 +70,12 @@ fn EditPreview::new(
     layout,
     channels,
     sums: FixedArray::make(across * down * channels, 0.0),
+    display_white: edit_white,
+    display_sums: if !edit_white.is_empty() && (step > 1 || scaled) {
+      FixedArray::make(across * down * channels, 0.0)
+    } else {
+      FixedArray::make(0, 0.0)
+    },
   }
 }
 
@@ -72,10 +85,23 @@ fn EditPreview::add(
   x : Int32,
   y : Int32,
   values : FixedArray[Double],
+  display : FixedArray[Double],
+  excess : Double,
 ) -> Unit {
-  let i = (y / self.step * self.across + x / self.step) * self.channels
+  let pixel = y / self.step * self.across + x / self.step
+  if excess > 0.0 {
+    self.excess[pixel] += excess
+  }
+  let i = pixel * self.channels
   for c in 0..<self.channels {
     self.sums[i + c] += values[c]
+  }
+  if !self.display_sums.is_empty() {
+    for c in 0..<self.channels {
+      self.display_sums[i + c] += display[c].min(
+        (1.0 + excess) * self.display_white[c],
+      )
+    }
   }
 }
 
@@ -95,9 +121,12 @@ pub fn EditPreview::adjust(
   single~ : Bool = false,
   hue_sat~ : Bool = true,
   profile_gain~ : Bool = true,
-  look~ : Bool = false,
+  look? : Bool,
   tone~ : Tone = Natural,
 ) -> Bytes raise DngError {
+  let look = look.unwrap_or(
+    self.icc is None && self.selected.default_look(self.stage, tone),
+  )
   guard !look || (self.icc is None && self.stage == SRGB) else {
     raise InvalidOption("a camera look requires the sRGB stage without ICC")
   }
@@ -113,15 +142,23 @@ pub fn EditPreview::adjust(
     tint,
     icc=self.icc,
     output_referred=self.output_referred,
-    look=if look { self.selected.prepare_look(self.masks) } else { None },
-    maps=if hue_sat { self.selected.hue_sat } else { None },
-    profile_gain=if profile_gain { self.selected.gain } else { None },
+    selected=self.selected,
+    masks=self.masks,
+    look~,
+    hue_sat~,
+    profile_gain~,
   )
   let gains = match self.profile {
     Some(old) => Array::makei(self.channels, i => out.gains[i] / old.gains[i])
     None => out.gains
   }
   let step = self.step
+  let clipped = out.clip_camera && !self.display_sums.is_empty()
+  let display_gains = if clipped {
+    gains.mapi((c, gain) => gain.max(1.0 / self.display_white[c]))
+  } else {
+    []
+  }
   let layout = self.layout
   let pixels : FixedArray[Byte] = FixedArray::make(
     self.sums.length() / self.channels * 3,
@@ -138,7 +175,14 @@ pub fn EditPreview::adjust(
       let count = (w * h).to_double()
       let i = (y * self.across + x) * self.channels
       for c in 0..<self.channels {
-        values[c] = self.sums[i + c] / count * gains[c]
+        let v = self.sums[i + c] / count * gains[c]
+        // At the original WB this is the exact average of clipped sites.
+        // For a WB edit, bound the approximation by both cached averages.
+        values[c] = if clipped {
+          v.min(self.display_sums[i + c] / count * display_gains[c])
+        } else {
+          v
+        }
       }
       let (r, g, b) = out.project(values)
       // Position the reduced pixel at the center of its actual footprint.
@@ -150,6 +194,11 @@ pub fn EditPreview::adjust(
         r,
         g,
         b,
+        excess=if self.excess.is_empty() {
+          0.0
+        } else {
+          self.excess[y * self.across + x] / count
+        },
       )
       let j = (row + x * layout.step_x) * 3
       pixels[j] = quantize(r, false, 255).to_byte()
