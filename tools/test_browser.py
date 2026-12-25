@@ -595,6 +595,42 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     expect(control("size")).to_have_text("2432 × 3248")
     export("png", files["3864"], "--orientation", "8")
+    # LG recorded this scene upside down with an unknown orientation.
+    # Preserve the stored order and leave a manual override available.
+    control("viewport").drop({"files": files["1110"]})
+    ready()
+    expect(control("orientation")).to_have_value("0")
+    export("png", files["1110"])
+    # A bright edge on this photograph used to turn pink while dragging.
+    # At -2 EV without the final tone curve, this 5x5 footprint stays in
+    # gamut. The draft should equal the full render averaged in linear light.
+    control("tone").select_option("1")
+    ready()
+    control("ev").evaluate("s => { s.value = -2; s.dispatchEvent(new Event('input')); }")
+    expect(control("draft")).to_be_visible()
+    draft = control("draft").evaluate(
+        "c => Array.from(c.getContext('2d').getImageData(467, 338, 1, 1).data).slice(0, 3)")
+    control("ev").dispatch_event("change")
+    ready()
+    region = control("photo").evaluate(
+        "c => Array.from(c.getContext('2d').getImageData(2335, 1690, 5, 5).data)")
+    rgb = np.asarray(region).reshape(-1, 4)[:, :3]
+    if rgb.min() <= 10 or rgb.max() == 255:
+        raise ValueError("expected an unclipped highlight patch in the power-law part of sRGB")
+    mean = np.mean(((rgb / 255 + .055) / 1.055) ** 2.4, axis=0)
+    expected = np.rint(255 * (1.055 * mean ** (1 / 2.4) - .055))
+    np.testing.assert_allclose(draft, expected, rtol=0, atol=1, err_msg="Nexus 5X draft")
+    print(f"Nexus 5X draft {draft} vs linear-light average {expected.astype(int).tolist()}")
+    control("reset").click()
+    ready()
+    control("infoTab").click()
+    control("compatibility").locator("summary").click()
+    expect(control("compatIssues")).to_contain_text("unknown value 9")
+    expect(control("compatIssues")).to_contain_text("设置画面方向")
+    control("editTab").click()
+    control("orientation").select_option("3")
+    ready()
+    export("png", files["1110"], "--orientation", "3")
     page.reload()
     expect(control("png")).to_be_disabled()
     page.goto((BUILD / "moondng.html").as_uri())
@@ -606,14 +642,27 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     expect(control("hueRow")).to_be_visible()
     expect(control("lens")).to_be_disabled()
+    expect(control("look")).to_be_checked()
+    expect(control("tone").locator("option:checked")).to_have_text("相机曲线")
     export("png", files["7280"])
-    expect(control("look")).not_to_be_checked()
-    control("look").check()
+    control("look").uncheck()
     ready()
-    export("png", files["7280"], "--look", "on")
+    export("png", files["7280"], "--look", "off")
     control("undo").click()
     ready()
+    expect(control("look")).to_be_checked()
+    control("tone").select_option("2")
+    ready()
     expect(control("look")).not_to_be_checked()
+    export("png", files["7280"], "--tone", "linear")
+    control("tone").select_option("0")
+    ready()
+    expect(control("look")).to_be_checked()
+    control("look").uncheck()
+    ready()
+    control("reset").click()
+    ready()
+    expect(control("look")).to_be_checked()
     control("hueSat").uncheck()
     control("profile").select_option("single")
     ready()
@@ -624,6 +673,8 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     expect(control("cameraProfile")).to_have_value("0")
     expect(control("cameraProfile").locator("option")).to_have_text(["Generic", "Flash", "Indoor fluorescent"])
+    expect(control("lookRow")).to_be_hidden()
+    expect(control("look")).not_to_be_checked()
     expect(control("colorimetricReference")).to_have_text("场景")
     expect(control("profileName")).to_contain_text("Generic")
     control("compare").click()
@@ -645,6 +696,17 @@ def exercise(page, cli, files, folder, *, full=True):
     control("reset").click()
     ready()
     expect(control("cameraProfile")).to_have_value("0")
+
+    from verify_profile_math import write_rgb
+    hdr = folder / "hdr-look.dng"
+    write_rgb(hdr, [(50940, "f", 6, (0., 0., .5, .75, 1., 1.), False)], hdr=True)
+    control("viewport").drop({"files": hdr})
+    ready()
+    expect(control("look")).not_to_be_checked()
+    export("png", hdr)
+    control("look").check()
+    ready()
+    export("png", hdr, "--look", "on")
 
     from verify_icc import cases, write as write_icc
     fixture_path = folder / "embedded.dng"
@@ -675,7 +737,7 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     expect(control("size")).to_have_text("3024 × 4032")
     expect(control("iccRow")).to_be_hidden()
-    expect(control("look")).not_to_be_checked()
+    expect(control("look")).to_be_checked()
     expect(page.locator(".stages")).to_have_css("opacity", "1")
     expect(control("methods")).to_be_hidden()
     expect(control("highlights")).to_be_hidden()
@@ -1038,7 +1100,7 @@ def main():
     args = parser.parse_args()
     ids = ("2649", "4264")
     if args.engine == "chromium":
-        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033")
+        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

@@ -178,6 +178,15 @@ fn tone_mode(tone : Int32) -> @dng.Tone {
 }
 
 ///|
+fn look_mode(look : Int32) -> Bool? {
+  if look < 0 {
+    None
+  } else {
+    Some(look != 0)
+  }
+}
+
+///|
 fn kelvin(k : Double) -> Double? {
   if k == 0.0 {
     None
@@ -319,7 +328,7 @@ pub fn render(
     single=single != 0,
     hue_sat=hue_sat != 0,
     profile_gain=profile_gain != 0,
-    look=look != 0,
+    look?=look_mode(look),
     icc~,
     highlights=highlights != 0,
     lens~,
@@ -393,7 +402,7 @@ pub fn draft(
     single=single != 0,
     hue_sat=hue_sat != 0,
     profile_gain=profile_gain != 0,
-    look=look != 0,
+    look?=look_mode(look),
     brightness~,
     saturation~,
     tone=tone_mode(tone),
