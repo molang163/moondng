@@ -500,7 +500,7 @@ fn RenderSource::read(
     (r, g, b)
   }
   // Fuse the optional estimate only after the final DNG opcode.
-  let g = if g == 1.0 && self.restore_green is Some(plane) {
+  let g = if g == gains[1] && self.restore_green is Some(plane) {
     g.max(
       plane.highlight_green(
         source_x,

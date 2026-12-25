@@ -243,7 +243,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, f
         neutral = cc @ cm @ xyz(3*u * ratio, 2*v * ratio)
     elif white.size:
         neutral = cc @ cm @ xyz(*white)
-    neutral /= neutral[1]
+    neutral /= neutral.max()
 
     # DNG 1.7.1 pp. 100-103. Transform unbalanced RGB to XYZ D50.
     if fm.size:

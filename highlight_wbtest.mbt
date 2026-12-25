@@ -100,3 +100,23 @@ test "a required RGB opcode clips its own output but cannot erase a separately e
     assert_eq(original.pixels[18:], restored.pixels[18:])
   }
 }
+
+///|
+test "green recovery scales the shot ratios and clipping threshold with edited white balance" {
+  let raw = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }),
+  )
+  raw.samples.fill(60)
+  raw.samples[14] = 100
+  // Under the shot light the neighbors imply green at 120% of saturation.
+  // A cooler edit can put the green clipping point above display white.
+  let shot = [2.0, 1.0, 2.0]
+  let edited = [1.0, 1.5, 3.0]
+  let plane = raw.linearize(gains=edited)
+  raw.recover_green(plane, edited, shot)
+  assert_true((plane.values[6] - 1.8).abs() < 1.0e-9)
+  // When blue itself saturates first these neighbors cannot restore green.
+  let dim = raw.linearize(gains=edited)
+  raw.recover_green(dim, edited, edited)
+  assert_eq(dim.values[6], 1.5)
+}

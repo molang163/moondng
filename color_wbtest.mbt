@@ -49,15 +49,15 @@ fn transformed_rgb(t : ColorTransform, raw : Array[Double]) -> Array[Double] {
 ///|
 /// Reference values solved independently on unbalanced samples, adapting
 /// via D50, then solving for the coefficients of the sRGB primaries at D65.
-test "ColorMatrix inversion, green-relative gains and equivalent xy white" {
+test "ColorMatrix inversion, gains relative to the strongest neutral channel and equivalent xy white" {
   let camera = color_fixture()
   let xy = { ..camera, neutral: [], white_xy: [1.0 / 3.0, 1.0 / 3.0], }
   for info in [camera, xy] {
     let t = color_transform(info)
-    check_rgb(t.gains, [1.6, 1.0, 1.0 / 1.0875])
-    check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
+    check_rgb(t.gains, [1.74, 1.0875, 1.0])
+    check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2175, 0.2175, 0.2175])
     check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
-      0.39190266662419, 0.15382542594339, 0.13037470888731,
+      0.42619414995381, 0.16728515071344, 0.14178249591495,
     ])
   }
 }
@@ -84,13 +84,15 @@ test "ForwardMatrix uses the selected calibration and reference neutral" {
     let auto = color_transform(pair)
     assert_true(auto.dual)
     assert_eq(auto.matrix, both.matrix)
-    check_rgb(transformed_rgb(auto, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
+    check_rgb(transformed_rgb(auto, [0.125, 0.2, 0.2175]), [
+      0.2175, 0.2175, 0.2175,
+    ])
     // Explicit single mode still picks daylight in either tag order.
     let t = color_transform(pair, single=true)
     assert_false(t.dual)
-    check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2, 0.2, 0.2])
+    check_rgb(transformed_rgb(t, [0.125, 0.2, 0.2175]), [0.2175, 0.2175, 0.2175])
     check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
-      0.24447885093352, 0.19993076377585, 0.14980883448516,
+      0.26587075039020, 0.21742470560624, 0.16291710750261,
     ])
   }
 }
@@ -150,9 +152,9 @@ test "two illuminants solve the as-shot neutral in either profile order" {
     assert_true((t.profile2_weight - expected).abs() < 1.0e-10)
     assert_true((t.temperature - 5188.44351734).abs() < 1.0e-6)
     assert_true((t.tint + 18.9779565982).abs() < 1.0e-8)
-    check_rgb(t.gains, [1.6, 1.0, 1.0 / 1.0875])
+    check_rgb(t.gains, [1.74, 1.0875, 1.0])
     check_rgb(transformed_rgb(t, [0.15, 0.2, 0.17]), [
-      0.37765359574998, 0.15627397315708, 0.13441710781215,
+      0.41069828537810, 0.16994794580832, 0.14617860474571,
     ])
     let old = color_transform(info, single=true)
     assert_false(old.dual)
@@ -214,9 +216,9 @@ test "tint is relative to the measured white when no temperature is supplied" {
   let magenta = color_transform(d65, tint=20.0)
   assert_eq(magenta.temperature, shot.temperature)
   assert_eq(magenta.tint, shot.tint + 20.0)
-  check_rgb(magenta.gains, [1.69840805597407, 1.0, 0.90811135346795])
+  check_rgb(magenta.gains, [1.87026409205004, 1.10118654081478, 1.0])
   check_rgb(color_transform(d65, tint=-20.0).gains, [
-    1.64583243169553, 1.0, 0.83470498130750,
+    1.97175345607434, 1.19802807266536, 1.0,
   ])
 }
 
@@ -325,4 +327,34 @@ test "redundant camera readings can share calibration and use a distinct reducti
     )
     is Invalid(_),
   )
+}
+
+///|
+test "the first channel to saturate sets the white point irrespective of plane order or scale" {
+  for neutral in [[1.0, 0.8, 0.4], [0.5, 1.0, 0.6], [0.704, 0.821, 1.0]] {
+    let base = color_fixture()
+    let camera = {
+      ..base,
+      analog: [1.0, 1.0, 1.0],
+      profile1: {
+        ..base.profile1,
+        calibration: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        color: [
+          neutral[0],
+          0.0,
+          0.0,
+          0.0,
+          neutral[1],
+          0.0,
+          0.0,
+          0.0,
+          neutral[2],
+        ],
+      },
+      neutral: neutral.map(v => v * 4.0),
+    }
+    let profile = color_transform(camera)
+    check_rgb(profile.gains, neutral.map(v => 1.0 / v))
+    check_rgb(transformed_rgb(profile, neutral), [1.0, 1.0, 1.0])
+  }
 }

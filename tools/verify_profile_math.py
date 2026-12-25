@@ -95,7 +95,7 @@ def write_rgb(path, extra, hdr=False, triple=False, bright=False):
                  (50722, "2i", 9, color, False), (52531, "2i", 9, color, False),
                  (50965, "2i", 9, forward, False), (52532, "2i", 9, forward, False)]
         neutral = cm @ D50
-        neutral /= neutral[1]
+        neutral /= neutral.max()
     else:
         neutral = np.array([.05, 1., .25]) if hdr or bright else np.ones(3)
         tags.append((50728, "2I", 3, rational(neutral, 100), False))

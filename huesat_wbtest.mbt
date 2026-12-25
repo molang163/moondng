@@ -119,10 +119,10 @@ test "dual maps in D50 ProPhoto precede exposure and are reselected for previews
     }
   }
   // Independently applying the D50 transform and a -24.338283° shift to
-  // the dual-illuminant sample in color_wbtest gives (0.746699, 0.208522,
-  // 0.296873) with 1 EV total exposure.
+  // the dual-illuminant sample in color_wbtest gives (0.807125, 0.225397,
+  // 0.320897) with 1 EV total exposure.
   let frame = raw.develop(exposure=0.75, tone=Linear, bits=16)
-  assert_eq(frame.pixels[:6].to_owned(), b"\xbf\x27\x35\x62\x4c\x00")
+  assert_eq(frame.pixels[:6].to_owned(), b"\xce\x9f\x39\xb3\x52\x26")
   for stage in [Sensor, Demosaic, Balanced] {
     assert_eq(
       raw.develop(stage~).pixels,

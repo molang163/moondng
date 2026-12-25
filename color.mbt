@@ -177,8 +177,8 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// or three in reciprocal temperature and tint (DNG 1.7.1 pp. 100–101).
 /// With single=true, unknown or identical color
 /// temperatures, or incomplete pairs, select one calibration, preferring D65.
-/// Gain is relative to green for three channels. For other plane counts the
-/// largest neutral component is the reference, independent of plane order.
+/// The largest neutral component sets the white point. Its channel has
+/// unit gain, so neutral light reaches display white at first saturation.
 pub fn color_transform(
   camera : Camera,
   single~ : Bool = false,
@@ -294,11 +294,7 @@ pub fn color_transform(
     }
   }
   let forward = optional_matrix(a.forward, b.forward, c.forward)
-  let scale = if n == 3 {
-    neutral[1]
-  } else {
-    neutral.fold(init=0.0, (a, b) => a.max(b))
-  }
+  let scale = neutral.fold(init=0.0, (a, b) => a.max(b))
   let gains = neutral.map(x => scale / x)
   check_channels(gains, n, "white balance gains")
   // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the

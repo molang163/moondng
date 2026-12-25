@@ -97,13 +97,13 @@ test "camera neutral is gray after one white balance and one baseline exposure" 
     }
   }
   for v in raw.develop(stage=Balanced, tone=Linear).pixels {
-    assert_eq(v.to_int(), 51)
+    assert_eq(v.to_int(), 55)
   }
   for v in raw.develop(tone=Linear).pixels {
-    assert_eq(v.to_int(), 102)
+    assert_eq(v.to_int(), 111)
   }
   for v in raw.develop(tone=Clip, exposure=-1.0).pixels {
-    assert_eq(v.to_int(), 124)
+    assert_eq(v.to_int(), 128)
   }
 }
 
