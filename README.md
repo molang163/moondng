@@ -184,6 +184,8 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 
 ## Verification
 
+The [camera list](docs/cameras.md) covers 25 brands and 69 model names, including DNGs made with third-party software. On 90 of 91 distinct CC0 files, the native CLI read the metadata and developed a full-size color or grayscale photo. Blackmagic #7317 was rejected as expected.
+
 [Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across the 53 Bayer and seven RGB LinearRaw CC0 files tested for 0.3.0, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 Three monochrome files and one X100S X-Trans image add **84,943,104 stored samples**, all equal to LibRaw. Staggered grids and four-color transforms have synthetic tests. The Ricoh GR II adds **16,268,800** matching samples. [Opcode checks](docs/verification.md#校正指令与坐标) compare both real and synthetic images against independent calculations.

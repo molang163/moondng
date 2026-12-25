@@ -186,6 +186,8 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 
 ## 如何验证
 
+[实测清单](docs/cameras.md)列出了 25 个品牌、69 个机型名称，包含第三方软件生成的 DNG。91 份不同的 CC0 原片中，90 份能读取信息并显影出全尺寸成片，Blackmagic #7317 按预期拒绝。
+
 见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。0.3.0 的 53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 三份单色原片和一份富士 X100S 的 X-Trans 原片新增 **84,943,104 个采样值**，与 LibRaw 逐值一致。错位排列和四色转换使用合成文件验证。理光 GR II 新增 **16,268,800 个采样值**，与 LibRaw 逐值一致。[校正指令对照](docs/verification.md#校正指令与坐标)分别说明了实拍和合成覆盖。
