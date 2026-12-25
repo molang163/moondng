@@ -70,7 +70,7 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 - Monochrome files offer **1** for sensor brightness and **4** for the final image. X-Trans uses green-guided color differences. For sites with multiple readings the selector switches between them, including in a pinned comparison. Best-quality size appears when the camera specifies an extra scale.
 - For RGB LinearRaw, **1** and **2** show unbalanced camera RGB. The probe reads three codes, reconstructed from JPEG when the source is lossy. Toggle local brightness compensation at the final stage on images with a profile gain table.
 - The Chinese UI saves 8/16-bit PNG and uncropped RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
-- On the final image, select a camera profile or enable its look, tone curve and local color tables. A file with an embedded ICC transform offers that as a separate rendering choice. Profile edits participate in undo, comparison and full-size PNG export.
+- On the final image, select a camera profile and toggle its look, tone curve and local color tables. SDR looks with a table or curve start enabled. A file with an embedded ICC transform offers that as a separate rendering choice. Profile edits participate in undo, comparison and full-size PNG export.
 
 ## CLI and library
 
@@ -97,7 +97,7 @@ For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0�
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
 | `--camera-profile` | Select the exact profile name or zero-based index from `info`. Defaults to the as-shot name when found, then profile 0. |
 | `--profile` | `auto` combines up to three illuminants within that profile. `single` prefers daylight. |
-| `--look` | `on` preserves highlight ratios in SDR hue correction and applies the profile look, tone curve and RGB tables. Defaults to `off` for compatibility. |
+| `--look` | Display output uses a [camera look](docs/camera-profiles.md) by default when the selected SDR profile has a look table or tone curve. Use `off` to skip it, or `on` to opt into a look with linear output, an HDR profile or standalone RGB tables. |
 | `--icc` | `as-shot` or `current` uses the corresponding embedded input transform. Default `off` uses DNG calibration. |
 | `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. `sensor` shares the final trim but skips list 3 channel corrections. `--hue-sat off` disables profile hue/saturation maps. |
 | `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
@@ -106,7 +106,7 @@ For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0�
 | `--tone`, `--bits` | `natural` (default), `clip`, `linear`. 8 (default) or 16 bits per RGB channel. |
 | `--sample N` | Choose a zero-based CFA reading (default 0). RAW export keeps all readings. |
 | `--best-quality` | Multiply both default scale factors by the file's BestQualityScale before rotation. |
-| `--orientation` | Override the file's orientation with TIFF 1–8. Use 1 for unrotated output. |
+| `--orientation` | Override the file's orientation with TIFF 1–8. Unknown (9) displays in stored order like 1. For the upside-down Nexus 5X sample #1110, use 3 to rotate 180°. |
 
 The extension selects PNG, binary PPM or floating-point PFM. Use `--tone linear --bits 16` for normalized integer output. PFM uses linear float32 and retains negative and above-white output values. Omit `--bits` for PFM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop and orientation.
 
@@ -174,7 +174,7 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 
 ## Verification
 
-[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across 53 Bayer and seven RGB LinearRaw CC0 files, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
+[Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across the 53 Bayer and seven RGB LinearRaw CC0 files tested for 0.3.0, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 
 Three monochrome files and one X100S X-Trans image add **84,943,104 stored samples**, all equal to LibRaw. Staggered grids and four-color transforms have synthetic tests. The Ricoh GR II adds **16,268,800** matching samples. [Opcode checks](docs/verification.md#校正指令与坐标) compare both real and synthetic images against independent calculations.
 
@@ -184,7 +184,7 @@ Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with 
 
 Six CC0 [HDRMerge DNGs](docs/verification.md#浮点与分块存储) contain **140,304,000 floating-point samples**. The binary32 exports matched LibRaw 0.22.3 and tifffile/imagecodecs bit for bit. These are six encodings of one scene. The sparse 8.6 GB BigTIFF, separate planes and half-precision JPEG XL cases are repacked or synthetic tests.
 
-The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files. [Compatibility checks](docs/verification.md#读取兼容性) found 10 discrepancies in nine of the 89 readable headers. Two other files failed for known reasons.
+The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files. [Compatibility checks](docs/verification.md#读取兼容性) reported 11 issues in ten of the 90 readable headers. The LG Nexus 5X (#1110) stores an unknown orientation (9). We report it, keep the stored order and match all **12,354,240** samples against LibRaw. Only #7317 failed header inspection.
 
 ## License
 

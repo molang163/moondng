@@ -72,7 +72,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 - 打开 iPhone 等设备的三通道 LinearRaw 时，按 **1** 或 **2** 直接查看未做白平衡的相机 RGB，探针显示三个读数。有损 JPEG 显示解码后的 RGB。带局部亮度表的照片可以在成片阶段开关亮度补偿。
 - 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
 - 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
-- 在成片页切换相机配置，可开启相机风格、色调曲线和局部颜色表。原片带可用 ICC 时，可以单独选拍摄时或当前 ICC。配置切换支持撤销、对比和全尺寸 PNG 导出。
+- 在成片页切换相机配置，开关相机风格、色调曲线和局部颜色表。含风格表或曲线的 SDR 配置默认开启风格。原片带可用 ICC 时，可以单独选拍摄时或当前 ICC。配置切换支持撤销、对比和全尺寸 PNG 导出。
 
 ## 命令行和库
 
@@ -99,7 +99,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
 | `--camera-profile` | 输入 `info` 列出的完整配置名或从 0 开始的序号。默认匹配拍摄时的名称，未匹配时用第 0 套 |
 | `--profile` | `auto` 在当前配置的最多三套光源标定间插值。`single` 优先选择日光标定 |
-| `--look` | `on` 在 SDR 色相校正时保留高光通道比例，再应用风格表、曲线和局部颜色表。为兼容旧版，默认 `off` |
+| `--look` | 所选 SDR 配置有风格表或曲线时，默认在显示输出中应用[相机风格](docs/camera-profiles.md)。用 `off` 关闭。线性输出、HDR 配置或只有局部颜色表时，用 `on` 开启 |
 | `--icc` | 选 `as-shot`（拍摄时）或 `current`（当前）的内嵌 ICC。默认 `off` 使用 DNG 标定 |
 | `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 沿用第三表裁边结果，跳过该表的通道校正。`--hue-sat off` 关闭相机色相饱和度表 |
 | `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
@@ -108,7 +108,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 | `--tone`、`--bits` | `natural`（默认）、`clip`、`linear`。每通道 8 位（默认）或 16 位 |
 | `--sample N` | 选择 CFA 每个感光点的第几路读数，从 0 开始，默认 0。导出 RAW 保留全部读数 |
 | `--best-quality` | 两个方向的默认缩放系数再乘 BestQualityScale，然后旋转 |
-| `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。1 保持未旋转方向 |
+| `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。未知方向 9 和 1 一样按存储顺序显示。例如 Nexus 5X 样本 #1110 的倒置画面，可用 3 旋转 180° |
 
 扩展名可选 PNG、二进制 PPM 或浮点 PFM。观察线性整数值用 `--tone linear --bits 16`。要保留变换后的负值和超白值，直接输出 `.pfm`，它使用线性 float32，不能加 `--bits`。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪和方向。
 
@@ -176,7 +176,7 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 
 ## 如何验证
 
-见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
+见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。0.3.0 的 53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
 三份单色原片和一份富士 X100S 的 X-Trans 原片新增 **84,943,104 个采样值**，与 LibRaw 逐值一致。错位排列和四色转换使用合成文件验证。理光 GR II 新增 **16,268,800 个采样值**，与 LibRaw 逐值一致。[校正指令对照](docs/verification.md#校正指令与坐标)分别说明了实拍和合成覆盖。
 
@@ -188,7 +188,7 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 
 在 91 份公开文件里核对了 [118 张附图](docs/verification.md#附加图像)。114 张的解码值与参考工具逐值相同，4 张 JPEG XL 附图最大差 1 个码值。深度图和透明度的测试用的是合成文件。
 
-[读取兼容性核对](docs/verification.md#读取兼容性)覆盖同一批 91 份文件。89 份可读取主图头，其中 9 份共发现 10 条提示。另 2 份按预期报错。
+[读取兼容性核对](docs/verification.md#读取兼容性)覆盖同一批 91 份文件。90 份可读取主图头，其中 10 份共发现 11 条提示。LG Nexus 5X（#1110）方向值 9 表示未知，保留原始排列并提示，**12,354,240 个采样值**与 LibRaw 完全相同。只有 #7317 按预期报错。
 
 ## 许可
 

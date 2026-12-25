@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed default rendering.** Apply a selected SDR camera look table or tone curve and its accompanying RGB tables to display output. Pass `--look off` or `look=false` to skip the look. HDR profiles, linear output and PFM still require opt-in. [Profile controls](docs/camera-profiles.md)
+- Balance against the largest camera-neutral component. Limit SDR camera channels before color conversion and preserve white under negative camera baseline exposure. These corrections also apply with the look off. Keep manual exposure linear. [Issue #45](https://github.com/molang163/moondng/issues/45)
+- Open LG Nexus 5X DNGs with Orientation 9 in stored order. Keep the original tag, report the unknown value in `check` and require 1–8 for a manual override.
+
 - Compare file and reader versions with the [DNG 1.7.1.0 compatibility rules](docs/dng-coverage.md#appendix-a--backward-compatibility--向后兼容). Use `moondng check FILE`, `Metadata.compatibility` or the offline darkroom. Report discrepancies without losing usable main images. [Issue #43](https://github.com/molang163/moondng/issues/43) · [Real-file checks](docs/verification.md#读取兼容性)
 - Reject overlapping masked areas, diagnose missing black estimates and expose JPEG XL settings per layer. Decode linearization tables with more than 65,536 entries on wide samples.
 - Add `RawImage::mosaic_site` for trimmed CFA coordinates. Correct the filter color shown by the probe after trims and avoid assigning a unique site through an early warp.

@@ -34,7 +34,7 @@ cache=~/.cache/moondng
 python3 tools/verify_raw.py --cache "$cache" --fetch-only
 ```
 
-For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 69 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
+For a small Bayer run add `--sample 2649 --sample 2599` to each of `verify_raw.py --fetch-only`, `verify_raw.py --cli …` and `verify_render.py`. Without a selection the suite uses all 70 manifest files, including four full-color references for the quality test. Allow a few GiB of disk for the cache and temporary full-frame files.
 
 ## Compare stored samples and lossy JPEG codes
 
@@ -105,7 +105,7 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 
 ## Auxiliary images on main
 
-Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [11 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejections #1110 and #7317.
+Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejection #7317. #1110 has unknown orientation (9) and displays in stored order.
 
 ```sh
 "$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only
@@ -154,7 +154,25 @@ for id in 7280 1031 2916 7751; do
 done
 ```
 
-`verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
+`verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. For an independent measurement of the negative baseline exposure response, add `--dng-validate /path/to/dng_validate` to the math test. This optional step uses the Adobe DNG SDK tool on generated ramps. See the [measurement method and limits](../docs/verification.md#显影白点与基准曝光). The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
+
+### Optional Adobe comparison
+
+Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
+[auxiliary survey](#auxiliary-images-on-main) download with `--all` supplies the
+85 camera inputs, including the negative case #7317 tested by `verify_raw.py`.
+This comparison processes the other 84. Repeat `--sample` for a subset or
+omit both sample options for the entire set.
+
+```sh
+"$py" tools/verify_display.py --cache "$cache" --cli "$cli" \
+  --dng-validate /path/to/dng_validate --sample 4169 --sample 1110
+```
+
+The test works on temporary copies, reports per-photo error percentiles and
+checks original-file whites both with defaults and with `--look on`. It fails
+on a geometry mismatch, pink blocks or dim whites. It reports other color
+differences for manual review. See [interpretation](../docs/verification.md#显影白点与基准曝光).
 
 ## Opcode lists on main
 
@@ -265,7 +283,7 @@ Use the environment above. The commands below were also tested with Python 3.12.
 - On #1033 and #1023 it also checks required polynomial curves, damages the last tile in three temporary copies while preserving the preview, and repackages two intact JPEG tiles as strips. Six synthetic two-strip cases cover odd dimensions, chroma sampling and direct RGB. The repackaged and synthetic tests check both raw RGB and a linear RGB16 render.
 - `verify_render.py` reads the TIFF tags directly. tifffile and imagecodecs recover the mosaic except for legacy DNG 1.0, where the reference uses LibRaw stored codes. [NumPy](render_reference.py) calculates the expected unrounded values. The test reads the real CLI's four linear RGB16 PPM stages and default RGB8 PNG, reverses orientation and checks **every channel**, including crop edges. The tolerance is half a code plus 0.000001 for floating-point roundoff. It also damages a tiled SOF3 header and scan in separate temporary copies of files with uncompressed previews.
 - `--advanced` adds a 16-bit linear Malvar render at 4500 K, tint +17, −0.5 EV, brightness +0.25 and saturation 1.2. `--ahd` independently checks the adaptive demosaic in unbalanced linear RGB16. Use `--advanced --ahd` together to check all seven outputs for every Bayer file. A full run can take tens of minutes.
-- `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays, unchanged color patches and the spatial extent of green highlight estimation after required vignetting correction on #915.
+- `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays at normal exposure and −1 EV, unchanged color patches, the spatial extent of green highlight estimation after required vignetting correction on #915, and neutral whites in eight real photos with default and explicit looks.
 - `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
 - To compare **different** renderers, install `dcraw_emu` and add `--libraw` to `verify_render.py`. It uses `dcraw_emu -w +M -4 -q 0 -o 1 -t 0` and requires matching active-area dimensions before aligning the default crop. It reports Pearson correlation of linear luminance, mean luminance for each renderer and mean absolute RGB error on a 0–1 scale. Each renderer retains its own exposure, color and lens choices. See the [comparison](../docs/verification.md#与-libraw-成片的差异).
 
