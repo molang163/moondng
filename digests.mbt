@@ -151,7 +151,7 @@ fn DngFile::image_checks(
         return checks
       }
     }
-    let n = file.main.table.length()
+    let n = m.linearization_entries
     let image = pixels.tile_digest(
       m.width,
       m.height,

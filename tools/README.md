@@ -84,7 +84,7 @@ For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--al
 
 ## Metadata and recovery on main
 
-Start with the four release builds, Python environment and CC0 cache above. The default set uses eleven images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
+Start with the four release builds, Python environment and CC0 cache above. The default set uses seventeen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
 
 ```sh
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli"
@@ -101,7 +101,7 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" --all
 ```
 
-[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
+[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. The two known unreadable headers must fail without JSON. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
 
 ## Auxiliary images on main
 
@@ -165,7 +165,8 @@ Use the same virtual environment, cache and release builds. Keep the generated L
 "$py" tools/verify_render.py --cache "$cache" --cli "$cli" --advanced \
   --sample 1955 --sample 4898 --sample 3009 --sample 5961
 fixtures=$(mktemp -d)
-"$py" tools/verify_opcodes.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_opcodes.py --cli "$cli" --output "$fixtures" \
+  --probe _build/native/release/build/examples/probe/probe.exe
 "$py" tools/verify_warp.py --cli "$cli" --output "$fixtures"
 node tools/verify_backends.mjs --advanced "$fixtures"/*.dng
 node tools/verify_backends.mjs --advanced "$cache/1955.dng" "$cache/2644.dng" "$cache/4898.dng" "$cache/5961.dng"

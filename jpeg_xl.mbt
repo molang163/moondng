@@ -6,7 +6,11 @@
 ///|
 // DNG 1.7.1 pp. 97–98. These are optional hints about the encoder, not
 // instructions to apply another transform or change the sample precision.
-fn Ifd::jxl_parameters(self : Ifd) -> (Double?, Int32?, Int32?) raise DngError {
+fn Ifd::jxl_parameters(
+  self : Ifd,
+  compression : Int32,
+) -> (Double?, Int32?, Int32?) raise DngError {
+  guard compression == 52546 else { return (None, None, None) }
   let distance = if self.entries.contains(52553) {
     let (_, _, pos) = self.field(52553, [11], count=1)
     let d = Float::reinterpret_from_int(self.file.word(pos)).to_double()

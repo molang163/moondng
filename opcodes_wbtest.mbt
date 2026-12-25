@@ -76,6 +76,11 @@ test "normalized and raw frames use their own coordinates in all three lists" {
   })
   assert_eq(raw.sensor_plane().length(), 16)
   assert_eq(raw.sensor_plane(lens=false).length(), 20)
+  assert_eq(raw.mosaic_site(1, 1), None)
+  assert_eq(raw.mosaic_site(3, 2), Some((1, 1)))
+  assert_eq(raw.mosaic_site(3, 2, lens=false), Some((2, 1)))
+  assert_eq(raw.mosaic_site(6, 4), None)
+  assert_eq(raw.mosaic_site(5, 5), None)
   for stage in [Sensor, Demosaic] {
     assert_eq(raw.source_position(0, 0, orientation=1, stage~), Some((3, 2)))
     assert_eq(
@@ -218,10 +223,23 @@ test "probes use the actual scale footprint before undoing a crop and a warp" {
     }),
   )
   assert_eq(raw.source_position(0, 0, orientation=1), Some((5, 1)))
+  assert_eq(raw.mosaic_site(5, 1), Some((4, 0)))
   assert_eq(
     raw.source_position(0, 0, orientation=1, stage=Sensor),
     Some((2, 1)),
   )
+}
+
+///|
+test "a warp before demosaic prevents assigning a CFA color to a stored code" {
+  let warp = one_opcode(1, warp_payload([0.5]), optional=true)
+  for tag in [51008, 51009] {
+    let extra = Map([])
+    extra[tag] = (7, warp)
+    let raw = decode(container_fixture(extra~))
+    assert_eq(raw.mosaic_site(2, 2), None)
+    assert_eq(raw.mosaic_site(2, 2, lens=false), Some((1, 1)))
+  }
 }
 
 ///|

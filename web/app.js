@@ -65,7 +65,8 @@ function showLayer(info, time) {
     text("layerSize", dimensions(info));
     text("layerType", info.bits + " 位" + (info.sample_format === 3 ? "浮点" : "整数") + " · " + info.samples_per_pixel + " 通道");
     const jpeg = info.bits === 8 && [1, 6].includes(info.photometric) ? "JPEG" : "无损 JPEG SOF3";
-    text("layerCodec", {1: "未压缩", 7: jpeg, 8: "Deflate", 34892: "有损 JPEG", 52546: "JPEG XL"}[info.compression]);
+    text("layerCodec", info.compression === 52546 ? jpegXLDescription(info) :
+      {1: "未压缩", 7: jpeg, 8: "Deflate", 34892: "有损 JPEG"}[info.compression]);
     text("layerOrientation", el("orientation").options[info.orientation].text);
     const origin = info.preview;
     const depth = info.role.endsWith("depth") ? fileInfo.depth : null;
@@ -308,7 +309,47 @@ const attachments = {
   original: ["内嵌原件", "-original.raw"],
 };
 
+function compatibility(report) {
+  const count = report.issues.length;
+  text("compatSummary", "DNG " + report.file_version + (count ? " · " + count + " 项提示" : ""));
+  el("compatSummary").classList.toggle("notice", count > 0);
+  text("version", report.file_version);
+  text("backwardVersion", report.backward_version + (report.backward_version_explicit ? "" : "（默认）"));
+  text("minimumReader", report.minimum_reader);
+  const names = {"masked pixels": "遮光像素", "floating-point samples": "浮点采样", "lossy JPEG": "有损 JPEG"};
+  el("requirements").replaceChildren(...report.requirements.map(({feature, version}) => {
+    const li = document.createElement("li");
+    li.textContent = (names[feature] || feature) + " · " + version;
+    return li;
+  }));
+  const messages = {
+    DNGVersion: "以下功能在更高版本中引入",
+    DNGBackwardVersion: "声明的最低版本偏低，旧软件可能无法读取主图",
+    Orientation: "方向信息缺失或格式有误",
+    UniqueCameraModel: "相机型号标识缺失或格式有误",
+    ColorMatrix1: "彩色相机配置缺少颜色矩阵",
+    SemanticName: "语义蒙版名称缺失或格式有误",
+    EnhanceParams: "增强图处理参数缺失或格式有误",
+    PhotometricInterpretation: "附图的颜色类型与用途不符",
+    BlackLevel: "有遮光像素，缺少黑电平估计值",
+  };
+  const groups = new Map();
+  for (const {field, message} of report.issues) {
+    if (!groups.has(field)) {
+      const li = document.createElement("li");
+      li.textContent = messages[field] || field;
+      li.title = field;
+      groups.set(field, li);
+    }
+    const detail = document.createElement("small");
+    detail.textContent = field === "DNGVersion" ? message : field + " · " + message;
+    groups.get(field).append(detail);
+  }
+  el("compatIssues").replaceChildren(...groups.values());
+}
+
 function fileMetadata(info) {
+  compatibility(info.compatibility);
   const c = info.capture, t = c.exposure_time, seq = info.sequence, stats = info.image_stats;
   const line = [c.focal_length && +c.focal_length.toFixed(1) + " mm",
     c.f_number && "ƒ/" + +c.f_number.toFixed(1),
@@ -347,6 +388,13 @@ function fileMetadata(info) {
     return new Option(attachments[p.kind][0] + " · " + size, index);
   }));
   el("attachmentRow").hidden = !c.packets.length;
+}
+
+function jpegXLDescription(info) {
+  return ["JPEG XL", info.jxl_bits ? info.jxl_bits + " 位码流" : "",
+    info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
+    info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
+    info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ");
 }
 
 function metadata(info, time) {
@@ -389,7 +437,6 @@ function metadata(info, time) {
     lossy ? " 每个像素写入 JPEG 解码后的" + codes + "，范围 0–255，尚未应用校正曲线。" :
     rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" :
     info.samples_per_pixel > 1 ? " 每个像素按文件内的顺序交错写入全部 " + info.samples_per_pixel + " 路读数。" : "");
-  text("version", info.version);
   const layout = [info.tile_count ? info.tile_count + " 块 · " + info.tile_width + " × " +
     info.tile_height : info.strip_count + " 个条带"];
   if (info.big_tiff) layout.unshift("BigTIFF");
@@ -400,12 +447,8 @@ function metadata(info, time) {
   if (info.recovered_strip_size) layout.push("按整行修正长度");
   text("storage", layout.join(" · "));
   text("depth", info.bits + (floating ? " 位浮点" : " 位无符号整数") + " · " + (info.little_endian ? "小端" : "大端"));
-  const xlInfo = xl ? ["JPEG XL", info.jxl_bits + " 位码流",
-    info.jxl_distance == null ? "" : info.jxl_distance === 0 ? "无损" : "有损 D " + Number(info.jxl_distance.toPrecision(4)),
-    info.jxl_effort ? "编码档位 " + info.jxl_effort : "",
-    info.jxl_decode_speed ? "解码速度 " + info.jxl_decode_speed : ""].filter(Boolean).join(" · ") : "";
   text("codec", info.compression === 8 ? "Deflate · 预测器 " + info.predictor :
-    xl ? xlInfo : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+    xl ? jpegXLDescription(info) : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   const black = info.black.length <= 16 ? [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") :
@@ -601,7 +644,7 @@ function receive({data}) {
     const format = v => meta.sample_format !== 3 ? v : Object.is(v, -0) ? "-0" : Number(v.toPrecision(9));
     reading.textContent = s.rgb ? (s.rgb.length === 3 ? rgb : " · 通道 ") + s.rgb.map(format).join(" / ") :
       s.mono != null ? " · 单色" + label + format(s.mono) :
-      " · " + ("RGBCMYW"[s.channel] || "边界") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
+      " · " + ("RGBCMYW"[s.channel] || "最近采样点") + (meta.samples_per_pixel > 1 ? " 第 " + (s.sample + 1) + " 路" : "") + label + format(s.value);
     reading.title = reading.textContent.trim();
     el("point").replaceChildren((s.rgb ? (activeLayer ? "图像 (" : "主图 (") : "传感器 (") + s.x + ", " + s.y + ")", reading);
   } else if (kind === "white") {
@@ -667,6 +710,10 @@ function closePhoto(error = "") {
   fileInfo = activeLayer = null;
   el("packet").replaceChildren();
   el("captureDetails").replaceChildren();
+  el("compatibility").open = false;
+  el("requirements").replaceChildren();
+  el("compatIssues").replaceChildren();
+  for (const id of ["compatSummary", "version", "backwardVersion", "minimumReader"]) text(id, "");
   text("captureLine", "");
   text("checkResult", "");
   selecting = plain = false;

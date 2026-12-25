@@ -3,49 +3,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::version(
-  self : Ifd,
-  row_factor : Int32,
-  column_factor : Int32,
-  subtiles : Bool,
-  compression : Int32,
-  sample_format : Int32,
-) -> (String, Bool) raise DngError {
-  let v = self.ints(50706, 4, types=[1])
-  let minimum = if self.entries.contains(50707) {
-    self.ints(50707, 4, types=[1])
-  } else {
-    [v[0], v[1], 0, 0]
-  }
-  guard v[0] == 1 && minimum[0] == 1 && minimum <= [1, 7, 1, 0] else {
-    raise Unsupported("DNG version")
-  }
-  guard minimum <= v else { raise Invalid("inconsistent DNGBackwardVersion") }
-  // The file version introduces these encodings (pp. 20–21). The separate
-  // minimum-reader recommendations on pp. 124–125 address writers. A lower
-  // backward version occurs even on otherwise valid JPEG XL camera files.
-  if v[1] < 4 && (sample_format == 3 || compression is (8 | 34892)) {
-    raise Invalid(
-      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
-    )
-  }
-  if v[1] < 7 && compression == 52546 {
-    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
-  }
-  if subtiles && minimum < [1, 2, 0, 0] {
-    raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
-  }
-  if row_factor > 1 && minimum < [1, 2, 0, 0] {
-    raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
-  }
-  if column_factor > 1 && minimum < [1, 7, 1, 0] {
-    raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1")
-  }
-  // DNG 1.0 used a different convention for lossless JPEG category 16.
-  ("\{v[0]}.\{v[1]}.\{v[2]}.\{v[3]}", v[1] == 0)
-}
-
-///|
 fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
@@ -255,16 +212,17 @@ fn Ifd::camera(
 }
 
 ///|
-fn Ifd::linearization(self : Ifd) -> FixedArray[UInt16] raise DngError {
-  guard self.entries.get(50712) is Some(at) else { return [] }
+// DNG 1.7.1 pp. 27, 99. The entries are SHORTs, but the indices can
+// exceed 16 bits. Validate the full range here and defer the copy to decode.
+fn Ifd::linearization(self : Ifd) -> (Int32, Int32) raise DngError {
+  guard self.entries.get(50712) is Some(at) else { return (0, 0) }
   // Some phones explicitly store an empty SHORT table. Keep count checks
   // strict for all other fields, invalid types and nonempty tables.
   if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
-    return []
+    return (0, 0)
   }
   let (_, n, pos) = self.field(50712, [3])
-  guard n <= 65536 else { raise Invalid("oversized LinearizationTable") }
-  FixedArray::makei(n, i => self.file.short(pos + i * 2).to_uint16())
+  (n, pos)
 }
 
 ///|
@@ -682,7 +640,7 @@ fn parse_ifds(
   guard column_interleave_factor >= 1 && column_interleave_factor <= width else {
     raise Invalid("ColumnInterleaveFactor outside image width")
   }
-  let (version, legacy) = root.version(
+  let versions = root.version(
     row_interleave_factor,
     column_interleave_factor,
     sub_tile_rows > 1 || sub_tile_cols > 1,
@@ -728,8 +686,8 @@ fn parse_ifds(
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
   let levels = raw.levels(bits, planes, sample_format, active)
-  let table = raw.linearization()
-  guard sample_format != 3 || table.length() == 0 else {
+  let (linearization_entries, table_offset) = raw.linearization()
+  guard sample_format != 3 || linearization_entries == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
   }
   let lens = raw.lens(
@@ -776,17 +734,15 @@ fn parse_ifds(
   }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
-  if table.length() == 0 &&
+  if linearization_entries == 0 &&
     jxl_bits is Some(depth) &&
     depth != bits &&
     levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
     raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
   }
-  let (jxl_distance, jxl_effort, jxl_decode_speed) = if compression == 52546 {
-    raw.jxl_parameters()
-  } else {
-    (None, None, None)
-  }
+  let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
+    compression,
+  )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
     (0, 0, layout.width, layout.height, n)
@@ -826,15 +782,30 @@ fn parse_ifds(
       })
     }
   }
-  let auxiliary = auxiliary_info(other, orientation)
+  if active.width != width || active.height != height {
+    versions.uses("masked pixels", 0x01010000U)
+  }
+  if cfa.layout >= 6 {
+    versions.uses("CFALayout", 0x01030000U)
+  }
+  if raw.entries.contains(52525) || root.entries.contains(52525) {
+    versions.uses("ProfileGainTableMap", 0x01060000U, required=false)
+  }
+  versions.opcodes(lens.lists)
+  versions.profiles([root] + extra, color_planes)
+  let auxiliary = auxiliary_info(other, orientation, versions~)
+  let compatibility = versions.report(root, raw)
+  // Before 1.1, category 16 in lossless JPEG included extra bits.
+  let legacy = versions.file < 0x01010000U
   let meta = Metadata::{
     make: root.text(271),
     model: if model.is_empty() {
-      root.text(50708)
+      capture.unique_camera_model.unwrap_or("")
     } else {
       model
     },
-    version,
+    version: compatibility.file_version,
+    compatibility,
     width,
     height,
     little_endian: raw.file.le,
@@ -869,7 +840,7 @@ fn parse_ifds(
     tile_width,
     tile_height,
     tile_count,
-    linearization_entries: table.length(),
+    linearization_entries,
     hue_sat_maps: selected.info.hue_sat_maps,
     profile_gain_version: selected.info.profile_gain_version,
     profile_gain_dims: selected.info.profile_gain_dims,
@@ -911,7 +882,7 @@ fn parse_ifds(
     default_crop_origin,
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
-    masked_areas: raw.masked_areas(width, height),
+    masked_areas: raw.masked_areas(width, height, active),
     hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
     sequence: root.image_sequence(),
     capture,
@@ -938,7 +909,7 @@ fn parse_ifds(
     meta.render_geometry(true) is Some(_) else {
     raise Unsupported("scaled crop is empty or exceeds image limits")
   }
-  { meta, layout, legacy, lens, profiles, icc, masks: [], table, }
+  { meta, layout, legacy, lens, profiles, icc, masks: [], table_offset, }
 }
 
 ///|

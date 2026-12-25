@@ -124,8 +124,12 @@ fn Ifd::masked_areas(
   self : Ifd,
   width : Int32,
   height : Int32,
+  active : Rect,
 ) -> Array[Rect] raise DngError {
   guard self.entries.contains(50830) else { return [] }
+  guard self.entries.contains(50829) else {
+    raise Invalid("MaskedAreas requires ActiveArea")
+  }
   let (_, n, _) = self.field(50830, [3, 4])
   guard n % 4 == 0 else { raise Invalid("incomplete MaskedAreas rectangle") }
   guard n <= 4 * 1024 else {
@@ -140,6 +144,12 @@ fn Ifd::masked_areas(
     let right = v[start + 3]
     guard bottom > y && right > x && bottom <= height && right <= width else {
       raise Invalid("empty or out-of-bounds MaskedAreas rectangle")
+    }
+    if x < active.x + active.width &&
+      active.x < right &&
+      y < active.y + active.height &&
+      active.y < bottom {
+      raise Invalid("MaskedAreas overlaps ActiveArea")
     }
     for a in areas {
       if x < a.x + a.width && a.x < right && y < a.y + a.height && a.y < bottom {

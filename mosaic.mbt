@@ -39,11 +39,42 @@ pub fn RawImage::sensor_bounds(
   lens~ : Bool = true,
 ) -> Rect raise DngError {
   let plan = self.lens.select(lens, sensor=true)
+  plan.sensor_bounds(self.meta.active)
+}
+
+///|
+fn OpcodePlan::sensor_bounds(plan : OpcodePlan, active : Rect) -> Rect {
   {
     ..plan.sensor,
-    x: self.meta.active.x + plan.raw.x + plan.sensor.x,
-    y: self.meta.active.y + plan.raw.y + plan.sensor.y,
+    x: active.x + plan.raw.x + plan.sensor.x,
+    y: active.y + plan.raw.y + plan.sensor.y,
   }
+}
+
+///|
+/// Translate a stored CFA site to coordinates in sensor_plane and linearize.
+/// A trimmed site or an early warp has no one-to-one mapping. In particular,
+/// the nearest stored code under a warp need not carry the output CFA color.
+pub fn RawImage::mosaic_site(
+  self : RawImage,
+  x : Int32,
+  y : Int32,
+  lens~ : Bool = true,
+) -> (Int32, Int32)? raise DngError {
+  guard self.meta.bayer != NoCFA else { return None }
+  let plan = self.lens.select(lens, sensor=true)
+  if plan.stored.any(op => op is Deform(_, _)) ||
+    plan.linear.any(op => op is Deform(_, _)) {
+    return None
+  }
+  let area = plan.sensor_bounds(self.meta.active)
+  guard x >= area.x &&
+    x < area.x + area.width &&
+    y >= area.y &&
+    y < area.y + area.height else {
+    return None
+  }
+  Some((x - area.x, y - area.y))
 }
 
 ///|

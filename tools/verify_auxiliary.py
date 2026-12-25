@@ -226,6 +226,9 @@ def verify_preview_gain(cli, src, gray):
 
 def verify_file(cli, src, images):
     meta = json.loads(subprocess.check_output([*cli, "info", src]))
+    report = json.loads(subprocess.check_output([*cli, "check", src]))
+    if report != meta["compatibility"] or report["issues"] or report["minimum_reader"] != "1.4.0.0":
+        raise AssertionError("auxiliary-only features changed the transparency reader floor")
     layers = meta["auxiliary"]
     roles = ["preview", "enhanced", "preview", "reduced_transparency", "reduced_depth",
              "transparency", "depth", "semantic", "semantic"]
@@ -381,6 +384,15 @@ def verify_errors(cli, src):
         with tifffile.TiffFile(src, mode="r+") as tif:
             pages = auxiliary_pages(tif, images)
             pages[key].tags[tag].overwrite(value)
+        if tag in (51182, 262):
+            field = "EnhanceParams" if tag == 51182 else "PhotometricInterpretation"
+            run = subprocess.run([*cli, "check", src], capture_output=True)
+            issues = json.loads(run.stdout)["issues"]
+            if (run.returncode != 1 or [i["field"] for i in issues] != [field]
+                    or f"image {index}" not in issues[0]["message"]):
+                raise AssertionError(f"missing or misplaced {field} diagnostic: {issues}")
+            if output(cli, src, "raw", suffix="raw") != images["raw"].astype("<u2").tobytes():
+                raise AssertionError("a broken optional image changed the sensor samples")
         output(cli, src, "extract", index, suffix="raw", reject=True)
 
 

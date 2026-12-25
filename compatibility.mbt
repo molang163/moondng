@@ -1,0 +1,338 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// A feature that raises the Appendix A reader floor above DNG 1.0.
+#derive(Debug, ToJson)
+pub struct VersionRequirement {
+  feature : String
+  version : String
+}
+
+///|
+/// A declaration or required field that needs attention. Structural errors
+/// which prevent safe decoding still raise DngError before a report exists.
+#derive(Debug, ToJson)
+pub struct CompatibilityIssue {
+  field : String
+  message : String
+}
+
+///|
+/// Reader compatibility inferred from the main image, profiles and auxiliary
+/// directory headers. The minimum is independent of the writer's declaration.
+/// This is a metadata check, not a certification of the file or its pixels.
+#derive(Debug, ToJson)
+pub struct DngCompatibility {
+  file_version : String
+  backward_version : String
+  backward_version_explicit : Bool
+  minimum_reader : String
+  requirements : Array[VersionRequirement]
+  issues : Array[CompatibilityIssue]
+}
+
+///|
+// Pack in significance order, just like the version in an opcode header.
+// Each input component is a BYTE, regardless of the TIFF byte order.
+fn version_code(bytes : Array[Int32]) -> UInt32 {
+  ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]).reinterpret_as_uint()
+}
+
+///|
+fn version_text(v : UInt32) -> String {
+  "\{v >> 24}.\{(v >> 16) & 255U}.\{(v >> 8) & 255U}.\{v & 255U}"
+}
+
+///|
+priv struct VersionCheck {
+  file : UInt32
+  backward : UInt32
+  mut minimum : UInt32
+  requirements : Array[VersionRequirement]
+  issues : Array[CompatibilityIssue]
+}
+
+///|
+// Appendix A distinguishes when a feature was introduced from whether
+// an older reader can ignore it. Never infer a floor from tag presence
+// when a default value, preview or optional operation is exempt.
+fn VersionCheck::uses(
+  self : VersionCheck,
+  feature : String,
+  since : UInt32,
+  required~ : Bool = true,
+) -> Unit {
+  if self.file < since {
+    self.issues.push({
+      field: "DNGVersion",
+      message: "\{feature} calls for DNG \{version_text(since)} or later",
+    })
+  }
+  if required {
+    self.minimum = self.minimum.max(since)
+    self.requirements.push({ feature, version: version_text(since), })
+  }
+}
+
+///|
+fn Ifd::version(
+  self : Ifd,
+  row_factor : Int32,
+  column_factor : Int32,
+  subtiles : Bool,
+  compression : Int32,
+  sample_format : Int32,
+) -> VersionCheck raise DngError {
+  guard self.entries.contains(50706) else {
+    raise Invalid("missing DNGVersion in IFD 0")
+  }
+  let file = version_code(self.ints(50706, 4, types=[1]))
+  let backward = if self.entries.contains(50707) {
+    version_code(self.ints(50707, 4, types=[1]))
+  } else {
+    file & 0xffff0000U
+  }
+  guard file >> 24 == 1U else {
+    raise Unsupported("DNGVersion \{version_text(file)}")
+  }
+  guard backward >> 24 == 1U && backward <= 0x01070100U else {
+    raise Unsupported("DNGBackwardVersion \{version_text(backward)}")
+  }
+  guard backward <= file else {
+    raise Invalid("inconsistent DNGBackwardVersion")
+  }
+  let check : VersionCheck = {
+    file,
+    backward,
+    minimum: 0x01000000U,
+    requirements: [],
+    issues: [],
+  }
+  // pp. 20–21 specify these encodings by file version. Real JPEG XL
+  // cameras sometimes declare a lower backward version than recommended.
+  if file < 0x01040000U && (sample_format == 3 || compression is (8 | 34892)) {
+    raise Invalid(
+      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
+    )
+  }
+  if file < 0x01070000U && compression == 52546 {
+    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
+  }
+  if sample_format == 3 {
+    check.uses("floating-point samples", 0x01040000U)
+  }
+  match compression {
+    8 => check.uses("Deflate", 0x01040000U)
+    34892 => check.uses("lossy JPEG", 0x01040000U)
+    52546 => check.uses("JPEG XL", 0x01070000U)
+    _ => ()
+  }
+  // The storage tags themselves require these minima (pp. 56, 97).
+  if subtiles {
+    guard backward >= 0x01020000U else {
+      raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
+    }
+    check.uses("SubTileBlockSize", 0x01020000U)
+  }
+  if row_factor > 1 {
+    guard backward >= 0x01020000U else {
+      raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
+    }
+    check.uses("RowInterleaveFactor", 0x01020000U)
+  }
+  if column_factor > 1 {
+    guard backward >= 0x01070100U else {
+      raise Invalid(
+        "ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1",
+      )
+    }
+    check.uses("ColumnInterleaveFactor", 0x01070100U)
+  }
+  check
+}
+
+///|
+fn VersionCheck::opcodes(
+  self : VersionCheck,
+  lists : Array[Array[OpcodeInfo]],
+) -> Unit {
+  for i, list in lists {
+    guard !list.is_empty() else { continue }
+    let name = "OpcodeList\{i + 1}"
+    let mut minimum = 0U
+    let mut introduced = 0x01030000U
+    for op in list {
+      let first = if op.id == 14U { 0x01060000U } else { 0x01030000U }
+      introduced = introduced.max(first)
+      // Flag 0, not the current rendering path or the preview flag, decides
+      // whether a reader must understand this opcode (including fallbacks).
+      if (op.flags & 1U) == 0U {
+        minimum = minimum.max(first).max(op.version)
+      }
+    }
+    if minimum > 0U {
+      self.uses(name, minimum)
+    }
+    if introduced > minimum {
+      self.uses("\{name} (optional)", introduced, required=false)
+    }
+  }
+}
+
+///|
+fn VersionCheck::profiles(
+  self : VersionCheck,
+  dirs : Array[Ifd],
+  planes : Int32,
+) -> Unit raise DngError {
+  for i, dir in dirs {
+    if planes > 1 && !dir.entries.contains(50721) {
+      self.issues.push({
+        field: "ColorMatrix1",
+        message: "missing in non-monochrome profile \{i}",
+      })
+    }
+    // A third illuminant can be custom without affecting old readers.
+    for j, tag in [50778, 50779] {
+      if dir.entries.contains(tag) && dir.scalar(tag) == 255 {
+        self.uses("CalibrationIlluminant\{j + 1} (profile \{i})", 0x01060000U)
+      }
+    }
+    if dir.entries.contains(52529) {
+      self.uses(
+        "CalibrationIlluminant3 (profile \{i})",
+        0x01060000U,
+        required=false,
+      )
+    }
+    if dir.entries.contains(52544) {
+      self.uses(
+        "ProfileGainTableMap2 (profile \{i})",
+        0x01070000U,
+        required=false,
+      )
+    }
+  }
+}
+
+///|
+fn VersionCheck::required_ascii(
+  self : VersionCheck,
+  dir : Ifd,
+  tag : Int32,
+  field : String,
+  location : String,
+) -> Unit raise DngError {
+  if !dir.nonempty(tag) || dir.text(tag).trim().is_empty() {
+    self.issues.push({ field, message: "missing or empty in \{location}", })
+    return
+  }
+  let (kind, n, pos) = dir.field(tag, [1, 2])
+  let value = dir.file.data[pos:pos + n]
+  if kind != 2 || value[n - 1] != 0 || value.iter().any(b => b >= 128) {
+    self.issues.push({
+      field,
+      message: "expected NUL-terminated ASCII in \{location}",
+    })
+  }
+}
+
+///|
+fn VersionCheck::image(
+  self : VersionCheck,
+  dir : Ifd,
+  image : AuxiliaryInfo,
+) -> Unit raise DngError {
+  let label = "image \{image.index}"
+  if image.preview is Some(p) &&
+    p.color_space != preview_default_space(image.photometric) {
+    self.uses("PreviewColorSpace (\{label})", 0x01020000U)
+  }
+  fn check_photo(expected : Int32) -> Unit {
+    if image.photometric != expected {
+      self.issues.push({
+        field: "PhotometricInterpretation",
+        message: "expected \{expected} in \{label}",
+      })
+    }
+  }
+  match image.role {
+    Transparency | ReducedTransparency => {
+      self.uses(
+        "transparency (\{label})",
+        0x01040000U,
+        required=image.role == Transparency,
+      )
+      check_photo(4)
+    }
+    Depth | ReducedDepth => {
+      self.uses("depth (\{label})", 0x01050000U, required=false)
+      check_photo(51177)
+    }
+    Enhanced => {
+      self.uses("enhanced RAW (\{label})", 0x01050000U, required=false)
+      check_photo(34892)
+      self.required_ascii(dir, 51182, "EnhanceParams", label)
+    }
+    Semantic => {
+      self.uses("semantic mask (\{label})", 0x01060000U, required=false)
+      check_photo(52527)
+      self.required_ascii(dir, 52526, "SemanticName", label)
+    }
+    Alternative =>
+      self.uses("alternate preview (\{label})", 0x01020000U, required=false)
+    Preview => ()
+  }
+  // Older readers may skip these IFDs. Their encodings must still be
+  // legal for the version of the file, just as on the extraction path.
+  if image.compression == 52546 {
+    self.uses("JPEG XL (\{label})", 0x01070000U, required=false)
+  } else if image.sample_format == 3 || image.compression is (8 | 34892) {
+    self.uses(
+      "floating point, Deflate or lossy JPEG (\{label})",
+      0x01040000U,
+      required=false,
+    )
+  }
+}
+
+///|
+fn VersionCheck::report(
+  self : VersionCheck,
+  root : Ifd,
+  raw : Ifd,
+) -> DngCompatibility raise DngError {
+  let dir = if root.entries.contains(274) { root } else { raw }
+  if dir.entries.get(274) is Some(at) {
+    if dir.file.short(at + 2) != 3 {
+      self.issues.push({ field: "Orientation", message: "expected SHORT", })
+    }
+  } else {
+    self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
+  }
+  self.required_ascii(root, 50708, "UniqueCameraModel", "IFD 0")
+  // MaskedAreas can help refine an estimate, but cannot replace it (p. 44).
+  if raw.entries.contains(50830) &&
+    ![50714, 50715, 50716].any(tag => raw.entries.contains(tag)) {
+    self.issues.push({
+      field: "BlackLevel",
+      message: "MaskedAreas without a stored black level estimate, assuming zero",
+    })
+  }
+  if self.backward < self.minimum {
+    self.issues.push({
+      field: "DNGBackwardVersion",
+      message: "declared minimum \{version_text(self.backward)} is below \{version_text(self.minimum)}",
+    })
+  }
+  {
+    file_version: version_text(self.file),
+    backward_version: version_text(self.backward),
+    backward_version_explicit: root.entries.contains(50707),
+    minimum_reader: version_text(self.minimum),
+    requirements: self.requirements,
+    issues: self.issues,
+  }
+}

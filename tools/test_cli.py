@@ -17,7 +17,8 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
-            compression=1, bits=16, sample_format=1, predictor=1, profiles=False):
+            compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
+            camera=False, backward=None):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -32,6 +33,10 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
+    if camera:
+        entries.append((50708, 2, 4, int.from_bytes(b"Cam\0", "little")))
+    if backward is not None:
+        entries.append((50707, 1, 4, int.from_bytes(bytes(backward), "little")))
     if predictor != 1:
         entries.append((317, 3, 1, predictor))
     if sample_format != 1:
@@ -72,6 +77,29 @@ class CliTest(unittest.TestCase):
         if status:
             self.assertIn(b"moondng:", result.stderr)
         return result.stdout
+
+    def test_check_distinguishes_diagnostics_from_decode_errors(self):
+        # The ramp has no UniqueCameraModel. info can still describe it.
+        report = json.loads(self.cli("check", self.source, status=1))
+        self.assertEqual([i["field"] for i in report["issues"]], ["UniqueCameraModel"])
+        self.assertEqual(report, json.loads(self.cli("info", self.source))["compatibility"])
+        samples = pack("<12I", *range(12))
+        compressed = fixture(camera=True, bits=32, compression=8, samples=zlib.compress(samples),
+                             backward=(1, 1, 0, 0))
+        self.source.write_bytes(compressed)
+        report = json.loads(self.cli("check", self.source, status=1))
+        self.assertEqual([i["field"] for i in report["issues"]], ["DNGBackwardVersion"])
+        self.assertEqual(report["minimum_reader"], "1.4.0.0")
+        self.cli("raw", self.source, "out.raw")
+        self.assertEqual((self.folder / "out.raw").read_bytes(), samples)
+        self.assertEqual(self.source.read_bytes(), compressed)
+        self.source.write_bytes(fixture(camera=True, backward=(1, 5, 0, 0)))
+        self.assertEqual(self.cli("check", self.source, status=1), b"")
+        self.source.write_bytes(fixture(camera=True))
+        report = json.loads(self.cli("check", self.source))
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["minimum_reader"], "1.0.0.0")
+        self.assertFalse(report["backward_version_explicit"])
 
     def test_info_raw_and_no_overwrite(self):
         meta = json.loads(self.cli("info", self.source))

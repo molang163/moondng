@@ -6,7 +6,7 @@
 
 **用纯 MoonBit 读取和显影 DNG，支持 Bayer、X-Trans、单色和多通道 LinearRaw。** 库、命令行和离线暗房共用同一套解码和双精度显影算法。可以查看相机标定、导出未裁剪的原始采样，或生成 8/16 位 PNG、PPM。运行时无需外部解码器。
 
-**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)、[JPEG XL 主图](docs/verification.md#jpeg-xl-主图)、[8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)、[内嵌相机配置](docs/camera-profiles.md)、[附加图像](docs/auxiliary-images.md)和[元数据与原件恢复](docs/metadata.md)。Mooncakes 上的 0.3.0 仍对应前三阶段。
+**`main` 已支持，尚未发布** · 从源码构建可使用[新增传感器支持](docs/verification.md#单色与非拜耳阵列)、[高位深整数、浮点、Deflate 和 BigTIFF](docs/verification.md#浮点与分块存储)、[JPEG XL 主图](docs/verification.md#jpeg-xl-主图)、[8 位有损 JPEG 的 LinearRaw 原片](docs/verification.md#有损-jpeg-主图)、[内嵌相机配置](docs/camera-profiles.md)、[附加图像](docs/auxiliary-images.md)和[元数据、原件恢复与兼容性检查](docs/metadata.md)。Mooncakes 上的 0.3.0 仍对应前三阶段。
 
 ![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
 
@@ -33,6 +33,7 @@ python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
 photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
+"$cli" check "$photo"
 "$cli" extract "$photo" preview _build/preview.png
 "$cli" raw "$photo" _build/sensor.raw
 "$cli" develop "$photo" _build/photo.png --algorithm malvar
@@ -74,6 +75,8 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 - 在成片页切换相机配置，可开启相机风格、色调曲线和局部颜色表。原片带可用 ICC 时，可以单独选拍摄时或当前 ICC。配置切换支持撤销、对比和全尺寸 PNG 导出。
 
 ## 命令行和库
+
+`check` 输出[读取兼容性报告](docs/metadata.md#compatibility--读取兼容性)，有问题时返回 1。暗房里可展开**原片信息 → 读取兼容性**，MoonBit 中可读 `@dng.inspect_dng(data).compatibility`。例如相机标识缺失时会给出提示，仍可导出原始采样。核对内嵌摘要请用 `verify`。
 
 `info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、相机配置、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 
@@ -128,11 +131,11 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 }
 ```
 
-`inspect_dng` 校验布局和首个扫描头，无需分配整幅采样数组。`decode` 解码完整主图。主分支用 `raw.value_at(x, y, plane=0)` 按未裁剪坐标读取，越界返回 `None`。`raw.data[i]` 返回 `Double`，底层 `SampleData` 有 `U16`、`U32`、`F32` 三种存法。0.3.0 的 `raw.samples` 和 `raw.sample_at` 仍可读取 `U16`。对于更宽的整数和浮点，旧接口分别返回空数组和 `None`，避免截断。`linearize` 只用于 Bayer 有效区马赛克。任意 CFA 均可用 `raw.sensor_plane(sample=0)`。以有效区左上角为原点，`meta.color_at(x, y)` 查询滤色片，`meta.black_at(x, y, sample=0)` 查询黑电平。用 `meta.display_size(best_quality=true)` 获取 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
+`inspect_dng` 校验布局和首个扫描头，无需分配整幅采样数组。`decode` 解码完整主图。主分支用 `raw.value_at(x, y, plane=0)` 按未裁剪坐标读取，越界返回 `None`。`raw.data[i]` 返回 `Double`，底层 `SampleData` 有 `U16`、`U32`、`F32` 三种存法。0.3.0 的 `raw.samples` 和 `raw.sample_at` 仍可读取 `U16`。对于更宽的整数和浮点，旧接口分别返回空数组和 `None`，避免截断。`linearize` 只用于 Bayer 有效区马赛克。任意 CFA 均可用 `raw.sensor_plane(sample=0)`。`meta.black_at(x, y, sample=0)` 以有效区左上角为原点查询黑电平。查询滤色片前，先用 `raw.mosaic_site(x, y)` 把存储坐标换成去马赛克前裁边后的坐标，再传给 `meta.color_at`。点已被裁掉或早期畸变校正使位置无法一一对应时，前者返回 `None`。用 `meta.display_size(best_quality=true)` 获取 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 返回白平衡增益、颜色矩阵和插值权重。`develop(preview_edge=900)` 还可保留交互预览。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
 
 ## 支持边界
 
-**最终目标是完整兼容 [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html)。** 已发布的 0.3.0 包含第一至第三阶段的能力，尚不能解码有损 JPEG 或 JPEG XL 主图。[标准覆盖表](docs/dng-coverage.md)按章节、标签和校正指令列出了当前能力和后续计划。
+**最终目标是完整兼容 [Adobe DNG 1.7.1.0](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html)。** 已发布的 0.3.0 包含第一至第三阶段的能力，尚不能解码有损 JPEG 或 JPEG XL 主图。[标准覆盖表](docs/dng-coverage.md)逐项说明源码如何处理标签、校正指令和兼容性规则。部分组合只有合成测试。[JPEG XL 限制](docs/jpeg-xl-limits.md)中列出了一种可能漏报的截断码流。
 
 | 阶段 | 状态 | 范围 |
 | --- | --- | --- |
@@ -140,7 +143,7 @@ pub fn to_png(data : Bytes) -> Bytes raise @dng.DngError {
 | 第二阶段 | 已完成 · [0.2.0](https://github.com/molang163/moondng/pull/12)（未单独发布到 Mooncakes） | 8–16 位未压缩和无损 JPEG 压缩的 Bayer 原片，支持分块存储 |
 | 第三阶段 | 已完成 · [0.3.0](https://mooncakes.io/docs/molang163/moondng@0.3.0) | 三通道交错的整数 LinearRaw，每个像素都存有红、绿、蓝三个采样值 |
 | 第四阶段 | `main` 已支持，尚未发布 | 有损 JPEG（`34892`）、无损和有损 JPEG XL（`52546`）、行列交错存储 |
-| 第五阶段 | 开发中 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)、[相机配置](https://github.com/molang163/moondng/issues/37)、[附加图像](https://github.com/molang163/moondng/issues/39)、[元数据](https://github.com/molang163/moondng/issues/41)，后续核对版本和必填标签。 |
+| 第五阶段 | `main` 已支持，尚未发布 | [数据类型与存储](https://github.com/molang163/moondng/issues/31)、[传感器类型](https://github.com/molang163/moondng/issues/33)、[校正指令](https://github.com/molang163/moondng/issues/35)、[相机配置](https://github.com/molang163/moondng/issues/37)、[附加图像](https://github.com/molang163/moondng/issues/39)、[元数据](https://github.com/molang163/moondng/issues/41)、[版本与必填标签检查](https://github.com/molang163/moondng/issues/43)。 |
 
 CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内。
 
@@ -184,6 +187,8 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 6 份 CC0 [HDRMerge 文件](docs/verification.md#浮点与分块存储)共有 **140,304,000 个浮点采样**，还原成 32 位浮点后与 LibRaw 0.22.3、tifffile/imagecodecs 逐位相同。它们是同一场景的六种存法。8.6 GB 稀疏 BigTIFF、分平面、半精度 JPEG XL 均使用重封装或合成文件验证。
 
 在 91 份公开文件里核对了 [118 张附图](docs/verification.md#附加图像)。114 张的解码值与参考工具逐值相同，4 张 JPEG XL 附图最大差 1 个码值。深度图和透明度的测试用的是合成文件。
+
+[读取兼容性核对](docs/verification.md#读取兼容性)覆盖同一批 91 份文件。89 份可读取主图头，其中 9 份共发现 10 条提示。另 2 份按预期报错。
 
 ## 许可
 

@@ -53,6 +53,9 @@ def check_info(info, pages, *, allow_empty):
             expected["semantic_name"] = page.tags.valueof(52526)
         if page.subfiletype == 16:
             expected["enhance_params"] = page.tags.valueof(51182)
+        if page.compression == 52546:
+            for key, tag in (("jxl_distance", 52553), ("jxl_effort", 52554), ("jxl_decode_speed", 52555)):
+                expected[key] = page.tags.valueof(tag)
         for name, value in expected.items():
             if item.get(name) != value:
                 raise ValueError(f"layer {i} {name}: expected {value}, got {item.get(name)}")

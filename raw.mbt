@@ -18,7 +18,7 @@ pub struct RawImage {
   priv profiles : Array[CameraProfile]
   priv icc : EmbeddedIcc
   priv masks : Array[SemanticMask]
-  priv table : FixedArray[UInt16]
+  priv table : Samples
 }
 
 ///|
@@ -132,6 +132,11 @@ fn Parsed::decode_image(
 ) -> RawImage raise DngError {
   let rgb_overrange = Ref(0)
   let pixels = parsed.unpack(data, rgb_overrange)
+  let table = make_samples(parsed.meta.linearization_entries)
+  let file = Tiff::{ data, le: parsed.meta.little_endian, }
+  for i in 0..<table.length() {
+    table[i] = file.short(parsed.table_offset + 2 * i).to_uint16()
+  }
   {
     meta: parsed.meta,
     data: pixels,
@@ -144,7 +149,7 @@ fn Parsed::decode_image(
     profiles: parsed.profiles,
     icc: parsed.icc,
     masks: parsed.masks,
-    table: parsed.table,
+    table,
   }
 }
 

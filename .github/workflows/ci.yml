@@ -67,7 +67,7 @@ jobs:
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
-      - name: Check Exif, original files, image digests and user crops
+      - name: Check reader compatibility, Exif, original files, image digests and user crops
         run: |
           cache=~/.cache/moondng
           out="$RUNNER_TEMP/metadata"
@@ -192,7 +192,8 @@ jobs:
       - name: Compare all three opcode lists with NumPy and check four backends
         run: |
           out=$(mktemp -d)
-          python3 tools/verify_opcodes.py --cli "$CLI" --output "$out"
+          python3 tools/verify_opcodes.py --cli "$CLI" --output "$out" \
+            --probe _build/native/release/build/examples/probe/probe.exe
           python3 tools/verify_warp.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --advanced "$out"/*.dng
       - name: Compare camera profiles, tone curves, semantic masks and embedded ICC
@@ -274,6 +275,7 @@ jobs:
           cache=~/.cache/moondng-jxl
           out=$(mktemp -d)
           python3 tools/verify_jxl.py --cache "$cache" --fetch-only --sample 7023 --sample sam24-14
+          python3 tools/verify_metadata.py --cache "$cache" --cli "$CLI" --sample 7023 --sample sam24-14 --sample sam24-16
           python3 -u tools/verify_auxiliary_photos.py --cache "$cache" --cli "$CLI" --sample 7023 --sample sam24-14
           python3 tools/verify_jxl_previews.py --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --auxiliary "$out"/*.dng

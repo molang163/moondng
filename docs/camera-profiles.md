@@ -55,11 +55,11 @@ pub fn render_profile(data : Bytes, index : Int32) -> Bytes raise @dng.DngError 
 
 - `--icc as-shot` and `--icc current` select the input transform stored by the camera or an editor. The optional pre-matrix acts on camera samples in file order. The transform produces D50 XYZ or Lab, then linear sRGB. This replaces camera white balance, baseline exposure, local profile gain and look. Use the final stage without a named profile, white balance override, single illuminant or highlight recovery. User exposure remains available.
 - Supported ICC v2/v4 inputs include gray TRC, RGB matrix/TRCs and A2B0 via mft1, mft2 or mAB. A floating-point-only D2B0 transform is unsupported. `info.icc_warnings` reports unsupported variants. Explicit selection fails for those profiles. Invalid offsets, truncation or inconsistent channel counts are errors.
-- Up to 64 profiles, 128 MiB of combined table and ICC payload, one million HSV entries per table, 65,536 curve knots and 4,194,304 gains. Decoding checks the semantic masks referenced by any profile, even with the look disabled. `info` does not decompress mask pixels. Standalone mask export is separate work.
+- Up to 64 profiles, 128 MiB of combined table and ICC payload, one million HSV entries per table, 65,536 curve knots and 4,194,304 gains. Decoding checks the semantic masks referenced by any profile, even with the look disabled. `info` does not decompress mask pixels. Use [extract](auxiliary-images.md) to export a standalone or aligned mask.
 - `default_black_render` is a rendering hint. moondng reports it and applies no extra automatic flare subtraction. The sensor's black level is still subtracted. Group name, copyright, embedding policy and maximum output hint are metadata. The library does not redistribute profiles separately.
 
 使用 `--icc as-shot` 或 `--icc current` 时，按文件通道顺序应用对应的前置矩阵和 ICC，再从 D50 XYZ 或 Lab 转到线性 sRGB。它接管相机白平衡、基准曝光、局部增益和风格。只用于成片阶段，不能同时指定相机配置、手调白平衡、单光源或高光修复，仍可调整曝光。支持 ICC v2/v4 的灰度、RGB 矩阵加曲线、三种 A2B0 查表路径。仅有浮点 D2B0 的配置会给出警告，强行选择时会报错。非法偏移、截断和通道数量冲突直接报错。
 
-最多 64 套配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。独立导出蒙版留在附加图像阶段。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
+最多 64 套配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。用 [extract](auxiliary-images.md) 可导出独立蒙版或对齐后的蒙版。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
 
 [Run the checks · 复现](../tools/README.md#camera-profiles-on-main) · [Measured results · 实测](verification.md#相机配置与颜色) · [Sources · 来源](sources.md)

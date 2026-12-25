@@ -10,6 +10,7 @@ Build from [main](../README.md#try-a-real-dng). The following example uses the C
 cli=_build/native/release/build/cmd/moondng/moondng.exe
 photo=~/.cache/moondng/2649.dng
 "$cli" info "$photo"
+"$cli" check "$photo"
 "$cli" tags "$photo"
 "$cli" tag "$photo" ifd0 700 _build/canon.xmp
 "$cli" verify "$photo"
@@ -20,6 +21,26 @@ Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The o
 这份样片的感光度是 ISO 100，曝光时间是 1/53 秒，XMP 共 6,303 字节，有一项摘要可校验。离线暗房在**原片信息**中提供附件提取和校验。切到预览图或蒙版后，校验对象仍是整份文件中的原片。浏览器把内嵌原件保存为以 `-original.raw` 结尾的文件，不执行文件标签里的路径。
 
 **Privacy · 隐私**　Review JSON and extracted files before sharing them. They may contain GPS coordinates, serial numbers, authorship or a complete source photograph. The page works locally and omits location and serial numbers from its display. 分享前请检查 JSON 和附件。它们可能含有地点、序列号、署名或完整的原始照片。网页在本机处理，界面不展示坐标和序列号。
+
+## Compatibility · 读取兼容性
+
+`moondng check FILE` compares the version declarations with the features the file uses. For #2649 it reports a DNG 1.3 file, a declared minimum reader of 1.1 and a calculated floor of 1.0. A conservative declaration is fine. For #4264 the file declares 1.4 but carries a semantic mask and a profile gain table introduced in 1.6. Both are optional, so the report flags the file version twice while leaving the reader floor unchanged.
+
+`moondng check FILE` 比较文件声明与实际使用的功能。#2649 自报 DNG 1.3，要求读取器至少支持 1.1。按主图所用功能推算，最低需要 1.0。相机把要求写高一点没问题。#4264 自报 1.4，却包含 1.6 才引入的语义蒙版和局部增益表。两项都可选，因此报告有两条版本提示，主图的最低要求仍为 1.0。
+
+| Result / 结果 | CLI / 命令行 |
+| --- | --- |
+| No findings in the checked headers · 已检查的字段未发现问题 | Exit 0, JSON with empty `issues` · 返回 0，JSON 中问题列表为空 |
+| Readable main image header with discrepancies · 能读取主图头，但有提示 | Exit 1, JSON plus a diagnostic on stderr · 返回 1，输出 JSON，错误流给出提示 |
+| Invalid or unsupported structure · 结构损坏或不支持 | Exit 1, diagnostic on stderr without a report · 返回 1，错误流给出原因，无 JSON |
+
+Read the same report from `info` under `compatibility`, from `@dng.inspect_dng(bytes).compatibility` or in the darkroom under **原片信息 → 读取兼容性**. `file_version` identifies the declared format. `backward_version` is the declared minimum, or the first two version bytes followed by zeros if `backward_version_explicit` is false. The largest value in `requirements` gives `minimum_reader`, starting at 1.0.0.0. See [Appendix A](dng-coverage.md#appendix-a--backward-compatibility--向后兼容) for the 20 rules and [verification](verification.md#读取兼容性) for the real files.
+
+`info` 的 `compatibility`、库的 `@dng.inspect_dng(bytes).compatibility` 和暗房的**原片信息 → 读取兼容性**使用相同的结果。`file_version` 是文件版本，`backward_version` 是声明的最低读取版本。若 `backward_version_explicit` 为假，后者按文件版本前两位补两个零。`minimum_reader` 从 1.0.0.0 起算，取 `requirements` 中各项要求的最大值。参见[附录 A 的 20 条规则](dng-coverage.md#appendix-a--backward-compatibility--向后兼容)和[实拍核对](verification.md#读取兼容性)。
+
+`issues` identifies version conflicts and missing or malformed fields. Checks cover orientation, the camera identifier, multichannel color matrices, stored black estimates with masked areas, auxiliary photometric types, enhancement descriptions and semantic names. Structural requirements for layouts, CFA tags and transforms are enforced while reading. The check does not decode every image or certify the entire file. Use `raw` to test the main samples, `extract` to read a particular layer and [`verify`](#originals-and-checks--原件和摘要) to compare stored digests.
+
+`issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。这一步只查文件头和相关元数据，不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 核对文件内的摘要。
 
 ## Fields · 字段
 

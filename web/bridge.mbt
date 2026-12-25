@@ -518,14 +518,6 @@ pub fn probe(
     is Some((sx, sy)) else {
     return error_message("outside the image")
   }
-  let area = if optics == f.lens {
-    f.sensor
-  } else {
-    raw.sensor_bounds(lens=optics) catch {
-      e => return error_message(Show::to_string(e))
-    }
-  }
-  let channel = meta.color_at(sx - area.x, sy - area.y).unwrap_or(-1)
   let i = (sy * meta.width + sx) * meta.samples_per_pixel
   let codes = raw.data
   let site : Json = if meta.color_planes == 1 {
@@ -537,6 +529,13 @@ pub fn probe(
     let c = if sample < 0 { f.sample } else { sample }
     guard c < meta.samples_per_pixel else {
       return error_message("invalid CFA sample index")
+    }
+    let pos = raw.mosaic_site(sx, sy, lens=optics) catch {
+      e => return error_message(Show::to_string(e))
+    }
+    let channel = match pos {
+      Some((mx, my)) => meta.color_at(mx, my).unwrap_or(-1)
+      None => -1
     }
     { "x": sx, "y": sy, "channel": channel, "sample": c, "value": codes[i + c] }
   }

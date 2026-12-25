@@ -72,6 +72,9 @@ pub struct AuxiliaryInfo {
   bits : Int32
   sample_format : Int32
   compression : Int32
+  jxl_distance : Double?
+  jxl_effort : Int32?
+  jxl_decode_speed : Int32?
   photometric : Int32
   orientation : Int32
   preview : PreviewInfo?
@@ -178,6 +181,12 @@ pub struct ColorTransform {
   triple : Bool
 }
 
+#derive(@debug.Debug, @json.ToJson)
+pub struct CompatibilityIssue {
+  field : String
+  message : String
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Demosaicer {
   Bilinear
@@ -208,6 +217,16 @@ pub struct DigestCheck {
 pub struct DistributionSample {
   position : Double
   values : Array[Double]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct DngCompatibility {
+  file_version : String
+  backward_version : String
+  backward_version_explicit : Bool
+  minimum_reader : String
+  requirements : Array[VersionRequirement]
+  issues : Array[CompatibilityIssue]
 }
 
 pub struct EditPreview {
@@ -327,6 +346,7 @@ pub struct Metadata {
   make : String
   model : String
   version : String
+  compatibility : DngCompatibility
   width : Int32
   height : Int32
   little_endian : Bool
@@ -499,6 +519,7 @@ pub struct RawImage {
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
 pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, orientation? : Int32, sample? : Int32, best_quality? : Bool) -> FloatImage raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
+pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
@@ -569,6 +590,12 @@ pub(all) enum Tone {
   Natural
   Clip
   Linear
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub struct VersionRequirement {
+  feature : String
+  version : String
 }
 
 // Type aliases

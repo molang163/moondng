@@ -17,7 +17,8 @@ pub fn Bayer::is_bayer(self : Bayer) -> Bool {
 }
 
 ///|
-/// Physical filter color code at an ActiveArea-relative site. The codes
+/// Filter color at a mosaic site, relative to the origin after list 2.
+/// Use RawImage::mosaic_site to translate stored coordinates. The codes
 /// 0..6 mean red, green, blue, cyan, magenta, yellow and white respectively.
 pub fn Metadata::color_at(self : Metadata, x : Int32, y : Int32) -> Int32? {
   guard self.bayer != NoCFA &&

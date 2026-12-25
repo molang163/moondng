@@ -104,6 +104,7 @@ pub struct Metadata {
   make : String
   model : String
   version : String
+  compatibility : DngCompatibility
   width : Int32
   height : Int32
   little_endian : Bool
@@ -263,5 +264,5 @@ priv struct Parsed {
   profiles : Array[CameraProfile]
   icc : EmbeddedIcc
   masks : Array[SemanticMask]
-  table : FixedArray[UInt16]
+  table_offset : Int32
 }
