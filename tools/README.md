@@ -91,6 +91,7 @@ samples=(--cache "$cache" --sample 3229 --sample 2915 --sample 3215 --sample 128
 "$py" tools/verify_raw.py "${samples[@]}" --fetch-only
 "$py" tools/verify_raw.py "${samples[@]}" --cli "$cli"
 "$py" tools/verify_metadata.py "${samples[@]}" --cli "$cli"
+"$py" tools/verify_monochrome.py --scanners --cache "$cache" --cli "$cli"
 node --max-old-space-size=6144 tools/verify_backends.mjs --metadata "$cache"/{3215,4272,3214,2155,6757,2055,3974}.dng
 for file in "$cache"/{6757,3229,2915,3215,1287,3045,4272,3214,2155,2055,3974}.dng; do
   node --max-old-space-size=6144 tools/verify_backends.mjs "$file" || exit 1

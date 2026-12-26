@@ -75,6 +75,7 @@ jobs:
           python3 tools/verify_raw.py "${samples[@]}" --fetch-only
           python3 tools/verify_raw.py "${samples[@]}" --cli "$CLI"
           python3 tools/verify_metadata.py "${samples[@]}" --cli "$CLI"
+          python3 tools/verify_monochrome.py --scanners --cache ~/.cache/moondng --cli "$CLI"
       - name: Check reader compatibility, Exif, original files, image digests and user crops
         run: |
           cache=~/.cache/moondng
