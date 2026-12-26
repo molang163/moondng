@@ -260,10 +260,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/reference"
           "$RUNNER_TEMP/reference/bin/python" -m pip install numpy Pillow tifffile imagecodecs
           echo "$RUNNER_TEMP/reference/bin" >> "$GITHUB_PATH"
-      - name: Check the MoonBit decoder version and build all targets
-        run: |
-          moon tree | grep -F 'suica/jxl@0.1.1'
-          moon build --release --target all
+      - name: Build all targets including the vendored JPEG XL decoder
+        run: moon build --release --target all
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng-jxl

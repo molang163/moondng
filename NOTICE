@@ -33,6 +33,8 @@ suica/jxl 0.1.1 (jxl.mbt) and jxl-oxide 0.12.6
 https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241
 https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4
 
+The modified MoonBit decoder is in internal/jxl. See internal/jxl/README.md
+for its source archive, local changes and tests.
 Both projects offer MIT or Apache-2.0. The MIT option is used here.
 The following sections also cover components ported into the decoder.
 

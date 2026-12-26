@@ -595,9 +595,7 @@ fn jxl_modular_half(
   }
   // The restoration primitives operate on triplets, including for grey.
   if planes == 1 {
-    fb.clone_gray() catch {
-      e => raise jxl_error(e)
-    }
+    fb.clone_gray()
   }
   let scratch : FixedArray[@grid.Grid[Float]] = [alloc(), alloc(), alloc()]
   if filters.gab is Enabled(weights) {
