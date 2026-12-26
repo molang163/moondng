@@ -491,3 +491,18 @@ test "JPEG XL code packing distinguishes nonfinite values from finite clipping" 
     assert_eq(jxl_code(v, scale), expected)
   }
 }
+
+///|
+test "JPEG XL integer rounding on both sides of half codes" {
+  for depth in 8..<=16 {
+    let n = (1 << depth) - 1
+    let scale = n.to_double()
+    for i in [0, 1, n / 2 - 1, n / 2, n / 2 + 1, n - 2, n - 1] {
+      let halfway = Float::from_double((i.to_double() + 0.5) / scale).reinterpret_as_int()
+      for d in -1..<=1 {
+        let v = Float::reinterpret_from_int(halfway + d)
+        assert_eq(jxl_code(v, scale), (v.to_double() * scale + 0.5).to_int())
+      }
+    }
+  }
+}

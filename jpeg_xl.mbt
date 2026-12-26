@@ -287,25 +287,10 @@ fn jxl_xyb(
 }
 
 ///|
-#valtype
-priv struct JxlLinear(Float, Float, Float)
-
-///|
-#inline
-fn jxl_linear(
-  bias : @color.XybBias,
-  matrix : FixedArray[Float],
-  x : Float,
-  y : Float,
-  b : Float,
-) -> JxlLinear {
-  let @color.MixedLms(l, m, s) = bias.mixed_lms(x, y, b)
-  JxlLinear(
-    matrix[0] * l + matrix[1] * m + matrix[2] * s,
-    matrix[3] * l + matrix[4] * m + matrix[5] * s,
-    matrix[6] * l + matrix[7] * m + matrix[8] * s,
-  )
-}
+// The same truncating instruction as Double::to_int in core. This call
+// follows a [0, 1) check and a scale of at most 65535. No NaN, infinity
+// or out-of-range value reaches it.
+fn jxl_truncate_code(v : Double) -> Int32 = "%f64_to_i32"
 
 ///|
 // Keep double precision here. Multiplying by the scale in binary32 can
@@ -315,8 +300,16 @@ fn jxl_linear(
 #inline
 fn jxl_code(v : Float, scale : Double) -> Int32 {
   if v.reinterpret_as_uint() < 0x3f800000U {
-    (v.to_double() * scale + 0.5).to_int()
-  } else if !v.is_finite() {
+    jxl_truncate_code(v.to_double() * scale + 0.5)
+  } else {
+    jxl_clipped_code(v, scale)
+  }
+}
+
+///|
+#inline(never)
+fn jxl_clipped_code(v : Float, scale : Double) -> Int32 {
+  if !v.is_finite() {
     -1
   } else if v <= 0.0 {
     0
@@ -570,18 +563,25 @@ fn decode_jxl_into(
       let x = buf[0]
       let y = buf[1]
       let b = buf[2]
-      // Linear RGB needs no further curve. Write its three interleaved
-      // codes together, without storing or rereading the six intermediate planes.
-      if enc.tf == Linear && planes == 3 && output is Integer(out, limit) {
-        let scale = max_code.to_double()
-        for i in 0..<count {
-          let JxlLinear(red, green, blue) = jxl_linear(
-            bias,
-            matrix,
-            x[i],
-            y[i],
-            b[i],
-          )
+      // Keep the matrix in locals across the whole block. Linear RGB needs
+      // no transfer curve, so write its three codes directly to the DNG.
+      let rl = matrix[0]
+      let rm = matrix[1]
+      let rs = matrix[2]
+      let gl = matrix[3]
+      let gm = matrix[4]
+      let gs = matrix[5]
+      let bl = matrix[6]
+      let bm = matrix[7]
+      let bs = matrix[8]
+      let pack = enc.tf == Linear && planes == 3 && output is Integer(_, _)
+      let scale = max_code.to_double()
+      for i in 0..<count {
+        let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+        let red = rl * l + rm * m + rs * s
+        let green = gl * l + gm * m + gs * s
+        let blue = bl * l + bm * m + bs * s
+        if pack && output is Integer(out, limit) {
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
@@ -597,21 +597,15 @@ fn decode_jxl_into(
           out[j] = r.to_uint16()
           out[j + 1] = g.to_uint16()
           out[j + 2] = blue_code.to_uint16()
+        } else {
+          x[i] = red
+          y[i] = green
+          b[i] = blue
         }
+      }
+      if pack {
         pos += count
         continue
-      }
-      for i in 0..<count {
-        let JxlLinear(red, green, blue) = jxl_linear(
-          bias,
-          matrix,
-          x[i],
-          y[i],
-          b[i],
-        )
-        x[i] = red
-        y[i] = green
-        b[i] = blue
       }
       jxl_transfer(
         buf,
