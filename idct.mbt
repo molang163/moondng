@@ -3,6 +3,20 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+// The spacing of Double values near 1.5 * 2^52 is exactly one.
+// Adding the offset rounds to an integer, subtracting it is exact.
+// JPEG rounds ties towards +infinity. Nudge the integer numerator by
+// 1/4 before scaling: a tie moves up, no other input crosses a tie.
+// Even signed 16-bit coefficients times 255 give |pass 1| < 2^28
+// (61214 * 32768 * 255 / 2048). Pass 2 is smaller, so two extra
+// fractional bits and both binary scales are represented exactly.
+#inline
+fn idct_descale(x : Double, inv : Double) -> Double {
+  let offset = 6755399441055744.0
+  x * inv + offset - offset
+}
+
+///|
 // Two separable 8-point inverse transforms, T.81 A.3.3. Write transposed
 // so the second pass can read columns again. Integer products and sums
 // are exact in Double on all backends, including JS. With 8-bit
@@ -15,7 +29,7 @@ fn idct_pass(
 ) -> Unit {
   // The first pass keeps two fractional bits. The second also divides
   // by 8 for the normalization of the two cosine transforms.
-  let scale = if last { 262144.0 } else { 2048.0 }
+  let inv = if last { 1.0 / 262144.0 } else { 1.0 / 2048.0 }
   for i in 0..<8 {
     let j = i * 8
     let x0 = src[i]
@@ -33,7 +47,11 @@ fn idct_pass(
       x5 == 0.0 &&
       x6 == 0.0 &&
       x7 == 0.0 {
-      let value = (x0 * 8192.0 / scale + 0.5).floor()
+      let value = if last {
+        idct_descale(x0 * 8192.0 + 0.25, inv)
+      } else {
+        x0 * 4.0
+      }
       for k in j..<(j + 8) {
         dst[k] = value
       }
@@ -41,8 +59,8 @@ fn idct_pass(
     }
     // c(k) = sqrt(2) cos(k pi / 16). Round each factor to 13
     // fractional bits before combining it, not each matrix entry.
-    let sum = (x0 + x4) * 8192.0 + scale * 0.5
-    let diff = (x0 - x4) * 8192.0 + scale * 0.5
+    let sum = (x0 + x4) * 8192.0 + 0.25
+    let diff = (x0 - x4) * 8192.0 + 0.25
     let rotation = 4433.0 * (x2 + x6)
     let u = rotation + 6270.0 * x2
     let v = rotation - 15137.0 * x6
@@ -58,13 +76,13 @@ fn idct_pass(
     let q = common + c + d + 25172.0 * x3
     let r = common + a + c + 16819.0 * x5
     let s = common + b + d + 2446.0 * x7
-    dst[j] = ((sum + u + p) / scale).floor()
-    dst[j + 7] = ((sum + u - p) / scale).floor()
-    dst[j + 1] = ((diff + v + q) / scale).floor()
-    dst[j + 6] = ((diff + v - q) / scale).floor()
-    dst[j + 2] = ((diff - v + r) / scale).floor()
-    dst[j + 5] = ((diff - v - r) / scale).floor()
-    dst[j + 3] = ((sum - u + s) / scale).floor()
-    dst[j + 4] = ((sum - u - s) / scale).floor()
+    dst[j] = idct_descale(sum + u + p, inv)
+    dst[j + 7] = idct_descale(sum + u - p, inv)
+    dst[j + 1] = idct_descale(diff + v + q, inv)
+    dst[j + 6] = idct_descale(diff + v - q, inv)
+    dst[j + 2] = idct_descale(diff - v + r, inv)
+    dst[j + 5] = idct_descale(diff - v - r, inv)
+    dst[j + 3] = idct_descale(sum - u + s, inv)
+    dst[j + 4] = idct_descale(sum - u - s, inv)
   }
 }

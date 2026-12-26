@@ -597,13 +597,12 @@ fn DctPlane::store(
     }
     return
   }
+  let pixels = p.pixels
   if dc_only {
     let value = (((level + 4) >> 3) + 128).clamp(min=0, max=255).to_byte()
     for v in 0..<h {
       let at = (y + v) * p.width + x
-      for u in 0..<w {
-        p.pixels[at + u] = value
-      }
+      pixels.fill(value, start=at, end=at + w)
     }
     return
   }
@@ -613,7 +612,7 @@ fn DctPlane::store(
   for v in 0..<h {
     let at = (y + v) * p.width + x
     for u in 0..<w {
-      p.pixels[at + u] = (coefficients[8 * v + u].to_int() + 128)
+      pixels[at + u] = (coefficients[8 * v + u].to_int() + 128)
         .clamp(min=0, max=255)
         .to_byte()
     }
@@ -833,18 +832,35 @@ fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
     c.width == self.width &&
     c.height == self.height
   let out = make_samples(jpeg.samples)
+  if full {
+    // With equal sampling factors every triplet has one flat index.
+    // Keep the plane pointers stable for the whole raster.
+    let first = a.pixels
+    let second = b.pixels
+    let third = c.pixels
+    for i in 0..<(self.width * self.height) {
+      if direct {
+        out[i * 3] = first[i].to_uint16()
+        out[i * 3 + 1] = second[i].to_uint16()
+        out[i * 3 + 2] = third[i].to_uint16()
+      } else {
+        jpeg_rgb8(
+          out,
+          i * 3,
+          first[i].to_int(),
+          second[i].to_int(),
+          third[i].to_int(),
+        )
+      }
+    }
+    return out
+  }
   for y in 0..<self.height {
     for x in 0..<self.width {
       let i = y * self.width + x
-      let (l, u, v) = if full {
-        (a.pixels[i].to_int(), b.pixels[i].to_int(), c.pixels[i].to_int())
-      } else {
-        (
-          a.sample(x, y, self.max_h, self.max_v, cosited),
-          b.sample(x, y, self.max_h, self.max_v, cosited),
-          c.sample(x, y, self.max_h, self.max_v, cosited),
-        )
-      }
+      let l = a.sample(x, y, self.max_h, self.max_v, cosited)
+      let u = b.sample(x, y, self.max_h, self.max_v, cosited)
+      let v = c.sample(x, y, self.max_h, self.max_v, cosited)
       if direct {
         out[i * 3] = l.to_uint16()
         out[i * 3 + 1] = u.to_uint16()
