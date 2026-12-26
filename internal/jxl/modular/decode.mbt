@@ -4,12 +4,11 @@
 priv struct RleState {
   mut value : Int32
   mut repeat : UInt32
-  mut error : @bitstream.JxlError?
 }
 
 ///|
 fn RleState::new() -> RleState {
-  { value: 0, repeat: 0, error: None, }
+  { value: 0, repeat: 0, }
 }
 
 ///|
@@ -19,29 +18,20 @@ fn RleState::decode(
   bs : @bitstream.Bitstream,
   decoder : @coding.DecoderRleMode,
   cluster : Int32,
-) -> Int32 {
-  if self.repeat == 0 {
-    try decoder.read_varint_clustered(bs, cluster) catch {
-      e => if self.error is None { self.error = Some(e) }
-    } noraise {
-      Value(v) => {
-        self.value = unpack_signed_u32(v)
-        self.repeat = 1
-      }
-      Repeat(len) => self.repeat = len
+) -> Int32 raise @bitstream.JxlError {
+  if self.repeat > 0 {
+    self.repeat -= 1
+  } else {
+    // A literal is a zero-extended u32, a repeat of n samples is -1-n.
+    // Avoid allocating an RleToken for each pixel and stop at the first EOF.
+    let token = decoder.read_varint_clustered_packed(bs, cluster)
+    if token < 0L {
+      self.repeat = (-1L - token).to_uint() - 1
+    } else {
+      self.value = unpack_signed_u32(token.to_uint())
     }
   }
-  self.repeat = self.repeat - 1
   self.value
-}
-
-///|
-fn RleState::check_error(self : RleState) -> Unit raise @bitstream.JxlError {
-  let error = self.error
-  self.error = None
-  if error is Some(e) {
-    raise e
-  }
 }
 
 ///|
@@ -112,7 +102,7 @@ fn decode_fast_lossless(
   rle_state : RleState,
   cluster : Int32,
   grid : @grid.SubGrid[Int32],
-) -> Unit {
+) -> Unit raise @bitstream.JxlError {
   let height = grid.height
   let width = grid.width
   let buf = grid.buf

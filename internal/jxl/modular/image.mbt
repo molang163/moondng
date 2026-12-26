@@ -503,7 +503,6 @@ fn TransformedModularSubimage::decode_inner(
           self.grid[i].grid,
         )
       }
-      rle_state.check_error()
       // Prefix code doesn't have checksum
       return
     }
