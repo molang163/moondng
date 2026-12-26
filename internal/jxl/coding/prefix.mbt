@@ -353,19 +353,25 @@ fn PrefixHistogram::read_symbol(
   self : PrefixHistogram,
   bitstream : @bitstream.Bitstream,
 ) -> Int32 raise @bitstream.JxlError {
+  let entry = self.peek_entry(bitstream)
+  bitstream.consume_bits(entry >> 16)
+  entry & 0xffff
+}
+
+///|
+#inline
+fn PrefixHistogram::peek_entry(
+  self : PrefixHistogram,
+  bitstream : @bitstream.Bitstream,
+) -> Int32 {
   let peeked = bitstream.peek_bits(MAX_PREFIX_BITS)
-  let toplevel_offset = (peeked & self.toplevel_mask).reinterpret_as_int()
-  let toplevel_entry = self.toplevel_entries[toplevel_offset]
-  if toplevel_entry >= 1 << 24 {
-    let chunk_offset = (peeked.reinterpret_as_int() >> self.toplevel_bits) &
-      ((toplevel_entry >> 16) & 0xff)
-    let second_level_offset = (toplevel_entry & 0xffff) + chunk_offset
-    let second_level_entry = self.second_level_entries[second_level_offset]
-    bitstream.consume_bits((second_level_entry >> 16) & 0xff)
-    second_level_entry & 0xffff
+  let entry = self.toplevel_entries[(peeked & self.toplevel_mask).reinterpret_as_int()]
+  if entry >= 1 << 24 {
+    let offset = (peeked.reinterpret_as_int() >> self.toplevel_bits) &
+      ((entry >> 16) & 0xff)
+    self.second_level_entries[(entry & 0xffff) + offset]
   } else {
-    bitstream.consume_bits((toplevel_entry >> 16) & 0xff)
-    toplevel_entry & 0xffff
+    entry
   }
 }
 

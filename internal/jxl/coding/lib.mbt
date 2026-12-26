@@ -228,7 +228,26 @@ pub fn DecoderRleMode::read_varint_clustered_packed(
   bitstream : @bitstream.Bitstream,
   cluster : Int32,
 ) -> Int64 raise @bitstream.JxlError {
-  let token = self.inner.code.read_symbol(bitstream, cluster)
+  let token = if self.inner.code is PrefixCode(dist) {
+    let entry = dist[cluster].peek_entry(bitstream)
+    let token = entry & 0xffff
+    let prefix = entry >> 16
+    // With split exponent zero, a nonzero literal encodes its leading
+    // bit in the symbol itself. Peek both fields and advance only once.
+    if token > 0 &&
+      token < self.min_symbol &&
+      self.inner.configs[cluster].split_exponent == 0 {
+      let n = (token - 1) & 31
+      let leading = 1U << n
+      let payload = (bitstream.buf >> prefix).to_uint() & (leading - 1)
+      bitstream.consume_bits(prefix + n)
+      return (leading | payload).to_uint64().reinterpret_as_int64()
+    }
+    bitstream.consume_bits(prefix)
+    token
+  } else {
+    self.inner.code.read_symbol(bitstream, cluster)
+  }
   if token >= self.min_symbol {
     let n = self.inner.read_uint_prefilled(
         bitstream,
