@@ -381,30 +381,43 @@ fn matrix_rgb(
 }
 
 ///|
-fn OutputTransform::apply(
+// Three unboxed channels, also used for camera values before conversion.
+#valtype
+priv struct RGB(Double, Double, Double)
+
+///|
+// Clip once, before interpolation with neighbouring pixels or edits.
+// Camera rows retain recovered values in the units of the original white.
+fn OutputTransform::camera_value(
+  self : OutputTransform,
+  r : Double,
+  g : Double,
+  b : Double,
+  excess : Double,
+) -> RGB {
+  if self.clip_camera && self.gains.length() == 3 {
+    let limit = 1.0 + excess
+    RGB(r.min(limit), g.min(limit), b.min(limit))
+  } else {
+    RGB(r, g, b)
+  }
+}
+
+///|
+fn OutputTransform::linear_rgb(
   self : OutputTransform,
   x : Double,
   y : Double,
   r : Double,
   g : Double,
   b : Double,
-  excess~ : Double = 0.0,
-) -> (Double, Double, Double) {
-  // A clipped neutral must enter the matrix with equal camera channels.
-  // Multi-plane cameras do this in project, before the n-to-3 reduction.
-  // Only green above sensor saturation can open extra headroom. Keep the
-  // calibration table in its normal range and restore that factor afterwards.
-  let headroom = if excess > 0.0 && self.clip_camera {
-    1.0 + excess
+  headroom : Double,
+) -> RGB {
+  // Calibrate recovered highlights within the table's normal range.
+  let RGB(r, g, b) = if headroom > 1.0 {
+    RGB(r / headroom, g / headroom, b / headroom)
   } else {
-    1.0
-  }
-  let (r, g, b) = if headroom > 1.0 {
-    ((r / headroom).min(1.0), (g / headroom).min(1.0), (b / headroom).min(1.0))
-  } else if self.clip_camera && self.gains.length() == 3 {
-    (r.min(1.0), g.min(1.0), b.min(1.0))
-  } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
   let (r, g, b) = if self.hue_sat is Some(m) {
     m.apply(r, g, b, self.preserve_ratios)
@@ -428,10 +441,22 @@ fn OutputTransform::apply(
   } else {
     self.gain
   }
+  RGB(r * gain, g * gain, b * gain)
+}
+
+///|
+fn OutputTransform::display_rgb(
+  self : OutputTransform,
+  x : Double,
+  y : Double,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> RGB {
   let (r, g, b) = if self.look is Some(look) {
-    look.apply(x, y, r * gain, g * gain, b * gain)
+    look.apply(x, y, r, g, b)
   } else {
-    (r * gain, g * gain, b * gain)
+    (r, g, b)
   }
   let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
     (r, g, b)
@@ -449,10 +474,28 @@ fn OutputTransform::apply(
     )
   }
   if self.tone == Natural {
-    natural(r, g, b)
+    let (r, g, b) = natural(r, g, b)
+    RGB(r, g, b)
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
+}
+
+///|
+fn OutputTransform::apply(
+  self : OutputTransform,
+  x : Double,
+  y : Double,
+  r : Double,
+  g : Double,
+  b : Double,
+  excess~ : Double = 0.0,
+) -> (Double, Double, Double) {
+  let RGB(r, g, b) = self.camera_value(r, g, b, excess)
+  let headroom = if self.clip_camera { 1.0 + excess } else { 1.0 }
+  let RGB(r, g, b) = self.linear_rgb(x, y, r, g, b, headroom)
+  let RGB(r, g, b) = self.display_rgb(x, y, r, g, b)
+  (r, g, b)
 }
 
 ///|
@@ -462,6 +505,8 @@ priv struct RenderSource {
   meta : Metadata
   channels : Int32
   source : Reconstruction
+  origin_x : Int32
+  origin_y : Int32
   rows : WarpRows?
   before : Array[Correction]
   after : Array[Correction]
@@ -473,11 +518,148 @@ priv struct RenderSource {
 }
 
 ///|
+// Both offline development and editable tiles read the same corrected,
+// white-balanced camera planes, including any pre- and post-warp opcodes.
+fn RawImage::render_source(
+  self : RawImage,
+  plan : OpcodePlan,
+  output : OutputTransform,
+  stage : Stage,
+  algorithm : Demosaicer,
+  lens : Bool,
+  highlights : Bool,
+  as_shot : Bool,
+  sample : Int32,
+  opacity? : Opacity,
+  region? : Rect,
+) -> RenderSource raise DngError {
+  let meta = self.meta
+  let recover = highlights && stage == SRGB && meta.bayer.is_bayer()
+  // Keep only the measured plane in CFA Sensor views. Other stages retain
+  // the camera's actual plane count through correction, scaling and edits.
+  let channels = if stage == Sensor && meta.bayer != NoCFA {
+    1
+  } else {
+    meta.color_planes
+  }
+  // RawToPreviewGain scales the stored preview samples (DNG p. 67).
+  // Restore camera values before ICC, value-dependent HSV tables and the
+  // edit cache. Keep the sensor and intermediate views in their own units.
+  let preview_gain = if stage == SRGB {
+    self.chosen().preview_gain
+  } else {
+    1.0
+  }
+  guard preview_gain >= 1.0 / 4294967296.0 && preview_gain <= 4294967296.0 else {
+    raise Invalid("RawToPreviewGain exceeds the rendering range of ±32 stops")
+  }
+  let gains = output.gains
+  let (source, recovered) = if !meta.bayer.is_bayer() {
+    guard algorithm == Bilinear && !highlights else {
+      raise InvalidOption(
+        "Malvar, AHD and green highlight recovery require a Bayer mosaic",
+      )
+    }
+    if meta.bayer == NoCFA {
+      (
+        Reconstruction::FullColor(
+          LinearSource::new(self, gains, lens, opacity?),
+        ),
+        None,
+      )
+    } else {
+      let plane = self.mosaic(gains, lens, sample, opacity?)
+      if stage == Sensor {
+        (Reconstruction::Gray(plane), None)
+      } else {
+        (
+          Reconstruction::Pattern(
+            PatternSource::new({ ..meta, active: plan.sensor, }, plane, gains),
+          ),
+          None,
+        )
+      }
+    }
+  } else {
+    let plane = self.mosaic(gains, lens, sample, opacity?, region?)
+    let recovered = if recover {
+      let shot = if as_shot ||
+        (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+        gains
+      } else {
+        color_transform(meta.camera).gains
+      }
+      if self.recover_green(plane, gains, shot, plan~, sample~, opacity?) {
+        Some(plane)
+      } else {
+        None
+      }
+    } else {
+      None
+    }
+    (Reconstruction::new(plane, stage, algorithm), recovered)
+  }
+  let ops = if stage == Sensor { [] } else { plan.rgb }
+  let permuted = rgb_filters(meta.cfa_plane_color) &&
+    meta.cfa_plane_color != [0, 1, 2]
+  let buffered = (permuted && !ops.is_empty()) ||
+    ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
+    ops.filter(op => op is Deform(_, _)).length() > 1
+  let mut warp : Warp? = None
+  let before = []
+  let after = []
+  let source = if buffered {
+    source.corrected(plan, meta, gains, opacity?)
+  } else {
+    let has_warp = ops.any(op => op is Deform(_, _))
+    for op in ops {
+      if op is Deform(w, _) {
+        warp = Some(w)
+      } else if has_warp && warp is None {
+        before.push(op)
+      } else {
+        after.push(op)
+      }
+    }
+    source
+  }
+  let rows = if warp is Some(op) &&
+    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
+    Some(
+      WarpRows::new(
+        op,
+        plan.sensor.width,
+        plan.sensor.height,
+        channels~,
+        opacity?,
+      ),
+    )
+  } else {
+    None
+  }
+  RenderSource::{
+    channels,
+    meta: { ..meta, active: plan.sensor, },
+    geometry_ops: ops,
+    source,
+    origin_x: region.map_or(0, a => a.x),
+    origin_y: region.map_or(0, a => a.y),
+    rows,
+    before,
+    after,
+    warp,
+    recovered,
+    gains,
+    preview_gain,
+  }
+}
+
+///|
 fn RenderSource::prepare(self : RenderSource, y : Int32) -> Unit {
   if self.rows is Some(cache) {
     cache.prepare(self.source, y, self.before, self.gains)
   } else {
-    self.source.prepare(y)
+    self.source.prepare(y - self.origin_y)
   }
 }
 
@@ -520,7 +702,7 @@ fn RenderSource::read(
   let (r, g, b) = if self.rows is Some(cache) {
     cache.pixel(source_x, source_y)
   } else {
-    self.source.pixel(source_x, source_y)
+    self.source.pixel(source_x - self.origin_x, source_y - self.origin_y)
   }
   let (r, g, b) = if self.warp is Some(_) {
     (
@@ -811,7 +993,6 @@ fn RawImage::render(
     raise InvalidOption("a camera look requires the sRGB stage")
   }
   let icc = self.icc.select(icc)
-  let recover = highlights && stage == SRGB && meta.bayer.is_bayer()
   let masks = if look || preview_edge != 0 {
     self.masks.map(m => m.for_output(meta, plan, stage == Sensor, sample))
   } else {
@@ -865,70 +1046,20 @@ fn RawImage::render(
         _ => raise InvalidOption("expected a transparency or semantic mask")
       }
   }
-  // Keep only the measured plane in CFA Sensor views. Other stages retain
-  // the camera's actual plane count through correction, scaling and edits.
-  let channels = if stage == Sensor && meta.bayer != NoCFA {
-    1
-  } else {
-    meta.color_planes
-  }
-  // RawToPreviewGain scales the stored preview samples (DNG p. 67).
-  // Restore camera values before ICC, value-dependent HSV tables and the
-  // edit cache. Keep the sensor and intermediate views in their own units.
-  let preview_gain = if stage == SRGB {
-    self.chosen().preview_gain
-  } else {
-    1.0
-  }
-  guard preview_gain >= 1.0 / 4294967296.0 && preview_gain <= 4294967296.0 else {
-    raise Invalid("RawToPreviewGain exceeds the rendering range of ±32 stops")
-  }
-  let gains = output.gains
-  let (source, recovered) = if !meta.bayer.is_bayer() {
-    guard algorithm == Bilinear && !highlights else {
-      raise InvalidOption(
-        "Malvar, AHD and green highlight recovery require a Bayer mosaic",
-      )
-    }
-    if meta.bayer == NoCFA {
-      (
-        Reconstruction::FullColor(
-          LinearSource::new(self, gains, lens, opacity?),
-        ),
-        None,
-      )
-    } else {
-      let plane = self.mosaic(gains, lens, sample, opacity?)
-      if stage == Sensor {
-        (Reconstruction::Gray(plane), None)
-      } else {
-        (
-          Reconstruction::Pattern(
-            PatternSource::new({ ..meta, active: plan.sensor, }, plane, gains),
-          ),
-          None,
-        )
-      }
-    }
-  } else {
-    let plane = self.mosaic(gains, lens, sample, opacity?)
-    let recovered = if recover {
-      let shot = if (temperature is None && tint == 0.0 && !single) ||
-        (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
-        gains
-      } else {
-        color_transform(meta.camera).gains
-      }
-      if self.recover_green(plane, gains, shot, plan~, sample~, opacity?) {
-        Some(plane)
-      } else {
-        None
-      }
-    } else {
-      None
-    }
-    (Reconstruction::new(plane, stage, algorithm), recovered)
-  }
+  let frame = self.render_source(
+    plan,
+    output,
+    stage,
+    algorithm,
+    lens,
+    highlights,
+    temperature is None && tint == 0.0 && !single,
+    sample,
+    opacity?,
+  )
+  let channels = frame.channels
+  let gains = frame.gains
+  let preview_gain = frame.preview_gain
   // An editable SDR preview can switch between display and linear tone.
   // Keep both averages when resizing, even if the first render is linear.
   let edit_white = if preview_edge == 0 ||
@@ -952,7 +1083,7 @@ fn RawImage::render(
     Array::make(channels, 1.0)
   }
   let edit_display = !edit_white.is_empty()
-  let has_recovery = recovered is Some(_)
+  let has_recovery = frame.recovered is Some(_)
   let scale = ScaleRows::new(
     meta,
     geometry,
@@ -983,44 +1114,6 @@ fn RawImage::render(
       ),
     )
   }
-  let ops = if stage == Sensor { [] } else { plan.rgb }
-  let permuted = rgb_filters(meta.cfa_plane_color) &&
-    meta.cfa_plane_color != [0, 1, 2]
-  let buffered = (permuted && !ops.is_empty()) ||
-    ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
-    ops.filter(op => op is Deform(_, _)).length() > 1
-  let mut warp : Warp? = None
-  let before = []
-  let after = []
-  let source = if buffered {
-    source.corrected(plan, meta, gains, opacity?)
-  } else {
-    let has_warp = ops.any(op => op is Deform(_, _))
-    for op in ops {
-      if op is Deform(w, _) {
-        warp = Some(w)
-      } else if has_warp && warp is None {
-        before.push(op)
-      } else {
-        after.push(op)
-      }
-    }
-    source
-  }
-  let rows = if warp is Some(op) &&
-    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
-    Some(
-      WarpRows::new(
-        op,
-        plan.sensor.width,
-        plan.sensor.height,
-        channels~,
-        opacity?,
-      ),
-    )
-  } else {
-    None
-  }
   let stride = 3 * (bits / 8)
   let max_code = if bits == 8 { 255 } else { 65535 }
   let linear = tone == Linear
@@ -1028,19 +1121,6 @@ fn RawImage::render(
     crop.width * crop.height * stride,
     0,
   )
-  let frame = RenderSource::{
-    channels,
-    meta: { ..meta, active: plan.sensor, },
-    geometry_ops: ops,
-    source,
-    rows,
-    before,
-    after,
-    warp,
-    recovered,
-    gains,
-    preview_gain,
-  }
   let values = FixedArray::make(channels, 0.0)
   let display = if scale is Some(_) && edit_display {
     FixedArray::make(channels, 0.0)

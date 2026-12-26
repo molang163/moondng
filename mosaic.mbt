@@ -95,6 +95,7 @@ fn RawImage::mosaic(
   lens : Bool,
   sample : Int32,
   opacity? : Opacity,
+  region? : Rect,
 ) -> Mosaic raise DngError {
   let meta = self.meta
   guard meta.bayer != NoCFA && sample >= 0 && sample < meta.samples_per_pixel else {
@@ -105,7 +106,7 @@ fn RawImage::mosaic(
     raise InvalidOption("expected a positive finite gain for each CFA color")
   }
   let plan = self.lens.select(lens, sensor=true)
-  let area = plan.sensor
+  let area = region.unwrap_or(plan.sensor)
   let width = area.width
   let height = area.height
   let bayer = meta.bayer
@@ -114,7 +115,7 @@ fn RawImage::mosaic(
       "Bayer reconstruction needs an active area of at least 2x2",
     )
   }
-  let values = self.normalized(plan, sample, opacity?)
+  let values = self.normalized(plan, sample, opacity?, region?)
   if opacity is Some(a) && !a.sensor {
     a.extend_cfa(values)
   }
