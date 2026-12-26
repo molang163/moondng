@@ -48,10 +48,36 @@ def directories(tif):
 
     collect("ifd0", root.tags.values())
     aux = int(root.subfiletype != 0)
+    # Inspect the physical link before asking tifffile to follow it. On
+    # the Redmi Note it reads part of ForwardMatrix2 as a directory count.
+    fmt, fh = tif.tiff, tif.filehandle
+    fh.seek(root.offset)
+    entries, = struct.unpack(fmt.tagnoformat, fh.read(fmt.tagnosize))
+    fh.seek(entries * fmt.tagsize, 1)
+    link, = struct.unpack(fmt.offsetformat, fh.read(fmt.offsetsize))
+    inside_value = any(tag.dtype in (3, 4, 5, 8, 9, 10, 11, 12, 16, 17)
+                       and tag.valuebytecount > fmt.offsetsize
+                       and tag.valueoffset <= link < tag.valueoffset + tag.valuebytecount
+                       for tag in root.tags.values())
+    if inside_value:
+        # Do not reproduce the decoder's decision just from the overlap.
+        # The count of a private tag could be corrupt instead of the link.
+        fh.seek(link)
+        n, = struct.unpack(fmt.tagnoformat, fh.read(fmt.tagnosize))
+        end = fh.tell() + n * fmt.tagsize + fmt.offsetsize
+        if n:
+            if end <= fh.size and not any(link < start < end for start in root.dataoffsets):
+                raise ValueError("NextIFD overlaps a tag but could contain an image")
+        else:
+            tail, = struct.unpack(fmt.offsetformat, fh.read(fmt.offsetsize))
+            if 0 < tail < fh.size:
+                raise ValueError("empty NextIFD overlaps a tag but could lead to an image")
+        issues.append("ifd0.next")
+    following = [] if inside_value else tif.pages[1:]
     # Full-size and preview images can occur in either list. Some files also
     # link Exif through NextIFD. Read that directory via its typed pointer below.
     pointers = {root.tags[k].valueoffset for k in (34665, 34853) if k in root.tags}
-    for page in [*tif.pages[1:], *(root.pages or ())]:
+    for page in [*following, *(root.pages or ())]:
         if page.offset in pointers:
             continue
         name = "raw" if not page.subfiletype else f"aux-{aux}"
@@ -60,7 +86,6 @@ def directories(tif):
 
     # tifffile exposes these pointers as decoded dictionaries. Keep TiffTag
     # objects instead, to retain the original type, count and file position.
-    fmt = tif.tiff
     for parent, code, name in (("ifd0", 34665, "exif"), ("ifd0", 34853, "gps"),
                                ("exif", 40965, "interop")):
         pointer = dirs.get(parent, {}).get(code)
@@ -138,7 +163,7 @@ def gps_degrees(tags, code, directions, limit):
     if status == "V" or ref not in directions or len(parts) != 3 or None in parts:
         return None, False
     value = sum(v / 60**i for i, v in enumerate(parts))
-    if value > limit or max(parts[1:]) >= 60:
+    if min(parts) < 0 or value > limit or max(parts[1:]) >= 60:
         return None, True
     return (value if ref == directions[0] else -value), False
 
@@ -174,6 +199,13 @@ def check_compatibility(report, dirs, directory_issues):
             for name, tags in dirs.items()}
     root = dirs["ifd0"]
     raw = dirs.get("raw", root)
+    if 50730 in root and payload(root[50730]) == bytes(8):
+        issues.append("BaselineExposure")
+    hints = {**root, **raw}
+    if 50738 in hints and hints[50738].value[1] == 0:
+        issues.append("AntiAliasStrength")
+    if 51041 in hints and hints[51041].dtype != 12:
+        issues.append("NoiseProfile")
     for code, name in [(50706, "DNGVersion"), (50707, "DNGBackwardVersion")]:
         if code in root and root[code].count > 4:
             issues.append(name)
@@ -227,14 +259,25 @@ def check_compatibility(report, dirs, directory_issues):
     if 255 in (value(root, 50778), value(root, 50779)):
         minima.append((1, 6, 0, 0))
     gps = dirs.get("gps", {})
-    if gps_degrees(gps, 2, ("N", "S"), 90)[1]:
-        issues.append("GPSLatitude")
-    if gps_degrees(gps, 4, ("E", "W"), 180)[1]:
-        issues.append("GPSLongitude")
+    invalid_axes = 0
+    for code, refs, limit, name in [(2, ("N", "S"), 90, "GPSLatitude"),
+                                     (4, ("E", "W"), 180, "GPSLongitude")]:
+        degrees, invalid = gps_degrees(gps, code, refs, limit)
+        invalid_axes += invalid
+        if invalid or (degrees is not None and gps[code].dtype == 10):
+            issues.append(name)
+    if invalid_axes < 2 and label(gps, 9) != "V" and 6 in gps and gps[6].dtype == 10:
+        issues.append("GPSAltitude")
     exif = {**root, **dirs.get("exif", {})}
-    for code, name in [(33434, "ExposureTime"), (33437, "FNumber")]:
+    for code, name in [(33434, "ExposureTime"), (33437, "FNumber"), (37386, "FocalLength")]:
         if code in exif and exif[code].dtype != 5:
             issues.append(name)
+    lens = root.get(50736) or exif.get(42034)
+    if lens is not None and lens.dtype == 10:
+        issues.append("LensInfo")
+    if (37378 in exif and exif[37378].dtype == 10 and
+            (33437 not in exif or not ratios(exif[33437])[0])):
+        issues.append("ApertureValue")
     for code, name in [(50972, "RawImageDigest"), (50973, "OriginalRawFileDigest"),
                        (51111, "NewRawImageDigest")]:
         if code in root and root[code].dtype != 1:
@@ -306,14 +349,31 @@ def check_info(cli, source, dirs, directory_issues):
     stored = orientation.value if orientation else 1
     if info["orientation"] != (1 if stored == 9 else stored):
         raise ValueError(f"wrong display orientation for {stored}")
+    hints = {**root, **dirs.get("raw", {})}
+    if 50730 in root and payload(root[50730]) == bytes(8):
+        offset = ratios(root.get(51109))
+        shot = label(root, 50934)
+        if shot and shot != label(root, 50936) and 50933 in root:
+            for profile in embedded_profiles(source, root[50933].value):
+                if profile.valueof(50936) == shot:
+                    offset = ratios(profile.get(51109))
+                    break
+        compare(info["camera"], baseline_ev=offset[0] if offset else 0.0)
+    if 50738 in hints and hints[50738].value[1] == 0:
+        compare(info["hints"], anti_alias_strength=1.0)
+    if 51041 in hints and hints[51041].dtype in (5, 10):
+        coefficients = ratios(hints[51041])
+        models = info["hints"]["noise_profile"]
+        if 2 * len(models) != len(coefficients):
+            raise ValueError("info: wrong number of noise coefficients")
+        for model, scale, offset in zip(models, coefficients[::2], coefficients[1::2]):
+            compare(model, scale=scale, offset=offset)
     tags = {**root, **dirs.get("exif", {})}
 
     def value(code):
         return tags[code].value if code in tags else None
 
     def number(code):
-        if code in (33434, 33437) and code in tags and tags[code].dtype != 5:
-            return None
         return ratios(tags[code])[0] if code in tags else None
 
     exposure = number(33434) or None
@@ -336,10 +396,13 @@ def check_info(cli, source, dirs, directory_issues):
         raise ValueError("info: wrong lens_info length")
     for actual, expected in zip(cap["lens_info"], lens):
         compare({"lens_info": actual}, lens_info=expected)
-    if ("gps" in cap) != ("gps" in dirs):
-        raise ValueError("info: GPS directory mismatch")
-    if "gps" in dirs:
-        check_gps(cap["gps"], dirs["gps"])
+    gps = dirs.get("gps", {})
+    bad_fix = (gps_degrees(gps, 2, ("N", "S"), 90)[1] and
+               gps_degrees(gps, 4, ("E", "W"), 180)[1])
+    if ("gps" in cap) != ("gps" in dirs and not bad_fix):
+        raise ValueError("info: GPS fix mismatch")
+    if "gps" in cap:
+        check_gps(cap["gps"], gps)
     packets = sorted((name, k, PACKETS[k], str(t.valuebytecount))
                      for name, fields in dirs.items() for k, t in fields.items() if k in PACKETS and t.count)
     if packets != sorted((p["directory"], p["tag"], p["kind"], p["byte_count"]) for p in cap["packets"]):

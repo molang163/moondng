@@ -82,27 +82,27 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
 
-## Nine additional camera regressions
+## Eleven additional camera regressions
 
-These [CC0 files](compat_samples.tsv) cover DNG 1.0 lossless JPEG, duplicate Exif entries, out-of-range GPS coordinates, incorrect field types, two scanners with UNDEFINED digests, padded version numbers, an empty opcode list and profile tables that change neutral brightness. The 70-file default and the 91-file survey keep their original selections. Run this extra set from the repository root after the build and Python setup above.
+These [CC0 files](compat_samples.tsv) cover DNG 1.0 lossless JPEG, duplicate Exif entries, out-of-range GPS coordinates, incorrect field types, two scanners with UNDEFINED digests, padded version numbers, an empty opcode list, profile tables that change neutral brightness, a zero-over-zero baseline exposure and a directory link inside a color matrix. The 70-file default and the 91-file survey keep their original selections. Run this extra set from the repository root after the build and Python setup above.
 
 ```bash
-samples=(--cache "$cache" --sample 3229 --sample 2915 --sample 3215 --sample 1287 --sample 3045 --sample 4272 --sample 3214 --sample 2155 --sample 6757)
+samples=(--cache "$cache" --sample 3229 --sample 2915 --sample 3215 --sample 1287 --sample 3045 --sample 4272 --sample 3214 --sample 2155 --sample 6757 --sample 2055 --sample 3974)
 "$py" tools/verify_raw.py "${samples[@]}" --fetch-only
 "$py" tools/verify_raw.py "${samples[@]}" --cli "$cli"
 "$py" tools/verify_metadata.py "${samples[@]}" --cli "$cli"
-node --max-old-space-size=6144 tools/verify_backends.mjs --metadata "$cache"/{3215,4272,3214,2155,6757}.dng
-for file in "$cache"/{6757,3229,2915,3215,1287,3045,4272,3214,2155}.dng; do
+node --max-old-space-size=6144 tools/verify_backends.mjs --metadata "$cache"/{3215,4272,3214,2155,6757,2055,3974}.dng
+for file in "$cache"/{6757,3229,2915,3215,1287,3045,4272,3214,2155,2055,3974}.dng; do
   node --max-old-space-size=6144 tools/verify_backends.mjs "$file" || exit 1
 done
 ```
 
 The [results](../docs/verification.md#额外相机回归) separate the LibRaw comparison of stored samples from display and cross-platform checks. Each of these files has at least one compatibility warning. `check` intentionally exits with status 1, even when `raw` and `develop` succeed.
 
-To compare the two DJI files and the Sigma against Adobe's renderer, set `validator` to the path of the DNG SDK 1.7.1 `dng_validate` executable. Before block averaging, `--pixels` measures the largest absolute channel difference at each pixel on a 0–255 scale. It prints the peak location (zero-based x, y), the number of pixels above 32 levels (`over32`) and how many of those fall within two pixels of the border (`outer2`). The threshold helps locate outliers and has no effect on the pass condition.
+To compare all eleven files against Adobe's renderer, keep the `samples` array above and set `validator` to the path of the DNG SDK 1.7.1 `dng_validate` executable. Before block averaging, `--pixels` measures the largest absolute channel difference at each pixel on a 0–255 scale. It prints the peak location (zero-based x, y), the number of pixels above 32 levels (`over32`) and how many of those fall within two pixels of the border (`outer2`). The threshold helps locate outliers and has no effect on the pass condition.
 
 ```sh
-"$py" tools/verify_display.py --cli "$cli" --dng-validate "$validator" --cache "$cache" --pixels --sample 6757 --sample 3214 --sample 2155
+"$py" tools/verify_display.py --cli "$cli" --dng-validate "$validator" --pixels "${samples[@]}"
 ```
 
 ## Metadata and recovery on main

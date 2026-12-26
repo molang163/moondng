@@ -50,7 +50,15 @@ A zero-count entry remains visible in `tags` and yields zero bytes with `tag`. T
 
 元素数为零的标签仍能在 `tags` 中看到，`tag` 导出零字节。最后一项为空时也不会读回前面的旧值。可选字段沿用缺省处理，缺少必要的采样位置、位深或尺寸仍会拒绝解码。DNG 两个版本字段有多余字节时取前四个，不足四个时报错。读者能继续处理的这些情况也会给出提示，`check` 返回 1。
 
-For example, unreadable preview text, an invalid noise estimate or a malformed JPEG XL encoder hint is omitted independently. This keeps other fields available. A layer without a readable semantic name cannot be extracted as a named mask.
+If the first image directory points into a numeric tag value, the tag's length could be wrong. A plausible second directory makes the file ambiguous and stops decoding. The [Redmi Note example](verification.md#额外相机回归) points inside a matrix and its apparent directory would extend into the sensor strip. The reader reports the conflict and keeps the image.
+
+首个图像目录的后继指针落在数值标签内时，标签长度也可能写错。如果那里仍可能有一幅图像，解码会停止，避免漏掉真正的主图。[红米 Note 样本](verification.md#额外相机回归)的指针落在矩阵里，按那里的项数读目录又会占用传感器数据。这个冲突可以判明，程序给出提示后继续解码。
+
+Signed Exif fractions preserve valid exposure, aperture and focal length measurements. Two out-of-range coordinates discard the GPS fix including altitude. A `BaselineExposure` of 0/0 uses 0 EV before adding the selected profile's offset. A nonzero numerator over zero still stops rendering. Rational noise coefficients undergo the same range checks as doubles.
+
+有符号分数保存的有效快门、光圈和焦距仍可读取。经纬度都越界时，整组定位连同海拔一起略去。`BaselineExposure` 写成 0/0 时，先取 0 EV 再加上所选配置的曝光偏移。分母为零且分子非零时仍然拒绝显影。分数形式的噪声系数与双精度系数接受相同的范围检查。
+
+Unreadable preview text, an invalid noise estimate or a malformed JPEG XL encoder hint is omitted independently. This keeps other fields available. A layer without a readable semantic name cannot be extracted as a named mask.
 
 例如，预览说明、噪声估计、JPEG XL 编码提示损坏时，会单独略去有问题的字段，其余信息仍可读。语义名称无法读取的图层不能当作具名蒙版提取。
 
