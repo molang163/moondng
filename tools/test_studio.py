@@ -160,7 +160,11 @@ def phone(page):
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
     page.locator(".add").get_by_role("button", name="Radial", exact=True).tap()
     before = page.locator("#zoom").inner_text()
-    swipe(cdp, [(140, 210), (250, 210)], [(60, 210), (330, 210)])
+    # Start on the photo, clear of the floating zoom buttons.
+    photo = page.locator("#base").bounding_box()
+    y = photo["y"] + photo["height"] / 2
+    x = photo["x"] + photo["width"] / 2
+    swipe(cdp, [(x - 55, y), (x + 55, y)], [(x - 130, y), (x + 130, y)])
     expect(page.locator("#zoom")).not_to_have_text(before)
     expect(page.locator(".local")).to_have_count(0)
     expect(page.locator("#undo")).to_be_disabled()
