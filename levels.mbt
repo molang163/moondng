@@ -157,3 +157,55 @@ pub fn Metadata::black_at(
   }
   Some(self.black_level(x, y, sample))
 }
+
+///|
+// A whole row shares two black levels. For uncorrected mosaics the
+// factors also include white balance. For OpcodeList2 the caller uses
+// unity so each opcode still sees the original normalized sensor values.
+fn Metadata::load_cells(
+  meta : Metadata,
+  samples : Samples,
+  area : Rect,
+  values : FixedArray[Double],
+  factors : Array[Double],
+) -> Unit {
+  let width = area.width
+  let height = area.height
+  let scale = 1.0 / (meta.white_levels[0] - meta.black_max[0])
+  let black = meta.black
+  let first = meta.active.x + area.x
+  for j in 0..<height {
+    let y = area.y + j
+    let src = (meta.active.y + y) * meta.width + first
+    let dst = j * width
+    let phase = (y & 1) * 2
+    let a = phase + (area.x & 1)
+    let b = a ^ 1
+    let black0 = black[a]
+    let black1 = black[b]
+    let gain0 = factors[a]
+    let gain1 = factors[b]
+    for i = 0; i < width - 1; i = i + 2 {
+      values[dst + i] = normalize_site(
+          samples[src + i].to_double(),
+          black0,
+          scale,
+        ) *
+        gain0
+      values[dst + i + 1] = normalize_site(
+          samples[src + i + 1].to_double(),
+          black1,
+          scale,
+        ) *
+        gain1
+    }
+    if (width & 1) != 0 {
+      values[dst + width - 1] = normalize_site(
+          samples[src + width - 1].to_double(),
+          black0,
+          scale,
+        ) *
+        gain0
+    }
+  }
+}

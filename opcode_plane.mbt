@@ -160,28 +160,35 @@ fn RawImage::normalized(
   let marker = bad.bind(b => b.marker)
   let area = region.unwrap_or(active.raster())
   let values = FixedArray::make(area.width * area.height, 0.0)
-  for y in area.y..<(area.y + area.height) {
-    let source = (y + active.y) * plan.raw.width + active.x
-    let dest = (y - area.y) * area.width - area.x
-    for x in area.x..<(area.x + area.width) {
-      let code = if codes is Some(a) {
-        a[source + x]
-      } else {
-        let stored = self.data[(source + x) * step + sample]
-        if marker is Some(value) &&
-          stored == value.to_double() &&
-          bad is Some(b) {
-          self.repair(x + active.x, y + active.y, b, sample)
+  if step == 1 &&
+    plan.stored.is_empty() &&
+    self.cell_levels() &&
+    self.data is U16(samples) {
+    m.load_cells(samples, area, values, [1.0, 1.0, 1.0, 1.0])
+  } else {
+    for y in area.y..<(area.y + area.height) {
+      let source = (y + active.y) * plan.raw.width + active.x
+      let dest = (y - area.y) * area.width - area.x
+      for x in area.x..<(area.x + area.width) {
+        let code = if codes is Some(a) {
+          a[source + x]
         } else {
-          stored
+          let stored = self.data[(source + x) * step + sample]
+          if marker is Some(value) &&
+            stored == value.to_double() &&
+            bad is Some(b) {
+            self.repair(x + active.x, y + active.y, b, sample)
+          } else {
+            stored
+          }
         }
+        let linear = self.linear_code(code)
+        values[dest + x] = normalize_site(
+          linear,
+          m.black_level(x, y, sample),
+          scale,
+        )
       }
-      let linear = self.linear_code(code)
-      values[dest + x] = normalize_site(
-        linear,
-        m.black_level(x, y, sample),
-        scale,
-      )
     }
   }
   if bad is Some(b) && b.marker is None {

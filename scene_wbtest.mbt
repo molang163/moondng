@@ -258,6 +258,17 @@ test "cell normalization matches per-site black correction and channel gains" {
     assert_true(raw.cell_levels())
     assert_false(reference.cell_levels())
     assert_eq(raw.linearize(gains~).values, reference.linearize(gains~).values)
+    // A preview stripe can begin on the second site of either axis.
+    // Its calibration stays in absolute active-area coordinates.
+    for left in [0, 1] {
+      for top in [0, 1] {
+        let region : Rect = { x: left, y: top, width: 3, height: 3, }
+        assert_eq(
+          raw.normalized(raw.lens.full, 0, region~),
+          reference.normalized(reference.lens.full, 0, region~),
+        )
+      }
+    }
   }
   let raw = decode(linear_fixture())
   let n = raw.samples.length()

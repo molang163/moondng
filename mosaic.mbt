@@ -124,45 +124,13 @@ fn RawImage::mosaic(
     opacity is None &&
     self.cell_levels() &&
     self.data is U16(samples) {
-    let scale = 1.0 / (meta.white_levels[0] - meta.black_max[0])
-    let black = meta.black
-    let factors = meta.plane_pattern().map(c => gains[c])
     let values = FixedArray::make(width * height, 0.0)
-    let first = meta.active.x + area.x
-    for j in 0..<height {
-      let y = area.y + j
-      let src = (meta.active.y + y) * meta.width + first
-      let dst = j * width
-      let phase = (y & 1) * 2
-      let a = phase + (area.x & 1)
-      let b = a ^ 1
-      let black0 = black[a]
-      let black1 = black[b]
-      let gain0 = factors[a]
-      let gain1 = factors[b]
-      for i = 0; i < width - 1; i = i + 2 {
-        values[dst + i] = normalize_site(
-            samples[src + i].to_double(),
-            black0,
-            scale,
-          ) *
-          gain0
-        values[dst + i + 1] = normalize_site(
-            samples[src + i + 1].to_double(),
-            black1,
-            scale,
-          ) *
-          gain1
-      }
-      if (width & 1) != 0 {
-        values[dst + width - 1] = normalize_site(
-            samples[src + width - 1].to_double(),
-            black0,
-            scale,
-          ) *
-          gain0
-      }
-    }
+    meta.load_cells(
+      samples,
+      area,
+      values,
+      meta.plane_pattern().map(c => gains[c]),
+    )
     return { width, height, bayer, values, }
   }
   let values = self.normalized(plan, sample, opacity?, region?)
@@ -173,10 +141,26 @@ fn RawImage::mosaic(
     let factors = meta.plane_pattern().map(c => gains[c])
     let rows = meta.cfa_repeat_dim[0]
     let cols = meta.cfa_repeat_dim[1]
-    for y in 0..<height {
-      let row = y % rows * cols
-      for x in 0..<width {
-        values[y * width + x] *= factors[row + x % cols]
+    if rows == 2 && cols == 2 {
+      for y in 0..<height {
+        let phase = (y & 1) * 2
+        let a = factors[phase]
+        let b = factors[phase + 1]
+        let base = y * width
+        for x = 0; x < width - 1; x = x + 2 {
+          values[base + x] *= a
+          values[base + x + 1] *= b
+        }
+        if (width & 1) != 0 {
+          values[base + width - 1] *= a
+        }
+      }
+    } else {
+      for y in 0..<height {
+        let row = y % rows * cols
+        for x in 0..<width {
+          values[y * width + x] *= factors[row + x % cols]
+        }
       }
     }
   }
