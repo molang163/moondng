@@ -46,6 +46,14 @@ If a directory repeats a tag, the last entry supplies the value. Exif, GPS and i
 
 同一目录重复写了一个标签时，读取最后一项。Exif、GPS 和互操作目录是末端目录，遇到非零的后继指针会提示并忽略。可选字段写错时，程序会尽量保留图像和其余字段，具体原因见 `issues`。已知 TIFF 类型的存储范围照常检查，包括被后项覆盖的标签。`verify` 接受 BYTE 或 UNDEFINED 存储的 16 字节摘要，摘要格式损坏时明确失败。
 
+A zero-count entry remains visible in `tags` and yields zero bytes with `tag`. The last entry wins even when empty. Optional fields then use their normal defaults. Missing required sample locations, precision or dimensions still block decoding. Padded DNG version fields use the first four bytes. A version shorter than four bytes is invalid. All these recoveries produce a warning and `check` exits with 1.
+
+元素数为零的标签仍能在 `tags` 中看到，`tag` 导出零字节。最后一项为空时也不会读回前面的旧值。可选字段沿用缺省处理，缺少必要的采样位置、位深或尺寸仍会拒绝解码。DNG 两个版本字段有多余字节时取前四个，不足四个时报错。读者能继续处理的这些情况也会给出提示，`check` 返回 1。
+
+For example, unreadable preview text, an invalid noise estimate or a malformed JPEG XL encoder hint is omitted independently. This keeps other fields available. A layer without a readable semantic name cannot be extracted as a named mask.
+
+例如，预览说明、噪声估计、JPEG XL 编码提示损坏时，会单独略去有问题的字段，其余信息仍可读。语义名称无法读取的图层不能当作具名蒙版提取。
+
 ## Fields · 字段
 
 The CLI `info` result mirrors [Metadata](../pkg.generated.mbti) from `inspect_dng`. Missing optional fields can be absent in JSON. TIFF/EP fields in IFD0 fill gaps in the dedicated Exif directory. The following names apply to both CLI and library.

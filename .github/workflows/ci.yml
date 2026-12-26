@@ -67,10 +67,11 @@ jobs:
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
-      - name: Check legacy JPEG differences, repeated Exif tags and scanner digests
+      - name: Check camera and scanner compatibility against LibRaw and TIFF fields
         run: |
           samples=(--cache ~/.cache/moondng --sample 3229 --sample 2915 --sample 3215
-                   --sample 1287 --sample 3045 --sample 4272)
+                   --sample 1287 --sample 3045 --sample 4272
+                   --sample 3214 --sample 2155 --sample 6757)
           python3 tools/verify_raw.py "${samples[@]}" --fetch-only
           python3 tools/verify_raw.py "${samples[@]}" --cli "$CLI"
           python3 tools/verify_metadata.py "${samples[@]}" --cli "$CLI"
@@ -82,7 +83,7 @@ jobs:
           python3 tools/verify_digests.py --cli "$CLI" --output "$out"
           python3 tools/verify_user_crop.py --cache "$cache" --cli "$CLI"
           node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
-            "$cache/2649.dng" "$cache/1033.dng" "$out"/{classic,big}-*.dng
+            "$cache"/{2649,1033,3215,3214,2155,6757}.dng "$out"/{classic,big}-*.dng
       - name: Compare photographic previews and Apple sky mask with independent decoders
         run: |
           cache=~/.cache/moondng

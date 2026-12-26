@@ -7,3 +7,6 @@ id	compression	expected	sha256	url
 1287	1	ok	b46caab341ea90cd4ae157c3741eb3cd82e8f7f8c9bec2b00607f458b21e9e6e	https://raw.pixls.us/getfile.php/1287/nice/PARROT%20-%20Bebop%202%20-%2016bit%20%284:3%29.dng
 3045	1	ok	4b2db2bed2807e1006fbf3b9d49784a4b789e7c9149917c477eb2760d1cb7ed8	https://raw.pixls.us/getfile.php/3045/nice/MADV%20-%20QJXJ01FJ%20-%2016bit%2016bit%20%282%29.DNG
 4272	1	mono	2190b2d35dfd9a5a8d182854edb5ff522a6a041feb7d14ccaab12617bc8a73c9	https://raw.pixls.us/getfile.php/4272/nice/Plustek%20-%20OpticFilm%208200i%20SE%20-%2016bit%20%283:2%29.dng
+3214	1	ok	c05a4b112936c9ac110af241ca9e1bda089f7456b647f8a13595b604cbdf944c	https://raw.pixls.us/getfile.php/3214/nice/DJI%20-%20DJI%20Osmo%20Action%20-%2016bit%20%284:3%29.DNG
+2155	1	ok	6d10b59405200c84d0a7f1e317bfc2ef5a592f042ba3072b7208dc10da611bda	https://raw.pixls.us/getfile.php/2155/nice/DJI%20-%20FC6310%20-%2016bit%20%283:2%29.DNG
+6757	1	rgb	f10b385c16dc00c87cf7ee4857d037b91b4640c427d054b4696de7e158179089	https://raw.pixls.us/getfile.php/6757/nice/Sigma%20-%20sd%20Quattro%20-%203:2.DNG

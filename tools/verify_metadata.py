@@ -20,6 +20,7 @@ import tifffile
 
 from verify_digests import check_photo
 from verify_jxl import SAMPLES as JXL_SAMPLES
+from verify_profiles import embedded_profiles
 from verify_raw import read_samples, sample_file
 from verify_storage import SAMPLES as STORAGE_SAMPLES
 
@@ -99,7 +100,8 @@ def check_tags(cli, source, dirs, output):
     extracted = size = 0
     for name, tags in dirs.items():
         for code, tag in tags.items():
-            if name not in ("gps", "interop") and code not in PACKETS and code not in EXTRACT:
+            if (name not in ("gps", "interop") and code not in PACKETS and code not in EXTRACT
+                    and tag.count and not (code in (50706, 50707) and tag.count > 4)):
                 continue
             subprocess.run([cli, "tag", source, name, str(code), output], check=True)
             if output.read_bytes() != payload(tag):
@@ -153,12 +155,35 @@ def check_gps(gps, tags):
             longitude=gps_degrees(tags, 4, ("E", "W"), 180)[0], altitude=altitude)
 
 
+def table_issues(tags, prefix=""):
+    for code, name in [(50938, "ProfileHueSatMapData1"), (50939, "ProfileHueSatMapData2"),
+                       (52537, "ProfileHueSatMapData3"), (50982, "ProfileLookTableData")]:
+        if code in tags and tags[code].count:
+            h, s, v = tags[50981 if code == 50982 else 50937].value
+            grid = np.asarray(tags[code].value).reshape(v, h, s, 3)
+            if np.any(grid[:, :, 0, 2] != 1):
+                yield prefix + name
+
+
 def check_compatibility(report, dirs, directory_issues):
     """Reconstruct the reader floor for the CC0 corpus from original TIFF values."""
+    issues = list(directory_issues)
+    issues.extend(f"{name}.{code}" for name, tags in dirs.items()
+                  for code, tag in tags.items() if not tag.count)
+    dirs = {name: {code: tag for code, tag in tags.items() if tag.count}
+            for name, tags in dirs.items()}
     root = dirs["ifd0"]
     raw = dirs.get("raw", root)
-    version = payload(root[50706])
-    backward = payload(root[50707]) if 50707 in root else version[:2] + b"\0\0"
+    for code, name in [(50706, "DNGVersion"), (50707, "DNGBackwardVersion")]:
+        if code in root and root[code].count > 4:
+            issues.append(name)
+    version = payload(root[50706])[:4]
+    backward = payload(root[50707])[:4] if 50707 in root else version[:2] + b"\0\0"
+    issues.extend(table_issues(root))
+    if 50933 in root:
+        profiles = embedded_profiles(root[50933].parent.filehandle.path, root[50933].value)
+        for index, tags in enumerate(profiles, 1):
+            issues.extend(table_issues(tags, f"profile-{index}."))
     minima = [(1, 0, 0, 0)]
 
     def value(tags, code, default=None):
@@ -201,7 +226,6 @@ def check_compatibility(report, dirs, directory_issues):
         minima.append((1, 7, 0, 0))
     if 255 in (value(root, 50778), value(root, 50779)):
         minima.append((1, 6, 0, 0))
-    issues = list(directory_issues)
     gps = dirs.get("gps", {})
     if gps_degrees(gps, 2, ("N", "S"), 90)[1]:
         issues.append("GPSLatitude")

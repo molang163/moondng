@@ -67,14 +67,18 @@ Shadows scale linearly up to 0.25 and white stays at 1. Positive baseline exposu
 
 DNG 1.7.1 规定了 `BaselineExposure` 的含义，显示曲线由显影器决定。上式来自对 Adobe 工具的[实测](verification.md#显影白点与基准曝光)。相机基准曝光加上所选配置的偏移后若为负，SDR 显示在 0.25 以下等比例压暗，往上平滑过渡，白色仍为 1。正基准曝光、用户手动曝光以及线性、PFM、HDR 配置中的基准曝光都用线性增益。缩小时，先按相机白点逐像素限幅，再求平均。可选的 Bayer 高光恢复可在减曝光时保留超过白点的绿色估计值。所有通道都已饱和时无法找回原始亮度。
 
+At zero saturation, a HueSatMap or LookTable must preserve brightness. A finite, nonnegative value scale other than 1 at these entries is reset to 1. This is reported once per affected table. All other entries retain their stored values. See the [SIGMA sd Quattro comparison](verification.md#额外相机回归).
+
+色相饱和度校准表和风格表都应保持灰色的亮度。仅在饱和度为零且亮度倍率为有限非负数时，把非 1 倍率修正为 1，每张受影响的表提示一次，其他节点保持原值。参见 [SIGMA sd Quattro 实测](verification.md#额外相机回归)。
+
 ## ICC and limits · ICC 和边界
 
 - `--icc as-shot` and `--icc current` select the input transform stored by the camera or an editor. The optional pre-matrix acts on camera samples in file order. The transform produces D50 XYZ or Lab, then linear sRGB. This replaces camera white balance, baseline exposure, local profile gain and look. Use the final stage without a named profile, white balance override, single illuminant or highlight recovery. User exposure remains available.
-- Supported ICC v2/v4 inputs include gray TRC, RGB matrix/TRCs and A2B0 via mft1, mft2 or mAB. A floating-point-only D2B0 transform is unsupported. `info.icc_warnings` reports unsupported variants. Explicit selection fails for those profiles. Invalid offsets, truncation or inconsistent channel counts are errors.
+- Supported ICC v2/v4 inputs include gray TRC, RGB matrix/TRCs and A2B0 via mft1, mft2 or mAB. A floating-point-only D2B0 transform is unsupported. `info.icc_warnings` reports unsupported or malformed ICC data. The default DNG path and the other valid ICC profile remain available. Selecting a broken profile explicitly fails. An out-of-file TIFF payload is always an error.
 - Up to 64 profiles, 128 MiB of combined table and ICC payload, one million HSV entries per table, 65,536 curve knots and 4,194,304 gains. Decoding checks the semantic masks referenced by any profile, even with the look disabled. `info` does not decompress mask pixels. Use [extract](auxiliary-images.md) to export a standalone or aligned mask.
 - `default_black_render` is a rendering hint. moondng reports it and applies no extra automatic flare subtraction. The sensor's black level is still subtracted. Group name, copyright, embedding policy and maximum output hint are metadata. The library does not redistribute profiles separately.
 
-使用 `--icc as-shot` 或 `--icc current` 时，按文件通道顺序应用对应的前置矩阵和 ICC，再从 D50 XYZ 或 Lab 转到线性 sRGB。它接管相机白平衡、基准曝光、局部增益和风格。只用于成片阶段，不能同时指定相机配置、手调白平衡、单光源或高光修复，仍可调整曝光。支持 ICC v2/v4 的灰度、RGB 矩阵加曲线、三种 A2B0 查表路径。仅有浮点 D2B0 的配置会给出警告，强行选择时会报错。非法偏移、截断和通道数量冲突直接报错。
+使用 `--icc as-shot` 或 `--icc current` 时，按文件通道顺序应用对应的前置矩阵和 ICC，再从 D50 XYZ 或 Lab 转到线性 sRGB。它接管相机白平衡、基准曝光、局部增益和风格。只用于成片阶段，不能同时指定相机配置、手调白平衡、单光源或高光修复，仍可调整曝光。支持 ICC v2/v4 的灰度、RGB 矩阵加曲线、三种 A2B0 查表路径。仅有浮点 D2B0 或内容损坏的 ICC 配置会在 `info.icc_warnings` 中给出原因，显式选择它会报错。默认 DNG 显影和另一份完好的配置仍可使用。TIFF 字段指向文件范围外仍会直接报错。
 
 最多 64 套配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。用 [extract](auxiliary-images.md) 可导出独立蒙版或对齐后的蒙版。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
 

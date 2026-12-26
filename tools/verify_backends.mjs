@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Run from the project root after building the release targets. No npm packages.
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
-import {mkdtempSync, readFileSync as read, rmSync} from "node:fs";
+import {execFileSync, spawnSync} from "node:child_process";
+import {mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createEngine} from "../web/engine.mjs";
@@ -146,13 +146,25 @@ function checkMetadata(path, folder) {
     return JSON.parse(execFileSync(cmd, [...args, op, path], {maxBuffer: 8 * 1024 * 1024}));
   }
   const info = json(native, "info");
-  const checks = json(native, "verify");
-  assert.ok(checks.length && checks.every(c => c.matches));
+  const tags = json(native, "tags");
+  assert.deepEqual(json(wasm, "tags"), tags);
+  const digests = tags.filter(t => t.directory === "ifd0" && t.count !== "0" &&
+    [50972, 50973, 51111].includes(t.tag)).map(t => t.tag).sort();
+  function verify([cmd, ...args], file = path) {
+    const result = spawnSync(cmd, [...args, "verify", file], {encoding: "utf8"});
+    assert.equal(result.status, file === path && digests.length ? 0 : 1, result.stderr);
+    if (!digests.length) assert.match(result.stderr, /no stored digests/);
+    if (file !== path) assert.match(result.stderr, /digest mismatch/);
+    const checks = JSON.parse(result.stdout);
+    assert.deepEqual(checks.map(c => c.tag).sort(), digests);
+    assert.equal(checks.every(c => c.matches), file === path);
+    return checks;
+  }
+  const checks = verify(native);
+  assert.deepEqual(verify(wasm), checks);
   const keys = ["compatibility", "capture", "sequence", "image_stats", "default_user_crop", "masked_areas", "hints"];
   const other = json(wasm, "info");
   for (const k of keys) assert.deepEqual(other[k], info[k], "wasm " + k);
-  assert.deepEqual(json(wasm, "verify"), checks);
-  assert.deepEqual(json(wasm, "tags"), json(native, "tags"));
   const packets = info.capture.packets.map((p, i) => {
     const op = p.kind === "original" ? ["original", path] : ["tag", path, p.directory, String(p.tag)];
     function get([cmd, ...args]) {
@@ -164,13 +176,20 @@ function checkMetadata(path, folder) {
     compare(get(wasm), expected, "wasm " + p.kind);
     return expected;
   });
-  const damaged = Buffer.from(input);
-  const index = damaged.indexOf(Buffer.from(checks[0].expected, "hex"));
-  assert.ok(index >= 0);
-  damaged[index] ^= 1;
+  const damaged = checks.length ? Buffer.from(input) : null;
+  if (damaged) {
+    const index = damaged.indexOf(Buffer.from(checks[0].expected, "hex"));
+    assert.ok(index >= 0);
+    damaged[index] ^= 1;
+    const bad = join(folder, "bad-digest.dng");
+    writeFileSync(bad, damaged);
+    assert.deepEqual(verify(wasm, bad), verify(native, bad));
+  }
   for (const [name, engine] of Object.entries(engines)) {
-    engine.load(damaged);
-    assert.ok(engine.verify().some(c => !c.matches), name + " missed a damaged checksum");
+    if (damaged) {
+      engine.load(damaged);
+      assert.ok(engine.verify().some(c => !c.matches), name + " missed a damaged checksum");
+    }
     const m = engine.load(input);
     for (const k of keys) assert.deepEqual(m[k], info[k], name + " " + k);
     if (info.sequence?.id === "sequence") {
