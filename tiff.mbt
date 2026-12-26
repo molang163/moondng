@@ -308,13 +308,25 @@ fn Ifd::text(
 // Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
 // can otherwise turn a ColorMatrix (or any other field) into sensor data.
 // Ignore unknown types here. Reads of the fields we use have stricter checks.
-fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
+fn Ifd::reserve_metadata(
+  self : Ifd,
+  ranges : Array[(Int32, Int32)],
+  compact~ : Bool = false,
+) -> Unit raise DngError {
   ranges.push((self.offset, self.end))
   let inline = if self.big { 8 } else { 4 }
   for at in self.all_slots() {
     let kind = self.file.short(at + 2)
-    if self.payload(at, kind) is Some((_, start, bytes)) && bytes > inline {
-      ranges.push((start, start + bytes))
+    match self.payload(at, kind) {
+      Some((_, start, bytes)) if bytes > inline =>
+        ranges.push((start, start + bytes))
+      // The random-access reader checks every original range before
+      // dropping unneeded values from its compact directory.
+      None if !compact &&
+        tiff_type_size(kind, self.big) > 0 &&
+        self.entry_count(at) > 0 =>
+        raise Invalid("metadata tag \{self.file.short(at)} outside file")
+      _ => ()
     }
   }
 }
@@ -409,15 +421,6 @@ fn raw_ifds(
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i], big) }
-    dir.reserve_metadata(tables)
-    let candidate = dir.raw_area()
-    if candidate > area {
-      best = dir
-      area = candidate
-    } else if candidate == 0 {
-      other.push(dir)
-      dir.reserve_preview(tables)
-    }
     let children = [dir.next]
     if dir.entries.get(330) is Some(at) {
       let n = dir.entry_count(at)
@@ -426,6 +429,15 @@ fn raw_ifds(
       for ptr in dir.ints(330, n.to_int(), types~) {
         children.push(ptr)
       }
+    }
+    dir.reserve_metadata(tables)
+    let candidate = dir.raw_area()
+    if candidate > area {
+      best = dir
+      area = candidate
+    } else if candidate == 0 {
+      other.push(dir)
+      dir.reserve_preview(tables)
     }
     for ptr in children {
       if ptr == 0 {

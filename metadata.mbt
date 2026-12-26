@@ -748,7 +748,8 @@ fn parse_ifds(
   } else {
     (layout.height, n, 0, 0, 0)
   }
-  let model = root.text(272)
+  let make = annotation(versions.issues, "Make", "", () => root.text(271))
+  let model = annotation(versions.issues, "Model", "", () => root.text(272))
   let mut marker = None
   let mut points = 0
   let mut rectangles = 0
@@ -797,7 +798,7 @@ fn parse_ifds(
   // Before 1.1, category 16 in lossless JPEG included extra bits.
   let legacy = versions.file < 0x01010000U
   let meta = Metadata::{
-    make: root.text(271),
+    make,
     model: if model.is_empty() {
       capture.unique_camera_model.unwrap_or("")
     } else {

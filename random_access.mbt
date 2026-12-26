@@ -560,7 +560,8 @@ async fn BigSource::parse_image(
   }
   source.reserved.sort_by_key(range => range.0)
   let (image, source_offsets) = source.load(raw)
-  let owner = if root.entries.get(50740) is Some(at) {
+  let owner = if root.entries.get(50740) is Some(at) &&
+    root.file.short(at + 2) == 1 {
     private_owner(source.tag_value(root, at, limit=256))
   } else {
     None

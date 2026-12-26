@@ -25,14 +25,56 @@ test "prefer separate Exif, preserve MakerNote safety, raw identity and private 
   assert_eq(tag_bytes(data, "ifd0", 50740), b"ABC\x00\x0a\x0b\x0c\x0d")
   assert_eq(private_owner(b"binary\xfa\x00"), None)
   assert_eq(private_owner(b"unterminated"), None)
+  let invalid = inspect_dng(
+    container_fixture(root_extra={ 50741: (3, [2]), 50781: (1, [0, 1, 2]) }),
+  )
+  assert_false(invalid.capture.maker_note_safe)
+  assert_eq(invalid.capture.raw_data_unique_id, None)
   assert_true(
-    container_error(container_fixture(root_extra={ 50741: (3, [2]) }))
-    is Invalid(_),
+    invalid.compatibility.issues.any(i => i.field == "MakerNoteSafety"),
   )
   assert_true(
-    container_error(container_fixture(root_extra={ 50781: (1, [0, 1, 2]) }))
-    is Invalid(_),
+    invalid.compatibility.issues.any(i => i.field == "RawDataUniqueID"),
   )
+}
+
+///|
+test "malformed annotations are isolated from pixels and valid fields" {
+  let data = container_fixture(
+    root_extra={
+      271: (3, [4]),
+      700: (3, [1]),
+      33434: (5, [1, 100]),
+      33723: (7, [98, 97, 100]),
+      34855: (4, [80]),
+      50740: (7, [1, 2, 3, 4]),
+    },
+    root_omit=[50931, 50932],
+  )
+  let m = decode(data).meta
+  assert_eq(m.make, "")
+  assert_eq(m.capture.exposure_time, Some(0.01))
+  assert_eq(m.capture.iso, None)
+  assert_eq(m.capture.private_owner, None)
+  assert_eq(m.capture.packets.map(p => p.kind), ["iptc"])
+  assert_true(m.capture.iptc.is_empty())
+  for name in ["Make", "ifd0.700", "ISO", "ifd0.50740", "IPTC"] {
+    assert_true(m.compatibility.issues.any(i => i.field == name))
+  }
+  assert_eq(tag_bytes(data, "ifd0", 33723), b"bad")
+  let malformed = container_fixture(root_extra={
+    50708: (3, [1]),
+    50736: (5, [1, 2]),
+    50828: (1, [1, 2]),
+    42036: (2, [0xff, 0]),
+  })
+  let capture = decode(malformed).meta.capture
+  assert_eq(capture.unique_camera_model, None)
+  assert_eq(capture.lens_info, [])
+  assert_eq(capture.lens_model, None)
+  assert_true(capture.packets.is_empty())
+  let archive = Ok(embedded_original(malformed)) catch { e => Err(e) }
+  assert_true(archive is Err(DngError::Invalid(_)))
 }
 
 ///|
@@ -68,7 +110,7 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
     4: (5, [45, 1, 0, 1, 0, 0]),
   })
   let (root, _, _) = raw_ifds(gps)
-  let c = root.gps_info()
+  let c = root.gps_info([])
   assert_eq(c.latitude, Some(-35.5))
   assert_eq(c.longitude, None)
   let (dir, _, _) = raw_ifds(
@@ -78,8 +120,29 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
       6: (5, [17, 2]),
     }),
   )
-  assert_eq(dir.gps_info().latitude, None)
-  assert_eq(dir.gps_info().altitude, Some(-8.5))
+  assert_eq(dir.gps_info([]).latitude, None)
+  assert_eq(dir.gps_info([]).altitude, Some(-8.5))
+}
+
+///|
+test "broken GPS altitude and date do not erase usable coordinates" {
+  let gps = container_fixture(root_omit=[50931, 50932], root_extra={
+    1: (2, [78, 0]),
+    2: (5, [35, 1, 30, 1, 0, 1]),
+    3: (2, [69, 0]),
+    4: (5, [45, 1, 0, 1, 0, 1]),
+    6: (5, [15, 0]),
+    29: (2, [0xff, 0]),
+  })
+  let (root, _, _) = raw_ifds(gps)
+  let issues = []
+  let c = root.gps_info(issues)
+  assert_true(issues.any(i => i.field == "GPSAltitude"))
+  assert_true(issues.any(i => i.field == "GPSDateStamp"))
+  assert_eq(c.latitude, Some(35.5))
+  assert_eq(c.longitude, Some(45.0))
+  assert_eq(c.altitude, None)
+  assert_eq(c.date, None)
 }
 
 ///|
@@ -159,7 +222,7 @@ test "interrupted GPS fixes are marked and raw fields remain readable" {
     9: (2, [86, 0]),
   })
   let (root, _, _) = raw_ifds(data)
-  let gps = root.gps_info()
+  let gps = root.gps_info([])
   assert_eq(gps.status, Some("V"))
   assert_eq(gps.latitude, None)
   assert_eq(gps.altitude, None)

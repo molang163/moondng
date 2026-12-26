@@ -164,15 +164,6 @@ fn TagIndex::open(
       raise Invalid("metadata IFD outside file")
     }
     let dir = root.file.directory(pos.to_int(), root.big)
-    for at in dir.all_slots() {
-      let tag = dir.file.short(at)
-      let kind = dir.file.short(at + 2)
-      if tiff_type_size(kind, dir.big) > 0 &&
-        dir.entry_count(at) > 0 &&
-        dir.payload(at, kind) is None {
-        raise Invalid("metadata tag \{tag} outside file")
-      }
-    }
     dir.reserve_metadata(reserved)
     index.add(name, dir, queue)
   }

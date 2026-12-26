@@ -123,6 +123,26 @@ fn big_profile_fixture(be~ : Bool = false, sparse~ : Bool = false) -> Bytes {
 }
 
 ///|
+test "embedded profile reports a duplicate and uses its last name" {
+  for be in [true, false] {
+    let a = big_profile_fixture(be~).to_array()
+    // The profile directory has the opposite byte order to the BigTIFF.
+    store_tiff_uint(a, 1056, 3, 2, be)
+    for i in 0..<12 {
+      a[1082 + i] = a[1058 + i]
+    }
+    store_tiff_uint(a, 1062, 2, 4, be)
+    a[1066] = b'B'
+    a[1067] = b'\x00'
+    let info = inspect_dng(Bytes::from_array(a))
+    assert_eq(info.selected_profile, 1)
+    assert_true(
+      info.compatibility.issues.any(i => i.field == "profile-1.50936"),
+    )
+  }
+}
+
+///|
 async test "BigTIFF profiles and ICC match full decode and read only referenced masks" {
   for be in [true, false] {
     let original = decode(big_profile_fixture(be~))

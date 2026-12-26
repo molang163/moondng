@@ -184,12 +184,30 @@ fn VersionCheck::opcodes(
 }
 
 ///|
+fn Ifd::report_duplicates(
+  self : Ifd,
+  name : String,
+  issues : Array[CompatibilityIssue],
+) -> Unit {
+  for at in self.shadowed {
+    issues.push({
+      field: "\{name}.\{self.file.short(at)}",
+      message: "duplicate tag, using the last entry",
+    })
+  }
+}
+
+///|
 fn VersionCheck::profiles(
   self : VersionCheck,
   dirs : Array[Ifd],
   planes : Int32,
 ) -> Unit raise DngError {
   for i, dir in dirs {
+    // IFD0 is already checked with the image directories.
+    if i > 0 {
+      dir.report_duplicates("profile-\{i}", self.issues)
+    }
     if planes > 1 && !dir.entries.contains(50721) {
       self.issues.push({
         field: "ColorMatrix1",
@@ -227,7 +245,13 @@ fn VersionCheck::required_ascii(
   field : String,
   location : String,
 ) -> Unit raise DngError {
-  if !dir.nonempty(tag) || dir.text(tag).trim().is_empty() {
+  let text = dir.label(tag) catch {
+    _ => {
+      self.issues.push({ field, message: "unreadable text in \{location}", })
+      return
+    }
+  }
+  if text.unwrap_or("").trim().is_empty() {
     self.issues.push({ field, message: "missing or empty in \{location}", })
     return
   }

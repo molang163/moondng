@@ -105,6 +105,25 @@ test "IFD0 and RAW use the last entry and still validate its value" {
 }
 
 ///|
+test "optional text and shadowed tag values must stay inside the file" {
+  for be in [false, true] {
+    let data = container_fixture(
+      be~,
+      root_extra={ 305: (2, [65, 66, 67, 68, 0]), 65001: (2, [65, 0]) },
+      extra={ 65002: (7, [1, 2, 3, 4, 5]) },
+    )
+    let (root, raw, _) = raw_ifds(data)
+    for at in [root.entries[305], raw.entries[65002]] {
+      let a = data.to_array()
+      store_tiff_uint(a, at + 8, data.length() - 2, 4, !be)
+      assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+      store_tiff_uint(a, root.entries[65001], 305, 2, !be)
+      assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+    }
+  }
+}
+
+///|
 async test "superseded tag payloads cannot double as BigTIFF pixels" {
   for be in [false, true] {
     let a = big_tiff_fixture(be~).to_array()
