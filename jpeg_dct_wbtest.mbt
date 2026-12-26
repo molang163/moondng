@@ -348,3 +348,49 @@ test "DNL defines or revises LinearRaw height only at the end of scan one" {
     assert_true((Ok(dct_read(bad)) catch { e => Err(e) }) is Err(Invalid(_)))
   }
 }
+
+///|
+test "both IDCT passes round exactly as the expanded fixed point matrix" {
+  // Top four rows of the 13-bit transform. Rows 7..4 are their
+  // reflections with odd frequencies negated.
+  let matrix = [
+    [8192, 11363, 10703, 9633, 8192, 6437, 4433, 2260],
+    [8192, 9633, 4433, -2259, -8192, -11362, -10704, -6436],
+    [8192, 6437, -4433, -11362, -8192, 2261, 10704, 9633],
+    [8192, 2260, -10703, -6436, 8192, 9633, -4433, -11363],
+  ]
+  let block = FixedArray::make(64, 0.0)
+  let tmp = FixedArray::make(64, 0.0)
+  for variant in 0..<14 {
+    for i in 0..<64 {
+      let k = i / 8
+      let sign = if matrix[i % 4][k] < 0 { -1 } else { 1 }
+      let v = match variant {
+        0 => if k == 0 { i * 8 - 28 } else { 0 }
+        1 => sign * 32767 * 255
+        2 => -sign * 32767 * 255
+        3 => -32768 * 255
+        4 => (i * 17749 + 19) % 32768 - 16384
+        5 => (i * 16791 + 7) % 2048 - 1024
+        _ => if k == variant - 6 { (i % 8 - 4) * 1021 } else { 0 }
+      }
+      block[i] = v.to_double()
+    }
+    for last in [false, true] {
+      let (input, output) = if last { (tmp, block) } else { (block, tmp) }
+      let scale = if last { 262144.0 } else { 2048.0 }
+      idct_pass(input, output, last)
+      for x in 0..<8 {
+        for y in 0..<8 {
+          let row = matrix[y.min(7 - y)]
+          let mut sum = 0.0
+          for k in 0..<8 {
+            let c = if y >= 4 && k % 2 == 1 { -row[k] } else { row[k] }
+            sum += input[k * 8 + x] * c.to_double()
+          }
+          assert_eq(output[x * 8 + y], (sum / scale + 0.5).floor())
+        }
+      }
+    }
+  }
+}
