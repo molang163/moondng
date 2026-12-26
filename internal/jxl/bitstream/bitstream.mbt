@@ -72,6 +72,20 @@ pub fn Bitstream::bits_left(self : Bitstream) -> Int32 {
 
 ///|
 fn Bitstream::refill(self : Bitstream) -> Unit {
+  // Count only complete bytes. Any high bits of the next overlapping
+  // byte are identical on the next refill and are never consumed early.
+  let bits = self.remaining_buf_bits
+  let pos = self.pos
+  if bits <= 56 &&
+    pos >= 0 &&
+    pos <= self.bytes.length() - 8 &&
+    self.end >= pos + 8 {
+    let count = (64 - bits) >> 3
+    self.buf = self.buf | (self.bytes.unsafe_read_uint64_le(pos) << bits)
+    self.remaining_buf_bits += count * 8
+    self.pos += count
+    return
+  }
   while self.remaining_buf_bits <= 56 && self.pos < self.end {
     self.buf = self.buf |
       (self.bytes[self.pos].to_uint64() << self.remaining_buf_bits)
@@ -82,18 +96,25 @@ fn Bitstream::refill(self : Bitstream) -> Unit {
 
 ///|
 /// Peeks `n` bits (n <= 32), refilling the buffer first.
+#inline
 pub fn Bitstream::peek_bits(self : Bitstream, n : Int32) -> UInt32 {
-  self.refill()
+  // A symbol consumes at most 16 bits, then its prefilled hybrid integer
+  // may consume another 31. Plain reads use at most 32.
+  if self.remaining_buf_bits < 47 {
+    self.refill()
+  }
   (self.buf & ((1UL << n) - 1)).to_uint()
 }
 
 ///|
 /// Peeks `n` bits without refilling; only valid after a `peek_bits`.
+#inline
 pub fn Bitstream::peek_bits_prefilled(self : Bitstream, n : Int32) -> UInt32 {
   (self.buf & ((1UL << n) - 1)).to_uint()
 }
 
 ///|
+#inline
 pub fn Bitstream::consume_bits(
   self : Bitstream,
   n : Int32,
