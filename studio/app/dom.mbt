@@ -183,26 +183,71 @@ extern "js" fn sample_file(
   name : String,
   act : (Js) -> Unit,
   fail : () -> Unit,
-) -> Unit =
+) -> Js =
   #|(id, name, act, fail) => {
   #|  const packed = document.getElementById("sample-" + id);
-  #|  const make = blob => act(new File([blob], name, { lastModified: 0 }));
-  #|  if (packed) fetch("data:application/octet-stream;base64," + packed.textContent.trim()).then(r => r.blob()).then(make, fail);
-  #|  else fetch("samples/" + name).then(r => r.ok ? r.blob() : Promise.reject()).then(make, fail);
+  #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
+  #|  const controller = new AbortController(), {signal} = controller;
+  #|  // A cloned service worker response keeps downloading after abort().
+  #|  // Cache only the completed example, independent of app updates.
+  #|  async function load() {
+  #|    let cache;
+  #|    if (!packed && "caches" in window) {
+  #|      try {
+  #|        cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
+  #|        const saved = await cache.match(url);
+  #|        if (saved) return saved.blob();
+  #|      } catch {} // Private browsing may disable storage.
+  #|    }
+  #|    const response = await fetch(url, {signal});
+  #|    if (!response.ok) throw Error(response.statusText);
+  #|    const blob = await response.blob();
+  #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
+  #|    return blob;
+  #|  }
+  #|  load().then(
+  #|    blob => { if (!signal.aborted) act(new File([blob], name, { lastModified: 0 })); },
+  #|    () => { if (!signal.aborted) fail(); });
+  #|  return controller;
   #|}
 
 ///|
-extern "js" fn save_parts(
+extern "js" fn download_file(
   parts : FixedArray[Js],
   name : String,
   kind : String,
-) -> Unit =
+) -> Js =
   #|(parts, name, kind) => {
+  #|  const file = new File(parts, name, {type: kind});
   #|  const a = document.createElement("a");
-  #|  a.href = URL.createObjectURL(new Blob(parts, { type: kind }));
+  #|  a.href = URL.createObjectURL(file);
   #|  a.download = name;
   #|  a.click();
-  #|  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  #|  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  #|  return file;
+  #|}
+
+///|
+fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
+  ignore(download_file(parts, name, kind))
+}
+
+///|
+extern "js" fn can_share(file : Js) -> Bool =
+  #|file => typeof navigator.share === "function" && navigator.canShare?.({files: [file]}) === true
+
+///|
+extern "js" fn share_file(file : Js, failed : () -> Unit) -> Unit =
+  #|(file, failed) => {
+  #|  navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") failed() });
+  #|}
+
+///|
+extern "js" fn Js::set_png(self : Js, bytes : Js) -> Unit =
+  #|(img, bytes) => {
+  #|  if (img.src) URL.revokeObjectURL(img.src);
+  #|  if (bytes) img.src = URL.createObjectURL(new Blob([bytes], {type: "image/png"}));
+  #|  else img.removeAttribute("src");
   #|}
 
 ///|
@@ -222,7 +267,10 @@ extern "js" fn Js::put(
   y : Int32,
   width : Int32,
 ) -> Unit =
-  #|(canvas, buffer, x, y, width) => { canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), width), x, y) }
+  #|(canvas, buffer, x, y, width) => {
+  #|  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), width), x, y);
+  #|  buffer.transfer?.(0);
+  #|}
 
 ///|
 /// Turn a JPEG stream, or RGBA pixels if the size is given, into a picture

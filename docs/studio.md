@@ -1,0 +1,47 @@
+# 暗房工作原理 · Inside the darkroom
+
+[离线版用法](../README.zh-CN.md#在浏览器里使用暗房) · [Build and use the studio](../README.md#offline-darkroom)
+
+## 从文件到首图
+
+[页面](../studio/app/)由 MoonBit 编译成 JavaScript。[显影引擎](../studio/engine/)编译成 Wasm-GC，在浏览器的 Worker 中运行。[桥接脚本](../studio/worker.js)读本机文件、交接缓冲区。单文件版把脚本、样式、引擎和可选样片放在同一个 HTML 里，打开时无需联网。
+
+1. 如果 DNG 里有能直接显示的内嵌 JPEG，暗房先用它占位。读到 RAW 并生成预览后才能开始调整。
+2. 解码器用完整文件校验目录、块位置和压缩头。对于有多个图块或条带的主图，Worker 按原偏移读取各自的文件切片。[块调度](../studio/engine/blocks.mbt)把相邻的小条带合并到一次读取，保留各自的索引、样本类型和 SOF3 超范围计数。按索引拼好所有块后才发布主图。
+3. 缩小的拜耳预览合并相邻感光点。看实际像素时，暗房按可见区域取全分辨率数据。拜耳照片在 1:1 和超过原尺寸一半的导出中使用 AHD。CLI 和暗房共用相机颜色变换。
+4. 在触屏上拖动滑杆时，暗房先按一半或三分之一的宽高预览，按最近几帧的耗时调整。松手后恢复目标分辨率。导出从原始数据重新渲染，不读取屏幕截图。
+
+## 局部调整与输出
+
+[影调分析](../edit/tone.mbt)用整张缩图估计局部亮度与对比度，让放大查看和分片导出能引用同一张分布图。[蒙版](../edit/mask.mbt)用照片坐标计算渐变、画笔和擦除的覆盖率。颜色、锐化和颗粒按最终构图定位。
+
+[降噪](../edit/denoise.mbt)先在照片的平坦区域估计噪声，再对重叠的 8 × 8 小块做余弦变换，压低与噪声相近的系数。亮度与颜色分开处理，缩小一层后还可以处理跨度更大的色斑。降噪和锐化需要相邻像素，图带两侧会多读相应的边缘，编码时只取中间的有效区域。
+
+[导出](../studio/app/export.mbt)按图带处理。JPEG 用重启标记隔开图带，可以并行编码后按顺序连接。质量 90 及以上使用 4:4:4，其余使用 4:2:0。PNG 把所有行依次送入同一条 zlib 流。RAW 保存未裁剪、未经显影的解码读数。对于有损压缩的原片，丢失的信息无法恢复。
+
+## 文件与隐私
+
+- 浏览器允许时，暗房按文件名、大小和最后修改时间在本机保存调整参数。删除网站数据也会清除这些设置。
+- 网页版的 [Service Worker](../studio/offline.js) 缓存应用资源。五张公开原片只在点选时下载，成功下载的样片可留在浏览器缓存里。自己选的照片不上传。
+- 导出的 JPEG 可能带有相机、镜头、拍摄时间、曝光、作者和版权信息。位置和机身序列号不写进 JPEG。下载原始附件、标签或内嵌文件后，分享前仍请检查其内容。
+- **信息 → 检查 RAW** 调用[检查器](../studio/inspect/)单独显影，保留分阶段查看、双图比较、附图、原值和 PNG 下载功能。其默认算法和可选设置可以与主编辑器不同。
+
+## From file to preview
+
+MoonBit builds the interface as JavaScript and the rendering engine as Wasm-GC. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
+
+A reduced Bayer preview combines neighboring sensor samples. Actual-pixel views request the visible region at full resolution. Bayer previews at 1:1 and exports above half size use AHD. The CLI and studio share camera color transforms. During a touch drag the studio can reduce both dimensions to one half or one third. It restores the requested resolution on release. Export renders fresh pixels from the source.
+
+## Local edits and export
+
+Tone analysis uses the reduced full image to guide local contrast across the boundaries of strips and zoomed regions. Gradients, brush strokes and the eraser use photo coordinates. Noise reduction estimates the noise level in flat patches and attenuates weak cosine coefficients in overlapping 8 × 8 blocks. It treats luminance and chroma separately and uses lower resolutions to suppress wider color blotches. The renderer includes surrounding pixels for denoising and sharpening, then encodes the inner rectangle.
+
+JPEG strips have restart markers, so workers can encode them independently. Quality 90 and above uses 4:4:4, lower settings use 4:2:0. PNG feeds successive rows into a single zlib stream. RAW preserves uncropped decoded samples, including the effects of any lossy source compression.
+
+## Files and privacy
+
+The studio uses local storage for edits keyed by filename, size and modification time. Clearing site data removes those settings. The hosted app caches its assets and can cache public samples after selection. Local photographs stay on your device.
+
+JPEG export can carry camera, lens, capture time, exposure, artist and copyright fields. It omits GPS and camera serial numbers. Check any original tags, attachments or embedded files before sharing them.
+
+**Info → Inspect RAW** provides an independent development view with stage selection, comparison, auxiliary images, sample export and PNG downloads. Its defaults and rendering choices can differ from those in the main editor.

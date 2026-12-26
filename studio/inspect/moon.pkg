@@ -1,0 +1,12 @@
+import {
+  "molang163/moondng" @dng,
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "wasm-gc+js"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "js": { "format": "esm" } },
+)

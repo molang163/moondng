@@ -131,7 +131,11 @@ fn slider(control : Control) -> Js {
     }
     shown.val = Some((value, zero))
     let place = control.place(value) * 100.0
-    let from = control.place(zero) * 100.0
+    let from = if control.low >= 0.0 {
+      0.0
+    } else {
+      control.place(zero) * 100.0
+    }
     knob.style("left", "\{place}%")
     fill.style("left", "\{place.min(from)}%")
     fill.style("width", "\{(place - from).abs()}%")

@@ -38,6 +38,10 @@
         <div id="try-samples" hidden><span id="try"></span><div id="samples"><!--SAMPLES--></div></div>
       </div>
       <div class="spinner" aria-hidden="true"></div>
+      <div id="load-error" hidden>
+        <p id="load-message" role="alert"></p>
+        <button id="retry" type="button" class="primary"></button>
+      </div>
       <div id="notice" role="status" hidden></div>
       <span id="original" hidden></span>
     </div>
@@ -64,11 +68,83 @@
     <div id="adjust" class="panel"></div>
     <div id="crop" class="panel" hidden></div>
     <div id="masks" class="panel" hidden></div>
+    <div id="details" class="panel" hidden></div>
   </aside>
+  <dialog id="inspector" aria-labelledby="raw-title">
+    <svg width="0" height="0" aria-hidden="true">
+      <!-- For 8-bit sRGB, clamp(1 - 255*(R+G+B)) is 1 only at black.
+           The complementary alpha mask selects white. Never change canvas data. -->
+      <filter id="markBlack" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix type="matrix" values="0 0 0 0 .10  0 0 0 0 .65  0 0 0 0 1  -255 -255 -255 0 1"/>
+        <feComposite in2="SourceGraphic" operator="over"/>
+      </filter>
+      <filter id="markWhite" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 .13  0 0 0 0 .27  255 255 255 0 -764"/>
+        <feComposite in2="SourceGraphic" operator="over"/>
+      </filter>
+    </svg>
+    <div class="raw-bar">
+      <button id="raw-close" autofocus></button>
+      <h2 id="raw-title"></h2>
+      <select id="raw-layer"></select>
+      <button id="raw-compare" aria-pressed="false" disabled></button>
+      <button id="raw-png" class="primary" disabled></button>
+    </div>
+    <div class="raw-view">
+      <div id="raw-viewport">
+        <div id="raw-surface" hidden>
+          <canvas id="raw-photo"></canvas>
+          <canvas id="raw-draft" hidden></canvas>
+          <canvas id="raw-reference" hidden></canvas>
+        </div>
+        <div id="raw-divider" hidden>
+          <span id="raw-aLabel"></span><span id="raw-bLabel"></span>
+          <div id="raw-handle" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><b>‹ ›</b></div>
+        </div>
+        <div id="raw-pickGuide" hidden></div>
+        <div id="raw-frameLabel" hidden></div>
+      </div>
+      <div class="raw-readout">
+        <span id="raw-size"></span>
+        <output id="raw-point"></output>
+        <button id="raw-out">−</button>
+        <button id="raw-zoom">100%</button>
+        <button id="raw-in">+</button>
+        <span id="raw-scale"></span>
+      </div>
+      <p id="raw-status" role="status" hidden></p>
+    </div>
+    <div class="raw-settings">
+      <div class="raw-actions">
+        <button id="raw-undo"></button>
+        <button id="raw-redo"></button>
+        <button id="raw-reset"></button>
+      </div>
+      <div class="raw-graph">
+        <canvas id="raw-histogram" width="576" height="146"></canvas>
+        <span id="raw-histogramSide" hidden>B</span>
+        <button id="raw-shadows" aria-pressed="false"></button>
+        <button id="raw-lights" aria-pressed="false"></button>
+        <span id="raw-duration"></span>
+      </div>
+      <fieldset id="raw-tools"></fieldset>
+    </div>
+  </dialog>
+  <dialog id="layer" aria-labelledby="layer-title">
+    <h2 class="title" id="layer-title"></h2>
+    <img id="layer-image" alt="">
+    <p id="layer-error" role="status"></p>
+    <form method="dialog" class="buttons done">
+      <button type="button" id="layer-align"></button>
+      <button type="button" id="layer-save"></button>
+      <button class="primary" id="layer-close"></button>
+    </form>
+  </dialog>
   <dialog id="guide" aria-labelledby="guide-title">
     <h2 class="title" id="guide-title"></h2>
     <p id="touch-guide"></p>
     <dl id="keys"></dl>
+    <details class="licenses"><summary id="licenses-title"></summary><pre><!--NOTICES--></pre></details>
     <form method="dialog" class="buttons done"><button class="primary" id="guide-close"></button></form>
   </dialog>
   <dialog id="saver">

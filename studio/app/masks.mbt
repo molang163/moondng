@@ -509,6 +509,7 @@ fn brush_amount(
     },
     low~,
     high~,
+    zero=read(),
   )
 }
 

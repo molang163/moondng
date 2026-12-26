@@ -22,6 +22,10 @@ priv struct Stage {
   mut session : Int32
   /// The hands hold the overview of the current photograph.
   mut ready : Bool
+  mut sampled : Bool
+  /// Hands that can demosaic and render a strip in the same worker.
+  mut replicas : Int32
+  mut idle : (() -> Unit)?
   mut step : Int32
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
@@ -33,6 +37,8 @@ priv struct Stage {
   mut want_base : Bool
   mut want_detail : Bool
   mut draft : Bool
+  mut reduction : Int32
+  mut last_reduction : Int32
   /// What the canvases show.
   mut base_area : Area?
   mut detail_area : Area?
@@ -52,6 +58,9 @@ let view : Stage = {
   detail: by_id("detail"),
   session: 0,
   ready: false,
+  sampled: false,
+  replicas: 1,
+  idle: None,
   step: 1,
   fit: true,
   zoom: 1.0,
@@ -61,6 +70,8 @@ let view : Stage = {
   want_base: false,
   want_detail: false,
   draft: false,
+  reduction: 2,
+  last_reduction: 1,
   base_area: None,
   detail_area: None,
   tiles: "",
@@ -162,7 +173,7 @@ fn Stage::on_screen(self : Stage, x : Double, y : Double) -> (Double, Double) {
 /// The zoom that shows everything, leaving some space around the picture.
 fn Stage::fitting(self : Stage) -> Double {
   let area = extent()
-  let space = if app.tool == Look {
+  let space = if app.tool is (Look | Details) {
     if touch_screen() {
       4.0
     } else {
@@ -294,14 +305,59 @@ fn Stage::show_all(self : Stage) -> Unit {
 /// Ask for new pixels. While a control moves, `draft` allows shortcuts.
 fn Stage::redraw(self : Stage, draft~ : Bool = false) -> Unit {
   self.draft = draft
-  self.want_base = true
+  // The detail covers the viewport. Refresh the hidden overview and its
+  // histogram once the finger stops moving.
+  self.want_base = !draft || self.fit || !touch_screen()
   self.want_detail = !self.fit
   self.pump()
 }
 
 ///|
+// Keep the scene tiles and the layout at full size. Only reduce the number
+// of pixels shaded per frame while dragging on a touch screen.
+fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
+  if self.draft &&
+    touch_screen() &&
+    width.min(height) >= pool.hands.length() * self.reduction {
+    self.reduction
+  } else {
+    1
+  }
+}
+
+///|
+fn Stage::pace(self : Stage, step : Int32, start : Double) -> Unit {
+  // The first frame at a new size includes preparing its linear pixels.
+  // Don't let that cost trigger another resize. At a third of the linear
+  // size, going back to half means 2.25 times as many pixels.
+  if self.last_reduction == step && step > 1 {
+    let elapsed = now() - start
+    if elapsed > 30.0 {
+      self.reduction = 3
+    } else if elapsed < 10.0 {
+      self.reduction = 2
+    }
+  }
+  self.last_reduction = step
+}
+
+///|
 fn Stage::pump(self : Stage) -> Unit {
   if self.busy || !self.ready || app.current is None {
+    return
+  }
+  let current = edits()
+  if !self.sampled && (current.noise > 0.0 || current.color_noise > 0.0) {
+    self.busy = true
+    self.measure_noise()
+    return
+  }
+  if self.idle is Some(act) {
+    self.idle = None
+    act()
+    return
+  }
+  if exporter.running {
     return
   }
   if self.want_detail && !self.fit {
@@ -382,9 +438,14 @@ fn Stage::options(self : Stage) -> String {
 fn Stage::render_base(self : Stage) -> Unit {
   let session = self.session
   let area = extent()
-  let scale = self.fitting().min(1.0 / self.step.to_double())
-  let width = (area.width * scale).ceil().to_int().max(1)
-  let height = (area.height * scale).ceil().to_int().max(1)
+  let full = self.fitting().min(1.0 / self.step.to_double())
+  let w = (area.width * full).ceil().to_int().max(1)
+  let h = (area.height * full).ceil().to_int().max(1)
+  let step = self.preview_step(w, h)
+  let scale = full / step.to_double()
+  let width = (w + step / 2) / step
+  let height = (h + step / 2) / step
+  let start = now()
   let now = shown()
   let text = now.to_json().stringify()
   let more = "\{self.options()},\"slot\":0,\"cache\":0,\"histogram\":1"
@@ -418,7 +479,9 @@ fn Stage::render_base(self : Stage) -> Unit {
       self.busy = false
       let error = failed(replies)
       if !error.is_empty() {
+        page().mark("waiting", false)
         notice(error)
+        self.pump()
         return
       }
       self.base.resize(width, height)
@@ -431,14 +494,15 @@ fn Stage::render_base(self : Stage) -> Unit {
       self.base_area = Some({
         x: area.x,
         y: area.y,
-        width: width.to_double() / scale,
-        height: height.to_double() / scale,
+        width: w.to_double() / full,
+        height: h.to_double() / full,
       })
       self.place()
       page().mark("waiting", false)
       for act in self.drawn {
         act()
       }
+      self.pace(step, start)
       self.pump()
     },
   )
@@ -487,12 +551,20 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let bottom = (self.center_y + half_y).min(area.y + area.height)
   let width = ((right - left) * scale).ceil().to_int().max(1)
   let height = ((bottom - top) * scale).ceil().to_int().max(1)
-  let now = shown()
-  let text = now.to_json().stringify()
+  let reduction = self.preview_step(width, height)
+  let selected = shown()
+  let text = selected.to_json().stringify()
   let more = "\{self.options()},\"slot\":1,\"cache\":1"
-  let margin = now.margin(scale)
+  let margin = selected.margin(scale)
   let list = shares(width, height, pool.hands.length(), margin)
   let render = () => {
+    let start = now()
+    fn edge(n : Int32) -> Int32 {
+      (n + reduction / 2) / reduction
+    }
+    // Round shared boundaries once, so adjacent workers neither overlap
+    // nor leave a gap even when the viewport has an odd number of pixels.
+    let smaller = scale / reduction.to_double()
     gather(
       list.length(),
       (i, act) => {
@@ -503,11 +575,11 @@ fn Stage::render_detail(self : Stage) -> Unit {
           {
             "request": request(
               text,
-              left + x.to_double() / scale,
-              top + y.to_double() / scale,
-              columns,
-              rows,
-              scale,
+              left + edge(x).to_double() / smaller,
+              top + edge(y).to_double() / smaller,
+              edge(x + columns) - edge(x),
+              edge(y + rows) - edge(y),
+              smaller,
               more,
             ),
             "histogram": false,
@@ -524,12 +596,18 @@ fn Stage::render_detail(self : Stage) -> Unit {
         if !error.is_empty() {
           self.tiles = ""
           notice(error)
+          self.pump()
           return
         }
-        self.detail.resize(width, height)
+        self.detail.resize(edge(width), edge(height))
         for i, reply in replies {
           let (x, y, columns, _) = list[i]
-          self.detail.put(reply.get("buffer"), x, y, columns)
+          self.detail.put(
+            reply.get("buffer"),
+            edge(x),
+            edge(y),
+            edge(x + columns) - edge(x),
+          )
         }
         self.detail_area = Some({
           x: left,
@@ -538,11 +616,12 @@ fn Stage::render_detail(self : Stage) -> Unit {
           height: height.to_double() / scale,
         })
         self.place()
+        self.pace(reduction, start)
         self.pump()
       },
     )
   }
-  let tiles = "\{now.geometry.to_json().stringify()} \{left} \{top} \{width} \{height} \{scale} \{margin}"
+  let tiles = "\{selected.geometry.to_json().stringify()} \{left} \{top} \{width} \{height} \{scale} \{margin}"
   if self.tiles == tiles {
     render()
     return
@@ -572,16 +651,31 @@ fn Stage::render_detail(self : Stage) -> Unit {
       if session != self.session {
         return
       }
-      for i, tile in tiles {
-        give_scene(pool.hands[i], tile, 1)
-      }
-      render()
+      gather(
+        tiles.length(),
+        (i, act) => give_scene(pool.hands[i], tiles[i], 1, act),
+        replies => {
+          if session != self.session {
+            return
+          }
+          let error = failed(replies)
+          if error.is_empty() {
+            render()
+          } else {
+            self.busy = false
+            self.tiles = ""
+            notice(error)
+            self.pump()
+          }
+        },
+      )
     },
     error => {
       if session == self.session {
         self.busy = false
         self.tiles = ""
         notice(error)
+        self.pump()
       }
     },
   )
@@ -624,7 +718,7 @@ fn fetch_tiles(
   fields["parts"] = Json::array(
     parts.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
-  pool.ask(pool.source, "tile", fields, reply => {
+  pool.ask(pool.hands[0], "tile", fields, reply => {
     let error = reply.str("error")
     if error.is_empty() {
       act(Array::makei(parts.length(), i => reply.get("parts").at(i)))
@@ -635,9 +729,14 @@ fn fetch_tiles(
 }
 
 ///|
-/// Hand over the pixels of a tile as the overview (slot 0) or the detail
-/// (slot 1). An overview goes to every hand and is copied.
-fn give_scene(hand : Js, tile : Js, slot : Int32) -> Unit {
+/// Transfer a detail or the last copy of a shared overview.
+fn give_scene(
+  hand : Js,
+  tile : Js,
+  slot : Int32,
+  act : (Js) -> Unit,
+  copy~ : Bool = false,
+) -> Unit {
   fn field(key : String) {
     Json::number(tile.num(key))
   }
@@ -653,10 +752,10 @@ fn give_scene(hand : Js, tile : Js, slot : Int32) -> Unit {
       "height": field("height"),
       "step": field("step"),
     },
-    _ => (),
+    act,
     key="buffer",
     value=tile.get("buffer"),
-    give=slot == 1,
+    give=!copy,
   )
 }
 
@@ -664,19 +763,29 @@ fn give_scene(hand : Js, tile : Js, slot : Int32) -> Unit {
 /// Longer side of the reduced copy held by every hand.
 fn overview_edge() -> Double {
   if touch_screen() {
-    1700.0
+    1280.0
   } else {
-    2600.0
+    2048.0
   }
 }
 
 ///|
 /// Open a photograph of the film strip and run `act` when it can be used.
-fn Stage::open(self : Stage, frame : Frame, act? : () -> Unit) -> Unit {
+fn Stage::open(
+  self : Stage,
+  frame : Frame,
+  act? : () -> Unit,
+  on_error? : (String) -> Unit,
+) -> Unit {
   self.session += 1
   let session = self.session
   self.ready = false
   self.busy = false
+  self.reduction = 2
+  self.last_reduction = 1
+  self.sampled = false
+  self.idle = act
+  frame.error = ""
   self.want_base = false
   self.want_detail = false
   self.base_area = None
@@ -691,6 +800,8 @@ fn Stage::open(self : Stage, frame : Frame, act? : () -> Unit) -> Unit {
   mask_view.listed = ""
   app.picking = false
   app.trying = None
+  crop_frame.shape = 0
+  crop_frame.upright = false
   by_id("compare").mark("on", false)
   by_id("original").show(false)
   self.box.style("cursor", "")
@@ -717,9 +828,7 @@ fn Stage::open(self : Stage, frame : Frame, act? : () -> Unit) -> Unit {
         if frame.info is None {
           frame.info = Some(info)
         }
-        self.arrange()
-        refresh()
-        show_picture(reply, (picture, turn) => {
+        frame.show_picture(reply, (picture, turn) => {
           if session == self.session &&
             !self.ready &&
             frame.edits.geometry == @edit.Geometry::whole() {
@@ -728,54 +837,191 @@ fn Stage::open(self : Stage, frame : Frame, act? : () -> Unit) -> Unit {
             self.place()
           }
         })
+        self.arrange()
+        refresh()
       }
     },
     key="file",
     value=frame.file,
   )
-  let fields : Map[String, Json] = { "pixels": true }
-  pool.ask(
-    pool.source,
-    "open",
-    fields,
-    reply => {
+  fn fail(reason : String) {
+    if session != self.session {
+      return
+    }
+    // A late embedded preview or decoded block must not revive this frame.
+    self.session += 1
+    self.idle = None
+    self.base_area = None
+    self.place()
+    frame.error = reason
+    page().mark("waiting", false)
+    refresh()
+    if on_error is Some(send) {
+      send(engine_message(reason))
+    }
+  }
+
+  gather(
+    pool.hands.length(),
+    (i, receive) => {
+      // The first hand still holds the file it inspected for the preview.
+      let file = if i == 0 { nothing() } else { frame.file }
+      pool.ask(
+        pool.hands[i],
+        "open",
+        { "pixels": Json::boolean(i == 0) },
+        receive,
+        key="file",
+        value=file,
+      )
+    },
+    replies => {
       if session != self.session {
         return
       }
-      let error = reply.str("error")
-      let result = if error.is_empty() {
-        Info::parse(reply.str("info"))
-      } else {
-        Err(error)
+      let error = failed(replies)
+      if !error.is_empty() {
+        fail(error)
+        return
       }
-      match result {
-        Err(reason) => {
-          page().mark("waiting", false)
-          notice("\{frame.name}: \{reason}")
-        }
+      match Info::parse(replies[0].str("info")) {
+        Err(reason) => fail(reason)
         Ok(info) => {
           frame.info = Some(info)
           self.arrange()
           refresh()
-          self.fetch_overview(info, session, act)
+          let blocks = replies[0].num("blocks").to_int()
+          // Keep extra Bayer samples under 96 MiB on a phone and 384 MiB
+          // on a desktop. Larger LinearRaw images stay on one worker.
+          let extra = if touch_screen() { 50331648 } else { 201326592 }
+          self.replicas = if blocks > 0 &&
+            info.bayer &&
+            info.channels == 1 &&
+            info.sample_type == "u16" {
+            (1 + extra / info.raw_width / info.raw_height).min(
+              pool.hands.length(),
+            )
+          } else {
+            1
+          }
+          self.decode_blocks(
+            frame.file,
+            blocks,
+            if touch_screen() && pool.hands.length() >= 3 && info.channels > 1 {
+              1
+            } else {
+              0
+            },
+            session,
+            () => self.fetch_overview(info, session, fail),
+            fail,
+          )
         }
       }
     },
-    key="file",
-    value=frame.file,
   )
-  for i, hand in pool.hands {
-    // The first hand already holds the file.
-    let file = if i == 0 { nothing() } else { frame.file }
-    pool.ask(hand, "open", { "pixels": false }, _ => (), key="file", value=file)
+}
+
+///|
+/// Keep at most one decoded batch per hand in flight. The source publishes
+/// the picture only after acknowledging the last block, in any order.
+fn Stage::decode_blocks(
+  self : Stage,
+  file : Js,
+  count : Int32,
+  first : Int32,
+  session : Int32,
+  done : () -> Unit,
+  fail : (String) -> Unit,
+) -> Unit {
+  if count == 0 {
+    done()
+    return
+  }
+  let mut next = 0
+  let mut remaining = count
+  fn work(worker : Int32) {
+    if next >= count {
+      return
+    }
+    let index = next
+    next += 1
+    // Keep a hand's own blocks in place and send only the remaining copies.
+    let keep = worker < self.replicas
+    let copies = if keep { self.replicas - 1 } else { self.replicas }
+    fn assembled(replies : Array[Js]) {
+      if self.session != session {
+        return
+      }
+      let reason = failed(replies)
+      if !reason.is_empty() {
+        fail(reason)
+        return
+      }
+      remaining -= 1
+      if remaining == 0 {
+        done()
+      } else {
+        work(worker)
+      }
+    }
+    pool.ask(
+      pool.hands[worker],
+      "decode",
+      {
+        "index": int(index),
+        "keep": Json::boolean(keep),
+        "send": Json::boolean(copies > 0),
+      },
+      reply => {
+        if self.session != session {
+          return
+        }
+        if !reply.str("error").is_empty() {
+          fail(reply.str("error"))
+          return
+        }
+        if copies == 0 {
+          assembled([])
+          return
+        }
+        gather(
+          copies,
+          (i, receive) => {
+            // Transfer the buffer after the other workers have copied it.
+            let target = if i >= worker { i + 1 } else { i }
+            pool.ask(
+              pool.hands[target],
+              "assemble",
+              { "index": int(index) },
+              receive,
+              key="buffer",
+              value=reply.get("buffer"),
+              give=i + 1 == copies,
+            )
+          },
+          assembled,
+        )
+      },
+      key="file",
+      value=file,
+    )
+  }
+  for i in first..<pool.hands.length() {
+    work(i)
   }
 }
 
 ///|
 /// Decode the preview in a reply to `peek` and pass it on with its
 /// orientation. Does nothing without a preview.
-fn show_picture(reply : Js, act : (Js, Int32) -> Unit) -> Unit {
+fn Frame::show_picture(
+  self : Frame,
+  reply : Js,
+  act : (Js, Int32) -> Unit,
+) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
+  self.use_date(text_of(note, "date"))
   if number_of(note, "length") > 0.0 {
     decode_picture(
       reply.get("buffer"),
@@ -791,16 +1037,14 @@ fn Stage::fetch_overview(
   self : Stage,
   info : Info,
   session : Int32,
-  act : (() -> Unit)?,
+  fail : (String) -> Unit,
 ) -> Unit {
   let edge = info.width.max(info.height).to_double()
-  self.step = (edge / overview_edge()).ceil().to_int().max(1)
-  let fail = error => {
-    if session == self.session {
-      page().mark("waiting", false)
-      notice(error)
-    }
-  }
+  // Keep enough samples for the fitted canvas and an ordinary window
+  // resize. Avoid copying a 2K image to eight hands on a laptop.
+  let screen = (1.0 / self.fitting()).floor().to_int()
+  let step = screen.min((edge / 1280.0).to_int())
+  self.step = (edge / overview_edge()).ceil().to_int().max(step).max(1)
   fetch_tiles(
     [(0, 0, info.width, info.height)],
     self.step,
@@ -808,43 +1052,73 @@ fn Stage::fetch_overview(
       if session != self.session {
         return
       }
-      for hand in pool.hands {
-        give_scene(hand, tiles[0], 0)
-      }
-      pool.ask(pool.source, "flat", {}, parts => {
-        gather(
-          pool.hands.length(),
-          (i, act) => {
-            pool.ask(
-              pool.hands[i],
-              "noise",
-              {},
-              act,
-              key="buffer",
-              value=parts.get("buffer"),
-            )
-          },
-          replies => {
-            if session != self.session {
-              return
-            }
-            let error = failed(replies)
-            if !error.is_empty() {
-              page().mark("waiting", false)
-              notice(error)
-              return
-            }
-            self.ready = true
-            self.arrange()
-            refresh()
-            self.redraw()
-            if act is Some(act) {
-              act()
-            }
-          },
-        )
-      })
+      gather(
+        pool.hands.length(),
+        (i, receive) => {
+          give_scene(
+            pool.hands[i],
+            tiles[0],
+            0,
+            receive,
+            copy=i + 1 < pool.hands.length(),
+          )
+        },
+        replies => {
+          if session != self.session {
+            return
+          }
+          let error = failed(replies)
+          if !error.is_empty() {
+            fail(error)
+            return
+          }
+          self.ready = true
+          self.arrange()
+          refresh()
+          self.redraw()
+        },
+      )
     },
     fail,
   )
+}
+
+///|
+/// No noise measurement is needed to open an unedited photograph.
+fn Stage::measure_noise(self : Stage) -> Unit {
+  let session = self.session
+  fn finish(error : String) {
+    if self.session != session {
+      return
+    }
+    self.busy = false
+    self.sampled = true
+    if !error.is_empty() {
+      notice(error)
+    }
+    self.pump()
+  }
+  pool.ask(pool.hands[0], "flat", {}, parts => {
+    if session != self.session {
+      return
+    }
+    if !parts.str("error").is_empty() {
+      finish(parts.str("error"))
+      return
+    }
+    gather(
+      pool.hands.length(),
+      (i, receive) => {
+        pool.ask(
+          pool.hands[i],
+          "noise",
+          {},
+          receive,
+          key="buffer",
+          value=parts.get("buffer"),
+        )
+      },
+      replies => finish(failed(replies)),
+    )
+  })
 }
