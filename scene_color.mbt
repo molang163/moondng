@@ -214,11 +214,11 @@ impl RowChannel for Double with fn write(v) {
 }
 
 ///|
-// A three-channel row can go straight to its destination if every site
-// is already in spatial order. Scaling, warps and recovery use read().
+// Three camera channels can be written directly if they need no further
+// projection. Scaling, post-warp corrections and recovery use read().
 fn RenderSource::direct_rgb(self : RenderSource, out : OutputTransform) -> Bool {
   self.channels == 3 &&
-  self.warp is None &&
+  (self.warp is None || self.preview_gain == 1.0) &&
   self.after.is_empty() &&
   self.recovered is None &&
   out.icc is None
@@ -253,6 +253,24 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
+  if self.warp is Some(_) {
+    // Clamping after a warp precedes camera clipping. With no intervening
+    // operations we can combine the two upper bounds once for this row.
+    let gains = self.gains
+    let RGB(hr, hg, hb) = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    for p in 0..<count {
+      let RGB(r, g, b) = if self.rows is Some(cache) {
+        cache.pixel(left + p, top)
+      } else {
+        self.source.pixel(x + p, y)
+      }
+      let i = (start + p * stride) * 3
+      dst[i] = T::write(r.clamp(min=0.0, max=hr))
+      dst[i + 1] = T::write(g.clamp(min=0.0, max=hg))
+      dst[i + 2] = T::write(b.clamp(min=0.0, max=hb))
+    }
+    return
+  }
   // Most default crops leave a full interpolation border. Resolve the
   // reconstruction and the start of the alternating CFA row only once.
   if self.source is Average(m) &&

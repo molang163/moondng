@@ -19,7 +19,8 @@ fn RenderSource::repeated_colors(
   out : OutputTransform,
   width : Int32,
 ) -> RepeatedColors? {
-  guard self.source is FullColor(src) &&
+  guard self.warp is None &&
+    self.source is FullColor(src) &&
     src.raw.meta.bits == 8 &&
     src.raw.data is U16(samples) &&
     src.planes.is_empty() &&

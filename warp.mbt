@@ -402,6 +402,15 @@ fn Warp::source_span(self : Warp, area : Rect, w : Int32, h : Int32) -> Rect {
 }
 
 ///|
+// A shared geometric map reads the same 4x4 neighborhood in all three
+// channels. Store these triples together. Independent color warps, extra
+// camera planes and premultiplied alpha retain the scalar layout.
+priv enum WarpBuffer {
+  Triplets(FixedArray[RGB])
+  Components(FixedArray[Double])
+}
+
+///|
 // Keep only the span of reconstructed scanlines touched by one output row.
 // The two row bounds are monotone because both scale bounds are positive.
 priv struct WarpRows {
@@ -414,7 +423,7 @@ priv struct WarpRows {
   region : Rect
   capacity : Int32
   pitch : Int32
-  rows : FixedArray[Double]
+  rows : WarpBuffer
   mut next : Int32
 }
 
@@ -438,11 +447,17 @@ fn WarpRows::new(
   }
   // A single ring lets all channels share the same four row offsets.
   // Reading a cubic neighborhood never takes ownership of a scanline.
-  let pitch = stride * region.width
-  let rows = FixedArray::make(n * pitch, 0.0)
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
+  let packed = shared && channels == 3 && opacity is None
+  let stride = if packed { 1 } else { stride }
+  let pitch = stride * region.width
+  let rows = if packed {
+    WarpBuffer::Triplets(FixedArray::make(n * pitch, RGB(0.0, 0.0, 0.0)))
+  } else {
+    WarpBuffer::Components(FixedArray::make(n * pitch, 0.0))
+  }
   let opacity = opacity.map(a => { ..a, sensor: true, })
   {
     op,
@@ -481,26 +496,30 @@ fn WarpRows::prepare(
   let end = end.min(area.y + area.height)
   for row in self.next.max(first).max(area.y)..<end {
     source.prepare(row - area.y)
-    let dst = self.rows
     let base = row % self.capacity * self.pitch
+    if self.rows is Triplets(dst) && before.is_empty() {
+      let y = row - area.y
+      if source is Average(m) && y > 0 && y + 1 < m.height && area.width > 2 {
+        let site = m.bayer.phase(0, y)
+        let first = y * m.width
+        let right = area.width - 1
+        dst[base] = m.edge(0, y)
+        for x in 1..<right {
+          dst[base + x] = m.interior(first + x, site ^ (x & 1))
+        }
+        dst[base + right] = m.edge(right, y)
+        continue
+      }
+      for x in 0..<area.width {
+        dst[base + x] = source.pixel(x, y)
+      }
+      continue
+    }
     for x in area.x..<(area.x + area.width) {
       let i = base + (x - area.x) * self.stride
-      if self.channels != 3 {
-        for c in 0..<self.channels {
-          dst[i + c] = correct_channel(
-            before,
-            x,
-            row,
-            self.bounds.width,
-            self.bounds.height,
-            c,
-            gains[c],
-            source.channel(x - area.x, row - area.y, c),
-          )
-        }
-      } else {
+      if self.channels == 3 {
         let RGB(r, g, b) = source.pixel(x - area.x, row - area.y)
-        let RGB(r, g, b) = if !before.is_empty() {
+        let pixel = if !before.is_empty() {
           correct_rgb(
             before,
             x,
@@ -515,11 +534,29 @@ fn WarpRows::prepare(
         } else {
           RGB(r, g, b)
         }
-        dst[i] = r
-        dst[i + 1] = g
-        dst[i + 2] = b
+        match self.rows {
+          Triplets(dst) => dst[i] = pixel
+          Components(dst) => {
+            dst[i] = pixel.0
+            dst[i + 1] = pixel.1
+            dst[i + 2] = pixel.2
+          }
+        }
+      } else if self.rows is Components(dst) {
+        for c in 0..<self.channels {
+          dst[i + c] = correct_channel(
+            before,
+            x,
+            row,
+            self.bounds.width,
+            self.bounds.height,
+            c,
+            gains[c],
+            source.channel(x - area.x, row - area.y, c),
+          )
+        }
       }
-      if self.opacity is Some(a) {
+      if self.opacity is Some(a) && self.rows is Components(dst) {
         let weight = a.at(x, row)
         for c in 0..<self.channels {
           dst[i + c] *= weight
@@ -636,17 +673,73 @@ fn WarpFilter::line(
 
 ///|
 fn WarpRows::sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
-  let v = f.plane(self.rows, self.pitch, offset=c)
-  if self.opacity is Some(_) {
-    unpremultiply(v, f.plane(self.rows, self.pitch, offset=self.channels))
-  } else {
-    v
+  match self.rows {
+    Triplets(rows) => {
+      let pixel = f.rgb(rows, self.pitch)
+      if c == 0 {
+        pixel.0
+      } else if c == 1 {
+        pixel.1
+      } else {
+        pixel.2
+      }
+    }
+    Components(rows) => {
+      let v = f.plane(rows, self.pitch, offset=c)
+      if self.opacity is Some(_) {
+        unpremultiply(v, f.plane(rows, self.pitch, offset=self.channels))
+      } else {
+        v
+      }
+    }
   }
+}
+
+///|
+fn cubic_rgb(a : RGB, b : RGB, c : RGB, d : RGB, t : Double) -> RGB {
+  RGB(
+    cubic(a.0, b.0, c.0, d.0, t),
+    cubic(a.1, b.1, c.1, d.1, t),
+    cubic(a.2, b.2, c.2, d.2, t),
+  )
+}
+
+///|
+fn WarpFilter::triplets(
+  self : WarpFilter,
+  rows : FixedArray[RGB],
+  base : Int32,
+) -> RGB {
+  cubic_rgb(
+    rows[base + self.x0],
+    rows[base + self.x1],
+    rows[base + self.x2],
+    rows[base + self.x3],
+    self.tx,
+  )
+}
+
+///|
+fn WarpFilter::rgb(
+  self : WarpFilter,
+  rows : FixedArray[RGB],
+  pitch : Int32,
+) -> RGB {
+  cubic_rgb(
+    self.triplets(rows, self.y0 * pitch),
+    self.triplets(rows, self.y1 * pitch),
+    self.triplets(rows, self.y2 * pitch),
+    self.triplets(rows, self.y3 * pitch),
+    self.ty,
+  )
 }
 
 ///|
 fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
   let red = self.filter(x, y, 0)
+  if self.rows is Triplets(rows) {
+    return red.rgb(rows, self.pitch)
+  }
   let green = if self.shared { red } else { self.filter(x, y, 1) }
   let blue = if self.shared { red } else { self.filter(x, y, 2) }
   RGB(self.sample(red, 0), self.sample(green, 1), self.sample(blue, 2))
