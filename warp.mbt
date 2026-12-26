@@ -735,11 +735,42 @@ fn WarpFilter::rgb(
 }
 
 ///|
+// For interior pixels the four cubic taps are always consecutive. With
+// no ring wrap, the next triplet row starts exactly one pitch later.
+#inline
+fn cubic_strip(rows : FixedArray[RGB], i : Int32, t : Double) -> RGB {
+  cubic_rgb(rows[i], rows[i + 1], rows[i + 2], rows[i + 3], t)
+}
+
+///|
 fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
-  let red = self.filter(x, y, 0)
   if self.rows is Triplets(rows) {
-    return red.rgb(rows, self.pitch)
+    let site = self.op.position(x, y, 0)
+    let pitch = self.pitch
+    let ix = site.u.to_int()
+    let iy = site.v.to_int()
+    let col = ix - self.region.x
+    let slot = iy % self.capacity
+    if ix > self.region.x &&
+      col < pitch - 2 &&
+      iy > 0 &&
+      iy < self.bounds.height - 2 &&
+      slot > 0 &&
+      slot < self.capacity - 2 {
+      let p = (slot - 1) * pitch + col - 1
+      let t = site.u - ix.to_double()
+      return cubic_rgb(
+        cubic_strip(rows, p, t),
+        cubic_strip(rows, p + pitch, t),
+        cubic_strip(rows, p + 2 * pitch, t),
+        cubic_strip(rows, p + 3 * pitch, t),
+        site.v - iy.to_double(),
+      )
+    }
+    let f = site.filter(self.bounds, 1, self.capacity, left=self.region.x)
+    return f.rgb(rows, pitch)
   }
+  let red = self.filter(x, y, 0)
   let green = if self.shared { red } else { self.filter(x, y, 1) }
   let blue = if self.shared { red } else { self.filter(x, y, 2) }
   RGB(self.sample(red, 0), self.sample(green, 1), self.sample(blue, 2))
