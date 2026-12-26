@@ -88,7 +88,11 @@ fn RenderGeometry::mosaic_region(
 /// Reconstruct a tile, with dimensions and offset in full-size display
 /// pixels. Omit width or height to extend to the corresponding image edge.
 /// At step 1, demosaicing can use measured neighbors outside the requested
-/// area. Larger steps reduce the image for interactive previews.
+/// area. Larger steps reduce the image for interactive previews. When the
+/// crop aligns with a Bayer grid and the corrections are pointwise, each
+/// block averages the measured sites of each color directly, independent
+/// of the demosaicer. The final partial block can borrow missing colors
+/// from adjacent sites. Other geometries reduce the reconstructed scene.
 /// Apply scene_color().to_linear before making linear-light edits.
 pub fn RawImage::scene(
   self : RawImage,
@@ -134,6 +138,42 @@ pub fn RawImage::scene(
   }
   let plan = self.lens.select(lens)
   let output = self.scene_output(plan, look=false)
+  let across = (w - 1) / step + 1
+  let down = (h - 1) / step + 1
+  let data = FixedArray::make(across * down * 3, 0.0F)
+  let tile = SceneTile::{ width: across, height: down, x, y, step, data, }
+  let start_x = g.x.to_int() - meta.active.x + area.x
+  let start_y = g.y.to_int() - meta.active.y + area.y
+  if step > 1 &&
+    !highlights &&
+    output.icc is None &&
+    g.step_x == 1.0 &&
+    g.step_y == 1.0 &&
+    g.x == g.x.floor() &&
+    g.y == g.y.floor() &&
+    plan.stored.is_empty() &&
+    plan.rgb.is_empty() &&
+    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
+    (
+      (
+        meta.bayer.is_bayer() &&
+        meta.active.width >= 2 &&
+        meta.active.height >= 2
+      ) ||
+      (meta.bayer == NoCFA && meta.color_planes == 3 && algorithm == Bilinear)
+    ) {
+    let source = LinearSource::new(
+      self,
+      if meta.bayer == NoCFA {
+        output.gains
+      } else {
+        unity_rgb
+      },
+      lens,
+    )
+    source.bin(tile, layout, area, start_x, start_y, output)
+    return tile
+  }
   let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
   let frame = self.render_source(
     plan,
@@ -155,12 +195,6 @@ pub fn RawImage::scene(
     [],
     window=area,
   )
-  let across = (w - 1) / step + 1
-  let down = (h - 1) / step + 1
-  let data = FixedArray::make(across * down * 3, 0.0F)
-  let tile = SceneTile::{ width: across, height: down, x, y, step, data, }
-  let start_x = g.x.to_int() - meta.active.x + area.x
-  let start_y = g.y.to_int() - meta.active.y + area.y
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {

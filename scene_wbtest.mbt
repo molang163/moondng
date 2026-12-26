@@ -175,3 +175,72 @@ test "interior tiles keep Bayer phase and the complete AHD neighborhood" {
     check_scene(raw, algorithm~)
   }
 }
+
+///|
+test "preview averages only measured sites after phase-specific black levels in display order" {
+  for pattern in [[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]] {
+    let src = decode(
+      container_fixture(extra={
+        33422: (1, pattern),
+        50719: (3, [0, 0]),
+        50720: (3, [5, 4]),
+        50717: (3, [1032]),
+      }),
+    )
+    for i in 0..<src.samples.length() {
+      src.samples[i] = (i * 79 % 1250).to_uint16()
+    }
+    for orientation in 1..<=8 {
+      let raw = {
+        ..src,
+        meta: { ..src.meta, orientation, camera: color_fixture(), },
+      }
+      let photo = raw.scene()
+      let output = raw.scene_color().out
+      let plane = raw.linearize(gains=output.gains)
+      let bounds = Rect::{ x: 0, y: 0, width: 5, height: 4, }
+      for step in [2, 3, 0x7fffffff] {
+        let tile = raw.scene(step~, algorithm=AHD)
+        for j in 0..<tile.height {
+          for i in 0..<tile.width {
+            let sums = FixedArray::make(3, 0.0)
+            let n = FixedArray::make(3, 0)
+            let x0 = i * step
+            let y0 = j * step
+            for y in y0..<(y0 + step.min(photo.height - y0)) {
+              for x in x0..<(x0 + step.min(photo.width - x0)) {
+                let (u, v) = bounds.sensor_position(x, y, orientation).unwrap()
+                let c = raw.meta.color_at(u, v).unwrap()
+                n[c] += 1
+                sums[c] += plane.values[v * 5 + u]
+              }
+            }
+            for c in 0..<3 {
+              let out = tile.data[(j * tile.width + i) * 3 + c].to_double()
+              if n[c] > 0 {
+                let mean = sums[c] / n[c].to_double()
+                let value = if output.clip_camera {
+                  mean.min(1.0)
+                } else {
+                  mean
+                }
+                assert_true((out - value).abs() <= 1.0e-6)
+              } else {
+                assert_true(out.is_finite() && out >= 0.0)
+              }
+            }
+          }
+        }
+      }
+      for y in [0, 1, photo.height - 1] {
+        for x in [0, 1, photo.width - 1] {
+          let small = raw.scene(x~, y~, width=1, height=1, step=3)
+          for c in 0..<3 {
+            let expected = photo.data[3 * (y * photo.width + x) + c]
+            assert_true((small.data[c] - expected).abs() < 1.0e-6F)
+          }
+        }
+      }
+    }
+  }
+}

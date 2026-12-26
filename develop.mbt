@@ -512,6 +512,18 @@ priv struct RenderSource {
 }
 
 ///|
+fn RawImage::preview_gain(self : RawImage) -> Double raise DngError {
+  // RawToPreviewGain scales the stored preview samples (DNG p. 67).
+  // Restore camera values before ICC, value-dependent HSV tables and the
+  // edit cache. Keep the sensor and intermediate views in their own units.
+  let preview_gain = self.chosen().preview_gain
+  guard preview_gain >= 1.0 / 4294967296.0 && preview_gain <= 4294967296.0 else {
+    raise Invalid("RawToPreviewGain exceeds the rendering range of ±32 stops")
+  }
+  preview_gain
+}
+
+///|
 // Both offline development and editable tiles read the same corrected,
 // white-balanced camera planes, including any pre- and post-warp opcodes.
 fn RawImage::render_source(
@@ -536,17 +548,7 @@ fn RawImage::render_source(
   } else {
     meta.color_planes
   }
-  // RawToPreviewGain scales the stored preview samples (DNG p. 67).
-  // Restore camera values before ICC, value-dependent HSV tables and the
-  // edit cache. Keep the sensor and intermediate views in their own units.
-  let preview_gain = if stage == SRGB {
-    self.chosen().preview_gain
-  } else {
-    1.0
-  }
-  guard preview_gain >= 1.0 / 4294967296.0 && preview_gain <= 4294967296.0 else {
-    raise Invalid("RawToPreviewGain exceeds the rendering range of ±32 stops")
-  }
+  let preview_gain = if stage == SRGB { self.preview_gain() } else { 1.0 }
   let gains = output.gains
   let (source, recovered) = if !meta.bayer.is_bayer() {
     guard algorithm == Bilinear && !highlights else {
