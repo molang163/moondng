@@ -54,14 +54,8 @@ fn RawImage::bin_preview(
   }
   if plan.rgb.is_empty() {
     if rgb {
-      self.bin(
-        tile,
-        layout,
-        area,
-        output,
-        plan,
-        rgb=LinearSource::new(self, output.gains, lens),
-      )
+      let source = LinearSource::new(self, output.gains, lens)
+      source.bin_rgb(tile, layout, area, output)
     } else {
       self.bin(tile, layout, area, output, plan)
     }
@@ -108,7 +102,6 @@ fn RawImage::bin(
   area : Rect,
   output : OutputTransform,
   plan : OpcodePlan,
-  rgb? : LinearSource,
   before_warp~ : Bool = false,
   shading~ : Array[Correction] = [],
 ) -> Unit raise DngError {
@@ -138,8 +131,7 @@ fn RawImage::bin(
   // interpolation table across many rows without a full-size mosaic.
   // A very large step could cover the entire frame in a single block.
   // In that case retain the direct, constant-space site reader.
-  let bands = meta.bayer.is_bayer() &&
-    (!plan.stored.is_empty() || !plan.linear.is_empty()) &&
+  let bands = (!plan.stored.is_empty() || !plan.linear.is_empty()) &&
     tile.step <= 64
   let batch = (64 / tile.step).max(1)
   let mut values : FixedArray[Double] = []
@@ -159,27 +151,6 @@ fn RawImage::bin(
     for i, xs in cols {
       let k = 3 *
         (if transpose { i * tile.width + j } else { j * tile.width + i })
-      if rgb is Some(source) {
-        for y in ys.start..<ys.end {
-          for x in xs.start..<xs.end {
-            let RGB(r, g, b) = source.pixel(x, y)
-            let RGB(r, g, b) = output.camera_value(
-              r / preview,
-              g / preview,
-              b / preview,
-              0.0,
-            )
-            tile.data[k] += Float::from_double(r)
-            tile.data[k + 1] += Float::from_double(g)
-            tile.data[k + 2] += Float::from_double(b)
-          }
-        }
-        let n = Float::from_int((xs.end - xs.start) * (ys.end - ys.start))
-        for c in 0..<3 {
-          tile.data[k + c] /= n
-        }
-        continue
-      }
       for c in 0..<3 {
         sums[c] = 0.0
         counts[c] = 0
@@ -296,4 +267,88 @@ fn RawImage::bin_site(
   }
   let v = normalize_site(self.linear_code(code), m.black_level(x, y, 0), scale)
   correct_channel(plan.linear, x, y, a.width, a.height, 0, 1.0, v)
+}
+
+///|
+// LinearRaw has a complete camera triplet at each site. When calibration
+// is position independent, a 16-bit code always gives the same Float as
+// a full-size scene pixel. Build the tables only for a large enough view.
+fn LinearSource::bin_rgb(
+  self : LinearSource,
+  tile : SceneTile,
+  layout : Layout,
+  area : Rect,
+  output : OutputTransform,
+) -> Unit raise DngError {
+  let m = self.raw.meta
+  let a = m.active
+  let preview = self.raw.preview_gain()
+  let cols = bin_spans(area.x, area.width, tile.step, layout.step_x < 0)
+  let rows = bin_spans(area.y, area.height, tile.step, layout.step_y < 0)
+  let transpose = m.orientation >= 5
+  let table = if self.cell_levels &&
+    self.ops.is_empty() &&
+    m.black_repeat_dim == [1, 1] &&
+    area.width * area.height >= 65536 &&
+    self.raw.data is U16(_) {
+    let r = FixedArray::make(65536, 0.0F)
+    let g = FixedArray::make(65536, 0.0F)
+    let b = FixedArray::make(65536, 0.0F)
+    for i in 0..<65536 {
+      let v = i.to_double()
+      let RGB(red, green, blue) = output.camera_value(
+        normalize_site(v, m.black[0], self.scales[0]) * self.gains[0] / preview,
+        normalize_site(v, m.black[1], self.scales[1]) * self.gains[1] / preview,
+        normalize_site(v, m.black[2], self.scales[2]) * self.gains[2] / preview,
+        0.0,
+      )
+      r[i] = Float::from_double(red)
+      g[i] = Float::from_double(green)
+      b[i] = Float::from_double(blue)
+    }
+    Some((r, g, b))
+  } else {
+    None
+  }
+  for j, ys in rows {
+    for i, xs in cols {
+      // Use a wider accumulator even when a single block spans millions
+      // of sites. A Float sum of ones stops changing after 2^24 samples.
+      let mut r = 0.0
+      let mut g = 0.0
+      let mut b = 0.0
+      if table is Some((red, green, blue)) && self.raw.data is U16(samples) {
+        for y in ys.start..<ys.end {
+          let base = ((y + a.y) * m.width + a.x) * 3
+          for x in xs.start..<xs.end {
+            let idx = base + x * 3
+            r += red[samples[idx].to_int()].to_double()
+            g += green[samples[idx + 1].to_int()].to_double()
+            b += blue[samples[idx + 2].to_int()].to_double()
+          }
+        }
+      } else {
+        for y in ys.start..<ys.end {
+          for x in xs.start..<xs.end {
+            let RGB(rr, gg, bb) = self.pixel(x, y)
+            let RGB(rr, gg, bb) = output.camera_value(
+              rr / preview,
+              gg / preview,
+              bb / preview,
+              0.0,
+            )
+            r += Float::from_double(rr).to_double()
+            g += Float::from_double(gg).to_double()
+            b += Float::from_double(bb).to_double()
+          }
+        }
+      }
+      let n = ((xs.end - xs.start) * (ys.end - ys.start)).to_double()
+      let k = 3 *
+        (if transpose { i * tile.width + j } else { j * tile.width + i })
+      tile.data[k] = Float::from_double(r / n)
+      tile.data[k + 1] = Float::from_double(g / n)
+      tile.data[k + 2] = Float::from_double(b / n)
+    }
+  }
 }
