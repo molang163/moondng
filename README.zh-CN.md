@@ -169,8 +169,19 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
 - CFA 数据可以用 `raw.sensor_plane(sample=0)`。`meta.black_at` 以有效区左上角为原点。查询 `meta.color_at` 前先用 `raw.mosaic_site` 转换存储坐标。点被裁掉或发生早期畸变校正时，可能无法一一对应。
 - `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。`develop(preview_edge=900)` 可保留交互预览。
+- 当前开发版可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
 需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。如果上层的工作区影响单独编译，可设置环境变量 `MOON_WORK=off`。
+
+### 用仓库里的原片试跑场景接口
+
+```sh
+moon run examples/scene --target wasm --release -- examples/7280.dng
+```
+
+`SceneTile.data` 按拍摄时的白平衡保存相机 RGB，每个像素连续存放三个浮点数。每次调色先建一个 `scene_color()`，然后逐行复制原始数据，调用 `to_linear` 转到线性 sRGB，调整曝光等参数，调用 `to_display` 套用风格和色调，最后做 sRGB 编码。传入整张照片里的像素中心坐标，左上角为 `(0.5, 0.5)`，水平一行的步长为 `(1, 0)`，这样局部增益才会落在正确的位置。白点处已截断的颜色会限制后续白平衡调整。高精度导出请用 `develop`。
+
+`step=1` 时，常见 Bayer 照片可以从解码后的数据中只取窗口和周边像素，单次可逐行处理的镜头畸变也能按需取样。部分校正、高光恢复和不规则滤色阵列仍可能需要整幅数据。`step=4` 时，每个 4×4 区域生成一个预览像素，边缘不足一块也会保留。简单 Bayer 预览按颜色直接合并实测值，细节可能与先显影再缩图不同。
 
 ## 支持边界
 

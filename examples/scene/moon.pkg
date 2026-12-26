@@ -1,0 +1,11 @@
+import {
+  "molang163/moondng" @dng,
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/math",
+}
+
+supported_targets = "native+wasm"
+
+pkgtype(kind: "executable")
