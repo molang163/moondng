@@ -74,9 +74,14 @@ test "JPEG XL precision and optional tag validation" {
   let empty = decode(jxl_fixture(jxl_mono, bits=13, extra={ 50712: (4, []) }))
   assert_eq(empty.samples[0].to_int(), 17)
   assert_true(empty.meta.compatibility.issues.any(i => i.field == "raw.50712"))
+  assert_true(
+    container_error(
+      jxl_fixture(jxl_mono, bits=13, extra={ 50717: (4, [8192]) }),
+    )
+    is Invalid(_),
+  )
   for
     extra in [
-      { 50717: (4, [8192]) },
       { 52553: (11, [0x7f800000]) },
       { 52553: (11, [0x7fc00000]) },
       { 52553: (11, [Float::from_double(-1.0).reinterpret_as_int()]) },
@@ -87,9 +92,20 @@ test "JPEG XL precision and optional tag validation" {
       { 52555: (3, [1]) },
       { 52555: (4, [1, 2]) },
     ] {
-    assert_true(
-      container_error(jxl_fixture(jxl_mono, bits=13, extra~)) is Invalid(_),
-    )
+    let raw = decode(jxl_fixture(jxl_mono, bits=13, extra~))
+    assert_eq(raw.to_le_bytes(), empty.to_le_bytes())
+    let m = raw.meta
+    assert_eq(m.jxl_distance, None)
+    assert_eq(m.jxl_effort, None)
+    assert_eq(m.jxl_decode_speed, None)
+    let name = if extra.contains(52553) {
+      "JXLDistance"
+    } else if extra.contains(52554) {
+      "JXLEffort"
+    } else {
+      "JXLDecodeSpeed"
+    }
+    assert_true(m.compatibility.issues.any(i => i.field == name))
   }
   assert_true(container_error(jxl_fixture(jxl_mono, bits=8)) is Invalid(_))
   let above = jxl_fixture(jxl_mono, bits=12)

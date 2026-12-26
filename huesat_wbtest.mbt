@@ -227,6 +227,39 @@ test "unsupported maps can be bypassed without losing sensor access" {
 }
 
 ///|
+test "profile hints never change the declared dynamic range" {
+  for range in [0, 1] {
+    let invalid = (7, [1, 0, range, 0, 0, 0, 0x80, 0x7f])
+    let data = container_fixture(root_extra={
+      52551: invalid,
+      50941: (4, [8]),
+      51110: (4, [7]),
+    })
+    let meta = decode(data).meta
+    let p = meta.camera_profiles[0]
+    assert_eq(p.hdr, range == 1)
+    assert_eq(p.max_output_hint, None)
+    assert_eq(p.embed_policy, 8)
+    assert_eq(p.default_black_render, 7)
+    for
+      field in [
+        "ProfileDynamicRange", "ProfileEmbedPolicy", "DefaultBlackRender",
+      ] {
+      assert_true(meta.compatibility.issues.any(i => i.field == field))
+    }
+  }
+  let sdr = (7, [1, 0, 0, 0, 0, 0, 0, 0x40])
+  let m = inspect_dng(container_fixture(root_extra={ 52551: sdr }))
+  assert_eq(m.camera_profiles[0].max_output_hint, None)
+  assert_true(m.compatibility.issues.any(i => i.field == "ProfileDynamicRange"))
+  let unknown = (7, [1, 0, 2, 0, 0, 0, 0, 0])
+  assert_true(
+    container_error(container_fixture(root_extra={ 52551: unknown }))
+    is Unsupported(_),
+  )
+}
+
+///|
 test "HDR profile maps keep overrange values and reject inconsistent calibration sets" {
   let d = (4, [1, 2, 1])
   let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])

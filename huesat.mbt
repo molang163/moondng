@@ -79,11 +79,7 @@ fn Ifd::hue_sat_maps(
         _ => "ProfileLookTableData"
       }
       issues.push({
-        field: if profile == 0 {
-          field
-        } else {
-          "profile-\{profile}.\{field}"
-        },
+        field: profile_field(profile, field),
         message: "reset value scales at zero saturation to 1",
       })
     }

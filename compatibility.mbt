@@ -266,31 +266,32 @@ fn VersionCheck::profiles(
 }
 
 ///|
-fn VersionCheck::required_ascii(
-  self : VersionCheck,
-  dir : Ifd,
+fn Ifd::required_ascii(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
   tag : Int32,
   field : String,
   location : String,
-) -> Unit raise DngError {
-  let text = dir.label(tag) catch {
+) -> String raise DngError {
+  let text = self.text(tag) catch {
     _ => {
-      self.issues.push({ field, message: "unreadable text in \{location}", })
-      return
+      issues.push({ field, message: "unreadable text in \{location}", })
+      return ""
     }
   }
-  if text.unwrap_or("").trim().is_empty() {
-    self.issues.push({ field, message: "missing or empty in \{location}", })
-    return
+  if text.trim().is_empty() {
+    issues.push({ field, message: "missing or empty in \{location}", })
+    return ""
   }
-  let (kind, n, pos) = dir.field(tag, [1, 2])
-  let value = dir.file.data[pos:pos + n]
+  let (kind, n, pos) = self.field(tag, [1, 2])
+  let value = self.file.data[pos:pos + n]
   if kind != 2 || value[n - 1] != 0 || value.iter().any(b => b >= 128) {
-    self.issues.push({
+    issues.push({
       field,
       message: "expected NUL-terminated ASCII in \{location}",
     })
   }
+  text
 }
 
 ///|
@@ -336,12 +337,10 @@ fn VersionCheck::image(
     Enhanced => {
       self.uses("enhanced RAW (\{label})", 0x01050000U, required=false)
       check_photo(34892)
-      self.required_ascii(dir, 51182, "EnhanceParams", label)
     }
     Semantic => {
       self.uses("semantic mask (\{label})", 0x01060000U, required=false)
       check_photo(52527)
-      self.required_ascii(dir, 52526, "SemanticName", label)
     }
     Alternative =>
       self.uses("alternate preview (\{label})", 0x01020000U, required=false)
@@ -394,7 +393,7 @@ fn VersionCheck::report(
   } else {
     self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
   }
-  self.required_ascii(root, 50708, "UniqueCameraModel", "IFD 0")
+  ignore(root.required_ascii(self.issues, 50708, "UniqueCameraModel", "IFD 0"))
   // MaskedAreas can help refine an estimate, but cannot replace it (p. 44).
   if raw.entries.contains(50830) &&
     ![50714, 50715, 50716].any(tag => raw.entries.contains(tag)) {

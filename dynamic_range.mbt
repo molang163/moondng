@@ -26,7 +26,11 @@ fn hdr_decode(x : Double) -> Double {
 }
 
 ///|
-fn Ifd::dynamic_range(self : Ifd) -> (Bool, Double?) raise DngError {
+fn Ifd::dynamic_range(
+  self : Ifd,
+  index : Int32,
+  issues : Array[CompatibilityIssue],
+) -> (Bool, Double?) raise DngError {
   if self.entries.contains(52551) {
     let (_, _, pos) = self.field(52551, [7], count=8)
     let range = self.file.short(pos + 2)
@@ -35,7 +39,11 @@ fn Ifd::dynamic_range(self : Ifd) -> (Bool, Double?) raise DngError {
     }
     let hint = Float::reinterpret_from_int(self.file.word(pos + 4)).to_double()
     guard hint.is_finite() && (range == 1 || hint <= 1.0) else {
-      raise Invalid("invalid ProfileDynamicRange hint")
+      issues.push({
+        field: profile_field(index, "ProfileDynamicRange"),
+        message: "invalid maximum output hint",
+      })
+      return (range == 1, None)
     }
     (range == 1, if hint > 0.0 { Some(hint) } else { None })
   } else {

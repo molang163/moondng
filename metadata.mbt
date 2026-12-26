@@ -710,7 +710,7 @@ fn parse_ifds(
     preview_gain~,
   )
   let selected = profiles[selected_profile]
-  let icc = root.embedded_icc(color_planes, cfa.colors)
+  let icc = root.embedded_icc(color_planes, cfa.colors, versions.issues)
   let (layout, first_sof3, jxl_bits) = raw.layout(
     width,
     height,
@@ -737,6 +737,7 @@ fn parse_ifds(
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
     compression,
+    versions.issues,
   )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
@@ -879,10 +880,19 @@ fn parse_ifds(
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
     masked_areas: raw.masked_areas(width, height, active),
-    hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
-    sequence: root.image_sequence(),
+    hints: raw.sensor_hints(
+      root,
+      color_planes,
+      versions.issues,
+      main=profile_source is None,
+    ),
+    sequence: annotation(versions.issues, "ImageSequenceInfo", None, () => {
+      root.image_sequence()
+    }),
     capture,
-    image_stats: raw.image_stats(color_planes),
+    image_stats: annotation(versions.issues, "ImageStats", None, () => {
+      raw.image_stats(color_planes)
+    }),
     default_scale,
     best_quality_scale,
     orientation,
@@ -896,9 +906,15 @@ fn parse_ifds(
     current_icc: icc.current.map(p => p.info),
     icc_warnings: icc.warnings,
     auxiliary,
-    depth: root.depth_info(auxiliary),
+    depth: annotation(versions.issues, "DepthInfo", None, () => {
+      root.depth_info(auxiliary)
+    }),
     proxy: root.proxy_info(
-      raw, default_crop_size, default_scale, best_quality_scale,
+      raw,
+      default_crop_size,
+      default_scale,
+      best_quality_scale,
+      versions.issues,
     ),
   }
   guard meta.render_geometry(false) is Some(_) &&

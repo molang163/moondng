@@ -113,6 +113,15 @@ let profile_table_tags : Array[Int32] = [
 ]
 
 ///|
+fn profile_field(index : Int32, field : String) -> String {
+  if index == 0 {
+    field
+  } else {
+    "profile-\{index}.\{field}"
+  }
+}
+
+///|
 fn Ifd::camera_profiles(
   root : Ifd,
   raw : Ifd,
@@ -158,8 +167,19 @@ fn Ifd::camera_profiles(
     } else {
       0
     }
-    guard policy <= 3 && black <= 1 else {
-      raise Invalid("invalid profile embed policy or black render hint")
+    // Report the actual code. In particular, an unknown embed policy
+    // cannot be interpreted as permission to copy the profile.
+    if policy > 3 {
+      issues.push({
+        field: profile_field(index, "ProfileEmbedPolicy"),
+        message: "unknown embed policy \{policy}",
+      })
+    }
+    if black > 1 {
+      issues.push({
+        field: profile_field(index, "DefaultBlackRender"),
+        message: "unknown black render hint \{black}",
+      })
     }
     let camera = root.camera(dir, planes).rgb_order(colors)
     let lights = [camera.profile1.illuminant]
@@ -169,7 +189,7 @@ fn Ifd::camera_profiles(
     if camera.profile3 is Some(c) {
       lights.push(c.illuminant)
     }
-    let (hdr, hint) = dir.dynamic_range()
+    let (hdr, hint) = dir.dynamic_range(index, issues)
     let hue_sat = dir.hue_sat_maps(hdr, index, issues)
     let look = dir.hue_sat_maps(hdr, index, issues, look=true)
     let curve = dir.profile_curve(hdr)
@@ -191,8 +211,15 @@ fn Ifd::camera_profiles(
     }
     let info : CameraProfileInfo = {
       name,
-      group: dir.text(52552),
-      copyright: dir.text(50942),
+      group: annotation(issues, profile_field(index, "ProfileGroupName"), "", () => {
+        dir.text(52552)
+      }),
+      copyright: annotation(
+        issues,
+        profile_field(index, "ProfileCopyright"),
+        "",
+        () => dir.text(50942),
+      ),
       embed_policy: policy,
       calibration_signature: dir.text(50932),
       default_black_render: black,
