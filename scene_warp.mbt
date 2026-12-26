@@ -105,6 +105,59 @@ fn WarpFilter::resample_row(
 }
 
 ///|
+#inline
+fn preview_strip(data : FixedArray[Float], i : Int32, t : Double) -> Double {
+  cubic(
+    data[i].to_double(),
+    data[i + 3].to_double(),
+    data[i + 6].to_double(),
+    data[i + 9].to_double(),
+    t,
+  )
+}
+
+///|
+// A shared lens curve needs one 4x4 neighborhood for all of RGB. When
+// all 16 taps fit, the central interval is necessarily full size, even
+// if the last bin is short. Use the general filter at the boundary.
+fn WarpPoint::preview_interior(
+  self : WarpPoint,
+  grid : Rect,
+  src : SceneTile,
+  dst : FixedArray[Float],
+  offset : Int32,
+  limits : Array[Double],
+) -> Bool {
+  let step = src.step.to_double()
+  let x = (self.u + 0.5) / step - 0.5 - grid.x.to_double()
+  let y = (self.v + 0.5) / step - 0.5 - grid.y.to_double()
+  guard x >= 1.0 &&
+    x < (grid.width - 2).to_double() &&
+    y >= 1.0 &&
+    y < (grid.height - 2).to_double() else {
+    return false
+  }
+  let i = x.to_int()
+  let j = y.to_int()
+  let tx = x - i.to_double()
+  let ty = y - j.to_double()
+  let stride = 3 * grid.width
+  let start = (j - 1) * stride + 3 * (i - 1)
+  for c in 0..<3 {
+    let a = start + c
+    let value = cubic(
+      preview_strip(src.data, a, tx),
+      preview_strip(src.data, a + stride, tx),
+      preview_strip(src.data, a + 2 * stride, tx),
+      preview_strip(src.data, a + 3 * stride, tx),
+      ty,
+    )
+    dst[offset + c] = Float::from_double(value.clamp(min=0.0, max=limits[c]))
+  }
+  true
+}
+
+///|
 // A reduced preview evaluates the distortion once per output site and
 // distinct lens curve. Full resolution still filters the demosaiced RAW.
 fn RawImage::warp_preview(
@@ -219,6 +272,11 @@ fn RawImage::warp_preview(
       } else {
         for c in 0..<(if shared { 1 } else { 3 }) {
           let p = warp.position_at(xs.center(), v, c)
+          if direct &&
+            shared &&
+            p.preview_interior(grid, src, tile.data, k, limits) {
+            continue
+          }
           let q : WarpPoint = {
             u: bin_position(p.u, step, w) - grid.x.to_double(),
             v: bin_position(p.v, step, h) - grid.y.to_double(),

@@ -195,6 +195,30 @@ test "warp clipping follows interpolation and precedes RawToPreviewGain" {
 }
 
 ///|
+test "shared curved previews agree with the general filter inside partial sensor grids" {
+  let src = preview_fixture()
+  let base = preview_warp(src, [1.0])
+  guard base.lens.full.rgb is [Deform(w, bounds)] else {
+    fail("missing test warp")
+  }
+  let curve = FixedArray::from_array([0.94, 0.14, -0.03, 0.01, 0.0, 0.0])
+  let warp = Deform({ ..w, curves: [curve], }, bounds)
+  let plan = { ..src.lens.full, rgb: [warp], }
+  // A final neutral vignette keeps the full opcode pipeline active.
+  let identity = Vignette::{ center: w.center, k: [0.0, 0.0, 0.0, 0.0, 0.0], }
+  let full = { ..plan, rgb: [warp, Radial(identity)], }
+  for orientation in 1..<=8 {
+    let meta = { ..src.meta, orientation, }
+    let fast = { ..src, meta, lens: { ..src.lens, full: plan, }, }
+    let reference = { ..src, meta, lens: { ..src.lens, full, }, }
+    for step in [2, 3, 5] {
+      let tile = fast.scene(x=17, y=19, step~)
+      assert_eq(tile.data, reference.scene(x=17, y=19, step~).data)
+    }
+  }
+}
+
+///|
 test "each lens curve maps its own color at the center of the reduced block" {
   let src = preview_fixture()
   let curves = [0.88, 1.0, 1.07]
