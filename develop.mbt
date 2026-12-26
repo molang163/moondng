@@ -1247,7 +1247,7 @@ fn RawImage::render(
       profile_geometry,
       line,
       balance,
-      recovered,
+      recovered[:],
     )
     output.display_row(colors, crop.width, profile_geometry, line)
     for x in 0..<crop.width {

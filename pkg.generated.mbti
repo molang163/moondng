@@ -558,7 +558,7 @@ pub struct SceneColor {
 }
 pub fn SceneColor::plain(Self) -> Bool
 pub fn SceneColor::to_display(Self, FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
-pub fn SceneColor::to_linear(Self, FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
+pub fn SceneColor::to_linear(Self, FixedArray[Float], Int32, Double, Double, Double, Double, recovery? : ArrayView[Float]) -> Unit
 
 pub struct SceneTile {
   width : Int32
@@ -567,7 +567,9 @@ pub struct SceneTile {
   y : Int32
   step : Int32
   data : FixedArray[Float]
+  // private fields
 }
+pub fn SceneTile::recovery_row(Self, Int32) -> ArrayView[Float]
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct SensorHints {
