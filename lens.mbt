@@ -222,27 +222,43 @@ fn GainMap::apply(
   w : Int32,
   h : Int32,
   sample~ : Int32 = 0,
+  region? : Rect,
 ) -> Unit {
   let channel = sample - self.area.plane
   if channel < 0 || channel >= self.area.planes {
     return
   }
-  let right = self.area.right.min(w)
-  let bottom = self.area.bottom.min(h)
+  let dst = region.unwrap_or({ x: 0, y: 0, width: w, height: h, })
+  let right = self.area.right.min(dst.x + dst.width)
+  let bottom = self.area.bottom.min(dst.y + dst.height)
   if self.area.left >= right || self.area.top >= bottom {
     return
   }
+  // A cropped request still uses the opcode's original pitch and the
+  // full sensor's pixel centers. Skip directly to the first affected site.
+  fn first(start : Int32, edge : Int32, pitch : Int32) -> Int32 {
+    if start >= edge {
+      start
+    } else {
+      edge + (pitch - (edge - start) % pitch) % pitch
+    }
+  }
+  let left = first(self.area.left, dst.x, self.area.col_pitch)
+  let top_y = first(self.area.top, dst.y, self.area.row_pitch)
+  if left >= right || top_y >= bottom {
+    return
+  }
   let cols = self.cols
-  let ix = FixedArray::make(right, 0)
-  let fx = FixedArray::make(right, 0.0)
-  for x = self.area.left; x < right; x = x + self.area.col_pitch {
+  let ix = FixedArray::make(right - left, 0)
+  let fx = FixedArray::make(right - left, 0.0)
+  for x = left; x < right; x = x + self.area.col_pitch {
     let u = ((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
       self.spacing_x
     let a = u.clamp(min=0.0, max=(cols - 1).to_double())
-    ix[x] = a.to_int()
-    fx[x] = a - ix[x].to_double()
+    ix[x - left] = a.to_int()
+    fx[x - left] = a - ix[x - left].to_double()
   }
-  for y = self.area.top; y < bottom; y = y + self.area.row_pitch {
+  for y = top_y; y < bottom; y = y + self.area.row_pitch {
     let v = ((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
       self.spacing_y
     let b = v.clamp(min=0.0, max=(self.rows - 1).to_double())
@@ -250,12 +266,13 @@ fn GainMap::apply(
     let fy = b - row.to_double()
     let top = row * cols
     let low = (row + 1).min(self.rows - 1) * cols
-    for x = self.area.left; x < right; x = x + self.area.col_pitch {
-      let x0 = ix[x]
+    let offset = (y - dst.y) * dst.width - dst.x
+    for x = left; x < right; x = x + self.area.col_pitch {
+      let x0 = ix[x - left]
       let x1 = (x0 + 1).min(cols - 1)
-      let f = fx[x]
+      let f = fx[x - left]
       let gain = self.interpolate(top, low, x0, x1, f, fy, channel)
-      let i = y * w + x
+      let i = offset + x
       values[i] = (values[i] * gain).min(1.0)
     }
   }
@@ -303,34 +320,20 @@ fn GainMap::apply_rgb(
   g : Double,
   b : Double,
   gains : Array[Double],
-) -> (Double, Double, Double) {
+) -> RGB {
   guard self.area.contains(x, y) else {
-    return (
+    return RGB(
       r.clamp(min=0.0, max=gains[0]),
       g.clamp(min=0.0, max=gains[1]),
       b.clamp(min=0.0, max=gains[2]),
     )
   }
-  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
-  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
-  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
-  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
-  let x0 = u.to_int()
-  let x1 = (x0 + 1).min(self.cols - 1)
-  let y0 = v.to_int()
-  let top = y0 * self.cols
-  let low = (y0 + 1).min(self.rows - 1) * self.cols
-  let fx = u - x0.to_double()
-  let fy = v - y0.to_double()
-  fn correct(value : Double, c : Int32) -> Double {
-    let i = c - self.area.plane
-    if i < 0 || i >= self.area.planes {
-      return value.clamp(min=0.0, max=gains[c])
-    }
-    let scale = self.interpolate(top, low, x0, x1, fx, fy, i)
-    (value * scale).clamp(min=0.0, max=gains[c])
-  }
-  (correct(r, 0), correct(g, 1), correct(b, 2))
+  let cell = self.cell(x, y, w, h)
+  RGB(
+    (r * self.cell_gain(cell, 0)).clamp(min=0.0, max=gains[0]),
+    (g * self.cell_gain(cell, 1)).clamp(min=0.0, max=gains[1]),
+    (b * self.cell_gain(cell, 2)).clamp(min=0.0, max=gains[2]),
+  )
 }
 
 ///|
@@ -346,7 +349,7 @@ fn correct_rgb(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   // OpcodeList3 operates before the camera matrix. Balance was
   // premultiplied, so 1 in each camera channel corresponds to its gain.
   let mut r = r
@@ -361,7 +364,7 @@ fn correct_rgb(
         b = (b * scale).clamp(min=0.0, max=gains[2])
       }
       Multiply(m) => {
-        let (rr, gg, bb) = m.apply_rgb(x, y, width, height, r, g, b, gains)
+        let RGB(rr, gg, bb) = m.apply_rgb(x, y, width, height, r, g, b, gains)
         r = rr
         g = gg
         b = bb
@@ -373,7 +376,49 @@ fn correct_rgb(
       }
     }
   }
-  (r, g, b)
+  RGB(r, g, b)
+}
+
+///|
+#valtype
+priv struct GainCell {
+  top : Int32
+  low : Int32
+  x0 : Int32
+  x1 : Int32
+  fx : Double
+  fy : Double
+}
+
+///|
+fn GainMap::cell(
+  self : GainMap,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> GainCell {
+  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
+  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
+  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
+  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
+  let x0 = u.to_int()
+  let x1 = (x0 + 1).min(self.cols - 1)
+  let y0 = v.to_int()
+  let top = y0 * self.cols
+  let low = (y0 + 1).min(self.rows - 1) * self.cols
+  let fx = u - x0.to_double()
+  let fy = v - y0.to_double()
+  { top, low, x0, x1, fx, fy, }
+}
+
+///|
+fn GainMap::cell_gain(self : GainMap, p : GainCell, c : Int32) -> Double {
+  let i = c - self.area.plane
+  if i < 0 || i >= self.area.planes {
+    return 1.0
+  }
+  self.interpolate(p.top, p.low, p.x0, p.x1, p.fx, p.fy, i)
 }
 
 ///|
@@ -385,25 +430,10 @@ fn GainMap::factor(
   h : Int32,
   c : Int32,
 ) -> Double {
-  let channel = c - self.area.plane
-  if channel < 0 || channel >= self.area.planes || !self.area.contains(x, y) {
+  if !self.area.applies(x, y, c) {
     return 1.0
   }
-  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
-  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
-  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
-  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
-  let x0 = u.to_int()
-  let y0 = v.to_int()
-  self.interpolate(
-    y0 * self.cols,
-    (y0 + 1).min(self.rows - 1) * self.cols,
-    x0,
-    (x0 + 1).min(self.cols - 1),
-    u - x0.to_double(),
-    v - y0.to_double(),
-    channel,
-  )
+  self.cell_gain(self.cell(x, y, w, h), c)
 }
 
 ///|

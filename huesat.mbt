@@ -133,12 +133,16 @@ fn HueSatMaps::prepare(
 ///|
 // Hue runs around a circle in six sectors. Saturation and value include
 // both endpoints. A single value plane needs just bilinear interpolation.
+#valtype
+priv struct HueSatDelta(Double, Double, Double)
+
+///|
 fn HueSatTransform::lookup(
   self : HueSatTransform,
   hue : Double,
   sat : Double,
   value : Double,
-) -> (Double, Double, Double) {
+) -> HueSatDelta {
   let m = self.maps
   let h = hue * m.hues.to_double() / 6.0
   let s = sat * (m.sats - 1).to_double()
@@ -153,22 +157,48 @@ fn HueSatTransform::lookup(
   let stride = 3 * m.hues * m.sats
   let start = v0 * stride + 3 * (h0 * m.sats + s0)
   let next_hue = 3 * (h1 - h0) * m.sats
-  let grid = self.data
-  fn plane(i : Int32) -> Double {
-    let j = i + next_hue
-    let a = grid[i] + fs * (grid[i + 3] - grid[i])
-    let b = grid[j] + fs * (grid[j + 3] - grid[j])
-    a + fh * (b - a)
+  let low = self.plane(start, next_hue, fs, fh)
+  if fv == 0.0 {
+    low
+  } else {
+    low.mix(self.plane(start + stride, next_hue, fs, fh), fv)
   }
-  fn sample(i : Int32) -> Double {
-    let low = plane(i)
-    if fv == 0.0 {
-      low
-    } else {
-      low + fv * (plane(i + stride) - low)
-    }
-  }
-  (sample(start), sample(start + 1), sample(start + 2))
+}
+
+///|
+// Keep all three table components together so that the address and the
+// trilinear weights are shared, without allocating a closure per lookup.
+#inline
+fn HueSatDelta::mix(
+  self : HueSatDelta,
+  other : HueSatDelta,
+  t : Double,
+) -> HueSatDelta {
+  HueSatDelta(
+    self.0 + t * (other.0 - self.0),
+    self.1 + t * (other.1 - self.1),
+    self.2 + t * (other.2 - self.2),
+  )
+}
+
+///|
+#inline
+fn HueSatTransform::entry(self : HueSatTransform, i : Int32) -> HueSatDelta {
+  HueSatDelta(self.data[i], self.data[i + 1], self.data[i + 2])
+}
+
+///|
+fn HueSatTransform::plane(
+  self : HueSatTransform,
+  i : Int32,
+  next_hue : Int32,
+  fs : Double,
+  fh : Double,
+) -> HueSatDelta {
+  let j = i + next_hue
+  let a = self.entry(i).mix(self.entry(i + 3), fs)
+  let b = self.entry(j).mix(self.entry(j + 3), fs)
+  a.mix(b, fh)
 }
 
 ///|
@@ -177,12 +207,12 @@ fn HueSatTransform::map_rgb(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   let peak = r.max(g).max(b)
   let chroma = peak - r.min(g).min(b)
   if chroma == 0.0 {
     let v = if self.maps.hdr { peak } else { peak.min(1.0) }
-    return (v, v, v)
+    return RGB(v, v, v)
   }
   let h = if peak == r {
     (g - b) / chroma + (if g < b { 6.0 } else { 0.0 })
@@ -194,7 +224,7 @@ fn HueSatTransform::map_rgb(
   let s = chroma / peak
   // With encoding 1, both indexing and scaling operate on encoded V.
   let v = if self.maps.encoding == 1 { srgb_transfer(peak) } else { peak }
-  let (shift, sat_scale, value_scale) = self.lookup(h, s, v)
+  let HueSatDelta(shift, sat_scale, value_scale) = self.lookup(h, s, v)
   let h = (h + shift / 60.0) % 6.0
   let h = if h < 0.0 { h + 6.0 } else { h }
   let s = (s * sat_scale).min(1.0)
@@ -209,12 +239,12 @@ fn HueSatTransform::map_rgb(
   let t = d * (h - sector.to_double())
   let low = v - d
   match sector {
-    0 => (v, low + t, low)
-    1 => (v - t, v, low)
-    2 => (low, v, low + t)
-    3 => (low, v - t, v)
-    4 => (low + t, low, v)
-    _ => (v, low, v - t)
+    0 => RGB(v, low + t, low)
+    1 => RGB(v - t, v, low)
+    2 => RGB(low, v, low + t)
+    3 => RGB(low, v - t, v)
+    4 => RGB(low + t, low, v)
+    _ => RGB(v, low, v - t)
   }
 }
 
@@ -225,11 +255,11 @@ fn HueSatTransform::apply(
   g : Double,
   b : Double,
   preserve_ratios : Bool,
-) -> (Double, Double, Double) {
-  let (r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
+) -> RGB {
+  let RGB(r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
   // SDR display calibration has a bounded input regardless of the look.
   // Linear full-profile exports retain ratios until adjusted V is clipped.
-  let (r, g, b) = if self.maps.hdr || preserve_ratios {
+  let RGB(r, g, b) = if self.maps.hdr || preserve_ratios {
     self.map_rimm(r, g, b)
   } else {
     self.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))
@@ -245,13 +275,13 @@ fn HueSatTransform::map_rimm(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   let r = r.max(0.0)
   let g = g.max(0.0)
   let b = b.max(0.0)
   if !self.maps.hdr || self.maps.values == 1 {
     return self.map_rgb(r, g, b)
   }
-  let (r, g, b) = self.map_rgb(hdr_encode(r), hdr_encode(g), hdr_encode(b))
-  (hdr_decode(r), hdr_decode(g), hdr_decode(b))
+  let RGB(r, g, b) = self.map_rgb(hdr_encode(r), hdr_encode(g), hdr_encode(b))
+  RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
 }

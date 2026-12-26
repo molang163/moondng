@@ -273,7 +273,7 @@ fn IccLut::xyz(
   let (x, y, z) = if self.matrix.is_empty() {
     (x, y, z)
   } else {
-    let (u, v, w) = matrix_rgb(
+    let RGB(u, v, w) = matrix_rgb(
       self.matrix,
       self.m[0].apply(x),
       self.m[1].apply(y),

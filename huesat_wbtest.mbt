@@ -29,11 +29,14 @@ test "ProfileHueSatMap samples saturation first and interpolates through red" {
       .unwrap()
       .prepare(color_transform(color_fixture()))
     // 330° lies 3/4 of the way from the blue plane to the red plane.
-    assert_eq(map.lookup(5.5, 0.25, 0.25), (5.5, 1.34375, 1.109375))
-    assert_eq(map.lookup(6.0, 1.0, 1.0), (14.0, 1.875, 1.875))
-    assert_eq(map.lookup(2.0, 0.0, 1.0), (16.0, 2.0, 1.0))
-    assert_eq(map.map_rgb(0.7, 0.7, 0.7), (0.7, 0.7, 0.7))
-    assert_eq(map.map_rgb(0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    let HueSatDelta(h, s, v) = map.lookup(5.5, 0.25, 0.25)
+    assert_eq((h, s, v), (5.5, 1.34375, 1.109375))
+    let HueSatDelta(h, s, v) = map.lookup(6.0, 1.0, 1.0)
+    assert_eq((h, s, v), (14.0, 1.875, 1.875))
+    let HueSatDelta(h, s, v) = map.lookup(2.0, 0.0, 1.0)
+    assert_eq((h, s, v), (16.0, 2.0, 1.0))
+    assert_eq(map.map_rgb(0.7, 0.7, 0.7).tuple(), (0.7, 0.7, 0.7))
+    assert_eq(map.map_rgb(0.0, 0.0, 0.0).tuple(), (0.0, 0.0, 0.0))
   }
 }
 
@@ -48,8 +51,8 @@ test "one table applies at every white, ignores 2D encoding and wraps hue shifts
       let map = raw.chosen().hue_sat
         .unwrap()
         .prepare({ ..profile, profile2_weight: weight, })
-      assert_eq(map.map_rgb(0.5, 0.0, 0.0), (0.25, 0.125, 0.25))
-      assert_eq(map.map_rgb(0.0, 0.5, 0.0), (0.25, 0.25, 0.125))
+      assert_eq(map.map_rgb(0.5, 0.0, 0.0).tuple(), (0.25, 0.125, 0.25))
+      assert_eq(map.map_rgb(0.0, 0.5, 0.0).tuple(), (0.25, 0.25, 0.125))
     }
   }
   let raw = decode(
@@ -59,7 +62,7 @@ test "one table applies at every white, ignores 2D encoding and wraps hue shifts
     }),
   )
   let map = raw.chosen().hue_sat.unwrap().prepare(profile)
-  assert_eq(map.map_rgb(0.5, 0.5, 1.0), (1.0, 0.0, 0.0))
+  assert_eq(map.map_rgb(0.5, 0.5, 1.0).tuple(), (1.0, 0.0, 0.0))
 }
 
 ///|
@@ -80,7 +83,7 @@ test "3D sRGB encoding affects both the lookup and the multiplication of V" {
     // At full saturation the value scale is 1 - V/2 in the selected space.
     for (v, encoded) in [(0.25, 0.12791997579259323), (0.001, 0.00099354)] {
       let expected = if encoding == 0 { v * (1.0 - v / 2.0) } else { encoded }
-      let (r, g, b) = map.map_rgb(v, 0.0, 0.0)
+      let RGB(r, g, b) = map.map_rgb(v, 0.0, 0.0)
       check_rgb([r, g, b], [expected, 0.0, 0.0])
     }
   }
@@ -278,7 +281,7 @@ test "HDR profile maps keep overrange values and reject inconsistent calibration
     ] {
     let raw = decode(container_fixture(root_extra~))
     let map = raw.chosen().hue_sat.unwrap().prepare(p)
-    let (r, g, b) = map.map_rimm(20.0, 4.0, 0.1)
+    let RGB(r, g, b) = map.map_rimm(20.0, 4.0, 0.1)
     check_rgb([r, g, b], [20.0, 4.0, 0.1])
   }
   for x in [0.0, 1.0e-12, 1.0, 16.0, 35.0, -0.2] {
@@ -295,10 +298,10 @@ test "SDR look clips the adjusted value and keeps highlight hue and saturation" 
     }),
   )
   let look = raw.chosen().prepare_look([]).unwrap().table.unwrap()
-  let (r, g, b) = look.map_rimm(1.5, 0.5, 0.5)
+  let RGB(r, g, b) = look.map_rimm(1.5, 0.5, 0.5)
   assert_eq(r, 1.0)
   assert_true((g - 1.0 / 3.0).abs() < 1.0e-12 && g == b)
-  assert_eq(look.map_rimm(1.5, 1.5, 1.5), (1.0, 1.0, 1.0))
+  assert_eq(look.map_rimm(1.5, 1.5, 1.5).tuple(), (1.0, 1.0, 1.0))
   // On display the table must see white, even when three different
   // channels crossed 1.0 under a positive exposure.
   let profile = raw.chosen()
@@ -307,7 +310,7 @@ test "SDR look clips the adjusted value and keeps highlight hue and saturation" 
   let hdr = { ..profile, info: { ..profile.info, hdr: true, }, }
   assert_false(hdr.default_look(SRGB, Natural))
   let display = profile.prepare_look([], display=true).unwrap()
-  let (r, g, b) = display.apply(0.5, 0.5, 3.0, 2.0, 1.5)
+  let RGB(r, g, b) = display.apply(0.5, 0.5, 3.0, 2.0, 1.5)
   for v in [r, g, b] {
     assert_true((v - 1.0).abs() < 0.0005)
   }
@@ -319,9 +322,9 @@ test "a negative baseline bends only above quarter gray and preserves the middle
   let look = profile
     .prepare_look([], enabled=false, display=true, shadow_gain=0.5)
     .unwrap()
-  assert_eq(look.map_tone(0.0, 0.125, 0.25), (0.0, 0.0625, 0.125))
-  assert_eq(look.map_tone(1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
-  let (r, g, b) = look.map_tone(0.9, 0.6, 0.3)
+  assert_eq(look.map_tone(0.0, 0.125, 0.25).tuple(), (0.0, 0.0625, 0.125))
+  assert_eq(look.map_tone(1.0, 1.0, 1.0).tuple(), (1.0, 1.0, 1.0))
+  let RGB(r, g, b) = look.map_tone(0.9, 0.6, 0.3)
   assert_true((r - 0.8255555555555556).abs() < 1.0e-12)
   assert_true((b - 0.1522222222222222).abs() < 1.0e-12)
   assert_true((g - (r + b) / 2.0).abs() < 1.0e-12)

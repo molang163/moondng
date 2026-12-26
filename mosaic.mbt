@@ -95,6 +95,7 @@ fn RawImage::mosaic(
   lens : Bool,
   sample : Int32,
   opacity? : Opacity,
+  region? : Rect,
 ) -> Mosaic raise DngError {
   let meta = self.meta
   guard meta.bayer != NoCFA && sample >= 0 && sample < meta.samples_per_pixel else {
@@ -105,7 +106,7 @@ fn RawImage::mosaic(
     raise InvalidOption("expected a positive finite gain for each CFA color")
   }
   let plan = self.lens.select(lens, sensor=true)
-  let area = plan.sensor
+  let area = region.unwrap_or(plan.sensor)
   let width = area.width
   let height = area.height
   let bayer = meta.bayer
@@ -114,7 +115,57 @@ fn RawImage::mosaic(
       "Bayer reconstruction needs an active area of at least 2x2",
     )
   }
-  let values = self.normalized(plan, sample, opacity?)
+  // With no intervening opcodes we can load, normalize and white-balance
+  // a Bayer site in one pass. Use sensor parity, including in subwindows.
+  if bayer.is_bayer() &&
+    meta.samples_per_pixel == 1 &&
+    plan.stored.is_empty() &&
+    plan.linear.is_empty() &&
+    opacity is None &&
+    self.cell_levels() &&
+    self.data is U16(samples) {
+    let scale = 1.0 / (meta.white_levels[0] - meta.black_max[0])
+    let black = meta.black
+    let factors = meta.plane_pattern().map(c => gains[c])
+    let values = FixedArray::make(width * height, 0.0)
+    let first = meta.active.x + area.x
+    for j in 0..<height {
+      let y = area.y + j
+      let src = (meta.active.y + y) * meta.width + first
+      let dst = j * width
+      let phase = (y & 1) * 2
+      let a = phase + (area.x & 1)
+      let b = a ^ 1
+      let black0 = black[a]
+      let black1 = black[b]
+      let gain0 = factors[a]
+      let gain1 = factors[b]
+      for i = 0; i < width - 1; i = i + 2 {
+        values[dst + i] = normalize_site(
+            samples[src + i].to_double(),
+            black0,
+            scale,
+          ) *
+          gain0
+        values[dst + i + 1] = normalize_site(
+            samples[src + i + 1].to_double(),
+            black1,
+            scale,
+          ) *
+          gain1
+      }
+      if (width & 1) != 0 {
+        values[dst + width - 1] = normalize_site(
+            samples[src + width - 1].to_double(),
+            black0,
+            scale,
+          ) *
+          gain0
+      }
+    }
+    return { width, height, bayer, values, }
+  }
+  let values = self.normalized(plan, sample, opacity?, region?)
   if opacity is Some(a) && !a.sensor {
     a.extend_cfa(values)
   }
@@ -143,17 +194,13 @@ pub fn Mosaic::bilinear(
   guard x >= 0 && x < self.width && y >= 0 && y < self.height else {
     return None
   }
-  Some(self.interpolate(x, y))
+  Some(self.interpolate(x, y).tuple())
 }
 
 ///|
 /// At the sensor boundary use only available samples of each missing color.
 /// In particular, green at a non-corner edge uses three equal weights.
-fn Mosaic::edge(
-  self : Mosaic,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn Mosaic::edge(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let mut r = 0.0
   let mut g = 0.0
   let mut b = 0.0
@@ -184,15 +231,12 @@ fn Mosaic::edge(
       }
     }
   }
-  (r / nr.to_double(), g / ng.to_double(), b / nb.to_double())
+  RGB(r / nr.to_double(), g / ng.to_double(), b / nb.to_double())
 }
 
 ///|
-fn Mosaic::interpolate(
-  self : Mosaic,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+#inline
+fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let w = self.width
   if x == 0 || x == w - 1 || y == 0 || y == self.height - 1 {
     return self.edge(x, y)
@@ -205,18 +249,18 @@ fn Mosaic::interpolate(
   let color = self.bayer.channel(x, y)
   if color == 1 {
     if self.bayer.channel(x - 1, y) == 0 {
-      (horizontal * 0.5, center, vertical * 0.5)
+      RGB(horizontal * 0.5, center, vertical * 0.5)
     } else {
-      (vertical * 0.5, center, horizontal * 0.5)
+      RGB(vertical * 0.5, center, horizontal * 0.5)
     }
   } else {
     let green = (horizontal + vertical) * 0.25
     let opposite = (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) *
       0.25
     if color == 0 {
-      (center, green, opposite)
+      RGB(center, green, opposite)
     } else {
-      (opposite, green, center)
+      RGB(opposite, green, center)
     }
   }
 }

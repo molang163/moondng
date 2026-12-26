@@ -19,7 +19,7 @@ fn Mosaic::green_ratios(
   let start = if self.bayer.channel(1, 1) == 1 { 1 } else { 2 }
   for y = 1; y < self.height - 1; y = y + 16 {
     for x = start; x < self.width - 1; x = x + 16 {
-      let (r, g, b) = self.interpolate(x, y)
+      let RGB(r, g, b) = self.interpolate(x, y)
       if g > 0.10 * gains[1] &&
         g < 0.95 * gains[1] &&
         r < 0.95 * gains[0] &&

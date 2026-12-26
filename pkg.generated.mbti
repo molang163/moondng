@@ -521,6 +521,9 @@ pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, s
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
+pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool) -> SceneTile raise DngError
+pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool, lens? : Bool) -> SceneColor raise DngError
+pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
@@ -547,6 +550,26 @@ pub enum SampleData {
 pub fn SampleData::at(Self, Int32) -> Double
 pub fn SampleData::length(Self) -> Int32
 pub fn SampleData::to_le_bytes(Self) -> Bytes
+
+pub struct SceneColor {
+  temperature : Double
+  tint : Double
+  // private fields
+}
+pub fn SceneColor::plain(Self) -> Bool
+pub fn SceneColor::to_display(Self, FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
+pub fn SceneColor::to_linear(Self, FixedArray[Float], Int32, Double, Double, Double, Double, recovery? : ArrayView[Float]) -> Unit
+
+pub struct SceneTile {
+  width : Int32
+  height : Int32
+  x : Int32
+  y : Int32
+  step : Int32
+  data : FixedArray[Float]
+  // private fields
+}
+pub fn SceneTile::recovery_row(Self, Int32) -> ArrayView[Float]
 
 #derive(@debug.Debug, @json.ToJson)
 pub struct SensorHints {

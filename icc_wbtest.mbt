@@ -43,9 +43,9 @@ test "ICC is always big-endian, with separate as-shot and current matrices" {
     let current = root.icc_profile(50833, 1).unwrap()
     assert_eq(shot.info.pre_matrix, [0.5])
     assert_eq(current.info.pre_matrix, [])
-    assert_eq(shot.apply([0.5, 0.0, 0.0]), (0.0625, 0.0625, 0.0625))
-    assert_eq(current.apply([0.5]), (0.25, 0.25, 0.25))
-    assert_eq(shot.apply([3.0]), (1.0, 1.0, 1.0))
+    assert_eq(shot.apply([0.5, 0.0, 0.0]).tuple(), (0.0625, 0.0625, 0.0625))
+    assert_eq(current.apply([0.5]).tuple(), (0.25, 0.25, 0.25))
+    assert_eq(shot.apply([3.0]).tuple(), (1.0, 1.0, 1.0))
   }
 }
 
@@ -64,7 +64,7 @@ test "ICC B-only mAB accepts a 3 by N camera projection and preserves D50" {
   )
   let current = root.icc_profile(50833, 4).unwrap()
   let k = 32768.0 / 65535.0
-  let (r, g, b) = current.apply([0.9642 * k, 0.5 * k, 0.8249 * k, 1.5 * k])
+  let RGB(r, g, b) = current.apply([0.9642 * k, 0.5 * k, 0.8249 * k, 1.5 * k])
   check_rgb([r, g, b], [1.0, 1.0, 1.0])
   assert_true(root.icc_profile(50831, 4) is None)
 }

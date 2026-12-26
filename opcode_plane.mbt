@@ -124,6 +124,7 @@ fn RawImage::normalized(
   plan : OpcodePlan,
   sample : Int32,
   opacity? : Opacity,
+  region? : Rect,
 ) -> FixedArray[Double] raise DngError {
   let m = self.meta
   let active = m.active
@@ -157,11 +158,12 @@ fn RawImage::normalized(
     )
   }
   let marker = bad.bind(b => b.marker)
-  let values = FixedArray::make(active.width * active.height, 0.0)
-  for y in 0..<active.height {
+  let area = region.unwrap_or(active.raster())
+  let values = FixedArray::make(area.width * area.height, 0.0)
+  for y in area.y..<(area.y + area.height) {
     let source = (y + active.y) * plan.raw.width + active.x
-    let dest = y * active.width
-    for x in 0..<active.width {
+    let dest = (y - area.y) * area.width - area.x
+    for x in area.x..<(area.x + area.width) {
       let code = if codes is Some(a) {
         a[source + x]
       } else {
@@ -175,9 +177,10 @@ fn RawImage::normalized(
         }
       }
       let linear = self.linear_code(code)
-      values[dest + x] = ((linear - m.black_level(x, y, sample)) * scale).clamp(
-        min=0.0,
-        max=1.0,
+      values[dest + x] = normalize_site(
+        linear,
+        m.black_level(x, y, sample),
+        scale,
       )
     }
   }
@@ -185,13 +188,45 @@ fn RawImage::normalized(
     for i in b.sites.keys() {
       let x = i % m.width - active.x
       let y = i / m.width - active.y
-      if x >= 0 && x < active.width && y >= 0 && y < active.height {
+      if x >= area.x &&
+        x < area.x + area.width &&
+        y >= area.y &&
+        y < area.y + area.height {
         let code = self.repair(x + active.x, y + active.y, b, sample)
         let v = self.linear_code(code)
-        values[y * active.width + x] = ((v - m.black_level(x, y, sample)) *
-        scale).clamp(min=0.0, max=1.0)
+        values[(y - area.y) * area.width + x - area.x] = normalize_site(
+          v,
+          m.black_level(x, y, sample),
+          scale,
+        )
       }
     }
+  }
+  if region is Some(_) {
+    // A bounded request is available only for point operations. Their
+    // coordinates, including pitch and gain-map spacing, remain global.
+    for op in plan.linear {
+      if op is Multiply(map) {
+        map.apply(values, active.width, active.height, sample~, region?)
+        continue
+      }
+      for j in 0..<area.height {
+        for i in 0..<area.width {
+          let k = j * area.width + i
+          values[k] = op.value(
+            i + area.x,
+            j + area.y,
+            active.width,
+            active.height,
+            sample,
+            1.0,
+            values[k],
+            false,
+          )
+        }
+      }
+    }
+    return values
   }
   apply_plane(
     values,
@@ -231,7 +266,7 @@ fn Reconstruction::corrected(
           planes[c][i] = self.channel(x, y, c)
         }
       } else {
-        let (r, g, blue) = self.pixel(x, y)
+        let RGB(r, g, blue) = self.pixel(x, y)
         planes[0][i] = r
         planes[1][i] = g
         planes[2][i] = blue

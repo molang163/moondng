@@ -98,6 +98,24 @@ fn Ifd::levels(
 }
 
 ///|
+// The parser expands 1x1, 1x2 and 2x1 black patterns to a complete 2x2
+// cell. No per-site lookup or row/column delta is needed in this case.
+fn RawImage::cell_levels(self : RawImage) -> Bool {
+  let m = self.meta
+  self.table.length() == 0 &&
+  m.black_repeat_dim[0] <= 2 &&
+  m.black_repeat_dim[1] <= 2 &&
+  m.black_delta_h.is_empty() &&
+  m.black_delta_v.is_empty()
+}
+
+///|
+#inline
+fn normalize_site(value : Double, black : Double, scale : Double) -> Double {
+  ((value - black) * scale).clamp(min=0.0, max=1.0)
+}
+
+///|
 fn Metadata::black_level(
   self : Metadata,
   x : Int32,
