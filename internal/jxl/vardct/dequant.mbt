@@ -259,12 +259,19 @@ fn dct_quant_weights(
   let ret = FixedArray::make(height * width, (0.0 : Float))
   let wm1 = Float::from_int(width - 1)
   let hm1 = Float::from_int(height - 1)
+  // Exchanging x and y in a square preserves the radial distance.
+  // Interpolation includes a power, so compute each pair only once.
   for y in 0..<height {
-    for x in 0..<width {
+    let dy = Float::from_int(y) / hm1
+    let end = if width == height { y + 1 } else { width }
+    for x in 0..<end {
       let dx = Float::from_int(x) / wm1
-      let dy = Float::from_int(y) / hm1
       let distance = (dx * dx + dy * dy).sqrt()
-      ret[y * width + x] = interpolate(distance, sqrt_2_plus_eps, bands)
+      let weight = interpolate(distance, sqrt_2_plus_eps, bands)
+      ret[y * width + x] = weight
+      if width == height {
+        ret[x * width + y] = weight
+      }
     }
   }
   ret
@@ -461,6 +468,10 @@ fn DequantMatrixParams::into_matrix(
     }
   }
   let (width, height) = dct_select.dequant_matrix_size()
+  // Only radial DCT tables are symmetric. Raw tables can be arbitrary.
+  if width == height && self.encoding is Dct(_) {
+    return { weights, transposed: weights, }
+  }
   let transposed = FixedArray::makei(3, c => {
     let matrix = weights[c]
     FixedArray::makei(matrix.length(), idx => {
