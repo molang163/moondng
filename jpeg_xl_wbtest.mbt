@@ -313,6 +313,33 @@ test "JPEG XL Modular preserves IEEE half values, signs and precision" {
 }
 
 ///|
+// Constant 6x5 RGB16 images in BT.2100 primaries, cjxl -e 4.
+// DCI 600 and g0.4545455 300 at distance 0.03 lie below the black
+// threshold. PQ 4200 at distance 0.5 and 1000 nits lies near the
+// switch between libjxl's two rational polynomials.
+test "JPEG XL near-black DCI, gamma and PQ match djxl" {
+  fn check(hex : String, expected : Int32) -> Unit raise {
+    let block = @hex.decode(hex)
+    assert_eq(check_jxl(block, 6, 5, 16, 3), 16)
+    let samples = decode_jxl(block, 6, 5, 16, 3)
+    for i in 0..<90 {
+      assert_true((samples[i].to_int() - expected).abs() <= 1)
+    }
+  }
+  check(
+    "ff0a2020fc24e4f123001308005400ffff72e512c6667b619090506c8cde0483fba19204", 0,
+  )
+  check(
+    "ff0a2020fc24e47ddd2a8a001308005400ffff72e512c6667b619090506c8cde0483fba19204",
+    0,
+  )
+  check(
+    "ff0a2020013f0979f4408f010000002000130800500097e9285dc2d86c2f0c12124a09b69919c4504902",
+    4264,
+  )
+}
+
+///|
 // libjxl 0.13.0 JXL_TYPE_FLOAT in the original profile, without tone mapping.
 test "JPEG XL float reconstruction retains highlights and negative residuals" {
   fn check(

@@ -313,6 +313,14 @@ fn jxl_transfer(
   if enc.tf == Linear {
     return
   }
+  if enc.tf == Pq {
+    // Use the same piecewise approximation as libjxl. At 1000 nits
+    // the exact ST 2084 curve can differ by seven codes near the join.
+    for c in 0..<planes {
+      @color.linear_to_pq(buf[c], Float::from_double(target), len=count)
+    }
+    return
+  }
   if enc.tf == Hlg {
     let y = @color.primaries_to_xyz_mat(enc.primaries, enc.white_point)
     let gamma = 1.2 * @math.pow(1.111, @math.log2(target / 1000.0))
@@ -342,35 +350,26 @@ fn jxl_transfer(
   for c in 0..<planes {
     for i in 0..<count {
       // Negative reconstruction residuals survive in floating-point DNG.
-      // sRGB and PQ use the signed curve; BT.709 keeps its linear toe.
+      // sRGB uses the signed curve. BT.709 keeps its linear toe.
       let x = buf[c][i].to_double()
       if x == 0.0 {
         continue
       }
       let value = match enc.tf {
         Srgb => if x < 0 { -srgb_transfer(-x) } else { srgb_transfer(x) }
-        Pq => {
-          let p = @math.pow(x.abs() * target / 10000.0, 2610.0 / 16384.0)
-          let y = @math.pow(
-            (3424.0 + 2413.0 * 32.0 * p) / (4096.0 + 2392.0 * 32.0 * p),
-            2523.0 / 32.0,
-          )
-          if x < 0 {
-            -y
-          } else {
-            y
-          }
-        }
         Bt709 =>
           if x < 0.018 {
             4.5 * x
           } else {
             1.099 * @math.pow(x, 0.45) - 0.099
           }
-        Dci => @math.pow(x.max(0.0), 1.0 / 2.6)
+        // libjxl's gamma stage clips reconstruction noise before raising
+        // it to a fractional power, also for DCI's fixed exponent.
+        Dci | Gamma(..) if x <= 1.0e-5 => 0.0
+        Dci => @math.pow(x, 1.0 / 2.6)
         Gamma(g~, inverted~) => {
           let g = g.to_double() / 1.0e7
-          @math.pow(x.max(0.0), if inverted { g } else { 1.0 / g })
+          @math.pow(x, if inverted { g } else { 1.0 / g })
         }
         _ => raise Unsupported("JPEG XL transfer function")
       }
