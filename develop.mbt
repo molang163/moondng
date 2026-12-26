@@ -203,6 +203,7 @@ pub fn Image::preview_rgb8(self : Image) -> Bytes {
 /// A luminance-based curve with a slope of 2 at black, crossing (1, 1).
 /// When a highlight would overflow, reduce chroma around the mapped luma
 /// by the least amount that brings the brightest channel back in gamut.
+#inline
 fn natural(r : Double, g : Double, b : Double) -> RGB {
   let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0)
   if y >= 1.0 {
@@ -363,6 +364,7 @@ fn OutputTransform::new(
 }
 
 ///|
+#inline
 fn matrix_rgb(m : Array[Double], r : Double, g : Double, b : Double) -> RGB {
   RGB(
     m[0] * r + m[1] * g + m[2] * b,
@@ -384,6 +386,7 @@ fn RGB::tuple(self : RGB) -> (Double, Double, Double) {
 ///|
 // Clip once, before interpolation with neighbouring pixels or edits.
 // Camera rows retain recovered values in the units of the original white.
+#inline
 fn OutputTransform::camera_value(
   self : OutputTransform,
   r : Double,
@@ -1150,6 +1153,10 @@ fn RawImage::render(
   let balance = []
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
+  let direct = scale is None &&
+    mask is None &&
+    preview is None &&
+    frame.direct_rgb(output)
   for y in 0..<crop.height {
     if scale is Some(s) {
       s.prepare(frame, y, opacity)
@@ -1157,73 +1164,78 @@ fn RawImage::render(
       frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
-    for x in 0..<crop.width {
-      let u = profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x
-      let v = profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y
-      let mut a = 1.0
-      let mut excess = 0.0
-      if scale is Some(s) {
-        let base = x * s.channels
-        if opacity is Some(_) {
-          a = s.values[base + s.channels - 1]
-          for c in 0..<values.length() {
-            values[c] = if a > 0.0 { s.values[base + c] / a } else { 0.0 }
-          }
-        } else {
-          for c in 0..<values.length() {
-            values[c] = s.values[base + c]
-          }
-          if edit_display {
-            for c in 0..<channels {
-              display[c] = s.values[base + s.display_offset + c] / preview_gain
+    if direct {
+      frame.camera_row(colors, 0, 1, start_x, start_y + y, crop.width, output)
+    } else {
+      for x in 0..<crop.width {
+        let u = profile_geometry.x + (x.to_double() + 0.5) * geometry.step_x
+        let v = profile_geometry.y + (y.to_double() + 0.5) * geometry.step_y
+        let mut a = 1.0
+        let mut excess = 0.0
+        if scale is Some(s) {
+          let base = x * s.channels
+          if opacity is Some(_) {
+            a = s.values[base + s.channels - 1]
+            for c in 0..<values.length() {
+              values[c] = if a > 0.0 { s.values[base + c] / a } else { 0.0 }
+            }
+          } else {
+            for c in 0..<values.length() {
+              values[c] = s.values[base + c]
+            }
+            if edit_display {
+              for c in 0..<channels {
+                display[c] = s.values[base + s.display_offset + c] /
+                  preview_gain
+              }
             }
           }
-        }
-        if has_recovery && a > 0.0 {
-          excess = s.values[base + channels] / a
-        }
-      } else {
-        excess = frame.read(start_x + x, start_y + y, values, 0)
-        if opacity is Some(layer) {
-          a = layer.at(start_x + x, start_y + y)
-        }
-      }
-      if selection is Some(plane) {
-        a = plane.weight(u, v)
-      }
-      if preview_gain != 1.0 {
-        for c in 0..<values.length() {
-          values[c] /= preview_gain
-        }
-      }
-      if preview is Some(p) {
-        p.add(x, y, values, display, excess)
-      }
-      let RGB(r, g, b) = output.project(
-        if output.clip_camera {
-          display
+          if has_recovery && a > 0.0 {
+            excess = s.values[base + channels] / a
+          }
         } else {
-          values
-        },
-      )
-      let RGB(r, g, b) = output.camera_value(r, g, b, excess)
-      colors[3 * x] = r
-      colors[3 * x + 1] = g
-      colors[3 * x + 2] = b
-      if has_recovery {
-        recovered[x] = excess
-      }
-      if background != Transparent {
-        coverage[x] = a
-      }
-      if alpha is Some(plane) {
-        let code = quantize(a, true, max_code)
-        let offset = (row + x * layout.step_x) * (bits / 8)
-        if bits == 8 {
-          plane[offset] = code.to_byte()
-        } else {
-          plane[offset] = (code >> 8).to_byte()
-          plane[offset + 1] = code.to_byte()
+          excess = frame.read(start_x + x, start_y + y, values, 0)
+          if opacity is Some(layer) {
+            a = layer.at(start_x + x, start_y + y)
+          }
+        }
+        if selection is Some(plane) {
+          a = plane.weight(u, v)
+        }
+        if preview_gain != 1.0 {
+          for c in 0..<values.length() {
+            values[c] /= preview_gain
+          }
+        }
+        if preview is Some(p) {
+          p.add(x, y, values, display, excess)
+        }
+        let RGB(r, g, b) = output.project(
+          if output.clip_camera {
+            display
+          } else {
+            values
+          },
+        )
+        let RGB(r, g, b) = output.camera_value(r, g, b, excess)
+        colors[3 * x] = r
+        colors[3 * x + 1] = g
+        colors[3 * x + 2] = b
+        if has_recovery {
+          recovered[x] = excess
+        }
+        if background != Transparent {
+          coverage[x] = a
+        }
+        if alpha is Some(plane) {
+          let code = quantize(a, true, max_code)
+          let offset = (row + x * layout.step_x) * (bits / 8)
+          if bits == 8 {
+            plane[offset] = code.to_byte()
+          } else {
+            plane[offset] = (code >> 8).to_byte()
+            plane[offset + 1] = code.to_byte()
+          }
         }
       }
     }
@@ -1278,6 +1290,7 @@ fn RawImage::render(
 }
 
 ///|
+#inline
 fn store_rgb(
   pixels : FixedArray[Byte],
   i : Int32,

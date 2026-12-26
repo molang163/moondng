@@ -214,6 +214,46 @@ impl RowChannel for Double with fn write(v) {
 }
 
 ///|
+// A three-channel row can go straight to its destination if every site
+// is already in spatial order. Scaling, warps and recovery use read().
+fn RenderSource::direct_rgb(self : RenderSource, out : OutputTransform) -> Bool {
+  self.channels == 3 &&
+  self.warp is None &&
+  self.after.is_empty() &&
+  self.recovered is None &&
+  out.icc is None
+}
+
+///|
+fn[T : RowChannel] RenderSource::camera_row(
+  self : RenderSource,
+  dst : FixedArray[T],
+  start : Int32,
+  stride : Int32,
+  left : Int32,
+  top : Int32,
+  count : Int32,
+  out : OutputTransform,
+) -> Unit {
+  let x = left - self.origin_x
+  let y = top - self.origin_y
+  let gain = self.preview_gain
+  for p in 0..<count {
+    let RGB(r, g, b) = self.source.pixel(x + p, y)
+    let RGB(r, g, b) = if gain == 1.0 {
+      RGB(r, g, b)
+    } else {
+      RGB(r / gain, g / gain, b / gain)
+    }
+    let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+    let i = (start + p * stride) * 3
+    dst[i] = T::write(r)
+    dst[i + 1] = T::write(g)
+    dst[i + 2] = T::write(b)
+  }
+}
+
+///|
 fn[T : RowChannel] OutputTransform::linear_row(
   self : OutputTransform,
   row : FixedArray[T],
@@ -223,6 +263,31 @@ fn[T : RowChannel] OutputTransform::linear_row(
   balance : Array[Double],
   excess : FixedArray[Double],
 ) -> Unit {
+  // Resolve the common matrix-only transform once per row. Preserve the
+  // original multiplication order, including the final exposure scalar.
+  if balance.is_empty() &&
+    excess.length() == 0 &&
+    self.hue_sat is None &&
+    self.profile_gain is None &&
+    self.stage == SRGB &&
+    self.gains.length() == 3 &&
+    self.profile is Some(profile) {
+    let matrix = profile.matrix
+    let gain = self.gain
+    for p in 0..<count {
+      let i = p * 3
+      let RGB(r, g, b) = matrix_rgb(
+        matrix,
+        T::read(row[i]),
+        T::read(row[i + 1]),
+        T::read(row[i + 2]),
+      )
+      row[i] = T::write(r * gain)
+      row[i + 1] = T::write(g * gain)
+      row[i + 2] = T::write(b * gain)
+    }
+    return
+  }
   let { x, y, dx, dy, } = line
   for p in 0..<count {
     let i = p * 3
@@ -256,6 +321,22 @@ fn[T : RowChannel] OutputTransform::display_row(
   g : RenderGeometry,
   line : PixelLine,
 ) -> Unit {
+  if self.look is None && self.midtones == 1.0 && self.saturation == 1.0 {
+    if self.tone == Natural {
+      for p in 0..<count {
+        let i = p * 3
+        let RGB(r, g, b) = natural(
+          T::read(row[i]),
+          T::read(row[i + 1]),
+          T::read(row[i + 2]),
+        )
+        row[i] = T::write(r)
+        row[i + 1] = T::write(g)
+        row[i + 2] = T::write(b)
+      }
+    }
+    return
+  }
   let { x, y, dx, dy, } = line
   for p in 0..<count {
     let i = p * 3

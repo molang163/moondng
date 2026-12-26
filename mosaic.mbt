@@ -185,6 +185,7 @@ fn Mosaic::edge(self : Mosaic, x : Int32, y : Int32) -> RGB {
 }
 
 ///|
+#inline
 fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let w = self.width
   if x == 0 || x == w - 1 || y == 0 || y == self.height - 1 {

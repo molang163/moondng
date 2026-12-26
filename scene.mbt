@@ -195,6 +195,21 @@ pub fn RawImage::scene(
     [],
     window=area,
   )
+  if step == 1 && scale is None && frame.direct_rgb(output) {
+    for j in 0..<area.height {
+      frame.prepare(start_y + j)
+      frame.camera_row(
+        data,
+        layout.origin + j * layout.step_y,
+        layout.step_x,
+        start_x,
+        start_y + j,
+        area.width,
+        output,
+      )
+    }
+    return tile
+  }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
