@@ -56,7 +56,7 @@ test "planar strips reassemble RGB after grouping and global row and column inte
     50975: (3, [2]),
     52547: (4, [2]),
   })
-  let raw = decode(dng)
+  let raw = reassemble(dng)
   assert_eq(raw.meta.strip_count, 6)
   assert_eq(raw.meta.planar_configuration, 2)
   for i in 0..<30 {
@@ -72,7 +72,7 @@ test "planar DCT strips do not undergo an RGB conversion" {
   let blocks = [b"\x3f", b"\xa1", b"\x9d"].map(entropy => {
     head + dct_scan(entropy, selectors=b"\x01\x00") + b"\xff\xd9"
   })
-  let raw = decode(linear_blocks(blocks, 8, 34892))
+  let raw = reassemble(linear_blocks(blocks, 8, 34892))
   for i in 0..<30 {
     assert_eq(raw.data[3 * i], 128.0)
     assert_eq(raw.data[3 * i + 1], 129.0)
@@ -103,7 +103,7 @@ test "integer Deflate preserves the per-channel stride for chunky and planar RGB
     } else {
       [@zlib.compress(chunky.to_bytes())]
     }
-    let raw = decode(
+    let raw = reassemble(
       linear_blocks(blocks, 32, 8, extra={
         284: (3, [if planar { 2 } else { 1 }]),
         317: (3, [2]),
@@ -133,7 +133,7 @@ test "sub-tiles include full edge padding before clipped rows and columns are di
       }
     }
   }
-  let raw = decode(Bytes::from_array(f))
+  let raw = reassemble(Bytes::from_array(f))
   for i in 0..<25 {
     assert_eq(raw.data[i], i.to_double())
   }

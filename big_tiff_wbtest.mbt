@@ -107,7 +107,7 @@ test "BigTIFF follows IFD8 and classic links and decodes both storage orders" {
   for be in [false, true] {
     for tiled in [false, true] {
       for (link, kind) in [(18, 16), (16, 16), (0, 16), (13, 4), (4, 3)] {
-        let raw = decode(big_tiff_fixture(be~, tiled~, kind~, link~))
+        let raw = reassemble(big_tiff_fixture(be~, tiled~, kind~, link~))
         assert_eq(raw.meta.little_endian, !be)
         assert_true(raw.meta.big_tiff)
         assert_eq(raw.meta.ifd_offset, 176)
