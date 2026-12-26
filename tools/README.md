@@ -25,6 +25,68 @@ python3 tools/test_cli.py "$cli"
 
 The four targets are native, wasm, wasm-gc and js. Native and wasm build the file CLI. Wasm-GC and JS build the in-memory adapter. The tests cover original TIFF and JPEG fixtures, incomplete files, bad geometry, the pipeline, encoding and real CLI file behavior.
 
+## Quick and full regression
+
+Run [regress.py](regress.py) from the repository root. Both modes build the
+CLI and web adapter for all four release targets and compare against the
+previous native CLI. Save that binary once. This example builds 0.4.0 from a clone
+that contains the release commit.
+
+```sh
+export MOON_WORK=off
+cache="$HOME/.cache/moondng"
+mkdir -p "$cache"
+(
+  set -e
+  previous=$(mktemp -d)
+  trap 'rm -rf "$previous"' EXIT
+  git archive 47990b1f3008c016d020aa07e248a488f0aead17 | tar -x -C "$previous"
+  cd "$previous"
+  moon build --release --target native cmd/moondng
+  cp _build/native/release/build/cmd/moondng/moondng.exe "$cache/baseline"
+)
+```
+
+Follow the [Python and LibRaw setup](#compare-stored-samples-and-lossy-jpeg-codes)
+below. Use LibRaw 0.22.3 with zlib and JPEG support, Node.js 24+ and
+`djxl` 0.13.0.
+For the full run also put your build of the Adobe DNG SDK 1.7.1
+[`dng_validate`](#optional-adobe-comparison) on `PATH` or set `DNG_VALIDATE`.
+The SDK and the photos are external test inputs.
+
+```sh
+py=~/.cache/moondng-env/bin/python
+"$py" tools/regress.py 快速 --fetch-only   # once, 153 MB
+"$py" tools/regress.py 快速
+"$py" tools/regress.py 全量 --fetch-only   # extend the same cache to 7.77 GB
+"$py" tools/regress.py 全量
+```
+
+- **快速** checks 10 files. Nine must match the baseline byte for byte
+  on `info`, `raw` and default RGB8 PPM. The script compares stored values
+  with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
+  #2649, #7280 and the expected rejection #7317.
+- **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
+  [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
+  [remaining files](regression_samples.tsv). For all 252 readable files,
+  the script repeats the baseline and raw comparisons above, checks RAW
+  and RGB8 on four targets, then compares with the [Adobe render](#optional-adobe-comparison).
+  It applies the user crop to the SDK result for #1265 and #7872. Each
+  16×16 block contributes the largest absolute difference in channel means
+  on a 0–255 scale. The check fails if either the median or the 95th
+  percentile increases for a photo relative to the baseline under the same
+  controls. An unchanged difference can still be large.
+  #3839, #3978, #4439, #4440 and #7317 must be rejected.
+  The full run also checks [94 layouts](verify_layouts.py) and
+  [four-plane data](verify_multicolor.py), then runs seven CLI commands on
+  each of 200 deterministic mutations (seed 42).
+
+Only `--fetch-only` downloads photos. Every run verifies their SHA-256.
+Use `--cache DIR` repeatedly to search multiple directories (downloads go in
+the first), `--baseline FILE` to override the saved CLI, or `--sample 3229`
+to rerun one file. Repeat `--sample` for a batch. Selecting files skips
+the layout and mutation suites. Only failures and the final result are printed.
+
 ## Fetch the public samples once
 
 The [manifest](samples.tsv) specifies verified raw.pixls.us URLs, SHA-256, compression and expected results. The download command uses the Python standard library. It checks existing files and rejects a modified cache entry. It moves a new file into place only after the hash matches.
