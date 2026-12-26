@@ -5,13 +5,14 @@
 fn check_scene(
   raw : RawImage,
   algorithm~ : Demosaicer = Bilinear,
+  lens~ : Bool = true,
   temperature? : Double,
   tint~ : Double = 0.0,
 ) -> Unit raise {
-  let image = raw.develop(algorithm~, temperature?, tint~)
-  let scene = raw.scene(algorithm~)
-  let color = raw.scene_color(temperature?, tint~)
-  let (w, h) = raw.scene_size()
+  let image = raw.develop(algorithm~, temperature?, tint~, lens~)
+  let scene = raw.scene(algorithm~, lens~)
+  let color = raw.scene_color(temperature?, tint~, lens~)
+  let (w, h) = raw.scene_size(lens~)
   assert_eq((w, h), (image.width, image.height))
   assert_eq((scene.width, scene.height), (w, h))
   let row = FixedArray::make(3 * w + 1, -10.0F)
@@ -34,6 +35,7 @@ fn check_scene(
         width=(w - x).min(3),
         height=(h - y).min(2),
         algorithm~,
+        lens~,
       )
       assert_eq((tile.x, tile.y, tile.step), (x, y, 1))
       for j in 0..<tile.height {
@@ -78,6 +80,31 @@ test "scene rows and windows match development across rotations, gain maps and f
         default_scale: [1.6, 1.5],
       },
     })
+  }
+}
+
+///|
+test "optional trims use the same lens mode for scene bounds and spatial color" {
+  let trim = one_opcode(6, opcode_words([1, 1, 4, 5]), optional=true)
+  for tag in [51009, 51022] {
+    let extra = {
+      52525: gain_curves(),
+      50714: (3, [0, 0]),
+      50717: (3, [10000]),
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+    }
+    extra[tag] = (7, trim)
+    let src = decode(container_fixture(extra~))
+    src.samples.fill(1200)
+    for orientation in 1..<=8 {
+      let raw = {
+        ..src,
+        meta: { ..src.meta, orientation, camera: color_fixture(), },
+      }
+      check_scene(raw, lens=false)
+      check_scene(raw)
+    }
   }
 }
 

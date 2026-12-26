@@ -522,8 +522,8 @@ pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic
 pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool) -> SceneTile raise DngError
-pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool) -> SceneColor raise DngError
-pub fn RawImage::scene_size(Self) -> (Int32, Int32)
+pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool, lens? : Bool) -> SceneColor raise DngError
+pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?

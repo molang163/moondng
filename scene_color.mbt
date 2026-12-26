@@ -48,6 +48,7 @@ fn RawImage::scene_output(
 ///|
 /// Prepare the two row transforms for a shot-balanced scene. Changing
 /// temperature, tint, profile or look does not re-run reconstruction.
+/// Use the same lens setting as scene to align spatial profiles and masks.
 /// A camera with more or fewer than three planes has already been projected
 /// to RGB, so its original planes cannot be rebalanced here.
 pub fn RawImage::scene_color(
@@ -56,6 +57,7 @@ pub fn RawImage::scene_color(
   tint~ : Double = 0.0,
   profile? : Int32,
   look? : Bool,
+  lens~ : Bool = true,
 ) -> SceneColor raise DngError {
   let selected = match profile {
     Some(p) => self.with_profile(p)
@@ -70,7 +72,7 @@ pub fn RawImage::scene_color(
       "scene white balance and profile changes need three camera planes",
     )
   }
-  let plan = self.lens.select(true)
+  let plan = self.lens.select(lens)
   let out = selected.scene_output(plan, temperature?, tint~, look?)
   let balance = if change {
     let shot = self.scene_output(plan, look=false)
@@ -78,7 +80,7 @@ pub fn RawImage::scene_color(
   } else {
     []
   }
-  guard meta.render_geometry(false) is Some(g) &&
+  guard meta.render_geometry(false, lens~) is Some(g) &&
     g.bounds.layout(meta.orientation) is Some(layout) else {
     raise Invalid("invalid render geometry")
   }

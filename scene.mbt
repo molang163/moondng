@@ -15,9 +15,13 @@ pub struct SceneTile {
 }
 
 ///|
-/// Size of the default crop after scaling and orientation. No pixel access.
-pub fn RawImage::scene_size(self : RawImage) -> (Int32, Int32) {
-  self.meta.display_size().unwrap_or((0, 0))
+/// Size of the default crop after scaling and orientation. Use the same
+/// lens setting as scene and scene_color. This does not read pixels.
+pub fn RawImage::scene_size(
+  self : RawImage,
+  lens~ : Bool = true,
+) -> (Int32, Int32) {
+  self.meta.display_size(lens~).unwrap_or((0, 0))
 }
 
 ///|
