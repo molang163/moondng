@@ -353,15 +353,16 @@ function compatibility(report) {
   };
   const groups = new Map();
   for (const {field, message} of report.issues) {
-    if (!groups.has(field)) {
+    // A padded version and a version conflict can refer to the same field.
+    const summary = sharedMessages[message] || messages[field] || "元数据格式异常";
+    if (!groups.has(summary)) {
       const li = document.createElement("li");
-      li.textContent = sharedMessages[message] || messages[field] || "元数据格式异常";
-      li.title = field;
-      groups.set(field, li);
+      li.textContent = summary;
+      groups.set(summary, li);
     }
     const detail = document.createElement("small");
-    detail.textContent = field === "DNGVersion" ? message : field + " · " + message;
-    groups.get(field).append(detail);
+    detail.textContent = field + " · " + message;
+    groups.get(summary).append(detail);
   }
   el("compatIssues").replaceChildren(...groups.values());
 }

@@ -349,6 +349,18 @@ def check_file_tools(page, source, folder):
     declared = folder / "early-reader.dng"
     declared.write_bytes(fixture(camera=True, bits=32, compression=8, samples=zlib.compress(bytes(48)),
                                  backward=(1, 1, 0, 0)))
+    padded = folder / "padded.dng"
+    shutil.copyfile(declared, padded)
+    with tifffile.TiffFile(padded, mode="r+") as tif:
+        for number in (50706, 50707):
+            tag = tif.pages[0].tags[number]
+            tag.overwrite(bytes(tag.value) + b"\x00")
+    open_info(padded)
+    expect(control("compatSummary")).to_have_text("DNG 1.4.0.0 · 3 项提示")
+    control("compatibility").locator("summary").click()
+    for notice in ("DNGVersion · extra version", "DNGBackwardVersion · extra version",
+                   "版本号含多余字节", "声明的最低版本偏低"):
+        expect(control("compatIssues")).to_contain_text(notice)
     open_info(declared)
     expect(control("compatSummary")).to_have_text("DNG 1.4.0.0 · 1 项提示")
     control("compatibility").locator("summary").click()
