@@ -177,9 +177,10 @@ fn RawImage::normalized(
         }
       }
       let linear = self.linear_code(code)
-      values[dest + x] = ((linear - m.black_level(x, y, sample)) * scale).clamp(
-        min=0.0,
-        max=1.0,
+      values[dest + x] = normalize_site(
+        linear,
+        m.black_level(x, y, sample),
+        scale,
       )
     }
   }
@@ -193,10 +194,11 @@ fn RawImage::normalized(
         y < area.y + area.height {
         let code = self.repair(x + active.x, y + active.y, b, sample)
         let v = self.linear_code(code)
-        values[(y - area.y) * area.width + x - area.x] = ((
-          v - m.black_level(x, y, sample)
-        ) *
-        scale).clamp(min=0.0, max=1.0)
+        values[(y - area.y) * area.width + x - area.x] = normalize_site(
+          v,
+          m.black_level(x, y, sample),
+          scale,
+        )
       }
     }
   }

@@ -47,6 +47,11 @@ fn LinearSource::bin(
   let transpose = meta.orientation >= 5
   let sums = FixedArray::make(3, 0.0)
   let counts = FixedArray::make(3, 0)
+  let direct = self.cell_levels &&
+    self.ops.is_empty() &&
+    meta.samples_per_pixel == 1
+  let pattern = meta.cfa_pattern
+  let scale = self.scales[0]
   for j, ys in rows {
     for i, xs in cols {
       let k = 3 *
@@ -76,11 +81,28 @@ fn LinearSource::bin(
         sums[c] = 0.0
         counts[c] = 0
       }
-      for y in ys.start..<ys.end {
-        for x in xs.start..<xs.end {
-          let c = meta.bayer.channel(x, y)
-          sums[c] += self.channel(x, y, 0)
-          counts[c] += 1
+      if direct && self.raw.data is U16(samples) {
+        for y in ys.start..<ys.end {
+          let pos = (y + meta.active.y) * meta.width + meta.active.x
+          let row = (y & 1) * 2
+          for x in xs.start..<xs.end {
+            let phase = row + (x & 1)
+            let c = pattern[phase]
+            sums[c] += normalize_site(
+              samples[pos + x].to_double(),
+              meta.black[phase],
+              scale,
+            )
+            counts[c] += 1
+          }
+        }
+      } else {
+        for y in ys.start..<ys.end {
+          for x in xs.start..<xs.end {
+            let c = pattern[(y & 1) * 2 + (x & 1)]
+            sums[c] += self.channel(x, y, 0)
+            counts[c] += 1
+          }
         }
       }
       if xs.end - xs.start == 1 || ys.end - ys.start == 1 {

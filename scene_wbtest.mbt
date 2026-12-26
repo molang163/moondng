@@ -207,6 +207,56 @@ test "interior tiles keep Bayer phase and the complete AHD neighborhood" {
 }
 
 ///|
+test "cell normalization matches per-site black correction and channel gains" {
+  let gains = [0.75, 1.25, 2.0]
+  for pattern in [[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]] {
+    let raw = decode(
+      container_fixture(extra={
+        33422: (1, pattern),
+        50713: (3, [2, 2]),
+        50714: (5, [1, 2, 3, 2, 5, 2, 7, 2]),
+        50717: (3, [1000]),
+      }),
+    )
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = (i * 347 % 1228).to_uint16()
+    }
+    // An explicit zero delta exercises the general path, including an odd
+    // stride and a cropped active area that starts away from the RAW origin.
+    let reference = {
+      ..raw,
+      meta: {
+        ..raw.meta,
+        black_delta_v: Array::make(raw.meta.active.height, 0.0),
+      },
+    }
+    assert_true(raw.cell_levels())
+    assert_false(reference.cell_levels())
+    assert_eq(raw.linearize(gains~).values, reference.linearize(gains~).values)
+  }
+  let raw = decode(linear_fixture())
+  let n = raw.samples.length()
+  for
+    data in [
+      raw.data,
+      U32(FixedArray::makei(n, i => raw.samples[i].to_uint())),
+      F32(FixedArray::makei(n, i => Float::from_int(raw.samples[i].to_int()))),
+    ] {
+    let a = LinearSource::new({ ..raw, data, }, gains, true)
+    let b = LinearSource::new(
+      { ..raw, data, meta: { ..raw.meta, black_delta_h: [0.0, 0.0, 0.0], }, },
+      gains,
+      true,
+    )
+    for y in 0..<2 {
+      for x in 0..<3 {
+        assert_eq(a.pixel(x, y).tuple(), b.pixel(x, y).tuple())
+      }
+    }
+  }
+}
+
+///|
 test "preview averages only measured sites after phase-specific black levels in display order" {
   for pattern in [[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]] {
     let src = decode(

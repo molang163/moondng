@@ -10,6 +10,7 @@ priv struct LinearSource {
   gains : Array[Double]
   ops : Array[Correction]
   planes : Array[FixedArray[Double]]
+  cell_levels : Bool
   width : Int32
 }
 
@@ -36,7 +37,8 @@ fn LinearSource::new(
   } else {
     plan.linear.filter(op => !(op is Multiply(m) && m.gains.all(g => g == 1.0)))
   }
-  { raw, scales, gains, ops, planes, width: plan.sensor.width, }
+  let cell_levels = planes.is_empty() && raw.cell_levels()
+  { raw, scales, gains, ops, planes, cell_levels, width: plan.sensor.width, }
 }
 
 ///|
@@ -52,31 +54,40 @@ fn LinearSource::sample(
   }
   let value = self.raw.linear_code(self.raw.data[i + c])
   let black = self.raw.meta.black_level(x, y, c)
-  ((value - black) * self.scales[c]).clamp(min=0.0, max=1.0)
+  normalize_site(value, black, self.scales[c])
 }
 
 ///|
 fn LinearSource::pixel(self : LinearSource, x : Int32, y : Int32) -> RGB {
   let area = self.raw.meta.active
   let i = ((y + area.y) * self.raw.meta.width + x + area.x) * 3
-  let mut r = self.sample(i, x, y, 0)
-  let mut g = self.sample(i, x, y, 1)
-  let mut b = self.sample(i, x, y, 2)
-  if !self.ops.is_empty() {
-    let RGB(rr, gg, bb) = correct_rgb(
-      self.ops,
-      x,
-      y,
-      area.width,
-      area.height,
-      unity_rgb,
-      r,
-      g,
-      b,
+  let RGB(r, g, b) = if self.cell_levels {
+    let black = self.raw.meta.black
+    let j = ((y & 1) * 2 + (x & 1)) * 3
+    let RGB(r, g, b) = match self.raw.data {
+      U16(p) =>
+        RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
+      F32(p) =>
+        RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
+      U32(p) =>
+        RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
+    }
+    RGB(
+      normalize_site(r, black[j], self.scales[0]),
+      normalize_site(g, black[j + 1], self.scales[1]),
+      normalize_site(b, black[j + 2], self.scales[2]),
     )
-    r = rr
-    g = gg
-    b = bb
+  } else {
+    RGB(
+      self.sample(i, x, y, 0),
+      self.sample(i, x, y, 1),
+      self.sample(i, x, y, 2),
+    )
+  }
+  let RGB(r, g, b) = if !self.ops.is_empty() {
+    correct_rgb(self.ops, x, y, area.width, area.height, unity_rgb, r, g, b)
+  } else {
+    RGB(r, g, b)
   }
   RGB(r * self.gains[0], g * self.gains[1], b * self.gains[2])
 }
