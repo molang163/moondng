@@ -1,7 +1,7 @@
 // Copyright 2026 moondng contributors
 // SPDX-License-Identifier: Apache-2.0
 // This product includes DNG technology under license by Adobe.
-// JPEG XL bitstream decoding uses suica/jxl (MIT). See NOTICE.
+// JPEG XL uses a local fork of suica/jxl 0.1.1 (MIT). See NOTICE.
 
 ///|
 // DNG 1.7.1 pp. 97–98. These are optional hints about the encoder, not

@@ -36,14 +36,17 @@ for comparisons against `djxl`.
 
 - The bit reader refills a word at a time when at least eight bytes remain
   in the group. The short tail uses byte reads. Modular RLE uses the packed
-  integer interface and fixed predictors skip unused decision properties.
+  integer interface and can advance past a split-zero prefix and its payload
+  together. Fixed predictors skip unused decision properties. Clamping the
+  north-west sample before subtraction keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
   Custom tables are still parsed and validated eagerly. Single-pass VarDCT
   without chroma subsampling can dequantize nonzero coefficients directly
   into the output planes. Progressive scans retain integer accumulation.
 - The two-dimensional DCT processes strided columns in place. The common
   inverse sizes (8, 16 and 32) use unboxed intermediate values and skip
-  all-zero rows. Gabor filtering without EPF reuses one plane of scratch.
+  all-zero rows. Gabor filtering shares input taps between four adjacent
+  outputs and reuses one plane of scratch when EPF is off.
 - The DNG reader borrows dense planes, writes integer codes directly, and
   combines inverse XYB, the source color matrix and linear RGB packing.
   The general stream reader still handles internally padded output.
