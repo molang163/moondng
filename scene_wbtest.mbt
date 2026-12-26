@@ -117,6 +117,31 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "negative EV rows preserve the scalar display transform at neutral and clipped endpoints" {
+  let raw = decode(container_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -0.5, }
+  let color = { ..raw, meta: { ..raw.meta, camera, }, }.scene_color()
+  let out = color.out
+  assert_true(out.look is Some({ shadow_gain, .. }) && shadow_gain < 1.0)
+  let n = 1001
+  let data = FixedArray::makei(n * 3 + 1, i => {
+    if i < 15 {
+      [-0.5, 0.0, 0.25, 1.0, 1.5][i / 3]
+    } else {
+      (i * 1597 % 1801).to_double() / 1024.0 - 0.375
+    }
+  })
+  let row = data.copy()
+  out.display_row(row, n, color.geometry, { x: 0.5, y: 0.5, dx: 1.0, dy: 0.0, })
+  for i in 0..<n {
+    let k = i * 3
+    let rgb = out.display_rgb(0.0, 0.0, data[k], data[k + 1], data[k + 2])
+    assert_eq((row[k], row[k + 1], row[k + 2]), rgb.tuple())
+  }
+  assert_eq(row[3 * n], data[3 * n])
+}
+
+///|
 test "LinearRaw scene covers partial blocks and rejects invalid requests before allocation" {
   let src = decode(linear_fixture())
   let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }

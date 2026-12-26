@@ -337,6 +337,37 @@ fn[T : RowChannel] OutputTransform::display_row(
     }
     return
   }
+  // With only negative BaselineExposure the display curve has no table,
+  // masks or coordinates. Select it once for the whole row.
+  if self.tone == Natural &&
+    self.midtones == 1.0 &&
+    self.saturation == 1.0 &&
+    self.look is Some(look) &&
+    !look.hdr &&
+    look.shadow_gain < 1.0 &&
+    look.table is None &&
+    look.curve is None &&
+    look.rgb is None {
+    let to_rimm = look.to_rimm
+    let to_srgb = look.to_srgb
+    let gain = look.shadow_gain
+    for p in 0..<count {
+      let i = p * 3
+      let RGB(r, g, b) = matrix_rgb(
+        to_rimm,
+        T::read(row[i]),
+        T::read(row[i + 1]),
+        T::read(row[i + 2]),
+      )
+      let RGB(r, g, b) = tone_channels(false, gain, None, r, g, b)
+      let RGB(r, g, b) = matrix_rgb(to_srgb, r, g, b)
+      let RGB(r, g, b) = natural(r, g, b)
+      row[i] = T::write(r)
+      row[i + 1] = T::write(g)
+      row[i + 2] = T::write(b)
+    }
+    return
+  }
   let { x, y, dx, dy, } = line
   for p in 0..<count {
     let i = p * 3
