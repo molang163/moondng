@@ -7,9 +7,9 @@
 // Adding the offset rounds to an integer, subtracting it is exact.
 // JPEG rounds ties towards +infinity. Nudge the integer numerator by
 // 1/4 before scaling: a tie moves up, no other input crosses a tie.
-// Even signed 16-bit coefficients times 255 give |pass 1| < 2^28
-// (61214 * 32768 * 255 / 2048). Pass 2 is smaller, so two extra
-// fractional bits and both binary scales are represented exactly.
+// The largest first-pass numerator is 61214 * 16384 * 65535.
+// The second pass stays below 2^50 even with 16-bit quantizers,
+// so the extra two fractional bits are represented exactly.
 #inline
 fn idct_descale(x : Double, inv : Double) -> Double {
   let offset = 6755399441055744.0

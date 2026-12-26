@@ -446,7 +446,7 @@ test "DNL defines or revises LinearRaw height only at the end of scan one" {
 
 ///|
 test "both IDCT passes round exactly as the expanded fixed point matrix" {
-  for scale in [2048.0, 262144.0] {
+  for scale in [2048.0, 4096.0, 131072.0, 262144.0] {
     for k in [-249000000, -16385, -2, -1, 0, 1, 2, 16384, 249000000] {
       for delta in [-1.0, 0.0, 1.0] {
         let x = (k.to_double() + 0.5) * scale + delta
@@ -467,34 +467,41 @@ test "both IDCT passes round exactly as the expanded fixed point matrix" {
   ]
   let block = FixedArray::make(64, 0.0)
   let tmp = FixedArray::make(64, 0.0)
-  for variant in 0..<14 {
-    for i in 0..<64 {
-      let k = i / 8
-      let sign = if matrix[i % 4][k] < 0 { -1 } else { 1 }
-      let v = match variant {
-        0 => if k == 0 { i * 8 - 28 } else { 0 }
-        1 => sign * 32767 * 255
-        2 => -sign * 32767 * 255
-        3 => -32768 * 255
-        4 => (i * 17749 + 19) % 32768 - 16384
-        5 => (i * 16791 + 7) % 2048 - 1024
-        _ => if k == variant - 6 { (i % 8 - 4) * 1021 } else { 0 }
-      }
-      block[i] = v.to_double()
+  for wide in [false, true] {
+    let (limit, q, first_scale, final_scale) = if wide {
+      (16384, 65535, 4096.0, 131072.0)
+    } else {
+      (32768, 255, 2048.0, 262144.0)
     }
-    for last in [false, true] {
-      let (input, output) = if last { (tmp, block) } else { (block, tmp) }
-      let scale = if last { 262144.0 } else { 2048.0 }
-      idct_pass(input, output, last)
-      for x in 0..<8 {
-        for y in 0..<8 {
-          let row = matrix[y.min(7 - y)]
-          let mut sum = 0.0
-          for k in 0..<8 {
-            let c = if y >= 4 && k % 2 == 1 { -row[k] } else { row[k] }
-            sum += input[k * 8 + x] * c.to_double()
+    for variant in 0..<14 {
+      for i in 0..<64 {
+        let k = i / 8
+        let sign = if matrix[i % 4][k] < 0 { -1 } else { 1 }
+        let v = match variant {
+          0 => if k == 0 { i * 8 - 28 } else { 0 }
+          1 => sign * (limit - 1) * q
+          2 => -sign * (limit - 1) * q
+          3 => -limit * q
+          4 => (i * 17749 + 19) % 32768 - 16384
+          5 => (i * 16791 + 7) % 2048 - 1024
+          _ => if k == variant - 6 { (i % 8 - 4) * 1021 } else { 0 }
+        }
+        block[i] = v.to_double()
+      }
+      for last in [false, true] {
+        let (input, output) = if last { (tmp, block) } else { (block, tmp) }
+        let scale = if last { final_scale } else { first_scale }
+        idct_pass(input, output, last, wide~)
+        for x in 0..<8 {
+          for y in 0..<8 {
+            let row = matrix[y.min(7 - y)]
+            let mut sum = 0.0
+            for k in 0..<8 {
+              let c = if y >= 4 && k % 2 == 1 { -row[k] } else { row[k] }
+              sum += input[k * 8 + x] * c.to_double()
+            }
+            assert_eq(output[x * 8 + y], (sum / scale + 0.5).floor())
           }
-          assert_eq(output[x * 8 + y], (sum / scale + 0.5).floor())
         }
       }
     }
