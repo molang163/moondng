@@ -1,0 +1,16 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng/internal/png"
+
+// Values
+pub fn encode(Int32, Int32, Int32, Bytes, Bytes?, linear~ : Bool, srgb~ : Bool) -> Bytes
+
+// Errors
+
+// Types and methods
+type Writer
+pub fn Writer::new(Int32, Int32, Int32) -> Self
+pub fn Writer::push(Self, Bytes) -> Bytes
+
+// Type aliases
+
+// Traits
