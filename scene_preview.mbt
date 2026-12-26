@@ -39,6 +39,7 @@ fn LinearSource::bin(
   left : Int32,
   top : Int32,
   output : OutputTransform,
+  plan : OpcodePlan,
 ) -> Unit raise DngError {
   let meta = self.raw.meta
   let preview = self.raw.preview_gain()
@@ -52,7 +53,26 @@ fn LinearSource::bin(
     meta.samples_per_pixel == 1
   let pattern = meta.cfa_pattern
   let scale = self.scales[0]
+  // Evaluate gain maps one band at a time. This reuses the column
+  // interpolation table across many rows without a full-size mosaic.
+  // A very large step could cover the entire frame in a single block.
+  // In that case retain the direct, constant-space site reader.
+  let bands = meta.bayer.is_bayer() && !self.ops.is_empty() && tile.step <= 64
+  let batch = (64 / tile.step).max(1)
+  let mut values : FixedArray[Double] = []
+  let mut first = 0
   for j, ys in rows {
+    if bands && j % batch == 0 {
+      let last = rows[(j + batch - 1).min(rows.length() - 1)]
+      first = ys.start.min(last.start)
+      let region = Rect::{
+        x: left,
+        y: first,
+        width: area.width,
+        height: ys.end.max(last.end) - first,
+      }
+      values = self.raw.normalized(plan, 0, region~)
+    }
     for i, xs in cols {
       let k = 3 *
         (if transpose { i * tile.width + j } else { j * tile.width + i })
@@ -93,6 +113,16 @@ fn LinearSource::bin(
               meta.black[phase],
               scale,
             )
+            counts[c] += 1
+          }
+        }
+      } else if bands {
+        for y in ys.start..<ys.end {
+          let pos = (y - first) * area.width - left
+          let phase = (y & 1) * 2
+          for x in xs.start..<xs.end {
+            let c = pattern[phase + (x & 1)]
+            sums[c] += values[pos + x]
             counts[c] += 1
           }
         }

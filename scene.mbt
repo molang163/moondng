@@ -187,7 +187,7 @@ pub fn RawImage::scene(
       },
       lens,
     )
-    source.bin(tile, layout, area, start_x, start_y, output)
+    source.bin(tile, layout, area, start_x, start_y, output, plan)
     return tile
   }
   let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
