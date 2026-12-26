@@ -1,0 +1,437 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+/// A landscape with a bright sky, a dark foreground, texture and colors.
+fn landscape(width : Int32, height : Int32) -> Scene {
+  let data = FixedArray::makei(width * height * 3, i => {
+    let c = i % 3
+    let x = (i / 3 % width).to_double() / width.to_double()
+    let y = (i / 3 / width).to_double() / height.to_double()
+    let hill = 0.45 + 0.1 * @math.sin(7.0 * x)
+    let texture = 1.0 + 0.25 * @math.sin(90.0 * x) * @math.cos(80.0 * y)
+    let v = if y < hill {
+      [0.55, 0.75, 1.1][c] * (0.6 + 0.6 * x)
+    } else {
+      [0.035, 0.04, 0.018][c] * texture * (0.4 + 2.0 * y)
+    }
+    Float::from_double(v)
+  })
+  Scene::new(width, height, data)
+}
+
+///|
+fn edits_for(change : String) -> Edits raise {
+  Edits::parse(@json.parse(change))
+}
+
+///|
+/// Render a rectangle of the finished picture.
+fn part(
+  scene : Scene,
+  photo : Photo,
+  analysis : Analysis,
+  edits : Edits,
+  scale : Double,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+) -> FixedArray[Float] {
+  Renderer::new(
+    photo,
+    analysis,
+    scene,
+    width,
+    height,
+    x=x.to_double() / scale,
+    y=y.to_double() / scale,
+    scale~,
+  )
+  .render(edits)
+  .pixels()
+}
+
+///|
+/// The values without the margins.
+fn Raster::pixels(self : Raster) -> FixedArray[Float] {
+  let line = self.width * 3
+  FixedArray::makei(line * self.height, i => {
+    self.data[self.index(0, i / line) + i % line]
+  })
+}
+
+///|
+fn difference(a : FixedArray[Float], b : FixedArray[Float]) -> Float {
+  let mut most = 0.0F
+  for i, v in a {
+    most = most.max((v - b[i]).abs())
+  }
+  most
+}
+
+///|
+let strong_edits : String =
+  #|{"exposure": 0.4, "contrast": 25, "highlights": -80, "shadows": 60,
+  #| "whites": 20, "blacks": -15, "clarity": 40, "dehaze": 30, "vibrance": 40,
+  #| "saturation": 10, "curve": [[0, 0.02], [0.5, 0.55], [1, 1]],
+  #| "red_curve": [[0, 0], [0.5, 0.52], [1, 1]],
+  #| "mixer": [{}, {}, {"hue": 20}, {}, {}, {"saturation": 30, "luminance": -20}],
+  #| "highlight_tint": {"hue": 60, "strength": 20}, "vignette": -30,
+  #| "sharpen": 60, "grain": 20,
+  #| "locals": [
+  #|  {"shape": {"kind": "linear", "from": [0.5, 0], "to": [0.5, 0.6]}, "exposure": -0.7, "warmth": 20},
+  #|  {"shape": {"kind": "radial", "center": [0.3, 0.7], "width": 0.2, "height": 0.2},
+  #|   "shadows": 50, "clarity": 30, "saturation": 40},
+  #|  {"shape": {"kind": "brush", "strokes": [{"points": [[0.2, 0.2], [0.8, 0.4]], "radius": 0.05}]},
+  #|   "tint": 20, "highlights": -30}]}
+
+///|
+test "without edits the engine reproduces the default rendering" {
+  let scene = landscape(60, 40)
+  let photo = Photo::new(60, 40)
+  let analysis = Analysis::new(scene, photo)
+  let out = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 60, 40)
+  let source = scene.levels[0].data
+  for p in 0..<2400 {
+    let r = source[p * 3].to_double()
+    let g = source[p * 3 + 1].to_double()
+    let b = source[p * 3 + 2].to_double()
+    // The Double formula of the development package.
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    let scale = (2.0 + y) / (1.0 + 2.0 * y)
+    let peak = r.max(g).max(b)
+    let luma = y * scale
+    let chroma = (1.0 - luma) / (peak - y)
+    for c in 0..<3 {
+      let v = source[p * 3 + c].to_double()
+      let v = if y >= 1.0 {
+        1.0
+      } else if peak * scale <= 1.0 {
+        v * scale
+      } else {
+        luma + chroma * (v - y)
+      }
+      assert_true(
+        (out[p * 3 + c].to_double() - srgb_encode(v.clamp(min=0.0, max=1.0))).abs() <
+        1.0e-5,
+      )
+    }
+  }
+}
+
+///|
+test "separately rendered parts fit together without a seam" {
+  let scene = landscape(160, 120)
+  let photo = Photo::new(160, 120)
+  let analysis = Analysis::new(scene, photo)
+  for
+    geometry in [
+      "{}", "{\"angle\": 4, \"width\": 0.7, \"height\": 0.7, \"quarter_turns\": 1}",
+    ] {
+    let edits = {
+      ..edits_for(strong_edits),
+      geometry: Geometry::parse(@json.parse(geometry)),
+    }
+    let (w, h) = edits.geometry.output_size(160, 120)
+    let whole = part(scene, photo, analysis, edits, 1.0, 0, 0, w, h)
+    let tile = part(scene, photo, analysis, edits, 1.0, 17, 31, 40, 30)
+    for y in 0..<30 {
+      for i in 0..<120 {
+        let a = whole[((31 + y) * w + 17) * 3 + i]
+        assert_true((a - tile[y * 120 + i]).abs() < 2.0e-3F)
+      }
+    }
+  }
+}
+
+///|
+test "a reduced preview shows the same picture as the export" {
+  let scene = landscape(320, 240)
+  let photo = Photo::new(320, 240)
+  let analysis = Analysis::new(scene, photo)
+  let edits = { ..edits_for(strong_edits), grain: 0.0, sharpen: 0.0, }
+  let full = part(scene, photo, analysis, edits, 1.0, 0, 0, 320, 240)
+  let small = part(scene, photo, analysis, edits, 0.25, 0, 0, 80, 60)
+  let mut sum = 0.0
+  for y in 0..<60 {
+    for x in 0..<80 {
+      for c in 0..<3 {
+        let mut mean = 0.0F
+        for k in 0..<16 {
+          mean += full[((y * 4 + k / 4) * 320 + x * 4 + k % 4) * 3 + c]
+        }
+        sum += (mean / 16.0F - small[(y * 80 + x) * 3 + c]).abs().to_double()
+      }
+    }
+  }
+  assert_true(sum / 14400.0 < 0.006)
+}
+
+///|
+test "highlights come down and shadows come up without reversing tones" {
+  // A slow brightness ramp over nine stops ending one stop above white.
+  let scene = Scene::new(
+    900,
+    20,
+    FixedArray::makei(900 * 20 * 3, i => {
+      Float::from_double(
+        @math.pow(2.0, (i / 3 % 900).to_double() / 100.0 - 8.0),
+      )
+    }),
+  )
+  let photo = Photo::new(900, 20)
+  let analysis = Analysis::new(scene, photo)
+  fn line(text : String) -> Array[Float] raise {
+    let out = part(scene, photo, analysis, edits_for(text), 1.0, 0, 0, 900, 20)
+    Array::makei(900, x => out[(10 * 900 + x) * 3])
+  }
+
+  let plain = line("{}")
+  assert_eq(plain[810], 1.0F)
+  let recovered = line("{\"highlights\": -100}")
+  // One and a half stops above the display white is still short of white.
+  assert_true(recovered[880] < 0.97F)
+  assert_true((recovered[300] - plain[300]).abs() < 0.01F)
+  let opened = line("{\"shadows\": 100}")
+  assert_true(opened[300] > plain[300] + 0.1F)
+  assert_true((opened[800] - plain[800]).abs() < 0.01F)
+  for
+    text in [
+      "{\"highlights\": -100}", "{\"highlights\": 100}", "{\"shadows\": 100}", "{\"shadows\": -100}",
+      "{\"whites\": -100}", "{\"whites\": 100}", "{\"highlights\": -100, \"shadows\": 100, \"whites\": -100}",
+      "{\"contrast\": 100, \"blacks\": 100}", "{\"contrast\": -100, \"blacks\": -100}",
+    ] {
+    let values = line(text)
+    for x in 1..<900 {
+      assert_true(values[x] >= values[x - 1] - 1.0e-5F)
+    }
+  }
+}
+
+///|
+test "grays stay gray and color edits leave them alone" {
+  let scene = Scene::new(
+    64,
+    4,
+    FixedArray::makei(64 * 4 * 3, i => Float::from_int(i / 3 % 64 + 1) / 64.0F),
+  )
+  let photo = Photo::new(64, 4)
+  let analysis = Analysis::new(scene, photo)
+  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 64, 4)
+  let edits = edits_for(
+    (
+      #|{"vibrance": 80, "saturation": 60, "mixer": [
+      #| {"hue": 90, "saturation": 80, "luminance": 90}, {"luminance": 50},
+      #| {"luminance": -50}, {"luminance": 70}, {"hue": -90}, {}, {}, {}]}
+    ),
+  )
+  let out = part(scene, photo, analysis, edits, 1.0, 0, 0, 64, 4)
+  assert_true(difference(out, plain) < 1.0e-3F)
+  let toned = part(
+    scene,
+    photo,
+    analysis,
+    edits_for(
+      "{\"contrast\": 60, \"clarity\": 50, \"blacks\": -40, \"dehaze\": 40}",
+    ),
+    1.0,
+    0,
+    0,
+    64,
+    4,
+  )
+  for p in 0..<256 {
+    let i = p * 3
+    assert_true((toned[i] - toned[i + 1]).abs() < 1.0e-4F)
+    assert_true((toned[i] - toned[i + 2]).abs() < 1.0e-4F)
+  }
+}
+
+///|
+test "the mixer changes only the chosen color" {
+  // Display-linear patches: red, orange, green and blue.
+  let patches : FixedArray[Float] = [
+    0.6, 0.1, 0.08, 0.7, 0.3, 0.05, 0.1, 0.4, 0.12, 0.05, 0.12, 0.5,
+  ]
+  let plan = edits_for(
+      (
+        #|{"mixer": [{}, {}, {}, {}, {}, {"saturation": -100, "luminance": -60}, {}, {}]}
+      ),
+    )
+    .color_plan()
+    .unwrap()
+  let row = patches.copy()
+  plan.apply(row, 4, [1.0, 1.0, 1.0, 1.0], false)
+  for i in 0..<9 {
+    assert_true((row[i] - patches[i]).abs() < 2.0e-3F)
+  }
+  // The blue patch lost most of its color and got darker.
+  assert_true(row[11] - row[9] < 0.1F)
+  assert_true(luminance(row, 9) < luminance(patches, 9))
+  let mono = { ..Edits::new(), monochrome: true, }.color_plan().unwrap()
+  mono.apply(row, 4, [1.0, 1.0, 1.0, 1.0], false)
+  for p in 0..<4 {
+    assert_true((row[p * 3] - row[p * 3 + 1]).abs() < 1.0e-3F)
+    assert_true((row[p * 3] - row[p * 3 + 2]).abs() < 1.0e-3F)
+  }
+}
+
+///|
+test "splines pass through their points and never overshoot" {
+  let points = [
+    { x: 0.0, y: 0.0, },
+    { x: 0.2, y: 0.05, },
+    { x: 0.25, y: 0.6, },
+    { x: 0.7, y: 0.62, },
+    { x: 1.0, y: 1.0, },
+  ]
+  let spline = Spline::new(points)
+  for p in points {
+    assert_true((spline.at(p.x) - p.y).abs() < 1.0e-12)
+  }
+  let mut last = -1.0
+  for i in 0..<=1000 {
+    let v = spline.at(i.to_double() / 1000.0)
+    assert_true(v >= last && v <= 1.0)
+    last = v
+  }
+  assert_eq(Spline::new([]).at(0.3), 0.3)
+}
+
+///|
+test "masks cover the described areas" {
+  let edits = edits_for(
+    (
+      #|{"locals": [
+      #| {"shape": {"kind": "linear", "from": [0.25, 0], "to": [0.75, 0]}, "exposure": 1},
+      #| {"shape": {"kind": "radial", "center": [0.5, 0.5], "width": 0.25, "height": 0.5, "feather": 0}, "exposure": 1},
+      #| {"shape": {"kind": "radial", "center": [0.5, 0.5], "width": 0.25, "height": 0.5, "feather": 0}, "invert": true, "exposure": 1},
+      #| {"shape": {"kind": "brush", "strokes": [
+      #|   {"points": [[0.1, 0.5], [0.9, 0.5]], "radius": 0.05, "softness": 0},
+      #|   {"points": [[0.5, 0.5]], "radius": 0.05, "softness": 0, "erase": true}]}, "exposure": 1},
+      #| {"shape": {"kind": "stored", "name": "missing"}, "exposure": 1},
+      #| {"shape": {"kind": "stored", "name": "sky"}, "exposure": 1}]}
+    ),
+  )
+  let sky = Bitmap::new(2, 1, [0.0, 1.0])
+  let plans = edits.mask_plans(Photo::new(200, 100, masks={ "sky": sky }))
+  assert_eq(plans.length(), 5)
+  let row = FixedArray::make(200, 0.0F)
+  fn at(plan : Int32, x : Int32) -> Float {
+    plans[plan].weights(row, 200, 0.5, 50.0, 1.0, 0.0)
+    row[x]
+  }
+
+  assert_eq(at(0, 20), 1.0F)
+  assert_true((at(0, 100) - 0.5F).abs() < 0.02F)
+  assert_eq(at(0, 180), 0.0F)
+  assert_eq(at(1, 100), 1.0F)
+  assert_eq(at(1, 20), 0.0F)
+  assert_eq(at(2, 100), 0.0F)
+  assert_eq(at(2, 20), 1.0F)
+  assert_eq(at(3, 40), 1.0F)
+  assert_eq(at(3, 100), 0.0F)
+  assert_eq(at(3, 5), 0.0F)
+  assert_eq(at(4, 0), 0.0F)
+  assert_eq(at(4, 199), 1.0F)
+}
+
+///|
+test "sharpening keeps flat areas, grain averages out" {
+  let scene = Scene::new(
+    128,
+    64,
+    FixedArray::makei(128 * 64 * 3, i => {
+      if i / 3 % 128 < 64 {
+        0.1F
+      } else {
+        0.3F
+      }
+    }),
+  )
+  let photo = Photo::new(128, 64)
+  let analysis = Analysis::new(scene, photo)
+  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 128, 64)
+  let sharp = part(
+    scene,
+    photo,
+    analysis,
+    edits_for("{\"sharpen\": 100, \"sharpen_radius\": 1.5}"),
+    1.0,
+    0,
+    0,
+    128,
+    64,
+  )
+  let row = 30 * 128
+  assert_true((sharp[(row + 20) * 3] - plain[(row + 20) * 3]).abs() < 1.0e-5F)
+  assert_true(sharp[(row + 63) * 3] < plain[(row + 63) * 3] - 0.01F)
+  assert_true(sharp[(row + 64) * 3] > plain[(row + 64) * 3] + 0.01F)
+  let grainy = part(
+    scene,
+    photo,
+    analysis,
+    edits_for("{\"grain\": 100}"),
+    1.0,
+    0,
+    0,
+    128,
+    64,
+  )
+  let mean = grainy.fold(init=0.0, (s, v) => s + v.to_double()) -
+    plain.fold(init=0.0, (s, v) => s + v.to_double())
+  assert_true((mean / 24576.0).abs() < 2.0e-3)
+  assert_true(difference(grainy, plain) > 0.05F)
+}
+
+///|
+test "automatic adjustment opens a dark picture and keeps a good one" {
+  let dark = Scene::new(
+    300,
+    200,
+    landscape(300, 200).levels[0].data.map(v => v * 0.1F),
+  )
+  let photo = Photo::new(300, 200)
+  let analysis = Analysis::new(dark, photo)
+  let edits = Renderer::new(photo, analysis, dark, 300, 200).suggest(
+    Edits::new(),
+  )
+  assert_true(edits.exposure > 0.8)
+  let normal = Scene::new(300, 200, FixedArray::make(180000, 0.15F))
+  let analysis = Analysis::new(normal, photo)
+  let edits = Renderer::new(photo, analysis, normal, 300, 200).suggest(
+    Edits::new(),
+  )
+  assert_true(edits.exposure.abs() < 0.2)
+  assert_eq(edits.highlights.abs(), 0.0)
+  assert_eq(edits.shadows, 0.0)
+}
+
+///|
+test "a stroke painted step by step equals the finished one" {
+  fn stroke(count : Int32, erase : Bool) -> Stroke {
+    {
+      points: Array::makei(count, i => {
+        x: 0.1 + 0.02 * i.to_double(),
+        y: 0.5 + 0.01 * (i % 7).to_double(),
+      }),
+      radius: 0.08,
+      softness: 0.6,
+      erase,
+    }
+  }
+
+  let painter = Painter::new()
+  let first = stroke(30, false)
+  let mut map = painter.paint([], 300, 200)
+  for count in 1..<=20 {
+    map = painter.paint([first, stroke(count, true)], 300, 200)
+  }
+  let whole = Bitmap::paint([first, stroke(20, true)], 300, 200)
+  assert_eq(map.data, whole.data)
+  // Undo.
+  assert_eq(
+    painter.paint([first], 300, 200).data,
+    Bitmap::paint([first], 300, 200).data,
+  )
+}

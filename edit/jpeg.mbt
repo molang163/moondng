@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+/// Baseline JPEG (ITU-T T.81) with restart markers between strips. Strips
+/// only depend on the shared settings, so several workers can encode one
+/// picture and the file is their output in order.
+pub struct JpegWriter {
+  width : Int32
+  height : Int32
+  quality : Int32
+  /// Halve the color resolution in both directions.
+  subsampled : Bool
+  /// Rows of every strip except possibly the last. A multiple of 16.
+  strip : Int32
+  priv luma : FixedArray[Byte]
+  priv chroma : FixedArray[Byte]
+  priv luma_scale : FixedArray[Float]
+  priv chroma_scale : FixedArray[Float]
+}
+
+///|
+/// Coefficients in the order they are stored.
+let zigzag : FixedArray[Int32] = [
+  0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48,
+  41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15,
+  23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62,
+  63,
+]
+
+///|
+/// Annex K, tables K.1 and K.2 in natural order.
+let luma_base : FixedArray[Int32] = [
+  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24,
+  40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77,
+  24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95,
+  98, 112, 100, 103, 99,
+]
+
+///|
+let chroma_base : FixedArray[Int32] = [
+  17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99,
+  99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+  99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+  99, 99, 99, 99,
+]
+
+///|
+/// Annex K, tables K.3 to K.6: number of codes per length, then the symbols.
+let dc_luma_lengths : Bytes = b"\x00\x01\x05\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00"
+
+///|
+let dc_chroma_lengths : Bytes = b"\x00\x03\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00"
+
+///|
+let dc_symbols : Bytes = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b"
+
+///|
+let ac_luma_lengths : Bytes = b"\x00\x02\x01\x03\x03\x02\x04\x03\x05\x05\x04\x04\x00\x00\x01\x7d"
+
+///|
+let ac_luma_symbols : Bytes = b"\x01\x02\x03\x00\x04\x11\x05\x12\x21\x31\x41\x06\x13\x51\x61\x07\x22\x71\x14\x32\x81\x91\xa1\x08\x23\x42\xb1\xc1\x15\x52\xd1\xf0\x24\x33\x62\x72\x82\x09\x0a\x16\x17\x18\x19\x1a\x25\x26\x27\x28\x29\x2a\x34\x35\x36\x37\x38\x39\x3a\x43\x44\x45\x46\x47\x48\x49\x4a\x53\x54\x55\x56\x57\x58\x59\x5a\x63\x64\x65\x66\x67\x68\x69\x6a\x73\x74\x75\x76\x77\x78\x79\x7a\x83\x84\x85\x86\x87\x88\x89\x8a\x92\x93\x94\x95\x96\x97\x98\x99\x9a\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa"
+
+///|
+let ac_chroma_lengths : Bytes = b"\x00\x02\x01\x02\x04\x04\x03\x04\x07\x05\x04\x04\x00\x01\x02\x77"
+
+///|
+let ac_chroma_symbols : Bytes = b"\x00\x01\x02\x03\x11\x04\x05\x21\x31\x06\x12\x41\x51\x07\x61\x71\x13\x22\x32\x81\x08\x14\x42\x91\xa1\xb1\xc1\x09\x23\x33\x52\xf0\x15\x62\x72\xd1\x0a\x16\x24\x34\xe1\x25\xf1\x17\x18\x19\x1a\x26\x27\x28\x29\x2a\x35\x36\x37\x38\x39\x3a\x43\x44\x45\x46\x47\x48\x49\x4a\x53\x54\x55\x56\x57\x58\x59\x5a\x63\x64\x65\x66\x67\x68\x69\x6a\x73\x74\x75\x76\x77\x78\x79\x7a\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x92\x93\x94\x95\x96\x97\x98\x99\x9a\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa"
+
+///|
+/// Code and length of every symbol, packed as code · 32 + length.
+fn huffman_codes(lengths : Bytes, symbols : Bytes) -> FixedArray[Int32] {
+  let codes = FixedArray::make(256, 0)
+  let mut code = 0
+  let mut k = 0
+  for i in 0..<16 {
+    for _ in 0..<lengths[i].to_int() {
+      codes[symbols[k].to_int()] = (code << 5) | (i + 1)
+      code += 1
+      k += 1
+    }
+    code = code << 1
+  }
+  codes
+}
+
+///|
+let dc_luma_codes : FixedArray[Int32] = huffman_codes(
+  dc_luma_lengths, dc_symbols,
+)
+
+///|
+let dc_chroma_codes : FixedArray[Int32] = huffman_codes(
+  dc_chroma_lengths, dc_symbols,
+)
+
+///|
+let ac_luma_codes : FixedArray[Int32] = huffman_codes(
+  ac_luma_lengths, ac_luma_symbols,
+)
+
+///|
+let ac_chroma_codes : FixedArray[Int32] = huffman_codes(
+  ac_chroma_lengths, ac_chroma_symbols,
+)
+
+///|
+/// Quality 1..100 as in libjpeg. Colors keep full resolution unless
+/// `subsampled` is set.
+pub fn JpegWriter::new(
+  width : Int32,
+  height : Int32,
+  quality~ : Int32 = 92,
+  subsampled~ : Bool = false,
+  strip~ : Int32 = 256,
+) -> JpegWriter {
+  guard width > 0 && height > 0 && width <= 65535 && height <= 65535 else {
+    abort("a JPEG file holds 1 to 65535 pixels per side")
+  }
+  guard strip > 0 && strip % 16 == 0 else {
+    abort("a strip needs a multiple of 16 rows")
+  }
+  let quality = quality.clamp(min=1, max=100)
+  let factor = if quality < 50 { 5000 / quality } else { 200 - quality * 2 }
+  fn table(base : FixedArray[Int32]) -> FixedArray[Byte] {
+    base.map(v => ((v * factor + 50) / 100).clamp(min=1, max=255).to_byte())
+  }
+
+  // The fast transform below leaves each frequency scaled by a known factor.
+  let scale = FixedArray::makei(8, i => {
+    if i == 0 {
+      1.0
+    } else {
+      @math.cos(i.to_double() * @math.PI / 16.0) * 2.0.sqrt()
+    }
+  })
+  fn reciprocal(table : FixedArray[Byte]) -> FixedArray[Float] {
+    FixedArray::makei(64, i => {
+      Float::from_double(
+        1.0 /
+        (table[i].to_int().to_double() * scale[i / 8] * scale[i % 8] * 8.0),
+      )
+    })
+  }
+
+  let luma = table(luma_base)
+  let chroma = table(chroma_base)
+  {
+    width,
+    height,
+    quality,
+    subsampled,
+    strip,
+    luma,
+    chroma,
+    luma_scale: reciprocal(luma),
+    chroma_scale: reciprocal(chroma),
+  }
+}
+
+///|
+/// Growing output with a bit accumulator.
+priv struct BitSink {
+  mut data : FixedArray[Byte]
+  mut length : Int32
+  mut bits : UInt32
+  mut count : Int32
+}
+
+///|
+fn BitSink::new(size : Int32) -> BitSink {
+  { data: FixedArray::make(size.max(64), 0), length: 0, bits: 0, count: 0, }
+}
+
+///|
+fn BitSink::byte(self : BitSink, value : Int32) -> Unit {
+  if self.length == self.data.length() {
+    let larger : FixedArray[Byte] = FixedArray::make(self.length * 2, 0)
+    self.data.blit_to(larger, len=self.length)
+    self.data = larger
+  }
+  self.data[self.length] = value.to_byte()
+  self.length += 1
+}
+
+///|
+fn BitSink::word(self : BitSink, value : Int32) -> Unit {
+  self.byte(value >> 8)
+  self.byte(value & 255)
+}
+
+///|
+fn BitSink::bytes(self : BitSink, data : Bytes) -> Unit {
+  for b in data {
+    self.byte(b.to_int())
+  }
+}
+
+///|
+/// Append up to 16 bits. A byte 0xFF is followed by zero (B.1.1.5).
+fn BitSink::put(self : BitSink, value : Int32, size : Int32) -> Unit {
+  let mut bits = (self.bits << size) | value.reinterpret_as_uint()
+  let mut count = self.count + size
+  while count >= 8 {
+    count -= 8
+    let b = ((bits >> count) & 255).reinterpret_as_int()
+    self.byte(b)
+    if b == 255 {
+      self.byte(0)
+    }
+  }
+  bits = bits & ((1U << count) - 1)
+  self.bits = bits
+  self.count = count
+}
+
+///|
+fn BitSink::finish(self : BitSink) -> Bytes {
+  if self.count > 0 {
+    // Pad with ones.
+    let missing = 8 - self.count
+    self.put((1 << missing) - 1, missing)
+  }
+  Bytes::from_array(self.data[:self.length])
+}
+
+///|
+/// Everything before the first strip. `exif` is a complete TIFF block.
+pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
+  let out = BitSink::new(1024 + exif.length())
+  out.word(0xffd8)
+  if exif.is_empty() {
+    // JFIF 1.02, square pixels.
+    out.bytes(b"\xff\xe0\x00\x10JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00")
+  } else if exif.length() <= 65000 {
+    out.word(0xffe1)
+    out.word(exif.length() + 8)
+    out.bytes(b"Exif\x00\x00")
+    out.bytes(exif)
+  }
+  for i, table in [self.luma, self.chroma] {
+    out.word(0xffdb)
+    out.word(67)
+    out.byte(i)
+    for k in 0..<64 {
+      out.byte(table[zigzag[k]].to_int())
+    }
+  }
+  out.word(0xffc0)
+  out.word(17)
+  out.byte(8)
+  out.word(self.height)
+  out.word(self.width)
+  out.byte(3)
+  for c in 0..<3 {
+    out.byte(c + 1)
+    out.byte(if c == 0 && self.subsampled { 0x22 } else { 0x11 })
+    out.byte(if c == 0 { 0 } else { 1 })
+  }
+  for
+    table in [
+      (0x00, dc_luma_lengths, dc_symbols),
+      (0x10, ac_luma_lengths, ac_luma_symbols),
+      (0x01, dc_chroma_lengths, dc_symbols),
+      (0x11, ac_chroma_lengths, ac_chroma_symbols),
+    ] {
+    out.word(0xffc4)
+    out.word(19 + table.2.length())
+    out.byte(table.0)
+    out.bytes(table.1)
+    out.bytes(table.2)
+  }
+  let side = if self.subsampled { 16 } else { 8 }
+  out.word(0xffdd)
+  out.word(4)
+  out.word((self.width + side - 1) / side * (self.strip / side))
+  out.word(0xffda)
+  out.bytes(b"\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00")
+  out.finish()
+}
+
+///|
+/// Number of strips in the file.
+pub fn JpegWriter::strips(self : JpegWriter) -> Int32 {
+  (self.height + self.strip - 1) / self.strip
+}
+
+///|
+/// Encode strip `index` from a raster that contains it. `x` and `y` are the
+/// position of the strip's first pixel in the raster. The result includes
+/// the marker that separates it from the next strip or ends the file.
+pub fn JpegWriter::encode(
+  self : JpegWriter,
+  raster : Raster,
+  index : Int32,
+  x~ : Int32 = 0,
+  y~ : Int32 = 0,
+) -> Bytes {
+  let rows = self.strip.min(self.height - index * self.strip)
+  let side = if self.subsampled { 16 } else { 8 }
+  let across = (self.width + side - 1) / side
+  let down = (rows + side - 1) / side
+  let out = BitSink::new(self.width * rows / 3 + 64)
+  let last = [0, 0, 0]
+  // One row of blocks as three padded planes, centered on zero.
+  let stride = across * side
+  let planes = Array::makei(3, _ => FixedArray::make(stride * side, 0.0F))
+  let block = FixedArray::make(64, 0.0F)
+  for j in 0..<down {
+    self.load_rows(
+      raster,
+      x,
+      y + j * side,
+      rows - j * side,
+      stride,
+      side,
+      planes,
+    )
+    for i in 0..<across {
+      if self.subsampled {
+        for k in 0..<4 {
+          let at = k / 2 * 8 * stride + i * 16 + k % 2 * 8
+          for v in 0..<8 {
+            planes[0].blit_to(
+              block,
+              len=8,
+              src_offset=at + v * stride,
+              dst_offset=v * 8,
+            )
+          }
+          last[0] = put_block(
+            out,
+            block,
+            self.luma_scale,
+            last[0],
+            dc_luma_codes,
+            ac_luma_codes,
+          )
+        }
+        for c in 1..<3 {
+          let plane = planes[c]
+          for v in 0..<8 {
+            let at = v * 2 * stride + i * 16
+            for u in 0..<8 {
+              let k = at + u * 2
+              block[v * 8 + u] = 0.25F *
+                (
+                  plane[k] +
+                  plane[k + 1] +
+                  plane[k + stride] +
+                  plane[k + stride + 1]
+                )
+            }
+          }
+          last[c] = put_block(
+            out,
+            block,
+            self.chroma_scale,
+            last[c],
+            dc_chroma_codes,
+            ac_chroma_codes,
+          )
+        }
+      } else {
+        for c in 0..<3 {
+          for v in 0..<8 {
+            planes[c].blit_to(
+              block,
+              len=8,
+              src_offset=v * stride + i * 8,
+              dst_offset=v * 8,
+            )
+          }
+          last[c] = if c == 0 {
+            put_block(
+              out,
+              block,
+              self.luma_scale,
+              last[c],
+              dc_luma_codes,
+              ac_luma_codes,
+            )
+          } else {
+            put_block(
+              out,
+              block,
+              self.chroma_scale,
+              last[c],
+              dc_chroma_codes,
+              ac_chroma_codes,
+            )
+          }
+        }
+      }
+    }
+  }
+  let body = out.finish()
+  let marker = if index + 1 < self.strips() { 0xd0 + index % 8 } else { 0xd9 }
+  Bytes::makei(body.length() + 2, i => {
+    if i < body.length() {
+      body[i]
+    } else if i == body.length() {
+      b'\xff'
+    } else {
+      marker.to_byte()
+    }
+  })
+}
+
+///|
+/// Convert to luma and color differences. Rows and columns past the end
+/// repeat the border.
+fn JpegWriter::load_rows(
+  self : JpegWriter,
+  raster : Raster,
+  x : Int32,
+  y : Int32,
+  rows : Int32,
+  stride : Int32,
+  side : Int32,
+  planes : Array[FixedArray[Float]],
+) -> Unit {
+  let data = raster.data
+  let luma = planes[0]
+  let blue = planes[1]
+  let red = planes[2]
+  let width = self.width
+  for v in 0..<side {
+    let mut i = raster.index(x, y + v.min(rows - 1))
+    let at = v * stride
+    for u in 0..<width {
+      let r = data[i] * 255.0F
+      let g = data[i + 1] * 255.0F
+      let b = data[i + 2] * 255.0F
+      let light = 0.299F * r + 0.587F * g + 0.114F * b
+      luma[at + u] = light - 128.0F
+      blue[at + u] = (b - light) * 0.5643341F
+      red[at + u] = (r - light) * 0.7132668F
+      i += 3
+    }
+    for u in width..<stride {
+      luma[at + u] = luma[at + width - 1]
+      blue[at + u] = blue[at + width - 1]
+      red[at + u] = red[at + width - 1]
+    }
+  }
+}
+
+///|
+/// One dimension of the transform by Arai, Agui and Nakajima (1988).
+fn transform(d : FixedArray[Float], at : Int32, step : Int32) -> Unit {
+  let v0 = d[at]
+  let v1 = d[at + step]
+  let v2 = d[at + 2 * step]
+  let v3 = d[at + 3 * step]
+  let v4 = d[at + 4 * step]
+  let v5 = d[at + 5 * step]
+  let v6 = d[at + 6 * step]
+  let v7 = d[at + 7 * step]
+  let s0 = v0 + v7
+  let s7 = v0 - v7
+  let s1 = v1 + v6
+  let s6 = v1 - v6
+  let s2 = v2 + v5
+  let s5 = v2 - v5
+  let s3 = v3 + v4
+  let s4 = v3 - v4
+  let e0 = s0 + s3
+  let e3 = s0 - s3
+  let e1 = s1 + s2
+  let e2 = s1 - s2
+  d[at] = e0 + e1
+  d[at + 4 * step] = e0 - e1
+  let z = (e2 + e3) * 0.70710677F
+  d[at + 2 * step] = e3 + z
+  d[at + 6 * step] = e3 - z
+  let o0 = s4 + s5
+  let o1 = s5 + s6
+  let o2 = s6 + s7
+  let z5 = (o0 - o2) * 0.38268343F
+  let z2 = 0.5411961F * o0 + z5
+  let z4 = 1.306563F * o2 + z5
+  let z3 = o1 * 0.70710677F
+  let a = s7 + z3
+  let b = s7 - z3
+  d[at + 5 * step] = b + z2
+  d[at + 3 * step] = b - z2
+  d[at + step] = a + z4
+  d[at + 7 * step] = a - z4
+}
+
+///|
+/// Number of bits of the magnitude of a coefficient.
+fn magnitude(v : Int32) -> Int32 {
+  32 - (if v < 0 { -v } else { v }).clz()
+}
+
+///|
+/// Transform, quantize and code one block. Returns its DC value.
+fn put_block(
+  out : BitSink,
+  d : FixedArray[Float],
+  scale : FixedArray[Float],
+  last : Int32,
+  dc : FixedArray[Int32],
+  ac : FixedArray[Int32],
+) -> Int32 {
+  for i in 0..<8 {
+    transform(d, i * 8, 1)
+  }
+  for i in 0..<8 {
+    transform(d, i, 8)
+  }
+  fn level(k : Int32) -> Int32 {
+    let i = zigzag[k]
+    let v = d[i] * scale[i]
+    (if v < 0.0F { v - 0.5F } else { v + 0.5F }).to_int()
+  }
+
+  fn value(v : Int32, size : Int32) {
+    if size > 0 {
+      out.put(if v < 0 { v + (1 << size) - 1 } else { v }, size)
+    }
+  }
+
+  let first = level(0)
+  let change = first - last
+  let size = magnitude(change)
+  out.put(dc[size] >> 5, dc[size] & 31)
+  value(change, size)
+  let mut run = 0
+  for k in 1..<64 {
+    let v = level(k)
+    if v == 0 {
+      run += 1
+      continue
+    }
+    while run > 15 {
+      out.put(ac[0xf0] >> 5, ac[0xf0] & 31)
+      run -= 16
+    }
+    // Baseline coefficients have at most ten bits.
+    let v = v.clamp(min=-1023, max=1023)
+    let size = magnitude(v)
+    let code = ac[(run << 4) | size]
+    out.put(code >> 5, code & 31)
+    value(v, size)
+    run = 0
+  }
+  if run > 0 {
+    out.put(ac[0] >> 5, ac[0] & 31)
+  }
+  first
+}
