@@ -290,6 +290,31 @@ pub fn ImageStream::channels(self : ImageStream) -> Int32 {
 }
 
 ///|
+/// Borrow the planes when reading from their beginning in raster order needs
+/// no cropping, reorientation or compositing. A caller writing in place must
+/// own the render and discard it afterwards.
+pub fn ImageStream::dense_grids(
+  self : ImageStream,
+) -> Array[@render.ImageBuffer]? {
+  guard self.orientation == 1 &&
+    self.spot_colors.is_empty() &&
+    self.x == 0 &&
+    self.y == 0 &&
+    self.c == 0 else {
+    return None
+  }
+  for i in 0..<self.grids.length() {
+    let grid = self.grids[i]
+    guard self.start_offset_xy[i] == (0, 0) &&
+      grid.width() == self.width &&
+      grid.height() == self.height else {
+      return None
+    }
+  }
+  Some(self.grids)
+}
+
+///|
 /// Output sample type of `ImageStream::write_to_buffer` (upstream sealed trait
 /// `FrameBufferSample`, implemented by `f32`, `u16` and `u8`).
 #derive(Debug, Eq)

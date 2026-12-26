@@ -114,6 +114,7 @@ pub struct ImageStream {
   // private fields
 }
 pub fn ImageStream::channels(Self) -> Int32
+pub fn ImageStream::dense_grids(Self) -> Array[@render.ImageBuffer]?
 pub fn ImageStream::height(Self) -> Int32
 pub fn ImageStream::width(Self) -> Int32
 pub fn ImageStream::write_to_buffer_f32(Self, FixedArray[Float], start? : Int32) -> Int32

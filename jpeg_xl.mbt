@@ -476,28 +476,64 @@ fn decode_jxl_into(
     raise Invalid("unexpected JPEG XL output layout")
   }
   let pixels = width * height
-  let max_code = ((1 << m.bit_depth.bits_per_sample()) - 1).to_double()
-  // Keep scratch space bounded even for a full-resolution single strip.
-  let chunk = pixels.min(4096)
-  let tmp : FixedArray[Float] = FixedArray::make(chunk * channels, 0)
-  let buf : Array[FixedArray[Float]] = if m.xyb_encoded {
-    Array::makei(3, _ => FixedArray::make(chunk, 0))
-  } else {
-    []
+  let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
+  let grids = stream.dense_grids()
+  if grids is Some(ch) &&
+    transforms is None &&
+    output is Integer(out, limit) &&
+    m.bit_depth is IntegerSample(bits_per_sample=depth) &&
+    depth <= 16 &&
+    ch.iter().all(g => g is I32(_)) {
+    // Normalising a <=16-bit code to binary32 and rounding back is exact.
+    // Preserve clipping to the codestream range and the separate TIFF check.
+    for c in 0..<planes {
+      guard ch[c] is I32(grid) else { abort("expected integer channel") }
+      let src = grid.buf()
+      for i in 0..<pixels {
+        let code = src[i].clamp(min=0, max=max_code)
+        guard code < limit else {
+          raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+        }
+        out[i * planes + c] = code.to_uint16()
+      }
+    }
+    return
   }
+  // XYB transforms are pointwise and consume this render. Run them in the
+  // decoder's own planes and interleave just once, into the DNG block.
+  let direct = if grids is Some(ch) && ch.iter().all(g => g is F32(_)) {
+    Some(ch.map(g => g.float().buf()))
+  } else {
+    None
+  }
+  let chunk = if direct is Some(_) { pixels } else { pixels.min(4096) }
+  let buf = match direct {
+    Some(buf) => buf
+    None => Array::makei(channels, _ => FixedArray::make(chunk, 0.0F))
+  }
+  let tmp = FixedArray::make(
+    if direct is None {
+      chunk * channels
+    } else {
+      0
+    },
+    0.0F,
+  )
   let mut pos = 0
   while pos < pixels {
-    let n = stream.write_to_buffer_f32(tmp)
-    guard n == chunk.min(pixels - pos) * channels else {
-      raise Invalid("short JPEG XL output")
-    }
-    let count = n / channels
-    if transforms is Some((inverse, enc)) {
-      for i in 0..<count {
-        buf[0][i] = tmp[3 * i]
-        buf[1][i] = tmp[3 * i + 1]
-        buf[2][i] = tmp[3 * i + 2]
+    let count = chunk.min(pixels - pos)
+    if direct is None {
+      guard stream.write_to_buffer_f32(tmp) == count * channels else {
+        raise Invalid("short JPEG XL output")
       }
+      for c in 0..<channels {
+        let dst = buf[c]
+        for i in 0..<count {
+          dst[i] = tmp[i * channels + c]
+        }
+      }
+    }
+    if transforms is Some((inverse, enc)) {
       ignore(inverse.run(buf, len=count)) catch {
         e => raise jxl_error(e)
       }
@@ -508,28 +544,33 @@ fn decode_jxl_into(
         m.tone_mapping.intensity_target.to_double(),
         planes,
       )
-      for i in 0..<count {
-        for c in 0..<planes {
-          tmp[planes * i + c] = buf[c][i]
-        }
-      }
-    } else if channels != planes {
-      // Non-XYB VarDCT grey may be delivered as three planes.
-      for i in 0..<count {
-        tmp[i] = tmp[3 * i]
-      }
     }
-    for i in 0..<(count * planes) {
-      let v = tmp[i]
-      guard v.is_finite() else { raise Invalid("non-finite JPEG XL sample") }
+    // A grey VarDCT render may contain three channels. Keep the first.
+    for c in 0..<planes {
+      let src = buf[c]
+      let base = pos * planes + c
       match output {
-        Floating(out) => out[pos * planes + i] = v
-        Integer(out, limit) => {
-          let code = (v.to_double().clamp(min=0.0, max=1.0) * max_code + 0.5).to_int()
-          guard code < limit else {
-            raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+        Floating(out) =>
+          for i in 0..<count {
+            let v = src[i]
+            guard v.is_finite() else {
+              raise Invalid("non-finite JPEG XL sample")
+            }
+            out[base + i * planes] = v
           }
-          out[pos * planes + i] = code.to_uint16()
+        Integer(out, limit) => {
+          let scale = max_code.to_double()
+          for i in 0..<count {
+            let v = src[i]
+            guard v.is_finite() else {
+              raise Invalid("non-finite JPEG XL sample")
+            }
+            let code = (v.to_double().clamp(min=0.0, max=1.0) * scale + 0.5).to_int()
+            guard code < limit else {
+              raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+            }
+            out[base + i * planes] = code.to_uint16()
+          }
         }
       }
     }
