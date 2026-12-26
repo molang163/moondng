@@ -167,7 +167,8 @@ async fn BigSource::directory(
     raise Invalid("unexpected chained camera profile IFD")
   }
   let next = if big { file.uint64(dir.end - 8) } else { 0UL }
-  self.reserved.push((pos, pos + prefix_size + length))
+  let end = pos + prefix_size + length
+  self.reserved.push((pos, end))
   let area = if big && !metadata { dir.raw_area() } else { 0 }
   let auxiliary = big &&
     !metadata &&
@@ -177,12 +178,13 @@ async fn BigSource::directory(
   let extra = @buffer.Buffer()
   for at in dir.all_slots() {
     let tag = file.short(at)
-    let width = tiff_type_size(file.short(at + 2), big)
+    let kind = file.short(at + 2)
+    let width = tiff_type_size(kind, big)
     let count = dir.entry_count(at)
     if width == 0 || count <= (inline / width).to_uint64() {
       continue
     }
-    if big && directory_pointer(tag, file.short(at + 2)) && count > 64 {
+    if big && directory_pointer(tag, kind) && count > 64 {
       raise Unsupported("too many metadata IFD pointers")
     }
     match tag {
@@ -207,10 +209,18 @@ async fn BigSource::directory(
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
+    // Check the original addresses, even for values we won't copy.
+    if root &&
+      next >= start &&
+      next < start + length &&
+      (next < pos || next >= end) &&
+      numeric_payload(kind) {
+      dir.next_in_value = true
+    }
     if dir.stored[tag] != at {
       continue
     }
-    let address = if (big && directory_pointer(tag, file.short(at + 2))) ||
+    let address = if (big && directory_pointer(tag, kind)) ||
       ((metadata || root) && capture_field(tag)) ||
       (
         !metadata &&
@@ -325,7 +335,7 @@ async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
         }
       }
     }
-    let children = [next]
+    let children = if dir.next_in_value { [] } else { [next] }
     if dir.entries.contains(330) {
       for child in dir.addresses(330, 64) {
         children.push(child)

@@ -270,6 +270,12 @@ fn TagIndex::capture(
   owner? : String,
 ) -> CaptureInfo raise DngError {
   let root = self.root
+  if root.next_in_value {
+    issues.push({
+      field: "ifd0.next",
+      message: "ignoring NextIFD inside a numeric tag value",
+    })
+  }
   for name, dir in self.dirs {
     if exif_directory(name) && dir.next != 0 {
       issues.push({

@@ -82,6 +82,7 @@ priv struct Ifd {
   // Readers use the last entry. All payloads still occupy file space.
   shadowed : Array[Int32]
   next : Int32
+  mut next_in_value : Bool
 }
 
 ///|
@@ -132,6 +133,7 @@ fn Tiff::directory(
     entries,
     shadowed,
     next: self.index(link, big),
+    next_in_value: false,
   }
   // Filter after resolving duplicates so an empty last entry never
   // resurrects an earlier value. Required reads still fail when absent.
@@ -316,6 +318,13 @@ fn Ifd::text(
 }
 
 ///|
+// The Redmi Note points NextIFD into ForwardMatrix2. Only fixed-width
+// numeric values establish a conflict. Opaque packets may embed directories.
+fn numeric_payload(kind : Int32) -> Bool {
+  kind is (3 | 4 | 5 | 8 | 9 | 10 | 11 | 12 | 16 | 17)
+}
+
+///|
 // Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
 // can otherwise turn a ColorMatrix (or any other field) into sensor data.
 // Ignore unknown types here. Reads of the fields we use have stricter checks.
@@ -329,8 +338,16 @@ fn Ifd::reserve_metadata(
   for at in self.all_slots() {
     let kind = self.file.short(at + 2)
     match self.payload(at, kind) {
-      Some((_, start, bytes)) if bytes > inline =>
+      Some((_, start, bytes)) if bytes > inline => {
         ranges.push((start, start + bytes))
+        if !compact &&
+          self.next >= start &&
+          self.next < start + bytes &&
+          (self.next < self.offset || self.next >= self.end) &&
+          numeric_payload(kind) {
+          self.next_in_value = true
+        }
+      }
       // The random-access reader checks every original range before
       // dropping unneeded values from its compact directory.
       None if !compact &&
@@ -442,6 +459,9 @@ fn raw_ifds(
       }
     }
     dir.reserve_metadata(tables)
+    if i == 0 && dir.next_in_value {
+      children[0] = 0
+    }
     let candidate = dir.raw_area()
     if candidate > area {
       best = dir

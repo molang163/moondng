@@ -323,6 +323,36 @@ test "profile BaselineExposureOffset adds to the camera exposure in stops" {
 }
 
 ///|
+test "a root NextIFD inside a matrix is not an image, and SubIFDs still count" {
+  for be in [false, true] {
+    let original = container_fixture(be~)
+    let (root, _, _) = raw_ifds(original)
+    let (_, _, matrix) = root.field(50723, [10])
+    let data = original.to_array()
+    // Point into an identity-matrix zero, leaving every sample and tag intact.
+    store_tiff_uint(data, root.end - 4, matrix + 8, 4, !be)
+    let recovered = decode(Bytes::from_array(data))
+    assert_eq(recovered.to_le_bytes(), decode(original).to_le_bytes())
+    assert_eq(recovered.meta.ifd_offset, 192)
+    // Editors may append a replacement IFD0 after the original values.
+    store_tiff_uint(data, 4, data.length(), 4, !be)
+    let moved = Bytes::from_array(data)
+    let edited = moved + moved[8:root.end].to_owned()
+    assert_eq(decode(edited).to_le_bytes(), recovered.to_le_bytes())
+    assert_eq(
+      recovered.meta.compatibility.issues
+      .filter(i => i.field == "ifd0.next")
+      .length(),
+      1,
+    )
+    // A broken NextIFD cannot justify using a preview as the main image.
+    let preview = container_fixture(be~, via_next=true).to_array()
+    store_tiff_uint(preview, root.end - 4, matrix + 8, 4, !be)
+    assert_true(container_error(Bytes::from_array(preview)) is Unsupported(_))
+  }
+}
+
+///|
 test "only an all-zero BaselineExposure uses the default and keeps the profile offset" {
   for be in [false, true] {
     for kind in [5, 10] {
