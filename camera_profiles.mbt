@@ -3,7 +3,7 @@
 
 ///|
 /// The primary camera profile has index zero. Empty strings or lists
-/// indicate missing tags. Names are taken directly from the file.
+/// indicate missing tags. Unnamed profiles in a set use "Embedded".
 #derive(Debug, ToJson)
 pub struct CameraProfileInfo {
   name : String
@@ -61,9 +61,26 @@ fn profile_header(data : Bytes, base : Int32) -> (Tiff, UInt64) raise DngError {
 }
 
 ///|
-fn Ifd::profile_offsets(self : Ifd) -> Array[UInt64] raise DngError {
+fn ignored_profile(issues : Array[CompatibilityIssue], offset : UInt64) -> Unit {
+  issues.push({
+    field: "ExtraCameraProfiles",
+    message: "ignored invalid or repeated profile at offset \{offset}",
+  })
+}
+
+///|
+fn Ifd::profile_offsets(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
+) -> Array[UInt64] raise DngError {
   guard self.entries.contains(50933) else { return [] }
-  let (kind, n, pos) = self.field(50933, if self.big { [4, 16] } else { [4] })
+  let (kind, n, pos) = self.field(50933, if self.big { [4, 16] } else { [4] }) catch {
+    Invalid(message) => {
+      issues.push({ field: "ExtraCameraProfiles", message, })
+      return []
+    }
+    e => raise e
+  }
   guard n <= 63 else { raise Unsupported("too many embedded camera profiles") }
   let addresses = []
   for i in 0..<n {
@@ -73,7 +90,8 @@ fn Ifd::profile_offsets(self : Ifd) -> Array[UInt64] raise DngError {
       self.file.word(pos + 4 * i).reinterpret_as_uint().to_uint64()
     }
     guard p >= (if self.big { 16UL } else { 8UL }) && !addresses.contains(p) else {
-      raise Invalid("invalid or repeated camera profile offset")
+      ignored_profile(issues, p)
+      continue
     }
     addresses.push(p)
   }
@@ -81,30 +99,26 @@ fn Ifd::profile_offsets(self : Ifd) -> Array[UInt64] raise DngError {
 }
 
 ///|
-fn Ifd::extra_profiles(
-  self : Ifd,
+fn extra_profile(
+  data : Bytes,
+  p : UInt64,
   tables : Array[(Int32, Int32)],
-) -> Array[Ifd] raise DngError {
-  let data = self.file.data
-  self
-  .profile_offsets()
-  .map(p => {
-    guard p <= data.length().to_uint64() else {
-      raise Invalid("camera profile outside file")
-    }
-    let base = p.to_int()
-    let (file, pos) = profile_header(data, base)
-    guard pos <= (data.length() - base).to_uint64() else {
-      raise Invalid("camera profile IFD outside file")
-    }
-    let dir = file.directory(base + pos.to_int(), false, base~)
-    guard dir.next == 0 else {
-      raise Invalid("unexpected chained camera profile IFD")
-    }
-    tables.push((base, base + 8))
-    dir.reserve_metadata(tables)
-    dir
-  })
+) -> Ifd raise DngError {
+  guard p <= data.length().to_uint64() else {
+    raise Invalid("camera profile outside file")
+  }
+  let base = p.to_int()
+  let (file, pos) = profile_header(data, base)
+  tables.push((base, base + 8))
+  guard pos <= (data.length() - base).to_uint64() else {
+    raise Invalid("camera profile IFD outside file")
+  }
+  let dir = file.directory(base + pos.to_int(), false, base~)
+  guard dir.next == 0 else {
+    raise Invalid("unexpected chained camera profile IFD")
+  }
+  dir.reserve_metadata(tables)
+  dir
 }
 
 ///|
@@ -131,32 +145,21 @@ fn Ifd::camera_profiles(
   active : Rect,
   issues : Array[CompatibilityIssue],
   preview_gain~ : Double = 1.0,
-) -> (Array[CameraProfile], Int32) raise DngError {
+) -> (Array[CameraProfile], Int32, Array[Ifd]) raise DngError {
   let shot = root.text(50934)
   let baseline = root.baseline_exposure(issues)
   let mut selected = 0
   let profiles : Array[CameraProfile] = []
-  // A small file can point many profiles at the same tables. Limit the
-  // combined payload before expanding HSV values into doubles.
-  let mut budget = 134217728
-  for index, dir in [root] + extra {
-    let name = dir.text(50936)
-    guard extra.is_empty() || !name.is_empty() else {
-      raise Invalid("multiple embedded profiles require ProfileName")
-    }
-    if !shot.is_empty() &&
-      name == shot &&
-      !profiles.any(p => p.info.name == shot) {
-      selected = index
-    }
-    for tag in profile_table_tags {
-      if dir.entries.get(tag) is Some(at) &&
-        dir.payload(at, dir.file.short(at + 2)) is Some((_, _, n)) {
-        guard n <= budget else {
-          raise Unsupported("camera profile tables exceed 128 MiB")
-        }
-        budget -= n
-      }
+  fn read(
+    dir : Ifd,
+    issues : Array[CompatibilityIssue],
+  ) -> CameraProfile raise DngError {
+    let index = profiles.length()
+    let label = dir.text(50936)
+    let name = if label.is_empty() && !extra.is_empty() {
+      "Embedded"
+    } else {
+      label
     }
     let policy = if dir.entries.contains(50941) {
       dir.ints(50941, 1, types=[4])[0]
@@ -236,18 +239,43 @@ fn Ifd::camera_profiles(
       rgb_tables: rgb.map(m => m.names.copy()).unwrap_or([]),
       sequential: rgb.map(m => m.sequential).unwrap_or(false),
     }
-    profiles.push({
-      info,
-      camera,
-      preview_gain,
-      hue_sat,
-      gain,
-      look,
-      curve,
-      rgb,
-    })
+    { info, camera, preview_gain, hue_sat, gain, look, curve, rgb, }
   }
-  (profiles, selected)
+  // A small file can point many profiles at the same tables. Count even
+  // discarded profiles toward the budget before expanding HSV values.
+  let mut budget = 134217728
+  let dirs = []
+  for slot, dir in [root] + extra {
+    for tag in profile_table_tags {
+      if dir.entries.get(tag) is Some(at) &&
+        dir.payload(at, dir.file.short(at + 2)) is Some((_, _, n)) {
+        guard n <= budget else {
+          raise Unsupported("camera profile tables exceed 128 MiB")
+        }
+        budget -= n
+      }
+    }
+    let warnings = []
+    let profile = read(dir, warnings) catch {
+      Invalid(reason) | Unsupported(reason) if slot > 0 => {
+        issues.push({
+          field: "ExtraCameraProfiles",
+          message: "ignored profile \{slot}: \{reason}",
+        })
+        continue
+      }
+      e => raise e
+    }
+    issues.append(warnings)
+    if !shot.is_empty() &&
+      profile.info.name == shot &&
+      !profiles.any(p => p.info.name == shot) {
+      selected = profiles.length()
+    }
+    dirs.push(dir)
+    profiles.push(profile)
+  }
+  (profiles, selected, dirs)
 }
 
 ///|

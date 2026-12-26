@@ -94,7 +94,7 @@ fn Ifd::profile(
   } else {
     (50778 + index, 50721 + index, 50723 + index, 50964 + index, 50725 + index)
   }
-  if channels <= 3 && self.entries.contains(rm) {
+  if channels < 3 && self.entries.contains(rm) {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
   let identity = Array::makei(channels * channels, i => {
@@ -120,7 +120,12 @@ fn Ifd::profile(
     color: self.numbers(cm, channels * 3, [10]),
     calibration,
     forward: self.numbers(fm, channels * 3, [10]),
-    reduction: self.numbers(rm, channels * 3, [10]),
+    // Three-color cameras need no reduction, including for secondary lights.
+    reduction: if channels == 3 {
+      []
+    } else {
+      self.numbers(rm, channels * 3, [10])
+    },
   }
 }
 
@@ -174,9 +179,8 @@ fn Ifd::camera(
   }
   let matched = self.text(50931) == dir.text(50932)
   let profile1 = dir.profile(self, 0, matched, channels)
-  let profile2 = if [50722, 50726, 50779, 50965].any(tag => {
-      dir.entries.contains(tag)
-    }) ||
+  let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
+    (channels != 3 && dir.entries.contains(50726)) ||
     (dir.offset == self.offset && self.entries.contains(50724)) {
     let second = dir.profile(self, 1, matched, channels)
     if dir.entries.contains(50778) &&
@@ -203,6 +207,9 @@ fn Ifd::camera(
         [50725, 50726, 52538],
         [50938, 50939, 52537],
       ] {
+      if tags[0] == 50725 && channels == 3 {
+        continue
+      }
       let count = tags.filter(tag => dir.entries.contains(tag)).length()
       guard count == 0 || count == 3 else {
         raise Invalid(
@@ -214,7 +221,8 @@ fn Ifd::camera(
     ignore(calibration_points(profile1, second, third))
     Some(third)
   } else {
-    guard ![52531, 52532, 52537, 52538].any(tag => dir.entries.contains(tag)) else {
+    guard ![52531, 52532, 52537].any(tag => dir.entries.contains(tag)) &&
+      (channels == 3 || !dir.entries.contains(52538)) else {
       raise Invalid("third calibration without CalibrationIlluminant3")
     }
     None
@@ -523,8 +531,18 @@ fn TagIndex::parse_image(
   reserved : Array[(Int32, Int32)],
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
-  let extra = root.extra_profiles(reserved)
   let issues = []
+  let extra = []
+  for base in root.profile_offsets(issues) {
+    let dir = extra_profile(root.file.data, base, reserved) catch {
+      Invalid(_) => {
+        ignored_profile(issues, base)
+        continue
+      }
+      e => raise e
+    }
+    extra.push(dir)
+  }
   let main = parse_ifds(
     root,
     raw,
@@ -735,7 +753,7 @@ fn parse_ifds(
   guard colorimetric_reference <= 2 else {
     raise Invalid("invalid ColorimetricReference")
   }
-  let (profiles, selected_profile) = root.camera_profiles(
+  let (profiles, selected_profile, profile_dirs) = root.camera_profiles(
     profile_source.unwrap_or(raw),
     extra,
     color_planes,
@@ -837,7 +855,7 @@ fn parse_ifds(
     versions.uses("ProfileGainTableMap", 0x01060000U, required=false)
   }
   versions.opcodes(lens.lists)
-  versions.profiles([root] + extra, color_planes)
+  versions.profiles(profile_dirs, color_planes)
   let auxiliary = auxiliary_info(other, orientation, versions~)
   let compatibility = versions.report(root, raw)
   // Before 1.1, category 16 in lossless JPEG included extra bits.

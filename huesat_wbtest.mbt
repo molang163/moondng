@@ -186,9 +186,13 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
   let dims = (4, [1, 2, 1])
   let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   assert_eq(inspect_dng(container_fixture()).hue_sat_maps, 0)
+  assert_eq(
+    inspect_dng(container_fixture(root_extra={ 50937: dims })).hue_sat_maps,
+    0,
+  )
   for
     root_extra in [
-      { 50937: dims },
+      { 50981: dims },
       { 50938: table },
       { 50937: dims, 52537: table },
       { 50937: (4, [0, 2, 1]), 50938: table },
