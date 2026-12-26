@@ -322,15 +322,15 @@ fn adjust_panel() -> Array[Js] {
     change({ ..edits(), temperature: None, tint: 0.0, })
   })
   let auto = button("自动", "Auto", "", suggest)
+  let balance = section(
+    "white",
+    "白平衡",
+    "White balance",
+    [..sliders(white_controls()), row("buttons", [pick, shot])],
+  )
+  app.sync.push(() => balance.show(white_available()))
   [
-    color_only(
-      section(
-        "white",
-        "白平衡",
-        "White balance",
-        [..sliders(white_controls()), row("buttons", [pick, shot])],
-      ),
-    ),
+    balance,
     section(
       "light",
       "影调",

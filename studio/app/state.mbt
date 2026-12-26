@@ -9,7 +9,7 @@ priv struct Info {
   shot : String
   temperature : Double
   tint : Double
-  color : Bool
+  planes : Int32
 }
 
 ///|
@@ -95,7 +95,12 @@ fn starting() -> @edit.Edits {
 
 ///|
 fn grayscale() -> Bool {
-  app.current is Some({ info: Some({ color: false, .. }), .. })
+  app.current is Some({ info: Some({ planes: 1, .. }), .. })
+}
+
+///|
+fn white_available() -> Bool {
+  app.current is Some({ info: Some({ planes: 3, .. }), .. })
 }
 
 ///|
@@ -103,7 +108,11 @@ fn grayscale() -> Bool {
 /// film or sensors. Only global edits travel from one photo to another.
 fn for_photo(e : @edit.Edits) -> @edit.Edits {
   if !grayscale() {
-    return e
+    return if white_available() {
+      e
+    } else {
+      { ..e, temperature: None, tint: 0.0, }
+    }
   }
   let plain = starting()
   {
@@ -328,6 +337,6 @@ fn Info::parse(text : String) -> Result[Info, String] {
     shot: shot.join("  "),
     temperature: number_of(json, "temperature"),
     tint: number_of(json, "tint"),
-    color: field_of(json, "color") is True,
+    planes: number_of(json, "planes").to_int(),
   })
 }

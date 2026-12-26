@@ -164,7 +164,7 @@ pub fn open_file(pixels : Bool) -> Int32 {
     "date": text(c.date_time_original),
     "temperature": Json::number(shot.temperature),
     "tint": Json::number(shot.tint),
-    "color": Json::boolean(meta.color_planes > 1),
+    "planes": Json::number(meta.color_planes.to_double()),
   })
 }
 
@@ -302,11 +302,7 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? {
     width,
     height,
     to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
-    to_display=if color.plain() {
-      @edit.natural
-    } else {
-      (row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy)
-    },
+    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
     noise?=state.noise,
   )
   state.color = Some((temperature, tint, photo))
