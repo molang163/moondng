@@ -13,6 +13,7 @@ fn preview_fixture() -> RawImage raise {
   let active : Rect = { x: 0, y: 0, width: 137, height: 131, }
   let meta = {
     ..src.meta,
+    orientation: 1,
     width: active.width,
     height: active.height,
     active,
@@ -66,6 +67,100 @@ test "preview bands preserve the gain grid across reversed rows and partial bloc
             }
           }
         }
+      }
+    }
+  }
+}
+
+///|
+fn preview_warp(raw : RawImage, curves : Array[Double]) -> RawImage {
+  let op = Warp::{
+    kind: 1,
+    reciprocal: false,
+    streaming: true,
+    center: { cx: 56.0, cy: 61.5, scale: 1.0 / 11500.0, },
+    curves: curves.map(k => FixedArray::from_array([k, 0.0, 0.0, 0.0, 0.0, 0.0])),
+    low: curves[0],
+    high: curves[curves.length() - 1],
+  }
+  let plan = { ..raw.lens.full, rgb: [Deform(op, raw.meta.active)], }
+  { ..raw, lens: { ..raw.lens, full: plan, }, }
+}
+
+///|
+test "warped previews keep global lens coordinates through tile splits and rotations" {
+  let src = preview_fixture()
+  // Final sensor bin is shortened to one pixel. The centers are
+  // 1.5, 5.5 and 8.0, with constant extrapolation at both boundaries.
+  for
+    (x, u) in [
+      (-1.0, 0.0),
+      (1.5, 0.0),
+      (3.5, 0.5),
+      (5.5, 1.0),
+      (6.75, 1.5),
+      (8.0, 2.0),
+      (10.0, 2.0),
+    ] {
+    assert_eq(bin_position(x, 4, 9), u)
+  }
+  for orientation in 1..<=8 {
+    let raw = { ..src, meta: { ..src.meta, orientation, }, }
+    let identity = preview_warp(raw, [1.0, 1.0, 1.0])
+    assert_eq(identity.scene(step=3).data, raw.scene(step=3).data)
+    for curves in [[0.93], [0.93, 1.0, 1.08]] {
+      let image = preview_warp(raw, curves)
+      let (w, h) = image.scene_size()
+      for step in [2, 5] {
+        let all = image.scene(step~, algorithm=AHD)
+        for (x, y) in [(0, 0), (4, 6), (all.width - 2, all.height - 3)] {
+          let part = image.scene(
+            x=x * step,
+            y=y * step,
+            width=(w - x * step).min(step * 8),
+            height=(h - y * step).min(step * 11),
+            step~,
+          )
+          for j in 0..<part.height {
+            for i in 0..<(part.width * 3) {
+              let v = part.data[j * part.width * 3 + i]
+              assert_true(v.is_finite() && v >= 0.0F && v <= 1.0F)
+              assert_eq(v, all.data[((y + j) * all.width + x) * 3 + i])
+            }
+          }
+        }
+        assert_not_eq(all.data, raw.scene(step~).data)
+      }
+    }
+  }
+}
+
+///|
+test "each lens curve maps its own color at the center of the reduced block" {
+  let src = preview_fixture()
+  let curves = [0.88, 1.0, 1.07]
+  let image = preview_warp(src, curves)
+  let plan = { ..image.lens.full, linear: [], }
+  let raw = { ..image, lens: { ..image.lens, full: plan, }, }
+  for i in 0..<raw.samples.length() {
+    let col = i % raw.meta.width / 2
+    let row = i / raw.meta.width / 2
+    raw.samples[i] = (col * 20 + row * 34).to_uint16()
+  }
+  // An affine ramp is reproduced exactly by cubic interpolation in
+  // the interior. Each 2x2 cell stores a single value on all four sites.
+  let view = raw.scene(x=22, y=26, width=28, height=24, step=2)
+  let gains = raw.scene_color().out.gains
+  for y in 0..<view.height {
+    for x in 0..<view.width {
+      let u = 23.5 + 2.0 * x.to_double()
+      let v = 28.5 + 2.0 * y.to_double()
+      for c, k in curves {
+        let i = (56.0 + (u - 56.0) * k - 0.5) / 2.0
+        let j = (61.5 + (v - 61.5) * k - 0.5) / 2.0
+        let target = (i * 20.0 + j * 34.0) / 16383.0 * gains[c]
+        let actual = view.data[(y * view.width + x) * 3 + c].to_double()
+        assert_true((target - actual).abs() < 0.0000001)
       }
     }
   }

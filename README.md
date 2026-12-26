@@ -179,7 +179,7 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 Keep `SceneTile.data` as the original shot-balanced camera RGB (three interleaved floats per pixel). For each edit, copy a row, run `scene_color().to_linear`, adjust linear sRGB, then run `to_display` and the sRGB transfer function. Create the color settings once per edit. Positions are full-size pixel centers starting at `(0.5, 0.5)`. A horizontal row advances by `(1, 0)`. This keeps spatial profiles aligned. Clipping at capture white limits subsequent white balance changes. Use `develop` for full-precision export.
 
-At `step=1` common Bayer windows read only a local neighborhood from the decoded raster, including the footprint of a single streaming lens warp. Some corrections, highlight recovery and irregular CFAs can still require the whole plane. At `step=4` the output has one pixel per 4×4 block, including partial edge blocks. Simple Bayer previews combine measured sites by color before demosaicing. They can differ from downsampling a finished image.
+At `step=1` common Bayer windows read only a local neighborhood from the decoded raster, including the footprint of a single streaming lens warp. Some corrections, highlight recovery and irregular CFAs can still require the whole plane. At `step=4` the output has one pixel per 4×4 block, including partial edge blocks. Bayer previews can combine measured sites by color before demosaicing. For a single supported radial warp, the preview filters a reduced sensor grid at the center of each block. Subsequent smooth shading corrections use the nearest site. These previews can differ from downsampling a finished image.
 
 ## Scope
 

@@ -29,6 +29,66 @@ fn bin_spans(
 }
 
 ///|
+// Use measured sites directly only when every earlier correction can
+// be evaluated in place. The caller retains the full renderer otherwise.
+fn RawImage::bin_preview(
+  self : RawImage,
+  tile : SceneTile,
+  layout : Layout,
+  area : Rect,
+  plan : OpcodePlan,
+  output : OutputTransform,
+  algorithm : Demosaicer,
+  lens : Bool,
+) -> Bool raise DngError {
+  let m = self.meta
+  let bayer = m.bayer.is_bayer() && m.active.width >= 2 && m.active.height >= 2
+  let rgb = m.bayer == NoCFA && m.color_planes == 3 && algorithm == Bilinear
+  guard (bayer || rgb) &&
+    plan.stored.is_empty() &&
+    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) else {
+    return false
+  }
+  if plan.rgb.is_empty() {
+    let source = LinearSource::new(
+      self,
+      if rgb {
+        output.gains
+      } else {
+        unity_rgb
+      },
+      lens,
+    )
+    source.bin(tile, layout, area, output, plan)
+    return true
+  }
+  guard bayer &&
+    m.cfa_plane_color == [0, 1, 2] &&
+    tile.step <= m.active.width &&
+    tile.step <= m.active.height &&
+    plan.rgb[0] is Deform(warp, _) &&
+    warp.streaming &&
+    plan.rgb[1:].all(op => {
+      match op {
+        Multiply(m) => m.area.row_pitch == 1 && m.area.col_pitch == 1
+        Radial(_) => true
+        _ => false
+      }
+    }) else {
+    return false
+  }
+  let source = LinearSource::new(self, unity_rgb, lens)
+  if warp.low == 1.0 && warp.high == 1.0 {
+    // An identity warp is common. Keep the requested block boundaries
+    // and any ensuing shading correction without resampling.
+    source.bin(tile, layout, area, output, plan, after=plan.rgb[1:].to_owned())
+  } else {
+    source.warp_preview(tile, layout, area, output, plan, warp)
+  }
+  true
+}
+
+///|
 // The two greens in a Bayer cell are samples of the same camera channel.
 // Subtract each site's own black level and apply gain maps before merging.
 fn LinearSource::bin(
@@ -36,16 +96,25 @@ fn LinearSource::bin(
   tile : SceneTile,
   layout : Layout,
   area : Rect,
-  left : Int32,
-  top : Int32,
   output : OutputTransform,
   plan : OpcodePlan,
+  before_warp~ : Bool = false,
+  after~ : Array[Correction] = [],
 ) -> Unit raise DngError {
   let meta = self.raw.meta
-  let preview = self.raw.preview_gain()
+  let left = area.x
+  let top = area.y
+  // Warp in balanced sensor units. Restore preview gain and clip for
+  // display only after the last post-warp correction.
+  let preview = if before_warp { 1.0 } else { self.raw.preview_gain() }
+  let output = if before_warp {
+    { ..output, clip_camera: false, }
+  } else {
+    output
+  }
   let cols = bin_spans(left, area.width, tile.step, layout.step_x < 0)
   let rows = bin_spans(top, area.height, tile.step, layout.step_y < 0)
-  let transpose = meta.orientation >= 5
+  let transpose = !before_warp && meta.orientation >= 5
   let sums = FixedArray::make(3, 0.0)
   let counts = FixedArray::make(3, 0)
   let direct = self.cell_levels &&
@@ -156,10 +225,28 @@ fn LinearSource::bin(
           }
         }
       }
+      let r = sums[0] / counts[0].to_double() * output.gains[0]
+      let g = sums[1] / counts[1].to_double() * output.gains[1]
+      let b = sums[2] / counts[2].to_double() * output.gains[2]
+      let RGB(r, g, b) = if after.is_empty() {
+        RGB(r, g, b)
+      } else {
+        correct_rgb(
+          after,
+          (xs.start + xs.end) / 2,
+          (ys.start + ys.end) / 2,
+          meta.active.width,
+          meta.active.height,
+          output.gains,
+          r,
+          g,
+          b,
+        )
+      }
       let RGB(r, g, b) = output.camera_value(
-        sums[0] / counts[0].to_double() * output.gains[0] / preview,
-        sums[1] / counts[1].to_double() * output.gains[1] / preview,
-        sums[2] / counts[2].to_double() * output.gains[2] / preview,
+        r / preview,
+        g / preview,
+        b / preview,
         0.0,
       )
       tile.data[k] = Float::from_double(r)

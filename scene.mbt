@@ -108,7 +108,8 @@ fn RenderGeometry::mosaic_region(
 /// crop aligns with a Bayer grid and the corrections are pointwise, each
 /// block averages the measured sites of each color directly, independent
 /// of the demosaicer. The final partial block can borrow missing colors
-/// from adjacent sites. Other geometries reduce the reconstructed scene.
+/// from adjacent sites. A single radial warp can filter the reduced
+/// sensor grid. More complex geometries reduce the reconstructed scene.
 /// Apply scene_color().to_linear before making linear-light edits.
 pub fn RawImage::scene(
   self : RawImage,
@@ -167,27 +168,15 @@ pub fn RawImage::scene(
     g.step_y == 1.0 &&
     g.x == g.x.floor() &&
     g.y == g.y.floor() &&
-    plan.stored.is_empty() &&
-    plan.rgb.is_empty() &&
-    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
-    (
-      (
-        meta.bayer.is_bayer() &&
-        meta.active.width >= 2 &&
-        meta.active.height >= 2
-      ) ||
-      (meta.bayer == NoCFA && meta.color_planes == 3 && algorithm == Bilinear)
-    ) {
-    let source = LinearSource::new(
-      self,
-      if meta.bayer == NoCFA {
-        output.gains
-      } else {
-        unity_rgb
-      },
+    self.bin_preview(
+      tile,
+      layout,
+      { ..area, x: start_x, y: start_y, },
+      plan,
+      output,
+      algorithm,
       lens,
-    )
-    source.bin(tile, layout, area, start_x, start_y, output, plan)
+    ) {
     return tile
   }
   let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
