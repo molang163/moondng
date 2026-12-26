@@ -35,21 +35,32 @@ for comparisons against `djxl`.
 ## Decoder changes for DNG
 
 - The bit reader refills a word at a time when at least eight bytes remain
-  in the group. The short tail uses byte reads. Modular RLE uses the packed
-  integer interface and can advance past a split-zero prefix and its payload
-  together. Fixed predictors skip unused decision properties. Clamping the
-  north-west sample before subtraction keeps the gradient within 32 bits.
+  in the group. The short tail uses byte reads. ANS clusters share a single
+  contiguous alias table. The decoder reads the next 16 bits only when the
+  state needs renormalization.
+- Modular RLE uses the packed integer interface and can advance past a
+  split-zero prefix and its payload together. Fixed predictors skip unused
+  decision properties. Clamping the north-west sample before subtraction
+  keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
-  Custom tables are still parsed and validated eagerly. Single-pass VarDCT
-  without chroma subsampling can dequantize nonzero coefficients directly
-  into the output planes. Progressive scans retain integer accumulation.
+  Square radial tables share their transposes. Custom tables are still parsed
+  and validated eagerly. In single-pass VarDCT without chroma subsampling,
+  nonzero coefficients can be dequantized directly into the output planes.
+  Each luma value also seeds the two chroma predictors before their residuals
+  arrive. Progressive scans retain integer accumulation.
 - The two-dimensional DCT processes strided columns in place. The common
-  inverse sizes (8, 16 and 32) use unboxed intermediate values and skip
-  all-zero rows. Gabor filtering shares input taps between four adjacent
-  outputs and reuses one plane of scratch when EPF is off.
+  inverse sizes (8, 16 and 32) use unboxed intermediate values. Native builds
+  use four lanes from MoonBit core's experimental `simd` package. The JS,
+  Wasm and Wasm GC builds use one scalar lane with the same arithmetic order.
+  Groups of rows containing only positive zero skip the horizontal transform.
+- Gabor filtering shares input taps between four adjacent outputs and reuses
+  one plane of scratch when EPF is off.
 - The DNG reader borrows dense planes, writes integer codes directly, and
   combines inverse XYB, the source color matrix and linear RGB packing.
-  The general stream reader still handles internally padded output.
+  Samples in [0, 1) are scaled in double precision and rounded with a bounded
+  conversion to an integer. Other values pass through the clipping and
+  finite-value checks. The general stream reader still handles internally
+  padded output.
 
 ## Reproduce the single-thread timings
 
