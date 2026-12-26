@@ -279,7 +279,7 @@ let afv_freqs : FixedArray[Float] = [
 ///|
 fn DequantMatrixParams::into_matrix(
   self : DequantMatrixParams,
-) -> FixedArray[FixedArray[Float]] raise @bitstream.JxlError {
+) -> DequantMatrix raise @bitstream.JxlError {
   let dct_select = self.dct_select
   let need_recip = !(self.encoding is Raw(_))
   let weights : FixedArray[FixedArray[Float]] = match self.encoding {
@@ -460,7 +460,14 @@ fn DequantMatrixParams::into_matrix(
       }
     }
   }
-  weights
+  let (width, height) = dct_select.dequant_matrix_size()
+  let transposed = FixedArray::makei(3, c => {
+    let matrix = weights[c]
+    FixedArray::makei(matrix.length(), idx => {
+      matrix[idx % height * width + idx / height]
+    })
+  })
+  { weights, transposed, }
 }
 
 ///|
@@ -497,7 +504,7 @@ fn read_dct_params(
 fn DequantMatrixParams::parse(
   bitstream : @bitstream.Bitstream,
   params : DequantMatrixSetParams,
-) -> DequantMatrixParams raise @bitstream.JxlError {
+) -> DequantMatrixParams? raise @bitstream.JxlError {
   let dct_select = params.dct_select
   let encoding_mode = bitstream.read_bits(3).reinterpret_as_int()
   if encoding_mode >= 1 && encoding_mode <= 5 {
@@ -510,7 +517,7 @@ fn DequantMatrixParams::parse(
     }
   }
   let encoding : DequantMatrixParamsEncoding = match encoding_mode {
-    0 => DequantMatrixParamsEncoding::default_with(dct_select)
+    0 => return None
     1 => Hornuss(read_fixed(bitstream, 3))
     2 => Dct2(read_fixed(bitstream, 6))
     3 => {
@@ -543,14 +550,20 @@ fn DequantMatrixParams::parse(
     }
     _ => abort("unreachable")
   }
-  { dct_select, encoding, }
+  Some({ dct_select, encoding, })
 }
 
 ///|
-/// A set of dequantization matrices.
+priv struct DequantMatrix {
+  weights : FixedArray[FixedArray[Float]]
+  transposed : FixedArray[FixedArray[Float]]
+}
+
+///|
+/// Custom matrices are validated during parsing. A missing entry selects
+/// the built-in parameters, which are expanded only for transforms in use.
 pub struct DequantMatrixSet {
-  priv matrices : FixedArray[FixedArray[FixedArray[Float]]]
-  priv matrices_tr : FixedArray[FixedArray[FixedArray[Float]]]
+  priv matrices : FixedArray[DequantMatrix?]
   priv jpeg_matrices : FixedArray[FixedArray[Int32]]
 }
 
@@ -580,44 +593,45 @@ pub fn DequantMatrixSet::parse(
   bitstream : @bitstream.Bitstream,
   params : DequantMatrixSetParams,
 ) -> DequantMatrixSet raise @bitstream.JxlError {
-  let param_list : Array[DequantMatrixParams] = []
-  if bitstream.read_bool() {
-    for dct_select in dct_select_list {
-      param_list.push(DequantMatrixParams::default_with(dct_select))
-    }
-  } else {
+  let matrices = FixedArray::make(dct_select_list.length(), None)
+  let mut jpeg_matrices : FixedArray[FixedArray[Int32]] = []
+  if !bitstream.read_bool() {
     for idx, dct_select in dct_select_list {
       let local_params = {
         ..params,
         dct_select,
         stream_index: params.stream_index + idx,
       }
-      param_list.push(DequantMatrixParams::parse(bitstream, local_params))
+      if DequantMatrixParams::parse(bitstream, local_params) is Some(p) {
+        if idx == 0 &&
+          p.encoding is Raw(denominator~, params~) &&
+          ((1.0 : Float) / denominator).round().to_int() == 2040 {
+          jpeg_matrices = params.map(ch => ch.copy())
+        }
+        matrices[idx] = Some(p.into_matrix())
+      }
     }
   }
-  let jpeg_matrices = match param_list[0].encoding {
-    Raw(denominator~, params~) if ((1.0 : Float) / denominator).round().to_int() ==
-      2040 => params.map(ch => ch.copy())
-    _ => []
+  { matrices, jpeg_matrices, }
+}
+
+///|
+// Keep this cache local to the frame. In particular, an 8x8-only tile
+// should never expand three 256x256 tables and their transposes.
+fn DequantMatrixSet::matrix(
+  self : DequantMatrixSet,
+  ty : TransformType,
+) -> DequantMatrix {
+  let idx = ty.dequant_matrix_param_index()
+  if self.matrices[idx] is Some(matrix) {
+    return matrix
   }
-  let matrices = FixedArray::makei(dct_select_list.length(), _ => {
-    FixedArray::make(0, FixedArray::make(0, (0.0 : Float)))
-  })
-  for idx, p in param_list {
-    matrices[idx] = p.into_matrix()
+  let params = DequantMatrixParams::default_with(dct_select_list[idx])
+  let matrix = params.into_matrix() catch {
+    _ => abort("invalid built-in dequantization parameters")
   }
-  let matrices_tr = FixedArray::makei(dct_select_list.length(), i => {
-    let (width, height) = dct_select_list[i].dequant_matrix_size()
-    FixedArray::makei(3, c => {
-      let matrix = matrices[i][c]
-      FixedArray::makei(matrix.length(), idx => {
-        let mat_x = idx % height
-        let mat_y = idx / height
-        matrix[mat_x * width + mat_y]
-      })
-    })
-  })
-  { matrices, matrices_tr, jpeg_matrices, }
+  self.matrices[idx] = Some(matrix)
+  matrix
 }
 
 ///|
@@ -629,7 +643,7 @@ pub fn DequantMatrixSet::get(
   channel : Int32,
   dct_select : TransformType,
 ) -> FixedArray[Float] {
-  self.matrices[dct_select.dequant_matrix_param_index()][channel]
+  self.matrix(dct_select).weights[channel]
 }
 
 ///|
@@ -641,7 +655,7 @@ pub fn DequantMatrixSet::get_transposed(
   channel : Int32,
   dct_select : TransformType,
 ) -> FixedArray[Float] {
-  self.matrices_tr[dct_select.dequant_matrix_param_index()][channel]
+  self.matrix(dct_select).transposed[channel]
 }
 
 ///|
