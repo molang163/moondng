@@ -1,3 +1,8 @@
+#cfg(target="native")
+import {
+  "moonbitlang/core/simd",
+}
+
 import {
   "molang163/moondng/internal/jxl/bitstream",
   "molang163/moondng/internal/jxl/grid",
@@ -8,3 +13,7 @@ import {
 import {
   "moonbitlang/core/math",
 } for "wbtest"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
+)
