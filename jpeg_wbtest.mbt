@@ -133,6 +133,41 @@ test "SOF3 predicts independently for each interleaved component" {
 }
 
 ///|
+test "paired predictor restarts independently after a vertical prediction" {
+  let frame = jpeg_frame(3, 3, bits=12, channels=b"\x00\x11\x00\x01\x11\x00")
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x01") + jpeg_table(b"\x02", id=1))
+  let scan = jpeg_scan(selectors=b"\x00\x00\x01\x10")
+  // Differences by row: (-1,+3),(+1,-2),(+1,-3), then
+  // (-1,+2),(+1,+3),(-1,+3). RST0 resets both components to 2048.
+  let body = frame +
+    dht +
+    jpeg_part(0xdd, b"\x00\x06") +
+    scan +
+    b"\x1a\x50\x25\x8f\xff\xd0\x00\x83"
+  assert_eq(jpeg_read(body, 18, bits=12), [
+    2047, 2051, 2048, 2049, 2049, 2046, 2046, 2053, 2047, 2056, 2046, 2059, 2047,
+    2045, 2046, 2047, 2045, 2045,
+  ])
+}
+
+///|
+test "paired predictor rejects either component outside its precision" {
+  let frame = jpeg_frame(1, 1, channels=b"\x00\x11\x00\x01\x11\x00")
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x00") + jpeg_table(b"\x08", id=1))
+  // Category 8 with magnitude 0x80: 128 + 128 exceeds 8 bits.
+  for
+    (selectors, data) in [
+      (b"\x00\x10\x01\x00", b"\x40\x00"),
+      (b"\x00\x00\x01\x10", b"\x20\x00"),
+    ] {
+    let body = frame + dht + jpeg_scan(selectors~) + data
+    assert_true(
+      jpeg_error(body, count=2) is Invalid("JPEG sample exceeds precision"),
+    )
+  }
+}
+
+///|
 test "SOF3 four tables, byte stuffing and multiple scans in frame order" {
   let frame = jpeg_frame(
     1,
@@ -258,6 +293,36 @@ test "SOF3 rejects malformed factors, oversized MCUs and subsampled raw planes" 
   assert_true(jpeg_error(large + both + b"\x00\x0f", count=12) is Invalid(_))
   let mixed = jpeg_frame(2, 1, channels=b"\x00\x21\x00\x01\x11\x00")
   assert_true(jpeg_error(mixed + both + b"\x0f", count=4) is Unsupported(_))
+}
+
+///|
+test "SOF3 short prefixes use the entire signed range of each magnitude" {
+  let frame = jpeg_frame(1, 1, bits=16)
+  for n in 1..<=15 {
+    let dht = jpeg_part(0xc4, jpeg_table(Bytes::make(1, n.to_byte())))
+    let half = 1 << (n - 1)
+    let mask = 2 * half - 1
+    for
+      (magnitude, delta) in [
+        (0, -mask),
+        (half - 1, -half),
+        (half, half),
+        (mask, mask),
+      ] {
+      // One-bit code 0 followed by the magnitude, then zero fill.
+      let bits = magnitude << (15 - n)
+      let buf = @buffer.Buffer()
+      buf.write_byte((bits >> 8).to_byte())
+      if n >= 8 {
+        buf.write_byte(bits.to_byte())
+        if (bits & 255) == 255 {
+          buf.write_byte(0)
+        }
+      }
+      let body = frame + dht + jpeg_scan() + buf.to_bytes()
+      assert_eq(jpeg_read(body, 1, bits=16), [32768 + delta])
+    }
+  }
 }
 
 ///|

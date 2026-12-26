@@ -507,8 +507,12 @@ fn JpegReader::difference(
     if size != 0 && self.remaining >= size {
       self.remaining -= size
       let n = entry >> 5
-      let v = (self.cache >> self.remaining) & ((1 << n) - 1)
-      return jpeg_extend(v, n)
+      let mask = (1 << n) - 1
+      let v = (self.cache >> self.remaining) & mask
+      // JPEG extends the lower half by subtracting the mask. The mask
+      // itself is zero for category 0, so that case also needs no branch.
+      let negative = ((v << 1) - mask) >> 31
+      return v - (negative & mask)
     }
   }
   let n = self.category(table)
@@ -598,6 +602,16 @@ fn JpegReader::decode_scan(
       }
     }
   }
+  // A pair of adjacent sensor sites often forms one MCU. With predictor
+  // 1 each component needs just the last value of its own parity. Keep both
+  // registers across the row, initializing from the row above at column 0.
+  // lossless_scan has already checked the component order.
+  let pair = step == 2 &&
+    scan.components.length() == 2 &&
+    !scan.grouped &&
+    scan.predictor == 1 &&
+    pt == 0 &&
+    rgb_overrange is None
   let restart_rows = scan.restart_rows
   let mut rst = 0
   for y in 0..<scan.down {
@@ -607,6 +621,25 @@ fn JpegReader::decode_scan(
         raise Invalid("missing or out-of-sequence JPEG restart")
       }
       rst = (rst + 1) & 7
+    }
+    if pair {
+      let left = scan.components[0].1
+      let right = scan.components[1].1
+      let stride = scan.across * 2
+      let row = y * stride
+      let mut a = if first { initial } else { out[row - stride].to_int() }
+      let mut b = if first { initial } else { out[row - stride + 1].to_int() }
+      for x in 0..<scan.across {
+        a = (a + self.difference(left, legacy)) & 0xffff
+        b = (b + self.difference(right, legacy)) & 0xffff
+        // The combined range check is valid for a power-of-two limit.
+        guard (a | b) < initial * 2 else {
+          raise Invalid("JPEG sample exceeds precision")
+        }
+        out[row + 2 * x] = a.to_uint16()
+        out[row + 2 * x + 1] = b.to_uint16()
+      }
+      continue
     }
     if !scan.grouped {
       restore_row(y, scan.across, first, scan.components[:])
