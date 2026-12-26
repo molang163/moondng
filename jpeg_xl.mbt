@@ -253,14 +253,14 @@ fn check_jxl(
 // ISO/IEC 18181-1:2024, L.2.2 (inverse XYB). For mixed LMS after
 // the inverse nonlinearity, the linear result in the source primaries is
 //   M_XYZ_to_source * adaptation * M_sRGB_to_XYZ * M_opsin^-1 * (255 / target).
-// Fold this into the inverse matrix. The public XYB primitive at target 255
-// then contributes a scale of one. Requesting display RGB directly would
-// both clip intermediate wide-gamut samples and tone-map targets above 255.
+// Fold the scale into the matrix and consume the mixed LMS values directly.
+// Requesting display RGB would clip intermediate wide-gamut samples and
+// tone-map targets above 255.
 // For monochrome, use the Y row of the RGB-to-XYZ transform.
 fn jxl_xyb(
   m : @image.ImageMetadata,
   enc : @image.EnumColourEncoding,
-) -> @color.ColorTransform raise DngError {
+) -> FixedArray[Float] {
   let oim = m.opsin_inverse_matrix
   let scale : Float = 255.0 / m.tone_mapping.intensity_target
   let opsin = FixedArray::makei(9, i => oim.inv_mat[i / 3][i % 3] * scale)
@@ -276,7 +276,7 @@ fn jxl_xyb(
       xyz,
     )
   }
-  let matrix = if enc.colour_space == Grey {
+  if enc.colour_space == Grey {
     @color.matmul3(FixedArray::makei(9, i => xyz[3 + i % 3]), opsin)
   } else if enc.white_point == D65 && enc.primaries == Srgb {
     opsin
@@ -284,17 +284,36 @@ fn jxl_xyb(
     let from_xyz = @color.xyz_to_primaries_mat(enc.primaries, enc.white_point)
     @color.matmul3(@color.matmul3(from_xyz, xyz), opsin)
   }
-  let inv_mat = FixedArray::makei(3, r => {
-    FixedArray::makei(3, c => matrix[3 * r + c])
-  })
-  let unit = { ..m.tone_mapping, intensity_target: 255.0, }
-  @color.ColorTransform::xyb_to_enum(
-    enc.rendering_intent,
-    @image.EnumColourEncoding::srgb_linear(enc.rendering_intent),
-    { ..oim, inv_mat, all_default: false, },
-    unit,
-  ) catch {
-    _ => raise Unsupported("JPEG XL inverse XYB transform")
+}
+
+///|
+#inline
+fn jxl_linear(
+  bias : @color.XybBias,
+  matrix : FixedArray[Float],
+  x : Float,
+  y : Float,
+  b : Float,
+) -> (Float, Float, Float) {
+  let (l, m, s) = bias.mixed_lms(x, y, b)
+  (
+    matrix[0] * l + matrix[1] * m + matrix[2] * s,
+    matrix[3] * l + matrix[4] * m + matrix[5] * s,
+    matrix[6] * l + matrix[7] * m + matrix[8] * s,
+  )
+}
+
+///|
+// Keep double precision here. Multiplying by the scale in binary32 can
+// round a value up to a half-integer before the actual code rounding.
+#inline
+fn jxl_code(v : Float, scale : Double) -> Int32 {
+  if v <= 0.0 {
+    0
+  } else if v >= 1.0 {
+    scale.to_int()
+  } else {
+    (v.to_double() * scale + 0.5).to_int()
   }
 }
 
@@ -448,7 +467,13 @@ fn decode_jxl_into(
       raise Unsupported("JPEG XL XYB requires an explicit color encoding")
     }
     image.request_color_encoding(@image.EnumColourEncoding::xyb(Perceptual))
-    Some((jxl_xyb(m, enc), enc))
+    Some(
+      (
+        @color.XybBias::new(m.opsin_inverse_matrix.opsin_bias),
+        jxl_xyb(m, enc),
+        enc,
+      ),
+    )
   } else {
     // Identical input and output profiles bypass color management entirely.
     match m.colour_encoding {
@@ -533,9 +558,39 @@ fn decode_jxl_into(
         }
       }
     }
-    if transforms is Some((inverse, enc)) {
-      ignore(inverse.run(buf, len=count)) catch {
-        e => raise jxl_error(e)
+    if transforms is Some((bias, matrix, enc)) {
+      let x = buf[0]
+      let y = buf[1]
+      let b = buf[2]
+      // Linear RGB needs no further curve. Write its three interleaved
+      // codes together, without storing or rereading the six intermediate planes.
+      if enc.tf == Linear && planes == 3 && output is Integer(out, limit) {
+        let scale = max_code.to_double()
+        for i in 0..<count {
+          let (red, green, blue) = jxl_linear(bias, matrix, x[i], y[i], b[i])
+          guard red.is_finite() && green.is_finite() && blue.is_finite() else {
+            raise Invalid("non-finite JPEG XL sample")
+          }
+          let r = jxl_code(red, scale)
+          let g = jxl_code(green, scale)
+          let blue_code = jxl_code(blue, scale)
+          // limit is a power of two.
+          guard (r | g | blue_code) < limit else {
+            raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+          }
+          let j = (pos + i) * 3
+          out[j] = r.to_uint16()
+          out[j + 1] = g.to_uint16()
+          out[j + 2] = blue_code.to_uint16()
+        }
+        pos += count
+        continue
+      }
+      for i in 0..<count {
+        let (red, green, blue) = jxl_linear(bias, matrix, x[i], y[i], b[i])
+        x[i] = red
+        y[i] = green
+        b[i] = blue
       }
       jxl_transfer(
         buf,
@@ -565,7 +620,7 @@ fn decode_jxl_into(
             guard v.is_finite() else {
               raise Invalid("non-finite JPEG XL sample")
             }
-            let code = (v.to_double().clamp(min=0.0, max=1.0) * scale + 0.5).to_int()
+            let code = jxl_code(v, scale)
             guard code < limit else {
               raise Invalid("JPEG XL sample exceeds BitsPerSample range")
             }

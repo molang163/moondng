@@ -136,6 +136,12 @@ pub(all) struct NullCms {
 }
 pub impl ColorManagementSystem for NullCms
 
+pub struct XybBias {
+  // private fields
+}
+pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> (Float, Float, Float)
+pub fn XybBias::new(FixedArray[Float]) -> Self
+
 // Type aliases
 pub using @image {type ColourEncoding}
 

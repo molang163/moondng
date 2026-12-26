@@ -1,6 +1,48 @@
 // Port of jxl-color `xyb.rs` (generic implementation).
 
 ///|
+/// Per-image constants for the inverse XYB nonlinearity.
+pub struct XybBias {
+  priv ob0 : Float
+  priv ob1 : Float
+  priv ob2 : Float
+  priv cbrt0 : Float
+  priv cbrt1 : Float
+  priv cbrt2 : Float
+}
+
+///|
+pub fn XybBias::new(ob : FixedArray[Float]) -> XybBias {
+  {
+    ob0: ob[0],
+    ob1: ob[1],
+    ob2: ob[2],
+    cbrt0: @math.cbrtf(ob[0]),
+    cbrt1: @math.cbrtf(ob[1]),
+    cbrt2: @math.cbrtf(ob[2]),
+  }
+}
+
+///|
+/// Invert the XYB mixing and gamma, before intensity scaling.
+#inline
+pub fn XybBias::mixed_lms(
+  self : XybBias,
+  x : Float,
+  y : Float,
+  b : Float,
+) -> (Float, Float, Float) {
+  let l = y + x - self.cbrt0
+  let m = y - x - self.cbrt1
+  let s = b - self.cbrt2
+  (
+    mul_add_f32(l * l, l, self.ob0),
+    mul_add_f32(m * m, m, self.ob1),
+    mul_add_f32(s * s, s, self.ob2),
+  )
+}
+
+///|
 /// Converts XYB samples to (scaled) linear mixed LMS samples, in place.
 ///
 /// `ob` is the opsin bias. Panics if the channel lengths differ.
@@ -17,28 +59,11 @@ fn xyb_run(
   if x.length() != y.length() || y.length() != b.length() {
     abort("Grid size mismatch")
   }
-  let ob0 = ob[0]
-  let ob1 = ob[1]
-  let ob2 = ob[2]
-  let cbrt_ob0 = @math.cbrtf(ob0)
-  let cbrt_ob1 = @math.cbrtf(ob1)
-  let cbrt_ob2 = @math.cbrtf(ob2)
+  let bias = XybBias::new(ob)
   for i in start..<(start + len) {
-    let xv = x[i]
-    let yv = y[i]
-    // matrix: [1, 1, 0, -1, 1, 0, 0, 0, 1]
-    let g_l = yv + xv
-    let g_m = yv - xv
-    let g_s = b[i]
-
-    // bias: -cbrt_ob
-    let g_l = g_l - cbrt_ob0
-    let g_m = g_m - cbrt_ob1
-    let g_s = g_s - cbrt_ob2
-
-    // inverse tf: gamma3, bias: ob, matrix: id * itscale
-    x[i] = mul_add_f32(g_l * g_l, g_l, ob0) * itscale
-    y[i] = mul_add_f32(g_m * g_m, g_m, ob1) * itscale
-    b[i] = mul_add_f32(g_s * g_s, g_s, ob2) * itscale
+    let (l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+    x[i] = l * itscale
+    y[i] = m * itscale
+    b[i] = s * itscale
   }
 }

@@ -10,15 +10,26 @@
 /// The product of two f32 values is exact in f64, so only the final addition
 /// can introduce double rounding (f64 then f32); that case is detected and
 /// corrected as in musl's `fmaf`.
+#inline
 fn mul_add_f32(a : Float, b : Float, c : Float) -> Float {
   let xy = a.to_double() * b.to_double()
   let z = c.to_double()
   let result = xy + z
   let bits = result.reinterpret_as_uint64()
-  let e = ((bits >> 52) & 0x7ffUL).to_int()
-  // Common case: the double precision result is fine.
-  if (bits & 0x1fffffffUL) != 0x10000000UL ||
-    e == 0x7ff ||
+  if (bits & 0x1fffffffUL) != 0x10000000UL {
+    return Float::from_double(result)
+  }
+  round_halfway(xy, z, result, bits)
+}
+
+///|
+fn round_halfway(
+  xy : Double,
+  z : Double,
+  result : Double,
+  bits : UInt64,
+) -> Float {
+  if ((bits >> 52) & 0x7ffUL) == 0x7ffUL ||
     (result - xy == z && result - z == xy) {
     return Float::from_double(result)
   }
