@@ -206,6 +206,10 @@ fn RawImage::normalized(
     // A bounded request is available only for point operations. Their
     // coordinates, including pitch and gain-map spacing, remain global.
     for op in plan.linear {
+      if op is Multiply(map) {
+        map.apply(values, active.width, active.height, sample~, region?)
+        continue
+      }
       for j in 0..<area.height {
         for i in 0..<area.width {
           let k = j * area.width + i

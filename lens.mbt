@@ -222,27 +222,43 @@ fn GainMap::apply(
   w : Int32,
   h : Int32,
   sample~ : Int32 = 0,
+  region? : Rect,
 ) -> Unit {
   let channel = sample - self.area.plane
   if channel < 0 || channel >= self.area.planes {
     return
   }
-  let right = self.area.right.min(w)
-  let bottom = self.area.bottom.min(h)
+  let dst = region.unwrap_or({ x: 0, y: 0, width: w, height: h, })
+  let right = self.area.right.min(dst.x + dst.width)
+  let bottom = self.area.bottom.min(dst.y + dst.height)
   if self.area.left >= right || self.area.top >= bottom {
     return
   }
+  // A cropped request still uses the opcode's original pitch and the
+  // full sensor's pixel centers. Skip directly to the first affected site.
+  fn first(start : Int32, edge : Int32, pitch : Int32) -> Int32 {
+    if start >= edge {
+      start
+    } else {
+      edge + (pitch - (edge - start) % pitch) % pitch
+    }
+  }
+  let left = first(self.area.left, dst.x, self.area.col_pitch)
+  let top_y = first(self.area.top, dst.y, self.area.row_pitch)
+  if left >= right || top_y >= bottom {
+    return
+  }
   let cols = self.cols
-  let ix = FixedArray::make(right, 0)
-  let fx = FixedArray::make(right, 0.0)
-  for x = self.area.left; x < right; x = x + self.area.col_pitch {
+  let ix = FixedArray::make(right - left, 0)
+  let fx = FixedArray::make(right - left, 0.0)
+  for x = left; x < right; x = x + self.area.col_pitch {
     let u = ((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
       self.spacing_x
     let a = u.clamp(min=0.0, max=(cols - 1).to_double())
-    ix[x] = a.to_int()
-    fx[x] = a - ix[x].to_double()
+    ix[x - left] = a.to_int()
+    fx[x - left] = a - ix[x - left].to_double()
   }
-  for y = self.area.top; y < bottom; y = y + self.area.row_pitch {
+  for y = top_y; y < bottom; y = y + self.area.row_pitch {
     let v = ((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
       self.spacing_y
     let b = v.clamp(min=0.0, max=(self.rows - 1).to_double())
@@ -250,12 +266,13 @@ fn GainMap::apply(
     let fy = b - row.to_double()
     let top = row * cols
     let low = (row + 1).min(self.rows - 1) * cols
-    for x = self.area.left; x < right; x = x + self.area.col_pitch {
-      let x0 = ix[x]
+    let offset = (y - dst.y) * dst.width - dst.x
+    for x = left; x < right; x = x + self.area.col_pitch {
+      let x0 = ix[x - left]
       let x1 = (x0 + 1).min(cols - 1)
-      let f = fx[x]
+      let f = fx[x - left]
       let gain = self.interpolate(top, low, x0, x1, f, fy, channel)
-      let i = y * w + x
+      let i = offset + x
       values[i] = (values[i] * gain).min(1.0)
     }
   }

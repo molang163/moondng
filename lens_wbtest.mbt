@@ -70,6 +70,41 @@ test "GainMap in active coordinates uses centers, edge replication, pitch and pr
 }
 
 ///|
+test "gain map crops retain the full sensor grid and pitch" {
+  for pitch in [1, 2, 3, 100000] {
+    let raw = decode(
+      container_fixture(extra={
+        50714: (3, [0, 0]),
+        50717: (3, [1000]),
+        51009: (7, one_opcode(9, gain_grid(pitch~))),
+      }),
+    )
+    raw.samples.fill(150)
+    let plan = raw.lens.full
+    guard plan.linear is [Multiply(map)] else { fail("missing sensor map") }
+    let whole = raw.normalized(plan, 0)
+    for y in 0..<4 {
+      for x in 0..<5 {
+        let area = Rect::{
+          x,
+          y,
+          width: (5 - x).min(3),
+          height: (4 - y).min(3),
+        }
+        let window = raw.normalized(plan, 0, region=area)
+        for j in 0..<area.height {
+          for i in 0..<area.width {
+            let v = window[j * area.width + i]
+            assert_eq(v, whole[(j + y) * 5 + x + i])
+            assert_eq(v, 0.15 * map.factor(x + i, y + j, 5, 4, 0))
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
 test "linearization table expands stored codes before black subtraction, extends its final value" {
   for be in [true, false] {
     let raw = decode(
