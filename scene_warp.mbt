@@ -71,8 +71,8 @@ fn Warp::preview_grid(
 ///|
 // A reduced preview evaluates the distortion once per output site and
 // distinct lens curve. Full resolution still filters the demosaiced RAW.
-fn LinearSource::warp_preview(
-  self : LinearSource,
+fn RawImage::warp_preview(
+  self : RawImage,
   tile : SceneTile,
   layout : Layout,
   area : Rect,
@@ -83,7 +83,7 @@ fn LinearSource::warp_preview(
   let step = tile.step
   let cols = bin_spans(area.x, area.width, step, layout.step_x < 0)
   let rows = bin_spans(area.y, area.height, step, layout.step_y < 0)
-  let sensor = self.raw.meta.active
+  let sensor = self.meta.active
   let w = sensor.width
   let h = sensor.height
   let grid = warp.preview_grid(area, sensor, cols, rows, step)
@@ -105,9 +105,9 @@ fn LinearSource::warp_preview(
   }
   self.bin(src, sites.layout(1).unwrap(), sites, output, plan, before_warp=true)
   let after = plan.rgb[1:].to_owned()
-  let preview = self.raw.preview_gain()
+  let preview = self.preview_gain()
   let gains = output.gains
-  let transpose = self.raw.meta.orientation >= 5
+  let transpose = self.meta.orientation >= 5
   let bounds = grid.raster()
   let shared = warp.curves.all(k => k == warp.curves[0])
   let rgb = FixedArray::make(3, 0.0)

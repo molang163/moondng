@@ -45,21 +45,26 @@ fn RawImage::bin_preview(
   let bayer = m.bayer.is_bayer() && m.active.width >= 2 && m.active.height >= 2
   let rgb = m.bayer == NoCFA && m.color_planes == 3 && algorithm == Bilinear
   guard (bayer || rgb) &&
-    plan.stored.is_empty() &&
+    (
+      plan.stored.is_empty() ||
+      (bayer && m.sample_format == 1 && plan.stored is [Repair(_, _)])
+    ) &&
     !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) else {
     return false
   }
   if plan.rgb.is_empty() {
-    let source = LinearSource::new(
-      self,
-      if rgb {
-        output.gains
-      } else {
-        unity_rgb
-      },
-      lens,
-    )
-    source.bin(tile, layout, area, output, plan)
+    if rgb {
+      self.bin(
+        tile,
+        layout,
+        area,
+        output,
+        plan,
+        rgb=LinearSource::new(self, output.gains, lens),
+      )
+    } else {
+      self.bin(tile, layout, area, output, plan)
+    }
     return true
   }
   guard bayer &&
@@ -77,13 +82,12 @@ fn RawImage::bin_preview(
     }) else {
     return false
   }
-  let source = LinearSource::new(self, unity_rgb, lens)
   if warp.low == 1.0 && warp.high == 1.0 {
     // An identity warp is common. Keep the requested block boundaries
     // and any ensuing shading correction without resampling.
-    source.bin(tile, layout, area, output, plan, after=plan.rgb[1:].to_owned())
+    self.bin(tile, layout, area, output, plan, after=plan.rgb[1:].to_owned())
   } else {
-    source.warp_preview(tile, layout, area, output, plan, warp)
+    self.warp_preview(tile, layout, area, output, plan, warp)
   }
   true
 }
@@ -91,22 +95,23 @@ fn RawImage::bin_preview(
 ///|
 // The two greens in a Bayer cell are samples of the same camera channel.
 // Subtract each site's own black level and apply gain maps before merging.
-fn LinearSource::bin(
-  self : LinearSource,
+fn RawImage::bin(
+  self : RawImage,
   tile : SceneTile,
   layout : Layout,
   area : Rect,
   output : OutputTransform,
   plan : OpcodePlan,
+  rgb? : LinearSource,
   before_warp~ : Bool = false,
   after~ : Array[Correction] = [],
 ) -> Unit raise DngError {
-  let meta = self.raw.meta
+  let meta = self.meta
   let left = area.x
   let top = area.y
   // Warp in balanced sensor units. Restore preview gain and clip for
   // display only after the last post-warp correction.
-  let preview = if before_warp { 1.0 } else { self.raw.preview_gain() }
+  let preview = if before_warp { 1.0 } else { self.preview_gain() }
   let output = if before_warp {
     { ..output, clip_camera: false, }
   } else {
@@ -117,16 +122,19 @@ fn LinearSource::bin(
   let transpose = !before_warp && meta.orientation >= 5
   let sums = FixedArray::make(3, 0.0)
   let counts = FixedArray::make(3, 0)
-  let direct = self.cell_levels &&
-    self.ops.is_empty() &&
+  let direct = self.cell_levels() &&
+    plan.stored.is_empty() &&
+    plan.linear.is_empty() &&
     meta.samples_per_pixel == 1
   let pattern = meta.cfa_pattern
-  let scale = self.scales[0]
+  let scale = 1.0 / (meta.white_levels[0] - meta.black_max[0])
   // Evaluate gain maps one band at a time. This reuses the column
   // interpolation table across many rows without a full-size mosaic.
   // A very large step could cover the entire frame in a single block.
   // In that case retain the direct, constant-space site reader.
-  let bands = meta.bayer.is_bayer() && !self.ops.is_empty() && tile.step <= 64
+  let bands = meta.bayer.is_bayer() &&
+    (!plan.stored.is_empty() || !plan.linear.is_empty()) &&
+    tile.step <= 64
   let batch = (64 / tile.step).max(1)
   let mut values : FixedArray[Double] = []
   let mut first = 0
@@ -140,15 +148,15 @@ fn LinearSource::bin(
         width: area.width,
         height: ys.end.max(last.end) - first,
       }
-      values = self.raw.normalized(plan, 0, region~)
+      values = self.normalized(plan, 0, region~)
     }
     for i, xs in cols {
       let k = 3 *
         (if transpose { i * tile.width + j } else { j * tile.width + i })
-      if meta.bayer == NoCFA {
+      if rgb is Some(source) {
         for y in ys.start..<ys.end {
           for x in xs.start..<xs.end {
-            let RGB(r, g, b) = self.pixel(x, y)
+            let RGB(r, g, b) = source.pixel(x, y)
             let RGB(r, g, b) = output.camera_value(
               r / preview,
               g / preview,
@@ -170,7 +178,7 @@ fn LinearSource::bin(
         sums[c] = 0.0
         counts[c] = 0
       }
-      if direct && self.raw.data is U16(samples) {
+      if direct && self.data is U16(samples) {
         for y in ys.start..<ys.end {
           let pos = (y + meta.active.y) * meta.width + meta.active.x
           let row = (y & 1) * 2
@@ -199,7 +207,7 @@ fn LinearSource::bin(
         for y in ys.start..<ys.end {
           for x in xs.start..<xs.end {
             let c = pattern[(y & 1) * 2 + (x & 1)]
-            sums[c] += self.channel(x, y, 0)
+            sums[c] += self.bin_site(plan, x, y, scale)
             counts[c] += 1
           }
         }
@@ -218,7 +226,7 @@ fn LinearSource::bin(
             for
               x in (xs.start - dx).max(0)..<(xs.end + dx).min(meta.active.width) {
               if meta.bayer.channel(x, y) == c {
-                sums[c] += self.channel(x, y, 0)
+                sums[c] += self.bin_site(plan, x, y, scale)
                 counts[c] += 1
               }
             }
@@ -254,4 +262,32 @@ fn LinearSource::bin(
       tile.data[k + 2] = Float::from_double(b)
     }
   }
+}
+
+///|
+// Short outer blocks can need one extra row or column beyond the current
+// band. Use absolute stored coordinates for repairs, active coordinates
+// for the black pattern and any gain maps that follow linearization.
+fn RawImage::bin_site(
+  self : RawImage,
+  plan : OpcodePlan,
+  x : Int32,
+  y : Int32,
+  scale : Double,
+) -> Double raise DngError {
+  let m = self.meta
+  let a = m.active
+  let i = (y + a.y) * m.width + x + a.x
+  let stored = self.data[i * m.samples_per_pixel]
+  let code = if plan.stored is [Repair(bad, _)] &&
+    (match bad.marker {
+      Some(v) => stored == v.to_double()
+      None => bad.sites.contains(i)
+    }) {
+    self.repair(x + a.x, y + a.y, bad, 0)
+  } else {
+    stored
+  }
+  let v = normalize_site(self.linear_code(code), m.black_level(x, y, 0), scale)
+  correct_channel(plan.linear, x, y, a.width, a.height, 0, 1.0, v)
 }

@@ -165,3 +165,67 @@ test "each lens curve maps its own color at the center of the reduced block" {
     }
   }
 }
+
+///|
+test "preview repairs read same-phase neighbors across bands and the crop rim" {
+  let src = preview_fixture()
+  let active = Rect::{ x: 1, y: 1, width: 135, height: 129, }
+  let m = { ..src.meta, active, default_crop_size: [132.0, 126.0], }
+  let plan = { ..src.lens.full, sensor: active, }
+  let clean = {
+    ..src,
+    meta: m,
+    lens: { ..src.lens, full: plan, required: plan, },
+  }
+  // Constant within each phase, different across phases. A repair must
+  // restore the clean value exactly, before applying the varying gain.
+  let samples = make_samples(src.samples.length())
+  for i in 0..<samples.length() {
+    let code = (1000 + 500 * (i % m.width % 2) + 1200 * (i / m.width % 2)).to_uint16()
+    clean.samples[i] = code
+    samples[i] = code
+  }
+  let sites : Map[Int32, Unit] = Map([])
+  for
+    pos in [
+      (3, 4),
+      (67, 67),
+      (67, 69),
+      (68, 68),
+      (132, 128),
+      (133, 128),
+      (134, 128),
+      (133, 129),
+    ] {
+    let (x, y) = pos
+    let i = y * m.width + x
+    sites[i] = ()
+    samples[i] = 65535
+  }
+  for marker in [Some(65535U), None] {
+    let bad = BadPixels::{
+      marker,
+      sites,
+      point_count: sites.length(),
+      rect_count: 0,
+      required: true,
+    }
+    let fix = { ..plan, stored: [Repair(bad, plan.raw)], }
+    let raw = {
+      ..clean,
+      samples,
+      data: U16(samples),
+      lens: { ..clean.lens, full: fix, required: fix, },
+    }
+    for orientation in [1, 6] {
+      let meta = { ..m, orientation, }
+      for step in [2, 5, 65] {
+        let image = { ..raw, meta, }
+        let reference = { ..clean, meta, }
+        let expected = reference.scene(x=1, y=1, step~)
+        let tile = image.scene(x=1, y=1, step~)
+        assert_eq(tile.data, expected.data)
+      }
+    }
+  }
+}
