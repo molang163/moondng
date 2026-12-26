@@ -265,15 +265,43 @@ test "written pictures decode to what was encoded" {
 
 ///|
 test "a strip does not depend on the pixels around it" {
-  let whole = sample_picture(40, 48)
-  let writer = JpegWriter::new(40, 48, quality=90, subsampled=true, strip=16)
+  // Offset in both axes, with an incomplete last row and column of MCUs.
+  let whole = sample_picture(51, 43)
+  let stride = 37 * 3
   let part : Raster = {
-    width: 40,
-    height: 16,
+    width: 37,
+    height: 11,
     margin: 0,
-    data: FixedArray::makei(40 * 16 * 3, i => whole.data[16 * 40 * 3 + i]),
+    data: FixedArray::makei(stride * 11, i => {
+      whole.data[whole.index(5, 21 + i / stride) + i % stride]
+    }),
   }
-  assert_eq(writer.encode(whole, 1, y=16), writer.encode(part, 1))
+  for subsampled in [false, true] {
+    let writer = JpegWriter::new(37, 27, quality=90, subsampled~, strip=16)
+    assert_eq(writer.encode(whole, 1, x=5, y=21), writer.encode(part, 1))
+  }
+}
+
+///|
+test "a long AC code cannot discard pending bits or escape a marker" {
+  let bits = BitSink::new(64)
+  let separate = BitSink::new(64)
+  // Seven pending bits, sixteen prefix bits and ten amplitude bits exceed
+  // one word. Include positive and negative values, and a stuffed byte.
+  let code = ac_luma_codes[0xfa]
+  assert_eq(code & 31, 16)
+  for value in [1023, -1023] {
+    for out in [bits, separate] {
+      out.put(0x7f, 7)
+    }
+    bits.coefficient(code, value, 10)
+    separate.put(code >> 5, 16)
+    separate.put(if value > 0 { 1023 } else { 0 }, 10)
+  }
+  let body = separate.finish()
+  let strip = bits.finish(marker=0xd9)
+  assert_eq(strip[:body.length()].to_owned(), body)
+  assert_eq(strip[body.length():].to_owned(), b"\xff\xd9")
 }
 
 ///|
