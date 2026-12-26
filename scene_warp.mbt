@@ -153,6 +153,14 @@ fn RawImage::warp_preview(
   )
   let preview = self.preview_gain()
   let gains = output.gains
+  // With no further opcodes and unit preview gain, camera clipping
+  // and the warp clamp reduce to a single upper bound per channel.
+  let direct = after.is_empty() && preview == 1.0
+  let limits = if direct && output.clip_camera && gains.length() == 3 {
+    gains.map(g => g.min(1.0))
+  } else {
+    gains
+  }
   let transpose = self.meta.orientation >= 5
   let bounds = grid.raster()
   let shared = warp.curves.all(k => k == warp.curves[0])
@@ -190,33 +198,48 @@ fn RawImage::warp_preview(
       0.0
     }
     for i, xs in cols {
-      let u = xs.center()
+      let k = 3 *
+        (if transpose { i * tile.width + j } else { j * tile.width + i })
       if separable {
         for c in 0..<3 {
           let a = i * 3 + c
-          rgb[c] = cubic(
+          let value = cubic(
             lines[bases[0] + a],
             lines[bases[1] + a],
             lines[bases[2] + a],
             lines[bases[3] + a],
             ty,
-          ).clamp(min=0.0, max=gains[c])
+          ).clamp(min=0.0, max=limits[c])
+          if direct {
+            tile.data[k + c] = Float::from_double(value)
+          } else {
+            rgb[c] = value
+          }
         }
       } else {
         for c in 0..<(if shared { 1 } else { 3 }) {
-          let p = warp.position_at(u, v, c)
+          let p = warp.position_at(xs.center(), v, c)
           let q : WarpPoint = {
             u: bin_position(p.u, step, w) - grid.x.to_double(),
             v: bin_position(p.v, step, h) - grid.y.to_double(),
           }
           let filter = q.filter(bounds, 3, grid.height)
-          for k in c..<(if shared { 3 } else { c + 1 }) {
-            rgb[k] = filter
-              .plane(src.data, grid.width * 3, offset=k)
-              .clamp(min=0.0, max=gains[k])
+          for plane in c..<(if shared { 3 } else { c + 1 }) {
+            let value = filter
+              .plane(src.data, grid.width * 3, offset=plane)
+              .clamp(min=0.0, max=limits[plane])
+            if direct {
+              tile.data[k + plane] = Float::from_double(value)
+            } else {
+              rgb[plane] = value
+            }
           }
         }
       }
+      if direct {
+        continue
+      }
+      let u = xs.center()
       let RGB(r, g, b) = correct_rgb(
         after,
         (u + 0.5).to_int(),
@@ -234,8 +257,6 @@ fn RawImage::warp_preview(
         b / preview,
         0.0,
       )
-      let k = 3 *
-        (if transpose { i * tile.width + j } else { j * tile.width + i })
       tile.data[k] = Float::from_double(r)
       tile.data[k + 1] = Float::from_double(g)
       tile.data[k + 2] = Float::from_double(b)

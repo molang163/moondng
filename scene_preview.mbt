@@ -111,11 +111,6 @@ fn RawImage::bin(
   // Warp in balanced sensor units. Restore preview gain and clip for
   // display only after the last post-warp correction.
   let preview = if before_warp { 1.0 } else { self.preview_gain() }
-  let output = if before_warp {
-    { ..output, clip_camera: false, }
-  } else {
-    output
-  }
   let cols = bin_spans(left, area.width, tile.step, layout.step_x < 0)
   let rows = bin_spans(top, area.height, tile.step, layout.step_y < 0)
   let transpose = !before_warp && meta.orientation >= 5
@@ -228,12 +223,11 @@ fn RawImage::bin(
           b,
         )
       }
-      let RGB(r, g, b) = output.camera_value(
-        r / preview,
-        g / preview,
-        b / preview,
-        0.0,
-      )
+      let RGB(r, g, b) = if before_warp {
+        RGB(r, g, b)
+      } else {
+        output.camera_value(r / preview, g / preview, b / preview, 0.0)
+      }
       tile.data[k] = Float::from_double(r)
       tile.data[k + 1] = Float::from_double(g)
       tile.data[k + 2] = Float::from_double(b)

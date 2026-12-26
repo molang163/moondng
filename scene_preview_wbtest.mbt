@@ -156,6 +156,45 @@ test "separable preview matches the per-plane filter at reversed and short edges
 }
 
 ///|
+test "warp clipping follows interpolation and precedes RawToPreviewGain" {
+  let src = preview_fixture()
+  let base = preview_warp(src, [0.998])
+  guard base.lens.full.rgb is [Deform(w, bounds)] else {
+    fail("missing test warp")
+  }
+  for i in 0..<src.samples.length() {
+    src.samples[i] = if i % 9 == 0 { 100 } else { 16383 }
+  }
+  let identity = Vignette::{ center: w.center, k: [0.0, 0.0, 0.0, 0.0, 0.0], }
+  for
+    curve in [
+      [0.998, 0.0, 0.0, 0.0, 0.0, 0.0],
+      [0.97, 0.07, -0.01, 0.0, 0.0, 0.0],
+    ] {
+    let warp = Deform({ ..w, curves: [FixedArray::from_array(curve)], }, bounds)
+    let plan = { ..src.lens.full, rgb: [warp], }
+    let direct = { ..src, lens: { ..src.lens, full: plan, }, }
+    let after = { ..plan, rgb: [warp, Radial(identity)], }
+    let slow = { ..src, lens: { ..src.lens, full: after, }, }
+    let tile = direct.scene(step=3)
+    assert_eq(tile.data, slow.scene(step=3).data)
+    let twice = {
+      ..direct,
+      profiles: direct.profiles.map(p => { ..p, preview_gain: 2.0, }),
+    }
+    let half = twice.scene(step=3)
+    let mut clipped = false
+    for i, v in half.data {
+      if v > 0.5F {
+        clipped = true
+      }
+      assert_eq(tile.data[i], (2.0F * v).min(1.0F))
+    }
+    assert_true(clipped)
+  }
+}
+
+///|
 test "each lens curve maps its own color at the center of the reduced block" {
   let src = preview_fixture()
   let curves = [0.88, 1.0, 1.07]
