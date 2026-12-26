@@ -61,6 +61,10 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 **0.4.0** 对压缩值 34892 和 52546 也要求 TIFF `Predictor=1`。已能解码 **0.3.0** 无法打开的 [#1033](../tools/samples.tsv#L62) 和 [#1023](../tools/samples.tsv#L66)。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍明确拒绝。
 
+**After 0.4.0** the reader handles the [Blackmagic extension](verification.md#blackmagic-12-位有损-jpeg) for tiled 12-bit CFA images. Each SOF1 row stores two CFA rows in order. `check` reports a `Compression` issue on these files.
+
+**0.4.0 之后**增加了对 [Blackmagic 分块 12 位 CFA](verification.md#blackmagic-12-位有损-jpeg) 的兼容。SOF1 的一行依次存放两行 CFA 数据，`check` 会指出 `Compression` 不符合规范。
+
 [Numeric storage](../numeric.mbt) · [Deflate](../deflate.mbt) · [BigTIFF](../random_access.mbt) · [Independent results / 独立对照](verification.md#浮点与分块存储)
 
 `DNGVersion` must reach 1.4 for floating samples, Deflate and lossy JPEG, or 1.7 for JPEG XL. For non-default sub-tiles or interleaved fields the tag descriptions explicitly require a minimum `DNGBackwardVersion`. We enforce those requirements. For the compression methods we tolerate a lower backward-version declaration on otherwise readable camera files, following the distinction between the writer recommendations in Appendix A and the required tag rules.

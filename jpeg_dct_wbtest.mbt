@@ -50,6 +50,101 @@ fn dct_read(
 }
 
 ///|
+test "12-bit CFA SOF1 tiles pack consecutive row pairs and assemble out of order" {
+  // A 16-bit DQT with a DC step of 256. DC differences of 8, -8
+  // in the first tile and 0, -8 in the second.
+  let q = b"\x10\x01\x00" + Bytes::makei(126, i => (i % 2).to_byte())
+  let head = dct_header(
+    16,
+    8,
+    marker=0xc1,
+    bits=12,
+    channels=b"\x01\x11\x00",
+    q~,
+  )
+  let left = head + dct_scan(b"\xa1\x3b", selectors=b"\x01\x00") + b"\xff\xd9"
+  let right = head + dct_scan(b"\x27\x7f", selectors=b"\x01\x00") + b"\xff\xd9"
+  let tiff = container_fixture(omit=[273, 278, 279, 50829], extra={
+    256: (4, [13]),
+    257: (4, [11]),
+    258: (3, [12]),
+    259: (3, [7]),
+    322: (4, [8]),
+    323: (4, [16]),
+    324: (4, [1024 + right.length(), 1024]),
+    325: (4, [left.length(), right.length()]),
+  })
+  let data = tiff + Bytes::make(1024 - tiff.length(), 0) + right + left
+  let image = decode_header(data)
+  let worker = decode_header(data)
+  assert_true(image.meta.first_sof3 is None)
+  assert_true(
+    image.meta.compatibility.issues.any(i => i.field == "Compression"),
+  )
+  image.put_block(1, worker.decode_block(1, right))
+  image.put_block(0, worker.decode_block(0, left))
+  assert_eq(image.to_le_bytes(), decode(data).to_le_bytes())
+  for y in 0..<11 {
+    for x in 0..<13 {
+      let expected = (if x < 8 { 2304 } else { 2048 }) - y % 2 * 256
+      assert_eq(image.samples[y * 13 + x].to_int(), expected)
+    }
+  }
+}
+
+///|
+test "12-bit SOF1 AC precision and rejection of mismatched CFA geometry and frames" {
+  let channels = b"\x01\x11\x00"
+  let head = dct_header(16, 8, marker=0xc1, bits=12, channels~, ac=14)
+  let scan = dct_scan(b"\x50\x00\x0f", selectors=b"\x01\x00") + b"\xff\xd9"
+  let stream = head + scan
+  let pixels = decode_dct(
+    stream,
+    0,
+    stream.length(),
+    8,
+    16,
+    planes=1,
+    cfa_dct=true,
+  )
+  // Horizontal AC +8192 in the first 8x8 unit. libjpeg-turbo integer IDCT.
+  let even = [3468, 3252, 2853, 2331, 1766, 1243, 844, 628]
+  for i in 0..<pixels.length() {
+    assert_eq(pixels[i].to_int(), if i % 16 < 8 { even[i % 8] } else { 2048 })
+  }
+  for
+    bad in [
+      dct_header(8, 16, marker=0xc1, bits=12, channels~) + scan,
+      dct_header(16, 8, marker=0xc2, bits=12, channels~) + scan,
+      dct_header(16, 8, marker=0xc1, channels~) + scan,
+      dct_header(16, 8, marker=0xc1, bits=12, channels~, ac=15) + scan,
+      dct_header(
+        16,
+        8,
+        marker=0xc1,
+        bits=12,
+        channels~,
+        q=b"\x10" + Bytes::make(127, 1),
+      ) +
+      scan,
+      head + dct_scan(b"\x50", selectors=b"\x01\x00") + b"\xff\xd9",
+    ] {
+    assert_true(
+      (Ok(decode_dct(bad, 0, bad.length(), 8, 16, planes=1, cfa_dct=true)) catch {
+        e => Err(e)
+      })
+      is Err(_),
+    )
+  }
+  assert_true(
+    (Ok(decode_dct(stream, 0, stream.length(), 16, 8, planes=1)) catch {
+      e => Err(e)
+    })
+    is Err(_),
+  )
+}
+
+///|
 test "sequential JPEG DC prediction, signed differences, RGB and full-range YCbCr" {
   let head = dct_header(8, 8)
   let adobe = jpeg_part(0xee, b"Adobe\x00\x64\x00\x00\x00\x00\x00")
@@ -346,5 +441,69 @@ test "DNL defines or revises LinearRaw height only at the end of scan one" {
       dct_header(8, 0) + gray + jpeg_part(0xdc, b"\x00\x00"),
     ] {
     assert_true((Ok(dct_read(bad)) catch { e => Err(e) }) is Err(Invalid(_)))
+  }
+}
+
+///|
+test "both IDCT passes round exactly as the expanded fixed point matrix" {
+  for scale in [2048.0, 4096.0, 131072.0, 262144.0] {
+    for k in [-249000000, -16385, -2, -1, 0, 1, 2, 16384, 249000000] {
+      for delta in [-1.0, 0.0, 1.0] {
+        let x = (k.to_double() + 0.5) * scale + delta
+        assert_eq(
+          idct_descale(x + 0.25, 1.0 / scale),
+          (x / scale + 0.5).floor(),
+        )
+      }
+    }
+  }
+  // Top four rows of the 13-bit transform. Rows 7..4 are their
+  // reflections with odd frequencies negated.
+  let matrix = [
+    [8192, 11363, 10703, 9633, 8192, 6437, 4433, 2260],
+    [8192, 9633, 4433, -2259, -8192, -11362, -10704, -6436],
+    [8192, 6437, -4433, -11362, -8192, 2261, 10704, 9633],
+    [8192, 2260, -10703, -6436, 8192, 9633, -4433, -11363],
+  ]
+  let block = FixedArray::make(64, 0.0)
+  let tmp = FixedArray::make(64, 0.0)
+  for wide in [false, true] {
+    let (limit, q, first_scale, final_scale) = if wide {
+      (16384, 65535, 4096.0, 131072.0)
+    } else {
+      (32768, 255, 2048.0, 262144.0)
+    }
+    for variant in 0..<14 {
+      for i in 0..<64 {
+        let k = i / 8
+        let sign = if matrix[i % 4][k] < 0 { -1 } else { 1 }
+        let v = match variant {
+          0 => if k == 0 { i * 8 - 28 } else { 0 }
+          1 => sign * (limit - 1) * q
+          2 => -sign * (limit - 1) * q
+          3 => -limit * q
+          4 => (i * 17749 + 19) % 32768 - 16384
+          5 => (i * 16791 + 7) % 2048 - 1024
+          _ => if k == variant - 6 { (i % 8 - 4) * 1021 } else { 0 }
+        }
+        block[i] = v.to_double()
+      }
+      for last in [false, true] {
+        let (input, output) = if last { (tmp, block) } else { (block, tmp) }
+        let scale = if last { final_scale } else { first_scale }
+        idct_pass(input, output, last, wide~)
+        for x in 0..<8 {
+          for y in 0..<8 {
+            let row = matrix[y.min(7 - y)]
+            let mut sum = 0.0
+            for k in 0..<8 {
+              let c = if y >= 4 && k % 2 == 1 { -row[k] } else { row[k] }
+              sum += input[k * 8 + x] * c.to_double()
+            }
+            assert_eq(output[x * 8 + y], (sum / scale + 0.5).floor())
+          }
+        }
+      }
+    }
   }
 }

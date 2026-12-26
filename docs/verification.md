@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-[复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
+[快速和全量回归](../tools/README.md#quick-and-full-regression) · [复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
 
 2026-12-22 至 26 日（UTC），在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
 
@@ -100,6 +100,17 @@ SOF3 先按块读取 Huffman 差值，再用本分量已还原的邻居预测。
 
 [合成测试](../jpeg_wbtest.mbt)还覆盖其余预测器、重启、点变换和分量排列。未压缩多块、部分特殊位深及镜像方向也主要靠合成测试。没有把这些组合算作已验证的真机型号。
 
+### Blackmagic 12 位有损 JPEG
+
+当前源码可以读取 [#7317](../tools/samples.tsv#L13) 和 [#4439、#4440](../tools/regression_samples.tsv#L142)。它们都在压缩值 7 下使用单分量 SOF1，把相邻两行 CFA 首尾相接，JPEG 的宽度因此翻倍、高度减半。`info` 可以读取，`check` 会指出 `Compression` 不合规。0.4.0 拒绝这三份文件。Adobe DNG SDK 1.7.1 的 `dng_validate` 也无法解码，所以这组三张没有 Adobe 成片对照。
+
+| 原片 | CFA 宽 × 高 | 每块 JPEG 宽 × 高 | 块数 | 核对的码值 |
+| --- | --- | --- | ---: | ---: |
+| #7317 | 1952 × 1104 | 1952 × 552 | 2 | 2,155,008 |
+| #4439、#4440 | 各 4128 × 2176 | 2064 × 1088 | 各 4 | 17,965,056 |
+
+[原值对照](../tools/README.md#compare-stored-samples-and-lossy-jpeg-codes)逐块用 libjpeg-turbo 的整数逆变换解码，按 TIFF 存放顺序还原 CFA。三张合计 **20,120,064 个值**与 `raw` 逐一相同。`raw --linearized` 也与各自的 4096 项查表结果逐一相同。LibRaw 0.22.3 使用浮点逆变换，关闭查表后会保留少数超过 4095 的值，限到 12 位范围后最大相差 1 级。以上比较的是有损解码后的码值。
+
 ### 三通道 LinearRaw
 
 7 张共 **348,146,304 个码值**。LibRaw 可能用四个字存一个 RGB 像素。比对程序按行距读取 `color3_image` 或 `color4_image` 的前三个通道。以下数据来自真实的 RAW 主图。LinearRaw 可能已在机内合成或去马赛克，无法从中找回合成前的单帧 Bayer。
@@ -181,7 +192,7 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 
 从源码构建后，可按[操作示例](metadata.md)检查自己的原片，或[重跑对照](../tools/README.md#metadata-and-recovery)。只读取已核对来源和 SHA-256 的 CC0 样片。以下分开记录原生标签、改写副本和合成输入。
 
-**实拍文件。** [91 份公开 DNG](../tools/verify_metadata.py) 共 8,695 个标签。逐目录与 tifffile 比对编号、类型和数量，再抽取 1,063 项共 3,596,352 字节，与文件中对应字节比对，均一致。90 份通过拍摄信息核对。#7317 能列出目录，`info` 因主图为 SOF1 的 CFA 按预期报错。文件中有 79 个 Exif 目录、34 个 GPS 目录和 6 个互操作目录。32 个 XMP 标签中一个为空，另有 41 个 MakerNote 和 35 个 DNGPrivateData。只验证厂商数据的存放位置和原文。
+**实拍文件。** [91 份公开 DNG](../tools/verify_metadata.py) 共 8,695 个标签。逐目录与 tifffile 比对编号、类型和数量，再抽取 1,063 项共 3,596,352 字节，与文件中对应字节比对，均一致。0.4.0 有 90 份通过拍摄信息核对。当时 #7317 能列出目录，`info` 因主图为 SOF1 的 CFA 按预期报错。当前源码另核对了 #7317 的 36 个标签和拍摄信息，报告 1 项压缩问题。文件中有 79 个 Exif 目录、34 个 GPS 目录和 6 个互操作目录。32 个 XMP 标签中一个为空，另有 41 个 MakerNote 和 35 个 DNGPrivateData。只验证厂商数据的存放位置和原文。
 
 - 真实兼容问题包括 #4354 的 Exif 目录同时被 NextIFD 和 34665 引用，现按显式引用只列一次。仍拒绝真正的目录循环。#4354 的 1/24 秒、#7853 的约 ƒ/5.58 来自 APEX 后备字段。#5140 的 GPS 状态为 V，保留原文，省略定位结果。镜头光圈的 0/0 用未知值表示。
 - 18 份含图像摘要，其中 3 份为 50972，15 份为 51111。用 tifffile、imagecodecs、NumPy 和 hashlib 独立计算，全部与标签和 `verify` 一致。翻转各自副本的摘要位，18 份均返回不匹配。缺少摘要也不会被算成通过。
@@ -198,7 +209,7 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 
 **2026-12-23 UTC 实测。** [复现命令](../tools/README.md#auxiliary-images) · [选图和导出](auxiliary-images.md) · [独立对照程序](../tools/verify_auxiliary_photos.py)
 
-查了 91 份公开文件，包含同一场景的多种存法。90 份读取了主图信息，#7317 把 SOF1 用于要求无损的 CFA 主图，读取主图时仍报错。参考端用 tifffile 遍历目录，根据用途和偏移逐张匹配，再用 Pillow、imagecodecs 或 NumPy 取值。共核对 **118 张附图的 2,115,697,320 个通道值**，不计显影过程中的重复比较。
+查了 91 份公开文件，包含同一场景的多种存法。90 份读取了主图信息，#7317 把 SOF1 用于要求无损的 CFA 主图，当时读取主图会报错。当前源码已确认这份文件的附图清单为空。参考端用 tifffile 遍历目录，根据用途和偏移逐张匹配，再用 Pillow、imagecodecs 或 NumPy 取值。共核对 **118 张附图的 2,115,697,320 个通道值**，不计显影过程中的重复比较。
 
 | 内容 | 张数 | 解码值个数 | 与参考端不同的值 | 最大绝对差 |
 | --- | ---: | ---: | ---: | ---: |
@@ -261,7 +272,7 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 - **原值。** [LibRaw 对照程序](../tools/libraw_float.cpp)关闭浮点转整数，按 `raw_pitch` 读取 `rawdata.float_image`。另一条路径用 tifffile 和 imagecodecs，FP24 预测块逐块解压、还原字节平面并去掉填充。两种参考都与 moondng 输出的 **140,304,000 个 FP32 位模式逐一相同**。这里没有扣黑、裁剪或套曲线。Ubuntu 的 LibRaw 0.21.2 和 0.21.5 软件包实测可读三份未压缩图，三份 Deflate 都报错。CI 使用显式启用 zlib 的 LibRaw 0.22.3。
 - **字节序。** DNG 第 20 页对非 8、16、32 位的打包顺序有通用说明。FP24 无预测时，Adobe 读取器、HDRMerge 实拍、LibRaw 与 tifffile 都按 TIFF 字节序解释。这里对未压缩和预测器 1 的 FP24 采用同一处理。浮点差分则先按整行还原连续字节差分，再按最高有效字节平面在前重组。无符号 24 位整数始终高位在前。大小端均有独立重封测试。
 - **显影。** 从 Python 解出的浮点阵列独立计算 5796 × 3870 裁剪内每个像素。黑白电平校正、双线性去马赛克、白平衡、线性 sRGB、手动 Malvar 调色及默认 PNG 六种输出与未取整理想值的绝对差均不超过半个输出码值（按六位小数报告）。#884 另外核对了方向 6。Native、Wasm、Wasm-GC、JS 对六份文件的 RAW 和 RGB8 逐字节相同。Chrome 159 离线打开 #884 后下载的 RAW 和 PNG 与 Native 相同，抽查 2400 个预览像素与 PNG 的屏幕转换结果相同。窄屏用 390 × 844 触控视口模拟。
-- **布局。** 用 #2649 和 #1031 的 Bayer 和 RGB 裁片[重新编码 76 组](../tools/verify_layouts.py)，逐值检查 17–32 位整数、三种浮点、七种预测器、交错与分平面、子块边缘和全图交错。单平面有损 JPEG 与 `jpeg8_decode` 最大差为 0。十组代表布局另在四个后端核对原值、默认图和调色输出。17 位 CFA 与大端 32 位分平面 RGB 各自带一张 65,539 项的表。旧版把表中每项的 16 位宽度当成了索引宽度，拒绝超过 65,536 项的表。现在按需读取，查表前后都逐值核对，包括超出表尾的码值。
+- **布局。** 用 #2649 和 #1031 的 Bayer 和 RGB 裁片[重新编码 94 组](../tools/verify_layouts.py)，逐值检查 8–32 位整数、三种浮点、七种预测器、交错与分平面、子块边缘和全图交错。8–16 位的 RGB 组使用大端 BigTIFF。单平面有损 JPEG 与 `jpeg8_decode` 最大差为 0。十组代表布局另在四个后端核对原值、默认图和调色输出。17 位 CFA 与大端 32 位分平面 RGB 各自带一张 65,539 项的表。旧版把表中每项的 16 位宽度当成了索引宽度，拒绝超过 65,536 项的表。现在按需读取，查表前后都逐值核对，包括超出表尾的码值。
 - **偏移。** 用 LG #3864 的目录和真实像素[重封稀疏 BigTIFF](../tools/verify_bigtiff.py)。逻辑长度 8,605,980,672 字节，原始目录位于 4,294,967,312，像素从 8,590,000,128 开始。Native、Wasm 命令行的 RAW 和 PPM 都与小文件完全相同，12 种坏输入均拒绝。回归用例还原了一次实测缺陷，搬移条带后再看扇区对齐或文件尾会误判，修复后改用原地址、原文件长度和原始标签占用区间，在 4 GiB 两侧检查了正确和错误填充。这项验证仍有 512 MiB 累计读取上限。
 - **重封时新增的预览。** LG 原片没有预览，测试重封时在首目录加了占位预览。`info` 开始列出附图后，旧测试把这项差别误判为主图元数据变化。现在分别检查两种情况。占位预览缺少尺寸，不能自动选中或导出，主图原值仍然完整。补齐目录并写入 4 × 2 合成灰度图后，核对预览的目录、默认选择和全部 8 个样本，再逐项比对主图元数据和输出。
 - **半精度 JPEG XL。** [16 例对照](../tools/verify_jxl_half.py)包括 63,488 种有限 binary16 位模式，以及将同组 HDRMerge 原片裁切后重封的 24,576 个值，与 `djxl` 的 FP32 输出逐位相同。强制 Gabor、EPF 或两者一起开启时最大绝对差低于 0.000000001。两组有损 VarDCT 的最大 `|差值| / (1 + |参考|)` 低于 0.000003。三组带标定数据的图另做四端对比。它们不能充当相机直接拍出的半精度 JPEG XL 文件。部分组合[仍未支持](jpeg-xl-limits.md)。
@@ -313,7 +324,7 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 
 **从灰阶实测曲线。** [测试程序](../tools/verify_profile_math.py)在 2,049 级灰阶上另加七组彩色输入。关闭默认黑位渲染，嵌入恒等色调曲线。用零档作对照，分别改变文件的 `BaselineExposure` 和配置的 `BaselineExposureOffset`。六组负合计曝光在 Adobe 输出中拟合的转折点均为 0.2500，归一化均方根误差为 0.00000572 至 0.00000595。灰阶线性段按 2 的曝光次方缩放，向上用二次曲线回到白点。彩色输入映射两端，保持中间通道相对位置。各组 CLI 的 RGB16 与 NumPy 计算相差不超过半个码值。这是[显影选择](camera-profiles.md#negative-camera-exposure--负基准曝光)，DNG 规范未指定这条曲线。
 
-**实拍比较方法。** [复现命令](../tools/README.md#optional-adobe-comparison)使用 85 份 CC0 相机文件，排除按预期拒绝的 #7317 后有 84 份可比较。基线另拒绝 #1110。Adobe 命令使用 `-ignoreEnhanced -16 -tif`。在临时副本的 IFD0 中将 `DefaultBlackRender` 设为 1，原片缺少相机曲线时才补一条恒等曲线，以减少两边默认风格的影响。moondng 使用 `develop --bits 16 --look on`，有曲线的文件可直接用原片。尤其是 #5140，给文件尾部附加数据会破坏最后一个短条带依赖的文件边界。主图解码器仍严格校验该边界。
+**实拍比较方法。** [复现命令](../tools/README.md#optional-adobe-comparison)使用 85 份 CC0 相机文件，排除 Adobe 无法解码的 #7317 后有 84 份可比较。基线另拒绝 #1110。Adobe 命令使用 `-ignoreEnhanced -16 -tif`。在临时副本的 IFD0 中将 `DefaultBlackRender` 设为 1，原片缺少相机曲线时才补一条恒等曲线，以减少两边默认风格的影响。moondng 使用 `develop --bits 16 --look on`，有曲线的文件可直接用原片。尤其是 #5140，给文件尾部附加数据会破坏最后一个短条带依赖的文件边界。主图解码器仍严格校验该边界。
 
 按显示方向将成片分成 16 × 16 的完整方块，每通道先求块平均值，以 255 为满量程，取三个通道绝对差的最大值。这样能减小去马赛克差异的影响，不能用来评价边缘锐度。表内差值保留两位小数，计数使用脚本输出的四位小数。
 

@@ -41,6 +41,7 @@ fn preview_color_fixture(
     jpeg_tables: None,
     chroma: None,
     baseline_preview: !markers.is_empty(),
+    cfa_dct: false,
     tiled: false,
     width: 8,
     height: 8,

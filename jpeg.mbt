@@ -306,9 +306,10 @@ fn JpegReader::huffman(
         let size = symbol.to_int() & 15
         // A DHT may precede the frame. Only progressive scans allow
         // zero sizes 0x10..0xe0 (EOB runs), checked once SOF is known.
-        guard size <= (if sof3 { 10 } else { 11 }) &&
+        guard size <=
+          (if sof3 { 10 } else if self.precision == 12 { 14 } else { 11 }) &&
           (!sof3 || size > 0 || symbol == 0 || symbol == 0xf0) else {
-          raise Invalid("invalid 8-bit JPEG AC run or size")
+          raise Invalid("invalid JPEG AC run or size")
         }
       } else if symbol.to_int() > 16 {
         raise Invalid("invalid JPEG DC difference category")
@@ -330,6 +331,13 @@ fn JpegReader::huffman(
           prefix[i] = entry
         }
       }
+    }
+    // Shared TIFF tables outlive the input file in a RawImage. Keep
+    // only these symbols, not a view pinning the entire file in a worker.
+    let symbols = if self.samples == 0 {
+      symbols.to_owned()[:]
+    } else {
+      symbols
     }
     tables[id] = Some({ prefix, limit, base, symbols, })
     start += count

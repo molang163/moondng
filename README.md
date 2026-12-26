@@ -182,7 +182,7 @@ The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photog
 
 ## Verification
 
-[90 of 91 distinct CC0 files](docs/cameras.md) produced a full-size image, covering 25 brands and 69 model names. This includes converted files. Blackmagic #7317 stores DCT data where a 12-bit CFA image requires lossless Huffman JPEG. Both `info` and `develop` reject it.
+Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](docs/verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
 
 | What was compared | Result |
 | --- | --- |
