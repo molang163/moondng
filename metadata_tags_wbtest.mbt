@@ -55,6 +55,69 @@ test "list and extract Exif, interoperability and explicitly typed private IFD t
 }
 
 ///|
+test "repeated ExifVersion uses the last entry as on ASUS #2915" {
+  let a = exif_fixture().to_array()
+  for i, at in [702, 714] {
+    store_tiff_uint(a, at, 36864, 2, false)
+    store_tiff_uint(a, at + 2, 7, 2, false)
+    store_tiff_uint(a, at + 4, 4, 4, false)
+    store_tiff_uint(a, at + 8, 0x30323330 + i, 4, false)
+  }
+  let data = Bytes::from_array(a)
+  assert_eq(tag_bytes(data, "exif", 36864), b"0231")
+  assert_eq(list_tags(data).filter(t => t.tag == 36864).length(), 1)
+  let m = decode(data).meta
+  assert_true(m.compatibility.issues.any(i => i.field == "exif.36864"))
+}
+
+///|
+test "IFD0 and RAW use the last entry and still validate its value" {
+  for be in [false, true] {
+    let data = container_fixture(be~, root_extra={ 65001: (3, [3]) }, extra={
+      65002: (3, [16]),
+    })
+    let (root, raw, _) = raw_ifds(data)
+    let a = data.to_array()
+    store_tiff_uint(a, root.entries[65001], 274, 2, !be)
+    store_tiff_uint(a, raw.entries[258] + 8, 8, 2, !be)
+    store_tiff_uint(a, raw.entries[65002], 258, 2, !be)
+    let m = inspect_dng(Bytes::from_array(a))
+    assert_eq((m.orientation, m.bits), (3, 16))
+    assert_true(m.compatibility.issues.any(i => i.field == "ifd0.274"))
+    assert_true(m.compatibility.issues.any(i => i.field == "raw.258"))
+    store_tiff_uint(a, raw.entries[65002] + 2, 7, 2, !be)
+    assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+  }
+}
+
+///|
+async test "superseded tag payloads cannot double as BigTIFF pixels" {
+  for be in [false, true] {
+    let a = big_tiff_fixture(be~).to_array()
+    store_tiff_uint(a, 124, 65000, 2, !be)
+    store_tiff_uint(a, 126, 7, 2, !be)
+    store_tiff_uint(a, 128, 12, 8, !be)
+    for offset in [464, 488] {
+      store_tiff_uint(a, 136, offset, 8, !be)
+      let data = Bytes::from_array(a)
+      async fn read(pos : Int64, n : Int32) -> Bytes {
+        @async.pause()
+        data[pos.to_int():pos.to_int() + n].to_owned()
+      }
+      if offset == 464 {
+        let m = inspect_dng_at(500L, read)
+        assert_true(m.compatibility.issues.any(i => i.field == "ifd0.65000"))
+        assert_eq(inspect_dng(data).width, 2)
+      } else {
+        let result = Ok(inspect_dng_at(500L, read)) catch { e => Err(e) }
+        assert_true(result is Err(DngError::Invalid(_)))
+        assert_true(container_error(data) is Invalid(_))
+      }
+    }
+  }
+}
+
+///|
 test "nested metadata cannot form cycles, escape the input or alias the sensor" {
   for
     data in [

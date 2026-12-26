@@ -175,7 +175,8 @@ async fn BigSource::directory(
     image_role(dir.scalar(254, default=0)) is Some(_)
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
-  for tag, at in dir.entries {
+  for at in dir.all_slots() {
+    let tag = file.short(at)
     let width = tiff_type_size(file.short(at + 2), big)
     let count = dir.entry_count(at)
     if width == 0 || count <= (inline / width).to_uint64() {
@@ -206,6 +207,9 @@ async fn BigSource::directory(
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
+    if dir.entries[tag] != at {
+      continue
+    }
     let address = if (big && directory_pointer(tag, file.short(at + 2))) ||
       ((metadata || root) && capture_field(tag)) ||
       (
@@ -561,7 +565,8 @@ async fn BigSource::parse_image(
   } else {
     None
   }
-  let capture = index.capture(compact=true, owner?)
+  let issues = []
+  let capture = index.capture(issues, compact=true, owner?)
   let parsed = parse_ifds(
     root,
     image,
@@ -571,6 +576,7 @@ async fn BigSource::parse_image(
     source_offsets~,
     capture~,
   )
+  parsed.meta.compatibility.issues.append(issues)
   { root, raw: image, other, extra, reserved: [], main: parsed, }
 }
 

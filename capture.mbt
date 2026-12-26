@@ -234,10 +234,19 @@ fn TagIndex::packets(
 ///|
 fn TagIndex::capture(
   self : TagIndex,
+  issues : Array[CompatibilityIssue],
   compact~ : Bool = false,
   owner? : String,
 ) -> CaptureInfo raise DngError {
   let root = self.root
+  for name, dir in self.dirs {
+    for at in dir.shadowed {
+      issues.push({
+        field: "\{name}.\{dir.file.short(at)}",
+        message: "duplicate tag, using the last entry",
+      })
+    }
+  }
   fn source(tag : Int32) -> Ifd {
     if self.dirs.get("exif") is Some(dir) && dir.nonempty(tag) {
       dir

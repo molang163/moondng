@@ -76,6 +76,8 @@ priv struct Ifd {
   position : Int64
   end : Int32
   entries : Map[Int32, Int32]
+  // Readers use the last entry. All payloads still occupy file space.
+  shadowed : Array[Int32]
   next : Int32
 }
 
@@ -106,10 +108,13 @@ fn Tiff::directory(
     raise Invalid("truncated TIFF directory")
   }
   let entries = Map([])
+  let shadowed = []
   for i in 0..<n {
     let at = first + stride * i
     let tag = self.short(at)
-    guard !entries.contains(tag) else { raise Invalid("duplicate tag \{tag}") }
+    if entries.get(tag) is Some(previous) {
+      shadowed.push(previous)
+    }
     entries[tag] = at
   }
   let link = first + stride * n
@@ -121,8 +126,14 @@ fn Tiff::directory(
     position: offset.to_int64(),
     end: link + tail,
     entries,
+    shadowed,
     next: self.index(link, big),
   }
+}
+
+///|
+fn Ifd::all_slots(self : Ifd) -> Iter[Int32] {
+  self.entries.values().concat(self.shadowed.iter())
 }
 
 ///|
@@ -300,7 +311,7 @@ fn Ifd::text(
 fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
   ranges.push((self.offset, self.end))
   let inline = if self.big { 8 } else { 4 }
-  for _, at in self.entries {
+  for at in self.all_slots() {
     let kind = self.file.short(at + 2)
     if self.payload(at, kind) is Some((_, start, bytes)) && bytes > inline {
       ranges.push((start, start + bytes))

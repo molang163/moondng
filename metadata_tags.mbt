@@ -157,7 +157,8 @@ fn TagIndex::open(
       raise Invalid("metadata IFD outside file")
     }
     let dir = root.file.directory(pos.to_int(), root.big)
-    for tag, at in dir.entries {
+    for at in dir.all_slots() {
+      let tag = dir.file.short(at)
       let kind = dir.file.short(at + 2)
       if tiff_type_size(kind, dir.big) > 0 &&
         dir.entry_count(at) > 0 &&

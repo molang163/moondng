@@ -494,14 +494,16 @@ fn TagIndex::parse_image(
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let extra = root.extra_profiles(reserved)
+  let issues = []
   let main = parse_ifds(
     root,
     raw,
     reserved,
     extra~,
     other~,
-    capture=index.capture(),
+    capture=index.capture(issues),
   )
+  main.meta.compatibility.issues.append(issues)
   { root, raw, reserved, extra, other, main, }
 }
 
