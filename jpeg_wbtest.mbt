@@ -435,12 +435,11 @@ test "reject invalid SOF3 fields, missing tables, unsupported JPEG modes and mal
       jpeg_scan(predictor=0),
       jpeg_scan(predictor=8),
       jpeg_scan(point=8),
-      jpeg_scan(point=16),
+      jpeg_scan(point=0x28),
       jpeg_scan(selectors=b"\x01\x00"),
       jpeg_scan(selectors=b"\x00\x01"),
       jpeg_scan(selectors=b"\x00\x10"),
       jpeg_scan(selectors=b"\x00\xff"),
-      jpeg_part(0xda, b"\x01\x00\x00\x01\x01\x00"),
     ] {
     assert_true(jpeg_error(frame + dht + bad + b"\x7f") is Invalid(_))
   }
@@ -457,6 +456,30 @@ test "reject invalid SOF3 fields, missing tables, unsupported JPEG modes and mal
     assert_true(
       jpeg_error(frame + jpeg_part(0xc4, bad) + scan + b"\x7f") is Invalid(_),
     )
+  }
+}
+
+///|
+test "SOF3 ignores unused Tq, Se and Ah and uses the low four point bits" {
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x01"))
+  let issues : Array[CompatibilityIssue] = []
+  for (tq, se, pt) in [(255, 0, 1), (0, 63, 1), (0, 0, 0xf1)] {
+    let frame = jpeg_frame(
+      1,
+      1,
+      channels=Bytes::from_array([0, 0x11, tq.to_byte()]),
+    )
+    let scan = jpeg_part(
+      0xda,
+      Bytes::from_array([1, 0, 0, 1, se.to_byte(), pt.to_byte()]),
+    )
+    let body = frame + dht + scan + b"\x7f"
+    assert_eq(jpeg_read(body, 1), [130])
+    let data = b"\xff\xd8" + body + b"\xff\xd9"
+    let info = check_sof3(data, 0, data.length(), 1, 1, 8, issues~)
+    assert_eq(info.point_transform, 1)
+    assert_eq(issues.length(), 1)
+    assert_eq(issues[0].field, "SOF3")
   }
 }
 

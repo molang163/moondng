@@ -244,14 +244,29 @@ class CliTest(unittest.TestCase):
             self.cli("develop", self.source, "bad.png", *options, status=status)
             self.assertFalse((self.folder / "bad.png").exists())
         base = photo.index(b"MMCR")
-        for pos, replacement in [(0, b"IM"), (2, b"xx"), (4, pack(">I", 4)),
-                                 (4, pack(">I", 0xffffffff)), (26, pack(">I", 3)),
-                                 (50, pack(">I", len(photo))), (78, pack(">I", 16))]:
+        unnamed = bytearray(photo)
+        unnamed[base+42:base+44] = pack(">H", 50942)  # remove ProfileName
+        self.source.write_bytes(unnamed)
+        self.assertEqual(default, pixels("embedded.ppm", "--camera-profile", "Embedded"))
+        for i, (pos, replacement) in enumerate([
+                (0, b"IM"), (2, b"xx"), (4, pack(">I", 4)),
+                (4, pack(">I", 0xffffffff)), (26, pack(">I", 3)),
+                (50, pack(">I", len(photo))), (78, pack(">I", 16)),
+                (92, bytes(4))]):  # zero denominator in the extra ColorMatrix1
             damaged = bytearray(photo)
             damaged[base+pos:base+pos+len(replacement)] = replacement
             self.source.write_bytes(damaged)
-            self.cli("develop", self.source, "bad.png", status=1)
+            info = json.loads(self.cli("info", self.source))
+            self.assertEqual([p["name"] for p in info["camera_profiles"]], ["Day"])
+            self.assertIn("ExtraCameraProfiles", [e["field"] for e in info["compatibility"]["issues"]])
+            self.assertEqual(pixels(f"fallback-{i}.ppm"), (self.folder / "base.ppm").read_bytes())
+            self.cli("develop", self.source, "bad.png", "--camera-profile", "Studio", status=2)
             self.assertFalse((self.folder / "bad.png").exists())
+        damaged = bytearray(photo)
+        damaged[12+len(RAMP):16+len(RAMP)] = bytes(4)  # primary ColorMatrix1
+        self.source.write_bytes(damaged)
+        self.cli("develop", self.source, "bad.png", status=1)
+        self.assertFalse((self.folder / "bad.png").exists())
 
     def test_float_export(self):
         self.cli("develop", self.source, "sensor.pfm", "--stage", "sensor")

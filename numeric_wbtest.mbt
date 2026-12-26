@@ -34,29 +34,26 @@ fn numeric_fixture(
 }
 
 ///|
-test "DNGVersion must introduce the actual encoding, irrespective of backward hints" {
+test "older DNGVersion is reported without hiding decodable sample formats" {
+  let zeros = Bytes::make(30 * 4, 0)
+  let compressed = @zlib.compress(zeros)
   for
-    (format, compression, version) in [
-      (3, 1, 3),
-      (1, 8, 3),
-      (3, 8, 3),
-      (1, 52546, 6),
+    (data, minor, notices) in [
+      (numeric_fixture(32, 3, zeros), 3, 1),
+      (zip_fixture(32, 1, 1, compressed), 3, 1),
+      (zip_fixture(32, 3, 1, compressed), 3, 2),
+      (dct_fixture(), 3, 1),
+      (jxl_fixture(jxl_mono), 6, 1),
     ] {
-    let data = numeric_fixture(
-      if compression == 8 {
-        32
-      } else {
-        16
-      },
-      format,
-      b"invalid",
-      version=[1, version, 0, 0],
-      extra={ 259: (3, [compression]) },
-    )
-    guard container_error(data) is Invalid(msg) else {
-      fail("expected invalid DNG version")
-    }
-    assert_true(msg.contains("DNGVersion"))
+    let (index, _) = TagIndex::open(data)
+    let (_, _, pos) = index.root.field(50706, [1])
+    let bytes = data.to_array()
+    bytes[pos + 1] = minor.to_byte()
+    let old = decode(Bytes::from_array(bytes))
+    assert_eq(old.to_le_bytes(), decode(data).to_le_bytes())
+    let issues = old.meta.compatibility.issues
+    assert_eq(issues.filter(i => i.field == "DNGVersion").length(), notices)
+    assert_true(issues.any(i => i.field == "DNGBackwardVersion"))
   }
 }
 

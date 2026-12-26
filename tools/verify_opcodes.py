@@ -149,6 +149,16 @@ def cases():
     expected = (np.floor(np.minimum(mono * 1.25, 65535) + .5) - 15000) / 65535
     yield "stored-gain", mono, {51008: ops}, (), {"on": expected}
 
+    # A singleton axis has no interval. Only the other axis determines the
+    # gain at each pixel center, including both repeated ends of the grid.
+    y, x = np.indices(mono.shape)
+    for name, dims, geometry, u in (
+            ("row", (1, 2), (0., .5, np.nan, .25), (x + .5) / 23),
+            ("column", (2, 1), (.5, -1., .25, np.nan), (y + .5) / 17)):
+        grid = opcode(9, full + pack(">2I4dI2f", *dims, *geometry, 1, .5, 1.))
+        gain = .5 + np.clip(u - .25, 0., .5)
+        yield f"gain-{name}", mono, {51009: [grid]}, (), {"on": mono * gain / 65535}
+
 
 def verify_probe(cli, probe, folder):
     source = folder / "probe-trim.dng"

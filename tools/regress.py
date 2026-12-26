@@ -19,7 +19,8 @@ import sys
 import tempfile
 import zlib
 
-from verify_raw import BLACKMAGIC_DCT, build_reference, check_cfa_dct, read_samples, sample_file
+from verify_raw import (BLACKMAGIC_DCT, SOF3_TQ, build_reference, check_cfa_dct,
+                        read_samples, sample_file)
 from verify_storage import build_libraw
 
 CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
@@ -117,6 +118,23 @@ def adobe(source, sdk, baseline, folder):
     return now[0]
 
 
+def check_info(key, old, new):
+    # Require just this additional issue. Preserve the baseline's exact
+    # number formatting, whitespace and bytes outside that one insertion.
+    if key in SOF3_TQ:
+        start = b'    "issues": [\n'
+        old = old.replace(start, start + b'''      {
+        "field": "SOF3",
+        "message": "ignored nonzero Tq, Se or Ah in lossless JPEG"
+      },
+''', 1)
+    if old != new:
+        prev, info = json.loads(old), json.loads(new)
+        keys = [k for k in sorted(prev.keys() | info.keys())
+                if k not in prev or k not in info or prev[k] != info[k]]
+        raise ValueError("info differs: " + (", ".join(keys) or "serialization"))
+
+
 def photo(source, baseline, sdk, libraw, floats):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -133,11 +151,8 @@ def photo(source, baseline, sdk, libraw, floats):
             reject(baseline, source, folder, "SOF3")
         new = run(CLI, "info", source)
         info = json.loads(new)
-        if not added and (old := run(baseline, "info", source)) != new:
-            prev = json.loads(old)
-            keys = [k for k in sorted(prev.keys() | info.keys())
-                    if k not in prev or k not in info or prev[k] != info[k]]
-            raise ValueError("info differs: " + (", ".join(keys) or "serialization"))
+        if not added:
+            check_info(source.stem, run(baseline, "info", source), new)
         count = info["width"] * info["height"] * info["samples_per_pixel"]
         for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
             before, now = folder / ("before" + suffix), folder / ("now" + suffix)
