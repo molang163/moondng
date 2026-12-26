@@ -1158,6 +1158,11 @@ fn RawImage::render(
     mask is None &&
     preview is None &&
     frame.direct_rgb(output)
+  let repeat = if direct && bits == 8 {
+    frame.repeated_colors(output, crop.width)
+  } else {
+    None
+  }
   for y in 0..<crop.height {
     if scale is Some(s) {
       s.prepare(frame, y, opacity)
@@ -1165,7 +1170,18 @@ fn RawImage::render(
       frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
-    if direct {
+    let mut count = crop.width
+    if repeat is Some(cache) {
+      count = cache.gather(
+        frame,
+        output,
+        start_x,
+        start_y + y,
+        row,
+        layout.step_x,
+        colors,
+      )
+    } else if direct {
       frame.camera_row(colors, 0, 1, start_x, start_y + y, crop.width, output)
     } else {
       for x in 0..<crop.width {
@@ -1241,15 +1257,12 @@ fn RawImage::render(
       }
     }
     let line : PixelLine = { x: 0.5, y: y.to_double() + 0.5, dx: 1.0, dy: 0.0, }
-    output.linear_row(
-      colors,
-      crop.width,
-      profile_geometry,
-      line,
-      balance,
-      recovered,
-    )
-    output.display_row(colors, crop.width, profile_geometry, line)
+    output.linear_row(colors, count, profile_geometry, line, balance, recovered)
+    output.display_row(colors, count, profile_geometry, line)
+    if repeat is Some(cache) {
+      cache.scatter(colors, pixels, row, layout.step_x, linear)
+      continue
+    }
     for x in 0..<crop.width {
       let r = colors[3 * x]
       let g = colors[3 * x + 1]

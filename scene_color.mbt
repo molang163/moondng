@@ -225,6 +225,22 @@ fn RenderSource::direct_rgb(self : RenderSource, out : OutputTransform) -> Bool 
 }
 
 ///|
+fn RenderSource::camera_pixel(
+  self : RenderSource,
+  x : Int32,
+  y : Int32,
+  out : OutputTransform,
+) -> RGB {
+  let RGB(r, g, b) = self.source.pixel(x, y)
+  let gain = self.preview_gain
+  if gain == 1.0 {
+    out.camera_value(r, g, b, 0.0)
+  } else {
+    out.camera_value(r / gain, g / gain, b / gain, 0.0)
+  }
+}
+
+///|
 fn[T : RowChannel] RenderSource::camera_row(
   self : RenderSource,
   dst : FixedArray[T],
@@ -237,15 +253,8 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
-  let gain = self.preview_gain
   for p in 0..<count {
-    let RGB(r, g, b) = self.source.pixel(x + p, y)
-    let RGB(r, g, b) = if gain == 1.0 {
-      RGB(r, g, b)
-    } else {
-      RGB(r / gain, g / gain, b / gain)
-    }
-    let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+    let RGB(r, g, b) = self.camera_pixel(x + p, y, out)
     let i = (start + p * stride) * 3
     dst[i] = T::write(r)
     dst[i + 1] = T::write(g)
