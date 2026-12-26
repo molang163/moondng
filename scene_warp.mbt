@@ -79,6 +79,8 @@ fn RawImage::warp_preview(
   output : OutputTransform,
   plan : OpcodePlan,
   warp : Warp,
+  before : Array[Correction],
+  after : Array[Correction],
 ) -> Unit raise DngError {
   let step = tile.step
   let cols = bin_spans(area.x, area.width, step, layout.step_x < 0)
@@ -103,8 +105,15 @@ fn RawImage::warp_preview(
     step,
     data: FixedArray::make(3 * grid.width * grid.height, 0.0F),
   }
-  self.bin(src, sites.layout(1).unwrap(), sites, output, plan, before_warp=true)
-  let after = plan.rgb[1:].to_owned()
+  self.bin(
+    src,
+    sites.layout(1).unwrap(),
+    sites,
+    output,
+    plan,
+    before_warp=true,
+    shading=before,
+  )
   let preview = self.preview_gain()
   let gains = output.gains
   let transpose = self.meta.orientation >= 5

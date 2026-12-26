@@ -229,3 +229,55 @@ test "preview repairs read same-phase neighbors across bands and the crop rim" {
     }
   }
 }
+
+///|
+test "shading uses the input and output block centers on opposite sides of a warp" {
+  let src = preview_fixture()
+  let base = preview_warp(src, [0.5])
+  guard base.lens.full.rgb is [Deform(w, bounds)] else {
+    fail("missing test warp")
+  }
+  let warp = { ..w, center: { ..w.center, cx: 0.5, cy: 0.5, }, }
+  let v = Vignette::{
+    center: { cx: 0.0, cy: 0.0, scale: 1.0 / 40000.0, },
+    k: [1.0, 0.0, 0.0, 0.0, 0.0],
+  }
+  for i in 0..<src.samples.length() {
+    src.samples[i] = 1100
+  }
+  let gains = src.scene_color().out.gains
+  for mode in 0..<3 {
+    let ops = match mode {
+      0 => [Radial(v)]
+      1 => [Radial(v), Deform(warp, bounds), Radial(v)]
+      _ =>
+        [
+          Radial(v),
+          Deform(
+            {
+              ..warp,
+              low: 1.0,
+              high: 1.0,
+              curves: [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]],
+            },
+            bounds,
+          ),
+        ]
+    }
+    let plan = { ..src.lens.full, linear: [], rgb: ops, }
+    let raw = { ..src, lens: { ..src.lens, full: plan, }, }
+    // Including the crop offset, (44.5, 40.5) maps to (22.5, 20.5),
+    // exactly the center of another complete sensor cell.
+    let tile = raw.scene(x=43, y=38, width=2, height=2, step=2)
+    let pre = if mode == 1 {
+      1.0 + (23.0 * 23.0 + 21.0 * 21.0) / 40000.0
+    } else {
+      1.0
+    }
+    let post = 1.0 + (45.0 * 45.0 + 41.0 * 41.0) / 40000.0
+    for c in 0..<3 {
+      let target = 1100.0 / 16383.0 * gains[c] * pre * post
+      assert_true((tile.data[c].to_double() - target).abs() < 0.0000001)
+    }
+  }
+}

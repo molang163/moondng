@@ -67,27 +67,33 @@ fn RawImage::bin_preview(
     }
     return true
   }
-  guard bayer &&
-    m.cfa_plane_color == [0, 1, 2] &&
-    tile.step <= m.active.width &&
-    tile.step <= m.active.height &&
-    plan.rgb[0] is Deform(warp, _) &&
-    warp.streaming &&
-    plan.rgb[1:].all(op => {
-      match op {
-        Multiply(m) => m.area.row_pitch == 1 && m.area.col_pitch == 1
-        Radial(_) => true
-        _ => false
-      }
-    }) else {
-    return false
+  guard bayer && m.cfa_plane_color == [0, 1, 2] else { return false }
+  // Only smooth gains can be sampled once at a reduced pixel center.
+  // Preserve order around a single warp, including clipping between gains.
+  let mut split : (Int32, Warp)? = None
+  for index, op in plan.rgb {
+    match op {
+      Multiply(m) if m.area.row_pitch == 1 && m.area.col_pitch == 1 => ()
+      Radial(_) => ()
+      Deform(warp, _) if warp.streaming && split is None =>
+        split = Some((index, warp))
+      _ => return false
+    }
   }
-  if warp.low == 1.0 && warp.high == 1.0 {
-    // An identity warp is common. Keep the requested block boundaries
-    // and any ensuing shading correction without resampling.
-    self.bin(tile, layout, area, output, plan, after=plan.rgb[1:].to_owned())
+  if split is Some((index, warp)) {
+    let before = plan.rgb[:index].to_owned()
+    let after = plan.rgb[index + 1:].to_owned()
+    if warp.low == 1.0 && warp.high == 1.0 {
+      // Keep the requested block boundaries for identity warps.
+      self.bin(tile, layout, area, output, plan, shading=before + after)
+    } else {
+      guard tile.step <= m.active.width && tile.step <= m.active.height else {
+        return false
+      }
+      self.warp_preview(tile, layout, area, output, plan, warp, before, after)
+    }
   } else {
-    self.warp_preview(tile, layout, area, output, plan, warp)
+    self.bin(tile, layout, area, output, plan, shading=plan.rgb)
   }
   true
 }
@@ -104,7 +110,7 @@ fn RawImage::bin(
   plan : OpcodePlan,
   rgb? : LinearSource,
   before_warp~ : Bool = false,
-  after~ : Array[Correction] = [],
+  shading~ : Array[Correction] = [],
 ) -> Unit raise DngError {
   let meta = self.meta
   let left = area.x
@@ -236,11 +242,11 @@ fn RawImage::bin(
       let r = sums[0] / counts[0].to_double() * output.gains[0]
       let g = sums[1] / counts[1].to_double() * output.gains[1]
       let b = sums[2] / counts[2].to_double() * output.gains[2]
-      let RGB(r, g, b) = if after.is_empty() {
+      let RGB(r, g, b) = if shading.is_empty() {
         RGB(r, g, b)
       } else {
         correct_rgb(
-          after,
+          shading,
           (xs.start + xs.end) / 2,
           (ys.start + ys.end) / 2,
           meta.active.width,
