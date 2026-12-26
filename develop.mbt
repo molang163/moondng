@@ -159,16 +159,32 @@ let srgb_bins : FixedArray[Int32] = {
 }
 
 ///|
+#inline
+fn srgb8(x : Double) -> Int32 {
+  if x <= 0.0 {
+    return 0
+  }
+  if x >= 1.0 {
+    return 255
+  }
+  let code = srgb_bins[(x * 4096.0).to_int()]
+  if x >= srgb_thresholds[code] {
+    code + 1
+  } else {
+    code
+  }
+}
+
+///|
 fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
+  if !linear && max_code == 255 {
+    return srgb8(x)
+  }
   if x <= 0.0 {
     return 0
   }
   if x >= 1.0 {
     return max_code
-  }
-  if !linear && max_code == 255 {
-    let code = srgb_bins[(x * 4096.0).to_int()]
-    return if x >= srgb_thresholds[code] { code + 1 } else { code }
   }
   let value = if linear { x } else { srgb_transfer(x) }
   (value * max_code.to_double() + 0.5).to_int()
@@ -1261,6 +1277,17 @@ fn RawImage::render(
     output.display_row(colors, count, profile_geometry, line)
     if repeat is Some(cache) {
       cache.scatter(colors, pixels, row, layout.step_x, linear)
+      continue
+    }
+    // Keep the common transfer loop independent of compositing and the
+    // higher precision encoders. The destination step still handles EXIF.
+    if bits == 8 && !linear && background == Transparent {
+      for x in 0..<crop.width {
+        let i = (row + x * layout.step_x) * 3
+        pixels[i] = srgb8(colors[3 * x]).to_byte()
+        pixels[i + 1] = srgb8(colors[3 * x + 1]).to_byte()
+        pixels[i + 2] = srgb8(colors[3 * x + 2]).to_byte()
+      }
       continue
     }
     for x in 0..<crop.width {
