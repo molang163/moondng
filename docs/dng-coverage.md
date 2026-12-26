@@ -177,9 +177,9 @@ The three lists act on stored codes, linear values and reconstructed channels, i
 | 13 · 119 | `ScalePerColumn` | **0.4.0** · Per-column scale · 逐列缩放 |
 | 14 · 120–122 | `WarpRectilinear2` | **0.4.0** · Radius and reciprocal model. After applying an optional ID 14, skip only an immediately following ID 1 or 2 in the same list · 自定半径和倒数模型。执行可选的 14 后，只跳过同表紧跟的 1 或 2 |
 
-IDs 7–13 honor the area, plane range and row/column pitches. IDs 4–5 require a Bayer mosaic, which is no longer present in list 3. Limits include 1024 records and 16 MiB per list, a one-million-site repair budget, 36 million channel samples in the warp row cache and 150 million in a full-frame buffer. A conservative derivative check with a 4096-interval budget can reject a valid but difficult warp. Unsupported required operations fail explicitly.
+IDs 7–13 honor the area, plane range and row/column pitches. IDs 4–5 require a Bayer mosaic, which is no longer present in list 3. Limits include 1024 records and 16 MiB per list, a one-million-site repair budget, 36 million channel samples in the warp row cache and 150 million in a full-frame buffer. Since 0.4.0, development builds have replaced the 4,096-box limit with [bounds over continuous intervals of radius](../warp_validity.mbt). They check the radial derivative and the full Jacobian on the active image, including the clamped regions of ID 14. The check concerns the resulting map, so a constant scale is allowed. If double precision cannot separate a curve from a fold, the reader skips the optional correction or rejects the required one. Unsupported required operations fail explicitly.
 
-7–13 号按区域、通道、行列步长执行。4、5 号只用于拜耳阵列，第三表的图像已经重建。每张表最多 1024 条、16 MiB，坏点展开预算 100 万个位置。畸变行缓存和整图缓存分别限制为 3600 万、1.5 亿个通道采样。畸变单调性检查最多处理 4096 个区间，可能保守拒绝难以证明的有效参数。无法执行的必选操作会报错。
+7–13 号按区域、通道、行列步长执行。4、5 号只用于拜耳阵列，第三表的图像已经重建。每张表最多 1024 条、16 MiB，坏点展开预算 100 万个位置。畸变行缓存和整图缓存分别限制为 3600 万、1.5 亿个通道采样。0.4.0 之后的开发版改为[按连续半径区间检查](../warp_validity.mbt)，取消了原来的 4096 个矩形上限。检查覆盖径向导数和有效图像内的完整雅可比矩阵，含 14 号的半径截断区。这里检查的是实际坐标映射，允许恒定缩放。双精度仍无法区分曲线和折叠时，跳过可选校正，拒绝必选校正。无法执行的必选操作会报错。
 
 [Lists / 指令表](../opcodes.mbt) · [Planes / 整图运算](../opcode_plane.mbt) · [Point operations / 逐点运算](../lens.mbt) · [Defects / 坏点](../bad_pixels.mbt) · [Warp / 畸变](../warp.mbt) · [Evidence / 验证](verification.md#校正指令与坐标)
 
