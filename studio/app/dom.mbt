@@ -314,12 +314,28 @@ extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit 
   #|}
 
 ///|
-extern "js" fn spawn(on_message : (Js) -> Unit) -> Js =
-  #|(act) => {
+/// Requests belong to their worker. A script error must complete all its
+/// callbacks too, otherwise an open or export can wait forever.
+extern "js" fn spawn() -> Js =
+  #|() => {
   #|  const packed = document.getElementById("worker-js");
   #|  const url = packed ? URL.createObjectURL(new Blob([packed.textContent], { type: "text/javascript" })) : "worker.js";
-  #|  const worker = new Worker(url);
-  #|  worker.onmessage = e => act(e.data);
+  #|  let worker;
+  #|  try { worker = new Worker(url) }
+  #|  catch (e) { return {failure: String(e.message || e), terminate() {}} }
+  #|  finally { if (packed) URL.revokeObjectURL(url) }
+  #|  const pending = worker.pending = new Map();
+  #|  worker.onmessage = ({data}) => {
+  #|    const act = pending.get(data.id);
+  #|    if (pending.delete(data.id)) act(data);
+  #|  };
+  #|  worker.onerror = worker.onmessageerror = e => {
+  #|    e.preventDefault();
+  #|    worker.terminate();
+  #|    worker.failure = e.message || "Worker stopped. Reload the page to try again.";
+  #|    for (const act of pending.values()) act({error: worker.failure});
+  #|    pending.clear();
+  #|  };
   #|  return worker;
   #|}
 
@@ -333,11 +349,16 @@ extern "js" fn post(
   key : String,
   value : Js,
   give : Bool,
+  act : (Js) -> Unit,
 ) -> Unit =
-  #|(worker, kind, id, fields, key, value, give) => {
+  #|(worker, kind, id, fields, key, value, give, act) => {
+  #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
   #|  const m = { kind, id, ...JSON.parse(fields) };
   #|  if (key) m[key] = value;
-  #|  worker.postMessage(m, give ? [value] : []);
+  #|  try {
+  #|    worker.postMessage(m, give ? [value] : []);
+  #|    worker.pending.set(id, act);
+  #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
 
 ///|

@@ -8,7 +8,6 @@ priv struct Pool {
   mut engine : Js
   mut source : Js
   hands : Array[Js]
-  replies : Map[Int32, (Js) -> Unit]
   mut last : Int32
   mut available : Bool
   mut failure : String
@@ -20,7 +19,6 @@ let pool : Pool = {
   engine: nothing(),
   source: nothing(),
   hands: [],
-  replies: {},
   last: 0,
   available: false,
   failure: "",
@@ -53,7 +51,6 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
   load_engine(
     engine => {
       self.engine = engine
-      let answer = message => self.answer(message)
       let count = processors()
       let mut waiting = count + 1
       let started = (reply : Js) => {
@@ -69,10 +66,10 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
           self.pending.clear()
         }
       }
-      self.source = spawn(answer)
+      self.source = spawn()
       self.ask(self.source, "start", {}, started, key="module", value=engine)
       for _ in 0..<count {
-        let hand = spawn(answer)
+        let hand = spawn()
         self.hands.push(hand)
         self.ask(hand, "start", {}, started, key="module", value=engine)
       }
@@ -82,18 +79,9 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
 }
 
 ///|
-fn Pool::answer(self : Pool, message : Js) -> Unit {
-  let id = message.num("id").to_int()
-  if self.replies.get(id) is Some(act) {
-    self.replies.remove(id)
-    act(message)
-  }
-}
-
-///|
 /// Start one more worker for a side job. The caller ends it.
 fn Pool::helper(self : Pool, act : (Js) -> Unit) -> Unit {
-  let worker = spawn(message => self.answer(message))
+  let worker = spawn()
   self.ask(
     worker,
     "start",
@@ -124,7 +112,6 @@ fn Pool::ask(
   give~ : Bool = false,
 ) -> Unit {
   self.last += 1
-  self.replies[self.last] = act
   post(
     worker,
     kind,
@@ -133,6 +120,7 @@ fn Pool::ask(
     key,
     value,
     give,
+    act,
   )
 }
 
