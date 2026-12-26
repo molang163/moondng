@@ -201,14 +201,14 @@ test "remove isolated light, dark and colored points without erasing thin lines"
 
 ///|
 test "reduce color differences across 16 pixel patches" {
-  let sample = measure_fields(with_noise(fields(), 5.0e-4, 4.0e-6))
   let noisy = with_noise(FixedArray::make(256 * 256 * 3, 0.1F), 5.0e-4, 4.0e-6)
   for i in 0..<(256 * 256) {
     let block = i / 256 / 16 * 16 + i % 256 / 16
-    let stain = grain_pattern[block] * 0.001F
+    let stain = grain_pattern[block] * 0.002F
     noisy[i * 3] += stain
     noisy[i * 3 + 2] -= stain
   }
+  let sample = measure_fields(noisy)
   let scene = Scene::new(256, 256, noisy)
   let view = scene.view(Geometry::whole().mapping(256, 256), 256, 256)
   let quiet = view.quiet(sample, 0.0, 50.0, 0, 0, 256, 256).data

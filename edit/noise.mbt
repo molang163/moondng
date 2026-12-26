@@ -349,12 +349,16 @@ fn NoiseSample::measure(
       Float::from_double((values[i] + values[i / 8 + i % 8 * 8]) / 2.0)
     })
   })
-  let coarse = squares.map(values => {
+  let coarse = Array::makei(3, kind => {
+    let values = squares[kind]
+    // Interpolation already smooths color. Its first horizontal and vertical
+    // frequencies predict the blotches that survive on larger scales.
+    let low = if kind == 0 { [1, 2, 8, 9, 10, 16, 17, 18] } else { [1, 8] }
     let mut sum = 0.0
-    for i in [1, 2, 8, 9, 10, 16, 17, 18] {
+    for i in low {
       sum += values[i].to_double() / white_squares[i]
     }
-    Float::from_double(sum / 8.0)
+    Float::from_double(sum / low.length().to_double())
   })
   let fine = FixedArray::makei(2, i => Float::from_double(typical(128 + 65 * i)))
   let total = FixedArray::makei(3, kind => {
