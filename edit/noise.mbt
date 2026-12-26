@@ -15,15 +15,15 @@ const NOISE_TILES : Int32 = 32
 
 ///|
 /// Flat parts of one photograph.
-pub struct NoiseSample {
+struct NoiseSample {
   /// The parts below each other.
-  priv tiles : Scene
-  priv count : Int32
+  tiles : Scene
+  count : Int32
   /// Light that adds one to the variance counted in it, as with photons.
-  priv unit : Float
+  unit : Float
   /// Variance without light in these units.
-  priv dark : Float
-  priv limits : Map[Int32, NoiseLimits]
+  dark : Float
+  limits : Map[Int32, NoiseLimits]
 }
 
 ///|

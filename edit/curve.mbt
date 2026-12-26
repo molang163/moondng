@@ -4,9 +4,9 @@
 /// A smooth curve through control points that never overshoots between two of
 /// them (monotone cubic interpolation, Fritsch and Carlson 1980). Flat before
 /// the first and after the last point. Fewer than two points mean no change.
-pub struct Spline {
-  priv points : Array[Point]
-  priv slopes : Array[Double]
+struct Spline {
+  points : Array[Point]
+  slopes : Array[Double]
 }
 
 ///|
@@ -44,7 +44,7 @@ pub fn Spline::new(points : Array[Point]) -> Spline {
       slopes[i + 1] = 3.0 * b / size * step
     }
   }
-  { points, slopes, }
+  { points: points.copy(), slopes, }
 }
 
 ///|

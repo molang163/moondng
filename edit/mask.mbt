@@ -162,9 +162,16 @@ fn Painter::paint(
   if last is Some(stroke) {
     map.add(stroke)
   }
-  self.done = done
+  // Callers can extend or move points in place. Keep snapshots only when
+  // the corresponding bitmap is rebuilt.
+  fn snapshot(stroke : Stroke) -> Stroke {
+    { ..stroke, points: stroke.points.copy(), }
+  }
+  if !same {
+    self.done = done.map(snapshot)
+  }
   self.base = Some(base)
-  self.last = last
+  self.last = last.map(snapshot)
   self.map = Some(map)
   map
 }

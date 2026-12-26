@@ -469,3 +469,34 @@ test "a small local mask leaves the rest of the global tone adjustment alone" {
     assert_eq(delta, 0)
   }
 }
+
+///|
+test "in-place brush points change both the current and earlier strokes" {
+  let painter = Painter::new()
+  let first : Stroke = {
+    points: [{ x: 0.1, y: 0.2, }],
+    radius: 0.08,
+    softness: 0.6,
+    erase: false,
+  }
+  let strokes = [first]
+  let _ = painter.paint(strokes, 80, 60)
+  first.points.push({ x: 0.8, y: 0.2, })
+  assert_true(
+    painter.paint(strokes, 80, 60).data == Bitmap::paint(strokes, 80, 60).data,
+  )
+  strokes.push({ ..first, points: [{ x: 0.8, y: 0.9, }], })
+  let _ = painter.paint(strokes, 80, 60)
+  first.points[1] = { x: 0.4, y: 0.5, }
+  assert_true(
+    painter.paint(strokes, 80, 60).data == Bitmap::paint(strokes, 80, 60).data,
+  )
+}
+
+///|
+test "a spline keeps the points used to compute its slopes" {
+  let points : Array[Point] = [{ x: 0.0, y: 0.0, }, { x: 1.0, y: 1.0, }]
+  let spline = Spline::new(points)
+  points[1] = { x: 1.0, y: 0.0, }
+  assert_eq(spline.at(0.5), 0.5)
+}

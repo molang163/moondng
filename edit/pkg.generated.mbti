@@ -163,9 +163,7 @@ pub struct Mapping {
   ty : Double
 }
 
-pub struct NoiseSample {
-  // private fields
-}
+type NoiseSample
 pub fn NoiseSample::new(FixedArray[Float]) -> Self?
 
 pub struct Photo {
@@ -230,9 +228,7 @@ pub(all) enum Shape {
   Stored(String)
 }
 
-pub struct Spline {
-  // private fields
-}
+type Spline
 pub fn Spline::at(Self, Double) -> Double
 pub fn Spline::new(Array[Point]) -> Self
 
