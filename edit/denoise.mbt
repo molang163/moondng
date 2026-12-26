@@ -293,6 +293,44 @@ fn View::measure(self : View, sample : NoiseSample) -> NoiseLimits {
 }
 
 ///|
+/// A strong isolated point survives the cosine threshold and spreads into
+/// coarser scales. Replace it before the transform if it stands beyond all
+/// eight neighbours by both the noise threshold and their own range. Wait
+/// until the scan finishes so adjacent decisions use the original samples.
+fn Plane::isolated(self : Plane, variance : Float) -> Array[(Int32, Float)] {
+  let { width, height, data, } = self
+  let limit = 3.0F * variance.sqrt()
+  let points = []
+  for y in 1..<(height - 1) {
+    for i in (y * width + 1)..<((y + 1) * width - 1) {
+      let v = data[i]
+      let left = data[i - 1]
+      let right = data[i + 1]
+      let mut low = left.min(right)
+      let mut high = left.max(right)
+      if v >= low - limit && v <= high + limit {
+        continue
+      }
+      let mut sum = left + right
+      for j in (i - 1)..<(i + 2) {
+        let above = data[j - width]
+        let below = data[j + width]
+        low = low.min(above).min(below)
+        high = high.max(above).max(below)
+        sum += above + below
+      }
+      if (v - high).max(low - v) > limit.max(high - low) {
+        points.push((i, v - sum * 0.125F))
+      }
+    }
+  }
+  for (i, delta) in points {
+    data[i] -= delta
+  }
+  points
+}
+
+///|
 fn View::light_noise(
   self : View,
   sample : NoiseSample,
@@ -302,13 +340,18 @@ fn View::light_noise(
     return r.planes[0]
   }
   let scales = noise_scales(self.scale)
-  let limits = self.measure(sample).for_scales(0, scales, strength)
+  let noise = self.measure(sample)
+  let limits = noise.for_scales(0, scales, strength)
   let (left, top, shares) = self.blocks(0, scales)
   let plane = sample.plane(self.data, self.width, self.height, 0)
+  let points = plane.isolated(noise.total[0])
   let clean = plane.clean_scales(limits[:], left, top, shares[:])
   let removed = plane.data
   for i, v in clean.data {
     removed[i] -= v
+  }
+  for (i, delta) in points {
+    removed[i] += delta
   }
   self.light_removed = Some({ strength, planes: [removed], })
   removed
@@ -326,12 +369,13 @@ fn View::color_noise(
   if self.color_removed is Some(r) && r.strength == strength {
     return r.planes
   }
-  let scales = noise_scales(self.scale)
+  let scales = noise_scales(self.scale, color=true)
   let noise = self.measure(sample)
   let (left, top, shares) = self.blocks(1, scales)
   let planes = Array::makei(2, k => {
     let limits = noise.for_scales(k + 1, scales, strength)
     let plane = sample.plane(self.data, self.width, self.height, k + 1)
+    let points = plane.isolated(noise.total[k + 1])
     let half = plane.halve()
     let clean = half.clean_scales(limits[:], left, top, shares[:])
     plane.add_double(half, -1.0F)
@@ -348,6 +392,9 @@ fn View::color_noise(
       half.data[i] -= v
     }
     plane.add_double(half, 1.0F)
+    for (i, delta) in points {
+      removed[i] += delta
+    }
     removed
   })
   self.color_removed = Some({ strength, planes, })

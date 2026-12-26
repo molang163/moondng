@@ -232,7 +232,7 @@ let coarse_squares : Array[FixedArray[Double]] = {
   let all = FixedArray::make(64, 3.0e38F)
   let mut plane : Plane = { width: side, height: side, data: grain_pattern, }
   let list = []
-  for _ in 0..<2 {
+  for _ in 0..<3 {
     let { width, height, .. } = plane
     plane = plane.clean(all, 0, 0, block_shares(width, height, 0, 0)).halve()
     list.push(plane.squares(3))
@@ -349,12 +349,16 @@ fn NoiseSample::measure(
       Float::from_double((values[i] + values[i / 8 + i % 8 * 8]) / 2.0)
     })
   })
-  let coarse = squares.map(values => {
+  let coarse = Array::makei(3, kind => {
+    let values = squares[kind]
+    // Interpolation already smooths color. Its first horizontal and vertical
+    // frequencies predict the blotches that survive on larger scales.
+    let low = if kind == 0 { [1, 2, 8, 9, 10, 16, 17, 18] } else { [1, 8] }
     let mut sum = 0.0
-    for i in [1, 2, 8, 9, 10, 16, 17, 18] {
+    for i in low {
       sum += values[i].to_double() / white_squares[i]
     }
-    Float::from_double(sum / 8.0)
+    Float::from_double(sum / low.length().to_double())
   })
   let fine = FixedArray::makei(2, i => Float::from_double(typical(128 + 65 * i)))
   let total = FixedArray::makei(3, kind => {
@@ -376,14 +380,13 @@ fn NoiseSample::measure(
 }
 
 ///|
-/// Number of scales on which noise is removed, the finest included.
-fn noise_scales(scale : Double) -> Int32 {
-  if scale > 0.7 {
-    3
-  } else if scale > 0.35 {
-    2
+/// Color blotches can extend beyond the coarsest luminance blocks.
+fn noise_scales(scale : Double, color~ : Bool = false) -> Int32 {
+  let levels = if scale > 0.7 { 3 } else if scale > 0.35 { 2 } else { 1 }
+  if color {
+    levels + 1
   } else {
-    1
+    levels
   }
 }
 
