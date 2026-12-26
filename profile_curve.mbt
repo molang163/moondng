@@ -8,6 +8,7 @@ priv struct ProfileCurve {
   x : FixedArray[Double]
   y : FixedArray[Double]
   second : FixedArray[Double]
+  bins : FixedArray[Int32]
   hdr : Bool
 }
 
@@ -59,7 +60,21 @@ fn Ifd::profile_curve(self : Ifd, hdr : Bool) -> ProfileCurve? raise DngError {
   for i = n - 2; i > 0; i = i - 1 {
     second[i] -= upper[i] * second[i + 1]
   }
-  Some({ x, y, second, hdr, })
+  // Index interval starts, never sampled curve values. The endpoints of
+  // each bin bound the original search even for highly clustered knots.
+  let bins = if n > 16 {
+    let mut k = 0
+    FixedArray::makei(257, i => {
+      let t = i.to_double() / 256.0
+      while k + 2 < n && x[k + 1] <= t {
+        k += 1
+      }
+      k
+    })
+  } else {
+    []
+  }
+  Some({ x, y, second, hdr, bins, })
 }
 
 ///|
@@ -79,6 +94,12 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
     let h = x[right] - x[right - 1]
     let slope = (y[right] - y[right - 1]) / h + d[right - 1] * h / 6.0
     return y[right] + slope * (t - x[right])
+  }
+  if !self.bins.is_empty() && t > 0.0 {
+    // Here t < x[last] <= 1. Scaling by a power of two is exact.
+    let i = (t * 256.0).to_int()
+    left = self.bins[i]
+    right = if t < x[left + 1] { left + 1 } else { self.bins[i + 1] + 1 }
   }
   while right - left > 1 {
     let mid = (right + left) / 2
