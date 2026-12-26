@@ -351,6 +351,17 @@ test "DNL defines or revises LinearRaw height only at the end of scan one" {
 
 ///|
 test "both IDCT passes round exactly as the expanded fixed point matrix" {
+  for scale in [2048.0, 262144.0] {
+    for k in [-249000000, -16385, -2, -1, 0, 1, 2, 16384, 249000000] {
+      for delta in [-1.0, 0.0, 1.0] {
+        let x = (k.to_double() + 0.5) * scale + delta
+        assert_eq(
+          idct_descale(x + 0.25, 1.0 / scale),
+          (x / scale + 0.5).floor(),
+        )
+      }
+    }
+  }
   // Top four rows of the 13-bit transform. Rows 7..4 are their
   // reflections with odd frequencies negated.
   let matrix = [

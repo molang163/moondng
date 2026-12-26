@@ -3,12 +3,17 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-const IDCT_BIAS : Int32 = 1 << 28
-
-///|
+// The spacing of Double values near 1.5 * 2^52 is exactly one.
+// Adding the offset rounds to an integer, subtracting it is exact.
+// JPEG rounds ties towards +infinity. Nudge the integer numerator by
+// 1/4 before scaling: a tie moves up, no other input crosses a tie.
+// Even signed 16-bit coefficients times 255 give |pass 1| < 2^28
+// (61214 * 32768 * 255 / 2048). Pass 2 is smaller, so two extra
+// fractional bits and both binary scales are represented exactly.
 #inline
 fn idct_descale(x : Double, inv : Double) -> Double {
-  ((x * inv).to_int() - IDCT_BIAS).to_double()
+  let offset = 6755399441055744.0
+  x * inv + offset - offset
 }
 
 ///|
@@ -24,13 +29,7 @@ fn idct_pass(
 ) -> Unit {
   // The first pass keeps two fractional bits. The second also divides
   // by 8 for the normalization of the two cosine transforms.
-  // A positive bias turns truncation into floor, including negative
-  // half-way cases. Even a signed 16-bit coefficient times 255 yields
-  // |pass 1| < 2^28 (61214 * 32768 * 255 / 2048), pass 2 is smaller.
-  // The biased numerator stays below 2^47 and both scales are binary.
-  let scale = if last { 262144.0 } else { 2048.0 }
-  let inv = 1.0 / scale
-  let bias = (IDCT_BIAS.to_double() + 0.5) * scale
+  let inv = if last { 1.0 / 262144.0 } else { 1.0 / 2048.0 }
   for i in 0..<8 {
     let j = i * 8
     let x0 = src[i]
@@ -49,7 +48,7 @@ fn idct_pass(
       x6 == 0.0 &&
       x7 == 0.0 {
       let value = if last {
-        ((x0.to_int() + 16) >> 5).to_double()
+        idct_descale(x0 * 8192.0 + 0.25, inv)
       } else {
         x0 * 4.0
       }
@@ -60,8 +59,8 @@ fn idct_pass(
     }
     // c(k) = sqrt(2) cos(k pi / 16). Round each factor to 13
     // fractional bits before combining it, not each matrix entry.
-    let sum = (x0 + x4) * 8192.0 + bias
-    let diff = (x0 - x4) * 8192.0 + bias
+    let sum = (x0 + x4) * 8192.0 + 0.25
+    let diff = (x0 - x4) * 8192.0 + 0.25
     let rotation = 4433.0 * (x2 + x6)
     let u = rotation + 6270.0 * x2
     let v = rotation - 15137.0 * x6
