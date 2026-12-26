@@ -494,6 +494,24 @@ test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {
 }
 
 ///|
+// cjxl -d 1, 6x5 constant 32768 with the custom gray curve from
+// verify_jxl_depth.py. djxl --bits_per_sample=0 gives 10966 throughout.
+test "JPEG XL XYB with an ICC profile yields linear gray" {
+  let gray = @hex.decode(
+    "ff0a2020fca4718920e100f1d8843ccc67af0b34b43a2fc4509e6117c7a28d3a6ca59ad1562d00c47f006dead14b7d96ffcfd047ad14000000000000000000000000682eb9e1060000000000000000000037dcf021628f5541a6bfa1e50d6116dc291f077358fef90300138802005800b59fe0258ccdf6c22021e1ac616837e7812146952400",
+  )
+  let raw = decode(jxl_fixture(gray))
+  for i in 0..<30 {
+    assert_eq(raw.samples[i], 10966)
+  }
+  // Declare RGB while retaining a monochrome ICC.
+  let rgb = gray[:6].to_owned() + b"\x70" + gray[7:].to_owned()
+  assert_true(
+    (Ok(decode_jxl(rgb, 6, 5, 16, 3)) catch { e => Err(e) }) is Err(Invalid(_)),
+  )
+}
+
+///|
 test "JPEG XL plane count applies to the IFD, including separately stored planes" {
   for n in [2, 3, 4] {
     let size = jxl_mono.length()

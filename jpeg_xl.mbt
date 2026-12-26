@@ -157,9 +157,6 @@ fn check_jxl(
     FloatSample(..) => raise Unsupported("JPEG XL float requires IEEE binary16")
   }
   if m.colour_encoding.want_icc() {
-    guard !m.xyb_encoded else {
-      raise Unsupported("JPEG XL XYB with ICC profile")
-    }
     ignore(@color.read_icc(bs)) catch {
       _ => raise Invalid("invalid JPEG XL ICC data")
     }
@@ -445,8 +442,28 @@ fn decode_jxl_into(
   let m = image.image_header().metadata
   let frame = indexed.header()
   let transforms = if m.xyb_encoded {
-    guard m.colour_encoding is Enum(enc) && enc.tf != Unknown else {
-      raise Unsupported("JPEG XL XYB requires an explicit color encoding")
+    let enc = match m.colour_encoding {
+      Enum(enc) => enc
+      IccProfile(space) => {
+        // In XYB the ICC describes the original input. Adobe DNG SDK and
+        // libjxl return linear sRGB (linear gray for monochrome) by default.
+        // Applying the input profile here would change the stage 1 samples.
+        guard image.original_icc() is Some(profile) else {
+          raise Invalid("missing JPEG XL ICC profile")
+        }
+        ignore(icc_tags(profile[:]))
+        let signature = if space == Grey { b"GRAY" } else { b"RGB " }
+        guard profile[16:20] == signature[:] else {
+          raise Invalid("JPEG XL channels disagree with ICC profile")
+        }
+        {
+          ..@image.EnumColourEncoding::srgb_linear(Relative),
+          colour_space: space,
+        }
+      }
+    }
+    guard enc.tf != Unknown else {
+      raise Unsupported("unknown JPEG XL transfer function")
     }
     image.request_color_encoding(@image.EnumColourEncoding::xyb(Perceptual))
     Some(

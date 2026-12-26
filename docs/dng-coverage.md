@@ -57,6 +57,10 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 **0.4.0** 在解码前检查 JPEG XL 画布、块长度和唯一的完整显示帧。9–15 位原码放进 16 位码流时逐值检查，查表后白电平可以更高。非 XYB 的 ICC 码流直接取值。XYB 加 ICC、动画、附加通道、流内预览和旋转会报错。第 125 页对写入方建议的最低向后兼容版本为 1.7，读取时允许实拍原片保留较早的版本声明。
 
+After 0.4.0, the decoder also accepts XYB with an embedded ICC profile. It returns linear sRGB or linear gray, matching the default output of libjxl and Adobe DNG SDK stage 1.
+
+开发版也接受带内嵌 ICC 的 XYB，按 libjxl 的默认输出和 Adobe DNG SDK 的第一阶段取线性 sRGB 或线性灰度。
+
 **0.4.0** also requires TIFF `Predictor=1` for compression 34892 and 52546. It decodes [#1033](../tools/samples.tsv#L62) and [#1023](../tools/samples.tsv#L66), which **0.3.0** rejects. It still rejects [#7317](../tools/samples.tsv#L13). Its 12-bit CFA uses DCT under compression 7, where lossless JPEG is required.
 
 **0.4.0** 对压缩值 34892 和 52546 也要求 TIFF `Predictor=1`。已能解码 **0.3.0** 无法打开的 [#1033](../tools/samples.tsv#L62) 和 [#1023](../tools/samples.tsv#L66)。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍明确拒绝。

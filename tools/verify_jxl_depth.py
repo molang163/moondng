@@ -15,6 +15,7 @@ import numpy as np
 from PIL import ImageCms
 import tifffile
 
+from verify_icc import curve, profile
 from verify_jxl_repack import compare
 
 
@@ -61,13 +62,6 @@ def check(cli, path, pixels, bits, bayer, data, xyb=False):
     stream = imagecodecs.jpegxl_info(data)
     if stream["bitspersample"] != bits or stream["xyb"] != xyb:
         raise ValueError(f"{path.name}: expected {bits} bits, XYB={xyb}")
-    if xyb:
-        out = path.with_suffix(".raw")
-        result = subprocess.run([cli, "raw", path, out], capture_output=True, text=True)
-        if result.returncode != 1 or "JPEG XL XYB with ICC profile" not in result.stderr or out.exists():
-            raise ValueError(f"{path.name}: expected XYB ICC rejection, got {result.stderr}")
-        print(f"{path.name}: rejected XYB with ICC")
-        return
     info = json.loads(subprocess.check_output([cli, "info", path]))
     for key, value in dict(bits=bits, jxl_bits=bits, bayer=bayer, compression=52546).items():
         if info.get(key) != value:
@@ -76,22 +70,35 @@ def check(cli, path, pixels, bits, bayer, data, xyb=False):
     jxl.write_bytes(data)
     out = path.with_suffix(".ppm" if pixels.ndim == 3 else ".pgm")
     subprocess.run(["djxl", jxl, out, "--bits_per_sample=0", "--num_threads=0", "--quiet"], check=True)
-    if out.read_bytes() != pnm(pixels, bits):
+    if xyb:
+        # With an embedded ICC profile, the default decoder output is linear
+        # sRGB (or its gray counterpart), as in Adobe DNG SDK stage 1.
+        header = pnm(pixels, bits).split(b"\n", 3)[:3]
+        *actual, codes = out.read_bytes().split(b"\n", 3)
+        if actual != header:
+            raise ValueError(f"{path.name}: wrong djxl PNM header")
+        pixels = np.frombuffer(codes, ">u2").reshape(pixels.shape)
+    elif out.read_bytes() != pnm(pixels, bits):
         raise ValueError(f"{path.name}: djxl changed PNM header or original codes")
-    compare(cli, path, pixels, 0)
+    compare(cli, path, pixels, xyb)
 
 
 def icc_stream(folder, pixels, distance):
-    icc = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
-    if distance:
+    gray = pixels.ndim == 2
+    if gray:
+        icc = profile(2, b"GRAY", b"XYZ ", {b"kTRC": curve(0, 900, 3000, 19000, 39000, 65535)})
+    else:
+        icc = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    if distance and not gray:
         # cjxl can replace standard sRGB with an enum in XYB. Give the shared
         # parametric RGB curve a custom exponent (ICC s15Fixed16Number).
         g = icc.index(b"para\0\0\0\0\0\3\0\0") + 12
         icc[g:g+4] = round(2.35 * 65536).to_bytes(4, "big")
-    profile, source, jxl = (folder / f"input-{distance}.{ext}" for ext in ("icc", "ppm", "jxl"))
-    profile.write_bytes(icc)
+    icc_path, source, jxl = (folder / f"input-{distance}.{ext}"
+                             for ext in ("icc", "pgm" if gray else "ppm", "jxl"))
+    icc_path.write_bytes(icc)
     source.write_bytes(pnm(pixels, 16))
-    subprocess.run(["cjxl", source, jxl, "-d", str(distance), "-x", f"icc_pathname={profile}",
+    subprocess.run(["cjxl", source, jxl, "-d", str(distance), "-x", f"icc_pathname={icc_path}",
                     "--num_threads=0", "--quiet"], check=True)
     report = subprocess.check_output(["jxlinfo", "-v", jxl], text=True)
     if "ICC profile" not in report:
@@ -113,11 +120,11 @@ def main():
                 data = imagecodecs.jpegxl_encode(pixels, bitspersample=bits, lossless=True, numthreads=1)
                 path = folder / f"jxl-{bayer.lower()}-{bits}.dng"
                 check(cli, path, pixels, bits, bayer, data)
-        pixels = pattern(16, True)
-        for distance in (0, 1):
-            path = folder / ("reject-xyb.dng" if distance else "jxl-icc.dng")
+        for distance, bayer in ((0, "NoCFA"), (1, "NoCFA"), (1, "RGGB")):
+            pixels = pattern(16, bayer == "NoCFA")
+            path = folder / (f"jxl-xyb-icc-{bayer.lower()}.dng" if distance else "jxl-icc.dng")
             data = icc_stream(folder, pixels, distance)
-            check(cli, path, pixels, 16, "NoCFA", data, xyb=bool(distance))
+            check(cli, path, pixels, 16, bayer, data, xyb=bool(distance))
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for path in folder.glob("jxl-*.dng"):
