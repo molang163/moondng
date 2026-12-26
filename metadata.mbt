@@ -125,10 +125,32 @@ fn Ifd::profile(
 }
 
 ///|
+// DNG 1.7.1 p. 36. The YI M1 writes 0/0 for the default exposure.
+// Keep invalid denominators in other fields (including profile offsets) fatal.
+fn Ifd::baseline_exposure(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
+) -> Double raise DngError {
+  if !self.entries.contains(50730) {
+    return 0.0
+  }
+  let (_, _, pos) = self.field(50730, [5, 10], count=1)
+  if self.file.uint64(pos) == 0 {
+    issues.push({
+      field: "BaselineExposure",
+      message: "zero over zero, using the default 0 EV",
+    })
+    return 0.0
+  }
+  self.numbers(50730, 1, [5, 10])[0]
+}
+
+///|
 fn Ifd::camera(
   self : Ifd,
   dir : Ifd,
   channels : Int32,
+  baseline : Double,
 ) -> Camera raise DngError {
   let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
@@ -205,9 +227,7 @@ fn Ifd::camera(
     profile2,
     profile3,
     // The selected embedded profile shifts the camera exposure in stops.
-    // Files use both RATIONAL and SRATIONAL for these tags.
-    baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0] +
-    dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
+    baseline_ev: baseline + dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
   }
 }
 

@@ -323,6 +323,37 @@ test "profile BaselineExposureOffset adds to the camera exposure in stops" {
 }
 
 ///|
+test "only an all-zero BaselineExposure uses the default and keeps the profile offset" {
+  for be in [false, true] {
+    for kind in [5, 10] {
+      for den in [0, 1] {
+        let data = container_fixture(be~, root_extra={
+          50730: (kind, [0, den]),
+          51109: (10, [-1, 4]),
+        })
+        let m = inspect_dng(data)
+        assert_eq(m.camera.baseline_ev, -0.25)
+        assert_eq(
+          m.compatibility.issues
+          .filter(i => i.field == "BaselineExposure")
+          .length(),
+          if den == 0 {
+            1
+          } else {
+            0
+          },
+        )
+      }
+      for root_extra in [{ 50730: (kind, [1, 0]) }, { 51109: (kind, [0, 0]) }] {
+        assert_true(
+          container_error(container_fixture(be~, root_extra~)) is Invalid(_),
+        )
+      }
+    }
+  }
+}
+
+///|
 test "all-zero crop origin pair means the active area origin, only as a whole" {
   let m = inspect_dng(container_fixture(extra={ 50719: (5, [0, 0, 0, 0]) }))
   assert_eq(m.crop, Rect::{ x: 1, y: 1, width: 3, height: 3, })

@@ -346,6 +346,7 @@ function compatibility(report) {
   const sharedMessages = {
     "duplicate tag, using the last entry": "标签重复，已采用最后一项",
     "ignoring unexpected nonzero Exif NextIFD": "已忽略异常的 Exif 后续目录指针",
+    "zero over zero, using the default 0 EV": "基准曝光写成了 0/0，已采用默认值 0 EV",
     "expected BYTE, using 16 UNDEFINED bytes": "摘要类型不标准，已按 16 字节读取",
     "extra version bytes, using the first four": "版本号含多余字节，已读取前四个字节",
     "empty tag, treating it as absent": "已忽略空标签",

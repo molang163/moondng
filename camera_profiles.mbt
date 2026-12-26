@@ -133,6 +133,7 @@ fn Ifd::camera_profiles(
   preview_gain~ : Double = 1.0,
 ) -> (Array[CameraProfile], Int32) raise DngError {
   let shot = root.text(50934)
+  let baseline = root.baseline_exposure(issues)
   let mut selected = 0
   let profiles : Array[CameraProfile] = []
   // A small file can point many profiles at the same tables. Limit the
@@ -181,7 +182,7 @@ fn Ifd::camera_profiles(
         message: "unknown black render hint \{black}",
       })
     }
-    let camera = root.camera(dir, planes).rgb_order(colors)
+    let camera = root.camera(dir, planes, baseline).rgb_order(colors)
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)
