@@ -539,3 +539,17 @@ test "fixed Modular predictors agree with full MA properties across row edges" {
     }
   }
 }
+
+///|
+test "clamped gradient agrees with the wide sum at signed extremes" {
+  let inputs = [-2147483648, -2147483647, -1, 0, 1, 2147483646, 2147483647]
+  for n in inputs {
+    for w in inputs {
+      for nw in inputs {
+        let sum = n.to_int64() + w.to_int64() - nw.to_int64()
+        let expected = sum.max(n.min(w).to_int64()).min(n.max(w).to_int64())
+        assert_eq(grad_clamped(n, w, nw), expected.to_int())
+      }
+    }
+  }
+}

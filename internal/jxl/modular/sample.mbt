@@ -20,18 +20,12 @@ fn wrapping_muladd_i32(self_ : Int32, mul : Int32, add : Int32) -> Int32 {
 }
 
 ///|
-/// Clamped gradient, `(n + w - nw).clamp(w.min(n), w.max(n))`, computed in
-/// 64 bits like upstream's `i32` implementation.
+/// Reflect the clamped north-west sample around the midpoint of n and w.
+/// This is clamp(n+w-nw, min, max). Even when n+w wraps, the final result
+/// is between n and w and fits in Int32.
 #inline
 fn grad_clamped(n : Int32, w : Int32, nw : Int32) -> Int32 {
-  let (n, w) = if w > n {
-    (w.to_int64(), n.to_int64())
-  } else {
-    (n.to_int64(), w.to_int64())
-  }
-  // here n is the max and w the min
-  let v = w + n - nw.to_int64()
-  (if v < w { w } else if v > n { n } else { v }).to_int()
+  n + w - nw.max(n.min(w)).min(n.max(w))
 }
 
 ///|
