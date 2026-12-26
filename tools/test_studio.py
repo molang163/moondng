@@ -125,7 +125,15 @@ def phone(page):
     box = temperature.bounding_box()
     x, y = box["x"] + box["width"] / 4, box["y"] + box["height"] / 2
     original = temperature.get_attribute("aria-valuenow")
+    # A tap while kinetic scrolling is still active stops the scroll.
+    # Wait for the panel to settle before selecting the next tool.
+    page.locator("#adjust").evaluate("""panel => {
+        panel.addEventListener("scrollend", () => panel.dataset.settled = "yes", {once: true});
+    }""")
     swipe(cdp, [(x, y)], [(x + 2, y - 150)])
+    expect(page.locator("#adjust")).to_have_attribute("data-settled", "yes")
+    if page.locator("#adjust").evaluate("panel => panel.scrollTop") < 25:
+        raise ValueError("vertical drag over a slider did not scroll the panel")
     expect(temperature).to_have_attribute("aria-valuenow", original)
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
     page.locator(".add").get_by_role("button", name="Radial", exact=True).tap()
