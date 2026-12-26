@@ -5,10 +5,12 @@
 fn check_scene(
   raw : RawImage,
   algorithm~ : Demosaicer = Bilinear,
+  temperature? : Double,
+  tint~ : Double = 0.0,
 ) -> Unit raise {
-  let image = raw.develop(algorithm~)
+  let image = raw.develop(algorithm~, temperature?, tint~)
   let scene = raw.scene(algorithm~)
-  let color = raw.scene_color()
+  let color = raw.scene_color(temperature?, tint~)
   let (w, h) = raw.scene_size()
   assert_eq((w, h), (image.width, image.height))
   assert_eq((scene.width, scene.height), (w, h))
@@ -92,6 +94,7 @@ test "scene color applies negative baseline once and maps fractional view steps 
   let raw = { ..src, meta: { ..src.meta, camera, }, }
   raw.samples.fill(1800)
   check_scene(raw)
+  check_scene(raw, temperature=4200.0, tint=8.0)
   let color = raw.scene_color()
   assert_false(color.plain())
   let v = FixedArray::make(9, 0.1F)

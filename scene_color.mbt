@@ -135,7 +135,8 @@ pub fn SceneColor::to_linear(
   dx : Double,
   dy : Double,
 ) -> Unit {
-  self.transform_row(row, count, x, y, dx, dy, true)
+  let line = self.line(row, count, x, y, dx, dy)
+  self.out.linear_row(row, count, self.geometry, line, self.balance, [])
 }
 
 ///|
@@ -151,11 +152,21 @@ pub fn SceneColor::to_display(
   dx : Double,
   dy : Double,
 ) -> Unit {
-  self.transform_row(row, count, x, y, dx, dy, false)
+  let line = self.line(row, count, x, y, dx, dy)
+  self.out.display_row(row, count, self.geometry, line)
 }
 
 ///|
-fn SceneColor::transform_row(
+#valtype
+priv struct PixelLine {
+  x : Double
+  y : Double
+  dx : Double
+  dy : Double
+}
+
+///|
+fn SceneColor::line(
   self : SceneColor,
   row : FixedArray[Float],
   count : Int32,
@@ -163,43 +174,102 @@ fn SceneColor::transform_row(
   y : Double,
   dx : Double,
   dy : Double,
-  linear : Bool,
-) -> Unit {
+) -> PixelLine {
   guard count >= 0 && count <= row.length() / 3 else {
     abort("scene row needs three values per pixel")
   }
-  let (x, y, dx, dy) = if self.transpose {
-    (y, x, dy, dx)
+  if self.transpose {
+    { x: y, y: x, dx: dy, dy: dx, }
   } else {
-    (x, y, dx, dy)
+    { x, y, dx, dy, }
   }
-  let g = self.geometry
-  let t = self.out
-  let k = self.balance
+}
+
+///|
+// Specialize the same two passes for a compact scene (Float) and for
+// full-precision development (Double). Neither needs a converted copy.
+priv trait RowChannel {
+  fn read(Self) -> Double
+  fn write(Double) -> Self
+}
+
+///|
+impl RowChannel for Float with fn read(v) {
+  v.to_double()
+}
+
+///|
+impl RowChannel for Float with fn write(v) {
+  Float::from_double(v)
+}
+
+///|
+impl RowChannel for Double with fn read(v) {
+  v
+}
+
+///|
+impl RowChannel for Double with fn write(v) {
+  v
+}
+
+///|
+fn[T : RowChannel] OutputTransform::linear_row(
+  self : OutputTransform,
+  row : FixedArray[T],
+  count : Int32,
+  g : RenderGeometry,
+  line : PixelLine,
+  balance : Array[Double],
+  excess : FixedArray[Double],
+) -> Unit {
+  let { x, y, dx, dy, } = line
   for p in 0..<count {
     let i = p * 3
     let u = g.x + (x + p.to_double() * dx) * g.step_x
     let v = g.y + (y + p.to_double() * dy) * g.step_y
-    let r = row[i].to_double()
-    let green = row[i + 1].to_double()
-    let b = row[i + 2].to_double()
-    let RGB(r, green, b) = if linear {
-      if k.is_empty() {
-        t.linear_rgb(u, v, r, green, b, 1.0)
-      } else {
-        let RGB(rr, gg, bb) = t.camera_value(
-          r * k[0],
-          green * k[1],
-          b * k[2],
-          0.0,
-        )
-        t.linear_rgb(u, v, rr, gg, bb, 1.0)
-      }
+    let r = T::read(row[i])
+    let green = T::read(row[i + 1])
+    let b = T::read(row[i + 2])
+    let RGB(r, green, b) = if balance.is_empty() {
+      RGB(r, green, b)
     } else {
-      t.display_rgb(u, v, r, green, b)
+      self.camera_value(r * balance[0], green * balance[1], b * balance[2], 0.0)
     }
-    row[i] = Float::from_double(r)
-    row[i + 1] = Float::from_double(green)
-    row[i + 2] = Float::from_double(b)
+    let headroom = if excess.length() > 0 && self.clip_camera {
+      1.0 + excess[p]
+    } else {
+      1.0
+    }
+    let RGB(r, green, b) = self.linear_rgb(u, v, r, green, b, headroom)
+    row[i] = T::write(r)
+    row[i + 1] = T::write(green)
+    row[i + 2] = T::write(b)
+  }
+}
+
+///|
+fn[T : RowChannel] OutputTransform::display_row(
+  self : OutputTransform,
+  row : FixedArray[T],
+  count : Int32,
+  g : RenderGeometry,
+  line : PixelLine,
+) -> Unit {
+  let { x, y, dx, dy, } = line
+  for p in 0..<count {
+    let i = p * 3
+    let u = g.x + (x + p.to_double() * dx) * g.step_x
+    let v = g.y + (y + p.to_double() * dy) * g.step_y
+    let RGB(r, green, b) = self.display_rgb(
+      u,
+      v,
+      T::read(row[i]),
+      T::read(row[i + 1]),
+      T::read(row[i + 2]),
+    )
+    row[i] = T::write(r)
+    row[i + 1] = T::write(green)
+    row[i + 2] = T::write(b)
   }
 }

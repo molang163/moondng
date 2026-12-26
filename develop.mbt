@@ -1126,6 +1126,26 @@ fn RawImage::render(
   } else {
     None
   }
+  // Reuse one line even for rotated output. Alpha stays in linear light,
+  // outside the profile, and recovery adds a channel only when needed.
+  let colors = FixedArray::make(crop.width * 3, 0.0)
+  let coverage = FixedArray::make(
+    if background != Transparent {
+      crop.width
+    } else {
+      0
+    },
+    0.0,
+  )
+  let recovered = FixedArray::make(
+    if has_recovery {
+      crop.width
+    } else {
+      0
+    },
+    0.0,
+  )
+  let balance = []
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
   for y in 0..<crop.height {
@@ -1184,7 +1204,41 @@ fn RawImage::render(
           values
         },
       )
-      let RGB(r, g, b) = output.apply(u, v, r, g, b, excess~)
+      let RGB(r, g, b) = output.camera_value(r, g, b, excess)
+      colors[3 * x] = r
+      colors[3 * x + 1] = g
+      colors[3 * x + 2] = b
+      if has_recovery {
+        recovered[x] = excess
+      }
+      if background != Transparent {
+        coverage[x] = a
+      }
+      if alpha is Some(plane) {
+        let code = quantize(a, true, max_code)
+        let offset = (row + x * layout.step_x) * (bits / 8)
+        if bits == 8 {
+          plane[offset] = code.to_byte()
+        } else {
+          plane[offset] = (code >> 8).to_byte()
+          plane[offset + 1] = code.to_byte()
+        }
+      }
+    }
+    let line : PixelLine = { x: 0.5, y: y.to_double() + 0.5, dx: 1.0, dy: 0.0, }
+    output.linear_row(
+      colors,
+      crop.width,
+      profile_geometry,
+      line,
+      balance,
+      recovered,
+    )
+    output.display_row(colors, crop.width, profile_geometry, line)
+    for x in 0..<crop.width {
+      let r = colors[3 * x]
+      let g = colors[3 * x + 1]
+      let b = colors[3 * x + 2]
       let i = (row + x * layout.step_x) * stride
       if bits == 32 {
         store_float(pixels, i, r)
@@ -1192,16 +1246,8 @@ fn RawImage::render(
         store_float(pixels, i + 8, b)
         continue
       }
-      if alpha is Some(plane) {
-        let code = quantize(a, true, max_code)
-        let offset = i / 3
-        if bits == 8 {
-          plane[offset] = code.to_byte()
-        } else {
-          plane[offset] = (code >> 8).to_byte()
-          plane[offset + 1] = code.to_byte()
-        }
-      } else if background != Transparent {
+      if background != Transparent {
+        let a = coverage[x]
         // Composite in linear light, before the sRGB transfer function.
         let bg = if background == White { 1.0 - a } else { 0.0 }
         store_rgb(
