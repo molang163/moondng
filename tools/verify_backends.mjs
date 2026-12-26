@@ -12,8 +12,9 @@ const advanced = process.argv[2] === "--advanced";
 const profiles = process.argv[2] === "--profiles";
 const auxiliary = process.argv[2] === "--auxiliary";
 const metadata = process.argv[2] === "--metadata";
-const files = process.argv.slice(advanced || profiles || auxiliary || metadata ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata] INPUT.dng ...");
+const reject = process.argv[2] === "--reject";
+const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
 const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
@@ -292,6 +293,22 @@ function checkAuxiliary(path, folder) {
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
+    if (reject) {
+      const dng = read(path);
+      const reason = dng.readUInt16BE(0) === 0xffd8 ? /invalid TIFF byte order/ : /SOF3/;
+      for (const [cmd, ...args] of [native, wasm]) {
+        const result = spawnSync(cmd, [...args, "info", path], {encoding: "utf8"});
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, "");
+        assert.match(result.stderr, reason);
+      }
+      for (const engine of Object.values(engines)) {
+        assert.throws(() => engine.load(dng), reason);
+        assert.equal(engine.raw().length, 0);
+      }
+      console.log(path + ": rejected on native, wasm, wasm-gc, js");
+      continue;
+    }
     if (metadata) {
       checkMetadata(path, folder);
       continue;
