@@ -50,15 +50,16 @@ for comparisons against `djxl`.
   in the group. The short tail uses byte reads. ANS clusters share a single
   contiguous alias table. The decoder reads the next 16 bits only when the
   state needs renormalization.
-- Modular RLE uses the packed integer interface and can advance past a
-  split-zero prefix and its payload together. Fixed predictors skip unused
+- Modular RLE uses a ten-bit lookup for short split-zero literals in larger
+  gradient grids. Longer codes, repeats and other configurations use the
+  packed integer decoder. Fixed predictors skip unused
   decision properties. Clamping the north-west sample before subtraction
   keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
   Square radial tables share their transposes when rounding is symmetric.
   Custom tables are still parsed and validated eagerly. In single-pass
-  VarDCT without chroma subsampling,
-  nonzero coefficients can be dequantized directly into the output planes.
+  VarDCT without chroma subsampling, nonzero coefficients can be dequantized
+  directly into the output planes.
   Each luma value also seeds the two chroma predictors before their residuals
   arrive. Progressive scans retain integer accumulation.
 - The two-dimensional DCT processes strided columns in place. The common
