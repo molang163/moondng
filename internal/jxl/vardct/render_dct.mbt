@@ -17,24 +17,48 @@ let sqrt_2_f32 : Float = Float::reinterpret_from_uint(0x3FB504F3)
 let frac_1_sqrt_2_f32 : Float = Float::reinterpret_from_uint(0x3F3504F3)
 
 ///|
+// Fixed-size butterflies use scalar fields. The recursive transform below
+// indexes arrays made from the same constants.
+let sec8 : Dct4 = Dct4(
+  0.5097955791041592, 0.6013448869350453, 0.8999762231364156, 2.5629154477415055,
+)
+
+///|
+let sec16 : Dct8 = Dct8(
+  0.5024192861881557, 0.5224986149396889, 0.5669440348163577, 0.6468217833599901,
+  0.7881546234512502, 1.060677685990347, 1.7224470982383342, 5.101148618689155,
+)
+
+///|
+let sec32 : Dct16 = Dct16(
+  0.5006029982351963, 0.5054709598975436, 0.5154473099226246, 0.5310425910897841,
+  0.5531038960344445, 0.5829349682061339, 0.6225041230356648, 0.6748083414550057,
+  0.7445362710022984, 0.8393496454155268, 0.9725682378619608, 1.1694399334328847,
+  1.4841646163141662, 2.057781009953411, 3.407608418468719, 10.190008123548033,
+)
+
+///|
 let sec_half_small_table : FixedArray[FixedArray[Float]] = [
-  // n = 4
   [0.541196100146197, 1.3065629648763764],
-  // n = 8
+  [sec8.0, sec8.1, sec8.2, sec8.3],
+  [sec16.0, sec16.1, sec16.2, sec16.3, sec16.4, sec16.5, sec16.6, sec16.7],
   [
-    0.5097955791041592, 0.6013448869350453, 0.8999762231364156, 2.5629154477415055,
-  ],
-  // n = 16
-  [
-    0.5024192861881557, 0.5224986149396889, 0.5669440348163577, 0.6468217833599901,
-    0.7881546234512502, 1.060677685990347, 1.7224470982383342, 5.101148618689155,
-  ],
-  // n = 32
-  [
-    0.5006029982351963, 0.5054709598975436, 0.5154473099226246, 0.5310425910897841,
-    0.5531038960344445, 0.5829349682061339, 0.6225041230356648, 0.6748083414550057,
-    0.7445362710022984, 0.8393496454155268, 0.9725682378619608, 1.1694399334328847,
-    1.4841646163141662, 2.057781009953411, 3.407608418468719, 10.190008123548033,
+    sec32.0,
+    sec32.1,
+    sec32.2,
+    sec32.3,
+    sec32.4,
+    sec32.5,
+    sec32.6,
+    sec32.7,
+    sec32.8,
+    sec32.9,
+    sec32.10,
+    sec32.11,
+    sec32.12,
+    sec32.13,
+    sec32.14,
+    sec32.15,
   ],
 ]
 
@@ -292,7 +316,6 @@ fn idct8_values(
   v6 : Float,
   v7 : Float,
 ) -> Dct8 {
-  let sec = sec_half_small_table[1]
   let Dct4(a0, a1, a2, a3) = dct4(v0, v2, v4, v6, Inverse)
   let Dct4(b0, b1, b2, b3) = dct4(
     v1 * sqrt_2_f32,
@@ -301,10 +324,10 @@ fn idct8_values(
     v7 + v5,
     Inverse,
   )
-  let r0 = b0 * sec[0]
-  let r1 = b1 * sec[1]
-  let r2 = b2 * sec[2]
-  let r3 = b3 * sec[3]
+  let r0 = b0 * sec8.0
+  let r1 = b1 * sec8.1
+  let r2 = b2 * sec8.2
+  let r3 = b3 * sec8.3
   Dct8(a0 + r0, a1 + r1, a2 + r2, a3 + r3, a3 - r3, a2 - r2, a1 - r1, a0 - r0)
 }
 
@@ -350,7 +373,6 @@ fn idct16_values(
   v14 : Float,
   v15 : Float,
 ) -> Dct16 {
-  let sec = sec_half_small_table[2]
   let Dct8(a0, a1, a2, a3, a4, a5, a6, a7) = idct8_values(
     v0, v2, v4, v6, v8, v10, v12, v14,
   )
@@ -364,14 +386,14 @@ fn idct16_values(
     v13 + v11,
     v15 + v13,
   )
-  let r0 = b0 * sec[0]
-  let r1 = b1 * sec[1]
-  let r2 = b2 * sec[2]
-  let r3 = b3 * sec[3]
-  let r4 = b4 * sec[4]
-  let r5 = b5 * sec[5]
-  let r6 = b6 * sec[6]
-  let r7 = b7 * sec[7]
+  let r0 = b0 * sec16.0
+  let r1 = b1 * sec16.1
+  let r2 = b2 * sec16.2
+  let r3 = b3 * sec16.3
+  let r4 = b4 * sec16.4
+  let r5 = b5 * sec16.5
+  let r6 = b6 * sec16.6
+  let r7 = b7 * sec16.7
   Dct16(
     a0 + r0,
     a1 + r1,
@@ -453,7 +475,6 @@ fn idct16(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
 // Only called on a fully checked 2D view in dct_2d.
 #borrow(io)
 fn idct32(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let sec = sec_half_small_table[3]
   let Dct16(
     a0,
     a1,
@@ -524,22 +545,22 @@ fn idct32(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
     io.unsafe_get(off + 29 * stride) + io.unsafe_get(off + 27 * stride),
     io.unsafe_get(off + 31 * stride) + io.unsafe_get(off + 29 * stride),
   )
-  let r0 = b0 * sec[0]
-  let r1 = b1 * sec[1]
-  let r2 = b2 * sec[2]
-  let r3 = b3 * sec[3]
-  let r4 = b4 * sec[4]
-  let r5 = b5 * sec[5]
-  let r6 = b6 * sec[6]
-  let r7 = b7 * sec[7]
-  let r8 = b8 * sec[8]
-  let r9 = b9 * sec[9]
-  let r10 = b10 * sec[10]
-  let r11 = b11 * sec[11]
-  let r12 = b12 * sec[12]
-  let r13 = b13 * sec[13]
-  let r14 = b14 * sec[14]
-  let r15 = b15 * sec[15]
+  let r0 = b0 * sec32.0
+  let r1 = b1 * sec32.1
+  let r2 = b2 * sec32.2
+  let r3 = b3 * sec32.3
+  let r4 = b4 * sec32.4
+  let r5 = b5 * sec32.5
+  let r6 = b6 * sec32.6
+  let r7 = b7 * sec32.7
+  let r8 = b8 * sec32.8
+  let r9 = b9 * sec32.9
+  let r10 = b10 * sec32.10
+  let r11 = b11 * sec32.11
+  let r12 = b12 * sec32.12
+  let r13 = b13 * sec32.13
+  let r14 = b14 * sec32.14
+  let r15 = b15 * sec32.15
   io.unsafe_set(off, a0 + r0)
   io.unsafe_set(off + 31 * stride, a0 - r0)
   io.unsafe_set(off + stride, a1 + r1)
