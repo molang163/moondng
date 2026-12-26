@@ -331,6 +331,13 @@ fn JpegReader::huffman(
         }
       }
     }
+    // Shared TIFF tables outlive the input file in a RawImage. Keep
+    // only these symbols, not a view pinning the entire file in a worker.
+    let symbols = if self.samples == 0 {
+      symbols.to_owned()[:]
+    } else {
+      symbols
+    }
     tables[id] = Some({ prefix, limit, base, symbols, })
     start += count
   }
