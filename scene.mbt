@@ -5,6 +5,8 @@
 /// A rectangular part of an oriented photo. x and y are full-size pixel
 /// coordinates. Each output pixel is an interleaved, shot-balanced Float
 /// triple before color rendering. The last block can be smaller than step.
+/// Recovered highlights may exceed 1. Pass recovery_row to to_linear
+/// when developing such a tile.
 pub struct SceneTile {
   width : Int32
   height : Int32
@@ -12,12 +14,31 @@ pub struct SceneTile {
   y : Int32
   step : Int32
   data : FixedArray[Float]
+  priv recovery : FixedArray[Float]
 }
 
 ///|
-/// Size of the default crop after scaling and orientation. No pixel access.
-pub fn RawImage::scene_size(self : RawImage) -> (Int32, Int32) {
-  self.meta.display_size().unwrap_or((0, 0))
+/// Extra headroom above white for a local row of this tile. After
+/// resampling, a recovered highlight mixed with shadows can fall below
+/// white in all three channels. Pass this view alongside the RGB row
+/// to SceneColor::to_linear. It is empty when no recovery was needed.
+pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] {
+  guard y >= 0 && y < self.height else { abort("row outside scene tile") }
+  if self.recovery.is_empty() {
+    []
+  } else {
+    self.recovery[y * self.width:(y + 1) * self.width]
+  }
+}
+
+///|
+/// Size of the default crop after scaling and orientation. Use the same
+/// lens setting as scene and scene_color. This does not read pixels.
+pub fn RawImage::scene_size(
+  self : RawImage,
+  lens~ : Bool = true,
+) -> (Int32, Int32) {
+  self.meta.display_size(lens~).unwrap_or((0, 0))
 }
 
 ///|
@@ -158,7 +179,15 @@ pub fn RawImage::scene(
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
   let data = FixedArray::make(across * down * 3, 0.0F)
-  let tile = SceneTile::{ width: across, height: down, x, y, step, data, }
+  let tile = SceneTile::{
+    width: across,
+    height: down,
+    x,
+    y,
+    step,
+    data,
+    recovery: [],
+  }
   let start_x = g.x.to_int() - meta.active.x + area.x
   let start_y = g.y.to_int() - meta.active.y + area.y
   if step > 1 &&
@@ -215,6 +244,11 @@ pub fn RawImage::scene(
     }
     return tile
   }
+  let recovery = if frame.recovered is Some(_) && output.clip_camera {
+    FixedArray::make(across * down, 0.0F)
+  } else {
+    []
+  }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
@@ -246,11 +280,18 @@ pub fn RawImage::scene(
       let RGB(r, g, b) = output.camera_value(r, g, b, excess)
       let p = row + i * layout.step_x
       if step == 1 {
+        if !recovery.is_empty() {
+          recovery[p] = Float::from_double(excess)
+        }
         data[3 * p] = Float::from_double(r)
         data[3 * p + 1] = Float::from_double(g)
         data[3 * p + 2] = Float::from_double(b)
       } else {
-        let k = (p / w / step * across + p % w / step) * 3
+        let block = p / w / step * across + p % w / step
+        if !recovery.is_empty() {
+          recovery[block] += Float::from_double(excess)
+        }
+        let k = block * 3
         data[k] += Float::from_double(r)
         data[k + 1] += Float::from_double(g)
         data[k + 2] += Float::from_double(b)
@@ -263,12 +304,16 @@ pub fn RawImage::scene(
       for i in 0..<across {
         let cols = step.min(w - i * step)
         let n = Float::from_int(rows * cols)
-        let k = (j * across + i) * 3
+        let block = j * across + i
+        if !recovery.is_empty() {
+          recovery[block] /= n
+        }
+        let k = block * 3
         for c in 0..<3 {
           data[k + c] /= n
         }
       }
     }
   }
-  tile
+  { ..tile, recovery, }
 }

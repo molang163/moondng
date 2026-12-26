@@ -140,6 +140,7 @@ fn RawImage::warp_preview(
     y,
     step,
     data: FixedArray::make(3 * grid.width * grid.height, 0.0F),
+    recovery: [],
   }
   self.bin(
     src,

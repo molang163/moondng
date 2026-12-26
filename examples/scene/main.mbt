@@ -47,7 +47,7 @@ fn compare(raw : @dng.RawImage) -> Unit raise {
     let start = 3 * y * w
     frame.data.blit_to(row, src_offset=start, dst_offset=0, len=3 * w)
     let v = y.to_double() + 0.5
-    color.to_linear(row, w, 0.5, v, 1.0, 0.0)
+    color.to_linear(row, w, 0.5, v, 1.0, 0.0, recovery=frame.recovery_row(y))
     // Linear exposure edits go here, before the display look.
     color.to_display(row, w, 0.5, v, 1.0, 0.0)
     for i in 0..<(3 * w) {

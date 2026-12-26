@@ -5,19 +5,42 @@
 fn check_scene(
   raw : RawImage,
   algorithm~ : Demosaicer = Bilinear,
+  lens~ : Bool = true,
+  highlights~ : Bool = false,
   temperature? : Double,
   tint~ : Double = 0.0,
 ) -> Unit raise {
-  let image = raw.develop(algorithm~, temperature?, tint~)
-  let scene = raw.scene(algorithm~)
-  let color = raw.scene_color(temperature?, tint~)
-  let (w, h) = raw.scene_size()
+  let exposure = if highlights { -1.0 } else { 0.0 }
+  let image = raw.develop(
+    algorithm~,
+    temperature?,
+    tint~,
+    lens~,
+    highlights~,
+    exposure~,
+  )
+  let scene = raw.scene(algorithm~, lens~, highlights~)
+  let color = raw.scene_color(temperature?, tint~, lens~)
+  let (w, h) = raw.scene_size(lens~)
   assert_eq((w, h), (image.width, image.height))
   assert_eq((scene.width, scene.height), (w, h))
   let row = FixedArray::make(3 * w + 1, -10.0F)
   for y in 0..<h {
     scene.data.blit_to(row, src_offset=y * 3 * w, dst_offset=0, len=3 * w)
-    color.to_linear(row, w, 0.5, y.to_double() + 0.5, 1.0, 0.0)
+    color.to_linear(
+      row,
+      w,
+      0.5,
+      y.to_double() + 0.5,
+      1.0,
+      0.0,
+      recovery=scene.recovery_row(y),
+    )
+    if highlights {
+      for c in 0..<(3 * w) {
+        row[c] *= 0.5F
+      }
+    }
     color.to_display(row, w, 0.5, y.to_double() + 0.5, 1.0, 0.0)
     assert_eq(row[3 * w], -10.0F)
     for i in 0..<(w * 3) {
@@ -34,9 +57,17 @@ fn check_scene(
         width=(w - x).min(3),
         height=(h - y).min(2),
         algorithm~,
+        lens~,
+        highlights~,
       )
       assert_eq((tile.x, tile.y, tile.step), (x, y, 1))
       for j in 0..<tile.height {
+        let recovery = scene.recovery_row(y + j)
+        if !recovery.is_empty() {
+          assert_eq(tile.recovery_row(j), recovery[x:x + tile.width])
+        } else {
+          assert_true(tile.recovery_row(j).is_empty())
+        }
         for i in 0..<(3 * tile.width) {
           assert_eq(
             tile.data[3 * j * tile.width + i],
@@ -78,6 +109,97 @@ test "scene rows and windows match development across rotations, gain maps and f
         default_scale: [1.6, 1.5],
       },
     })
+  }
+}
+
+///|
+test "optional trims use the same lens mode for scene bounds and spatial color" {
+  let trim = one_opcode(6, opcode_words([1, 1, 4, 5]), optional=true)
+  for tag in [51009, 51022] {
+    let extra = {
+      52525: gain_curves(),
+      50714: (3, [0, 0]),
+      50717: (3, [10000]),
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+    }
+    extra[tag] = (7, trim)
+    let src = decode(container_fixture(extra~))
+    src.samples.fill(1200)
+    for orientation in 1..<=8 {
+      let raw = {
+        ..src,
+        meta: { ..src.meta, orientation, camera: color_fixture(), },
+      }
+      check_scene(raw, lens=false)
+      check_scene(raw)
+    }
+  }
+}
+
+///|
+test "scene hue calibration keeps green recovery visible under negative exposure" {
+  let src = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }, root_extra={
+      50937: (4, [1, 2, 2]),
+      50938: hue_sat_field([
+        0.0, 1.0, 1.0, -20.0, 1.0, 0.4, 0.0, 1.0, 1.0, 20.0, 1.0, 1.2,
+      ]),
+    }),
+  )
+  let camera = { ..color_fixture(), neutral: [0.5, 1.0, 0.5], }
+  src.samples.fill(60)
+  src.samples[14] = 100
+  for orientation in [1, 6] {
+    let raw = { ..src, meta: { ..src.meta, orientation, camera, }, }
+    let scene = raw.scene(highlights=true)
+    assert_true(raw.scene_color().out.hue_sat is Some(_))
+    assert_true(scene.data.any(v => v > 1.15F))
+    check_scene(raw, highlights=true)
+    assert_true(raw.scene().recovery_row(0).is_empty())
+    let small = raw.scene(highlights=true, step=2)
+    for y in 0..<small.height {
+      for x in 0..<small.width {
+        let mut total = 0.0F
+        let mut n = 0
+        for v in (2 * y)..<(2 * y + 2).min(scene.height) {
+          for u in (2 * x)..<(2 * x + 2).min(scene.width) {
+            total += scene.recovery_row(v)[u]
+            n += 1
+          }
+        }
+        assert_true(
+          (small.recovery_row(y)[x] - total / Float::from_int(n)).abs() <
+          1.0e-6F,
+        )
+      }
+    }
+  }
+  // Only the four neighbors of the clipped green are bright. After
+  // mixing with the darker sites the largest channel no longer tells
+  // us how much extra range the value-dependent table needs.
+  src.samples.fill(10)
+  for i in [8, 13, 15, 20] {
+    src.samples[i] = 90
+  }
+  src.samples[14] = 100
+  for scale in [1.0 / 3.0, 2.0 / 3.0, 1.5] {
+    let raw = {
+      ..src,
+      meta: {
+        ..src.meta,
+        orientation: 1,
+        camera,
+        default_scale: [scale, scale],
+      },
+    }
+    check_scene(raw, highlights=true)
+    if scale < 0.5 {
+      let tile = raw.scene(highlights=true)
+      assert_eq((tile.width, tile.height), (1, 1))
+      assert_true(tile.data.all(v => v < 1.0F))
+      assert_true(tile.recovery_row(0)[0] > 0.0F)
+    }
   }
 }
 

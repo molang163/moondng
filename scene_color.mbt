@@ -48,6 +48,7 @@ fn RawImage::scene_output(
 ///|
 /// Prepare the two row transforms for a shot-balanced scene. Changing
 /// temperature, tint, profile or look does not re-run reconstruction.
+/// Use the same lens setting as scene to align spatial profiles and masks.
 /// A camera with more or fewer than three planes has already been projected
 /// to RGB, so its original planes cannot be rebalanced here.
 pub fn RawImage::scene_color(
@@ -56,6 +57,7 @@ pub fn RawImage::scene_color(
   tint~ : Double = 0.0,
   profile? : Int32,
   look? : Bool,
+  lens~ : Bool = true,
 ) -> SceneColor raise DngError {
   let selected = match profile {
     Some(p) => self.with_profile(p)
@@ -70,7 +72,7 @@ pub fn RawImage::scene_color(
       "scene white balance and profile changes need three camera planes",
     )
   }
-  let plan = self.lens.select(true)
+  let plan = self.lens.select(lens)
   let out = selected.scene_output(plan, temperature?, tint~, look?)
   let balance = if change {
     let shot = self.scene_output(plan, look=false)
@@ -78,7 +80,7 @@ pub fn RawImage::scene_color(
   } else {
     []
   }
-  guard meta.render_geometry(false) is Some(g) &&
+  guard meta.render_geometry(false, lens~) is Some(g) &&
     g.bounds.layout(meta.orientation) is Some(layout) else {
     raise Invalid("invalid render geometry")
   }
@@ -125,7 +127,9 @@ pub fn SceneColor::plain(self : SceneColor) -> Bool {
 /// Convert count interleaved RGB triples to signed linear sRGB in place.
 /// The first center is (x, y), with the top-left pixel at (0.5, 0.5).
 /// Move by (dx, dy) per pixel, in the original oriented image's coordinates.
-/// The row must have room for at least count triples.
+/// The row must have room for at least count triples. If highlights
+/// were recovered, pass the corresponding SceneTile::recovery_row.
+/// Without that information only values still above white are visible.
 pub fn SceneColor::to_linear(
   self : SceneColor,
   row : FixedArray[Float],
@@ -134,9 +138,21 @@ pub fn SceneColor::to_linear(
   y : Double,
   dx : Double,
   dy : Double,
+  recovery~ : ArrayView[Float] = [],
 ) -> Unit {
+  guard recovery.is_empty() || recovery.length() >= count else {
+    abort("scene recovery needs one value per pixel")
+  }
   let line = self.line(row, count, x, y, dx, dy)
-  self.out.linear_row(row, count, self.geometry, line, self.balance, [])
+  self.out.linear_row(
+    row,
+    count,
+    self.geometry,
+    line,
+    self.balance,
+    recovery,
+    scene=true,
+  )
 }
 
 ///|
@@ -261,7 +277,8 @@ fn[T : RowChannel] OutputTransform::linear_row(
   g : RenderGeometry,
   line : PixelLine,
   balance : Array[Double],
-  excess : FixedArray[Double],
+  excess : ArrayView[T],
+  scene~ : Bool = false,
 ) -> Unit {
   // Resolve the common matrix-only transform once per row. Preserve the
   // original multiplication order, including the final exposure scalar.
@@ -296,16 +313,27 @@ fn[T : RowChannel] OutputTransform::linear_row(
     let r = T::read(row[i])
     let green = T::read(row[i + 1])
     let b = T::read(row[i + 2])
+    let extra = if !self.clip_camera {
+      0.0
+    } else if !excess.is_empty() {
+      T::read(excess[p])
+    } else if scene && self.gains.length() == 3 {
+      // An RGB-only editor can still preserve unscaled recovered values.
+      r.max(green).max(b).max(1.0) - 1.0
+    } else {
+      0.0
+    }
     let RGB(r, green, b) = if balance.is_empty() {
       RGB(r, green, b)
     } else {
-      self.camera_value(r * balance[0], green * balance[1], b * balance[2], 0.0)
+      self.camera_value(
+        r * balance[0],
+        green * balance[1],
+        b * balance[2],
+        extra,
+      )
     }
-    let headroom = if excess.length() > 0 && self.clip_camera {
-      1.0 + excess[p]
-    } else {
-      1.0
-    }
+    let headroom = 1.0 + extra
     let RGB(r, green, b) = self.linear_rgb(u, v, r, green, b, headroom)
     row[i] = T::write(r)
     row[i + 1] = T::write(green)
