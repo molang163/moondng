@@ -55,6 +55,132 @@ test "list and extract Exif, interoperability and explicitly typed private IFD t
 }
 
 ///|
+test "repeated ExifVersion uses the last entry as on ASUS #2915" {
+  let a = exif_fixture().to_array()
+  for i, at in [702, 714] {
+    store_tiff_uint(a, at, 36864, 2, false)
+    store_tiff_uint(a, at + 2, 7, 2, false)
+    store_tiff_uint(a, at + 4, 4, 4, false)
+    store_tiff_uint(a, at + 8, 0x30323330 + i, 4, false)
+  }
+  let data = Bytes::from_array(a)
+  assert_eq(tag_bytes(data, "exif", 36864), b"0231")
+  assert_eq(list_tags(data).filter(t => t.tag == 36864).length(), 1)
+  let m = decode(data).meta
+  assert_true(m.compatibility.issues.any(i => i.field == "exif.36864"))
+}
+
+///|
+test "Exif does not follow a nonzero trailer but private NextIFD links are checked" {
+  let a = exif_fixture().to_array()
+  // #2915 puts the Make string immediately after the final Exif entry.
+  store_tiff_uint(a, 738, 0x61737573, 4, false)
+  let data = Bytes::from_array(a)
+  let m = inspect_dng(data)
+  assert_true(m.compatibility.issues.any(i => i.field == "exif.next"))
+  assert_eq(m.capture.iso, Some(800))
+  assert_eq(tag_bytes(data, "interop", 1), b"R98\x00")
+  store_tiff_uint(a, 774, 760, 4, false)
+  assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+}
+
+///|
+test "IFD0 and RAW use the last entry and still validate its value" {
+  for be in [false, true] {
+    let data = container_fixture(be~, root_extra={ 65001: (3, [3]) }, extra={
+      65002: (3, [16]),
+    })
+    let (root, raw, _) = raw_ifds(data)
+    let a = data.to_array()
+    store_tiff_uint(a, root.entries[65001], 274, 2, !be)
+    store_tiff_uint(a, raw.entries[258] + 8, 8, 2, !be)
+    store_tiff_uint(a, raw.entries[65002], 258, 2, !be)
+    let m = inspect_dng(Bytes::from_array(a))
+    assert_eq((m.orientation, m.bits), (3, 16))
+    assert_true(m.compatibility.issues.any(i => i.field == "ifd0.274"))
+    assert_true(m.compatibility.issues.any(i => i.field == "raw.258"))
+    store_tiff_uint(a, raw.entries[65002] + 2, 7, 2, !be)
+    assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+  }
+}
+
+///|
+test "optional text and shadowed tag values must stay inside the file" {
+  for be in [false, true] {
+    let data = container_fixture(
+      be~,
+      root_extra={ 305: (2, [65, 66, 67, 68, 0]), 65001: (2, [65, 0]) },
+      extra={ 65002: (7, [1, 2, 3, 4, 5]) },
+    )
+    let (root, raw, _) = raw_ifds(data)
+    for at in [root.entries[305], raw.entries[65002]] {
+      let a = data.to_array()
+      store_tiff_uint(a, at + 8, data.length() - 2, 4, !be)
+      assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+      store_tiff_uint(a, root.entries[65001], 305, 2, !be)
+      assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+    }
+  }
+}
+
+///|
+async test "an empty final BigTIFF field wins over a nonempty duplicate in both readers" {
+  for be in [false, true] {
+    let a = big_tiff_fixture(be~).to_array()
+    // Inline five-byte version and two copies of a tag with different counts.
+    store_tiff_uint(a, 108, 5, 8, !be)
+    store_tiff_uint(a, 124, 65000, 2, !be)
+    store_tiff_uint(a, 126, 7, 2, !be)
+    store_tiff_uint(a, 128, 12, 8, !be)
+    store_tiff_uint(a, 136, 464, 8, !be)
+    store_tiff_uint(a, 148, 0, 8, !be)
+    let data = Bytes::from_array(a)
+    async fn read(pos : Int64, n : Int32) -> Bytes {
+      @async.pause()
+      data[pos.to_int():pos.to_int() + n].to_owned()
+    }
+    let meta = inspect_dng_at(500L, read)
+    assert_eq(meta.version, "1.4.0.0")
+    assert_eq(
+      meta.compatibility.issues.filter(i => i.field == "ifd0.65000").length(),
+      2,
+    )
+    assert_eq(
+      ToJson::to_json(meta.compatibility),
+      ToJson::to_json(inspect_dng(data).compatibility),
+    )
+    assert_eq(tag_bytes_at(500L, read, "ifd0", 65000), b"")
+  }
+}
+
+///|
+async test "superseded tag payloads cannot double as BigTIFF pixels" {
+  for be in [false, true] {
+    let a = big_tiff_fixture(be~).to_array()
+    store_tiff_uint(a, 124, 65000, 2, !be)
+    store_tiff_uint(a, 126, 7, 2, !be)
+    store_tiff_uint(a, 128, 12, 8, !be)
+    for offset in [464, 488] {
+      store_tiff_uint(a, 136, offset, 8, !be)
+      let data = Bytes::from_array(a)
+      async fn read(pos : Int64, n : Int32) -> Bytes {
+        @async.pause()
+        data[pos.to_int():pos.to_int() + n].to_owned()
+      }
+      if offset == 464 {
+        let m = inspect_dng_at(500L, read)
+        assert_true(m.compatibility.issues.any(i => i.field == "ifd0.65000"))
+        assert_eq(inspect_dng(data).width, 2)
+      } else {
+        let result = Ok(inspect_dng_at(500L, read)) catch { e => Err(e) }
+        assert_true(result is Err(DngError::Invalid(_)))
+        assert_true(container_error(data) is Invalid(_))
+      }
+    }
+  }
+}
+
+///|
 test "nested metadata cannot form cycles, escape the input or alias the sensor" {
   for
     data in [

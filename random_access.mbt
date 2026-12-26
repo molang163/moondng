@@ -167,7 +167,8 @@ async fn BigSource::directory(
     raise Invalid("unexpected chained camera profile IFD")
   }
   let next = if big { file.uint64(dir.end - 8) } else { 0UL }
-  self.reserved.push((pos, pos + prefix_size + length))
+  let end = pos + prefix_size + length
+  self.reserved.push((pos, end))
   let area = if big && !metadata { dir.raw_area() } else { 0 }
   let auxiliary = big &&
     !metadata &&
@@ -175,13 +176,15 @@ async fn BigSource::directory(
     image_role(dir.scalar(254, default=0)) is Some(_)
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
-  for tag, at in dir.entries {
-    let width = tiff_type_size(file.short(at + 2), big)
+  for at in dir.all_slots() {
+    let tag = file.short(at)
+    let kind = file.short(at + 2)
+    let width = tiff_type_size(kind, big)
     let count = dir.entry_count(at)
     if width == 0 || count <= (inline / width).to_uint64() {
       continue
     }
-    if big && directory_pointer(tag, file.short(at + 2)) && count > 64 {
+    if big && directory_pointer(tag, kind) && count > 64 {
       raise Unsupported("too many metadata IFD pointers")
     }
     match tag {
@@ -206,7 +209,18 @@ async fn BigSource::directory(
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
-    let address = if (big && directory_pointer(tag, file.short(at + 2))) ||
+    // Check the original addresses, even for values we won't copy.
+    if root &&
+      next >= start &&
+      next < start + length &&
+      (next < pos || next >= end) &&
+      numeric_payload(kind) {
+      dir.next_in_value = true
+    }
+    if dir.stored[tag] != at {
+      continue
+    }
+    let address = if (big && directory_pointer(tag, kind)) ||
       ((metadata || root) && capture_field(tag)) ||
       (
         !metadata &&
@@ -322,6 +336,10 @@ async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
       }
     }
     let children = [next]
+    if dir.next_in_value {
+      dir.check_next_conflict(self.read(next, 16), next, self.size)
+      children[0] = 0
+    }
     if dir.entries.contains(330) {
       for child in dir.addresses(330, 64) {
         children.push(child)
@@ -556,12 +574,14 @@ async fn BigSource::parse_image(
   }
   source.reserved.sort_by_key(range => range.0)
   let (image, source_offsets) = source.load(raw)
-  let owner = if root.entries.get(50740) is Some(at) {
+  let owner = if root.entries.get(50740) is Some(at) &&
+    root.file.short(at + 2) == 1 {
     private_owner(source.tag_value(root, at, limit=256))
   } else {
     None
   }
-  let capture = index.capture(compact=true, owner?)
+  let issues = []
+  let capture = index.capture(issues, compact=true, owner?)
   let parsed = parse_ifds(
     root,
     image,
@@ -571,6 +591,7 @@ async fn BigSource::parse_image(
     source_offsets~,
     capture~,
   )
+  parsed.meta.compatibility.issues.append(issues)
   { root, raw: image, other, extra, reserved: [], main: parsed, }
 }
 

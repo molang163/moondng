@@ -101,14 +101,48 @@ fn Ifd::copyrights(self : Ifd) -> (String?, String?) raise DngError {
 }
 
 ///|
-fn Ifd::lens_info(self : Ifd, tag : Int32) -> Array[Double?] raise DngError {
-  guard self.nonempty(tag) else { return [] }
-  let (_, _, pos) = self.field(tag, [5], count=4)
-  Array::makei(4, i => self.file.optional_ratio(pos + 8 * i, tag))
+fn report_signed_ratio(
+  issues : Array[CompatibilityIssue],
+  field : String,
+) -> Unit {
+  issues.push({ field, message: "expected RATIONAL, read SRATIONAL", })
 }
 
 ///|
-fn Ifd::gps_info(self : Ifd) -> GpsInfo raise DngError {
+fn Tiff::magnitude(
+  self : Tiff,
+  pos : Int32,
+  tag : Int32,
+  kind : Int32,
+) -> Double? raise DngError {
+  let result = self.optional_ratio(pos, tag, signed=kind == 10)
+  if result is Some(x) && x < 0.0 {
+    raise Invalid("negative magnitude in tag \{tag}")
+  }
+  result
+}
+
+///|
+fn Ifd::lens_info(
+  self : Ifd,
+  tag : Int32,
+  issues : Array[CompatibilityIssue],
+) -> Array[Double?] raise DngError {
+  guard self.nonempty(tag) else { return [] }
+  let (kind, _, pos) = self.field(tag, [5, 10], count=4)
+  let lens = Array::makei(4, i => self.file.magnitude(pos + 8 * i, tag, kind))
+  if kind == 10 {
+    report_signed_ratio(issues, "LensInfo")
+  }
+  lens
+}
+
+///|
+fn Ifd::gps_info(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
+) -> GpsInfo? raise DngError {
+  let mut invalid_axes = 0
   fn degrees(
     tag : Int32,
     plus : String,
@@ -120,53 +154,105 @@ fn Ifd::gps_info(self : Ifd) -> GpsInfo raise DngError {
       (direction == plus || direction == minus) else {
       return None
     }
-    let (_, _, at) = self.field(tag, [5], count=3)
-    guard self.file.optional_ratio(at, tag) is Some(d) &&
-      self.file.optional_ratio(at + 8, tag) is Some(m) &&
-      self.file.optional_ratio(at + 16, tag) is Some(s) else {
+    let (kind, _, at) = self.field(tag, [5, 10], count=3)
+    let signed = kind == 10
+    guard self.file.optional_ratio(at, tag, signed~) is Some(d) &&
+      self.file.optional_ratio(at + 8, tag, signed~) is Some(m) &&
+      self.file.optional_ratio(at + 16, tag, signed~) is Some(s) else {
       return None
     }
     let value = d + (m + s / 60.0) / 60.0
-    guard m < 60.0 && s < 60.0 && value <= limit else {
+    guard d >= 0.0 &&
+      m >= 0.0 &&
+      m < 60.0 &&
+      s >= 0.0 &&
+      s < 60.0 &&
+      value <= limit else {
+      invalid_axes += 1
       raise Invalid("out-of-range GPS coordinate")
+    }
+    if signed {
+      report_signed_ratio(
+        issues,
+        if tag == 2 {
+          "GPSLatitude"
+        } else {
+          "GPSLongitude"
+        },
+      )
     }
     Some(if direction == minus { -value } else { value })
   }
   let status = self.label(9)
-  let date = self.label(29)
+  let date = annotation(issues, "GPSDateStamp", None, () => self.label(29))
   if status is Some("V") {
-    return { status, latitude: None, longitude: None, altitude: None, date, }
+    return Some({
+      status,
+      latitude: None,
+      longitude: None,
+      altitude: None,
+      date,
+    })
   }
-  let altitude = if self.nonempty(6) {
-    let (_, _, pos) = self.field(6, [5], count=1)
+  fn altitude() -> Double? raise DngError {
+    guard self.nonempty(6) else { return None }
+    let (kind, _, pos) = self.field(6, [5, 10], count=1)
     let code = if self.nonempty(5) {
       self.ints(5, 1, types=[1, 3])[0]
     } else {
       0
     }
-    let a = self.file.optional_ratio(pos, 6)
+    let a = self.file.magnitude(pos, 6, kind)
+    if kind == 10 {
+      report_signed_ratio(issues, "GPSAltitude")
+    }
     match code {
       0 => a
       1 => a.map(v => -v)
       _ => None
     }
-  } else {
-    None
   }
-  {
+  let latitude = annotation(issues, "GPSLatitude", None, () => {
+    degrees(2, "N", "S", 90.0)
+  })
+  let longitude = annotation(issues, "GPSLongitude", None, () => {
+    degrees(4, "E", "W", 180.0)
+  })
+  // Some drones store the same sentinel in all three coordinates while
+  // waiting for a fix. Do not present that sentinel as a measured altitude.
+  guard invalid_axes < 2 else { return None }
+  Some({
     status,
-    latitude: degrees(2, "N", "S", 90.0),
-    longitude: degrees(4, "E", "W", 180.0),
-    altitude,
+    latitude,
+    longitude,
+    altitude: annotation(issues, "GPSAltitude", None, altitude),
     date,
-  }
+  })
 }
 
 ///|
 fn Ifd::identifier(self : Ifd, tag : Int32) -> String? raise DngError {
   guard self.entries.contains(tag) else { return None }
-  let (_, _, pos) = self.field(tag, [1], count=16)
+  let types = if tag is (50972 | 50973 | 51111) { [1, 7] } else { [1] }
+  let (_, _, pos) = self.field(tag, types, count=16)
   Some(@hex.encode(self.file.data[pos:pos + 16]))
+}
+
+///|
+// A malformed annotation must not suppress either the pixels or unrelated
+// fields. Commands that explicitly verify or extract data use strict readers.
+fn[T] annotation(
+  issues : Array[CompatibilityIssue],
+  field : String,
+  fallback : T,
+  read : () -> T raise DngError,
+) -> T {
+  read() catch {
+    Invalid(message) | Unsupported(message) | InvalidOption(message) => {
+      issues.push({ field, message, })
+      fallback
+    }
+  }
 }
 
 ///|
@@ -184,6 +270,7 @@ fn private_owner(prefix : BytesView) -> String? {
 ///|
 fn TagIndex::packets(
   self : TagIndex,
+  issues : Array[CompatibilityIssue],
   compact~ : Bool,
 ) -> Array[MetadataPacket] raise DngError {
   let packets = []
@@ -219,7 +306,13 @@ fn TagIndex::packets(
         50740 => ty == 1
         _ => ty is (1 | 7)
       }
-      guard ok else { raise Invalid("invalid type for \{kind} packet") }
+      guard ok else {
+        issues.push({
+          field: "\{directory}.\{tag}",
+          message: "invalid type for \{kind} packet",
+        })
+        continue
+      }
       guard compact || dir.payload(at, ty) is Some(_) else {
         raise Invalid("\{kind} packet outside file")
       }
@@ -234,10 +327,26 @@ fn TagIndex::packets(
 ///|
 fn TagIndex::capture(
   self : TagIndex,
+  issues : Array[CompatibilityIssue],
   compact~ : Bool = false,
   owner? : String,
 ) -> CaptureInfo raise DngError {
   let root = self.root
+  if root.next_in_value {
+    issues.push({
+      field: "ifd0.next",
+      message: "ignoring NextIFD inside a numeric tag value",
+    })
+  }
+  for name, dir in self.dirs {
+    if exif_directory(name) && dir.next != 0 {
+      issues.push({
+        field: "\{name}.next",
+        message: "ignoring unexpected nonzero Exif NextIFD",
+      })
+    }
+    dir.report_entries(name, issues)
+  }
   fn source(tag : Int32) -> Ifd {
     if self.dirs.get("exif") is Some(dir) && dir.nonempty(tag) {
       dir
@@ -253,8 +362,23 @@ fn TagIndex::capture(
     if tag is (37377 | 37380) {
       return dir.numbers(tag, 1, [10, 5]).get(0)
     }
-    let (_, _, pos) = dir.field(tag, [5], count=1)
-    dir.file.optional_ratio(pos, tag)
+    let (kind, _, pos) = dir.field(tag, [5, 10], count=1)
+    let value = if tag == 37378 {
+      // An APEX aperture below zero is valid for a lens faster than f/1.
+      dir.file.optional_ratio(pos, tag, signed=kind == 10)
+    } else {
+      dir.file.magnitude(pos, tag, kind)
+    }
+    if kind == 10 {
+      let field = match tag {
+        33434 => "ExposureTime"
+        33437 => "FNumber"
+        37378 => "ApertureValue"
+        _ => "FocalLength"
+      }
+      report_signed_ratio(issues, field)
+    }
+    value
   }
   fn short(tag : Int32) -> Int32? raise DngError {
     let dir = source(tag)
@@ -306,7 +430,7 @@ fn TagIndex::capture(
     Some(n)
   }
   // Prefer the measured quantities. Some cameras supply only APEX Tv or Av.
-  let focal = positive(37386)
+  let focal = annotation(issues, "FocalLength", None, () => positive(37386))
   fn exposure(tag : Int32, apex : Int32) -> Double? raise DngError {
     if positive(tag) is Some(n) {
       return Some(n)
@@ -323,69 +447,104 @@ fn TagIndex::capture(
       None
     }
   }
-  let safety = if root.entries.contains(50741) {
-    root.ints(50741, 1, types=[3])[0]
-  } else {
-    0
+  fn maker_safe() -> Bool raise DngError {
+    guard root.entries.contains(50741) else { return false }
+    let safety = root.ints(50741, 1, types=[3])[0]
+    guard safety <= 1 else { raise Invalid("invalid MakerNoteSafety") }
+    safety == 1
   }
-  guard safety <= 1 else { raise Invalid("invalid MakerNoteSafety") }
-  let packets = self.packets(compact~)
-  let owner = if !compact && root.nonempty(50740) {
+  let packets = self.packets(issues, compact~)
+  fn has_packet(tag : Int32) -> Bool {
+    packets.any(p => p.directory == "ifd0" && p.tag == tag)
+  }
+  let owner = if !compact && has_packet(50740) {
     let (_, n, pos) = root.field(50740, [1])
     private_owner(root.file.data[pos:pos + n.min(256)])
   } else {
     owner
   }
   let id = if root.entries.contains(50781) { root } else { self.raw }
-  let (copyright, editor_copyright) = root.copyrights()
+  fn digest(tag : Int32, field : String) -> String? {
+    let value = annotation(issues, field, None, () => root.identifier(tag))
+    if value is Some(_) && root.file.short(root.entries[tag] + 2) == 7 {
+      issues.push({ field, message: "expected BYTE, using 16 UNDEFINED bytes", })
+    }
+    value
+  }
+  fn label(dir : Ifd, tag : Int32) -> String? {
+    annotation(issues, "tag \{tag}", None, () => dir.label(tag))
+  }
+  let (copyright, editor_copyright) = annotation(
+    issues,
+    "Copyright",
+    (None, None),
+    () => root.copyrights(),
+  )
   let gps = match self.dirs.get("gps") {
-    Some(dir) => Some(dir.gps_info())
+    Some(dir) =>
+      annotation(issues, "GPSStatus", None, () => dir.gps_info(issues))
     None => None
   }
   {
-    unique_camera_model: root.label(50708),
-    localized_camera_model: root.label(50709),
+    // VersionCheck reports this required field even if it is absent.
+    unique_camera_model: root.label(50708) catch {
+      _ => None
+    },
+    localized_camera_model: label(root, 50709),
     camera_serial_number: if root.nonempty(50735) {
-      root.label(50735)
+      label(root, 50735)
     } else {
-      source(42033).label(42033)
+      label(source(42033), 42033)
     },
-    lens_info: if root.nonempty(50736) {
-      root.lens_info(50736)
-    } else {
-      source(42034).lens_info(42034)
-    },
-    lens_make: source(42035).label(42035),
-    lens_model: source(42036).label(42036),
-    lens_serial_number: source(42037).label(42037),
-    exposure_time: exposure(33434, 37377),
-    f_number: exposure(33437, 37378),
-    iso: sensitivity(),
-    exposure_bias: number(37380),
+    lens_info: annotation(issues, "LensInfo", [], () => {
+      if root.nonempty(50736) {
+        root.lens_info(50736, issues)
+      } else {
+        source(42034).lens_info(42034, issues)
+      }
+    }),
+    lens_make: label(source(42035), 42035),
+    lens_model: label(source(42036), 42036),
+    lens_serial_number: label(source(42037), 42037),
+    exposure_time: annotation(issues, "ExposureTime", None, () => {
+      exposure(33434, 37377)
+    }),
+    f_number: annotation(issues, "FNumber", None, () => exposure(33437, 37378)),
+    iso: annotation(issues, "ISO", None, sensitivity),
+    exposure_bias: annotation(issues, "ExposureBiasValue", None, () => {
+      number(37380)
+    }),
     focal_length: focal,
-    focal_length_35mm: match short(41989) {
+    focal_length_35mm: match
+      annotation(issues, "FocalLengthIn35mmFilm", None, () => short(41989)) {
       Some(0) => None
       n => n
     },
-    flash: short(37385),
-    metering_mode: short(37383),
-    date_time_original: source(36867).label(36867),
-    offset_time_original: source(36881).label(36881),
-    date_time: root.label(306),
-    description: root.label(270),
-    software: root.label(305),
-    artist: root.label(315),
+    flash: annotation(issues, "Flash", None, () => short(37385)),
+    metering_mode: annotation(issues, "MeteringMode", None, () => short(37383)),
+    date_time_original: label(source(36867), 36867),
+    offset_time_original: label(source(36881), 36881),
+    date_time: label(root, 306),
+    description: label(root, 270),
+    software: label(root, 305),
+    artist: label(root, 315),
     copyright,
     editor_copyright,
     gps,
-    maker_note_safe: safety == 1,
+    maker_note_safe: annotation(issues, "MakerNoteSafety", false, maker_safe),
     private_owner: owner,
-    raw_data_unique_id: id.identifier(50781),
-    raw_image_digest: root.identifier(50972),
-    new_raw_image_digest: root.identifier(51111),
-    original_raw_file_digest: root.identifier(50973),
-    original_raw_file_name: root.label(50827),
+    raw_data_unique_id: annotation(issues, "RawDataUniqueID", None, () => {
+      id.identifier(50781)
+    }),
+    raw_image_digest: digest(50972, "RawImageDigest"),
+    new_raw_image_digest: digest(51111, "NewRawImageDigest"),
+    original_raw_file_digest: digest(50973, "OriginalRawFileDigest"),
+    original_raw_file_name: label(root, 50827),
     packets,
-    iptc: root.iptc(),
+    iptc: if has_packet(33723) {
+      annotation(issues, "IPTC", [], () => root.iptc())
+    } else {
+      []
+    },
   }
 }

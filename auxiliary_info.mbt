@@ -70,7 +70,11 @@ fn preview_default_space(photo : Int32) -> Int32 {
 }
 
 ///|
-fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
+fn Ifd::preview_info(
+  self : Ifd,
+  photo : Int32,
+  issues : Array[CompatibilityIssue],
+) -> PreviewInfo raise DngError {
   let gain = if self.entries.contains(51112) {
     let (_, _, pos) = self.field(51112, [12], count=1)
     self.file.real64(pos)
@@ -79,15 +83,27 @@ fn Ifd::preview_info(self : Ifd, photo : Int32) -> PreviewInfo raise DngError {
   }
   guard gain > 0.0 else { raise Invalid("RawToPreviewGain must be positive") }
   {
-    application: self.text(50966),
-    version: self.text(50967),
-    settings: self.text(50968),
-    digest: if self.entries.contains(50969) {
-      self.ints(50969, 16, types=[1])
-    } else {
-      []
-    },
-    date_time: self.text(50971),
+    application: annotation(issues, "PreviewApplicationName", "", () => {
+      self.text(50966)
+    }),
+    version: annotation(issues, "PreviewApplicationVersion", "", () => {
+      self.text(50967)
+    }),
+    settings: annotation(issues, "PreviewSettingsName", "", () => {
+      self.text(50968)
+    }),
+    digest: annotation(issues, "PreviewSettingsDigest", [], () => {
+      guard self.entries.contains(50969) else { return [] }
+      let (kind, _, pos) = self.field(50969, [1, 7], count=16)
+      if kind == 7 {
+        issues.push({
+          field: "PreviewSettingsDigest",
+          message: "expected BYTE, using 16 UNDEFINED bytes",
+        })
+      }
+      Array::makei(16, i => self.file.data[pos + i].to_int())
+    }),
+    date_time: annotation(issues, "PreviewDateTime", "", () => self.text(50971)),
     color_space: self.scalar(50970, default=preview_default_space(photo)),
     raw_to_preview_gain: gain,
   }
@@ -192,6 +208,7 @@ fn auxiliary_info(
   versions? : VersionCheck,
 ) -> Array[AuxiliaryInfo] raise DngError {
   let items = []
+  let issues = versions.map(v => v.issues).unwrap_or([])
   for dir in dirs {
     let code = dir.scalar(254, default=0)
     guard image_role(code) is Some(role) else { continue }
@@ -200,7 +217,7 @@ fn auxiliary_info(
     let photo = dir.scalar(262, default=0)
     let compression = dir.scalar(259, default=1)
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
-      compression,
+      compression, issues,
     )
     let image = AuxiliaryInfo::{
       index: items.length(),
@@ -219,22 +236,32 @@ fn auxiliary_info(
       photometric: photo,
       orientation: dir.display_orientation(orientation),
       preview: if role is (Preview | Alternative) {
-        Some(dir.preview_info(photo))
+        Some(dir.preview_info(photo, issues))
       } else {
         None
       },
       enhance_params: if role == Enhanced {
-        dir.label(51182).unwrap_or("")
+        dir.required_ascii(
+          issues,
+          51182,
+          "EnhanceParams",
+          "image \{items.length()}",
+        )
       } else {
         ""
       },
       semantic_name: if role == Semantic {
-        dir.label(52526).unwrap_or("")
+        dir.required_ascii(
+          issues,
+          52526,
+          "SemanticName",
+          "image \{items.length()}",
+        )
       } else {
         ""
       },
       semantic_instance_id: if role == Semantic {
-        dir.text(52528)
+        annotation(issues, "SemanticInstanceID", "", () => dir.text(52528))
       } else {
         ""
       },
@@ -378,12 +405,19 @@ fn Ifd::proxy_info(
   crop : Array[Double],
   scale : Array[Double],
   best : Double,
-) -> ProxyInfo? raise DngError {
+  issues : Array[CompatibilityIssue],
+) -> ProxyInfo? {
   let first = if raw.entries.contains(51089) { raw } else { self }
   let second = if raw.entries.contains(51090) { raw } else { self }
-  let original = first.proxy_pair(51089)
-  let quality = second.proxy_pair(51090)
-  let original_crop = self.proxy_pair(51091)
+  let original = annotation(issues, "OriginalDefaultFinalSize", None, () => {
+    first.proxy_pair(51089)
+  })
+  let quality = annotation(issues, "OriginalBestQualityFinalSize", None, () => {
+    second.proxy_pair(51090)
+  })
+  let original_crop = annotation(issues, "OriginalDefaultCropSize", None, () => {
+    self.proxy_pair(51091)
+  })
   if original is None && quality is None && original_crop is None {
     return None
   }

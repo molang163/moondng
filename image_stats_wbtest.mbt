@@ -60,10 +60,14 @@ test "malformed record sizes, duplicate keys, bad floats and out-of-order sample
       [1, 99, -1],
     ] {
     let bytes = opcode_words(words).to_array().map(v => v.to_int())
+    let data = container_fixture(extra={ 52550: (7, bytes) })
+    let (_, dir, _) = raw_ifds(data)
     assert_true(
-      container_error(container_fixture(extra={ 52550: (7, bytes) }))
-      is Invalid(_),
+      (Ok(dir.image_stats(3)) catch { e => Err(e) }) is Err(Invalid(_)),
     )
+    let m = decode(data).meta
+    assert_true(m.image_stats is None)
+    assert_true(m.compatibility.issues.any(i => i.field == "ImageStats"))
   }
   for
     bytes in [
@@ -73,6 +77,12 @@ test "malformed record sizes, duplicate keys, bad floats and out-of-order sample
     let data = container_fixture(root_extra={
       52548: (7, bytes.to_array().map(v => v.to_int())),
     })
-    assert_true(container_error(data) is Invalid(_))
+    let (root, _, _) = raw_ifds(data)
+    assert_true(
+      (Ok(root.image_sequence()) catch { e => Err(e) }) is Err(Invalid(_)),
+    )
+    let m = decode(data).meta
+    assert_true(m.sequence is None)
+    assert_true(m.compatibility.issues.any(i => i.field == "ImageSequenceInfo"))
   }
 }

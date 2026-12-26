@@ -512,12 +512,10 @@ fn JpegReader::difference(
     }
   }
   let n = self.category(table)
-  if n == 16 {
-    // T.81 H.1.2.2 uses no magnitude bits. DNG 1.0 writers instead
-    // encoded -32768 in the ordinary form (DNG Appendix A, issue 2).
-    guard !legacy || self.bits(16) == 0x7fff else {
-      raise Invalid("invalid legacy JPEG category 16 value")
-    }
+  if n == 16 && !legacy {
+    // T.81 H.1.2.2 omits the magnitude. DNG 1.0 writers may emit it
+    // (DNG Appendix A, issue 2), even for differences outside int16.
+    // Extend those normally and wrap only after adding the predictor.
     return -32768
   }
   jpeg_extend(self.bits(n), n)

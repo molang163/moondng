@@ -43,7 +43,36 @@ test "DNG sensor hints use the image's noise model and preserve unknowns" {
 }
 
 ///|
-test "reject bad noise, overlapping masks and invalid user crops" {
+test "rational NoiseProfile uses scale-offset pairs and reports a nonstandard type" {
+  for kind in [5, 10] {
+    let m = inspect_dng(
+      container_fixture(extra={
+        51041: (kind, [1105341, 2147483647, 0, 1, 1, 4, 0, 1, 1, 2, 0, 1]),
+        50738: (5, [0, 0]),
+      }),
+    )
+    let models = m.hints.noise_profile
+    assert_eq(models.length(), 3)
+    assert_eq(models[0].scale, 1105341.0 / 2147483647.0)
+    assert_eq(models[1].scale, 0.25)
+    assert_eq(models[2].offset, 0.0)
+    assert_eq(m.hints.anti_alias_strength, 1.0)
+    for field in ["NoiseProfile", "AntiAliasStrength"] {
+      assert_true(m.compatibility.issues.any(i => i.field == field))
+    }
+  }
+  for bad in [[-1, 1, 0, 1], [1, 1, -1, 1], [1, 0, 0, 1]] {
+    let m = inspect_dng(container_fixture(extra={ 51041: (10, bad) }))
+    assert_true(m.hints.noise_profile.is_empty())
+    assert_eq(
+      m.compatibility.issues.filter(i => i.field == "NoiseProfile").length(),
+      1,
+    )
+  }
+}
+
+///|
+test "malformed sensor advice is reported separately from crop and mask errors" {
   assert_true(
     container_error(
       container_fixture(omit=[50829], extra={ 50830: (3, [0, 0, 1, 6]) }),
@@ -58,6 +87,39 @@ test "reject bad noise, overlapping masks and invalid user crops" {
       { 50738: (5, [2, 1]) },
       { 50935: (5, [1, 0]) },
       { 50935: (5, [2, 1]) },
+    ] {
+    let m = decode(container_fixture(extra~)).meta
+    assert_eq(m.hints.noise_profile.length(), 0)
+    assert_eq(m.hints.anti_alias_strength, 1.0)
+    assert_eq(m.hints.noise_reduction_applied, None)
+    let field = if extra.contains(51041) {
+      "NoiseProfile"
+    } else if extra.contains(50738) {
+      "AntiAliasStrength"
+    } else {
+      "NoiseReductionApplied"
+    }
+    assert_true(m.compatibility.issues.any(i => i.field == field))
+  }
+  let m = decode(
+      container_fixture(root_extra={ 50734: (5, [5, 4]), 50732: (5, [3, 2]) }, extra={
+        50733: (3, [1]),
+        50737: (5, [1, 0]),
+        50935: (5, [0, 0]),
+      }),
+    ).meta
+  assert_eq(m.hints.baseline_sharpness, 1.5)
+  assert_eq(m.hints.linear_response_limit, 1.0)
+  assert_eq(m.hints.bayer_green_split, 0U)
+  assert_eq(m.hints.chroma_blur_radius, None)
+  for field in ["LinearResponseLimit", "BayerGreenSplit", "ChromaBlurRadius"] {
+    assert_true(m.compatibility.issues.any(i => i.field == field))
+  }
+  assert_false(
+    m.compatibility.issues.any(i => i.field == "NoiseReductionApplied"),
+  )
+  for
+    extra in [
       { 50830: (3, [0, 0, 1, 1, 0, 0, 1, 2]) },
       { 50830: (3, [0, 0, 2, 2]) },
       { 50830: (4, [0, 0, 1, 7]) },

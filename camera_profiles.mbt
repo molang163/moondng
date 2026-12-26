@@ -113,6 +113,15 @@ let profile_table_tags : Array[Int32] = [
 ]
 
 ///|
+fn profile_field(index : Int32, field : String) -> String {
+  if index == 0 {
+    field
+  } else {
+    "profile-\{index}.\{field}"
+  }
+}
+
+///|
 fn Ifd::camera_profiles(
   root : Ifd,
   raw : Ifd,
@@ -120,9 +129,11 @@ fn Ifd::camera_profiles(
   planes : Int32,
   colors : Array[Int32],
   active : Rect,
+  issues : Array[CompatibilityIssue],
   preview_gain~ : Double = 1.0,
 ) -> (Array[CameraProfile], Int32) raise DngError {
   let shot = root.text(50934)
+  let baseline = root.baseline_exposure(issues)
   let mut selected = 0
   let profiles : Array[CameraProfile] = []
   // A small file can point many profiles at the same tables. Limit the
@@ -157,10 +168,21 @@ fn Ifd::camera_profiles(
     } else {
       0
     }
-    guard policy <= 3 && black <= 1 else {
-      raise Invalid("invalid profile embed policy or black render hint")
+    // Report the actual code. In particular, an unknown embed policy
+    // cannot be interpreted as permission to copy the profile.
+    if policy > 3 {
+      issues.push({
+        field: profile_field(index, "ProfileEmbedPolicy"),
+        message: "unknown embed policy \{policy}",
+      })
     }
-    let camera = root.camera(dir, planes).rgb_order(colors)
+    if black > 1 {
+      issues.push({
+        field: profile_field(index, "DefaultBlackRender"),
+        message: "unknown black render hint \{black}",
+      })
+    }
+    let camera = root.camera(dir, planes, baseline).rgb_order(colors)
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)
@@ -168,9 +190,9 @@ fn Ifd::camera_profiles(
     if camera.profile3 is Some(c) {
       lights.push(c.illuminant)
     }
-    let (hdr, hint) = dir.dynamic_range()
-    let hue_sat = dir.hue_sat_maps(hdr)
-    let look = dir.hue_sat_maps(hdr, look=true)
+    let (hdr, hint) = dir.dynamic_range(index, issues)
+    let hue_sat = dir.hue_sat_maps(hdr, index, issues)
+    let look = dir.hue_sat_maps(hdr, index, issues, look=true)
     let curve = dir.profile_curve(hdr)
     // DNG p. 88: the selected profile overrides IFD 0, which overrides
     // Raw IFD v1. Share the default tables when an override is absent.
@@ -190,8 +212,15 @@ fn Ifd::camera_profiles(
     }
     let info : CameraProfileInfo = {
       name,
-      group: dir.text(52552),
-      copyright: dir.text(50942),
+      group: annotation(issues, profile_field(index, "ProfileGroupName"), "", () => {
+        dir.text(52552)
+      }),
+      copyright: annotation(
+        issues,
+        profile_field(index, "ProfileCopyright"),
+        "",
+        () => dir.text(50942),
+      ),
       embed_policy: policy,
       calibration_signature: dir.text(50932),
       default_black_render: black,

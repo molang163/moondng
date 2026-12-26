@@ -198,7 +198,7 @@ Four CC0 JPEG XL main images and the enhanced image of #7023 were compared with 
 
 Six CC0 [HDRMerge DNGs](docs/verification.md#浮点与分块存储) contain **140,304,000 floating-point samples**. The binary32 exports matched LibRaw 0.22.3 and tifffile/imagecodecs bit for bit. These are six encodings of one scene. The sparse 8.6 GB BigTIFF, separate planes and half-precision JPEG XL cases are repacked or synthetic tests.
 
-The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files. [Compatibility checks](docs/verification.md#读取兼容性) reported 11 issues in ten of the 90 readable headers. The LG Nexus 5X (#1110) stores an unknown orientation (9). We report it, keep the stored order and match all **12,354,240** samples against LibRaw. Only #7317 failed header inspection.
+The [91-file survey](docs/verification.md#附加图像) compared 118 auxiliary images. All values matched for 114 images. Four JPEG XL layers differed by at most one code. Depth and transparency tests use synthetic files. [Compatibility checks](docs/verification.md#读取兼容性) reported 15 issues in twelve of the 90 readable headers. The LG Nexus 5X (#1110) stores an unknown orientation (9). We report it, keep the stored order and match all **12,354,240** samples against LibRaw. Only #7317 failed header inspection.
 
 ## License
 

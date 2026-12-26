@@ -125,10 +125,32 @@ fn Ifd::profile(
 }
 
 ///|
+// DNG 1.7.1 p. 36. The YI M1 writes 0/0 for the default exposure.
+// Keep invalid denominators in other fields (including profile offsets) fatal.
+fn Ifd::baseline_exposure(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
+) -> Double raise DngError {
+  if !self.entries.contains(50730) {
+    return 0.0
+  }
+  let (_, _, pos) = self.field(50730, [5, 10], count=1)
+  if self.file.uint64(pos) == 0 {
+    issues.push({
+      field: "BaselineExposure",
+      message: "zero over zero, using the default 0 EV",
+    })
+    return 0.0
+  }
+  self.numbers(50730, 1, [5, 10])[0]
+}
+
+///|
 fn Ifd::camera(
   self : Ifd,
   dir : Ifd,
   channels : Int32,
+  baseline : Double,
 ) -> Camera raise DngError {
   let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
@@ -205,9 +227,7 @@ fn Ifd::camera(
     profile2,
     profile3,
     // The selected embedded profile shifts the camera exposure in stops.
-    // Files use both RATIONAL and SRATIONAL for these tags.
-    baseline_ev: self.numbers(50730, 1, [5, 10], default=[0.0])[0] +
-    dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
+    baseline_ev: baseline + dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
   }
 }
 
@@ -215,12 +235,7 @@ fn Ifd::camera(
 // DNG 1.7.1 pp. 27, 99. The entries are SHORTs, but the indices can
 // exceed 16 bits. Validate the full range here and defer the copy to decode.
 fn Ifd::linearization(self : Ifd) -> (Int32, Int32) raise DngError {
-  guard self.entries.get(50712) is Some(at) else { return (0, 0) }
-  // Some phones explicitly store an empty SHORT table. Keep count checks
-  // strict for all other fields, invalid types and nonempty tables.
-  if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
-    return (0, 0)
-  }
+  guard self.entries.contains(50712) else { return (0, 0) }
   let (_, n, pos) = self.field(50712, [3])
   (n, pos)
 }
@@ -494,14 +509,16 @@ fn TagIndex::parse_image(
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let extra = root.extra_profiles(reserved)
+  let issues = []
   let main = parse_ifds(
     root,
     raw,
     reserved,
     extra~,
     other~,
-    capture=index.capture(),
+    capture=index.capture(issues),
   )
+  main.meta.compatibility.issues.append(issues)
   { root, raw, reserved, extra, other, main, }
 }
 
@@ -655,7 +672,7 @@ fn parse_ifds(
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {
-    raw.cfa(root)
+    raw.cfa(versions.file)
   }
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
@@ -709,10 +726,11 @@ fn parse_ifds(
     color_planes,
     cfa.colors,
     active,
+    versions.issues,
     preview_gain~,
   )
   let selected = profiles[selected_profile]
-  let icc = root.embedded_icc(color_planes, cfa.colors)
+  let icc = root.embedded_icc(color_planes, cfa.colors, versions.issues)
   let (layout, first_sof3, jxl_bits) = raw.layout(
     width,
     height,
@@ -739,6 +757,7 @@ fn parse_ifds(
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
     compression,
+    versions.issues,
   )
   let n = layout.offsets.length()
   let (rows_per_strip, strip_count, tile_width, tile_height, tile_count) = if layout.tiled {
@@ -746,7 +765,8 @@ fn parse_ifds(
   } else {
     (layout.height, n, 0, 0, 0)
   }
-  let model = root.text(272)
+  let make = annotation(versions.issues, "Make", "", () => root.text(271))
+  let model = annotation(versions.issues, "Model", "", () => root.text(272))
   let mut marker = None
   let mut points = 0
   let mut rectangles = 0
@@ -795,7 +815,7 @@ fn parse_ifds(
   // Before 1.1, category 16 in lossless JPEG included extra bits.
   let legacy = versions.file < 0x01010000U
   let meta = Metadata::{
-    make: root.text(271),
+    make,
     model: if model.is_empty() {
       capture.unique_camera_model.unwrap_or("")
     } else {
@@ -880,10 +900,19 @@ fn parse_ifds(
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
     masked_areas: raw.masked_areas(width, height, active),
-    hints: raw.sensor_hints(root, color_planes, main=profile_source is None),
-    sequence: root.image_sequence(),
+    hints: raw.sensor_hints(
+      root,
+      color_planes,
+      versions.issues,
+      main=profile_source is None,
+    ),
+    sequence: annotation(versions.issues, "ImageSequenceInfo", None, () => {
+      root.image_sequence()
+    }),
     capture,
-    image_stats: raw.image_stats(color_planes),
+    image_stats: annotation(versions.issues, "ImageStats", None, () => {
+      raw.image_stats(color_planes)
+    }),
     default_scale,
     best_quality_scale,
     orientation,
@@ -897,9 +926,15 @@ fn parse_ifds(
     current_icc: icc.current.map(p => p.info),
     icc_warnings: icc.warnings,
     auxiliary,
-    depth: root.depth_info(auxiliary),
+    depth: annotation(versions.issues, "DepthInfo", None, () => {
+      root.depth_info(auxiliary)
+    }),
     proxy: root.proxy_info(
-      raw, default_crop_size, default_scale, best_quality_scale,
+      raw,
+      default_crop_size,
+      default_scale,
+      best_quality_scale,
+      versions.issues,
     ),
   }
   guard meta.render_geometry(false) is Some(_) &&

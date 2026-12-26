@@ -41,6 +41,60 @@ async test "random access follows the original 64-bit addresses in both byte ord
 }
 
 ///|
+async test "random access recognizes a misplaced root NextIFD before relocating values" {
+  for be in [false, true] {
+    let overlap = big_tiff_ambiguous_tail(be)
+    let conflict = Ok(
+      inspect_dng_at(500L, (pos, n) => {
+        let i = pos.to_int()
+        overlap[i:i + n].to_owned()
+      }),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      conflict
+      is Err(DngError::Invalid("ambiguous NextIFD inside numeric tag value")),
+    )
+    let input = big_tiff_tail(be, 452)
+    let raw = decode_at(500L, (pos, n) => {
+      let i = pos.to_int()
+      if i == 452 {
+        assert_eq(n, 16)
+      }
+      input[i:i + n].to_owned()
+    })
+    assert_eq(raw.to_le_bytes(), decode(big_tiff_fixture(be~)).to_le_bytes())
+    assert_eq(
+      raw.meta.compatibility.issues.filter(i => i.field == "ifd0.next").length(),
+      1,
+    )
+    let outside = big_tiff_tail(be, 464)
+    for short in [true, false] {
+      let result = Ok(
+        inspect_dng_at(500L, (pos, n) => {
+          let i = pos.to_int()
+          if short && i == 452 {
+            b""
+          } else if short {
+            input[i:i + n].to_owned()
+          } else {
+            outside[i:i + n].to_owned()
+          }
+        }),
+      ) catch {
+        e => Err(e)
+      }
+      if short {
+        assert_true(result is Err(DngError::Invalid("short BigTIFF read")))
+      } else {
+        assert_true(result is Err(DngError::Unsupported("too many TIFF tags")))
+      }
+    }
+  }
+}
+
+///|
 async test "random access checks original ranges before requesting any image block" {
   for first in [8, 168, 368, 400, 416, 432, 448, 480, 488, 497] {
     let file = big_tiff_fixture(first~)

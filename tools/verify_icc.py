@@ -258,18 +258,40 @@ def compare(out, expected, transform):
 
 
 def check_errors(cli, folder):
-    samples = np.full((11, 13, 3), 24576, dtype=np.uint16)
+    samples = np.random.default_rng(50833).integers(0, 65536, (11, 13, 3), dtype=np.uint16)
     path, out = folder / "bad.dng", folder / "bad.ppm"
     good = matrix(4)
+
+    def render(*args):
+        subprocess.run([cli, "develop", path, out, *args], check=True)
+        pixels = out.read_bytes()
+        out.unlink()
+        return pixels
+
+    write(path, samples, [(good, None), (good, None)])
+    normal, selected = render(), render("--icc", "current")
+    if normal == selected:
+        raise ValueError("fixture does not distinguish ICC and standard rendering")
     aliased = bytearray(mab(2, False))
     aliased[16:20] = aliased[24:28]  # matrix points into the CLUT
     for bad in (good[:-1], good[:136] + b"\xff" * 4 + good[140:],
                 profile(4, b"RGB ", b"XYZ ", {b"A2B0": bytes(aliased)}),
                 profile(4, b"RGB ", b"XYZ ", {b"A2B0": mab(2, False)[:-16]})):
-        write(path, samples, [(bad, None)])
-        for cmd in ([cli, "info", path], [cli, "develop", path, out]):
-            result = subprocess.run(cmd, capture_output=True)
-            if result.returncode != 1 or b"invalid DNG" not in result.stderr or out.exists():
+        for slot, bad_name, valid_name in [(0, "as-shot", "current"), (1, "current", "as-shot")]:
+            profiles = [(good, None), (good, None)]
+            profiles[slot] = (bad, None)
+            write(path, samples, profiles)
+            info = json.loads(subprocess.check_output([cli, "info", path]))
+            tag = f"tag {50831 + 2*slot}:"
+            field = ("AsShotICCProfile", "CurrentICCProfile")[slot]
+            if (info.get(bad_name.replace("-", "_") + "_icc") is not None
+                    or len(info["icc_warnings"]) != 1 or not info["icc_warnings"][0].startswith(tag)
+                    or not any(i["field"] == field for i in info["compatibility"]["issues"])):
+                raise ValueError(f"missing or misplaced warning for {bad_name} ICC")
+            if render() != normal or render("--icc", valid_name) != selected:
+                raise ValueError(f"broken {bad_name} ICC changed a different color path")
+            result = subprocess.run([cli, "develop", path, out, "--icc", bad_name], capture_output=True)
+            if result.returncode != 1 or tag.encode() not in result.stderr or out.exists():
                 raise ValueError(f"expected rejection of broken ICC data: {result}")
     write(path, samples, [(good[:8] + bytes([5]) + good[9:], None)])
     subprocess.run([cli, "develop", path, out], check=True)
@@ -277,7 +299,7 @@ def check_errors(cli, folder):
     result = subprocess.run([cli, "develop", path, out, "--icc", "as-shot"], capture_output=True)
     if result.returncode != 1 or b"unsupported" not in result.stderr or out.exists():
         raise ValueError(f"expected refusal of unsupported ICC version: {result}")
-    print("invalid ICC offsets and truncation rejected, unsupported version remains optional")
+    print("invalid ICC refused on request, default and alternate ICC unchanged, unsupported version optional")
 
 
 def main():

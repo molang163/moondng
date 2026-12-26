@@ -9,25 +9,25 @@
 fn Ifd::jxl_parameters(
   self : Ifd,
   compression : Int32,
-) -> (Double?, Int32?, Int32?) raise DngError {
+  issues : Array[CompatibilityIssue],
+) -> (Double?, Int32?, Int32?) {
   guard compression == 52546 else { return (None, None, None) }
-  let distance = if self.entries.contains(52553) {
+  let distance = annotation(issues, "JXLDistance", None, () => {
+    guard self.entries.contains(52553) else { return None }
     let (_, _, pos) = self.field(52553, [11], count=1)
     let d = Float::reinterpret_from_int(self.file.word(pos)).to_double()
     guard d.is_finite() && d >= 0.0 else {
       raise Invalid("invalid JXLDistance")
     }
     Some(d)
-  } else {
-    None
-  }
-  fn hint(tag : Int32, name : String, limit : Int32) -> Int32? raise DngError {
-    if !self.entries.contains(tag) {
-      return None
-    }
-    let n = self.ints(tag, 1, types=[4])[0]
-    guard n >= 1 && n <= limit else { raise Invalid("invalid \{name}") }
-    Some(n)
+  })
+  fn hint(tag : Int32, name : String, limit : Int32) -> Int32? {
+    annotation(issues, name, None, () => {
+      guard self.entries.contains(tag) else { return None }
+      let n = self.ints(tag, 1, types=[4])[0]
+      guard n >= 1 && n <= limit else { raise Invalid("invalid \{name}") }
+      Some(n)
+    })
   }
   (distance, hint(52554, "JXLEffort", 9), hint(52555, "JXLDecodeSpeed", 4))
 }

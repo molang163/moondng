@@ -65,7 +65,7 @@ fn rgb_filters(colors : Array[Int32]) -> Bool {
 }
 
 ///|
-fn Ifd::cfa(self : Ifd, root : Ifd) -> Cfa raise DngError {
+fn Ifd::cfa(self : Ifd, version : UInt32) -> Cfa raise DngError {
   let dim = self.ints(33421, 2, types=[3])
   guard dim[0] > 0 && dim[1] > 0 else {
     raise Invalid("zero CFARepeatPatternDim")
@@ -95,7 +95,7 @@ fn Ifd::cfa(self : Ifd, root : Ifd) -> Cfa raise DngError {
     1
   }
   guard layout >= 1 && layout <= 9 else { raise Invalid("invalid CFALayout") }
-  if layout >= 6 && root.ints(50706, 4, types=[1])[1] < 3 {
+  if layout >= 6 && version < 0x01030000U {
     raise Invalid("CFALayout 6 to 9 requires DNGVersion >= 1.3")
   }
   let kind : Bayer = if layout == 1 && dim == [2, 2] {

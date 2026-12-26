@@ -70,6 +70,23 @@ test "ICC B-only mAB accepts a 3 by N camera projection and preserves D50" {
 }
 
 ///|
+test "a broken as-shot ICC is unavailable on request but does not block a standard decode" {
+  for be in [true, false] {
+    let data = container_fixture(be~, root_extra={ 50831: (7, [1, 2, 3]) })
+    let raw = decode(data)
+    assert_eq(raw.to_le_bytes(), decode(container_fixture(be~)).to_le_bytes())
+    assert_true(raw.meta.as_shot_icc is None)
+    assert_eq(raw.meta.icc_warnings.length(), 1)
+    assert_true(
+      raw.meta.compatibility.issues.any(i => i.field == "AsShotICCProfile"),
+    )
+    assert_true(
+      (Ok(raw.develop(icc=AsShot)) catch { e => Err(e) }) is Err(Unsupported(_)),
+    )
+  }
+}
+
+///|
 test "ICC rejects out-of-bounds records, incomplete curves and invalid CLUT dimensions" {
   let trc = b"curv" + opcode_words([0, 0])
   fn read(data : Array[Int32], planes : Int32) -> IccProfile? raise DngError {

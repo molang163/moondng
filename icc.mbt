@@ -382,10 +382,23 @@ fn Ifd::embedded_icc(
   root : Ifd,
   planes : Int32,
   colors : Array[Int32],
+  issues : Array[CompatibilityIssue],
 ) -> EmbeddedIcc raise DngError {
   let warnings = []
   fn read(tag : Int32) -> IccProfile? raise DngError {
+    // ICC is opt-in. Keep the reason for an explicit request, and do
+    // not lose the other profile or the normal camera color path.
     let decoded = root.icc_profile(tag, planes) catch {
+      Invalid(message) => {
+        let field = if tag == 50831 {
+          "AsShotICCProfile"
+        } else {
+          "CurrentICCProfile"
+        }
+        issues.push({ field, message, })
+        warnings.push("tag \{tag}: \{message}")
+        None
+      }
       Unsupported(reason) => {
         warnings.push("tag \{tag}: \{reason}")
         None

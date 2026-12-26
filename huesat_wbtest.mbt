@@ -146,6 +146,42 @@ test "dual maps in D50 ProPhoto precede exposure and are reselected for previews
 }
 
 ///|
+test "Sigma sd Quattro #6757 repairs only the neutral value scales once per profile table" {
+  for be in [true, false] {
+    let grid = hue_sat_field([
+      0.0, 1.0, 0.5, 0.0, 1.0, 1.0, 1.0, 0.75, 0.9, -2.0, 1.0, 0.5,
+    ])
+    let source = container_fixture(be~, root_extra={
+      50937: (4, [2, 2, 1]),
+      50938: grid,
+      50981: (4, [2, 2, 1]),
+      50982: grid,
+    })
+    let raw = decode(source)
+    let profile = raw.chosen()
+    for map in [profile.hue_sat.unwrap(), profile.look.unwrap()] {
+      assert_eq(map.tables[0], [
+        0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.75, 1.0, -2.0, 1.0, 0.5,
+      ])
+    }
+    for name in ["ProfileHueSatMapData1", "ProfileLookTableData"] {
+      assert_eq(
+        raw.meta.compatibility.issues.filter(i => i.field == name).length(),
+        1,
+      )
+    }
+    assert_eq(
+      tag_bytes(source, "ifd0", 50982)[8:12].to_owned(),
+      if be {
+        b"\x3f\x00\x00\x00"
+      } else {
+        b"\x00\x00\x00\x3f"
+      },
+    )
+  }
+}
+
+///|
 test "invalid map dimensions, types, scales and non-finite values fail inspection" {
   let dims = (4, [1, 2, 1])
   let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
@@ -161,7 +197,7 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
       { 50937: (4, [1, 2, 2]), 50938: table },
       { 50937: dims, 50938: (4, table.1) },
       { 50937: dims, 50938: (11, [0x7fc00000, 0, 0x3f800000, 0, 0, 0]) },
-      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 0.5, 0.0, 1.0, 1.0]) },
+      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, -0.5, 0.0, 1.0, 1.0]) },
       { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 1.0, 0.0, -1.0, 1.0]) },
     ] {
     assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))
@@ -188,6 +224,39 @@ test "unsupported maps can be bypassed without losing sensor access" {
     assert_eq(raw.develop(stage=Balanced).pixels.length(), 27)
     assert_eq(raw.develop(hue_sat=false).pixels.length(), 27)
   }
+}
+
+///|
+test "profile hints never change the declared dynamic range" {
+  for range in [0, 1] {
+    let invalid = (7, [1, 0, range, 0, 0, 0, 0x80, 0x7f])
+    let data = container_fixture(root_extra={
+      52551: invalid,
+      50941: (4, [8]),
+      51110: (4, [7]),
+    })
+    let meta = decode(data).meta
+    let p = meta.camera_profiles[0]
+    assert_eq(p.hdr, range == 1)
+    assert_eq(p.max_output_hint, None)
+    assert_eq(p.embed_policy, 8)
+    assert_eq(p.default_black_render, 7)
+    for
+      field in [
+        "ProfileDynamicRange", "ProfileEmbedPolicy", "DefaultBlackRender",
+      ] {
+      assert_true(meta.compatibility.issues.any(i => i.field == field))
+    }
+  }
+  let sdr = (7, [1, 0, 0, 0, 0, 0, 0, 0x40])
+  let m = inspect_dng(container_fixture(root_extra={ 52551: sdr }))
+  assert_eq(m.camera_profiles[0].max_output_hint, None)
+  assert_true(m.compatibility.issues.any(i => i.field == "ProfileDynamicRange"))
+  let unknown = (7, [1, 0, 2, 0, 0, 0, 0, 0])
+  assert_true(
+    container_error(container_fixture(root_extra={ 52551: unknown }))
+    is Unsupported(_),
+  )
 }
 
 ///|

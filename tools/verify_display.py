@@ -62,7 +62,7 @@ def blocks(image):
     return data.mean((1, 3), dtype=np.float32) / 257
 
 
-def compare(cli, sdk, source, folder):
+def compare(cli, sdk, source, folder, *, pixels=False):
     copy = folder / "controlled.dng"
     added = controls(source, copy)
     result = subprocess.run([sdk, "-ignoreEnhanced", "-16", "-tif", folder / "ref", copy],
@@ -74,18 +74,35 @@ def compare(cli, sdk, source, folder):
         raise ValueError(f"unexpected SDK result {ref.shape}, {ref.dtype}")
     height, width = ref.shape[:2]
     target = blocks(ref)
-    del ref
+    if not pixels:
+        del ref
 
-    def develop(path, *flags):
+    def develop(path, *flags, full=False):
         out = folder / "result.ppm"
         subprocess.run([cli, "develop", path, out, "--bits", "16", *flags], check=True)
-        result = blocks(read_ppm16(out, width, height))
+        rgb = read_ppm16(out, width, height)
+        if full:
+            # Compare before averaging. Include the right and bottom edges,
+            # and widen before subtracting unsigned channel values.
+            target_rgb = ref[:, :, None] if ref.ndim == 2 else ref
+            error = np.abs(np.subtract(rgb, target_rgb, dtype=np.int32)).max(axis=2)
+            med, p95, tail = np.percentile(error, [50, 95, 99.9]) / 257
+            y, x = np.unravel_index(error.argmax(), error.shape)
+            large = error > 32 * 257
+            count = np.count_nonzero(large)
+            border = count - np.count_nonzero(large[2:-2, 2:-2])
+            print(f"#{source.stem} pixels={error.size} median={med:.4f} p95={p95:.4f} "
+                  f"p99.9={tail:.4f} max={error[y, x]/257:.4f} at=({x},{y}) "
+                  f"over32={count} outer2={border}", flush=True)
+            del error, large
+        result = blocks(rgb)
+        del rgb
         out.unlink()
         return result
 
     # If the source already has its own curve, keep its exact length. Some
     # cameras need end-of-file to recover a short final StripByteCount.
-    rendered = develop(copy if added else source, "--look", "on")
+    rendered = develop(copy if added else source, "--look", "on", full=pixels)
     diff = np.abs(rendered - target).max(axis=2)
     med, p95, tail = np.percentile(diff, [50, 95, 99.9])
     report = f"#{source.stem} median={med:.4f} p95={p95:.4f} p99.9={tail:.4f}"
@@ -111,13 +128,17 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--dng-validate", type=Path, required=True)
-    parser.add_argument("--sample", choices=photos, action="append")
+    available = {**photos, **{s["id"]: s for s in read_samples("compat_samples.tsv")}}
+    parser.add_argument("--sample", choices=available, action="append")
+    parser.add_argument("--pixels", action="store_true",
+                        help="also report per-pixel RGB error on the 0–255 scale")
     args = parser.parse_args()
     counts, failures = [], []
     for key in args.sample or photos:
-        source = sample_file(photos[key], args.cache, False)
+        source = sample_file(available[key], args.cache, False)
         with tempfile.TemporaryDirectory() as tmp:
-            count, failed = compare(args.cli.resolve(), args.dng_validate.resolve(), source, Path(tmp))
+            count, failed = compare(args.cli.resolve(), args.dng_validate.resolve(), source, Path(tmp),
+                                    pixels=args.pixels)
         counts.append(count)
         if failed:
             failures.append(key)

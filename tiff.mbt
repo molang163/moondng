@@ -75,8 +75,14 @@ priv struct Ifd {
   // Original file position, preserved when a large IFD is relocated.
   position : Int64
   end : Int32
+  // Keep the physical tag index for list_tags/tag_bytes. Decoders use
+  // entries, where a count of zero is equivalent to a missing field.
+  stored : Map[Int32, Int32]
   entries : Map[Int32, Int32]
+  // Readers use the last entry. All payloads still occupy file space.
+  shadowed : Array[Int32]
   next : Int32
+  mut next_in_value : Bool
 }
 
 ///|
@@ -106,23 +112,41 @@ fn Tiff::directory(
     raise Invalid("truncated TIFF directory")
   }
   let entries = Map([])
+  let shadowed = []
   for i in 0..<n {
     let at = first + stride * i
     let tag = self.short(at)
-    guard !entries.contains(tag) else { raise Invalid("duplicate tag \{tag}") }
+    if entries.get(tag) is Some(previous) {
+      shadowed.push(previous)
+    }
     entries[tag] = at
   }
   let link = first + stride * n
-  {
+  let dir : Ifd = {
     file: self,
     big,
     base,
     offset,
     position: offset.to_int64(),
     end: link + tail,
+    stored: entries,
     entries,
+    shadowed,
     next: self.index(link, big),
+    next_in_value: false,
   }
+  // Filter after resolving duplicates so an empty last entry never
+  // resurrects an earlier value. Required reads still fail when absent.
+  if entries.values().any(at => dir.entry_count(at) == 0) {
+    { ..dir, entries: entries.filter((_, at) => dir.entry_count(at) > 0), }
+  } else {
+    dir
+  }
+}
+
+///|
+fn Ifd::all_slots(self : Ifd) -> Iter[Int32] {
+  self.stored.values().concat(self.shadowed.iter())
 }
 
 ///|
@@ -260,6 +284,7 @@ fn Ifd::numbers(
     match kind {
       3 => self.file.short(pos + 2 * i).to_double()
       4 => self.file.word(pos + 4 * i).reinterpret_as_uint().to_double()
+      12 => self.file.real64(pos + 8 * i)
       _ => {
         let a = self.file.word(pos + 8 * i)
         let b = self.file.word(pos + 8 * i + 4)
@@ -294,16 +319,89 @@ fn Ifd::text(
 }
 
 ///|
+// The Redmi Note points NextIFD into ForwardMatrix2. Only fixed-width
+// numeric values establish a conflict. Opaque packets may embed directories.
+fn numeric_payload(kind : Int32) -> Bool {
+  kind is (3 | 4 | 5 | 8 | 9 | 10 | 11 | 12 | 16 | 17)
+}
+
+///|
+// A bad tag count can cover a real, larger main image. Only discard a
+// conflicting link if it cannot describe a directory or lead to another one.
+fn Ifd::check_next_conflict(
+  self : Ifd,
+  probe : Bytes,
+  next : UInt64,
+  size : UInt64,
+) -> Unit raise DngError {
+  let head = Tiff::{ data: probe, le: self.file.le, }
+  let n = if self.big { head.uint64(0) } else { head.short(0).to_uint64() }
+  if n == 0 {
+    let tail = if self.big {
+      head.uint64(8)
+    } else {
+      head.word(2).reinterpret_as_uint().to_uint64()
+    }
+    if tail == 0 || tail >= size {
+      return
+    }
+  } else if n > 4096 {
+    // An unsupported count alone does not prove the pointer is garbage.
+    // On the Redmi the alleged 65535 entries would run into the RAW strip.
+    let mut limit = size
+    for (offsets, counts) in [(273, 279), (324, 325)] {
+      guard self.entries.get(offsets) is Some(a) &&
+        self.entry_count(a) == 1 &&
+        self.entries.get(counts) is Some(b) &&
+        self.entry_count(b) == 1 else {
+        continue
+      }
+      let start = self.addresses(offsets, 1)[0]
+      let length = self.addresses(counts, 1)[0]
+      if start > next && start < limit && length > 0 && length <= size - start {
+        limit = start
+      }
+    }
+    let stride = if self.big { 20UL } else { 12UL }
+    let header = probe.length().to_uint64()
+    if limit - next < header || n > (limit - next - header) / stride {
+      return
+    }
+  }
+  raise Invalid("ambiguous NextIFD inside numeric tag value")
+}
+
+///|
 // Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
 // can otherwise turn a ColorMatrix (or any other field) into sensor data.
 // Ignore unknown types here. Reads of the fields we use have stricter checks.
-fn Ifd::reserve_metadata(self : Ifd, ranges : Array[(Int32, Int32)]) -> Unit {
+fn Ifd::reserve_metadata(
+  self : Ifd,
+  ranges : Array[(Int32, Int32)],
+  compact~ : Bool = false,
+) -> Unit raise DngError {
   ranges.push((self.offset, self.end))
   let inline = if self.big { 8 } else { 4 }
-  for _, at in self.entries {
+  for at in self.all_slots() {
     let kind = self.file.short(at + 2)
-    if self.payload(at, kind) is Some((_, start, bytes)) && bytes > inline {
-      ranges.push((start, start + bytes))
+    match self.payload(at, kind) {
+      Some((_, start, bytes)) if bytes > inline => {
+        ranges.push((start, start + bytes))
+        if !compact &&
+          self.next >= start &&
+          self.next < start + bytes &&
+          (self.next < self.offset || self.next >= self.end) &&
+          numeric_payload(kind) {
+          self.next_in_value = true
+        }
+      }
+      // The random-access reader checks every original range before
+      // dropping unneeded values from its compact directory.
+      None if !compact &&
+        tiff_type_size(kind, self.big) > 0 &&
+        self.entry_count(at) > 0 =>
+        raise Invalid("metadata tag \{self.file.short(at)} outside file")
+      _ => ()
     }
   }
 }
@@ -398,15 +496,6 @@ fn raw_ifds(
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
     let dir = if i == 0 { root } else { file.directory(queue[i], big) }
-    dir.reserve_metadata(tables)
-    let candidate = dir.raw_area()
-    if candidate > area {
-      best = dir
-      area = candidate
-    } else if candidate == 0 {
-      other.push(dir)
-      dir.reserve_preview(tables)
-    }
     let children = [dir.next]
     if dir.entries.get(330) is Some(at) {
       let n = dir.entry_count(at)
@@ -415,6 +504,27 @@ fn raw_ifds(
       for ptr in dir.ints(330, n.to_int(), types~) {
         children.push(ptr)
       }
+    }
+    dir.reserve_metadata(tables)
+    if i == 0 && dir.next_in_value {
+      let length = if big { 16 } else { 6 }
+      guard dir.next <= data.length() - length else {
+        raise Invalid("truncated NextIFD inside numeric tag value")
+      }
+      dir.check_next_conflict(
+        data[dir.next:dir.next + length].to_owned(),
+        dir.next.to_uint64(),
+        data.length().to_uint64(),
+      )
+      children[0] = 0
+    }
+    let candidate = dir.raw_area()
+    if candidate > area {
+      best = dir
+      area = candidate
+    } else if candidate == 0 {
+      other.push(dir)
+      dir.reserve_preview(tables)
     }
     for ptr in children {
       if ptr == 0 {

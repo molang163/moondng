@@ -23,7 +23,7 @@ def check(cli, reference, source, folder):
         tags = page.tags
         top, left, _, _ = numbers(tags, 50829, [0, 0, h, w]).astype(int)
         x0, y0 = numbers(tags, 50719, [0, 0]).astype(int)
-        width, height = numbers(tags, 50720).astype(int)
+        width, height = numbers(tags, 50720, [w, h]).astype(int)
         orientation = int(numbers(root.tags, 274, [1])[0])
         black, = numbers(tags, 50714, [0])
         white, = numbers(tags, 50717, [2**page.bitspersample - 1])
@@ -52,10 +52,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--scanners", action="store_true",
+                        help="check the Plustek scans from the extra regression set")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         reference = build_reference(Path(folder))
-        for sample in read_samples():
+        for sample in read_samples("compat_samples.tsv" if args.scanners else "samples.tsv"):
             if sample["expected"] == "mono":
                 source = sample_file(sample, args.cache, False)
                 with tempfile.TemporaryDirectory(dir=folder) as output:

@@ -58,12 +58,12 @@ fn DngFile::select_image(
 fn Ifd::auxiliary_ranges(
   self : Ifd,
   reserved : Array[(Int32, Int32)],
-) -> Array[(Int32, Int32)] {
+) -> Array[(Int32, Int32)] raise DngError {
   if !reserved.is_empty() {
     return reserved
   }
   let ranges = [(0, if self.big { 16 } else { 8 })]
-  self.reserve_metadata(ranges)
+  self.reserve_metadata(ranges, compact=true)
   ranges
 }
 

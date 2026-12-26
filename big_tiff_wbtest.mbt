@@ -128,6 +128,44 @@ test "BigTIFF follows IFD8 and classic links and decodes both storage orders" {
 }
 
 ///|
+fn big_tiff_tail(be : Bool, next : Int32) -> Bytes {
+  let data = big_tiff_fixture(be~).to_array()
+  // Tag 65000 occupies [448,464). Its value is absent in the compact reader.
+  store_tiff_uint(data, 164, next, 8, !be)
+  store_tiff_uint(data, next, 65535, 8, !be)
+  Bytes::from_array(data)
+}
+
+///|
+fn big_tiff_ambiguous_tail(be : Bool) -> Bytes {
+  let data = big_tiff_fixture(be~, link=0).to_array()
+  // The second LONG8 of tag 65000 now overlaps the sensor IFD count.
+  store_tiff_uint(data, 156, 168, 8, !be)
+  Bytes::from_array(data)
+}
+
+///|
+test "only skip a root NextIFD inside its numeric payload, not after it" {
+  for be in [false, true] {
+    let input = big_tiff_tail(be, 452)
+    assert_true(
+      container_error(big_tiff_ambiguous_tail(be))
+      is Invalid("ambiguous NextIFD inside numeric tag value"),
+    )
+    let raw = decode(input)
+    assert_eq(raw.to_le_bytes(), decode(big_tiff_fixture(be~)).to_le_bytes())
+    assert_eq(
+      raw.meta.compatibility.issues.filter(i => i.field == "ifd0.next").length(),
+      1,
+    )
+    assert_true(
+      container_error(big_tiff_tail(be, 464))
+      is Unsupported("too many TIFF tags"),
+    )
+  }
+}
+
+///|
 test "BigTIFF rejects truncation, invalid header constants and high words before narrowing" {
   let data = big_tiff_fixture()
   for len in [8, 15, 24, 171, 184, 371, 499] {

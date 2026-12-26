@@ -31,34 +31,50 @@ fn Tiff::optional_ratio(
   self : Tiff,
   pos : Int32,
   tag : Int32,
+  signed~ : Bool = false,
 ) -> Double? raise DngError {
-  let a = self.word(pos).reinterpret_as_uint()
-  let b = self.word(pos + 4).reinterpret_as_uint()
+  let a = self.word(pos)
+  let b = self.word(pos + 4)
   if a == 0 && b == 0 {
     return None
   }
   guard b != 0 else { raise Invalid("zero denominator in tag \{tag}") }
-  Some(a.to_double() / b.to_double())
+  if signed {
+    Some(a.to_double() / b.to_double())
+  } else {
+    Some(
+      a.reinterpret_as_uint().to_double() / b.reinterpret_as_uint().to_double(),
+    )
+  }
 }
 
 ///|
 fn Ifd::noise_models(
   self : Ifd,
   colors : Int32,
+  issues : Array[CompatibilityIssue],
 ) -> Array[NoiseModel] raise DngError {
   guard self.entries.contains(51041) else { return [] }
-  let (_, count, start) = self.field(51041, [12])
+  let (kind, count, _) = self.field(51041, [12, 5, 10])
   guard count == 2 || count == 2 * colors else {
     raise Invalid("NoiseProfile must have one pair or one pair per color plane")
   }
-  Array::makei(count / 2, i => {
-    let scale = self.file.real64(start + 16 * i)
-    let offset = self.file.real64(start + 16 * i + 8)
+  let values = self.numbers(51041, count, [kind])
+  let models = Array::makei(count / 2, i => {
+    let scale = values[2 * i]
+    let offset = values[2 * i + 1]
     guard scale > 0.0 && offset >= 0.0 else {
       raise Invalid("invalid NoiseProfile scale or offset")
     }
     NoiseModel::{ scale, offset, }
   })
+  if kind != 12 {
+    issues.push({
+      field: "NoiseProfile",
+      message: "expected DOUBLE, read rational noise coefficients",
+    })
+  }
+  models
 }
 
 ///|
@@ -66,8 +82,9 @@ fn Ifd::sensor_hints(
   self : Ifd,
   root : Ifd,
   colors : Int32,
+  issues : Array[CompatibilityIssue],
   main~ : Bool,
-) -> SensorHints raise DngError {
+) -> SensorHints {
   // Some cameras put raw hints in IFD0 alongside a thumbnail. Never
   // transfer a sensor noise model to an independent auxiliary image.
   fn source(tag : Int32) -> Ifd {
@@ -77,45 +94,49 @@ fn Ifd::sensor_hints(
       self
     }
   }
-  fn hint(dir : Ifd, tag : Int32) -> Double raise DngError {
-    dir.numbers(tag, 1, [5], default=[1.0])[0]
+  fn hint(dir : Ifd, tag : Int32, name : String) -> Double {
+    annotation(issues, name, 1.0, () => {
+      let n = dir.numbers(tag, 1, [5], default=[1.0])[0]
+      if tag is (50734 | 50738) && n > 1.0 {
+        raise Invalid("\{name} exceeds 1")
+      }
+      n
+    })
   }
-  let split = if self.entries.contains(50733) {
+  let split = annotation(issues, "BayerGreenSplit", 0U, () => {
+    guard self.entries.contains(50733) else { return 0U }
     let (_, _, pos) = self.field(50733, [4], count=1)
     self.file.word(pos).reinterpret_as_uint()
-  } else {
-    0U
-  }
-  let reduction = source(50935)
-  let applied = if reduction.entries.contains(50935) {
-    let (_, _, pos) = reduction.field(50935, [5], count=1)
-    reduction.file.optional_ratio(pos, 50935)
-  } else {
-    None
-  }
-  if applied is Some(r) && r > 1.0 {
-    raise Invalid("NoiseReductionApplied exceeds 1")
-  }
-  let linear = hint(root, 50734)
-  let anti_alias = hint(source(50738), 50738)
-  guard linear <= 1.0 && anti_alias <= 1.0 else {
-    raise Invalid("LinearResponseLimit or AntiAliasStrength exceeds 1")
-  }
+  })
+  let applied = annotation(issues, "NoiseReductionApplied", None, () => {
+    let dir = source(50935)
+    guard dir.entries.contains(50935) else { return None }
+    let (_, _, pos) = dir.field(50935, [5], count=1)
+    let value = dir.file.optional_ratio(pos, 50935)
+    if value is Some(r) && r > 1.0 {
+      raise Invalid("NoiseReductionApplied exceeds 1")
+    }
+    value
+  })
   let sharpness = if !main && self.entries.contains(50732) {
     self
   } else {
     root
   }
   {
-    baseline_noise: hint(root, 50731),
-    baseline_sharpness: hint(sharpness, 50732),
+    baseline_noise: hint(root, 50731, "BaselineNoise"),
+    baseline_sharpness: hint(sharpness, 50732, "BaselineSharpness"),
     bayer_green_split: split,
-    linear_response_limit: linear,
-    chroma_blur_radius: self.numbers(50737, 1, [5]).get(0),
-    anti_alias_strength: anti_alias,
-    shadow_scale: hint(root, 50739),
+    linear_response_limit: hint(root, 50734, "LinearResponseLimit"),
+    chroma_blur_radius: annotation(issues, "ChromaBlurRadius", None, () => {
+      self.numbers(50737, 1, [5]).get(0)
+    }),
+    anti_alias_strength: hint(source(50738), 50738, "AntiAliasStrength"),
+    shadow_scale: hint(root, 50739, "ShadowScale"),
     noise_reduction_applied: applied,
-    noise_profile: source(51041).noise_models(colors),
+    noise_profile: annotation(issues, "NoiseProfile", [], () => {
+      source(51041).noise_models(colors, issues)
+    }),
   }
 }
 

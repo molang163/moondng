@@ -109,6 +109,32 @@ class CliTest(unittest.TestCase):
         self.cli("raw", self.source, self.source, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
 
+    def test_overlapping_numeric_field_cannot_hide_larger_sensor(self):
+        dng = fixture(camera=True)
+        first, = unpack("<I", dng[4:8])
+        count, = unpack("<H", dng[first:first+2])
+        payload = len(dng) + 12  # add one LONG entry to the first directory
+        second = payload + 8
+        strip = second + len(dng) - first
+        entries = []
+        for at in range(first + 2, len(dng) - 4, 12):
+            code, kind, n, value = unpack("<HHII", dng[at:at+12])
+            value = {256: 8, 257: 6, 273: strip, 278: 6, 279: 96}.get(code, value)
+            entries.append(pack("<HHII", code, kind, n, value))
+        first_ifd = dng[:first] + pack("<H", count + 1) + dng[first+2:-4]
+        pixels = pack("<48H", *range(48))
+        large = pack("<H", count) + b"".join(entries) + bytes(4) + pixels
+        for n in (2, 3):
+            extra = pack("<HHIII", 65000, 4, n, payload, second)
+            self.source.write_bytes(first_ifd + extra + bytes(8) + large)
+            if n == 2:
+                self.cli("raw", self.source, "large.raw")
+                self.assertEqual((self.folder / "large.raw").read_bytes(), pixels)
+            else:
+                # A third LONG would cover four bytes of the second directory.
+                self.cli("raw", self.source, "bad.raw", status=1)
+                self.assertFalse((self.folder / "bad.raw").exists())
+
     def test_wide_exports_preserve_codes_and_signed_zero(self):
         for bits, row, expected in (
             (16, pack("<4e", -0., -.25, 2**-24, 1.25), (-0., -.25, 2**-24, 1.25)),

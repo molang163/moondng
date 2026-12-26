@@ -36,8 +36,25 @@ pub struct DngCompatibility {
 ///|
 // Pack in significance order, just like the version in an opcode header.
 // Each input component is a BYTE, regardless of the TIFF byte order.
-fn version_code(bytes : Array[Int32]) -> UInt32 {
-  ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]).reinterpret_as_uint()
+fn Ifd::version_code(
+  self : Ifd,
+  tag : Int32,
+  name : String,
+  issues : Array[CompatibilityIssue],
+) -> UInt32 raise DngError {
+  let (_, n, pos) = self.field(tag, [1])
+  guard n >= 4 else { raise Invalid("invalid count for tag \{tag}") }
+  if n > 4 {
+    issues.push({
+      field: name,
+      message: "extra version bytes, using the first four",
+    })
+  }
+  let mut code = 0U
+  for i in 0..<4 {
+    code = (code << 8) | self.file.data[pos + i].to_uint()
+  }
+  code
 }
 
 ///|
@@ -89,9 +106,10 @@ fn Ifd::version(
   guard self.entries.contains(50706) else {
     raise Invalid("missing DNGVersion in IFD 0")
   }
-  let file = version_code(self.ints(50706, 4, types=[1]))
-  let backward = if self.entries.contains(50707) {
-    version_code(self.ints(50707, 4, types=[1]))
+  let issues = []
+  let file = self.version_code(50706, "DNGVersion", issues)
+  let backward = if self.stored.contains(50707) {
+    self.version_code(50707, "DNGBackwardVersion", issues)
   } else {
     file & 0xffff0000U
   }
@@ -110,7 +128,7 @@ fn Ifd::version(
     backward,
     minimum: 0x01000000U,
     requirements: [],
-    issues: [],
+    issues,
   }
   // pp. 20–21 specify these encodings by file version. Real JPEG XL
   // cameras sometimes declare a lower backward version than recommended.
@@ -184,12 +202,40 @@ fn VersionCheck::opcodes(
 }
 
 ///|
+fn Ifd::report_entries(
+  self : Ifd,
+  name : String,
+  issues : Array[CompatibilityIssue],
+) -> Unit {
+  for at in self.shadowed {
+    issues.push({
+      field: "\{name}.\{self.file.short(at)}",
+      message: "duplicate tag, using the last entry",
+    })
+  }
+  if self.stored.length() != self.entries.length() {
+    for tag, _ in self.stored {
+      if !self.entries.contains(tag) {
+        issues.push({
+          field: "\{name}.\{tag}",
+          message: "empty tag, treating it as absent",
+        })
+      }
+    }
+  }
+}
+
+///|
 fn VersionCheck::profiles(
   self : VersionCheck,
   dirs : Array[Ifd],
   planes : Int32,
 ) -> Unit raise DngError {
   for i, dir in dirs {
+    // IFD0 is already checked with the image directories.
+    if i > 0 {
+      dir.report_entries("profile-\{i}", self.issues)
+    }
     if planes > 1 && !dir.entries.contains(50721) {
       self.issues.push({
         field: "ColorMatrix1",
@@ -220,25 +266,32 @@ fn VersionCheck::profiles(
 }
 
 ///|
-fn VersionCheck::required_ascii(
-  self : VersionCheck,
-  dir : Ifd,
+fn Ifd::required_ascii(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
   tag : Int32,
   field : String,
   location : String,
-) -> Unit raise DngError {
-  if !dir.nonempty(tag) || dir.text(tag).trim().is_empty() {
-    self.issues.push({ field, message: "missing or empty in \{location}", })
-    return
+) -> String raise DngError {
+  let text = self.text(tag) catch {
+    _ => {
+      issues.push({ field, message: "unreadable text in \{location}", })
+      return ""
+    }
   }
-  let (kind, n, pos) = dir.field(tag, [1, 2])
-  let value = dir.file.data[pos:pos + n]
+  if text.trim().is_empty() {
+    issues.push({ field, message: "missing or empty in \{location}", })
+    return ""
+  }
+  let (kind, n, pos) = self.field(tag, [1, 2])
+  let value = self.file.data[pos:pos + n]
   if kind != 2 || value[n - 1] != 0 || value.iter().any(b => b >= 128) {
-    self.issues.push({
+    issues.push({
       field,
       message: "expected NUL-terminated ASCII in \{location}",
     })
   }
+  text
 }
 
 ///|
@@ -284,12 +337,10 @@ fn VersionCheck::image(
     Enhanced => {
       self.uses("enhanced RAW (\{label})", 0x01050000U, required=false)
       check_photo(34892)
-      self.required_ascii(dir, 51182, "EnhanceParams", label)
     }
     Semantic => {
       self.uses("semantic mask (\{label})", 0x01060000U, required=false)
       check_photo(52527)
-      self.required_ascii(dir, 52526, "SemanticName", label)
     }
     Alternative =>
       self.uses("alternate preview (\{label})", 0x01020000U, required=false)
@@ -342,7 +393,7 @@ fn VersionCheck::report(
   } else {
     self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
   }
-  self.required_ascii(root, 50708, "UniqueCameraModel", "IFD 0")
+  ignore(root.required_ascii(self.issues, 50708, "UniqueCameraModel", "IFD 0"))
   // MaskedAreas can help refine an estimate, but cannot replace it (p. 44).
   if raw.entries.contains(50830) &&
     ![50714, 50715, 50716].any(tag => raw.entries.contains(tag)) {

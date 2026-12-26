@@ -54,6 +54,13 @@ fn directory_pointer(tag : Int32, kind : Int32) -> Bool {
 }
 
 ///|
+// Exif subdirectories use named pointers. Do not interpret a nonzero
+// trailer as a directory chain (ASUS #2915 stores Make there).
+fn exif_directory(name : String) -> Bool {
+  name is ("exif" | "gps" | "interop")
+}
+
+///|
 fn TagIndex::links(
   self : TagIndex,
   parent : String,
@@ -74,7 +81,7 @@ fn TagIndex::links(
     }
     queue.push((name, pos))
   }
-  if nested && dir.next != 0 {
+  if nested && !exif_directory(parent) && dir.next != 0 {
     let next = if dir.big {
       dir.file.uint64(dir.end - 8)
     } else {
@@ -157,14 +164,6 @@ fn TagIndex::open(
       raise Invalid("metadata IFD outside file")
     }
     let dir = root.file.directory(pos.to_int(), root.big)
-    for tag, at in dir.entries {
-      let kind = dir.file.short(at + 2)
-      if tiff_type_size(kind, dir.big) > 0 &&
-        dir.entry_count(at) > 0 &&
-        dir.payload(at, kind) is None {
-        raise Invalid("metadata tag \{tag} outside file")
-      }
-    }
     dir.reserve_metadata(reserved)
     index.add(name, dir, queue)
   }
@@ -175,7 +174,7 @@ fn TagIndex::open(
 fn TagIndex::list(self : TagIndex) -> Array[TagInfo] {
   let fields = []
   for name, dir in self.dirs {
-    for tag, at in dir.entries {
+    for tag, at in dir.stored {
       fields.push(TagInfo::{
         directory: name,
         tag,
@@ -194,7 +193,7 @@ fn TagIndex::lookup(
   tag : Int32,
 ) -> (Ifd, Int32) raise DngError {
   let dir = if name == "raw" { Some(self.raw) } else { self.dirs.get(name) }
-  guard dir is Some(d) && d.entries.get(tag) is Some(at) else {
+  guard dir is Some(d) && d.stored.get(tag) is Some(at) else {
     raise InvalidOption("no tag \{tag} in \{name}")
   }
   (d, at)

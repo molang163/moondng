@@ -338,18 +338,36 @@ function compatibility(report) {
     EnhanceParams: "增强图处理参数缺失或格式有误",
     PhotometricInterpretation: "附图的颜色类型与用途不符",
     BlackLevel: "有遮光像素，缺少黑电平估计值",
+    GPSLatitude: "纬度无效，已忽略",
+    GPSLongitude: "经度无效，已忽略",
+    ExposureTime: "曝光时间无效，已忽略",
+    FNumber: "光圈值无效，已忽略",
+  };
+  const sharedMessages = {
+    "duplicate tag, using the last entry": "标签重复，已采用最后一项",
+    "ignoring unexpected nonzero Exif NextIFD": "已忽略异常的 Exif 后续目录指针",
+    "ignoring NextIFD inside a numeric tag value": "后续目录指针落在数值标签内，已忽略该指针",
+    "zero over zero, using the default 0 EV": "基准曝光写成了 0/0，已采用默认值 0 EV",
+    "expected RATIONAL, read SRATIONAL": "拍摄参数类型不标准，已按有符号分数读取",
+    "expected DOUBLE, read rational noise coefficients": "噪声参数类型不标准，已按分数读取",
+    "zero denominator in tag 50738": "抗混叠强度分母为零，已采用默认值 1",
+    "expected BYTE, using 16 UNDEFINED bytes": "摘要类型不标准，已按 16 字节读取",
+    "extra version bytes, using the first four": "版本号含多余字节，已读取前四个字节",
+    "empty tag, treating it as absent": "已忽略空标签",
+    "reset value scales at zero saturation to 1": "已修正色彩表中灰色的亮度倍率",
   };
   const groups = new Map();
   for (const {field, message} of report.issues) {
-    if (!groups.has(field)) {
+    // A padded version and a version conflict can refer to the same field.
+    const summary = sharedMessages[message] || messages[field] || "元数据格式异常";
+    if (!groups.has(summary)) {
       const li = document.createElement("li");
-      li.textContent = messages[field] || field;
-      li.title = field;
-      groups.set(field, li);
+      li.textContent = summary;
+      groups.set(summary, li);
     }
     const detail = document.createElement("small");
-    detail.textContent = field === "DNGVersion" ? message : field + " · " + message;
-    groups.get(field).append(detail);
+    detail.textContent = field + " · " + message;
+    groups.get(summary).append(detail);
   }
   el("compatIssues").replaceChildren(...groups.values());
 }

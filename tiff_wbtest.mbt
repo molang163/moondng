@@ -323,6 +323,120 @@ test "profile BaselineExposureOffset adds to the camera exposure in stops" {
 }
 
 ///|
+test "a numeric count that extends over a real NextIFD must not hide the sensor" {
+  for be in [false, true] {
+    let data = container_fixture(be~, via_next=true, root_extra={
+      65000: (4, [0, 0]),
+    })
+    let (root, _, _) = raw_ifds(data)
+    let at = root.entries[65000]
+    let bytes = data.to_array()
+    store_tiff_uint(bytes, at + 8, 184, 4, !be)
+    assert_eq(decode(Bytes::from_array(bytes)).meta.ifd_offset, 192)
+    store_tiff_uint(bytes, at + 4, 3, 4, !be)
+    assert_true(
+      container_error(Bytes::from_array(bytes))
+      is Invalid("ambiguous NextIFD inside numeric tag value"),
+    )
+  }
+}
+
+///|
+test "a large directory count is not proof of a bad link unless the entries cannot fit" {
+  for be in [false, true] {
+    for strip in [false, true] {
+      let extra = { 65000: (4, [0, 0]) }
+      if strip {
+        extra[273] = (4, [620])
+        extra[279] = (4, [8])
+      }
+      let original = container_fixture(be~, root_extra=extra)
+      let (root, _, _) = raw_ifds(original)
+      let (_, _, start) = root.field(65000, [4])
+      let data = original.to_array()
+      store_tiff_uint(data, root.end - 4, start, 4, !be)
+      store_tiff_uint(data, start, 4097, 2, !be)
+      let full = Bytes::from_array(data) + Bytes::make(50000, 0)
+      if strip {
+        assert_eq(decode(full).to_le_bytes(), decode(original).to_le_bytes())
+      } else {
+        assert_true(
+          container_error(full)
+          is Invalid("ambiguous NextIFD inside numeric tag value"),
+        )
+      }
+      store_tiff_uint(data, start, 0, 2, !be)
+      store_tiff_uint(data, start + 2, 192, 4, !be)
+      assert_true(
+        container_error(Bytes::from_array(data))
+        is Invalid("ambiguous NextIFD inside numeric tag value"),
+      )
+    }
+  }
+}
+
+///|
+test "a root NextIFD inside a matrix is not an image, and SubIFDs still count" {
+  for be in [false, true] {
+    let original = container_fixture(be~)
+    let (root, _, _) = raw_ifds(original)
+    let (_, _, matrix) = root.field(50723, [10])
+    let data = original.to_array()
+    // Point into an identity-matrix zero, leaving every sample and tag intact.
+    store_tiff_uint(data, root.end - 4, matrix + 8, 4, !be)
+    let recovered = decode(Bytes::from_array(data))
+    assert_eq(recovered.to_le_bytes(), decode(original).to_le_bytes())
+    assert_eq(recovered.meta.ifd_offset, 192)
+    // Editors may append a replacement IFD0 after the original values.
+    store_tiff_uint(data, 4, data.length(), 4, !be)
+    let moved = Bytes::from_array(data)
+    let edited = moved + moved[8:root.end].to_owned()
+    assert_eq(decode(edited).to_le_bytes(), recovered.to_le_bytes())
+    assert_eq(
+      recovered.meta.compatibility.issues
+      .filter(i => i.field == "ifd0.next")
+      .length(),
+      1,
+    )
+    // A broken NextIFD cannot justify using a preview as the main image.
+    let preview = container_fixture(be~, via_next=true).to_array()
+    store_tiff_uint(preview, root.end - 4, matrix + 8, 4, !be)
+    assert_true(container_error(Bytes::from_array(preview)) is Unsupported(_))
+  }
+}
+
+///|
+test "only an all-zero BaselineExposure uses the default and keeps the profile offset" {
+  for be in [false, true] {
+    for kind in [5, 10] {
+      for den in [0, 1] {
+        let data = container_fixture(be~, root_extra={
+          50730: (kind, [0, den]),
+          51109: (10, [-1, 4]),
+        })
+        let m = inspect_dng(data)
+        assert_eq(m.camera.baseline_ev, -0.25)
+        assert_eq(
+          m.compatibility.issues
+          .filter(i => i.field == "BaselineExposure")
+          .length(),
+          if den == 0 {
+            1
+          } else {
+            0
+          },
+        )
+      }
+      for root_extra in [{ 50730: (kind, [1, 0]) }, { 51109: (kind, [0, 0]) }] {
+        assert_true(
+          container_error(container_fixture(be~, root_extra~)) is Invalid(_),
+        )
+      }
+    }
+  }
+}
+
+///|
 test "all-zero crop origin pair means the active area origin, only as a whole" {
   let m = inspect_dng(container_fixture(extra={ 50719: (5, [0, 0, 0, 0]) }))
   assert_eq(m.crop, Rect::{ x: 1, y: 1, width: 3, height: 3, })

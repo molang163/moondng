@@ -55,7 +55,7 @@ def pixel_calibration(tags, index):
     return only
 
 
-def lumia_profiles(path, root):
+def embedded_profiles(path, offsets):
     # Each embedded CR directory is a standalone TIFF-like profile. Its offsets
     # start at its own header, and it has no image strips or byte counts.
     logger = logging.getLogger("tifffile")
@@ -66,13 +66,9 @@ def lumia_profiles(path, root):
 
     logger.addFilter(keep_message)
     try:
-        for offset in root.valueof(50933):
+        for offset in np.atleast_1d(offsets):
             with tifffile.TiffFile(path, offset=offset) as cr:
-                tags = cr.pages[0].tags
-                for name in ("CameraCalibration1", "CameraCalibration2", "CameraCalibrationSignature",
-                             "AsShotNeutral", "BaselineExposure"):
-                    tags.add(root[name])
-                yield tags.valueof("ProfileName"), camera(tags)
+                yield cr.pages[0].tags
     finally:
         logger.removeFilter(keep_message)
 
@@ -82,8 +78,12 @@ def profiles(path, tif, raw):
     _, gain = profile_gain_table_map(root, raw.tags, tif.byteorder, raw.imagewidth, raw.imagelength)
     if path.stem == "2916":
         cases = {root.valueof("ProfileName"): ([], camera(root))}
-        for name, transform in lumia_profiles(path, root):
-            cases[name] = (["--camera-profile", name], transform)
+        for embedded in embedded_profiles(path, root.valueof(50933)):
+            for key in ("CameraCalibration1", "CameraCalibration2", "CameraCalibrationSignature",
+                        "AsShotNeutral", "BaselineExposure"):
+                embedded.add(root[key])
+            name = embedded.valueof("ProfileName")
+            cases[name] = (["--camera-profile", name], camera(embedded))
         return cases
 
     # The Pixel's recorded white is within 1e-7 of its third illuminant.

@@ -9,7 +9,7 @@ test "require a BYTE version in IFD 0 and respect the writer's forward compatibi
     )
     is Invalid(_),
   )
-  for bad in [(1, [1, 4, 0]), (3, [1, 4, 0, 0])] {
+  for bad in [(1, []), (1, [1, 4, 0]), (3, [1, 4, 0, 0])] {
     for tag in [50706, 50707] {
       assert_true(
         container_error(container_fixture(root_extra=Map([(tag, bad)])))
@@ -29,6 +29,58 @@ test "require a BYTE version in IFD 0 and respect the writer's forward compatibi
   let c = inspect_dng(container_fixture(root_extra=tags)).compatibility
   assert_eq(c.file_version, "1.8.0.0")
   assert_eq(c.backward_version, "1.7.1.0")
+}
+
+///|
+test "DJI Osmo Action #3214 retains the stored bytes and uses the first four version bytes" {
+  for be in [true, false] {
+    let fields = { 50706: (1, [1, 4, 0, 0, 0]), 50707: (1, [1, 3, 0, 0, 0]) }
+    let data = container_fixture(be~, root_extra=fields)
+    let c = decode(data).meta.compatibility
+    assert_eq(c.file_version, "1.4.0.0")
+    assert_eq(c.backward_version, "1.3.0.0")
+    assert_true(c.backward_version_explicit)
+    for name in ["DNGVersion", "DNGBackwardVersion"] {
+      assert_true(
+        c.issues.any(i => i.field == name && i.message.contains("first four")),
+      )
+    }
+    assert_eq(tag_bytes(data, "ifd0", 50707), b"\x01\x03\x00\x00\x00")
+    fields[50707] = (1, [1, 8, 0, 0, 0])
+    assert_true(
+      container_error(container_fixture(be~, root_extra=fields))
+      is Unsupported(_),
+    )
+  }
+}
+
+///|
+test "DJI FC6310 #2155 ignores empty optional fields without hiding them from tag readers" {
+  for be in [true, false] {
+    let data = container_fixture(be~, extra={
+      51008: (7, []),
+      51009: (7, []),
+      51022: (7, []),
+      50717: (4, []),
+    })
+    let raw = decode(data)
+    assert_eq(raw.to_le_bytes(), decode(container_fixture(be~)).to_le_bytes())
+    assert_eq(raw.meta.white, 65535.0)
+    let tags = list_tags(data)
+    for tag in [51008, 51009, 51022, 50717] {
+      assert_true(
+        raw.meta.compatibility.issues.any(i => i.field == "raw.\{tag}"),
+      )
+      assert_true(tags.any(t => t.tag == tag && t.count == 0UL))
+      assert_eq(tag_bytes(data, "raw", tag), b"")
+    }
+    for tag in [256, 257, 258, 273, 279, 33421, 33422] {
+      assert_true(
+        container_error(container_fixture(be~, extra=Map([(tag, (3, []))])))
+        is Invalid(_),
+      )
+    }
+  }
 }
 
 ///|

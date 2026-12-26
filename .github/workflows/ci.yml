@@ -67,12 +67,21 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng
-          key: raw-pixls-${{ hashFiles('tools/samples.tsv') }}
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
           restore-keys: raw-pixls-
       - name: Download and verify CC0 fixtures
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Check camera and scanner compatibility against LibRaw and TIFF fields
+        run: |
+          samples=(--cache ~/.cache/moondng --sample 3229 --sample 2915 --sample 3215
+                   --sample 1287 --sample 3045 --sample 4272
+                   --sample 3214 --sample 2155 --sample 6757 --sample 2055 --sample 3974)
+          python3 tools/verify_raw.py "${samples[@]}" --fetch-only
+          python3 tools/verify_raw.py "${samples[@]}" --cli "$CLI"
+          python3 tools/verify_metadata.py "${samples[@]}" --cli "$CLI"
+          python3 tools/verify_monochrome.py --scanners --cache ~/.cache/moondng --cli "$CLI"
       - name: Check reader compatibility, Exif, original files, image digests and user crops
         run: |
           cache=~/.cache/moondng
@@ -81,7 +90,7 @@ jobs:
           python3 tools/verify_digests.py --cli "$CLI" --output "$out"
           python3 tools/verify_user_crop.py --cache "$cache" --cli "$CLI"
           node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
-            "$cache/2649.dng" "$cache/1033.dng" "$out"/{classic,big}-*.dng
+            "$cache"/{2649,1033,3215,3214,2155,6757,2055,3974}.dng "$out"/{classic,big}-*.dng
       - name: Compare photographic previews and Apple sky mask with independent decoders
         run: |
           cache=~/.cache/moondng
