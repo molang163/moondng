@@ -135,8 +135,8 @@ pub struct RawBlock {
 }
 
 ///|
-/// The decoded block in storage order, including tile padding. Keep both
-/// fields when transferring a result between workers.
+/// The decoded block in storage order, including space for tile padding.
+/// Keep both fields when transferring a result between workers.
 pub(all) struct DecodedBlock {
   data : SampleData
   sof3_overrange : Int32
@@ -328,6 +328,26 @@ fn Tiff::read_rows(
 }
 
 ///|
+// Coordinates in the stored fields, before undoing global interleaving.
+fn RawImage::block_rect(self : RawImage, i : Int32) -> Rect {
+  let layout = self.layout
+  let index = i % layout.blocks_per_plane
+  let x = index % layout.across * layout.width
+  let y = index / layout.across * layout.height
+  {
+    x,
+    y,
+    width: layout.width.min(self.meta.width - x),
+    height: layout.height.min(self.meta.height - y),
+  }
+}
+
+///|
+fn RawImage::grouped(self : RawImage) -> Bool {
+  self.meta.sub_tile_rows > 1 && self.meta.sub_tile_cols < self.layout.width
+}
+
+///|
 fn RawImage::read_block(
   self : RawImage,
   i : Int32,
@@ -345,6 +365,14 @@ fn RawImage::read_block(
     1 => {
       let block = SampleData::make(meta, w * rows * planes)
       let file = Tiff::{ data: bytes.data(), le: meta.little_endian, }
+      // Unused edge bytes can contain arbitrary floating bit patterns.
+      // Grouped blocks need their full storage order for the scatter below.
+      let (width, height) = if self.grouped() {
+        (w, rows)
+      } else {
+        let used = self.block_rect(i)
+        (used.width, used.height)
+      }
       file.read_rows(
         offset,
         meta.bits,
@@ -352,8 +380,8 @@ fn RawImage::read_block(
         block,
         0,
         w * planes,
-        w * planes,
-        rows,
+        width * planes,
+        height,
       )
       block
     }
@@ -453,7 +481,7 @@ pub fn RawImage::put_block(
     ) else {
     raise InvalidOption("invalid SOF3 overrange count")
   }
-  let grouped = meta.sub_tile_rows > 1 && meta.sub_tile_cols < layout.width
+  let grouped = self.grouped()
   let pixels = if count == 1 &&
     layout.width == meta.width &&
     stored == meta.height &&
@@ -516,12 +544,8 @@ fn RawImage::place_block(
   let packed = n == planes
   let pitch = meta.width * planes
   // PlanarConfiguration 2 stores all blocks of one channel together.
-  let index = i % layout.blocks_per_plane
   let channel = i / layout.blocks_per_plane
-  let x = index % layout.across * layout.width
-  let y = index / layout.across * layout.height
-  let width = layout.width.min(meta.width - x)
-  let height = layout.height.min(meta.height - y)
+  let { x, y, width, height, } = self.block_rect(i)
   // Undo grouping inside each decompressed block before applying field
   // order across the whole sensor. Tile padding consumes storage only.
   let sy = if grouped { meta.sub_tile_rows } else { stored }
