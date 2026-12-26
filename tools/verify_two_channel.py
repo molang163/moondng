@@ -13,8 +13,9 @@ import imagecodecs as ic
 import numpy as np
 import tifffile
 
-from render_reference import adapt, locus, xyz
+from render_reference import adapt, locus, srgb_encode, xyz
 from verify_profile_math import D65, SRGB, render
+from verify_render import read_ppm16
 
 CM = np.array([[.6, .35, .05], [.1, .32, .58]])
 CC = np.array([[.92, .08], [.12, .88]])
@@ -100,7 +101,47 @@ def expected_rgb(scene, white=None, forward=False):
     return scene @ np.linalg.solve(SRGB, adapt(source, D65) @ to_xyz).T
 
 
+def check_display(cli, folder):
+    # An explicit illuminant cannot generally be reconstructed from two
+    # coordinates. SDR white must still land on the neutral axis.
+    for name, xy in [("a", (.4476, .4074)), ("d50", (.3457, .3585))]:
+        path = folder / f"white-{name}.dng"
+        out = path.with_suffix(".ppm")
+        white = np.full((16, 16, 2), 65535, dtype="u2")
+        write(path, white, white=xy)
+        subprocess.run([cli, "develop", path, out, "--bits", "16"], check=True)
+        rgb = read_ppm16(out, 16, 16)
+        if not np.all(rgb == 65535):
+            raise ValueError(f"{name} clipped white has a cast: {rgb[0, 0]}")
+    # A red/green pair sees very little Z. Its minimum-norm estimate of
+    # D65 alone would give a negative short-wave Bradford response.
+    cm = np.array([[.7, .3, .006], [.1, .9, .004]])
+    xy = (.3127, .329)
+    codes = np.array([[0, 0], [3100, 9900], [18700, 12200], [65535, 65535]], dtype="u2")
+    samples = np.tile(codes, (16, 4, 1))
+    path = folder / "two-weak-z.dng"
+    write(path, samples, white=xy, cm=cm)
+    matrix = CAL @ cm
+    neutral = matrix @ D65
+    white = D65 / neutral.max()
+    neutral /= neutral.max()
+    # Solve for XYZ subject to both observed responses and one independent
+    # constraint on the unobserved axis at the mean balanced intensity.
+    axis = np.cross(*matrix)
+    balanced = np.minimum(samples / 65535 / neutral, 1)
+    rhs = np.dstack((balanced * neutral, balanced.mean(axis=-1) * (axis @ white)))
+    scene = rhs @ np.linalg.inv(np.vstack((matrix, axis))).T
+    expected = srgb_encode((scene @ np.linalg.solve(SRGB, adapt(white, D65)).T).clip(0, 1))
+    out = path.with_suffix(".ppm")
+    subprocess.run([cli, "develop", path, out, "--tone", "clip", "--bits", "16"], check=True)
+    error = np.max(np.abs(read_ppm16(out, 16, 16) - expected * 65535))
+    if not error <= .500001:
+        raise ValueError(f"two-plane constrained inverse: {error} codes")
+    print(f"Two-plane SDR at explicit white: max |code-ideal|={error:.6f}")
+
+
 def verify(cli, folder):
+    check_display(cli, folder)
     rng = np.random.default_rng(50710)
     samples = rng.integers(0, 65536, (16, 16, 2), dtype="u2")
     for name, codes, options in [

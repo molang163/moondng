@@ -177,13 +177,24 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// or three in reciprocal temperature and tint (DNG 1.7.1 pp. 100–101).
 /// With single=true, unknown or identical color
 /// temperatures, or incomplete pairs, select one calibration, preferring D65.
-/// Gain is relative to green for three channels. For other plane counts the
-/// largest neutral component is the reference, independent of plane order.
+/// The largest neutral component sets the white point. Its channel has
+/// unit gain, so neutral light reaches display white at first saturation.
 pub fn color_transform(
   camera : Camera,
   single~ : Bool = false,
   temperature? : Double,
   tint~ : Double = 0.0,
+) -> ColorTransform raise DngError {
+  camera.transform(single, temperature, tint, display=false)
+}
+
+///|
+fn Camera::transform(
+  camera : Camera,
+  single : Bool,
+  temperature : Double?,
+  tint : Double,
+  display~ : Bool,
 ) -> ColorTransform raise DngError {
   let n = camera.analog.length()
   guard n >= 2 && n <= 16 else {
@@ -294,19 +305,35 @@ pub fn color_transform(
     }
   }
   let forward = optional_matrix(a.forward, b.forward, c.forward)
-  let scale = if n == 3 {
-    neutral[1]
+  // A measured n-channel neutral can lie outside the three-dimensional
+  // range of XYZtoCamera. For SDR clipping, round-trip the selected white
+  // through XYZ (DNG pp. 101–102) so even a separate ReductionMatrix
+  // maps the saturation point back to this white. Keep the measured
+  // gains for linear output and for a ForwardMatrix's own adaptation.
+  let neutral = if display && n > 3 && forward.is_empty() && white is None {
+    let m = multiply(calibration, color, n)
+    let xyz = multiply(camera_inverse(m, "XYZ to camera"), neutral, n)
+    let projected = mul3(m, xyz)
+    // Extra device channels can be used only by an ICC profile. A zero
+    // row carries no XYZ information from which to reconstruct a white.
+    for i in 0..<n {
+      let k = 3 * i
+      if m[k] == 0.0 && m[k + 1] == 0.0 && m[k + 2] == 0.0 {
+        projected[i] = neutral[i]
+      }
+    }
+    check_channels(projected, n, "projected camera white")
+    projected
   } else {
-    neutral.fold(init=0.0, (a, b) => a.max(b))
+    neutral
   }
+  let scale = neutral.fold(init=0.0, (a, b) => a.max(b))
   let gains = neutral.map(x => scale / x)
   check_channels(gains, n, "white balance gains")
   // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the
   // matrix columns to avoid applying gains a second time.
   let mut source_white : Array[Double]? = None
   let xyz = if forward.is_empty() && n != 3 {
-    // With two inputs, projecting explicit XYZ through the camera and back
-    // loses a dimension. Bradford adaptation must use the selected white.
     if n == 2 {
       source_white = white.map(xyz => xyz.map(x => x / scale))
     }
@@ -329,7 +356,18 @@ pub fn color_transform(
         reduction,
       )
     }
-    to_xyz.mapi((i, x) => x / gains[i % n])
+    let balanced = to_xyz.mapi((i, x) => x / gains[i % n])
+    if n == 2 && display && source_white is Some(target) {
+      // Two planes leave one XYZ dimension unobserved. The least-squares
+      // projection of a valid illuminant can even have a negative cone
+      // response. Restore its missing component in proportion to mean
+      // balanced intensity. The residual is in the camera's null space,
+      // so both measured responses are preserved and (1, 1) maps to white.
+      let projected = multiply(balanced, [1.0, 1.0], 2)
+      balanced.mapi((i, x) => x + (target[i / 2] - projected[i / 2]) * 0.5)
+    } else {
+      balanced
+    }
   } else {
     let camera_to_reference = inverse_square(
       calibration, n, "AnalogBalance * CameraCalibration",

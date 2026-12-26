@@ -245,8 +245,8 @@ def main():
         if args.fetch_only:
             continue
         cli = args.cli.resolve()
-        reason = {"1110": "invalid Orientation", "7317": "expected lossless Huffman JPEG (SOF3)"}.get(key)
-        if reason:
+        if key == "7317":
+            reason = "expected lossless Huffman JPEG (SOF3)"
             result = subprocess.run([cli, "info", source], capture_output=True, text=True)
             if result.returncode != 1 or reason not in result.stderr:
                 raise ValueError(f"expected rejection for {reason}, got {result.returncode} {result.stderr}")

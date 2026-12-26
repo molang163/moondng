@@ -217,7 +217,7 @@ fn auxiliary_info(
       jxl_effort,
       jxl_decode_speed,
       photometric: photo,
-      orientation: dir.scalar(274, default=orientation),
+      orientation: dir.display_orientation(orientation),
       preview: if role is (Preview | Alternative) {
         Some(dir.preview_info(photo))
       } else {

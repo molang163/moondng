@@ -18,37 +18,9 @@ import numpy as np
 import tifffile
 
 from render_reference import (camera, camera_strip, correct_bayer, hue_sat_map, numbers,
-                              profile_gain_table_map, rgb_opcodes)
+                              profile_gain_table_map, rgb_opcodes, tone_curve)
 from verify_raw import read_samples, sample_file
 from verify_render import compare_strip, read_ppm16
-
-
-def tone_curve(tags):
-    """Natural cubic spline through the original, possibly nonuniform knots."""
-    x, y = numbers(tags, 50940).reshape(-1, 2).T
-    h = np.diff(x)
-    # Solve for interior second derivatives. Both endpoints have zero curvature.
-    side = np.diag(h[1:-1], 1)
-    system = np.diag(2 * (h[1:] + h[:-1])) + side + side.T
-    curvature = np.linalg.solve(system, 6 * np.diff(np.diff(y) / h))
-    second = np.pad(curvature, 1)
-
-    def spline(t):
-        i = np.searchsorted(x[1:-1], t)
-        b = (t - x[i]) / h[i]
-        a = 1 - b
-        correction = (a ** 3 - a) * second[i] + (b ** 3 - b) * second[i+1]
-        return (a * y[i] + b * y[i+1] + correction * h[i] ** 2 / 6).clip(0, 1)
-
-    def apply(rgb):
-        # Map the two extrema and preserve the middle channel's fractional position.
-        rgb = rgb.clip(0, 1)
-        lo, hi = rgb.min(-1), rgb.max(-1)
-        low, high = spline(lo), spline(hi)
-        scale = np.divide(high - low, hi - lo, out=np.zeros_like(lo), where=hi > lo)
-        return low[..., None] + (rgb - lo[..., None]) * scale[..., None]
-
-    return apply
 
 
 def look(tags, gain):

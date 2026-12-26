@@ -40,7 +40,10 @@ def check(cli, reference, source, folder):
         gray = np.clip((gray - black) / (white - black), 0, 1)
         rgb = np.repeat(gray, 3, axis=-1)
         linear = rgb * 2**ev
-        ideal = dict(sensor=rgb, demosaic=rgb, balanced=rgb, srgb=linear, default=natural(linear))
+        display = linear
+        if ev < 0:
+            display = linear + (1 - 2**ev) * np.maximum(0, (rgb - .25) / .75)**2
+        ideal = dict(sensor=rgb, demosaic=rgb, balanced=rgb, srgb=linear, default=natural(display))
         compare_strip(outputs, ideal, worst, y0+y, x0, y0)
     print(f"{source.name}: {width}x{height}, 5 stages, max |code-ideal| {max(worst.values()):.6f}")
 

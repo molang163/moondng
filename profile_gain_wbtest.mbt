@@ -66,13 +66,14 @@ test "ProfileGainTableMap uses baseline EV before user EV, active centers before
     container_fixture(extra={
       52525: gain_curves(),
       50714: (3, [0, 0]),
-      50717: (3, [12800]),
+      50717: (3, [13920]),
     }),
   )
   let camera = { ..color_fixture(), baseline_ev: 1.0, }
   let raw = { ..image, meta: { ..image.meta, camera, }, }
-  // A neutral 1/16, i.e. 1/8 at baseline EV. The curve adds 0.5 to
-  // the spatial gain. User EV -1 must not change the curve index.
+  // The strongest channel is 870/13920 = 1/16, i.e. 1/8 at baseline EV.
+  // The curve adds 0.5 to the spatial gain. User EV -1 must not change
+  // the curve index.
   let samples : Array[UInt16] = [500, 800, 870]
   for y in 1..<5 {
     for x in 1..<6 {

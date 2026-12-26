@@ -1,7 +1,6 @@
 # CC0 1.0, raw.pixls.us. Verified 2026-12-23 against https://raw.pixls.us/json/getrepository.php?set=all
-# Additional DNG files for the auxiliary and metadata survey, including invalid Orientation (#1110).
+# Additional DNG files for the auxiliary and metadata survey.
 id	sha256	url
-1110	006bb472cf71157b1c2562263d9306714acb284a7adaab9e9fda6b231c0077c9	https://raw.pixls.us/getfile.php/1110/nice/LG%20-%20Nexus%205X%20-%2016bit%20(4:3).dng
 2153	c771556eddd3aa92839df3cb3c4b1cc7b9a57a4e958e7a9e95952e5d1f88f57e	https://raw.pixls.us/getfile.php/2153/nice/Light%20-%20L16%20-%204:3.dng
 2204	1d77dcc6cdb839b10c1948f0b4471984ab48cf15e973fb77520584cee72b603e	https://raw.pixls.us/getfile.php/2204/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2014bit%2014bit%20(2.3471882640587).dng
 2835	75cc053e427c3ca2dfa8526dc6c9c77fdb265bc5d005af1fd408b5084250a9fc	https://raw.pixls.us/getfile.php/2835/nice/Apple%20-%20iPhone%208%20-%2016bit%20(4:3).dng

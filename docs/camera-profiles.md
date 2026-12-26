@@ -39,17 +39,33 @@ pub fn render_profile(data : Bytes, index : Int32) -> Bytes raise @dng.DngError 
 
 ## Rendering order · 显影顺序
 
+For `srgb` with `natural` or `clip`, an SDR profile with a look table or tone curve enables the look by default, including any accompanying RGB tables. The library, CLI and darkroom use the selected profile. `--look off` or `look=false` skips these three steps. Calibration, white-point clipping and camera exposure remain active. HDR profile looks, standalone RGB tables and looks on linear or PFM output require explicit opt-in. ICC selects its own path.
+
+在 `srgb` 阶段选 `natural` 或 `clip` 时，如果当前 SDR 配置有风格表或曲线，库、命令行和暗房都会默认启用相机风格，一起使用随附的局部颜色表。用 `--look off` 或 `look=false` 可跳过这三项，色彩校准、白点限幅和相机基准曝光仍然生效。对于 HDR 配置、单独的局部颜色表、线性和 PFM 输出，需要显式开启风格。ICC 走独立流程。
+
 1. The file's calibration signature gates the camera calibration matrices. Interpolate a pair in reciprocal temperature. For a triple, [moondng](../triple.mbt) uses distance in reciprocal megakelvin and 10,000 × Duv. Normalize inverse distances raised to 1.5, subtract 1/9 with a floor of zero, raise to 1.63 and normalize again. A coincident light gets full weight. This empirical choice also drives hue tables. Adobe defines no unique three-light kernel. Custom lights use xy directly or integrate the spectrum against the [CIE observer](sources.md).
-2. Project through the forward matrix when present. Otherwise invert the color transform, using the reduction matrix or a least-squares solution for extra channels. Map hue and saturation in linear ProPhoto RGB before exposure. With `--look on` the SDR path limits the adjusted HSV value after correction. The default retains the 0.3.0 pre-clipping of SDR calibration inputs.
+2. Divide the largest camera-neutral component by each component to get the gains. For SDR display, cap balanced camera channels at white **before** color conversion. For extra planes without a forward matrix, project the measured neutral through XYZ and back to define a consistent clipping point. For a channel whose XYZ coefficients are all zero, retain its measured neutral. With two planes and no forward matrix, the two measurements leave one XYZ direction undetermined. For SDR with a specified illuminant, add the missing component of that white in proportion to mean balanced intensity. This preserves both measured responses. Use the forward matrix if present, otherwise invert the color transform with the applicable reduction or least-squares method. Apply the hue and saturation calibration in linear ProPhoto RGB before exposure. Limit SDR display inputs before the table regardless of the look setting.
 3. Evaluate the spatial gain at baseline exposure using the active-area coordinates, even after a trim. Prefer the chosen profile's V2 map over IFD0 V2, then fall back to raw V1. Accept misplaced IFD0 V1 for compatibility. `--profile-gain off` disables this stage. User exposure scales the result.
-4. With `--look on`, apply the look table, a natural cubic tone curve and then masked RGB tables. The curve maps the largest and smallest channels and preserves the middle channel's relative position. Use the profile's RGB tables in preference to IFD0. Same-name masks combine by maximum coverage. A table with an empty name covers the background. Both weighted sum and sequential composition are supported.
+4. Apply the enabled look table in ProPhoto RGB, limiting SDR display channels again after exposure. Then apply the negative baseline adjustment below and any enabled natural cubic profile curve. Both map the smallest and largest channels and interpolate the middle one. Finally apply the enabled RGB tables. Profile tables take precedence over IFD0. Same-name masks combine by maximum coverage. An empty name covers the background. Both weighted sum and sequential composition are supported.
 5. Apply user brightness and saturation. Skip the additional natural tone curve for a profile curve, an ICC transform or output-referred XYZ. Integer exports clip at the output. Float output preserves out-of-range color values that reach this stage. It cannot recover clipped sensor samples. HDR profile processing follows the tag-specific encodings and extends the last curve slope. It does not produce a display-specific HDR signal.
 
 1. 相机校准矩阵只在签名匹配时生效。双光源按倒色温插值。三光源同时看色温和色偏，越接近拍摄白点的标定占比越大。矩阵和色相表用同一组权重。三光源的具体权重是本项目的经验算法。自定光源可直接给出 xy，也可用 CIE 标准观察者对光谱积分。
-2. 优先用前向矩阵。没有时反解颜色变换，超过三个通道时用降维矩阵或最小二乘法。曝光前在 ProPhoto RGB 里校正色相和饱和度。默认沿用旧版对 SDR 高光逐通道预裁切的做法。开启相机风格后先算色相，调整完明度再限幅。
+2. 用相机中性值的最大分量除以各分量，算出各通道增益。SDR 显示先对做过白平衡的相机通道限幅，再转颜色。超过三个通道且没有前向矩阵时，将实测中性值投影到 XYZ 再映回相机，确定能还原成白色的限幅点。XYZ 系数全为零的通道保留实测中性值。双通道且没有前向矩阵时，两个测量值无法唯一确定 XYZ。若给出了白点，SDR 显示按两个平衡通道的平均亮度补回白点缺失的分量，保持相机测到的两个值不变。优先用前向矩阵，否则反解颜色变换，按需使用降维矩阵或最小二乘法。曝光前在 ProPhoto RGB 里校正色相和饱和度。无论风格开关如何，SDR 显示都先限幅再查表。
 3. 在基准曝光下计算局部增益，裁边后仍用有效区坐标。优先使用当前配置中的第二版增益表，其次是 IFD0 第二版，最后才看 RAW 目录第一版，也兼容放在 IFD0 的第一版。用户调曝光不改变查表位置。
-4. 开启相机风格后，依次使用风格表、自然三次样条曲线和局部颜色表。曲线映射最大与最小通道，中间通道保持相对位置。配置内的颜色表优先于 IFD0。同名蒙版取最大覆盖率，空名称用于背景，可按权重求和或依次合成。
+4. 若使用风格表，曝光后在 ProPhoto RGB 中查表，SDR 显示在查表前再次限幅。随后按下文处理负基准曝光，再使用启用的相机曲线。两条曲线都只映射最小与最大通道，中间通道保持相对位置。最后使用启用的局部颜色表。配置内的颜色表优先于 IFD0。同名蒙版取最大覆盖率，空名称用于背景，可按权重求和或依次合成。
 5. 最后调整亮度、饱和度。相机曲线、ICC 或已有输出色调的图像会跳过额外的自然曲线。浮点导出保留到达输出端的负值和超白值，无法找回传感器已截断的信号。HDR 配置按不同标签进行编码与还原，曲线终点之外按末端斜率延伸。网页仍显示 SDR。
+
+### Negative camera exposure · 负基准曝光
+
+DNG 1.7.1 defines the meaning of `BaselineExposure` but leaves the display curve to the renderer. We [measured](verification.md#显影白点与基准曝光) the following behavior with Adobe `dng_validate` 1.7.1 (2835). For negative effective camera EV, including the selected profile offset, use `s = 2^EV` and the following SDR mapping on 0 ≤ x ≤ 1.
+
+```text
+y = s × x + (1 − s) × max(0, (x − 0.25) / 0.75)²
+```
+
+Shadows scale linearly up to 0.25 and white stays at 1. Positive baseline exposure, manual EV and the baseline in linear, PFM and HDR profile paths use linear gain. When reducing an image, limit each source pixel at camera white before averaging. Optional Bayer highlight recovery can retain estimated green above camera white when lowering exposure. It cannot reconstruct a region with all channels saturated.
+
+DNG 1.7.1 规定了 `BaselineExposure` 的含义，显示曲线由显影器决定。上式来自对 Adobe 工具的[实测](verification.md#显影白点与基准曝光)。相机基准曝光加上所选配置的偏移后若为负，SDR 显示在 0.25 以下等比例压暗，往上平滑过渡，白色仍为 1。正基准曝光、用户手动曝光以及线性、PFM、HDR 配置中的基准曝光都用线性增益。缩小时，先按相机白点逐像素限幅，再求平均。可选的 Bayer 高光恢复可在减曝光时保留超过白点的绿色估计值。所有通道都已饱和时无法找回原始亮度。
 
 ## ICC and limits · ICC 和边界
 

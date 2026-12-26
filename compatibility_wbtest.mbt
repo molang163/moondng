@@ -270,3 +270,60 @@ test "main image codecs set reader floors independently of optional images" {
   assert_eq(preview.minimum_reader, "1.1.0.0")
   assert_false(preview.issues.any(i => i.field == "DNGBackwardVersion"))
 }
+
+///|
+test "unknown file orientation keeps stored positions and reports the original value" {
+  let unknown = { 274: (3, [9]) }
+  for
+    bytes in [
+      container_fixture(root_extra=unknown),
+      container_fixture(root_omit=[274], extra=unknown),
+    ] {
+    let raw = decode(bytes)
+    assert_eq(raw.meta.orientation, 1)
+    assert_eq(
+      raw.meta.compatibility.issues
+      .filter(i => i.field == "Orientation")
+      .length(),
+      1,
+    )
+    assert_true(
+      raw.meta.compatibility.issues.any(i => {
+        i.field == "Orientation" && i.message.contains("9")
+      }),
+    )
+    raw.samples[2 * 6 + 2] = 40000
+    let pixels = raw.develop(stage=Sensor, tone=Linear).pixels
+    assert_eq(
+      pixels,
+      raw.develop(stage=Sensor, tone=Linear, orientation=1).pixels,
+    )
+    assert_true(pixels[0] != pixels[3])
+  }
+  for v in [0, 10, 65535] {
+    assert_true(
+      container_error(container_fixture(root_extra={ 274: (3, [v]) }))
+      is Invalid("invalid Orientation"),
+    )
+  }
+}
+
+///|
+test "unknown orientation on a preview SubIFD is reported at the preview" {
+  // IFD 0 has Orientation 6. Append a second preview with its own 9.
+  let data = container_fixture(root_extra={ 330: (13, [192, 700]) }) +
+    b"\x02\x00" +
+    b"\xfe\x00\x04\x00\x01\x00\x00\x00\x01\x00\x00\x00" +
+    b"\x12\x01\x03\x00\x01\x00\x00\x00\x09\x00\x00\x00" +
+    b"\x00\x00\x00\x00"
+  let m = inspect_dng(data)
+  assert_eq(m.orientation, 6)
+  assert_eq(m.auxiliary[1].orientation, 1)
+  assert_true(
+    m.compatibility.issues.any(i => {
+      i.field == "Orientation" &&
+      i.message.contains("9") &&
+      i.message.contains("image 1")
+    }),
+  )
+}

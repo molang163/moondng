@@ -10,8 +10,9 @@ fn Mosaic::green_ratios(
   gains : Array[Double],
   shot : Array[Double],
 ) -> (Double, Double) {
-  let rr = shot[0] / gains[0]
-  let bb = shot[2] / gains[2]
+  let green_scale = gains[1] / shot[1]
+  let rr = shot[0] / gains[0] * green_scale
+  let bb = shot[2] / gains[2] * green_scale
   let mut sr = 0.0
   let mut sg = 0.0
   let mut sb = 0.0
@@ -19,8 +20,8 @@ fn Mosaic::green_ratios(
   for y = 1; y < self.height - 1; y = y + 16 {
     for x = start; x < self.width - 1; x = x + 16 {
       let (r, g, b) = self.interpolate(x, y)
-      if g > 0.10 &&
-        g < 0.95 &&
+      if g > 0.10 * gains[1] &&
+        g < 0.95 * gains[1] &&
         r < 0.95 * gains[0] &&
         b < 0.95 * gains[2] &&
         (r * rr).min(b * bb) > g * 0.75 &&
@@ -50,7 +51,8 @@ fn RawImage::recover_green(
   plan~ : OpcodePlan = self.lens.full,
   sample~ : Int32 = 0,
   opacity? : Opacity,
-) -> Unit {
+) -> Bool {
+  let mut changed = false
   let p = plane.values
   let w = plane.width
   let meta = self.meta
@@ -73,7 +75,7 @@ fn RawImage::recover_green(
     let db = if dr == 1 { w } else { 1 }
     for x = start; x < w - 1; x = x + 2 {
       let i = y * w + x
-      if p[i] < 1.0 - 1.0e-12 {
+      if p[i] < gains[1] * (1.0 - 1.0e-12) {
         continue
       }
       if !clipped(x, y) ||
@@ -90,21 +92,25 @@ fn RawImage::recover_green(
       let b1 = p[i - db] * bb
       let b2 = p[i + db] * bb
       let target = (r1 + r2 + b1 + b2) * 0.25
-      if target > 1.0 {
+      if target > gains[1] {
         // Fade out for chromatic highlights and across strong edges.
         let lo = r1.min(r2).min(b1).min(b2)
         let hi = r1.max(r2).max(b1).max(b2)
         let weight = (10.0 * lo / hi - 8.0).clamp(min=0.0, max=1.0)
-        p[i] += (target - 1.0) * weight
+        if weight > 0.0 {
+          p[i] += (target - gains[1]) * weight
+          changed = true
+        }
       }
     }
   }
+  changed
 }
 
 ///|
 // A required RGB opcode must clip its result, including corrected G.
 // Preserve the estimate separately from those instructions. Only a
-// recovered green photosite can contribute a value above 1 here. Use
+// recovered green photosite can exceed the green gain here. Use
 // positive interpolation weights to avoid treating ringing as recovery.
 fn Mosaic::highlight_green(
   self : Mosaic,

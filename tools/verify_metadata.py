@@ -27,8 +27,8 @@ from verify_storage import SAMPLES as STORAGE_SAMPLES
 # big-endian Apple metadata, localized model, rejected main images, missing
 # required tags and required opcodes with a zero or understated version.
 DEFAULT = ["1087", "5140", "3496", "7273", "4169", "7823", "4264", "1797", "7317", "2649", "1033",
-           "882", "2989", "2599", "1372", "1955", "7751"]
-REJECT = {"1110": "invalid Orientation", "7317": "expected lossless Huffman JPEG (SOF3)"}
+           "882", "2989", "2599", "1372", "1955", "7751", "1110"]
+REJECT = {"7317": "expected lossless Huffman JPEG (SOF3)"}
 PACKETS = {700: "xmp", 33723: "iptc", 37500: "maker-note", 50740: "private", 50828: "original"}
 EXTRACT = {33434, 33437, 34855, 36867, 36881, 37380, 37386, 42034, 50708, 50709, 50736, 50741}
 
@@ -211,7 +211,7 @@ def check_compatibility(report, dirs):
     if 50830 in raw and not {50714, 50715, 50716}.intersection(raw):
         issues.append("BlackLevel")
     orientation = root.get(274, raw.get(274))
-    if orientation is None or orientation.dtype != 3:
+    if orientation is None or orientation.dtype != 3 or orientation.value == 9:
         issues.append("Orientation")
     if not valid_ascii(root, 50708):
         issues.append("UniqueCameraModel")
@@ -242,6 +242,10 @@ def check_info(cli, source, dirs):
         raise ValueError("check: wrong exit status or inconsistent report")
     cap = info["capture"]
     root = dirs["ifd0"]
+    orientation = root.get(274, dirs.get("raw", {}).get(274))
+    stored = orientation.value if orientation else 1
+    if info["orientation"] != (1 if stored == 9 else stored):
+        raise ValueError(f"wrong display orientation for {stored}")
     tags = {**root, **dirs.get("exif", {})}
 
     def value(code):

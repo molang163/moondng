@@ -47,6 +47,7 @@ fn version_text(v : UInt32) -> String {
 
 ///|
 priv struct VersionCheck {
+  root_position : Int64
   file : UInt32
   backward : UInt32
   mut minimum : UInt32
@@ -104,6 +105,7 @@ fn Ifd::version(
     raise Invalid("inconsistent DNGBackwardVersion")
   }
   let check : VersionCheck = {
+    root_position: self.position,
     file,
     backward,
     minimum: 0x01000000U,
@@ -246,6 +248,14 @@ fn VersionCheck::image(
   image : AuxiliaryInfo,
 ) -> Unit raise DngError {
   let label = "image \{image.index}"
+  // IFD 0 can also be a preview. Its orientation is diagnosed once
+  // in report, where the main image inherits it.
+  if dir.position != self.root_position && dir.scalar(274, default=1) == 9 {
+    self.issues.push({
+      field: "Orientation",
+      message: "unknown value 9 in \{label}, assuming 1",
+    })
+  }
   if image.preview is Some(p) &&
     p.color_space != preview_default_space(image.photometric) {
     self.uses("PreviewColorSpace (\{label})", 0x01020000U)
@@ -299,6 +309,21 @@ fn VersionCheck::image(
 }
 
 ///|
+// Some cameras write 9 for an unknown orientation. Keep the stored order,
+// as dng_validate does, without allowing 9 as an explicit rotation request.
+fn Ifd::display_orientation(
+  self : Ifd,
+  fallback : Int32,
+) -> Int32 raise DngError {
+  let value = self.scalar(274, default=fallback)
+  if value == 9 {
+    1
+  } else {
+    value
+  }
+}
+
+///|
 fn VersionCheck::report(
   self : VersionCheck,
   root : Ifd,
@@ -308,6 +333,11 @@ fn VersionCheck::report(
   if dir.entries.get(274) is Some(at) {
     if dir.file.short(at + 2) != 3 {
       self.issues.push({ field: "Orientation", message: "expected SHORT", })
+    } else if dir.scalar(274) == 9 {
+      self.issues.push({
+        field: "Orientation",
+        message: "unknown value 9, assuming 1",
+      })
     }
   } else {
     self.issues.push({ field: "Orientation", message: "missing, assuming 1", })

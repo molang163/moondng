@@ -36,7 +36,7 @@ def load_reference(path):
         rgb = (values - black[0]) / (white - black[0])
     # Fully sampled balanced camera RGB. Quantize once before discarding two
     # channels per site, so the reference and simulated CFA agree exactly.
-    return np.rint(np.clip(rgb * neutral[1] / neutral, 0, 1) * 65535).astype(np.uint16)
+    return np.rint(np.clip(rgb * neutral.max() / neutral, 0, 1) * 65535).astype(np.uint16)
 
 
 def measure(cli, rgb, phase, folder):

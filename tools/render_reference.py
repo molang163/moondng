@@ -80,6 +80,37 @@ def hue_sat_map(rgb, table, encoding, *, preserve_ratios=False):
     return v[..., None] * (1 - s[..., None] * np.clip(2 - abs(phase - 3), 0, 1))
 
 
+def tone_curve(tags, exposure=1):
+    """Apply negative EV and the optional SDR profile curve to the two extrema."""
+    x, y = numbers(tags, 50940).reshape(-1, 2).T
+    if x.size > 2:
+        # Solve for interior second derivatives, with zero curvature at both ends.
+        h = np.diff(x)
+        side = np.diag(h[1:-1], 1)
+        system = np.diag(2 * (h[1:] + h[:-1])) + side + side.T
+        second = np.pad(np.linalg.solve(system, 6 * np.diff(np.diff(y) / h)), 1)
+
+    def adjust(t):
+        if exposure < 1:
+            t = exposure * t + (1 - exposure) * np.maximum(0, (t - .25) / .75) ** 2
+        if x.size <= 2:  # Absent or identity SDR curve.
+            return t
+        i = np.searchsorted(x[1:-1], t)
+        b = (t - x[i]) / h[i]
+        a = 1 - b
+        correction = (a ** 3 - a) * second[i] + (b ** 3 - b) * second[i+1]
+        return (a * y[i] + b * y[i+1] + correction * h[i] ** 2 / 6).clip(0, 1)
+
+    def apply(rgb):
+        rgb = rgb.clip(0, 1)
+        lo, hi = rgb.min(-1), rgb.max(-1)
+        low, high = adjust(lo), adjust(hi)
+        scale = np.divide(high - low, hi - lo, out=np.zeros_like(lo), where=hi > lo)
+        return low[..., None] + (rgb - lo[..., None]) * scale[..., None]
+
+    return apply
+
+
 def locus(t):
     # Krystek (1985), CIE 1960 chromaticity of a black body.
     u = np.polyval([1.28641212e-7, 1.54118254e-4, .860117757], t)
@@ -172,8 +203,9 @@ def triple_weights(tags, uv):
     return w/w.sum()
 
 
-def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, full_profile=False):
-    """Read original tags and map white-balanced RGB to exposed linear sRGB."""
+def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *,
+           full_profile=False, display=False):
+    """Map white-balanced RGB to linear sRGB, optionally with the default SDR profile."""
     kelvins = {1: 5500, 2: 4200, 3: 2856, 4: 5500, 9: 5500, 10: 6500, 11: 7500, 12: 6400,
                13: 5050, 14: 4150, 15: 3525, 16: 2925, 17: 2856, 18: 4874,
                19: 6774, 20: 5500, 21: 6500, 22: 7500, 23: 5000, 24: 3200}
@@ -243,7 +275,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, f
         neutral = cc @ cm @ xyz(3*u * ratio, 2*v * ratio)
     elif white.size:
         neutral = cc @ cm @ xyz(*white)
-    neutral /= neutral[1]
+    neutral /= neutral.max()
 
     # DNG 1.7.1 pp. 100-103. Transform unbalanced RGB to XYZ D50.
     if fm.size:
@@ -255,10 +287,18 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, f
     to_d50 = adapt(to_xyz @ neutral, d50) @ to_xyz @ np.diag(neutral)
     srgb = adapt(d65, d50) @ rgb_to_xyz(d65, (.64, .33), (.30, .60), (.15, .06))
     ev = sum(numbers(tags, tag, [0])[0] for tag in ("BaselineExposure", "BaselineExposureOffset"))
+    exposure = np.exp2(ev)
+    look = curve = None
+    if display and 50982 in tags:
+        hues, sats, levels = tags.valueof(50981)
+        look = numbers(tags, 50982).reshape(levels, hues, sats, 3)
+        look_encoding = tags.valueof(51108, 0)
+    if display and (ev < 0 or 50940 in tags):
+        curve = tone_curve(tags, exposure)
     tables = [numbers(tags, name) for name in ("ProfileHueSatMapData1", "ProfileHueSatMapData2", "ProfileHueSatMapData3")
               if name in tags]
-    if not tables and profile_gain is None:
-        matrix = np.linalg.solve(srgb, to_d50) * np.exp2(ev)
+    if not tables and profile_gain is None and look is None and curve is None:
+        matrix = np.linalg.solve(srgb, to_d50) * exposure
         return 1 / neutral, lambda rgb, x=None, y=None: rgb @ matrix.T
 
     if tables:
@@ -275,9 +315,17 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *, f
         mapped = rgb @ to_prophoto.T
         if tables:
             mapped = hue_sat_map(mapped, table, encoding, preserve_ratios=full_profile)
-        mapped *= np.exp2(ev)
         if profile_gain is not None:
-            mapped = profile_gain(mapped, x, y)
+            # The gain map always indexes the fully exposed RIMM values.
+            mapped = profile_gain(mapped * exposure, x, y)
+            if display and ev < 0:
+                mapped /= exposure
+        elif not display or ev >= 0:
+            mapped *= exposure
+        if look is not None:
+            mapped = hue_sat_map(mapped, look, look_encoding)
+        if curve is not None:
+            mapped = curve(mapped)
         return mapped @ to_srgb.T
 
     return 1 / neutral, render

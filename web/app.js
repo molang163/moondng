@@ -224,7 +224,8 @@ function showProfile(o) {
   const [rows, cols, levels] = p.profile_gain_dims;
   el("profileGainRow").hidden = !levels;
   el("hueRow").hidden = !p.hue_sat_maps;
-  el("lookRow").hidden = !o.hasLook;
+  // Only linear export can opt into preserving ratios with an SDR HueSatMap alone.
+  el("lookRow").hidden = !o.hasLook || (!o.creative && o.tone !== 2);
   text("lookLabel", p.hdr ? "相机风格 · HDR" : o.creative ? "相机风格" : "保留高光色相");
   text("profileGainGrid", levels ? rows + " 行 × " + cols + " 列 · 每条曲线 " + levels + " 点" : "无可用表");
   text("baseline", o.useIcc ? "ICC 模式下停用" : signed(p.baseline_ev, 2) + " EV");
@@ -286,6 +287,11 @@ function updateLabels(o) {
   text("calibration", message);
 }
 
+function defaultLook() {
+  const p = meta?.camera_profiles[+el("cameraProfile").value];
+  el("look").checked = !p?.hdr && +el("tone").value !== 2 && !!(p?.look_dims.length || p?.tone_points);
+}
+
 function defaults() {
   el("mask").value = -1;
   el("background").value = 0;
@@ -294,9 +300,9 @@ function defaults() {
   for (const name of sliders) el(name).value = el(name).defaultValue;
   for (const name of ["tone", "orientation", "bits", "white", "profile"]) el(name).selectedIndex = 0;
   el("profileGain").checked = el("hueSat").checked = true;
-  el("look").checked = false;
   el("icc").value = 0;
   el("cameraProfile").value = meta?.selected_profile ?? 0;
+  defaultLook();
   el("bestQuality").checked = el("highlights").checked = false;
   el("sampleIndex").selectedIndex = 0;
   el("lens").checked = !!meta?.lens_optional;
@@ -325,7 +331,7 @@ function compatibility(report) {
   const messages = {
     DNGVersion: "以下功能在更高版本中引入",
     DNGBackwardVersion: "声明的最低版本偏低，旧软件可能无法读取主图",
-    Orientation: "方向信息缺失或格式有误",
+    Orientation: "方向信息缺失、未知或格式有误。可在「调节」中设置画面方向",
     UniqueCameraModel: "相机型号标识缺失或格式有误",
     ColorMatrix1: "彩色相机配置缺少颜色矩阵",
     SemanticName: "语义蒙版名称缺失或格式有误",
@@ -827,6 +833,10 @@ for (const input of [...stages, ...methods, el("white"), el("tone"), el("bits"),
       view.fit();
     }
     if (input.id === "white") el("tint").value = 0;
+    if (input.id === "cameraProfile" ||
+        (input.id === "tone" && (+input.value === 2) !== (edits[cursor]?.tone === 2))) {
+      defaultLook();
+    }
     change();
   };
 }

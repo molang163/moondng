@@ -53,9 +53,10 @@ fn OutputTransform::project(
   let mut g = 0.0
   let mut b = 0.0
   for c in 0..<n {
-    r += m[c] * values[c]
-    g += m[c + n] * values[c]
-    b += m[c + 2 * n] * values[c]
+    let v = if self.clip_camera { values[c].min(1.0) } else { values[c] }
+    r += m[c] * v
+    g += m[c + n] * v
+    b += m[c + 2 * n] * v
   }
   (r, g, b)
 }

@@ -2,6 +2,88 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+test "reduce neutral highlights before averaging without clipping the edit source" {
+  let src = decode(
+    linear_fixture(extra={
+      50714: (3, [0, 0, 0, 0, 0, 0]),
+      50717: (3, [100, 100, 100]),
+    }),
+  )
+  let camera = { ..color_fixture(), neutral: [0.5, 1.0, 0.5], }
+  for y in 0..<2 {
+    for c in 0..<3 {
+      src.samples[y * 9 + 3 + c] = 100
+      src.samples[y * 9 + 6 + c] = if c == 1 { 20 } else { 10 }
+    }
+  }
+  for scale in [1.0, 0.5] {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, camera, default_scale: [scale, scale], },
+    }
+    for tone in [Natural, Clip, Linear] {
+      let im = raw.develop(tone~, preview_edge=1)
+      let preview = im.preview.unwrap()
+      // The raw sums must still include the original super-white samples
+      // for linear edits and the white-balance picker.
+      assert_true(
+        (preview.sums[0] / (scale * scale * 4.0) - 1.1).abs() < 1.0e-9,
+      )
+      let clip = preview.adjust(tone=Clip)
+      assert_eq(clip, b"\xcb\xcb\xcb") // sRGB(0.5 * (1 + 0.2))
+      let natural = preview.adjust()
+      assert_eq(natural[0], natural[1])
+      assert_eq(natural[1], natural[2])
+      if scale == 0.5 && tone != Linear {
+        assert_eq(preview.adjust(tone~), im.pixels)
+      }
+    }
+  }
+}
+
+///|
+test "a linear four-plane preview clips at the projected display white before mixing" {
+  let src = decode(
+    container_fixture(root_omit=[50723], omit=[33421, 33422, 50829], extra={
+      256: (4, [2]),
+      257: (4, [2]),
+      258: (3, [16, 16, 16, 16]),
+      262: (3, [34892]),
+      277: (3, [4]),
+      278: (4, [1]),
+      279: (4, [16, 16]),
+      50714: (3, Array::make(8, 0)),
+      50717: (3, Array::make(4, 100)),
+      50719: (3, [0, 0]),
+      50720: (3, [2, 2]),
+    }),
+  )
+  // Redundant sites measure .9 and 1 for the same X. The display white
+  // projects both to .95. Mix full white and 20% gray at that white.
+  for y in 0..<2 {
+    for c, v in [19, 20, 20, 19] {
+      src.samples[y * 8 + c] = 100
+      src.samples[y * 8 + 4 + c] = v.to_uint16()
+    }
+  }
+  for scale in [1.0, 0.5] {
+    let raw = {
+      ..src,
+      meta: {
+        ..src.meta,
+        camera: redundant_camera(),
+        default_scale: [scale, scale],
+      },
+    }
+    let linear = raw.develop(tone=Linear, preview_edge=1).preview.unwrap()
+    let display = raw.develop(preview_edge=1).preview.unwrap()
+    assert_eq(linear.adjust(tone=Clip), b"\xcb\xcb\xcb")
+    assert_eq(linear.adjust(), display.adjust())
+    assert_eq(linear.adjust(tone=Linear), display.adjust(tone=Linear))
+  }
+}
+
+///|
 test "square pixels, best-quality dimensions, preview and inverse positions agree" {
   let raw = decode(
     linear_fixture(extra={ 50718: (5, [2, 1, 1, 2]), 50780: (5, [2, 1]) }),
