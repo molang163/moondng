@@ -129,7 +129,7 @@ footer a:hover { color: var(--lamp); }
   box-shadow: 0 1px 5px #0003;
 }
 .open:not(.many) .film > :not(.zoom) { display: none; }
-#strip { display: flex; gap: 6px; overflow-x: auto; min-width: 0; padding: 3px 6px; scrollbar-width: none; }
+:where(#strip) { display: flex; gap: 6px; overflow-x: auto; min-width: 0; padding: 3px 6px; scrollbar-width: none; }
 .film .icon { align-self: center; flex: none; }
 .film #copy { margin-left: 8px; }
 .film #more { color: #aaa; border: 1px dashed #454545; }

@@ -17,9 +17,9 @@ SAMPLE = ROOT / "examples/7280.dng"
 
 
 def open_page(browser, path, errors, *, mobile=False):
-    size = (390, 844) if mobile else (1366, 836)
+    size = (363, 690) if mobile else (1366, 836)
     ctx = browser.new_context(offline=True, locale="en-US", has_touch=mobile, is_mobile=mobile,
-                              device_scale_factor=3 if mobile else 1,
+                              device_scale_factor=3.5 if mobile else 1,
                               viewport=dict(zip(("width", "height"), size)))
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -135,6 +135,8 @@ def phone(page):
     ready(page)
     expect(page.locator("#strip")).to_be_hidden()
     expect(page.locator("#copy")).to_be_hidden()
+    for button in page.locator("header button").all():
+        expect(button).to_be_in_viewport(ratio=1)
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     cdp = page.context.new_cdp_session(page)
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
@@ -165,6 +167,8 @@ def phone(page):
     page.locator("#fit").tap()
     page.locator("#language").tap()
     expect(page.locator("#export")).to_have_text("导出")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.locator("#fit")).to_be_in_viewport(ratio=1)
     page.set_viewport_size({"width": 667, "height": 375})
     page.wait_for_function("document.querySelector('#base').getBoundingClientRect().height > 140")
     page.context.close()
