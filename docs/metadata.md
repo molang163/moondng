@@ -2,9 +2,9 @@
 
 This product includes DNG technology under license by Adobe.
 
-Build from [main](../README.md#try-a-real-dng). The following example uses the CC0 Canon EOS 5D Mark III DNG from that guide. Use a fresh output path each time.
+Follow the [native CLI example](../README.md#inspect-a-compressed-dng-with-the-native-cli). The following example uses the CC0 Canon EOS 5D Mark III DNG from that guide. Use a fresh output path each time.
 
-从[主分支编译并下载示例](../README.zh-CN.md)，用佳能 #2649 检查拍摄参数、提取 XMP 并校验原片。输出文件不能已存在。
+按[原生命令行示例](../README.zh-CN.md#用原生命令行查看压缩原片)编译并下载原片，用佳能 #2649 检查拍摄参数、提取 XMP 并校验原片。输出文件不能已存在。
 
 ```sh
 cli=_build/native/release/build/cmd/moondng/moondng.exe

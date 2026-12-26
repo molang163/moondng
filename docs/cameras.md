@@ -1,8 +1,8 @@
 # Camera samples · 实测相机清单
 
-On 2026-12-25 UTC, the native CLI at [99acb46](https://github.com/molang163/moondng/commit/99acb4665a7dd291560adbedd531dc0107273b90) read and developed **90 of 91** distinct CC0 DNG files. The table lists the 90 working files, grouped by brand and the model reported by `info`. Both `info` and `develop` rejected Blackmagic #7317 as expected. The same camera also produced #7316, which worked. Coverage is specific to these files and includes converted DNGs.
+On 2026-12-26 UTC, the native 0.4.0 candidate with the [camera fixes at 719793d](https://github.com/molang163/moondng/commit/719793dd600d0d1e5d6a1b2d5ce1c38442bcd3d6) read and developed **90 of 91** distinct CC0 DNG files. The table lists the 90 working files, grouped by brand and the model reported by `info`. Both `info` and `develop` rejected Blackmagic #7317 as expected. The same camera also produced #7316, which worked. Coverage is specific to these files and includes converted DNGs.
 
-2026 年 12 月 25 日，用原生 CLI 检查了 91 份按 SHA-256 去重的 CC0 原片。**90 份能读取信息并按默认设置输出全尺寸 RGB 图像**，分属 25 个品牌，`info` 里的机型名称去掉末尾空格后有 69 种。逐份检查了退出码、PPM 文件头和像素数据长度。[颜色与采样精度另有验证](verification.md)。
+2026 年 12 月 26 日，用 0.4.0 候选版的原生 CLI 检查了 91 份按 SHA-256 去重的 CC0 原片。**90 份能读取信息并按默认设置输出全尺寸 RGB 图像**，分属 25 个品牌，`info` 里的机型名称去掉末尾空格后有 69 种。逐份检查了退出码、PPM 文件头和像素数据长度。[颜色与采样精度另有验证](verification.md)。
 
 数字编号对应 raw.pixls.us。点开四份清单可以查原件、授权和校验值。
 
@@ -12,6 +12,8 @@ On 2026-12-25 UTC, the native CLI at [99acb46](https://github.com/molang163/moon
 | [附加样片](../tools/extra_samples.tsv) | 10 | 10 |
 | [JPEG XL](../tools/verify_jxl.py) | 5 | 5 |
 | [HDRMerge](../tools/verify_storage.py) | 6 | 6 |
+
+Eleven further files are tested [separately](verification.md#额外相机回归). The survey above keeps its fixed set of 91. 另有十一份[相机和扫描仪回归样片](../tools/compat_samples.tsv)，单列以便按原清单复测。
 
 ## Brands and files · 品牌与样片
 
