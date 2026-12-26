@@ -165,8 +165,26 @@ fn Ifd::gps_info(self : Ifd) -> GpsInfo raise DngError {
 ///|
 fn Ifd::identifier(self : Ifd, tag : Int32) -> String? raise DngError {
   guard self.entries.contains(tag) else { return None }
-  let (_, _, pos) = self.field(tag, [1], count=16)
+  let types = if tag is (50972 | 50973 | 51111) { [1, 7] } else { [1] }
+  let (_, _, pos) = self.field(tag, types, count=16)
   Some(@hex.encode(self.file.data[pos:pos + 16]))
+}
+
+///|
+// A malformed annotation must not suppress either the pixels or unrelated
+// fields. Commands that explicitly verify or extract data use strict readers.
+fn[T] annotation(
+  issues : Array[CompatibilityIssue],
+  field : String,
+  fallback : T,
+  read : () -> T raise DngError,
+) -> T {
+  read() catch {
+    Invalid(message) | Unsupported(message) | InvalidOption(message) => {
+      issues.push({ field, message, })
+      fallback
+    }
+  }
 }
 
 ///|
@@ -352,6 +370,13 @@ fn TagIndex::capture(
     owner
   }
   let id = if root.entries.contains(50781) { root } else { self.raw }
+  fn digest(tag : Int32, field : String) -> String? {
+    let value = annotation(issues, field, None, () => root.identifier(tag))
+    if value is Some(_) && root.file.short(root.entries[tag] + 2) == 7 {
+      issues.push({ field, message: "expected BYTE, using 16 UNDEFINED bytes", })
+    }
+    value
+  }
   let (copyright, editor_copyright) = root.copyrights()
   let gps = match self.dirs.get("gps") {
     Some(dir) => Some(dir.gps_info())
@@ -396,9 +421,9 @@ fn TagIndex::capture(
     maker_note_safe: safety == 1,
     private_owner: owner,
     raw_data_unique_id: id.identifier(50781),
-    raw_image_digest: root.identifier(50972),
-    new_raw_image_digest: root.identifier(51111),
-    original_raw_file_digest: root.identifier(50973),
+    raw_image_digest: digest(50972, "RawImageDigest"),
+    new_raw_image_digest: digest(51111, "NewRawImageDigest"),
+    original_raw_file_digest: digest(50973, "OriginalRawFileDigest"),
     original_raw_file_name: root.label(50827),
     packets,
     iptc: root.iptc(),

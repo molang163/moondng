@@ -136,8 +136,10 @@ fn DngFile::image_checks(
   mask : Bytes?,
 ) -> Array[DigestCheck] raise DngError {
   let m = file.main.meta
-  let legacy = m.capture.raw_image_digest
-  let modern = m.capture.new_raw_image_digest
+  // Inspection can omit malformed metadata. Verification must distinguish
+  // an invalid stored digest from a missing one.
+  let legacy = file.root.identifier(50972)
+  let modern = file.root.identifier(51111)
   let checks = []
   let shared = if m.compression is (34892 | 52546) {
     file.block_digest()
