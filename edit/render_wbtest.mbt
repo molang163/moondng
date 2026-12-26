@@ -120,6 +120,39 @@ test "without edits the engine reproduces the default rendering" {
 }
 
 ///|
+test "recoloring a full-size crop always starts from the scene" {
+  let data = numbered(10, 8)
+  let scene = Scene::new(10, 8, data, x=4.0, y=7.0)
+  fn camera(gain : Float) {
+    Photo::new(24, 24, to_linear=(row, n, _, _, _, _) => {
+      for i in 0..<(n * 3) {
+        row[i] *= gain
+      }
+    })
+  }
+  let photo = camera(1.0F)
+  let renderer = Renderer::new(
+    photo,
+    Analysis::new(scene, photo),
+    scene,
+    5,
+    3,
+    x=6.0,
+    y=10.0,
+  )
+  for gain in [2.0F, 0.5F, 1.0F] {
+    let photo = camera(gain)
+    renderer.update(photo, Analysis::new(scene, photo))
+    let result = renderer.linear_view(Edits::new()).data
+    for i in 0..<result.length() {
+      let p = ((i / 15 + 3) * 10 + 2) * 3 + i % 15
+      assert_eq(result[i], Float::from_int(p) * gain)
+    }
+  }
+  assert_eq(data, numbered(10, 8))
+}
+
+///|
 test "separately rendered parts fit together without a seam" {
   let scene = landscape(160, 120)
   let photo = Photo::new(160, 120)

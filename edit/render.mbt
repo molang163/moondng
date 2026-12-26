@@ -616,6 +616,15 @@ fn Renderer::linear_view(self : Renderer, edits : Edits) -> View {
       let view = self.scene_view(edits.geometry, margin)
       if photo.to_linear is None {
         view
+      } else if scale == 1.0 &&
+        self.scene.step == 1.0 &&
+        edits.geometry.angle == 0.0 &&
+        edits.geometry.quarter_turns == 0 &&
+        !edits.geometry.mirror {
+        // Full-size rows are cheap to read again on a white balance change.
+        // Give this copy to the color transform instead of keeping two.
+        self.view = None
+        view
       } else {
         { ..view, data: view.data.copy(), }
       }
