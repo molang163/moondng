@@ -287,6 +287,10 @@ fn jxl_xyb(
 }
 
 ///|
+#valtype
+priv struct JxlLinear(Float, Float, Float)
+
+///|
 #inline
 fn jxl_linear(
   bias : @color.XybBias,
@@ -294,9 +298,9 @@ fn jxl_linear(
   x : Float,
   y : Float,
   b : Float,
-) -> (Float, Float, Float) {
-  let (l, m, s) = bias.mixed_lms(x, y, b)
-  (
+) -> JxlLinear {
+  let @color.MixedLms(l, m, s) = bias.mixed_lms(x, y, b)
+  JxlLinear(
     matrix[0] * l + matrix[1] * m + matrix[2] * s,
     matrix[3] * l + matrix[4] * m + matrix[5] * s,
     matrix[6] * l + matrix[7] * m + matrix[8] * s,
@@ -567,7 +571,13 @@ fn decode_jxl_into(
       if enc.tf == Linear && planes == 3 && output is Integer(out, limit) {
         let scale = max_code.to_double()
         for i in 0..<count {
-          let (red, green, blue) = jxl_linear(bias, matrix, x[i], y[i], b[i])
+          let JxlLinear(red, green, blue) = jxl_linear(
+            bias,
+            matrix,
+            x[i],
+            y[i],
+            b[i],
+          )
           guard red.is_finite() && green.is_finite() && blue.is_finite() else {
             raise Invalid("non-finite JPEG XL sample")
           }
@@ -587,7 +597,13 @@ fn decode_jxl_into(
         continue
       }
       for i in 0..<count {
-        let (red, green, blue) = jxl_linear(bias, matrix, x[i], y[i], b[i])
+        let JxlLinear(red, green, blue) = jxl_linear(
+          bias,
+          matrix,
+          x[i],
+          y[i],
+          b[i],
+        )
         x[i] = red
         y[i] = green
         b[i] = blue

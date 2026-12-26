@@ -251,6 +251,36 @@ fn idct_line(
 }
 
 ///|
+// Ordinary tuples allocate at every level of the transform on native.
+#valtype
+priv struct Dct4(Float, Float, Float, Float)
+
+///|
+#valtype
+priv struct Dct8(Float, Float, Float, Float, Float, Float, Float, Float)
+
+///|
+#valtype
+priv struct Dct16(
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+  Float,
+)
+
+///|
 #inline
 fn idct8_values(
   v0 : Float,
@@ -261,10 +291,10 @@ fn idct8_values(
   v5 : Float,
   v6 : Float,
   v7 : Float,
-) -> (Float, Float, Float, Float, Float, Float, Float, Float) {
+) -> Dct8 {
   let sec = sec_half_small_table[1]
-  let (a0, a1, a2, a3) = dct4(v0, v2, v4, v6, Inverse)
-  let (b0, b1, b2, b3) = dct4(
+  let Dct4(a0, a1, a2, a3) = dct4(v0, v2, v4, v6, Inverse)
+  let Dct4(b0, b1, b2, b3) = dct4(
     v1 * sqrt_2_f32,
     v3 + v1,
     v5 + v3,
@@ -275,12 +305,12 @@ fn idct8_values(
   let r1 = b1 * sec[1]
   let r2 = b2 * sec[2]
   let r3 = b3 * sec[3]
-  (a0 + r0, a1 + r1, a2 + r2, a3 + r3, a3 - r3, a2 - r2, a1 - r1, a0 - r0)
+  Dct8(a0 + r0, a1 + r1, a2 + r2, a3 + r3, a3 - r3, a2 - r2, a1 - r1, a0 - r0)
 }
 
 ///|
 fn idct8(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let (v0, v1, v2, v3, v4, v5, v6, v7) = idct8_values(
+  let Dct8(v0, v1, v2, v3, v4, v5, v6, v7) = idct8_values(
     io[off],
     io[off + stride],
     io[off + 2 * stride],
@@ -319,29 +349,12 @@ fn idct16_values(
   v13 : Float,
   v14 : Float,
   v15 : Float,
-) -> (
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-  Float,
-) {
+) -> Dct16 {
   let sec = sec_half_small_table[2]
-  let (a0, a1, a2, a3, a4, a5, a6, a7) = idct8_values(
+  let Dct8(a0, a1, a2, a3, a4, a5, a6, a7) = idct8_values(
     v0, v2, v4, v6, v8, v10, v12, v14,
   )
-  let (b0, b1, b2, b3, b4, b5, b6, b7) = idct8_values(
+  let Dct8(b0, b1, b2, b3, b4, b5, b6, b7) = idct8_values(
     v1 * sqrt_2_f32,
     v3 + v1,
     v5 + v3,
@@ -359,7 +372,7 @@ fn idct16_values(
   let r5 = b5 * sec[5]
   let r6 = b6 * sec[6]
   let r7 = b7 * sec[7]
-  (
+  Dct16(
     a0 + r0,
     a1 + r1,
     a2 + r2,
@@ -383,7 +396,24 @@ fn idct16_values(
 // Only called on a fully checked 2D view in dct_2d.
 #borrow(io)
 fn idct16(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15) = idct16_values(
+  let Dct16(
+    v0,
+    v1,
+    v2,
+    v3,
+    v4,
+    v5,
+    v6,
+    v7,
+    v8,
+    v9,
+    v10,
+    v11,
+    v12,
+    v13,
+    v14,
+    v15,
+  ) = idct16_values(
     io.unsafe_get(off),
     io.unsafe_get(off + stride),
     io.unsafe_get(off + 2 * stride),
@@ -424,7 +454,24 @@ fn idct16(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
 #borrow(io)
 fn idct32(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
   let sec = sec_half_small_table[3]
-  let (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15) = idct16_values(
+  let Dct16(
+    a0,
+    a1,
+    a2,
+    a3,
+    a4,
+    a5,
+    a6,
+    a7,
+    a8,
+    a9,
+    a10,
+    a11,
+    a12,
+    a13,
+    a14,
+    a15,
+  ) = idct16_values(
     io.unsafe_get(off),
     io.unsafe_get(off + 2 * stride),
     io.unsafe_get(off + 4 * stride),
@@ -442,7 +489,24 @@ fn idct32(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
     io.unsafe_get(off + 28 * stride),
     io.unsafe_get(off + 30 * stride),
   )
-  let (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15) = idct16_values(
+  let Dct16(
+    b0,
+    b1,
+    b2,
+    b3,
+    b4,
+    b5,
+    b6,
+    b7,
+    b8,
+    b9,
+    b10,
+    b11,
+    b12,
+    b13,
+    b14,
+    b15,
+  ) = idct16_values(
     io.unsafe_get(off + stride) * sqrt_2_f32,
     io.unsafe_get(off + 3 * stride) + io.unsafe_get(off + stride),
     io.unsafe_get(off + 5 * stride) + io.unsafe_get(off + 3 * stride),
@@ -518,7 +582,7 @@ fn dct4(
   i2 : Float,
   i3 : Float,
   direction : DctDirection,
-) -> (Float, Float, Float, Float) {
+) -> Dct4 {
   let sec0 : Float = 0.5411961
   let sec1 : Float = 1.306563
   if direction == Forward {
@@ -528,7 +592,7 @@ fn dct4(
     let tmp1 = (i1 - i2) * sec1
     let out0 = (tmp0 + tmp1) / 4.0
     let out1 = (tmp0 - tmp1) / 4.0
-    (
+    Dct4(
       (sum03 + sum12) / 4.0,
       out0 * sqrt_2_f32 + out1,
       (sum03 - sum12) / 4.0,
@@ -541,7 +605,7 @@ fn dct4(
     let out1 = (tmp0 - tmp1) * sec1
     let sum02 = i0 + i2
     let sub02 = i0 - i2
-    (sum02 + out0, sub02 + out1, sub02 - out1, sum02 - out0)
+    Dct4(sum02 + out0, sub02 + out1, sub02 - out1, sum02 - out0)
   }
 }
 
@@ -571,7 +635,7 @@ fn dct(
     return
   }
   if n == 4 {
-    let (o0, o1, o2, o3) = dct4(
+    let Dct4(o0, o1, o2, o3) = dct4(
       io[off],
       io[off + 1],
       io[off + 2],
@@ -587,14 +651,14 @@ fn dct(
   if n == 8 {
     let sec = sec_half_small_table[1]
     if direction == Forward {
-      let (a0, a1, a2, a3) = dct4(
+      let Dct4(a0, a1, a2, a3) = dct4(
         (io[off] + io[off + 7]) / 2.0,
         (io[off + 1] + io[off + 6]) / 2.0,
         (io[off + 2] + io[off + 5]) / 2.0,
         (io[off + 3] + io[off + 4]) / 2.0,
         Forward,
       )
-      let (b0, b1, b2, b3) = dct4(
+      let Dct4(b0, b1, b2, b3) = dct4(
         (io[off] - io[off + 7]) * sec[0] / 2.0,
         (io[off + 1] - io[off + 6]) * sec[1] / 2.0,
         (io[off + 2] - io[off + 5]) * sec[2] / 2.0,

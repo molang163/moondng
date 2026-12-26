@@ -131,6 +131,8 @@ pub fn IccProfileInfo::trc_color(Self) -> @image.TransferFunction?
 pub fn IccProfileInfo::trc_gray(Self) -> @image.TransferFunction?
 pub fn IccProfileInfo::white_point(Self) -> @image.WhitePoint
 
+pub(all) struct MixedLms(Float, Float, Float)
+
 #derive(@debug.Debug)
 pub(all) struct NullCms {
 }
@@ -139,7 +141,7 @@ pub impl ColorManagementSystem for NullCms
 pub struct XybBias {
   // private fields
 }
-pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> (Float, Float, Float)
+pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> MixedLms
 pub fn XybBias::new(FixedArray[Float]) -> Self
 
 // Type aliases

@@ -24,6 +24,11 @@ pub fn XybBias::new(ob : FixedArray[Float]) -> XybBias {
 }
 
 ///|
+/// Unboxed values passed from the inverse nonlinearity to the matrix.
+#valtype
+pub(all) struct MixedLms(Float, Float, Float)
+
+///|
 /// Invert the XYB mixing and gamma, before intensity scaling.
 #inline
 pub fn XybBias::mixed_lms(
@@ -31,11 +36,11 @@ pub fn XybBias::mixed_lms(
   x : Float,
   y : Float,
   b : Float,
-) -> (Float, Float, Float) {
+) -> MixedLms {
   let l = y + x - self.cbrt0
   let m = y - x - self.cbrt1
   let s = b - self.cbrt2
-  (
+  MixedLms(
     mul_add_f32(l * l, l, self.ob0),
     mul_add_f32(m * m, m, self.ob1),
     mul_add_f32(s * s, s, self.ob2),
@@ -61,7 +66,7 @@ fn xyb_run(
   }
   let bias = XybBias::new(ob)
   for i in start..<(start + len) {
-    let (l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+    let MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
     x[i] = l * itscale
     y[i] = m * itscale
     b[i] = s * itscale
