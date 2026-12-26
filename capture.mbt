@@ -101,12 +101,40 @@ fn Ifd::copyrights(self : Ifd) -> (String?, String?) raise DngError {
 }
 
 ///|
-fn Ifd::lens_info(self : Ifd, tag : Int32) -> Array[Double?] raise DngError {
+fn report_signed_ratio(
+  issues : Array[CompatibilityIssue],
+  field : String,
+) -> Unit {
+  issues.push({ field, message: "expected RATIONAL, read SRATIONAL", })
+}
+
+///|
+fn Tiff::magnitude(
+  self : Tiff,
+  pos : Int32,
+  tag : Int32,
+  kind : Int32,
+) -> Double? raise DngError {
+  let result = self.optional_ratio(pos, tag, signed=kind == 10)
+  if result is Some(x) && x < 0.0 {
+    raise Invalid("negative magnitude in tag \{tag}")
+  }
+  result
+}
+
+///|
+fn Ifd::lens_info(
+  self : Ifd,
+  tag : Int32,
+  issues : Array[CompatibilityIssue],
+) -> Array[Double?] raise DngError {
   guard self.nonempty(tag) else { return [] }
   let (kind, _, pos) = self.field(tag, [5, 10], count=4)
-  Array::makei(4, i => {
-    self.file.optional_ratio(pos + 8 * i, tag, signed=kind == 10)
-  })
+  let lens = Array::makei(4, i => self.file.magnitude(pos + 8 * i, tag, kind))
+  if kind == 10 {
+    report_signed_ratio(issues, "LensInfo")
+  }
+  lens
 }
 
 ///|
@@ -134,9 +162,24 @@ fn Ifd::gps_info(
       return None
     }
     let value = d + (m + s / 60.0) / 60.0
-    guard m < 60.0 && s < 60.0 && value <= limit else {
+    guard d >= 0.0 &&
+      m >= 0.0 &&
+      m < 60.0 &&
+      s >= 0.0 &&
+      s < 60.0 &&
+      value <= limit else {
       invalid_axes += 1
       raise Invalid("out-of-range GPS coordinate")
+    }
+    if signed {
+      report_signed_ratio(
+        issues,
+        if tag == 2 {
+          "GPSLatitude"
+        } else {
+          "GPSLongitude"
+        },
+      )
     }
     Some(if direction == minus { -value } else { value })
   }
@@ -159,7 +202,10 @@ fn Ifd::gps_info(
     } else {
       0
     }
-    let a = self.file.optional_ratio(pos, 6, signed=kind == 10)
+    let a = self.file.magnitude(pos, 6, kind)
+    if kind == 10 {
+      report_signed_ratio(issues, "GPSAltitude")
+    }
     match code {
       0 => a
       1 => a.map(v => -v)
@@ -317,18 +363,20 @@ fn TagIndex::capture(
       return dir.numbers(tag, 1, [10, 5]).get(0)
     }
     let (kind, _, pos) = dir.field(tag, [5, 10], count=1)
-    if kind == 10 && tag == 37378 {
+    let value = if tag == 37378 {
       // An APEX aperture below zero is valid for a lens faster than f/1.
-      return dir.numbers(tag, 1, [10]).get(0)
+      dir.file.optional_ratio(pos, tag, signed=kind == 10)
+    } else {
+      dir.file.magnitude(pos, tag, kind)
     }
-    let value = dir.file.optional_ratio(pos, tag, signed=kind == 10)
-    if kind == 10 && value is Some(_) {
+    if kind == 10 {
       let field = match tag {
         33434 => "ExposureTime"
         33437 => "FNumber"
+        37378 => "ApertureValue"
         _ => "FocalLength"
       }
-      issues.push({ field, message: "expected RATIONAL, read SRATIONAL", })
+      report_signed_ratio(issues, field)
     }
     value
   }
@@ -450,9 +498,9 @@ fn TagIndex::capture(
     },
     lens_info: annotation(issues, "LensInfo", [], () => {
       if root.nonempty(50736) {
-        root.lens_info(50736)
+        root.lens_info(50736, issues)
       } else {
-        source(42034).lens_info(42034)
+        source(42034).lens_info(42034, issues)
       }
     }),
     lens_make: label(source(42035), 42035),

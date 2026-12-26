@@ -40,11 +40,7 @@ fn Tiff::optional_ratio(
   }
   guard b != 0 else { raise Invalid("zero denominator in tag \{tag}") }
   if signed {
-    let value = a.to_double() / b.to_double()
-    guard value >= 0.0 else {
-      raise Invalid("negative magnitude in tag \{tag}")
-    }
-    Some(value)
+    Some(a.to_double() / b.to_double())
   } else {
     Some(
       a.reinterpret_as_uint().to_double() / b.reinterpret_as_uint().to_double(),

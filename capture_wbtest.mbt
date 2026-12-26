@@ -118,8 +118,19 @@ test "signed Exif quantities retain their values and signs, including the MADV a
     assert_eq(m.capture.focal_length, Some(35.0))
     assert_eq(m.capture.exposure_bias, Some(-1.0 / 3))
     assert_eq(m.capture.lens_info, [Some(24.0), Some(70.0), None, None])
-    for field in ["ExposureTime", "FNumber"] {
+    for field in ["ExposureTime", "FNumber", "FocalLength", "LensInfo"] {
       assert_true(m.compatibility.issues.any(i => i.field == field))
+    }
+    let apex = inspect_dng(
+      container_fixture(be~, root_extra={
+        33434: (10, [0, 0]),
+        37378: (10, [-2, 1]),
+      }),
+    )
+    assert_eq(apex.capture.exposure_time, None)
+    assert_eq(apex.capture.f_number, Some(0.5))
+    for field in ["ExposureTime", "ApertureValue"] {
+      assert_true(apex.compatibility.issues.any(i => i.field == field))
     }
     let broken = inspect_dng(
         container_fixture(be~, root_extra={
@@ -160,7 +171,7 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
 ///|
 test "a drone with two out-of-range coordinates has no GPS fix, including altitude" {
   for be in [true, false] {
-    for lon in [120, 500] {
+    for lon in [120, 500, -500] {
       let (dir, _, _) = raw_ifds(
         container_fixture(be~, root_extra={
           1: (2, [78, 0]),
@@ -172,13 +183,17 @@ test "a drone with two out-of-range coordinates has no GPS fix, including altitu
       )
       let issues = []
       let gps = dir.gps_info(issues)
-      if lon == 500 {
+      if lon != 120 {
         assert_true(gps is None)
         assert_eq(issues.map(i => i.field), ["GPSLatitude", "GPSLongitude"])
       } else {
         assert_eq(gps.unwrap().longitude, Some(120.0))
         assert_eq(gps.unwrap().altitude, Some(500.0))
-        assert_eq(issues.map(i => i.field), ["GPSLatitude"])
+        assert_eq(issues.map(i => i.field), [
+          "GPSLatitude", "GPSLongitude", "GPSAltitude",
+        ])
+        assert_true(issues[1].message.contains("SRATIONAL"))
+        assert_true(issues[2].message.contains("SRATIONAL"))
       }
     }
   }
