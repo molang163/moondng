@@ -39,9 +39,16 @@ fn RenderGeometry::mosaic_region(
       (meta.sample_format == 1 && plan.stored is [Repair(_, _)])
     ) &&
     !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
-    !plan.rgb.any(op => op is (Deform(_, _) | Trim(_))) &&
+    !plan.rgb.any(op => op is Trim(_)) &&
     (plan.rgb.is_empty() || meta.cfa_plane_color == [0, 1, 2]) else {
     return None
+  }
+  let mut warp : Warp? = None
+  for op in plan.rgb {
+    if op is Deform(w, _) {
+      guard w.streaming && warp is None else { return None }
+      warp = Some(w)
+    }
   }
   let radius = match algorithm {
     Bilinear => 1
@@ -58,8 +65,7 @@ fn RenderGeometry::mosaic_region(
   ) -> (Int32, Int32) {
     let a = footprint(origin, extent, count, limit, first)
     let b = footprint(origin, extent, count, limit, first + length - 1)
-    let left = (a.first - radius).max(0) / 2 * 2
-    (left, (b.end + radius).min(limit) - left)
+    (a.first, b.end - a.first)
   }
   let (x, width) = span(
     self.x - meta.active.x.to_double(),
@@ -77,6 +83,16 @@ fn RenderGeometry::mosaic_region(
     area.y,
     area.height,
   )
+  let taps : Rect = { x, y, width, height, }
+  let sites = if warp is Some(w) {
+    w.source_span(taps, meta.active.width, meta.active.height)
+  } else {
+    taps
+  }
+  let x = (sites.x - radius).max(0) / 2 * 2
+  let y = (sites.y - radius).max(0) / 2 * 2
+  let width = (sites.x + sites.width + radius).min(meta.active.width) - x
+  let height = (sites.y + sites.height + radius).min(meta.active.height) - y
   if width == meta.active.width && height == meta.active.height {
     None
   } else {

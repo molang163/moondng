@@ -631,6 +631,7 @@ fn RawImage::render_source(
         plan.sensor.height,
         channels~,
         opacity?,
+        region?,
       ),
     )
   } else {

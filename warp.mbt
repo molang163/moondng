@@ -370,6 +370,38 @@ fn WarpPoint::backwards(
 }
 
 ///|
+// valid_warp_curve proves that u increases along x and v along y.
+// Scan the four edges, since a radial polynomial need not reach its
+// extrema at the corners. The cubic kernel uses [-1,2] around floor,
+// with one extra site on either side for rounding near an integer.
+fn Warp::source_span(self : Warp, area : Rect, w : Int32, h : Int32) -> Rect {
+  let right = area.x + area.width - 1
+  let bottom = area.y + area.height - 1
+  let mut x0 = (w - 1).to_double()
+  let mut y0 = (h - 1).to_double()
+  let mut x1 = 0.0
+  let mut y1 = 0.0
+  for c in 0..<self.curves.length() {
+    for y in area.y..<=bottom {
+      x0 = x0.min(self.position(area.x, y, c).u)
+      x1 = x1.max(self.position(right, y, c).u)
+    }
+    for x in area.x..<=right {
+      y0 = y0.min(self.position(x, area.y, c).v)
+      y1 = y1.max(self.position(x, bottom, c).v)
+    }
+  }
+  let x = (x0.max(0.0).to_int() - 2).max(0)
+  let y = (y0.max(0.0).to_int() - 2).max(0)
+  {
+    x,
+    y,
+    width: (x1.min((w - 1).to_double()).to_int() + 4).min(w) - x,
+    height: (y1.min((h - 1).to_double()).to_int() + 4).min(h) - y,
+  }
+}
+
+///|
 // Keep only the span of reconstructed scanlines touched by one output row.
 // The two row bounds are monotone because both scale bounds are positive.
 priv struct WarpRows {
@@ -380,6 +412,7 @@ priv struct WarpRows {
   opacity : Opacity?
   width : Int32
   height : Int32
+  region : Rect
   rows : FixedArray[FixedArray[Double]]
   mut next : Int32
 }
@@ -391,20 +424,35 @@ fn WarpRows::new(
   h : Int32,
   channels~ : Int32 = 3,
   opacity? : Opacity,
+  region? : Rect,
 ) -> WarpRows raise DngError {
+  let region = region.unwrap_or({ x: 0, y: 0, width: w, height: h, })
   let cy = op.center.cy
   let span = (op.high - op.low) * cy.max((h - 1).to_double() - cy)
-  let n = (span.to_int() + 7).min(h)
+  let n = (span.to_int() + 7).min(region.height)
   let stride = if opacity is Some(_) { channels + 1 } else { channels }
-  guard n <= 36_000_000 / stride / w else {
+  guard n <= 36_000_000 / stride / region.width else {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
-  let rows = FixedArray::makei(n, _ => FixedArray::make(stride * w, 0.0))
+  let rows = FixedArray::makei(n, _ => {
+    FixedArray::make(stride * region.width, 0.0)
+  })
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
   let opacity = opacity.map(a => { ..a, sensor: true, })
-  { op, shared, channels, stride, opacity, width: w, height: h, rows, next: 0, }
+  {
+    op,
+    shared,
+    channels,
+    stride,
+    opacity,
+    width: w,
+    height: h,
+    region,
+    rows,
+    next: 0,
+  }
 }
 
 ///|
@@ -423,11 +471,13 @@ fn WarpRows::prepare(
   // One guard row on each side covers roundoff at integral coordinates.
   let first = (a.min(b).to_int().clamp(min=0, max=last) - 2).max(0)
   let end = (a.max(b).to_int().clamp(min=0, max=last) + 4).min(self.height)
-  for row in self.next.max(first)..<end {
-    source.prepare(row)
+  let area = self.region
+  let end = end.min(area.y + area.height)
+  for row in self.next.max(first).max(area.y)..<end {
+    source.prepare(row - area.y)
     let dst = self.rows[row % self.rows.length()]
-    for x in 0..<self.width {
-      let i = x * self.stride
+    for x in area.x..<(area.x + area.width) {
+      let i = (x - area.x) * self.stride
       if self.channels != 3 {
         for c in 0..<self.channels {
           dst[i + c] = correct_channel(
@@ -438,11 +488,11 @@ fn WarpRows::prepare(
             self.height,
             c,
             gains[c],
-            source.channel(x, row, c),
+            source.channel(x - area.x, row - area.y, c),
           )
         }
       } else {
-        let RGB(r, g, b) = source.pixel(x, row)
+        let RGB(r, g, b) = source.pixel(x - area.x, row - area.y)
         let RGB(r, g, b) = if !before.is_empty() {
           correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
         } else {
@@ -498,7 +548,9 @@ fn WarpRows::filter(
   c : Int32,
 ) -> WarpFilter {
   let b : Rect = { x: 0, y: 0, width: self.width, height: self.height, }
-  self.op.position(x, y, c).filter(b, self.stride, self.rows.length())
+  self.op
+  .position(x, y, c)
+  .filter(b, self.stride, self.rows.length(), left=self.region.x)
 }
 
 ///|
@@ -507,6 +559,7 @@ fn WarpPoint::filter(
   b : Rect,
   channels : Int32,
   n : Int32,
+  left~ : Int32 = 0,
 ) -> WarpFilter {
   let right = b.x + b.width - 1
   let bottom = b.y + b.height - 1
@@ -515,10 +568,10 @@ fn WarpPoint::filter(
   let i = sx.to_int()
   let j = sy.to_int()
   {
-    x0: (i - 1).max(b.x) * channels,
-    x1: i * channels,
-    x2: (i + 1).min(right) * channels,
-    x3: (i + 2).min(right) * channels,
+    x0: ((i - 1).max(b.x) - left) * channels,
+    x1: (i - left) * channels,
+    x2: ((i + 1).min(right) - left) * channels,
+    x3: ((i + 2).min(right) - left) * channels,
     y0: (j - 1).max(b.y) % n,
     y1: j % n,
     y2: (j + 1).min(bottom) % n,

@@ -171,8 +171,38 @@ test "interior tiles keep Bayer phase and the complete AHD neighborhood" {
   let plan = OpcodePlan::new(active)
   let lens = { ..src.lens, full: plan, required: plan, }
   let raw = { ..src, meta, samples, data: U16(samples), lens, }
+  let op = Warp::{
+    kind: 1,
+    reciprocal: false,
+    streaming: true,
+    center: { cx: 16.0, cy: 14.0, scale: 1.0 / 452.0, },
+    curves: [0.95, 1.0, 1.06].map(k => {
+      FixedArray::from_array([k, 0.28, -0.19, 0.0])
+    }),
+    low: 0.95,
+    high: 1.2,
+  }
+  let plan = { ..plan, rgb: [Deform(op, active)], }
+  let warped = {
+    ..raw,
+    meta: { ..meta, orientation: 7, },
+    lens: { ..lens, full: plan, required: plan, },
+  }
+  let g = warped.meta.render_geometry(false).unwrap()
   for algorithm in [Demosaicer::Bilinear, Malvar, AHD] {
     check_scene(raw, algorithm~)
+    guard g.mosaic_region(
+        { x: 8, y: 10, width: 3, height: 2, },
+        warped.meta,
+        plan,
+        algorithm,
+        false,
+      )
+      is Some(region) else {
+      fail("a small warped tile must not need the full mosaic")
+    }
+    assert_true(region.width < active.width && region.height < active.height)
+    check_scene(warped, algorithm~)
   }
 }
 
