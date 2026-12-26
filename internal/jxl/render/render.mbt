@@ -47,50 +47,13 @@ fn render_frame(
     fb.upsample_jpeg(color_padded_region, image_header.metadata.bit_depth)
   }
   let color_channels = fb.color_channels()
-  let mut scratch_buffer : FixedArray[@grid.Grid[Float]]? = None
-  if frame_header.restoration_filter.gab is Enabled(weights) {
+  let filter = frame_header.restoration_filter
+  if filter.gab is Enabled(_) || filter.epf is Enabled(_) {
     if fb.color_channels() < 3 {
       fb.clone_gray()
     }
     fb.convert_modular_color(image_header.metadata.bit_depth)
-    let tracker = fb.alloc_tracker()
-    let width = color_padded_region.width
-    let height = color_padded_region.height
-    let fb_scratch : FixedArray[@grid.Grid[Float]] = [
-      @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-      @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-      @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-    ]
-    apply_gabor_like(fb, color_padded_region, fb_scratch, weights)
-    scratch_buffer = Some(fb_scratch)
-  }
-  if frame_header.restoration_filter.epf is Enabled(epf_params) {
-    if fb.color_channels() < 3 {
-      fb.clone_gray()
-    }
-    fb.convert_modular_color(image_header.metadata.bit_depth)
-    let fb_scratch = match scratch_buffer {
-      Some(buffer) => buffer
-      None => {
-        let tracker = fb.alloc_tracker()
-        let width = color_padded_region.width
-        let height = color_padded_region.height
-        let s : FixedArray[@grid.Grid[Float]] = [
-          @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-          @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-          @grid.Grid::with_alloc_tracker(width, height, (0.0 : Float), tracker),
-        ]
-        s
-      }
-    }
-    apply_epf(
-      fb,
-      fb_scratch,
-      color_padded_region,
-      cache.lf_groups,
-      frame_header,
-      epf_params,
-    )
+    apply_restoration(fb, color_padded_region, cache.lf_groups, frame_header)
   }
   // Truncate cloned gray channels.
   fb.remove_color_channels(color_channels)

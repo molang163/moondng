@@ -3,22 +3,6 @@
 // ported; it is what upstream runs on targets without SIMD.
 
 ///|
-/// Runs Gaborish on the three colour channels `fb` (views of the padded colour
-/// region), writing the results into `fb_scratch`, which must have the same
-/// sizes as the views (`filter/impls/generic.rs` `apply_gabor_like`).
-///
-/// `weights[c]` is `[w0, w1]` of channel `c`.
-pub fn apply_gabor_like_grids(
-  fb : Array[@grid.SubGrid[Float]],
-  fb_scratch : Array[@grid.Grid[Float]],
-  weights : FixedArray[FixedArray[Float]],
-) -> Unit {
-  for c in 0..<3 {
-    run_gabor_rows(fb[c], fb_scratch[c], weights[c][0], weights[c][1])
-  }
-}
-
-///|
 /// `run_gabor_rows` with the generic row handler.
 fn run_gabor_rows(
   input : @grid.SubGrid[Float],
@@ -29,12 +13,20 @@ fn run_gabor_rows(
   let width = input.width
   let height = input.height
   let out = output.buf
-  guard out.length() >= width * height else {
-    abort("gabor: output size mismatch")
-  }
   let inb = input.buf
   let stride = input.stride
   let base = input.offset
+  // The interior row loop reads x-1..x+1 from three adjacent source
+  // rows. Verify both views before entering that loop.
+  guard width > 0 &&
+    height > 0 &&
+    base >= 0 &&
+    stride >= width &&
+    base <= inb.length() - width &&
+    height - 1 <= (inb.length() - width - base) / stride &&
+    height <= out.length() / width else {
+    abort("gabor: invalid buffer dimensions")
+  }
   if height == 1 {
     gabor_row_edge(inb, base, None, out, 0, width, w0, w1)
     return
@@ -197,19 +189,19 @@ fn run_gabor_row_generic(
     out[out_off] = unweighted_sum * global_weight
   }
   for x in 1..<(width - 1) {
-    let t0 = inb[t + x - 1]
-    let t1 = inb[t + x]
-    let t2 = inb[t + x + 1]
-    let c0 = inb[c + x - 1]
-    let c1 = inb[c + x]
-    let c2 = inb[c + x + 1]
-    let b0 = inb[b + x - 1]
-    let b1 = inb[b + x]
-    let b2 = inb[b + x + 1]
+    let t0 = inb.unsafe_get(t + x - 1)
+    let t1 = inb.unsafe_get(t + x)
+    let t2 = inb.unsafe_get(t + x + 1)
+    let c0 = inb.unsafe_get(c + x - 1)
+    let c1 = inb.unsafe_get(c + x)
+    let c2 = inb.unsafe_get(c + x + 1)
+    let b0 = inb.unsafe_get(b + x - 1)
+    let b1 = inb.unsafe_get(b + x)
+    let b2 = inb.unsafe_get(b + x + 1)
     let sum_side = t1 + c0 + c2 + b1
     let sum_diag = t0 + t2 + b0 + b2
     let unweighted_sum = c1 + sum_side * w0 + sum_diag * w1
-    out[out_off + x] = unweighted_sum * global_weight
+    out.unsafe_set(out_off + x, unweighted_sum * global_weight)
   }
   // t0 t1 t1
   // c0 c1 c1

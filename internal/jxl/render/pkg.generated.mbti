@@ -17,19 +17,15 @@ import {
 // Values
 pub fn adaptive_lf_smoothing(FixedArray[@modular.ChannelShift], FixedArray[@grid.Grid[Float]], @vardct.LfChannelDequantization, @vardct.Quantizer, @grid.AllocTracker?) -> Unit raise @bitstream.JxlError
 
-pub fn apply_epf(ImageWithRegion, FixedArray[@grid.Grid[Float]], Region, Map[Int32, @frame.LfGroup], @frame.FrameHeader, @frame.EpfParams) -> Unit
-
 pub fn apply_epf_grids(Array[@grid.SubGrid[Float]], Array[@grid.Grid[Float]], Int32, Int32, Int32, Int32, Int32, Int32, Array[@grid.Grid[Float]?], EpfKernelParams) -> Bool
-
-pub fn apply_gabor_like(ImageWithRegion, Region, FixedArray[@grid.Grid[Float]], FixedArray[FixedArray[Float]]) -> Unit
-
-pub fn apply_gabor_like_grids(Array[@grid.SubGrid[Float]], Array[@grid.Grid[Float]], FixedArray[FixedArray[Float]]) -> Unit
 
 pub fn apply_jpeg_upsampling_single(@grid.SubGrid[Float], @modular.ChannelShift, Region, @grid.AllocTracker?) -> @grid.Grid[Float] raise @bitstream.JxlError
 
 pub fn apply_jpeg_upsampling_single_raw(@grid.SubGrid[Float], Int32, Int32, Int32, Int32, @grid.AllocTracker?) -> @grid.Grid[Float] raise @bitstream.JxlError
 
 pub fn apply_orientation_to_image_region(@image.ImageHeader, Region) -> Region
+
+pub fn apply_restoration(ImageWithRegion, Region, Map[Int32, @frame.LfGroup], @frame.FrameHeader) -> Unit raise @bitstream.JxlError
 
 pub fn compute_modular_region(@frame.FrameHeader, @frame.GlobalModular, Region, Bool) -> Region
 

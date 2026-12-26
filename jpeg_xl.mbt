@@ -631,12 +631,8 @@ fn jxl_modular_half(
   if planes == 1 {
     fb.clone_gray()
   }
-  let scratch : FixedArray[@grid.Grid[Float]] = [alloc(), alloc(), alloc()]
-  if filters.gab is Enabled(weights) {
-    @render.apply_gabor_like(fb, region, scratch, weights)
-  }
-  if filters.epf is Enabled(epf) {
-    @render.apply_epf(fb, scratch, region, cache.lf_groups, frame, epf)
+  @render.apply_restoration(fb, region, cache.lf_groups, frame) catch {
+    e => raise jxl_error(e)
   }
   for c in 0..<planes {
     let samples = fb.buffer()[c].float().buf()

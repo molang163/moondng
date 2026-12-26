@@ -5,52 +5,53 @@
 // spot_colors}.rs.
 
 ///|
-/// Gabor-like filter on the color channels of `fb` within
-/// `color_padded_region`. The filtered channels are swapped into `fb`, and
-/// the previous buffers end up in `fb_scratch`.
-pub fn apply_gabor_like(
+/// Apply restoration to three floating-point channels. Gabor treats them
+/// independently, so a full-size input plane can become the next output.
+/// EPF needs all three scratch planes at once.
+pub fn apply_restoration(
   fb : ImageWithRegion,
-  color_padded_region : Region,
-  fb_scratch : FixedArray[@grid.Grid[Float]],
-  weights : FixedArray[FixedArray[Float]],
-) -> Unit {
-  let region = fb.regions_and_shifts()[0].0
-  guard region.contains(color_padded_region) else {
-    abort("apply_gabor_like: region does not contain color_padded_region")
+  padded : Region,
+  lf_groups : Map[Int32, @frame.LfGroup],
+  frame : @frame.FrameHeader,
+) -> Unit raise @bitstream.JxlError {
+  let filter = frame.restoration_filter
+  let planes = fb.as_color_floats_mut()
+  let tracker = fb.alloc_tracker()
+  fn scratch_plane() -> @grid.Grid[Float] raise @bitstream.JxlError {
+    @grid.Grid::with_alloc_tracker(padded.width, padded.height, 0.0F, tracker)
   }
-  let left = abs_diff(region.left, color_padded_region.left)
-  let top = abs_diff(region.top, color_padded_region.top)
-  let buffers = fb.as_color_floats_mut()
-  let views = []
-  for g in buffers {
-    views.push(
-      g
-      .as_subgrid()
-      .subgrid(left, top, color_padded_region.width, color_padded_region.height),
-    )
+  let reuse = !(filter.epf is Enabled(_)) &&
+    planes.iter().all(g => g.width == padded.width && g.height == padded.height)
+  let scratch : FixedArray[@grid.Grid[Float]] = if reuse {
+    [scratch_plane()]
+  } else {
+    [scratch_plane(), scratch_plane(), scratch_plane()]
   }
-  apply_gabor_like_grids(
-    views,
-    [fb_scratch[0], fb_scratch[1], fb_scratch[2]],
-    weights,
-  )
-  let left = color_padded_region.left
-  let top = color_padded_region.top
-  for idx in 0..<3 {
-    let grid = fb_scratch[idx]
-    let region : Region = {
-      width: grid.width(),
-      height: grid.height(),
-      left,
-      top,
+  if filter.gab is Enabled(weights) {
+    let region = fb.regions_and_shifts()[0].0
+    guard region.contains(padded) else {
+      abort("Gabor region does not contain padded color region")
     }
-    fb_scratch[idx] = fb.swap_channel_f32(idx, grid, region)
+    let left = abs_diff(region.left, padded.left)
+    let top = abs_diff(region.top, padded.top)
+    for c in 0..<3 {
+      let view = planes[c]
+        .as_subgrid()
+        .subgrid(left, top, padded.width, padded.height)
+      let i = if reuse { 0 } else { c }
+      let dest = scratch[i]
+      run_gabor_rows(view, dest, weights[c][0], weights[c][1])
+      scratch[i] = fb.swap_channel_f32(c, dest, padded)
+    }
+  }
+  if filter.epf is Enabled(epf) {
+    apply_epf(fb, scratch, padded, lf_groups, frame, epf)
   }
 }
 
 ///|
 /// Edge-preserving filter on the color channels of `fb`.
-pub fn apply_epf(
+fn apply_epf(
   fb_image : ImageWithRegion,
   fb_scratch_arr : FixedArray[@grid.Grid[Float]],
   color_padded_region : Region,
