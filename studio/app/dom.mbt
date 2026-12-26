@@ -325,15 +325,24 @@ extern "js" fn spawn() -> Js =
   #|  catch (e) { return {failure: String(e.message || e), terminate() {}} }
   #|  finally { if (packed) URL.revokeObjectURL(url) }
   #|  const pending = worker.pending = new Map();
-  #|  worker.onmessage = ({data}) => {
-  #|    const act = pending.get(data.id);
-  #|    if (pending.delete(data.id)) act(data);
+  #|  worker.onmessage = async ({data}) => {
+  #|    const request = pending.get(data.id);
+  #|    if (!request) return;
+  #|    if (data.kind === "read" && request.file) {
+  #|      try {
+  #|        const bytes = await request.file.slice(data.start, data.end).arrayBuffer();
+  #|        worker.postMessage({kind: "bytes", bytes}, [bytes]);
+  #|      } catch (e) { worker.postMessage({kind: "bytes", error: String(e.message || e)}) }
+  #|      return;
+  #|    }
+  #|    pending.delete(data.id);
+  #|    request.act(data);
   #|  };
   #|  worker.onerror = worker.onmessageerror = e => {
   #|    e.preventDefault();
   #|    worker.terminate();
   #|    worker.failure = e.message || "Worker stopped. Reload the page to try again.";
-  #|    for (const act of pending.values()) act({error: worker.failure});
+  #|    for (const {act} of pending.values()) act({error: worker.failure});
   #|    pending.clear();
   #|  };
   #|  return worker;
@@ -355,9 +364,13 @@ extern "js" fn post(
   #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
   #|  const m = { kind, id, ...JSON.parse(fields) };
   #|  if (key) m[key] = value;
+  #|  // A WebKit blob worker on file: cannot read a cloned File. Let the
+  #|  // page transfer only the requested range, keeping the same memory cap.
+  #|  const file = location.protocol === "file:" && navigator.vendor.startsWith("Apple") && m.file;
+  #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
   #|    worker.postMessage(m, give ? [value] : []);
-  #|    worker.pending.set(id, act);
+  #|    worker.pending.set(id, {act, file});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
 

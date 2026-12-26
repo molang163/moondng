@@ -13,11 +13,21 @@ const take = (length, offset = 0) => api.memory.buffer.slice(offset, offset + le
 const takeText = length => new TextDecoder().decode(new Uint8Array(api.memory.buffer, 0, length));
 const need = value => { if (!value) throw new Error("the engine gave no result"); return value };
 
+// Requests are serialized below. Only one file range can be outstanding.
+let receiveBytes;
+function read(file, start, end) {
+  if (!file.proxy) return file.slice(start, end).arrayBuffer();
+  return new Promise((resolve, reject) => {
+    receiveBytes = ({error, bytes}) => error ? reject(new Error(error)) : resolve(bytes);
+    postMessage({kind: "read", id: file.proxy, start, end});
+  });
+}
+
 async function load(file) {
   const part = 1 << 22;
   api.file(file.size);
   for (let at = 0; at < file.size; at += part) {
-    api.file_part(at, put(new Uint8Array(await file.slice(at, at + part).arrayBuffer())));
+    api.file_part(at, put(new Uint8Array(await read(file, at, at + part))));
   }
 }
 
@@ -84,6 +94,11 @@ const actions = {
 
 let queue = Promise.resolve();
 onmessage = ({data}) => {
+  if (data.kind === "bytes") {
+    receiveBytes(data);
+    receiveBytes = undefined;
+    return;
+  }
   queue = queue.then(async () => {
     try {
       const reply = await actions[data.kind](data);
