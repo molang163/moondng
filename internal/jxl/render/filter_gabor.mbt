@@ -188,7 +188,46 @@ fn run_gabor_row_generic(
     let unweighted_sum = c1 + sum_side * w0 + sum_diag * w1
     out[out_off] = unweighted_sum * global_weight
   }
-  for x in 1..<(width - 1) {
+  // Read four overlapping neighborhoods before storing their results.
+  let mut x = 1
+  while x <= width - 5 {
+    let t0 = inb.unsafe_get(t + x - 1)
+    let t1 = inb.unsafe_get(t + x)
+    let t2 = inb.unsafe_get(t + x + 1)
+    let t3 = inb.unsafe_get(t + x + 2)
+    let t4 = inb.unsafe_get(t + x + 3)
+    let t5 = inb.unsafe_get(t + x + 4)
+    let c0 = inb.unsafe_get(c + x - 1)
+    let c1 = inb.unsafe_get(c + x)
+    let c2 = inb.unsafe_get(c + x + 1)
+    let c3 = inb.unsafe_get(c + x + 2)
+    let c4 = inb.unsafe_get(c + x + 3)
+    let c5 = inb.unsafe_get(c + x + 4)
+    let b0 = inb.unsafe_get(b + x - 1)
+    let b1 = inb.unsafe_get(b + x)
+    let b2 = inb.unsafe_get(b + x + 1)
+    let b3 = inb.unsafe_get(b + x + 2)
+    let b4 = inb.unsafe_get(b + x + 3)
+    let b5 = inb.unsafe_get(b + x + 4)
+    let s0 = t1 + c0 + c2 + b1
+    let d0 = t0 + t2 + b0 + b2
+    let v0 = (c1 + s0 * w0 + d0 * w1) * global_weight
+    let s1 = t2 + c1 + c3 + b2
+    let d1 = t1 + t3 + b1 + b3
+    let v1 = (c2 + s1 * w0 + d1 * w1) * global_weight
+    let s2 = t3 + c2 + c4 + b3
+    let d2 = t2 + t4 + b2 + b4
+    let v2 = (c3 + s2 * w0 + d2 * w1) * global_weight
+    let s3 = t4 + c3 + c5 + b4
+    let d3 = t3 + t5 + b3 + b5
+    let v3 = (c4 + s3 * w0 + d3 * w1) * global_weight
+    out.unsafe_set(out_off + x, v0)
+    out.unsafe_set(out_off + x + 1, v1)
+    out.unsafe_set(out_off + x + 2, v2)
+    out.unsafe_set(out_off + x + 3, v3)
+    x += 4
+  }
+  while x < width - 1 {
     let t0 = inb.unsafe_get(t + x - 1)
     let t1 = inb.unsafe_get(t + x)
     let t2 = inb.unsafe_get(t + x + 1)
@@ -202,6 +241,7 @@ fn run_gabor_row_generic(
     let sum_diag = t0 + t2 + b0 + b2
     let unweighted_sum = c1 + sum_side * w0 + sum_diag * w1
     out.unsafe_set(out_off + x, unweighted_sum * global_weight)
+    x += 1
   }
   // t0 t1 t1
   // c0 c1 c1
