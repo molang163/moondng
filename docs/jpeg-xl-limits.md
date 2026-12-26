@@ -15,7 +15,7 @@ moondng 在 [suica/jxl 0.1.1](sources.md#jpeg-xl) 的基础上维护[内置解�
 - **XYB 和内嵌 ICC 同时出现。** 当前路径无法可靠逆变换至该 ICC 定义的原始码值。非 XYB 的 ICC 文件保留原码。测试方法见 [verify_jxl_repack.py](../tools/verify_jxl_repack.py)。
 - **非 XYB 的 Modular 半精度。** moondng 从整型网格展开原码，在 Gabor 和 EPF 之前检查非有限值。目前不接受需要辅助帧、帧间混合、YCbCr、放大、噪声、样条或补丁的此类输入。这个限制也适用于 VarDCT 所引用的非 XYB Modular 半精度辅助帧。
 
-运行[半精度验证](../tools/README.md#numeric-storage-on-main)可重现最后一条只剩单行、采样缩放、低频辅助帧、非有限值和滤镜前展开的边界。`short.dng` 与 `short-gabor.dng` 采用 96 行加 1 行的布局，末条只改变 Gabor 开关。整数测试见 [jpeg_xl_wbtest.mbt](../jpeg_xl_wbtest.mbt)。
+运行[半精度验证](../tools/README.md#numeric-storage)可重现最后一条只剩单行、采样缩放、低频辅助帧、非有限值和滤镜前展开的边界。`short.dng` 与 `short-gabor.dng` 采用 96 行加 1 行的布局，末条只改变 Gabor 开关。整数测试见 [jpeg_xl_wbtest.mbt](../jpeg_xl_wbtest.mbt)。
 
 ## 有损近黑误差
 

@@ -8,7 +8,7 @@ release builds. Inputs are the public files in [the camera manifest](../tools/sa
 Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
 
-## JPEG XL on main (unreleased)
+## JPEG XL
 
 2026-12-23 UTC, one observed run per operation on the machine above. The [JPEG XL inputs](../tools/verify_jxl.py) were already cached. Native `raw` writes a full uint16 raster. Native `develop` reopens the file and writes the default PPM. Both include I/O. Peak RSS comes from `wait4` for each new CLI process. Browser timing runs from file selection to the enabled PNG export button in a new, offline, software-rendered Chrome 159.0.8154.112 session at 1366 × 836. Browser memory is the peak sum of proportional set sizes of the new Chrome processes, sampled about every 130 ms, including the browser itself. RSS and PSS have different definitions.
 
@@ -24,7 +24,7 @@ The 50 MP single strip needs substantial working memory. A low virtual address-s
 
 `python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
 
-## Lossy JPEG LinearRaw on main (unreleased)
+## Lossy JPEG LinearRaw
 
 2026-12-23 UTC. Both Adobe DNG Converter files use tiled SOF0 and three
 required polynomial curves. Each operation has one warm-up. The first two
