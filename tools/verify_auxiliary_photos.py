@@ -227,14 +227,14 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--jxl-cache", type=Path, help="JPEG XL samples (default: --cache)")
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--all", action="store_true", help="include files without auxiliary images and expected rejections")
+    selection.add_argument("--all", action="store_true", help="include files without auxiliary images")
     selection.add_argument("--sample", action="append", choices=samples,
                            help="repeat for several files with auxiliary images (default: 4264 7273 7023)")
     args = parser.parse_args()
     if not args.fetch_only and not args.cli:
         parser.error("--cli is required for offline checks")
     keys = list(samples) if args.all else args.sample or ["4264", "7273", "7023"]
-    total = rejected = 0
+    total = 0
     for key in keys:
         print(f"#{key}", flush=True)
         sample = samples[key]
@@ -245,18 +245,10 @@ def main():
         if args.fetch_only:
             continue
         cli = args.cli.resolve()
-        if key == "7317":
-            reason = "expected lossless Huffman JPEG (SOF3)"
-            result = subprocess.run([cli, "info", source], capture_output=True, text=True)
-            if result.returncode != 1 or reason not in result.stderr:
-                raise ValueError(f"expected rejection for {reason}, got {result.returncode} {result.stderr}")
-            rejected += 1
-            print(f"expected rejection: {reason}")
-            continue
         with tempfile.TemporaryDirectory() as folder:
-            total += verify(cli, source, Path(folder), allow_empty=args.all)
+            total += verify(cli, source, Path(folder), allow_empty=args.all or key == "7317")
     if not args.fetch_only:
-        print(f"{len(keys)} files, {rejected} expected rejections, {total} auxiliary images checked")
+        print(f"{len(keys)} files, {total} auxiliary images checked")
 
 
 if __name__ == "__main__":

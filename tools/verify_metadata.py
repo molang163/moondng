@@ -30,7 +30,6 @@ from verify_storage import SAMPLES as STORAGE_SAMPLES
 # required tags and required opcodes with a zero or understated version.
 DEFAULT = ["1087", "5140", "3496", "7273", "4169", "7823", "4264", "1797", "7317", "2649", "1033",
            "882", "2989", "2599", "1372", "1955", "7751", "1110"]
-REJECT = {"7317": "expected lossless Huffman JPEG (SOF3)"}
 PACKETS = {700: "xmp", 33723: "iptc", 37500: "maker-note", 50740: "private", 50828: "original"}
 EXTRACT = {33434, 33437, 34855, 36867, 36881, 37380, 37386, 42034, 50708, 50709, 50736, 50741}
 
@@ -332,13 +331,11 @@ def check_compatibility(report, dirs, directory_issues):
 def check_info(cli, source, dirs, directory_issues):
     result = subprocess.run([cli, "info", source], capture_output=True, text=True)
     check = subprocess.run([cli, "check", source], capture_output=True, text=True)
-    if source.stem in REJECT:
-        for r in (result, check):
-            if r.returncode != 1 or REJECT[source.stem] not in r.stderr or r.stdout:
-                raise ValueError("info/check: expected rejection missing or wrong reason")
-        return 0, 0
     result.check_returncode()
     info = json.loads(result.stdout)
+    if source.stem == "7317":
+        # Paired rows in a 12-bit SOF1 frame are a readable camera extension.
+        directory_issues = [*directory_issues, "Compression"]
     issues = check_compatibility(info["compatibility"], dirs, directory_issues)
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
             or json.loads(check.stdout) != info["compatibility"]):

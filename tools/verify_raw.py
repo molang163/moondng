@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check moondng raw against LibRaw using the CC0 files in samples.tsv.
 
-Select additional camera regressions in compat_samples.tsv with --sample.
+Use --sample for additional camera regressions and Blackmagic #4439 and #4440.
 
 Download once: python3 tools/verify_raw.py --cache /tmp/dngs --fetch-only
 Run offline:   python3 tools/verify_raw.py --cache /tmp/dngs --cli ./moondng
@@ -23,6 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 TOOLS = Path(__file__).resolve().parent
+BLACKMAGIC_DCT = {"4439", "4440", "7317"}
 
 
 def read_samples(filename="samples.tsv"):
@@ -122,23 +123,57 @@ def check_dct(source, output, info, reference):
         expanded.unlink()
 
 
+def check_cfa_dct(cli, reference, source, info, output):
+    """Compare Blackmagic 12-bit tiles before and after LinearizationTable."""
+    import imagecodecs
+    import numpy as np
+    import tifffile
+
+    with tifffile.TiffFile(source) as tif:
+        page = tif.pages[0]
+        w, h = page.tilewidth, page.tilelength
+        shape = (page.imagelength, page.imagewidth)
+        if (page.photometric != 32803 or page.bitspersample != 12 or page.compression != 7
+                or (info["height"], info["width"]) != shape or info["bits"] != 12
+                or info["compression"] != 7 or info["samples_per_pixel"] != 1
+                or info["bayer"] == "NoCFA" or info["color_planes"] != 3
+                or "Compression" not in [e["field"] for e in info["compatibility"]["issues"]]
+                or info.get("first_sof3") or info["linearization_entries"] != 4096
+                or info["ifd_offset"] != page.offset or h != shape[0]
+                or w * len(page.dataoffsets) != shape[1]):
+            raise ValueError("expected full-height 12-bit CFA JPEG tiles")
+        codes = np.fromfile(output, "<u2").reshape(shape)
+        for i, (offset, count) in enumerate(zip(page.dataoffsets, page.databytecounts)):
+            tif.filehandle.seek(offset)
+            tile = imagecodecs.jpeg_decode(tif.filehandle.read(count))
+            # A JPEG row holds the even CFA row, then the odd one.
+            if tile.shape != (h // 2, 2 * w) or not np.array_equal(
+                    tile.reshape(h, w), codes[:, i*w:(i+1)*w]):
+                raise ValueError(f"12-bit JPEG mismatch in tile {i}")
+        table = np.asarray(page.tags[50712].value, dtype="<u2")
+    # LibRaw's floating IDCT can differ by a code and retain highlights
+    # above 4095 when the normal linearization table is disabled.
+    raw = subprocess.check_output([reference, source, "-", "--stored"])
+    unpacked = np.frombuffer(raw, "=u2").reshape(shape)
+    delta = np.abs(np.subtract(codes, unpacked.clip(max=4095), dtype=np.int32))
+    if delta.max() > 1:
+        raise ValueError(f"Blackmagic LibRaw difference exceeds one code: {delta.max()}")
+    linear = output.with_suffix(".linear")
+    subprocess.run([cli, "raw", source, linear, "--linearized"], check=True)
+    if not np.array_equal(table[codes], np.fromfile(linear, "<u2").reshape(shape)):
+        raise ValueError("Blackmagic LinearizationTable mismatch")
+    linear.unlink()
+    return f"JPEG12 and LUT exact, {codes.size:,} values, LibRaw max_abs={delta.max()}"
+
+
 def check_raw(cli, reference, source, sample, output):
     expected = sample["expected"]
-    if expected == "reject-dct":
-        for command in (["info", source], ["raw", source, output],
-                        ["develop", source, output.with_suffix(".png")]):
-            result = subprocess.run([cli, *command], capture_output=True, text=True)
-            if result.returncode != 1 or "SOF3" not in result.stderr:
-                raise ValueError(f"{command[0]}: expected unsupported JPEG error, "
-                                 f"exit={result.returncode}: {result.stderr}")
-            if result.stdout or (len(command) > 2 and command[2].exists()):
-                raise ValueError(f"{command[0]} produced output for DCT under compression 7")
-        print("info/raw/develop rejected DCT in compression 7 with no output")
-        return 0
     info = json.loads(subprocess.check_output([cli, "info", source]))
     has_lut = info["linearization_entries"] > 0
     rgb = info["samples_per_pixel"] == 3
     kind = ("rgb-lut" if has_lut else "rgb") if rgb else ("lut" if has_lut else "ok")
+    if has_lut and info["compression"] == 7 and not info.get("first_sof3"):
+        kind = "cfa-dct"
     if rgb and not has_lut and info["compression"] == 34892:
         kind = "rgb-dct"
     if not has_lut and info["samples_per_pixel"] == 1 and info["bayer"] == "NoCFA":
@@ -149,11 +184,13 @@ def check_raw(cli, reference, source, sample, output):
             info["samples_per_pixel"] not in (1, 3) or (rgb or kind == "mono") != (info["bayer"] == "NoCFA") or
             info["color_planes"] != (1 if kind == "mono" else 3)):
         raise ValueError(f"unexpected compression, layout or linearization table for {source.name}")
-    for expand in ([False, True] if has_lut else [False]):
+    for expand in ([False, True] if has_lut and kind != "cfa-dct" else [False]):
         options = ["--linearized"] if expand else []
         subprocess.run([cli, "raw", source, output, *options], check=True)
         mode = ["--stored"] if has_lut and not expand else []
-        if kind == "rgb-dct":
+        if kind == "cfa-dct":
+            print(check_cfa_dct(cli, reference, source, info, output))
+        elif kind == "rgb-dct":
             check_dct(source, output, info, reference)
         elif subprocess.run([reference, source, output, *mode]).returncode:
             raise ValueError(f"LibRaw comparison failed for {source.name}")
@@ -169,8 +206,10 @@ def main():
     mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
     samples = read_samples()
     available = samples + read_samples("compat_samples.tsv")
+    available += [dict(s, compression="7", expected="cfa-dct")
+                  for s in read_samples("regression_samples.tsv") if s["id"] in BLACKMAGIC_DCT]
     parser.add_argument("--sample", choices=[s["id"] for s in available], action="append",
-                        help="select a file from samples.tsv or compat_samples.tsv, repeat for several")
+                        help="select a camera sample by ID, repeat for several")
     args = parser.parse_args()
     if args.sample:
         samples = [s for s in available if s["id"] in args.sample]

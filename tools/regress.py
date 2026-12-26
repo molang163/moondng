@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run 快速 (10 photos) or 全量 (257 photos, Adobe, storage and damage tests).
+"""Run 快速 (11 photos) or 全量 (257 photos, Adobe, storage and damage tests).
 
 Run from the repository root. Only --fetch-only downloads photos.
 See tools/README.md for dependencies and how to save the previous release.
@@ -19,14 +19,13 @@ import sys
 import tempfile
 import zlib
 
-from verify_raw import build_reference, read_samples, sample_file
+from verify_raw import BLACKMAGIC_DCT, build_reference, check_cfa_dct, read_samples, sample_file
 from verify_storage import build_libraw
 
 CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
 CACHE = Path.home() / ".cache" / "moondng"
-QUICK = "2649 7280 1033 884 7783 7317 3215 2644 3229 3973".split()
-REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order",
-          "4439": "SOF3", "4440": "SOF3", "7317": "SOF3"}
+QUICK = "2649 7280 1033 884 7783 7317 3839 3215 2644 3229 3973".split()
+REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300):
@@ -37,19 +36,21 @@ def run(*command, stdout=subprocess.PIPE, timeout=300):
     return result.stdout
 
 
-def reject(cli, source, folder):
+def reject(cli, source, folder, reason):
     for op, suffix in [("info", ""), ("raw", ".raw"), ("develop", ".ppm")]:
         output = [folder / ("reject" + suffix)] if suffix else []
         r = subprocess.run([cli, op, source, *output], capture_output=True, timeout=30)
-        if r.returncode != 1 or REJECT[source.stem].encode() not in r.stderr or r.stdout:
-            raise ValueError(f"{cli} {op}: expected clean rejection ({REJECT[source.stem]}), "
+        if r.returncode != 1 or reason.encode() not in r.stderr or r.stdout:
+            raise ValueError(f"{cli} {op}: expected clean rejection ({reason}), "
                              f"exit {r.returncode}, {r.stderr[-200:]!r}")
         if output and output[0].exists():
             raise ValueError(f"{cli} {op}: left an output file after rejection")
 
 
 def raw_reference(source, info, raw, libraw, floats):
-    if info["compression"] in (34892, 52546):
+    if source.stem in BLACKMAGIC_DCT:
+        check_cfa_dct(CLI, libraw, source, info, raw)
+    elif info["compression"] in (34892, 52546):
         # These checks also verify the JPEG polynomial mapping or every JPEG XL tile.
         tool = "verify_jxl.py" if info["compression"] == 52546 else "verify_raw.py"
         run(sys.executable, Path(__file__).with_name(tool), "--sample", source.stem,
@@ -120,14 +121,19 @@ def photo(source, baseline, sdk, libraw, floats):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         if source.stem in REJECT:
-            reject(baseline, source, folder)
-            reject(CLI, source, folder)
+            for cli in (baseline, CLI):
+                reject(cli, source, folder, REJECT[source.stem])
             run("node", "tools/verify_backends.mjs", "--reject", source)
             return 0, None
 
-        old, new = (run(cli, "info", source) for cli in (baseline, CLI))
+        # The 0.4.0 CLI and dng_validate cannot read paired-row SOF1.
+        # Require a successful current decode and independent JPEG12 checks.
+        added = source.stem in BLACKMAGIC_DCT
+        if added:
+            reject(baseline, source, folder, "SOF3")
+        new = run(CLI, "info", source)
         info = json.loads(new)
-        if old != new:
+        if not added and (old := run(baseline, "info", source)) != new:
             prev = json.loads(old)
             keys = [k for k in sorted(prev.keys() | info.keys())
                     if k not in prev or k not in info or prev[k] != info[k]]
@@ -135,10 +141,12 @@ def photo(source, baseline, sdk, libraw, floats):
         count = info["width"] * info["height"] * info["samples_per_pixel"]
         for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
             before, now = folder / ("before" + suffix), folder / ("now" + suffix)
-            run(baseline, op, source, before)
             run(CLI, op, source, now)
-            if not filecmp.cmp(before, now, shallow=False):
-                raise ValueError(f"{op} bytes differ from previous release")
+            if not added:
+                run(baseline, op, source, before)
+                if not filecmp.cmp(before, now, shallow=False):
+                    raise ValueError(f"{op} bytes differ from previous release")
+                before.unlink()
             if op == "raw":
                 size = 4 if info["sample_format"] == 3 or info["bits"] > 16 else 2
                 if now.stat().st_size != count * size:
@@ -151,11 +159,10 @@ def photo(source, baseline, sdk, libraw, floats):
                     if (magic != b"P6\n" or peak != b"255\n" or min(w, h) < 1 or
                             now.stat().st_size != f.tell() + w * h * 3):
                         raise ValueError("invalid RGB8 PPM")
-            before.unlink()
             now.unlink()
-        if sdk or source.stem in ("2649", "7280"):
+        if sdk or source.stem in ("2649", "7280", "7317"):
             run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source)
-        return count, adobe(source, sdk, baseline, folder) if sdk else None
+        return count, adobe(source, sdk, baseline, folder) if sdk and not added else None
 
 
 def damage(folder):
@@ -284,10 +291,12 @@ def main():
         raise ValueError("\n".join(sorted(failures)))
     summary = f"PASS {args.mode}: {len(sources)} checked, {rejected} rejected as expected"
     if samples:
-        summary += f", {samples:,} samples, info/RAW/RGB8 match baseline"
+        added = len(BLACKMAGIC_DCT.intersection(sources))
+        summary += (f", {samples:,} samples, {len(sources) - rejected - added} info/RAW/RGB8 "
+                    f"match baseline, {added} new Blackmagic JPEG12 checks")
     if medians:
         worst, sample = max(medians)
-        summary += (f", {len(medians)} four-backend and Adobe checks "
+        summary += (f", {len(medians)} Adobe checks "
                     f"(no median/p95 increase, largest median {worst:.3f} on #{sample})")
     if full and not args.sample:
         summary += ", storage layouts and 200 damaged files"

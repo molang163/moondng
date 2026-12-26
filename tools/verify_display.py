@@ -127,8 +127,9 @@ def compare(cli, sdk, source, folder, *, pixels=False):
 
 
 def main():
+    # Adobe dng_validate rejects the 12-bit SOF1 CFA extension.
     photos = {s["id"]: s for s in read_samples() + read_samples("extra_samples.tsv") + SAMPLES
-              if s.get("expected") != "reject-dct"}
+              if s.get("expected") != "cfa-dct"}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
