@@ -32,7 +32,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   between passes. B.2.4.1 requires 8-bit quantizers for 8-bit samples.
   DNG 1.7.1.0 pp. 20–21 and 114 describe the permitted compression and
   MapPolynomial.
-- [Malvar, He and Cutler (2004)](https://home.cis.rit.edu/~cnspci/references/dip/demosaicking/malvar2004.pdf)
+- [Malvar, He and Cutler (2004)](https://www.microsoft.com/en-us/research/publication/high-quality-linear-interpolation-for-demosaicing-of-bayer-patterned-color-images/)
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)
   uses green and camera color differences and keeps measured sites unchanged.
