@@ -75,6 +75,9 @@ priv struct Ifd {
   // Original file position, preserved when a large IFD is relocated.
   position : Int64
   end : Int32
+  // Keep the physical tag index for list_tags/tag_bytes. Decoders use
+  // entries, where a count of zero is equivalent to a missing field.
+  stored : Map[Int32, Int32]
   entries : Map[Int32, Int32]
   // Readers use the last entry. All payloads still occupy file space.
   shadowed : Array[Int32]
@@ -118,22 +121,30 @@ fn Tiff::directory(
     entries[tag] = at
   }
   let link = first + stride * n
-  {
+  let dir : Ifd = {
     file: self,
     big,
     base,
     offset,
     position: offset.to_int64(),
     end: link + tail,
+    stored: entries,
     entries,
     shadowed,
     next: self.index(link, big),
+  }
+  // Filter after resolving duplicates so an empty last entry never
+  // resurrects an earlier value. Required reads still fail when absent.
+  if entries.values().any(at => dir.entry_count(at) == 0) {
+    { ..dir, entries: entries.filter((_, at) => dir.entry_count(at) > 0), }
+  } else {
+    dir
   }
 }
 
 ///|
 fn Ifd::all_slots(self : Ifd) -> Iter[Int32] {
-  self.entries.values().concat(self.shadowed.iter())
+  self.stored.values().concat(self.shadowed.iter())
 }
 
 ///|

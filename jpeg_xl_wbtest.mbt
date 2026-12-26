@@ -71,9 +71,11 @@ test "JPEG XL extracts right-aligned codes, preserves empty SHORT LUT and expose
 
 ///|
 test "JPEG XL precision and optional tag validation" {
+  let empty = decode(jxl_fixture(jxl_mono, bits=13, extra={ 50712: (4, []) }))
+  assert_eq(empty.samples[0].to_int(), 17)
+  assert_true(empty.meta.compatibility.issues.any(i => i.field == "raw.50712"))
   for
     extra in [
-      { 50712: (4, []) },
       { 50717: (4, [8192]) },
       { 52553: (11, [0x7f800000]) },
       { 52553: (11, [0x7fc00000]) },

@@ -174,7 +174,7 @@ fn TagIndex::open(
 fn TagIndex::list(self : TagIndex) -> Array[TagInfo] {
   let fields = []
   for name, dir in self.dirs {
-    for tag, at in dir.entries {
+    for tag, at in dir.stored {
       fields.push(TagInfo::{
         directory: name,
         tag,
@@ -193,7 +193,7 @@ fn TagIndex::lookup(
   tag : Int32,
 ) -> (Ifd, Int32) raise DngError {
   let dir = if name == "raw" { Some(self.raw) } else { self.dirs.get(name) }
-  guard dir is Some(d) && d.entries.get(tag) is Some(at) else {
+  guard dir is Some(d) && d.stored.get(tag) is Some(at) else {
     raise InvalidOption("no tag \{tag} in \{name}")
   }
   (d, at)

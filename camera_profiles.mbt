@@ -120,6 +120,7 @@ fn Ifd::camera_profiles(
   planes : Int32,
   colors : Array[Int32],
   active : Rect,
+  issues : Array[CompatibilityIssue],
   preview_gain~ : Double = 1.0,
 ) -> (Array[CameraProfile], Int32) raise DngError {
   let shot = root.text(50934)
@@ -169,8 +170,8 @@ fn Ifd::camera_profiles(
       lights.push(c.illuminant)
     }
     let (hdr, hint) = dir.dynamic_range()
-    let hue_sat = dir.hue_sat_maps(hdr)
-    let look = dir.hue_sat_maps(hdr, look=true)
+    let hue_sat = dir.hue_sat_maps(hdr, index, issues)
+    let look = dir.hue_sat_maps(hdr, index, issues, look=true)
     let curve = dir.profile_curve(hdr)
     // DNG p. 88: the selected profile overrides IFD 0, which overrides
     // Raw IFD v1. Share the default tables when an override is absent.

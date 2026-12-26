@@ -207,7 +207,7 @@ async fn BigSource::directory(
     }
     let length = count * width.to_uint64()
     self.reserved.push((start, start + length))
-    if dir.entries[tag] != at {
+    if dir.stored[tag] != at {
       continue
     }
     let address = if (big && directory_pointer(tag, file.short(at + 2))) ||

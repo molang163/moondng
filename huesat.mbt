@@ -18,6 +18,8 @@ priv struct HueSatMaps {
 fn Ifd::hue_sat_maps(
   self : Ifd,
   hdr : Bool,
+  profile : Int32,
+  issues : Array[CompatibilityIssue],
   look~ : Bool = false,
 ) -> HueSatMaps? raise DngError {
   let (dim, params, data_tags) = if look {
@@ -54,16 +56,38 @@ fn Ifd::hue_sat_maps(
   }
   let tables = tags.map(tag => {
     let (_, _, pos) = self.field(tag, [11], count~)
-    Array::makei(count, i => {
+    let mut repaired = false
+    let values = Array::makei(count, i => {
       let x = Float::reinterpret_from_int(self.file.word(pos + 4 * i)).to_double()
       guard x.is_finite() && (i % 3 == 0 || x >= 0.0) else {
         raise Invalid("invalid HSV table shift or scale")
       }
-      guard i % (sats * 3) != 2 || x == 1.0 else {
-        raise Invalid("HSV table must preserve neutral values")
+      // The zero-saturation column must preserve value, including when
+      // interpolating between this column and its first colored neighbor.
+      if i % (sats * 3) == 2 && x != 1.0 {
+        repaired = true
+        1.0
+      } else {
+        x
       }
-      x
     })
+    if repaired {
+      let field = match tag {
+        50938 => "ProfileHueSatMapData1"
+        50939 => "ProfileHueSatMapData2"
+        52537 => "ProfileHueSatMapData3"
+        _ => "ProfileLookTableData"
+      }
+      issues.push({
+        field: if profile == 0 {
+          field
+        } else {
+          "profile-\{profile}.\{field}"
+        },
+        message: "reset value scales at zero saturation to 1",
+      })
+    }
+    values
   })
   Some({ hues, sats, values, encoding, hdr, tables, })
 }

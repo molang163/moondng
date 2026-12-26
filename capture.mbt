@@ -277,7 +277,7 @@ fn TagIndex::capture(
         message: "ignoring unexpected nonzero Exif NextIFD",
       })
     }
-    dir.report_duplicates(name, issues)
+    dir.report_entries(name, issues)
   }
   fn source(tag : Int32) -> Ifd {
     if self.dirs.get("exif") is Some(dir) && dir.nonempty(tag) {

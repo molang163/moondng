@@ -36,8 +36,25 @@ pub struct DngCompatibility {
 ///|
 // Pack in significance order, just like the version in an opcode header.
 // Each input component is a BYTE, regardless of the TIFF byte order.
-fn version_code(bytes : Array[Int32]) -> UInt32 {
-  ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]).reinterpret_as_uint()
+fn Ifd::version_code(
+  self : Ifd,
+  tag : Int32,
+  name : String,
+  issues : Array[CompatibilityIssue],
+) -> UInt32 raise DngError {
+  let (_, n, pos) = self.field(tag, [1])
+  guard n >= 4 else { raise Invalid("invalid count for tag \{tag}") }
+  if n > 4 {
+    issues.push({
+      field: name,
+      message: "extra version bytes, using the first four",
+    })
+  }
+  let mut code = 0U
+  for i in 0..<4 {
+    code = (code << 8) | self.file.data[pos + i].to_uint()
+  }
+  code
 }
 
 ///|
@@ -89,9 +106,10 @@ fn Ifd::version(
   guard self.entries.contains(50706) else {
     raise Invalid("missing DNGVersion in IFD 0")
   }
-  let file = version_code(self.ints(50706, 4, types=[1]))
-  let backward = if self.entries.contains(50707) {
-    version_code(self.ints(50707, 4, types=[1]))
+  let issues = []
+  let file = self.version_code(50706, "DNGVersion", issues)
+  let backward = if self.stored.contains(50707) {
+    self.version_code(50707, "DNGBackwardVersion", issues)
   } else {
     file & 0xffff0000U
   }
@@ -110,7 +128,7 @@ fn Ifd::version(
     backward,
     minimum: 0x01000000U,
     requirements: [],
-    issues: [],
+    issues,
   }
   // pp. 20–21 specify these encodings by file version. Real JPEG XL
   // cameras sometimes declare a lower backward version than recommended.
@@ -184,7 +202,7 @@ fn VersionCheck::opcodes(
 }
 
 ///|
-fn Ifd::report_duplicates(
+fn Ifd::report_entries(
   self : Ifd,
   name : String,
   issues : Array[CompatibilityIssue],
@@ -194,6 +212,16 @@ fn Ifd::report_duplicates(
       field: "\{name}.\{self.file.short(at)}",
       message: "duplicate tag, using the last entry",
     })
+  }
+  if self.stored.length() != self.entries.length() {
+    for tag, _ in self.stored {
+      if !self.entries.contains(tag) {
+        issues.push({
+          field: "\{name}.\{tag}",
+          message: "empty tag, treating it as absent",
+        })
+      }
+    }
   }
 }
 
@@ -206,7 +234,7 @@ fn VersionCheck::profiles(
   for i, dir in dirs {
     // IFD0 is already checked with the image directories.
     if i > 0 {
-      dir.report_duplicates("profile-\{i}", self.issues)
+      dir.report_entries("profile-\{i}", self.issues)
     }
     if planes > 1 && !dir.entries.contains(50721) {
       self.issues.push({

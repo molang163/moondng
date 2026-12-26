@@ -146,6 +146,42 @@ test "dual maps in D50 ProPhoto precede exposure and are reselected for previews
 }
 
 ///|
+test "Sigma sd Quattro #6757 repairs only the neutral value scales once per profile table" {
+  for be in [true, false] {
+    let grid = hue_sat_field([
+      0.0, 1.0, 0.5, 0.0, 1.0, 1.0, 1.0, 0.75, 0.9, -2.0, 1.0, 0.5,
+    ])
+    let source = container_fixture(be~, root_extra={
+      50937: (4, [2, 2, 1]),
+      50938: grid,
+      50981: (4, [2, 2, 1]),
+      50982: grid,
+    })
+    let raw = decode(source)
+    let profile = raw.chosen()
+    for map in [profile.hue_sat.unwrap(), profile.look.unwrap()] {
+      assert_eq(map.tables[0], [
+        0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.75, 1.0, -2.0, 1.0, 0.5,
+      ])
+    }
+    for name in ["ProfileHueSatMapData1", "ProfileLookTableData"] {
+      assert_eq(
+        raw.meta.compatibility.issues.filter(i => i.field == name).length(),
+        1,
+      )
+    }
+    assert_eq(
+      tag_bytes(source, "ifd0", 50982)[8:12].to_owned(),
+      if be {
+        b"\x3f\x00\x00\x00"
+      } else {
+        b"\x00\x00\x00\x3f"
+      },
+    )
+  }
+}
+
+///|
 test "invalid map dimensions, types, scales and non-finite values fail inspection" {
   let dims = (4, [1, 2, 1])
   let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
@@ -161,7 +197,7 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
       { 50937: (4, [1, 2, 2]), 50938: table },
       { 50937: dims, 50938: (4, table.1) },
       { 50937: dims, 50938: (11, [0x7fc00000, 0, 0x3f800000, 0, 0, 0]) },
-      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 0.5, 0.0, 1.0, 1.0]) },
+      { 50937: dims, 50938: hue_sat_field([0.0, 1.0, -0.5, 0.0, 1.0, 1.0]) },
       { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 1.0, 0.0, -1.0, 1.0]) },
     ] {
     assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))

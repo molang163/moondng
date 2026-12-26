@@ -124,6 +124,36 @@ test "optional text and shadowed tag values must stay inside the file" {
 }
 
 ///|
+async test "an empty final BigTIFF field wins over a nonempty duplicate in both readers" {
+  for be in [false, true] {
+    let a = big_tiff_fixture(be~).to_array()
+    // Inline five-byte version and two copies of a tag with different counts.
+    store_tiff_uint(a, 108, 5, 8, !be)
+    store_tiff_uint(a, 124, 65000, 2, !be)
+    store_tiff_uint(a, 126, 7, 2, !be)
+    store_tiff_uint(a, 128, 12, 8, !be)
+    store_tiff_uint(a, 136, 464, 8, !be)
+    store_tiff_uint(a, 148, 0, 8, !be)
+    let data = Bytes::from_array(a)
+    async fn read(pos : Int64, n : Int32) -> Bytes {
+      @async.pause()
+      data[pos.to_int():pos.to_int() + n].to_owned()
+    }
+    let meta = inspect_dng_at(500L, read)
+    assert_eq(meta.version, "1.4.0.0")
+    assert_eq(
+      meta.compatibility.issues.filter(i => i.field == "ifd0.65000").length(),
+      2,
+    )
+    assert_eq(
+      ToJson::to_json(meta.compatibility),
+      ToJson::to_json(inspect_dng(data).compatibility),
+    )
+    assert_eq(tag_bytes_at(500L, read, "ifd0", 65000), b"")
+  }
+}
+
+///|
 async test "superseded tag payloads cannot double as BigTIFF pixels" {
   for be in [false, true] {
     let a = big_tiff_fixture(be~).to_array()

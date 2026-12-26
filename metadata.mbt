@@ -215,12 +215,7 @@ fn Ifd::camera(
 // DNG 1.7.1 pp. 27, 99. The entries are SHORTs, but the indices can
 // exceed 16 bits. Validate the full range here and defer the copy to decode.
 fn Ifd::linearization(self : Ifd) -> (Int32, Int32) raise DngError {
-  guard self.entries.get(50712) is Some(at) else { return (0, 0) }
-  // Some phones explicitly store an empty SHORT table. Keep count checks
-  // strict for all other fields, invalid types and nonempty tables.
-  if self.file.short(at + 2) == 3 && self.entry_count(at) == 0 {
-    return (0, 0)
-  }
+  guard self.entries.contains(50712) else { return (0, 0) }
   let (_, n, pos) = self.field(50712, [3])
   (n, pos)
 }
@@ -657,7 +652,7 @@ fn parse_ifds(
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {
-    raw.cfa(root)
+    raw.cfa(versions.file)
   }
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
@@ -711,6 +706,7 @@ fn parse_ifds(
     color_planes,
     cfa.colors,
     active,
+    versions.issues,
     preview_gain~,
   )
   let selected = profiles[selected_profile]

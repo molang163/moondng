@@ -347,12 +347,15 @@ function compatibility(report) {
     "duplicate tag, using the last entry": "标签重复，已采用最后一项",
     "ignoring unexpected nonzero Exif NextIFD": "已忽略异常的 Exif 后续目录指针",
     "expected BYTE, using 16 UNDEFINED bytes": "摘要类型不标准，已按 16 字节读取",
+    "extra version bytes, using the first four": "版本号含多余字节，已读取前四个字节",
+    "empty tag, treating it as absent": "已忽略空标签",
+    "reset value scales at zero saturation to 1": "已修正色彩表中灰色的亮度倍率",
   };
   const groups = new Map();
   for (const {field, message} of report.issues) {
     if (!groups.has(field)) {
       const li = document.createElement("li");
-      li.textContent = messages[field] || sharedMessages[message] || "元数据格式异常";
+      li.textContent = sharedMessages[message] || messages[field] || "元数据格式异常";
       li.title = field;
       groups.set(field, li);
     }
