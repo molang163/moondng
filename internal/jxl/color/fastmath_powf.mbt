@@ -18,12 +18,12 @@ fn fast_pow2f_generic(x : Float) -> Float {
   )
   let frac = x - x_floor
   let num = frac + pow2f_numer_coeffs[0]
-  let num = num * frac + pow2f_numer_coeffs[1]
-  let num = num * frac + pow2f_numer_coeffs[2]
+  let num = mul_add_f32(num, frac, pow2f_numer_coeffs[1])
+  let num = mul_add_f32(num, frac, pow2f_numer_coeffs[2])
   let num = num * exp
-  let den = pow2f_denom_coeffs[0] * frac + pow2f_denom_coeffs[1]
-  let den = den * frac + pow2f_denom_coeffs[2]
-  let den = den * frac + pow2f_denom_coeffs[3]
+  let den = mul_add_f32(pow2f_denom_coeffs[0], frac, pow2f_denom_coeffs[1])
+  let den = mul_add_f32(den, frac, pow2f_denom_coeffs[2])
+  let den = mul_add_f32(den, frac, pow2f_denom_coeffs[3])
   num / den
 }
 
@@ -45,7 +45,7 @@ fn fast_log2f_generic(x : Float) -> Float {
   let mantissa = Float::reinterpret_from_int(x_bits - (exp_shifted << 23))
   let exp_val = Float::from_int(exp_shifted)
   let x = mantissa - 1.0
-  rational_poly_eval_generic(x, log2f_p, log2f_q) + exp_val
+  rational_poly_eval_generic(x, log2f_p, log2f_q, fused=true) + exp_val
 }
 
 ///|

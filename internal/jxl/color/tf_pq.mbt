@@ -47,14 +47,19 @@ pub fn linear_to_pq(
 
 ///|
 fn linear_to_pq_generic(s : Float, intensity_target : Float) -> Float {
-  let y_mult = intensity_target / 10000.0
+  let y_mult = intensity_target * (1.0F / 10000.0F)
   let a = s.abs()
   let a_scaled = a * y_mult
   let a_1_4 = a_scaled.sqrt().sqrt()
   let y = if a < 1.0e-4 {
-    rational_poly_eval_generic(a_1_4, pq_inv_eotf_p_small, pq_inv_eotf_q_small)
+    rational_poly_eval_generic(
+      a_1_4,
+      pq_inv_eotf_p_small,
+      pq_inv_eotf_q_small,
+      fused=true,
+    )
   } else {
-    rational_poly_eval_generic(a_1_4, pq_inv_eotf_p, pq_inv_eotf_q)
+    rational_poly_eval_generic(a_1_4, pq_inv_eotf_p, pq_inv_eotf_q, fused=true)
   }
   copysign_f32(y, s)
 }

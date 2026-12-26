@@ -243,6 +243,9 @@ fn jxl_xyb(
 ) -> FixedArray[Float] {
   let oim = m.opsin_inverse_matrix
   let scale : Float = 255.0 / m.tone_mapping.intensity_target
+  if m.use_fused_xyb() {
+    return @color.opsin_to_linear(enc, oim.inv_mat, scale)
+  }
   let opsin = FixedArray::makei(9, i => oim.inv_mat[i / 3][i % 3] * scale)
   let mut xyz = @color.primaries_to_xyz_mat(
     @image.Primaries::Srgb,
@@ -571,10 +574,17 @@ fn decode_jxl_into(
       let bl = matrix[6]
       let bm = matrix[7]
       let bs = matrix[8]
+      let fused = m.use_fused_xyb()
       let pack = enc.tf == Linear && planes == 3 && output is Integer(_, _)
       let scale = max_code.to_double()
       for i in 0..<count {
         let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+        if fused {
+          x[i] = @color.mul_add_f32(rs, s, @color.mul_add_f32(rm, m, rl * l))
+          y[i] = @color.mul_add_f32(gs, s, @color.mul_add_f32(gm, m, gl * l))
+          b[i] = @color.mul_add_f32(bs, s, @color.mul_add_f32(bm, m, bl * l))
+          continue
+        }
         let red = rl * l + rm * m + rs * s
         let green = gl * l + gm * m + gs * s
         let blue = bl * l + bm * m + bs * s

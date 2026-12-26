@@ -48,7 +48,12 @@ pub(all) struct HfDequant {
 
 ///|
 pub fn HfDequant::scale(self : HfDequant, c : Int32, qf : Int32) -> Float {
-  65536.0F / (self.global_scale * Float::from_int(qf)) * self.qm_scale[c]
+  let inv = if self.matrices.fused {
+    65536.0F / self.global_scale / Float::from_int(qf)
+  } else {
+    65536.0F / (self.global_scale * Float::from_int(qf))
+  }
+  inv * self.qm_scale[c]
 }
 
 ///|
@@ -65,6 +70,43 @@ pub fn HfDequant::weights(
 }
 
 ///|
+// libjxl's AVX2 bias correction uses a 12-bit reciprocal estimate.
+// For odd n = 1, 3, ... 255 these are round(rcpss(n) * 2^(13+floor(log2(n)))).
+// Powers of two affect only the exponent. Use division for larger codes,
+// where the reciprocal error has little effect on the rounded coefficient.
+let reciprocal_mantissas : FixedArray[Int32] = [
+  8190, 5461, 6552, 4680, 7280, 5957, 5041, 4368, 7708, 6897, 6241, 5698, 5242, 4854,
+  4519, 4228, 7943, 7489, 7084, 6721, 6393, 6096, 5825, 5577, 5350, 5140, 4946, 4766,
+  4598, 4443, 4297, 4161, 8065, 7825, 7597, 7384, 7181, 6990, 6808, 6636, 6472, 6316,
+  6168, 6026, 5890, 5761, 5637, 5519, 5405, 5296, 5191, 5090, 4993, 4900, 4810, 4723,
+  4639, 4559, 4481, 4406, 4332, 4262, 4194, 4128, 8127, 8003, 7883, 7767, 7652, 7543,
+  7436, 7332, 7230, 7132, 7037, 6944, 6852, 6764, 6678, 6594, 6512, 6432, 6354, 6278,
+  6204, 6132, 6061, 5992, 5924, 5858, 5793, 5730, 5667, 5607, 5548, 5490, 5432, 5377,
+  5322, 5269, 5216, 5165, 5115, 5065, 5017, 4969, 4923, 4877, 4832, 4788, 4744, 4702,
+  4660, 4619, 4578, 4539, 4500, 4462, 4424, 4387, 4350, 4315, 4279, 4245, 4211, 4177,
+  4144, 4112,
+]
+
+///|
+fn adjusted_coefficient(code : Int32, numerator : Float) -> Float {
+  let value = Float::from_int(code)
+  let magnitude = code.abs()
+  let odd = magnitude >> magnitude.ctz()
+  let mantissa = reciprocal_mantissas[odd >> 1]
+  let scale = 1 << (13 + 31 - magnitude.clz())
+  let reciprocal = Float::from_int(mantissa) / Float::from_int(scale)
+  @color.mul_add_f32(
+    if code < 0 {
+      numerator
+    } else {
+      -numerator
+    },
+    reciprocal,
+    value,
+  )
+}
+
+///|
 #inline
 pub fn HfDequant::coefficient(
   self : HfDequant,
@@ -76,10 +118,16 @@ pub fn HfDequant::coefficient(
   let value = Float::from_int(code)
   let adjusted = if value.abs() <= 1.0 {
     value * self.bias[c]
+  } else if self.matrices.fused && value.abs() < 256.0F {
+    adjusted_coefficient(code, self.bias_numerator)
   } else {
     value - self.bias_numerator / value
   }
-  adjusted * weight * scale
+  if self.matrices.fused {
+    adjusted * (weight * scale)
+  } else {
+    adjusted * weight * scale
+  }
 }
 
 ///|

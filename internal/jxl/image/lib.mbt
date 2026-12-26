@@ -202,6 +202,16 @@ pub(all) struct ImageMetadata {
 }
 
 ///|
+/// Near black, these curves amplify even a single rounding difference in
+/// the inverse transform. Follow libjxl's fused calculations for them.
+/// Preserve the existing arithmetic for linear camera data and sRGB.
+pub fn ImageMetadata::use_fused_xyb(self : ImageMetadata) -> Bool {
+  self.xyb_encoded &&
+  self.colour_encoding is Enum(enc) &&
+  enc.tf is (Pq | Dci | Gamma(..))
+}
+
+///|
 fn read_f16_array(
   bs : @bitstream.Bitstream,
   n : Int32,

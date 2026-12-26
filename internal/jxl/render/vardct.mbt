@@ -17,6 +17,7 @@ fn render_vardct(
   region : Region,
 ) -> ImageWithRegion raise @bitstream.JxlError {
   let image_header = frame.image_header()
+  let fused = image_header.metadata.use_fused_xyb()
   let frame_header = frame.header()
   let tracker = frame.alloc_tracker()
   let jpeg_upsampling = frame_header.jpeg_upsampling
@@ -284,7 +285,7 @@ fn render_vardct(
       dequant is Some(dq) &&
       transform_hf else {
       transform_with_lf_grouped(
-        lf_xyb, grid_xyb, group_idx, frame_header, lf_groups,
+        lf_xyb, grid_xyb, group_idx, frame_header, lf_groups, fused,
       )
       continue
     }
@@ -308,7 +309,7 @@ fn render_vardct(
       chroma_from_luma_hf_grouped(grid_xyb, x_from_y, b_from_y, lf_chan_corr)
     }
     transform_with_lf_grouped(
-      lf_xyb, grid_xyb, group_idx, frame_header, lf_groups,
+      lf_xyb, grid_xyb, group_idx, frame_header, lf_groups, fused,
     )
   }
   if modular_image is Some(modular_image) {
@@ -327,17 +328,26 @@ pub fn copy_lf_dequant(
   m_lf : Float,
   channel_data : @grid.Grid[Int32],
   extra_precision : Int32,
+  fused~ : Bool = false,
 ) -> Unit {
   guard grid.width >= channel_data.width() &&
     grid.height >= channel_data.height() else {
     abort("copy_lf_dequant: grid too small")
   }
-  let precision_scale = 1 << (9 - extra_precision)
-  let scale_inv = quantizer.global_scale.to_uint64() *
-    quantizer.quant_lf.to_uint64()
-  let scale = Float::from_double(
-    m_lf.to_double() * precision_scale.to_double() / scale_inv.to_double(),
-  )
+  let scale = if fused {
+    65536.0F /
+    Float::from_int(quantizer.global_scale) /
+    Float::from_int(quantizer.quant_lf) *
+    (m_lf / 128.0F) /
+    Float::from_int(1 << extra_precision)
+  } else {
+    let precision_scale = 1 << (9 - extra_precision)
+    let scale_inv = quantizer.global_scale.to_uint64() *
+      quantizer.quant_lf.to_uint64()
+    Float::from_double(
+      m_lf.to_double() * precision_scale.to_double() / scale_inv.to_double(),
+    )
+  }
   let width = channel_data.width()
   let height = channel_data.height()
   let buf = channel_data.buf()
@@ -540,6 +550,7 @@ fn transform_with_lf_grouped(
   group_idx : Int32,
   frame_header : @frame.FrameHeader,
   lf_groups : Map[Int32, @frame.LfGroup],
+  fused : Bool,
 ) -> Unit {
   let lf_regions = lf.regions_and_shifts()
   let lf_grids = lf.as_color_floats()
@@ -618,6 +629,7 @@ fn transform_with_lf_grouped(
     FixedArray::makei(3, c => shifts_cbycr[c].hshift()),
     FixedArray::makei(3, c => shifts_cbycr[c].vshift()),
     block_info,
+    fused~,
   )
 }
 

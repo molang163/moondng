@@ -31,7 +31,7 @@ pub fn compute_modular_region(@frame.FrameHeader, @frame.GlobalModular, Region, 
 
 pub fn convert_color_for_record(@image.ImageHeader, Bool, ImageWithRegion) -> Unit raise @bitstream.JxlError
 
-pub fn copy_lf_dequant(@grid.SubGrid[Float], @vardct.Quantizer, Float, @grid.Grid[Int32], Int32) -> Unit
+pub fn copy_lf_dequant(@grid.SubGrid[Float], @vardct.Quantizer, Float, @grid.Grid[Int32], Int32, fused? : Bool) -> Unit
 
 pub fn epf_step(Int32, Array[@grid.SubGrid[Float]], Array[@grid.SubGrid[Float]], Int32, Int32, Int32, Int32, Int32, Int32, Array[@grid.Grid[Float]?], EpfKernelParams) -> Unit
 

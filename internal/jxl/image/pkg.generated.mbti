@@ -164,6 +164,7 @@ pub fn ImageMetadata::apply_orientation(Self, Int32, Int32, Int32, Int32, Bool) 
 pub fn ImageMetadata::default() -> Self
 pub fn ImageMetadata::grayscale(Self) -> Bool
 pub fn ImageMetadata::parse(@bitstream.Bitstream) -> Self raise @bitstream.JxlError
+pub fn ImageMetadata::use_fused_xyb(Self) -> Bool
 
 #derive(@debug.Debug)
 pub(all) struct OpsinInverseMatrix {

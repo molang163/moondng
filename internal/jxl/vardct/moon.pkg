@@ -1,5 +1,6 @@
 import {
   "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/color",
   "molang163/moondng/internal/jxl/grid",
   "molang163/moondng/internal/jxl/coding",
   "molang163/moondng/internal/jxl/modular",

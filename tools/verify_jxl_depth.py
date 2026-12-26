@@ -46,7 +46,7 @@ def pack(path, pixels, bits, bayer, data):
                  (33422, "B", 4, tuple(map("RGB".index, bayer)), False)]
     tifffile.imwrite(path, iter([data]), shape=pixels.shape, dtype=pixels.dtype,
                      bitspersample=bits, compression=52546, photometric="rgb" if rgb else "cfa",
-                     metadata=None, extratags=tags)
+                     rowsperstrip=pixels.shape[0], metadata=None, extratags=tags)
     with tifffile.TiffFile(path, mode="r+") as tif:
         page = tif.pages[0]
         if rgb:
@@ -71,8 +71,8 @@ def check(cli, path, pixels, bits, bayer, data, xyb=False):
     out = path.with_suffix(".ppm" if pixels.ndim == 3 else ".pgm")
     subprocess.run(["djxl", jxl, out, "--bits_per_sample=0", "--num_threads=0", "--quiet"], check=True)
     if xyb:
-        # With an embedded ICC profile, the default decoder output is linear
-        # sRGB (or its gray counterpart), as in Adobe DNG SDK stage 1.
+        # The default decoder output uses the encoded transfer function,
+        # or linear sRGB / gray with an embedded ICC profile.
         header = pnm(pixels, bits).split(b"\n", 3)[:3]
         *actual, codes = out.read_bytes().split(b"\n", 3)
         if actual != header:
@@ -106,9 +106,33 @@ def icc_stream(folder, pixels, distance):
     return jxl.read_bytes()
 
 
+def check_near_black(cli, folder):
+    # Keep the scene order and seed of the original 332x240 regression.
+    rng = np.random.default_rng(11)
+    y, x = np.mgrid[:240, :332]
+    base = np.stack([.5 + .42 * np.sin(x / 9 + k) * np.cos(y / 7 + 1.7 * k)
+                     for k in range(3)], axis=-1) * 65535
+    source, stream = folder / "scene.ppm", folder / "scene.jxl"
+    for tf, nits in (("DCI", 255), ("709", 255), ("SRG", 255), ("PeQ", 1000),
+                     ("PeQ", 4000), ("g0.4545455", 255), ("Lin", 255)):
+        for level in ("mid", "dark"):
+            scene = (base + rng.normal(0, 65535 * .004, base.shape)).clip(0, 65535).round()
+            if level == "dark":
+                scene = ((scene / 65535) ** 6 * 300).round()
+            pixels = scene.astype(np.uint16)
+            source.write_bytes(pnm(pixels, 16))
+            subprocess.run(["cjxl", source, stream, "-x", f"color_space=RGB_D65_202_Rel_{tf}",
+                            f"--intensity_target={nits}", "-d", "0.5", "-e", "4",
+                            "--num_threads=0", "--quiet"], check=True)
+            path = folder / f"jxl-{tf}-{nits}-{level}.dng"
+            check(cli, path, pixels, 16, "NoCFA", stream.read_bytes(), xyb=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--near-black", action="store_true",
+                        help="also check steep curves against an AVX2/FMA build of djxl")
     parser.add_argument("--output", type=Path, help="keep verified DNGs for verify_backends.mjs")
     args = parser.parse_args()
     cli = args.cli.resolve()
@@ -125,6 +149,8 @@ def main():
             path = folder / (f"jxl-xyb-icc-{bayer.lower()}.dng" if distance else "jxl-icc.dng")
             data = icc_stream(folder, pixels, distance)
             check(cli, path, pixels, 16, bayer, data, xyb=bool(distance))
+        if args.near_black:
+            check_near_black(cli, folder)
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for path in folder.glob("jxl-*.dng"):

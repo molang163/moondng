@@ -46,7 +46,9 @@ pub fn HfGlobal::parse(
     tracker,
   )
   let dequant_matrices = @vardct.DequantMatrixSet::parse(
-    bs, dequant_matrix_params,
+    bs,
+    dequant_matrix_params,
+    fused=metadata.use_fused_xyb(),
   )
   let num_groups = frame_header.num_groups()
   // `num_groups.next_power_of_two().trailing_zeros()`

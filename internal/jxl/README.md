@@ -32,6 +32,13 @@ the internal package interfaces with `moon info`.
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats
   its actual samples across the entire filter footprint.
+- For XYB with an embedded ICC profile, use the default linear sRGB or gray
+  output used by libjxl and Adobe DNG SDK stage 1.
+- For XYB with PQ, DCI or explicit gamma, align the VarDCT quantization
+  weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
+  rounding. Emulate single-precision fused multiply-add on all four targets
+  and apply the piecewise PQ approximation and near-black cutoff.
+  See the [comparison across builds](../../docs/jpeg-xl-limits.md).
 
 Run `moon test --target all` for the component tests and the [DNG
 regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl)

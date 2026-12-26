@@ -272,6 +272,19 @@ node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,appl
 
 `--output` is optional and never overwrites existing files. The bit-depth check compares lossless codes with the source and uses the default linear output of `djxl` for XYB with embedded RGB and gray profiles. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
 
+### JPEG XL near-black regression
+
+Use libjxl 0.13.0 with AVX2 and fused multiply-add in the inverse transform
+(`-ffp-contract=fast` with GCC on x86-64). The following command adds 14
+RGB16 scenes to the depth and ICC cases. It fails if any lossy code differs
+from `djxl` by more than one. The static CI build of libjxl can itself differ
+by up to 26 codes on these PQ scenes, so this comparison is opt-in.
+See the [per-curve results](../docs/jpeg-xl-limits.md#有损近黑复测).
+
+```sh
+"$py" tools/verify_jxl_depth.py --cli "$cli" --near-black
+```
+
 ### JPEG XL truncation regression
 
 The [CLI test](test_cli.py) shortens the entropy group and its TOC entry together. Only consuming the final hybrid integer reveals the missing bits. To check the same file manually, run from the repository root.

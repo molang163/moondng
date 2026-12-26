@@ -56,6 +56,10 @@ pub fn matmul3(FixedArray[Float], FixedArray[Float]) -> FixedArray[Float]
 
 pub fn matmul3vec(FixedArray[Float], FixedArray[Float]) -> FixedArray[Float]
 
+pub fn mul_add_f32(Float, Float, Float) -> Float
+
+pub fn opsin_to_linear(@image.EnumColourEncoding, FixedArray[FixedArray[Float]], Float) -> FixedArray[Float]
+
 pub fn pq_table(Int32) -> Array[Int32]
 
 pub fn pq_to_linear(FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit

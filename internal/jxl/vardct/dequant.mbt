@@ -211,20 +211,28 @@ fn powf_f32(base : Float, exp : Float) -> Float {
 }
 
 ///|
-fn interpolate(pos : Float, max : Float, bands : FixedArray[Float]) -> Float {
+fn interpolate(
+  scaled_pos : Float,
+  bands : FixedArray[Float],
+  fused : Bool,
+) -> Float {
   let len = bands.length()
-  guard len > 0 && pos >= 0.0 && max > 0.0 else {
+  guard len > 0 && scaled_pos >= 0.0 else {
     abort("interpolate: invalid arguments")
   }
   if len == 1 {
     return bands[0]
   }
-  let scaled_pos = pos * Float::from_int(len - 1) / max
   let scaled_index = scaled_pos.to_int() // scaled_pos >= 0.0
   let frac_index = scaled_pos - Float::from_int(scaled_index)
   let a = bands[scaled_index]
   let b = bands[scaled_index + 1]
-  a * powf_f32(b / a, frac_index)
+  a *
+  (if fused {
+    @color.fast_powf_generic(b / a, frac_index)
+  } else {
+    powf_f32(b / a, frac_index)
+  })
 }
 
 ///|
@@ -244,6 +252,7 @@ fn dct_quant_weights(
   params : FixedArray[Float],
   width : Int32,
   height : Int32,
+  fused : Bool,
 ) -> FixedArray[Float] raise @bitstream.JxlError {
   let bands = FixedArray::make(params.length(), (0.0 : Float))
   let mut last_band = params[0]
@@ -259,12 +268,25 @@ fn dct_quant_weights(
   let ret = FixedArray::make(height * width, (0.0 : Float))
   let wm1 = Float::from_int(width - 1)
   let hm1 = Float::from_int(height - 1)
+  let steps = Float::from_int(bands.length() - 1)
+  // The reference scales the coordinates before finding the distance.
+  let dx_step = steps / sqrt_2_plus_eps / wm1
+  let dy_step = steps / sqrt_2_plus_eps / hm1
   for y in 0..<height {
+    let dy = if fused {
+      Float::from_int(y) * dy_step
+    } else {
+      Float::from_int(y) / hm1
+    }
     for x in 0..<width {
-      let dx = Float::from_int(x) / wm1
-      let dy = Float::from_int(y) / hm1
-      let distance = (dx * dx + dy * dy).sqrt()
-      ret[y * width + x] = interpolate(distance, sqrt_2_plus_eps, bands)
+      let distance = if fused {
+        let dx = Float::from_int(x) * dx_step
+        @color.mul_add_f32(dx, dx, dy * dy).sqrt()
+      } else {
+        let dx = Float::from_int(x) / wm1
+        (dx * dx + dy * dy).sqrt() * steps / sqrt_2_plus_eps
+      }
+      ret[y * width + x] = interpolate(distance, bands, fused)
     }
   }
   ret
@@ -279,6 +301,7 @@ let afv_freqs : FixedArray[Float] = [
 ///|
 fn DequantMatrixParams::into_matrix(
   self : DequantMatrixParams,
+  fused~ : Bool = false,
 ) -> DequantMatrix raise @bitstream.JxlError {
   let dct_select = self.dct_select
   let need_recip = !(self.encoding is Raw(_))
@@ -286,9 +309,9 @@ fn DequantMatrixParams::into_matrix(
     Dct(dct_params) => {
       let (width, height) = dct_select.dequant_matrix_size()
       [
-        dct_quant_weights(dct_params[0], width, height),
-        dct_quant_weights(dct_params[1], width, height),
-        dct_quant_weights(dct_params[2], width, height),
+        dct_quant_weights(dct_params[0], width, height, fused),
+        dct_quant_weights(dct_params[1], width, height, fused),
+        dct_quant_weights(dct_params[2], width, height, fused),
       ]
     }
     Hornuss(params) =>
@@ -331,7 +354,7 @@ fn DequantMatrixParams::into_matrix(
       let out = FixedArray::make(3, FixedArray::make(0, (0.0 : Float)))
       for c in 0..<3 {
         let params = params[c]
-        let mat = dct_quant_weights(dct_params[c], 4, 4)
+        let mat = dct_quant_weights(dct_params[c], 4, 4, fused)
         let ret = FixedArray::make(64, (0.0 : Float))
         for y in 0..<4 {
           for x in 0..<4 {
@@ -353,7 +376,7 @@ fn DequantMatrixParams::into_matrix(
       let out = FixedArray::make(3, FixedArray::make(0, (0.0 : Float)))
       for c in 0..<3 {
         let params = params[c]
-        let mat = dct_quant_weights(dct_params[c], 8, 4)
+        let mat = dct_quant_weights(dct_params[c], 8, 4, fused)
         let ret = FixedArray::make(64, (0.0 : Float))
         for y in 0..<4 {
           FixedArray::blit_to(
@@ -382,8 +405,8 @@ fn DequantMatrixParams::into_matrix(
       let out = FixedArray::make(3, FixedArray::make(0, (0.0 : Float)))
       for c in 0..<3 {
         let params = params[c]
-        let weights_4x8 = dct_quant_weights(dct_params[c], 8, 4)
-        let weights_4x4 = dct_quant_weights(dct4x4_params[c], 4, 4)
+        let weights_4x8 = dct_quant_weights(dct_params[c], 8, 4, fused)
+        let weights_4x4 = dct_quant_weights(dct4x4_params[c], 4, 4, fused)
         let bands : FixedArray[Float] = [params[5], 0.0, 0.0, 0.0]
         let mut prev_band = bands[0]
         for i in 1..<4 {
@@ -400,9 +423,11 @@ fn DequantMatrixParams::into_matrix(
               (1, 1) => params[4]
               (x, y) =>
                 interpolate(
-                  afv_freqs[y * 4 + x] - freq_lo,
-                  freq_hi - freq_lo + 1.0e-6,
+                  (afv_freqs[y * 4 + x] - freq_lo) *
+                  Float::from_int(bands.length() - 1) /
+                  (freq_hi - freq_lo + 1.0e-6),
                   bands,
+                  fused,
                 )
             }
           }
@@ -563,6 +588,7 @@ priv struct DequantMatrix {
 /// Custom matrices are validated during parsing. A missing entry selects
 /// the built-in parameters, which are expanded only for transforms in use.
 pub struct DequantMatrixSet {
+  fused : Bool
   priv matrices : FixedArray[DequantMatrix?]
   priv jpeg_matrices : FixedArray[FixedArray[Int32]]
 }
@@ -592,6 +618,7 @@ let dct_select_list : FixedArray[TransformType] = [
 pub fn DequantMatrixSet::parse(
   bitstream : @bitstream.Bitstream,
   params : DequantMatrixSetParams,
+  fused~ : Bool = false,
 ) -> DequantMatrixSet raise @bitstream.JxlError {
   let matrices = FixedArray::make(dct_select_list.length(), None)
   let mut jpeg_matrices : FixedArray[FixedArray[Int32]] = []
@@ -608,11 +635,11 @@ pub fn DequantMatrixSet::parse(
           ((1.0 : Float) / denominator).round().to_int() == 2040 {
           jpeg_matrices = params.map(ch => ch.copy())
         }
-        matrices[idx] = Some(p.into_matrix())
+        matrices[idx] = Some(p.into_matrix(fused~))
       }
     }
   }
-  { matrices, jpeg_matrices, }
+  { fused, matrices, jpeg_matrices, }
 }
 
 ///|
@@ -627,7 +654,7 @@ fn DequantMatrixSet::matrix(
     return matrix
   }
   let params = DequantMatrixParams::default_with(dct_select_list[idx])
-  let matrix = params.into_matrix() catch {
+  let matrix = params.into_matrix(fused=self.fused) catch {
     _ => abort("invalid built-in dequantization parameters")
   }
   self.matrices[idx] = Some(matrix)

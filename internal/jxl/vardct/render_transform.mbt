@@ -2,30 +2,6 @@
 // `vardct/generic/transform.rs`.
 
 ///|
-/// `f32::mul_add`: `a * b + c` with a single rounding (fused multiply-add).
-fn fma_f32(a : Float, b : Float, c : Float) -> Float {
-  // The product of two f32 values is exact in f64.
-  let p = a.to_double() * b.to_double()
-  let cd = c.to_double()
-  let s = p + cd
-  // TwoSum: `s + err == p + cd` exactly.
-  let bv = s - p
-  let err = p - (s - bv) + (cd - bv)
-  if err == 0.0 || err != err {
-    return Float::from_double(s)
-  }
-  // `s` is inexact; rounding it to f32 again is only wrong when it lies exactly
-  // halfway between two f32 values. Nudge it towards the exact value then.
-  let bits = s.reinterpret_as_uint64()
-  if (bits & 0x1FFFFFFFUL) == 0x10000000UL {
-    let toward_larger_magnitude = (err > 0.0) == (s > 0.0)
-    let nb = if toward_larger_magnitude { bits + 1UL } else { bits - 1UL }
-    return Float::from_double(nb.reinterpret_as_double())
-  }
-  Float::from_double(s)
-}
-
-///|
 fn aux_idct2_in_place(block : @grid.SubGrid[Float], size : Int32) -> Unit {
   let num_2x2 = size / 2
   let scratch = FixedArray::make(size * size, (0.0 : Float))
@@ -60,7 +36,7 @@ fn transform_dct2(coeff : @grid.SubGrid[Float]) -> Unit {
 }
 
 ///|
-fn transform_dct4(coeff : @grid.SubGrid[Float]) -> Unit {
+fn transform_dct4(coeff : @grid.SubGrid[Float], fused : Bool) -> Unit {
   aux_idct2_in_place(coeff, 2)
   let scratch = FixedArray::make(64, (0.0 : Float))
   for y in 0..<2 {
@@ -72,7 +48,7 @@ fn transform_dct4(coeff : @grid.SubGrid[Float]) -> Unit {
           sub.set(iy, ix, coeff.get(x + ix * 2, y + iy * 2))
         }
       }
-      dct_2d(sub, Inverse)
+      dct_2d(sub, Inverse, fused~)
     }
   }
   for y in 0..<2 {
@@ -125,7 +101,11 @@ fn transform_hornuss(coeff : @grid.SubGrid[Float]) -> Unit {
 }
 
 ///|
-fn transform_dct4x8(coeff : @grid.SubGrid[Float], tr : Bool) -> Unit {
+fn transform_dct4x8(
+  coeff : @grid.SubGrid[Float],
+  fused : Bool,
+  tr : Bool,
+) -> Unit {
   let coeff0 = coeff.get(0, 0)
   let coeff1 = coeff.get(0, 1)
   coeff.set(0, 0, coeff0 + coeff1)
@@ -138,7 +118,7 @@ fn transform_dct4x8(coeff : @grid.SubGrid[Float], tr : Bool) -> Unit {
         sub.set(ix, iy, coeff.get(ix, iy * 2 + idx))
       }
     }
-    dct_2d(sub, Inverse)
+    dct_2d(sub, Inverse, fused~)
   }
   if tr {
     for y in 0..<8 {
@@ -160,7 +140,7 @@ fn transform_dct4x8(coeff : @grid.SubGrid[Float], tr : Bool) -> Unit {
 }
 
 ///|
-fn transform_afv(coeff : @grid.SubGrid[Float], n : Int32) -> Unit {
+fn transform_afv(coeff : @grid.SubGrid[Float], fused : Bool, n : Int32) -> Unit {
   guard n < 4 else { abort("invalid AFV index") }
   let flip_x = n % 2
   let flip_y = n / 2
@@ -176,7 +156,7 @@ fn transform_afv(coeff : @grid.SubGrid[Float], n : Int32) -> Unit {
     let c = coeff_afv[k]
     let basis = afv_basis[k]
     for i in 0..<16 {
-      samples_afv[i] = fma_f32(c, basis[i], samples_afv[i])
+      samples_afv[i] = @color.mul_add_f32(c, basis[i], samples_afv[i])
     }
   }
   let scratch_4x4 = FixedArray::make(16, (0.0 : Float))
@@ -190,7 +170,7 @@ fn transform_afv(coeff : @grid.SubGrid[Float], n : Int32) -> Unit {
       scratch_4x4[ix * 4 + iy] = coeff.get(2 * ix + 1, 2 * iy)
     }
   }
-  dct_2d(@grid.SubGrid::from_buf(scratch_4x4, 0, 4, 4, 4), Inverse)
+  dct_2d(@grid.SubGrid::from_buf(scratch_4x4, 0, 4, 4, 4), Inverse, fused~)
   scratch_4x8[0] = coeff.get(0, 0) - coeff.get(0, 1)
   for iy in 0..<4 {
     for ix in 0..<8 {
@@ -200,7 +180,7 @@ fn transform_afv(coeff : @grid.SubGrid[Float], n : Int32) -> Unit {
       scratch_4x8[iy * 8 + ix] = coeff.get(ix, 2 * iy + 1)
     }
   }
-  dct_2d(@grid.SubGrid::from_buf(scratch_4x8, 0, 8, 4, 8), Inverse)
+  dct_2d(@grid.SubGrid::from_buf(scratch_4x8, 0, 8, 4, 8), Inverse, fused~)
   for iy in 0..<4 {
     let afv_y = if flip_y == 0 { iy } else { 3 - iy }
     for ix in 0..<4 {
@@ -232,8 +212,8 @@ fn transform_afv(coeff : @grid.SubGrid[Float], n : Int32) -> Unit {
 }
 
 ///|
-fn transform_dct(coeff : @grid.SubGrid[Float]) -> Unit {
-  dct_2d(coeff, Inverse)
+fn transform_dct(coeff : @grid.SubGrid[Float], fused : Bool) -> Unit {
+  dct_2d(coeff, Inverse, fused~)
 }
 
 ///|
@@ -242,18 +222,19 @@ fn transform_dct(coeff : @grid.SubGrid[Float]) -> Unit {
 pub fn transform(
   coeff : @grid.SubGrid[Float],
   dct_select : TransformType,
+  fused~ : Bool = false,
 ) -> Unit {
   match dct_select {
     Dct2 => transform_dct2(coeff)
-    Dct4 => transform_dct4(coeff)
+    Dct4 => transform_dct4(coeff, fused)
     Hornuss => transform_hornuss(coeff)
-    Dct4x8 => transform_dct4x8(coeff, false)
-    Dct8x4 => transform_dct4x8(coeff, true)
-    Afv0 => transform_afv(coeff, 0)
-    Afv1 => transform_afv(coeff, 1)
-    Afv2 => transform_afv(coeff, 2)
-    Afv3 => transform_afv(coeff, 3)
-    _ => transform_dct(coeff)
+    Dct4x8 => transform_dct4x8(coeff, fused, false)
+    Dct8x4 => transform_dct4x8(coeff, fused, true)
+    Afv0 => transform_afv(coeff, fused, 0)
+    Afv1 => transform_afv(coeff, fused, 1)
+    Afv2 => transform_afv(coeff, fused, 2)
+    Afv3 => transform_afv(coeff, fused, 3)
+    _ => transform_dct(coeff, fused)
   }
 }
 
@@ -270,6 +251,7 @@ pub fn transform_varblock(
   shifted_bx : Int32,
   shifted_by : Int32,
   dct_select : TransformType,
+  fused~ : Bool = false,
 ) -> Unit {
   let (bw, bh) = dct_select.dct_select_size()
   let left = shifted_bx * 8
@@ -307,7 +289,7 @@ pub fn transform_varblock(
     }
   }
   let block = coeff.subgrid(left, top, bw * 8, bh * 8)
-  transform(block, dct_select)
+  transform(block, dct_select, fused~)
 }
 
 ///|
@@ -322,6 +304,7 @@ pub fn transform_varblocks(
   hshifts : FixedArray[Int32],
   vshifts : FixedArray[Int32],
   block_info : @grid.SubGrid[BlockInfo],
+  fused~ : Bool = false,
 ) -> Unit {
   for channel in 0..<3 {
     let coeff = coeff_out[channel]
@@ -336,7 +319,14 @@ pub fn transform_varblocks(
           is Some((shifted_bx, shifted_by, dct_select, _)) else {
           continue
         }
-        transform_varblock(lf, coeff, shifted_bx, shifted_by, dct_select)
+        transform_varblock(
+          lf,
+          coeff,
+          shifted_bx,
+          shifted_by,
+          dct_select,
+          fused~,
+        )
       }
     }
   }
