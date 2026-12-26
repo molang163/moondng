@@ -566,8 +566,9 @@ pub fn Renderer::show_mask(
 /// How far the scene has to reach beyond a rectangle for its pixels to be the
 /// same as in the whole picture, in raster pixels.
 pub fn Edits::margin(self : Edits, scale : Double) -> Int32 {
-  // Up to seven more to start on the grid of blocks, and some to resample.
-  self.noise_margin(scale).max(self.sharpen_margin(scale)) + 12
+  // Leave room to align the coarsest block grid and resample at the edges.
+  let noise = self.noise_margin(scale)
+  noise.max(self.sharpen_margin(scale)) + (noise / 8).max(8) + 4
 }
 
 ///|
@@ -585,7 +586,7 @@ fn Edits::sharpen_margin(self : Edits, scale : Double) -> Int32 {
 fn Edits::noise_margin(self : Edits, scale : Double) -> Int32 {
   if self.noise > 0.0 || self.color_noise > 0.0 {
     // Beyond this, coarse blocks change the picture by less than one level.
-    8 << noise_scales(scale)
+    8 << noise_scales(scale, color=self.color_noise > 0.0)
   } else {
     0
   }
@@ -676,7 +677,8 @@ fn Renderer::scene_view(
   let { photo, scale, .. } = self
   fn before(at : Double) -> Int32 {
     if aligned {
-      margin + modulo((at * scale).round().to_int() - margin, 8)
+      margin +
+      modulo((at * scale).round().to_int() - margin, (margin / 8).max(8))
     } else {
       margin
     }

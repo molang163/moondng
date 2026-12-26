@@ -198,3 +198,30 @@ test "remove isolated light, dark and colored points without erasing thin lines"
   assert_true(quiet[dark * 3] > half[dark * 3] && half[dark * 3] > 0.0F)
   assert_eq(noisy[red * 3], 1.0F)
 }
+
+///|
+test "reduce color differences across 16 pixel patches" {
+  let sample = measure_fields(with_noise(fields(), 5.0e-4, 4.0e-6))
+  let noisy = with_noise(FixedArray::make(256 * 256 * 3, 0.1F), 5.0e-4, 4.0e-6)
+  for i in 0..<(256 * 256) {
+    let block = i / 256 / 16 * 16 + i % 256 / 16
+    let stain = grain_pattern[block] * 0.001F
+    noisy[i * 3] += stain
+    noisy[i * 3 + 2] -= stain
+  }
+  let scene = Scene::new(256, 256, noisy)
+  let view = scene.view(Geometry::whole().mapping(256, 256), 256, 256)
+  let quiet = view.quiet(sample, 0.0, 50.0, 0, 0, 256, 256).data
+  fn mottling(pixels : FixedArray[Float]) -> Double {
+    let mut err = 0.0
+    for y in 1..<15 {
+      for x in 1..<15 {
+        let (r, _) = spread(pixels, 0, x * 16, y * 16, 16)
+        let (b, _) = spread(pixels, 2, x * 16, y * 16, 16)
+        err += (r - b) * (r - b)
+      }
+    }
+    (err / 196.0).sqrt()
+  }
+  assert_true(mottling(quiet) < 0.5 * mottling(noisy))
+}

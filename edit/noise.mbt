@@ -232,7 +232,7 @@ let coarse_squares : Array[FixedArray[Double]] = {
   let all = FixedArray::make(64, 3.0e38F)
   let mut plane : Plane = { width: side, height: side, data: grain_pattern, }
   let list = []
-  for _ in 0..<2 {
+  for _ in 0..<3 {
     let { width, height, .. } = plane
     plane = plane.clean(all, 0, 0, block_shares(width, height, 0, 0)).halve()
     list.push(plane.squares(3))
@@ -376,14 +376,13 @@ fn NoiseSample::measure(
 }
 
 ///|
-/// Number of scales on which noise is removed, the finest included.
-fn noise_scales(scale : Double) -> Int32 {
-  if scale > 0.7 {
-    3
-  } else if scale > 0.35 {
-    2
+/// Color blotches can extend beyond the coarsest luminance blocks.
+fn noise_scales(scale : Double, color~ : Bool = false) -> Int32 {
+  let levels = if scale > 0.7 { 3 } else if scale > 0.35 { 2 } else { 1 }
+  if color {
+    levels + 1
   } else {
-    1
+    levels
   }
 }
 

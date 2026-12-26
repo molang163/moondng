@@ -369,7 +369,7 @@ fn View::color_noise(
   if self.color_removed is Some(r) && r.strength == strength {
     return r.planes
   }
-  let scales = noise_scales(self.scale)
+  let scales = noise_scales(self.scale, color=true)
   let noise = self.measure(sample)
   let (left, top, shares) = self.blocks(1, scales)
   let planes = Array::makei(2, k => {
