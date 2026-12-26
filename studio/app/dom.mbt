@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+// The few browser functions the interface needs. Everything else in this
+// package is plain MoonBit.
+
+///|
+/// Any JavaScript object: an element, an event, a file or a buffer.
+#external
+priv type Js
+
+///|
+extern "js" fn by_id(id : String) -> Js =
+  #|(id) => document.getElementById(id)
+
+///|
+extern "js" fn page() -> Js =
+  #|() => document.documentElement
+
+///|
+extern "js" fn window() -> Js =
+  #|() => window
+
+///|
+extern "js" fn create(tag : String, css : String) -> Js =
+  #|(tag, css) => { const e = document.createElement(tag); if (css) e.className = css; return e }
+
+///|
+extern "js" fn create_svg(tag : String) -> Js =
+  #|(tag) => document.createElementNS("http://www.w3.org/2000/svg", tag)
+
+///|
+extern "js" fn Js::add(self : Js, child : Js) -> Unit =
+  #|(e, child) => { e.append(child) }
+
+///|
+extern "js" fn Js::clear(self : Js) -> Unit =
+  #|(e) => { e.replaceChildren() }
+
+///|
+extern "js" fn Js::say(self : Js, text : String) -> Unit =
+  #|(e, text) => { if (e.textContent !== text) e.textContent = text }
+
+///|
+extern "js" fn Js::attr(self : Js, name : String, value : String) -> Unit =
+  #|(e, name, value) => { e.setAttribute(name, value) }
+
+///|
+extern "js" fn Js::mark(self : Js, name : String, on : Bool) -> Unit =
+  #|(e, name, on) => { e.classList.toggle(name, on) }
+
+///|
+extern "js" fn Js::show(self : Js, on : Bool) -> Unit =
+  #|(e, on) => { e.toggleAttribute("hidden", !on) }
+
+///|
+extern "js" fn Js::style(self : Js, name : String, value : String) -> Unit =
+  #|(e, name, value) => { e.style.setProperty(name, value) }
+
+///|
+extern "js" fn Js::on(self : Js, event : String, act : (Js) -> Unit) -> Unit =
+  #|(e, event, act) => { e.addEventListener(event, act, { passive: false }) }
+
+///|
+extern "js" fn Js::get(self : Js, key : String) -> Js =
+  #|(e, key) => e[key]
+
+///|
+extern "js" fn Js::at(self : Js, index : Int32) -> Js =
+  #|(e, i) => e[i]
+
+///|
+extern "js" fn Js::num(self : Js, key : String) -> Double =
+  #|(e, key) => { const v = Number(e[key]); return Number.isFinite(v) ? v : 0 }
+
+///|
+extern "js" fn Js::str(self : Js, key : String) -> String =
+  #|(e, key) => { const v = e[key]; return v === null || v === undefined ? "" : String(v) }
+
+///|
+extern "js" fn Js::flag(self : Js, key : String) -> Bool =
+  #|(e, key) => Boolean(e[key])
+
+///|
+extern "js" fn Js::set_str(self : Js, key : String, value : String) -> Unit =
+  #|(e, key, value) => { if (e[key] !== value) e[key] = value }
+
+///|
+extern "js" fn Js::set_flag(self : Js, key : String, value : Bool) -> Unit =
+  #|(e, key, value) => { e[key] = value }
+
+///|
+/// Call a method without arguments.
+extern "js" fn Js::call(self : Js, name : String) -> Unit =
+  #|(e, name) => { e[name]() }
+
+///|
+extern "js" fn Js::matches(self : Js, selector : String) -> Bool =
+  #|(e, s) => Boolean(e?.closest?.(s))
+
+///|
+/// Left, top, width and height on the screen.
+extern "js" fn Js::box_left(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().left
+
+///|
+extern "js" fn Js::box_top(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().top
+
+///|
+extern "js" fn Js::box_width(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().width
+
+///|
+extern "js" fn Js::box_height(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().height
+
+///|
+/// Keep receiving a pointer that leaves the element.
+extern "js" fn Js::capture(self : Js, event : Js) -> Unit =
+  #|(e, event) => { try { e.setPointerCapture(event.pointerId) } catch {} }
+
+///|
+extern "js" fn after(ms : Double, act : () -> Unit) -> Int32 =
+  #|(ms, act) => setTimeout(act, ms)
+
+///|
+extern "js" fn cancel(timer : Int32) -> Unit =
+  #|(timer) => { clearTimeout(timer) }
+
+///|
+extern "js" fn now() -> Double =
+  #|() => performance.now()
+
+///|
+extern "js" fn stored(key : String) -> String =
+  #|(key) => { try { return localStorage.getItem(key) ?? "" } catch { return "" } }
+
+///|
+extern "js" fn store(key : String, value : String) -> Unit =
+  #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
+
+///|
+extern "js" fn prefers_chinese() -> Bool =
+  #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
+
+///|
+extern "js" fn on_resize(element : Js, act : () -> Unit) -> Unit =
+  #|(e, act) => { new ResizeObserver(() => act()).observe(e) }
+
+///|
+extern "js" fn pixel_ratio() -> Double =
+  #|() => window.devicePixelRatio || 1
+
+///|
+/// Processors to use for rendering. Phones get fewer to save memory.
+extern "js" fn processors() -> Int32 =
+  #|() => { const n = navigator.hardwareConcurrency || 4; return matchMedia("(pointer: coarse)").matches ? Math.min(3, n) : Math.max(2, Math.min(8, n - 2)) }
+
+///|
+extern "js" fn touch_screen() -> Bool =
+  #|() => matchMedia("(pointer: coarse)").matches
+
+///|
+extern "js" fn stop(event : Js) -> Unit =
+  #|(event) => { event.preventDefault(); event.stopPropagation() }
+
+///|
+extern "js" fn to_fixed(value : Double, digits : Int32) -> String =
+  #|(value, digits) => value.toFixed(digits)
+
+// Files
+
+///|
+/// Every file of a drop or a file dialog.
+extern "js" fn files_of(event : Js) -> Js =
+  #|(event) => Array.from(event.dataTransfer?.files ?? event.target?.files ?? [])
+
+///|
+/// A photograph packed into the page, or fetched next to it.
+extern "js" fn sample_file(
+  id : String,
+  name : String,
+  act : (Js) -> Unit,
+  fail : () -> Unit,
+) -> Unit =
+  #|(id, name, act, fail) => {
+  #|  const packed = document.getElementById("sample-" + id);
+  #|  const make = blob => act(new File([blob], name));
+  #|  if (packed) fetch("data:application/octet-stream;base64," + packed.textContent.trim()).then(r => r.blob()).then(make, fail);
+  #|  else fetch("samples/" + name).then(r => r.ok ? r.blob() : Promise.reject()).then(make, fail);
+  #|}
+
+///|
+extern "js" fn save_parts(
+  parts : FixedArray[Js],
+  name : String,
+  kind : String,
+) -> Unit =
+  #|(parts, name, kind) => {
+  #|  const a = document.createElement("a");
+  #|  a.href = URL.createObjectURL(new Blob(parts, { type: kind }));
+  #|  a.download = name;
+  #|  a.click();
+  #|  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  #|}
+
+///|
+extern "js" fn canvas(width : Int32, height : Int32) -> Js =
+  #|(w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c }
+
+///|
+extern "js" fn Js::resize(self : Js, width : Int32, height : Int32) -> Unit =
+  #|(c, w, h) => { if (c.width !== w) c.width = w; if (c.height !== h) c.height = h }
+
+///|
+/// Show RGBA pixels with `width` columns at a position of the canvas.
+extern "js" fn Js::put(
+  self : Js,
+  buffer : Js,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+) -> Unit =
+  #|(canvas, buffer, x, y, width) => { canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), width), x, y) }
+
+///|
+/// Turn a JPEG stream, or RGBA pixels if the size is given, into a picture
+/// that can be painted.
+extern "js" fn decode_picture(
+  buffer : Js,
+  width : Int32,
+  height : Int32,
+  act : (Js) -> Unit,
+) -> Unit =
+  #|(buffer, w, h, act) => {
+  #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
+  #|  createImageBitmap(source, { imageOrientation: "none" }).then(act, () => {});
+  #|}
+
+///|
+/// Fill the canvas with a picture stored in one of the eight TIFF
+/// orientations. The canvas gets the shape of the picture and the height.
+extern "js" fn Js::paint_turned(
+  self : Js,
+  source : Js,
+  orientation : Int32,
+  height : Int32,
+) -> Unit =
+  #|(c, s, o, height) => {
+  #|  const w = s.width, h = s.height, side = o > 4, W = side ? h : w, H = side ? w : h;
+  #|  const k = Math.min(1, height / H), g = c.getContext("2d");
+  #|  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  #|  g.imageSmoothingQuality = "high"; g.scale(c.width / W, c.height / H);
+  #|  const m = [, , [-1, 0, 0, 1, w, 0], [-1, 0, 0, -1, w, h], [1, 0, 0, -1, 0, h], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, h, 0], [0, -1, -1, 0, h, w], [0, -1, 1, 0, 0, w]][o];
+  #|  if (m) g.transform(...m);
+  #|  g.drawImage(s, 0, 0);
+  #|  g.setTransform(1, 0, 0, 1, 0, 0);
+  #|}
+
+///|
+extern "js" fn Js::wipe(self : Js) -> Unit =
+  #|(c) => { c.getContext("2d").clearRect(0, 0, c.width, c.height) }
+
+///|
+extern "js" fn Js::paint(
+  self : Js,
+  source : Js,
+  x : Double,
+  y : Double,
+  width : Double,
+  height : Double,
+  smooth : Bool,
+) -> Unit =
+  #|(c, source, x, y, w, h, smooth) => {
+  #|  const g = c.getContext("2d");
+  #|  g.imageSmoothingEnabled = smooth;
+  #|  g.imageSmoothingQuality = "high";
+  #|  g.drawImage(source, x, y, w, h);
+  #|}
+
+///|
+/// Draw one or more closed or open lines given as an SVG path.
+extern "js" fn Js::path(
+  self : Js,
+  path : String,
+  fill : String,
+  stroke : String,
+  width : Double,
+) -> Unit =
+  #|(c, path, fill, stroke, width) => {
+  #|  const g = c.getContext("2d"), p = new Path2D(path);
+  #|  if (fill) { g.fillStyle = fill; g.fill(p, "evenodd") }
+  #|  if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(p) }
+  #|}
+
+///|
+extern "js" fn Js::blend(self : Js, mode : String) -> Unit =
+  #|(c, mode) => { c.getContext("2d").globalCompositeOperation = mode }
+
+///|
+extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
+  #|(sum, buffer) => { const v = new Int32Array(buffer); for (let i = 0; i < v.length; i++) sum[i] += v[i] }
+
+// Workers
+
+///|
+/// Compile the engine once and start a worker with it.
+extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit =
+  #|(act, fail) => {
+  #|  const packed = document.getElementById("engine-wasm");
+  #|  const bytes = packed ? fetch("data:application/wasm;base64," + packed.textContent.trim()) : fetch("engine.wasm");
+  #|  bytes.then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)).then(act, e => fail(String(e?.message ?? e)));
+  #|}
+
+///|
+extern "js" fn spawn(on_message : (Js) -> Unit) -> Js =
+  #|(act) => {
+  #|  const packed = document.getElementById("worker-js");
+  #|  const url = packed ? URL.createObjectURL(new Blob([packed.textContent], { type: "text/javascript" })) : "worker.js";
+  #|  const worker = new Worker(url);
+  #|  worker.onmessage = e => act(e.data);
+  #|  return worker;
+  #|}
+
+///|
+/// Send named numbers and texts as JSON fields next to an object.
+extern "js" fn post(
+  worker : Js,
+  kind : String,
+  id : Int32,
+  fields : String,
+  key : String,
+  value : Js,
+  give : Bool,
+) -> Unit =
+  #|(worker, kind, id, fields, key, value, give) => {
+  #|  const m = { kind, id, ...JSON.parse(fields) };
+  #|  if (key) m[key] = value;
+  #|  worker.postMessage(m, give ? [value] : []);
+  #|}
+
+///|
+extern "js" fn Js::end(self : Js) -> Unit =
+  #|(worker) => { worker.terminate() }
+
+///|
+extern "js" fn nothing() -> Js =
+  #|() => null
