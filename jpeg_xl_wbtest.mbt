@@ -313,6 +313,33 @@ test "JPEG XL Modular preserves IEEE half values, signs and precision" {
 }
 
 ///|
+// Constant 6x5 RGB16 images in BT.2100 primaries, cjxl -e 4.
+// DCI 600 and g0.4545455 300 at distance 0.03 lie below the black
+// threshold. PQ 4200 at distance 0.5 and 1000 nits lies near the
+// switch between libjxl's two rational polynomials.
+test "JPEG XL near-black DCI, gamma and PQ match djxl" {
+  fn check(hex : String, expected : Int32) -> Unit raise {
+    let block = @hex.decode(hex)
+    assert_eq(check_jxl(block, 6, 5, 16, 3), 16)
+    let samples = decode_jxl(block, 6, 5, 16, 3)
+    for i in 0..<90 {
+      assert_true((samples[i].to_int() - expected).abs() <= 1)
+    }
+  }
+  check(
+    "ff0a2020fc24e4f123001308005400ffff72e512c6667b619090506c8cde0483fba19204", 0,
+  )
+  check(
+    "ff0a2020fc24e47ddd2a8a001308005400ffff72e512c6667b619090506c8cde0483fba19204",
+    0,
+  )
+  check(
+    "ff0a2020013f0979f4408f010000002000130800500097e9285dc2d86c2f0c12124a09b69919c4504902",
+    4264,
+  )
+}
+
+///|
 // libjxl 0.13.0 JXL_TYPE_FLOAT in the original profile, without tone mapping.
 test "JPEG XL float reconstruction retains highlights and negative residuals" {
   fn check(
@@ -377,26 +404,42 @@ test "JPEG XL Modular expands zero and subnormals before filtering" {
 }
 
 ///|
-// Synthetic frame headers. A Modular LF or reference frame can feed
-// another frame before a rendered output stream becomes available.
-test "JPEG XL rejects unsupported Modular half frame features in preflight" {
-  let frames : Array[Bytes] = [
-    b"\x0a\x00\x00\x00", // LF frame
-     b"\x0c\x00\x00\x00", // reference-only
-     b"\x08\x40\x04\x00", // add blend
-     b"\x48\x00\x40\x00\x00", // YCbCr
-     b"\x88\x00\x01\x00", // upsampling
-     b"\x18\x00\x10\x00", // noise
-     b"\x58\x00\x10\x00", // patches
-     b"\xd8\x03\x10\x00", // splines
-  ]
-  for frame in frames {
-    let block = b"\xff\x0a\x28\x10\x46\x40\xd1\x22" + frame
-    assert_true(
-      (Ok(check_jxl(block, 6, 6, 16, 1, sample_format=3)) catch { e => Err(e) })
-      is Err(Unsupported(_)),
-    )
-  }
+// Float32 values from djxl 0.13.0. See tools/verify_jxl_half.py for
+// whole-image comparisons, including patches, splines and YCbCr.
+test "JPEG XL Modular half features use expanded samples and output coordinates" {
+  let body = @hex.decode(
+    "4b3846dced15848a34288b9b019ce4c0490ebcc911000351ee02006906090028d206fb1f10f95fd5110224c00a",
+  )
+  let blend = @hex.decode("ff0a28104600458b0c000000b400") +
+    body +
+    @hex.decode("08400400b400") +
+    body
+  assert_eq(check_jxl(blend, 6, 6, 16, 3, sample_format=3), 16)
+  assert_eq(decode_jxl_float(blend, 6, 6, 3)[107], 0.02520751953125F)
+  let noise = @hex.decode(
+    "ff0a28104640d122180010007c00082080000208208000024b38499044c6150a8d890700c03011416626c7715d",
+  )
+  let gray = decode_jxl_float(noise, 6, 6, 1)
+  assert_true((gray[0] + 1.03993807e-6F).abs() < 1.0e-8F)
+  let up = @hex.decode("ff0a58104600458b18081000dc0008208000020820800002") +
+    body
+  assert_eq(check_jxl(up, 12, 12, 16, 3, sample_format=3), 16)
+  let rgb = decode_jxl_float(up, 12, 12, 3)
+  assert_true((rgb[1] + 0.00458041532F).abs() < 1.0e-7F)
+  assert_true((rgb[431] - 0.0153909177F).abs() < 1.0e-7F)
+}
+
+///|
+// A one-channel Modular LF frame supplies the DC coefficient for
+// a VarDCT frame whose internal transform expects three channels.
+test "JPEG XL VarDCT can use a grayscale Modular half helper" {
+  let block = @hex.decode(
+    "ff0a28104640d1220a00000024004b188b15c279fc00c0e00310020018016713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a49110",
+  )
+  assert_eq(check_jxl(block, 6, 6, 16, 1, sample_format=3), 16)
+  let samples = decode_jxl_float(block, 6, 6, 1)
+  assert_true((samples[0] - 0.499019056558609F).abs() < 1.0e-6F)
+  assert_true((samples[35] - 0.5007222294807434F).abs() < 1.0e-6F)
 }
 
 ///|
@@ -453,6 +496,46 @@ test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
     (Ok(decode(jxl_fixture(short))) catch { e => Err(e) }) is Err(Invalid(_)),
   )
   assert_eq(decode(jxl_fixture(jxl_mono)).samples[29], 7296)
+}
+
+///|
+// cjxl --progressive_dc=1 -m 0 -d 1 -e 3, 6x6 RGB16. The second
+// frame has a single 70-byte group. djxl rejects the 69-byte version.
+test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {
+  let prefix = @hex.decode(
+    "ff0a2810fc241417020a00000070000030005000504a1207a85e3adcd3408701f092c4520965eac9068501e0c3044200",
+  )
+  let group = @hex.decode(
+    "6713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a491",
+  )
+  let complete = prefix + b"\x18\x01" + group + b"\x10"
+  let short = prefix + b"\x14\x01" + group
+  assert_eq(check_jxl(short, 6, 6, 16, 3), 16)
+  assert_true(
+    (Ok(decode_jxl(short, 6, 6, 16, 3)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+  let samples = decode_jxl(complete, 6, 6, 16, 3)
+  assert_true(samples[105] > 60000)
+  assert_true(samples[0] < 10000)
+}
+
+///|
+// cjxl -d 1, 6x5 constant 32768 with the custom gray curve from
+// verify_jxl_depth.py. djxl --bits_per_sample=0 gives 10966 throughout.
+test "JPEG XL XYB with an ICC profile yields linear gray" {
+  let gray = @hex.decode(
+    "ff0a2020fca4718920e100f1d8843ccc67af0b34b43a2fc4509e6117c7a28d3a6ca59ad1562d00c47f006dead14b7d96ffcfd047ad14000000000000000000000000682eb9e1060000000000000000000037dcf021628f5541a6bfa1e50d6116dc291f077358fef90300138802005800b59fe0258ccdf6c22021e1ac616837e7812146952400",
+  )
+  let raw = decode(jxl_fixture(gray))
+  for i in 0..<30 {
+    assert_eq(raw.samples[i], 10966)
+  }
+  // Declare RGB while retaining a monochrome ICC.
+  let rgb = gray[:6].to_owned() + b"\x70" + gray[7:].to_owned()
+  assert_true(
+    (Ok(decode_jxl(rgb, 6, 5, 16, 3)) catch { e => Err(e) }) is Err(Invalid(_)),
+  )
 }
 
 ///|

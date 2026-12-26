@@ -1,4 +1,5 @@
 import {
+  "molang163/moondng/internal/png",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/encoding/hex",
   "moonbitlang/core/buffer",
@@ -12,7 +13,6 @@ import {
   "molang163/moondng/internal/jxl/frame",
   "molang163/moondng/internal/jxl/grid",
   "molang163/moondng/internal/jxl/image",
-  "molang163/moondng/internal/jxl/render",
 }
 
 options(

@@ -1,6 +1,6 @@
 ///|
 /// Renders a frame: decode (Modular or VarDCT) → restoration filters →
-/// features (patches, splines, noise) → upsampling.
+/// patches and splines → upsampling → noise.
 fn render_frame(
   frame : IndexedFrame,
   reference_frames : ReferenceFrames,
@@ -32,7 +32,10 @@ fn render_frame(
       render_vardct(frame, reference_frames.lf, cache, color_padded_region) catch {
         e =>
           match reference_frames.lf {
-            Some(lf) if is_incomplete_frame(e) || e.unexpected_eof() => {
+            // Only a streaming preview may fall back to LF. A complete
+            // frame whose entropy data ends early is invalid.
+            Some(lf) if !frame.is_loading_done() &&
+              (is_incomplete_frame(e) || e.unexpected_eof()) => {
               let render = lf.image.run_with_image()
               let render = render.blend(None)
               let render = render.upsample_lf(1)
@@ -67,9 +70,6 @@ fn render_frame(
     frame_visibility.0,
     frame_visibility.1,
   )
-  fb.upsample_nonseparable(
-    image_header, frame_header, upsampling_valid_region, false,
-  )
   if !frame_header.save_before_ct && !frame_header.is_last {
     convert_color_for_record(image_header, frame_header.do_ycbcr, fb)
   }
@@ -89,8 +89,9 @@ fn render_features(
   let image_header = frame.image_header()
   let frame_header = frame.header()
   guard cache.lf_global is Some(lf_global) else {
-    // LfGlobal not available, skipping feature rendering
-    return
+    return grid.upsample_nonseparable(
+      image_header, frame_header, upsampling_valid_region, false,
+    )
   }
   let base_correlations_xb = match lf_global.vardct {
     Some(x) =>
@@ -117,29 +118,27 @@ fn render_features(
       patch(image_header, grid, ref_grid_image, patch_ref)
     }
   }
+  // Patches and splines use encoded coordinates. Noise uses the output
+  // dimensions and a separate random sample for each upsampled pixel.
+  // Both feature kernels operate on triplets, including grayscale.
+  let channels = grid.color_channels()
+  if lf_global.splines is Some(_) || lf_global.noise is Some(_) {
+    if channels == 1 {
+      grid.clone_gray()
+    }
+    grid.convert_modular_color(image_header.metadata.bit_depth)
+  }
   if lf_global.splines is Some(splines) {
-    if grid.color_channels() == 3 {
-      grid.convert_modular_color(image_header.metadata.bit_depth)
-      render_spline(frame_header, grid, splines, base_correlations_xb)
-    } else {
-      // Cannot render splines on grayscale buffer; skipping
-      ()
-    }
+    render_spline(frame_header, grid, splines, base_correlations_xb)
   }
+  grid.upsample_nonseparable(
+    image_header, frame_header, upsampling_valid_region, false,
+  )
   if lf_global.noise is Some(noise) {
-    if grid.color_channels() == 3 {
-      grid.convert_modular_color(image_header.metadata.bit_depth)
-      render_noise(
-        frame.header(),
-        visible_frames_num,
-        invisible_frames_num,
-        base_correlations_xb,
-        grid,
-        noise,
-      )
-    } else {
-      // Cannot render noise on grayscale buffer; skipping
-      ()
-    }
+    render_noise(
+      frame_header, visible_frames_num, invisible_frames_num, base_correlations_xb,
+      grid, noise,
+    )
   }
+  grid.remove_color_channels(channels)
 }

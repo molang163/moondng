@@ -157,7 +157,11 @@ pub fn scale_f(c : Int32, logb : Int32) -> Float {
 
 ///|
 /// In-place 2D DCT of `io` (`dct_2d`).
-pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
+pub fn dct_2d(
+  io : @grid.SubGrid[Float],
+  direction : DctDirection,
+  fused~ : Bool = false,
+) -> Unit {
   let width = io.width
   let height = io.height
   if width * height <= 1 {
@@ -190,7 +194,8 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
     io.set(1, 1, (v00 - v01 - v10 + v11) * mul * mul)
     return
   }
-  if direction == Inverse &&
+  if !fused &&
+    direction == Inverse &&
     (width == 8 || width == 16 || width == 32) &&
     (height == 8 || height == 16 || height == 32) {
     // Check the whole view once before the unrolled strided accesses.
@@ -213,7 +218,7 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
     return
   }
   let max_dim = width.max(height)
-  let scratch : FixedArray[Float] = if max_dim <= 4 {
+  let scratch : FixedArray[Float] = if !fused && max_dim <= 4 {
     []
   } else {
     FixedArray::make(max_dim, 0.0F)
@@ -228,13 +233,13 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
       buf[off0 + x] = (tv0 + tv1) * mul
       buf[off1 + x] = (tv0 - tv1) * mul
     }
-    dct(buf, off0, width, scratch, 0, direction)
-    dct(buf, off1, width, scratch, 0, direction)
+    dct(buf, off0, width, scratch, 0, direction, fused~)
+    dct(buf, off1, width, scratch, 0, direction, fused~)
     return
   }
   if width > 1 {
     for y in 0..<height {
-      dct(buf, io.row_offset(y), width, scratch, 0, direction)
+      dct(buf, io.row_offset(y), width, scratch, 0, direction, fused~)
     }
   }
   if height > 1 {
@@ -244,7 +249,7 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
       for y in 0..<height {
         column[y] = buf[off + y * io.stride]
       }
-      dct(column, 0, height, scratch, 0, direction)
+      dct(column, 0, height, scratch, 0, direction, fused~)
       for y in 0..<height {
         buf[off + y * io.stride] = column[y]
       }
@@ -366,11 +371,20 @@ fn dct(
   scratch : FixedArray[Float],
   soff : Int32,
   direction : DctDirection,
+  fused~ : Bool = false,
+  scale_dc~ : Bool = false,
 ) -> Unit {
   if n <= 1 {
     return
   }
   if n == 2 {
+    if scale_dc {
+      let dc = io[off]
+      let ac = io[off + 1]
+      io[off] = @color.mul_add_f32(dc, sqrt_2_f32, ac)
+      io[off + 1] = @color.mul_add_f32(dc, sqrt_2_f32, -ac)
+      return
+    }
     let tmp0 = io[off] + io[off + 1]
     let tmp1 = io[off] - io[off + 1]
     if direction == Forward {
@@ -382,7 +396,7 @@ fn dct(
     }
     return
   }
-  if n == 4 {
+  if !fused && n == 4 {
     let Dct4(o0, o1, o2, o3) = dct4(
       io[off],
       io[off + 1],
@@ -427,6 +441,19 @@ fn dct(
     for idx in 1..<half {
       scratch[in1 + half - idx] = scratch[in1 + half - idx] +
         scratch[in1 + half - idx - 1]
+    }
+    if fused {
+      // A scaled DC coefficient passes unchanged through the even
+      // branches. Defer its multiplication until the final butterfly.
+      dct(scratch, in0, half, io, off, Inverse, fused~, scale_dc~)
+      dct(scratch, in1, half, io, off + half, Inverse, fused~, scale_dc=true)
+      for idx in 0..<half {
+        let even = scratch[in0 + idx]
+        let odd = scratch[in1 + idx]
+        io[off + idx] = @color.mul_add_f32(odd, sec[idx], even)
+        io[off + n - idx - 1] = @color.mul_add_f32(-odd, sec[idx], even)
+      }
+      return
     }
     scratch[in1] = scratch[in1] * sqrt_2_f32
     dct(scratch, in0, half, io, off, Inverse)

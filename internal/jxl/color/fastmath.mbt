@@ -11,7 +11,7 @@
 /// can introduce double rounding (f64 then f32); that case is detected and
 /// corrected as in musl's `fmaf`.
 #inline
-fn mul_add_f32(a : Float, b : Float, c : Float) -> Float {
+pub fn mul_add_f32(a : Float, b : Float, c : Float) -> Float {
   let xy = a.to_double() * b.to_double()
   let z = c.to_double()
   let result = xy + z

@@ -157,9 +157,6 @@ fn check_jxl(
     FloatSample(..) => raise Unsupported("JPEG XL float requires IEEE binary16")
   }
   if m.colour_encoding.want_icc() {
-    guard !m.xyb_encoded else {
-      raise Unsupported("JPEG XL XYB with ICC profile")
-    }
     ignore(@color.read_icc(bs)) catch {
       _ => raise Invalid("invalid JPEG XL ICC data")
     }
@@ -202,23 +199,6 @@ fn check_jxl(
         )
       ) else {
       raise Unsupported("expected one complete JPEG XL frame per block")
-    }
-    // Non-XYB Modular half bits must be expanded before filtering or
-    // compositing. This also applies to helpers consumed by VarDCT.
-    if sample_format == 3 && !m.xyb_encoded && frame.encoding == Modular {
-      guard frame.is_last && !frame.flags.use_lf_frame() else {
-        raise Unsupported("Modular JPEG XL half with auxiliary frames")
-      }
-      guard frame.resets_canvas &&
-        !frame.do_ycbcr &&
-        frame.upsampling == 1 &&
-        !frame.flags.noise() &&
-        !frame.flags.splines() &&
-        !frame.flags.patches() else {
-        raise Unsupported(
-          "Modular JPEG XL half with blending, YCbCr, upsampling, noise, splines or patches",
-        )
-      }
     }
     if frame.flags.use_lf_frame() && (lf_levels & (1 << frame.lf_level)) == 0 {
       raise Invalid("missing JPEG XL low-frequency frame")
@@ -263,6 +243,9 @@ fn jxl_xyb(
 ) -> FixedArray[Float] {
   let oim = m.opsin_inverse_matrix
   let scale : Float = 255.0 / m.tone_mapping.intensity_target
+  if m.use_fused_xyb() {
+    return @color.opsin_to_linear(enc, oim.inv_mat, scale)
+  }
   let opsin = FixedArray::makei(9, i => oim.inv_mat[i / 3][i % 3] * scale)
   let mut xyz = @color.primaries_to_xyz_mat(
     @image.Primaries::Srgb,
@@ -333,6 +316,14 @@ fn jxl_transfer(
   if enc.tf == Linear {
     return
   }
+  if enc.tf == Pq {
+    // Use the same piecewise approximation as libjxl. At 1000 nits
+    // the exact ST 2084 curve can differ by seven codes near the join.
+    for c in 0..<planes {
+      @color.linear_to_pq(buf[c], Float::from_double(target), len=count)
+    }
+    return
+  }
   if enc.tf == Hlg {
     let y = @color.primaries_to_xyz_mat(enc.primaries, enc.white_point)
     let gamma = 1.2 * @math.pow(1.111, @math.log2(target / 1000.0))
@@ -362,35 +353,26 @@ fn jxl_transfer(
   for c in 0..<planes {
     for i in 0..<count {
       // Negative reconstruction residuals survive in floating-point DNG.
-      // sRGB and PQ use the signed curve; BT.709 keeps its linear toe.
+      // sRGB uses the signed curve. BT.709 keeps its linear toe.
       let x = buf[c][i].to_double()
       if x == 0.0 {
         continue
       }
       let value = match enc.tf {
         Srgb => if x < 0 { -srgb_transfer(-x) } else { srgb_transfer(x) }
-        Pq => {
-          let p = @math.pow(x.abs() * target / 10000.0, 2610.0 / 16384.0)
-          let y = @math.pow(
-            (3424.0 + 2413.0 * 32.0 * p) / (4096.0 + 2392.0 * 32.0 * p),
-            2523.0 / 32.0,
-          )
-          if x < 0 {
-            -y
-          } else {
-            y
-          }
-        }
         Bt709 =>
           if x < 0.018 {
             4.5 * x
           } else {
             1.099 * @math.pow(x, 0.45) - 0.099
           }
-        Dci => @math.pow(x.max(0.0), 1.0 / 2.6)
+        // libjxl's gamma stage clips reconstruction noise before raising
+        // it to a fractional power, also for DCI's fixed exponent.
+        Dci | Gamma(..) if x <= 1.0e-5 => 0.0
+        Dci => @math.pow(x, 1.0 / 2.6)
         Gamma(g~, inverted~) => {
           let g = g.to_double() / 1.0e7
-          @math.pow(x.max(0.0), if inverted { g } else { 1.0 / g })
+          @math.pow(x, if inverted { g } else { 1.0 / g })
         }
         _ => raise Unsupported("JPEG XL transfer function")
       }
@@ -403,6 +385,7 @@ fn jxl_transfer(
 fn jxl_error(err : @bitstream.JxlError) -> DngError {
   match err {
     OutOfMemory(_) => Unsupported("JPEG XL decoder memory limit exceeded")
+    InvalidFloat => Invalid("non-finite JPEG XL sample")
     NotSupported(reason) => Unsupported("JPEG XL: \{reason}")
     _ => Invalid("invalid or incomplete JPEG XL data")
   }
@@ -460,12 +443,29 @@ fn decode_jxl_into(
   }
   let m = image.image_header().metadata
   let frame = indexed.header()
-  if output is Floating(out) && !m.xyb_encoded && frame.encoding == Modular {
-    return jxl_modular_half(indexed, planes, out)
-  }
   let transforms = if m.xyb_encoded {
-    guard m.colour_encoding is Enum(enc) && enc.tf != Unknown else {
-      raise Unsupported("JPEG XL XYB requires an explicit color encoding")
+    let enc = match m.colour_encoding {
+      Enum(enc) => enc
+      IccProfile(space) => {
+        // In XYB the ICC describes the original input. Adobe DNG SDK and
+        // libjxl return linear sRGB (linear gray for monochrome) by default.
+        // Applying the input profile here would change the stage 1 samples.
+        guard image.original_icc() is Some(profile) else {
+          raise Invalid("missing JPEG XL ICC profile")
+        }
+        ignore(icc_tags(profile[:]))
+        let signature = if space == Grey { b"GRAY" } else { b"RGB " }
+        guard profile[16:20] == signature[:] else {
+          raise Invalid("JPEG XL channels disagree with ICC profile")
+        }
+        {
+          ..@image.EnumColourEncoding::srgb_linear(Relative),
+          colour_space: space,
+        }
+      }
+    }
+    guard enc.tf != Unknown else {
+      raise Unsupported("unknown JPEG XL transfer function")
     }
     image.request_color_encoding(@image.EnumColourEncoding::xyb(Perceptual))
     Some(
@@ -574,10 +574,17 @@ fn decode_jxl_into(
       let bl = matrix[6]
       let bm = matrix[7]
       let bs = matrix[8]
+      let fused = m.use_fused_xyb()
       let pack = enc.tf == Linear && planes == 3 && output is Integer(_, _)
       let scale = max_code.to_double()
       for i in 0..<count {
         let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+        if fused {
+          x[i] = @color.mul_add_f32(rs, s, @color.mul_add_f32(rm, m, rl * l))
+          y[i] = @color.mul_add_f32(gs, s, @color.mul_add_f32(gm, m, gl * l))
+          b[i] = @color.mul_add_f32(bs, s, @color.mul_add_f32(bm, m, bl * l))
+          continue
+        }
         let red = rl * l + rm * m + rs * s
         let green = gl * l + gm * m + gs * s
         let blue = bl * l + bm * m + bs * s
@@ -642,72 +649,5 @@ fn decode_jxl_into(
       }
     }
     pos += count
-  }
-}
-
-///|
-// ISO/IEC 18181-1:2024 D.3.5. Non-XYB Modular stores the actual half
-// bits. Expand them directly into the final sample buffer when possible,
-// and reject non-finite input before any restoration filters.
-fn jxl_modular_half(
-  indexed : @render.IndexedFrame,
-  planes : Int32,
-  out : FixedArray[Float],
-) -> Unit raise DngError {
-  let frame = indexed.header()
-  let width = frame.width
-  let height = frame.height
-  let region = @render.Region::with_size(width, height)
-  let cache = @render.RenderCache::new(indexed)
-  let fb = @render.render_modular(indexed, cache, region) catch {
-    e => raise jxl_error(e)
-  }
-  guard fb.color_channels() == planes && fb.buffer().length() == planes else {
-    raise Invalid("unexpected JPEG XL channels")
-  }
-  let filters = frame.restoration_filter
-  let filter = filters.gab is Enabled(_) || filters.epf is Enabled(_)
-  fn alloc() -> @grid.Grid[Float] raise DngError {
-    @grid.Grid::with_alloc_tracker(width, height, 0.0F, indexed.alloc_tracker()) catch {
-      e => raise jxl_error(e)
-    }
-  }
-  for c in 0..<planes {
-    guard fb.buffer()[c] is I32(grid) &&
-      grid.width() == width &&
-      grid.height() == height else {
-      raise Invalid("unexpected Modular JPEG XL layout")
-    }
-    let codes = grid.buf()
-    // Write unfiltered images directly in DNG pixel order.
-    let (dst, offset, step) = if filter {
-      let channel = alloc()
-      fb.replace_channel(c, F32(channel), region)
-      (channel.buf(), 0, 1)
-    } else {
-      (out, c, planes)
-    }
-    for i in 0..<(width * height) {
-      dst[offset + i * step] = expand_float(codes[i] & 0xffff, 16)
-    }
-  }
-  if !filter {
-    return
-  }
-  // The restoration primitives operate on triplets, including for grey.
-  if planes == 1 {
-    fb.clone_gray()
-  }
-  @render.apply_restoration(fb, region, cache.lf_groups, frame) catch {
-    e => raise jxl_error(e)
-  }
-  for c in 0..<planes {
-    let samples = fb.buffer()[c].float().buf()
-    for i in 0..<(width * height) {
-      guard samples[i].is_finite() else {
-        raise Invalid("non-finite JPEG XL sample")
-      }
-      out[i * planes + c] = samples[i]
-    }
   }
 }

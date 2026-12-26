@@ -11,17 +11,17 @@ import {
 // Values
 pub let dct8_natural_order : FixedArray[(Int32, Int32)]
 
-pub fn dct_2d(@grid.SubGrid[Float], DctDirection) -> Unit
+pub fn dct_2d(@grid.SubGrid[Float], DctDirection, fused? : Bool) -> Unit
 
 pub fn scale_f(Int32, Int32) -> Float
 
 pub fn sec_half(Int32) -> FixedArray[Float]
 
-pub fn transform(@grid.SubGrid[Float], TransformType) -> Unit
+pub fn transform(@grid.SubGrid[Float], TransformType, fused? : Bool) -> Unit
 
-pub fn transform_varblock(@grid.SubGrid[Float], @grid.SubGrid[Float], Int32, Int32, TransformType) -> Unit
+pub fn transform_varblock(@grid.SubGrid[Float], @grid.SubGrid[Float], Int32, Int32, TransformType, fused? : Bool) -> Unit
 
-pub fn transform_varblocks(FixedArray[@grid.SubGrid[Float]], FixedArray[@grid.SubGrid[Float]], FixedArray[Int32], FixedArray[Int32], @grid.SubGrid[BlockInfo]) -> Unit
+pub fn transform_varblocks(FixedArray[@grid.SubGrid[Float]], FixedArray[@grid.SubGrid[Float]], FixedArray[Int32], FixedArray[Int32], @grid.SubGrid[BlockInfo], fused? : Bool) -> Unit
 
 pub fn varblock_at(@grid.SubGrid[BlockInfo], Int32, Int32, Int32, Int32) -> (Int32, Int32, TransformType, Int32)?
 
@@ -45,12 +45,13 @@ pub(all) enum DctDirection {
 }
 
 pub struct DequantMatrixSet {
+  fused : Bool
   // private fields
 }
 pub fn DequantMatrixSet::get(Self, Int32, TransformType) -> FixedArray[Float]
 pub fn DequantMatrixSet::get_transposed(Self, Int32, TransformType) -> FixedArray[Float]
 pub fn DequantMatrixSet::jpeg_quant_values(Self, Int32) -> FixedArray[Int32]?
-pub fn DequantMatrixSet::parse(@bitstream.Bitstream, DequantMatrixSetParams) -> Self raise @bitstream.JxlError
+pub fn DequantMatrixSet::parse(@bitstream.Bitstream, DequantMatrixSetParams, fused? : Bool) -> Self raise @bitstream.JxlError
 
 pub struct DequantMatrixSetParams {
   // private fields

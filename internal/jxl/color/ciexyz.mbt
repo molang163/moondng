@@ -180,3 +180,77 @@ pub fn[P : AsPrimaries, W : AsIlluminant] xyz_to_primaries_mat(
   }
   primaries_inv
 }
+
+///|
+// Like libjxl's Matrix3x3, accumulate products and determinants in
+// double precision, then round once per output element.
+fn matrix_product(
+  a : FixedArray[Float],
+  b : FixedArray[Float],
+) -> FixedArray[Float] {
+  let cols = b.length() / 3
+  FixedArray::makei(3 * cols, i => {
+    let row = i / cols * 3
+    let col = i % cols
+    Float::from_double(
+      a[row].to_double() * b[col].to_double() +
+      a[row + 1].to_double() * b[col + cols].to_double() +
+      a[row + 2].to_double() * b[col + 2 * cols].to_double(),
+    )
+  })
+}
+
+///|
+fn matrix_inverse(m : FixedArray[Float]) -> FixedArray[Float] {
+  let d = m.map(x => x.to_double())
+  let adj = FixedArray::makei(9, i => {
+    let a = (i % 3 + 1) % 3 * 3
+    let b = (i % 3 + 2) % 3 * 3
+    let c = (i / 3 + 1) % 3
+    let e = (i / 3 + 2) % 3
+    d[a + c] * d[b + e] - d[a + e] * d[b + c]
+  })
+  let det = d[0] * adj[0] + d[1] * adj[3] + d[2] * adj[6]
+  adj.map(x => Float::from_double(x / det))
+}
+
+///|
+fn rgb_to_d50(primaries : Primaries, wp : WhitePoint) -> FixedArray[Float] {
+  let xy = AsIlluminant::as_illuminant(wp)
+  let white : FixedArray[Float] = [
+    xy[0] / xy[1],
+    1.0,
+    (1.0F - xy[0] - xy[1]) / xy[1],
+  ]
+  let m = primaries_matrix(AsPrimaries::as_primaries(primaries))
+  let scale = matrix_product(matrix_inverse(m), white)
+  let rgb = FixedArray::makei(9, i => m[i] * scale[i % 3])
+  let src = matrix_product(mat_bradford, white)
+  let dst = matrix_product(mat_bradford, [0.96422, 1.0, 0.82521])
+  let cones = FixedArray::makei(9, i => {
+    mat_bradford[i] * (dst[i / 3] / src[i / 3])
+  })
+  matrix_product(matrix_product(mat_bradford_inv, cones), rgb)
+}
+
+///|
+/// Compose the two D50 transforms before scaling for intensity. Cancelling
+/// the white-point adaptations algebraically changes near-black PQ codes.
+pub fn opsin_to_linear(
+  enc : @image.EnumColourEncoding,
+  inverse : FixedArray[FixedArray[Float]],
+  scale : Float,
+) -> FixedArray[Float] {
+  let opsin = FixedArray::makei(9, i => inverse[i / 3][i % 3])
+  let matrix = if enc.colour_space == Grey {
+    let y : FixedArray[Float] = [0.2126, 0.7152, 0.0722]
+    matrix_product(FixedArray::makei(9, i => y[i % 3]), opsin)
+  } else if enc.white_point == D65 && enc.primaries == Srgb {
+    opsin
+  } else {
+    let from_d50 = matrix_inverse(rgb_to_d50(enc.primaries, enc.white_point))
+    let to_d50 = rgb_to_d50(Srgb, D65)
+    matrix_product(matrix_product(from_d50, to_d50), opsin)
+  }
+  matrix.map(v => v * scale)
+}

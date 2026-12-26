@@ -299,12 +299,14 @@ pub fn load_lf_groups(
       let quantizer = lf_global_vardct.quantizer
       let lf_coeff = lf_group.lf_coeff.unwrap()
       let channel_data = lf_coeff.lf_quant.image().unwrap().image_channels()
+      let fused = frame.image_header().metadata.use_fused_xyb()
       copy_lf_dequant(
         lf_xyb[0],
         quantizer,
         lf_global.lf_dequant.m_x_lf,
         channel_data[1],
         lf_coeff.extra_precision,
+        fused~,
       )
       copy_lf_dequant(
         lf_xyb[1],
@@ -312,6 +314,7 @@ pub fn load_lf_groups(
         lf_global.lf_dequant.m_y_lf,
         channel_data[0],
         lf_coeff.extra_precision,
+        fused~,
       )
       copy_lf_dequant(
         lf_xyb[2],
@@ -319,6 +322,7 @@ pub fn load_lf_groups(
         lf_global.lf_dequant.m_b_lf,
         channel_data[2],
         lf_coeff.extra_precision,
+        fused~,
       )
     }
   }
