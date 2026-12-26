@@ -349,6 +349,8 @@ function compatibility(report) {
     "ignoring NextIFD inside a numeric tag value": "后续目录指针落在数值标签内，已忽略该指针",
     "zero over zero, using the default 0 EV": "基准曝光写成了 0/0，已采用默认值 0 EV",
     "expected RATIONAL, read SRATIONAL": "拍摄参数类型不标准，已按有符号分数读取",
+    "expected DOUBLE, read rational noise coefficients": "噪声参数类型不标准，已按分数读取",
+    "zero denominator in tag 50738": "抗混叠强度分母为零，已采用默认值 1",
     "expected BYTE, using 16 UNDEFINED bytes": "摘要类型不标准，已按 16 字节读取",
     "extra version bytes, using the first four": "版本号含多余字节，已读取前四个字节",
     "empty tag, treating it as absent": "已忽略空标签",

@@ -43,6 +43,35 @@ test "DNG sensor hints use the image's noise model and preserve unknowns" {
 }
 
 ///|
+test "rational NoiseProfile uses scale-offset pairs and reports a nonstandard type" {
+  for kind in [5, 10] {
+    let m = inspect_dng(
+      container_fixture(extra={
+        51041: (kind, [1105341, 2147483647, 0, 1, 1, 4, 0, 1, 1, 2, 0, 1]),
+        50738: (5, [0, 0]),
+      }),
+    )
+    let models = m.hints.noise_profile
+    assert_eq(models.length(), 3)
+    assert_eq(models[0].scale, 1105341.0 / 2147483647.0)
+    assert_eq(models[1].scale, 0.25)
+    assert_eq(models[2].offset, 0.0)
+    assert_eq(m.hints.anti_alias_strength, 1.0)
+    for field in ["NoiseProfile", "AntiAliasStrength"] {
+      assert_true(m.compatibility.issues.any(i => i.field == field))
+    }
+  }
+  for bad in [[-1, 1, 0, 1], [1, 1, -1, 1], [1, 0, 0, 1]] {
+    let m = inspect_dng(container_fixture(extra={ 51041: (10, bad) }))
+    assert_true(m.hints.noise_profile.is_empty())
+    assert_eq(
+      m.compatibility.issues.filter(i => i.field == "NoiseProfile").length(),
+      1,
+    )
+  }
+}
+
+///|
 test "malformed sensor advice is reported separately from crop and mask errors" {
   assert_true(
     container_error(

@@ -56,20 +56,29 @@ fn Tiff::optional_ratio(
 fn Ifd::noise_models(
   self : Ifd,
   colors : Int32,
+  issues : Array[CompatibilityIssue],
 ) -> Array[NoiseModel] raise DngError {
   guard self.entries.contains(51041) else { return [] }
-  let (_, count, start) = self.field(51041, [12])
+  let (kind, count, _) = self.field(51041, [12, 5, 10])
   guard count == 2 || count == 2 * colors else {
     raise Invalid("NoiseProfile must have one pair or one pair per color plane")
   }
-  Array::makei(count / 2, i => {
-    let scale = self.file.real64(start + 16 * i)
-    let offset = self.file.real64(start + 16 * i + 8)
+  let values = self.numbers(51041, count, [kind])
+  let models = Array::makei(count / 2, i => {
+    let scale = values[2 * i]
+    let offset = values[2 * i + 1]
     guard scale > 0.0 && offset >= 0.0 else {
       raise Invalid("invalid NoiseProfile scale or offset")
     }
     NoiseModel::{ scale, offset, }
   })
+  if kind != 12 {
+    issues.push({
+      field: "NoiseProfile",
+      message: "expected DOUBLE, read rational noise coefficients",
+    })
+  }
+  models
 }
 
 ///|
@@ -130,7 +139,7 @@ fn Ifd::sensor_hints(
     shadow_scale: hint(root, 50739, "ShadowScale"),
     noise_reduction_applied: applied,
     noise_profile: annotation(issues, "NoiseProfile", [], () => {
-      source(51041).noise_models(colors)
+      source(51041).noise_models(colors, issues)
     }),
   }
 }

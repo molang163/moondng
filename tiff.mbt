@@ -284,6 +284,7 @@ fn Ifd::numbers(
     match kind {
       3 => self.file.short(pos + 2 * i).to_double()
       4 => self.file.word(pos + 4 * i).reinterpret_as_uint().to_double()
+      12 => self.file.real64(pos + 8 * i)
       _ => {
         let a = self.file.word(pos + 8 * i)
         let b = self.file.word(pos + 8 * i + 4)
