@@ -179,7 +179,7 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 moon run examples/scene --target wasm --release -- examples/7280.dng
 ```
 
-`SceneTile.data` 按拍摄时的白平衡保存相机 RGB，每个像素连续存放三个浮点数。每次调色先建一个 `scene_color()`，然后逐行复制原始数据，调用 `to_linear` 转到线性 sRGB，调整曝光等参数，调用 `to_display` 套用风格和色调，最后做 sRGB 编码。传入整张照片里的像素中心坐标，左上角为 `(0.5, 0.5)`，水平一行的步长为 `(1, 0)`，这样局部增益才会落在正确的位置。白点处已截断的颜色会限制后续白平衡调整。高精度导出请用 `develop`。
+`SceneTile.data` 按拍摄时的白平衡保存相机 RGB，每个像素连续存放三个浮点数。每次调色先建一个 `scene_color()`，然后逐行复制原始数据，调用 `to_linear` 转到线性 sRGB，调整曝光等参数，调用 `to_display` 套用风格和色调，最后做 sRGB 编码。传入整张照片里的像素中心坐标，左上角为 `(0.5, 0.5)`，水平一行的步长为 `(1, 0)`，这样局部增益才会落在正确的位置。白点处已截断的颜色会限制后续白平衡调整。`scene_size`、`scene` 和 `scene_color` 的 `lens` 参数应保持一致，避免可选裁边改变局部调色的位置。开启高光恢复后，调用 `to_linear` 时传入 `recovery=frame.recovery_row(y)`。这样即使亮部和暗部缩成一个像素，仍能保留恢复出的亮度。默认未启用时该行为空。高精度导出请用 `develop`。
 
 `step=1` 时，常见 Bayer 照片可以从解码后的数据中只取窗口和周边像素，单次可逐行处理的镜头畸变也能按需取样。部分校正、高光恢复和不规则滤色阵列仍可能需要整幅数据。`step=4` 时，每个 4×4 区域生成一个预览像素，边缘不足一块也会保留。简单 Bayer 预览按颜色直接合并实测值，细节可能与先显影再缩图不同。
 

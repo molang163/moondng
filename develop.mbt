@@ -1290,7 +1290,14 @@ fn RawImage::render(
       }
     }
     let line : PixelLine = { x: 0.5, y: y.to_double() + 0.5, dx: 1.0, dy: 0.0, }
-    output.linear_row(colors, count, profile_geometry, line, balance, recovered)
+    output.linear_row(
+      colors,
+      count,
+      profile_geometry,
+      line,
+      balance,
+      recovered[:],
+    )
     output.display_row(colors, count, profile_geometry, line)
     if repeat is Some(cache) {
       cache.scatter(colors, pixels, row, layout.step_x, linear)
