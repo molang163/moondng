@@ -118,11 +118,8 @@ fn RawImage::mosaic(
   // With no intervening opcodes we can load, normalize and white-balance
   // a Bayer site in one pass. Use sensor parity, including in subwindows.
   if bayer.is_bayer() &&
-    meta.samples_per_pixel == 1 &&
-    plan.stored.is_empty() &&
     plan.linear.is_empty() &&
-    opacity is None &&
-    self.cell_levels() &&
+    self.simple_cells(plan, opacity) &&
     self.data is U16(samples) {
     let values = FixedArray::make(width * height, 0.0)
     meta.load_cells(
@@ -142,19 +139,7 @@ fn RawImage::mosaic(
     let rows = meta.cfa_repeat_dim[0]
     let cols = meta.cfa_repeat_dim[1]
     if rows == 2 && cols == 2 {
-      for y in 0..<height {
-        let phase = (y & 1) * 2
-        let a = factors[phase]
-        let b = factors[phase + 1]
-        let base = y * width
-        for x = 0; x < width - 1; x = x + 2 {
-          values[base + x] *= a
-          values[base + x + 1] *= b
-        }
-        if (width & 1) != 0 {
-          values[base + width - 1] *= a
-        }
-      }
+      balance_cells(values, width, height, factors)
     } else {
       for y in 0..<height {
         let row = y % rows * cols
@@ -165,6 +150,117 @@ fn RawImage::mosaic(
     }
   }
   { width, height, bayer, values, }
+}
+
+///|
+fn RawImage::simple_cells(
+  self : RawImage,
+  plan : OpcodePlan,
+  opacity : Opacity?,
+) -> Bool {
+  self.meta.samples_per_pixel == 1 &&
+  plan.stored.is_empty() &&
+  opacity is None &&
+  self.cell_levels()
+}
+
+///|
+fn balance_cells(
+  values : FixedArray[Double],
+  width : Int32,
+  height : Int32,
+  factors : Array[Double],
+) -> Unit {
+  for y in 0..<height {
+    let phase = (y & 1) * 2
+    let a = factors[phase]
+    let b = factors[phase + 1]
+    let base = y * width
+    for x = 0; x < width - 1; x = x + 2 {
+      values[base + x] *= a
+      values[base + x + 1] *= b
+    }
+    if (width & 1) != 0 {
+      values[base + width - 1] *= a
+    }
+  }
+}
+
+///|
+// Bilinear interpolation needs just one neighbor on either side of a row.
+// Keep a small, reusable band of the normalized sensor. Its top is always
+// even, including at the bottom edge, so CFA and black-level phases match.
+priv struct BayerBand {
+  meta : Metadata
+  area : Rect
+  samples : Samples
+  factors : Array[Double]
+  maps : Array[Correction]
+  mut top : Int32
+}
+
+///|
+fn RawImage::bilinear_band(
+  self : RawImage,
+  plan : OpcodePlan,
+  gains : Array[Double],
+  opacity : Opacity?,
+  region : Rect?,
+) -> Reconstruction? {
+  let m = self.meta
+  let area = region.unwrap_or(plan.sensor)
+  let height = 66 + (area.height & 1)
+  guard area.height > height &&
+    area.width >= 2 &&
+    self.simple_cells(plan, opacity) &&
+    plan.linear.all(op => op is Multiply(_)) &&
+    gains.length() == 3 &&
+    gains.all(v => v.is_finite() && v > 0.0) &&
+    self.data is U16(samples) else {
+    return None
+  }
+  let b = BayerBand::{
+    meta: m,
+    area,
+    samples,
+    factors: m.plane_pattern().map(c => gains[c]),
+    maps: plan.linear,
+    top: -height,
+  }
+  let plane : Mosaic = {
+    width: area.width,
+    height,
+    bayer: m.bayer,
+    values: FixedArray::make(area.width * height, 0.0),
+  }
+  Some(Average(plane, Some(b)))
+}
+
+///|
+fn BayerBand::prepare(self : BayerBand, plane : Mosaic, row : Int32) -> Unit {
+  let n = plane.height
+  let last = self.area.height - n
+  if (row > self.top || self.top == 0) &&
+    (row + 1 < self.top + n || self.top == last) {
+    return
+  }
+  self.top = ((row - 1).max(0) / 2 * 2).min(last)
+  let region = { ..self.area, y: self.area.y + self.top, height: n, }
+  if self.maps.is_empty() {
+    self.meta.load_cells(self.samples, region, plane.values, self.factors)
+  } else {
+    // Lens shading uses unbalanced sensor values and global coordinates.
+    self.meta.load_cells(self.samples, region, plane.values, [
+      1.0, 1.0, 1.0, 1.0,
+    ])
+    let active = self.meta.active
+    for op in self.maps {
+      if op is Multiply(map) {
+        map.apply(plane.values, active.width, active.height, region~)
+      }
+    }
+    balance_cells(plane.values, plane.width, n, self.factors)
+  }
 }
 
 ///|

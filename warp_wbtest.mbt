@@ -161,7 +161,7 @@ test "packed RGB warps match three full planes including recycled bilinear borde
     all[2][i] = b
   }
   for y in 0..<height {
-    rows.prepare(Average(plane), y, [], [1.0, 1.0, 1.0])
+    rows.prepare(Average(plane, None), y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
       let f = op.position(x, y, 0).filter(a, 1, height)
       let RGB(r, g, b) = rows.pixel(x, y)

@@ -499,7 +499,9 @@ fn WarpRows::prepare(
     let base = row % self.capacity * self.pitch
     if self.rows is Triplets(dst) && before.is_empty() {
       let y = row - area.y
-      if source is Average(m) && y > 0 && y + 1 < m.height && area.width > 2 {
+      let j = source.local_y(y)
+      if source is Average(m, _) && j > 0 && j + 1 < m.height && area.width > 2 {
+        let y = j
         let site = m.bayer.phase(0, y)
         let first = y * m.width
         let right = area.width - 1

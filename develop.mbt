@@ -15,7 +15,7 @@ pub(all) enum Demosaicer {
 ///|
 priv enum Reconstruction {
   Gray(Mosaic)
-  Average(Mosaic)
+  Average(Mosaic, BayerBand?)
   Filter(Mosaic)
   Adaptive(Ahd)
   FullColor(LinearSource)
@@ -33,7 +33,7 @@ fn Reconstruction::new(
     return Gray(plane)
   }
   match algorithm {
-    Bilinear => Average(plane)
+    Bilinear => Average(plane, None)
     Malvar => Filter(plane)
     AHD => Adaptive(Ahd::new(plane))
   }
@@ -43,6 +43,18 @@ fn Reconstruction::new(
 fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
   if self is Adaptive(a) {
     a.prepare(y)
+  } else if self is Average(plane, Some(band)) {
+    band.prepare(plane, y)
+  }
+}
+
+///|
+#inline
+fn Reconstruction::local_y(self : Reconstruction, y : Int32) -> Int32 {
+  if self is Average(_, Some(band)) {
+    y - band.top
+  } else {
+    y
   }
 }
 
@@ -53,7 +65,7 @@ fn Reconstruction::pixel(self : Reconstruction, x : Int32, y : Int32) -> RGB {
       let v = p.values[y * p.width + x]
       RGB(v, v, v)
     }
-    Average(p) => p.interpolate(x, y)
+    Average(p, _) => p.interpolate(x, self.local_y(y))
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
@@ -595,6 +607,11 @@ fn RawImage::render_source(
         )
       }
     }
+  } else if stage != Sensor &&
+    algorithm == Bilinear &&
+    !recover &&
+    self.bilinear_band(plan, gains, opacity, region) is Some(rows) {
+    (rows, None)
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
