@@ -456,6 +456,28 @@ test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
 }
 
 ///|
+// cjxl --progressive_dc=1 -m 0 -d 1 -e 3, 6x6 RGB16. The second
+// frame has a single 70-byte group. djxl rejects the 69-byte version.
+test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {
+  let prefix = @hex.decode(
+    "ff0a2810fc241417020a00000070000030005000504a1207a85e3adcd3408701f092c4520965eac9068501e0c3044200",
+  )
+  let group = @hex.decode(
+    "6713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a491",
+  )
+  let complete = prefix + b"\x18\x01" + group + b"\x10"
+  let short = prefix + b"\x14\x01" + group
+  assert_eq(check_jxl(short, 6, 6, 16, 3), 16)
+  assert_true(
+    (Ok(decode_jxl(short, 6, 6, 16, 3)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+  let samples = decode_jxl(complete, 6, 6, 16, 3)
+  assert_true(samples[105] > 60000)
+  assert_true(samples[0] < 10000)
+}
+
+///|
 test "JPEG XL plane count applies to the IFD, including separately stored planes" {
   for n in [2, 3, 4] {
     let size = jxl_mono.length()

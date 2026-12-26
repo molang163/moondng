@@ -32,7 +32,10 @@ fn render_frame(
       render_vardct(frame, reference_frames.lf, cache, color_padded_region) catch {
         e =>
           match reference_frames.lf {
-            Some(lf) if is_incomplete_frame(e) || e.unexpected_eof() => {
+            // Only a streaming preview may fall back to LF. A complete
+            // frame whose entropy data ends early is invalid.
+            Some(lf) if !frame.is_loading_done() &&
+              (is_incomplete_frame(e) || e.unexpected_eof()) => {
               let render = lf.image.run_with_image()
               let render = render.blend(None)
               let render = render.upsample_lf(1)
