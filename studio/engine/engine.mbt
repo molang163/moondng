@@ -125,9 +125,6 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 /// written to memory.
 #export_name("open")
 pub fn open_file(pixels : Bool) -> Int32 {
-  if state.raw is Some(old) {
-    old.forget_scene()
-  }
   state.raw = None
   state.color = None
   state.scenes.fill(None)
@@ -152,9 +149,8 @@ pub fn open_file(pixels : Bool) -> Int32 {
   state.raw = Some(raw)
   let meta = raw.meta
   let c = meta.capture
-  guard meta.display_size() is Some((width, height)) else {
-    return failure("invalid picture size")
-  }
+  let (width, height) = raw.scene_size()
+  guard width > 0 && height > 0 else { return failure("invalid picture size") }
   write_json({
     "width": Json::number(width.to_double()),
     "height": Json::number(height.to_double()),
@@ -183,12 +179,18 @@ pub fn tile(
   width : Int32,
   height : Int32,
   step : Int32,
+  ahd : Bool,
 ) -> Bool {
   guard state.raw is Some(raw) else { return false }
-  let part = raw.scene(x~, y~, width~, height~, step~) catch {
+  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+    AHD
+  } else {
+    Bilinear
+  }
+  let part = raw.scene(x~, y~, width~, height~, step~, algorithm~) catch {
     _ => return false
   }
-  if raw.meta.display_size() == Some((width, height)) {
+  if raw.scene_size() == (width, height) {
     // The whole photograph shows where to look at the noise.
     state.parts = @edit.Scene::new(
       part.width,
@@ -294,7 +296,7 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  guard raw.meta.display_size() is Some((width, height)) else { return None }
+  let (width, height) = raw.scene_size()
   let color = raw.scene_color(temperature?, tint~) catch { _ => return None }
   let photo = @edit.Photo::new(
     width,

@@ -566,6 +566,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
   fetch_tiles(
     parts,
     step,
+    ahd=scale >= 1.0,
     tiles => {
       if session != self.session {
         return
@@ -593,6 +594,7 @@ fn fetch_tiles(
   step : Int32,
   act : (Array[Js]) -> Unit,
   fail : (String) -> Unit,
+  ahd~ : Bool = false,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -617,6 +619,7 @@ fn fetch_tiles(
 
   let fields = rectangle(left, top, right - left, bottom - top)
   fields["step"] = int(step)
+  fields["ahd"] = Json::boolean(ahd)
   fields["parts"] = Json::array(
     parts.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )

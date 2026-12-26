@@ -290,7 +290,7 @@ fn export_photo(
         },
       )
     }
-    fetch_tiles([part], step, render, error => {
+    fetch_tiles([part], step, ahd=scale > 0.5, render, error => {
       if session == view.session {
         stop_with(error)
       }

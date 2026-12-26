@@ -39,9 +39,9 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, parts}) {
+  tile({x, y, width, height, step, ahd, parts}) {
     const start = performance.now();
-    need(api.tile(x, y, width, height, step));
+    need(api.tile(x, y, width, height, step, ahd));
     const up = n => Math.ceil(n / step);
     const list = parts.map(p => {
       const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
