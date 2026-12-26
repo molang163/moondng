@@ -8,10 +8,21 @@ function put(bytes) {
   new Uint8Array(api.memory.buffer).set(bytes);
   return bytes.byteLength;
 }
+// A file range or a transferred tile belongs to this worker. Once copied,
+// release its backing store instead of keeping up to a full RAW until GC.
+function putBuffer(buffer) {
+  const length = put(new Uint8Array(buffer));
+  buffer.transfer?.(0);
+  return length;
+}
 const putText = text => put(new TextEncoder().encode(text));
 const take = (length, offset = 0) => api.memory.buffer.slice(offset, offset + length);
 const takeText = length => new TextDecoder().decode(new Uint8Array(api.memory.buffer, 0, length));
 const need = value => { if (!value) throw new Error("the engine gave no result"); return value };
+const checked = value => {
+  if (value < 0) throw new Error(JSON.parse(takeText(-value)).error);
+  return need(value);
+};
 
 // Requests are serialized below. Only one file range can be outstanding.
 let receiveBytes;
@@ -24,10 +35,11 @@ function read(file, start, end) {
 }
 
 async function load(file) {
+  if (file.size > 0x7fffffff) throw new Error("DNG exceeds the 2 GiB input limit");
   const part = 1 << 22;
   api.file(file.size);
   for (let at = 0; at < file.size; at += part) {
-    api.file_part(at, put(new Uint8Array(await read(file, at, at + part))));
+    api.file_part(at, putBuffer(await read(file, at, at + part)));
   }
 }
 
@@ -45,7 +57,18 @@ const actions = {
   async open({file, pixels}) {
     const start = performance.now();
     if (file) await load(file);
-    return {info: takeText(api.open(pixels)), time: performance.now() - start};
+    const info = takeText(need(api.open(pixels)));
+    return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
+  },
+  async decode({file, index, keep, send}) {
+    const start = api.block_offset(index), end = start + api.block_length(index);
+    const bytes = await read(file, start, end);
+    const length = checked(api.decode_block(index, putBuffer(bytes), keep, send));
+    return send ? {buffer: take(length)} : {};
+  },
+  assemble({index, buffer}) {
+    checked(api.put_block(index, putBuffer(buffer)));
+    return {};
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
@@ -65,11 +88,11 @@ const actions = {
     return {buffer: take(api.flat_parts())};
   },
   noise({buffer}) {
-    api.noise(put(new Uint8Array(buffer)));
+    api.noise(putBuffer(buffer));
     return {};
   },
   scene({slot, width, height, x, y, step, buffer}) {
-    put(new Uint8Array(buffer));
+    putBuffer(buffer);
     api.scene(slot, width, height, x, y, step);
     return {};
   },
@@ -84,11 +107,54 @@ const actions = {
   suggest({request}) {
     return {edits: takeText(need(api.suggest(putText(request))))};
   },
-  jpeg({request}) {
-    return {buffer: take(need(api.jpeg_start(putText(request))))};
+  output({request}) {
+    return {buffer: take(checked(api.output_start(putText(request))) - 1)};
   },
   strip({request, index}) {
-    return {index, buffer: take(need(api.jpeg_strip(putText(request), index)))};
+    return {buffer: take(checked(api.output_strip(putText(request), index)) - 1)};
+  },
+  samples({first, count}) {
+    return {buffer: take(need(api.samples(first, count)))};
+  },
+  details() {
+    return {info: takeText(need(api.details()))};
+  },
+  async verify({file}) {
+    await load(file);
+    return {checks: takeText(checked(api.verify()))};
+  },
+  async attachment({file, index}) {
+    await load(file);
+    return {buffer: take(checked(api.attachment(index)))};
+  },
+  async auxiliary({file, index, align}) {
+    await load(file);
+    return {buffer: take(checked(api.auxiliary(index, align)))};
+  },
+  async inspectOpen({file, index}) {
+    if (file) await load(file);
+    return {info: takeText(need(api.inspect_open(index)))};
+  },
+  inspectRender({request, draft}) {
+    const start = performance.now();
+    const info = JSON.parse(takeText(need(api.inspect_render(putText(request), draft))));
+    if (info.error) throw new Error(info.error);
+    const buffer = take(need(api.inspect_pixels(draft)));
+    const alpha = info.hasAlpha ? take(need(api.inspect_alpha())) : null;
+    return {...info, buffer, alpha, draft, time: performance.now() - start};
+  },
+  inspectProbe({x, y, stage, lens, sample}) {
+    return {info: takeText(need(api.inspect_probe(x, y, stage, lens, sample)))};
+  },
+  inspectWhite({x, y, single}) {
+    return {info: takeText(need(api.inspect_white(x, y, single)))};
+  },
+  inspectSave({raw}) {
+    return {buffer: take(need(api.inspect_save(raw)))};
+  },
+  inspectClose() {
+    api.inspect_close();
+    return {};
   },
 };
 
@@ -102,7 +168,7 @@ onmessage = ({data}) => {
   queue = queue.then(async () => {
     try {
       const reply = await actions[data.kind](data);
-      const buffers = [reply.buffer, reply.histogram, ...(reply.parts ?? []).map(p => p.buffer)];
+      const buffers = [reply.buffer, reply.histogram, reply.alpha, ...(reply.parts ?? []).map(p => p.buffer)];
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
       postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});

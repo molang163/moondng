@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {hash} from "node:crypto";
 import {readFileSync as read} from "node:fs";
 import {parseArgs} from "node:util";
-import {createEngine} from "../web/engine.mjs";
+import {createEngine} from "../studio/inspect/engine.mjs";
 
 const {values, positionals} = parseArgs({
   options: {algorithm: {type: "string", default: "bilinear"}, runs: {type: "string", default: "5"}},
@@ -16,7 +16,7 @@ if (positionals.length !== 1 || !Number.isSafeInteger(runs) || runs < 1 || algor
   throw new Error("usage: node tools/benchmark_edits.mjs INPUT.dng [--algorithm bilinear|malvar|ahd] [--runs N]");
 }
 const dng = read(positionals[0]);
-const binary = read(new URL("../_build/wasm-gc/release/build/web/web.wasm", import.meta.url));
+const binary = read(new URL("../_build/wasm-gc/release/build/studio/inspect/inspect.wasm", import.meta.url));
 const {instance} = await WebAssembly.instantiate(binary);
 const engine = createEngine(instance.exports);
 const meta = engine.load(dng);

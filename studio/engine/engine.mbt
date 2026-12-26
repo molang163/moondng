@@ -10,8 +10,11 @@
 priv struct State {
   /// Bytes of a file that is still arriving.
   mut file : FixedArray[Byte]
-  /// Decoded file, with pixels in the source worker only.
+  /// Decoded file, with pixels in the first worker and any replicas.
   mut raw : @dng.RawImage?
+  mut blocks : Array[ArrayView[@dng.RawBlock]]
+  mut incoming : FixedArray[UInt16]
+  mut detail : FixedArray[Float]
   mut color : (Double?, Double, @edit.Photo)?
   /// The whole photograph at a reduced size, then the visible part in full
   /// size if the view needs it.
@@ -24,13 +27,16 @@ priv struct State {
   /// Flat parts of the photograph and the noise measured there.
   mut parts : Array[(Int32, Int32)]
   mut noise : @edit.NoiseSample?
-  mut export_plan : (@edit.JpegWriter, @edit.Edits)?
+  mut export_plan : (Output, @edit.Edits)?
 }
 
 ///|
 let state : State = {
   file: [],
   raw: None,
+  blocks: [],
+  incoming: [],
+  detail: [],
   color: None,
   scenes: [None, None],
   analysis: None,
@@ -126,6 +132,9 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 #export_name("open")
 pub fn open_file(pixels : Bool) -> Int32 {
   state.raw = None
+  state.blocks = []
+  state.incoming = []
+  state.detail = []
   state.color = None
   state.scenes.fill(None)
   state.analysis = None
@@ -134,13 +143,17 @@ pub fn open_file(pixels : Bool) -> Int32 {
   state.parts = []
   state.noise = None
   state.export_plan = None
-  let data = state.file.unsafe_reinterpret_as_bytes()
-  state.file = []
+  let data = take_file()
   let raw = try {
-    if pixels {
+    let header = @dng.decode_header(data)
+    let meta = header.meta
+    if meta.tile_count.max(meta.strip_count) > 1 {
+      state.blocks = block_batches(header)
+    }
+    if pixels && state.blocks.is_empty() {
       @dng.decode(data)
     } else {
-      @dng.decode_header(data)
+      header
     }
   } catch {
     e => return failure(Show::to_string(e))
@@ -165,6 +178,17 @@ pub fn open_file(pixels : Bool) -> Int32 {
     "temperature": Json::number(shot.temperature),
     "tint": Json::number(shot.tint),
     "planes": Json::number(meta.color_planes.to_double()),
+    "raw_width": Json::number(meta.width.to_double()),
+    "raw_height": Json::number(meta.height.to_double()),
+    "channels": Json::number(meta.samples_per_pixel.to_double()),
+    "bayer": Json::boolean(meta.bayer.is_bayer()),
+    "type": Json::string(
+      match raw.data {
+        U16(_) => "u16"
+        U32(_) => "u32"
+        F32(_) => "f32"
+      },
+    ),
   })
 }
 
@@ -261,6 +285,7 @@ pub fn noise(bytes : Int32) -> Unit {
     FixedArray::makei(bytes / 4, i => load_float(i * 4)),
   )
   state.color = None
+  state.renderers.fill(None)
 }
 
 ///|
@@ -275,7 +300,17 @@ pub fn scene(
   y : Double,
   step : Double,
 ) -> Unit {
-  let data = FixedArray::makei(width * height * 3, i => load_float(i * 4))
+  // Slot one replaces the previous detail. In particular, consecutive
+  // export strips have the same size and their pixels can be overwritten.
+  let size = width * height * 3
+  let data = if slot == 1 && state.detail.length() == size {
+    state.detail
+  } else {
+    FixedArray::make(size, 0.0F)
+  }
+  for i in 0..<size {
+    data[i] = load_float(i * 4)
+  }
   state.scenes[slot] = Some(
     @edit.Scene::new(width, height, data, x~, y~, step~, pyramid=slot == 0),
   )
@@ -284,6 +319,7 @@ pub fn scene(
     state.renderers.fill(None)
   } else {
     // Only the detail depends on it.
+    state.detail = data
     state.renderers[1] = None
   }
 }
@@ -319,6 +355,7 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? {
 fn render(
   request : Json,
   edits : @edit.Edits,
+  once~ : Bool = false,
 ) -> (@edit.Renderer, @edit.Raster)? {
   guard photo(edits) is Some(photo) else { return None }
   let slot = number(request, "slot").to_int()
@@ -356,7 +393,12 @@ fn render(
     }
   }
   renderer.update(photo, analysis)
-  Some((renderer, renderer.render(edits)))
+  let raster = if once {
+    renderer.render_once(edits)
+  } else {
+    renderer.render(edits)
+  }
+  Some((renderer, raster))
 }
 
 ///|
@@ -471,40 +513,4 @@ fn caption(meta : @dng.Metadata) -> @edit.Caption {
     focal_length: c.focal_length.unwrap_or(0.0),
     focal_length_35mm: c.focal_length_35mm.unwrap_or(0),
   }
-}
-
-///|
-/// Start a JPEG file of `width` × `height` pixels. Returns the length of its
-/// header in memory. Every worker receives the same call and then encodes
-/// some of the strips.
-#export_name("jpeg_start")
-pub fn jpeg_start(size : Int32) -> Int32 {
-  let request = read_json(size)
-  let edits = @edit.Edits::parse(field(request, "edits"))
-  let writer = @edit.JpegWriter::new(
-    number(request, "width").to_int(),
-    number(request, "height").to_int(),
-    quality=number(request, "quality").to_int(),
-    subsampled=number(request, "subsampled") != 0.0,
-    strip=number(request, "strip").to_int(),
-  )
-  state.export_plan = Some((writer, edits))
-  let exif = match state.raw {
-    Some(raw) =>
-      caption(raw.meta).exif(
-        number(request, "width").to_int(),
-        number(request, "height").to_int(),
-      )
-    None => b""
-  }
-  write_bytes(writer.header(exif~))
-}
-
-///|
-/// Render and encode strip `index`. The request describes it like `render`.
-#export_name("jpeg_strip")
-pub fn jpeg_strip(size : Int32, index : Int32) -> Int32 {
-  guard state.export_plan is Some((writer, edits)) else { return 0 }
-  guard render(read_json(size), edits) is Some((_, raster)) else { return 0 }
-  write_bytes(writer.encode(raster, index))
 }

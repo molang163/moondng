@@ -1,0 +1,216 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161616">
+<link rel="icon" href="data:,">
+<title>moondng · 本机实测</title>
+<style>
+  body { margin: 0; color: #eee; background: #161616; font: 14px/1.5 system-ui, sans-serif }
+  iframe { display: block; width: 100%; height: 100dvh; border: 0 }
+  output { position: fixed; top: 46%; left: 50%; transform: translateX(-50%); padding: 5px 12px;
+           max-width: 90vw; border-radius: 6px; background: #111e; color: #ffae61; pointer-events: none }
+  section { padding: 1em; max-width: 38em; margin: 0 auto }
+  button { border: 0; border-radius: 6px; padding: 12px 18px; color: #171717; background: #ff9b3d }
+</style>
+<output>准备暗房…</output>
+<section hidden><h2>本机实测</h2><div></div><button onclick="location.reload()">重新测量</button></section>
+<script>
+"use strict";
+const statusLine = document.querySelector("output");
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const now = () => performance.now();
+const round = n => Math.round(n * 10) / 10;
+
+async function waitUntil(test, what, ms = 30000) {
+  const limit = now() + ms;
+  while (!test()) {
+    if (now() > limit) throw Error(what + "超时");
+    await tick();
+  }
+}
+
+async function measure(frame, report, show) {
+  const w = frame.contentWindow, d = w.document;
+  const find = selector => d.querySelector(selector);
+  const note = () => find("#load-error:not([hidden]) #load-message, #notice:not([hidden])")?.textContent;
+  await waitUntil(() => {
+    if (note()) throw Error(note());
+    return find("html.started");
+  }, "引擎启动");
+  const meta = report.viewport = {
+    width: w.innerWidth, height: w.innerHeight, dpr: w.devicePixelRatio,
+    touch: w.matchMedia("(pointer: coarse)").matches, cores: navigator.hardwareConcurrency,
+  };
+  report.userAgent = navigator.userAgent;
+  const bytes = await fetch("input/" + report.index);
+  if (!bytes.ok) throw Error("无法读取样片");
+  const blob = await bytes.blob();
+  report.inputBytes = blob.size;
+  // Use a fresh file identity. Existing local edits must not affect a run.
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([blob], "measure-" + report.index + ".dng", {type: blob.type}));
+  const input = find("#file");
+  input.files = dt.files;
+  const draws = {base: [], detail: []};
+  const proto = w.CanvasRenderingContext2D.prototype, put = proto.putImageData;
+  proto.putImageData = function(data, x, y) {
+    const result = put.apply(this, arguments);
+    // Workers paint multiple rectangles, exactly one starts at the origin.
+    if (x === 0 && y === 0) draws[this.canvas.id]?.push(now());
+    return result;
+  };
+
+  show("解码原片");
+  const start = now();
+  input.dispatchEvent(new w.Event("change", {bubbles: true}));
+  await waitUntil(() => {
+    if (note() && !find("html.waiting")) throw Error(note());
+    return draws.base.length && find("html.open:not(.waiting) #export:enabled") && !find("#base").hidden;
+  }, "首图", 120000);
+  report.openMs = round(draws.base[0] - start);
+  report.preview = [find("#base").width, find("#base").height];
+  const track = find('#adjust [role="slider"][aria-label="曝光"], #adjust [role="slider"][aria-label="Exposure"]');
+  if (!track) throw Error("没有找到曝光滑杆");
+  const inView = el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= meta.width && r.top >= 0 && r.bottom <= meta.height;
+  };
+  report.firstScreen = {
+    exposure: inView(track),
+    toolbar: [...d.querySelectorAll("header button")].filter(b => b.offsetWidth).every(inView),
+    stageHeight: round(find("#stage").getBoundingClientRect().height),
+  };
+  async function drag(id, from) {
+    const canvas = find("#" + id);
+    const {width, height} = canvas;
+    const rect = track.getBoundingClientRect();
+    const value = () => Number(track.getAttribute("aria-valuenow"));
+    const send = (type, pos) => track.dispatchEvent(new w.PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 8, pointerType: "touch", isPrimary: true,
+      clientX: rect.x + rect.width * pos, clientY: rect.y + rect.height / 2,
+      button: 0, buttons: type === "pointerup" ? 0 : 1,
+    }));
+    const times = draws[id];
+    times.length = 0;
+    let changes = 0, last = value();
+    send("pointerdown", from);
+    const t0 = now();
+    // Send one pointer move per animation frame, including direction changes.
+    const steps = 90;
+    let pos;
+    for (let k = 0; k < steps; k++) {
+      await tick();
+      pos = k < 25 ? .56 + k * .006 : k < 65 ? .704 - (k - 24) * .01 : .304 + (k - 64) * .01;
+      send("pointermove", pos);
+      if (last !== value()) changes++;
+      last = value();
+    }
+    await tick();
+    const end = now(), frames = times.length;
+    send("pointerup", pos);
+    if (changes < steps * .8 || !frames) throw Error("曝光或预览没有跟随拖动");
+    // One last draft may arrive after pointerup. Wait for the full canvas.
+    await waitUntil(() => times.length > frames && canvas.width === width && canvas.height === height,
+                    "松开滑杆后的成片");
+    return {steps, changes, frames, elapsedMs: round(end - t0), fps: round(frames * 1000 / (end - t0)),
+            restoreMs: round(times.at(-1) - end)};
+  }
+
+  show("拖动曝光 · 适应窗口");
+  report.fit = await drag("base", .5);
+  show("拖动曝光 · 1:1");
+  find("#full").click();
+  await waitUntil(() => !find("#detail").hidden && draws.detail.length, "1:1 预览");
+  report.detail = await drag("detail", .554);
+  find("#fit").click();
+  await delay(250);
+
+  // Capture the finished download in memory, without filling the phone's
+  // Downloads directory or measuring a second JPEG decode.
+  show("全尺寸 JPEG");
+  find("#export").click();
+  const save = find("#saver .primary");
+  if (!save || save.disabled) throw Error("无法开始导出");
+  const original = w.HTMLAnchorElement.prototype.click, create = w.URL.createObjectURL;
+  let finished, download, url, jpeg;
+  w.URL.createObjectURL = function(blob) {
+    const result = create.call(this, blob);
+    if (blob.type === "image/jpeg") { url = result; jpeg = blob; }
+    return result;
+  };
+  w.HTMLAnchorElement.prototype.click = function() {
+    if (!this.download) return original.call(this);
+    finished = now();
+    download = this.href;
+  };
+  const began = now();
+  save.click();
+  await waitUntil(() => {
+    if (!download && !find("#saver").open && note()) throw Error(note());
+    return download;
+  }, "全尺寸导出", 180000);
+  report.exportMs = round(finished - began);
+  if (url !== download || !jpeg) throw Error("未生成 JPEG 下载");
+  const ends = await Promise.all([jpeg.slice(0, 2), jpeg.slice(-2)].map(async b =>
+    new DataView(await b.arrayBuffer()).getUint16(0)));
+  if (jpeg.type !== "image/jpeg" || ends[0] !== 0xffd8 || ends[1] !== 0xffd9) throw Error("JPEG 数据不完整");
+  report.jpegBytes = jpeg.size;
+}
+
+async function run(index, count) {
+  const report = {index}, frame = document.createElement("iframe");
+  const awake = await navigator.wakeLock?.request("screen").catch(() => null);
+  report.wakeLock = !!awake;
+  report.interrupted = document.hidden;
+  const visibility = () => { if (document.hidden) report.interrupted = true };
+  document.addEventListener("visibilitychange", visibility);
+  const show = stage => { statusLine.textContent = (index + 1) + " / " + count + "　" + stage };
+  show("载入测试页");
+  const memory = report.memory = {};
+  // These APIs do not report OS renderer RSS. Keep the JS heap and optional
+  // cross-origin-isolated page estimate separate, with explicit byte units.
+  const heap = setInterval(() => {
+    const n = performance.memory?.usedJSHeapSize;
+    if (n) memory.maxSampledJsHeapBytes = Math.max(memory.maxSampledJsHeapBytes || 0, n);
+  }, 100);
+  try {
+    frame.src = "studio";
+    const loaded = new Promise(resolve => { frame.onload = resolve });
+    document.body.append(frame);
+    await loaded;
+    await measure(frame, report, show);
+    if (crossOriginIsolated && performance.measureUserAgentSpecificMemory) {
+      show("采样页面内存");
+      const snapshot = await Promise.race([performance.measureUserAgentSpecificMemory().catch(() => null), delay(5000)]);
+      if (snapshot) memory.pageBytesAfterExport = snapshot.bytes;
+    }
+  } catch (e) {
+    report.error = String(e?.message ?? e);
+  } finally {
+    clearInterval(heap);
+    frame.remove();
+    document.removeEventListener("visibilitychange", visibility);
+    await awake?.release();
+  }
+  if (report.interrupted) report.error = "测量时切到了后台，请保持页面在前台重试";
+  const reply = await fetch("result", {method: "POST", headers: {"Content-Type": "application/json"},
+                                       body: JSON.stringify(report)});
+  if (!reply.ok) throw Error("回传结果失败");
+  const line = document.createElement("p");
+  line.textContent = "#" + (index + 1) + "　" + (report.error ||
+    "首图 " + report.openMs + " ms，适应 " + report.fit.fps + " fps，1:1 " + report.detail.fps +
+    " fps，导出 " + report.exportMs + " ms");
+  document.querySelector("section div").append(line);
+}
+
+(async () => {
+  const count = await (await fetch("count")).json();
+  for (let i = 0; i < count; i++) await run(i, count);
+  statusLine.hidden = true;
+  document.querySelector("section").hidden = false;
+})().catch(e => { statusLine.textContent = e.message });
+</script>
+</html>

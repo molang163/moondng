@@ -2,6 +2,7 @@
 """Exercise the local HTML with Playwright and compare downloads with the native CLI."""
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -12,9 +13,11 @@ import imagecodecs
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from build_demo import BUILD, ROOT
 from test_cli import fixture
 from verify_raw import read_samples, sample_file
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def display_samples(element):
@@ -67,9 +70,75 @@ def compare_display(path, preview, viewer, linear):
     return error
 
 
+def detail(page, name):
+    return page.locator("#details dt").filter(has_text=re.compile(f"^{re.escape(name)}$")).locator("xpath=following-sibling::dd[1]")
+
+
+def version(page, number, notices=0):
+    expect(detail(page, "DNG")).to_have_text(number)
+    header = page.locator("#details h3").filter(has_text="兼容性")
+    expect(header).to_have_text("兼容性" + (f" · {notices} 项提示" if notices else ""))
+
+
+def details(page):
+    expect(page.locator("#export")).to_be_enabled(timeout=60000)
+    page.locator("html.open:not(.waiting) #base:visible").wait_for()
+    if not page.locator("#details").is_visible():
+        page.locator("#tabs button").nth(3).click()
+    expect(page.locator("#inspect")).to_be_visible(timeout=30000)
+
+
+def inspect_photo(page):
+    details(page)
+    page.locator("#inspect").click()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
+    expect(page.locator("#raw-photo")).to_be_visible()
+    expect(page.locator("#raw-status")).to_be_hidden()
+
+
+def open_photo(page, source, *, drop=False):
+    if drop:
+        area = "#raw-viewport" if page.locator("#inspector").is_visible() else "#stage"
+        page.locator(area).drop({"files": source})
+    else:
+        page.locator("#file").set_input_files(source)
+    inspect_photo(page)
+
+
+def home(page):
+    if page.locator("#inspector").is_visible():
+        page.locator("#raw-close").click()
+    page.locator("#home").click()
+    expect(page.locator("#welcome")).to_be_visible()
+    expect(page.locator("#export")).to_be_disabled()
+
+
+def check_color_panel(page, *, monochrome):
+    page.locator("#raw-close").click()
+    page.locator("#tabs button").first.click()
+    adjust = page.locator("#adjust")
+    expect(adjust.get_by_role("slider", name="曝光", exact=True)).to_be_visible()
+    colors = [adjust.locator("#section-" + key) for key in ("white", "mixer", "grade")]
+    colors += [adjust.get_by_text(name, exact=True) for name in ("胶片", "金色时刻", "冷夜")]
+    for element in colors:
+        if monochrome:
+            expect(element).to_be_hidden()
+        else:
+            expect(element).to_be_visible()
+
+
+def failed_load(page, error):
+    expect(page.locator("#load-error")).to_be_visible(timeout=30000)
+    expect(page.locator("#load-error")).to_contain_text(error)
+    expect(page.locator("#inspector")).to_be_hidden()
+    expect(page.locator("#base")).to_be_hidden()
+    expect(page.locator("#export")).to_be_disabled()
+    expect(page.locator("#inspect")).to_be_hidden()
+
+
 def touch_zoom(page):
     """Pinch off center with the gray picker armed, then pan and fit again."""
-    photo = page.locator("#photo")
+    photo = page.locator("#raw-photo")
     start = photo.bounding_box()
     cx, cy = start["x"] + start["width"] * .43, start["y"] + start["height"] * .5
     session = page.context.new_cdp_session(page)
@@ -79,7 +148,7 @@ def touch_zoom(page):
             {"x": x, "y": cy, "id": i + 1} for i, x in enumerate(xs)]})
 
     page.keyboard.press("w")
-    expect(page.locator("#pickGuide")).to_be_visible()
+    expect(page.locator("#raw-pickGuide")).to_be_visible()
     send("touchStart", cx - 45, cx + 45)
     send("touchMove", cx - 90, cx + 90)
     send("touchEnd")
@@ -87,7 +156,7 @@ def touch_zoom(page):
     if (abs(enlarged["width"] - 2 * start["width"]) > 2 or
             abs(enlarged["x"] + enlarged["width"] * .43 - cx) > 2):
         raise ValueError(f"pinch lost its focus or scale: {start} -> {enlarged}")
-    expect(page.locator("#pickGuide")).to_be_visible()
+    expect(page.locator("#raw-pickGuide")).to_be_visible()
     page.keyboard.press("Escape")
     send("touchStart", cx)
     send("touchMove", cx + 40)
@@ -100,7 +169,7 @@ def touch_zoom(page):
     session.detach()
     if abs(photo.bounding_box()["width"] - start["width"]) > 2:
         raise ValueError("pinch did not return to fit")
-    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator("#raw-undo")).to_be_disabled()
 
 
 def check_warnings(page, folder):
@@ -110,16 +179,16 @@ def check_warnings(page, folder):
     # become 0, 1, 254 and 255 in the 8-bit sensor view.
     bands = np.repeat(np.array([65535, 64955, 20, 0], dtype="<u2"), 32 * 128)
     path.write_bytes(fixture(width=128, height=128, samples=bands.tobytes()))
-    page.locator("#file").set_input_files(path)
-    expect(page.locator("#png")).to_be_enabled()
+    open_photo(page, path)
+    expect(page.locator("#raw-png")).to_be_enabled()
     page.keyboard.press("1")
-    page.locator("#tone").select_option("1")
-    expect(page.locator("#png")).to_be_enabled()
-    expect(page.locator("#lights")).to_have_text("纯白 25.0%")
-    expect(page.locator("#shadows")).to_have_text("纯黑 25.0%")
+    page.locator("#raw-tone").select_option("1")
+    expect(page.locator("#raw-png")).to_be_enabled()
+    expect(page.locator("#raw-lights")).to_have_text("纯白 25.0%")
+    expect(page.locator("#raw-shadows")).to_have_text("纯黑 25.0%")
 
     def check(left, right):
-        photo = page.locator("#photo")
+        photo = page.locator("#raw-photo")
         image = imagecodecs.png_decode(photo.screenshot())
         actual = image[64, 16::32, :3].astype(int)
         expected = [left, [1] * 3, [254] * 3, right]
@@ -129,9 +198,9 @@ def check_warnings(page, folder):
     black, white = [0] * 3, [255] * 3
     blue, red = [26, 166, 255], [255, 33, 69]
     check(black, white)
-    page.locator("#shadows").click()
+    page.locator("#raw-shadows").click()
     check(blue, white)
-    page.locator("#lights").click()
+    page.locator("#raw-lights").click()
     check(blue, red)
     page.keyboard.press("j")
     check(black, white)
@@ -147,7 +216,7 @@ def check_layers(page, cli, folder, source):
     from verify_auxiliary import auxiliary_pages, write_auxiliary
 
     def control(name):
-        return page.locator("#" + name)
+        return page.locator("#raw-" + name)
 
     def ready():
         expect(control("png")).to_be_enabled(timeout=60000)
@@ -161,36 +230,32 @@ def check_layers(page, cli, folder, source):
             op = [cli, "extract", image, str(index), dest]
         subprocess.run([*op, *args], check=True)
         with page.expect_download(timeout=60000) as save:
-            control(kind).click()
+            control("samples" if kind == "raw" else kind).click()
         download = save.value
         suffix = "-mask-1" if index is None else f"-layer-{index}"
-        if download.suggested_filename != image.stem + suffix + "." + kind:
+        stem = Path(page.locator("#details h2").text_content()).stem
+        if download.suggested_filename != stem + suffix + "." + kind:
             raise ValueError(f"unexpected layer filename {download.suggested_filename}")
         if download.path().read_bytes() != dest.read_bytes():
             raise ValueError(f"browser {kind} differs from native {op} {args}")
         dest.unlink()
 
-    control("infoTab").click()
-    expect(control("compatSummary")).to_contain_text("2 项提示")
-    control("compatibility").locator("summary").click()
-    expect(control("compatIssues")).to_contain_text("ProfileGainTableMap")
-    expect(control("compatIssues")).to_contain_text("semantic mask")
-    expect(control("minimumReader")).to_have_text("1.0.0.0")
-    control("editTab").click()
-    expect(control("maskRow")).to_be_visible()
+    version(page, "1.4.0.0", 2)
+    expect(page.locator("#details")).to_contain_text("ProfileGainTableMap")
+    expect(page.locator("#details")).to_contain_text("semantic mask")
+    expect(detail(page, "实际最低版本")).to_have_text("1.0.0.0")
+    expect(control("mask")).to_be_visible()
     control("mask").select_option("1")
     ready()
     expect(control("picker")).to_be_disabled()
-    expect(control("layerHint")).to_contain_text("透明度")
+    expect(control("tools")).to_contain_text("透明度")
     export("png", source, None, "--mask", "1", "--bits", "16")
     control("layer").select_option("1")
     ready()
     expect(control("size")).to_have_text("1512 × 2016")
-    control("infoTab").click()
-    expect(control("compatIssues")).to_be_visible()
-    expect(control("compatSummary")).to_have_text("DNG 1.4.0.0 · 2 项提示")
-    control("editTab").click()
-    expect(control("ev")).to_be_hidden()
+    expect(page.locator("#details .warning").first).to_be_visible()
+    version(page, "1.4.0.0", 2)
+    expect(control("exposure")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
     control("align").check()
     ready()
@@ -198,10 +263,8 @@ def check_layers(page, cli, folder, source):
     control("photo").hover()
     expect(control("point")).to_contain_text("对齐值")
     export("png", source, 1, "--align")
-    control("infoTab").click()
-    expect(control("layerSource")).to_contain_text("semanticskymatte")
+    expect(control("tools")).to_contain_text("semanticskymatte")
     export("raw", source, 1)
-    control("editTab").click()
     control("layer").select_option("-1")
     ready()
     expect(control("mask")).to_have_value("1")
@@ -216,19 +279,15 @@ def check_layers(page, cli, folder, source):
     # The broken semantic plane is not needed by the main profile.
     with tifffile.TiffFile(path, mode="r+") as tif:
         auxiliary_pages(tif, images)["person_b"].tags[262].overwrite(4)
-    control("file").set_input_files(path)
-    ready()
+    open_photo(page, path)
     expect(control("mask")).to_have_value("-1")
     expect(control("bits")).to_have_value("8")
     page.set_viewport_size({"width": 320, "height": 568})
-    control("infoTab").click()
-    expect(control("compatSummary")).to_have_text("DNG 1.7.1.0 · 1 项提示")
-    control("compatibility").locator("summary").click()
-    expect(control("compatIssues")).to_contain_text("附图的颜色类型与用途不符")
-    expect(control("compatIssues")).to_contain_text("52527 in image 8")
-    if control("info").evaluate("e => e.scrollWidth > e.clientWidth"):
+    version(page, "1.7.1.0", 1)
+    expect(page.locator("#details")).to_contain_text("附图的颜色类型与用途不符")
+    expect(page.locator("#details")).to_contain_text("52527 in image 8")
+    if page.locator("#details").evaluate("e => e.scrollWidth > e.clientWidth"):
         raise ValueError("auxiliary diagnostics overflow at 320px")
-    control("editTab").click()
     for i in [0, 1, 2, 6]:
         control("layer").select_option(str(i))
         ready()
@@ -237,26 +296,25 @@ def check_layers(page, cli, folder, source):
             ready()
             control("background").select_option("2")
             ready()
-            expect(control("layerHint")).to_contain_text("合成")
+            expect(control("tools")).to_contain_text("合成")
         else:
             export("png", path, i)
         control("layer").scroll_into_view_if_needed()
-        if page.locator(".panels").evaluate("node => node.scrollWidth > node.clientWidth"):
+        if page.locator("#inspector").evaluate("node => node.scrollWidth > node.clientWidth"):
             raise ValueError("layer selection overflows the mobile panel")
     control("photo").hover()
     expect(control("point")).to_contain_text(" m")
     control("layer").select_option("8")
     expect(control("status")).to_contain_text("无法读取")
     expect(control("png")).to_be_disabled()
-    expect(control("raw")).to_be_disabled()
+    expect(control("samples")).to_be_hidden()
     expect(control("photo")).to_be_hidden()
     control("layer").select_option("-1")
     ready()
     expect(control("mask")).to_have_value("-1")
-    expect(control("ev")).to_be_visible()
+    expect(control("exposure")).to_be_visible()
     page.set_viewport_size({"width": 1366, "height": 836})
     print("Sky PNG16, aligned sky, layer samples, preview, enhanced, depth, per-layer history and recovery matched")
-
 
 
 def check_file_tools(page, source, folder):
@@ -264,25 +322,33 @@ def check_file_tools(page, source, folder):
     import tifffile
     from verify_digests import PARTS, damage, write_packet_file
 
-    def control(name):
-        return page.locator("#" + name)
+    panel = page.locator("#details")
+    verify_button = panel.get_by_role("button", name="校验原片")
+    result = verify_button.locator("xpath=following-sibling::p[1]")
 
     def open_info(path):
-        control("file").set_input_files(path)
-        expect(control("png")).to_be_enabled(timeout=45000)
-        control("infoTab").click()
+        page.locator("#file").set_input_files(path)
+        details(page)
 
     def verify(expected):
-        control("verify").click()
-        expect(control("checkResult")).to_have_text(expected, timeout=45000)
-        expect(control("png")).to_be_enabled()
+        verify_button.click()
+        expect(result).to_have_text(expected, timeout=45000)
+        expect(page.locator("#export")).to_be_enabled()
 
-    def download(kind):
+    def download(name):
+        if name == "PNG":
+            inspect_photo(page)
+            button = page.locator("#raw-png")
+        else:
+            button = panel.get_by_role("button", name="下载 " + name)
         with page.expect_download(timeout=45000) as event:
-            control(kind).click()
+            button.click()
+        if name == "PNG":
+            page.locator("#raw-close").click()
         return event.value.suggested_filename, event.value.path().read_bytes()
 
-    page.goto((BUILD / "moondng.html").as_uri())
+
+    page.goto((folder / "moondng.html").as_uri())
     bad = folder / "bad-digest.dng"
     damage(source, bad, 50972)
     # Scanners #3215 and #4272 use UNDEFINED. Accepting the type must not skip verification.
@@ -290,24 +356,24 @@ def check_file_tools(page, source, folder):
         tag = tif.pages[0].tags[50972]
         tag.overwrite(tag.value, dtype=7)
     open_info(bad)
-    control("compatibility").locator("summary").click()
-    expect(control("compatIssues")).to_contain_text("摘要类型不标准，已按 16 字节读取")
-    expect(control("compatIssues")).to_contain_text("RawImageDigest · expected BYTE")
+    expect(page.locator("#details")).to_contain_text("摘要类型不标准，已按 16 字节读取")
+    expect(page.locator("#details")).to_contain_text("RawImageDigest · expected BYTE")
     verify("摘要不符 · 50972")
     open_info(source)
-    expect(control("checkResult")).to_have_text("1 项摘要待校验")
-    expect(control("captureLine")).to_contain_text("ISO 100")
-    expect(control("captureLine")).to_contain_text("1/53 s")
-    expect(control("compatSummary")).to_have_text("DNG 1.3.0.0")
-    control("compatibility").locator("summary").click()
-    expect(control("backwardVersion")).to_have_text("1.1.0.0")
-    expect(control("minimumReader")).to_have_text("1.0.0.0")
-    expect(control("compatIssues")).to_be_empty()
-    before = download("png")
+    expect(verify_button).to_contain_text("1 项摘要")
+    expect(result).to_be_empty()
+    expect(detail(page, "拍摄参数")).to_contain_text("ISO 100")
+    expect(detail(page, "拍摄参数")).to_contain_text("1/53 s")
+    version(page, "1.3.0.0")
+    expect(detail(page, "兼容版本")).to_have_text("1.1.0.0")
+    expect(detail(page, "实际最低版本")).to_have_text("1.0.0.0")
+    expect(panel.locator(".warning")).to_have_count(0)
+    before = download("PNG")
     verify("1 项摘要一致")
     with tifffile.TiffFile(source) as tif:
         xmp = tif.pages[0].tags[700].value
-    if download("attachment") != (source.stem + ".xmp", xmp) or download("png") != before:
+    stem = Path(panel.locator("h2").text_content()).stem
+    if download("XMP") != (stem + ".xmp", xmp) or download("PNG") != before:
         raise ValueError("XMP extraction or unchanged render after verification failed")
 
     viewport = page.viewport_size
@@ -318,34 +384,32 @@ def check_file_tools(page, source, folder):
     damage(archive, broken, 50828)
     open_info(broken)
     verify("摘要不符 · 50973")
-    control("packet").select_option("1")
-    control("attachment").click()
-    expect(control("status")).to_contain_text("导出失败")
+    panel.get_by_role("button", name="下载 内嵌原件").click()
+    expect(panel.locator(".file-action + .warning")).to_be_visible()
     open_info(archive)
-    expect(control("captureLine")).to_contain_text("102400")
-    expect(control("captureDetails")).to_contain_text("Burst")
-    if control("info").evaluate("e => e.scrollWidth > e.clientWidth"):
+    expect(detail(page, "拍摄参数")).to_contain_text("102400")
+    expect(detail(page, "拍摄序列")).to_contain_text("Burst")
+    if page.locator("#details").evaluate("e => e.scrollWidth > e.clientWidth"):
         raise ValueError("metadata overflows the narrow panel")
-    control("editTab").click()
-    control("layer").select_option("0")
-    expect(control("png")).to_be_enabled(timeout=45000)
-    control("infoTab").click()
+    inspect_photo(page)
+    page.locator("#raw-layer").select_option("0")
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=45000)
+    page.locator("#raw-close").click()
     verify("3 项摘要一致")
-    control("packet").select_option("1")
-    if download("attachment") != ("packed-original.raw", PARTS["raw"]):
+    if download("内嵌原件") != ("packed-original.raw", PARTS["raw"]):
         raise ValueError("attachment name or embedded original differs on a preview")
-    control("home").click()
+    home(page)
     plain = folder / "plain.dng"
     plain.write_bytes(fixture())
     open_info(plain)
-    expect(control("verify")).to_be_hidden()
-    expect(control("attachmentRow")).to_be_hidden()
-    expect(control("captureLine")).to_be_hidden()
-    expect(control("checkResult")).to_contain_text("未写入")
-    expect(control("minimumReader")).to_be_hidden()
-    control("compatibility").locator("summary").click()
-    expect(control("compatIssues")).to_contain_text("UniqueCameraModel")
-    expect(control("backwardVersion")).to_have_text("1.4.0.0（默认）")
+    expect(verify_button).to_be_hidden()
+    expect(panel.get_by_role("button", name="下载 ")).to_have_count(0)
+    expect(detail(page, "拍摄参数")).to_be_hidden()
+    expect(panel).to_contain_text("未写入")
+    version(page, "1.4.0.0", 1)
+    expect(detail(page, "实际最低版本")).to_have_text("1.0.0.0")
+    expect(page.locator("#details")).to_contain_text("UniqueCameraModel")
+    expect(detail(page, "兼容版本")).to_have_text("1.4.0.0（默认）")
     declared = folder / "early-reader.dng"
     declared.write_bytes(fixture(camera=True, bits=32, compression=8, samples=zlib.compress(bytes(48)),
                                  backward=(1, 1, 0, 0)))
@@ -356,32 +420,30 @@ def check_file_tools(page, source, folder):
             tag = tif.pages[0].tags[number]
             tag.overwrite(bytes(tag.value) + b"\x00")
     open_info(padded)
-    expect(control("compatSummary")).to_have_text("DNG 1.4.0.0 · 3 项提示")
-    control("compatibility").locator("summary").click()
+    version(page, "1.4.0.0", 3)
     for notice in ("DNGVersion · extra version", "DNGBackwardVersion · extra version",
                    "版本号含多余字节", "声明的最低版本偏低"):
-        expect(control("compatIssues")).to_contain_text(notice)
+        expect(page.locator("#details")).to_contain_text(notice)
     open_info(declared)
-    expect(control("compatSummary")).to_have_text("DNG 1.4.0.0 · 1 项提示")
-    control("compatibility").locator("summary").click()
-    expect(control("minimumReader")).to_have_text("1.4.0.0")
-    expect(control("requirements")).to_contain_text("Deflate")
-    expect(control("compatIssues")).to_contain_text("DNGBackwardVersion")
-    expect(control("compatIssues")).not_to_contain_text("UniqueCameraModel")
-    if control("info").evaluate("e => e.scrollWidth > e.clientWidth"):
+    version(page, "1.4.0.0", 1)
+    expect(detail(page, "实际最低版本")).to_have_text("1.4.0.0")
+    expect(detail(page, "Deflate")).to_be_visible()
+    expect(page.locator("#details")).to_contain_text("DNGBackwardVersion")
+    expect(page.locator("#details")).not_to_contain_text("UniqueCameraModel")
+    if page.locator("#details").evaluate("e => e.scrollWidth > e.clientWidth"):
         raise ValueError("compatibility diagnostics overflow at 320px")
     open_info(source)
-    expect(control("compatSummary")).to_have_text("DNG 1.3.0.0")
-    expect(control("compatIssues")).to_be_empty()
-    expect(control("requirements")).to_be_empty()
-    control("home").click()
+    version(page, "1.3.0.0")
+    expect(panel.locator(".warning")).to_have_count(0)
+    expect(detail(page, "Deflate")).to_be_hidden()
+    home(page)
     page.set_viewport_size(viewport)
     print("Compatibility, Exif, XMP, damaged digest, archive recovery, layer selection and metadata reset passed")
 
 
 def exercise(page, cli, files, folder, *, full=True):
     def control(name):
-        return page.locator("#" + name)
+        return page.locator("#raw-" + name)
 
     def ready():
         expect(control("png")).to_be_enabled(timeout=45000)
@@ -393,7 +455,7 @@ def exercise(page, cli, files, folder, *, full=True):
         command = "raw" if kind == "raw" else "develop"
         subprocess.run([cli, command, source, expected, *options], check=True)
         with page.expect_download(timeout=45000) as save:
-            control(kind).click()
+            control("samples" if kind == "raw" else kind).click()
         actual = save.value.path()
         if actual.read_bytes() != expected.read_bytes():
             raise ValueError(f"browser {kind} does not match native {options}")
@@ -436,33 +498,36 @@ def exercise(page, cli, files, folder, *, full=True):
     if not full:
         # No Chromium-only touch emulation. WebKit cannot read a File
         # transferred directly from file:// to a Blob worker.
-        page.goto((BUILD / "moondng.html").as_uri())
+        page.goto((folder / "moondng.html").as_uri())
         for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
-            control("file").set_input_files(files[key])
-            ready()
+            open_photo(page, files[key])
             expect(control("size")).to_have_text(size)
-            expect(page.locator(".stages")).to_have_css("opacity", "1")
+            expect(control("stage")).to_be_enabled()
             control("compare").click()
-            control("ev").fill("0.5")
-            control("ev").dispatch_event("change")
+            control("exposure").fill("0.5")
+            control("exposure").dispatch_event("change")
             ready()
             export("png", files[key], "--exposure", "0.5")
         # Reopen after comparison so the mask export starts at the original exposure.
         page.reload()
-        control("file").set_input_files(files["4264"])
-        ready()
+        open_photo(page, files["4264"])
         control("bits").select_option("16")
         ready()
         check_layers(page, cli, folder, files["4264"])
         return
 
-    page.goto((BUILD / "moondng-example.html").as_uri())
-    control("about").click()
-    expect(control("licenses")).to_be_visible()
-    control("licenses").get_by_role("button").click()
-    expect(control("licenses")).to_be_hidden()
-    control("try").click()
-    ready()
+    page.goto((folder / "moondng-example.html").as_uri())
+    page.locator("#shortcuts").click()
+    page.locator("#licenses-title").click()
+    expect(page.locator("#guide pre")).to_be_visible()
+    page.locator("#guide-close").click()
+    expect(page.locator("#guide")).to_be_hidden()
+    page.locator("#samples .sample").click()
+    inspect_photo(page)
+    expect(control("size")).to_have_text("1920 × 1080")
+    export("png", files["7280"])
+    home(page)
+    open_photo(page, files["5098"])
     expect(control("size")).to_have_text("2816 × 2112")
     control("photo").hover()
     expect(control("point")).to_contain_text(" · 原值 ")
@@ -482,14 +547,12 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("zoom")).to_have_text("适应窗口")
     page.keyboard.press("z")
     expect(control("scale")).not_to_have_text("100%")
-    control("infoTab").click()
     export("raw", files["5098"])
-    control("editTab").click()
     export("png", files["5098"])
 
     # A release at the starting value may not dispatch change in Chromium.
-    control("ev").scroll_into_view_if_needed()
-    box = control("ev").bounding_box()
+    control("exposure").scroll_into_view_if_needed()
+    box = control("exposure").bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
@@ -502,7 +565,7 @@ def exercise(page, cli, files, folder, *, full=True):
     page.mouse.move(x, y, steps=5)
     page.mouse.up()
     ready()
-    expect(control("ev")).to_have_value("0")
+    expect(control("exposure")).to_have_value("0")
     expect(control("draft")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
     page.mouse.move(x, y)
@@ -510,18 +573,18 @@ def exercise(page, cli, files, folder, *, full=True):
     page.mouse.move(x + 50, y, steps=10)
     page.mouse.up()
     ready()
-    expect(control("ev")).not_to_have_value("0")
+    expect(control("exposure")).not_to_have_value("0")
     # A reset must not put the first click's position in undo history.
-    dragged = control("ev").input_value()
+    dragged = control("exposure").input_value()
     page.mouse.dblclick(box["x"] + box["width"] * .82, y)
     ready()
-    expect(control("ev")).to_have_value("0")
+    expect(control("exposure")).to_have_value("0")
     page.keyboard.press("Control+z")
     ready()
-    expect(control("ev")).to_have_value(dragged)
+    expect(control("exposure")).to_have_value(dragged)
     control("undo").click()
     ready()
-    expect(control("ev")).to_have_value("0")
+    expect(control("exposure")).to_have_value("0")
     expect(control("undo")).to_be_disabled()
     expect(control("redo")).to_be_enabled()
 
@@ -533,13 +596,13 @@ def exercise(page, cli, files, folder, *, full=True):
     control("compare").click()
     reference = display_samples(control("reference"))
     expect(control("aLabel")).to_contain_text("双线性")
-    page.get_by_text("Malvar", exact=True).click()
-    for name, value in [("ev", "-0.5"), ("brightness", "0.25"), ("saturation", "1.2"),
+    control("algorithm").select_option("1")
+    for name, value in [("exposure", "-0.5"), ("brightness", "0.25"), ("saturation", "1.2"),
                         ("temperature", "4500"), ("tint", "17")]:
         control(name).fill(value)
     control("bits").select_option("16")
     ready()
-    expect(control("white")).to_have_value("manual")
+    expect(control("temperature-value")).not_to_have_text("拍摄时")
     expect(control("bLabel")).to_contain_text("Malvar")
     if reference != display_samples(control("reference")) or reference == display_samples(control("photo")):
         raise ValueError("A did not stay pinned while B changed")
@@ -559,10 +622,10 @@ def exercise(page, cli, files, folder, *, full=True):
     control("orientation").select_option("6")
     expect(control("reference")).to_be_hidden()
     # Burst changes while a full render is still in flight.
-    for label in ("Bayer 灰度", "去马赛克", "白平衡"):
-        page.locator(".stages").get_by_text(label, exact=True).click()
+    for stage in ("0", "1", "2"):
+        control("stage").select_option(stage)
     for ev in ("-1.0", "1.5", "0.5"):
-        control("ev").fill(ev)
+        control("exposure").fill(ev)
     control("tone").select_option("1")
     ready()
     expect(control("size")).to_have_text("2112 × 2816")
@@ -571,53 +634,56 @@ def exercise(page, cli, files, folder, *, full=True):
            "--saturation", "1.2", "--orientation", "6", "--bits", "16")
     control("reset").click()
     ready()
-    expect(control("ev")).to_have_value("0")
+    expect(control("exposure")).to_have_value("0")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.keyboard.press("Control+z")
     ready()
-    expect(control("ev")).to_have_value("0.5")
+    expect(control("exposure")).to_have_value("0.5")
     expect(control("bits")).to_have_value("16")
     expect(control("size")).to_have_text("2112 × 2816")
     page.keyboard.press("Control+Shift+z")
     ready()
-    expect(control("ev")).to_have_value("0")
+    expect(control("exposure")).to_have_value("0")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.set_viewport_size({"width": 390, "height": 844})
-    control("viewport").drop({"files": files["2649"]})
-    ready()
+    open_photo(page, files["2649"], drop=True)
     expect(control("undo")).to_be_disabled()
     expect(control("redo")).to_be_disabled()
     expect(control("size")).to_have_text("1904 × 1064")
     touch_zoom(page)
-    control("infoTab").click()
-    expect(control("codec")).to_contain_text("SOF3")
-    expect(control("storage")).to_contain_text("32 块")
+    expect(detail(page, "压缩")).to_contain_text("SOF3")
+    expect(detail(page, "存储")).to_contain_text("32 块")
     export("raw", files["2649"])
-    control("editTab").click()
-    page.get_by_text("AHD", exact=True).click()
+    control("algorithm").select_option("2")
     ready()
     export("png", files["2649"], "--algorithm", "ahd")
     fit()
+    open_photo(page, files["7317"], drop=True)
+    expect(detail(page, "压缩")).to_have_text("有损 JPEG SOF1 · 12 位 CFA")
+    expect(control("tools")).to_contain_text("0–4095")
+    expect(control("samples")).to_contain_text("导出解码 RAW")
+    control("photo").hover()
+    expect(control("point")).to_contain_text("解码值")
+    export("raw", files["7317"])
+    export("png", files["7317"])
+    invalid = folder / "invalid.dng"
+    invalid.write_bytes(b"invalid header")
     truncated = folder / "short.dng"
     truncated.write_bytes(files["2649"].read_bytes()[:7])
-    for target, path, error in [("viewport", files["7317"], "SOF3"), ("welcome", truncated, "不完整")]:
-        control(target).drop({"files": path})
-        expect(control("status")).to_contain_text(error, timeout=20000)
-        expect(control("photo")).to_be_hidden()
-        for name in ("raw", "png"):
-            expect(control(name)).to_be_disabled()
-    control("welcome").drop({"files": files["3864"]})
-    ready()
+    for target, path, error in [("#raw-viewport", invalid, "无法识别"), ("#welcome", truncated, "不完整")]:
+        page.locator(target).drop({"files": path})
+        failed_load(page, error)
+        home(page)
+    open_photo(page, files["3864"], drop=True)
     control("orientation").select_option("8")
     ready()
     expect(control("size")).to_have_text("2432 × 3248")
     export("png", files["3864"], "--orientation", "8")
     # LG recorded this scene upside down with an unknown orientation.
     # Preserve the stored order and leave a manual override available.
-    control("viewport").drop({"files": files["1110"]})
-    ready()
+    open_photo(page, files["1110"], drop=True)
     expect(control("orientation")).to_have_value("0")
     export("png", files["1110"])
     # A bright edge on this photograph used to turn pink while dragging.
@@ -625,11 +691,11 @@ def exercise(page, cli, files, folder, *, full=True):
     # gamut. The draft should equal the full render averaged in linear light.
     control("tone").select_option("1")
     ready()
-    control("ev").evaluate("s => { s.value = -2; s.dispatchEvent(new Event('input')); }")
+    control("exposure").evaluate("s => { s.value = -2; s.dispatchEvent(new Event('input')); }")
     expect(control("draft")).to_be_visible()
     draft = control("draft").evaluate(
         "c => Array.from(c.getContext('2d').getImageData(467, 338, 1, 1).data).slice(0, 3)")
-    control("ev").dispatch_event("change")
+    control("exposure").dispatch_event("change")
     ready()
     region = control("photo").evaluate(
         "c => Array.from(c.getContext('2d').getImageData(2335, 1690, 5, 5).data)")
@@ -642,25 +708,22 @@ def exercise(page, cli, files, folder, *, full=True):
     print(f"Nexus 5X draft {draft} vs linear-light average {expected.astype(int).tolist()}")
     control("reset").click()
     ready()
-    control("infoTab").click()
-    control("compatibility").locator("summary").click()
-    expect(control("compatIssues")).to_contain_text("unknown value 9")
-    expect(control("compatIssues")).to_contain_text("设置画面方向")
-    control("editTab").click()
+    expect(page.locator("#details")).to_contain_text("unknown value 9")
+    expect(page.locator("#details")).to_contain_text("设置画面方向")
     control("orientation").select_option("3")
     ready()
     export("png", files["1110"], "--orientation", "3")
     page.reload()
-    expect(control("png")).to_be_disabled()
-    page.goto((BUILD / "moondng.html").as_uri())
-    expect(control("try")).to_be_hidden()
-    expect(control("credit")).to_be_hidden()
+    expect(page.locator("#export")).to_be_disabled()
+    expect(page.locator("#inspector")).to_be_hidden()
+    page.goto((folder / "moondng.html").as_uri())
+    expect(page.locator("#samples .sample")).to_have_count(0)
     with page.expect_file_chooser() as chooser:
-        control("choose").click()
+        page.locator("#choose").click()
     chooser.value.set_files(files["7280"])
-    ready()
-    expect(control("hueRow")).to_be_visible()
-    expect(control("lens")).to_be_disabled()
+    inspect_photo(page)
+    expect(control("hueSat")).to_be_visible()
+    expect(control("lens")).to_be_hidden()
     expect(control("look")).to_be_checked()
     expect(control("tone").locator("option:checked")).to_have_text("相机曲线")
     export("png", files["7280"])
@@ -683,24 +746,27 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     expect(control("look")).to_be_checked()
     control("hueSat").uncheck()
-    control("profile").select_option("single")
+    control("single").select_option("1")
     ready()
     export("png", files["7280"], "--hue-sat", "off", "--profile", "single")
     # The Lumia's three embedded calibrations share matrices but have
     # different hue/saturation tables. A draft must not reuse a stale table.
-    control("viewport").drop({"files": files["2916"]})
-    ready()
+    open_photo(page, files["2916"], drop=True)
     expect(control("cameraProfile")).to_have_value("0")
     expect(control("cameraProfile").locator("option")).to_have_text(["Generic", "Flash", "Indoor fluorescent"])
-    expect(control("lookRow")).to_be_hidden()
+    expect(control("look")).to_be_hidden()
+    control("tone").select_option("2")
+    ready()
     expect(control("look")).not_to_be_checked()
-    expect(control("colorimetricReference")).to_have_text("场景")
-    expect(control("profileName")).to_contain_text("Generic")
+    control("reset").click()
+    ready()
+    expect(detail(page, "色度参考")).to_have_text("场景")
+    expect(control("cameraProfile").locator("option:checked")).to_contain_text("Generic")
     control("compare").click()
     control("cameraProfile").select_option("2")
     ready()
     expect(control("bLabel")).to_contain_text("Indoor fluorescent")
-    expect(control("profileName")).to_contain_text("Indoor fluorescent")
+    expect(control("cameraProfile").locator("option:checked")).to_contain_text("Indoor fluorescent")
     expect(control("bLabel")).to_contain_text("高光先裁切")
     expect(control("bLabel")).to_have_attribute("data-short", "B Indoor fluorescent")
     if control("bLabel").evaluate("el => el.scrollWidth > el.clientWidth"):
@@ -719,8 +785,7 @@ def exercise(page, cli, files, folder, *, full=True):
     from verify_profile_math import write_rgb
     hdr = folder / "hdr-look.dng"
     write_rgb(hdr, [(50940, "f", 6, (0., 0., .5, .75, 1., 1.), False)], hdr=True)
-    control("viewport").drop({"files": hdr})
-    ready()
+    open_photo(page, hdr, drop=True)
     expect(control("look")).not_to_be_checked()
     export("png", hdr)
     control("look").check()
@@ -732,42 +797,40 @@ def exercise(page, cli, files, folder, *, full=True):
     _, _, shot, current = next(cases())
     samples = np.random.default_rng(50833).integers(0, 65536, (32, 48, 3), dtype=np.uint16)
     write_icc(fixture_path, samples, (shot, current))
-    control("viewport").drop({"files": fixture_path})
-    ready()
-    expect(control("cameraProfileRow")).to_be_hidden()
-    control("white").select_option("manual")
+    open_photo(page, fixture_path, drop=True)
+    expect(control("cameraProfile")).to_be_hidden()
+    control("temperature").fill("5100")
     ready()
     for index, tag in (("1", "as-shot"), ("2", "current")):
         control("icc").select_option(index)
         ready()
-        for name in ("white", "tint", "temperature", "profile", "picker"):
+        for name in ("tint", "temperature", "single", "picker"):
             expect(control(name)).to_be_disabled()
         export("png", fixture_path, "--icc", tag)
     page.keyboard.press("3")
     ready()
     expect(control("icc")).to_be_disabled()
-    expect(control("white")).to_have_value("manual")
-    expect(control("white")).to_be_enabled()
+    expect(control("temperature")).to_have_value("5100")
+    expect(control("temperature")).to_be_enabled()
     page.keyboard.press("4")
     ready()
     expect(control("icc")).to_have_value("2")
     # LinearRaw has three stored values per pixel and no Bayer operations.
-    control("viewport").drop({"files": files["4264"]})
-    ready()
+    open_photo(page, files["4264"], drop=True)
     expect(control("size")).to_have_text("3024 × 4032")
-    expect(control("iccRow")).to_be_hidden()
+    expect(control("icc")).to_be_hidden()
     expect(control("look")).to_be_checked()
-    expect(page.locator(".stages")).to_have_css("opacity", "1")
-    expect(control("methods")).to_be_hidden()
+    expect(control("stage")).to_be_enabled()
+    expect(control("algorithm")).to_be_hidden()
     expect(control("highlights")).to_be_hidden()
     expect(control("profileGain")).to_be_checked()
-    expect(control("hueRow")).to_be_hidden()
+    expect(control("hueSat")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
     pick("(0, 3023) · RGB 151 / 361 / 213")
     page.keyboard.press("1")
     ready()
     expect(control("profileGain")).to_be_disabled()
-    expect(control("description")).to_contain_text("相机 RGB")
+    expect(control("tools")).to_contain_text("相机 RGB")
     page.keyboard.press("4")
     ready()
     expect(control("profileGain")).to_be_enabled()
@@ -798,50 +861,47 @@ def exercise(page, cli, files, folder, *, full=True):
     control("bits").select_option("16")
     ready()
     export("png", files["4264"], "--bits", "16")
-    control("infoTab").click()
-    expect(control("profileGainGrid")).to_contain_text("6 行 × 8 列")
-    expect(control("rawLabel")).to_contain_text("RGB")
+    expect(control("tools")).to_contain_text("6 行 × 8 列")
+    expect(control("samples")).to_contain_text("RGB")
     export("raw", files["4264"])
     fit()
     check_layers(page, cli, folder, files["4264"])
     # Switching among sensor types must clear stale controls and readings.
-    control("file").set_input_files(files["974"])
-    ready()
-    expect(control("white")).to_be_hidden()
+    open_photo(page, files["974"])
+    expect(control("temperature")).to_be_hidden()
     expect(control("saturation")).to_be_hidden()
-    expect(control("methods")).to_be_hidden()
+    expect(control("algorithm")).to_be_hidden()
     expect(control("size")).to_have_text("5212 × 3468")
     pick("(2, 2) · 单色 · 原值 4298")
     page.keyboard.press("1")
     ready()
     page.keyboard.press("3")
-    expect(page.locator('input[name="stage"]:checked')).to_have_value("0")
+    expect(control("stage")).to_have_value("0")
     page.keyboard.press("4")
     ready()
     export("png", files["974"])
-    control("viewport").drop({"files": files["2644"]})
-    ready()
-    expect(control("methods")).to_be_hidden()
-    expect(control("methodHint")).to_contain_text("绿色引导")
-    expect(control("white")).to_be_enabled()
+    check_color_panel(page, monochrome=True)
+    open_photo(page, files["2644"], drop=True)
+    expect(control("algorithm")).to_be_hidden()
+    expect(control("tools")).to_contain_text("绿色引导")
+    expect(control("temperature")).to_be_enabled()
     expect(control("size")).to_have_text("4896 × 3264")
     pick("(20, 16) · G · 原值 1327")
-    expect(control("optics")).to_have_text("线性数据 · 暗角补偿 / 重建图像 · 直线畸变校正")
+    expect(control("tools")).to_contain_text("线性数据 · 暗角补偿 / 重建图像 · 直线畸变校正")
     export("png", files["2644"])
-    control("editTab").click()
     control("lens").uncheck()
     ready()
-    expect(control("correction")).to_have_text("可选校正已关闭。")
+    expect(control("tools")).to_contain_text("可选校正已关闭。")
     export("png", files["2644"], "--lens", "off")
     control("undo").click()
     ready()
     expect(control("lens")).to_be_checked()
-    expect(control("correction")).to_contain_text("暗角补偿")
-    control("file").set_input_files(files["1955"])
-    ready()
-    expect(control("lens")).to_be_disabled()
-    expect(control("optics")).to_have_text("原始码值 · 暗角补偿")
-    expect(control("correction")).to_contain_text("必选指令始终执行")
+    expect(control("tools")).to_contain_text("暗角补偿")
+    check_color_panel(page, monochrome=False)
+    open_photo(page, files["1955"])
+    expect(control("lens")).to_be_hidden()
+    expect(control("tools")).to_contain_text("原始码值 · 暗角补偿")
+    expect(control("tools")).to_contain_text("必选指令始终执行")
     expect(control("size")).to_have_text("3936 × 2608")
     export("png", files["1955"])
     fit()
@@ -849,8 +909,7 @@ def exercise(page, cli, files, folder, *, full=True):
     from verify_opcodes import cfa_trim, write as write_opcodes
     trimmed = folder / "trimmed.dng"
     write_opcodes(trimmed, *cfa_trim())
-    control("file").set_input_files(trimmed)
-    ready()
+    open_photo(page, trimmed)
     # The top-left pixel of the RGB crop is blue in the declared RGGB
     # pattern. List 2 changes its physical row, list 3 doesn't reset the CFA.
     pick("(2, 3) · B · 原值 30000")
@@ -867,19 +926,18 @@ def exercise(page, cli, files, folder, *, full=True):
     wide = folder / "four-plane.dng"
     samples, tags, _ = four_plane()
     write(wide, samples, tags)
-    control("file").set_input_files(wide)
-    ready()
-    expect(control("description")).to_contain_text("全部 4 个通道")
+    open_photo(page, wide)
+    expect(control("tools")).to_contain_text("全部 4 个通道")
     pick("通道 0 / 0 / 0 / 0")
     export("png", wide)
     dual = folder / "two-readings.dng"
     write_dual(dual)
-    control("file").set_input_files(dual)
-    ready()
+    open_photo(page, dual)
     pick("(0, 0) · R 第 1 路 · 原值 640")
     control("compare").click()
-    control("sampleIndex").select_option("1")
+    control("sample").select_option(value="1")
     ready()
+    expect(control("sample")).to_have_value("1")
     expect(control("aLabel")).to_contain_text("第 1 路")
     expect(control("bLabel")).to_contain_text("第 2 路")
     pick("(0, 0) · R 第 1 路 · 原值 640")
@@ -888,12 +946,11 @@ def exercise(page, cli, files, folder, *, full=True):
     export("png", dual, "--sample", "1")
     control("undo").click()
     ready()
-    expect(control("sampleIndex")).to_have_value("0")
+    expect(control("sample")).to_have_value("0")
     scale = folder / "scaled.dng"
     sensor_fixture(scale, "rgb", scaled=True)
-    control("file").set_input_files(scale)
-    ready()
-    expect(control("sampleIndex")).to_be_hidden()
+    open_photo(page, scale)
+    expect(control("sample")).to_be_hidden()
     expect(control("size")).to_have_text("8 × 24")
     control("compare").click()
     control("bestQuality").check()
@@ -906,40 +963,34 @@ def exercise(page, cli, files, folder, *, full=True):
     control("redo").click()
     ready()
     export("png", scale, "--best-quality")
-    control("infoTab").click()
-    expect(control("pixelScale")).to_contain_text("1.5 × 0.66667 · 最佳质量再乘 1.5")
+    expect(detail(page, "缩放")).to_contain_text("1.5 × 0.66667 · 最佳质量再乘 1.5")
     fit()
     # Close while a large lossy main image is loading. A late worker
     # message must never overwrite the next image or enable stale exports.
-    control("viewport").drop({"files": files["1023"]})
-    expect(control("status")).to_contain_text("正在解码")
-    control("home").click()
-    expect(control("welcome")).to_be_visible()
-    expect(control("raw")).to_be_disabled()
-    expect(control("png")).to_be_disabled()
-    control("welcome").drop({"files": files["1033"]})
-    ready()
+    page.locator("#raw-viewport").drop({"files": files["1023"]})
+    expect(page.locator("html.waiting")).to_be_attached()
+    home(page)
+    expect(page.locator("#inspector")).to_be_hidden()
+    open_photo(page, files["1033"], drop=True)
     expect(control("size")).to_have_text("3960 × 2640")
-    expect(control("methods")).to_be_hidden()
-    expect(control("lens")).to_be_disabled()
-    expect(control("correction")).to_contain_text("必选指令始终执行")
+    expect(control("algorithm")).to_be_hidden()
+    expect(control("lens")).to_be_hidden()
+    expect(control("tools")).to_contain_text("必选指令始终执行")
+    control("photo").hover()
     expect(control("point")).to_contain_text("解码 RGB")
     pick("主图 (0, 0) · 解码 RGB 58 / 54 / 51")
-    control("infoTab").click()
-    expect(control("codec")).to_have_text("有损 JPEG · 8 位")
-    expect(control("optics")).to_contain_text("3 条多项式校正曲线")
-    expect(control("rawHint")).to_contain_text("0–255")
+    expect(detail(page, "压缩")).to_have_text("有损 JPEG · 8 位")
+    expect(control("tools")).to_contain_text("3 条多项式校正曲线")
+    expect(control("tools")).to_contain_text("0–255")
     export("raw", files["1033"])
-    control("editTab").click()
     export("png", files["1033"])
     fit()
-    control("viewport").drop({"files": files["6734"]})
-    ready()
-    expect(control("profileGainRow")).to_be_hidden()
+    open_photo(page, files["6734"], drop=True)
+    expect(control("profileGain")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
-    control("infoTab").click()
-    expect(control("codec")).to_contain_text("7489")
-    expect(control("rawHint")).not_to_contain_text("JPEG")
+    expect(detail(page, "压缩")).to_contain_text("SOF3")
+    expect(detail(page, "超精度值")).to_have_text("7489")
+    expect(control("tools")).not_to_contain_text("JPEG")
     fit()
     # A 14-bit Bayer ramp in a 16-bit JPEG XL stream, without JXLDistance.
     # The page must not infer a lossless encoding from the bit depth.
@@ -947,24 +998,24 @@ def exercise(page, cli, files, folder, *, full=True):
     block = imagecodecs.jpegxl_encode(ramp, lossless=True, numthreads=1)
     source = folder / "ramp-xl.dng"
     source.write_bytes(fixture(width=128, height=128, compression=52546, bits=14, samples=block))
+    control("close").click()
     with page.expect_file_chooser() as chooser:
-        control("open").click()
+        page.locator("#open").click()
     chooser.value.set_files(source)
-    ready()
+    inspect_photo(page)
+    control("photo").hover()
     expect(control("point")).to_contain_text("解码值")
     pick("解码值 16256")
-    control("infoTab").click()
-    expect(control("depth")).to_contain_text("14 位")
-    expect(control("codec")).to_have_text("JPEG XL · 16 位码流")
-    expect(control("rawHint")).to_contain_text("单通道码值")
+    expect(detail(page, "采样")).to_contain_text("14 bit")
+    expect(detail(page, "压缩")).to_have_text("JPEG XL · 16 位码流")
+    expect(control("tools")).to_contain_text("单通道码值")
     export("raw", source)
     fit()
     broken = folder / "short-xl.dng"
     broken.write_bytes(fixture(width=128, height=128, compression=52546, samples=block[:-1]))
-    control("file").set_input_files(broken)
-    expect(control("status")).to_contain_text("JPEG XL")
-    expect(control("raw")).to_be_disabled()
-    expect(control("welcome")).to_be_visible()
+    page.locator("#file").set_input_files(broken)
+    failed_load(page, "JPEG XL")
+    home(page)
     # A failed load must clear both the exporter and the interpretation of
     # the next file. Exercise values that cannot be stored in a uint16.
     for dtype, value, label in [("<u4", 4294967295, "uint32"), ("<f4", -0.125, "float32")]:
@@ -972,55 +1023,47 @@ def exercise(page, cli, files, folder, *, full=True):
         path = folder / f"{label}.dng"
         path.write_bytes(fixture(width=128, height=128, compression=8, bits=32,
                                  sample_format=3 if label == "float32" else 1, samples=block))
-        control("file").set_input_files(path)
-        ready()
+        open_photo(page, path)
         pick(f"原值 {value}")
-        control("infoTab").click()
-        expect(control("rawType")).to_have_text(label)
-        expect(control("codec")).to_have_text("Deflate · 预测器 1")
+        expect(control("samples")).to_contain_text(label)
+        expect(detail(page, "压缩")).to_have_text("Deflate · 预测器 1")
         export("raw", path)
         fit()
     damaged = folder / "checksum.dng"
     damaged.write_bytes(fixture(width=128, height=128, compression=8, bits=32, sample_format=3,
                                 samples=block[:-1] + bytes([block[-1] ^ 1])))
-    control("file").set_input_files(damaged)
-    expect(control("status")).to_contain_text("Deflate")
-    expect(control("png")).to_be_disabled()
-    expect(control("raw")).to_be_disabled()
-    expect(control("welcome")).to_be_visible()
+    page.locator("#file").set_input_files(damaged)
+    failed_load(page, "Deflate")
+    home(page)
     if "fp24-deflate" in files:
         path = files["fp24-deflate"]
-        control("file").set_input_files(path)
-        ready()
+        open_photo(page, path)
         expect(control("size")).to_have_text("5796 × 3870")
-        control("infoTab").click()
-        expect(control("depth")).to_have_text("24 位浮点 · 小端")
-        expect(control("codec")).to_have_text("Deflate · 预测器 34894")
-        expect(control("rawType")).to_have_text("float32")
+        expect(detail(page, "采样")).to_contain_text("24 bit")
+        expect(detail(page, "数据类型")).to_have_text("浮点 · 小端")
+        expect(detail(page, "压缩")).to_have_text("Deflate · 预测器 34894")
+        expect(control("samples")).to_contain_text("float32")
         export("raw", path)
-        control("editTab").click()
         export("png", path)
         fit()
-        control("home").click()
-        expect(control("welcome")).to_be_visible()
+        home(page)
     with page.expect_file_chooser() as chooser:
-        control("choose").click()
+        page.locator("#choose").click()
     chooser.value.set_files(files["5098"])
-    ready()
-    expect(control("model")).to_contain_text("PowerShot")
-    expect(control("hueRow")).to_be_hidden()
-    expect(control("methods")).to_be_visible()
-    expect(control("profileGainRow")).to_be_hidden()
+    inspect_photo(page)
+    expect(detail(page, "相机")).to_contain_text("PowerShot")
+    expect(control("hueSat")).to_be_hidden()
+    expect(control("algorithm")).to_be_visible()
+    expect(control("profileGain")).to_be_hidden()
     expect(control("highlights")).to_be_visible()
-    expect(control("rawLabel")).to_have_text("导出传感器 RAW")
-    expect(control("rawType")).to_have_text("uint16")
+    expect(control("samples")).to_contain_text("导出传感器 RAW")
+    expect(control("samples")).to_contain_text("uint16")
     fit()
 
     # Sample patch 22 of a real gray chart. The first (white) patch has
     # clipped green sites and must not silently change the existing edit.
     page.set_viewport_size({"width": 1366, "height": 836})
-    control("viewport").drop({"files": files["4169"]})
-    ready()
+    open_photo(page, files["4169"], drop=True)
 
     def gray(x, touch=False):
         control("picker").click()
@@ -1045,9 +1088,9 @@ def exercise(page, cli, files, folder, *, full=True):
     control("picker").click()
     gray(932)
     expect(control("status")).to_contain_text("重新取灰")
-    expect(control("white")).to_have_value("shot")
+    expect(control("temperature-value")).to_have_text("拍摄时")
     gray(2282, touch=True)
-    expect(control("white")).to_have_value("manual")
+    expect(control("temperature-value")).not_to_have_text("拍摄时")
     ready()
     temperature, tint = [control(i).input_value() for i in ("temperature", "tint")]
     after = spreads()
@@ -1056,12 +1099,12 @@ def exercise(page, cli, files, folder, *, full=True):
     print(f"#4169 picked {temperature} K tint {tint}, RGB8 spread on grays 21/23: {before} -> {after}")
     control("undo").click()
     ready()
-    expect(control("white")).to_have_value("shot")
+    expect(control("temperature-value")).to_have_text("拍摄时")
     if spreads() != before:
         raise ValueError("undo did not restore the original gray patches")
     control("redo").click()
     ready()
-    expect(control("white")).to_have_value("manual")
+    expect(control("temperature-value")).not_to_have_text("拍摄时")
     export("png", files["4169"], "--temperature", temperature, "--tint", tint)
     expect(control("highlights")).not_to_be_checked()
     control("highlights").check()
@@ -1072,15 +1115,14 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("highlights")).not_to_be_checked()
 
     page.set_viewport_size({"width": 390, "height": 844})
-    page.goto((BUILD / "moondng-gallery.html").as_uri())
+    page.goto((folder / "moondng-example.html").as_uri())
     fit()
-    for button, camera in [("#try", "LG-H815"), ("#sample", "PowerShot"),
-                           ('[data-sample="2671"]', "EOS 60D"), ('[data-sample="5961"]', "Pixel 6 Pro")]:
-        page.locator(button).click()
-        ready()
-        expect(control("model")).to_contain_text(camera)
-        if camera != "Pixel 6 Pro":
-            control("home").click()
+    page.locator("#samples .sample").click()
+    inspect_photo(page)
+    expect(control("size")).to_have_text("1920 × 1080")
+    home(page)
+    open_photo(page, files["5961"])
+    expect(detail(page, "相机")).to_contain_text("Pixel 6 Pro")
     expect(control("lens")).to_be_enabled()
     # First displayed site on this Pixel 6 Pro file maps through WarpRectilinear
     # to (8.58988, 8.44901). The Bayer view uses the unwarped crop origin.
@@ -1101,10 +1143,10 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("lens")).to_be_checked()
     path = check_warnings(page, folder)
     export("png", path, "--stage", "sensor", "--tone", "clip")
-    control("home").click()
+    home(page)
     expect(control("shadows")).to_have_attribute("aria-pressed", "false")
     expect(control("lights")).to_have_attribute("aria-pressed", "false")
-    expect(control("welcome")).to_be_visible()
+    expect(page.locator("#welcome")).to_be_visible()
     fit()
 
 
@@ -1126,19 +1168,19 @@ def main():
         from verify_storage import SAMPLES
         sample = next(s for s in SAMPLES if s["id"] == "fp24-deflate")
         files[sample["id"]] = sample_file(sample, args.storage_cache, False).resolve()
-    build = [sys.executable, ROOT / "tools/build_demo.py"]
-    subprocess.run(build, check=True)
     full = args.engine == "chromium"
     executable = args.browser
     if full:
-        subprocess.run([*build, "--sample-cache", args.cache], check=True)
-        subprocess.run([*build, "--sample-cache", args.cache, "--gallery"], check=True)
         executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
     with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
+        build = [sys.executable, ROOT / "studio/build.py"]
+        subprocess.run([*build, Path(folder) / "moondng.html", "--no-samples"], check=True)
+        if full:
+            subprocess.run([*build, Path(folder) / "moondng-example.html"], check=True)
         flags = ["--disable-gpu", "--disable-gpu-compositing", "--disable-gpu-rasterization",
                  "--disable-webgl", "--disable-vulkan", "--ozone-platform=headless"] if full else []
         browser = getattr(p, args.engine).launch(executable_path=executable, args=flags)
-        context = browser.new_context(viewport={"width": 1366, "height": 836}, offline=True, has_touch=True)
+        context = browser.new_context(viewport={"width": 1366, "height": 836}, locale="zh-CN", offline=True, has_touch=True)
         page = context.new_page()
         errors, remote = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))

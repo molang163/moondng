@@ -11,6 +11,7 @@ fn add_files(files : Js) -> Unit {
   let mut first : Frame? = None
   let added = []
   let mut skipped = 0
+  let mut oversized = 0
   for i in 0..<count {
     let file = files.at(i)
     let name = file.str("name")
@@ -21,6 +22,12 @@ fn add_files(files : Js) -> Unit {
       skipped += 1
       continue
     }
+    // Each decoder needs the complete file for header validation. Keep
+    // the browser's input limit ahead of thumbnail and worker allocation.
+    if file.num("size") > 256.0 * 1024.0 * 1024.0 {
+      oversized += 1
+      continue
+    }
     let frame = Frame::new(name, file)
     if first is None {
       first = Some(frame)
@@ -28,15 +35,35 @@ fn add_files(files : Js) -> Unit {
       added.push(frame)
     }
   }
-  if skipped > 0 {
-    notice(
+  let messages = []
+  if oversized > 0 {
+    messages.push(
       say(
-        "跳过了 \{skipped} 个文件。这里只处理 DNG，其他相机格式可以先用 Adobe DNG Converter 免费转换。",
-        "Skipped \{skipped} files. Only DNG is supported. Adobe DNG Converter turns other camera formats into DNG for free.",
+        "跳过了 \{oversized} 个超过浏览器版 256 MiB 上限的文件。请用命令行打开大文件。",
+        "\{oversized} skipped · Use the CLI for files larger than 256 MiB.",
       ),
     )
   }
+  if skipped > 0 {
+    messages.push(
+      say(
+        "跳过了 \{skipped} 个文件。这里只处理 DNG，其他相机格式可以先用 Adobe DNG Converter 免费转换。",
+        "\{skipped} skipped · Only DNG is supported. Adobe DNG Converter turns other camera formats into DNG for free.",
+      ),
+    )
+  }
+  if !messages.is_empty() {
+    notice(messages.join("\n"))
+  }
   if first is Some(frame) {
+    cancel_sample()
+    // A drop can land on a modal that still refers to the previous photo.
+    for id in ["inspector", "layer", "guide", "saver"] {
+      let dialog = by_id(id)
+      if dialog.flag("open") {
+        dialog.call("close")
+      }
+    }
     view.open(frame)
   }
   fill_strip(added)
@@ -70,7 +97,7 @@ fn fill_strip(frames : Array[Frame]) -> Unit {
       "peek",
       { "edge": 200 },
       reply => {
-        show_picture(reply, (picture, turn) => {
+        frame.show_picture(reply, (picture, turn) => {
           if frame.info is None {
             frame.thumb.paint_turned(picture, turn, 128)
           }
@@ -134,7 +161,7 @@ fn close_photos() -> Unit {
 
 ///|
 /// A frame at the end of the film strip.
-fn Frame::new(name : String, file : Js) -> Frame {
+fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
   let number = app.frames.length() + 1
   let cell = create("button", "frame")
   let thumb = canvas(192, 128)
@@ -147,13 +174,23 @@ fn Frame::new(name : String, file : Js) -> Frame {
   let label = create("span", "file")
   label.say(name)
   cell.add(label)
+  let stem = file_stem(name)
+  let dated_label = if !sample &&
+    !stem.is_empty() &&
+    stem.iter().all(c => c.is_ascii_digit()) {
+    Some(label)
+  } else {
+    None
+  }
   let frame = {
     number,
     name,
+    dated_label,
     file,
     cell,
     thumb,
     info: None,
+    error: "",
     edits: starting(),
     undo: [],
     redo: [],
@@ -169,6 +206,30 @@ fn Frame::new(name : String, file : Js) -> Frame {
   page().mark("many", app.frames.length() > 1)
   by_id("strip").add(cell)
   frame
+}
+
+///|
+// Android's photo picker can replace the camera's name with a numeric ID.
+// Keep the original suffix, and the photographer's local time without any
+// timezone conversion. Gallery samples keep their public reference number.
+fn Frame::use_date(self : Frame, date : String) -> Unit {
+  guard self.dated_label is Some(label) && date.length() == 19 else { return }
+  for i, c in date {
+    let ok = match i {
+      4 | 7 | 13 | 16 => c == ':'
+      10 => c == ' '
+      _ => c.is_ascii_digit()
+    }
+    if !ok {
+      return
+    }
+  }
+  let stamp = date.replace_all(old=":", new="").replace_all(old=" ", new="_")
+  let suffix = self.name[file_stem(self.name).length():]
+  self.name = "\{stamp}\{suffix}"
+  label.say(self.name)
+  label.mark("dated", true)
+  self.cell.attr("title", self.name)
 }
 
 ///|
@@ -221,12 +282,26 @@ fn step_frame(step : Int32) -> Unit {
 }
 
 ///|
+let downloading : Ref[(Js, Js)?] = Ref(None)
+
+///|
+fn cancel_sample() -> Unit {
+  if downloading.val is Some((card, request)) {
+    request.call("abort")
+    card.mark("loading", false)
+    downloading.val = None
+  }
+}
+
+///|
 fn start_library() -> Unit {
   let input = by_id("file")
   let choose = () => input.call("click")
   hint("home", "关闭照片，返回首页", "Close photos and return home")
   by_id("home").on("click", _ => close_photos())
   by_id("choose").on("click", _ => choose())
+  label("retry", "选择其他照片", "Choose another photo")
+  by_id("retry").on("click", _ => choose())
   by_id("open").on("click", _ => choose())
   by_id("more").on("click", _ => choose())
   input.on("change", e => {
@@ -268,29 +343,44 @@ fn start_library() -> Unit {
     let card = cards.at(i)
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
+    app.sync.push(() => {
+      card.attr("data-cancel", say("下载中 · 取消", "Cancel download"))
+    })
     card.on("click", _ => {
-      page().mark("waiting", true)
+      let loading = card.matches(".loading")
+      cancel_sample()
+      if loading {
+        return
+      }
+      card.mark("loading", true)
       let session = view.session
-      sample_file(
+      let request = sample_file(
         id,
         name,
         file => {
+          downloading.val = None
+          card.mark("loading", false)
           pool.when_ready(() => {
             if view.session == session {
-              view.open(Frame::new(name, file))
+              view.open(Frame::new(name, file, sample=true))
             }
           })
         },
         () => {
+          downloading.val = None
+          card.mark("loading", false)
           if view.session != session {
             return
           }
-          page().mark("waiting", false)
           notice(
-            say("样片没有加载成功", "The sample could not be loaded"),
+            say(
+              "样片下载失败。请联网重试，或打开设备里的照片。",
+              "Could not download this sample. Reconnect or open a local photo.",
+            ),
           )
         },
       )
+      downloading.val = Some((card, request))
     })
   }
   app.sync.push(() => {
@@ -298,6 +388,7 @@ fn start_library() -> Unit {
     for frame in app.frames {
       let on = app.current is Some(now) && physical_equal(now, frame)
       frame.cell.mark("on", on)
+      frame.cell.mark("failed", !frame.error.is_empty())
       frame.cell.mark("edited", frame.edits != starting())
     }
   })

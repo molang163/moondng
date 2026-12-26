@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Open a built studio at a project subpath, stop the server and use it offline."""
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import shutil
+import tempfile
+from threading import Event, Thread
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_studio import SAMPLE, ready
+
+
+def check(browser, site, shots):
+    requests = []
+    started, resume, disconnected = Event(), Event(), Event()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            super().do_GET()
+
+        def copyfile(self, source, output):
+            if self.path.endswith(".dng") and not started.is_set():
+                output.write(source.read(128 * 1024))
+                started.set()
+                resume.wait(8)
+                try:
+                    super().copyfile(source, output)
+                except (ConnectionResetError, BrokenPipeError):
+                    disconnected.set()
+            else:
+                super().copyfile(source, output)
+
+    with tempfile.TemporaryDirectory() as root:
+        (Path(root) / "moondng").symlink_to(site.resolve(), target_is_directory=True)
+        handler = partial(Handler, directory=root)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            ctx = browser.new_context(viewport={"width": 363, "height": 690},
+                                      locale="zh-CN", has_touch=True, is_mobile=True, device_scale_factor=3.5)
+            page = ctx.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            try:
+                page.goto(f"http://127.0.0.1:{server.server_port}/moondng/")
+                page.locator("html.started").wait_for()
+                page.evaluate("""() => Promise.race([
+                    navigator.serviceWorker.ready.then(() => true),
+                    new Promise((_, fail) => setTimeout(() => fail(Error("no service worker")), 15000))
+                ])""")
+                page.reload()
+                page.locator("html.started").wait_for()
+                if not page.evaluate("!!navigator.serviceWorker.controller"):
+                    raise ValueError("studio is not controlled after install")
+                cards = page.locator(".sample")
+                names = [f.stem for f in (site / "samples").glob("*.dng")]
+                expect(cards).to_have_count(len(names))
+                page.evaluate("Promise.all([...document.querySelectorAll('.sample img')].map(img => img.decode()))")
+                if any(path.endswith(".dng") for path in requests):
+                    raise ValueError("install fetched a full-size DNG")
+                if shots:
+                    shots.mkdir(parents=True, exist_ok=True)
+                    for width, height in [(320, 568), (363, 690), (1366, 836)]:
+                        page.set_viewport_size(dict(width=width, height=height))
+                        page.screenshot(path=shots / f"home-{width}.png", scale="css")
+                    page.set_viewport_size(dict(width=363, height=690))
+                if names:
+                    sample = cards.first.get_attribute("data-sample") + ".dng"
+                    # Small examples may fit in the socket buffer even if
+                    # the client is gone. Exercise cancellation on the gallery.
+                    cancel = (site / "samples" / sample).stat().st_size > 8 * 1024**2
+                    if cancel:
+                        cards.first.tap()
+                        if not started.wait(5):
+                            raise ValueError("sample download did not start")
+                        cards.first.tap()
+                        expect(page.locator(".sample.loading")).to_have_count(0)
+                        resume.set()
+                        if not disconnected.wait(5):
+                            raise ValueError("download continued after cancelling the sample")
+                    else:
+                        resume.set()
+                    cards.first.tap()
+                    ready(page)
+                    expect(page.locator("#name")).to_have_text(sample)
+                    downloads = [path for path in requests if path.endswith(".dng")]
+                    if downloads != ["/moondng/samples/" + sample] * (2 if cancel else 1):
+                        raise ValueError(f"unexpected downloads: {downloads}")
+            finally:
+                resume.set()
+                server.shutdown()
+                thread.join()
+
+        # There is no listener now. Neither the engine nor the selected
+        # example should need another trip to the server.
+        ctx.set_offline(True)
+        page.reload()
+        page.locator("html.started").wait_for()
+        if names:
+            cards.first.tap()
+            ready(page)
+            expect(page.locator("#name")).to_have_text(sample)
+            page.locator("#home").tap()
+        page.locator("#file").set_input_files(SAMPLE)
+        ready(page)
+        expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+        ctx.close()
+        if errors:
+            raise ValueError(errors)
+        print(f"Installed with {len(names)} sample cards. Reload and local DNG passed offline.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("site", type=Path, help="site folder from studio/build.py")
+    parser.add_argument("--browser")
+    parser.add_argument("--shots", type=Path)
+    args = parser.parse_args()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
+                                     args=["--disable-gpu", "--disable-background-networking"])
+        try:
+            check(browser, args.site, args.shots)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

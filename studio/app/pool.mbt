@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Background threads. The source worker holds the decoded file and cuts
-/// pixels out of it. The hands hold a reduced copy each and render one band
-/// of the picture together.
+/// The first worker holds the decoded file. Every worker keeps a reduced
+/// copy of the photograph and renders one band of the picture.
 priv struct Pool {
   mut engine : Js
-  mut source : Js
   hands : Array[Js]
   mut last : Int32
   mut available : Bool
@@ -17,7 +15,6 @@ priv struct Pool {
 ///|
 let pool : Pool = {
   engine: nothing(),
-  source: nothing(),
   hands: [],
   last: 0,
   available: false,
@@ -51,7 +48,7 @@ fn Pool::start(self : Pool) -> Unit {
   fn launch(engine : Js) {
     self.engine = engine
     let count = processors()
-    let mut waiting = count + 1
+    let mut waiting = count
     let started = (reply : Js) => {
       waiting -= 1
       if !reply.str("error").is_empty() {
@@ -65,8 +62,6 @@ fn Pool::start(self : Pool) -> Unit {
         self.pending.clear()
       }
     }
-    self.source = spawn()
-    self.ask(self.source, "start", {}, started, key="module", value=engine)
     for _ in 0..<count {
       let hand = spawn()
       self.hands.push(hand)
@@ -79,7 +74,6 @@ fn Pool::start(self : Pool) -> Unit {
     // mark of the worker's linear memory. Keep the compiled module.
     self.available = false
     page().mark("started", false)
-    self.source.end()
     for hand in self.hands {
       hand.end()
     }

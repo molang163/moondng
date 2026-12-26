@@ -58,6 +58,8 @@ def jpeg(page):
     page.locator("#export").click()
     with page.expect_download(timeout=60000) as dl:
         page.locator("#saver").get_by_role("button", name="Export", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text(dl.value.suggested_filename)
+    expect(page.locator("#notice button")).to_have_count(0)
     with Image.open(dl.value.path()) as image:
         if image.format != "JPEG" or image.size != (1080, 1080):
             raise ValueError(f"wrong format or crop: {image.format} {image.size}")
@@ -65,10 +67,20 @@ def jpeg(page):
 
 
 def desktop(page):
+    # A sparse local file exercises the size check before any worker reads it.
+    with tempfile.TemporaryDirectory() as directory:
+        large = Path(directory) / "oversize.dng"
+        with large.open("wb") as stream:
+            stream.truncate(256 * 1024 * 1024 + 1)
+        page.locator("#file").set_input_files(large)
+        expect(page.locator(".frame")).to_have_count(0)
+        expect(page.locator("#notice")).to_contain_text("256 MiB")
+        expect(page.locator("#choose")).to_be_visible()
     with page.expect_file_chooser() as chosen:
         page.locator("#choose").click()
     chosen.value.set_files(SAMPLE)
     ready(page)
+    expect(page.locator("#name")).to_have_text("20240229_191021.dng")
     page.get_by_role("button", name="Crop", exact=True).click()
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
@@ -107,11 +119,20 @@ def desktop(page):
     expect(page.locator(".frame")).to_have_count(0)
     page.locator("#file").set_input_files({"name": "broken.dng", "mimeType": "image/x-adobe-dng",
                                            "buffer": b"II*\0"})
-    expect(page.locator("#notice")).to_contain_text("broken.dng")
+    problem = page.locator("#load-error")
+    expect(problem).to_be_visible()
+    expect(problem).to_contain_text("broken.dng")
+    expect(problem).to_contain_text("incomplete")
+    page.locator("#language").click()
+    expect(problem).to_contain_text("不完整")
+    page.locator("#language").click()
     expect(page.locator("#export")).to_be_disabled()
     expect(page.locator("#base")).to_be_hidden()
-    page.locator("#file").set_input_files(SAMPLE)
+    with page.expect_file_chooser() as picker:
+        page.locator("#retry").click()
+    picker.value.set_files(SAMPLE)
     ready(page)
+    expect(problem).to_be_hidden()
     expect(page.locator("#strip")).to_be_visible()
     expect(page.locator("#copy")).to_be_visible()
     if not np.array_equal(jpeg(page), masked):
@@ -119,7 +140,7 @@ def desktop(page):
     page.context.close()
 
 
-def swipe(cdp, start, end):
+def swipe(cdp, start, end, *, held=None):
     def send(kind, points):
         cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
             {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
@@ -127,7 +148,76 @@ def swipe(cdp, start, end):
     for k in range(1, 9):
         send("touchMove", [(x + (u - x) * k / 8, y + (v - y) * k / 8)
                            for (x, y), (u, v) in zip(start, end)])
+    if held:
+        held()
     send("touchEnd", [])
+
+
+def drag_preview(page, cdp, canvas):
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    box = track.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    image = page.locator(canvas)
+    expect(image).to_be_visible()
+    width, height = image.evaluate("c => [c.width, c.height]")
+
+    def draft():
+        page.wait_for_function("""([id, w, h]) => {
+            const c = document.querySelector(id);
+            return [2, 3].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
+        }""", arg=[canvas, width, height], timeout=3000)
+
+    swipe(cdp, [(x, y)], [(x + box["width"] * .12, y)], held=draft)
+    expect(image).to_have_js_property("width", width)
+    expect(image).to_have_js_property("height", height)
+    if float(track.get_attribute("aria-valuenow")) < 1:
+        raise ValueError("finger moved but exposure did not change")
+    page.locator("#undo").tap()
+    expect(track).to_have_attribute("aria-valuenow", "0")
+
+
+def phone_export(page):
+    # Stand in only for the OS share sheet. Use a real picker File and verify
+    # the file handed off on a fresh tap against the actual JPEG download.
+    page.evaluate("""() => {
+        navigator.canShare = data => data.files?.[0]?.type === 'image/jpeg';
+        navigator.share = async ({files: [image]}) => {
+            window.shared = {active: navigator.userActivation.isActive, name: image.name,
+                             size: image.size, type: image.type};
+        };
+    }""")
+    page.locator("#file").set_input_files([
+        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": SAMPLE.read_bytes()}
+        for name in ("17822.dng", "DSC_0024.dng", "17823.DNG")
+    ])
+    ready(page)
+    expect(page.locator(".frame .file")).to_have_text(
+        ["20240229_191021.dng", "DSC_0024.dng", "20240229_191021.DNG"])
+    page.locator("#export").tap()
+    dialog = page.locator("#saver")
+    quality = dialog.get_by_role("slider", name="Quality")
+    track = quality.bounding_box()
+    bar = quality.locator("i").bounding_box()
+    if bar["x"] < track["x"] - .1 or bar["x"] + bar["width"] > track["x"] + track["width"] + .1:
+        raise ValueError("quality fill extends outside the track")
+    quality.press("ArrowLeft")
+    expect(quality).to_have_attribute("aria-valuenow", "91")
+    quality.press("Home")
+    expect(quality).to_have_attribute("aria-valuenow", "92")
+    with page.expect_download() as download:
+        dialog.get_by_role("button", name="Export", exact=True).tap()
+    name = download.value.suggested_filename
+    if name != "20240229_191021.jpg":
+        raise ValueError(f"unexpected download name {name}")
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("Saved to Downloads")
+    expect(notice).to_contain_text(name)
+    size = download.value.path().stat().st_size
+    expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
+    notice.get_by_role("button", name="Share").tap()
+    if page.evaluate("window.shared") != {"active": True, "name": name, "size": size, "type": "image/jpeg"}:
+        raise ValueError("Share did not pass the exported file on a user tap")
+    page.context.close()
 
 
 def phone(page):
@@ -139,6 +229,10 @@ def phone(page):
         expect(button).to_be_in_viewport(ratio=1)
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     cdp = page.context.new_cdp_session(page)
+    drag_preview(page, cdp, "#base")
+    page.locator("#full").tap()
+    drag_preview(page, cdp, "#detail")
+    page.locator("#fit").tap()
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
     temperature.scroll_into_view_if_needed()
     box = temperature.bounding_box()
@@ -194,6 +288,7 @@ def main():
                                      args=["--disable-gpu", "--disable-background-networking"])
         desktop(open_page(browser, path, errors))
         phone(open_page(browser, path, errors, mobile=True))
+        phone_export(open_page(browser, path, errors, mobile=True))
         browser.close()
         if errors:
             raise ValueError(f"offline studio made external requests or raised errors: {errors}")

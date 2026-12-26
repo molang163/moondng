@@ -4,13 +4,73 @@
 let notice_timer : Ref[Int32] = Ref(0)
 
 ///|
+/// Give a useful next step for common failures. Keep the decoder's
+/// explanation when a specific feature or tile failed.
+fn engine_message(reason : String) -> String {
+  let lower = reason.to_lower()
+  if lower.contains("out of memory") ||
+    lower.contains("memory limit") ||
+    lower.contains("allocation failed") ||
+    lower.contains("array buffer allocation") {
+    say(
+      "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
+      "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
+    )
+  } else if reason.contains("truncated TIFF header") {
+    say(
+      "文件不完整，无法读取 TIFF 头。", "The file is incomplete. Its TIFF header is cut short.",
+    )
+  } else if reason.contains("TIFF byte order") || reason.contains("TIFF magic") {
+    say(
+      "无法识别文件格式，请选择 DNG 原片。", "Unrecognized file format. Choose a DNG photo.",
+    )
+  } else if reason.contains("temperature") || reason.contains("tint") {
+    say(
+      "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。",
+      "This white balance is outside the camera's range. Reduce the adjustment or reset it.",
+    )
+  } else if app.chinese &&
+    (reason.contains("outside file") || reason.contains("truncated")) {
+    "文件不完整或数据位置有误。\n" + reason
+  } else if app.chinese && reason.has_prefix("unsupported DNG") {
+    "暂不支持这份 DNG。\n" + reason
+  } else if app.chinese && reason.has_prefix("invalid DNG") {
+    "这份 DNG 的数据有误。\n" + reason
+  } else {
+    reason
+  }
+}
+
+///|
 /// Show a short message above the picture.
-fn notice(text : String) -> Unit {
+fn notice(text : String, file? : Js) -> Unit {
   let box = by_id("notice")
-  box.say(text)
+  box.clear()
+  box.add(item("span", text))
+  // A full-size export can outlast activation from the Export tap. Sharing
+  // the finished File from a new tap avoids encoding or downloading twice.
+  let share = if file is Some(f) && touch_screen() && can_share(f) {
+    let action = item("button", say("分享", "Share"))
+    action.on("click", _ => {
+      share_file(f, () => {
+        notice(
+          say(
+            "无法分享，请从浏览器的下载记录打开照片。", "Can't share this file. Open it in your browser's downloads.",
+          ),
+        )
+      })
+    })
+    box.add(action)
+    true
+  } else {
+    false
+  }
   box.show(true)
   cancel(notice_timer.val)
-  notice_timer.val = after(7000.0, () => box.show(false))
+  notice_timer.val = after(if share { 15000.0 } else { 7000.0 }, () => {
+    box.show(false)
+    box.clear()
+  })
 }
 
 ///|
@@ -45,7 +105,11 @@ fn start_bar() -> Unit {
   label(
     "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
   )
-  label("try", "试试样片", "Try a sample")
+  if by_id("samples").get("children").num("length") > 1.0 {
+    label("try", "试试样片 · 点按下载", "Choose a sample to download")
+  } else {
+    label("try", "试试样片", "Try a sample")
+  }
   label("made", "用 MoonBit 编写", "Built with MoonBit")
   label("source", "源码", "Source")
   label("original", "原片", "Original")
@@ -104,7 +168,17 @@ fn start_bar() -> Unit {
     by_id("export").set_flag("disabled", !view.ready)
     by_id("tools").set_flag("inert", !view.ready)
     page().mark("picking", app.picking)
+    let failure = by_id("load-error")
+    failure.show(false)
     match app.current {
+      Some(frame) if !frame.error.is_empty() => {
+        by_id("name").say(frame.name)
+        by_id("about").say(say("无法打开", "Could not open photo"))
+        by_id("load-message").say(
+          frame.name + "\n" + engine_message(frame.error),
+        )
+        failure.show(true)
+      }
       Some({ info: Some(info), .. } as frame) => {
         by_id("name").say(frame.name)
         let (w, h) = frame.edits.geometry.output_size(info.width, info.height)
@@ -153,9 +227,15 @@ fn start_panel() -> Unit {
   for part in mask_panel() {
     masks.add(part)
   }
-  let tools = [Look, Crop, Mask]
+  start_details()
+  let tools = [Look, Crop, Mask, Details]
   let tabs = choice(
-    [("调整", "Adjust"), ("裁剪", "Crop"), ("局部", "Local")],
+    [
+      ("调整", "Adjust"),
+      ("裁剪", "Crop"),
+      ("局部", "Local"),
+      ("信息", "Info"),
+    ],
     () => tools.search(app.tool).unwrap_or(0),
     i => use_tool(tools[i]),
   )
@@ -164,7 +244,7 @@ fn start_panel() -> Unit {
     panel.show(app.tool == Look)
     crop.show(app.tool == Crop)
     masks.show(app.tool == Mask)
-    by_id("overlay").show(app.tool != Look)
+    by_id("overlay").show(app.tool is (Crop | Mask))
   })
   let chart = by_id("histogram")
   hint(
@@ -192,6 +272,9 @@ fn mark_clipping() -> Unit {
 fn start_keys() -> Unit {
   hint("shortcuts", "使用帮助和快捷键 (?)", "Help and shortcuts (?)")
   label("guide-title", "使用帮助和快捷键", "Help and shortcuts")
+  label(
+    "licenses-title", "许可与样片来源", "Licenses and sample credits",
+  )
   label("guide-close", "知道了", "Done")
   label(
     "touch-guide", "双指或滚轮缩放，拖动画面平移。双击滑杆还原单项，点数字可直接输入。按住对比按钮查看原片。",
@@ -204,7 +287,9 @@ fn start_keys() -> Unit {
       ("0 / 1", "适合窗口 / 实际像素", "Fit / Actual pixels"),
       ("\\", "按住看原片", "Hold for original"),
       ("J", "标出过曝和死黑", "Show clipping"),
-      ("C / M", "裁剪 / 局部调整", "Crop / Local adjustments"),
+      (
+        "C / M / I", "裁剪 / 局部调整 / 照片信息", "Crop / Local adjustments / Photo info",
+      ),
       ("[ / ]", "缩小 / 放大画笔", "Smaller / Larger brush"),
       ("Alt", "按住切换擦除", "Hold to toggle eraser"),
       ("Del", "删除所选局部调整", "Delete adjustment"),
@@ -270,6 +355,7 @@ fn start_keys() -> Unit {
       }
       (false, "c") => use_tool(if app.tool == Crop { Look } else { Crop })
       (false, "m") => use_tool(if app.tool == Mask { Look } else { Mask })
+      (false, "i") => use_tool(if app.tool == Details { Look } else { Details })
       (false, "j") => mark_clipping()
       (false, "[") => {
         mask_view.radius = (mask_view.radius / 1.15).max(0.004)
