@@ -120,7 +120,7 @@ fn Palette::inverse_inner(
     for y in 0..<height {
       let off = grid.row_offset(y)
       for x in 0..<width {
-        predictor.properties()
+        predictor.prepare_prediction()
         let mut sample_value = buf[off + x]
         let (dx, dy) = need_delta[idx]
         if dx == x && dy == y {

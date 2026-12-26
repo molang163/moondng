@@ -303,18 +303,20 @@ fn PredictorState::ww(self : PredictorState) -> Int32 {
 }
 
 ///|
-/// Computes the properties of the current sample (upstream
-/// `PredictorState::properties`), including the self-correcting prediction
-/// if enabled.
-pub fn PredictorState::properties(self : PredictorState) -> Unit {
-  let ne = self.ne()
-  match self.self_correcting {
-    Some(sc) => {
-      sc.predict(self, self.n, self.nw, ne, self.w, self.nn())
-      self.sc_valid = true
-    }
-    None => self.sc_valid = false
+// A fixed leaf needs only the prediction. A table keyed on property 15
+// also consumes its error. Neither needs the other fifteen MA properties.
+#inline
+fn PredictorState::prepare_prediction(self : PredictorState) -> Unit {
+  if self.self_correcting is Some(sc) {
+    sc.predict(self, self.n, self.nw, self.ne(), self.w, self.nn())
+    self.sc_valid = true
   }
+}
+
+///|
+/// Computes all properties of the current sample for a general MA tree.
+pub fn PredictorState::properties(self : PredictorState) -> Unit {
+  self.prepare_prediction()
   let w_nw = self.w - self.nw
   let c = self.prop_cache
   c[0] = 0
@@ -329,7 +331,7 @@ pub fn PredictorState::properties(self : PredictorState) -> Unit {
   c[9] = w_nw + self.n
   c[10] = w_nw
   c[11] = self.nw - self.n
-  c[12] = self.n - ne
+  c[12] = self.n - self.ne()
   c[13] = self.n - self.nn()
   c[14] = self.w - self.ww()
   c[15] = if self.sc_valid { self.sc_max_error } else { 0 }
@@ -411,7 +413,7 @@ pub fn PredictorState::record(self : PredictorState, sample : Int32) -> Unit {
     self.w = n
     self.nw = n
   } else {
-    self.prev_grad = self.prop_cache[9]
+    self.prev_grad = self.w - self.nw + self.n
     self.w = sample
     if self.y == 0 {
       self.nw = sample

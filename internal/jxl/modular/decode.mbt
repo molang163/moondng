@@ -218,7 +218,7 @@ fn decode_single_node_slow(
   for y in 0..<height {
     let off = grid.row_offset(y)
     for x in 0..<width {
-      predictor.properties()
+      predictor.prepare_prediction()
       let true_value = decode_one(bs, decoder, dist_multiplier, leaf, predictor)
       buf[off + x] = true_value
       predictor.record(true_value)
@@ -325,7 +325,13 @@ fn decode_table_one(
   table : SimpleMaTable,
   properties : PredictorState,
 ) -> Int32 raise @bitstream.JxlError {
-  let prop_value = properties.get_property(table.decision_prop)
+  let prop_value = if table.decision_prop == 15 {
+    properties.prepare_prediction()
+    properties.sc_max_error
+  } else {
+    properties.properties()
+    properties.get_property(table.decision_prop)
+  }
   let cluster = cluster_from_table(
     prop_value,
     table.value_base,
@@ -358,7 +364,6 @@ fn decode_simple_table_slow(
   for y in 0..<height {
     let off = grid.row_offset(y)
     for x in 0..<width {
-      predictor_state.properties()
       let true_value = decode_table_one(
         bs, decoder, dist_multiplier, table, predictor_state,
       )

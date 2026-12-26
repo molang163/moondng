@@ -512,3 +512,30 @@ test "reference hashes from jxl-oxide" {
   }
   assert_eq(count, 254)
 }
+
+///|
+test "fixed Modular predictors agree with full MA properties across row edges" {
+  let full = PredictorState::new()
+  let direct = PredictorState::new()
+  for width in [1, 7, 2] {
+    for header in [Some(WpHeader::default()), None] {
+      full.reset(width, [], header)
+      direct.reset(width, [], header)
+      for i in 0..<(width * 5) {
+        full.properties()
+        direct.prepare_prediction()
+        if header is Some(_) {
+          assert_eq(direct.sc_max_error, full.get_property(15))
+        }
+        for pred in all_predictors {
+          if header is Some(_) || pred != SelfCorrecting {
+            assert_eq(pred.predict(direct), pred.predict(full))
+          }
+        }
+        let value = i * 4787 % 8191 - 1024
+        direct.record(value)
+        full.record(value)
+      }
+    }
+  }
+}
