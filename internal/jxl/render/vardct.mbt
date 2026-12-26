@@ -1,16 +1,11 @@
 // Port of jxl-render vardct/mod.rs: VarDCT frame rendering glue. The
 // transforms themselves live in package `vardct`.
-//
-// Upstream decodes the quantized HF coefficients as `i32` into the same
-// buffers that later hold the dequantized `f32` coefficients (by
-// reinterpreting the grid). Here the coefficients are decoded into separate
-// `Int` grids of the same shape, and dequantization reads them from there.
 
 ///|
 priv struct VardctGroupJob {
   group_idx : Int32
   grid_xyb : FixedArray[@grid.SubGrid[Float]]
-  coeff_xyb : FixedArray[@grid.SubGrid[Int32]]
+  coeff_xyb : @vardct.HfCoeffOutput
   lf_group : @frame.LfGroup
 }
 
@@ -180,16 +175,40 @@ fn render_vardct(
   }
   let hf_global = cache.hf_global
   let lf_groups = cache.lf_groups
+  let oim = image_header.metadata.opsin_inverse_matrix
+  let dequant : @vardct.HfDequant? = hf_global.map(hf => {
+    matrices: hf.dequant_matrices,
+    global_scale: Float::from_int(lf_global_vardct.quantizer.global_scale),
+    qm_scale: [
+      powi_f32(0.8, frame_header.x_qm_scale - 2),
+      1.0,
+      powi_f32(0.8, frame_header.b_qm_scale - 2),
+    ],
+    bias: oim.quant_bias,
+    bias_numerator: oim.quant_bias_numerator,
+  })
+  // Leave zero coefficients in the zero-filled float output. Negative
+  // custom biases can produce signed zero, so use the full path for those.
+  let single_pass = frame_header.passes.num_passes == 1 &&
+    !subsampled &&
+    oim.quant_bias.iter().all(v => v > 0.0)
   // Prepare PassGroup
   let it : Array[VardctGroupJob] = []
   for item in fb.color_groups_with_group_id(frame_header) {
     let (group_idx, grid_xyb) = item
     let lf_group_idx = frame_header.lf_group_idx_from_group_idx(group_idx)
     guard lf_groups.get(lf_group_idx) is Some(lf_group) else { continue }
-    let coeff_xyb = FixedArray::makei(3, c => {
-      let g = grid_xyb[c]
-      @grid.Grid::new(g.width, g.height, 0).as_subgrid()
-    })
+    let coeff_xyb : @vardct.HfCoeffOutput = if single_pass &&
+      dequant is Some(dq) {
+      SinglePass(grid_xyb, dq)
+    } else {
+      Accumulate(
+        FixedArray::makei(3, c => {
+          let g = grid_xyb[c]
+          @grid.Grid::new(g.width, g.height, 0).as_subgrid()
+        }),
+      )
+    }
     it.push({ group_idx, grid_xyb, coeff_xyb, lf_group, })
   }
   // Decode PassGroup
@@ -256,23 +275,18 @@ fn render_vardct(
       !group_region.intersection(aligned_region).is_empty()
     }
     guard lf_group.hf_meta is Some(hf_meta) &&
-      hf_global is Some(hf_global) &&
+      dequant is Some(dq) &&
       transform_hf else {
       transform_with_lf_grouped(
         lf_xyb, grid_xyb, group_idx, frame_header, lf_groups,
       )
       continue
     }
-    dequant_hf_varblock_grouped(
-      grid_xyb,
-      job.coeff_xyb,
-      group_idx,
-      image_header,
-      frame_header,
-      lf_global,
-      lf_groups,
-      hf_global,
-    )
+    if job.coeff_xyb is Accumulate(coeff) {
+      dequant_hf_varblock_grouped(
+        grid_xyb, coeff, group_idx, frame_header, lf_groups, dq,
+      )
+    }
     if !subsampled {
       let lf_chan_corr = lf_global_vardct.lf_chan_corr
       let cfl_base_x = group_x % 8 * group_dim / 64
@@ -370,11 +384,9 @@ fn dequant_hf_varblock_grouped(
   out : FixedArray[@grid.SubGrid[Float]],
   coeff_in : FixedArray[@grid.SubGrid[Int32]],
   group_idx : Int32,
-  image_header : @image.ImageHeader,
   frame_header : @frame.FrameHeader,
-  lf_global : @frame.LfGlobal,
   lf_groups : Map[Int32, @frame.LfGroup],
-  hf_global : @frame.HfGlobal,
+  dequant : @vardct.HfDequant,
 ) -> Unit {
   let shifts_cbycr = FixedArray::makei(3, idx => {
     @modular.ChannelShift::from_jpeg_upsampling(
@@ -382,15 +394,6 @@ fn dequant_hf_varblock_grouped(
       idx,
     )
   })
-  let oim = image_header.metadata.opsin_inverse_matrix
-  let quantizer = lf_global.vardct.unwrap().quantizer
-  let dequant_matrices = hf_global.dequant_matrices
-  let qm_scale : FixedArray[Float] = [
-    powi_f32(0.8, frame_header.x_qm_scale - 2),
-    1.0,
-    powi_f32(0.8, frame_header.b_qm_scale - 2),
-  ]
-  let quant_bias_numerator = oim.quant_bias_numerator
   let group_dim = frame_header.group_dim()
   let groups_per_row = frame_header.groups_per_row()
   let group_x = group_idx % groups_per_row
@@ -409,7 +412,6 @@ fn dequant_hf_varblock_grouped(
   for channel in 0..<3 {
     let coeff = out[channel]
     let coeff_q = coeff_in[channel]
-    let quant_bias = oim.quant_bias[channel]
     let shift = shifts_cbycr[channel]
     for_each_varblocks(block_info, shift, fn(info) {
       let (shifted_bx, shifted_by, dct_select, hf_mul) = info
@@ -418,15 +420,8 @@ fn dequant_hf_varblock_grouped(
       let top = shifted_by * 8
       let width = bw * 8
       let height = bh * 8
-      let need_transpose = dct_select.need_transpose()
-      let mul = (65536.0 : Float) /
-        (Float::from_int(quantizer.global_scale) * Float::from_int(hf_mul)) *
-        qm_scale[channel]
-      let matrix = if need_transpose {
-        dequant_matrices.get_transposed(channel, dct_select)
-      } else {
-        dequant_matrices.get(channel, dct_select)
-      }
+      let mul = dequant.scale(channel, hf_mul)
+      let matrix = dequant.weights(channel, dct_select)
       let c = coeff.subgrid(left, top, width, height)
       let q = coeff_q.subgrid(left, top, width, height)
       for y in 0..<height {
@@ -434,15 +429,12 @@ fn dequant_hf_varblock_grouped(
         let qrow = q.row_offset(y)
         let mrow = y * width
         for x in 0..<width {
-          let mut v = Float::from_int(q.buf[qrow + x])
-          if v.abs() <= 1.0 {
-            v = v * quant_bias
-          } else {
-            v = v - quant_bias_numerator / v
-          }
-          v = v * matrix[mrow + x]
-          v = v * mul
-          c.buf[row + x] = v
+          c.buf[row + x] = dequant.coefficient(
+            channel,
+            q.buf[qrow + x],
+            matrix[mrow + x],
+            mul,
+          )
         }
       }
     })

@@ -30,14 +30,64 @@ let coeff_num_nonzero_context : FixedArray[Int32] = [
 ]
 
 ///|
-/// Decode and write HF coefficients from the bitstream.
-///
-/// Coefficients are added to `hf_coeff_output` (X, Y, B), which must cover the
-/// pass group.
+/// Single-pass scans visit each nonzero coefficient exactly once. Progressive
+/// scans need a signed integer grid until all refinement bits have arrived.
+pub(all) enum HfCoeffOutput {
+  SinglePass(FixedArray[@grid.SubGrid[Float]], HfDequant)
+  Accumulate(FixedArray[@grid.SubGrid[Int32]])
+}
+
+///|
+pub(all) struct HfDequant {
+  matrices : DequantMatrixSet
+  global_scale : Float
+  qm_scale : FixedArray[Float]
+  bias : FixedArray[Float]
+  bias_numerator : Float
+}
+
+///|
+pub fn HfDequant::scale(self : HfDequant, c : Int32, qf : Int32) -> Float {
+  65536.0F / (self.global_scale * Float::from_int(qf)) * self.qm_scale[c]
+}
+
+///|
+pub fn HfDequant::weights(
+  self : HfDequant,
+  c : Int32,
+  ty : TransformType,
+) -> FixedArray[Float] {
+  if ty.need_transpose() {
+    self.matrices.get_transposed(c, ty)
+  } else {
+    self.matrices.get(c, ty)
+  }
+}
+
+///|
+#inline
+pub fn HfDequant::coefficient(
+  self : HfDequant,
+  c : Int32,
+  code : Int32,
+  weight : Float,
+  scale : Float,
+) -> Float {
+  let value = Float::from_int(code)
+  let adjusted = if value.abs() <= 1.0 {
+    value * self.bias[c]
+  } else {
+    value - self.bias_numerator / value
+  }
+  adjusted * weight * scale
+}
+
+///|
+/// Decode HF coefficients into the X, Y and B planes of this pass group.
 pub fn write_hf_coeff(
   bitstream : @bitstream.Bitstream,
   params : HfCoeffParams,
-  hf_coeff_output : FixedArray[@grid.SubGrid[Int32]],
+  hf_coeff_output : HfCoeffOutput,
 ) -> Unit raise @bitstream.JxlError {
   let num_hf_presets = params.num_hf_presets
   let block_info = params.block_info
@@ -176,7 +226,14 @@ pub fn write_hf_coeff(
         if non_zeros == 0 {
           continue
         }
-        let coeff_grid = hf_coeff_output[c]
+        let weights : FixedArray[Float] = match hf_coeff_output {
+          SinglePass(_, dequant) => dequant.weights(c, dct_select)
+          Accumulate(_) => []
+        }
+        let scale = match hf_coeff_output {
+          SinglePass(_, dequant) => dequant.scale(c, qf)
+          Accumulate(_) => 0.0F
+        }
         let mut is_prev_coeff_nonzero = if non_zeros <= num_blocks * 4 {
           1
         } else {
@@ -216,7 +273,16 @@ pub fn write_hf_coeff(
           }
           let x = sx * 8 + dx
           let y = sy * 8 + dy
-          coeff_grid.set(x, y, coeff_grid.get(x, y) + coeff)
+          match hf_coeff_output {
+            SinglePass(planes, dequant) => {
+              let weight = weights[dy * (w8 * 8) + dx]
+              planes[c].set(x, y, dequant.coefficient(c, coeff, weight, scale))
+            }
+            Accumulate(planes) => {
+              let grid = planes[c]
+              grid.set(x, y, grid.get(x, y) + coeff)
+            }
+          }
           is_prev_coeff_nonzero = 1
           non_zeros -= 1
           if non_zeros == 0 {

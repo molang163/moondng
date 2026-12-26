@@ -150,7 +150,7 @@ pub fn JpegBitstreamReconstructor::new(
         vardct: Some({
           lf_vardct: lf_global_vardct,
           hf_global,
-          hf_coeff_output,
+          hf_coeff_output: Accumulate(hf_coeff_output),
         }),
         allow_partial: false,
         tracker: None,

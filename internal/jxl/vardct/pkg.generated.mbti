@@ -25,7 +25,7 @@ pub fn transform_varblocks(FixedArray[@grid.SubGrid[Float]], FixedArray[@grid.Su
 
 pub fn varblock_at(@grid.SubGrid[BlockInfo], Int32, Int32, Int32, Int32) -> (Int32, Int32, TransformType, Int32)?
 
-pub fn write_hf_coeff(@bitstream.Bitstream, HfCoeffParams, FixedArray[@grid.SubGrid[Int32]]) -> Unit raise @bitstream.JxlError
+pub fn write_hf_coeff(@bitstream.Bitstream, HfCoeffParams, HfCoeffOutput) -> Unit raise @bitstream.JxlError
 
 // Errors
 
@@ -67,6 +67,11 @@ pub(all) struct HfBlockContext {
 pub fn HfBlockContext::default() -> Self
 pub fn HfBlockContext::parse(@bitstream.Bitstream) -> Self raise @bitstream.JxlError
 
+pub(all) enum HfCoeffOutput {
+  SinglePass(FixedArray[@grid.SubGrid[Float]], HfDequant)
+  Accumulate(FixedArray[@grid.SubGrid[Int32]])
+}
+
 pub(all) struct HfCoeffParams {
   num_hf_presets : Int32
   hf_block_ctx : HfBlockContext
@@ -77,6 +82,17 @@ pub(all) struct HfCoeffParams {
   coeff_shift : Int32
   tracker : @grid.AllocTracker?
 }
+
+pub(all) struct HfDequant {
+  matrices : DequantMatrixSet
+  global_scale : Float
+  qm_scale : FixedArray[Float]
+  bias : FixedArray[Float]
+  bias_numerator : Float
+}
+pub fn HfDequant::coefficient(Self, Int32, Int32, Float, Float) -> Float
+pub fn HfDequant::scale(Self, Int32, Int32) -> Float
+pub fn HfDequant::weights(Self, Int32, TransformType) -> FixedArray[Float]
 
 pub(all) struct HfMetadata {
   x_from_y : @grid.Grid[Int32]

@@ -284,7 +284,7 @@ pub(all) struct PassGroupParams {
 pub(all) struct PassGroupParamsVardct {
   lf_vardct : LfGlobalVarDct
   hf_global : HfGlobal
-  hf_coeff_output : FixedArray[@grid.SubGrid[Int32]]
+  hf_coeff_output : @vardct.HfCoeffOutput
 }
 
 #derive(@debug.Debug)
