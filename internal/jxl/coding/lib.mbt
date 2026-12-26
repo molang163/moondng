@@ -614,7 +614,7 @@ fn DecoderInner::read_uint_prefilled(
   bitstream : @bitstream.Bitstream,
   config : IntegerConfig,
   token : Int32,
-) -> UInt32 {
+) -> UInt32 raise @bitstream.JxlError {
   ignore(self)
   if token < config.split {
     return token.reinterpret_as_uint()
@@ -626,9 +626,7 @@ fn DecoderInner::read_uint_prefilled(
   // n < 32.
   let n = n & 31
   let rest_bits = bitstream.peek_bits_prefilled(n)
-  bitstream.consume_bits(n) catch {
-    _ => ()
-  }
+  bitstream.consume_bits(n)
   let low_bits = (token & ((1 << lsb_in_token) - 1)).reinterpret_as_uint()
   let token = token >> lsb_in_token
   let token = token & ((1 << msb_in_token) - 1)

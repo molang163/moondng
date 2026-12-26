@@ -179,7 +179,8 @@ class CliTest(unittest.TestCase):
         for block, bits, width in [
                 (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),
                 (stream, 8, 6), (stream, 12, 6),
-                # A complete TOC with an incomplete entropy-coded group.
+                # TOC adjusted to hide a missing hybrid integer payload or a longer truncation.
+                (stream[:12] + b"\xc8" + stream[13:-1], 13, 6),
                 (stream[:12] + b"\x9c" + stream[13:-12], 13, 6)]:
             self.source.write_bytes(fixture(width=width, height=5, compression=52546,
                                             bits=bits, samples=block))

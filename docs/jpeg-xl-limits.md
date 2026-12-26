@@ -2,17 +2,18 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-以下记录适用于 [suica/jxl 0.1.1](sources.md#jpeg-xl) 和 [moondng 的接入代码](../jpeg_xl.mbt)。依赖保持原样。实拍文件的误差见[单独的表](verification.md#jpeg-xl-主图)。这里区分已知可能静默出错的输入、主动拒绝的路径和有损还原的数值偏差。
+moondng 在 [suica/jxl 0.1.1](sources.md#jpeg-xl) 的基础上维护[内置解码器](../internal/jxl/README.md)。[DNG 接入代码](../jpeg_xl.mbt)负责检查主图的布局、位深和颜色配置。实拍文件的误差见[单独的表](verification.md#jpeg-xl-主图)。
 
-## 可能静默出错
+## 已修复的边界情况
 
-同时截去熵数据末字节并缩短分组长度表，可能漏掉不完整的最后一个混合整数。按[最小复现步骤](../tools/README.md#known-jpeg-xl-truncation-case)操作，`djxl` 拒绝，当前依赖可能正常返回，最后一个值从 7296 变成 7288。文件长度、分组长度和画布检查不能证明熵数据完整。常规截断和错误分组长度另有拒绝测试。
+- **熵数据截断。** 同时截去末字节并缩短分组长度表，头部检查仍可通过。读取最后一个混合整数时，解码器现在会报告数据不足，命令行不会生成原始样本文件。[复现用例](../tools/README.md#jpeg-xl-truncation-regression)的最后一个样本应为 7296，旧版可能静默返回 7288。
+- **单行 Gabor 和上采样。** 只有一行时，垂直相邻行都映射到这一行，中心权重为 `1 + 2 × w0`。放大单行或单列图像时，从内向外填充镜像边界。末条仅剩一行的 200 × 97 半精度测试图打开和关闭 Gabor 都与 `djxl` 逐位一致。6 × 2 的测试图先缩到 3 × 1 再还原，最大绝对差小于 0.000001。
+- **浮点展开。** 内置解码器按原码区分正负零、次正规数、无穷和 NaN。DNG 主图拒绝非有限值。无损半精度测试覆盖 63,488 种有限位模式。
 
 ## 主动拒绝
 
-- **单行 Gabor。** 在 0.1.1 的 `src/render/filter_gabor.mbt:133`，单行分支的分母写作 `1.0 + 2.0 + w0`，正确写法是 `1.0 + 2.0 * w0`。独立复核用 `cjxl` 默认有损设置将 200 × 97 图切成每条 32 行，最后一条仅 1 行，旧版最大差 53,824 个 16 位码值。现在逐帧检查颜色采样尺寸，包括参考帧和低频辅助帧。仅在启用 Gabor、采样高为 1、宽大于 1 时拒绝，报告块号和原因。6 × 2 的图用 `--resampling=2 --gaborish=1` 时采样为 3 × 1，也受影响。单列、单点以及关闭 Gabor 的单行仍能读取。
 - **XYB 和内嵌 ICC 同时出现。** 当前路径无法可靠逆变换至该 ICC 定义的原始码值。非 XYB 的 ICC 文件保留原码。测试方法见 [verify_jxl_repack.py](../tools/verify_jxl_repack.py)。
-- **非 XYB 的 Modular 半精度。** 依赖的 `src/image/lib.mbt` 中 `parse_integer_sample` 把指数为零的数按正规数处理，例如零会变成 2⁻¹⁵。Inf 和 NaN 也可能变成有限值。moondng 从公开接口取整型网格，按 IEEE binary16 展开后再调用 Gabor 和 EPF，保留正负零和次正规数，拒绝非有限值。若需要先经过辅助帧、帧间混合、YCbCr、放大、噪声、样条或补丁处理，当前无法在处理前获得可靠的原码，明确拒绝。这个限制也适用于 VarDCT 所引用的非 XYB Modular 半精度辅助帧。VarDCT 本身的浮点重建另有对照。
+- **非 XYB 的 Modular 半精度。** moondng 从整型网格展开原码，在 Gabor 和 EPF 之前检查非有限值。目前不接受需要辅助帧、帧间混合、YCbCr、放大、噪声、样条或补丁的此类输入。这个限制也适用于 VarDCT 所引用的非 XYB Modular 半精度辅助帧。
 
 运行[半精度验证](../tools/README.md#numeric-storage-on-main)可重现最后一条只剩单行、采样缩放、低频辅助帧、非有限值和滤镜前展开的边界。`short.dng` 与 `short-gabor.dng` 采用 96 行加 1 行的布局，末条只改变 Gabor 开关。整数测试见 [jpeg_xl_wbtest.mbt](../jpeg_xl_wbtest.mbt)。
 

@@ -414,35 +414,45 @@ test "JPEG XL checks Gabor on the short final strip" {
       279: (4, [first.length(), last.length()]),
     })
   }
-  guard container_error(strips(b"\x11")) is Unsupported(msg) else {
-    fail("accepted Gabor on the short strip")
+  for flags in [b"\x01", b"\x11"] {
+    let raw = decode(strips(flags))
+    assert_eq(raw.samples[23], 17)
+    assert_eq(raw.samples[24], 73)
+    assert_eq(raw.samples[26], 73)
+    assert_eq(raw.samples[29], 73)
   }
-  assert_true(msg.contains("Gabor") && msg.contains("strip 1"))
-  let raw = decode(strips(b"\x01"))
-  assert_eq(raw.samples[23], 17)
-  assert_eq(raw.samples[24], 73)
-  assert_eq(raw.samples[29], 73)
 }
 
 ///|
-test "JPEG XL Gabor checks the sampled height of each frame" {
-  fn reject(block : Bytes, w : Int32, h : Int32, format : Int32) -> Unit raise {
-    guard (Ok(check_jxl(block, w, h, 16, 1, sample_format=format)) catch {
-        e => Err(e)
-      })
-      is Err(Unsupported(msg)) else {
-      fail("accepted Gabor on a single encoded row")
+test "JPEG XL Modular float decoding preserves signed zero, subnormals and specials" {
+  let half : @image.BitDepth = FloatSample(bits_per_sample=16, exp_bits=5)
+  for code in [0, 1, 0x3ff, 0x400, 0x3c00, 0x7bff] {
+    for sign in [0, 0x8000] {
+      let bits = code | sign
+      assert_eq(
+        half.parse_integer_sample(bits).reinterpret_as_int(),
+        expand_float(bits, 16).reinterpret_as_int(),
+      )
     }
-    assert_true(msg.contains("Gabor"))
   }
-  // Frame headers only. Direct binary16, 6x1.
-  reject(b"\xff\x0a\x00\x00\x0a\x30\x02\x8a\x16\x01\x08\x00\x11\x00", 6, 1, 3)
-  // cjxl 0.13.0 -e 3 -d 1 --resampling=2 --gaborish=1, 6x2 -> 3x1.
-  reject(
-    b"\xff\x0a\x08\x00\x0a\xe0\x27\x29\x2e\x04\x40\x13\x88\x02\x00", 6, 2, 1,
+  assert_true(half.parse_integer_sample(0x7c00).is_inf())
+  assert_true(half.parse_integer_sample(0xfc00) < -1.0e30F)
+  assert_true(half.parse_integer_sample(0x7e00).is_nan())
+  let single : @image.BitDepth = FloatSample(bits_per_sample=32, exp_bits=8)
+  assert_eq(single.parse_integer_sample(1).reinterpret_as_int(), 1)
+}
+
+///|
+test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
+  // The last sample is 7296. Decoding a missing payload bit as zero gives 7288.
+  let short = jxl_mono[:12].to_owned() +
+    b"\xc8" +
+    jxl_mono[13:jxl_mono.length() - 1].to_owned()
+  assert_eq(check_jxl(short, 6, 5, 16, 1), 16)
+  assert_true(
+    (Ok(decode(jxl_fixture(short))) catch { e => Err(e) }) is Err(Invalid(_)),
   )
-  // A 36x5 image's level-1 LF helper has 5x1 samples.
-  reject(b"\xff\x0a\x20\x00\x46\xe0\x07\x28\x5a\x04\x0a\x00\x04\x00", 36, 5, 1)
+  assert_eq(decode(jxl_fixture(jxl_mono)).samples[29], 7296)
 }
 
 ///|

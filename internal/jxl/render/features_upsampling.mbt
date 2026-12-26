@@ -152,30 +152,31 @@ fn upsampling_mirror_edges_padding(
   height : Int32,
   padding : Int32,
 ) -> Unit {
-  // Mirror horizontally.
+  // Fill from the image outwards. With just one row or column the
+  // second reflected sample comes from the opposite side of the border.
   for y in padding..<(height + padding) {
-    for x in 0..<padding {
-      buf[y * stride + x] = buf[y * stride + padding * 2 - x - 1]
-      buf[(y + 1) * stride - x - 1] = buf[(y + 1) * stride - padding * 2 + x]
+    let left = y * stride + padding
+    let right = (y + 1) * stride - padding
+    for i in 0..<padding {
+      buf[left - 1 - i] = buf[left + i]
+      buf[right + i] = buf[right - 1 - i]
     }
   }
-  // Mirror vertically.
+  let bottom = padding + height
   for i in 0..<padding {
-    // out row i <- in row (2 * padding - 1 - i)
-    let src = (2 * padding - 1 - i) * stride
-    let dst = i * stride
-    for x in 0..<stride {
-      buf[dst + x] = buf[src + x]
-    }
-  }
-  let in_rows = height + padding
-  let out_rows = padding
-  let n = if in_rows < out_rows { in_rows } else { out_rows }
-  for i in 0..<n {
-    let src = (in_rows - 1 - i) * stride
-    let dst = (in_rows + i) * stride
-    for x in 0..<stride {
-      buf[dst + x] = buf[src + x]
-    }
+    FixedArray::blit_to(
+      buf,
+      buf,
+      src_offset=(padding + i) * stride,
+      dst_offset=(padding - 1 - i) * stride,
+      len=stride,
+    )
+    FixedArray::blit_to(
+      buf,
+      buf,
+      src_offset=(bottom - 1 - i) * stride,
+      dst_offset=(bottom + i) * stride,
+      len=stride,
+    )
   }
 }

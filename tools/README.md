@@ -270,9 +270,9 @@ node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,appl
 
 `--output` is optional and never overwrites existing files. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
 
-### Known JPEG XL truncation case
+### JPEG XL truncation regression
 
-The current upstream decoder can miss an incomplete final hybrid integer when the entropy group and TOC are shortened together. To reproduce with the [original ramp](test_cli.py), run from the repository root.
+The [CLI test](test_cli.py) shortens the entropy group and its TOC entry together. Only consuming the final hybrid integer reveals the missing bits. To check the same file manually, run from the repository root.
 
 ```sh
 work=$(mktemp -d)
@@ -285,11 +285,12 @@ short = JXL_RAMP[:12] + b"\xc8" + JXL_RAMP[13:-1]
 (p / "short.jxl").write_bytes(short)
 (p / "short.dng").write_bytes(fixture(width=6, height=5, samples=short, compression=52546))
 PY
-djxl "$work/short.jxl" "$work/short.pgm"
-"$cli" raw "$work/short.dng" "$work/short.raw"
+if djxl "$work/short.jxl" "$work/short.pgm"; then exit 1; fi
+if "$cli" raw "$work/short.dng" "$work/short.raw"; then exit 1; fi
+test ! -e "$work/short.raw"
 ```
 
-`djxl` rejects the stream. With `suica/jxl 0.1.1`, the second command may succeed with a wrong final sample (observed 7288, original 7296). This is a known defect. After an upstream fix the regression should require rejection and no output file. Ordinary truncation without adjusting the TOC is already covered by the CLI and MoonBit tests.
+Both decoders must reject the shortened stream. The original `suica/jxl 0.1.1` could silently return 7288 for the final sample instead of 7296. The [local decoder](../internal/jxl/README.md) propagates the end-of-input error. The CLI and MoonBit tests also cover ordinary truncation without adjusting the TOC.
 
 ## Recompute the image independently
 

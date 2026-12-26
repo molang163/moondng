@@ -699,36 +699,28 @@ pub fn BitDepth::parse_integer_sample(self : BitDepth, sample : Int32) -> Float 
       Float::from_int(sample) / Float::from_int(div)
     }
     FloatSample(bits_per_sample~, exp_bits~) => {
-      let sample = sample.reinterpret_as_uint()
-      let bits_per_sample = bits_per_sample.reinterpret_as_uint()
-      let exp_bits = exp_bits.reinterpret_as_uint()
-      let mantissa_bits = bits_per_sample - exp_bits - 1
-      let mantissa_mask = (1U << mantissa_bits.reinterpret_as_int()) - 1
-      let exp_mask = ((1U << (bits_per_sample - 1).reinterpret_as_int()) - 1) ^
-        mantissa_mask
-      let is_signed = (
-          sample & (1U << (bits_per_sample - 1).reinterpret_as_int())
-        ) !=
-        0
-      let mantissa = sample & mantissa_mask
-      let exp = ((sample & exp_mask) >> mantissa_bits.reinterpret_as_int()).reinterpret_as_int()
-      let exp = exp - ((1 << (exp_bits - 1).reinterpret_as_int()) - 1)
-
-      // TODO: handle subnormal values.
-      let f32_mantissa_bits = 23U
-      let mantissa = if mantissa_bits < f32_mantissa_bits {
-        mantissa << (f32_mantissa_bits - mantissa_bits).reinterpret_as_int()
-      } else if mantissa_bits > f32_mantissa_bits {
-        mantissa >> (mantissa_bits - f32_mantissa_bits).reinterpret_as_int()
-      } else {
-        mantissa
+      // The header constrains the exponent to 2..8 bits and the fraction
+      // to 2..23. Align the sign and fraction with binary32 before rebiasing.
+      let frac_bits = bits_per_sample - exp_bits - 1
+      let sign = sample >> (bits_per_sample - 1) << 31
+      let fraction = (sample & ((1 << frac_bits) - 1)) << (23 - frac_bits)
+      let max_exp = (1 << exp_bits) - 1
+      let exp = (sample >> frac_bits) & max_exp
+      let adjust = 127 - (max_exp >> 1)
+      if exp == max_exp {
+        return Float::reinterpret_from_int(sign | 0x7f800000 | fraction)
       }
-      let exp = (exp + 127).reinterpret_as_uint()
-      let sign : UInt32 = if is_signed { 1 } else { 0 }
-      let bits = (sign << 31) |
-        (exp << f32_mantissa_bits.reinterpret_as_int()) |
-        mantissa
-      Float::reinterpret_from_uint(bits)
+      if exp == 0 {
+        if fraction == 0 || adjust == 0 {
+          return Float::reinterpret_from_int(sign | fraction)
+        }
+        // A subnormal in a narrower exponent range is normal in binary32.
+        let shift = fraction.clz() - 8
+        return Float::reinterpret_from_int(
+          sign | ((1 + adjust - shift) << 23) | ((fraction << shift) & 0x7fffff),
+        )
+      }
+      Float::reinterpret_from_int(sign | ((exp + adjust) << 23) | fraction)
     }
   }
 }

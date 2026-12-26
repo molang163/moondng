@@ -116,15 +116,14 @@ def check(cli, path, shape, blocks, *, rows=None, tags=None, white=1, distance=0
 def boundaries(cli, folder):
     # Freeze tiny synthetic libjxl 0.13 codestreams so encoder choices cannot
     # remove the very frame/flag combinations being tested.
-    gabor = "JPEG XL Gabor filter on a single row"
     pixels = np.full((97, 200), 0.5, "f2")
     pixels[:96] = np.linspace(0, 1, 200, dtype="f2")
     first = imagecodecs.jpegxl_encode(pixels[:96], lossless=True)
-    for name, flags, error in (("short", "01", None), ("short-gabor", "11", f"strip 1: {gabor}")):
+    for name, flags in (("short", "01"), ("short-gabor", "11")):
         # 200x1 Modular constant 0.5. Only the default Gabor bit changes.
         last = bytes.fromhex(f"ff0a00008e31028a16010802{flags}0038004b188b1580ddd97f082f86500060")
         check(cli, folder / f"{name}.dng", pixels.shape, [first, last], rows=96,
-              original=pixels if not error else None, reject=error)
+              original=pixels)
     dot = bytes.fromhex("ff0a00104640d1220800110024004b188b15c279fc00c0")
     check(cli, folder / "dot-gabor.dng", (1, 1), [dot], original=np.array([[0.5]]))
     col = bytes.fromhex("ff0a28000030028a16010800110058004b188b15420ad8b80020fd10007c0084fdffa3f83433")
@@ -133,12 +132,12 @@ def boundaries(cli, folder):
     # 4000, with a binary16 sRGB header. Its sampled size is 3x1.
     small = bytes.fromhex("ff0a08000a304a8a1b014013880200c4006713285d9228328e4dd2091c92c42a0d"
                           "204a993993c1aa24910c61e7ea089c8abfddfe5f6c539a8bec3b0810b70e002200")
-    check(cli, folder / "resampled.dng", (2, 6), [small], distance=1, reject=gabor)
+    check(cli, folder / "resampled.dng", (2, 6), [small], distance=1, limit=1e-5)
     # Insert a zero-filled level-1 LF frame (5x1) before a 36x5 frame.
-    for name, flags, reason in (("lf-gabor", "04", gabor), ("lf", "00", "auxiliary frames")):
+    for name, flags in (("lf-gabor", "04"), ("lf", "00")):
         data = bytes.fromhex(f"ff0a20004630028a1601 0a00{flags}00 18004b188b158201 "
                              "0800010038004b188b1580ddd37f14af6e480040")
-        check(cli, folder / f"{name}.dng", (5, 36), [data], reject=reason)
+        check(cli, folder / f"{name}.dng", (5, 36), [data], reject="auxiliary frames")
     for name, value in (("nan", np.nan), ("infinity", np.inf)):
         a = np.full((5, 6), value, dtype="f2")
         check(cli, folder / f"{name}.dng", a.shape, [imagecodecs.jpegxl_encode(a, lossless=True)],

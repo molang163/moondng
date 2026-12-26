@@ -203,13 +203,6 @@ fn check_jxl(
       ) else {
       raise Unsupported("expected one complete JPEG XL frame per block")
     }
-    // suica/jxl 0.1.1 uses an incorrect centre weight only in its
-    // single-row Gabor kernel. Single columns and 1x1 are unaffected.
-    if frame.restoration_filter.gab is Enabled(_) &&
-      frame.color_sample_height() == 1 &&
-      frame.color_sample_width() > 1 {
-      raise Unsupported("JPEG XL Gabor filter on a single row")
-    }
     // Non-XYB Modular half bits must be expanded before filtering or
     // compositing. This also applies to helpers consumed by VarDCT.
     if sample_format == 3 && !m.xyb_encoded && frame.encoding == Modular {
@@ -546,8 +539,8 @@ fn decode_jxl_into(
 
 ///|
 // ISO/IEC 18181-1:2024 D.3.5. Non-XYB Modular stores the actual half
-// bits. suica/jxl 0.1.1's float stream treats exponent zero as normal,
-// so expand from the integer grids before any restoration filters.
+// bits. Expand them directly into the final sample buffer when possible,
+// and reject non-finite input before any restoration filters.
 fn jxl_modular_half(
   indexed : @render.IndexedFrame,
   planes : Int32,

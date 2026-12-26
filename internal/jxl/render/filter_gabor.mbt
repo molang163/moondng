@@ -130,7 +130,8 @@ fn gabor_row_edge(
         out[out_off] = inb[row_c]
         return
       }
-      let merged_w0 : Float = 1.0 + 2.0 + w0
+      // Both vertical neighbours mirror this row.
+      let merged_w0 : Float = 1.0 + 2.0 * w0
       let merged_w1 : Float = w0 + 2.0 * w1
       {
         let c1 = inb[row_c]

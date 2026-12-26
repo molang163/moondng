@@ -15,3 +15,19 @@ are omitted. The DNG entry point is [jpeg_xl.mbt](../../jpeg_xl.mbt).
 The initial import also updates deprecated buffer and set calls, removes
 unused imports and unused error declarations, runs `moon fmt` and regenerates
 the internal package interfaces with `moon info`.
+
+## Local changes
+
+- Propagate end-of-input when reading a hybrid integer payload
+  ([upstream issue 3](https://github.com/suica/jxl.mbt/issues/3)).
+- Decode signed zero, subnormals, infinity and NaN in Modular floating-point
+  samples ([issue 2](https://github.com/suica/jxl.mbt/issues/2)). The DNG
+  reader rejects non-finite sensor values.
+- Correct the mirrored centre weight of a one-row Gabor filter
+  ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
+  border from the inside out so a one-row or one-column input repeats
+  its actual samples across the entire filter footprint.
+
+Run `moon test --target all` for the component tests and the [DNG
+regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl-on-main)
+for comparisons against `djxl`.

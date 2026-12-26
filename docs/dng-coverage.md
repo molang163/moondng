@@ -13,9 +13,9 @@ This table compares [0.3.0](https://github.com/molang163/moondng/tree/a04b5ee0f2
 | **0.3.0** | Published, within the stated limits · 已发布，以本行限制为准 |
 | **main** | Available from source, unreleased · 主分支已支持，尚未发布 |
 
-Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See [implementation limits](jpeg-xl-limits.md) for unsupported combinations and one known truncation case.
+Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See [implementation limits](jpeg-xl-limits.md) for unsupported combinations and regression tests.
 
-页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。[实现限制](jpeg-xl-limits.md)列出拒绝的组合和一种可能漏报的截断。
+页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。[实现限制](jpeg-xl-limits.md)列出拒绝的组合和损坏码流的回归测试。
 
 ## Preface and 1 · 前言与引言 · pp. 9–12
 
