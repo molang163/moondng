@@ -17,6 +17,8 @@ pub fn decode_auxiliary(Bytes, index? : Int32) -> AuxiliaryImage raise DngError
 
 pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> AuxiliaryImage
 
+pub fn decode_header(Bytes) -> RawImage raise DngError
+
 pub fn embedded_original(Bytes) -> OriginalArchive raise DngError
 
 pub async fn embedded_original_at(Int64, async (Int64, Int32) -> Bytes) -> OriginalArchive
@@ -185,6 +187,11 @@ pub struct ColorTransform {
 pub struct CompatibilityIssue {
   field : String
   message : String
+}
+
+pub(all) struct DecodedBlock {
+  data : SampleData
+  sof3_overrange : Int32
 }
 
 #derive(Eq, @debug.Debug)
@@ -509,17 +516,26 @@ pub struct ProxyInfo {
   default_crop_size : Array[Double]
 }
 
+pub struct RawBlock {
+  index : Int32
+  offset : Int64
+  length : Int32
+}
+
 pub struct RawImage {
   meta : Metadata
-  data : SampleData
-  samples : FixedArray[UInt16]
-  sof3_overrange : Int32
+  mut data : SampleData
+  mut samples : FixedArray[UInt16]
+  mut sof3_overrange : Int32
   // private fields
 }
+pub fn RawImage::blocks(Self) -> Array[RawBlock]
+pub fn RawImage::decode_block(Self, Int32, Bytes) -> DecodedBlock raise DngError
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
 pub fn RawImage::develop_float(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, orientation? : Int32, sample? : Int32, best_quality? : Bool) -> FloatImage raise DngError
 pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic raise DngError
 pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
+pub fn RawImage::put_block(Self, Int32, DecodedBlock) -> Unit raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
@@ -538,7 +554,7 @@ pub(all) struct Rect {
 pub fn Rect::layout(Self, Int32) -> Layout?
 pub fn Rect::sensor_position(Self, Int32, Int32, Int32) -> (Int32, Int32)?
 
-pub enum SampleData {
+pub(all) enum SampleData {
   U16(FixedArray[UInt16])
   U32(FixedArray[UInt32])
   F32(FixedArray[Float])

@@ -105,3 +105,24 @@ fn Samples::blit_to(
     dst_offset=dst_offset * 2,
   )
 }
+
+///|
+/// JS only. Expose the backing Uint8Array without copying. Transfer its
+/// buffer only when done using these samples in the sending worker.
+#cfg(target="js")
+pub fn Samples::as_le_bytes(self : Samples) -> FixedArray[Byte] {
+  self.0
+}
+
+///|
+/// JS only. Adopt an even-length little-endian Uint8Array without copying.
+/// On other targets U16 accepts a FixedArray[UInt16] directly.
+#cfg(target="js")
+pub fn Samples::from_le_bytes(
+  bytes : FixedArray[Byte],
+) -> Samples raise DngError {
+  guard bytes.length() % 2 == 0 else {
+    raise InvalidOption("odd byte count for uint16 samples")
+  }
+  Samples(bytes)
+}
