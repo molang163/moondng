@@ -86,6 +86,33 @@ let strong_edits : String =
   #|   "tint": 20, "highlights": -30}]}
 
 ///|
+test "a one-shot strip may consume the linear cache but never the scene" {
+  let scene = landscape(88, 64)
+  let original = scene.levels[0].data.copy()
+  let camera = Photo::new(88, 64, to_linear=(row, count, _, _, _, _) => {
+    for i in 0..<count {
+      row[3 * i] *= 1.3F
+    }
+  })
+  let strong = edits_for(strong_edits)
+  for photo in [Photo::new(88, 64), camera] {
+    let analysis = Analysis::new(scene, photo)
+    let renderer = Renderer::new(photo, analysis, scene, 88, 19, y=16.0)
+    for edits in [Edits::new(), strong] {
+      let expected = renderer.render(edits).data.copy()
+      let linear = renderer.linear_view(edits)
+      let saved = renderer.render_once(edits)
+      assert_true(physical_equal(saved.data, linear.data))
+      assert_eq(saved.data, expected)
+      assert_eq(renderer.render(edits).data, expected)
+      ignore(renderer.render(Edits::new()))
+      assert_eq(saved.data, expected)
+      assert_eq(scene.levels[0].data, original)
+    }
+  }
+}
+
+///|
 test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)
