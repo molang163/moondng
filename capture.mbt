@@ -103,15 +103,18 @@ fn Ifd::copyrights(self : Ifd) -> (String?, String?) raise DngError {
 ///|
 fn Ifd::lens_info(self : Ifd, tag : Int32) -> Array[Double?] raise DngError {
   guard self.nonempty(tag) else { return [] }
-  let (_, _, pos) = self.field(tag, [5], count=4)
-  Array::makei(4, i => self.file.optional_ratio(pos + 8 * i, tag))
+  let (kind, _, pos) = self.field(tag, [5, 10], count=4)
+  Array::makei(4, i => {
+    self.file.optional_ratio(pos + 8 * i, tag, signed=kind == 10)
+  })
 }
 
 ///|
 fn Ifd::gps_info(
   self : Ifd,
   issues : Array[CompatibilityIssue],
-) -> GpsInfo raise DngError {
+) -> GpsInfo? raise DngError {
+  let mut invalid_axes = 0
   fn degrees(
     tag : Int32,
     plus : String,
@@ -123,14 +126,16 @@ fn Ifd::gps_info(
       (direction == plus || direction == minus) else {
       return None
     }
-    let (_, _, at) = self.field(tag, [5], count=3)
-    guard self.file.optional_ratio(at, tag) is Some(d) &&
-      self.file.optional_ratio(at + 8, tag) is Some(m) &&
-      self.file.optional_ratio(at + 16, tag) is Some(s) else {
+    let (kind, _, at) = self.field(tag, [5, 10], count=3)
+    let signed = kind == 10
+    guard self.file.optional_ratio(at, tag, signed~) is Some(d) &&
+      self.file.optional_ratio(at + 8, tag, signed~) is Some(m) &&
+      self.file.optional_ratio(at + 16, tag, signed~) is Some(s) else {
       return None
     }
     let value = d + (m + s / 60.0) / 60.0
     guard m < 60.0 && s < 60.0 && value <= limit else {
+      invalid_axes += 1
       raise Invalid("out-of-range GPS coordinate")
     }
     Some(if direction == minus { -value } else { value })
@@ -138,34 +143,45 @@ fn Ifd::gps_info(
   let status = self.label(9)
   let date = annotation(issues, "GPSDateStamp", None, () => self.label(29))
   if status is Some("V") {
-    return { status, latitude: None, longitude: None, altitude: None, date, }
+    return Some({
+      status,
+      latitude: None,
+      longitude: None,
+      altitude: None,
+      date,
+    })
   }
   fn altitude() -> Double? raise DngError {
     guard self.nonempty(6) else { return None }
-    let (_, _, pos) = self.field(6, [5], count=1)
+    let (kind, _, pos) = self.field(6, [5, 10], count=1)
     let code = if self.nonempty(5) {
       self.ints(5, 1, types=[1, 3])[0]
     } else {
       0
     }
-    let a = self.file.optional_ratio(pos, 6)
+    let a = self.file.optional_ratio(pos, 6, signed=kind == 10)
     match code {
       0 => a
       1 => a.map(v => -v)
       _ => None
     }
   }
-  {
+  let latitude = annotation(issues, "GPSLatitude", None, () => {
+    degrees(2, "N", "S", 90.0)
+  })
+  let longitude = annotation(issues, "GPSLongitude", None, () => {
+    degrees(4, "E", "W", 180.0)
+  })
+  // Some drones store the same sentinel in all three coordinates while
+  // waiting for a fix. Do not present that sentinel as a measured altitude.
+  guard invalid_axes < 2 else { return None }
+  Some({
     status,
-    latitude: annotation(issues, "GPSLatitude", None, () => {
-      degrees(2, "N", "S", 90.0)
-    }),
-    longitude: annotation(issues, "GPSLongitude", None, () => {
-      degrees(4, "E", "W", 180.0)
-    }),
+    latitude,
+    longitude,
     altitude: annotation(issues, "GPSAltitude", None, altitude),
     date,
-  }
+  })
 }
 
 ///|
@@ -300,8 +316,21 @@ fn TagIndex::capture(
     if tag is (37377 | 37380) {
       return dir.numbers(tag, 1, [10, 5]).get(0)
     }
-    let (_, _, pos) = dir.field(tag, [5], count=1)
-    dir.file.optional_ratio(pos, tag)
+    let (kind, _, pos) = dir.field(tag, [5, 10], count=1)
+    if kind == 10 && tag == 37378 {
+      // An APEX aperture below zero is valid for a lens faster than f/1.
+      return dir.numbers(tag, 1, [10]).get(0)
+    }
+    let value = dir.file.optional_ratio(pos, tag, signed=kind == 10)
+    if kind == 10 && value is Some(_) {
+      let field = match tag {
+        33434 => "ExposureTime"
+        33437 => "FNumber"
+        _ => "FocalLength"
+      }
+      issues.push({ field, message: "expected RATIONAL, read SRATIONAL", })
+    }
+    value
   }
   fn short(tag : Int32) -> Int32? raise DngError {
     let dir = source(tag)
@@ -405,7 +434,7 @@ fn TagIndex::capture(
   )
   let gps = match self.dirs.get("gps") {
     Some(dir) =>
-      annotation(issues, "GPSStatus", None, () => Some(dir.gps_info(issues)))
+      annotation(issues, "GPSStatus", None, () => dir.gps_info(issues))
     None => None
   }
   {

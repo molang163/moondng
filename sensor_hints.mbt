@@ -31,14 +31,25 @@ fn Tiff::optional_ratio(
   self : Tiff,
   pos : Int32,
   tag : Int32,
+  signed~ : Bool = false,
 ) -> Double? raise DngError {
-  let a = self.word(pos).reinterpret_as_uint()
-  let b = self.word(pos + 4).reinterpret_as_uint()
+  let a = self.word(pos)
+  let b = self.word(pos + 4)
   if a == 0 && b == 0 {
     return None
   }
   guard b != 0 else { raise Invalid("zero denominator in tag \{tag}") }
-  Some(a.to_double() / b.to_double())
+  if signed {
+    let value = a.to_double() / b.to_double()
+    guard value >= 0.0 else {
+      raise Invalid("negative magnitude in tag \{tag}")
+    }
+    Some(value)
+  } else {
+    Some(
+      a.reinterpret_as_uint().to_double() / b.reinterpret_as_uint().to_double(),
+    )
+  }
 }
 
 ///|

@@ -102,6 +102,39 @@ test "TIFF/EP and raw field fallbacks work in either byte order" {
 }
 
 ///|
+test "signed Exif quantities retain their values and signs, including the MADV aperture and shutter" {
+  for be in [false, true] {
+    let m = inspect_dng(
+      container_fixture(be~, root_extra={
+        33434: (10, [373, 1000000]),
+        33437: (10, [200, 100]),
+        37386: (10, [35, 1]),
+        37380: (10, [-1, 3]),
+        50736: (10, [24, 1, 70, 1, 0, 0, 0, 0]),
+      }),
+    )
+    assert_eq(m.capture.exposure_time, Some(0.000373))
+    assert_eq(m.capture.f_number, Some(2.0))
+    assert_eq(m.capture.focal_length, Some(35.0))
+    assert_eq(m.capture.exposure_bias, Some(-1.0 / 3))
+    assert_eq(m.capture.lens_info, [Some(24.0), Some(70.0), None, None])
+    for field in ["ExposureTime", "FNumber"] {
+      assert_true(m.compatibility.issues.any(i => i.field == field))
+    }
+    let broken = inspect_dng(
+        container_fixture(be~, root_extra={
+          33434: (10, [1, -1]),
+          33437: (10, [1, 0]),
+          37386: (5, [-1, 1]),
+        }),
+      ).capture
+    assert_eq(broken.exposure_time, None)
+    assert_eq(broken.f_number, None)
+    assert_eq(broken.focal_length, Some(4294967295.0))
+  }
+}
+
+///|
 test "GPS signs, minutes, zero denominators and missing hemisphere" {
   let gps = container_fixture(root_extra={
     1: (2, [83, 0]),
@@ -110,7 +143,7 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
     4: (5, [45, 1, 0, 1, 0, 0]),
   })
   let (root, _, _) = raw_ifds(gps)
-  let c = root.gps_info([])
+  let c = root.gps_info([]).unwrap()
   assert_eq(c.latitude, Some(-35.5))
   assert_eq(c.longitude, None)
   let (dir, _, _) = raw_ifds(
@@ -120,8 +153,35 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
       6: (5, [17, 2]),
     }),
   )
-  assert_eq(dir.gps_info([]).latitude, None)
-  assert_eq(dir.gps_info([]).altitude, Some(-8.5))
+  assert_eq(dir.gps_info([]).unwrap().latitude, None)
+  assert_eq(dir.gps_info([]).unwrap().altitude, Some(-8.5))
+}
+
+///|
+test "a drone with two out-of-range coordinates has no GPS fix, including altitude" {
+  for be in [true, false] {
+    for lon in [120, 500] {
+      let (dir, _, _) = raw_ifds(
+        container_fixture(be~, root_extra={
+          1: (2, [78, 0]),
+          2: (5, [500, 1, 0, 1, 0, 1]),
+          3: (2, [69, 0]),
+          4: (10, [lon, 1, 0, 1, 0, 1]),
+          6: (10, [500, 1]),
+        }),
+      )
+      let issues = []
+      let gps = dir.gps_info(issues)
+      if lon == 500 {
+        assert_true(gps is None)
+        assert_eq(issues.map(i => i.field), ["GPSLatitude", "GPSLongitude"])
+      } else {
+        assert_eq(gps.unwrap().longitude, Some(120.0))
+        assert_eq(gps.unwrap().altitude, Some(500.0))
+        assert_eq(issues.map(i => i.field), ["GPSLatitude"])
+      }
+    }
+  }
 }
 
 ///|
@@ -136,7 +196,7 @@ test "broken GPS altitude and date do not erase usable coordinates" {
   })
   let (root, _, _) = raw_ifds(gps)
   let issues = []
-  let c = root.gps_info(issues)
+  let c = root.gps_info(issues).unwrap()
   assert_true(issues.any(i => i.field == "GPSAltitude"))
   assert_true(issues.any(i => i.field == "GPSDateStamp"))
   assert_eq(c.latitude, Some(35.5))
@@ -222,7 +282,7 @@ test "interrupted GPS fixes are marked and raw fields remain readable" {
     9: (2, [86, 0]),
   })
   let (root, _, _) = raw_ifds(data)
-  let gps = root.gps_info([])
+  let gps = root.gps_info([]).unwrap()
   assert_eq(gps.status, Some("V"))
   assert_eq(gps.latitude, None)
   assert_eq(gps.altitude, None)
