@@ -38,7 +38,7 @@ fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
 }
 
 ///|
-fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
+fn Pool::start(self : Pool) -> Unit {
   let fail = reason => {
     self.failure = say(
       "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
@@ -48,54 +48,46 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
     page().mark("waiting", false)
     notice(self.failure)
   }
-  load_engine(
-    engine => {
-      self.engine = engine
-      let count = processors()
-      let mut waiting = count + 1
-      let started = (reply : Js) => {
-        waiting -= 1
-        if !reply.str("error").is_empty() {
-          fail(reply.str("error"))
-        } else if waiting == 0 && self.failure.is_empty() {
-          self.available = true
-          ready()
-          for act in self.pending {
-            act()
-          }
-          self.pending.clear()
+  fn launch(engine : Js) {
+    self.engine = engine
+    let count = processors()
+    let mut waiting = count + 1
+    let started = (reply : Js) => {
+      waiting -= 1
+      if !reply.str("error").is_empty() {
+        fail(reply.str("error"))
+      } else if waiting == 0 && self.failure.is_empty() {
+        self.available = true
+        page().mark("started", true)
+        for act in self.pending {
+          act()
         }
+        self.pending.clear()
       }
-      self.source = spawn()
-      self.ask(self.source, "start", {}, started, key="module", value=engine)
-      for _ in 0..<count {
-        let hand = spawn()
-        self.hands.push(hand)
-        self.ask(hand, "start", {}, started, key="module", value=engine)
-      }
-    },
-    fail,
-  )
-}
+    }
+    self.source = spawn()
+    self.ask(self.source, "start", {}, started, key="module", value=engine)
+    for _ in 0..<count {
+      let hand = spawn()
+      self.hands.push(hand)
+      self.ask(hand, "start", {}, started, key="module", value=engine)
+    }
+  }
 
-///|
-/// Start one more worker for a side job. The caller ends it.
-fn Pool::helper(self : Pool, act : (Js) -> Unit) -> Unit {
-  let worker = spawn()
-  self.ask(
-    worker,
-    "start",
-    {},
-    reply => {
-      if reply.str("error").is_empty() {
-        act(worker)
-      } else {
-        worker.end()
-      }
-    },
-    key="module",
-    value=self.engine,
-  )
+  if self.available {
+    // A fresh instance releases the previous photograph and the high-water
+    // mark of the worker's linear memory. Keep the compiled module.
+    self.available = false
+    page().mark("started", false)
+    self.source.end()
+    for hand in self.hands {
+      hand.end()
+    }
+    self.hands.clear()
+    launch(self.engine)
+  } else {
+    load_engine(launch, fail)
+  }
 }
 
 ///|

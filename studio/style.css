@@ -62,7 +62,7 @@ header {
 #reset { margin-right: 8px; }
 #shortcuts { margin-left: 3px; }
 html:not(.open) body { grid-template: "bar" var(--bar) "main" minmax(0, 1fr) / minmax(0, 1fr); }
-html:not(.open) :is(#open, .shot, #undo, #redo, #compare, #reset, #export, aside) { display: none; }
+html:not(.open) :is(#home, #open, .shot, #undo, #redo, #compare, #reset, #export, aside) { display: none; }
 html:not(.open) #shortcuts { margin-left: auto; }
 html:not(.open) header { background: var(--canvas); border: 0; padding-inline: clamp(14px, 3vw, 40px); }
 html:not(.open) #stage { touch-action: pan-y; }
@@ -305,9 +305,9 @@ dialog .running { opacity: .45; pointer-events: none; }
   aside { border-left: 0; border-top: 1px solid #111; }
 }
 @media (max-width: 390px) {
-  header { padding: 0 4px; }
+  header { padding: 0 4px; gap: 1px; }
   .icon { width: 36px; }
-  #export { padding-inline: 9px; }
+  #export { padding-inline: 9px; margin-left: 2px; }
   #strip { padding-inline: 4px; }
   .zoom { gap: 0; }
   .film .icon { width: 34px; }

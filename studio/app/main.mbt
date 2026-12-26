@@ -318,5 +318,5 @@ fn main {
     }
   })
   refresh()
-  pool.start(() => page().mark("started", true))
+  pool.start()
 }

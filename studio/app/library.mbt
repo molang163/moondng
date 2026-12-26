@@ -43,36 +43,93 @@ fn add_files(files : Js) -> Unit {
 }
 
 ///|
-/// Show the embedded previews of waiting photographs. An extra worker reads
-/// them, so editing the open one stays fluid.
+let thumbnail_worker : Ref[Js?] = Ref(None)
+
+///|
+let thumbnails : Array[Frame] = []
+
+///|
+/// One helper reads embedded previews, even when more files are dropped
+/// before it finishes. Keep just the active file in its queue.
 fn fill_strip(frames : Array[Frame]) -> Unit {
-  if frames.is_empty() {
+  thumbnails.append(frames)
+  if thumbnails.is_empty() || thumbnail_worker.val is Some(_) {
     return
   }
-  pool.helper(worker => {
-    let mut waiting = frames.length()
-    for frame in frames {
-      pool.ask(
-        worker,
-        "peek",
-        { "edge": 200 },
-        reply => {
-          show_picture(reply, (picture, turn) => {
-            // A finished picture may be there already.
-            if frame.info is None {
-              frame.thumb.paint_turned(picture, turn, 128)
-            }
-          })
-          waiting -= 1
-          if waiting == 0 {
-            worker.end()
-          }
-        },
-        key="file",
-        value=frame.file,
-      )
+  let worker = spawn()
+  thumbnail_worker.val = Some(worker)
+  fn next() {
+    if thumbnails.is_empty() {
+      worker.end()
+      thumbnail_worker.val = None
+      return
     }
-  })
+    let frame = thumbnails.remove(0)
+    pool.ask(
+      worker,
+      "peek",
+      { "edge": 200 },
+      reply => {
+        show_picture(reply, (picture, turn) => {
+          if frame.info is None {
+            frame.thumb.paint_turned(picture, turn, 128)
+          }
+        })
+        next()
+      },
+      key="file",
+      value=frame.file,
+    )
+  }
+  pool.ask(
+    worker,
+    "start",
+    {},
+    reply => {
+      if !reply.str("error").is_empty() {
+        thumbnails.clear()
+      }
+      next()
+    },
+    key="module",
+    value=pool.engine,
+  )
+}
+
+///|
+/// Close the filmstrip without navigating away from the offline page.
+fn close_photos() -> Unit {
+  view.session += 1
+  view.ready = false
+  view.busy = false
+  view.base_area = None
+  view.detail_area = None
+  view.base.resize(0, 0)
+  view.detail.resize(0, 0)
+  app.frames.clear()
+  app.current = None
+  app.copied = None
+  app.grabbed = None
+  app.trying = None
+  app.picking = false
+  app.comparing = false
+  app.tool = Look
+  app.mask = -1
+  thumbnails.clear()
+  if thumbnail_worker.val is Some(worker) {
+    worker.end()
+    thumbnail_worker.val = None
+  }
+  by_id("strip").clear()
+  by_id("notice").show(false)
+  by_id("original").show(false)
+  page().mark("open", false)
+  page().mark("many", false)
+  page().mark("waiting", false)
+  view.place()
+  refresh()
+  pool.start()
+  by_id("choose").call("focus")
 }
 
 ///|
@@ -167,6 +224,8 @@ fn step_frame(step : Int32) -> Unit {
 fn start_library() -> Unit {
   let input = by_id("file")
   let choose = () => input.call("click")
+  hint("home", "关闭照片，返回首页", "Close photos and return home")
+  by_id("home").on("click", _ => close_photos())
   by_id("choose").on("click", _ => choose())
   by_id("open").on("click", _ => choose())
   by_id("more").on("click", _ => choose())
