@@ -199,6 +199,33 @@ fn render_vardct(
   let single_pass = frame_header.passes.num_passes == 1 &&
     !subsampled &&
     oim.quant_bias.iter().all(v => v > 0.0)
+  let groups_per_row = frame_header.groups_per_row()
+  fn correlations(
+    index : Int32,
+    grid : @grid.SubGrid[Float],
+    meta : @vardct.HfMetadata,
+  ) -> @grid.Grid[@vardct.HfCorrelation] {
+    let left = index % groups_per_row % 8 * group_dim / 64
+    let top = index / groups_per_row % 8 * group_dim / 64
+    let w = (grid.width + 63) / 64
+    let h = (grid.height + 63) / 64
+    let xy = meta.x_from_y.as_subgrid().subgrid(left, top, w, h)
+    let by = meta.b_from_y.as_subgrid().subgrid(left, top, w, h)
+    let corr = lf_global_vardct.lf_chan_corr
+    let factor = Float::from_int(corr.colour_factor)
+    @grid.Grid::from_buf(
+      w,
+      h,
+      FixedArray::makei(w * h, i => {
+        let x = i % w
+        let y = i / w
+        @vardct.HfCorrelation(
+          corr.base_correlation_x + Float::from_int(xy.get(x, y)) / factor,
+          corr.base_correlation_b + Float::from_int(by.get(x, y)) / factor,
+        )
+      }),
+    )
+  }
   // Prepare PassGroup
   let it : Array[VardctGroupJob] = []
   for item in fb.color_groups_with_group_id(frame_header) {
@@ -206,8 +233,9 @@ fn render_vardct(
     let lf_group_idx = frame_header.lf_group_idx_from_group_idx(group_idx)
     guard lf_groups.get(lf_group_idx) is Some(lf_group) else { continue }
     let coeff_xyb : @vardct.HfCoeffOutput = if single_pass &&
-      dequant is Some(dq) {
-      SinglePass(grid_xyb, dq)
+      dequant is Some(dq) &&
+      lf_group.hf_meta is Some(meta) {
+      SinglePass(grid_xyb, dq, correlations(group_idx, grid_xyb[0], meta))
     } else {
       Accumulate(
         FixedArray::makei(3, c => {
@@ -265,7 +293,6 @@ fn render_vardct(
     }
   }
   // Dequant and transform
-  let groups_per_row = frame_header.groups_per_row()
   for job in it {
     let group_idx = job.group_idx
     let grid_xyb = job.grid_xyb
@@ -293,20 +320,12 @@ fn render_vardct(
       dequant_hf_varblock_grouped(
         grid_xyb, coeff, group_idx, frame_header, lf_groups, dq,
       )
-    }
-    if !subsampled {
-      let lf_chan_corr = lf_global_vardct.lf_chan_corr
-      let cfl_base_x = group_x % 8 * group_dim / 64
-      let cfl_base_y = group_y % 8 * group_dim / 64
-      let gw = (grid_xyb[0].width + 63) / 64
-      let gh = (grid_xyb[0].height + 63) / 64
-      let x_from_y = hf_meta.x_from_y
-        .as_subgrid()
-        .subgrid(cfl_base_x, cfl_base_y, gw, gh)
-      let b_from_y = hf_meta.b_from_y
-        .as_subgrid()
-        .subgrid(cfl_base_x, cfl_base_y, gw, gh)
-      chroma_from_luma_hf_grouped(grid_xyb, x_from_y, b_from_y, lf_chan_corr)
+      if !subsampled {
+        chroma_from_luma_hf_grouped(
+          grid_xyb,
+          correlations(group_idx, grid_xyb[0], hf_meta),
+        )
+      }
     }
     transform_with_lf_grouped(
       lf_xyb, grid_xyb, group_idx, frame_header, lf_groups, fused,
@@ -510,28 +529,19 @@ fn chroma_from_luma_lf(
 ///|
 fn chroma_from_luma_hf_grouped(
   coeff_xyb : FixedArray[@grid.SubGrid[Float]],
-  x_from_y : @grid.SubGrid[Int32],
-  b_from_y : @grid.SubGrid[Int32],
-  lf_chan_corr : @vardct.LfChannelCorrelation,
+  correlations : @grid.Grid[@vardct.HfCorrelation],
 ) -> Unit {
   let coeff_x = coeff_xyb[0]
   let coeff_y = coeff_xyb[1]
   let coeff_b = coeff_xyb[2]
   let gw = coeff_x.width
   let gh = coeff_x.height
-  let colour_factor = Float::from_int(lf_chan_corr.colour_factor)
   for y in 0..<gh {
-    let xfy_row = x_from_y.row_offset(y / 64)
-    let bfy_row = b_from_y.row_offset(y / 64)
     let rx = coeff_x.row_offset(y)
     let ry = coeff_y.row_offset(y)
     let rb = coeff_b.row_offset(y)
-    let n = min_int(x_from_y.width, b_from_y.width)
-    for x64 in 0..<n {
-      let kx = lf_chan_corr.base_correlation_x +
-        Float::from_int(x_from_y.buf[xfy_row + x64]) / colour_factor
-      let kb = lf_chan_corr.base_correlation_b +
-        Float::from_int(b_from_y.buf[bfy_row + x64]) / colour_factor
+    for x64 in 0..<correlations.width() {
+      let @vardct.HfCorrelation(kx, kb) = correlations.get(x64, y >> 6)
       let lim = min_int(gw - x64 * 64, 64)
       for dx in 0..<lim {
         let x = x64 * 64 + dx

@@ -206,23 +206,19 @@ pub fn dct_2d(
       io.stride <= (buf.length() - width - io.offset) / (height - 1) else {
       abort("invalid DCT subgrid")
     }
-    for y in 0..<height {
+    for y = 0; y < height; y = y + DCT_LANES {
       let off = io.row_offset(y)
-      let mut x = 0
-      while x < width && buf[off + x].reinterpret_as_int() == 0 {
-        x += 1
-      }
-      if x < width {
-        idct_line(buf, off, 1, width)
+      if has_dct_rows(buf, off, io.stride, width) {
+        idct_line(buf, off, 1, io.stride, width)
       }
     }
-    for x in 0..<width {
-      idct_line(buf, io.offset + x, io.stride, height)
+    for x = 0; x < width; x = x + DCT_LANES {
+      idct_line(buf, io.offset + x, io.stride, 1, height)
     }
     return
   }
   let max_dim = width.max(height)
-  let scratch : FixedArray[Float] = if !fused && max_dim <= 8 {
+  let scratch : FixedArray[Float] = if !fused && max_dim <= 4 {
     []
   } else {
     FixedArray::make(max_dim, 0.0F)
@@ -262,19 +258,41 @@ pub fn dct_2d(
 }
 
 ///|
-// Split even and odd coefficients as in dct(), with the same operation
-// order. Keep the 8/16/32-point inverse in locals for both rows and
-// columns, avoiding recursive scratch copies on common VarDCT blocks.
+// The caller has checked the entire view. Only positive zero can be
+// skipped, since the butterfly preserves some signs of negative zeros.
+fn has_dct_rows(
+  buf : FixedArray[Float],
+  off : Int32,
+  stride : Int32,
+  width : Int32,
+) -> Bool {
+  for row in 0..<DCT_LANES {
+    let end = off + row * stride + width
+    for i = end - width; i < end; i = i + 4 {
+      let bits = buf.unsafe_get(i).reinterpret_as_int() |
+        buf.unsafe_get(i + 1).reinterpret_as_int() |
+        buf.unsafe_get(i + 2).reinterpret_as_int() |
+        buf.unsafe_get(i + 3).reinterpret_as_int()
+      if bits != 0 {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 fn idct_line(
   io : FixedArray[Float],
   off : Int32,
   stride : Int32,
+  pitch : Int32,
   n : Int32,
 ) -> Unit {
   match n {
-    8 => idct8(io, off, stride)
-    16 => idct16(io, off, stride)
-    32 => idct32(io, off, stride)
+    8 => idct8(io, off, stride, pitch)
+    16 => idct16(io, off, stride, pitch)
+    32 => idct32(io, off, stride, pitch)
     _ => abort("invalid inverse DCT size")
   }
 }
@@ -308,297 +326,6 @@ priv struct Dct16(
   Float,
   Float,
 )
-
-///|
-#inline
-fn idct8_values(
-  v0 : Float,
-  v1 : Float,
-  v2 : Float,
-  v3 : Float,
-  v4 : Float,
-  v5 : Float,
-  v6 : Float,
-  v7 : Float,
-) -> Dct8 {
-  let Dct4(a0, a1, a2, a3) = dct4(v0, v2, v4, v6, Inverse)
-  let Dct4(b0, b1, b2, b3) = dct4(
-    v1 * sqrt_2_f32,
-    v3 + v1,
-    v5 + v3,
-    v7 + v5,
-    Inverse,
-  )
-  let r0 = b0 * sec8.0
-  let r1 = b1 * sec8.1
-  let r2 = b2 * sec8.2
-  let r3 = b3 * sec8.3
-  Dct8(a0 + r0, a1 + r1, a2 + r2, a3 + r3, a3 - r3, a2 - r2, a1 - r1, a0 - r0)
-}
-
-///|
-fn idct8(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let Dct8(v0, v1, v2, v3, v4, v5, v6, v7) = idct8_values(
-    io[off],
-    io[off + stride],
-    io[off + 2 * stride],
-    io[off + 3 * stride],
-    io[off + 4 * stride],
-    io[off + 5 * stride],
-    io[off + 6 * stride],
-    io[off + 7 * stride],
-  )
-  io[off] = v0
-  io[off + stride] = v1
-  io[off + 2 * stride] = v2
-  io[off + 3 * stride] = v3
-  io[off + 4 * stride] = v4
-  io[off + 5 * stride] = v5
-  io[off + 6 * stride] = v6
-  io[off + 7 * stride] = v7
-}
-
-///|
-#inline
-fn idct16_values(
-  v0 : Float,
-  v1 : Float,
-  v2 : Float,
-  v3 : Float,
-  v4 : Float,
-  v5 : Float,
-  v6 : Float,
-  v7 : Float,
-  v8 : Float,
-  v9 : Float,
-  v10 : Float,
-  v11 : Float,
-  v12 : Float,
-  v13 : Float,
-  v14 : Float,
-  v15 : Float,
-) -> Dct16 {
-  let Dct8(a0, a1, a2, a3, a4, a5, a6, a7) = idct8_values(
-    v0, v2, v4, v6, v8, v10, v12, v14,
-  )
-  let Dct8(b0, b1, b2, b3, b4, b5, b6, b7) = idct8_values(
-    v1 * sqrt_2_f32,
-    v3 + v1,
-    v5 + v3,
-    v7 + v5,
-    v9 + v7,
-    v11 + v9,
-    v13 + v11,
-    v15 + v13,
-  )
-  let r0 = b0 * sec16.0
-  let r1 = b1 * sec16.1
-  let r2 = b2 * sec16.2
-  let r3 = b3 * sec16.3
-  let r4 = b4 * sec16.4
-  let r5 = b5 * sec16.5
-  let r6 = b6 * sec16.6
-  let r7 = b7 * sec16.7
-  Dct16(
-    a0 + r0,
-    a1 + r1,
-    a2 + r2,
-    a3 + r3,
-    a4 + r4,
-    a5 + r5,
-    a6 + r6,
-    a7 + r7,
-    a7 - r7,
-    a6 - r6,
-    a5 - r5,
-    a4 - r4,
-    a3 - r3,
-    a2 - r2,
-    a1 - r1,
-    a0 - r0,
-  )
-}
-
-///|
-// Only called on a fully checked 2D view in dct_2d.
-#borrow(io)
-fn idct16(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let Dct16(
-    v0,
-    v1,
-    v2,
-    v3,
-    v4,
-    v5,
-    v6,
-    v7,
-    v8,
-    v9,
-    v10,
-    v11,
-    v12,
-    v13,
-    v14,
-    v15,
-  ) = idct16_values(
-    io.unsafe_get(off),
-    io.unsafe_get(off + stride),
-    io.unsafe_get(off + 2 * stride),
-    io.unsafe_get(off + 3 * stride),
-    io.unsafe_get(off + 4 * stride),
-    io.unsafe_get(off + 5 * stride),
-    io.unsafe_get(off + 6 * stride),
-    io.unsafe_get(off + 7 * stride),
-    io.unsafe_get(off + 8 * stride),
-    io.unsafe_get(off + 9 * stride),
-    io.unsafe_get(off + 10 * stride),
-    io.unsafe_get(off + 11 * stride),
-    io.unsafe_get(off + 12 * stride),
-    io.unsafe_get(off + 13 * stride),
-    io.unsafe_get(off + 14 * stride),
-    io.unsafe_get(off + 15 * stride),
-  )
-  io.unsafe_set(off, v0)
-  io.unsafe_set(off + stride, v1)
-  io.unsafe_set(off + 2 * stride, v2)
-  io.unsafe_set(off + 3 * stride, v3)
-  io.unsafe_set(off + 4 * stride, v4)
-  io.unsafe_set(off + 5 * stride, v5)
-  io.unsafe_set(off + 6 * stride, v6)
-  io.unsafe_set(off + 7 * stride, v7)
-  io.unsafe_set(off + 8 * stride, v8)
-  io.unsafe_set(off + 9 * stride, v9)
-  io.unsafe_set(off + 10 * stride, v10)
-  io.unsafe_set(off + 11 * stride, v11)
-  io.unsafe_set(off + 12 * stride, v12)
-  io.unsafe_set(off + 13 * stride, v13)
-  io.unsafe_set(off + 14 * stride, v14)
-  io.unsafe_set(off + 15 * stride, v15)
-}
-
-///|
-// Only called on a fully checked 2D view in dct_2d.
-#borrow(io)
-fn idct32(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
-  let Dct16(
-    a0,
-    a1,
-    a2,
-    a3,
-    a4,
-    a5,
-    a6,
-    a7,
-    a8,
-    a9,
-    a10,
-    a11,
-    a12,
-    a13,
-    a14,
-    a15,
-  ) = idct16_values(
-    io.unsafe_get(off),
-    io.unsafe_get(off + 2 * stride),
-    io.unsafe_get(off + 4 * stride),
-    io.unsafe_get(off + 6 * stride),
-    io.unsafe_get(off + 8 * stride),
-    io.unsafe_get(off + 10 * stride),
-    io.unsafe_get(off + 12 * stride),
-    io.unsafe_get(off + 14 * stride),
-    io.unsafe_get(off + 16 * stride),
-    io.unsafe_get(off + 18 * stride),
-    io.unsafe_get(off + 20 * stride),
-    io.unsafe_get(off + 22 * stride),
-    io.unsafe_get(off + 24 * stride),
-    io.unsafe_get(off + 26 * stride),
-    io.unsafe_get(off + 28 * stride),
-    io.unsafe_get(off + 30 * stride),
-  )
-  let Dct16(
-    b0,
-    b1,
-    b2,
-    b3,
-    b4,
-    b5,
-    b6,
-    b7,
-    b8,
-    b9,
-    b10,
-    b11,
-    b12,
-    b13,
-    b14,
-    b15,
-  ) = idct16_values(
-    io.unsafe_get(off + stride) * sqrt_2_f32,
-    io.unsafe_get(off + 3 * stride) + io.unsafe_get(off + stride),
-    io.unsafe_get(off + 5 * stride) + io.unsafe_get(off + 3 * stride),
-    io.unsafe_get(off + 7 * stride) + io.unsafe_get(off + 5 * stride),
-    io.unsafe_get(off + 9 * stride) + io.unsafe_get(off + 7 * stride),
-    io.unsafe_get(off + 11 * stride) + io.unsafe_get(off + 9 * stride),
-    io.unsafe_get(off + 13 * stride) + io.unsafe_get(off + 11 * stride),
-    io.unsafe_get(off + 15 * stride) + io.unsafe_get(off + 13 * stride),
-    io.unsafe_get(off + 17 * stride) + io.unsafe_get(off + 15 * stride),
-    io.unsafe_get(off + 19 * stride) + io.unsafe_get(off + 17 * stride),
-    io.unsafe_get(off + 21 * stride) + io.unsafe_get(off + 19 * stride),
-    io.unsafe_get(off + 23 * stride) + io.unsafe_get(off + 21 * stride),
-    io.unsafe_get(off + 25 * stride) + io.unsafe_get(off + 23 * stride),
-    io.unsafe_get(off + 27 * stride) + io.unsafe_get(off + 25 * stride),
-    io.unsafe_get(off + 29 * stride) + io.unsafe_get(off + 27 * stride),
-    io.unsafe_get(off + 31 * stride) + io.unsafe_get(off + 29 * stride),
-  )
-  let r0 = b0 * sec32.0
-  let r1 = b1 * sec32.1
-  let r2 = b2 * sec32.2
-  let r3 = b3 * sec32.3
-  let r4 = b4 * sec32.4
-  let r5 = b5 * sec32.5
-  let r6 = b6 * sec32.6
-  let r7 = b7 * sec32.7
-  let r8 = b8 * sec32.8
-  let r9 = b9 * sec32.9
-  let r10 = b10 * sec32.10
-  let r11 = b11 * sec32.11
-  let r12 = b12 * sec32.12
-  let r13 = b13 * sec32.13
-  let r14 = b14 * sec32.14
-  let r15 = b15 * sec32.15
-  io.unsafe_set(off, a0 + r0)
-  io.unsafe_set(off + 31 * stride, a0 - r0)
-  io.unsafe_set(off + stride, a1 + r1)
-  io.unsafe_set(off + 30 * stride, a1 - r1)
-  io.unsafe_set(off + 2 * stride, a2 + r2)
-  io.unsafe_set(off + 29 * stride, a2 - r2)
-  io.unsafe_set(off + 3 * stride, a3 + r3)
-  io.unsafe_set(off + 28 * stride, a3 - r3)
-  io.unsafe_set(off + 4 * stride, a4 + r4)
-  io.unsafe_set(off + 27 * stride, a4 - r4)
-  io.unsafe_set(off + 5 * stride, a5 + r5)
-  io.unsafe_set(off + 26 * stride, a5 - r5)
-  io.unsafe_set(off + 6 * stride, a6 + r6)
-  io.unsafe_set(off + 25 * stride, a6 - r6)
-  io.unsafe_set(off + 7 * stride, a7 + r7)
-  io.unsafe_set(off + 24 * stride, a7 - r7)
-  io.unsafe_set(off + 8 * stride, a8 + r8)
-  io.unsafe_set(off + 23 * stride, a8 - r8)
-  io.unsafe_set(off + 9 * stride, a9 + r9)
-  io.unsafe_set(off + 22 * stride, a9 - r9)
-  io.unsafe_set(off + 10 * stride, a10 + r10)
-  io.unsafe_set(off + 21 * stride, a10 - r10)
-  io.unsafe_set(off + 11 * stride, a11 + r11)
-  io.unsafe_set(off + 20 * stride, a11 - r11)
-  io.unsafe_set(off + 12 * stride, a12 + r12)
-  io.unsafe_set(off + 19 * stride, a12 - r12)
-  io.unsafe_set(off + 13 * stride, a13 + r13)
-  io.unsafe_set(off + 18 * stride, a13 - r13)
-  io.unsafe_set(off + 14 * stride, a14 + r14)
-  io.unsafe_set(off + 17 * stride, a14 - r14)
-  io.unsafe_set(off + 15 * stride, a15 + r15)
-  io.unsafe_set(off + 16 * stride, a15 - r15)
-}
 
 ///|
 #inline
@@ -681,37 +408,6 @@ fn dct(
     io[off + 1] = o1
     io[off + 2] = o2
     io[off + 3] = o3
-    return
-  }
-  if !fused && n == 8 {
-    let sec = sec_half_small_table[1]
-    if direction == Forward {
-      let Dct4(a0, a1, a2, a3) = dct4(
-        (io[off] + io[off + 7]) / 2.0,
-        (io[off + 1] + io[off + 6]) / 2.0,
-        (io[off + 2] + io[off + 5]) / 2.0,
-        (io[off + 3] + io[off + 4]) / 2.0,
-        Forward,
-      )
-      let Dct4(b0, b1, b2, b3) = dct4(
-        (io[off] - io[off + 7]) * sec[0] / 2.0,
-        (io[off + 1] - io[off + 6]) * sec[1] / 2.0,
-        (io[off + 2] - io[off + 5]) * sec[2] / 2.0,
-        (io[off + 3] - io[off + 4]) * sec[3] / 2.0,
-        Forward,
-      )
-      io[off] = a0
-      io[off + 2] = a1
-      io[off + 4] = a2
-      io[off + 6] = a3
-      let b0 = b0 * sqrt_2_f32
-      io[off + 1] = b0 + b1
-      io[off + 3] = b1 + b2
-      io[off + 5] = b2 + b3
-      io[off + 7] = b3
-    } else {
-      idct8(io, off, 1)
-    }
     return
   }
   guard n.popcnt() == 1 else { abort("DCT size is not a power of two") }

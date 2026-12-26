@@ -188,27 +188,39 @@ fn run_gabor_row_generic(
     let unweighted_sum = c1 + sum_side * w0 + sum_diag * w1
     out[out_off] = unweighted_sum * global_weight
   }
-  // Read four overlapping neighborhoods before storing their results.
+  // Each batch reads six adjacent samples from each row. For buffers of
+  // at most 2^30 elements the mask is an identity, and tells the native
+  // compiler the following five additions cannot wrap. It can then use
+  // contiguous vector loads. Larger buffers use the scalar tail below.
   let mut x = 1
-  while x <= width - 5 {
-    let t0 = inb.unsafe_get(t + x - 1)
-    let t1 = inb.unsafe_get(t + x)
-    let t2 = inb.unsafe_get(t + x + 1)
-    let t3 = inb.unsafe_get(t + x + 2)
-    let t4 = inb.unsafe_get(t + x + 3)
-    let t5 = inb.unsafe_get(t + x + 4)
-    let c0 = inb.unsafe_get(c + x - 1)
-    let c1 = inb.unsafe_get(c + x)
-    let c2 = inb.unsafe_get(c + x + 1)
-    let c3 = inb.unsafe_get(c + x + 2)
-    let c4 = inb.unsafe_get(c + x + 3)
-    let c5 = inb.unsafe_get(c + x + 4)
-    let b0 = inb.unsafe_get(b + x - 1)
-    let b1 = inb.unsafe_get(b + x)
-    let b2 = inb.unsafe_get(b + x + 1)
-    let b3 = inb.unsafe_get(b + x + 2)
-    let b4 = inb.unsafe_get(b + x + 3)
-    let b5 = inb.unsafe_get(b + x + 4)
+  let last = if inb.length() <= 0x40000000 && out.length() <= 0x40000000 {
+    width - 5
+  } else {
+    0
+  }
+  while x <= last {
+    let t0_off = (t + x - 1) & 0x3fffffff
+    let c0_off = (c + x - 1) & 0x3fffffff
+    let b0_off = (b + x - 1) & 0x3fffffff
+    let dst = (out_off + x) & 0x3fffffff
+    let t0 = inb.unsafe_get(t0_off)
+    let t1 = inb.unsafe_get(t0_off + 1)
+    let t2 = inb.unsafe_get(t0_off + 2)
+    let t3 = inb.unsafe_get(t0_off + 3)
+    let t4 = inb.unsafe_get(t0_off + 4)
+    let t5 = inb.unsafe_get(t0_off + 5)
+    let c0 = inb.unsafe_get(c0_off)
+    let c1 = inb.unsafe_get(c0_off + 1)
+    let c2 = inb.unsafe_get(c0_off + 2)
+    let c3 = inb.unsafe_get(c0_off + 3)
+    let c4 = inb.unsafe_get(c0_off + 4)
+    let c5 = inb.unsafe_get(c0_off + 5)
+    let b0 = inb.unsafe_get(b0_off)
+    let b1 = inb.unsafe_get(b0_off + 1)
+    let b2 = inb.unsafe_get(b0_off + 2)
+    let b3 = inb.unsafe_get(b0_off + 3)
+    let b4 = inb.unsafe_get(b0_off + 4)
+    let b5 = inb.unsafe_get(b0_off + 5)
     let s0 = t1 + c0 + c2 + b1
     let d0 = t0 + t2 + b0 + b2
     let v0 = (c1 + s0 * w0 + d0 * w1) * global_weight
@@ -221,10 +233,10 @@ fn run_gabor_row_generic(
     let s3 = t4 + c3 + c5 + b4
     let d3 = t3 + t5 + b3 + b5
     let v3 = (c4 + s3 * w0 + d3 * w1) * global_weight
-    out.unsafe_set(out_off + x, v0)
-    out.unsafe_set(out_off + x + 1, v1)
-    out.unsafe_set(out_off + x + 2, v2)
-    out.unsafe_set(out_off + x + 3, v3)
+    out.unsafe_set(dst, v0)
+    out.unsafe_set(dst + 1, v1)
+    out.unsafe_set(dst + 2, v2)
+    out.unsafe_set(dst + 3, v3)
     x += 4
   }
   while x < width - 1 {

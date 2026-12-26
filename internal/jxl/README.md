@@ -50,17 +50,23 @@ for comparisons against `djxl`.
   in the group. The short tail uses byte reads. ANS clusters share a single
   contiguous alias table. The decoder reads the next 16 bits only when the
   state needs renormalization.
-- Modular RLE uses the packed integer interface and can advance past a
-  split-zero prefix and its payload together. Fixed predictors skip unused
+- Modular RLE uses a ten-bit lookup for short split-zero literals in larger
+  gradient grids. Longer codes, repeats and other configurations use the
+  packed integer decoder. Fixed predictors skip unused
   decision properties. Clamping the north-west sample before subtraction
   keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
-  Custom tables are still parsed and validated eagerly. In single-pass VarDCT without chroma subsampling,
-  nonzero coefficients can be dequantized directly into the output planes.
-  Progressive scans retain integer accumulation.
+  Square radial tables share their transposes when rounding is symmetric.
+  Custom tables are still parsed and validated eagerly. In single-pass
+  VarDCT without chroma subsampling, nonzero coefficients can be dequantized
+  directly into the output planes.
+  Each luma value also seeds the two chroma predictors before their residuals
+  arrive. Progressive scans retain integer accumulation.
 - The two-dimensional DCT processes strided columns in place. The common
-  inverse sizes (8, 16 and 32) use unboxed intermediate values and skip
-  rows containing only positive zero.
+  inverse sizes (8, 16 and 32) use unboxed intermediate values. Native builds
+  use four lanes from MoonBit core's experimental `simd` package. The JS,
+  Wasm and Wasm GC builds use one scalar lane with the same arithmetic order.
+  Groups of rows containing only positive zero skip the horizontal transform.
 - Gabor filtering shares input taps between four adjacent outputs and reuses
   one plane of scratch when EPF is off.
 - The DNG reader borrows dense planes, writes integer codes directly, and

@@ -69,7 +69,7 @@ pub fn HfBlockContext::default() -> Self
 pub fn HfBlockContext::parse(@bitstream.Bitstream) -> Self raise @bitstream.JxlError
 
 pub(all) enum HfCoeffOutput {
-  SinglePass(FixedArray[@grid.SubGrid[Float]], HfDequant)
+  SinglePass(FixedArray[@grid.SubGrid[Float]], HfDequant, @grid.Grid[HfCorrelation])
   Accumulate(FixedArray[@grid.SubGrid[Int32]])
 }
 
@@ -83,6 +83,8 @@ pub(all) struct HfCoeffParams {
   coeff_shift : Int32
   tracker : @grid.AllocTracker?
 }
+
+pub(all) struct HfCorrelation(Float, Float)
 
 pub(all) struct HfDequant {
   matrices : DequantMatrixSet
