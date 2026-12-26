@@ -29,6 +29,18 @@ def main():
     html = (HERE / "index.html").read_text()
     style = (HERE / "style.css").read_text()
     samples = {} if args.no_samples else SAMPLES
+    for name, path in samples.items():
+        image = HERE / "photos" / f"{name}.jpg"
+        if args.out.suffix == ".html":
+            src = "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
+        else:
+            (args.out / "photos").mkdir(parents=True, exist_ok=True)
+            shutil.copy(image, args.out / "photos")
+            src = f"photos/{name}.jpg"
+        card = (f'<button class="sample" type="button" data-sample="{name}">'
+                f'<img alt="" src="{src}"><span class="caption">Sigma fp'
+                f'<span class="size">DNG · {path.stat().st_size / 1e6:.1f} MB</span></span></button>')
+        html = html.replace("<!--SAMPLES-->", card + "<!--SAMPLES-->")
 
     if args.out.suffix == ".html":
         def packed(name, kind, data):

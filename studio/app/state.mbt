@@ -87,16 +87,55 @@ fn say(zh : String, en : String) -> String {
 }
 
 ///|
-/// Every photograph starts like this. The colors of single sensor pixels are
-/// interpolated, which leaves the picture a little soft, and colored specks
-/// never belong to it.
+/// Leave detail and noise adjustments off until requested. The untouched
+/// photograph uses the same development settings as the command line.
 fn starting() -> @edit.Edits {
-  {
-    ..@edit.Edits::new(),
-    sharpen: 40.0,
-    sharpen_masking: 20.0,
-    color_noise: 50.0,
+  @edit.Edits::new()
+}
+
+///|
+fn grayscale() -> Bool {
+  app.current is Some({ info: Some({ color: false, .. }), .. })
+}
+
+///|
+/// A style or a paste must not introduce a hidden color cast on monochrome
+/// film or sensors. Only global edits travel from one photo to another.
+fn for_photo(e : @edit.Edits) -> @edit.Edits {
+  if !grayscale() {
+    return e
   }
+  let plain = starting()
+  {
+    ..e,
+    temperature: None,
+    tint: 0.0,
+    vibrance: 0.0,
+    saturation: 0.0,
+    red_curve: [],
+    green_curve: [],
+    blue_curve: [],
+    mixer: plain.mixer,
+    monochrome: false,
+    shadow_tint: plain.shadow_tint,
+    midtone_tint: plain.midtone_tint,
+    highlight_tint: plain.highlight_tint,
+    color_noise: 0.0,
+  }
+}
+
+///|
+fn reset_all() -> Unit {
+  if !view.ready {
+    return
+  }
+  app.picking = false
+  app.trying = None
+  app.mask = -1
+  mask_view.adding = Nothing
+  use_tool(Look)
+  change(starting())
+  view.show_all()
 }
 
 ///|
@@ -155,7 +194,7 @@ fn settle() -> Unit {
         ignore(frame.undo.remove(0))
       }
       frame.redo.clear()
-      frame.refield_of()
+      frame.save()
     }
   }
   refresh()
@@ -187,7 +226,7 @@ fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   if app.mask >= edits.locals.length() {
     app.mask = -1
   }
-  self.refield_of()
+  self.save()
   view.moved()
   refresh()
   view.redraw()
@@ -195,13 +234,13 @@ fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
 
 ///|
 fn Frame::key(self : Frame) -> String {
-  "moondng-edits:\{self.name}:\{self.file.str("size")}"
+  "moondng-edits:\{self.name}:\{self.file.str("size")}:\{self.file.str("lastModified")}"
 }
 
 ///|
 /// Keep the edits in this browser, so the photograph opens the same way next
 /// time. The file itself is never changed.
-fn Frame::refield_of(self : Frame) -> Unit {
+fn Frame::save(self : Frame) -> Unit {
   store(self.key(), self.edits.to_json().stringify())
 }
 

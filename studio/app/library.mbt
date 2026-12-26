@@ -3,6 +3,10 @@
 ///|
 /// Add files to the film strip and open the first new one.
 fn add_files(files : Js) -> Unit {
+  if !pool.available {
+    pool.when_ready(() => add_files(files))
+    return
+  }
   let count = files.num("length").to_int()
   let mut first : Frame? = None
   let added = []
@@ -99,7 +103,7 @@ fn Frame::new(name : String, file : Js) -> Frame {
   }
   frame.recall()
   cell.on("click", _ => {
-    if app.current is Some(now) && physical_equal(now, frame) {
+    if app.current is Some(now) && physical_equal(now, frame) && view.ready {
       return
     }
     view.open(frame)
@@ -144,7 +148,7 @@ fn copy_edits() -> Unit {
 fn paste_edits() -> Unit {
   guard app.copied is Some(from) else { return }
   let now = edits()
-  change({ ..from, geometry: now.geometry, locals: now.locals, })
+  change(for_photo({ ..from, geometry: now.geometry, locals: now.locals, }))
 }
 
 ///|
@@ -157,12 +161,6 @@ fn step_frame(step : Int32) -> Unit {
     next.cell.call("scrollIntoView")
   }
 }
-
-///|
-/// CC0 photographs shipped with the page.
-let samples : Array[(String, String, String, String)] = [
-  ("7280", "7280.dng", "Sigma fp", "Sigma fp"),
-]
 
 ///|
 fn start_library() -> Unit {
@@ -199,24 +197,41 @@ fn start_library() -> Unit {
     stop(e)
     depth.val = 0
     body.mark("dropping", false)
-    add_files(files_of(e))
+    if !exporter.running {
+      add_files(files_of(e))
+    }
   })
-  let shelf = by_id("samples")
-  for sample in samples {
-    let (id, name, zh, en) = sample
-    let card = create("button", "sample")
-    card.attr("type", "button")
-    card.add(caption(zh, en, ""))
+  let cards = by_id("samples").get("children")
+  let count = cards.num("length").to_int()
+  by_id("try-samples").show(count > 0)
+  for i in 0..<count {
+    let card = cards.at(i)
+    let id = card.get("dataset").str("sample")
+    let name = "\{id}.dng"
     card.on("click", _ => {
       page().mark("waiting", true)
-      sample_file(id, name, file => view.open(Frame::new(name, file)), () => {
-        page().mark("waiting", false)
-        notice(
-          say("样片没有加载成功", "The sample could not be loaded"),
-        )
-      })
+      let session = view.session
+      sample_file(
+        id,
+        name,
+        file => {
+          pool.when_ready(() => {
+            if view.session == session {
+              view.open(Frame::new(name, file))
+            }
+          })
+        },
+        () => {
+          if view.session != session {
+            return
+          }
+          page().mark("waiting", false)
+          notice(
+            say("样片没有加载成功", "The sample could not be loaded"),
+          )
+        },
+      )
     })
-    shelf.add(card)
   }
   app.sync.push(() => {
     by_id("paste").set_flag("disabled", app.copied is None)

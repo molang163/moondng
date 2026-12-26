@@ -13,6 +13,7 @@ priv struct Control {
   digits : Int32
   /// CSS background of the track, empty for the plain one.
   paint : String
+  color : Bool
   read : (@edit.Edits) -> Double
   write : (@edit.Edits, Double) -> @edit.Edits
 }
@@ -29,8 +30,21 @@ fn amount(
   step~ : Double = 1.0,
   digits~ : Int32 = 0,
   paint~ : String = "",
+  color~ : Bool = false,
 ) -> Control {
-  { zh, en, low, high, zero: () => zero, step, digits, paint, read, write, }
+  {
+    zh,
+    en,
+    low,
+    high,
+    zero: () => zero,
+    step,
+    digits,
+    paint,
+    color,
+    read,
+    write,
+  }
 }
 
 ///|
@@ -106,7 +120,10 @@ fn slider(control : Control) -> Js {
   row.add(track)
   let shown : Ref[(Double, Double)?] = Ref(None)
   fn sync() {
-    label.say(say(control.zh, control.en))
+    let name = say(control.zh, control.en)
+    label.say(name)
+    input.attr("aria-label", name)
+    track.attr("aria-label", name)
     let value = (control.read)(edits())
     let zero = (control.zero)()
     if shown.val == Some((value, zero)) {
@@ -121,47 +138,74 @@ fn slider(control : Control) -> Js {
     row.mark("changed", (value - zero).abs() > control.step * 0.5)
     input.set_str("value", control.format(value))
     track.attr("aria-valuenow", value.to_string())
-    track.attr("aria-label", say(control.zh, control.en))
   }
 
   fn write(value : Double, moving : Bool) {
     change((control.write)(edits(), value), moving~)
   }
 
-  let dragging = Ref(false)
+  let dragging : Ref[Int32?] = Ref(None)
+  let touch_y : Ref[Double?] = Ref(None)
   let last = Ref(0.0)
   let place = Ref(0.0)
-  track.on("pointerdown", e => {
-    if app.current is None || e.num("button") != 0.0 {
-      return
-    }
-    stop(e)
-    track.call("focus")
-    track.capture(e)
-    dragging.val = true
-    let left = track.box_left()
+  fn press() {
     let width = track.box_width()
     place.val = control.place((control.read)(edits()))
-    let hit = (e.num("clientX") - left) / width
-    // A press near the knob holds it where it is.
+    let hit = (last.val - track.box_left()) / width
     if (hit - place.val).abs() * width > 9.0 {
       place.val = hit
       write(control.value_at(hit), true)
     }
+  }
+
+  track.on("pointerdown", e => {
+    if !view.ready || e.num("button") != 0.0 || !e.flag("isPrimary") {
+      return
+    }
+    stop(e)
+    track.capture(e)
+    dragging.val = Some(e.num("pointerId").to_int())
     last.val = e.num("clientX")
+    // A vertical swipe must be able to scroll the panel without editing.
+    if e.str("pointerType") == "touch" {
+      touch_y.val = Some(e.num("clientY"))
+    } else {
+      touch_y.val = None
+      track.call("focus")
+      press()
+    }
   })
   track.on("pointermove", e => {
-    if !dragging.val {
+    if dragging.val != Some(e.num("pointerId").to_int()) {
       return
+    }
+    if touch_y.val is Some(y) {
+      let dx = (e.num("clientX") - last.val).abs()
+      let dy = (e.num("clientY") - y).abs()
+      if dx.max(dy) < 6.0 {
+        return
+      }
+      if dy > dx {
+        dragging.val = None
+        return
+      }
+      touch_y.val = None
+      press()
     }
     let step = (e.num("clientX") - last.val) / track.box_width()
     last.val = e.num("clientX")
     place.val += if e.flag("shiftKey") { step * 0.2 } else { step }
     write(control.value_at(place.val), true)
   })
-  fn release(_ : Js) {
-    if dragging.val {
-      dragging.val = false
+  fn release(e : Js) {
+    if dragging.val == Some(e.num("pointerId").to_int()) {
+      dragging.val = None
+      if touch_y.val is Some(_) {
+        if e.str("type") != "pointerup" {
+          return
+        }
+        press()
+      }
       settle()
     }
   }
@@ -204,7 +248,7 @@ fn slider(control : Control) -> Js {
     }
   })
   input.on("change", _ => {
-    if parse_number(input.str("value")) is Some(value) {
+    if parse_number(input.str("value")) is Some(value) && value.is_finite() {
       write(control.snap(value), false)
     }
     shown.val = None
@@ -212,7 +256,11 @@ fn slider(control : Control) -> Js {
   })
   app.sync.push(sync)
   sync()
-  row
+  if control.color {
+    color_only(row)
+  } else {
+    row
+  }
 }
 
 ///|
@@ -246,6 +294,7 @@ fn section(
   open~ : Bool = true,
 ) -> Js {
   let box = create("section", "group")
+  box.attr("id", "section-\{id}")
   let head = create("button", "head")
   head.attr("type", "button")
   let body = create("div", "body")
@@ -295,6 +344,7 @@ fn choice(
   let sync = () => {
     for i, b in buttons {
       b.mark("on", read() == i)
+      b.attr("aria-pressed", (read() == i).to_string())
     }
   }
   app.sync.push(sync)

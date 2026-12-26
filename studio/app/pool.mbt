@@ -10,6 +10,9 @@ priv struct Pool {
   hands : Array[Js]
   replies : Map[Int32, (Js) -> Unit]
   mut last : Int32
+  mut available : Bool
+  mut failure : String
+  pending : Array[() -> Unit]
 }
 
 ///|
@@ -19,10 +22,34 @@ let pool : Pool = {
   hands: [],
   replies: {},
   last: 0,
+  available: false,
+  failure: "",
+  pending: [],
+}
+
+///|
+fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
+  if self.available {
+    act()
+  } else if !self.failure.is_empty() {
+    page().mark("waiting", false)
+    notice(self.failure)
+  } else {
+    self.pending.push(act)
+  }
 }
 
 ///|
 fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
+  let fail = reason => {
+    self.failure = say(
+      "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
+      "This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari. \{reason}",
+    )
+    self.pending.clear()
+    page().mark("waiting", false)
+    notice(self.failure)
+  }
   load_engine(
     engine => {
       self.engine = engine
@@ -32,9 +59,14 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
       let started = (reply : Js) => {
         waiting -= 1
         if !reply.str("error").is_empty() {
-          notice(reply.str("error"))
-        } else if waiting == 0 {
+          fail(reply.str("error"))
+        } else if waiting == 0 && self.failure.is_empty() {
+          self.available = true
           ready()
+          for act in self.pending {
+            act()
+          }
+          self.pending.clear()
         }
       }
       self.source = spawn(answer)
@@ -45,14 +77,7 @@ fn Pool::start(self : Pool, ready : () -> Unit) -> Unit {
         self.ask(hand, "start", {}, started, key="module", value=engine)
       }
     },
-    reason => {
-      notice(
-        say(
-          "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
-          "This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari. \{reason}",
-        ),
-      )
-    },
+    fail,
   )
 }
 
@@ -73,7 +98,13 @@ fn Pool::helper(self : Pool, act : (Js) -> Unit) -> Unit {
     worker,
     "start",
     {},
-    reply => if reply.str("error").is_empty() { act(worker) },
+    reply => {
+      if reply.str("error").is_empty() {
+        act(worker)
+      } else {
+        worker.end()
+      }
+    },
     key="module",
     value=self.engine,
   )

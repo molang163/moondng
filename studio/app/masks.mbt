@@ -414,6 +414,7 @@ fn local_amount(
   step~ : Double = 1.0,
   digits~ : Int32 = 0,
   paint~ : String = "",
+  color~ : Bool = false,
 ) -> Control {
   amount(
     zh,
@@ -433,6 +434,7 @@ fn local_amount(
     step~,
     digits~,
     paint~,
+    color~,
   )
 }
 
@@ -466,6 +468,7 @@ fn local_controls() -> Array[Control] {
       "Warmth",
       l => l.warmth,
       (l, v) => { ..l, warmth: v, },
+      color=true,
       paint=ratio_warm,
     ),
     local_amount(
@@ -473,12 +476,16 @@ fn local_controls() -> Array[Control] {
       "Tint",
       l => l.tint,
       (l, v) => { ..l, tint: v, },
+      color=true,
       paint=ratio_tint,
     ),
-    local_amount("饱和度", "Saturation", l => l.saturation, (l, v) => {
-      ..l,
-      saturation: v,
-    }),
+    local_amount(
+      "饱和度",
+      "Saturation",
+      l => l.saturation,
+      (l, v) => { ..l, saturation: v, },
+      color=true,
+    ),
   ]
 }
 

@@ -162,7 +162,17 @@ fn Stage::on_screen(self : Stage, x : Double, y : Double) -> (Double, Double) {
 /// The zoom that shows everything, leaving some space around the picture.
 fn Stage::fitting(self : Stage) -> Double {
   let area = extent()
-  let space = if app.tool == Look { 20.0 } else { 44.0 }
+  let space = if app.tool == Look {
+    if touch_screen() {
+      4.0
+    } else {
+      20.0
+    }
+  } else if touch_screen() {
+    24.0
+  } else {
+    44.0
+  }
   let k = pixel_ratio()
   let across = (self.box.box_width() - 2.0 * space).max(40.0) * k / area.width
   let down = (self.box.box_height() - 2.0 * space).max(40.0) * k / area.height
@@ -669,6 +679,17 @@ fn Stage::open(self : Stage, frame : Frame, act? : () -> Unit) -> Unit {
   self.detail_area = None
   self.tiles = ""
   self.fit = true
+  gesture.points.clear()
+  gesture.tool = false
+  mask_view.adding = Nothing
+  mask_view.start = None
+  mask_view.grab = 0
+  mask_view.listed = ""
+  app.picking = false
+  app.trying = None
+  by_id("compare").mark("on", false)
+  by_id("original").show(false)
+  self.box.style("cursor", "")
   app.current = Some(frame)
   app.tool = Look
   app.mask = -1

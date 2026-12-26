@@ -22,10 +22,6 @@ let exporter : Export = {
 }
 
 ///|
-/// Rows of one strip. A strip is rendered and encoded by one hand.
-const STRIP : Int32 = 256
-
-///|
 fn start_export() -> Unit {
   let box = by_id("saver")
   label("export", "导出", "Export")
@@ -201,14 +197,21 @@ fn export_photo(
   let m = edits.geometry.mapping(info.width, info.height)
   let step = (1.0 / scale + 0.001).to_int().max(1)
   let margin = edits.margin(scale).to_double() / scale
-  let count = (height + STRIP - 1) / STRIP
+  let quality = exporter.quality.to_int()
+  let writer = @edit.JpegWriter::new(
+    width,
+    height,
+    quality~,
+    subsampled=quality < 90,
+    strip=256,
+  )
+  let count = writer.strips()
   let parts = FixedArray::make(count + 1, nothing())
   // Keep the preview from using the same slots.
   view.busy = true
   view.tiles = ""
-  let quality = exporter.quality.to_int()
   let plan = Json::string(
-    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"quality\":\{quality},\"subsampled\":\{if quality < 90 { 1 } else { 0 }},\"strip\":\{STRIP}}",
+    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"quality\":\{quality},\"subsampled\":\{if quality < 90 { 1 } else { 0 }},\"strip\":\{writer.strip}}",
   )
   let mut next = 0
   let mut waiting = count
@@ -235,8 +238,8 @@ fn export_photo(
     }
     let index = next
     next += 1
-    let top = index * STRIP
-    let rows = STRIP.min(height - top)
+    let top = index * writer.strip
+    let rows = writer.strip.min(height - top)
     let part = tile_for(
       m,
       {

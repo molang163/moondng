@@ -195,6 +195,7 @@ fn curve_editor() -> Js {
       write(points, false)
     }
   })
+  app.sync.push(() => if grayscale() { channel.val = 0 })
   let tabs = choice(
     [("全部", "All"), ("红", "Red"), ("绿", "Green"), ("蓝", "Blue")],
     () => channel.val,
@@ -205,5 +206,5 @@ fn curve_editor() -> Js {
   })
   app.sync.push(draw)
   view.drawn.push(draw)
-  row("", [tabs, paper, row("buttons", [reset])])
+  row("", [color_only(tabs), paper, row("buttons", [reset])])
 }

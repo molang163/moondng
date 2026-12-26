@@ -186,7 +186,7 @@ extern "js" fn sample_file(
 ) -> Unit =
   #|(id, name, act, fail) => {
   #|  const packed = document.getElementById("sample-" + id);
-  #|  const make = blob => act(new File([blob], name));
+  #|  const make = blob => act(new File([blob], name, { lastModified: 0 }));
   #|  if (packed) fetch("data:application/octet-stream;base64," + packed.textContent.trim()).then(r => r.blob()).then(make, fail);
   #|  else fetch("samples/" + name).then(r => r.ok ? r.blob() : Promise.reject()).then(make, fail);
   #|}

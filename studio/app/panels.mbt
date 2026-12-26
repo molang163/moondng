@@ -117,6 +117,7 @@ fn presence_controls() -> Array[Control] {
       "Vibrance",
       e => e.vibrance,
       (e, v) => { ..e, vibrance: v, },
+      color=true,
       paint="linear-gradient(90deg,#777,#8d7f86 40%,#6f8fa8 60%,#c47a4a)",
     ),
     amount(
@@ -124,6 +125,7 @@ fn presence_controls() -> Array[Control] {
       "Saturation",
       e => e.saturation,
       (e, v) => { ..e, saturation: v, },
+      color=true,
       paint="linear-gradient(90deg,#777,#a36a6a 40%,#5a86c0 65%,#d9772f)",
     ),
   ]
@@ -172,6 +174,7 @@ fn detail_controls() -> Array[Control] {
       "Color noise",
       e => e.color_noise,
       (e, v) => { ..e, color_noise: v, },
+      color=true,
       low=0.0,
       zero=starting().color_noise,
     ),
@@ -303,10 +306,7 @@ fn sliders(controls : Array[Control]) -> Array[Js] {
 ///|
 /// Hide a group for photographs without color.
 fn color_only(box : Js) -> Js {
-  app.sync.push(() => {
-    let gray = app.current is Some({ info: Some({ color: false, .. }), .. })
-    box.show(!gray)
-  })
+  app.sync.push(() => box.show(!grayscale()))
   box
 }
 
@@ -356,18 +356,34 @@ fn adjust_panel() -> Array[Js] {
     color_only(
       section("mixer", "颜色", "Color mixer", [mixer_panel()], open=false),
     ),
-    section(
-      "grade",
-      "色调分离",
-      "Color grading",
-      [grading_panel()],
-      open=false,
+    color_only(
+      section(
+        "grade",
+        "色调分离",
+        "Color grading",
+        [grading_panel()],
+        open=false,
+      ),
     ),
     section(
       "detail",
       "细节",
       "Detail",
-      sliders(detail_controls()),
+      [
+        ..sliders(detail_controls()),
+        row("buttons", [
+          button("增强细节", "Enhance detail", "", () => {
+            change(
+              for_photo({
+                ..edits(),
+                sharpen: 40.0,
+                sharpen_masking: 20.0,
+                color_noise: 50.0,
+              }),
+            )
+          }),
+        ]),
+      ],
       open=false,
     ),
     section(

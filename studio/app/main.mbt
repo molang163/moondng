@@ -36,19 +36,27 @@ fn hint(id : String, zh : String, en : String) -> Unit {
 
 ///|
 fn start_bar() -> Unit {
-  label("choose", "选择照片", "Choose photos")
-  label("lead", "把 DNG 拖进来", "Drop a DNG here")
+  label("choose-label", "选择照片", "Choose photos")
+  if touch_screen() {
+    label("lead", "打开 DNG 照片", "Open a DNG photo")
+  } else {
+    label("lead", "把 DNG 拖到这里", "Drop a DNG here")
+  }
   label(
-    "promise", "照片只在这台电脑上处理，不会上传。断网也能用。",
-    "Photos stay on this computer and are never uploaded. Works offline.",
+    "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
   )
-  label("try", "没有 DNG？试试样片", "No DNG at hand? Try a sample")
+  label("try", "试试样片", "Try a sample")
+  label("original", "原片", "Original")
   hint("open", "打开照片 (O)", "Open photos (O)")
   hint("more", "添加照片", "Add photos")
   hint("undo", "撤销 (Ctrl+Z)", "Undo (Ctrl+Z)")
   hint("redo", "重做 (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")
   hint("compare", "按住看原片 (\\)", "Hold to see the original (\\)")
   hint("language", "Switch to English", "切换到中文")
+  hint("reset", "全部还原，可撤销", "Reset all edits (undoable)")
+  hint("fit", "适合窗口 (0)", "Fit to window (0)")
+  hint("full", "实际像素 (1)", "Actual pixels (1)")
+  by_id("reset").on("click", _ => reset_all())
   by_id("undo").on("click", _ => undo())
   by_id("redo").on("click", _ => redo())
   by_id("language").on("click", _ => {
@@ -57,20 +65,26 @@ fn start_bar() -> Unit {
     refresh()
   })
   let compare = by_id("compare")
-  let show = (on : Bool) => {
-    if app.comparing != on {
-      app.comparing = on
-      compare.mark("on", on)
-      view.redraw()
-    }
-  }
   compare.on("pointerdown", e => {
     stop(e)
     compare.capture(e)
-    show(true)
+    compare_original(true)
   })
-  compare.on("pointerup", _ => show(false))
-  compare.on("pointercancel", _ => show(false))
+  compare.on("pointerup", _ => compare_original(false))
+  compare.on("lostpointercapture", _ => compare_original(false))
+  compare.on("keydown", e => {
+    if e.str("key") == " " || e.str("key") == "Enter" {
+      stop(e)
+      compare_original(true)
+    }
+  })
+  compare.on("keyup", e => {
+    if e.str("key") == " " || e.str("key") == "Enter" {
+      compare_original(false)
+    }
+  })
+  compare.on("blur", _ => compare_original(false))
+  window().on("blur", _ => compare_original(false))
   by_id("fit").on("click", _ => view.show_all())
   by_id("full").on("click", _ => view.zoom_to(1.0, view.center_x, view.center_y))
   app.sync.push(() => {
@@ -81,8 +95,12 @@ fn start_bar() -> Unit {
       Some(frame) => (!frame.undo.is_empty(), !frame.redo.is_empty())
       None => (false, false)
     }
-    by_id("undo").set_flag("disabled", !undos)
-    by_id("redo").set_flag("disabled", !redos)
+    by_id("undo").set_flag("disabled", !view.ready || !undos)
+    by_id("redo").set_flag("disabled", !view.ready || !redos)
+    by_id("reset").set_flag("disabled", !view.ready || edits() == starting())
+    by_id("compare").set_flag("disabled", !view.ready)
+    by_id("export").set_flag("disabled", !view.ready)
+    by_id("tools").set_flag("inert", !view.ready)
     page().mark("picking", app.picking)
     match app.current {
       Some({ info: Some(info), .. } as frame) => {
@@ -106,6 +124,16 @@ fn start_bar() -> Unit {
     by_id("full").mark("on", !view.fit && view.zoom == 1.0)
     by_id("zoom").say("\{to_fixed(view.zoom * 100.0, 0)}%")
   })
+}
+
+///|
+fn compare_original(on : Bool) -> Unit {
+  if app.comparing != on && (!on || view.ready) {
+    app.comparing = on
+    by_id("compare").mark("on", on)
+    by_id("original").show(on)
+    view.redraw()
+  }
 }
 
 ///|
@@ -160,12 +188,54 @@ fn mark_clipping() -> Unit {
 
 ///|
 fn start_keys() -> Unit {
+  hint("shortcuts", "使用帮助和快捷键 (?)", "Help and shortcuts (?)")
+  label("guide-title", "使用帮助和快捷键", "Help and shortcuts")
+  label("guide-close", "知道了", "Done")
+  label(
+    "touch-guide", "双指或滚轮缩放，拖动画面平移。双击滑杆还原单项，点数字可直接输入。按住对比按钮查看原片。",
+    "Pinch or scroll to zoom, then drag to pan. Double-click a slider to reset it, or tap its number to type. Hold Compare to see the original.",
+  )
+  let keys = by_id("keys")
+  for
+    entry in [
+      ("O", "打开照片", "Open photos"),
+      ("0 / 1", "适合窗口 / 实际像素", "Fit / Actual pixels"),
+      ("\\", "按住看原片", "Hold for original"),
+      ("J", "标出过曝和死黑", "Show clipping"),
+      ("C / M", "裁剪 / 局部调整", "Crop / Local adjustments"),
+      ("[ / ]", "缩小 / 放大画笔", "Smaller / Larger brush"),
+      ("Alt", "按住切换擦除", "Hold to toggle eraser"),
+      ("Del", "删除所选局部调整", "Delete adjustment"),
+      ("Enter / Esc", "完成 / 退出工具", "Finish / Leave tool"),
+      ("PgUp / PgDn", "上一张 / 下一张", "Previous / Next photo"),
+      ("Ctrl Z / Ctrl ⇧ Z", "撤销 / 重做", "Undo / Redo"),
+      ("Ctrl C / Ctrl V", "复制 / 粘贴调整", "Copy / Paste edits"),
+      ("Ctrl E", "导出", "Export"),
+    ] {
+    keys.add(caption(entry.1, entry.2, "key-action"))
+    keys.add(caption(entry.0, entry.0, "key"))
+  }
+  let help = () => by_id("guide").call("showModal")
+  by_id("shortcuts").on("click", _ => help())
   window().on("keydown", e => {
-    if e.get("target").matches("input,select,textarea") {
+    if page().matches(":has(dialog[open])") ||
+      e.get("target").matches("input,select,textarea") {
       return
     }
     let key = e.str("key").to_lower()
     let command = e.flag("ctrlKey") || e.flag("metaKey")
+    if key == "?" {
+      help()
+      return
+    }
+    if key == "o" {
+      stop(e)
+      by_id("file").call("click")
+      return
+    }
+    if !view.ready || (key == "enter" && e.get("target").matches("button")) {
+      return
+    }
     match (command, key) {
       (true, "z") => {
         stop(e)
@@ -185,16 +255,7 @@ fn start_keys() -> Unit {
         stop(e)
         open_export()
       }
-      (true, "o") | (false, "o") => {
-        stop(e)
-        by_id("file").call("click")
-      }
-      (false, "\\") =>
-        if !app.comparing {
-          app.comparing = true
-          by_id("compare").mark("on", true)
-          view.redraw()
-        }
+      (false, "\\") => compare_original(true)
       (false, "0") => view.show_all()
       (false, "1") => view.zoom_to(1.0, view.center_x, view.center_y)
       (false, "pageup") => {
@@ -232,13 +293,7 @@ fn start_keys() -> Unit {
       _ => ()
     }
   })
-  window().on("keyup", e => {
-    if e.str("key") == "\\" && app.comparing {
-      app.comparing = false
-      by_id("compare").mark("on", false)
-      view.redraw()
-    }
-  })
+  window().on("keyup", e => if e.str("key") == "\\" { compare_original(false) })
 }
 
 ///|

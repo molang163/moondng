@@ -7,10 +7,17 @@ priv struct Gesture {
   points : Map[Int32, (Double, Double)]
   /// A tool took the pointer.
   mut tool : Bool
+  mut selected : Int32
+  mut adding : Adding
 }
 
 ///|
-let gesture : Gesture = { points: {}, tool: false, }
+let gesture : Gesture = {
+  points: {},
+  tool: false,
+  selected: -1,
+  adding: Nothing,
+}
 
 ///|
 fn Gesture::center(self : Gesture) -> (Double, Double, Double) {
@@ -28,17 +35,20 @@ fn start_gestures() -> Unit {
   let points = gesture.points
   box.on("pointerdown", e => {
     // The middle button moves the picture with any tool.
-    if !view.ready || e.num("button") > 1.0 {
+    if !view.ready ||
+      e.num("button") > 1.0 ||
+      e.get("target").matches("button, button *") {
       return
     }
     stop(e)
     box.capture(e)
     points[e.num("pointerId").to_int()] = (e.num("clientX"), e.num("clientY"))
     if points.length() == 1 {
+      gesture.selected = app.mask
+      gesture.adding = mask_view.adding
       gesture.tool = e.num("button") == 0.0 && press_tool(e)
     } else if gesture.tool {
-      gesture.tool = false
-      release_tool()
+      cancel_tool()
     }
   })
   box.on("pointermove", e => {
@@ -64,8 +74,7 @@ fn start_gestures() -> Unit {
         view.pump()
       }
     } else if points.length() == 2 {
-      let (_, _, before) = gesture.center()
-      let (cx, cy, _) = gesture.center()
+      let (cx, cy, before) = gesture.center()
       points[id] = (nx, ny)
       let (mx, my, after) = gesture.center()
       let k = pixel_ratio() / view.zoom
@@ -79,8 +88,12 @@ fn start_gestures() -> Unit {
   fn release(e : Js) {
     points.remove(e.num("pointerId").to_int())
     if points.is_empty() && gesture.tool {
-      gesture.tool = false
-      release_tool()
+      if e.str("type") == "pointercancel" {
+        cancel_tool()
+      } else {
+        gesture.tool = false
+        release_tool()
+      }
     }
   }
 
@@ -88,7 +101,9 @@ fn start_gestures() -> Unit {
   box.on("pointercancel", release)
   box.on("dblclick", e => {
     stop(e)
-    if app.tool != Look {
+    if !view.ready ||
+      app.tool != Look ||
+      e.get("target").matches("button, button *") {
       return
     }
     if view.fit {
@@ -109,6 +124,24 @@ fn start_gestures() -> Unit {
     let delta = (e.num("deltaY") * lines).clamp(min=-240.0, max=240.0)
     view.zoom_to(view.zoom * @math.exp(-delta * speed), x, y)
   })
+}
+
+///|
+/// A second finger turns a possible stroke into a pinch. Restore the
+/// unfinished edit without adding an undo step or losing the redo list.
+fn cancel_tool() -> Unit {
+  gesture.tool = false
+  app.mask = gesture.selected
+  mask_view.adding = gesture.adding
+  if app.grabbed is Some(before) && app.current is Some(frame) {
+    app.grabbed = None
+    let geometry = frame.edits.geometry != before.geometry
+    frame.edits = before
+    if geometry {
+      view.moved()
+    }
+  }
+  release_tool()
 }
 
 ///|

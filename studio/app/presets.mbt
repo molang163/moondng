@@ -65,7 +65,7 @@ let presets : Array[(String, String, String)] = [
 /// Put a look on top of the current white balance, crop, detail and local
 /// adjustments.
 fn with_preset(now : @edit.Edits, text : String) -> @edit.Edits {
-  {
+  for_photo({
     ..parse_edits(text),
     temperature: now.temperature,
     tint: now.tint,
@@ -77,7 +77,7 @@ fn with_preset(now : @edit.Edits, text : String) -> @edit.Edits {
     color_noise: now.color_noise,
     geometry: now.geometry,
     locals: now.locals,
-  }
+  })
 }
 
 ///|
@@ -111,7 +111,14 @@ fn preset_shelf() -> Js {
         with_preset(now, text) == now,
       )
     })
-    box.add(b)
+    // Color grading is the defining feature of these looks.
+    box.add(
+      if en == "Golden" || en == "Blue night" || en == "Film" {
+        color_only(b)
+      } else {
+        b
+      },
+    )
   }
   box
 }
