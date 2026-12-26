@@ -233,7 +233,7 @@ fn error_after(
   )
   let parts = [writer.header()]
   for i in 0..<writer.strips() {
-    parts.push(writer.encode(picture, i, y=i * strip))
+    parts.push(writer.encode(picture, i, y=i * writer.strip))
   }
   let file = Bytes::from_array(
     parts.iter().flat_map(part => part.iter()).to_array(),
@@ -331,4 +331,22 @@ test "the Exif block points to its values" {
   assert_eq((long(stop), long(stop + 4)), (18, 10))
   assert_eq(long(shot[0xa002].2), 6000)
   assert_false(shot.contains(0xa433))
+}
+
+///|
+test "the restart interval fits its JPEG marker even on wide panoramas" {
+  for width in [6000, 16384, 50000, 65535] {
+    for subsampled in [false, true] {
+      let writer = JpegWriter::new(width, 800, subsampled~)
+      let side = if subsampled { 16 } else { 8 }
+      let interval = (width + side - 1) / side * (writer.strip / side)
+      let header = writer.header()
+      let reader = { data: header, at: 2, bits: 0, count: 0, }
+      while reader.word(reader.at) != 0xffdd {
+        reader.at += 2 + reader.word(reader.at + 2)
+      }
+      assert_eq(reader.word(reader.at + 4), interval)
+      assert_true(writer.strip > 0 && writer.strip % 16 == 0)
+    }
+  }
 }

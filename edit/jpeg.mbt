@@ -105,7 +105,8 @@ let ac_chroma_codes : FixedArray[Int32] = huffman_codes(
 
 ///|
 /// Quality 1..100 as in libjpeg. Colors keep full resolution unless
-/// `subsampled` is set.
+/// `subsampled` is set. Read `writer.strip` for the actual number of rows:
+/// panoramas may need shorter strips to fit the 16-bit restart interval.
 pub fn JpegWriter::new(
   width : Int32,
   height : Int32,
@@ -119,6 +120,10 @@ pub fn JpegWriter::new(
   guard strip > 0 && strip % 16 == 0 else {
     abort("a strip needs a multiple of 16 rows")
   }
+  let side = if subsampled { 16 } else { 8 }
+  let across = (width + side - 1) / side
+  let max_rows = 65535 / across * side / 16 * 16
+  let strip = strip.min(max_rows)
   let quality = quality.clamp(min=1, max=100)
   let factor = if quality < 50 { 5000 / quality } else { 200 - quality * 2 }
   fn table(base : FixedArray[Int32]) -> FixedArray[Byte] {

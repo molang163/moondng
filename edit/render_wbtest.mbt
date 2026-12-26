@@ -435,3 +435,37 @@ test "a stroke painted step by step equals the finished one" {
     Bitmap::paint([first], 300, 200).data,
   )
 }
+
+///|
+test "a small local mask leaves the rest of the global tone adjustment alone" {
+  let scene = landscape(160, 100)
+  let photo = Photo::new(160, 100)
+  let analysis = Analysis::new(scene, photo)
+  let renderer = Renderer::new(photo, analysis, scene, 160, 100)
+  let local_edit = edits_for(
+    (
+      #|{"locals":[{"shape":{"kind":"radial","center":[0.75,0.7],"width":0.12,"height":0.2},"exposure":0.9}]}
+    ),
+  )
+  for
+    edits in [
+      { ..Edits::new(), clarity: -85.0, },
+      { ..Edits::new(), highlights: -100.0, shadows: 100.0, whites: -100.0, },
+    ] {
+    let plain = renderer.render(edits).bytes()
+    let applied = renderer
+      .render({ ..edits, locals: local_edit.locals, })
+      .bytes()
+    assert_not_eq(plain, applied)
+    let mut delta = 0
+    for y in 0..<100 {
+      for x in 0..<80 {
+        for c in 0..<3 {
+          let i = (y * 160 + x) * 3 + c
+          delta = delta.max((plain[i].to_int() - applied[i].to_int()).abs())
+        }
+      }
+    }
+    assert_eq(delta, 0)
+  }
+}

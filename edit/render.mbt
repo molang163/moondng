@@ -268,7 +268,6 @@ priv struct TonePlan {
   shadows : Float
   /// Highlights, shadows and whites of the whole picture in one table.
   zones : Zones
-  whites : Zones
   clarity : Float
   dehaze : Float
   regional : Bool
@@ -278,16 +277,13 @@ priv struct TonePlan {
 ///|
 fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
   let whites = Float::from_double(self.whites / 100.0)
-  let whites = Zones::new(b => {
-    Zones::pair(whites_down, whites_up, whites, Float::from_double(b)).to_double()
-  })
   let highlights = Float::from_double(self.highlights / 100.0)
   let shadows = Float::from_double(self.shadows / 100.0)
   let zones = Zones::new(b => {
     let b = Float::from_double(b)
     (Zones::pair(highlights_down, highlights_up, highlights, b) +
     Zones::pair(shadows_down, shadows_up, shadows, b) +
-    whites.at(b)).to_double()
+    Zones::pair(whites_down, whites_up, whites, b)).to_double()
   })
   // Opposite extremes together could make a brighter region darker than its
   // neighbour. Keep at least a sixth of the original contrast.
@@ -303,7 +299,6 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
     highlights,
     shadows,
     zones,
-    whites,
     clarity: Float::from_double(self.clarity / 100.0),
     dehaze: Float::from_double(self.dehaze / 100.0),
     regional: self.highlights != 0.0 ||
@@ -313,6 +308,18 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
     self.dehaze != 0.0,
     local_active,
   }
+}
+
+///|
+fn local_zone(
+  down : Zones,
+  up : Zones,
+  global : Float,
+  amount : Float,
+  level : Float,
+) -> Float {
+  let total = (global + amount).clamp(min=-1.5F, max=1.5F)
+  Zones::pair(down, up, total, level) - Zones::pair(down, up, global, level)
 }
 
 ///|
@@ -375,16 +382,34 @@ fn TonePlan::apply(
     if use_local {
       change += adjust.exposure[p]
       clarity += adjust.clarity[p]
-      let level = base + change
-      let h = self.highlights + adjust.highlights[p]
-      let s = self.shadows + adjust.shadows[p]
-      let h = if h < -1.5F { -1.5F } else if h > 1.5F { 1.5F } else { h }
-      let s = if s < -1.5F { -1.5F } else if s > 1.5F { 1.5F } else { s }
-      change += Zones::pair(highlights_down, highlights_up, h, level) +
-        Zones::pair(shadows_down, shadows_up, s, level) +
-        self.whites.at(level)
-      if clarity != 0.0F {
-        change += clarity * clarity_zone.at(level) * detail
+    }
+    let level = base + change
+    change += self.zones.at(level)
+    if clarity != 0.0F {
+      change += (if clarity > 0.0F { clarity } else { 0.7F * clarity }) *
+        clarity_zone.at(level) *
+        detail
+    }
+    if use_local {
+      // Keep the global curve, including its contrast limit, even where a
+      // feathered mask fades to zero. Only add the local difference.
+      if adjust.highlights[p] != 0.0F {
+        change += local_zone(
+          highlights_down,
+          highlights_up,
+          self.highlights,
+          adjust.highlights[p],
+          level,
+        )
+      }
+      if adjust.shadows[p] != 0.0F {
+        change += local_zone(
+          shadows_down,
+          shadows_up,
+          self.shadows,
+          adjust.shadows[p],
+          level,
+        )
       }
       let warm = adjust.warmth[p]
       let tint = adjust.tint[p]
@@ -393,14 +418,6 @@ fn TonePlan::apply(
         r *= exp2f(0.45F * warm + 0.1F * tint)
         g *= exp2f(-0.08F * warm - 0.16F * tint)
         b *= exp2f(-0.55F * warm + 0.18F * tint)
-      }
-    } else {
-      let level = base + change
-      change += self.zones.at(level)
-      if clarity != 0.0F {
-        change += (if clarity > 0.0F { clarity } else { 0.7F * clarity }) *
-          clarity_zone.at(level) *
-          detail
       }
     }
     let gain = exp2f(change)
@@ -697,16 +714,14 @@ fn Vignette::new(edits : Edits, photo : Photo, view : View) -> Vignette? {
   }
   let (w, h) = edits.geometry.output_size(photo.width, photo.height)
   // Distance from the center in units of half the diagonal.
-  let half = (w * w + h * h).to_double().sqrt() * 0.5
+  let w = w.to_double()
+  let h = h.to_double()
+  let half = (w * w + h * h).sqrt() * 0.5
   let step = 1.0 / (view.scale * half)
   Some({
     amount: Float::from_double(edits.vignette * 0.018),
-    start_x: Float::from_double(
-      (view.x - w.to_double() * 0.5) / half + 0.5 * step,
-    ),
-    start_y: Float::from_double(
-      (view.y - h.to_double() * 0.5) / half + 0.5 * step,
-    ),
+    start_x: Float::from_double((view.x - w * 0.5) / half + 0.5 * step),
+    start_y: Float::from_double((view.y - h * 0.5) / half + 0.5 * step),
     step_x: Float::from_double(step),
     step_y: Float::from_double(step),
   })
