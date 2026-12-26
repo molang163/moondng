@@ -241,23 +241,28 @@ fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
   if x == 0 || x == w - 1 || y == 0 || y == self.height - 1 {
     return self.edge(x, y)
   }
+  self.interior(y * w + x, self.bayer.phase(x, y))
+}
+
+///|
+// Parity relative to red distinguishes the two kinds of green without
+// re-reading the CFA or the column to the left.
+#inline
+fn Mosaic::interior(self : Mosaic, i : Int32, site : Int32) -> RGB {
+  let w = self.width
   let p = self.values
-  let i = y * w + x
   let center = p[i]
   let horizontal = p[i - 1] + p[i + 1]
   let vertical = p[i - w] + p[i + w]
-  let color = self.bayer.channel(x, y)
-  if color == 1 {
-    if self.bayer.channel(x - 1, y) == 0 {
-      RGB(horizontal * 0.5, center, vertical * 0.5)
-    } else {
-      RGB(vertical * 0.5, center, horizontal * 0.5)
-    }
+  if site == 1 {
+    RGB(horizontal * 0.5, center, vertical * 0.5)
+  } else if site == 2 {
+    RGB(vertical * 0.5, center, horizontal * 0.5)
   } else {
     let green = (horizontal + vertical) * 0.25
     let opposite = (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) *
       0.25
-    if color == 0 {
+    if site == 0 {
       RGB(center, green, opposite)
     } else {
       RGB(opposite, green, center)

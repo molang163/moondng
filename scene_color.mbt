@@ -253,6 +253,26 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
+  // Most default crops leave a full interpolation border. Resolve the
+  // reconstruction and the start of the alternating CFA row only once.
+  if self.source is Average(m) &&
+    self.preview_gain == 1.0 &&
+    x > 0 &&
+    x + count < m.width &&
+    y > 0 &&
+    y + 1 < m.height {
+    let site = m.bayer.phase(x, y)
+    let base = y * m.width + x
+    for p in 0..<count {
+      let RGB(r, g, b) = m.interior(base + p, site ^ (p & 1))
+      let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+      let i = (start + p * stride) * 3
+      dst[i] = T::write(r)
+      dst[i + 1] = T::write(g)
+      dst[i + 2] = T::write(b)
+    }
+    return
+  }
   for p in 0..<count {
     let RGB(r, g, b) = self.camera_pixel(x + p, y, out)
     let i = (start + p * stride) * 3
