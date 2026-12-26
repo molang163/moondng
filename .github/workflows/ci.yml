@@ -61,12 +61,19 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng
-          key: raw-pixls-${{ hashFiles('tools/samples.tsv') }}
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
           restore-keys: raw-pixls-
       - name: Download and verify CC0 fixtures
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
+      - name: Check legacy JPEG differences, repeated Exif tags and scanner digests
+        run: |
+          samples=(--cache ~/.cache/moondng --sample 3229 --sample 2915 --sample 3215
+                   --sample 1287 --sample 3045 --sample 4272)
+          python3 tools/verify_raw.py "${samples[@]}" --fetch-only
+          python3 tools/verify_raw.py "${samples[@]}" --cli "$CLI"
+          python3 tools/verify_metadata.py "${samples[@]}" --cli "$CLI"
       - name: Check reader compatibility, Exif, original files, image digests and user crops
         run: |
           cache=~/.cache/moondng

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Check moondng raw against LibRaw using the CC0 samples in samples.tsv.
+"""Check moondng raw against LibRaw using the CC0 files in samples.tsv.
+
+Select additional camera regressions in compat_samples.tsv with --sample.
 
 Download once: python3 tools/verify_raw.py --cache /tmp/dngs --fetch-only
 Run offline:   python3 tools/verify_raw.py --cache /tmp/dngs --cli ./moondng
@@ -166,11 +168,12 @@ def main():
     mode.add_argument("--fetch-only", action="store_true", help="download missing files and verify SHA-256")
     mode.add_argument("--cli", type=Path, help="moondng executable (offline verification)")
     samples = read_samples()
-    parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
-                        help="restrict to a camera file, repeat for several")
+    available = samples + read_samples("compat_samples.tsv")
+    parser.add_argument("--sample", choices=[s["id"] for s in available], action="append",
+                        help="select a file from samples.tsv or compat_samples.tsv, repeat for several")
     args = parser.parse_args()
     if args.sample:
-        samples = [s for s in samples if s["id"] in args.sample]
+        samples = [s for s in available if s["id"] in args.sample]
     if args.fetch_only:
         args.cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:

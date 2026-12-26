@@ -82,6 +82,21 @@ cmp "$out/1022.ppm" "$out/1024.ppm"
 
 For the interleaved RGB pair #1031 and #1032, substitute their IDs and use `--algorithm bilinear` (no demosaicing is done).
 
+## Six additional camera regressions
+
+These [CC0 files](compat_samples.tsv) exercise a DNG 1.0 lossless JPEG, duplicate Exif entries, out-of-range GPS coordinates, incorrect field types and two scanners with UNDEFINED digests. The 70-file default and the 91-file survey keep their original selections. Run this extra set from the repository root after the build and Python setup above.
+
+```bash
+samples=(--cache "$cache" --sample 3229 --sample 2915 --sample 3215 --sample 1287 --sample 3045 --sample 4272)
+"$py" tools/verify_raw.py "${samples[@]}" --fetch-only
+"$py" tools/verify_raw.py "${samples[@]}" --cli "$cli"
+"$py" tools/verify_metadata.py "${samples[@]}" --cli "$cli"
+node --max-old-space-size=6144 tools/verify_backends.mjs --metadata "$cache/3215.dng"
+node --max-old-space-size=6144 tools/verify_backends.mjs "$cache"/{3229,2915,3215,1287,3045,4272}.dng
+```
+
+The [results](../docs/verification.md#额外相机回归) separate the LibRaw comparison of stored samples from display and cross-platform checks. Each of these files has at least one compatibility warning. `check` intentionally exits with status 1, even when `raw` and `develop` succeed.
+
 ## Metadata and recovery on main
 
 Start with the four release builds, Python environment and CC0 cache above. The default set uses seventeen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.

@@ -3,6 +3,7 @@
 
 Run: python3 tools/verify_metadata.py --cache /tmp/dngs --cli ./moondng
 Use the verify_raw.py cache, or --all with the full verify_auxiliary_photos.py cache.
+Use --sample to select additional camera regressions in compat_samples.tsv.
 """
 import argparse
 import json
@@ -35,11 +36,25 @@ EXTRACT = {33434, 33437, 34855, 36867, 36881, 37380, 37386, 42034, 50708, 50709,
 
 def directories(tif):
     root = tif.pages[0]
-    dirs = {"ifd0": dict(root.tags.items())}
+    dirs, issues = {}, []
+
+    def collect(name, tags):
+        fields = dirs[name] = {}
+        for tag in tags:
+            if tag.code in fields:
+                issues.append(f"{name}.{tag.code}")
+            fields[tag.code] = tag
+
+    collect("ifd0", root.tags.values())
     aux = int(root.subfiletype != 0)
-    for page in root.pages or ():
+    # Full-size and preview images can occur in either list. Some files also
+    # link Exif through NextIFD. Read that directory via its typed pointer below.
+    pointers = {root.tags[k].valueoffset for k in (34665, 34853) if k in root.tags}
+    for page in [*tif.pages[1:], *(root.pages or ())]:
+        if page.offset in pointers:
+            continue
         name = "raw" if not page.subfiletype else f"aux-{aux}"
-        dirs[name] = dict(page.tags.items())
+        collect(name, page.tags.values())
         aux += int(page.subfiletype != 0)
 
     # tifffile exposes these pointers as decoded dictionaries. Keep TiffTag
@@ -54,8 +69,11 @@ def directories(tif):
             start = tif.filehandle.tell()
             tags = [tifffile.TiffTag.fromfile(tif, offset=start + i * fmt.tagsize)
                     for i in range(count)]
-            dirs[name] = {tag.code: tag for tag in tags}
-    return dirs
+            collect(name, tags)
+            tif.filehandle.seek(start + count * fmt.tagsize)
+            if struct.unpack(fmt.offsetformat, tif.filehandle.read(fmt.offsetsize))[0]:
+                issues.append(f"{name}.next")
+    return dirs, issues
 
 
 def payload(tag):
@@ -111,26 +129,31 @@ def compare(actual, **fields):
             raise ValueError(f"info: {key} mismatch")
 
 
+def gps_degrees(tags, code, directions, limit):
+    status = label(tags, 9)
+    ref = label(tags, code - 1)
+    parts = ratios(tags.get(code))
+    if status == "V" or ref not in directions or len(parts) != 3 or None in parts:
+        return None, False
+    value = sum(v / 60**i for i, v in enumerate(parts))
+    if value > limit or max(parts[1:]) >= 60:
+        return None, True
+    return (value if ref == directions[0] else -value), False
+
+
 def check_gps(gps, tags):
     status = label(tags, 9)
-
-    def degrees(code, directions):
-        ref = label(tags, code - 1)
-        parts = ratios(tags.get(code))
-        if status != "V" and ref in directions and len(parts) == 3 and None not in parts:
-            sign = 1 if ref == directions[0] else -1
-            return sign * sum(v / 60**i for i, v in enumerate(parts))
-
     altitude = None
     if status != "V" and 6 in tags:
         altitude, = ratios(tags[6])
         if altitude is not None and 5 in tags and tags[5].value in (1, b"\x01"):
             altitude = -altitude
     compare(gps, status=status, date=label(tags, 29),
-            latitude=degrees(2, ("N", "S")), longitude=degrees(4, ("E", "W")), altitude=altitude)
+            latitude=gps_degrees(tags, 2, ("N", "S"), 90)[0],
+            longitude=gps_degrees(tags, 4, ("E", "W"), 180)[0], altitude=altitude)
 
 
-def check_compatibility(report, dirs):
+def check_compatibility(report, dirs, directory_issues):
     """Reconstruct the reader floor for the CC0 corpus from original TIFF values."""
     root = dirs["ifd0"]
     raw = dirs.get("raw", root)
@@ -178,7 +201,20 @@ def check_compatibility(report, dirs):
         minima.append((1, 7, 0, 0))
     if 255 in (value(root, 50778), value(root, 50779)):
         minima.append((1, 6, 0, 0))
-    issues = []
+    issues = list(directory_issues)
+    gps = dirs.get("gps", {})
+    if gps_degrees(gps, 2, ("N", "S"), 90)[1]:
+        issues.append("GPSLatitude")
+    if gps_degrees(gps, 4, ("E", "W"), 180)[1]:
+        issues.append("GPSLongitude")
+    exif = {**root, **dirs.get("exif", {})}
+    for code, name in [(33434, "ExposureTime"), (33437, "FNumber")]:
+        if code in exif and exif[code].dtype != 5:
+            issues.append(name)
+    for code, name in [(50972, "RawImageDigest"), (50973, "OriginalRawFileDigest"),
+                       (51111, "NewRawImageDigest")]:
+        if code in root and root[code].dtype != 1:
+            issues.append(name)
     for name, tags in dirs.items():
         if name != "ifd0" and not name.startswith("aux-"):
             continue
@@ -226,7 +262,7 @@ def check_compatibility(report, dirs):
     return len(issues)
 
 
-def check_info(cli, source, dirs):
+def check_info(cli, source, dirs, directory_issues):
     result = subprocess.run([cli, "info", source], capture_output=True, text=True)
     check = subprocess.run([cli, "check", source], capture_output=True, text=True)
     if source.stem in REJECT:
@@ -236,7 +272,7 @@ def check_info(cli, source, dirs):
         return 0, 0
     result.check_returncode()
     info = json.loads(result.stdout)
-    issues = check_compatibility(info["compatibility"], dirs)
+    issues = check_compatibility(info["compatibility"], dirs, directory_issues)
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
             or json.loads(check.stdout) != info["compatibility"]):
         raise ValueError("check: wrong exit status or inconsistent report")
@@ -252,6 +288,8 @@ def check_info(cli, source, dirs):
         return tags[code].value if code in tags else None
 
     def number(code):
+        if code in (33434, 33437) and code in tags and tags[code].dtype != 5:
+            return None
         return ratios(tags[code])[0] if code in tags else None
 
     exposure = number(33434) or None
@@ -287,7 +325,7 @@ def check_info(cli, source, dirs):
 
 def main():
     corpus = read_samples() + JXL_SAMPLES + STORAGE_SAMPLES + read_samples("extra_samples.tsv")
-    samples = {s["id"]: s for s in corpus}
+    samples = {s["id"]: s for s in corpus + read_samples("compat_samples.tsv")}
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
@@ -296,7 +334,7 @@ def main():
     selection.add_argument("--sample", action="append", choices=samples)
     args = parser.parse_args()
     cli = args.cli.resolve()
-    keys = list(samples) if args.all else args.sample or DEFAULT
+    keys = [s["id"] for s in corpus] if args.all else args.sample or DEFAULT
     logging.getLogger("tifffile").setLevel(logging.ERROR)
     tags = extracts = size = accepted = digests = issues = flagged = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -304,12 +342,12 @@ def main():
             print(f"#{key}", flush=True)
             source = sample_file(samples[key], args.cache, False)
             with tifffile.TiffFile(source) as tif:
-                dirs = directories(tif)
+                dirs, directory_issues = directories(tif)
                 n, count, length = check_tags(cli, source, dirs, Path(folder) / "tag.bin")
                 tags += n
                 extracts += count
                 size += length
-                n, count = check_info(cli, source, dirs)
+                n, count = check_info(cli, source, dirs, directory_issues)
                 accepted += n
                 issues += count
                 flagged += count > 0

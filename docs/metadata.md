@@ -42,6 +42,10 @@ Read the same report from `info` under `compatibility`, from `@dng.inspect_dng(b
 
 `issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。这一步只查文件头和相关元数据，不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 核对文件内的摘要。
 
+If a directory repeats a tag, the last entry supplies the value. Exif, GPS and interoperability directories are terminal. A nonzero next pointer there is reported and ignored. A damaged optional field can be omitted while the image and other fields remain readable. See `issues` for details. The reader still checks the file ranges of known TIFF types, including earlier entries of a repeated tag. `verify` accepts a 16-byte digest stored as BYTE or UNDEFINED and fails on a malformed digest.
+
+同一目录重复写了一个标签时，读取最后一项。Exif、GPS 和互操作目录是末端目录，遇到非零的后继指针会提示并忽略。可选字段写错时，程序会尽量保留图像和其余字段，具体原因见 `issues`。已知 TIFF 类型的存储范围照常检查，包括被后项覆盖的标签。`verify` 接受 BYTE 或 UNDEFINED 存储的 16 字节摘要，摘要格式损坏时明确失败。
+
 ## Fields · 字段
 
 The CLI `info` result mirrors [Metadata](../pkg.generated.mbti) from `inspect_dng`. Missing optional fields can be absent in JSON. TIFF/EP fields in IFD0 fill gaps in the dedicated Exif directory. The following names apply to both CLI and library.
