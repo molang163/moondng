@@ -31,3 +31,62 @@ the internal package interfaces with `moon info`.
 Run `moon test --target all` for the component tests and the [DNG
 regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl-on-main)
 for comparisons against `djxl`.
+
+## Decoder changes for DNG
+
+- The bit reader refills a word at a time when at least eight bytes remain
+  in the group. The short tail uses byte reads. Modular RLE uses the packed
+  integer interface and fixed predictors skip unused decision properties.
+- Built-in dequantization tables expand only for transforms the frame uses.
+  Custom tables are still parsed and validated eagerly. Single-pass VarDCT
+  without chroma subsampling can dequantize nonzero coefficients directly
+  into the output planes. Progressive scans retain integer accumulation.
+- The two-dimensional DCT processes strided columns in place. The common
+  inverse sizes (8, 16 and 32) use unboxed intermediate values and skip
+  all-zero rows. Gabor filtering without EPF reuses one plane of scratch.
+- The DNG reader borrows dense planes, writes integer codes directly, and
+  combines inverse XYB, the source color matrix and linear RGB packing.
+  The general stream reader still handles internally padded output.
+
+## Reproduce the single-thread timings
+
+Run from the repository root with a native MoonBit toolchain. The optional
+[C++ reference](../../tools/benchmark_jxl/libjxl.cpp) needs a C++17 compiler,
+`pkg-config` and the libjxl development package. It is a separate executable.
+Use the original integer DNGs from [verify_jxl.py](../../tools/verify_jxl.py).
+On Linux, choose an available logical CPU for both programs. For example,
+with the samples already cached and CPU 6 available, run the following.
+
+```sh
+cache=/path/to/jpeg-xl-samples
+work=$(mktemp -d)
+moon build --target native --release tools/benchmark_jxl
+c++ -std=c++17 -O3 tools/benchmark_jxl/libjxl.cpp -o "$work/libjxl-bench" \
+    $(pkg-config --cflags --libs libjxl)
+for id in apple15 sam24-16; do
+    file="$cache/$id.dng"
+    taskset -c 6 _build/native/release/build/tools/benchmark_jxl/benchmark_jxl.exe \
+        "$file" "$work/$id.txt"
+    taskset -c 6 "$work/libjxl-bench" "$file" "$work/$id.txt"
+done
+```
+
+Both programs read the DNG into memory, warm up once, then report three
+elapsed times in milliseconds and their median. Each measured output is
+compared in full to that program's warm-up output outside the timed interval.
+The [MoonBit timer](../../tools/benchmark_jxl/main.mbt) surrounds `decode`,
+including metadata and final assembly. It writes the block offsets and
+lengths to a new file after warm-up. The reference reads that index before
+timing, creates one decoder per block with no parallel runner, and keeps the
+resulting uint16 blocks in order. Its timing includes neither TIFF parsing nor
+assembly, and its sample count includes any tile padding.
+
+For the independent **cross-decoder** comparison, run the following with
+`djxl` installed. The lossless samples must agree exactly. For the lossy
+Apple sample the allowed difference is one 16-bit code.
+
+```sh
+moon build --target native --release cmd/moondng
+python3 tools/verify_jxl.py --cache "$cache" --sample apple15 --sample sam24-16 \
+    --cli _build/native/release/build/cmd/moondng/moondng.exe
+```
