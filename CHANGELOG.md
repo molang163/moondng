@@ -1,20 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 · Camera profiles, corrections and more sensor formats
 
+[Run the bundled DNG](README.md#try-a-real-dng) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes since 0.3.0](docs/dng-coverage.md)
+
+### Rendering defaults and compatibility
+
+- Read full-width lossless JPEG differences in DNG 1.0. Diagnose repeated TIFF tags, nonzero Exif next pointers and malformed optional fields. Preserve usable images and check 16-byte scanner digests stored as UNDEFINED. The offline darkroom shows the affected field next to each warning. [Eleven additional camera and scanner files](docs/verification.md#额外相机回归) · [Issue #48](https://github.com/molang163/moondng/issues/48)
+- Read signed capture rationals and rational noise coefficients. Drop an invalid GPS fix when both coordinates are out of range. Treat a baseline exposure of 0/0 as zero before applying the profile offset. Report each recovery.
+- Ignore a broken directory link inside a numeric tag only when it cannot lead to another image. Reject ambiguous overlaps to avoid exporting the wrong sensor.
+- Accept padded version fields and empty optional tags with a warning. Ignore invalid descriptive hints on a per-field basis. A damaged embedded ICC profile fails when explicitly selected. Required tags, truncated versions and unsafe offsets still fail.
+- Keep neutral brightness at zero saturation in camera hue/saturation and look tables. Report each corrected table.
 - **Changed default rendering.** Apply a selected SDR camera look table or tone curve and its accompanying RGB tables to display output. Pass `--look off` or `look=false` to skip the look. HDR profiles, linear output and PFM still require opt-in. [Profile controls](docs/camera-profiles.md)
 - Balance against the largest camera-neutral component. Limit SDR camera channels before color conversion and preserve white under negative camera baseline exposure. These corrections also apply with the look off. Keep manual exposure linear. [Issue #45](https://github.com/molang163/moondng/issues/45)
 - Open LG Nexus 5X DNGs with Orientation 9 in stored order. Keep the original tag, report the unknown value in `check` and require 1–8 for a manual override.
-
 - Compare file and reader versions with the [DNG 1.7.1.0 compatibility rules](docs/dng-coverage.md#appendix-a--backward-compatibility--向后兼容). Use `moondng check FILE`, `Metadata.compatibility` or the offline darkroom. Report discrepancies without losing usable main images. [Issue #43](https://github.com/molang163/moondng/issues/43) · [Real-file checks](docs/verification.md#读取兼容性)
 - Reject overlapping masked areas, diagnose missing black estimates and expose JPEG XL settings per layer. Decode linearization tables with more than 65,536 entries on wide samples.
 - Add `RawImage::mosaic_site` for trimmed CFA coordinates. Correct the filter color shown by the probe after trims and avoid assigning a unique site through an early warp.
+
+### Metadata, attachments and auxiliary images
 
 - Read [Exif, TIFF/EP, GPS, IPTC, noise models, statistics and sequence data](docs/metadata.md). List and extract tags, including XMP, MakerNote and private IFDs. Recover embedded RAW and THM files and check all three DNG digest tags in MoonBit. Use the new CLI commands or the offline file panel.
 - Apply default user crops to development, aligned layers and probes. Fix fractional crop rounding at pixel boundaries. Preserve unknown lens apertures, interrupted GPS fixes and Exif directories with a second link from the image chain. [Evidence](docs/verification.md#元数据与原件)
 
 - List, select and export [auxiliary DNG images](docs/auxiliary-images.md) in the library, CLI and offline darkroom. Develop enhanced or reduced RAW layers and composite aligned masks as RGBA or over black or white. [Issue #39](https://github.com/molang163/moondng/issues/39)
 - Decode shared JPEG tables, subsampled YCbCr previews, progressive and arithmetic DCT, and hierarchical LinearRaw. Add dual-channel camera support. Check [118 auxiliary images and synthetic edge cases](docs/verification.md#附加图像).
+
+### Camera color, corrections and reconstruction
 
 - Develop [embedded camera profiles](docs/camera-profiles.md), including custom and triple illuminants, HDR hue maps and ProfileGainTableMap2. Choose a profile by name or index. The optional look applies the camera's color tables, curve and semantic masks. [Issue #37](https://github.com/molang163/moondng/issues/37)
 - Add embedded ICC input transforms, floating-point PFM output and the corresponding library APIs. The offline darkroom supports profile and ICC selection. [Verification and limits](docs/verification.md#相机配置与颜色)
@@ -26,6 +38,8 @@
 - Develop monochrome LinearRaw, X-Trans, staggered and multicolor CFA, multiple readings per site and multichannel LinearRaw. Check `meta.bayer.is_bayer()` before using a Bayer-only algorithm. New enum cases are `XTrans` and `OtherCFA`. [Issue #33](https://github.com/molang163/moondng/issues/33)
 - Apply larger black repeat tables, column and row deltas, fractional crop and pixel scaling. Select a reading with `--sample N` or opt into the camera's `--best-quality` size. The offline darkroom, split view and probe follow the sensor and size.
 - Verify three real monochrome cameras and one X-Trans camera against LibRaw. Compare [additional layouts and multichannel projection](docs/verification.md#单色与非拜耳阵列) with synthetic references.
+
+### Storage and compression
 
 - Decode unsigned 17–32-bit and floating 16/24/32-bit main images, Deflate with all seven DNG predictors, separate planes and sub-tile blocks. Support BigTIFF with exact random reads for large files. [Issue #31](https://github.com/molang163/moondng/issues/31)
 - Expose `RawImage.data`, `value_at`, `inspect_dng_at` and `decode_at`. Preserve full unsigned bad-pixel markers. The legacy sample view is empty for wider formats. CLI and darkroom exports use little-endian uint16, uint32 or float32 according to the source. [Export formats](README.md#cli-and-library)
@@ -45,7 +59,25 @@
 
 - Read lossless and lossy JPEG XL (`52546`) integer Bayer and RGB LinearRaw from self-contained strips and tiles. Preserve the original encoding, including right-aligned Samsung codes. Handle progressive and reference-only frames in stills. The pure MoonBit dependency [suica/jxl 0.1.1](docs/sources.md#jpeg-xl) is used under MIT. [Issue #29](https://github.com/molang163/moondng/issues/29)
 - Restore row and column interleaving across blocks for every supported codec. Accept empty SHORT linearization tables and check the white level after expansion. Report the JPEG XL precision separately from TIFF precision in `info` and in the offline darkroom.
-- Compare four JPEG XL main images and one enhanced image against `djxl`. Regression tests cover D50 Absolute, HLG black, ICC, non-255-nit XYB and cross-backend decoding. [Results and known limitations](docs/verification.md#jpeg-xl-主图) · [Timing and memory](docs/benchmarks.md#jpeg-xl-on-main-unreleased).
+- Compare four JPEG XL main images and one enhanced image against `djxl`. Regression tests cover D50 Absolute, HLG black, ICC, non-255-nit XYB and cross-backend decoding. [Results and known limitations](docs/verification.md#jpeg-xl-主图) · [Timing and memory](docs/benchmarks.md#jpeg-xl).
+
+### Regression coverage
+
+The [verification guide](tools/README.md) lists the commands for these checks. Camera IDs refer to the public CC0 inputs. Modified copies and synthetic cases are marked separately.
+
+| What went wrong | Repair and verification |
+| --- | --- |
+| Bright neutrals turned pink on #4169. | Anchor camera white at first saturation and preserve it through display processing. The default render went from 832 pink blocks out of 832 bright blocks to zero. [White comparison](tools/verify_chart.py) · [Measurement](docs/verification.md#显影白点与基准曝光) |
+| A modified #3009 used the adjacent row for 32 pixels at a fractional crop edge. | Preserve exact boundaries when rounding. The largest error dropped from 2,518 RGB16 codes to at most half a code. [Crop comparison](tools/verify_user_crop.py) |
+| Interpreting the chroma in the #5140 preview as centered changed 1,207,747 values. | Honor the declared sample positions and compare the full previews. [Auxiliary comparison](tools/verify_auxiliary_photos.py) |
+| An Exif directory on #4354 appeared through two links. #2915 repeated a tag and had bytes in place of a zero end pointer. | Identify shared directories, keep the last entry, report anomalies and retain cycle and range checks. [Directory regressions](metadata_tags_wbtest.mbt) · [Photo checks](tools/verify_metadata.py) |
+| A DNG 1.0 camera used nonconstant 16-bit JPEG residuals. | Read the signed residuals in all 192 tiles of #3229. The 12,000,000 values matched LibRaw. [JPEG regressions](jpeg_wbtest.mbt) |
+| Two DJI files used extra version bytes or an empty opcode list. A Sigma profile changed the brightness of gray pixels. | Read the first four version bytes, treat the empty optional list as absent and normalize the affected table entries. Compare all 98,661,120 stored values with LibRaw and every output pixel with the Adobe SDK. [Results and remaining differences](docs/verification.md#额外相机回归) |
+| The YI M1 wrote a baseline exposure of 0/0. | Use zero before applying the profile offset. In the Adobe SDK, changing #2055 to 0/1 left every RGB16 value unchanged. A 1/1 control changed 60,098,007 values. [Exposure controls](docs/verification.md#额外相机回归) |
+| A Redmi Note directory link pointed into a matrix. A damaged tag count in a test file could also hide a larger main image. | Read all 13,128,960 samples on #3974 and match LibRaw. Reject the ambiguous test file before writing output. [CLI regression](tools/test_cli.py) |
+| A synthetic 65,539-entry linearization table exceeded the old index limit. | Read a 16-bit entry using the full input code. Check 17-bit CFA and 32-bit planar RGB, including values beyond the table. [Storage layouts](tools/verify_layouts.py) |
+| A synthetic JPEG XL image ended in a single filtered row with errors up to 53,824 codes. | Reject affected Gabor frames before rendering. Keep valid single-row cases. [Limit and reproducer](docs/jpeg-xl-limits.md) |
+| Repacking a strip above 4 GiB could hide where padding or a short last strip ended. | Check byte ranges against the original BigTIFF source. [Sparse-file checks](tools/verify_bigtiff.py) |
 
 ## 0.3.0 · RGB LinearRaw
 
