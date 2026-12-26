@@ -102,6 +102,20 @@ def desktop(page):
     page.keyboard.press("c")
     page.keyboard.press("Escape")
     expect(page.locator("#adjust")).to_be_visible()
+    page.locator("#home").click()
+    expect(page.locator("#choose")).to_be_visible()
+    expect(page.locator(".frame")).to_have_count(0)
+    page.locator("#file").set_input_files({"name": "broken.dng", "mimeType": "image/x-adobe-dng",
+                                           "buffer": b"II*\0"})
+    expect(page.locator("#notice")).to_contain_text("broken.dng")
+    expect(page.locator("#export")).to_be_disabled()
+    expect(page.locator("#base")).to_be_hidden()
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator("#strip")).to_be_visible()
+    expect(page.locator("#copy")).to_be_visible()
+    if not np.array_equal(jpeg(page), masked):
+        raise ValueError("edits changed after returning home and opening another file")
     page.context.close()
 
 
@@ -119,6 +133,9 @@ def swipe(cdp, start, end):
 def phone(page):
     page.locator(".sample").tap()
     ready(page)
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.locator("#copy")).to_be_hidden()
+    expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     cdp = page.context.new_cdp_session(page)
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
     temperature.scroll_into_view_if_needed()
@@ -127,12 +144,15 @@ def phone(page):
     original = temperature.get_attribute("aria-valuenow")
     # A tap while kinetic scrolling is still active stops the scroll.
     # Wait for the panel to settle before selecting the next tool.
-    page.locator("#adjust").evaluate("""panel => {
-        panel.addEventListener("scrollend", () => panel.dataset.settled = "yes", {once: true});
+    panel = page.locator("#adjust")
+    top = panel.evaluate("panel => panel.scrollTop")
+    panel.evaluate("""panel => {
+        const top = panel.scrollTop;
+        panel.addEventListener("scrollend", () => { panel.scrolledBy = panel.scrollTop - top; });
     }""")
     swipe(cdp, [(x, y)], [(x + 2, y - 150)])
-    expect(page.locator("#adjust")).to_have_attribute("data-settled", "yes")
-    if page.locator("#adjust").evaluate("panel => panel.scrollTop") < 25:
+    page.wait_for_function("document.querySelector('#adjust').scrolledBy > 25", timeout=5000)
+    if panel.evaluate("panel => panel.scrollTop") - top < 25:
         raise ValueError("vertical drag over a slider did not scroll the panel")
     expect(temperature).to_have_attribute("aria-valuenow", original)
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
