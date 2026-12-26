@@ -442,11 +442,11 @@ fn WarpRows::prepare(
           )
         }
       } else {
-        let (r, g, b) = source.pixel(x, row)
-        let (r, g, b) = if !before.is_empty() {
+        let RGB(r, g, b) = source.pixel(x, row)
+        let RGB(r, g, b) = if !before.is_empty() {
           correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
         } else {
-          (r, g, b)
+          RGB(r, g, b)
         }
         dst[i] = r
         dst[i + 1] = g
@@ -580,13 +580,9 @@ fn WarpRows::raw_sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
 }
 
 ///|
-fn WarpRows::pixel(
-  self : WarpRows,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
   let red = self.filter(x, y, 0)
   let green = if self.shared { red } else { self.filter(x, y, 1) }
   let blue = if self.shared { red } else { self.filter(x, y, 2) }
-  (self.sample(red, 0), self.sample(green, 1), self.sample(blue, 2))
+  RGB(self.sample(red, 0), self.sample(green, 1), self.sample(blue, 2))
 }

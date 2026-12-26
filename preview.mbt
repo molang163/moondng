@@ -184,9 +184,9 @@ pub fn EditPreview::adjust(
           v
         }
       }
-      let (r, g, b) = out.project(values)
+      let RGB(r, g, b) = out.project(values)
       // Position the reduced pixel at the center of its actual footprint.
-      let (r, g, b) = out.apply(
+      let RGB(r, g, b) = out.apply(
         geometry.x +
         ((x * step).to_double() + w.to_double() * 0.5) * geometry.step_x,
         geometry.y +

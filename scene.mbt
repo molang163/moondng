@@ -188,7 +188,7 @@ pub fn RawImage::scene(
           values[c] /= frame.preview_gain
         }
       }
-      let (r, g, b) = output.project(values)
+      let RGB(r, g, b) = output.project(values)
       let RGB(r, g, b) = output.camera_value(r, g, b, excess)
       let p = row + i * layout.step_x
       if step == 1 {

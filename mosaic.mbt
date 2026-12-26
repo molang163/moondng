@@ -144,17 +144,13 @@ pub fn Mosaic::bilinear(
   guard x >= 0 && x < self.width && y >= 0 && y < self.height else {
     return None
   }
-  Some(self.interpolate(x, y))
+  Some(self.interpolate(x, y).tuple())
 }
 
 ///|
 /// At the sensor boundary use only available samples of each missing color.
 /// In particular, green at a non-corner edge uses three equal weights.
-fn Mosaic::edge(
-  self : Mosaic,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn Mosaic::edge(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let mut r = 0.0
   let mut g = 0.0
   let mut b = 0.0
@@ -185,15 +181,11 @@ fn Mosaic::edge(
       }
     }
   }
-  (r / nr.to_double(), g / ng.to_double(), b / nb.to_double())
+  RGB(r / nr.to_double(), g / ng.to_double(), b / nb.to_double())
 }
 
 ///|
-fn Mosaic::interpolate(
-  self : Mosaic,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let w = self.width
   if x == 0 || x == w - 1 || y == 0 || y == self.height - 1 {
     return self.edge(x, y)
@@ -206,18 +198,18 @@ fn Mosaic::interpolate(
   let color = self.bayer.channel(x, y)
   if color == 1 {
     if self.bayer.channel(x - 1, y) == 0 {
-      (horizontal * 0.5, center, vertical * 0.5)
+      RGB(horizontal * 0.5, center, vertical * 0.5)
     } else {
-      (vertical * 0.5, center, horizontal * 0.5)
+      RGB(vertical * 0.5, center, horizontal * 0.5)
     }
   } else {
     let green = (horizontal + vertical) * 0.25
     let opposite = (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) *
       0.25
     if color == 0 {
-      (center, green, opposite)
+      RGB(center, green, opposite)
     } else {
-      (opposite, green, center)
+      RGB(opposite, green, center)
     }
   }
 }

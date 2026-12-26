@@ -7,9 +7,9 @@ test "linear, sRGB and shoulder use a single final quantization" {
   assert_eq(quantize(0.5, false, 65535), 48192)
   assert_true((srgb_transfer(0.003) - 0.03876).abs() < 1.0e-12)
   assert_true((srgb_transfer(0.5) - 0.7353569830524495).abs() < 1.0e-12)
-  let (r, g, b) = natural(2.0, 0.25, 0.1)
+  let RGB(r, g, b) = natural(2.0, 0.25, 0.1)
   assert_true((r - 1.0).abs() < 1.0e-12 && r > g && g > b && b > 0.0)
-  assert_eq(natural(1.5, 1.5, 1.5), (1.0, 1.0, 1.0))
+  assert_eq(natural(1.5, 1.5, 1.5).tuple(), (1.0, 1.0, 1.0))
 }
 
 ///|
@@ -144,9 +144,9 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
     0.0,
     selected~,
   )
-  assert_eq(mid.apply(0.5, 0.5, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-  assert_eq(mid.apply(0.5, 0.5, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0))
-  let (r, g, b) = mid.apply(0.5, 0.5, 0.5, 0.5, 0.5)
+  assert_eq(mid.apply(0.5, 0.5, 0.0, 0.0, 0.0).tuple(), (0.0, 0.0, 0.0))
+  assert_eq(mid.apply(0.5, 0.5, 1.0, 1.0, 1.0).tuple(), (1.0, 1.0, 1.0))
+  let RGB(r, g, b) = mid.apply(0.5, 0.5, 0.5, 0.5, 0.5)
   assert_true((r - 2.0 / 3.0).abs() < 1.0e-12 && r == g && g == b)
   let gray = OutputTransform::new(
     profile,
@@ -160,7 +160,10 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
     0.0,
     selected~,
   )
-  assert_eq(gray.apply(0.5, 0.5, 1.0, 0.0, 0.0), (0.2126, 0.2126, 0.2126))
+  assert_eq(
+    gray.apply(0.5, 0.5, 1.0, 0.0, 0.0).tuple(),
+    (0.2126, 0.2126, 0.2126),
+  )
 }
 
 ///|

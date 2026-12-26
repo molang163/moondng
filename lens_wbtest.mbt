@@ -230,14 +230,14 @@ test "RGB GainMap respects plane range, repeated last gain, and the selected rec
     guard raw.lens.full.rgb[0] is Multiply(m) else { fail("missing RGB map") }
     let gains = [1.0, 1.0, 2.0]
     assert_eq(
-      m.apply_rgb(1, 1, 5, 4, 0.25, 0.5, 0.25, gains),
+      m.apply_rgb(1, 1, 5, 4, 0.25, 0.5, 0.25, gains).tuple(),
       (0.25, 0.5, 0.25),
     )
     assert_eq(
-      m.apply_rgb(2, 0, 5, 4, 0.25, 0.5, 0.25, gains),
+      m.apply_rgb(2, 0, 5, 4, 0.25, 0.5, 0.25, gains).tuple(),
       (0.25, 0.5, 0.25),
     )
-    let out = m.apply_rgb(2, 1, 5, 4, 0.25, 0.5, 0.25, gains)
+    let out = m.apply_rgb(2, 1, 5, 4, 0.25, 0.5, 0.25, gains).tuple()
     assert_eq(
       out,
       if start == 0 {

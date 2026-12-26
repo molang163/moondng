@@ -56,18 +56,14 @@ fn LinearSource::sample(
 }
 
 ///|
-fn LinearSource::pixel(
-  self : LinearSource,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn LinearSource::pixel(self : LinearSource, x : Int32, y : Int32) -> RGB {
   let area = self.raw.meta.active
   let i = ((y + area.y) * self.raw.meta.width + x + area.x) * 3
   let mut r = self.sample(i, x, y, 0)
   let mut g = self.sample(i, x, y, 1)
   let mut b = self.sample(i, x, y, 2)
   if !self.ops.is_empty() {
-    let (rr, gg, bb) = correct_rgb(
+    let RGB(rr, gg, bb) = correct_rgb(
       self.ops,
       x,
       y,
@@ -82,7 +78,7 @@ fn LinearSource::pixel(
     g = gg
     b = bb
   }
-  (r * self.gains[0], g * self.gains[1], b * self.gains[2])
+  RGB(r * self.gains[0], g * self.gains[1], b * self.gains[2])
 }
 
 ///|

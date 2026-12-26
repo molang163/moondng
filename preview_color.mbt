@@ -215,18 +215,19 @@ fn prophoto_decode(x : Double) -> Double {
 ///|
 // Inputs are normalized gray or RGB after any YCbCr conversion.
 // Leave out-of-gamut linear RGB intact until output quantization.
-fn PreviewColor::apply(
-  self : PreviewColor,
-  values : FixedArray[Double],
-) -> (Double, Double, Double) {
+fn PreviewColor::apply(self : PreviewColor, values : FixedArray[Double]) -> RGB {
   match self {
     Embedded(profile) => profile.apply(values)
     GrayGamma22 => {
       let y = @math.pow(values[0], 2.2)
-      (y, y, y)
+      RGB(y, y, y)
     }
     SRGB =>
-      (srgb_decode(values[0]), srgb_decode(values[1]), srgb_decode(values[2]))
+      RGB(
+        srgb_decode(values[0]),
+        srgb_decode(values[1]),
+        srgb_decode(values[2]),
+      )
     AdobeRGB(m) =>
       matrix_rgb(
         m,

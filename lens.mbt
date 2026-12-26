@@ -303,9 +303,9 @@ fn GainMap::apply_rgb(
   g : Double,
   b : Double,
   gains : Array[Double],
-) -> (Double, Double, Double) {
+) -> RGB {
   guard self.area.contains(x, y) else {
-    return (
+    return RGB(
       r.clamp(min=0.0, max=gains[0]),
       g.clamp(min=0.0, max=gains[1]),
       b.clamp(min=0.0, max=gains[2]),
@@ -330,7 +330,7 @@ fn GainMap::apply_rgb(
     let scale = self.interpolate(top, low, x0, x1, fx, fy, i)
     (value * scale).clamp(min=0.0, max=gains[c])
   }
-  (correct(r, 0), correct(g, 1), correct(b, 2))
+  RGB(correct(r, 0), correct(g, 1), correct(b, 2))
 }
 
 ///|
@@ -346,7 +346,7 @@ fn correct_rgb(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   // OpcodeList3 operates before the camera matrix. Balance was
   // premultiplied, so 1 in each camera channel corresponds to its gain.
   let mut r = r
@@ -361,7 +361,7 @@ fn correct_rgb(
         b = (b * scale).clamp(min=0.0, max=gains[2])
       }
       Multiply(m) => {
-        let (rr, gg, bb) = m.apply_rgb(x, y, width, height, r, g, b, gains)
+        let RGB(rr, gg, bb) = m.apply_rgb(x, y, width, height, r, g, b, gains)
         r = rr
         g = gg
         b = bb
@@ -373,7 +373,7 @@ fn correct_rgb(
       }
     }
   }
-  (r, g, b)
+  RGB(r, g, b)
 }
 
 ///|

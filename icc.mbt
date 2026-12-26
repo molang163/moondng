@@ -245,10 +245,7 @@ fn icc_inverse_lab(t : Double) -> Double {
 }
 
 ///|
-fn IccProfile::apply(
-  self : IccProfile,
-  values : FixedArray[Double],
-) -> (Double, Double, Double) {
+fn IccProfile::apply(self : IccProfile, values : FixedArray[Double]) -> RGB {
   match self.path {
     MatrixTRC(trcs) =>
       matrix_rgb(
@@ -262,7 +259,7 @@ fn IccProfile::apply(
       // neutral through the D50 to D65 adaptation (ICC.1 Annex F.2).
       let v = trc.apply(self.input(values, 0))
       let y = if lab { icc_inverse_lab((100.0 * v + 16.0) / 116.0) } else { v }
-      (y, y, y)
+      RGB(y, y, y)
     }
     AToB(lut) => {
       let (x, y, z) = lut.xyz(self, values)

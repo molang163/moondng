@@ -47,15 +47,11 @@ fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
 }
 
 ///|
-fn Reconstruction::pixel(
-  self : Reconstruction,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn Reconstruction::pixel(self : Reconstruction, x : Int32, y : Int32) -> RGB {
   match self {
     Gray(p) => {
       let v = p.values[y * p.width + x]
-      (v, v, v)
+      RGB(v, v, v)
     }
     Average(p) => p.interpolate(x, y)
     Filter(p) => p.mhc(x, y)
@@ -63,7 +59,7 @@ fn Reconstruction::pixel(
     FullColor(p) => p.pixel(x, y)
     Buffered(planes, width) => {
       let i = y * width + x
-      (planes[0][i], planes[1][i], planes[2][i])
+      RGB(planes[0][i], planes[1][i], planes[2][i])
     }
     Pattern(p) => p.pixel(x, y)
   }
@@ -207,19 +203,19 @@ pub fn Image::preview_rgb8(self : Image) -> Bytes {
 /// A luminance-based curve with a slope of 2 at black, crossing (1, 1).
 /// When a highlight would overflow, reduce chroma around the mapped luma
 /// by the least amount that brings the brightest channel back in gamut.
-fn natural(r : Double, g : Double, b : Double) -> (Double, Double, Double) {
+fn natural(r : Double, g : Double, b : Double) -> RGB {
   let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0)
   if y >= 1.0 {
-    return (1.0, 1.0, 1.0)
+    return RGB(1.0, 1.0, 1.0)
   }
   let scale = (2.0 + y) / (1.0 + 2.0 * y)
   let peak = r.max(g).max(b)
   if peak * scale <= 1.0 {
-    return (r * scale, g * scale, b * scale)
+    return RGB(r * scale, g * scale, b * scale)
   }
   let luma = y * scale
   let chroma = (1.0 - luma) / (peak - y)
-  (luma + chroma * (r - y), luma + chroma * (g - y), luma + chroma * (b - y))
+  RGB(luma + chroma * (r - y), luma + chroma * (g - y), luma + chroma * (b - y))
 }
 
 ///|
@@ -367,13 +363,8 @@ fn OutputTransform::new(
 }
 
 ///|
-fn matrix_rgb(
-  m : Array[Double],
-  r : Double,
-  g : Double,
-  b : Double,
-) -> (Double, Double, Double) {
-  (
+fn matrix_rgb(m : Array[Double], r : Double, g : Double, b : Double) -> RGB {
+  RGB(
     m[0] * r + m[1] * g + m[2] * b,
     m[3] * r + m[4] * g + m[5] * b,
     m[6] * r + m[7] * g + m[8] * b,
@@ -384,6 +375,11 @@ fn matrix_rgb(
 // Three unboxed channels, also used for camera values before conversion.
 #valtype
 priv struct RGB(Double, Double, Double)
+
+///|
+fn RGB::tuple(self : RGB) -> (Double, Double, Double) {
+  (self.0, self.1, self.2)
+}
 
 ///|
 // Clip once, before interpolation with neighbouring pixels or edits.
@@ -419,24 +415,24 @@ fn OutputTransform::linear_rgb(
   } else {
     RGB(r, g, b)
   }
-  let (r, g, b) = if self.hue_sat is Some(m) {
+  let RGB(r, g, b) = if self.hue_sat is Some(m) {
     m.apply(r, g, b, self.preserve_ratios)
   } else if self.stage == SRGB &&
     self.gains.length() == 3 &&
     self.profile is Some(t) {
     matrix_rgb(t.matrix, r, g, b)
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
-  let (r, g, b) = if headroom > 1.0 {
-    (r * headroom, g * headroom, b * headroom)
+  let RGB(r, g, b) = if headroom > 1.0 {
+    RGB(r * headroom, g * headroom, b * headroom)
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
   // Look up the curve at baseline EV, independent of user edits. A scalar
   // gain commutes with a linear color matrix, so apply it directly in sRGB.
   let gain = if self.profile_gain is Some(m) {
-    let (rr, gg, bb) = matrix_rgb(self.to_rimm, r, g, b)
+    let RGB(rr, gg, bb) = matrix_rgb(self.to_rimm, r, g, b)
     self.gain * m.gain(x, y, rr, gg, bb)
   } else {
     self.gain
@@ -453,13 +449,13 @@ fn OutputTransform::display_rgb(
   g : Double,
   b : Double,
 ) -> RGB {
-  let (r, g, b) = if self.look is Some(look) {
+  let RGB(r, g, b) = if self.look is Some(look) {
     look.apply(x, y, r, g, b)
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
-  let (r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
-    (r, g, b)
+  let RGB(r, g, b) = if self.midtones == 1.0 && self.saturation == 1.0 {
+    RGB(r, g, b)
   } else {
     // The rational midtone curve leaves black and white unchanged.
     // Scaling around luma adjusts chroma without shifting neutrals.
@@ -467,15 +463,14 @@ fn OutputTransform::display_rgb(
     let k = self.midtones
     let scale = k / (1.0 + (k - 1.0) * y.clamp(min=0.0, max=1.0))
     let s = self.saturation
-    (
+    RGB(
       (y + s * (r - y)) * scale,
       (y + s * (g - y)) * scale,
       (y + s * (b - y)) * scale,
     )
   }
   if self.tone == Natural {
-    let (r, g, b) = natural(r, g, b)
-    RGB(r, g, b)
+    natural(r, g, b)
   } else {
     RGB(r, g, b)
   }
@@ -490,12 +485,11 @@ fn OutputTransform::apply(
   g : Double,
   b : Double,
   excess~ : Double = 0.0,
-) -> (Double, Double, Double) {
+) -> RGB {
   let RGB(r, g, b) = self.camera_value(r, g, b, excess)
   let headroom = if self.clip_camera { 1.0 + excess } else { 1.0 }
   let RGB(r, g, b) = self.linear_rgb(x, y, r, g, b, headroom)
-  let RGB(r, g, b) = self.display_rgb(x, y, r, g, b)
-  (r, g, b)
+  self.display_rgb(x, y, r, g, b)
 }
 
 ///|
@@ -699,21 +693,21 @@ fn RenderSource::read(
     }
     return 0.0
   }
-  let (r, g, b) = if self.rows is Some(cache) {
+  let RGB(r, g, b) = if self.rows is Some(cache) {
     cache.pixel(source_x, source_y)
   } else {
     self.source.pixel(source_x - self.origin_x, source_y - self.origin_y)
   }
-  let (r, g, b) = if self.warp is Some(_) {
-    (
+  let RGB(r, g, b) = if self.warp is Some(_) {
+    RGB(
       r.clamp(min=0.0, max=gains[0]),
       g.clamp(min=0.0, max=gains[1]),
       b.clamp(min=0.0, max=gains[2]),
     )
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
-  let (r, g, b) = if !after.is_empty() {
+  let RGB(r, g, b) = if !after.is_empty() {
     correct_rgb(
       after,
       source_x,
@@ -726,7 +720,7 @@ fn RenderSource::read(
       b,
     )
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
   // Malvar and AHD can overshoot even in a part of the image with no
   // clipped sites. Only grant headroom supported by nearby recovered
@@ -1183,14 +1177,14 @@ fn RawImage::render(
       if preview is Some(p) {
         p.add(x, y, values, display, excess)
       }
-      let (r, g, b) = output.project(
+      let RGB(r, g, b) = output.project(
         if output.clip_camera {
           display
         } else {
           values
         },
       )
-      let (r, g, b) = output.apply(u, v, r, g, b, excess~)
+      let RGB(r, g, b) = output.apply(u, v, r, g, b, excess~)
       let i = (row + x * layout.step_x) * stride
       if bits == 32 {
         store_float(pixels, i, r)

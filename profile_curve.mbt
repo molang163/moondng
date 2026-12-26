@@ -109,7 +109,7 @@ fn ProfileLook::map_tone(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   fn input(v : Double) -> Double {
     if self.hdr {
       hdr_encode(v.max(0.0))
@@ -149,5 +149,5 @@ fn ProfileLook::map_tone(
       result
     }
   }
-  (channel(r), channel(g), channel(b))
+  RGB(channel(r), channel(g), channel(b))
 }

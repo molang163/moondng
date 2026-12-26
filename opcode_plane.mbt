@@ -260,7 +260,7 @@ fn Reconstruction::corrected(
           planes[c][i] = self.channel(x, y, c)
         }
       } else {
-        let (r, g, blue) = self.pixel(x, y)
+        let RGB(r, g, blue) = self.pixel(x, y)
         planes[0][i] = r
         planes[1][i] = g
         planes[2][i] = blue

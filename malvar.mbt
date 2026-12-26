@@ -14,11 +14,11 @@ pub fn Mosaic::malvar(
   guard x >= 0 && x < self.width && y >= 0 && y < self.height else {
     return None
   }
-  Some(self.mhc(x, y))
+  Some(self.mhc(x, y).tuple())
 }
 
 ///|
-fn Mosaic::mhc(self : Mosaic, x : Int32, y : Int32) -> (Double, Double, Double) {
+fn Mosaic::mhc(self : Mosaic, x : Int32, y : Int32) -> RGB {
   let w = self.width
   if x < 2 || y < 2 || x >= w - 2 || y >= self.height - 2 {
     return self.interpolate(x, y)
@@ -37,18 +37,18 @@ fn Mosaic::mhc(self : Mosaic, x : Int32, y : Int32) -> (Double, Double, Double) 
     let along_x = (common + 4.0 * h - hh + 0.5 * vv) * 0.125
     let along_y = (common + 4.0 * v - vv + 0.5 * hh) * 0.125
     if self.bayer.channel(x - 1, y) == 0 {
-      (along_x, c, along_y)
+      RGB(along_x, c, along_y)
     } else {
-      (along_y, c, along_x)
+      RGB(along_y, c, along_x)
     }
   } else {
     let laplacian = 4.0 * c - (hh + vv)
     let green = (h + v) * 0.25 + laplacian * 0.125
     let opposite = d * 0.25 + laplacian * 0.1875
     if channel == 0 {
-      (c, green, opposite)
+      RGB(c, green, opposite)
     } else {
-      (opposite, green, c)
+      RGB(opposite, green, c)
     }
   }
 }
