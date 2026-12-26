@@ -91,7 +91,8 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
     high: 1.2,
   }
   let cache = WarpRows::new(op, width, height)
-  assert_true(cache.rows.length() < height)
+  assert_true(cache.capacity < height)
+  assert_eq(cache.rows.length(), cache.capacity * width * 3)
   for y in 0..<height {
     cache.prepare(source, y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
@@ -105,6 +106,32 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
       }
       if (x, y) == (30, 82) {
         assert_eq(value, 850.0)
+      }
+    }
+  }
+}
+
+///|
+test "the cubic ring wraps at each row and clamps tiny and offset rectangles" {
+  for top in [0, 3] {
+    for h in 1..<=9 {
+      let b : Rect = { x: 0, y: top, width: 5, height: h, }
+      let last = top + h - 1
+      for n in 1..<=h {
+        for y in (top - 1)..<=(last + 1) {
+          let p : WarpPoint = { u: 2.5, v: y.to_double() + 0.25, }
+          let f = p.filter(b, 3, n)
+          let j = y.clamp(min=top, max=last)
+          assert_eq(
+            (f.y0, f.y1, f.y2, f.y3),
+            (
+              (j - 1).max(top) % n,
+              j % n,
+              (j + 1).min(last) % n,
+              (j + 2).min(last) % n,
+            ),
+          )
+        }
       }
     }
   }

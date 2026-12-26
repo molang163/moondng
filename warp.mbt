@@ -412,7 +412,9 @@ priv struct WarpRows {
   opacity : Opacity?
   bounds : Rect
   region : Rect
-  rows : FixedArray[FixedArray[Double]]
+  capacity : Int32
+  pitch : Int32
+  rows : FixedArray[Double]
   mut next : Int32
 }
 
@@ -434,14 +436,27 @@ fn WarpRows::new(
   guard n <= 36_000_000 / stride / region.width else {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
-  let rows = FixedArray::makei(n, _ => {
-    FixedArray::make(stride * region.width, 0.0)
-  })
+  // A single ring lets all channels share the same four row offsets.
+  // Reading a cubic neighborhood never takes ownership of a scanline.
+  let pitch = stride * region.width
+  let rows = FixedArray::make(n * pitch, 0.0)
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
   let opacity = opacity.map(a => { ..a, sensor: true, })
-  { op, shared, channels, stride, opacity, bounds, region, rows, next: 0, }
+  {
+    op,
+    shared,
+    channels,
+    stride,
+    opacity,
+    bounds,
+    region,
+    capacity: n,
+    pitch,
+    rows,
+    next: 0,
+  }
 }
 
 ///|
@@ -466,9 +481,10 @@ fn WarpRows::prepare(
   let end = end.min(area.y + area.height)
   for row in self.next.max(first).max(area.y)..<end {
     source.prepare(row - area.y)
-    let dst = self.rows[row % self.rows.length()]
+    let dst = self.rows
+    let base = row % self.capacity * self.pitch
     for x in area.x..<(area.x + area.width) {
-      let i = (x - area.x) * self.stride
+      let i = base + (x - area.x) * self.stride
       if self.channels != 3 {
         for c in 0..<self.channels {
           dst[i + c] = correct_channel(
@@ -550,7 +566,7 @@ fn WarpRows::filter(
 ) -> WarpFilter {
   self.op
   .position(x, y, c)
-  .filter(self.bounds, self.stride, self.rows.length(), left=self.region.x)
+  .filter(self.bounds, self.stride, self.capacity, left=self.region.x)
 }
 
 ///|
@@ -567,15 +583,20 @@ fn WarpPoint::filter(
   let sy = self.v.clamp(min=b.y.to_double(), max=bottom.to_double())
   let i = sx.to_int()
   let j = sy.to_int()
+  // Step within the ring, replicating the image edges before wrapping.
+  let y1 = j % n
+  let y0 = if j == b.y { y1 } else if y1 == 0 { n - 1 } else { y1 - 1 }
+  let y2 = if j == bottom { y1 } else if y1 + 1 == n { 0 } else { y1 + 1 }
+  let y3 = if j + 1 >= bottom { y2 } else if y2 + 1 == n { 0 } else { y2 + 1 }
   {
     x0: ((i - 1).max(b.x) - left) * channels,
     x1: (i - left) * channels,
     x2: ((i + 1).min(right) - left) * channels,
     x3: ((i + 2).min(right) - left) * channels,
-    y0: (j - 1).max(b.y) % n,
-    y1: j % n,
-    y2: (j + 1).min(bottom) % n,
-    y3: (j + 2).min(bottom) % n,
+    y0,
+    y1,
+    y2,
+    y3,
     tx: sx - i.to_double(),
     ty: sy - j.to_double(),
   }
@@ -586,12 +607,13 @@ fn WarpFilter::plane(
   self : WarpFilter,
   values : FixedArray[Double],
   width : Int32,
+  offset~ : Int32 = 0,
 ) -> Double {
   cubic(
-    self.line(values, self.y0 * width),
-    self.line(values, self.y1 * width),
-    self.line(values, self.y2 * width),
-    self.line(values, self.y3 * width),
+    self.line(values, self.y0 * width + offset),
+    self.line(values, self.y1 * width + offset),
+    self.line(values, self.y2 * width + offset),
+    self.line(values, self.y3 * width + offset),
     self.ty,
   )
 }
@@ -614,23 +636,12 @@ fn WarpFilter::line(
 
 ///|
 fn WarpRows::sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
-  let v = self.raw_sample(f, c)
+  let v = f.plane(self.rows, self.pitch, offset=c)
   if self.opacity is Some(_) {
-    unpremultiply(v, self.raw_sample(f, self.channels))
+    unpremultiply(v, f.plane(self.rows, self.pitch, offset=self.channels))
   } else {
     v
   }
-}
-
-///|
-fn WarpRows::raw_sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
-  cubic(
-    f.line(self.rows[f.y0], c),
-    f.line(self.rows[f.y1], c),
-    f.line(self.rows[f.y2], c),
-    f.line(self.rows[f.y3], c),
-    f.ty,
-  )
 }
 
 ///|
