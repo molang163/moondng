@@ -310,10 +310,30 @@ test "DNG 1.0 and 1.1 category 16 consume different bit counts" {
   assert_eq(jpeg_read(old, 2, bits=16, legacy=true), [0, 1])
   assert_true(jpeg_error(modern, count=2, bits=16, legacy=true) is Invalid(_))
   assert_true(jpeg_error(old, count=2, bits=16) is Invalid(_))
+  // A legacy writer can store the full difference before reducing modulo
+  // 65536. Magnitude 0x7ffe gives -32769, then +1 wraps back to zero.
+  let wrap = start + b"\x3f\xff\x00\x5f"
+  assert_eq(jpeg_read(wrap, 2, bits=16, legacy=true), [65535, 0])
+  assert_true(jpeg_error(wrap, count=2, bits=16) is Invalid(_))
   assert_true(
-    jpeg_error(start + b"\x3f\xff\x00\x5f", count=2, bits=16, legacy=true)
+    jpeg_error(start + b"\x3f\xff\x00", count=2, bits=16, legacy=true)
     is Invalid(_),
   )
+}
+
+///|
+test "legacy SOF3 carries positive and negative full-width differences" {
+  let dht = jpeg_part(0xc4, jpeg_table(b"\x10\x01", counts=b"\x01\x01"))
+  // Three category-16 magnitudes observed on YIAC 3 (#3229), followed by
+  // one short code. 0x51bf, 0x9780, 0x76bf -> -44608, +38784, -35136.
+  let body = jpeg_frame(4, 1, bits=16) +
+    dht +
+    jpeg_scan() +
+    b"\x28\xdf\xa5\xe0\x0e\xd7\xf7"
+  assert_eq(jpeg_read(body, 4, bits=16, legacy=true), [
+    53696, 26944, 57344, 57345,
+  ])
+  assert_true(jpeg_error(body, count=4, bits=16) is Invalid(_))
 }
 
 ///|
