@@ -86,6 +86,33 @@ let strong_edits : String =
   #|   "tint": 20, "highlights": -30}]}
 
 ///|
+test "a one-shot strip may consume the linear cache but never the scene" {
+  let scene = landscape(88, 64)
+  let original = scene.levels[0].data.copy()
+  let camera = Photo::new(88, 64, to_linear=(row, count, _, _, _, _) => {
+    for i in 0..<count {
+      row[3 * i] *= 1.3F
+    }
+  })
+  let strong = edits_for(strong_edits)
+  for photo in [Photo::new(88, 64), camera] {
+    let analysis = Analysis::new(scene, photo)
+    let renderer = Renderer::new(photo, analysis, scene, 88, 19, y=16.0)
+    for edits in [Edits::new(), strong] {
+      let expected = renderer.render(edits).data.copy()
+      let linear = renderer.linear_view(edits)
+      let saved = renderer.render_once(edits)
+      assert_true(physical_equal(saved.data, linear.data))
+      assert_eq(saved.data, expected)
+      assert_eq(renderer.render(edits).data, expected)
+      ignore(renderer.render(Edits::new()))
+      assert_eq(saved.data, expected)
+      assert_eq(scene.levels[0].data, original)
+    }
+  }
+}
+
+///|
 test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)
@@ -117,6 +144,39 @@ test "without edits the engine reproduces the default rendering" {
       )
     }
   }
+}
+
+///|
+test "recoloring a full-size crop always starts from the scene" {
+  let data = numbered(10, 8)
+  let scene = Scene::new(10, 8, data, x=4.0, y=7.0)
+  fn camera(gain : Float) {
+    Photo::new(24, 24, to_linear=(row, n, _, _, _, _) => {
+      for i in 0..<(n * 3) {
+        row[i] *= gain
+      }
+    })
+  }
+  let photo = camera(1.0F)
+  let renderer = Renderer::new(
+    photo,
+    Analysis::new(scene, photo),
+    scene,
+    5,
+    3,
+    x=6.0,
+    y=10.0,
+  )
+  for gain in [2.0F, 0.5F, 1.0F] {
+    let photo = camera(gain)
+    renderer.update(photo, Analysis::new(scene, photo))
+    let result = renderer.linear_view(Edits::new()).data
+    for i in 0..<result.length() {
+      let p = ((i / 15 + 3) * 10 + 2) * 3 + i % 15
+      assert_eq(result[i], Float::from_int(p) * gain)
+    }
+  }
+  assert_eq(data, numbered(10, 8))
 }
 
 ///|

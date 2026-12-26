@@ -254,6 +254,16 @@ pub fn Scene::view(
     (m.c * x + m.d * y + m.ty - self.y) * unit,
   )
   let spread = ratio / size
+  // An unrotated 1:1 strip is already on the output grid. Keep the
+  // edge-clamping sampler for margins extending past the photograph.
+  let copy = dx == (1.0, 0.0) &&
+    dy == (0.0, 1.0) &&
+    origin.0 == origin.0.floor() &&
+    origin.1 == origin.1.floor() &&
+    origin.0 >= 0.0 &&
+    origin.1 >= 0.0 &&
+    origin.0 + width.to_double() <= level.width.to_double() &&
+    origin.1 + height.to_double() <= level.height.to_double()
   // A turned picture at full size would lose sharpness with bilinear weights.
   let cubic = m.a != 0.0 && m.b != 0.0 && spread > 0.7 && spread < 1.4
   for j in 0..<height {
@@ -261,7 +271,15 @@ pub fn Scene::view(
     let sx = origin.0 + dy.0 * v
     let sy = origin.1 + dy.1 * v
     let row = j * width * 3
-    if cubic {
+    if copy {
+      level.data.blit_to(
+        data,
+        src_offset=((origin.1.to_int() + j) * level.width + origin.0.to_int()) *
+          3,
+        dst_offset=row,
+        len=width * 3,
+      )
+    } else if cubic {
       for i in 0..<width {
         let u = i.to_double() + 0.5
         level.cubic(sx + dx.0 * u, sy + dx.1 * u, data, row + i * 3)
