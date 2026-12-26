@@ -71,6 +71,20 @@ test "repeated ExifVersion uses the last entry as on ASUS #2915" {
 }
 
 ///|
+test "Exif does not follow a nonzero trailer but private NextIFD links are checked" {
+  let a = exif_fixture().to_array()
+  // #2915 puts the Make string immediately after the final Exif entry.
+  store_tiff_uint(a, 738, 0x61737573, 4, false)
+  let data = Bytes::from_array(a)
+  let m = inspect_dng(data)
+  assert_true(m.compatibility.issues.any(i => i.field == "exif.next"))
+  assert_eq(m.capture.iso, Some(800))
+  assert_eq(tag_bytes(data, "interop", 1), b"R98\x00")
+  store_tiff_uint(a, 774, 760, 4, false)
+  assert_true(container_error(Bytes::from_array(a)) is Invalid(_))
+}
+
+///|
 test "IFD0 and RAW use the last entry and still validate its value" {
   for be in [false, true] {
     let data = container_fixture(be~, root_extra={ 65001: (3, [3]) }, extra={

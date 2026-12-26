@@ -240,6 +240,12 @@ fn TagIndex::capture(
 ) -> CaptureInfo raise DngError {
   let root = self.root
   for name, dir in self.dirs {
+    if exif_directory(name) && dir.next != 0 {
+      issues.push({
+        field: "\{name}.next",
+        message: "ignoring unexpected nonzero Exif NextIFD",
+      })
+    }
     for at in dir.shadowed {
       issues.push({
         field: "\{name}.\{dir.file.short(at)}",

@@ -54,6 +54,13 @@ fn directory_pointer(tag : Int32, kind : Int32) -> Bool {
 }
 
 ///|
+// Exif subdirectories use named pointers. Do not interpret a nonzero
+// trailer as a directory chain (ASUS #2915 stores Make there).
+fn exif_directory(name : String) -> Bool {
+  name is ("exif" | "gps" | "interop")
+}
+
+///|
 fn TagIndex::links(
   self : TagIndex,
   parent : String,
@@ -74,7 +81,7 @@ fn TagIndex::links(
     }
     queue.push((name, pos))
   }
-  if nested && dir.next != 0 {
+  if nested && !exif_directory(parent) && dir.next != 0 {
     let next = if dir.big {
       dir.file.uint64(dir.end - 8)
     } else {
