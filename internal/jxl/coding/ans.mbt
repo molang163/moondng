@@ -1,8 +1,9 @@
 // Port of jxl-coding/src/ans.rs
 
 ///|
-/// An ANS distribution of one cluster (`ans::Histogram`), stored as an alias
-/// table.
+/// ANS distributions for all clusters in a single alias table. Clusters of
+/// a decoder share the same alphabet size, so the high bits of the index
+/// select the cluster without chasing a separate table for every symbol.
 ///
 /// Ported from libjxl. log_alphabet_size <= 8 and log_bucket_size <= 7, so 8
 /// bits are sufficient for symbols and cutoffs. alias_dist_xor allows
@@ -15,8 +16,8 @@ priv struct AnsHistogram {
   buckets : FixedArray[UInt64]
   log_bucket_size : Int32
   bucket_mask : UInt32
-  /// The single symbol, or -1 (`None`).
-  single_symbol : Int32
+  /// One entry per cluster, -1 for distributions with multiple symbols.
+  single_symbols : FixedArray[Int32]
 }
 
 ///|
@@ -38,8 +39,35 @@ fn pack_bucket(
 /// log_alphabet_size: 5 + u(2)
 fn AnsHistogram::parse(
   bitstream : @bitstream.Bitstream,
+  num_clusters : Int32,
   log_alphabet_size : Int32,
 ) -> AnsHistogram raise @bitstream.JxlError {
+  let log_bucket_size = 12 - log_alphabet_size
+  let buckets = FixedArray::make(num_clusters << log_alphabet_size, 0UL)
+  let single_symbols = FixedArray::make(num_clusters, -1)
+  for cluster in 0..<num_clusters {
+    single_symbols[cluster] = read_ans_distribution(
+      bitstream,
+      buckets,
+      cluster << log_alphabet_size,
+      log_alphabet_size,
+    )
+  }
+  {
+    buckets,
+    log_bucket_size,
+    bucket_mask: ((1 << log_bucket_size) - 1).reinterpret_as_uint(),
+    single_symbols,
+  }
+}
+
+///|
+fn read_ans_distribution(
+  bitstream : @bitstream.Bitstream,
+  buckets : FixedArray[UInt64],
+  base : Int32,
+  log_alphabet_size : Int32,
+) -> Int32 raise @bitstream.JxlError {
   let table_size = 1 << log_alphabet_size
   // 4 <= log_bucket_size <= 7
   let log_bucket_size = 12 - log_alphabet_size
@@ -195,10 +223,9 @@ fn AnsHistogram::parse(
     }
   }
   if single_sym_idx >= 0 {
-    let buckets = FixedArray::make(table_size, 0UL)
     for i in 0..<table_size {
       let d = dist[i]
-      buckets[i] = pack_bucket(
+      buckets[base + i] = pack_bucket(
         single_sym_idx,
         0,
         d,
@@ -206,12 +233,7 @@ fn AnsHistogram::parse(
         d ^ (1 << 12),
       )
     }
-    return {
-      buckets,
-      log_bucket_size,
-      bucket_mask: ((1 << log_bucket_size) - 1).reinterpret_as_uint(),
-      single_symbol: single_sym_idx,
-    }
+    return single_sym_idx
   }
 
   // Working buckets
@@ -248,9 +270,8 @@ fn AnsHistogram::parse(
       overfull.push(o)
     }
   }
-  let buckets = FixedArray::make(table_size, 0UL)
   for idx in 0..<table_size {
-    buckets[idx] = if alias_cutoff[idx] == bucket_size {
+    buckets[base + idx] = if alias_cutoff[idx] == bucket_size {
       pack_bucket(idx, 0, dist[idx], 0, 0)
     } else {
       let sym = alias_symbol[idx]
@@ -263,12 +284,7 @@ fn AnsHistogram::parse(
       )
     }
   }
-  {
-    buckets,
-    log_bucket_size,
-    bucket_mask: ((1 << log_bucket_size) - 1).reinterpret_as_uint(),
-    single_symbol: -1,
-  }
+  -1
 }
 
 ///|
@@ -286,16 +302,18 @@ fn ans_read_u8(
 ///|
 /// Reads a symbol, updating the ANS `state`. Returns the symbol.
 /// (`ans::Histogram::read_symbol`; the state lives in [AnsCoder].)
+#inline
 fn AnsCoder::read_symbol_from(
   self : AnsCoder,
-  hist : AnsHistogram,
+  cluster : Int32,
   bitstream : @bitstream.Bitstream,
 ) -> Int32 raise @bitstream.JxlError {
   let state = self.state
+  let hist = self.dist
   let idx = state & 0xfff
   let i = (idx >> hist.log_bucket_size).reinterpret_as_int()
   let pos = idx & hist.bucket_mask
-  let bucket = hist.buckets[i]
+  let bucket = hist.buckets[(cluster << (12 - hist.log_bucket_size)) + i]
   let alias_symbol = (bucket & 0xff).to_int()
   let alias_cutoff = ((bucket >> 8) & 0xff).to_uint()
   let dist = ((bucket >> 16) & 0xffff).to_uint()
@@ -307,12 +325,10 @@ fn AnsCoder::read_symbol_from(
   let symbol = if map_to_alias { alias_symbol } else { i }
   let offset = offset + pos
   let next_state = (state >> 12) * dist + offset
-  let appended_state = (next_state << 16) | bitstream.peek_bits(16)
-  if next_state < 0x10000 {
-    self.state = appended_state
-    bitstream.consume_bits(16)
+  self.state = if next_state < 0x10000 {
+    (next_state << 16) | bitstream.read_bits(16)
   } else {
-    self.state = next_state
+    next_state
   }
   symbol
 }

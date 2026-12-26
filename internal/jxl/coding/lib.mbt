@@ -249,7 +249,7 @@ pub fn DecoderRleMode::read_varint_clustered_packed(
     self.inner.code.read_symbol(bitstream, cluster)
   }
   if token >= self.min_symbol {
-    let n = self.inner.read_uint_prefilled(
+    let n = self.inner.read_uint(
         bitstream,
         self.len_config,
         token - self.min_symbol,
@@ -258,7 +258,7 @@ pub fn DecoderRleMode::read_varint_clustered_packed(
     -1L - n.to_uint64().reinterpret_as_int64()
   } else {
     self.inner
-    .read_uint_prefilled(bitstream, self.inner.configs[cluster], token)
+    .read_uint(bitstream, self.inner.configs[cluster], token)
     .to_uint64()
     .reinterpret_as_int64()
   }
@@ -414,6 +414,7 @@ fn Lz77State::clone(self : Lz77State) -> Lz77State {
 
 ///|
 /// Hybrid integer configuration.
+#valtype
 priv struct IntegerConfig {
   split_exponent : Int32
   split : Int32
@@ -500,11 +501,8 @@ fn DecoderInner::parse(
     }
     PrefixCode(FixedArray::from_array(dist))
   } else {
-    let dist : Array[AnsHistogram] = Array(capacity=num_clusters)
-    for _ in 0..<num_clusters {
-      dist.push(AnsHistogram::parse(bitstream, log_alphabet_size))
-    }
-    Ans({ dist: FixedArray::from_array(dist), state: 0, initial: true, })
+    let dist = AnsHistogram::parse(bitstream, num_clusters, log_alphabet_size)
+    Ans({ dist, state: 0, initial: true, })
   }
   { clusters, configs, code, }
 }
@@ -528,7 +526,7 @@ fn DecoderInner::read_varint_with_multiplier_clustered(
   cluster : Int32,
 ) -> UInt32 raise @bitstream.JxlError {
   let token = self.code.read_symbol(bitstream, cluster)
-  self.read_uint_prefilled(bitstream, self.configs[cluster], token)
+  self.read_uint(bitstream, self.configs[cluster], token)
 }
 
 ///|
@@ -569,7 +567,7 @@ fn DecoderInner::read_varint_with_multiplier_clustered_lz77(
         raise coding_error("UnexpectedLz77Repeat")
       }
       let lz_dist_cluster = self.lz_dist_cluster()
-      let num_to_copy = self.read_uint_prefilled(
+      let num_to_copy = self.read_uint(
         bitstream,
         state.lz_len_conf,
         token - min_symbol,
@@ -581,7 +579,7 @@ fn DecoderInner::read_varint_with_multiplier_clustered_lz77(
       }
       state.num_to_copy = sum
       let token = self.code.read_symbol(bitstream, lz_dist_cluster)
-      let distance = self.read_uint_prefilled(
+      let distance = self.read_uint(
         bitstream,
         self.configs[lz_dist_cluster],
         token,
@@ -611,7 +609,7 @@ fn DecoderInner::read_varint_with_multiplier_clustered_lz77(
       state.num_to_copy -= 1
       r
     } else {
-      self.read_uint_prefilled(bitstream, self.configs[cluster], token)
+      self.read_uint(bitstream, self.configs[cluster], token)
     }
   }
   let offset = (state.num_decoded & 0xfffff).reinterpret_as_int()
@@ -625,10 +623,10 @@ fn DecoderInner::read_varint_with_multiplier_clustered_lz77(
 }
 
 ///|
-/// Decodes the rest of a hybrid integer whose token was just read; the bit
-/// buffer has been refilled by the symbol read.
+/// Decode the remaining bits of a hybrid integer. An ANS symbol can leave
+/// the input untouched when its state does not need renormalization.
 #inline
-fn DecoderInner::read_uint_prefilled(
+fn DecoderInner::read_uint(
   self : DecoderInner,
   bitstream : @bitstream.Bitstream,
   config : IntegerConfig,
@@ -644,8 +642,7 @@ fn DecoderInner::read_uint_prefilled(
   let n = config.split_exponent - ml + ((token - config.split) >> ml)
   // n < 32.
   let n = n & 31
-  let rest_bits = bitstream.peek_bits_prefilled(n)
-  bitstream.consume_bits(n)
+  let rest_bits = bitstream.read_bits(n)
   let low_bits = (token & ((1 << lsb_in_token) - 1)).reinterpret_as_uint()
   let token = token >> lsb_in_token
   let token = token & ((1 << msb_in_token) - 1)
@@ -668,7 +665,7 @@ priv enum Coder {
 
 ///|
 priv struct AnsCoder {
-  dist : FixedArray[AnsHistogram]
+  dist : AnsHistogram
   mut state : UInt32
   mut initial : Bool
 }
@@ -695,7 +692,7 @@ fn Coder::read_symbol(
         a.state = bitstream.read_bits(32)
         a.initial = false
       }
-      a.read_symbol_from(a.dist[cluster], bitstream)
+      a.read_symbol_from(cluster, bitstream)
     }
   }
 }
@@ -705,7 +702,7 @@ fn Coder::read_symbol(
 fn Coder::single_symbol(self : Coder, cluster : Int32) -> Int32 {
   match self {
     PrefixCode(dist) => dist[cluster].single_symbol()
-    Ans(a) => a.dist[cluster].single_symbol
+    Ans(a) => a.dist.single_symbols[cluster]
   }
 }
 
