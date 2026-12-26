@@ -14,6 +14,7 @@ priv struct DctFrame {
   mut width : Int32
   mut height : Int32
   mut hierarchy : DctHierarchy?
+  mut cfa : Samples?
   ac : FixedArray[JpegHuffman?]
   quant : FixedArray[FixedArray[Int32]?]
   planes : Array[DctPlane]
@@ -70,6 +71,28 @@ fn DctFrame::arithmetic(self : DctFrame) -> Bool {
 }
 
 ///|
+// SOF1 and SOF3 can have different DHT and DQT constraints before the
+// frame itself. Look past tables and application data in just the first tile.
+fn jpeg_has_sof1(
+  data : Bytes,
+  offset : Int32,
+  count : Int32,
+) -> Bool raise DngError {
+  guard count >= 4 && offset >= 8 && offset <= data.length() - count else {
+    return false
+  }
+  let reader = JpegReader::new(data[offset:offset + count], 1, 0, 12, None)
+  while reader.pos < count {
+    match reader.marker() {
+      0xc1 => return true
+      0xc4 | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe => ignore(reader.segment())
+      _ => return false
+    }
+  }
+  false
+}
+
+///|
 fn DctFrame::open(
   data : Bytes,
   offset : Int32,
@@ -80,20 +103,34 @@ fn DctFrame::open(
   sector? : Int32,
   preview~ : Bool = false,
   baseline_only~ : Bool = false,
+  cfa_dct~ : Bool = false,
   shared? : JpegTables,
 ) -> (DctFrame, DctScan) raise DngError {
+  let (width, height) = if cfa_dct {
+    guard planes == 1 && height % 2 == 0 && width <= 32767 else {
+      raise Invalid("invalid 12-bit CFA tile dimensions")
+    }
+    (width * 2, height / 2)
+  } else {
+    (width, height)
+  }
   let frame : DctFrame = {
     preview,
     baseline_only: baseline_only || preview,
     dac: JpegDac::new(),
     hierarchy: None,
+    cfa: None,
     reader: JpegReader::open(
       data,
       offset,
       count,
       width,
       height,
-      8,
+      if cfa_dct {
+        12
+      } else {
+        8
+      },
       planes~,
       sector?,
       preview~,
@@ -217,7 +254,13 @@ fn DctFrame::header(
   guard n > 0 && n <= 16 && p.length() == 6 + 3 * n else {
     raise Invalid("JPEG components do not match TIFF block")
   }
-  guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
+  if self.reader.precision == 12 {
+    guard sof == 0xc1 && p[0] == 12 && n == 1 else {
+      raise Invalid("expected single-component 12-bit SOF1 CFA tile")
+    }
+  } else {
+    guard p[0] == 8 else { raise Unsupported("expected 8-bit lossy JPEG") }
+  }
   let lines = (p[1].to_int() << 8) | p[2].to_int()
   let width = (p[3].to_int() << 8) | p[4].to_int()
   // A 34892 source can define or revise its height at the end of scan 1.
@@ -228,7 +271,9 @@ fn DctFrame::header(
     } else {
       lines
     }
-  } else if !self.preview && (self.hierarchy is Some(_) || lines != self.height) {
+  } else if !self.preview &&
+    self.reader.precision == 8 &&
+    (self.hierarchy is Some(_) || lines != self.height) {
     self.reader.declared_lines(lines)
   } else {
     lines
@@ -314,19 +359,27 @@ fn JpegReader::quantizers(
   guard !p.is_empty() else { raise Invalid("empty JPEG DQT") }
   let mut i = 0
   while i < p.length() {
-    let selector = p[i].to_int()
+    let id = p[i].to_int()
+    let selector = id & 15
+    let bytes = 1 + (id >> 4)
     i += 1
     // T.81 B.2.4.1: Pq must be zero for all 8-bit frames, even SOF1.
-    guard selector < 4 && p.length() - i >= 64 else {
-      raise Invalid("invalid 8-bit JPEG quantization table")
+    guard selector < 4 &&
+      (bytes == 1 || (self.precision == 12 && bytes == 2)) &&
+      p.length() - i >= 64 * bytes else {
+      raise Invalid("invalid JPEG quantization table")
     }
     // Both coefficients and quantizers arrive in zigzag order.
     let q = FixedArray::make(64, 0)
     for k in 0..<64 {
-      let value = p[i].to_int()
+      let value = if bytes == 2 {
+        (p[i].to_int() << 8) | p[i + 1].to_int()
+      } else {
+        p[i].to_int()
+      }
       guard value > 0 else { raise Invalid("zero JPEG quantizer") }
       q[k] = value
-      i += 1
+      i += bytes
     }
     if self.shared is Some(t) && t.quant[selector] is Some(_) {
       raise Invalid("JPEG block redefines a shared quantization table")
@@ -435,7 +488,7 @@ fn DctFrame::scan_header(
       }
       if !self.residual() {
         for category in table.symbols {
-          guard category <= 11 else {
+          guard category.to_int() <= jpeg.precision + 3 else {
             raise Invalid("invalid JPEG DC difference category")
           }
         }
@@ -448,7 +501,7 @@ fn DctFrame::scan_header(
       // AC magnitude may carry one additional bit in a differential frame (J.1.4).
       for symbol in table.symbols {
         let size = symbol.to_int() & 15
-        guard size <= 10 || self.differential() else {
+        guard size <= jpeg.precision + 2 || self.differential() else {
           raise Invalid("invalid JPEG AC magnitude")
         }
         guard progressive || symbol == 0 || symbol == 0xf0 || size != 0 else {
@@ -509,21 +562,23 @@ fn DctPart::dc_value(
   self : DctPart,
   delta : Int32,
   differential : Bool,
+  precision~ : Int32 = 8,
 ) -> Int32 raise DngError {
   if differential {
     return delta
   }
   let value = self.prediction + delta
-  guard value >= -1024 && value <= 1023 else {
-    raise Invalid("JPEG DC coefficient exceeds 11 bits")
+  let bound = 1 << (precision + 2)
+  guard value >= -bound && value < bound else {
+    raise Invalid("JPEG DC coefficient exceeds \{precision + 3} bits")
   }
   self.prediction = value
   value
 }
 
 ///|
-// Decode one 8x8 data unit. Quantized coefficients of an 8-bit frame
-// have 11-bit signed precision (T.81 F.1.1.4), including the DC predictor.
+// Quantized coefficients and the DC predictor have three more bits than
+// the frame's sample precision (T.81 F.1.1.4).
 fn DctPart::block(
   self : DctPart,
   frame : DctFrame,
@@ -534,7 +589,11 @@ fn DctPart::block(
 ) -> Unit raise DngError {
   let jpeg = frame.reader
   let n = jpeg.dct_symbol(jpeg.tables[self.dc].unwrap())
-  let dc = self.dc_value(jpeg_extend(jpeg.bits(n), n), frame.differential())
+  let dc = self.dc_value(
+    jpeg_extend(jpeg.bits(n), n),
+    frame.differential(),
+    precision=jpeg.precision,
+  )
   let quant = self.plane.quant
   let level = dc * quant[0]
   let ac = frame.ac[self.ac].unwrap()
@@ -559,7 +618,42 @@ fn DctPart::block(
       k += 1
     }
   }
-  self.plane.store(x, y, level, k == 1, coefficients, temp)
+  if frame.cfa is Some(out) {
+    self.plane.store_cfa(out, x, y, level, k == 1, coefficients, temp)
+  } else {
+    self.plane.store(x, y, level, k == 1, coefficients, temp)
+  }
+}
+
+///|
+// In one 12-bit Blackmagic JPEG row the first half holds an even CFA
+// row and the second half the following odd row. Their flat order agrees.
+fn DctPlane::store_cfa(
+  p : DctPlane,
+  out : Samples,
+  x : Int32,
+  y : Int32,
+  level : Int32,
+  dc_only : Bool,
+  coefficients : FixedArray[Double],
+  temp : FixedArray[Double],
+) -> Unit {
+  if !dc_only {
+    coefficients[0] = level.to_double()
+    idct_pass(coefficients, temp, false, wide=true)
+    idct_pass(temp, coefficients, true, wide=true)
+  }
+  let dc = ((level + 4) >> 3).to_double()
+  for v in 0..<(p.height - y).min(8) {
+    let at = (y + v) * p.width + x
+    for u in 0..<(p.width - x).min(8) {
+      let value = if dc_only { dc } else { coefficients[v * 8 + u] }
+      out[at + u] = (value + 2048.0)
+        .clamp(min=0.0, max=4095.0)
+        .to_int()
+        .to_uint16()
+    }
+  }
 }
 
 ///|
@@ -884,6 +978,7 @@ fn decode_dct(
   sector? : Int32,
   preview~ : Bool = false,
   cosited~ : Bool = false,
+  cfa_dct~ : Bool = false,
   shared? : JpegTables,
 ) -> Samples raise DngError {
   let (frame, first) = DctFrame::open(
@@ -895,8 +990,16 @@ fn decode_dct(
     planes~,
     sector?,
     preview~,
+    cfa_dct~,
     shared?,
   )
+  if cfa_dct {
+    let out = make_samples(width * height)
+    frame.cfa = Some(out)
+    frame.decode_scan(first)
+    frame.reader.finish(count)
+    return out
+  }
   let mut scan = first
   while true {
     if frame.hierarchy is Some(grid) {

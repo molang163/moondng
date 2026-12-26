@@ -21,15 +21,18 @@ fn idct_descale(x : Double, inv : Double) -> Double {
 // so the second pass can read columns again. Integer products and sums
 // are exact in Double on all backends, including JS. With 8-bit
 // quantizers, 11-bit coefficients and a row 1-norm <= 61,214, the
-// largest second-pass sum is < 2^39.
+// largest second-pass sum is < 2^39. With 12-bit samples the limits
+// are 15-bit signed coefficients and 16-bit quantizers. The first
+// pass uses one fractional bit, keeping the next sum below 2^50.
 fn idct_pass(
   src : FixedArray[Double],
   dst : FixedArray[Double],
   last : Bool,
+  wide~ : Bool = false,
 ) -> Unit {
-  // The first pass keeps two fractional bits. The second also divides
-  // by 8 for the normalization of the two cosine transforms.
-  let inv = if last { 1.0 / 262144.0 } else { 1.0 / 2048.0 }
+  // The second pass also divides by 8 for the two cosine transforms.
+  let fraction = if wide { 2.0 } else { 4.0 }
+  let inv = if last { 1.0 / (65536.0 * fraction) } else { fraction / 8192.0 }
   for i in 0..<8 {
     let j = i * 8
     let x0 = src[i]
@@ -50,7 +53,7 @@ fn idct_pass(
       let value = if last {
         idct_descale(x0 * 8192.0 + 0.25, inv)
       } else {
-        x0 * 4.0
+        x0 * fraction
       }
       for k in j..<(j + 8) {
         dst[k] = value

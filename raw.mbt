@@ -392,7 +392,9 @@ fn RawImage::read_block(
       } else {
         U16(decode_jxl(bytes, w, rows, meta.bits, planes))
       }
-    7 | 34892 if layout.baseline_preview || meta.compression == 34892 =>
+    7 | 34892 if layout.baseline_preview ||
+      layout.cfa_dct ||
+      meta.compression == 34892 =>
       U16(
         decode_dct(
           bytes.data(),
@@ -404,6 +406,7 @@ fn RawImage::read_block(
           cosited=layout.chroma is Some({ cosited: true, .. }),
           sector=layout.sector(i),
           preview=layout.baseline_preview,
+          cfa_dct=layout.cfa_dct,
           shared?=layout.jpeg_tables,
         ),
       )
