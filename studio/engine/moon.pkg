@@ -1,0 +1,19 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/edit",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "wasm-gc": {
+      "export-memory-name": "memory",
+      "memory-limits": { "min": 1, "max": 65536 },
+    },
+  },
+)

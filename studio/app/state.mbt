@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+/// What the engine reports about an opened file.
+priv struct Info {
+  width : Int32
+  height : Int32
+  camera : String
+  shot : String
+  temperature : Double
+  tint : Double
+  planes : Int32
+}
+
+///|
+/// One frame of the film strip.
+priv struct Frame {
+  number : Int32
+  name : String
+  file : Js
+  cell : Js
+  thumb : Js
+  mut info : Info?
+  mut edits : @edit.Edits
+  undo : Array[@edit.Edits]
+  redo : Array[@edit.Edits]
+}
+
+///|
+/// Tools that own the pointer above the picture.
+#derive(Eq)
+priv enum Tool {
+  Look
+  Crop
+  Mask
+}
+
+///|
+priv struct App {
+  mut chinese : Bool
+  frames : Array[Frame]
+  mut current : Frame?
+  mut tool : Tool
+  /// Index into the local adjustments, or -1.
+  mut mask : Int32
+  mut comparing : Bool
+  /// Edits shown for a moment, while the pointer rests on a preset.
+  mut trying : @edit.Edits?
+  /// The next click on the picture chooses a neutral spot.
+  mut picking : Bool
+  /// Mark pixels without detail.
+  mut clipping : Bool
+  /// The slider that straightens is in use.
+  mut turning : Bool
+  /// Edits when the pointer went down on a control.
+  mut grabbed : @edit.Edits?
+  mut copied : @edit.Edits?
+  /// Run after every change of the edits or the selected photograph.
+  sync : Array[() -> Unit]
+}
+
+///|
+let app : App = {
+  chinese: true,
+  frames: [],
+  current: None,
+  tool: Look,
+  mask: -1,
+  comparing: false,
+  trying: None,
+  picking: false,
+  clipping: false,
+  turning: false,
+  grabbed: None,
+  copied: None,
+  sync: [],
+}
+
+///|
+/// Text in the language of the interface.
+fn say(zh : String, en : String) -> String {
+  if app.chinese {
+    zh
+  } else {
+    en
+  }
+}
+
+///|
+/// Leave detail and noise adjustments off until requested. The untouched
+/// photograph uses the same development settings as the command line.
+fn starting() -> @edit.Edits {
+  @edit.Edits::new()
+}
+
+///|
+fn grayscale() -> Bool {
+  app.current is Some({ info: Some({ planes: 1, .. }), .. })
+}
+
+///|
+fn white_available() -> Bool {
+  app.current is Some({ info: Some({ planes: 3, .. }), .. })
+}
+
+///|
+/// A style or a paste must not introduce a hidden color cast on monochrome
+/// film or sensors. Only global edits travel from one photo to another.
+fn for_photo(e : @edit.Edits) -> @edit.Edits {
+  if !grayscale() {
+    return if white_available() {
+      e
+    } else {
+      { ..e, temperature: None, tint: 0.0, }
+    }
+  }
+  let plain = starting()
+  {
+    ..e,
+    temperature: None,
+    tint: 0.0,
+    vibrance: 0.0,
+    saturation: 0.0,
+    red_curve: [],
+    green_curve: [],
+    blue_curve: [],
+    mixer: plain.mixer,
+    monochrome: false,
+    shadow_tint: plain.shadow_tint,
+    midtone_tint: plain.midtone_tint,
+    highlight_tint: plain.highlight_tint,
+    color_noise: 0.0,
+  }
+}
+
+///|
+fn reset_all() -> Unit {
+  if !view.ready {
+    return
+  }
+  app.picking = false
+  app.trying = None
+  app.mask = -1
+  mask_view.adding = Nothing
+  use_tool(Look)
+  change(starting())
+  view.show_all()
+}
+
+///|
+fn edits() -> @edit.Edits {
+  match app.current {
+    Some(frame) => frame.edits
+    None => starting()
+  }
+}
+
+///|
+fn refresh() -> Unit {
+  for act in app.sync {
+    act()
+  }
+}
+
+///|
+/// Change the edits while a control moves. The picture follows at once, the
+/// undo step is recorded when the movement ends.
+fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
+  guard app.current is Some(frame) else { return }
+  if frame.edits == edits {
+    if moving {
+      refresh()
+    } else {
+      settle()
+    }
+    return
+  }
+  if app.grabbed is None {
+    app.grabbed = Some(frame.edits)
+  }
+  let geometry = frame.edits.geometry != edits.geometry
+  frame.edits = edits
+  if geometry {
+    view.moved()
+  }
+  refresh()
+  if moving {
+    view.redraw(draft=true)
+  } else {
+    settle()
+  }
+}
+
+///|
+/// End of a movement: remember the previous state and save the new one.
+fn settle() -> Unit {
+  guard app.current is Some(frame) else { return }
+  if app.grabbed is Some(before) {
+    app.grabbed = None
+    if before != frame.edits {
+      frame.undo.push(before)
+      if frame.undo.length() > 200 {
+        ignore(frame.undo.remove(0))
+      }
+      frame.redo.clear()
+      frame.save()
+    }
+  }
+  refresh()
+  view.redraw()
+}
+
+///|
+fn undo() -> Unit {
+  guard app.current is Some(frame) && frame.undo.pop() is Some(before) else {
+    return
+  }
+  frame.redo.push(frame.edits)
+  frame.restore(before)
+}
+
+///|
+fn redo() -> Unit {
+  guard app.current is Some(frame) && frame.redo.pop() is Some(next) else {
+    return
+  }
+  frame.undo.push(frame.edits)
+  frame.restore(next)
+}
+
+///|
+fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
+  app.grabbed = None
+  self.edits = edits
+  if app.mask >= edits.locals.length() {
+    app.mask = -1
+  }
+  self.save()
+  view.moved()
+  refresh()
+  view.redraw()
+}
+
+///|
+fn Frame::key(self : Frame) -> String {
+  "moondng-edits:\{self.name}:\{self.file.str("size")}:\{self.file.str("lastModified")}"
+}
+
+///|
+/// Keep the edits in this browser, so the photograph opens the same way next
+/// time. The file itself is never changed.
+fn Frame::save(self : Frame) -> Unit {
+  store(self.key(), self.edits.to_json().stringify())
+}
+
+///|
+fn Frame::recall(self : Frame) -> Unit {
+  let text = stored(self.key())
+  if !text.is_empty() {
+    self.edits = parse_edits(text)
+  }
+}
+
+///|
+fn parse_edits(text : String) -> @edit.Edits {
+  @edit.Edits::parse(@json.parse(text) catch { _ => Json::null() })
+}
+
+///|
+fn field_of(json : Json, key : String) -> Json {
+  match json {
+    Object(fields) => fields.get(key).unwrap_or(Json::null())
+    _ => Json::null()
+  }
+}
+
+///|
+fn number_of(json : Json, key : String) -> Double {
+  match field_of(json, key) {
+    Number(v, ..) => v
+    _ => 0.0
+  }
+}
+
+///|
+fn text_of(json : Json, key : String) -> String {
+  match field_of(json, key) {
+    String(v) => v
+    _ => ""
+  }
+}
+
+///|
+/// Read the engine's report. A failed file gives the reason instead.
+fn Info::parse(text : String) -> Result[Info, String] {
+  let json = @json.parse(text) catch { _ => Json::null() }
+  let error = text_of(json, "error")
+  if !error.is_empty() {
+    return Err(error)
+  }
+  if number_of(json, "width") == 0.0 {
+    return Err(
+      say("引擎没有返回照片信息", "The engine returned no picture"),
+    )
+  }
+  let make = text_of(json, "make")
+  let model = text_of(json, "model")
+  let camera = if model.to_lower().has_prefix(make.to_lower()) {
+    model
+  } else {
+    "\{make} \{model}"
+  }
+  let shot = []
+  let time = number_of(json, "exposure_time")
+  if time > 0.0 {
+    shot.push(
+      if time < 0.4 {
+        "1/\{to_fixed(1.0 / time, 0)} s"
+      } else {
+        "\{to_fixed(time, 1)} s"
+      },
+    )
+  }
+  if number_of(json, "f_number") > 0.0 {
+    shot.push("f/\{to_fixed(number_of(json, "f_number"), 1)}")
+  }
+  if number_of(json, "iso") > 0.0 {
+    shot.push("ISO \{to_fixed(number_of(json, "iso"), 0)}")
+  }
+  if number_of(json, "focal_length") > 0.0 {
+    shot.push("\{to_fixed(number_of(json, "focal_length"), 0)} mm")
+  }
+  Ok({
+    width: number_of(json, "width").to_int(),
+    height: number_of(json, "height").to_int(),
+    camera,
+    shot: shot.join("  "),
+    temperature: number_of(json, "temperature"),
+    tint: number_of(json, "tint"),
+    planes: number_of(json, "planes").to_int(),
+  })
+}

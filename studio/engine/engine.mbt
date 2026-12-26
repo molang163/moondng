@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+// One module serves two kinds of workers. The source worker decodes the file
+// and cuts linear pixels out of it. Each edit worker holds a reduced copy of
+// the photograph and renders its share of the visible picture. JavaScript
+// only moves blocks of memory and never looks inside them.
+
+///|
+priv struct State {
+  /// Bytes of a file that is still arriving.
+  mut file : FixedArray[Byte]
+  /// Decoded file, with pixels in the source worker only.
+  mut raw : @dng.RawImage?
+  mut color : (Double?, Double, @edit.Photo)?
+  /// The whole photograph at a reduced size, then the visible part in full
+  /// size if the view needs it.
+  scenes : FixedArray[@edit.Scene?]
+  mut analysis : @edit.Analysis?
+  mut analysis_exact : Bool
+  /// Prepared rectangles by the `cache` number of the request.
+  renderers : FixedArray[(String, @edit.Renderer)?]
+  mut tile : @dng.SceneTile?
+  /// Flat parts of the photograph and the noise measured there.
+  mut parts : Array[(Int32, Int32)]
+  mut noise : @edit.NoiseSample?
+  mut export_plan : (@edit.JpegWriter, @edit.Edits)?
+}
+
+///|
+let state : State = {
+  file: [],
+  raw: None,
+  color: None,
+  scenes: [None, None],
+  analysis: None,
+  analysis_exact: false,
+  renderers: [None, None, None],
+  tile: None,
+  parts: [],
+  noise: None,
+  export_plan: None,
+}
+
+///|
+fn read_bytes(size : Int32) -> Bytes {
+  Bytes::makei(size, i => load_byte(i).to_byte())
+}
+
+///|
+fn read_json(size : Int32) -> Json {
+  @json.parse(@utf8.decode_lossy(read_bytes(size))) catch {
+    _ => Json::null()
+  }
+}
+
+///|
+/// Put bytes at the start of memory and return their number.
+fn write_bytes(data : Bytes) -> Int32 {
+  guard reserve(data.length()) else { return 0 }
+  for i, b in data {
+    store_byte(i, b.to_int())
+  }
+  data.length()
+}
+
+///|
+fn write_json(json : Json) -> Int32 {
+  write_bytes(@utf8.encode(json.stringify()))
+}
+
+///|
+fn failure(reason : String) -> Int32 {
+  write_json({ "error": Json::string(reason) })
+}
+
+///|
+fn number(json : Json, key : String) -> Double {
+  match json {
+    Object(fields) =>
+      match fields.get(key) {
+        Some(Number(v, ..)) => v
+        _ => 0.0
+      }
+    _ => 0.0
+  }
+}
+
+///|
+fn text(value : String?) -> Json {
+  match value {
+    Some(v) => Json::string(v.trim().to_owned())
+    None => Json::null()
+  }
+}
+
+///|
+fn optional(value : Double?) -> Json {
+  match value {
+    Some(v) => Json::number(v)
+    None => Json::null()
+  }
+}
+
+///|
+/// Make room for a file of `size` bytes.
+#export_name("file")
+pub fn file(size : Int32) -> Unit {
+  state.file = FixedArray::make(size, 0)
+}
+
+///|
+/// Take the next `length` bytes of the file from the start of memory.
+#export_name("file_part")
+pub fn file_part(at : Int32, length : Int32) -> Unit {
+  let data = state.file
+  for i in 0..<length {
+    data[at + i] = load_byte(i).to_byte()
+  }
+}
+
+///|
+/// Decode the file in place of the previous one. With `pixels=false` only its
+/// description and color data are kept. Returns the length of a JSON report
+/// written to memory.
+#export_name("open")
+pub fn open_file(pixels : Bool) -> Int32 {
+  state.raw = None
+  state.color = None
+  state.scenes.fill(None)
+  state.analysis = None
+  state.renderers.fill(None)
+  state.tile = None
+  state.parts = []
+  state.noise = None
+  state.export_plan = None
+  let data = state.file.unsafe_reinterpret_as_bytes()
+  state.file = []
+  let raw = try {
+    if pixels {
+      @dng.decode(data)
+    } else {
+      @dng.decode_header(data)
+    }
+  } catch {
+    e => return failure(Show::to_string(e))
+  }
+  let shot = raw.scene_color() catch { e => return failure(Show::to_string(e)) }
+  state.raw = Some(raw)
+  let meta = raw.meta
+  let c = meta.capture
+  let (width, height) = raw.scene_size()
+  guard width > 0 && height > 0 else { return failure("invalid picture size") }
+  write_json({
+    "width": Json::number(width.to_double()),
+    "height": Json::number(height.to_double()),
+    "make": Json::string(meta.make),
+    "model": Json::string(meta.model),
+    "lens": text(c.lens_model),
+    "exposure_time": optional(c.exposure_time),
+    "f_number": optional(c.f_number),
+    "iso": optional(c.iso.map(v => v.to_double())),
+    "focal_length": optional(c.focal_length),
+    "date": text(c.date_time_original),
+    "temperature": Json::number(shot.temperature),
+    "tint": Json::number(shot.tint),
+    "planes": Json::number(meta.color_planes.to_double()),
+  })
+}
+
+///|
+/// Take a rectangle in photograph pixels out of the decoded file, averaging
+/// `step` × `step` pixels. `tile_part` hands out its pixels. Returns false
+/// after an error.
+#export_name("tile")
+pub fn tile(
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  step : Int32,
+  ahd : Bool,
+) -> Bool {
+  guard state.raw is Some(raw) else { return false }
+  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+    AHD
+  } else {
+    Bilinear
+  }
+  let part = raw.scene(x~, y~, width~, height~, step~, algorithm~) catch {
+    _ => return false
+  }
+  if raw.scene_size() == (width, height) {
+    // The whole photograph shows where to look at the noise.
+    state.parts = @edit.Scene::new(
+      part.width,
+      part.height,
+      part.data,
+      step=step.to_double(),
+      pyramid=false,
+    ).flat_parts(width, height)
+  }
+  state.tile = Some(part)
+  true
+}
+
+///|
+/// Write part of the last tile to memory as Float32, counted in pixels of
+/// the tile. Returns width << 16 | height of what the tile has there.
+#export_name("tile_part")
+pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int32 {
+  guard state.tile is Some(tile) else { return 0 }
+  let width = width.min(tile.width - x)
+  let height = height.min(tile.height - y)
+  guard x >= 0 && y >= 0 && width > 0 && height > 0 else { return 0 }
+  guard reserve(width * height * 12) else { return 0 }
+  let line = width * 3
+  let data = tile.data
+  for j in 0..<height {
+    let at = ((y + j) * tile.width + x) * 3
+    for i in 0..<line {
+      store_float((j * line + i) * 4, data[at + i])
+    }
+  }
+  (width << 16) | height
+}
+
+///|
+/// Forget the last tile.
+#export_name("tile_end")
+pub fn tile_end() -> Unit {
+  state.tile = None
+}
+
+///|
+/// Write the flat parts found by the last `tile` of the whole photograph to
+/// memory as Float32. Returns the number of bytes.
+#export_name("flat_parts")
+pub fn flat_parts() -> Int32 {
+  guard state.raw is Some(raw) else { return 0 }
+  let side = @edit.NOISE_TILE
+  let size = side * side * 12
+  guard reserve(state.parts.length() * size) else { return 0 }
+  for n, place in state.parts {
+    let (x, y) = place
+    let part = raw.scene(x~, y~, width=side, height=side) catch {
+      _ => return 0
+    }
+    for i, v in part.data {
+      store_float(n * size + i * 4, v)
+    }
+  }
+  state.parts.length() * size
+}
+
+///|
+/// Measure the noise in `bytes` bytes of flat parts from memory.
+#export_name("noise")
+pub fn noise(bytes : Int32) -> Unit {
+  state.noise = @edit.NoiseSample::new(
+    FixedArray::makei(bytes / 4, i => load_float(i * 4)),
+  )
+  state.color = None
+}
+
+///|
+/// Take Float32 pixels from memory as the overview (slot 0) or the detail
+/// (slot 1) of the photograph.
+#export_name("scene")
+pub fn scene(
+  slot : Int32,
+  width : Int32,
+  height : Int32,
+  x : Double,
+  y : Double,
+  step : Double,
+) -> Unit {
+  let data = FixedArray::makei(width * height * 3, i => load_float(i * 4))
+  state.scenes[slot] = Some(
+    @edit.Scene::new(width, height, data, x~, y~, step~, pyramid=slot == 0),
+  )
+  if slot == 0 {
+    state.analysis = None
+    state.renderers.fill(None)
+  } else {
+    // Only the detail depends on it.
+    state.renderers[1] = None
+  }
+}
+
+///|
+/// The photograph with the white balance of the edits.
+fn photo(edits : @edit.Edits) -> @edit.Photo? {
+  let { temperature, tint, .. } = edits
+  if state.color is Some((t, g, photo)) && t == temperature && g == tint {
+    return Some(photo)
+  }
+  guard state.raw is Some(raw) else { return None }
+  let (width, height) = raw.scene_size()
+  let color = raw.scene_color(temperature?, tint~) catch { _ => return None }
+  let photo = @edit.Photo::new(
+    width,
+    height,
+    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
+    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
+    noise?=state.noise,
+  )
+  state.color = Some((temperature, tint, photo))
+  state.analysis_exact = false
+  Some(photo)
+}
+
+///|
+/// Render part of the finished picture. The request holds the edits, the
+/// position `x`, `y` of the first raster pixel in finished pixels, the
+/// raster size `width` × `height`, the `scale`, the scene `slot` and the
+/// `cache` that keeps the prepared rectangle. With `draft` set, a change of
+/// the white balance keeps the old analysis.
+fn render(
+  request : Json,
+  edits : @edit.Edits,
+) -> (@edit.Renderer, @edit.Raster)? {
+  guard photo(edits) is Some(photo) else { return None }
+  let slot = number(request, "slot").to_int()
+  guard state.scenes[0] is Some(overview) && state.scenes[slot] is Some(scene) else {
+    return None
+  }
+  let draft = number(request, "draft") != 0.0
+  if state.analysis is None || (!draft && !state.analysis_exact) {
+    state.analysis = Some(@edit.Analysis::new(overview, photo))
+    state.analysis_exact = true
+  }
+  guard state.analysis is Some(analysis) else { return None }
+  let scale = number(request, "scale")
+  let x = number(request, "x")
+  let y = number(request, "y")
+  let width = number(request, "width").to_int()
+  let height = number(request, "height").to_int()
+  let cache = number(request, "cache").to_int()
+  let place = "\{slot} \{scale} \{width} \{height} \{x} \{y}"
+  let renderer = match state.renderers[cache] {
+    Some((p, renderer)) if p == place => renderer
+    _ => {
+      let renderer = @edit.Renderer::new(
+        photo,
+        analysis,
+        scene,
+        width,
+        height,
+        x~,
+        y~,
+        scale~,
+      )
+      state.renderers[cache] = Some((place, renderer))
+      renderer
+    }
+  }
+  renderer.update(photo, analysis)
+  Some((renderer, renderer.render(edits)))
+}
+
+///|
+/// Render as RGBA into memory, followed by the histogram as 1024 Int32. The
+/// request can ask for the area of a local adjustment with `mask`, counted
+/// from 1, and for marks on clipped pixels with `clip`. Returns the number of
+/// picture bytes, or 0 if nothing can be shown.
+#export_name("render")
+pub fn render_rgba(size : Int32) -> Int32 {
+  let request = read_json(size)
+  let edits = @edit.Edits::parse(field(request, "edits"))
+  guard render(request, edits) is Some((renderer, raster)) else { return 0 }
+  let bytes = raster.width * raster.height * 4
+  guard reserve(bytes + 4096) else { return 0 }
+  if number(request, "histogram") != 0.0 {
+    for i, n in raster.histogram() {
+      store_word(bytes + i * 4, n)
+    }
+  }
+  if number(request, "clip") != 0.0 {
+    raster.show_clipping()
+  }
+  let mask = number(request, "mask").to_int()
+  if mask > 0 {
+    renderer.show_mask(edits, mask - 1)
+  }
+  raster.rgba((i, word) => store_word(i * 4, word))
+  bytes
+}
+
+///|
+/// White balance that makes the area around a photograph position neutral.
+/// Returns the length of a JSON record with `temperature` and `tint`.
+#export_name("neutral")
+pub fn neutral(x : Double, y : Double) -> Int32 {
+  guard state.raw is Some(raw) && state.scenes[0] is Some(scene) else {
+    return 0
+  }
+  let camera = raw.meta.camera
+  let shot = @dng.color_transform(camera) catch { _ => return 0 }
+  guard shot.gains.length() == 3 else { return 0 }
+  let color = scene.average(x, y, 2)
+  let neutral = Array::makei(3, i => color[i] / shot.gains[i])
+  let top = neutral[0].max(neutral[1]).max(neutral[2])
+  if !neutral.all(v => v > 0.0) {
+    return 0
+  }
+  let found = @dng.color_transform({
+    ..camera,
+    neutral: neutral.map(v => v / top),
+    white_xy: [],
+  }) catch {
+    _ => return 0
+  }
+  write_json({
+    "temperature": Json::number(found.temperature),
+    "tint": Json::number(found.tint),
+  })
+}
+
+///|
+fn field(json : Json, key : String) -> Json {
+  match json {
+    Object(fields) => fields.get(key).unwrap_or(Json::null())
+    _ => Json::null()
+  }
+}
+
+///|
+/// Suggest tone settings for the overview. Returns the length of the JSON.
+#export_name("suggest")
+pub fn suggest(size : Int32) -> Int32 {
+  let edits = @edit.Edits::parse(field(read_json(size), "edits"))
+  guard photo(edits) is Some(photo) && state.scenes[0] is Some(overview) else {
+    return 0
+  }
+  let analysis = @edit.Analysis::new(overview, photo)
+  let g = edits.geometry
+  let (w, h) = g.output_size(photo.width, photo.height)
+  let scale = (400.0 / w.max(h).to_double()).min(1.0)
+  let renderer = @edit.Renderer::new(
+    photo,
+    analysis,
+    overview,
+    (w.to_double() * scale).to_int().max(1),
+    (h.to_double() * scale).to_int().max(1),
+    scale~,
+  )
+  write_json(renderer.suggest(edits).to_json())
+}
+
+///|
+/// Camera, lens and exposure for the exported file.
+fn caption(meta : @dng.Metadata) -> @edit.Caption {
+  let c = meta.capture
+  fn text(value : String?) -> String {
+    value.unwrap_or("").trim().to_owned()
+  }
+
+  {
+    make: meta.make.trim().to_owned(),
+    model: meta.model.trim().to_owned(),
+    lens_make: text(c.lens_make),
+    lens_model: text(c.lens_model),
+    date: text(c.date_time_original),
+    offset: text(c.offset_time_original),
+    artist: text(c.artist),
+    copyright: text(c.copyright),
+    exposure_time: c.exposure_time.unwrap_or(0.0),
+    f_number: c.f_number.unwrap_or(0.0),
+    iso: c.iso.unwrap_or(0).reinterpret_as_int(),
+    focal_length: c.focal_length.unwrap_or(0.0),
+    focal_length_35mm: c.focal_length_35mm.unwrap_or(0),
+  }
+}
+
+///|
+/// Start a JPEG file of `width` × `height` pixels. Returns the length of its
+/// header in memory. Every worker receives the same call and then encodes
+/// some of the strips.
+#export_name("jpeg_start")
+pub fn jpeg_start(size : Int32) -> Int32 {
+  let request = read_json(size)
+  let edits = @edit.Edits::parse(field(request, "edits"))
+  let writer = @edit.JpegWriter::new(
+    number(request, "width").to_int(),
+    number(request, "height").to_int(),
+    quality=number(request, "quality").to_int(),
+    subsampled=number(request, "subsampled") != 0.0,
+    strip=number(request, "strip").to_int(),
+  )
+  state.export_plan = Some((writer, edits))
+  let exif = match state.raw {
+    Some(raw) =>
+      caption(raw.meta).exif(
+        number(request, "width").to_int(),
+        number(request, "height").to_int(),
+      )
+    None => b""
+  }
+  write_bytes(writer.header(exif~))
+}
+
+///|
+/// Render and encode strip `index`. The request describes it like `render`.
+#export_name("jpeg_strip")
+pub fn jpeg_strip(size : Int32, index : Int32) -> Int32 {
+  guard state.export_plan is Some((writer, edits)) else { return 0 }
+  guard render(read_json(size), edits) is Some((_, raster)) else { return 0 }
+  write_bytes(writer.encode(raster, index))
+}

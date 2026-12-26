@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data:; manifest-src 'self'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#161616">
+  <title>moondng 暗房</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23161616'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ff9b3d'/%3E%3Ccircle cx='20' cy='13' r='8' fill='%23161616'/%3E%3C/svg%3E">
+  <!--STYLE-->
+</head>
+<body>
+  <header>
+    <button id="home" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
+    <span class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="#ff9b3d"/><circle cx="21" cy="12.5" r="9.6" fill="#1f1f1f"/></svg>moondng</span>
+    <button id="open" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M3 18V5h6l2 3h10v2M3 19l3-9h16l-3 9H3Z"/></svg></button>
+    <div class="shot"><b id="name"></b><span id="about"></span></div>
+    <button id="undo" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button id="redo" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="m16 4 5 5-5 5m4-5H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button id="compare" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM12 5v14M12 5h8v14h-8z"/><path class="fill" d="M12 5h8v14h-8z"/></svg></button>
+    <button id="reset" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M4 5v6h6M4 11a8 8 0 1 1 1.6 6"/></svg></button>
+    <button id="shortcuts" type="button" class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 1 1 4.3 2.35c-1.25.75-1.5 1.05-1.5 2.25M12 17h.01"/></svg></button>
+    <button id="language" type="button" class="icon text"></button>
+    <button id="export" type="button" class="primary"></button>
+  </header>
+  <main>
+    <div id="stage">
+      <canvas id="base" hidden></canvas>
+      <canvas id="detail" hidden></canvas>
+      <svg id="overlay" hidden></svg>
+      <div id="welcome">
+        <div class="intro">
+          <svg viewBox="0 0 80 64" aria-hidden="true"><g transform="rotate(-10 36 34)"><rect x="8" y="9" width="56" height="42" rx="5"/></g><rect x="14" y="13" width="58" height="44" rx="5"/><path d="M14 48l17-17 13 13 9-9 19 19"/><circle cx="54" cy="25" r="5" class="sun"/></svg>
+          <h1 id="lead"></h1>
+          <p id="promise"></p>
+          <button id="choose" type="button" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span id="choose-label"></span></button>
+        </div>
+        <div id="try-samples" hidden><span id="try"></span><div id="samples"><!--SAMPLES--></div></div>
+      </div>
+      <div class="spinner" aria-hidden="true"></div>
+      <div id="notice" role="status" hidden></div>
+      <span id="original" hidden></span>
+    </div>
+    <div class="film"><div id="strip"></div>
+      <button id="more" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="zoom">
+        <button id="fit" type="button"></button>
+        <button id="full" type="button">1:1</button>
+        <span id="zoom"></span>
+      </div>
+      <button id="copy" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>
+      <button id="paste" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM12 11v6m-3-3 3 3 3-3"/></svg></button>
+    </div>
+    <footer><span id="made"></span> · <a id="source" href="https://github.com/molang163/moondng" target="_blank" rel="noopener noreferrer"></a> · v<!--VERSION--></footer>
+  </main>
+  <aside id="tools">
+    <div class="toolrow">
+    <button id="clipping" type="button" class="chart">
+      <canvas id="histogram" width="592" height="176"></canvas>
+      <i id="clip-dark"></i><i id="clip-bright"></i>
+    </button>
+    <nav id="tabs"></nav>
+    </div>
+    <div id="adjust" class="panel"></div>
+    <div id="crop" class="panel" hidden></div>
+    <div id="masks" class="panel" hidden></div>
+  </aside>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <h2 class="title" id="guide-title"></h2>
+    <p id="touch-guide"></p>
+    <dl id="keys"></dl>
+    <form method="dialog" class="buttons done"><button class="primary" id="guide-close"></button></form>
+  </dialog>
+  <dialog id="saver">
+    <div id="saver-body"></div>
+    <div id="saver-bar" hidden><i id="saver-done"></i></div>
+  </dialog>
+  <input id="file" type="file" accept=".dng,.tif,.tiff,image/x-adobe-dng" multiple hidden>
+  <!--SCRIPT-->
+</body>
+</html>

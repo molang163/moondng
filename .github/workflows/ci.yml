@@ -130,6 +130,8 @@ jobs:
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{974,1087,7081,2644,1955}.dng
+      - name: Edit, crop, mask and reopen a DNG in the offline studio
+        run: python3 tools/test_studio.py
       - name: Exercise all three local HTML builds and downloads in offline Chrome
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate

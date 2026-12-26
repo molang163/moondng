@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+/// Where `peek` puts the picture, behind its description.
+const PICTURE : Int32 = 65536
+
+///|
+/// Position and length of a JPEG stream that is stored in one piece in the
+/// directory at `offset` of a classic TIFF file.
+fn jpeg_part(data : Bytes, little : Bool, offset : Int32) -> (Int32, Int32)? {
+  let size = data.length()
+  fn word(at : Int32) -> Int32 {
+    let a = data[at].to_int()
+    let b = data[at + 1].to_int()
+    if little {
+      a | (b << 8)
+    } else {
+      (a << 8) | b
+    }
+  }
+
+  fn long(at : Int32) -> Int32 {
+    if little {
+      word(at) | (word(at + 2) << 16)
+    } else {
+      (word(at) << 16) | word(at + 2)
+    }
+  }
+
+  guard offset > 0 && offset + 2 <= size else { return None }
+  let mut at = 0
+  let mut length = 0
+  for i in 0..<word(offset) {
+    let entry = offset + 2 + 12 * i
+    guard entry + 12 <= size else { return None }
+    let tag = word(entry)
+    if !(tag is (273 | 279 | 324 | 325)) {
+      continue
+    }
+    guard long(entry + 4) == 1 else { return None }
+    let value = if word(entry + 2) == 3 {
+      word(entry + 8)
+    } else {
+      long(entry + 8)
+    }
+    if tag is (273 | 324) {
+      at = value
+    } else {
+      length = value
+    }
+  }
+  if at > 0 && length > 100 && at < size && length <= size - at {
+    Some((at, length))
+  } else {
+    None
+  }
+}
+
+///|
+/// Browsers turn a JPEG picture by the orientation in its own Exif block. The
+/// directory of the DNG file decides here, so rename that block.
+fn hide_exif(at : Int32, length : Int32) -> Unit {
+  let mut p = at + 2
+  while p + 10 < at + length && load_byte(p) == 0xff {
+    let marker = load_byte(p + 1)
+    if marker == 0xda || marker < 0xc0 {
+      break
+    }
+    // "Exif"
+    if marker == 0xe1 && load_byte(p + 4) == 0x45 && load_byte(p + 5) == 0x78 {
+      store_byte(p + 4, 0x2d)
+    }
+    p += 2 + (load_byte(p + 2) << 8) + load_byte(p + 3)
+  }
+}
+
+///|
+/// Choose the smallest picture that is large enough, or the largest one.
+fn better(size : Int32, old : Int32, edge : Int32) -> Bool {
+  if old >= edge {
+    size >= edge && size < old
+  } else {
+    size > old
+  }
+}
+
+///|
+/// Look into the loaded file without opening it. Writes a JSON note about the
+/// photograph and, if there is one, a preview with a longer side near `edge`:
+/// a JPEG stream or finished RGBA pixels. Returns the length of the note.
+#export_name("peek")
+pub fn peek(edge : Int32) -> Int32 {
+  let data = state.file.unsafe_reinterpret_as_bytes()
+  let meta = @dng.inspect_dng(data) catch {
+    e => return failure(Show::to_string(e))
+  }
+  guard meta.display_size() is Some((width, height)) else {
+    return failure("invalid picture size")
+  }
+  let note : Map[String, Json] = {
+    "width": Json::number(width.to_double()),
+    "height": Json::number(height.to_double()),
+    "make": Json::string(meta.make),
+    "model": Json::string(meta.model),
+    "planes": Json::number(meta.color_planes.to_double()),
+  }
+  let mut stream : (Int32, Int32, Int32)? = None
+  let mut streamed = 0
+  let mut plain = -1
+  let mut plain_size = 0
+  for info in meta.auxiliary {
+    if info.role != Preview || info.is_raw() || info.bits != 8 {
+      continue
+    }
+    let size = info.width.max(info.height)
+    if info.compression == 7 {
+      if !meta.big_tiff &&
+        better(size, streamed, edge) &&
+        jpeg_part(data, meta.little_endian, info.ifd_offset.to_int())
+        is Some((at, length)) {
+        stream = Some((at, length, info.orientation))
+        streamed = size
+      }
+    } else if size <= 2048 && better(size, plain_size, edge) {
+      plain = info.index
+      plain_size = size
+    }
+  }
+  fn put(kind : String, w : Int32, h : Int32, turn : Int32, length : Int32) {
+    note["kind"] = Json::string(kind)
+    note["picture_width"] = Json::number(w.to_double())
+    note["picture_height"] = Json::number(h.to_double())
+    note["orientation"] = Json::number(turn.to_double())
+    note["length"] = Json::number(length.to_double())
+    note["at"] = Json::number(PICTURE.to_double())
+  }
+
+  if stream is Some((at, length, orientation)) &&
+    (plain < 0 || better(streamed, plain_size, edge)) {
+    if reserve(PICTURE + length) {
+      for i in 0..<length {
+        store_byte(PICTURE + i, data[at + i].to_int())
+      }
+      hide_exif(PICTURE, length)
+      put("jpeg", 0, 0, orientation, length)
+    }
+  } else if plain >= 0 {
+    let image = Some(@dng.decode_auxiliary(data, index=plain).develop(bits=8)) catch {
+      _ => None
+    }
+    if image is Some(image) && reserve(PICTURE + image.width * image.height * 4) {
+      let pixels = image.pixels
+      let count = image.width * image.height
+      for p in 0..<count {
+        store_word(
+          PICTURE + p * 4,
+          pixels[p * 3].to_int() |
+          (pixels[p * 3 + 1].to_int() << 8) |
+          (pixels[p * 3 + 2].to_int() << 16) |
+          (255 << 24),
+        )
+      }
+      put("rgba", image.width, image.height, 1, count * 4)
+    }
+  }
+  write_json(Json::object(note))
+}
