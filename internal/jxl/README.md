@@ -29,7 +29,7 @@ the internal package interfaces with `moon info`.
   its actual samples across the entire filter footprint.
 
 Run `moon test --target all` for the component tests and the [DNG
-regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl-on-main)
+regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl)
 for comparisons against `djxl`.
 
 ## Decoder changes for DNG
