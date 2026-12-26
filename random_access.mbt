@@ -335,7 +335,11 @@ async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
         }
       }
     }
-    let children = if dir.next_in_value { [] } else { [next] }
+    let children = [next]
+    if dir.next_in_value {
+      dir.check_next_conflict(self.read(next, 16), next, self.size)
+      children[0] = 0
+    }
     if dir.entries.contains(330) {
       for child in dir.addresses(330, 64) {
         children.push(child)

@@ -43,10 +43,25 @@ async test "random access follows the original 64-bit addresses in both byte ord
 ///|
 async test "random access recognizes a misplaced root NextIFD before relocating values" {
   for be in [false, true] {
+    let overlap = big_tiff_ambiguous_tail(be)
+    let conflict = Ok(
+      inspect_dng_at(500L, (pos, n) => {
+        let i = pos.to_int()
+        overlap[i:i + n].to_owned()
+      }),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      conflict
+      is Err(DngError::Invalid("ambiguous NextIFD inside numeric tag value")),
+    )
     let input = big_tiff_tail(be, 452)
     let raw = decode_at(500L, (pos, n) => {
       let i = pos.to_int()
-      assert_true(i != 452)
+      if i == 452 {
+        assert_eq(n, 16)
+      }
       input[i:i + n].to_owned()
     })
     assert_eq(raw.to_le_bytes(), decode(big_tiff_fixture(be~)).to_le_bytes())
@@ -59,8 +74,10 @@ async test "random access recognizes a misplaced root NextIFD before relocating 
       let result = Ok(
         inspect_dng_at(500L, (pos, n) => {
           let i = pos.to_int()
-          if short && i == 464 {
+          if short && i == 452 {
             b""
+          } else if short {
+            input[i:i + n].to_owned()
           } else {
             outside[i:i + n].to_owned()
           }

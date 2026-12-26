@@ -137,9 +137,21 @@ fn big_tiff_tail(be : Bool, next : Int32) -> Bytes {
 }
 
 ///|
+fn big_tiff_ambiguous_tail(be : Bool) -> Bytes {
+  let data = big_tiff_fixture(be~, link=0).to_array()
+  // The second LONG8 of tag 65000 now overlaps the sensor IFD count.
+  store_tiff_uint(data, 156, 168, 8, !be)
+  Bytes::from_array(data)
+}
+
+///|
 test "only skip a root NextIFD inside its numeric payload, not after it" {
   for be in [false, true] {
     let input = big_tiff_tail(be, 452)
+    assert_true(
+      container_error(big_tiff_ambiguous_tail(be))
+      is Invalid("ambiguous NextIFD inside numeric tag value"),
+    )
     let raw = decode(input)
     assert_eq(raw.to_le_bytes(), decode(big_tiff_fixture(be~)).to_le_bytes())
     assert_eq(

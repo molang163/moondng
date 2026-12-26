@@ -323,6 +323,59 @@ test "profile BaselineExposureOffset adds to the camera exposure in stops" {
 }
 
 ///|
+test "a numeric count that extends over a real NextIFD must not hide the sensor" {
+  for be in [false, true] {
+    let data = container_fixture(be~, via_next=true, root_extra={
+      65000: (4, [0, 0]),
+    })
+    let (root, _, _) = raw_ifds(data)
+    let at = root.entries[65000]
+    let bytes = data.to_array()
+    store_tiff_uint(bytes, at + 8, 184, 4, !be)
+    assert_eq(decode(Bytes::from_array(bytes)).meta.ifd_offset, 192)
+    store_tiff_uint(bytes, at + 4, 3, 4, !be)
+    assert_true(
+      container_error(Bytes::from_array(bytes))
+      is Invalid("ambiguous NextIFD inside numeric tag value"),
+    )
+  }
+}
+
+///|
+test "a large directory count is not proof of a bad link unless the entries cannot fit" {
+  for be in [false, true] {
+    for strip in [false, true] {
+      let extra = { 65000: (4, [0, 0]) }
+      if strip {
+        extra[273] = (4, [620])
+        extra[279] = (4, [8])
+      }
+      let original = container_fixture(be~, root_extra=extra)
+      let (root, _, _) = raw_ifds(original)
+      let (_, _, start) = root.field(65000, [4])
+      let data = original.to_array()
+      store_tiff_uint(data, root.end - 4, start, 4, !be)
+      store_tiff_uint(data, start, 4097, 2, !be)
+      let full = Bytes::from_array(data) + Bytes::make(50000, 0)
+      if strip {
+        assert_eq(decode(full).to_le_bytes(), decode(original).to_le_bytes())
+      } else {
+        assert_true(
+          container_error(full)
+          is Invalid("ambiguous NextIFD inside numeric tag value"),
+        )
+      }
+      store_tiff_uint(data, start, 0, 2, !be)
+      store_tiff_uint(data, start + 2, 192, 4, !be)
+      assert_true(
+        container_error(Bytes::from_array(data))
+        is Invalid("ambiguous NextIFD inside numeric tag value"),
+      )
+    }
+  }
+}
+
+///|
 test "a root NextIFD inside a matrix is not an image, and SubIFDs still count" {
   for be in [false, true] {
     let original = container_fixture(be~)

@@ -326,6 +326,52 @@ fn numeric_payload(kind : Int32) -> Bool {
 }
 
 ///|
+// A bad tag count can cover a real, larger main image. Only discard a
+// conflicting link if it cannot describe a directory or lead to another one.
+fn Ifd::check_next_conflict(
+  self : Ifd,
+  probe : Bytes,
+  next : UInt64,
+  size : UInt64,
+) -> Unit raise DngError {
+  let head = Tiff::{ data: probe, le: self.file.le, }
+  let n = if self.big { head.uint64(0) } else { head.short(0).to_uint64() }
+  if n == 0 {
+    let tail = if self.big {
+      head.uint64(8)
+    } else {
+      head.word(2).reinterpret_as_uint().to_uint64()
+    }
+    if tail == 0 || tail >= size {
+      return
+    }
+  } else if n > 4096 {
+    // An unsupported count alone does not prove the pointer is garbage.
+    // On the Redmi the alleged 65535 entries would run into the RAW strip.
+    let mut limit = size
+    for (offsets, counts) in [(273, 279), (324, 325)] {
+      guard self.entries.get(offsets) is Some(a) &&
+        self.entry_count(a) == 1 &&
+        self.entries.get(counts) is Some(b) &&
+        self.entry_count(b) == 1 else {
+        continue
+      }
+      let start = self.addresses(offsets, 1)[0]
+      let length = self.addresses(counts, 1)[0]
+      if start > next && start < limit && length > 0 && length <= size - start {
+        limit = start
+      }
+    }
+    let stride = if self.big { 20UL } else { 12UL }
+    let header = probe.length().to_uint64()
+    if limit - next < header || n > (limit - next - header) / stride {
+      return
+    }
+  }
+  raise Invalid("ambiguous NextIFD inside numeric tag value")
+}
+
+///|
 // Protect out-of-line tag values as well as the IFD. A corrupt StripOffset
 // can otherwise turn a ColorMatrix (or any other field) into sensor data.
 // Ignore unknown types here. Reads of the fields we use have stricter checks.
@@ -461,6 +507,15 @@ fn raw_ifds(
     }
     dir.reserve_metadata(tables)
     if i == 0 && dir.next_in_value {
+      let length = if big { 16 } else { 6 }
+      guard dir.next <= data.length() - length else {
+        raise Invalid("truncated NextIFD inside numeric tag value")
+      }
+      dir.check_next_conflict(
+        data[dir.next:dir.next + length].to_owned(),
+        dir.next.to_uint64(),
+        data.length().to_uint64(),
+      )
       children[0] = 0
     }
     let candidate = dir.raw_area()
