@@ -141,13 +141,12 @@ fn ProfileLook::map_tone(
   }
   let a = value(low)
   let slope = if high > low { (value(high) - a) / (high - low) } else { 0.0 }
-  fn channel(v : Double) -> Double {
-    let result = a + slope * (v - low)
-    if self.hdr {
-      hdr_decode(result)
-    } else {
-      result
-    }
+  let r = a + slope * (r - low)
+  let g = a + slope * (g - low)
+  let b = a + slope * (b - low)
+  if self.hdr {
+    RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
+  } else {
+    RGB(r, g, b)
   }
-  RGB(channel(r), channel(g), channel(b))
 }

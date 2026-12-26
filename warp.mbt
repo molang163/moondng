@@ -410,8 +410,7 @@ priv struct WarpRows {
   channels : Int32
   stride : Int32
   opacity : Opacity?
-  width : Int32
-  height : Int32
+  bounds : Rect
   region : Rect
   rows : FixedArray[FixedArray[Double]]
   mut next : Int32
@@ -426,7 +425,8 @@ fn WarpRows::new(
   opacity? : Opacity,
   region? : Rect,
 ) -> WarpRows raise DngError {
-  let region = region.unwrap_or({ x: 0, y: 0, width: w, height: h, })
+  let bounds : Rect = { x: 0, y: 0, width: w, height: h, }
+  let region = region.unwrap_or(bounds)
   let cy = op.center.cy
   let span = (op.high - op.low) * cy.max((h - 1).to_double() - cy)
   let n = (span.to_int() + 7).min(region.height)
@@ -441,18 +441,7 @@ fn WarpRows::new(
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
   let opacity = opacity.map(a => { ..a, sensor: true, })
-  {
-    op,
-    shared,
-    channels,
-    stride,
-    opacity,
-    width: w,
-    height: h,
-    region,
-    rows,
-    next: 0,
-  }
+  { op, shared, channels, stride, opacity, bounds, region, rows, next: 0, }
 }
 
 ///|
@@ -467,10 +456,12 @@ fn WarpRows::prepare(
   let dy = y.to_double() - cy
   let a = cy + dy * self.op.low
   let b = cy + dy * self.op.high
-  let last = self.height - 1
+  let last = self.bounds.height - 1
   // One guard row on each side covers roundoff at integral coordinates.
   let first = (a.min(b).to_int().clamp(min=0, max=last) - 2).max(0)
-  let end = (a.max(b).to_int().clamp(min=0, max=last) + 4).min(self.height)
+  let end = (a.max(b).to_int().clamp(min=0, max=last) + 4).min(
+    self.bounds.height,
+  )
   let area = self.region
   let end = end.min(area.y + area.height)
   for row in self.next.max(first).max(area.y)..<end {
@@ -484,8 +475,8 @@ fn WarpRows::prepare(
             before,
             x,
             row,
-            self.width,
-            self.height,
+            self.bounds.width,
+            self.bounds.height,
             c,
             gains[c],
             source.channel(x - area.x, row - area.y, c),
@@ -494,7 +485,17 @@ fn WarpRows::prepare(
       } else {
         let RGB(r, g, b) = source.pixel(x - area.x, row - area.y)
         let RGB(r, g, b) = if !before.is_empty() {
-          correct_rgb(before, x, row, self.width, self.height, gains, r, g, b)
+          correct_rgb(
+            before,
+            x,
+            row,
+            self.bounds.width,
+            self.bounds.height,
+            gains,
+            r,
+            g,
+            b,
+          )
         } else {
           RGB(r, g, b)
         }
@@ -547,10 +548,9 @@ fn WarpRows::filter(
   y : Int32,
   c : Int32,
 ) -> WarpFilter {
-  let b : Rect = { x: 0, y: 0, width: self.width, height: self.height, }
   self.op
   .position(x, y, c)
-  .filter(b, self.stride, self.rows.length(), left=self.region.x)
+  .filter(self.bounds, self.stride, self.rows.length(), left=self.region.x)
 }
 
 ///|
@@ -597,6 +597,7 @@ fn WarpFilter::plane(
 }
 
 ///|
+#inline
 fn WarpFilter::line(
   self : WarpFilter,
   row : FixedArray[Double],

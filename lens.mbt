@@ -311,26 +311,12 @@ fn GainMap::apply_rgb(
       b.clamp(min=0.0, max=gains[2]),
     )
   }
-  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
-  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
-  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
-  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
-  let x0 = u.to_int()
-  let x1 = (x0 + 1).min(self.cols - 1)
-  let y0 = v.to_int()
-  let top = y0 * self.cols
-  let low = (y0 + 1).min(self.rows - 1) * self.cols
-  let fx = u - x0.to_double()
-  let fy = v - y0.to_double()
-  fn correct(value : Double, c : Int32) -> Double {
-    let i = c - self.area.plane
-    if i < 0 || i >= self.area.planes {
-      return value.clamp(min=0.0, max=gains[c])
-    }
-    let scale = self.interpolate(top, low, x0, x1, fx, fy, i)
-    (value * scale).clamp(min=0.0, max=gains[c])
-  }
-  RGB(correct(r, 0), correct(g, 1), correct(b, 2))
+  let cell = self.cell(x, y, w, h)
+  RGB(
+    (r * self.cell_gain(cell, 0)).clamp(min=0.0, max=gains[0]),
+    (g * self.cell_gain(cell, 1)).clamp(min=0.0, max=gains[1]),
+    (b * self.cell_gain(cell, 2)).clamp(min=0.0, max=gains[2]),
+  )
 }
 
 ///|
@@ -377,6 +363,48 @@ fn correct_rgb(
 }
 
 ///|
+#valtype
+priv struct GainCell {
+  top : Int32
+  low : Int32
+  x0 : Int32
+  x1 : Int32
+  fx : Double
+  fy : Double
+}
+
+///|
+fn GainMap::cell(
+  self : GainMap,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> GainCell {
+  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
+  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
+  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
+  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
+  let x0 = u.to_int()
+  let x1 = (x0 + 1).min(self.cols - 1)
+  let y0 = v.to_int()
+  let top = y0 * self.cols
+  let low = (y0 + 1).min(self.rows - 1) * self.cols
+  let fx = u - x0.to_double()
+  let fy = v - y0.to_double()
+  { top, low, x0, x1, fx, fy, }
+}
+
+///|
+fn GainMap::cell_gain(self : GainMap, p : GainCell, c : Int32) -> Double {
+  let i = c - self.area.plane
+  if i < 0 || i >= self.area.planes {
+    return 1.0
+  }
+  self.interpolate(p.top, p.low, p.x0, p.x1, p.fx, p.fy, i)
+}
+
+///|
 fn GainMap::factor(
   self : GainMap,
   x : Int32,
@@ -385,25 +413,10 @@ fn GainMap::factor(
   h : Int32,
   c : Int32,
 ) -> Double {
-  let channel = c - self.area.plane
-  if channel < 0 || channel >= self.area.planes || !self.area.contains(x, y) {
+  if !self.area.applies(x, y, c) {
     return 1.0
   }
-  let u = (((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
-  self.spacing_x).clamp(min=0.0, max=(self.cols - 1).to_double())
-  let v = (((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
-  self.spacing_y).clamp(min=0.0, max=(self.rows - 1).to_double())
-  let x0 = u.to_int()
-  let y0 = v.to_int()
-  self.interpolate(
-    y0 * self.cols,
-    (y0 + 1).min(self.rows - 1) * self.cols,
-    x0,
-    (x0 + 1).min(self.cols - 1),
-    u - x0.to_double(),
-    v - y0.to_double(),
-    channel,
-  )
+  self.cell_gain(self.cell(x, y, w, h), c)
 }
 
 ///|

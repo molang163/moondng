@@ -157,22 +157,48 @@ fn HueSatTransform::lookup(
   let stride = 3 * m.hues * m.sats
   let start = v0 * stride + 3 * (h0 * m.sats + s0)
   let next_hue = 3 * (h1 - h0) * m.sats
-  let grid = self.data
-  fn plane(i : Int32) -> Double {
-    let j = i + next_hue
-    let a = grid[i] + fs * (grid[i + 3] - grid[i])
-    let b = grid[j] + fs * (grid[j + 3] - grid[j])
-    a + fh * (b - a)
+  let low = self.plane(start, next_hue, fs, fh)
+  if fv == 0.0 {
+    low
+  } else {
+    low.mix(self.plane(start + stride, next_hue, fs, fh), fv)
   }
-  fn sample(i : Int32) -> Double {
-    let low = plane(i)
-    if fv == 0.0 {
-      low
-    } else {
-      low + fv * (plane(i + stride) - low)
-    }
-  }
-  HueSatDelta(sample(start), sample(start + 1), sample(start + 2))
+}
+
+///|
+// Keep all three table components together so that the address and the
+// trilinear weights are shared, without allocating a closure per lookup.
+#inline
+fn HueSatDelta::mix(
+  self : HueSatDelta,
+  other : HueSatDelta,
+  t : Double,
+) -> HueSatDelta {
+  HueSatDelta(
+    self.0 + t * (other.0 - self.0),
+    self.1 + t * (other.1 - self.1),
+    self.2 + t * (other.2 - self.2),
+  )
+}
+
+///|
+#inline
+fn HueSatTransform::entry(self : HueSatTransform, i : Int32) -> HueSatDelta {
+  HueSatDelta(self.data[i], self.data[i + 1], self.data[i + 2])
+}
+
+///|
+fn HueSatTransform::plane(
+  self : HueSatTransform,
+  i : Int32,
+  next_hue : Int32,
+  fs : Double,
+  fh : Double,
+) -> HueSatDelta {
+  let j = i + next_hue
+  let a = self.entry(i).mix(self.entry(i + 3), fs)
+  let b = self.entry(j).mix(self.entry(j + 3), fs)
+  a.mix(b, fh)
 }
 
 ///|
