@@ -24,10 +24,20 @@ Then [import the package and develop a PNG](#library-example). That section also
 
 ## Try a real DNG
 
-Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands at the repository root. Tested with `moonc v1.0.0-rc2` and `v1.0.0-rc3`. On a fresh setup, update the Mooncakes index to resolve the JPEG XL dependency. Python 3.9+ is only used here to fetch and check a public sample.
+Install [MoonBit](https://www.moonbitlang.com/download/) and run these commands from the repository root. This [Wasm example](examples/develop/main.mbt) uses the bundled [Sigma fp DNG](docs/sources.md) (CC0). No C compiler or Python is needed. The first run needs network access for the Mooncakes index and dependencies.
 
 ```sh
-MOON_WORK=off moon update
+moon update
+moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
+```
+
+Open `_build/fp.png` to see a bicycle and color chart under red light. The example develops the 1936 × 1090 Bayer image and applies the camera crop to produce a 1920 × 1080 PNG. Choose a new output name to run it again.
+
+### Inspect a compressed DNG with the native CLI
+
+The native build requires a C compiler. This example uses Python 3.9+ to download and verify a Canon file.
+
+```sh
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
@@ -45,7 +55,9 @@ The Canon EOS 5D Mark III file contains a 256 × 143 uncompressed thumbnail, a 1
 
 ### What the TIFF readers return
 
-On that same [Canon file](tools/samples.tsv#L11), [t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) (`read_tiff`, TIFF/BigTIFF directories and raster blocks) lists a 256 × 143 image. [moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) (`tiff.decode`, general TIFF image decoding) returns that preview. moondng follows the SubIFD to the 1920 × 1080 Bayer image, decodes the lossless JPEG tiles and uses the camera's black levels, white balance and color calibration to develop the photo.
+On [Canon #2649](tools/samples.tsv#L11), `t-ujiie-g/tiff`, `moonbitstack/moonimage` and `mizchi/image` returned the 256 × 143 thumbnail. `riantr/moonbit_image` stopped at an unsupported TIFF field type. moondng found the 1920 × 1080 Bayer image in a SubIFD and developed a 1904 × 1064 photograph.
+
+On LG #1043 and Sigma #7280, `t-ujiie-g/tiff` recovered every sensor value that `moondng raw` did. [See the four libraries, versions, entry points and reproducible comparisons](docs/tiff-readers.md).
 
 ## Offline darkroom
 
@@ -173,6 +185,8 @@ Native CR3, NEF and ARW files are separate formats and fall outside the DNG proj
 - Up to 100 million sites, 100,000 pixels per axis, 64 directories and 4096 entries per directory. CLI inputs up to 512 MiB, browser inputs up to 256 MiB. Full-size sample, mosaic and output buffers can exhaust memory on smaller devices.
 
 ## Verification
+
+The [camera list](docs/cameras.md) covers 25 brands and 69 model names, including DNGs made with third-party software. On 90 of 91 distinct CC0 files, the native CLI read the metadata and developed a full-size color or grayscale photo. Blackmagic #7317 was rejected as expected.
 
 [Run the checks](tools/README.md) or inspect [the evidence and limits](docs/verification.md). Across the 53 Bayer and seven RGB LinearRaw CC0 files tested for 0.3.0, **1,088,138,822 stored samples matched LibRaw**. Ten also have a separately checked linearization table. Rendering is compared to independent NumPy calculations. [The first version](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6) remains available for comparison.
 

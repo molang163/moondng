@@ -10,3 +10,4 @@ __pycache__/
 *.pfm
 *.pgm
 *.rgb
+!/examples/7280.dng

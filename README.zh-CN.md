@@ -24,10 +24,20 @@ moon add molang163/moondng@0.3.0
 
 ## 先显影一张真实照片
 
-安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面的命令。已在 `moonc v1.0.0-rc2` 和 `v1.0.0-rc3` 上实测。首次构建先更新 Mooncakes 索引，以便找到 JPEG XL 依赖。这里用 Python 3.9+ 下载样片并核对 SHA-256。
+安装 [MoonBit](https://www.moonbitlang.com/download/)，在仓库根目录运行下面两条命令。[Wasm 示例](examples/develop/main.mbt)直接读取仓库里的 [Sigma fp 原片](docs/sources.md)（CC0），无需安装 C 编译器或 Python。首次运行需要联网更新 Mooncakes 索引和下载依赖。
 
 ```sh
-MOON_WORK=off moon update
+moon update
+moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
+```
+
+打开 `_build/fp.png`，能看到红光下的自行车和色卡。示例读取 1936 × 1090 的 Bayer 主图，显影后按相机建议裁成 1920 × 1080 的 PNG。再次运行请换个输出文件名。
+
+### 用原生命令行查看压缩原片
+
+编译原生版本需要 C 编译器。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
+
+```sh
 MOON_WORK=off moon build --release --target native
 python3 tools/verify_raw.py --fetch-only --sample 2649 --cache ~/.cache/moondng
 cli=_build/native/release/build/cmd/moondng/moondng.exe
@@ -45,7 +55,9 @@ MOON_WORK=off moon run examples/probe --target native --release -- "$photo"
 
 ### 同一张照片，TIFF 库读到了什么
 
-实测上面这张[佳能原片](tools/samples.tsv#L11)，[t-ujiie-g/tiff 0.1.1](https://mooncakes.io/docs/t-ujiie-g/tiff@0.1.1) 提供 TIFF/BigTIFF 目录和栅格分块读取功能，它的 `read_tiff` 列出一张 256 × 143 的图。[moonimage 0.3.2](https://mooncakes.io/docs/moonbitstack/moonimage@0.3.2) 支持通用 TIFF 图像解码，它的 `tiff.decode` 解出了这张预览图。moondng 继续从 SubIFD 找到 1920 × 1080 的 Bayer 主图，解开无损 JPEG 分块，再按相机的黑电平、白平衡和色彩标定参数显影。
+在[佳能 #2649](tools/samples.tsv#L11) 上，`t-ujiie-g/tiff`、`moonbitstack/moonimage` 和 `mizchi/image` 都读到了 256 × 143 的缩略图。`riantr/moonbit_image` 遇到不支持的 TIFF 字段类型。moondng 从 SubIFD 找到 1920 × 1080 的 Bayer 主图，显影成 1904 × 1064 的彩色照片。
+
+换成 LG #1043 和适马 #7280，`t-ujiie-g/tiff` 读出的原始采样与 `moondng raw` 逐值相同。详见[四个库的版本、调用入口和复现命令](docs/tiff-readers.md)。
 
 ## 在浏览器里使用暗房
 
@@ -175,6 +187,8 @@ CR3、NEF、ARW 等原生文件属于其他格式，不在 DNG 项目范围内�
 - 最多 1 亿个感光点，单边不超过 10 万，最多 64 个图像目录，每目录 4096 个标签。CLI 输入上限 512 MiB，浏览器 256 MiB。全尺寸显影还要保留马赛克和输出缓冲，小内存设备可能更早受限。
 
 ## 如何验证
+
+[实测清单](docs/cameras.md)列出了 25 个品牌、69 个机型名称，包含第三方软件生成的 DNG。91 份不同的 CC0 原片中，90 份能读取信息并显影出全尺寸成片，Blackmagic #7317 按预期拒绝。
 
 见[完整复现命令](tools/README.md)和[实拍验证记录](docs/verification.md)。0.3.0 的 53 份 Bayer 和 7 份三通道 LinearRaw 公开原片共 **1,088,138,822 个原始采样，与 LibRaw 逐值比对零差异**。其中 10 张额外验证了查表结果。显影各阶段使用独立的 NumPy 实现对照。[第一阶段基线](https://github.com/molang163/moondng/tree/e8938f9d4c47e62015af42ca24648100437f16e6)保留可查。
 
