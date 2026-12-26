@@ -285,7 +285,14 @@ def check_file_tools(page, source, folder):
     page.goto((BUILD / "moondng.html").as_uri())
     bad = folder / "bad-digest.dng"
     damage(source, bad, 50972)
+    # Scanners #3215 and #4272 use UNDEFINED. Accepting the type must not skip verification.
+    with tifffile.TiffFile(bad, mode="r+") as tif:
+        tag = tif.pages[0].tags[50972]
+        tag.overwrite(tag.value, dtype=7)
     open_info(bad)
+    control("compatibility").locator("summary").click()
+    expect(control("compatIssues")).to_contain_text("摘要类型不标准，已按 16 字节读取")
+    expect(control("compatIssues")).to_contain_text("RawImageDigest · expected BYTE")
     verify("摘要不符 · 50972")
     open_info(source)
     expect(control("checkResult")).to_have_text("1 项摘要待校验")

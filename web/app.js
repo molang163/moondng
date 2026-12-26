@@ -338,12 +338,21 @@ function compatibility(report) {
     EnhanceParams: "增强图处理参数缺失或格式有误",
     PhotometricInterpretation: "附图的颜色类型与用途不符",
     BlackLevel: "有遮光像素，缺少黑电平估计值",
+    GPSLatitude: "纬度无效，已忽略",
+    GPSLongitude: "经度无效，已忽略",
+    ExposureTime: "曝光时间无效，已忽略",
+    FNumber: "光圈值无效，已忽略",
+  };
+  const sharedMessages = {
+    "duplicate tag, using the last entry": "标签重复，已采用最后一项",
+    "ignoring unexpected nonzero Exif NextIFD": "已忽略异常的 Exif 后续目录指针",
+    "expected BYTE, using 16 UNDEFINED bytes": "摘要类型不标准，已按 16 字节读取",
   };
   const groups = new Map();
   for (const {field, message} of report.issues) {
     if (!groups.has(field)) {
       const li = document.createElement("li");
-      li.textContent = messages[field] || field;
+      li.textContent = messages[field] || sharedMessages[message] || "元数据格式异常";
       li.title = field;
       groups.set(field, li);
     }
