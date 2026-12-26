@@ -250,6 +250,8 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
 ```
 
+[verify_jxl_half.py](verify_jxl_half.py) compares floats with the FP32 output of `djxl` before rounding. It checks every finite binary16 pattern, short strips, filters, YCbCr, reference and low-frequency frames, blending, patches, splines, upsampling and noise. It also checks rejection of NaN and infinity, including NaN in a low-frequency frame.
+
 The first command downloads six [CC0 inputs with pinned hashes](verify_storage.py). Restrict both fetch and verification with e.g. `--sample fp24-deflate`. After fetching the full camera cache, run `"$py" tools/test_browser.py --cache "$cache" --storage-cache "$cache" --cli "$cli"` to include FP24 exports and error recovery in offline Chromium. The output directory above contains only crops and generated test files. [Results](../docs/verification.md#浮点与分块存储) · [Remaining JPEG XL limitations](../docs/jpeg-xl-limits.md).
 
 ## JPEG XL
@@ -268,11 +270,24 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,apple15,sam24-14,7783}.dng
 ```
 
-`--output` is optional and never overwrites existing files. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
+`--output` is optional and never overwrites existing files. The bit-depth check compares lossless codes with the source and uses the default linear output of `djxl` for XYB with embedded RGB and gray profiles. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
 
-### Known JPEG XL truncation case
+### JPEG XL near-black regression
 
-The current upstream decoder can miss an incomplete final hybrid integer when the entropy group and TOC are shortened together. To reproduce with the [original ramp](test_cli.py), run from the repository root.
+Use libjxl 0.13.0 with AVX2 and fused multiply-add in the inverse transform
+(`-ffp-contract=fast` with GCC on x86-64). The following command adds 14
+RGB16 scenes to the depth and ICC cases. It fails if any lossy code differs
+from `djxl` by more than one. The static CI build of libjxl can itself differ
+by up to 26 codes on these PQ scenes, so this comparison is opt-in.
+See the [per-curve results](../docs/jpeg-xl-limits.md#有损近黑复测).
+
+```sh
+"$py" tools/verify_jxl_depth.py --cli "$cli" --near-black
+```
+
+### JPEG XL truncation regression
+
+The [CLI test](test_cli.py) shortens the entropy group and its TOC entry together. Only consuming the final hybrid integer reveals the missing bits. To check the same file manually, run from the repository root.
 
 ```sh
 work=$(mktemp -d)
@@ -285,11 +300,12 @@ short = JXL_RAMP[:12] + b"\xc8" + JXL_RAMP[13:-1]
 (p / "short.jxl").write_bytes(short)
 (p / "short.dng").write_bytes(fixture(width=6, height=5, samples=short, compression=52546))
 PY
-djxl "$work/short.jxl" "$work/short.pgm"
-"$cli" raw "$work/short.dng" "$work/short.raw"
+if djxl "$work/short.jxl" "$work/short.pgm"; then exit 1; fi
+if "$cli" raw "$work/short.dng" "$work/short.raw"; then exit 1; fi
+test ! -e "$work/short.raw"
 ```
 
-`djxl` rejects the stream. With `suica/jxl 0.1.1`, the second command may succeed with a wrong final sample (observed 7288, original 7296). This is a known defect. After an upstream fix the regression should require rejection and no output file. Ordinary truncation without adjusting the TOC is already covered by the CLI and MoonBit tests.
+Both decoders must reject the shortened stream. The original `suica/jxl 0.1.1` could silently return 7288 for the final sample instead of 7296. The [local decoder](../internal/jxl/README.md) propagates the end-of-input error. The CLI and MoonBit tests also cover ordinary truncation without adjusting the TOC. A [progressive VarDCT test](../jpeg_xl_wbtest.mbt) shortens a 70-byte group to 69 bytes and requires an error even when the decoder has a complete low-frequency frame.
 
 ## Recompute the image independently
 

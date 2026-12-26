@@ -1,0 +1,11 @@
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/grid",
+  "molang163/moondng/internal/jxl/coding",
+  "moonbitlang/core/cmp",
+  "moonbitlang/core/sorted_map",
+}
+
+import {
+  "moonbitlang/core/string",
+} for "wbtest"

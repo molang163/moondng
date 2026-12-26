@@ -1,0 +1,114 @@
+# JPEG XL for moondng
+
+This is a local copy of [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1),
+a MoonBit port of jxl-oxide 0.12.6. We use the [MIT license](LICENSE-MIT).
+See [NOTICE](../../NOTICE) for the original and third-party notices.
+
+- [Upstream source](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241)
+- Mooncakes registry archive SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`
+
+The import keeps the production MoonBit files from `src/` and the bitstream, Modular and
+DCT unit tests. It changes the package paths to `molang163/moondng/internal/jxl`
+and drops unused test imports. The upstream tools, corpora and workspaces
+are omitted. The DNG entry point is [jpeg_xl.mbt](../../jpeg_xl.mbt).
+
+The initial import also updates deprecated buffer and set calls, removes
+unused imports and unused error declarations, runs `moon fmt` and regenerates
+the internal package interfaces with `moon info`.
+
+## Local changes
+
+- Propagate end-of-input when reading a hybrid integer payload
+  ([upstream issue 3](https://github.com/suica/jxl.mbt/issues/3)).
+- Decode signed zero, subnormals, infinity and NaN in Modular floating-point
+  samples ([issue 2](https://github.com/suica/jxl.mbt/issues/2)). The DNG
+  reader rejects non-finite sensor values. Expand each frame after inverse
+  Modular transforms, including reference frames and grayscale LF helpers.
+  Restore and apply patches and splines before upsampling, then synthesize
+  noise at output resolution for both RGB and grayscale.
+- Report truncated VarDCT data in a fully loaded frame even when a
+  low-frequency preview is available.
+- Correct the mirrored centre weight of a one-row Gabor filter
+  ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
+  border from the inside out so a one-row or one-column input repeats
+  its actual samples across the entire filter footprint.
+- For XYB with an embedded ICC profile, use the default linear sRGB or gray
+  output used by libjxl and Adobe DNG SDK stage 1.
+- For XYB with PQ, DCI or explicit gamma, align the VarDCT quantization
+  weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
+  rounding. Emulate single-precision fused multiply-add on all four targets
+  and apply the piecewise PQ approximation and near-black cutoff.
+  See the [comparison across builds](../../docs/jpeg-xl-limits.md).
+
+Run `moon test --target all` for the component tests and the [DNG
+regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl)
+for comparisons against `djxl`.
+
+## Decoder changes for DNG
+
+- The bit reader refills a word at a time when at least eight bytes remain
+  in the group. The short tail uses byte reads. ANS clusters share a single
+  contiguous alias table. The decoder reads the next 16 bits only when the
+  state needs renormalization.
+- Modular RLE uses the packed integer interface and can advance past a
+  split-zero prefix and its payload together. Fixed predictors skip unused
+  decision properties. Clamping the north-west sample before subtraction
+  keeps the gradient within 32 bits.
+- Built-in dequantization tables expand only for transforms the frame uses.
+  Custom tables are still parsed and validated eagerly. In single-pass VarDCT without chroma subsampling,
+  nonzero coefficients can be dequantized directly into the output planes.
+  Progressive scans retain integer accumulation.
+- The two-dimensional DCT processes strided columns in place. The common
+  inverse sizes (8, 16 and 32) use unboxed intermediate values and skip
+  rows containing only positive zero.
+- Gabor filtering shares input taps between four adjacent outputs and reuses
+  one plane of scratch when EPF is off.
+- The DNG reader borrows dense planes, writes integer codes directly, and
+  combines inverse XYB, the source color matrix and linear RGB packing.
+  Samples in [0, 1) are scaled in double precision and rounded with a bounded
+  conversion to an integer. Other values pass through the clipping and
+  finite-value checks. The general stream reader still handles internally
+  padded output.
+
+## Reproduce the single-thread timings
+
+Run from the repository root with a native MoonBit toolchain. The optional
+[C++ reference](../../tools/benchmark_jxl/libjxl.cpp) needs a C++17 compiler,
+`pkg-config` and the libjxl development package. It is a separate executable.
+Use the original integer DNGs from [verify_jxl.py](../../tools/verify_jxl.py).
+On Linux, choose an available logical CPU for both programs. For example,
+with the samples already cached and CPU 6 available, run the following.
+
+```sh
+cache=/path/to/jpeg-xl-samples
+work=$(mktemp -d)
+moon build --target native --release tools/benchmark_jxl
+c++ -std=c++17 -O3 tools/benchmark_jxl/libjxl.cpp -o "$work/libjxl-bench" \
+    $(pkg-config --cflags --libs libjxl)
+for id in apple15 sam24-16; do
+    file="$cache/$id.dng"
+    taskset -c 6 _build/native/release/build/tools/benchmark_jxl/benchmark_jxl.exe \
+        "$file" "$work/$id.txt"
+    taskset -c 6 "$work/libjxl-bench" "$file" "$work/$id.txt"
+done
+```
+
+Both programs read the DNG into memory, warm up once, then report three
+elapsed times in milliseconds and their median. Each measured output is
+compared in full to that program's warm-up output outside the timed interval.
+The [MoonBit timer](../../tools/benchmark_jxl/main.mbt) surrounds `decode`,
+including metadata and final assembly. It writes the block offsets and
+lengths to a new file after warm-up. The reference reads that index before
+timing, creates one decoder per block with no parallel runner, and keeps the
+resulting uint16 blocks in order. Its timing includes neither TIFF parsing nor
+assembly, and its sample count includes any tile padding.
+
+For the independent **cross-decoder** comparison, run the following with
+`djxl` installed. The lossless samples must agree exactly. For the lossy
+Apple sample the allowed difference is one 16-bit code.
+
+```sh
+moon build --target native --release cmd/moondng
+python3 tools/verify_jxl.py --cache "$cache" --sample apple15 --sample sam24-16 \
+    --cli _build/native/release/build/cmd/moondng/moondng.exe
+```

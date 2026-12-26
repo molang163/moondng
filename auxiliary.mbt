@@ -263,7 +263,7 @@ fn Ifd::plain_layer(
     sub_tile_rows: 1,
     sub_tile_cols: 1,
   }
-  let data = { ..main, meta, layout, }.unpack(dir.file.data, Ref(0))
+  let data = { ..main, meta, layout, }.unpack(dir.file.data)
   if baseline_preview && chroma is Some(k) && data is U16(samples) {
     k.convert8(samples)
   }

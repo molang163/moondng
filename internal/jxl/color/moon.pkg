@@ -1,0 +1,6 @@
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/coding",
+  "molang163/moondng/internal/jxl/image",
+  "moonbitlang/core/math",
+}

@@ -188,10 +188,7 @@ fn Ifd::semantic_mask(
     sub_tile_rows: 1,
     sub_tile_cols: 1,
   }
-  let data = { ..parsed, meta, layout, legacy: false, }.unpack(
-    self.file.data,
-    Ref(0),
-  )
+  let data = { ..parsed, meta, layout, legacy: false, }.unpack(self.file.data)
   if data is F32(samples) {
     for v in samples {
       guard v >= 0.0 && v <= 1.0 else {

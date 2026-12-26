@@ -21,7 +21,3 @@ keywords = [
 preferred_target = "native"
 
 description = "Pure MoonBit DNG decoder and RAW developer for Bayer, X-Trans, monochrome and LinearRaw. Supports JPEG, JPEG XL, Deflate, camera profiles and lens corrections."
-
-import {
-  "suica/jxl@0.1.1",
-}

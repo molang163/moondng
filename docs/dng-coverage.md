@@ -13,9 +13,9 @@ This table compares [0.3.0](https://github.com/molang163/moondng/tree/a04b5ee0f2
 | **0.3.0** | Published, within the stated limits · 已发布，以本行限制为准 |
 | **0.4.0** | Added or changed in this version · 此版本新增或调整 |
 
-Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See [implementation limits](jpeg-xl-limits.md) for unsupported combinations and one known truncation case.
+Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See [implementation limits](jpeg-xl-limits.md) for unsupported combinations and regression tests.
 
-页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。[实现限制](jpeg-xl-limits.md)列出拒绝的组合和一种可能漏报的截断。
+页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。[实现限制](jpeg-xl-limits.md)列出拒绝的组合和损坏码流的回归测试。
 
 ## Preface and 1 · 前言与引言 · pp. 9–12
 
@@ -56,6 +56,10 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 **0.4.0** checks the JPEG XL canvas, block lengths and one visible full-size frame. It accepts a 16-bit stream for 9–15 bit TIFF samples only if every decoded code fits. A nonempty lookup table can expand the white level. The decoder accepts non-XYB ICC codes directly and rejects XYB with ICC, animation, extra channels, embedded previews and stream rotation. See [tests and limits](verification.md#jpeg-xl-主图). DNG p. 125 recommends a minimum backward version of 1.7 for the writer. Reading a valid JPEG XL payload with an older declaration is deliberate.
 
 **0.4.0** 在解码前检查 JPEG XL 画布、块长度和唯一的完整显示帧。9–15 位原码放进 16 位码流时逐值检查，查表后白电平可以更高。非 XYB 的 ICC 码流直接取值。XYB 加 ICC、动画、附加通道、流内预览和旋转会报错。第 125 页对写入方建议的最低向后兼容版本为 1.7，读取时允许实拍原片保留较早的版本声明。
+
+After 0.4.0, the decoder also accepts XYB with an embedded ICC profile. It returns linear sRGB or linear gray, matching the default output of libjxl and Adobe DNG SDK stage 1.
+
+开发版也接受带内嵌 ICC 的 XYB，按 libjxl 的默认输出和 Adobe DNG SDK 的第一阶段取线性 sRGB 或线性灰度。
 
 **0.4.0** also requires TIFF `Predictor=1` for compression 34892 and 52546. It decodes [#1033](../tools/samples.tsv#L62) and [#1023](../tools/samples.tsv#L66), which **0.3.0** rejects. It still rejects [#7317](../tools/samples.tsv#L13). Its 12-bit CFA uses DCT under compression 7, where lossless JPEG is required.
 

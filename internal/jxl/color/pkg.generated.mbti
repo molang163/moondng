@@ -1,0 +1,194 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng/internal/jxl/color"
+
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/image",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn[F : AsIlluminant, T : AsIlluminant] adapt_mat(F, T) -> FixedArray[Float]
+
+pub fn apply_gamma(FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit
+
+pub fn bt709_to_linear(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn colour_encoding_to_icc(@image.EnumColourEncoding) -> Bytes
+
+pub fn decode_icc(Bytes) -> Bytes raise @bitstream.JxlError
+
+pub fn detect_profile_info(Bytes) -> IccProfileInfo raise @bitstream.JxlError
+
+pub fn fast_powf_generic(Float, Float) -> Float
+
+pub fn hlg_inverse_oo(FixedArray[Float], FixedArray[Float], FixedArray[Float], FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit
+
+pub fn hlg_oo(FixedArray[Float], FixedArray[Float], FixedArray[Float], FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit
+
+pub fn hlg_table(Int32) -> Array[Int32]
+
+pub fn hlg_to_linear(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn icc_tf(Bytes) -> @image.TransferFunction?
+
+pub let illuminant_d50 : FixedArray[Float]
+
+pub let illuminant_d65 : FixedArray[Float]
+
+pub let illuminant_dci : FixedArray[Float]
+
+pub let illuminant_e : FixedArray[Float]
+
+pub fn[I : AsIlluminant] illuminant_to_xyz(I) -> FixedArray[Float]
+
+pub fn linear_to_bt709(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn linear_to_hlg(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn linear_to_pq(FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit
+
+pub fn linear_to_srgb(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn matinv(FixedArray[Float]) -> FixedArray[Float]
+
+pub fn matmul3(FixedArray[Float], FixedArray[Float]) -> FixedArray[Float]
+
+pub fn matmul3vec(FixedArray[Float], FixedArray[Float]) -> FixedArray[Float]
+
+pub fn mul_add_f32(Float, Float, Float) -> Float
+
+pub fn opsin_to_linear(@image.EnumColourEncoding, FixedArray[FixedArray[Float]], Float) -> FixedArray[Float]
+
+pub fn pq_table(Int32) -> Array[Int32]
+
+pub fn pq_to_linear(FixedArray[Float], Float, start? : Int32, len? : Int32) -> Unit
+
+pub let primaries_bt2100 : FixedArray[FixedArray[Float]]
+
+pub let primaries_p3 : FixedArray[FixedArray[Float]]
+
+pub let primaries_srgb : FixedArray[FixedArray[Float]]
+
+pub fn[P : AsPrimaries, W : AsIlluminant] primaries_to_xyz_mat(P, W) -> FixedArray[Float]
+
+pub fn read_icc(@bitstream.Bitstream) -> Bytes raise @bitstream.JxlError
+
+pub fn srgb_to_linear(FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+pub fn[P : AsPrimaries, W : AsIlluminant] xyz_to_primaries_mat(P, W) -> FixedArray[Float]
+
+pub fn ycbcr_to_rgb(FixedArray[Float], FixedArray[Float], FixedArray[Float], start? : Int32, len? : Int32) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct ColorEncodingWithProfile {
+  // private fields
+}
+pub fn ColorEncodingWithProfile::encoding(Self) -> @image.ColourEncoding
+pub fn ColorEncodingWithProfile::icc_profile(Self) -> Bytes
+pub fn ColorEncodingWithProfile::is_cmyk(Self) -> Bool
+pub fn ColorEncodingWithProfile::is_grayscale(Self) -> Bool
+pub fn ColorEncodingWithProfile::new(@image.EnumColourEncoding) -> Self
+pub fn ColorEncodingWithProfile::with_icc(Bytes) -> Self raise @bitstream.JxlError
+
+pub struct ColorTransform {
+  // private fields
+}
+pub fn ColorTransform::builder() -> ColorTransformBuilder
+pub fn ColorTransform::input_channels(Self) -> Int32
+pub fn ColorTransform::is_noop(Self) -> Bool
+pub fn ColorTransform::new(ColorEncodingWithProfile, ColorEncodingWithProfile, @image.OpsinInverseMatrix, @image.ToneMapping, &ColorManagementSystem) -> Self raise @bitstream.JxlError
+pub fn ColorTransform::output_channels(Self) -> Int32
+pub fn ColorTransform::run(Self, Array[FixedArray[Float]], start? : Int32, len? : Int32) -> Int32 raise @bitstream.JxlError
+pub fn ColorTransform::run_with_threads(Self, Array[FixedArray[Float]]) -> Int32 raise @bitstream.JxlError
+pub fn ColorTransform::xyb_to_enum(@image.RenderingIntent, @image.EnumColourEncoding, @image.OpsinInverseMatrix, @image.ToneMapping) -> Self raise @bitstream.JxlError
+
+pub struct ColorTransformBuilder {
+  // private fields
+}
+pub fn ColorTransformBuilder::build(Self, ColorEncodingWithProfile, ColorEncodingWithProfile, @image.OpsinInverseMatrix, @image.ToneMapping, &ColorManagementSystem) -> ColorTransform raise @bitstream.JxlError
+pub fn ColorTransformBuilder::default() -> Self
+pub fn ColorTransformBuilder::from_pq(Self, Bool) -> Self
+pub fn ColorTransformBuilder::new() -> Self
+pub fn ColorTransformBuilder::set_detect_peak(Self, Bool) -> Self
+pub fn ColorTransformBuilder::set_srgb_icc(Self, Bool) -> Self
+
+type ColorTransformOp
+
+pub(all) struct IccHeader {
+  color_space : Bytes
+  rendering_intent : @image.RenderingIntent
+}
+
+#derive(@debug.Debug)
+pub struct IccProfileInfo {
+  // private fields
+}
+pub fn IccProfileInfo::is_cmyk(Self) -> Bool
+pub fn IccProfileInfo::is_grayscale(Self) -> Bool
+pub fn IccProfileInfo::is_rgb(Self) -> Bool
+pub fn IccProfileInfo::primaries(Self) -> @image.Primaries?
+pub fn IccProfileInfo::rendering_intent(Self) -> @image.RenderingIntent
+pub fn IccProfileInfo::trc_color(Self) -> @image.TransferFunction?
+pub fn IccProfileInfo::trc_gray(Self) -> @image.TransferFunction?
+pub fn IccProfileInfo::white_point(Self) -> @image.WhitePoint
+
+pub(all) struct MixedLms(Float, Float, Float)
+
+#derive(@debug.Debug)
+pub(all) struct NullCms {
+}
+pub impl ColorManagementSystem for NullCms
+
+pub struct XybBias {
+  // private fields
+}
+pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> MixedLms
+pub fn XybBias::new(FixedArray[Float]) -> Self
+
+// Type aliases
+pub using @image {type ColourEncoding}
+
+pub using @image {type ColourSpace}
+
+pub using @image {type Customxy}
+
+pub using @image {type EnumColourEncoding}
+
+pub using @image {type OpsinInverseMatrix}
+
+pub using @image {type Primaries}
+
+pub using @image {type RenderingIntent}
+
+pub using @image {type ToneMapping}
+
+pub using @image {type TransferFunction}
+
+pub using @image {type WhitePoint}
+
+// Traits
+pub(open) trait AsIlluminant {
+  fn as_illuminant(Self) -> FixedArray[Float]
+}
+pub impl AsIlluminant for FixedArray[Float]
+pub impl AsIlluminant for @image.WhitePoint
+
+pub(open) trait AsPrimaries {
+  fn as_primaries(Self) -> FixedArray[FixedArray[Float]]
+}
+pub impl AsPrimaries for FixedArray[FixedArray[Float]]
+pub impl AsPrimaries for @image.Primaries
+
+pub(open) trait ColorManagementSystem {
+  fn prepare_transform(Self, Bytes, Bytes, @image.RenderingIntent) -> &PreparedTransform raise @bitstream.JxlError
+  fn supports_linear_tf(Self) -> Bool = _
+}
+
+pub(open) trait PreparedTransform {
+  fn num_input_channels(Self) -> Int32
+  fn num_output_channels(Self) -> Int32
+  fn transform(Self, Array[FixedArray[Float]], Int32, Int32) -> Unit raise @bitstream.JxlError
+}

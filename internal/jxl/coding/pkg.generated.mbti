@@ -1,0 +1,53 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng/internal/jxl/coding"
+
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn read_clusters(@bitstream.Bitstream, Int32) -> (Int32, FixedArray[Int32]) raise @bitstream.JxlError
+
+pub fn read_permutation(@bitstream.Bitstream, Decoder, Int32, Int32) -> Array[Int32] raise @bitstream.JxlError
+
+// Errors
+
+// Types and methods
+type Decoder
+pub fn Decoder::as_no_lz77(Self) -> DecoderNoLz77?
+pub fn Decoder::as_rle(Self) -> DecoderRleMode?
+pub fn Decoder::as_with_lz77(Self) -> DecoderWithLz77?
+pub fn Decoder::begin(Self, @bitstream.Bitstream) -> Unit raise @bitstream.JxlError
+pub fn Decoder::clone(Self) -> Self
+pub fn Decoder::cluster_map(Self) -> FixedArray[Int32]
+pub fn Decoder::finalize(Self) -> Unit raise @bitstream.JxlError
+pub fn Decoder::parse(@bitstream.Bitstream, Int32) -> Self raise @bitstream.JxlError
+pub fn Decoder::read_varint(Self, @bitstream.Bitstream, Int32) -> UInt32 raise @bitstream.JxlError
+pub fn Decoder::read_varint_with_multiplier(Self, @bitstream.Bitstream, Int32, Int32) -> UInt32 raise @bitstream.JxlError
+pub fn Decoder::read_varint_with_multiplier_clustered(Self, @bitstream.Bitstream, Int32, Int32) -> UInt32 raise @bitstream.JxlError
+pub fn Decoder::single_token(Self, Int32) -> UInt32?
+
+type DecoderNoLz77
+pub fn DecoderNoLz77::cluster_map(Self) -> FixedArray[Int32]
+pub fn DecoderNoLz77::read_varint_clustered(Self, @bitstream.Bitstream, Int32) -> UInt32 raise @bitstream.JxlError
+pub fn DecoderNoLz77::single_token(Self, Int32) -> UInt32?
+
+type DecoderRleMode
+pub fn DecoderRleMode::cluster_map(Self) -> FixedArray[Int32]
+pub fn DecoderRleMode::read_varint_clustered(Self, @bitstream.Bitstream, Int32) -> RleToken raise @bitstream.JxlError
+pub fn DecoderRleMode::read_varint_clustered_packed(Self, @bitstream.Bitstream, Int32) -> Int64 raise @bitstream.JxlError
+
+type DecoderWithLz77
+pub fn DecoderWithLz77::cluster_map(Self) -> FixedArray[Int32]
+pub fn DecoderWithLz77::read_varint_with_multiplier_clustered(Self, @bitstream.Bitstream, Int32, Int32) -> UInt32 raise @bitstream.JxlError
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RleToken {
+  Value(UInt32)
+  Repeat(UInt32)
+}
+
+// Type aliases
+
+// Traits
