@@ -203,23 +203,6 @@ fn check_jxl(
       ) else {
       raise Unsupported("expected one complete JPEG XL frame per block")
     }
-    // Non-XYB Modular half bits must be expanded before filtering or
-    // compositing. This also applies to helpers consumed by VarDCT.
-    if sample_format == 3 && !m.xyb_encoded && frame.encoding == Modular {
-      guard frame.is_last && !frame.flags.use_lf_frame() else {
-        raise Unsupported("Modular JPEG XL half with auxiliary frames")
-      }
-      guard frame.resets_canvas &&
-        !frame.do_ycbcr &&
-        frame.upsampling == 1 &&
-        !frame.flags.noise() &&
-        !frame.flags.splines() &&
-        !frame.flags.patches() else {
-        raise Unsupported(
-          "Modular JPEG XL half with blending, YCbCr, upsampling, noise, splines or patches",
-        )
-      }
-    }
     if frame.flags.use_lf_frame() && (lf_levels & (1 << frame.lf_level)) == 0 {
       raise Invalid("missing JPEG XL low-frequency frame")
     }
@@ -403,6 +386,7 @@ fn jxl_transfer(
 fn jxl_error(err : @bitstream.JxlError) -> DngError {
   match err {
     OutOfMemory(_) => Unsupported("JPEG XL decoder memory limit exceeded")
+    InvalidFloat => Invalid("non-finite JPEG XL sample")
     NotSupported(reason) => Unsupported("JPEG XL: \{reason}")
     _ => Invalid("invalid or incomplete JPEG XL data")
   }
@@ -460,9 +444,6 @@ fn decode_jxl_into(
   }
   let m = image.image_header().metadata
   let frame = indexed.header()
-  if output is Floating(out) && !m.xyb_encoded && frame.encoding == Modular {
-    return jxl_modular_half(indexed, planes, out)
-  }
   let transforms = if m.xyb_encoded {
     guard m.colour_encoding is Enum(enc) && enc.tf != Unknown else {
       raise Unsupported("JPEG XL XYB requires an explicit color encoding")
@@ -642,72 +623,5 @@ fn decode_jxl_into(
       }
     }
     pos += count
-  }
-}
-
-///|
-// ISO/IEC 18181-1:2024 D.3.5. Non-XYB Modular stores the actual half
-// bits. Expand them directly into the final sample buffer when possible,
-// and reject non-finite input before any restoration filters.
-fn jxl_modular_half(
-  indexed : @render.IndexedFrame,
-  planes : Int32,
-  out : FixedArray[Float],
-) -> Unit raise DngError {
-  let frame = indexed.header()
-  let width = frame.width
-  let height = frame.height
-  let region = @render.Region::with_size(width, height)
-  let cache = @render.RenderCache::new(indexed)
-  let fb = @render.render_modular(indexed, cache, region) catch {
-    e => raise jxl_error(e)
-  }
-  guard fb.color_channels() == planes && fb.buffer().length() == planes else {
-    raise Invalid("unexpected JPEG XL channels")
-  }
-  let filters = frame.restoration_filter
-  let filter = filters.gab is Enabled(_) || filters.epf is Enabled(_)
-  fn alloc() -> @grid.Grid[Float] raise DngError {
-    @grid.Grid::with_alloc_tracker(width, height, 0.0F, indexed.alloc_tracker()) catch {
-      e => raise jxl_error(e)
-    }
-  }
-  for c in 0..<planes {
-    guard fb.buffer()[c] is I32(grid) &&
-      grid.width() == width &&
-      grid.height() == height else {
-      raise Invalid("unexpected Modular JPEG XL layout")
-    }
-    let codes = grid.buf()
-    // Write unfiltered images directly in DNG pixel order.
-    let (dst, offset, step) = if filter {
-      let channel = alloc()
-      fb.replace_channel(c, F32(channel), region)
-      (channel.buf(), 0, 1)
-    } else {
-      (out, c, planes)
-    }
-    for i in 0..<(width * height) {
-      dst[offset + i * step] = expand_float(codes[i] & 0xffff, 16)
-    }
-  }
-  if !filter {
-    return
-  }
-  // The restoration primitives operate on triplets, including for grey.
-  if planes == 1 {
-    fb.clone_gray()
-  }
-  @render.apply_restoration(fb, region, cache.lf_groups, frame) catch {
-    e => raise jxl_error(e)
-  }
-  for c in 0..<planes {
-    let samples = fb.buffer()[c].float().buf()
-    for i in 0..<(width * height) {
-      guard samples[i].is_finite() else {
-        raise Invalid("non-finite JPEG XL sample")
-      }
-      out[i * planes + c] = samples[i]
-    }
   }
 }

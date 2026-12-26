@@ -250,6 +250,8 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
 ```
 
+[verify_jxl_half.py](verify_jxl_half.py) compares floats with the FP32 output of `djxl` before rounding. It checks every finite binary16 pattern, short strips, filters, YCbCr, reference and low-frequency frames, blending, patches, splines, upsampling and noise. It also checks rejection of NaN and infinity, including NaN in a low-frequency frame.
+
 The first command downloads six [CC0 inputs with pinned hashes](verify_storage.py). Restrict both fetch and verification with e.g. `--sample fp24-deflate`. After fetching the full camera cache, run `"$py" tools/test_browser.py --cache "$cache" --storage-cache "$cache" --cli "$cli"` to include FP24 exports and error recovery in offline Chromium. The output directory above contains only crops and generated test files. [Results](../docs/verification.md#浮点与分块存储) · [Remaining JPEG XL limitations](../docs/jpeg-xl-limits.md).
 
 ## JPEG XL
@@ -290,7 +292,7 @@ if "$cli" raw "$work/short.dng" "$work/short.raw"; then exit 1; fi
 test ! -e "$work/short.raw"
 ```
 
-Both decoders must reject the shortened stream. The original `suica/jxl 0.1.1` could silently return 7288 for the final sample instead of 7296. The [local decoder](../internal/jxl/README.md) propagates the end-of-input error. The CLI and MoonBit tests also cover ordinary truncation without adjusting the TOC.
+Both decoders must reject the shortened stream. The original `suica/jxl 0.1.1` could silently return 7288 for the final sample instead of 7296. The [local decoder](../internal/jxl/README.md) propagates the end-of-input error. The CLI and MoonBit tests also cover ordinary truncation without adjusting the TOC. A [progressive VarDCT test](../jpeg_xl_wbtest.mbt) shortens a 70-byte group to 69 bytes and requires an error even when the decoder has a complete low-frequency frame.
 
 ## Recompute the image independently
 

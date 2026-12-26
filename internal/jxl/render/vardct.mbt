@@ -127,9 +127,15 @@ fn render_vardct(
   )
   let lf_xyb = match lf_frame {
     Some(x) => {
-      // Copy LFQuant
+      // A Modular helper can store a single gray plane. VarDCT consumes
+      // three float planes even for a monochrome output.
       let lf_frame = x.image.run_with_image()
-      lf_frame.blend(None).try_clone()
+      let lf = lf_frame.blend(None).try_clone()
+      lf.convert_modular_color(image_header.metadata.bit_depth)
+      if lf.color_channels() == 1 {
+        lf.clone_gray()
+      }
+      lf
     }
     None => {
       let lf_xyb = lf_xyb.unwrap()

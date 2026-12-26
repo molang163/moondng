@@ -22,7 +22,12 @@ the internal package interfaces with `moon info`.
   ([upstream issue 3](https://github.com/suica/jxl.mbt/issues/3)).
 - Decode signed zero, subnormals, infinity and NaN in Modular floating-point
   samples ([issue 2](https://github.com/suica/jxl.mbt/issues/2)). The DNG
-  reader rejects non-finite sensor values.
+  reader rejects non-finite sensor values. Expand each frame after inverse
+  Modular transforms, including reference frames and grayscale LF helpers.
+  Restore and apply patches and splines before upsampling, then synthesize
+  noise at output resolution for both RGB and grayscale.
+- Report truncated VarDCT data in a fully loaded frame even when a
+  low-frequency preview is available.
 - Correct the mirrored centre weight of a one-row Gabor filter
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats

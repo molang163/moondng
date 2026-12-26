@@ -1,6 +1,6 @@
 ///|
-/// Renders a Modular frame into an image with integer (or, for XYB images,
-/// dequantized float) channels.
+/// Renders a Modular frame. XYB and floating-point color channels are
+/// expanded before restoration, features, resampling or blending.
 pub fn render_modular(
   frame : IndexedFrame,
   cache : RenderCache,
@@ -89,6 +89,29 @@ pub fn render_modular(
   if xyb_encoded {
     // Dequant XYB
     fb.convert_modular_xyb(lf_global.lf_dequant)
+  } else if image_header.metadata.bit_depth is FloatSample(..) {
+    // ISO/IEC 18181-1 D.3.5. Apply the float interpretation after the
+    // inverse Modular transforms in every frame, including reference and
+    // LF frames. Check the decoded inputs before a filter can hide a NaN.
+    let depth = image_header.metadata.bit_depth
+    for c in 0..<fb.color_channels {
+      guard fb.buffer[c] is I32(grid) else {
+        raise @bitstream.Render("ExpectedModularChannel")
+      }
+      let dst = @grid.Grid::with_alloc_tracker(
+        grid.width(),
+        grid.height(),
+        0.0F,
+        tracker,
+      )
+      let values = dst.buf()
+      for i, code in grid.buf() {
+        let value = depth.parse_integer_sample(code)
+        guard value.is_finite() else { raise @bitstream.InvalidFloat }
+        values[i] = value
+      }
+      fb.buffer[c] = F32(dst)
+    }
   }
   fb
 }

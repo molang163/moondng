@@ -13,7 +13,6 @@ import {
   "molang163/moondng/internal/jxl/frame",
   "molang163/moondng/internal/jxl/grid",
   "molang163/moondng/internal/jxl/image",
-  "molang163/moondng/internal/jxl/render",
 }
 
 options(

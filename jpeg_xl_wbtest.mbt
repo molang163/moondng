@@ -377,26 +377,42 @@ test "JPEG XL Modular expands zero and subnormals before filtering" {
 }
 
 ///|
-// Synthetic frame headers. A Modular LF or reference frame can feed
-// another frame before a rendered output stream becomes available.
-test "JPEG XL rejects unsupported Modular half frame features in preflight" {
-  let frames : Array[Bytes] = [
-    b"\x0a\x00\x00\x00", // LF frame
-     b"\x0c\x00\x00\x00", // reference-only
-     b"\x08\x40\x04\x00", // add blend
-     b"\x48\x00\x40\x00\x00", // YCbCr
-     b"\x88\x00\x01\x00", // upsampling
-     b"\x18\x00\x10\x00", // noise
-     b"\x58\x00\x10\x00", // patches
-     b"\xd8\x03\x10\x00", // splines
-  ]
-  for frame in frames {
-    let block = b"\xff\x0a\x28\x10\x46\x40\xd1\x22" + frame
-    assert_true(
-      (Ok(check_jxl(block, 6, 6, 16, 1, sample_format=3)) catch { e => Err(e) })
-      is Err(Unsupported(_)),
-    )
-  }
+// Float32 values from djxl 0.13.0. See tools/verify_jxl_half.py for
+// whole-image comparisons, including patches, splines and YCbCr.
+test "JPEG XL Modular half features use expanded samples and output coordinates" {
+  let body = @hex.decode(
+    "4b3846dced15848a34288b9b019ce4c0490ebcc911000351ee02006906090028d206fb1f10f95fd5110224c00a",
+  )
+  let blend = @hex.decode("ff0a28104600458b0c000000b400") +
+    body +
+    @hex.decode("08400400b400") +
+    body
+  assert_eq(check_jxl(blend, 6, 6, 16, 3, sample_format=3), 16)
+  assert_eq(decode_jxl_float(blend, 6, 6, 3)[107], 0.02520751953125F)
+  let noise = @hex.decode(
+    "ff0a28104640d122180010007c00082080000208208000024b38499044c6150a8d890700c03011416626c7715d",
+  )
+  let gray = decode_jxl_float(noise, 6, 6, 1)
+  assert_true((gray[0] + 1.03993807e-6F).abs() < 1.0e-8F)
+  let up = @hex.decode("ff0a58104600458b18081000dc0008208000020820800002") +
+    body
+  assert_eq(check_jxl(up, 12, 12, 16, 3, sample_format=3), 16)
+  let rgb = decode_jxl_float(up, 12, 12, 3)
+  assert_true((rgb[1] + 0.00458041532F).abs() < 1.0e-7F)
+  assert_true((rgb[431] - 0.0153909177F).abs() < 1.0e-7F)
+}
+
+///|
+// A one-channel Modular LF frame supplies the DC coefficient for
+// a VarDCT frame whose internal transform expects three channels.
+test "JPEG XL VarDCT can use a grayscale Modular half helper" {
+  let block = @hex.decode(
+    "ff0a28104640d1220a00000024004b188b15c279fc00c0e00310020018016713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a49110",
+  )
+  assert_eq(check_jxl(block, 6, 6, 16, 1, sample_format=3), 16)
+  let samples = decode_jxl_float(block, 6, 6, 1)
+  assert_true((samples[0] - 0.499019056558609F).abs() < 1.0e-6F)
+  assert_true((samples[35] - 0.5007222294807434F).abs() < 1.0e-6F)
 }
 
 ///|
