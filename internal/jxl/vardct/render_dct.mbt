@@ -166,24 +166,14 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
     io.set(1, 1, (v00 - v01 - v10 + v11) * mul * mul)
     return
   }
-  let max_dim = if width > height { width } else { height }
-  let scratch = FixedArray::make(max_dim, (0.0 : Float))
-  if height == 1 {
-    dct(buf, io.row_offset(0), width, scratch, 0, direction)
-    return
-  }
-  if width == 1 {
-    let row = FixedArray::make(height, (0.0 : Float))
-    for y in 0..<height {
-      row[y] = io.get(0, y)
-    }
-    dct(row, 0, height, scratch, 0, direction)
-    for y in 0..<height {
-      io.set(0, y, row[y])
-    }
-    return
+  let max_dim = width.max(height)
+  let scratch : FixedArray[Float] = if max_dim <= 8 {
+    []
+  } else {
+    FixedArray::make(max_dim, 0.0F)
   }
   if height == 2 {
+    // Preserve the ordering and rounding of the two-row transform.
     let off0 = io.row_offset(0)
     let off1 = io.row_offset(1)
     for x in 0..<width {
@@ -196,84 +186,69 @@ pub fn dct_2d(io : @grid.SubGrid[Float], direction : DctDirection) -> Unit {
     dct(buf, off1, width, scratch, 0, direction)
     return
   }
-  if width == 2 {
-    let row = FixedArray::make(height * 2, (0.0 : Float))
+  if width == 8 && direction == Inverse {
     for y in 0..<height {
-      let v0 = io.get(0, y)
-      let v1 = io.get(1, y)
-      row[y] = (v0 + v1) * mul
-      row[height + y] = (v0 - v1) * mul
+      idct8(buf, io.row_offset(y), 1)
     }
-    dct(row, 0, height, scratch, 0, direction)
-    dct(row, height, height, scratch, 0, direction)
+  } else if width > 1 {
     for y in 0..<height {
-      io.set(0, y, row[y])
-      io.set(1, y, row[height + y])
-    }
-    return
-  }
-  for y in 0..<height {
-    dct(buf, io.row_offset(y), width, scratch, 0, direction)
-  }
-  let block_size = if width < height { width } else { height }
-  transpose_blocks(io, block_size)
-  if block_size == height {
-    for y in 0..<height {
-      let off = io.row_offset(y)
-      let mut x = 0
-      while x + height <= width {
-        dct(buf, off + x, height, scratch, 0, direction)
-        x += height
-      }
-    }
-  } else {
-    let row = FixedArray::make(height, (0.0 : Float))
-    let num_chunks = height / width
-    for y in 0..<width {
-      for idx in 0..<num_chunks {
-        let src = io.row_offset(y + idx * block_size)
-        FixedArray::blit_to(
-          buf,
-          row,
-          len=width,
-          src_offset=src,
-          dst_offset=idx * width,
-        )
-      }
-      dct(row, 0, height, scratch, 0, direction)
-      for idx in 0..<num_chunks {
-        let dst = io.row_offset(y + idx * block_size)
-        FixedArray::blit_to(
-          row,
-          buf,
-          len=width,
-          src_offset=idx * width,
-          dst_offset=dst,
-        )
-      }
+      dct(buf, io.row_offset(y), width, scratch, 0, direction)
     }
   }
-  transpose_blocks(io, block_size)
-}
-
-///|
-fn transpose_blocks(io : @grid.SubGrid[Float], block_size : Int32) -> Unit {
-  let mut by = 0
-  while by < io.height {
-    let mut bx = 0
-    while bx < io.width {
-      for dy in 0..<block_size {
-        for dx in (dy + 1)..<block_size {
-          io.swap(bx + dx, by + dy, bx + dy, by + dx)
-        }
-      }
-      bx += block_size
+  // Transform columns in place for the common eight-point inverse. For
+  // other heights, gather one column rather than transposing the block twice.
+  if height == 8 && direction == Inverse {
+    for x in 0..<width {
+      idct8(buf, io.row_offset(0) + x, io.stride)
     }
-    by += block_size
+  } else if height > 1 {
+    let column = FixedArray::make(height, 0.0F)
+    for x in 0..<width {
+      let off = io.row_offset(0) + x
+      for y in 0..<height {
+        column[y] = buf[off + y * io.stride]
+      }
+      dct(column, 0, height, scratch, 0, direction)
+      for y in 0..<height {
+        buf[off + y * io.stride] = column[y]
+      }
+    }
   }
 }
 
 ///|
+fn idct8(io : FixedArray[Float], off : Int32, stride : Int32) -> Unit {
+  let sec = sec_half_small_table[1]
+  let (a0, a1, a2, a3) = dct4(
+    io[off],
+    io[off + 2 * stride],
+    io[off + 4 * stride],
+    io[off + 6 * stride],
+    Inverse,
+  )
+  let (b0, b1, b2, b3) = dct4(
+    io[off + stride] * sqrt_2_f32,
+    io[off + 3 * stride] + io[off + stride],
+    io[off + 5 * stride] + io[off + 3 * stride],
+    io[off + 7 * stride] + io[off + 5 * stride],
+    Inverse,
+  )
+  let r0 = b0 * sec[0]
+  let r1 = b1 * sec[1]
+  let r2 = b2 * sec[2]
+  let r3 = b3 * sec[3]
+  io[off] = a0 + r0
+  io[off + 7 * stride] = a0 - r0
+  io[off + stride] = a1 + r1
+  io[off + 6 * stride] = a1 - r1
+  io[off + 2 * stride] = a2 + r2
+  io[off + 5 * stride] = a2 - r2
+  io[off + 3 * stride] = a3 + r3
+  io[off + 4 * stride] = a3 - r3
+}
+
+///|
+#inline
 fn dct4(
   i0 : Float,
   i1 : Float,
@@ -373,32 +348,7 @@ fn dct(
       io[off + 5] = b2 + b3
       io[off + 7] = b3
     } else {
-      let (a0, a1, a2, a3) = dct4(
-        io[off],
-        io[off + 2],
-        io[off + 4],
-        io[off + 6],
-        Inverse,
-      )
-      let (b0, b1, b2, b3) = dct4(
-        io[off + 1] * sqrt_2_f32,
-        io[off + 3] + io[off + 1],
-        io[off + 5] + io[off + 3],
-        io[off + 7] + io[off + 5],
-        Inverse,
-      )
-      let r0 = b0 * sec[0]
-      let r1 = b1 * sec[1]
-      let r2 = b2 * sec[2]
-      let r3 = b3 * sec[3]
-      io[off] = a0 + r0
-      io[off + 7] = a0 - r0
-      io[off + 1] = a1 + r1
-      io[off + 6] = a1 - r1
-      io[off + 2] = a2 + r2
-      io[off + 5] = a2 - r2
-      io[off + 3] = a3 + r3
-      io[off + 4] = a3 - r3
+      idct8(io, off, 1)
     }
     return
   }
