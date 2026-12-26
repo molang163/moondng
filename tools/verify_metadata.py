@@ -21,7 +21,7 @@ import tifffile
 from verify_digests import check_photo
 from verify_jxl import SAMPLES as JXL_SAMPLES
 from verify_profiles import embedded_profiles
-from verify_raw import read_samples, sample_file
+from verify_raw import SOF3_TQ, read_samples, sample_file
 from verify_storage import SAMPLES as STORAGE_SAMPLES
 
 
@@ -336,6 +336,8 @@ def check_info(cli, source, dirs, directory_issues):
     if source.stem == "7317":
         # Paired rows in a 12-bit SOF1 frame are a readable camera extension.
         directory_issues = [*directory_issues, "Compression"]
+    elif source.stem in SOF3_TQ:
+        directory_issues = [*directory_issues, "SOF3"]
     issues = check_compatibility(info["compatibility"], dirs, directory_issues)
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
             or json.loads(check.stdout) != info["compatibility"]):

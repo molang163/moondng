@@ -24,6 +24,8 @@ from urllib.request import urlopen
 
 TOOLS = Path(__file__).resolve().parent
 BLACKMAGIC_DCT = {"4439", "4440", "7317"}
+# Lossless SOF3 with unused Tq = 1 in every tile.
+SOF3_TQ = {"2061", "2599", "3229"}
 
 
 def read_samples(filename="samples.tsv"):

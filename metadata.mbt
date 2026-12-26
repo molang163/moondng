@@ -301,6 +301,7 @@ fn Ifd::layout(
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
   chroma? : Chroma,
+  issues? : Array[CompatibilityIssue],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
@@ -489,6 +490,7 @@ fn Ifd::layout(
         sector=layout.sector(i),
         shared?=layout.jpeg_tables,
         chroma?=layout.chroma,
+        issues?,
       )
       if i == 0 {
         first = Some(header)
@@ -756,6 +758,7 @@ fn parse_ifds(
     sample_format,
     source_offsets,
     registered_preview~,
+    issues=versions.issues,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")
@@ -764,6 +767,12 @@ fn parse_ifds(
     versions.issues.push({
       field: "Compression",
       message: "nonstandard 12-bit CFA JPEG SOF1, expected lossless SOF3",
+    })
+  }
+  if layout.jpeg_tables is Some(jpeg) && jpeg.has_dri {
+    versions.issues.push({
+      field: "JPEGTables",
+      message: "ignored DRI because each JPEG block resets its restart interval",
     })
   }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).

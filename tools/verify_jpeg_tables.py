@@ -4,8 +4,10 @@
 Run: python3 tools/verify_jpeg_tables.py --cli ./moondng
 """
 import argparse
+import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 import imagecodecs as ic
@@ -132,13 +134,20 @@ def verify(cli, path, preview, sensor):
 
 def verify_errors(cli, path):
     def redefine(tables, blocks):
-        # Even an identical DQT may not overwrite a global slot.
-        blocks[1] = tables[:-len(MISC)-2] + blocks[1][2:]
-        return tables
+        # Install a different DC quantizer globally. Each strip replaces it.
+        for i, block in enumerate(blocks):
+            blocks[i] = tables[:-len(MISC)-2] + block[2:]
+        return tables[:7] + bytes([1 if tables[7] != 1 else 2]) + tables[8:]
 
     def duplicate_dht(tables, blocks):
         huffman, _ = split(blocks[0])
         return tables[:-2] + huffman[2:]
+
+    for replacement in (redefine, duplicate_dht):
+        preview, sensor = write(path, "gray", "RGB", bad=replacement)
+        with tifffile.TiffFile(path) as tif:
+            np.testing.assert_array_equal(tif.pages[0].asarray(), preview)
+        verify(cli, path, preview, sensor)
 
     def missing(tables, blocks):
         # The second strip cannot inherit the first strip's local DHT.
@@ -148,7 +157,7 @@ def verify_errors(cli, path):
     for bad in [lambda t, _: t[2:], lambda t, _: t[:-2], lambda t, _: t + EOI,
                 lambda t, _: SOI + b"\xff\xda\x00\x02" + t[2:],
                 lambda t, _: SOI + b"\xff\xdb\xff\xff" + t[2:],
-                lambda t, _: t[:7] + b"\x00" + t[8:], redefine, duplicate_dht, missing]:
+                lambda t, _: t[:7] + b"\x00" + t[8:], missing]:
         write(path, "gray", "RGB", bad=bad)
         output(cli, path, "extract", 0, suffix="raw", reject=True)
     write(path, "gray", "RGB")
@@ -168,12 +177,18 @@ def main():
         for mode, raw in [("gray", "RGB"), ("422", "SOF3"), ("420", "RGB")]:
             verify(args.cli, path, *write(path, mode, raw, inline=True))
             verify(args.cli, path, *write(path, mode, raw))
+            # The gray test has a self-contained main image. The others
+            # include DRI in the main IFD's tables, reset at each SOI.
+            info = json.loads(subprocess.check_output([*args.cli, "info", path]))
+            warnings = [e["field"] for e in info["compatibility"]["issues"]]
+            if warnings.count("JPEGTables") != int(mode != "gray"):
+                raise ValueError(f"{mode}: unexpected DRI warnings {warnings}")
             if args.output:
                 args.output.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, args.output / f"jpeg-tables-{mode}.dng")
             print(mode, raw, "matched")
         verify_errors(args.cli, path)
-        print("rejected malformed, conflicting and missing tables")
+        print("matched replacement DQT/DHT, rejected malformed and missing tables")
 
 
 if __name__ == "__main__":
