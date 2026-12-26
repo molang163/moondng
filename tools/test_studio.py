@@ -150,10 +150,10 @@ def phone(page):
     top = panel.evaluate("panel => panel.scrollTop")
     panel.evaluate("""panel => {
         const top = panel.scrollTop;
-        panel.addEventListener("scrollend", () => { panel.scrolledBy = panel.scrollTop - top; });
+        panel.addEventListener("scrollend", () => { panel.scrolled = panel.scrollTop - top > 25; });
     }""")
     swipe(cdp, [(x, y)], [(x + 2, y - 150)])
-    page.wait_for_function("document.querySelector('#adjust').scrolledBy > 25", timeout=5000)
+    expect(panel).to_have_js_property("scrolled", True)
     if panel.evaluate("panel => panel.scrollTop") - top < 25:
         raise ValueError("vertical drag over a slider did not scroll the panel")
     expect(temperature).to_have_attribute("aria-valuenow", original)
@@ -170,7 +170,9 @@ def phone(page):
     page.set_viewport_size({"width": 390, "height": 844})
     expect(page.locator("#fit")).to_be_in_viewport(ratio=1)
     page.set_viewport_size({"width": 667, "height": 375})
-    page.wait_for_function("document.querySelector('#base').getBoundingClientRect().height > 140")
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    if page.locator("#base").bounding_box()["height"] <= 140:
+        raise ValueError("landscape photo is too short")
     page.context.close()
 
 
