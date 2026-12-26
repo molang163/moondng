@@ -168,3 +168,33 @@ test "parts cleaned separately fit together" {
   let edits = { ..edits, sharpen: 0.0, }
   assert_eq(plain, part(scene, photo, analysis, edits, 1.0, 0, 0, 256, 256))
 }
+
+///|
+test "remove isolated light, dark and colored points without erasing thin lines" {
+  let noisy = with_noise(fields(), 5.0e-4, 4.0e-6)
+  let sample = measure_fields(noisy)
+  let bright = 256 * 64 + 42
+  let dark = 256 * 64 + 174
+  let red = 256 * 86 + 70
+  for c in 0..<3 {
+    noisy[bright * 3 + c] = 0.9F
+    noisy[dark * 3 + c] = 0.0F
+    for j in 36..<96 {
+      noisy[(256 * j + 20) * 3 + c] = 0.9F
+    }
+  }
+  noisy[red * 3] = 1.0F
+  let scene = Scene::new(256, 256, noisy)
+  let view = scene.view(Geometry::whole().mapping(256, 256), 256, 256)
+  let quiet = view.quiet(sample, 50.0, 50.0, 0, 0, 256, 256).data
+  for c in 0..<3 {
+    assert_true((quiet[bright * 3 + c] - 0.05F).abs() < 0.025F)
+    assert_true((quiet[dark * 3 + c] - 0.30F).abs() < 0.05F)
+    assert_true((quiet[red * 3 + c] - 0.05F).abs() < 0.025F)
+    assert_true(quiet[(256 * 64 + 20) * 3 + c] > 0.8F)
+  }
+  let half = view.quiet(sample, 25.0, 25.0, 0, 0, 256, 256).data
+  assert_true(quiet[bright * 3] < half[bright * 3] && half[bright * 3] < 0.9F)
+  assert_true(quiet[dark * 3] > half[dark * 3] && half[dark * 3] > 0.0F)
+  assert_eq(noisy[red * 3], 1.0F)
+}
