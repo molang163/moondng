@@ -310,14 +310,18 @@ fn jxl_linear(
 ///|
 // Keep double precision here. Multiplying by the scale in binary32 can
 // round a value up to a half-integer before the actual code rounding.
+// Unsigned binary32 bits below 1.0 select [0, 1) in one comparison.
+// Return -1 for non-finite input so RGB can check all three codes together.
 #inline
 fn jxl_code(v : Float, scale : Double) -> Int32 {
-  if v <= 0.0 {
-    0
-  } else if v >= 1.0 {
-    scale.to_int()
-  } else {
+  if v.reinterpret_as_uint() < 0x3f800000U {
     (v.to_double() * scale + 0.5).to_int()
+  } else if !v.is_finite() {
+    -1
+  } else if v <= 0.0 {
+    0
+  } else {
+    scale.to_int()
   }
 }
 
@@ -578,14 +582,15 @@ fn decode_jxl_into(
             y[i],
             b[i],
           )
-          guard red.is_finite() && green.is_finite() && blue.is_finite() else {
-            raise Invalid("non-finite JPEG XL sample")
-          }
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
           // limit is a power of two.
-          guard (r | g | blue_code) < limit else {
+          let combined = r | g | blue_code
+          guard combined >= 0 else {
+            raise Invalid("non-finite JPEG XL sample")
+          }
+          guard combined < limit else {
             raise Invalid("JPEG XL sample exceeds BitsPerSample range")
           }
           let j = (pos + i) * 3
@@ -632,11 +637,8 @@ fn decode_jxl_into(
         Integer(out, limit) => {
           let scale = max_code.to_double()
           for i in 0..<count {
-            let v = src[i]
-            guard v.is_finite() else {
-              raise Invalid("non-finite JPEG XL sample")
-            }
-            let code = jxl_code(v, scale)
+            let code = jxl_code(src[i], scale)
+            guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
             guard code < limit else {
               raise Invalid("JPEG XL sample exceeds BitsPerSample range")
             }

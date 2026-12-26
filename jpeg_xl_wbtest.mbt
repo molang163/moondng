@@ -479,3 +479,15 @@ test "JPEG XL plane count applies to the IFD, including separately stored planes
     }
   }
 }
+
+///|
+test "JPEG XL code packing distinguishes nonfinite values from finite clipping" {
+  let scale = 65535.0
+  for bits in [0x7f800000U, 0xff800000U, 0x7fc12345U, 0xffc12345U] {
+    assert_eq(jxl_code(Float::reinterpret_from_uint(bits), scale), -1)
+  }
+  for v in [-2.0F, -0.0F, 0.0F, 0.5F, 1.0F, 1.5F] {
+    let expected = (v.to_double().clamp(min=0.0, max=1.0) * scale + 0.5).to_int()
+    assert_eq(jxl_code(v, scale), expected)
+  }
+}

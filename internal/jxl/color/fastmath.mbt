@@ -23,6 +23,7 @@ fn mul_add_f32(a : Float, b : Float, c : Float) -> Float {
 }
 
 ///|
+#inline(never)
 fn round_halfway(
   xy : Double,
   z : Double,
