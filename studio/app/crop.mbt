@@ -298,30 +298,33 @@ fn crop_panel() -> Array[Js] {
     }
   }
 
-  let shape = choice(
-    shapes[:4].to_owned().map(s => (s.0, s.1)),
-    () => crop_frame.shape,
-    i => {
-      crop_frame.shape = i
-      apply_shape()
-    },
-  )
-  let more = choice(
-    shapes[4:].to_owned().map(s => (s.0, s.1)),
-    () => crop_frame.shape - 4,
-    i => {
-      crop_frame.shape = i + 4
-      apply_shape()
-    },
-  )
-  let sides = choice(
-    [("横", "Wide"), ("竖", "Tall")],
-    () => if crop_frame.upright { 1 } else { 0 },
-    i => {
-      crop_frame.upright = i == 1
-      apply_shape()
-    },
-  )
+  let shape = choice(shapes.map(s => (s.0, s.1)), () => crop_frame.shape, i => {
+    crop_frame.shape = i
+    apply_shape()
+  })
+  let swap = button("", "", "", () => {
+    crop_frame.upright = !crop_frame.upright
+    apply_shape()
+    refresh()
+  })
+  app.sync.push(() => {
+    swap.say(
+      if crop_frame.upright {
+        say("竖向 ⇄", "Tall ⇄")
+      } else {
+        say("横向 ⇄", "Wide ⇄")
+      },
+    )
+    let action = if crop_frame.upright {
+      say("切换到横向", "Switch to landscape")
+    } else {
+      say("切换到竖向", "Switch to portrait")
+    }
+    swap.attr("title", action)
+    swap.attr("aria-label", action)
+  })
+  shape.mark("ratios", true)
+  shape.add(swap)
   let angle = slider(
     amount(
       "拉直",
@@ -356,7 +359,7 @@ fn crop_panel() -> Array[Js] {
   }
 
   [
-    section("shape", "比例", "Shape", [shape, more, sides]),
+    section("shape", "比例", "Shape", [shape]),
     section("turn", "方向", "Direction", [
       angle,
       row("buttons", [

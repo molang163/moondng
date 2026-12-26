@@ -109,6 +109,7 @@ fn Frame::new(name : String, file : Js) -> Frame {
     view.open(frame)
   })
   app.frames.push(frame)
+  page().mark("many", app.frames.length() > 1)
   by_id("strip").add(cell)
   frame
 }

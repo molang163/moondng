@@ -184,6 +184,7 @@ fn Stage::fitting(self : Stage) -> Double {
 /// changed.
 fn Stage::arrange(self : Stage) -> Unit {
   let area = extent()
+  page().style("--photo-ratio", (area.height / area.width).to_string())
   let least = self.fitting()
   if self.fit || self.zoom <= least {
     self.fit = true

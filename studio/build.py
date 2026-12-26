@@ -4,6 +4,7 @@
 import argparse
 import base64
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -26,7 +27,8 @@ def main():
     args = parser.parse_args()
     engine = compile_package("wasm-gc", "studio/engine")
     script = compile_package("js", "studio/app").read_text()
-    html = (HERE / "index.html").read_text()
+    version = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "moon.mod").read_text(), re.M)[1]
+    html = (HERE / "index.html").read_text().replace("<!--VERSION-->", version)
     style = (HERE / "style.css").read_text()
     samples = {} if args.no_samples else SAMPLES
     for name, path in samples.items():

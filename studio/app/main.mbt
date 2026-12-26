@@ -46,6 +46,8 @@ fn start_bar() -> Unit {
     "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
   )
   label("try", "试试样片", "Try a sample")
+  label("made", "用 MoonBit 编写", "Built with MoonBit")
+  label("source", "源码", "Source")
   label("original", "原片", "Original")
   hint("open", "打开照片 (O)", "Open photos (O)")
   hint("more", "添加照片", "Add photos")

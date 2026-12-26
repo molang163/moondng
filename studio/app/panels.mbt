@@ -312,13 +312,10 @@ fn color_only(box : Js) -> Js {
 
 ///|
 fn adjust_panel() -> Array[Js] {
-  let pick = toggle(
-    "吸管：点一下灰色",
-    "Pick a gray spot",
-    () => app.picking,
-    on => app.picking = on,
-  )
-  let shot = button("拍摄时", "As shot", "", () => {
+  let pick = toggle("吸管取灰", "Pick gray", () => app.picking, on => {
+    app.picking = on
+  })
+  let shot = button("恢复拍摄值", "Reset to as shot", "", () => {
     change({ ..edits(), temperature: None, tint: 0.0, })
   })
   let auto = button("自动", "Auto", "", suggest)
@@ -330,13 +327,13 @@ fn adjust_panel() -> Array[Js] {
   )
   app.sync.push(() => balance.show(white_available()))
   [
-    balance,
     section(
       "light",
       "影调",
       "Light",
       [..sliders(light_controls()), row("buttons", [auto])],
     ),
+    balance,
     section(
       "presence",
       "质感",
