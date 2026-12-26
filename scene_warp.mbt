@@ -69,6 +69,42 @@ fn Warp::preview_grid(
 }
 
 ///|
+// For a constant radial scale, each output column has the same four
+// source columns on every row, even for a reversed crop or a short bin.
+// Keep the four horizontal results needed for the next vertical cubic.
+fn WarpFilter::resample_row(
+  self : WarpFilter,
+  src : SceneTile,
+  filters : FixedArray[WarpFilter],
+  rows : FixedArray[Int32],
+  lines : FixedArray[Double],
+  bases : FixedArray[Int32],
+) -> Unit {
+  let stride = filters.length() * 3
+  for offset in 0..<4 {
+    let y = match offset {
+      0 => self.y0
+      1 => self.y1
+      2 => self.y2
+      _ => self.y3
+    }
+    let slot = y % 4
+    bases[offset] = slot * stride
+    if rows[slot] == y {
+      continue
+    }
+    rows[slot] = y
+    let a = y * src.width * 3
+    let b = slot * stride
+    for i, f in filters {
+      lines[b + 3 * i] = f.line(src.data, a)
+      lines[b + 3 * i + 1] = f.line(src.data, a + 1)
+      lines[b + 3 * i + 2] = f.line(src.data, a + 2)
+    }
+  }
+}
+
+///|
 // A reduced preview evaluates the distortion once per output site and
 // distinct lens curve. Full resolution still filters the demosaiced RAW.
 fn RawImage::warp_preview(
@@ -120,21 +156,64 @@ fn RawImage::warp_preview(
   let bounds = grid.raster()
   let shared = warp.curves.all(k => k == warp.curves[0])
   let rgb = FixedArray::make(3, 0.0)
+  let k = warp.curves[0]
+  let separable = shared && k[1] == 0.0 && k[2] == 0.0 && k[3] == 0.0
+  let filters : FixedArray[WarpFilter] = if separable {
+    FixedArray::makei(cols.length(), i => {
+      let p = warp.position_at(cols[i].center(), 0.0, 0)
+      let q : WarpPoint = {
+        u: bin_position(p.u, step, w) - grid.x.to_double(),
+        v: 0.0,
+      }
+      q.filter(bounds, 3, grid.height)
+    })
+  } else {
+    []
+  }
+  let stride = 3 * filters.length()
+  let lines = FixedArray::make(4 * stride, 0.0)
+  let cached = FixedArray::make(4, -1)
+  let bases = FixedArray::make(4, 0)
   for j, ys in rows {
+    let v = ys.center()
+    let ty = if separable {
+      let p = warp.position_at(0.0, v, 0)
+      let q : WarpPoint = {
+        u: 0.0,
+        v: bin_position(p.v, step, h) - grid.y.to_double(),
+      }
+      let f = q.filter(bounds, 3, grid.height)
+      f.resample_row(src, filters, cached, lines, bases)
+      f.ty
+    } else {
+      0.0
+    }
     for i, xs in cols {
       let u = xs.center()
-      let v = ys.center()
-      for c in 0..<(if shared { 1 } else { 3 }) {
-        let p = warp.position_at(u, v, c)
-        let q : WarpPoint = {
-          u: bin_position(p.u, step, w) - grid.x.to_double(),
-          v: bin_position(p.v, step, h) - grid.y.to_double(),
+      if separable {
+        for c in 0..<3 {
+          let a = i * 3 + c
+          rgb[c] = cubic(
+            lines[bases[0] + a],
+            lines[bases[1] + a],
+            lines[bases[2] + a],
+            lines[bases[3] + a],
+            ty,
+          ).clamp(min=0.0, max=gains[c])
         }
-        let filter = q.filter(bounds, 3, grid.height)
-        for k in c..<(if shared { 3 } else { c + 1 }) {
-          rgb[k] = filter
-            .plane(src.data, grid.width * 3, offset=k)
-            .clamp(min=0.0, max=gains[k])
+      } else {
+        for c in 0..<(if shared { 1 } else { 3 }) {
+          let p = warp.position_at(u, v, c)
+          let q : WarpPoint = {
+            u: bin_position(p.u, step, w) - grid.x.to_double(),
+            v: bin_position(p.v, step, h) - grid.y.to_double(),
+          }
+          let filter = q.filter(bounds, 3, grid.height)
+          for k in c..<(if shared { 3 } else { c + 1 }) {
+            rgb[k] = filter
+              .plane(src.data, grid.width * 3, offset=k)
+              .clamp(min=0.0, max=gains[k])
+          }
         }
       }
       let RGB(r, g, b) = correct_rgb(

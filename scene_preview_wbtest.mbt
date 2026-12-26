@@ -136,6 +136,26 @@ test "warped previews keep global lens coordinates through tile splits and rotat
 }
 
 ///|
+test "separable preview matches the per-plane filter at reversed and short edges" {
+  let src = preview_fixture()
+  // Different scales force a full cubic lookup per channel. Compare
+  // each plane to the same scale shared by all three colors.
+  let scales = [0.998, 1.07, 0.43]
+  for orientation in 1..<=8 {
+    let raw = { ..src, meta: { ..src.meta, orientation, }, }
+    for step in [2, 5, 61, 129] {
+      let reference = preview_warp(raw, scales).scene(x=3, y=1, step~)
+      for c, k in scales {
+        let tile = preview_warp(raw, [k]).scene(x=3, y=1, step~)
+        for i in 0..<(reference.width * reference.height) {
+          assert_eq(tile.data[3 * i + c], reference.data[3 * i + c])
+        }
+      }
+    }
+  }
+}
+
+///|
 test "each lens curve maps its own color at the center of the reduced block" {
   let src = preview_fixture()
   let curves = [0.88, 1.0, 1.07]
