@@ -67,9 +67,9 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 [Numeric storage](../numeric.mbt) · [Deflate](../deflate.mbt) · [BigTIFF](../random_access.mbt) · [Independent results / 独立对照](verification.md#浮点与分块存储)
 
-`DNGVersion` must reach 1.4 for floating samples, Deflate and lossy JPEG, or 1.7 for JPEG XL. For non-default sub-tiles or interleaved fields the tag descriptions explicitly require a minimum `DNGBackwardVersion`. We enforce those requirements. For the compression methods we tolerate a lower backward-version declaration on otherwise readable camera files, following the distinction between the writer recommendations in Appendix A and the required tag rules.
+The compatibility report flags a low `DNGVersion` for CFA layouts 6–9 (1.3), floating-point samples, Deflate and lossy JPEG (1.4), or JPEG XL (1.7). A readable image can still be decoded. Like Adobe DNG SDK 1.7.1, moondng rejects a `DNGBackwardVersion` below 1.1 for a non-default active area, 1.2 for non-default sub-tiles or row interleaving, or 1.7 for column interleaving. Column interleaving at 1.7.0 produces a warning about the 1.7.1 requirement.
 
-浮点、Deflate 和有损 JPEG 要求 `DNGVersion` 至少为 1.4，JPEG XL 至少为 1.7。非默认子块、行列交错的标签定义明确要求最低 `DNGBackwardVersion`，读取时会检查。压缩方式在附录中另有针对写入方的向后兼容版本建议，部分实拍文件保留了较早的声明，读取时允许这种情况。
+对于 CFA 排列 6–9（1.3）、浮点、Deflate 和有损 JPEG（1.4）、JPEG XL（1.7），`DNGVersion` 偏低会产生提示，数据有效时仍可解码。与 Adobe DNG SDK 1.7.1 一致，非默认有效区要求 `DNGBackwardVersion` 至少为 1.1，非默认子块和行交错要求至少为 1.2，列交错要求至少为 1.7。列交错声明 1.7.0 时可读取，并提示应为 1.7.1。
 
 [IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [DCT](../jpeg_dct.mbt) · [Hierarchy / 分层](../jpeg_hierarchical.mbt) · [JPEGTables](../jpeg_tables.mbt) · [JPEG XL](../jpeg_xl.mbt)
 
@@ -195,16 +195,16 @@ The [compatibility report](../compatibility.mbt) compares the declared minimum w
 
 | No. · PDF | Feature and version rule / 功能与版本规则 | Current reader / 当前处理 |
 | --- | --- | --- |
-| 1 · 123 | Stored masked pixels require active bounds, minimum 1.1 · 保留遮光像素时指定有效区 | Check ActiveArea and report the floor · 检查有效区并推算下限 |
+| 1 · 123 | Stored masked pixels require active bounds, minimum 1.1 · 保留遮光像素时指定有效区 | Enforce for non-default ActiveArea · 非默认有效区读取时强制检查 |
 | 2 · 123 | Legacy category 16 for DNG 1.0, standard lossless JPEG from 1.1 · 旧版无损差值编码 | Select by file version · 按文件版本选择编码规则 |
 | 3 · 123 | Non-default sub-tile blocks, 1.2 · 非默认子块 | Enforce on read · 读取时强制检查 |
 | 4 · 124 | Non-default row interleaving, 1.2 · 非默认行交错 | Enforce on read · 读取时强制检查 |
 | 5 · 124 | Non-default preview color space, 1.2 · 非默认预览色域 | Compare each preview with its photometric default · 按预览的颜色类型比较默认值 |
-| 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | Check file version and report the floor · 检查文件版本并推算下限 |
+| 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | Report low version declarations · 声明版本偏低时提示 |
 | 7 · 124 | Required opcodes set a version floor, starting at 1.3 · 按必选指令确定最低版本 | Check all three lists, including required fallbacks. Ignore flag bit 1 for the floor · 覆盖三张表及必选后备指令，允许预览省略不等于可选 |
-| 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | Enforce file version and report the floor · 强制文件版本并推算下限 |
+| 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | Report low version declarations · 声明版本偏低时提示 |
 | 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | Exclude reduced masks (5) · 不计缩小透明度图 |
-| 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | Enforce file version and report the floor · 强制文件版本并推算下限 |
+| 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | Report low version declarations · 声明版本偏低时提示 |
 | 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | Check 8-bit LinearRaw · 检查 8 位线性相机数据 |
 | 12 · 125 | Optional depth map · 深度图本身不提高最低版本 | Check 1.5 and depth type 51177 · 检查版本 1.5 和深度图类型 51177 |
 | 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | Check 1.5, LinearRaw and EnhanceParams · 检查 1.5、线性相机数据和增强参数 |
@@ -212,8 +212,8 @@ The [compatibility report](../compatibility.mbt) compares the declared minimum w
 | 15 · 125 | Optional spatial profile gain · 可选的局部增益表 | Check 1.6 for V1 · 检查第一版增益的引入版本 1.6 |
 | 16 · 125 | Required extended warp, 1.6 · 必选的第 14 号指令 | Include the opcode header version · 同时核对指令头中的版本 |
 | 17 · 125 | Custom illuminant 255 in slot 1 or 2, 1.6. A third calibration alone does not raise the minimum · 前两组使用自定光源才触发此要求 | Check IFD 0 and camera profiles · 检查首目录和相机配置目录 |
-| 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | Enforce file version, report low backward declarations. JPEG XL previews alone do not raise the floor · 文件版本须达标，向后兼容版本偏低会提示。仅预览采用 JPEG XL 时不抬高下限 |
-| 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | Enforce on read · 读取时强制检查 |
+| 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | Report low version declarations. JPEG XL previews alone do not raise the floor · 声明版本偏低时提示。仅预览采用 JPEG XL 时不抬高下限 |
+| 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | Warn at 1.7.0 and reject below it · 1.7.0 时提示，低于此版本拒绝读取 |
 | 20 · 126 | Optional gain table in a camera profile IFD · 相机配置目录内的可选增益表 | Check V2 in 1.7. Use the precedence on p. 88 · 检查第二版增益的引入版本 1.7，优先级按第 88 页 |
 
 [adobe]: https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html

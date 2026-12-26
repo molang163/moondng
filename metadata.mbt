@@ -705,7 +705,7 @@ fn parse_ifds(
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {
-    raw.cfa(versions.file)
+    raw.cfa()
   }
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
@@ -846,6 +846,9 @@ fn parse_ifds(
     }
   }
   if active.width != width || active.height != height {
+    guard versions.backward >= 0x01010000U else {
+      raise Invalid("non-default ActiveArea requires DNGBackwardVersion >= 1.1")
+    }
     versions.uses("masked pixels", 0x01010000U)
   }
   if cfa.layout >= 6 {
