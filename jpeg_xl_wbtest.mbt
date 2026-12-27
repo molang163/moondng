@@ -117,6 +117,28 @@ test "JPEG XL precision and optional tag validation" {
 }
 
 ///|
+test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
+  // libjxl 0.13 lossless, 6x5. The last row includes five ties in
+  // binary32. Expected 16-bit values are from Adobe SDK 1.7.1 stage 1.
+  let block = @hex.decode(
+    "ff0a202018142d0208000100b8004b12a54285249642e61d0000003090de1c89442291c646229148a4b191482412696c24128944fab3c8222b4b8950",
+  )
+  let wide = decode(jxl_fixture(block))
+  let native = decode(jxl_fixture(block, bits=12))
+  assert_eq(wide.meta.jxl_bits, Some(12))
+  assert_eq(wide.samples[0].to_int(), 0)
+  assert_eq(wide.samples[1].to_int(), 2193)
+  assert_eq(native.samples[1].to_int(), 137)
+  let tail = [1774, 2320, 2866, 3411, 3957, 4095]
+  let expanded = [28390, 37128, 45866, 54588, 63326, 65535]
+  for i in 0..<6 {
+    assert_eq(native.samples[i + 24].to_int(), tail[i])
+    assert_eq(wide.samples[i + 24].to_int(), expanded[i])
+  }
+  assert_true(container_error(jxl_fixture(block, bits=8)) is Invalid(_))
+}
+
+///|
 fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
   jxl_fixture(block, extra={
     258: (3, [bits, bits, bits]),

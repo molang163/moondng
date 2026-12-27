@@ -150,9 +150,11 @@ fn check_jxl(
       guard sample_format == 1 else {
         raise Invalid("JPEG XL sample type disagrees with SampleFormat")
       }
-      // Some cameras put right-aligned N-bit integers in a 16-bit codestream.
-      // Do not rescale: check the actual values before returning the image.
-      guard depth == bits || (depth == 16 && bits >= 9 && bits < 16) else {
+      // A 16-bit stream can hold right-aligned TIFF codes. In the reverse
+      // direction the SDK requests full-range uint16 samples from libjxl.
+      guard depth == bits ||
+        (depth == 16 && bits >= 9 && bits < 16) ||
+        (bits == 16 && depth >= 9 && depth < 16) else {
         raise Invalid("JPEG XL precision disagrees with BitsPerSample")
       }
       depth
@@ -277,6 +279,20 @@ fn jxl_clipped_code(v : Float, scale : Double) -> Int32 {
 }
 
 ///|
+// When widening, match libjxl's binary32 scaling and round ties to even.
+fn jxl_expand_u16(v : Float) -> Int32 {
+  guard v >= 0.0F && v < 1.0F else { return jxl_clipped_code(v, 65535.0) }
+  let scaled = v * 65535.0F
+  let lower = scaled.to_int()
+  let fraction = scaled - Float::from_int(lower)
+  if fraction > 0.5F || (fraction == 0.5F && (lower & 1) != 0) {
+    lower + 1
+  } else {
+    lower
+  }
+}
+
+///|
 fn jxl_error(err : @bitstream.JxlError) -> DngError {
   match err {
     OutOfMemory(_) => Unsupported("JPEG XL decoder memory limit exceeded")
@@ -397,6 +413,7 @@ fn decode_jxl_into(
   }
   let pixels = width * height
   let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
+  let widen = output is Integer(_, 65536) && max_code < 65535
   let grids = stream.dense_grids()
   if grids is Some(ch) &&
     transforms is None &&
@@ -409,6 +426,14 @@ fn decode_jxl_into(
     for c in 0..<planes {
       guard ch[c] is I32(grid) else { abort("expected integer channel") }
       let src = grid.buf()
+      if widen {
+        let inv = 1.0F / Float::from_int(max_code)
+        for i in 0..<pixels {
+          let v = Float::from_int(src[i]) * inv
+          out[i * planes + c] = jxl_expand_u16(v).to_uint16()
+        }
+        continue
+      }
       for i in 0..<pixels {
         let code = src[i].clamp(min=0, max=max_code)
         guard code < limit else {
@@ -456,7 +481,8 @@ fn decode_jxl_into(
     if transforms is Some(transform) {
       // For linear RGB, round directly into the block instead of writing
       // and reading another three full planes of floating-point samples.
-      if transform.encoding.tf == Linear &&
+      if !widen &&
+        transform.encoding.tf == Linear &&
         planes == 3 &&
         output is Integer(out, limit) {
         let bias = transform.bias
@@ -518,7 +544,11 @@ fn decode_jxl_into(
         Integer(out, limit) => {
           let scale = max_code.to_double()
           for i in 0..<count {
-            let code = jxl_code(src[i], scale)
+            let code = if widen {
+              jxl_expand_u16(src[i])
+            } else {
+              jxl_code(src[i], scale)
+            }
             guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
             guard code < limit else {
               raise Invalid("JPEG XL sample exceeds BitsPerSample range")
