@@ -42,9 +42,13 @@ A strip or tile can include extra bytes after its complete payload. For uncompre
 
 条带或分块在完整数据后可以有尾部填充。未压缩数据按存储尺寸计算行长。对于 Deflate，`check` 会解压主图，核对输出长度和 Adler-32 后再提示有填充，`info` 只读 zlib 头。原有的单条带紧凑打包短尾仍按正常文件处理。块重叠、样本缺失和校验错误仍会报错。
 
+For lossless JPEG, `info` checks `Tq` in the SOF3 frame header and `Se` and `Ah` in the first scan header (SOS) of each main-image strip or tile. It reports nonzero values that the decoder ignores. A header-only `check` covers the same fields. Neither reports a value found only in a later scan.
+
+对于无损 JPEG，`info` 逐条带或分块检查主图的 SOF3 帧头和首个扫描头（SOS）。帧头中的 `Tq` 或首个扫描头中的 `Se`、`Ah` 非零时，解码器会忽略这些值并给出提示。只读文件头时，`check` 的检查范围相同。仅在后续扫描头中出现的非零值不会触发这条提示。
+
 `issues` identifies version conflicts and missing or malformed fields. Checks cover orientation, the camera identifier, multichannel color matrices, stored black estimates with masked areas, auxiliary photometric types, enhancement descriptions and semantic names. Structural requirements for layouts, CFA tags and transforms are enforced while reading. The check does not decode every image or certify the entire file. Use `raw` to test the main samples, `extract` to read a particular layer and [`verify`](#originals-and-checks--原件和摘要) to compare stored digests.
 
-`issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。这一步只查文件头和相关元数据，不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 核对文件内的摘要。
+`issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。检查通过不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 核对文件内的摘要。
 
 If a directory repeats a tag, the last entry supplies the value. Exif, GPS and interoperability directories are terminal. A nonzero next pointer there is reported and ignored. A damaged optional field can be omitted while the image and other fields remain readable. See `issues` for details. The reader still checks the file ranges of known TIFF types, including earlier entries of a repeated tag. `verify` accepts a 16-byte digest stored as BYTE or UNDEFINED and fails on a malformed digest.
 
