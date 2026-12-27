@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-Run from the repository root with a current MoonBit toolchain. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
+Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
 
 ## Build and run without a sample cache
 
@@ -14,8 +14,7 @@ moon check --deny-warn
 moon check --target all --deny-warn
 moon fmt --check
 moon info
-# moonc rc2 and rc3 use different generated-file comments.
-git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$" -- '*.mbti'
+git diff --exit-code
 moon test --target all
 moon test --target all --release
 moon build --release --target all
