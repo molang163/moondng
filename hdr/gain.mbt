@@ -142,17 +142,19 @@ fn GainMap::rows(self : GainMap, index : Int32) -> Int32 raise JpegError {
 /// Render one editor strip. Returns the ordinary JPEG scan bytes and
 /// uncompressed gain codes for this strip, ready to transfer to the caller.
 /// The renderer must be positioned at the start of the requested strip.
+/// For DNG, pass the corresponding unclipped photo and scene in `linear`.
 pub fn GainMap::render(
   self : GainMap,
   index : Int32,
   renderer : @edit.Renderer,
   edits : @edit.Edits,
+  linear? : (@edit.Photo, @edit.Scene),
 ) -> (Bytes, Bytes) raise JpegError {
   let rows = self.rows(index)
   guard renderer.width == self.writer.width && renderer.height == rows else {
     raise InvalidOption("renderer size does not match the JPEG strip")
   }
-  let (raster, light) = renderer.render_with_luma(edits)
+  let (raster, light) = renderer.render_with_luma(edits, linear?)
   let scan = self.writer.encode(raster, index)
   let gain = self.reduce(raster.bytes(), rows, i => light[i / 3].to_double())
   (scan, gain)

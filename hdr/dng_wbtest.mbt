@@ -86,6 +86,39 @@ test "linear rows take the HDR sibling's exposure offset and spatial gain before
     assert_true((expected - v.to_double()).abs() < 0.00001)
   }
   assert_true(tile.data[0] < 1.0F && tile.data[21] > 1.4F)
+  // Run the same exposure through the editor, with an independent SDR
+  // scene and the same geometry on both sides of the gain calculation.
+  let photo = @edit.Photo::new(8, 8)
+  let scene = @edit.Scene::new(8, 8, raw.scene().data)
+  let renderer = @edit.Renderer::new(
+    photo,
+    @edit.Analysis::new(scene, photo),
+    scene,
+    8,
+    8,
+  )
+  let hdr_photo = @edit.Photo::new(
+    8,
+    8,
+    to_linear=(r, n, x, y, dx, dy) => color.to_linear(r, n, x, y, dx, dy),
+    to_display=(r, n, x, y, dx, dy) => color.to_display(r, n, x, y, dx, dy),
+  )
+  let hdr_scene = @edit.Scene::new(8, 8, source.scene(linear=true).data)
+  let edits = { ..@edit.Edits::new(), exposure: 1.0, }
+  let writer = @edit.JpegWriter::new(8, 8)
+  let map = GainMap::new(writer, scale=1)
+  let (scan, gain) = map.render(
+    0,
+    renderer,
+    edits,
+    linear=(hdr_photo, hdr_scene),
+  )
+  let plain = renderer.render_once(edits)
+  assert_eq(scan, writer.encode(plain, 0))
+  let reference = Array::makei(8 * 8 * 3, i => {
+    Float::from_double(read_float(target.pixels, i * 4))
+  })
+  assert_eq(gain, map.strip(0, plain.bytes(), reference))
 }
 
 ///|
