@@ -144,9 +144,10 @@ def auxiliary_cases():
         t.write(raw, metadata=None, extratags=tags, subifds=len(layers))
         for name, role, photo in layers:
             data = raw if name == "alpha" else raw[::2, ::2]
-            extra = [(254, "I", 1, role, False)]
+            extra = [(254, "I", 1, role, False), (274, "H", 1, 1, False)]
             if name == "semantic":
                 extra.append((52526, "s", 0, "subject", False))
+                extra.append((52536, "I", 4, (0, 0, 16, 16), False))
             t.write((data >> 8).astype("u1"), metadata=None, extratags=extra)
     file.seek(0)
     with tifffile.TiffFile(file, mode="r+") as t:
@@ -162,13 +163,15 @@ def auxiliary_cases():
                 return "auxiliary", f"aux/{name}-{label}", original[:pos] + data + original[pos+len(data):]
             yield edit("strip", p.tags[273].valueoffset, pack("<I", len(original)))
             yield edit("short", p.tags[279].valueoffset, pack("<I", p.databytecounts[0] - 1))
-            for tag in (254, 256, 257, 258, 259, 262, 273, 277, 278, 279):
+            for tag in (254, 256, 257, 258, 259, 262, 273, 274, 277, 278, 279):
                 yield edit(f"type-{tag}", p.tags[tag].offset + 2, pack("<H", 2))
+            yield edit("orientation", p.tags[274].valueoffset, pack("<H", 11))
             yield edit("ifd", root.tags[330].valueoffset+4*i, pack("<I", len(original)))
             if name == "preview":
                 yield edit("one-extra", p.offset, pack("<H", len(p.tags) + 1))
                 yield edit("ifd-count", p.offset, pack("<H", 256))
             if name == "semantic":
+                yield edit("area-type", p.tags[52536].offset + 2, pack("<H", 3))
                 yield edit("name", p.tags[52526].valueoffset, b"\0")
                 yield edit("name-pointer", p.tags[52526].offset+8, pack("<I", len(original)))
 

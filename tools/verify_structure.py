@@ -5,6 +5,8 @@ Download once: python3 tools/verify_structure.py --cache DIR --fetch-only
 Run offline: python3 tools/verify_structure.py --cache DIR --cli PATH --adobe PATH
 Requires numpy, tifffile, dng_validate, pkg-config, a C++ compiler and LibRaw headers.
 All edits and outputs are private copies in a temporary directory.
+A recovered image must match the unmodified samples even if Adobe rejects it.
+Reader versions above 1.7.1.0 must be rejected. LibRaw results are advisory.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -209,6 +211,8 @@ def compare(args, work, libraw, cases):
         if group == "original":
             if expected is None or actual != expected or sdk.returncode:
                 raise ValueError(f"{name}: original failed ({sdk.stderr}, {cli.stderr})")
+            if key == "aux":
+                subprocess.run([args.cli, "check", src], check=True, capture_output=True, timeout=30)
             baseline[key] = expected
         layout = group in ("container", "layout") or name.endswith("-inline-strips")
         original = sensor(args, work, src) if layout else baseline[key]
