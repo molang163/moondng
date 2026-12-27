@@ -467,8 +467,8 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
   } else {
     Some(channels.map(channel_curve))
   }
-  let color = edits.color_plan()
   let local_saturation = masks.iter().any(k => k.local_edit.saturation != 0.0)
+  let color = edits.color_plan(local_saturation~)
   let vignette = Vignette::new(edits, photo, view)
   let midtones = Float::from_double(@math.pow(2.0, edits.brightness / 50.0))
   for y in 0..<height {

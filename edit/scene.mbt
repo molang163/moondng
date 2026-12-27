@@ -188,12 +188,6 @@ pub fn Geometry::mapping(
   let half_y = out_height.to_double() * 0.5
   let px = self.center_x * across - cos * half_x + sin * half_y
   let py = self.center_y * down - sin * half_x - cos * half_y
-  // An uncropped axis starts exactly on a pixel edge.
-  let (px, py) = if self.angle == 0.0 {
-    (px.round(), py.round())
-  } else {
-    (px, py)
-  }
   // Undo the quarter turns, then the mirror.
   let (a, b, c, d, tx, ty) = match turns {
     0 => (cos, -sin, sin, cos, px, py)
@@ -201,8 +195,18 @@ pub fn Geometry::mapping(
     2 => (-cos, sin, -sin, -cos, w - px, h - py)
     _ => (-sin, -cos, cos, -sin, w - py, px)
   }
-  if self.mirror {
-    { a: -a, b: -b, c, d, tx: w - tx, ty, }
+  let (a, b, tx) = if self.mirror { (-a, -b, w - tx) } else { (a, b, tx) }
+  // Snap to whole pixels in the source, so half-pixel ties always select
+  // the same row or column, even after a flip. Allow for rounding in 1-x.
+  if self.angle == 0.0 {
+    {
+      a,
+      b,
+      c,
+      d,
+      tx: (tx + 0.5 + 1.0e-9).floor(),
+      ty: (ty + 0.5 + 1.0e-9).floor(),
+    }
   } else {
     { a, b, c, d, tx, ty, }
   }
