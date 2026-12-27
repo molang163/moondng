@@ -23,6 +23,42 @@ pub struct TiffDirectory {
 }
 
 ///|
+// Some Samsung previews report the size of RGB triples, but store one
+// 12-bit-per-pixel YCbCr strip ending exactly at EOF. Preserve the bytes
+// without trying to decode their nonstandard BitsPerSample.
+fn Ifd::packed_preview(
+  self : Ifd,
+  start : Int32,
+  reported : Int32,
+) -> Bool raise DngError {
+  guard start >= 8 &&
+    (self.file.data.length() - start).to_int64() * 2L == reported.to_int64() &&
+    self.scalar(254, default=0) == 1 &&
+    self.scalar(259) == 1 &&
+    self.scalar(262) == 6 &&
+    self.scalar(277) == 3 &&
+    self.scalar(284, default=1) == 1 &&
+    (!self.entries.contains(530) || self.ints(530, 2) == [2, 2]) else {
+    return false
+  }
+  let width = self.scalar(256)
+  let height = self.scalar(257)
+  guard width > 0 &&
+    height > 0 &&
+    width % 2 == 0 &&
+    height % 2 == 0 &&
+    self.scalar(278) == height &&
+    reported % 3 == 0 &&
+    width.to_int64() * height.to_int64() == (reported / 3).to_int64() else {
+    return false
+  }
+  ignore(self.field(273, [4], count=1))
+  ignore(self.field(279, [4], count=1))
+  let (_, n, _) = self.field(258, [3])
+  n is (1 | 3) && self.ints(258, n) is ([4, 2, 0] | [12])
+}
+
+///|
 fn Ifd::referenced_data(
   self : Ifd,
   offsets : Int32,
@@ -37,6 +73,9 @@ fn Ifd::referenced_data(
   let parts = []
   for i, start in starts {
     guard start <= data.length() - counts[i] else {
+      if offsets == 273 && n == 1 && self.packed_preview(start, counts[i]) {
+        return Payloads([data[start:]])
+      }
       raise Invalid("TIFF payload outside file for tag \{offsets}")
     }
     parts.push(data[start:start + counts[i]])

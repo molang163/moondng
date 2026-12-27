@@ -91,9 +91,15 @@ fn from_source(
     next: d.next,
     fields: d.fields,
   })
-  // Some cameras leave a null SubIFD placeholder (FIMI X8SE). Readers
-  // that follow it interpret the TIFF header as a second directory.
   for dir in dirs {
+    // Count the actual bytes, including Samsung's packed YCbCr previews
+    // that tiff_directories recovered from an overstated StripByteCounts.
+    if dir.fields.get(273) is Some(Payloads([strip])) &&
+      dir.fields.get(279) is Some(Field(4, 1, _)) {
+      dir.fields[279] = longs(m.little_endian, [strip.length()])
+    }
+    // Some cameras leave a null SubIFD placeholder (FIMI X8SE). Readers
+    // that follow it interpret the TIFF header as a second directory.
     if dir.fields.get(330) is Some(Directories(kind, links)) &&
       links.contains(0) {
       let present = links.filter(id => id != 0)

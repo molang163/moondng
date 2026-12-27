@@ -45,7 +45,10 @@ def run(*args, warnings=None):
 
 def images(pages, parent=()):
     """Keep each frame's SubIFDs attached to that frame, including other RAWs."""
-    for index, page in enumerate(pages):
+    # Index the chain first. tifffile can then stop at an invalid next
+    # pointer inside a tag value (#3974) before trying to parse it as a page.
+    for index in range(len(pages)):
+        page = pages[index]
         path = (*parent, index)
         yield path, page
         offsets = tuple(o for o in page.subifds or () if o)
@@ -152,6 +155,23 @@ def numbers(tags, code):
     return (value,) if isinstance(value, int) else value
 
 
+def packed_preview(tags, length):
+    """Recognize the two malformed YCbCr strip headers seen on Samsung DNGs."""
+    if (tags.valueof(254) != 1 or tags.valueof(259) != 1 or tags.valueof(262) != 6
+            or tags.valueof(277) != 3 or tags.valueof(284, 1) != 1
+            or numbers(tags, 530) not in ((), (2, 2))
+            or numbers(tags, 258) not in ((4, 2, 0), (12,)) or tags[258].dtype != 3
+            or any(k not in tags or tags[k].dtype != 4 or tags[k].count != 1 for k in (273, 279))):
+        return None
+    w, h = tags.valueof(256, 0), tags.valueof(257, 0)
+    pos, = numbers(tags, 273)
+    size, = numbers(tags, 279)
+    if (pos >= 8 and w > 0 and h > 0 and w % 2 == h % 2 == 0
+            and tags.valueof(278) == h and (length - pos) * 2 == size == w * h * 3):
+        return length - pos
+    return None
+
+
 def linked_metadata(page, data, fmt):
     """Compare the targets of offsets that legitimately move during conversion."""
     tags = page.tags
@@ -191,7 +211,7 @@ def metadata(source, output, before, after, edits=False):
         start = tag.valueoffset
         return memoryview(file)[start:start + tag.valuebytecount]
 
-    def payloads(page, file):
+    def payloads(page, file, packed=None):
         # A following IFD may only contain Exif fields (#4354). tifffile
         # synthesizes a byte count of zero even when there is no image.
         tags = page.tags
@@ -200,6 +220,8 @@ def metadata(source, output, before, after, edits=False):
             if offsets not in tags and counts not in tags:
                 continue
             positions, sizes = numbers(tags, offsets), numbers(tags, counts)
+            if offsets == 273 and packed is not None:
+                sizes = (packed,)
             if not positions or len(positions) != len(sizes):
                 raise ValueError(f"incomplete auxiliary storage tags {offsets}/{counts}")
             found = True
@@ -211,6 +233,7 @@ def metadata(source, output, before, after, edits=False):
             raise ValueError("missing auxiliary image storage tags")
 
     count = aux_bytes = 0
+    details = {}
     with (tifffile.TiffFile(source) as a, tifffile.TiffFile(output) as b,
           source.open("rb") as f, output.open("rb") as g,
           mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as x,
@@ -258,8 +281,19 @@ def metadata(source, output, before, after, edits=False):
                 if before["bits"] != after["bits"] and 50717 not in p.tags:
                     skip.add(50717)
             else:
-                for u, v in zip(payloads(p, x), payloads(q, y), strict=True):
+                packed = packed_preview(p.tags, len(x))
+                if packed is not None:
+                    if (numbers(q.tags, 279) != (packed,) or q.tags[279].dtype != 4
+                            or q.tags[279].count != 1):
+                        raise ValueError(f"wrong packed preview length on page {i}")
+                    skip.add(279)
+                    details["packed_preview_bytes"] = packed
+                for u, v in zip(payloads(p, x, packed), payloads(q, y), strict=True):
                     same, n = u == v, len(u)
+                    if (i == (0,) and p.tags.valueof(254) == 1 and p.tags.valueof(259) == 7
+                            and p.tags.valueof(256) == p.tags.valueof(257) == 0
+                            and u[:2] == b"\xff\xd8" and u[-2:] == b"\xff\xd9"):
+                        details["zero_size_jpeg_ifd0"] = n
                     del u, v
                     if not same:
                         raise ValueError(f"changed auxiliary payload on page {i}")
@@ -272,7 +306,7 @@ def metadata(source, output, before, after, edits=False):
                 if t.dtype != r.dtype or t.count != r.count or values(x, t) != values(y, r):
                     raise ValueError(f"page {i} changed tag {code}")
                 count += 1
-    return {"fields": count, "auxiliary_bytes": aux_bytes}
+    return {"fields": count, "auxiliary_bytes": aux_bytes, **details}
 
 
 def shape(info):
@@ -529,9 +563,14 @@ def check_coverage(row, full):
         kept = [m for m in old if m not in row["removed"]]
         if old and errors.get("source_adobe") == "SDK reported errors":
             del errors["source_adobe"]
+        preview_bits = "*** Error: Rendered previews and integer masks require 8 or 16 bits per sample (SubIFD 1) ***"
+        bad_bits = (row["source"].get("main_ifd0") and row["output"].get("main_ifd0")
+                    and (kept == ["*** Error: Missing or invalid BitsPerSample (SubIFD 1) ***"]
+                         or (row["metadata"].get("packed_preview_bytes") and kept == [preview_bits])))
+        bad_width = (row["metadata"].get("zero_size_jpeg_ifd0")
+                     and kept == ["*** Error: Missing or invalid ImageWidth (IFD 0) ***"])
         if (kept and errors.get("output_adobe") == "SDK reported errors"
-                and row["source"].get("main_ifd0") and row["output"].get("main_ifd0")
-                and all("BitsPerSample (SubIFD " in m for m in kept)):
+                and (bad_bits or bad_width)):
             row["inherited_adobe"] = kept
             del errors["output_adobe"]
     if row.get("source"):

@@ -549,3 +549,64 @@ test "a later frame keeps its own full-resolution RAW SubIFD and Exif" {
   assert_eq(pixels.to_owned(), second)
   assert_eq(iso.to_owned(), b"\x20\x03")
 }
+
+///|
+test "preserve a packed YCbCr preview only when its entire strip ends at EOF" {
+  let payload = b"abcdefghijkl"
+  for bits in [[4, 2, 0], [12], [8, 8, 8]] {
+    let l = layout(2, 2, 1, 0, 0, Unsigned(16), Uncompressed)
+    let file = test_camera(Monochrome).container(l)
+    file.raw.fields[330] = Directories(4, [100])
+    let preview : Directory = {
+      id: 100,
+      next: 0,
+      fields: {
+        254: longs(true, [1]),
+        256: longs(true, [4]),
+        257: longs(true, [2]),
+        258: shorts(true, bits),
+        259: shorts(true, [1]),
+        262: shorts(true, [6]),
+        273: longs(true, [0]),
+        277: shorts(true, [3]),
+        278: longs(true, [2]),
+        279: longs(true, [24]),
+        284: shorts(true, [1]),
+      },
+    }
+    file.dirs.push(preview)
+    let enc = start(file, l, None)
+    preview.fields[273] = longs(true, [enc.header_size + 8])
+    let base = enc.assemble(enc.push(small(4, i => i)))
+    let src = base + payload
+    for
+      invalid in [
+        src[:src.length() - 1].to_owned(),
+        src + b"x",
+        base[:base.length() - 1].to_owned(),
+      ] {
+      let bad = Ok(convert(invalid)) catch { e => Err(e) }
+      assert_true(bad is Err(@dng.Invalid(_)))
+    }
+    if bits == [8, 8, 8] {
+      let bad = Ok(convert(src)) catch { e => Err(e) }
+      assert_true(bad is Err(@dng.Invalid(_)))
+      continue
+    }
+    let dst = convert(src)
+    verify(src, dst)
+    let old = @dng.tiff_directories(src)[1].fields
+    let new = @dng.tiff_directories(dst)[1].fields
+    guard old[279] is Field(4, 1, reported) &&
+      new[279] is Field(4, 1, actual) &&
+      new[273] is Payloads([stored]) &&
+      old[258] is Field(3, _, prev) &&
+      new[258] is Field(3, _, next) else {
+      fail("missing preview")
+    }
+    assert_eq(reported.to_owned(), b"\x18\x00\x00\x00")
+    assert_eq(actual.to_owned(), b"\x0c\x00\x00\x00")
+    assert_eq(stored.to_owned(), payload)
+    assert_eq(prev.to_owned(), next.to_owned())
+  }
+}
