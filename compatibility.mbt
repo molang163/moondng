@@ -67,6 +67,7 @@ priv struct VersionCheck {
   root_position : Int64
   file : UInt32
   backward : UInt32
+  reader : UInt32
   mut minimum : UInt32
   requirements : Array[VersionRequirement]
   issues : Array[CompatibilityIssue]
@@ -113,19 +114,34 @@ fn Ifd::version(
   } else {
     file & 0xffff0000U
   }
-  guard file >> 24 == 1U else {
+  guard file >= 0x01000000U else {
     raise Unsupported("DNGVersion \{version_text(file)}")
   }
-  guard backward >> 24 == 1U && backward <= 0x01070100U else {
-    raise Unsupported("DNGBackwardVersion \{version_text(backward)}")
+  // DNG p. 24 gates reading on the minimum reader, including when a
+  // newer writer advertises a compatible subset. Check the ceiling before
+  // correcting an inconsistent pair of declarations.
+  let required = if backward == 0U { file & 0xffff0000U } else { backward }
+  guard required <= 0x01070100U else {
+    raise Unsupported("DNGBackwardVersion \{version_text(required)}")
   }
-  guard backward <= file else {
-    raise Invalid("inconsistent DNGBackwardVersion")
+  let reader = required.max(0x01000000U).min(file)
+  if file >> 24 > 1U {
+    issues.push({
+      field: "DNGVersion",
+      message: "newer major version, checking declared backward compatibility",
+    })
+  }
+  if reader != backward {
+    issues.push({
+      field: "DNGBackwardVersion",
+      message: "inconsistent declaration, using \{version_text(reader)} for layout checks",
+    })
   }
   let check : VersionCheck = {
     root_position: self.position,
     file,
     backward,
+    reader,
     minimum: 0x01000000U,
     requirements: [],
     issues,
@@ -143,20 +159,20 @@ fn Ifd::version(
   }
   // Non-default storage layouts also have hard backward version floors.
   if subtiles {
-    guard backward >= 0x01020000U else {
+    guard reader >= 0x01020000U else {
       raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
     }
     check.uses("SubTileBlockSize", 0x01020000U)
   }
   if row_factor > 1 {
-    guard backward >= 0x01020000U else {
+    guard reader >= 0x01020000U else {
       raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
     }
     check.uses("RowInterleaveFactor", 0x01020000U)
   }
   if column_factor > 1 {
     // SDK 1.7.1 accepts 1.7.0 with a warning and rejects earlier versions.
-    guard backward >= 0x01070000U else {
+    guard reader >= 0x01070000U else {
       raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7")
     }
     check.uses("ColumnInterleaveFactor", 0x01070100U)
@@ -393,7 +409,7 @@ fn VersionCheck::report(
       message: "MaskedAreas without a stored black level estimate, assuming zero",
     })
   }
-  if self.backward < self.minimum {
+  if self.reader < self.minimum && self.reader == self.backward {
     self.issues.push({
       field: "DNGBackwardVersion",
       message: "declared minimum \{version_text(self.backward)} is below \{version_text(self.minimum)}",
