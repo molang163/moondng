@@ -65,6 +65,6 @@ for name in base.jpg display.ppm scene.pfm; do
   moondng develop examples/7280.dng "out/$name" --exposure 1
 done
 moondng develop examples/7280.dng out/hdr.jpg --exposure 1 --ultra-hdr
-python3 tools/verify_ultra_hdr.py "$PWD/uhdr_ref" out/base.jpg out/hdr.jpg \
+python3 tools/verify_ultra_hdr.py ./uhdr_ref out/base.jpg out/hdr.jpg \
   out/display.ppm out/scene.pfm --check-both
 ```

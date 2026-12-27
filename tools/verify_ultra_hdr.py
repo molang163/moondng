@@ -110,7 +110,7 @@ def verify(args, root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('decoder', type=Path, help='compiled tools/uhdr_ref.cpp')
+    parser.add_argument('decoder', help='compiled tools/uhdr_ref.cpp')
     parser.add_argument('sdr', type=Path, help='plain JPEG')
     parser.add_argument('hdr', type=Path, help='Ultra HDR JPEG')
     parser.add_argument('display', type=Path, help='8-bit PPM before JPEG compression')
