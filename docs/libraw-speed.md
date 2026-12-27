@@ -4,15 +4,15 @@
 
 2026-12-27 UTC，在同一核上用两个 moondng 版本和 LibRaw 0.22.3 的 `dcraw_emu` 处理[五份 CC0 原片](../tools/samples.tsv)。每次启动新进程，从打开 DNG 计到写完 8 位 PPM 并退出。下表是六轮用时的中位数，单位为秒。
 
-| 原片 | moondng 输出 | LibRaw 输出 | [0.4.0](https://github.com/molang163/moondng/tree/47990b1f3008c016d020aa07e248a488f0aead17) | [db57bc1](https://github.com/molang163/moondng/tree/db57bc1b7d5596950eb9dc042a8a05312571aa49) | dcraw_emu |
+| 原片 | moondng 输出 | LibRaw 输出 | [0.4.0](https://github.com/molang163/moondng/tree/47990b1f3008c016d020aa07e248a488f0aead17) | [8056bec](https://github.com/molang163/moondng/tree/8056bec39762244dc424dd68c53b5903f4b330b6) | dcraw_emu |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| #2649 Canon EOS 5D Mark III | 1904 × 1064 | 1920 × 1080 | 0.194 | 0.077 | 0.094 |
-| #873 Pentax K-5 II | 4928 × 3264 | 4950 × 3284 | 2.554 | 1.038 | 0.724 |
-| #1376 Pentax K-3 II | 6016 × 4000 | 6028 × 4024 | 3.816 | 1.569 | 1.002 |
-| #5961 Google Pixel 6 Pro | 4064 × 3056 | 4080 × 3072 | 2.625 | 1.808 | 0.517 |
-| #1033 Canon EOS 5D Mark III（有损 JPEG） | 3960 × 2640 | 3960 × 2640 | 3.565 | 2.234 | 0.242 |
+| #2649 Canon EOS 5D Mark III | 1904 × 1064 | 1920 × 1080 | 0.247 | 0.070 | 0.108 |
+| #873 Pentax K-5 II | 4928 × 3264 | 4950 × 3284 | 3.375 | 1.106 | 0.913 |
+| #1376 Pentax K-3 II | 6016 × 4000 | 6028 × 4024 | 5.280 | 1.615 | 1.328 |
+| #5961 Google Pixel 6 Pro | 4064 × 3056 | 4080 × 3072 | 3.507 | 1.432 | 0.713 |
+| #1033 Canon EOS 5D Mark III（有损 JPEG） | 3960 × 2640 | 3960 × 2640 | 4.651 | 0.344 | 0.259 |
 
-两版 moondng 的五份输出逐字节相同。`db57bc1` 比 0.4.0 少用约 31% 到 60% 的时间。与 `dcraw_emu` 相比，`db57bc1` 在 #2649 上快了 17 毫秒，其余四份由 `dcraw_emu` 更快。
+两版 moondng 的五份输出逐字节相同。`8056bec` 比 0.4.0 少用约 59% 到 93% 的时间。与 `dcraw_emu` 相比，`8056bec` 在 #2649 上快了约 38 毫秒，其余四份由 `dcraw_emu` 更快。
 
 两边都选拍摄白平衡和双线性插值。#1033 已有三个颜色通道，跳过去马赛克。裁剪、方向、色调和颜色处理各按程序自身的流程，前四份的实际输出尺寸也有差别。用时只适合比较这几条命令的总耗时，不能据此判断画质或单独的解码速度。
 
@@ -26,7 +26,7 @@ Arch Linux x86_64，AMD Ryzen 7 6800H，30 GiB 内存，MoonBit CLI 0.1.20261207
 export MOON_WORK=off
 git clone https://github.com/molang163/moondng.git moondng-speed
 cd moondng-speed
-git switch --detach db57bc1b7d5596950eb9dc042a8a05312571aa49
+git switch --detach 8056bec39762244dc424dd68c53b5903f4b330b6
 git worktree add --detach ../v040 47990b1f3008c016d020aa07e248a488f0aead17
 (cd ../v040 && moon build --release --target native cmd/moondng)
 moon build --release --target native cmd/moondng

@@ -10,7 +10,7 @@ Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
 
 The [five-file comparison](libraw-speed.md) measures moondng 0.4.0, commit
-`db57bc1` and LibRaw 0.22.3 on one CPU core, with output sizes and commands.
+`8056bec` and LibRaw 0.22.3 on one CPU core, with output sizes and commands.
 
 ## JPEG XL
 
