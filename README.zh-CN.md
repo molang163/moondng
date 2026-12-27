@@ -1,6 +1,6 @@
 # moondng
 
-[English](README.md) · [库调用示例](#库调用示例) · [命令行](#命令行和库) · [离线暗房](#在浏览器里使用暗房) · [实测相机](docs/cameras.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
+[English](README.md) · [下载离线版 0.4.0](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [库调用示例](#库调用示例) · [命令行](#命令行和库) · [离线暗房](#在浏览器里使用暗房) · [实测相机](docs/cameras.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -28,9 +28,9 @@ moon update
 moon add molang163/moondng@0.4.0
 ```
 
-![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
+![离线暗房，电脑上在修图，手机上显示传感器记录的读数](docs/darkroom.jpg)
 
-LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第一次显影，右侧改用 Malvar 并降低 0.65 EV。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
+LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0，用了「通透」预设。手机上是显影过程的第一步，放大镜里能看到每个感光点前面的滤镜颜色。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
 
 ## 用原生命令行查看压缩原片
 
@@ -60,34 +60,32 @@ moon run examples/probe --target native --release -- "$photo"
 
 ## 在浏览器里使用暗房
 
-```sh
-python3 tools/build_demo.py
-```
+[下载 0.4.0 单文件版，内含佳能原片](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html)。保存后用支持 Wasm-GC 的浏览器打开 `moondng-example.html`，点样片或选择自己的 DNG 就能试，断网也能用。
 
-用支持 Wasm-GC 的浏览器直接打开 `_build/moondng.html`，拖入一张 DNG 或点“选择本地文件”。解码在本地 Worker 里完成，页面可以断网使用，无需服务器，也不会上传照片。
-
-想在电脑上离线演示，可以把四张完整的公开原片嵌入 HTML。
+上方截图和下方修图功能来自开发版。要从源码构建，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
 
 ```sh
-python3 tools/verify_raw.py --fetch-only --cache ~/.cache/moondng \
-  --sample 1043 --sample 5098 --sample 2671 --sample 5961
-python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
+python3 studio/build.py _build/moondng.html
 ```
 
-打开 `_build/moondng-gallery.html`，任选雪山、湖畔、云层或山谷。省略 `--gallery` 会生成只带湖畔原片的 `_build/moondng-example.html`。首页小图用于导航，选中后会重新解码内嵌 DNG。
+用支持 Wasm-GC 的浏览器直接打开 `_build/moondng.html`。单文件里自带上面那张适马 fp 原片，打开页面前就能断网。点样片、选择本地文件或拖入多张 DNG 都能开始修图。构建时加 `--no-samples` 可以去掉样片，减小文件体积。
 
-- 用 **1–4** 切换 Bayer 灰度、去马赛克、白平衡和 sRGB 成片。按 **Z** 看原大，用滚轮或双指缩放，单指拖动画面平移。指向照片可查看校正前的采样值。
-- 按 **C** 固定左侧 A，在右侧 B 更换去马赛克算法，拖动分界线看树枝、头发等细节。旁边可以看直方图和显影时间。按 **W** 或点“取灰”，在中灰位置取样来校正白平衡。
-- 按 **J** 用蓝色和红色标出预览中的纯黑和纯白，或在直方图下分开切换。分屏时直方图统计 B。标记不会写进导出文件，也不能据此判断传感器是否饱和。
-- 单色原片按 **1** 看传感器灰度，按 **4** 看成片。富士 X-Trans 以绿色通道引导色差插值。每个感光点有多路读数时可以切换、对比。相机提供额外缩放系数时，可选择最佳质量尺寸。
-- 打开 iPhone 等设备的三通道 LinearRaw 时，按 **1** 或 **2** 直接查看未做白平衡的相机 RGB，探针显示三个读数。有损 JPEG 显示解码后的 RGB。带局部亮度表的照片可以在成片阶段开关亮度补偿。
-- 拖动滑条时，用最长边不超过 900 像素的线性小图快速估算。松手重新计算全图，导出始终使用全尺寸结果。双击滑条复位。支持单张照片 64 步撤销和重做，快捷键为 Ctrl/Cmd+Z 和 Shift+Ctrl/Cmd+Z，换图清空历史。
-- 可以保存 8/16 位 PNG，在原片信息页导出 RAW。线性 PNG 写入 `gAMA = 1`，预览加 sRGB 显示曲线。部分查看器打开线性 16 位 PNG 时会损失暗部精度。
-- 在成片页切换相机配置，开关相机风格、色调曲线和局部颜色表。含风格表或曲线的 SDR 配置默认开启风格。原片带可用 ICC 时，可以单独选拍摄时或当前 ICC。配置切换支持撤销、对比和全尺寸 PNG 导出。
+- 在**调整**里试试预设、曝光、亮度和白平衡。按 **W** 后点画面中的中性灰，可以校正白平衡。双指或滚轮缩放，拖动画面平移，按住对比按钮看原片，手机上直接按住照片。双击滑杆还原单项，每组标题旁也能整组还原。手机上可以点数字直接输入。
+- 在**裁剪**里调整构图，在**局部**里用画笔、线性渐变或径向蒙版单独调整一块区域。浏览器允许本地存储时会记住调整，DNG 原片保持不变。多张照片之间可以用胶片条复制全局调整。
+- **导出**支持原尺寸或缩小的 JPEG、8/16 位 PNG 和 PPM，也能保存未裁剪的 RAW 原值。可以导出这一张、改过的照片或全部照片。JPEG 保留部分相机和曝光信息，省略定位和机身序列号。手机支持文件分享时，单张照片保存后可在提示中点**分享**。
+- 在**信息 → 显影过程** 里单独查看解码过程。用 **1–4** 从拜耳马赛克切换到成片，按 **Z** 看实际像素，按 **C** 固定一版做分屏对比，按 **J** 在屏幕上标出纯黑和纯白。可以查看单个感光点的读数，切换去马赛克算法、相机配置和附图，下载对应的 PNG 或原值。这里的设置与主界面修图分开。
+
+要搭建可安装的网页版本并放入五张 [CC0 样片](studio/photos/gallery.tsv)，构建一个目录，再通过 HTTPS 或本机 localhost 访问。
+
+```sh
+python3 studio/build.py _build/site --gallery
+```
+
+构建时会下载缺少的样片并核对校验值。把输出路径改成 `_build/gallery.html`，就能得到内嵌这五张原片的单文件（约 210 MB）。用目录搭建网站时，访客点选后才会下载对应的 DNG。首次访问并缓存应用后，可以离线重新打开。自己的照片始终在本机处理。预览、分块和导出算法见[暗房工作原理](docs/studio.md)。
 
 ## 命令行和库
 
-`check` 输出[读取兼容性和图像摘要报告](docs/metadata.md#compatibility--读取兼容性)。发现兼容问题或摘要不符时返回 1，文件没带图像摘要也能通过。需要同时核对内嵌原件、缺少摘要时也要报错，可用 `verify`。文件头诊断见暗房的**原片信息 → 读取兼容性**，也可在 MoonBit 中读 `@dng.inspect_dng(data).compatibility`。
+`check` 输出[读取兼容性和图像摘要报告](docs/metadata.md#compatibility--读取兼容性)。发现兼容问题或摘要不符时返回 1，文件没带图像摘要也能通过。需要同时核对内嵌原件、缺少摘要时也要报错，可用 `verify`。文件头诊断见暗房的**信息 → 兼容性**，也可在 MoonBit 中读 `@dng.inspect_dng(data).compatibility`。
 
 `info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、相机配置、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 
@@ -163,7 +161,7 @@ async fn main {
 moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.png
 ```
 
-这个示例用到的文件读写适用于 Wasm 和 Native。[核心库](pkg.generated.mbti)还支持 Wasm-GC 和 JS。已有文件字节时，直接调用 `@dng.decode(bytes).develop().png()` 并处理 `@dng.DngError`。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](web/engine.mjs)。
+这个示例用到的文件读写适用于 Wasm 和 Native。[核心库](pkg.generated.mbti)还支持 Wasm-GC 和 JS。已有文件字节时，直接调用 `@dng.decode(bytes).develop().png()` 并处理 `@dng.DngError`。另见[坐标回查示例](examples/probe/main.mbt)和 [JS/Wasm 适配层](studio/inspect/engine.mjs)。
 
 - `inspect_dng` 读元数据，校验布局和首个扫描头。`decode` 读取全部采样。处理大型 BigTIFF 时，`inspect_dng_at` 和 `decode_at` 接收 64 位文件大小和异步分段读取函数。
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
