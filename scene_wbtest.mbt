@@ -498,6 +498,28 @@ test "preview averages only measured sites after phase-specific black levels in 
 }
 
 ///|
+test "the header distinguishes lens resampling from a gain or a leading identity warp" {
+  let gain = one_opcode(9, gain_grid())
+  let identity = one_opcode(1, warp_payload([1.0, 1.0, 1.0]))
+  let radial = one_opcode(1, warp_payload([0.94], radial=0.085))
+  let before = gain + identity[4:].to_owned()
+  let after = identity + gain[4:].to_owned()
+  before[3] = 2
+  after[3] = 2
+  for
+    (ops, expected) in [
+      (gain, false),
+      (identity, false),
+      (radial, true),
+      (before, true),
+      (after, false),
+    ] {
+    let header = decode_header(container_fixture(extra={ 51022: (7, ops) }))
+    assert_eq(header.scene_needs_warp(), expected)
+  }
+}
+
+///|
 test "interior identity-warp Bayer rows match the edge-aware full frame" {
   let src = decode(
     container_fixture(extra={

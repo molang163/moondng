@@ -605,6 +605,20 @@ fn RawImage::preview_gain(self : RawImage) -> Double raise DngError {
 }
 
 ///|
+fn Metadata::buffers_rgb(self : Metadata, ops : Array[Correction]) -> Bool {
+  let permuted = rgb_filters(self.cfa_plane_color) &&
+    self.cfa_plane_color != [0, 1, 2]
+  (permuted && !ops.is_empty()) ||
+  ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
+  ops.filter(op => op is Deform(_, _)).length() > 1
+}
+
+///|
+fn Warp::needs_rows(self : Warp, corrections_before : Bool) -> Bool {
+  self.low != 1.0 || self.high != 1.0 || corrections_before
+}
+
+///|
 // Both offline development and editable tiles read the same corrected,
 // white-balanced camera planes, including any pre- and post-warp opcodes.
 fn RawImage::render_source(
@@ -681,15 +695,10 @@ fn RawImage::render_source(
     (Reconstruction::new(plane, stage, algorithm), recovered)
   }
   let ops = if stage == Sensor { [] } else { plan.rgb }
-  let permuted = rgb_filters(meta.cfa_plane_color) &&
-    meta.cfa_plane_color != [0, 1, 2]
-  let buffered = (permuted && !ops.is_empty()) ||
-    ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
-    ops.filter(op => op is Deform(_, _)).length() > 1
   let mut warp : Warp? = None
   let before = []
   let after = []
-  let source = if buffered {
+  let source = if meta.buffers_rgb(ops) {
     source.corrected(plan, meta, gains, opacity?)
   } else {
     let has_warp = ops.any(op => op is Deform(_, _))
@@ -704,8 +713,7 @@ fn RawImage::render_source(
     }
     source
   }
-  let rows = if warp is Some(op) &&
-    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
+  let rows = if warp is Some(op) && op.needs_rows(!before.is_empty()) {
     Some(
       WarpRows::new(
         op,

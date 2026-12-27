@@ -69,6 +69,32 @@ pub fn RawImage::scene_size(
 }
 
 ///|
+/// Whether the default scene renderer resamples pixels for a lens warp.
+/// This works on a header, so a caller can plan parallel work before
+/// decoding. A leading identity warp can skip resampling, even when
+/// `meta.warp_planes` is nonzero. Gain maps alone do not require it.
+///
+/// ```mbt check
+/// test {
+///   let header = @moondng.decode_header(example_dng())
+///   assert_false(header.scene_needs_warp())
+/// }
+/// ```
+pub fn RawImage::scene_needs_warp(self : RawImage) -> Bool {
+  let plan = self.lens.full
+  if plan.stored.any(op => op is Deform(_, _)) ||
+    plan.linear.any(op => op is Deform(_, _)) {
+    return true
+  }
+  for i, op in plan.rgb {
+    if op is Deform(w, _) {
+      return self.meta.buffers_rgb(plan.rgb) || w.needs_rows(i > 0)
+    }
+  }
+  false
+}
+
+///|
 // Expand in sensor space after locating the first and last resampling
 // footprints. Start on a complete Bayer cell so that the mosaic phase and
 // the original black-level pattern never depend on the tile origin.
