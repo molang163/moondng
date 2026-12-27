@@ -131,6 +131,9 @@ fn RenderGeometry::mosaic_region(
 /// of the demosaicer. The final partial block can borrow missing colors
 /// from adjacent sites. Other geometries reduce the reconstructed scene.
 /// Apply scene_color().to_linear before making linear-light edits.
+/// At step 1, reuse can supply storage for the returned tile. It must have
+/// exactly width × height × 3 elements and must not be the source samples.
+/// Other buffers are ignored. Once reused, the previous tile's data changes.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
@@ -141,6 +144,7 @@ pub fn RawImage::scene(
   algorithm~ : Demosaicer = Bilinear,
   lens~ : Bool = true,
   highlights~ : Bool = false,
+  reuse? : FixedArray[Float],
 ) -> SceneTile raise DngError {
   guard self.data.length() > 0 else {
     raise InvalidOption("image has no decoded pixels")
@@ -177,7 +181,13 @@ pub fn RawImage::scene(
   let output = self.scene_output(plan, look=false)
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
-  let data = FixedArray::make(across * down * 3, 0.0F)
+  let size = across * down * 3
+  let data = match reuse {
+    Some(buffer) if step == 1 &&
+      buffer.length() == size &&
+      !(self.data is F32(src) && physical_equal(buffer, src)) => buffer
+    _ => FixedArray::make(size, 0.0F)
+  }
   let tile = SceneTile::{
     width: across,
     height: down,

@@ -13,6 +13,8 @@ pub(all) struct Edits {
   tint : Double
   /// Stops.
   exposure : Double
+  /// Midtone brightness, -100..100. Black and white stay fixed.
+  brightness : Double
   contrast : Double
   highlights : Double
   shadows : Double
@@ -130,6 +132,7 @@ pub fn Edits::new() -> Edits {
     temperature: None,
     tint: 0.0,
     exposure: 0.0,
+    brightness: 0.0,
     contrast: 0.0,
     highlights: 0.0,
     shadows: 0.0,
@@ -397,14 +400,25 @@ fn Local::to_json(self : Local) -> Json {
 
 ///|
 fn Geometry::parse(json : Json) -> Geometry {
+  // A valid crop can be narrower than 1% of a large photo. Only use the
+  // old minimum for invalid extents. output_size handles pixel rounding.
+  fn extent(key : String) -> Double {
+    let size = number(json, key, 0.0, 1.0, fallback=1.0)
+    if size > 0.0 {
+      size
+    } else {
+      0.01
+    }
+  }
+
   {
     mirror: flag(json, "mirror", false),
     quarter_turns: number(json, "quarter_turns", 0.0, 3.0).to_int(),
     angle: number(json, "angle", -45.0, 45.0),
     center_x: number(json, "center_x", 0.0, 1.0, fallback=0.5),
     center_y: number(json, "center_y", 0.0, 1.0, fallback=0.5),
-    width: number(json, "width", 0.01, 1.0, fallback=1.0),
-    height: number(json, "height", 0.01, 1.0, fallback=1.0),
+    width: extent("width"),
+    height: extent("height"),
   }
 }
 
@@ -439,6 +453,7 @@ pub fn Edits::parse(json : Json) -> Edits {
     },
     tint: number(json, "tint", -150.0, 150.0),
     exposure: number(json, "exposure", -5.0, 5.0),
+    brightness: amount("brightness"),
     contrast: amount("contrast"),
     highlights: amount("highlights"),
     shadows: amount("shadows"),
@@ -490,6 +505,7 @@ pub fn Edits::to_json(self : Edits) -> Json {
     },
     "tint": Json::number(self.tint),
     "exposure": Json::number(self.exposure),
+    "brightness": Json::number(self.brightness),
     "contrast": Json::number(self.contrast),
     "highlights": Json::number(self.highlights),
     "shadows": Json::number(self.shadows),

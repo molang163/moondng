@@ -156,7 +156,18 @@ test "parts cleaned separately fit together" {
   for scale in [1.0, 0.5] {
     let side = (256.0 * scale).to_int()
     let whole = part(scene, photo, analysis, edits, scale, 0, 0, side, side)
-    let tile = part(scene, photo, analysis, edits, scale, 61, 43, 40, 30)
+    let renderer = Renderer::new(
+      photo,
+      analysis,
+      scene,
+      40,
+      30,
+      x=61.0 / scale,
+      y=43.0 / scale,
+      scale~,
+    )
+    let tile = renderer.render_once(edits).pixels()
+    assert_eq(tile, renderer.render(edits).pixels())
     for i in 0..<3600 {
       let a = whole[((43 + i / 120) * side + 61) * 3 + i % 120]
       assert_true((a - tile[i]).abs() < 1.0F / 255.0F)

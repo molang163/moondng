@@ -39,6 +39,19 @@ let frame : Ref[Frame?] = Ref(None)
 let draft_rgb : Ref[Bytes] = Ref(b"")
 
 ///|
+/// Inspect the raw image assembled by Studio. A separate inspection frame
+/// keeps the editor's working pixels and undo stack unchanged.
+pub fn attach(raw : @dng.RawImage?, bytes : Bytes) -> Unit {
+  draft_rgb.val = b""
+  frame.val = None
+  layer.val = None
+  mask.val = None
+  photo.val = raw
+  source.val = bytes
+  packets.val = []
+}
+
+///|
 /// Add three bytes of padding so the host can always transfer whole words.
 #export_name("allocate")
 pub fn allocate(size : Int32) -> FixedArray[Byte] {
