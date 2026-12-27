@@ -92,6 +92,41 @@ test "a crop keeps pixel edges and straightening keeps a flat field flat" {
 }
 
 ///|
+test "axis-aligned reduction matches four direct reads including the borders" {
+  let pixels = FixedArray::makei(17 * 13 * 3, i => {
+    Float::from_int(i * 131 % 251) / 251.0F
+  })
+  let scene = Scene::new(17, 13, pixels)
+  for mirror in [false, true] {
+    for turns in [0, 2] {
+      let g = { ..Geometry::whole(), quarter_turns: turns, mirror, }
+      let m = g.mapping(17, 13)
+      let scale = 0.61
+      let v = scene.view(m, 13, 10, x=-1.2, y=-0.7, scale~)
+      let expected = FixedArray::make(v.data.length(), 0.0F)
+      for row in 0..<10 {
+        let y = m.d * -0.7 + m.ty + m.d / scale * (row.to_double() + 0.5)
+        for col in 0..<13 {
+          for q in [-0.25, 0.25] {
+            for p in [0.25, 0.75] {
+              let x = m.a * -1.2 + m.tx + m.a / scale * (col.to_double() + p)
+              scene.levels[0].bilinear(
+                x,
+                y + m.d / scale * q,
+                0.25F,
+                expected,
+                (row * 13 + col) * 3,
+              )
+            }
+          }
+        }
+      }
+      assert_eq(v.data, expected)
+    }
+  }
+}
+
+///|
 test "reduced views preserve the average brightness" {
   let data = FixedArray::makei(64 * 48 * 3, i => {
     let p = i / 3

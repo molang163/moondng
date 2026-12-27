@@ -273,6 +273,16 @@ pub fn Scene::view(
     origin.1 + height.to_double() <= level.height.to_double()
   // A turned picture at full size would lose sharpness with bilinear weights.
   let cubic = m.a != 0.0 && m.b != 0.0 && spread > 0.7 && spread < 1.4
+  // For an axis-aligned reduction every row uses the same two samples per
+  // column. Compute their clamped offsets and weights just once.
+  let columns = if spread > 1.01 && dx.1 == 0.0 && dy.0 == 0.0 {
+    FixedArray::makei(width * 2, i => {
+      let u = i.to_double() * 0.5 + 0.25
+      axis_sample(origin.0 + dx.0 * u, level.width, 3)
+    })
+  } else {
+    []
+  }
   for j in 0..<height {
     let v = j.to_double() + 0.5
     let sx = origin.0 + dy.0 * v
@@ -290,6 +300,18 @@ pub fn Scene::view(
       for i in 0..<width {
         let u = i.to_double() + 0.5
         level.cubic(sx + dx.0 * u, sy + dx.1 * u, data, row + i * 3)
+      }
+    } else if columns.length() > 0 {
+      let top = axis_sample(sy + dy.1 * -0.25, level.height, level.width * 3)
+      let bottom = axis_sample(sy + dy.1 * 0.25, level.height, level.width * 3)
+      for i in 0..<width {
+        let left = columns[i * 2]
+        let right = columns[i * 2 + 1]
+        let at = row + i * 3
+        level.blend(left, top, 0.25F, data, at)
+        level.blend(right, top, 0.25F, data, at)
+        level.blend(left, bottom, 0.25F, data, at)
+        level.blend(right, bottom, 0.25F, data, at)
       }
     } else if spread > 1.01 {
       // Four bilinear reads inside the footprint keep fine lines from
@@ -329,6 +351,29 @@ pub fn Scene::view(
 }
 
 ///|
+#valtype
+priv struct AxisSample {
+  offset : Int32
+  next : Int32
+  weight : Float
+}
+
+///|
+fn axis_sample(position : Double, size : Int32, stride : Int32) -> AxisSample {
+  let p = (position - 0.5).clamp(min=0.0, max=(size - 1).to_double())
+  let i = p.to_int()
+  {
+    offset: i * stride,
+    next: if i + 1 < size {
+      stride
+    } else {
+      0
+    },
+    weight: Float::from_double(p - i.to_double()),
+  }
+}
+
+///|
 /// Add a weighted bilinear sample at pixel-edge coordinates.
 fn Level::bilinear(
   self : Level,
@@ -338,15 +383,27 @@ fn Level::bilinear(
   dst : FixedArray[Float],
   at : Int32,
 ) -> Unit {
-  let u = (x - 0.5).clamp(min=0.0, max=(self.width - 1).to_double())
-  let v = (y - 0.5).clamp(min=0.0, max=(self.height - 1).to_double())
-  let left = u.to_int()
-  let top = v.to_int()
-  let fx = Float::from_double(u - left.to_double())
-  let fy = Float::from_double(v - top.to_double())
-  let i = (top * self.width + left) * 3
-  let right = if left + 1 < self.width { 3 } else { 0 }
-  let below = if top + 1 < self.height { self.width * 3 } else { 0 }
+  self.blend(
+    axis_sample(x, self.width, 3),
+    axis_sample(y, self.height, self.width * 3),
+    weight,
+    dst,
+    at,
+  )
+}
+
+///|
+fn Level::blend(
+  self : Level,
+  x : AxisSample,
+  y : AxisSample,
+  weight : Float,
+  dst : FixedArray[Float],
+  at : Int32,
+) -> Unit {
+  let i = x.offset + y.offset
+  let (fx, fy) = (x.weight, y.weight)
+  let (right, below) = (x.next, y.next)
   let data = self.data
   for c in 0..<3 {
     let p = data[i + c]
