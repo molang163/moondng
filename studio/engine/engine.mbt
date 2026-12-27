@@ -21,7 +21,7 @@ priv struct State {
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
-  /// Prepared rectangles by the `cache` number of the request.
+  /// Keep the fitted view, detail, preset and reduced draft separate.
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
   mut scratch : FixedArray[Float]
@@ -41,7 +41,7 @@ let state : State = {
   scenes: [None, None],
   analysis: None,
   analysis_exact: false,
-  renderers: [None, None, None],
+  renderers: [None, None, None, None],
   tile: None,
   scratch: [],
   noise: None,

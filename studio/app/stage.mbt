@@ -2,6 +2,7 @@
 
 ///|
 /// A rectangle in finished pixels.
+#derive(Eq)
 priv struct Area {
   x : Double
   y : Double
@@ -40,12 +41,14 @@ priv struct Stage {
   mut draft : Bool
   mut reduction : Int32
   mut last_reduction : Int32
+  mut frame_ms : Double
   /// What the canvases show.
   mut base_area : Area?
   mut detail_area : Area?
   /// Which tiles the hands hold, to render again without fetching them.
   mut tiles : String
   counts : FixedArray[Double]
+  mut counted : Double
   /// Run after the whole picture has been drawn.
   drawn : Array[() -> Unit]
   /// Run after zooming or moving the picture.
@@ -74,10 +77,12 @@ let view : Stage = {
   draft: false,
   reduction: 2,
   last_reduction: 1,
+  frame_ms: 0.0,
   base_area: None,
   detail_area: None,
   tiles: "",
   counts: FixedArray::make(1024, 0.0),
+  counted: 0.0,
   drawn: [],
   placed: [],
 }
@@ -315,11 +320,14 @@ fn Stage::redraw(self : Stage, draft~ : Bool = false) -> Unit {
 }
 
 ///|
-// Keep the scene tiles and the layout at full size. Only reduce the number
-// of pixels shaded per frame while dragging on a touch screen.
+// Keep the layout and scene at full size. Reduce the work while dragging,
+// but keep a desktop's 1:1 view and hovered presets at full resolution.
 fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
   if self.draft &&
-    touch_screen() &&
+    (
+      touch_screen() ||
+      (self.fit && app.grabbed is Some(_) && width * height > 200_000)
+    ) &&
     width.min(height) >= pool.hands.length() * self.reduction {
     self.reduction
   } else {
@@ -332,11 +340,14 @@ fn Stage::pace(self : Stage, step : Int32, start : Double) -> Unit {
   // The first frame at a new size includes preparing its linear pixels.
   // Don't let that cost trigger another resize. At a third of the linear
   // size, going back to half means 2.25 times as many pixels.
-  if self.last_reduction == step && step > 1 {
-    let elapsed = now() - start
-    if elapsed > 30.0 {
+  if self.last_reduction != step {
+    self.frame_ms = 10.0
+  } else if step > 1 {
+    // A single fast or late reply should not change the resolution.
+    self.frame_ms = (3.0 * self.frame_ms + now() - start) / 4.0
+    if self.frame_ms > 15.0 {
       self.reduction = 3
-    } else if elapsed < 10.0 {
+    } else if self.frame_ms < 5.0 {
       self.reduction = 2
     }
   }
@@ -440,7 +451,10 @@ fn Stage::options(self : Stage) -> String {
 fn Stage::render_base(self : Stage) -> Unit {
   let session = self.session
   let area = extent()
-  let full = self.fitting().min(1.0 / self.step.to_double())
+  // arrange() already fitted the picture on open, resize and crop. During
+  // a drag a fresh measurement would force layout after every input event.
+  let fit = if self.draft && self.fit { self.zoom } else { self.fitting() }
+  let full = fit.min(1.0 / self.step.to_double())
   let w = (area.width * full).ceil().to_int().max(1)
   let h = (area.height * full).ceil().to_int().max(1)
   let step = self.preview_step(w, h)
@@ -450,7 +464,10 @@ fn Stage::render_base(self : Stage) -> Unit {
   let start = now()
   let now = shown()
   let text = now.to_json().stringify()
-  let more = "\{self.options()},\"slot\":0,\"cache\":0,\"histogram\":1"
+  let cache = if step > 1 { 3 } else { 0 }
+  // The histogram and curve are painted at 10 Hz during a drag.
+  let histogram = step == 1 || start - self.counted >= 100.0
+  let more = "\{self.options()},\"slot\":0,\"cache\":\{cache},\"histogram\":\{if histogram { 1 } else { 0 }}"
   let list = shares(width, height, pool.hands.length(), now.margin(scale))
   gather(
     list.length(),
@@ -469,7 +486,7 @@ fn Stage::render_base(self : Stage) -> Unit {
             scale,
             more,
           ),
-          "histogram": true,
+          "histogram": Json::boolean(histogram),
         },
         act,
       )
@@ -487,19 +504,27 @@ fn Stage::render_base(self : Stage) -> Unit {
         return
       }
       self.base.resize(width, height)
-      self.counts.fill(0.0)
+      if histogram {
+        self.counted = start
+        self.counts.fill(0.0)
+      }
       for i, reply in replies {
         let (x, y, columns, _) = list[i]
         self.base.put(reply.get("buffer"), x, y, columns)
-        add_counts(self.counts, reply.get("histogram"))
+        if histogram {
+          add_counts(self.counts, reply.get("histogram"))
+        }
       }
-      self.base_area = Some({
+      let bounds : Area = {
         x: area.x,
         y: area.y,
         width: w.to_double() / full,
         height: h.to_double() / full,
-      })
-      self.place()
+      }
+      if step == 1 || app.tool != Look || self.base_area != Some(bounds) {
+        self.base_area = Some(bounds)
+        self.place()
+      }
       page().mark("waiting", false)
       for act in self.drawn {
         act()
@@ -786,7 +811,7 @@ fn Stage::open(
   let session = self.session
   self.ready = false
   self.busy = false
-  self.reduction = 2
+  self.reduction = if pool.hands.length() <= 2 { 3 } else { 2 }
   self.last_reduction = 1
   self.sampled = false
   self.idle = act

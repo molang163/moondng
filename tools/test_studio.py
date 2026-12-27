@@ -38,10 +38,12 @@ def ready(page):
     expect(page.locator("#export")).to_be_enabled()
 
 
-def drag(page, start, end):
+def drag(page, start, end, held=None):
     page.mouse.move(*start)
     page.mouse.down()
     page.mouse.move(*end, steps=9)
+    if held:
+        held()
     page.mouse.up()
 
 
@@ -197,6 +199,7 @@ def desktop(page):
     chosen.value.set_files(SAMPLE)
     ready(page)
     expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    drag_preview(page, None, "#base")
     page.get_by_role("button", name="Crop", exact=True).click()
     crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
@@ -323,12 +326,20 @@ def drag_preview(page, cdp, canvas):
             return [2, 3].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
         }""", arg=[canvas, width, height], timeout=3000)
 
-    swipe(cdp, [(x, y)], [(x + box["width"] * .12, y)], held=draft)
+    end = x + box["width"] * .12, y
+    if cdp:
+        swipe(cdp, [(x, y)], [end], held=draft)
+    else:
+        drag(page, (x, y), end, held=draft)
     expect(image).to_have_js_property("width", width)
     expect(image).to_have_js_property("height", height)
     if float(track.get_attribute("aria-valuenow")) < 1:
-        raise ValueError("finger moved but exposure did not change")
-    page.locator("#undo").tap()
+        raise ValueError("dragging did not change exposure")
+    undo = page.locator("#undo")
+    if cdp:
+        undo.tap()
+    else:
+        undo.click()
     expect(track).to_have_attribute("aria-valuenow", "0")
 
 
