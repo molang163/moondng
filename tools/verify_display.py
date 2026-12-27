@@ -59,7 +59,9 @@ def controls(source, copy):
 def blocks(image):
     h, w = (n // 16 for n in image.shape[:2])
     data = image[:16*h, :16*w].reshape(h, 16, w, 16, -1)
-    return data.mean((1, 3), dtype=np.float32) / 257
+    # Average whole rows first. A 16×16 sum of uint16 fits exactly in
+    # float32, and both divisions by 16 are exact.
+    return data.mean(1, dtype=np.float32).mean(2) / 257
 
 
 def sdk_reference(sdk, source, folder):

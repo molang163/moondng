@@ -51,6 +51,9 @@ below. Use LibRaw 0.22.3 with zlib and JPEG support, Node.js 24+ and
 `djxl` 0.13.0.
 For the full run also put your build of the Adobe DNG SDK 1.7.1
 [`dng_validate`](#optional-adobe-comparison) on `PATH` or set `DNG_VALIDATE`.
+For faster full runs, build the SDK tool with optimization (tested with
+Clang `-O2 -ffp-contract=off`). Use the same binary for both versions
+because floating-point contraction can change rounding.
 The SDK and the photos are external test inputs.
 
 ```sh
