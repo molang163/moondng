@@ -292,8 +292,11 @@ the required rejection and optional skip policies.
   The ranking uses the 0.4.0 survey median of the largest absolute RGB8 channel
   difference per 16 × 16 block. The five monochrome and one X-Trans tests
   use 384 × 384 sensor crops without lens opcodes. The other 14 reuse calibration
-  tags on identical 32 × 32 color charts. Each control must reduce the median
-  on that crop or chart. The script checks all 257 hashes in the [survey extract](audit_display.tsv)
+  tags on identical 32 × 32 color charts. For the four D50-only controls,
+  both charts must match the SDK within a median of three RGB16 codes. Rewriting
+  the matrices must leave the SDK median change at zero and the CLI within two
+  codes. Each of the other controls must reduce the median on its crop or chart.
+  The script checks all 257 hashes in the [survey extract](audit_display.tsv)
   against the sample manifests and ranks the 252 paired renders. Five rows lack
   paired renders. To use the original survey file, add `--ledger /path/to/survey.tsv`.
 - Add `--html /path/to/studio.html` for the [slider checks](audit_sliders.py)
@@ -306,8 +309,11 @@ the required rejection and optional skip policies.
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
 [auxiliary survey](#auxiliary-images) download with `--all` supplies the
 85 camera inputs. The SDK cannot read #7317, so this comparison processes
-the other 84. Repeat `--sample` for a subset or
-omit both sample options for the entire set.
+the other 84 by default. Repeat `--sample` for individual files. This option
+also accepts IDs in [compat_samples.tsv](compat_samples.tsv) and
+[regression_samples.tsv](regression_samples.tsv) when those DNGs are in the
+cache. The additional files include cases where the SDK fails or applies a
+different crop. Such comparisons exit with an error.
 
 ```sh
 "$py" tools/verify_display.py --cache "$cache" --cli "$cli" \

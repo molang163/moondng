@@ -61,6 +61,10 @@ For `srgb` with `natural` or `clip`, an SDR profile with a look table or tone cu
 
 ### White point and table limits · 白点和查表边界
 
+For SDR display with two or three illuminants, moondng first maps D50 (x = 0.3457, y = 0.3585, Y = 1) through each `ColorMatrix`. If the largest response is positive and outside 0.99–1.01, it divides that matrix by the response. This keeps an arbitrary scale factor from changing the mix, including when solving for the white point. The tolerance follows Adobe DNG SDK 1.7.1. moondng keeps double precision instead of rounding the coefficients to four decimals. Single-illuminant selection and linear output use the original coefficients.
+
+双光源和三光源的 SDR 显影先用同一个 D50 白点（x = 0.3457，y = 0.3585，Y = 1）分别计算各组颜色矩阵的响应。如果最大通道为正且不在 0.99–1.01 内，就用它除这组矩阵的每个系数。这样反求白点、插值时，某组矩阵整体偏大不会额外增加它的权重。容差沿用 Adobe DNG SDK 1.7.1 的做法，系数保留双精度，不舍入到四位小数。单光源模式和线性输出仍使用文件中的系数。
+
 When both `AsShotNeutral` and `AsShotWhiteXY` are absent, moondng uses D55 (x = 0.3324, y = 0.3474), following the SDK. On the inverse color-matrix path, it limits each Bradford cone response ratio from D50 to the source white to 0.1–10. This keeps very warm whites usable even when the short-wave response crosses zero.
 
 拍摄白平衡的两个标签都缺失时，moondng 和 SDK 一样选用 D55（x = 0.3324，y = 0.3474）。反解颜色矩阵时，从 D50 到拍摄白点的三个 Bradford 锥体响应比各自限在 0.1–10。这样即使极暖白点的短波响应降到零以下，仍能计算色适应。

@@ -173,7 +173,7 @@ def verify(cli, path, folder):
                 target[mask] = np.polynomial.polynomial.polyval(target[mask], coeffs).clip(0, 1)
         balanced = rgb * gains
         stages = {"sensor": rgb, "demosaic": rgb, "balanced": balanced,
-                  "srgb": to_srgb(balanced, x, y), "default": display(balanced, x, y),
+                  "srgb": to_srgb(balanced, x, y), "default": display(rgb, x, y),
                   "manual": manual_edits(manual_srgb(rgb * manual_gains, x, y))}
         if lookup is not None:
             stages["unmapped"] = unmapped(balanced)

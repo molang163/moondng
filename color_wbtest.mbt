@@ -232,6 +232,64 @@ test "two illuminants solve the as-shot neutral in either profile order" {
 }
 
 ///|
+test "display white and RGB do not depend on the relative scale of two color matrices" {
+  let daylight = color_fixture().profile1
+  let tungsten = tungsten_profile()
+  let camera = { ..color_fixture(), profile2: Some(tungsten), }
+  let other = {
+    ..camera,
+    profile1: { ..daylight, color: daylight.color.map(v => v * 2.0), },
+    profile2: Some({ ..tungsten, color: tungsten.color.map(v => v * 0.5), }),
+  }
+  let raw = [0.15, 0.2, 0.17]
+  for k in [None, Some(4500.0)] {
+    let a = camera.transform(false, k, 0.0, display=true)
+    let b = other.transform(false, k, 0.0, display=true)
+    assert_true(a.dual && a.profile2_weight > 0.0 && a.profile2_weight < 1.0)
+    assert_true((a.profile2_weight - b.profile2_weight).abs() < 1.0e-10)
+    check_rgb(a.gains, b.gains)
+    check_rgb(transformed_rgb(a, raw), transformed_rgb(b, raw))
+  }
+  // The linear API still interpolates the supplied coefficients directly.
+  assert_true(color_transform(camera).matrix != color_transform(other).matrix)
+}
+
+///|
+test "display preserves the one percent D50 tolerance at both endpoints" {
+  let first = {
+    ..color_fixture().profile1,
+    color: [1.0, 0.0, 0.0, 0.0, 0.99, 0.0, 0.0, 0.0, 0.7],
+  }
+  let second = {
+    ..tungsten_profile(),
+    color: [0.8, 0.0, 0.0, 0.0, 1.01, 0.0, 0.0, 0.0, 1.0],
+  }
+  let camera = { ..color_fixture(), profile1: first, profile2: Some(second), }
+  let display = camera.transform(false, Some(4500.0), 0.0, display=true)
+  assert_eq(display.matrix, color_transform(camera, temperature=4500.0).matrix)
+}
+
+///|
+test "display interpolates all three color matrices at a common D50 response" {
+  let camera = triple_fixture()
+  let third = {
+    ..camera.profile3.unwrap(),
+    color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5],
+  }
+  let reference = { ..camera, profile3: Some(third), }
+  let scaled = {
+    ..camera,
+    profile3: Some({ ..third, color: third.color.map(v => v * 4.0), }),
+  }
+  let a = reference.transform(false, None, 0.0, display=true)
+  let b = scaled.transform(false, None, 0.0, display=true)
+  assert_true(a.triple && a.profile3_weight > 0.0 && a.profile3_weight < 1.0)
+  check_rgb(a.gains, b.gains)
+  let raw = [0.15, 0.2, 0.17]
+  check_rgb(transformed_rgb(a, raw), transformed_rgb(b, raw))
+}
+
+///|
 test "manual white, xy and sensor neutral agree at the inverse-temperature midpoint" {
   let camera = color_fixture()
   let warm = {

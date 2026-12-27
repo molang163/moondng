@@ -42,6 +42,41 @@ test "reduce neutral highlights before averaging without clipping the edit sourc
 }
 
 ///|
+test "linear previews switch to the same display white after dual-light interpolation" {
+  let src = decode(
+    linear_fixture(extra={
+      50714: (3, [0, 0, 0, 0, 0, 0]),
+      50717: (3, [100, 100, 100]),
+    }),
+  )
+  let lamp = tungsten_profile()
+  let camera = {
+    ..color_fixture(),
+    profile2: Some({ ..lamp, color: lamp.color.map(v => v * 4.0), }),
+  }
+  // Mix clipped highlights with shadows before and after resizing.
+  for y in 0..<2 {
+    for c in 0..<3 {
+      src.samples[y * 9 + 3 + c] = 100
+      src.samples[y * 9 + 6 + c] = 10
+    }
+  }
+  for scale in [1.0, 0.5] {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, camera, default_scale: [scale, scale], },
+    }
+    let linear = raw.develop(tone=Linear, temperature=4500.0, preview_edge=1)
+    let display = raw.develop(temperature=4500.0, preview_edge=1)
+    let adjusted = linear.preview.unwrap().adjust(temperature=4500.0)
+    assert_eq(adjusted, display.preview.unwrap().adjust(temperature=4500.0))
+    if scale == 0.5 {
+      assert_eq(adjusted, display.pixels)
+    }
+  }
+}
+
+///|
 test "a linear four-plane preview clips at the projected display white before mixing" {
   let src = decode(
     container_fixture(root_omit=[50723], omit=[33421, 33422, 50829], extra={
