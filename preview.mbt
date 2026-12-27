@@ -6,6 +6,14 @@
 /// tone mapping. Retains the selected profile and its correction data, but
 /// neither the source DNG nor the full-size camera and output planes.
 /// Width and height reflect the orientation of the original render.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let preview = raw.develop(preview_edge=2).preview.unwrap()
+///   assert_eq((preview.width, preview.height), (2, 2))
+/// }
+/// ```
 pub struct EditPreview {
   width : Int32
   height : Int32
@@ -111,6 +119,18 @@ fn EditPreview::add(
 /// SRGB recomputes the embedded map for each white balance unless hue_sat=false.
 /// White-balance changes rescale reconstructed channels, which approximates
 /// a fresh demosaic. Use RawImage::develop for final display and export.
+/// Exposure is in stops (−16 to +16), brightness ranges from −1 to 1,
+/// and saturation ranges from 0 to 2. Raises InvalidOption for incompatible
+/// settings, Invalid for bad profile data or Unsupported for missing calibration.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let preview = raw.develop(preview_edge=2).preview.unwrap()
+///   let bytes = preview.adjust(exposure=1.0)
+///   assert_eq(bytes.length(), preview.width * preview.height * 3)
+/// }
+/// ```
 pub fn EditPreview::adjust(
   self : EditPreview,
   exposure~ : Double = 0.0,
@@ -210,10 +230,20 @@ pub fn EditPreview::adjust(
 }
 
 ///|
-/// Estimate temperature and tint from a neutral patch at a full-resolution
-/// display coordinate. Average nearby linear camera samples before any color
-/// matrix, exposure or display curve. The estimate is for this camera profile,
-/// not a measurement of the light source. Choose an evenly lit mid-gray patch.
+/// Estimate temperature in kelvins and tint from an evenly lit mid-gray
+/// patch at a full-resolution display coordinate. The estimate uses nearby
+/// linear camera samples before color conversion, exposure or tone mapping
+/// and depends on the camera profile. Raises InvalidOption without a white
+/// balance profile or for an out-of-bounds, dark, clipped or out-of-range patch.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let preview = raw.develop(preview_edge=2).preview.unwrap()
+///   let white = preview.sample_white(2, 2)
+///   assert_true(white.temperature > 0.0)
+/// }
+/// ```
 pub fn EditPreview::sample_white(
   self : EditPreview,
   x : Int32,

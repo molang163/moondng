@@ -86,3 +86,17 @@ test "malformed record sizes, duplicate keys, bad floats and out-of-order sample
     assert_true(m.compatibility.issues.any(i => i.field == "ImageSequenceInfo"))
   }
 }
+
+///|
+test "the last frame of a one-based image sequence can equal its count" {
+  let last = b"12345678\x00Burst\x00\x00\x00\x00\x00\x04\x00\x00\x00\x04\x01"
+  let m = inspect_dng(
+    container_fixture(root_extra={
+      52548: (7, last.to_array().map(v => v.to_int())),
+    }),
+  )
+  let seq = m.sequence.unwrap()
+  assert_eq(seq.index, 4U)
+  assert_eq(seq.count, 4U)
+  assert_eq(seq.is_final, Some(true))
+}

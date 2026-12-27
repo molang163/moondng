@@ -254,7 +254,6 @@ fn decode_simple_table(
   decoder : @coding.Decoder,
   dist_multiplier : Int32,
   predictor_state : PredictorState,
-  wp_header : WpHeader,
   grid : @grid.SubGrid[Int32],
   table : SimpleMaTable,
 ) -> Unit raise @bitstream.JxlError {
@@ -272,7 +271,7 @@ fn decode_simple_table(
     )
   }
   decode_simple_table_slow(
-    bs, decoder, dist_multiplier, predictor_state, wp_header, grid, table,
+    bs, decoder, dist_multiplier, predictor_state, grid, table,
   )
 }
 
@@ -372,14 +371,9 @@ fn decode_simple_table_slow(
   decoder : @coding.Decoder,
   dist_multiplier : Int32,
   predictor_state : PredictorState,
-  wp_header : WpHeader,
   grid : @grid.SubGrid[Int32],
   table : SimpleMaTable,
 ) -> Unit raise @bitstream.JxlError {
-  let need_wp_header = table.decision_prop == 15 ||
-    table.predictor == SelfCorrecting
-  let wp_header = if need_wp_header { Some(wp_header) } else { None }
-  predictor_state.reset(grid.width, [], wp_header)
   let height = grid.height
   let width = grid.width
   let buf = grid.buf

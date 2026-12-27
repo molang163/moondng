@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Image roles from NewSubFileType (DNG 1.7.1, p. 20). A Preview can
-/// itself be camera data. Only explicit selection exposes an Alternative.
+/// The image purpose recorded in NewSubFileType (DNG 1.7.1, p. 20).
+/// A `Preview` can contain camera samples. An `Alternative` must be selected
+/// by index.
+///
+/// ```mbt check
+/// test {
+///   let images = @moondng.inspect_dng(example_dng()).auxiliary
+///   assert_true(images[0].role is @moondng.Preview)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum ImageRole {
   Preview
@@ -17,6 +25,14 @@ pub(all) enum ImageRole {
 }
 
 ///|
+/// Encode an image role as a lowercase JSON string with underscores.
+///
+/// ```mbt check
+/// test {
+///   let role = @moondng.ImageRole::ReducedDepth
+///   assert_eq(ToJson::to_json(role), Json::string("reduced_depth"))
+/// }
+/// ```
 pub impl ToJson for ImageRole with fn to_json(self) {
   let name = match self {
     Preview => "preview"
@@ -47,8 +63,16 @@ fn image_role(value : Int32) -> ImageRole? {
 }
 
 ///|
-/// Preview provenance (DNG pp. 53–55, 66–67). color_space describes a
-/// rendered image, never the camera samples of a reduced RAW.
+/// Preview application, settings and gain (DNG pp. 53–55, 66–67).
+/// `color_space` applies only to rendered pixels, even when a reduced RAW
+/// carries the same tag.
+///
+/// ```mbt check
+/// test {
+///   let info = @moondng.inspect_dng(example_dng()).auxiliary[0]
+///   assert_eq(info.preview.map(p => p.color_space), Some(2)) // sRGB
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct PreviewInfo {
   application : String
@@ -110,10 +134,19 @@ fn Ifd::preview_info(
 }
 
 ///|
-/// index is stable across byte-buffer and random-access reads. Dimensions
-/// are stored dimensions (before orientation). mask_sub_area contains
-/// [top, left, full width, full height] in mask space, never a pixel buffer.
-/// JPEG XL encoder hints come from this IFD only, without reading the stream.
+/// Stored dimensions in pixels before orientation and a zero-based image
+/// index shared by buffer and range reads. `mask_sub_area` gives [top, left,
+/// full width, full height] in mask space. JPEG XL hints come from this
+/// directory alone, without reading the codestream.
+///
+/// ```mbt check
+/// test {
+///   let file = example_dng()
+///   let info = @moondng.inspect_dng(file).auxiliary[0]
+///   let layer = @moondng.decode_auxiliary(file, index=info.index)
+///   assert_eq(layer.info.ifd_offset, info.ifd_offset)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct AuxiliaryInfo {
   index : Int32
@@ -139,14 +172,30 @@ pub struct AuxiliaryInfo {
 }
 
 ///|
-/// A reduced CFA/LinearRaw image and an enhanced image are in camera space.
+/// Return true for CFA or LinearRaw samples in camera space, including
+/// reduced RAW previews and enhanced images.
+///
+/// ```mbt check
+/// test {
+///   let preview = @moondng.inspect_dng(example_dng()).auxiliary[0]
+///   assert_false(preview.is_raw())
+/// }
+/// ```
 pub fn AuxiliaryInfo::is_raw(self : AuxiliaryInfo) -> Bool {
   self.photometric is (32803 | 34892)
 }
 
 ///|
-/// Prefer the largest primary rendered preview, then a reduced RAW.
-/// Never silently select an alternate rendering or an enhanced image.
+/// Return the index of the largest primary rendered preview, falling back
+/// to the largest primary reduced RAW. Return `None` if neither exists,
+/// even if the file contains alternatives or enhanced images.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.preferred_preview(), Some(0))
+/// }
+/// ```
 pub fn Metadata::preferred_preview(self : Metadata) -> Int32? {
   let mut best : AuxiliaryInfo? = None
   for info in self.auxiliary {
@@ -202,6 +251,48 @@ fn Ifd::first_component(
 }
 
 ///|
+// Check uncompressed strips without decoding pixels. Each row ends on
+// a byte boundary and the final strip of each plane can have fewer rows.
+fn Ifd::check_auxiliary_strips(
+  self : Ifd,
+  image : AuxiliaryInfo,
+) -> Unit raise DngError {
+  let (w, h, bits, samples) = (
+    image.width,
+    image.height,
+    image.bits,
+    image.samples_per_pixel,
+  )
+  guard w > 0 &&
+    h > 0 &&
+    w <= 100_000 &&
+    h <= 100_000 &&
+    bits > 0 &&
+    bits <= 32 &&
+    samples > 0 &&
+    samples <= 16 else {
+    return
+  }
+  let rows = self.numbers(278, 1, [3, 4], default=[h.to_double()])[0]
+    .min(h.to_double())
+    .to_int()
+  guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
+  let planes = if self.scalar(284, default=1) == 2 { samples } else { 1 }
+  let row = (w * bits * (samples / planes) + 7) / 8
+  let strips = 1 + (h - 1) / rows
+  let counts = self.addresses(279, 1_000_000)
+  guard counts.length() == planes * strips else {
+    raise Invalid("wrong strip count")
+  }
+  for i, count in counts {
+    let height = rows.min(h - i % strips * rows)
+    guard count >= row.to_uint64() * height.to_uint64() else {
+      raise Invalid("short uncompressed strip \{i}")
+    }
+  }
+}
+
+///|
 fn auxiliary_info(
   dirs : Array[Ifd],
   orientation : Int32,
@@ -210,15 +301,68 @@ fn auxiliary_info(
   let items = []
   let issues = versions.map(v => v.issues).unwrap_or([])
   for dir in dirs {
-    let code = dir.scalar(254, default=0)
+    let code = dir.subfile_type()
+    if code < 0 {
+      issues.push({
+        field: "NewSubfileType",
+        message: "invalid role at offset \{dir.position}, ignoring image",
+      })
+      continue
+    }
     guard image_role(code) is Some(role) else { continue }
-    let width = dir.scalar(256, default=0)
-    let height = dir.scalar(257, default=0)
-    let photo = dir.scalar(262, default=0)
-    let compression = dir.scalar(259, default=1)
+    let label = "image \{items.length()}"
+    if dir.auxiliary_issue is Some(message) {
+      issues.push({ field: label, message, })
+    }
+    // Keep the directory index, but make malformed images unselectable.
+    let (width, height, photo, compression, samples, bits, format) = annotation(
+      issues,
+      label,
+      (0, 0, 0, 0, 0, 0, 0),
+      () => {
+        for (offset, count) in [(273, 279), (324, 325)] {
+          if dir.entries.contains(offset) || dir.entries.contains(count) {
+            for tag in [256, 257, 258, 262, offset, count] {
+              guard dir.entries.contains(tag) else {
+                raise Invalid("missing tag \{tag}")
+              }
+            }
+          }
+        }
+        (
+          dir.scalar(256, default=0),
+          dir.scalar(257, default=0),
+          dir.scalar(262, default=0),
+          dir.scalar(259, default=1),
+          dir.scalar(277, default=1),
+          dir.first_component(258, 0),
+          dir.first_component(339, 1),
+        )
+      },
+    )
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
     )
+    // A secondary IFD can override the main orientation. Leave invalid
+    // overrides unselectable, without affecting the main image.
+    let rotation = annotation(issues, "Orientation", 0, () => {
+      let value = dir.scalar(274, default=orientation)
+      guard value >= 1 && value <= 9 else {
+        raise Invalid("invalid Orientation in \{label}")
+      }
+      if value == 9 {
+        // IFD 0 is already checked as the source of the main orientation.
+        if versions is Some(check) && dir.position != check.root_position {
+          issues.push({
+            field: "Orientation",
+            message: "unknown value 9 in \{label}, assuming 1",
+          })
+        }
+        1
+      } else {
+        value
+      }
+    })
     let image = AuxiliaryInfo::{
       index: items.length(),
       role,
@@ -226,17 +370,19 @@ fn auxiliary_info(
       ifd_offset: dir.position,
       width,
       height,
-      samples_per_pixel: dir.scalar(277, default=1),
-      bits: dir.first_component(258, 0),
-      sample_format: dir.first_component(339, 1),
+      samples_per_pixel: samples,
+      bits,
+      sample_format: format,
       compression,
       jxl_distance,
       jxl_effort,
       jxl_decode_speed,
       photometric: photo,
-      orientation: dir.display_orientation(orientation),
+      orientation: rotation,
       preview: if role is (Preview | Alternative) {
-        Some(dir.preview_info(photo, issues))
+        annotation(issues, label, None, () => {
+          Some(dir.preview_info(photo, issues))
+        })
       } else {
         None
       },
@@ -266,13 +412,20 @@ fn auxiliary_info(
         ""
       },
       mask_sub_area: if role == Semantic {
-        dir.mask_area(width, height)
+        annotation(issues, "MaskSubArea", [], () => dir.mask_area(width, height))
       } else {
         []
       },
     }
+    if compression == 1 &&
+      photo != 6 &&
+      dir.auxiliary_issue is None &&
+      dir.entries.contains(273) &&
+      dir.entries.contains(279) {
+      annotation(issues, label, (), () => dir.check_auxiliary_strips(image))
+    }
     if versions is Some(check) {
-      check.image(dir, image)
+      check.image(image)
     }
     items.push(image)
   }
@@ -280,8 +433,17 @@ fn auxiliary_info(
 }
 
 ///|
-/// DNG depth calibration (pp. 68–70). 0/0 is unknown. Only DepthFar
-/// can distinguish infinity (1/0) from an unknown endpoint.
+/// Depth calibration for linear or inverse maps (DNG pp. 68–70).
+/// An endpoint of 0/0 means unknown, while 1/0 in DepthFar sets
+/// `far_infinite` and leaves `far` empty.
+///
+/// ```mbt check
+/// test {
+///   let depth = @moondng.inspect_dng(example_dng()).depth
+///   let infinite = depth.map(d => d.far_infinite).unwrap_or(false)
+///   assert_false(infinite)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct DepthInfo {
   format : Int32
@@ -293,8 +455,17 @@ pub struct DepthInfo {
 }
 
 ///|
-/// Convert a normalized code in [0,1] to distance in the recorded units.
-/// None means unknown. An infinite endpoint gives positive infinity at 1.
+/// Convert a normalized depth code in [0, 1] to distance in the recorded
+/// units. Out-of-range codes and unknown distances return `None`, while an
+/// infinite far endpoint gives positive infinity at 1.
+///
+/// ```mbt check
+/// test {
+///   let depth = @moondng.inspect_dng(example_dng()).depth
+///   let distance = depth.bind(d => d.distance(128.0 / 255.0))
+///   assert_eq(distance, None)
+/// }
+/// ```
 pub fn DepthInfo::distance(self : DepthInfo, t : Double) -> Double? {
   guard t >= 0.0 && t <= 1.0 else { return None }
   if t == 0.0 {
@@ -368,7 +539,17 @@ fn Ifd::depth_info(
 }
 
 ///|
-/// Original dimensions recorded by a DNG proxy. All pairs are [width, height].
+/// Original image sizes recorded by a DNG proxy as [width, height] in pixels.
+/// Missing dimensions use the available original size or the proxy's crop
+/// and scale.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let crop = meta.proxy.map(p => p.default_crop_size)
+///   assert_eq(crop.unwrap_or(meta.default_crop_size), [4.0, 4.0])
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct ProxyInfo {
   default_final_size : Array[Double]

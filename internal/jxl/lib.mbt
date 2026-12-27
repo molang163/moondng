@@ -921,6 +921,12 @@ struct Render {
 }
 
 ///|
+/// Whether the renderer already converted color channels, e.g. for blending.
+pub fn Render::color_transform_done(self : Render) -> Bool {
+  self.image.ct_done()
+}
+
+///|
 /// Returns the keyframe index.
 pub fn Render::keyframe_index(self : Render) -> Int32 {
   self.keyframe_index

@@ -642,3 +642,24 @@ test "a spline keeps the points used to compute its slopes" {
   points[1] = { x: 1.0, y: 0.0, }
   assert_eq(spline.at(0.5), 0.5)
 }
+
+///|
+test "histogram separates green codes from rounded sRGB luma" {
+  let raster = Raster::{ width: 1, height: 1, margin: 0, data: [0, 0.8, 0], }
+  let bins = raster.histogram()
+  assert_eq(bins[256 + 204], 1)
+  assert_eq(bins[768 + 146], 1)
+}
+
+///|
+test "clipping begins where the brightest channel rounds to 255" {
+  let raster = Raster::{
+    width: 2,
+    height: 1,
+    margin: 0,
+    data: [0, 254.49F / 255.0F, 0, 0, 254.5F / 255.0F, 0],
+  }
+  assert_eq(raster.bytes(), b"\x00\xfe\x00\x00\xff\x00")
+  raster.show_clipping()
+  assert_eq(raster.bytes(), b"\x00\xfe\x00\xf2\x29\x1f")
+}

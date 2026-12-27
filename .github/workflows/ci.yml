@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -150,6 +154,7 @@ jobs:
         run: |
           out=$(mktemp -d)
           python3 tools/verify_progressive.py --cli "$CLI"
+          python3 tools/verify_compression.py
           python3 tools/verify_dct_modes.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           python3 tools/verify_hierarchical.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           node tools/verify_backends.mjs "$out"/*.dng

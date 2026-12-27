@@ -131,3 +131,22 @@ async test "random access retains small IFD positions and compact LONG or SHORT 
     assert_eq(raw.to_le_bytes(), decode(data).to_le_bytes())
   }
 }
+
+///|
+async test "a missing BigTIFF preview raises the same warning at either entry point" {
+  for be in [true, false] {
+    let original = big_tiff_fixture(be~)
+    let data = original.to_array()
+    store_tiff_uint(data, 56, 500, 8, !be)
+    let bytes = Bytes::from_array(data)
+    let read = decode_at(500L, (pos, n) => {
+      let i = pos.to_int()
+      bytes[i:i + n].to_owned()
+    })
+    let expected = decode(original).to_le_bytes()
+    for raw in [read, decode(bytes)] {
+      assert_eq(raw.to_le_bytes(), expected)
+      assert_true(raw.meta.compatibility.issues.any(i => i.field == "image 0"))
+    }
+  }
+}

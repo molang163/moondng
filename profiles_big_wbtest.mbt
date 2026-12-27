@@ -302,6 +302,12 @@ async test "keep later profiles and their masks after skipping invalid entries" 
       "Embedded", "Embedded",
     ])
     assert_eq(unnamed.meta.selected_profile, 0)
+    for name in ["ProfileName", "profile-1.ProfileName"] {
+      assert_eq(
+        unnamed.meta.compatibility.issues.filter(i => i.field == name).length(),
+        1,
+      )
+    }
   }
 }
 

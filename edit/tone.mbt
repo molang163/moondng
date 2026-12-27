@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Brightness and haze of the regions of a photograph, measured once on a
-/// small copy. A guided filter (He, Sun and Tang 2013) stores two smooth
-/// coefficients per map pixel. Applied to the luminance of any detail size,
-/// they give the brightness of the surrounding region without crossing its
-/// edges. Preview, enlarged detail and export therefore agree.
+/// Regional brightness and haze maps shared by previews, zoomed views and
+/// exports. A guided filter (He, Sun and Tang 2013) uses coefficients from a
+/// small copy to estimate local brightness at any resolution while preserving
+/// edges.
+///
+/// ```mbt check
+/// test {
+///   let overview = @edit.Scene::new(8, 4, FixedArray::make(96, 0.5F), step=160.0)
+///   let maps = @edit.Analysis::new(overview, @edit.Photo::new(1280, 640))
+///   assert_eq(maps.scale_x, 0.5)
+/// }
+/// ```
 pub struct Analysis {
   width : Int32
   height : Int32
@@ -37,7 +44,17 @@ const LOG_FLOOR : Float = 0.0009765625F
 const TEXTURE_VARIANCE : Float = 0.3F
 
 ///|
-/// Measure a scene that covers the whole photograph.
+/// Measure brightness and haze from a scene covering the whole photograph. The
+/// scene may be a reduced overview with its `step` set to match the
+/// photograph.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(4, 2, FixedArray::make(24, 0.5F), step=2.0)
+///   let maps = @edit.Analysis::new(scene, @edit.Photo::new(8, 4))
+///   assert_eq((maps.width, maps.height), (8, 4))
+/// }
+/// ```
 pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
   let analysis = Analysis::deferred(scene, photo)
   ignore(analysis.regions.force())
@@ -263,9 +280,18 @@ fn window_min(
 }
 
 ///|
-/// Transform `count` interleaved pixels in place. The remaining arguments
-/// are the photograph position of the first pixel center and the step to the
-/// next one, for corrections that vary across the picture.
+/// A callback that transforms `count` interleaved RGB pixels in place. The
+/// final four arguments give the first pixel center `(x, y)` and the step
+/// `(dx, dy)` to the next center in photograph pixels.
+///
+/// ```mbt check
+/// test {
+///   let display : @edit.Rows = @edit.natural
+///   let row : FixedArray[Float] = [0.25, 0.25, 0.25]
+///   display(row, 1, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row[0] > 0.25F)
+/// }
+/// ```
 pub type Rows = (FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
 
 ///|

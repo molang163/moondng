@@ -7,6 +7,14 @@
 /// triple before color rendering. The last block can be smaller than step.
 /// Recovered highlights may exceed 1. Pass recovery_row to to_linear
 /// when developing such a tile.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let tile = raw.scene(width=2, height=1)
+///   assert_eq(tile.data.length(), tile.width * tile.height * 3)
+/// }
+/// ```
 pub struct SceneTile {
   width : Int32
   height : Int32
@@ -22,6 +30,17 @@ pub struct SceneTile {
 /// resampling, a recovered highlight mixed with shadows can fall below
 /// white in all three channels. Pass this view alongside the RGB row
 /// to SceneColor::to_linear. It is empty when no recovery was needed.
+/// The zero-based row index must be less than the tile height or the call aborts.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let tile = raw.scene(height=1, highlights=true)
+///   let recovery = tile.recovery_row(0)
+///   let color = raw.scene_color()
+///   color.to_linear(tile.data, tile.width, 0.5, 0.5, 1.0, 0.0, recovery~)
+/// }
+/// ```
 pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] {
   guard y >= 0 && y < self.height else { abort("row outside scene tile") }
   if self.recovery.is_empty() {
@@ -34,6 +53,14 @@ pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] 
 ///|
 /// Size of the default crop after scaling and orientation. Use the same
 /// lens setting as scene and scene_color. This does not read pixels.
+/// Returns (0, 0) if the display geometry is invalid.
+///
+/// ```mbt check
+/// test {
+///   let header = @moondng.decode_header(example_dng())
+///   assert_eq(header.scene_size(), (4, 4))
+/// }
+/// ```
 pub fn RawImage::scene_size(
   self : RawImage,
   lens~ : Bool = true,
@@ -124,16 +151,30 @@ fn RenderGeometry::mosaic_region(
 ///|
 /// Reconstruct a tile, with dimensions and offset in full-size display
 /// pixels. Omit width or height to extend to the corresponding image edge.
+/// Raises InvalidOption for missing pixels, invalid bounds, a nonpositive
+/// step or incompatible options, Invalid for malformed image data, and
+/// Unsupported for unavailable calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let top = raw.scene(height=2)
+///   let bottom = raw.scene(y=2, height=2, reuse=top.data)
+///   assert_true(physical_equal(bottom.data, top.data))
+/// }
+/// ```
+///
 /// At step 1, demosaicing can use measured neighbors outside the requested
 /// area. Larger steps reduce the image for interactive previews. When the
 /// crop aligns with a Bayer grid and the corrections are pointwise, each
 /// block averages the measured sites of each color directly, independent
 /// of the demosaicer. The final partial block can borrow missing colors
 /// from adjacent sites. Other geometries reduce the reconstructed scene.
-/// Apply scene_color().to_linear before making linear-light edits.
-/// At step 1, reuse can supply storage for the returned tile. It must have
-/// exactly width × height × 3 elements and must not be the source samples.
-/// Other buffers are ignored. Once reused, the previous tile's data changes.
+/// Apply `scene_color().to_linear` before making linear-light edits.
+///
+/// At step 1, `reuse` lets the tile overwrite a buffer of exactly
+/// width × height × 3 floats. The call allocates a new buffer if the step
+/// is larger, the length differs or the buffer holds the source samples.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
@@ -250,7 +291,8 @@ pub fn RawImage::scene(
     [],
     window=area,
   )
-  if step == 1 && scale is None && frame.direct_rgb(output) {
+  let direct = scale is None && frame.direct_rgb(output)
+  if step == 1 && direct {
     for j in 0..<area.height {
       frame.prepare(start_y + j)
       frame.camera_row(
@@ -270,6 +312,14 @@ pub fn RawImage::scene(
   } else {
     []
   }
+  // A corrected overview still needs every full-resolution camera pixel.
+  // Reuse the row conversion and round to Float before summing, as below.
+  let pixels = if direct { FixedArray::make(area.width * 3, 0.0F) } else { [] }
+  let bins = if direct {
+    bin_spans(0, area.width, step, layout.step_x < 0)
+  } else {
+    []
+  }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
@@ -278,6 +328,26 @@ pub fn RawImage::scene(
       frame.prepare(start_y + j)
     }
     let row = layout.origin + j * layout.step_y
+    if direct {
+      frame.camera_row(pixels, 0, 1, start_x, start_y + j, area.width, output)
+      let v = (if layout.step_y < 0 { area.height - 1 - j } else { j }) / step
+      for u, xs in bins {
+        let k = 3 *
+          (if orientation >= 5 { u * across + v } else { v * across + u })
+        let mut r = data[k]
+        let mut g = data[k + 1]
+        let mut b = data[k + 2]
+        for x in xs.start..<xs.end {
+          r += pixels[3 * x]
+          g += pixels[3 * x + 1]
+          b += pixels[3 * x + 2]
+        }
+        data[k] = r
+        data[k + 1] = g
+        data[k + 2] = b
+      }
+      continue
+    }
     for i in 0..<area.width {
       let excess = if scale is Some(s) {
         let base = i * s.channels

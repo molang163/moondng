@@ -2,9 +2,18 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Bilinear estimates missing channels from adjacent sites. Malvar applies
-/// 5x5 gradient corrections. AHD selects directions by local homogeneity
-/// in green and color differences. All three preserve the measured site.
+/// Choose a Bayer interpolation method. Bilinear averages nearby sites,
+/// Malvar applies 5×5 gradient corrections, and AHD selects directions by
+/// local homogeneity in green and color differences. All three preserve
+/// the measured channel.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop(algorithm=@moondng.Malvar, stage=@moondng.Demosaic)
+///   assert_eq(image.width, 4)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum Demosaicer {
   Bilinear
@@ -15,7 +24,7 @@ pub(all) enum Demosaicer {
 ///|
 priv enum Reconstruction {
   Gray(Mosaic)
-  Average(Mosaic)
+  Average(Mosaic, BayerBand?)
   Filter(Mosaic)
   Adaptive(Ahd)
   FullColor(LinearSource)
@@ -33,7 +42,7 @@ fn Reconstruction::new(
     return Gray(plane)
   }
   match algorithm {
-    Bilinear => Average(plane)
+    Bilinear => Average(plane, None)
     Malvar => Filter(plane)
     AHD => Adaptive(Ahd::new(plane))
   }
@@ -43,6 +52,18 @@ fn Reconstruction::new(
 fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
   if self is Adaptive(a) {
     a.prepare(y)
+  } else if self is Average(plane, Some(band)) {
+    band.prepare(plane, y)
+  }
+}
+
+///|
+#inline
+fn Reconstruction::local_y(self : Reconstruction, y : Int32) -> Int32 {
+  if self is Average(_, Some(band)) {
+    y - band.top
+  } else {
+    y
   }
 }
 
@@ -53,7 +74,7 @@ fn Reconstruction::pixel(self : Reconstruction, x : Int32, y : Int32) -> RGB {
       let v = p.values[y * p.width + x]
       RGB(v, v, v)
     }
-    Average(p) => p.interpolate(x, y)
+    Average(p, _) => p.interpolate(x, self.local_y(y))
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
@@ -71,6 +92,14 @@ fn Reconstruction::pixel(self : Reconstruction, x : Int32, y : Int32) -> RGB {
 /// Two-plane diagnostics use R and G for the two camera planes and zero B.
 /// A CFA Sensor view always shows the measured value in gray.
 /// Only SRGB applies the camera matrix, profile tables and BaselineExposure.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let gray = raw.develop(stage=@moondng.Sensor, tone=@moondng.Linear)
+///   assert_true(gray.pixels.has_prefix(b"\x80\x80\x80"))
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum Stage {
   Sensor
@@ -83,6 +112,14 @@ pub(all) enum Stage {
 /// Natural lifts shadows and rolls bright colors towards white.
 /// Clip skips this additional curve. Linear keeps baseline exposure linear
 /// and omits the sRGB transfer and automatic display look.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop(tone=@moondng.Linear, bits=16)
+///   assert_eq(image.tone, @moondng.Linear)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum Tone {
   Natural
@@ -91,8 +128,17 @@ pub(all) enum Tone {
 }
 
 ///|
-/// Background for a selected transparency or semantic mask. Transparent
-/// preserves unassociated RGB and a separate alpha plane for PNG export.
+/// Choose how to render a transparency or semantic mask. Transparent
+/// keeps unassociated RGB and separate alpha for PNG, while Black and
+/// White flatten the image and require a mask.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let result = Ok(raw.develop(background=@moondng.White)) catch { e => Err(e) }
+///   assert_true(result is Err(@moondng.InvalidOption(_)))
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum MaskBackground {
   Transparent
@@ -104,6 +150,14 @@ pub(all) enum MaskBackground {
 /// Interleaved RGB in display order. Alpha, if present, uses the same bit depth.
 /// PPM carries only the color planes. For 16-bit output the high byte comes
 /// first, matching the PNG and PPM file formats.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop(bits=16)
+///   assert_eq(image.pixels.length(), image.width * image.height * 6)
+/// }
+/// ```
 pub struct Image {
   width : Int32
   height : Int32
@@ -159,16 +213,32 @@ let srgb_bins : FixedArray[Int32] = {
 }
 
 ///|
+#inline
+fn srgb8(x : Double) -> Int32 {
+  if x <= 0.0 {
+    return 0
+  }
+  if x >= 1.0 {
+    return 255
+  }
+  let code = srgb_bins[(x * 4096.0).to_int()]
+  if x >= srgb_thresholds[code] {
+    code + 1
+  } else {
+    code
+  }
+}
+
+///|
 fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
+  if !linear && max_code == 255 {
+    return srgb8(x)
+  }
   if x <= 0.0 {
     return 0
   }
   if x >= 1.0 {
     return max_code
-  }
-  if !linear && max_code == 255 {
-    let code = srgb_bins[(x * 4096.0).to_int()]
-    return if x >= srgb_thresholds[code] { code + 1 } else { code }
   }
   let value = if linear { x } else { srgb_transfer(x) }
   (value * max_code.to_double() + 0.5).to_int()
@@ -177,6 +247,14 @@ fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
 ///|
 /// RGB8 for a display that expects the sRGB transfer curve. Preserve the
 /// selected stage's channels and leave the original export codes untouched.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop(tone=@moondng.Linear, bits=16)
+///   assert_eq(image.preview_rgb8().length(), image.width * image.height * 3)
+/// }
+/// ```
 pub fn Image::preview_rgb8(self : Image) -> Bytes {
   if self.bits == 8 {
     if self.tone != Linear {
@@ -579,11 +657,15 @@ fn RawImage::render_source(
         )
       }
     }
+  } else if stage != Sensor &&
+    algorithm == Bilinear &&
+    !recover &&
+    self.bilinear_band(plan, gains, opacity, region) is Some(rows) {
+    (rows, None)
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
-      let shot = if as_shot ||
-        (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+      let shot = if as_shot {
         gains
       } else {
         color_transform(meta.camera).gains
@@ -761,28 +843,39 @@ fn RenderSource::read(
 }
 
 ///|
-/// Render a cropped, oriented RGB image. Exposure is measured in stops
-/// relative to the camera baseline. Brightness (-1..1) adjusts midtones.
-/// Saturation ranges from 0 (gray) through 1 (unchanged) to 2.
-/// Use tone=Linear and bits=16 to inspect
-/// the linear intermediate stages without an sRGB transfer curve.
-/// Balanced and SRGB use color_transform with the supplied temperature,
-/// tint and profile selection. Omit temperature for as-shot white balance.
-/// Setting lens=false bypasses optional lens opcodes only.
-/// SRGB applies embedded HueSatMaps before exposure unless hue_sat=false.
-/// SRGB display output applies an embedded SDR look table or tone curve by
-/// default, including accompanying RGB tables. Use look=false to bypass
-/// the look, or look=true to opt into RGB tables alone or a linear look.
-/// An explicit ICC transform replaces DNG white balance, matrix, gain and look.
-/// Set profile_gain=false to omit the spatial ProfileGainTableMap in SRGB.
-/// Set highlights=true to estimate clipped green sites in near-neutral
-/// highlights before demosaicing. Only the SRGB stage uses this estimate.
-/// Set preview_edge to 1..2048 to retain an editable, downsampled view.
-/// The default of zero requires no preview storage.
-/// DefaultScale corrects the pixel aspect ratio. Set best_quality=true
-/// to also apply the suggested BestQualityScale before orientation.
-/// Select a zero-based sample for a CFA with more than one reading per site.
-/// Pass a TIFF orientation (1–8) to override an incorrect camera tag.
+/// Render cropped, oriented RGB at 8 or 16 bits per channel. Exposure ranges
+/// from −16 to +16 stops relative to the camera baseline. Brightness (−1 to 1)
+/// adjusts midtones. Saturation ranges from 0 (gray) through 1 (unchanged)
+/// to 2. Use tone=Linear and bits=16 to inspect intermediate stages without
+/// the sRGB transfer curve.
+///
+/// Balanced and SRGB use color_transform for white balance. Omit temperature
+/// for as-shot white. SRGB applies HueSatMaps before exposure and spatial
+/// ProfileGainTableMap corrections unless hue_sat=false or profile_gain=false,
+/// respectively. An embedded SDR look table or tone curve also enables
+/// accompanying RGB tables for display. Set look=false to bypass the look
+/// or look=true for standalone RGB tables or a linear look. Explicit ICC
+/// rendering replaces DNG white balance, matrix, gain and look.
+///
+/// Set lens=false to skip optional lens opcodes. DefaultScale corrects pixel
+/// aspect ratio and best_quality=true adds BestQualityScale before orientation.
+/// Override TIFF orientation with 1–8 or select a zero-based sample for a CFA
+/// with multiple readings per site. In SRGB, highlights=true estimates clipped
+/// green sites in near-neutral highlights before Bayer demosaicing.
+///
+/// Set preview_edge to 1–2048 pixels for an editable preview. The default
+/// zero skips preview storage and is required for transparency or semantic
+/// masks. Raises InvalidOption for missing pixels or incompatible settings,
+/// Invalid for malformed image or profile data, and Unsupported for missing
+/// calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop(exposure=0.5, saturation=0.0)
+///   assert_eq(image.pixels[0], image.pixels[1])
+/// }
+/// ```
 pub fn RawImage::develop(
   self : RawImage,
   exposure~ : Double = 0.0,
@@ -853,6 +946,14 @@ pub fn RawImage::develop(
 ///|
 /// Linear RGB as little-endian IEEE 754 binary32, left to right and top to
 /// bottom. Negative components and highlights above display white survive.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop_float()
+///   assert_eq(image.pixels.length(), image.width * image.height * 12)
+/// }
+/// ```
 pub struct FloatImage {
   width : Int32
   height : Int32
@@ -861,8 +962,19 @@ pub struct FloatImage {
 }
 
 ///|
-/// Render without an output transfer curve, display clipping or integer
-/// quantization. Exposure and the optional camera look still take effect.
+/// Render linear RGB without a transfer curve, display clipping or integer
+/// quantization. Exposure (−16 to +16 stops) and the optional camera look
+/// still take effect. Raises InvalidOption for missing pixels or incompatible
+/// options, Invalid for malformed data or output beyond finite Float32 range,
+/// and Unsupported for missing calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let image = raw.develop_float(stage=@moondng.Balanced)
+///   assert_eq(image.stage, @moondng.Balanced)
+/// }
+/// ```
 pub fn RawImage::develop_float(
   self : RawImage,
   exposure~ : Double = 0.0,
@@ -1161,6 +1273,11 @@ fn RawImage::render(
     mask is None &&
     preview is None &&
     frame.direct_rgb(output)
+  let repeat = if direct && bits == 8 {
+    frame.repeated_colors(output, crop.width)
+  } else {
+    None
+  }
   for y in 0..<crop.height {
     if scale is Some(s) {
       s.prepare(frame, y, opacity)
@@ -1168,7 +1285,18 @@ fn RawImage::render(
       frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
-    if direct {
+    let mut count = crop.width
+    if repeat is Some(cache) {
+      count = cache.gather(
+        frame,
+        output,
+        start_x,
+        start_y + y,
+        row,
+        layout.step_x,
+        colors,
+      )
+    } else if direct {
       frame.camera_row(colors, 0, 1, start_x, start_y + y, crop.width, output)
     } else {
       for x in 0..<crop.width {
@@ -1246,13 +1374,28 @@ fn RawImage::render(
     let line : PixelLine = { x: 0.5, y: y.to_double() + 0.5, dx: 1.0, dy: 0.0, }
     output.linear_row(
       colors,
-      crop.width,
+      count,
       profile_geometry,
       line,
       balance,
       recovered[:],
     )
-    output.display_row(colors, crop.width, profile_geometry, line)
+    output.display_row(colors, count, profile_geometry, line)
+    if repeat is Some(cache) {
+      cache.scatter(colors, pixels, row, layout.step_x, linear)
+      continue
+    }
+    // Keep the common transfer loop independent of compositing and the
+    // higher precision encoders. The destination step still handles EXIF.
+    if bits == 8 && !linear && background == Transparent {
+      for x in 0..<crop.width {
+        let i = (row + x * layout.step_x) * 3
+        pixels[i] = srgb8(colors[3 * x]).to_byte()
+        pixels[i + 1] = srgb8(colors[3 * x + 1]).to_byte()
+        pixels[i + 2] = srgb8(colors[3 * x + 2]).to_byte()
+      }
+      continue
+    }
     for x in 0..<crop.width {
       let r = colors[3 * x]
       let g = colors[3 * x + 1]

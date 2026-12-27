@@ -19,6 +19,8 @@ moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp
 
 打开 `_build/fp.png`，能看到红光下的自行车和色卡。仓库自带一张 [CC0 授权的适马 fp 原片](docs/sources.md)。程序读取 1936 × 1090 的 Bayer 主图，按相机建议裁成 1920 × 1080 的 PNG。再次运行请换个输出文件名。
 
+接下来可以[只读拍摄信息、生成缩略图，或自己逐行调色](examples/README.md)。每个示例只需一条命令。
+
 ## 安装库
 
 在自己的 MoonBit 项目根目录安装 [moondng 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0)，再按[完整示例](#库调用示例)读写文件。
@@ -34,7 +36,9 @@ LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0，用了「通透
 
 ## 用原生命令行查看压缩原片
 
-在 moondng 仓库根目录运行。原生版本需要 C 编译器，首次编译可能要一两分钟。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
+在 moondng 仓库根目录运行。原生版本需要 C 编译器。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
+
+**macOS 和 Linux（zsh 或 Bash）**
 
 ```sh
 moon build --release --target native
@@ -48,6 +52,23 @@ photo=~/.cache/moondng/2649.dng
 "$cli" develop "$photo" _build/photo.png --algorithm malvar
 "$cli" develop "$photo" _build/linear.ppm --algorithm ahd --bits 16 --tone linear
 moon run examples/probe --target native --release -- "$photo"
+```
+
+**Windows（PowerShell）**
+
+```powershell
+moon build --release --target native
+$cache = Join-Path $HOME '.cache/moondng'
+python tools/verify_raw.py --fetch-only --sample 2649 --cache $cache
+$cli = './_build/native/release/build/cmd/moondng/moondng.exe'
+$photo = Join-Path $cache '2649.dng'
+& $cli info $photo
+& $cli check $photo
+& $cli extract $photo preview _build/preview.png
+& $cli raw $photo _build/sensor.raw
+& $cli develop $photo _build/photo.png --algorithm malvar
+& $cli develop $photo _build/linear.ppm --algorithm ahd --bits 16 --tone linear
+moon run examples/probe --target native --release -- $photo
 ```
 
 这张 Canon EOS 5D Mark III 原片里有 256 × 143 的未压缩缩略图、1904 × 1064 的 JPEG 预览，以及分成 32 个无损 JPEG 块的 1920 × 1080 主图。`extract … preview` 会选较大的预览。可以直接核对输出大小。原始采样文件应为 4,147,200 字节，按相机建议裁剪的成片为 1904 × 1064。命令行会拒绝覆盖已有文件，重复运行请改输出路径。
@@ -125,7 +146,16 @@ python3 studio/build.py _build/site --gallery
 
 ### 库调用示例
 
-用 `moon new myproject` 创建项目，执行 `cd myproject`，按上文[安装库](#安装库)。用下列内容替换 `cmd/main/moon.pkg`。
+在 `moondng` 的上一级目录创建项目。这样两个项目并排放，下面的命令就能找到样片。Mooncakes 包不带原片。
+
+```sh
+moon new myproject
+cd myproject
+moon update
+moon add molang163/moondng@0.4.0
+```
+
+用下列内容替换 `cmd/main/moon.pkg`。
 
 ```moonbit
 import {
@@ -155,7 +185,7 @@ async fn main {
 }
 ```
 
-把源码仓库和 `myproject` 放在同一个父目录下。在 `myproject` 里运行下面的命令，将适马原片降低半档曝光并输出 16 位 PNG。已有的同名文件会受到保护。
+在 `myproject` 里运行下面的命令，将适马原片降低半档曝光并输出 16 位 PNG。已有同名文件时，请换输出名。也可以把第一个路径换成自己的原片。
 
 ```sh
 moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.png
@@ -166,10 +196,10 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `inspect_dng` 读元数据，校验布局和首个扫描头。`decode` 读取全部采样。处理大型 BigTIFF 时，`inspect_dng_at` 和 `decode_at` 接收 64 位文件大小和异步分段读取函数。
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
 - CFA 数据可以用 `raw.sensor_plane(sample=0)`。`meta.black_at` 以有效区左上角为原点。查询 `meta.color_at` 前先用 `raw.mosaic_site` 转换存储坐标。点被裁掉或发生早期畸变校正时，可能无法一一对应。
-- `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。`develop(preview_edge=900)` 可保留交互预览。
-- 当前开发版可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
+- `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。制作[缩略图](examples/develop/main.mbt)时，调用 `develop(preview_edge=320)`，从 `image.preview` 取出小图，再调用它的 `adjust()`。`image.preview_rgb8()` 返回整张大图。
+- 源码版（Mooncakes 0.4.0 暂无）可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
-需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。如果上层的工作区影响单独编译，可设置环境变量 `MOON_WORK=off`。
+需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。在 `myproject` 里运行 `moon tree`，可以看到用的是哪一份库。想再试发布包，在 `myproject` 里新开终端。zsh 和 Bash 用 `export MOON_WORK=off`，PowerShell 用 `$env:MOON_WORK = "off"`。
 
 ### 用仓库里的原片试跑场景接口
 
@@ -193,7 +223,7 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 ## 如何验证
 
-0.4.0 在 [91 份按 SHA-256 去重的 CC0 文件](docs/cameras.md)中显影出 90 份全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。当前源码还能读取 [Blackmagic #7317、#4439 和 #4440](docs/verification.md#blackmagic-12-位有损-jpeg)。这三张照片在压缩值 7 下用有损 SOF1 存储 12 位 CFA，`check` 会提示这种写法不符合规范。
+0.4.0 在 [91 份按 SHA-256 去重的 CC0 文件](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md)中显影出 90 份全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。当前源码还能读取 [Blackmagic #7317、#4439 和 #4440](docs/verification.md#blackmagic-12-位有损-jpeg)。这三张照片在压缩值 7 下用有损 SOF1 存储 12 位 CFA，`check` 会提示这种写法不符合规范。
 
 | 核对内容 | 实测结果 |
 | --- | --- |

@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Counts of 256 code values for red, green, blue and brightness, 1024
-/// numbers in a row.
+/// Count pixels at each 8-bit code value. The 1,024 counts form four
+/// consecutive groups of 256 for red, green, blue and brightness.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.0, 0.0, 0.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   let bins = raster.histogram()
+///   assert_eq(bins[0], 1)
+///   assert_eq(bins[768], 1)
+/// }
+/// ```
 pub fn Raster::histogram(self : Raster) -> FixedArray[Int32] {
   let bins = FixedArray::make(1024, 0)
   let data = self.data
@@ -24,8 +37,21 @@ pub fn Raster::histogram(self : Raster) -> FixedArray[Int32] {
 }
 
 ///|
-/// Mark pixels without detail: red where a channel is at its upper end and
-/// blue where all are black.
+/// Mark clipped pixels in place using 8-bit thresholds. Red marks any channel
+/// at 255 and blue marks pixels with all three channels at zero.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.0, 0.0, 0.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   raster.show_clipping()
+///   let rgb = raster.bytes()
+///   assert_true(rgb[2] > rgb[0])
+/// }
+/// ```
 pub fn Raster::show_clipping(self : Raster) -> Unit {
   let data = self.data
   for p in 0..<(data.length() / 3) {
@@ -44,9 +70,22 @@ pub fn Raster::show_clipping(self : Raster) -> Unit {
 }
 
 ///|
-/// Suggest exposure, highlights, shadows, whites and blacks for a small view
-/// of the whole photograph. Other edits are kept. Aims at a middle gray median and
-/// opens only as much of the shadows and highlights as the picture has.
+/// Use a small view of the whole photograph to suggest exposure, highlights,
+/// shadows, whites and blacks while preserving other settings. The suggestion
+/// moves the median toward middle gray and adjusts for the available tonal
+/// range.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.01, 0.01, 0.01])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let edits = renderer.suggest({ ..@edit.Edits::new(), vibrance: 20.0, })
+///   assert_true(edits.exposure > 0.0)
+///   assert_eq(edits.vibrance, 20.0)
+/// }
+/// ```
 pub fn Renderer::suggest(self : Renderer, edits : Edits) -> Edits {
   let plain = { ..Edits::new(), geometry: edits.geometry, }
   // show_mask needs the view (including the sharpening margin) that

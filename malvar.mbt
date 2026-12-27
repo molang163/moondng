@@ -2,10 +2,17 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Reconstruct camera RGB in active-area coordinates using the filters of
-/// Malvar, He and Cutler (ICASSP 2004, Fig. 2). Negative lobes are intentional.
-/// Retain them until output quantization. At the two-pixel border use the
-/// available-neighbor bilinear estimator, including for tiny images.
+/// Reconstruct camera RGB in mosaic coordinates using the filters of
+/// Malvar, He and Cutler (ICASSP 2004, Fig. 2). Keep negative values until
+/// quantization. Within two pixels of an edge, use bilinear interpolation
+/// with available neighbors. Returns None outside the mosaic.
+///
+/// ```mbt check
+/// test {
+///   let mosaic = @moondng.decode(example_dng()).linearize()
+///   assert_eq(mosaic.malvar(0, 0), mosaic.bilinear(0, 0))
+/// }
+/// ```
 pub fn Mosaic::malvar(
   self : Mosaic,
   x : Int32,

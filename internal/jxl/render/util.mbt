@@ -366,20 +366,11 @@ pub fn convert_color_for_record(
     }
     fb.convert_modular_color(metadata.bit_depth)
     let xyb = fb.as_color_floats_mut()
-    let transform = @color.ColorTransform::new(
-      @color.ColorEncodingWithProfile::new(
-        @color.EnumColourEncoding::xyb(@color.RenderingIntent::Perceptual),
-      ),
-      @color.ColorEncodingWithProfile::new(encoding),
-      metadata.opsin_inverse_matrix,
-      metadata.tone_mapping,
-      (@color.NullCms::{ } : &@color.ColorManagementSystem),
+    let transform = @color.SourceTransform::new(metadata, encoding)
+    let output_channels = transform.apply(
+      [xyb[0].buf(), xyb[1].buf(), xyb[2].buf()],
+      xyb[0].buf().length(),
     )
-    let output_channels = transform.run([
-      xyb[0].buf(),
-      xyb[1].buf(),
-      xyb[2].buf(),
-    ])
     fb.remove_color_channels(output_channels)
     fb.set_ct_done(true)
   }
