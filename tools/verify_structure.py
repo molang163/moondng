@@ -6,7 +6,8 @@ Run offline: python3 tools/verify_structure.py --cache DIR --cli PATH --adobe PA
 Requires numpy, tifffile, dng_validate, pkg-config, a C++ compiler and LibRaw headers.
 All edits and outputs are private copies in a temporary directory.
 A recovered image must match the unmodified samples even if Adobe rejects it.
-Reader versions above 1.7.1.0 must be rejected. LibRaw results are advisory.
+Reader versions above 1.7.1.0 must be rejected. Every readable camera variant
+must also match the stored values from LibRaw.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -219,6 +220,7 @@ def compare(args, work, libraw, cases):
                 print(name, lr.stderr[-150:], flush=True)
             else:
                 stat["lr_unavailable"] += 1
+                print(name, "LibRaw comparison failed", lr.stderr[-150:], flush=True)
         recoverable = group == "auxiliary" and not name.endswith(("-ifd", "-name-pointer"))
         if group == "auxiliary" and actual is not None:
             check = subprocess.run([args.cli, "check", src], capture_output=True, timeout=30)
@@ -245,7 +247,8 @@ def compare(args, work, libraw, cases):
             print(group, name, result, sdk.returncode, (cli.stderr or sdk.stderr)[-150:], flush=True)
     for group, stat in counts.items():
         print(group, dict(stat), flush=True)
-    return any(c["wrong"] or c["miss"] or c["silent"] or c["version_error"] for c in counts.values())
+    failures = ("wrong", "miss", "silent", "version_error", "lr_different", "lr_unavailable")
+    return any(c[reason] for c in counts.values() for reason in failures)
 
 
 def main():
