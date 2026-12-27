@@ -8,7 +8,7 @@
 
 ## Try a real DNG
 
-Install [MoonBit](https://www.moonbitlang.com/download/) and Git. This [Wasm example](examples/develop/main.mbt) needs network access on first use. It runs without a C compiler or Python.
+Install [MoonBit](https://www.moonbitlang.com/download/) and Git. Run `moon version --all` to check that `moonc` is `1.0.0-rc3` or newer. Run `moon upgrade` if your compiler is older. This [Wasm example](examples/develop/main.mbt) needs network access on first use. It runs without a C compiler or Python.
 
 ```sh
 git clone https://github.com/molang163/moondng.git

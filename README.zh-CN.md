@@ -8,7 +8,7 @@
 
 ## 先显影一张真实照片
 
-装好 [MoonBit](https://www.moonbitlang.com/download/) 和 Git，直接运行下面的命令。[Wasm 示例](examples/develop/main.mbt)首次运行需要联网，无需 C 编译器和 Python。
+装好 [MoonBit](https://www.moonbitlang.com/download/) 和 Git。用 `moon version --all` 确认 `moonc` 为 `1.0.0-rc3` 或更新版本。版本过低时运行 `moon upgrade`。[Wasm 示例](examples/develop/main.mbt)首次运行需要联网，无需 C 编译器和 Python。
 
 ```sh
 git clone https://github.com/molang163/moondng.git
