@@ -548,6 +548,28 @@ test "JPEG XL XYB with an ICC profile yields linear gray" {
   for i in 0..<30 {
     assert_eq(raw.samples[i], 10966)
   }
+  // Reuse the codestream as a rendered preview. Its original kTRC has
+  // already been accounted for by XYB decoding, so only encode sRGB here.
+  let data = container_fixture(root_omit=[50723, 50931, 50932], root_extra={
+      256: (4, [6]),
+      257: (4, [5]),
+      258: (3, [16]),
+      259: (3, [52546]),
+      262: (3, [1]),
+      273: (4, [700]),
+      277: (3, [1]),
+      278: (4, [5]),
+      279: (4, [gray.length()]),
+      50706: (1, [1, 7, 1, 0]),
+    }) +
+    gray
+  let preview = decode_auxiliary(data)
+  assert_eq(preview.data[0], 10966.0)
+  let image = preview.develop(orientation=1)
+  // round(255 * (1.055 * (10966 / 65535)^(1 / 2.4) - 0.055))
+  for i in 0..<90 {
+    assert_eq(image.pixels[i].to_int(), 114)
+  }
   // Declare RGB while retaining a monochrome ICC.
   let rgb = gray[:6].to_owned() + b"\x70" + gray[7:].to_owned()
   assert_true(
