@@ -482,7 +482,7 @@ fn Stage::render_base(self : Stage) -> Unit {
       let error = failed(replies)
       if !error.is_empty() {
         page().mark("waiting", false)
-        notice(error)
+        notice(engine_message(error))
         self.pump()
         return
       }
@@ -597,7 +597,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
         let error = failed(replies)
         if !error.is_empty() {
           self.tiles = ""
-          notice(error)
+          notice(engine_message(error))
           self.pump()
           return
         }
@@ -666,7 +666,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
           } else {
             self.busy = false
             self.tiles = ""
-            notice(error)
+            notice(engine_message(error))
             self.pump()
           }
         },
@@ -676,7 +676,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
       if session == self.session {
         self.busy = false
         self.tiles = ""
-        notice(error)
+        notice(engine_message(error))
         self.pump()
       }
     },
@@ -1107,7 +1107,7 @@ fn Stage::measure_noise(self : Stage) -> Unit {
     self.busy = false
     self.sampled = true
     if !error.is_empty() {
-      notice(error)
+      notice(engine_message(error))
     }
     self.pump()
   }
