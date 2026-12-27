@@ -435,16 +435,15 @@ fn export_photo(
   let count = (height + strip - 1) / strip
   // With one large LinearRaw, leave the original on the first worker.
   // It prepares the next strip while the other workers render and encode.
-  let has_samples = view.replicas > 1 ||
+  let has_samples = view.replicas.length() > 1 ||
     pool.hands.length() < 3 ||
     format == "png"
+  let workers = if has_samples { view.replicas } else { pool.hands }
   let first = if has_samples { 0 } else { 1 }
   let hands = if format == "png" {
     1
-  } else if has_samples {
-    view.replicas.min(count)
   } else {
-    (pool.hands.length() - first).min(count)
+    (workers.length() - first).min(count)
   }
   let parts = FixedArray::make(count + 1, nothing())
   view.tiles = ""
@@ -473,7 +472,7 @@ fn export_photo(
     )
     fn encode(region : String) {
       pool.ask(
-        pool.hands[hand],
+        workers[hand],
         "strip",
         {
           "request": request(
@@ -521,7 +520,7 @@ fn export_photo(
           if session != view.session {
             return
           }
-          give_scene(pool.hands[hand], tiles[0], 1, scene => {
+          give_scene(workers[hand], tiles[0], 1, scene => {
             if session != view.session {
               return
             }
@@ -539,7 +538,7 @@ fn export_photo(
   gather(
     hands,
     (i, receive) => {
-      pool.ask(pool.hands[first + i], "output", { "request": plan }, receive)
+      pool.ask(workers[first + i], "output", { "request": plan }, receive)
     },
     replies => {
       if session != view.session {
