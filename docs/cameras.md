@@ -108,7 +108,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、71 款机型、73 份 DNG**。三方读取的 **782,490,096 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，44 份逐值相同，26 份有数值差异，2 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、74 款机型、82 份 DNG**。三方读取的 **847,379,312 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，52 份逐值相同，27 份有数值差异，2 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -134,12 +134,12 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS R6 Mark III` | #8964 CR3 | 1 | RGGB 16b | 0 / 13,508,928 | 相同 | 0.0097 / 0.0193 |
 | Canon | `EOS RP` | #4671 CR3 | 1 | RGGB 16b | 0 / 10,708,992 | 相同 | 0.0073 / 0.0346 |
 | Canon | `EOS-1D` | #1958† TIF | 1 | GRBG 16b | 0 / 4,148,352 | 相同 | 0.0029 / 0.0079 |
-| Canon | `PowerShot A620` | #4729 CRW | 1 | RGGB 16b | 0 / 7,375,680 | 相同 | 0.0203 / 0.0263 |
+| Canon | `PowerShot A620` | #2012 CRW<br>#2390 CRW<br>#4729 CRW<br>#5674 CRW | 4 | RGGB 16b<br>RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680 | 相同<br>相同<br>相同<br>相同 | 0.0116 / 0.0285<br>0.0118 / 0.0290<br>0.0203 / 0.0263<br>0.0100 / 0.0307 |
 | Canon | `PowerShot A640` | #1981 CRW 10b | 1 | RGGB 16b | 0 / 10,356,192 | 相同 | 0.0110 / 0.0170 |
 | Canon | `PowerShot G1` | #2073† CRW | 1 | CYGM 16b | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
 | Canon | `PowerShot G5` | #1746 CRW | 1 | RGGB 16b | 0 / 5,258,496 | 相同 | 0.0187 / 0.0231 |
 | Canon | `PowerShot G6` | #4226 CRW | 1 | RGGB 16b | 0 / 7,407,040 | 相同 | 0.0075 / 0.0160 |
-| Canon | `PowerShot S3 IS`<br>`PowerShot S3 IS` | #1271 CRW<br>#1765 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,168,768<br>0 / 6,168,768 | 相同<br>相同 | 0.0045 / 0.0103<br>0.0045 / 0.0063 |
+| Canon | `PowerShot S3 IS` | #1271 CRW<br>#1765 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,168,768<br>0 / 6,168,768 | 相同<br>相同 | 0.0045 / 0.0103<br>0.0045 / 0.0063 |
 | Epson | `R-D1` | #2680† ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0064 / 0.0125 |
 | Fujifilm | `FinePix S5000` | #2726† RAF | 1 | RGB 16b | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
@@ -153,6 +153,8 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Leaf | `Aptus 22` | #3196† MOS 16b | 1 | RGGB 16b | 0 / 21,418,752 | 相同 | 0.0019 / 0.0204 |
 | Leaf | `Credo 40` | #2014† IIQ | 1 | RGGB 16b | 0 / 40,811,392 | 40,811,389 / 1170 | 0.0126 / 0.0206 |
 | Leica | `D-LUX 5` | #2811† RWL | 1 | GRBG 16b | 0 / 8,173,872 | 相同 | 0.0039 / 0.0149 |
+| Minolta | `Alpha Sweet Digital`<br>`Dynax 5D` | #8070 MRW<br>#4246 MRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同 | 0.0048 / 0.0317<br>0.0108 / 0.0495 |
+| Minolta | `Alpha-7 Digital`<br>`Dynax 7D`<br>`Maxxum 7D` | #3919 MRW<br>#1826 MRW<br>#3365 MRW | 3 | RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同<br>相同 | 0.0044 / 0.0103<br>0.0060 / 0.0112<br>0.0031 / 0.0087 |
 | Minolta | `DiMAGE 5` | #7795† MRW | 1 | RGGB 16b | 0 / 3,174,464 | 相同 | 0.0041 / 0.0074 |
 | Nikon | `1 J1` | #2956 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 7,417,981 / 6 抖动 | 0.0047 / 0.0154 |
 | Nikon | `1 J2` | #923 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 7,738,375 / 4 抖动 | 0.0021 / 0.0158 |
@@ -164,6 +166,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `D2H` | #5227† NEF 12b | 1 | GBRG 16b | 0 / 4,113,408 | 3,418,982 / 8 | 0.0027 / 0.0153 |
 | Nikon | `D2Hs` | #2852 NEF 12b | 1 | GBRG 16b | 0 / 4,113,408 | 相同 | 0.0058 / 0.0090 |
 | Nikon | `D3` | #3516 NEF 12b | 1 | RGGB 16b | 0 / 12,195,072 | 9,614,284 / 7 抖动 | 0.0032 / 0.0098 |
+| Nikon | `D300` | #928 NEF 12b | 1 | RGGB 16b | 0 / 12,481,536 | 10,403,672 / 5 抖动 | 0.0017 / 0.0145 |
 | Nikon | `D3000` | #2161 NEF 12b | 1 | GBRG 16b | 0 / 10,212,864 | 8,356,774 / 127 末行 | 0.0053 / 0.0123 |
 | Nikon | `D40` | #3618† NEF 12b | 1 | BGGR 16b | 0 / 6,122,560 | 4,941,920 / 8 抖动 | 0.0035 / 0.0100 |
 | Nikon | `D40X` | #804 NEF 12b | 1 | GBRG 16b | 0 / 10,212,864 | 7,934,892 / 121 末行 | 0.0033 / 0.0110 |
@@ -237,6 +240,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。
 - **#1785**。Nikon D1X 的旧式 MakerNote 存有 567 点线性化曲线。用种子 3473259 按 #5227 的方法重放抖动，5,333,072 个值全部吻合。
 - **#1799**。Olympus C5060WZ 的 ORF 转成 2608 × 1949 的 DNG。[dnglab 按图像高度解包](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/orf.rs#L228-L246)，[LibRaw 对 Olympus 高度向上取偶数](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2239-L2262)，直读原片得到 2608 × 1950。两者重叠的 5,082,992 个值全部相同。
+- **#2012、#2390、#4729、#5674**。样片库分别列作 A570 IS、PowerShot A550、PowerShot A620 和 IXUS 75，原片均为 9,219,600 字节。与 #1271 的情况相同，dnglab 将四份都认成 PowerShot A620。各有 7,375,680 个原值与原片相同，按转换后的配置计一款。
 - **#2014、#2023**。Leaf Credo 40 的 IIQ Sv2 和 Phase One IQ140 的 IIQ Sv2 Sensor+ 都与 #8010 一样，在不同阶段做传感器校正。两份 DNG 的黑电平均为 0。与解包原片相比，最常见的差分别是 −1022（2,832,442 处）和 −1026（64,176 处）。
 - **#2073**。Canon PowerShot G1 的 2 × 2 滤色阵列有绿、品红、黄、青四种颜色，白电平为 1023。CRW 与 DNG 的 3,344,640 个采样值逐个相同。
 - **#2102**。Canon EOS 40D 的 sRAW2 存的是降采样的 YCbCr，两个解码器都先还原成 RGB。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L786-L860) 与 [LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L723-L753) 的白平衡系数处理和定标不同，乘积分别右移 8 位和 10 位。实测第一个像素分别为 (3080, 3866, 1631) 和 (878, 1103, 465)，转换后的三方读数一致。
@@ -254,7 +258,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#7745、#7765、#7818**。样片库把这些 NEF 标为 8 位，主图实际为 14 位。以 #7745 为例，这个压缩版本用[恒等表再加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L688-L763)，24,498,560 个值中有 18,375,539 个比直接解包低 1，其余相同。
 - **#8010**。Phase One P40+ 的 IIQ S 经 [dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/iiq.rs#L592-L649) 做过包括黑电平在内的传感器校正，DNG 的黑电平标为 0。[LibRaw 的这一步](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/preprocessing/raw2image.cpp#L62-L79)在解包后的 raw2image 阶段。这份原片最常见的差为 −1024，有 184,860 个采样，不能用固定偏移消除所有差异。
 - 原片列标“末行”的 NEF，LibRaw 对[D40X、D60、D80、D3000](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2083-L2090)和[Nikon 1 系列](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2198-L2205)分别扣去 3 行和 2 行，[解码只写到调整后的高度](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)。直读原片的缓冲区末尾全为 0，DNG 保存了这些行。其余各行按 #5227 重放抖动后逐个相同。#5661 末 2 行取值 13–822，其余 10,272,696 个值重放前最大差 5，种子 16369463。#2161 末 3 行取值 97–127，其余 10,201,152 个值重放前最大差 7，种子 14317366。#804 末 3 行取值 89–121，其余 10,201,152 个值重放前最大差 8，种子 13562246。
-- 原片列带“抖动”的 NEF 也按 #5227 的方法逐份重算，每份都重现了 DNG 的全部采样。对应的曲线点数和种子为 #2956（257 点，种子 13275386）、#923（257 点，种子 9234830）、#8079（683 点，种子 16285504）、#3516（257 点，种子 16377831）、#3618（683 点，种子 16424940）、#1282（683 点，种子 13956975）、#2060（683 点，种子 16605949）、#1117（683 点，种子 5679575）、#7745（恒等表，种子 13902500）、#7765（恒等表，种子 15532531）、#7818（恒等表，种子 13963906）。
+- 原片列带“抖动”的 NEF 也按 #5227 的方法逐份重算，每份都重现了 DNG 的全部采样。对应的曲线点数和种子为 #2956（257 点，种子 13275386）、#923（257 点，种子 9234830）、#8079（683 点，种子 16285504）、#3516（257 点，种子 16377831）、#928（257 点，种子 2862521）、#3618（683 点，种子 16424940）、#1282（683 点，种子 13956975）、#2060（683 点，种子 16605949）、#1117（683 点，种子 5679575）、#7745（恒等表，种子 13902500）、#7765（恒等表，种子 15532531）、#7818（恒等表，种子 13963906）。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1461-L1489)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
 - **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
