@@ -241,6 +241,11 @@ def phone_export(page):
         raise ValueError("each development stage should have its own explanation")
     page.locator("#raw-close").tap()
     expect(page.locator("#details")).to_be_visible()
+    # Adding a photo should bring its thumbnail into the narrow filmstrip.
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator(".frame")).to_have_count(4)
+    expect(page.locator(".frame.on canvas")).to_be_in_viewport(ratio=1)
     page.context.close()
 
 

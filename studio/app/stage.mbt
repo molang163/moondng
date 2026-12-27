@@ -894,6 +894,9 @@ fn Stage::open(
           frame.info = Some(info)
           self.arrange()
           refresh()
+          if act is None && app.frames.length() > 1 {
+            frame.cell.call("scrollIntoView")
+          }
           let blocks = replies[0].num("blocks").to_int()
           // Keep extra Bayer samples under 96 MiB on a phone and 384 MiB
           // on a desktop. Larger LinearRaw images stay on one worker.

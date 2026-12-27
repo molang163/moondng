@@ -278,7 +278,6 @@ fn step_frame(step : Int32) -> Unit {
   let index = frame.number - 1 + step
   if app.frames.get(index) is Some(next) {
     view.open(next)
-    next.cell.call("scrollIntoView")
   }
 }
 
