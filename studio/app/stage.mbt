@@ -27,7 +27,7 @@ priv struct Stage {
   mut sampled : Bool
   /// Hands that can demosaic and render a strip in the same worker.
   mut replicas : Int32
-  mut idle : (() -> Unit)?
+  mut idle : PendingExport?
   mut step : Int32
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
@@ -365,12 +365,15 @@ fn Stage::pump(self : Stage) -> Unit {
     self.measure_noise()
     return
   }
-  if self.idle is Some(act) {
+  // Finish the queued edit of the displayed photo before starting its
+  // export. A batch can go straight to work on newly opened photos.
+  let pending = self.want_base || (self.want_detail && !self.fit)
+  if self.idle is Some(job) && (!pending || !job.selected) {
     self.idle = None
-    act()
+    (job.run)()
     return
   }
-  if exporter.running {
+  if exporter.running && self.idle is None {
     return
   }
   if self.want_detail && !self.fit {
@@ -804,7 +807,7 @@ fn overview_edge() -> Double {
 fn Stage::open(
   self : Stage,
   frame : Frame,
-  act? : () -> Unit,
+  act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
   self.session += 1
