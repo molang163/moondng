@@ -102,51 +102,73 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
 }
 
 ///|
+#inline
+fn tone_input(hdr : Bool, v : Double) -> Double {
+  if hdr {
+    hdr_encode(v.max(0.0))
+  } else {
+    v.clamp(min=0.0, max=1.0)
+  }
+}
+
+///|
+#inline
+fn tone_endpoint(s : Double, curve : ProfileCurve?, v : Double) -> Double {
+  // A measured dng_validate 1.7.1 rendering choice, not a DNG requirement.
+  // Negative baseline EV scales shadows, with a smooth quadratic return
+  // to white from 1/4. Both curves share the same hue interpolation.
+  let x = if s < 1.0 {
+    let t = (v - 0.25).max(0.0) / 0.75
+    s * v + (1.0 - s) * t * t
+  } else {
+    v
+  }
+  if curve is Some(c) {
+    c.value(x)
+  } else {
+    x
+  }
+}
+
+///|
 // Apply the curve to two endpoints and preserve the intermediate
 // component's position between them. This avoids rotating hue.
+#inline
+fn tone_channels(
+  hdr : Bool,
+  gain : Double,
+  curve : ProfileCurve?,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> RGB {
+  let r = tone_input(hdr, r)
+  let g = tone_input(hdr, g)
+  let b = tone_input(hdr, b)
+  let low = r.min(g).min(b)
+  let high = r.max(g).max(b)
+  let a = tone_endpoint(gain, curve, low)
+  let slope = if high > low {
+    (tone_endpoint(gain, curve, high) - a) / (high - low)
+  } else {
+    0.0
+  }
+  let r = a + slope * (r - low)
+  let g = a + slope * (g - low)
+  let b = a + slope * (b - low)
+  if hdr {
+    RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
+  } else {
+    RGB(r, g, b)
+  }
+}
+
+///|
 fn ProfileLook::map_tone(
   self : ProfileLook,
   r : Double,
   g : Double,
   b : Double,
 ) -> RGB {
-  fn input(v : Double) -> Double {
-    if self.hdr {
-      hdr_encode(v.max(0.0))
-    } else {
-      v.clamp(min=0.0, max=1.0)
-    }
-  }
-  let r = input(r)
-  let g = input(g)
-  let b = input(b)
-  let low = r.min(g).min(b)
-  let high = r.max(g).max(b)
-  fn value(v : Double) -> Double {
-    // A measured dng_validate 1.7.1 rendering choice, not a DNG requirement.
-    // Negative baseline EV scales shadows, with a smooth quadratic return
-    // to white from 1/4. Both curves share the same hue interpolation.
-    let s = self.shadow_gain
-    let x = if s < 1.0 {
-      let t = (v - 0.25).max(0.0) / 0.75
-      s * v + (1.0 - s) * t * t
-    } else {
-      v
-    }
-    if self.curve is Some(curve) {
-      curve.value(x)
-    } else {
-      x
-    }
-  }
-  let a = value(low)
-  let slope = if high > low { (value(high) - a) / (high - low) } else { 0.0 }
-  let r = a + slope * (r - low)
-  let g = a + slope * (g - low)
-  let b = a + slope * (b - low)
-  if self.hdr {
-    RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
-  } else {
-    RGB(r, g, b)
-  }
+  tone_channels(self.hdr, self.shadow_gain, self.curve, r, g, b)
 }
