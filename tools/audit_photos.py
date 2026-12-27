@@ -207,18 +207,18 @@ def main(argv=None):
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--adobe", required=True, type=Path)
     parser.add_argument("--cache", required=True, action="append", type=Path)
-    parser.add_argument("--ledger", type=Path, help="verify the ranking from the release TSV")
+    parser.add_argument("--ledger", type=Path, default=Path(__file__).with_name("audit_display.tsv"),
+                        help="substitute the original release TSV for the included extract")
     parser.add_argument("--sample", action="append", choices=TOP)
     args = parser.parse_args(argv)
     samples = {s["id"]: s for name in ("samples", "extra_samples", "compat_samples", "regression_samples")
                for s in read_samples(name + ".tsv")}
-    scores = ranking(args.ledger, samples) if args.ledger else {}
+    scores = ranking(args.ledger, samples)
     failed = []
     for key in args.sample or TOP:
         cache = next((c for c in args.cache if (c / f"{key}.dng").is_file()), args.cache[0])
         source = sample_file(samples[key], cache, False)
-        prefix = f"#{key} " + (f"full {scores[key]:.5f}, " if scores else "")
-        print(prefix, end="", flush=True)
+        print(f"#{key} full {scores[key]:.5f}, ", end="", flush=True)
         with tempfile.TemporaryDirectory() as folder:
             if not check(args.cli.resolve(), args.adobe.resolve(), source, Path(folder)):
                 failed.append(key)

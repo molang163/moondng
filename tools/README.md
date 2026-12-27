@@ -285,8 +285,9 @@ the required rejection and optional skip policies.
   difference per 16 × 16 block. The five monochrome and one X-Trans tests
   use 384 × 384 sensor crops without lens opcodes. The other 14 reuse calibration
   tags on identical 32 × 32 color charts. Each control must reduce the median
-  on that crop or chart. With the release TSV, add `--ledger /path/to/survey.tsv`
-  to verify all 257 manifest hashes and the order of the top 20 of 252 paired renders.
+  on that crop or chart. The script checks all 257 hashes in the [survey extract](audit_display.tsv)
+  against the sample manifests and ranks the 252 paired renders. Five rows lack
+  paired renders. To use the original survey file, add `--ledger /path/to/survey.tsv`.
 - Add `--html /path/to/studio.html` for the [slider checks](audit_sliders.py)
   with Node.js 22 or later. These run the offline file's embedded WASM on a
   synthetic ramp and color patch, without a browser. They test the engine's

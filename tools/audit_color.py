@@ -251,7 +251,7 @@ if __name__ == '__main__':
     parser.add_argument('--cli', required=True, type=Path)
     parser.add_argument('--adobe', required=True, type=Path)
     parser.add_argument('--cache', type=Path, action='append', help='CC0 sample directory, repeatable')
-    parser.add_argument('--ledger', type=Path, help='also check the full-frame 0.4.0 ranking')
+    parser.add_argument('--ledger', type=Path, help='use an alternate 0.4.0 survey TSV for the ranking')
     parser.add_argument('--html', type=Path, help='offline Studio HTML with embedded engine')
     args = parser.parse_args()
     if args.ledger and not args.cache:
