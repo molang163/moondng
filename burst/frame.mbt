@@ -207,6 +207,7 @@ fn exposure(m : @dng.Metadata) -> Double? {
 fn check_inputs(
   images : Array[@dng.RawImage],
   reference : Int32?,
+  bracket~ : Bool = false,
 ) -> Unit raise @dng.DngError {
   guard images.length() >= 1 && images.length() <= 15 else {
     raise @dng.InvalidOption("expected 1 to 15 frames")
@@ -230,7 +231,7 @@ fn check_inputs(
         "burst requires matching camera, orientation and Bayer geometry",
       )
     }
-    if exposure(o) is Some(ev) {
+    if !bracket && exposure(o) is Some(ev) {
       lo = if lo == 0.0 { ev } else { lo.min(ev) }
       hi = hi.max(ev)
       if hi > lo * 1.08 {

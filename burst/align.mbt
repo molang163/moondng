@@ -27,12 +27,14 @@ priv struct Gray {
 }
 
 ///|
-fn Frame::pyramid(self : Frame) -> Array[Gray] {
+fn Frame::pyramid(self : Frame, gain~ : Double = 1.0) -> Array[Gray] {
   let w = self.w / 2
   let h = self.h / 2
   let pixels = FixedArray::make(w * h, 0)
   let black = self.black[0] + self.black[1] + self.black[2] + self.black[3]
-  let s = self.scale * 16384.0
+  // Match a brighter exposure against the short frame amplified to the
+  // same scale. Clamp before reducing, so clipped areas agree at all levels.
+  let s = self.scale * 16384.0 * gain
   let a = self.codes
   for y in 0..<h {
     let row = self.origin + 2 * y * self.pitch

@@ -19,6 +19,7 @@ fn Tile::add(
   self : Tile,
   base : Frame,
   other : Frame,
+  gain : Double,
   motion : Motion,
   x : Int32,
   y : Int32,
@@ -47,6 +48,7 @@ fn Tile::add(
   let mut drift = 0.0
   let mut variance = 0.0
   let mut n = 0
+  let mut clipped = 0
   for j in 0..<height {
     let row = start + pitch * j
     let vertical = sy * pitch
@@ -54,32 +56,61 @@ fn Tile::add(
       let phase = ((j & 1) << 1) | (i & 1)
       let pos = row + i
       let a = codes[pos].to_double()
+      let mut peak = a
       let code = if sx + sy == 0 {
         a
       } else {
         let b = codes[pos + sx].to_double()
         let c = codes[pos + vertical].to_double()
         let d = codes[pos + sx + vertical].to_double()
+        if gain > 1.0 {
+          peak = a.max(b).max(c).max(d)
+        }
         (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy
       }
-      let signal = (code - other.black[phase]) * other.scale
+      // A clipped interpolation tap cannot measure scene radiance. It
+      // also says nothing about motion in the rest of this patch.
+      let mut headroom = 1.0
+      if gain > 1.0 {
+        let high = (peak - other.black[phase]) * other.scale
+        if high >= 0.98 {
+          self.reliability[n] = 0.0
+          self.values[n] = 0.0
+          clipped += 1
+          n += 1
+          continue
+        }
+        headroom = ((0.98 - high) / 0.12).min(1.0)
+      }
+      let signal = (code - other.black[phase]) * other.scale / gain
       let r = self.base[n]
       let mean = (signal + r) * 0.5
-      let pair_variance = (base.noise[phase].variance(mean) +
-      k * other.noise[phase].variance(mean)).max(1.0e-12)
+      let ref_noise = base.noise[phase].variance(mean)
+      let alt_noise = other.noise[phase].variance(mean * gain) / (gain * gain)
+      let pair_variance = (ref_noise + k * alt_noise).max(1.0e-12)
       let delta = signal - r
       let diff = delta * delta / pair_variance
       energy += diff
       drift += delta
       variance += pair_variance
       self.values[n] = signal
-      self.reliability[n] = ((25.0 - diff) / 12.0).clamp(min=0.0, max=1.0)
+      let weight = ((25.0 - diff) / 12.0).clamp(min=0.0, max=1.0)
+      self.reliability[n] = if gain > 1.0 {
+        // Inverse variance in short-frame units. Interpolation smooths
+        // fine detail, so don't reward it for reducing noise.
+        weight * headroom * ref_noise.max(1.0e-12) / alt_noise.max(1.0e-12)
+      } else {
+        weight
+      }
       n += 1
     }
   }
   // Reject coherent residuals (motion or flicker) as well as excess
   // difference energy. Keep equal weights over the whole noise plateau.
-  let chi = energy / n.to_double()
+  if n == clipped {
+    return
+  }
+  let chi = energy / (n - clipped).to_double()
   let bias = drift * drift / variance
   let trust = ((3.2 - chi) / 1.5).min((32.0 - bias) / 16.0).min(1.0)
   if trust <= 0.0 {
@@ -89,6 +120,47 @@ fn Tile::add(
     let weight = trust * self.reliability[i]
     self.sum[i] += self.values[i] * weight
     self.weights[i] += weight
+  }
+}
+
+///|
+fn Tile::new() -> Tile {
+  Tile::{
+    base: FixedArray::make(64, 0.0),
+    values: FixedArray::make(64, 0.0),
+    reliability: FixedArray::make(64, 0.0),
+    sum: FixedArray::make(64, 0.0),
+    weights: FixedArray::make(64, 0.0),
+  }
+}
+
+///|
+fn Tile::merge(
+  self : Tile,
+  plan : Plan,
+  tx : Int32,
+  ty : Int32,
+  tw : Int32,
+  th : Int32,
+) -> Unit {
+  let base = plan.frames[plan.reference]
+  let w = base.pitch
+  let mut n = 0
+  for j in 0..<th {
+    let row = base.origin + (ty + j) * w + tx
+    for i in 0..<tw {
+      let value = base.signal(row + i, (j & 1) * 2 + (i & 1))
+      self.base[n] = value
+      self.sum[n] = value
+      self.weights[n] = 1.0
+      n += 1
+    }
+  }
+  for index, f in plan.frames {
+    let a = plan.alignments[index]
+    if index != plan.reference && a.usable {
+      self.add(base, f, plan.gains[index], a.at(tx, ty), tx, ty, tw, th)
+    }
   }
 }
 
@@ -133,36 +205,14 @@ pub fn Plan::rows(
       }
     }
   }
-  let tile = Tile::{
-    base: FixedArray::make(64, 0.0),
-    values: FixedArray::make(64, 0.0),
-    reliability: FixedArray::make(64, 0.0),
-    sum: FixedArray::make(64, 0.0),
-    weights: FixedArray::make(64, 0.0),
-  }
+  let tile = Tile::new()
   let top = (y - area.y).max(0)
   let end = (y + height - area.y).min(base.h)
   for ty = top / 8 * 8; ty < end; ty = ty + 8 {
     let th = (base.h - ty).min(8)
     for tx = 0; tx < base.w; tx = tx + 8 {
       let tw = (base.w - tx).min(8)
-      let mut n = 0
-      for j in 0..<th {
-        let row = base.origin + (ty + j) * w + tx
-        for i in 0..<tw {
-          let value = base.signal(row + i, (j & 1) * 2 + (i & 1))
-          tile.base[n] = value
-          tile.sum[n] = value
-          tile.weights[n] = 1.0
-          n += 1
-        }
-      }
-      for index, f in self.frames {
-        let a = self.alignments[index]
-        if index != self.reference && a.usable {
-          tile.add(base, f, a.at(tx, ty), tx, ty, tw, th)
-        }
-      }
+      tile.merge(self, tx, ty, tw, th)
       for j in (top - ty).max(0)..<(end - ty).min(th) {
         let row = base.origin + (ty + j - y) * w + tx
         for i in 0..<tw {
