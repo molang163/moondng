@@ -2,14 +2,39 @@
 package "molang163/moondng/internal/recipe"
 
 import {
+  "molang163/moondng/edit",
   "moonbitlang/core/json",
 }
 
 // Values
+pub fn output_size(@edit.Geometry, (Int32, Int32), Int32) -> (Int32, Int32)
+
+pub fn tile_for((Int32, Int32), @edit.Mapping, Area, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn to_photo(@edit.Mapping, Double, Double) -> (Double, Double)
 
 // Errors
 
 // Types and methods
+pub(all) struct Area {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+pub struct Plan {
+  width : Int32
+  height : Int32
+  step : Int32
+  scale : Double
+  strip : Int32
+  count : Int32
+  edits : @edit.Edits
+  // private fields
+}
+pub fn Plan::part(Self, Int32) -> (Double, Int32, (Int32, Int32, Int32, Int32))
+
 #derive(Eq, @json.FromJson, @json.ToJson)
 pub(all) struct Sampling {
   width : Double
@@ -29,6 +54,7 @@ pub(all) struct Settings {
   sampling : Sampling
 }
 pub fn Settings::parse(String) -> Result[Self, String]
+pub fn Settings::plan(Self, (Int32, Int32)) -> Plan?
 
 // Type aliases
 

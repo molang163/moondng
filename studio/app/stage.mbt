@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// A rectangle in finished pixels.
-priv struct Area {
-  x : Double
-  y : Double
-  width : Double
-  height : Double
-}
+using @recipe {type Area, to_photo}
 
 ///|
 /// The picture in the middle of the page. Two canvases lie on top of each
@@ -126,12 +120,6 @@ fn extent() -> Area {
   let across = w * @math.cos(t) + h * @math.sin(t)
   let down = w * @math.sin(t) + h * @math.cos(t)
   { x: (w - across) / 2.0, y: (h - down) / 2.0, width: across, height: down, }
-}
-
-///|
-/// Finished position to photograph position.
-fn to_photo(m : @edit.Mapping, x : Double, y : Double) -> (Double, Double) {
-  (m.a * x + m.b * y + m.tx, m.c * x + m.d * y + m.ty)
 }
 
 ///|
@@ -524,35 +512,6 @@ fn Stage::render_base(self : Stage) -> Unit {
 }
 
 ///|
-/// The pixels of the photograph needed for a rectangle of the raster, as
-/// position and size aligned to `step`.
-fn tile_for(
-  m : @edit.Mapping,
-  area : Area,
-  step : Int32,
-) -> (Int32, Int32, Int32, Int32) {
-  let (width, height) = photo_size()
-  let corners = [
-    to_photo(m, area.x, area.y),
-    to_photo(m, area.x + area.width, area.y),
-    to_photo(m, area.x, area.y + area.height),
-    to_photo(m, area.x + area.width, area.y + area.height),
-  ]
-  fn range(values : Array[Double], size : Int32) -> (Int32, Int32) {
-    let low = values.fold(init=values[0], (a, b) => a.min(b))
-    let high = values.fold(init=values[0], (a, b) => a.max(b))
-    let low = (low.floor().to_int() / step - 2) * step
-    let high = (high.ceil().to_int() / step + 3) * step
-    let low = low.clamp(min=0, max=(size - 1) / step * step)
-    (low, high.clamp(min=low + 1, max=size) - low)
-  }
-
-  let (x, w) = range(corners.map(p => p.0), width)
-  let (y, h) = range(corners.map(p => p.1), height)
-  (x, y, w, h)
-}
-
-///|
 /// Render what the stage shows from full-size pixels.
 fn Stage::render_detail(self : Stage) -> Unit {
   let session = self.session
@@ -647,7 +606,8 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let around = margin.to_double() / scale
   let parts = list.map(p => {
     let (x, y, columns, rows) = p
-    tile_for(
+    @recipe.tile_for(
+      photo_size(),
       m,
       {
         x: left + x.to_double() / scale - around,

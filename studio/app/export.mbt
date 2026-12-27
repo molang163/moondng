@@ -163,7 +163,11 @@ fn start_export() -> Unit {
         "\{size}, little-endian \{kind}. Headerless, in sensor order, without edits.",
       )
     } else {
-      let (w, h) = export_size(frame.edits, info)
+      let (w, h) = @recipe.output_size(
+        frame.edits.geometry,
+        (info.width, info.height),
+        exporter.edge,
+      )
       say("\{w} × \{h} 像素，sRGB。", "\{w} × \{h} pixels, sRGB.")
     }
     about.say(
@@ -186,20 +190,6 @@ fn open_export() -> Unit {
     refresh()
     by_id("saver").open_dialog()
   }
-}
-
-///|
-fn export_size(edits : @edit.Edits, info : Info) -> (Int32, Int32) {
-  let (w, h) = edits.geometry.output_size(info.width, info.height)
-  let edge = w.max(h)
-  if exporter.edge == 0 || exporter.edge >= edge {
-    return (w, h)
-  }
-  let k = exporter.edge.to_double() / edge.to_double()
-  (
-    (w.to_double() * k).round().to_int().max(1),
-    (h.to_double() * k).round().to_int().max(1),
-  )
 }
 
 ///|
@@ -334,15 +324,8 @@ fn export_format() -> (String, String) {
 }
 
 ///|
-/// A download action for the export dialog. Raw samples ignore edits.
-fn save_recipe() -> Bool {
-  guard view.ready &&
-    !exporter.running &&
-    exporter.format != 3 &&
-    app.current is Some(frame) else {
-    return false
-  }
-  let settings : @recipe.Settings = {
+fn export_settings(frame : Frame) -> @recipe.Settings {
+  {
     version: 1,
     edits: @edit.Edits::parse(frame.edits.to_json()).to_json(),
     format: export_format().0,
@@ -351,6 +334,18 @@ fn save_recipe() -> Bool {
     bits: exporter.bits,
     sampling: view.sampling,
   }
+}
+
+///|
+/// A download action for the export dialog. Raw samples ignore edits.
+fn save_recipe() -> Bool {
+  guard view.ready &&
+    !exporter.running &&
+    exporter.format != 3 &&
+    app.current is Some(frame) else {
+    return false
+  }
+  let settings = export_settings(frame)
   save_parts(
     [text_part(ToJson::to_json(settings).stringify())],
     export_name(frame.name, "moondng.json"),
@@ -420,51 +415,19 @@ fn export_photo(
     return
   }
   let session = view.session
-  let edits = frame.edits
-  let (width, height) = export_size(edits, info)
-  let (full, _) = edits.geometry.output_size(info.width, info.height)
-  let scale = width.to_double() / full.to_double()
-  let text = edits.to_json().stringify()
-  let m = edits.geometry.mapping(info.width, info.height)
-  let step = if scale > 0.5 { 1 } else { (1.0 / scale + 0.001).to_int() }
-  // tile_for already allows for interpolation. Only sharpening and noise
-  // reduction need additional rows outside the output strip.
-  let margin = if edits.sharpen > 0.0 ||
-    edits.noise > 0.0 ||
-    edits.color_noise > 0.0 {
-    edits.margin(scale).to_double() / scale
-  } else {
-    0.0
+  let settings = export_settings(frame)
+  guard settings.plan((info.width, info.height)) is Some(layout) else {
+    done(
+      say(
+        "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
+      ),
+    )
+    return
   }
-  let quality = exporter.quality.to_int()
+  let { width, height, step, strip, count, scale, .. } = layout
+  let text = settings.edits.stringify()
+  let quality = settings.quality
   let (format, mime) = export_format()
-  // Each hand needs the source, linear and output pixels of a strip at
-  // once. Keep them small on phones, even for panoramas.
-  let rows = if touch_screen() {
-    (393216 / width / 16).clamp(min=1, max=8) * 16
-  } else {
-    256
-  }
-  let strip = if format == "jpg" {
-    if width.max(height) > 65535 {
-      done(
-        say(
-          "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
-        ),
-      )
-      return
-    }
-    @edit.JpegWriter::new(
-      width,
-      height,
-      quality~,
-      subsampled=quality < 90,
-      strip=rows,
-    ).strip
-  } else {
-    rows
-  }
-  let count = (height + strip - 1) / strip
   // With one large LinearRaw, leave the original on the first worker.
   // It prepares the next strip while the other workers render and encode.
   let has_samples = view.replicas > 1 ||
@@ -481,7 +444,7 @@ fn export_photo(
   let parts = FixedArray::make(count + 1, nothing())
   view.tiles = ""
   let plan = Json::string(
-    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{exporter.bits},\"quality\":\{quality},\"strip\":\{strip}}",
+    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{settings.bits},\"quality\":\{quality},\"strip\":\{strip}}",
   )
   let mut next = 0
   let mut waiting = count
@@ -491,18 +454,7 @@ fn export_photo(
     }
     let index = next
     next += 1
-    let top = index * strip
-    let rows = strip.min(height - top)
-    let part = tile_for(
-      m,
-      {
-        x: -margin,
-        y: top.to_double() / scale - margin,
-        width: width.to_double() / scale + 2.0 * margin,
-        height: rows.to_double() / scale + 2.0 * margin,
-      },
-      step,
-    )
+    let (y, rows, part) = layout.part(index)
     fn encode(region : String) {
       pool.ask(
         pool.hands[hand],
@@ -511,7 +463,7 @@ fn export_photo(
           "request": request(
             text,
             0.0,
-            top.to_double() / scale,
+            y,
             width,
             rows,
             scale,

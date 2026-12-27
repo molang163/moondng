@@ -40,3 +40,35 @@ test "the overview adapts to each file and to the original device" {
   assert_eq(phone.step(1920, 1080), 2)
   assert_eq(phone.step(6000, 4000), 5)
 }
+
+///|
+test "a rotated crop uses the source axes and the last strip can be short" {
+  let settings : Settings = {
+    version: 1,
+    edits: @edit.Edits::new().to_json(),
+    format: "jpg",
+    quality: 87,
+    edge: 0,
+    bits: 8,
+    sampling: { width: 900.0, height: 600.0, touch: false, },
+  }
+  assert_true(settings.plan((65536, 100)) is None)
+  let plain = settings.plan((1024, 513)).unwrap()
+  assert_eq((plain.strip, plain.count), (256, 3))
+  assert_eq(plain.part(2), (512.0, 1, (0, 510, 1024, 3)))
+  let edits = {
+    ..@edit.Edits::new(),
+    geometry: { ..@edit.Geometry::whole(), quarter_turns: 1, width: 0.5, },
+  }
+  let rotated = {
+      ..settings,
+      edits: edits.to_json(),
+      edge: 1600,
+      sampling: { ..settings.sampling, touch: true, },
+    }
+    .plan((4800, 3000))
+    .unwrap()
+  assert_eq((rotated.width, rotated.height, rotated.step), (500, 1600, 3))
+  assert_eq((rotated.strip, rotated.count), (128, 13))
+  assert_eq(rotated.part(0), (0.0, 128, (0, 744, 393, 1515)))
+}
