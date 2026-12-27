@@ -169,7 +169,8 @@ fn RenderGeometry::mosaic_region(
 /// crop aligns with a Bayer grid and the corrections are pointwise, each
 /// block averages the measured sites of each color directly, independent
 /// of the demosaicer. The final partial block can borrow missing colors
-/// from adjacent sites. Other geometries reduce the reconstructed scene.
+/// from adjacent sites. A single radial warp can filter the reduced
+/// sensor grid. More complex geometries reduce the reconstructed scene.
 /// Apply `scene_color().to_linear` before making linear-light edits.
 ///
 /// At step 1, `reuse` lets the tile overwrite a buffer of exactly
@@ -247,27 +248,15 @@ pub fn RawImage::scene(
     g.step_y == 1.0 &&
     g.x == g.x.floor() &&
     g.y == g.y.floor() &&
-    plan.stored.is_empty() &&
-    plan.rgb.is_empty() &&
-    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
-    (
-      (
-        meta.bayer.is_bayer() &&
-        meta.active.width >= 2 &&
-        meta.active.height >= 2
-      ) ||
-      (meta.bayer == NoCFA && meta.color_planes == 3 && algorithm == Bilinear)
-    ) {
-    let source = LinearSource::new(
-      self,
-      if meta.bayer == NoCFA {
-        output.gains
-      } else {
-        unity_rgb
-      },
+    self.bin_preview(
+      tile,
+      layout,
+      { ..area, x: start_x, y: start_y, },
+      plan,
+      output,
+      algorithm,
       lens,
-    )
-    source.bin(tile, layout, area, start_x, start_y, output)
+    ) {
     return tile
   }
   let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
@@ -311,6 +300,11 @@ pub fn RawImage::scene(
   } else {
     []
   }
+  // One band of Double sums is enough even for a rotated window. Summing
+  // the Float scene samples in place loses low bits on large reductions.
+  let bins = if orientation >= 5 { down } else { across }
+  let stride = if recovery.is_empty() { 3 } else { 4 }
+  let sums = if step > 1 { FixedArray::make(bins * stride, 0.0) } else { [] }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
@@ -340,8 +334,8 @@ pub fn RawImage::scene(
       }
       let RGB(r, g, b) = output.project(values)
       let RGB(r, g, b) = output.camera_value(r, g, b, excess)
-      let p = row + i * layout.step_x
       if step == 1 {
+        let p = row + i * layout.step_x
         if !recovery.is_empty() {
           recovery[p] = Float::from_double(excess)
         }
@@ -349,32 +343,41 @@ pub fn RawImage::scene(
         data[3 * p + 1] = Float::from_double(g)
         data[3 * p + 2] = Float::from_double(b)
       } else {
-        let block = p / w / step * across + p % w / step
+        let col = if layout.step_x < 0 { area.width - 1 - i } else { i }
+        let k = col / step * stride
+        sums[k] += Float::from_double(r).to_double()
+        sums[k + 1] += Float::from_double(g).to_double()
+        sums[k + 2] += Float::from_double(b).to_double()
         if !recovery.is_empty() {
-          recovery[block] += Float::from_double(excess)
+          sums[k + 3] += Float::from_double(excess).to_double()
         }
-        let k = block * 3
-        data[k] += Float::from_double(r)
-        data[k + 1] += Float::from_double(g)
-        data[k + 2] += Float::from_double(b)
       }
     }
-  }
-  if step > 1 {
-    for j in 0..<down {
-      let rows = step.min(h - j * step)
-      for i in 0..<across {
-        let cols = step.min(w - i * step)
-        let n = Float::from_int(rows * cols)
-        let block = j * across + i
-        if !recovery.is_empty() {
-          recovery[block] /= n
+    if step == 1 {
+      continue
+    }
+    let y = if layout.step_y < 0 { area.height - 1 - j } else { j }
+    let edge = if layout.step_y < 0 { y } else { y + 1 }
+    if j + 1 == area.height || edge % step == 0 {
+      let band = y / step
+      let rows = step.min(area.height - band * step)
+      for x in 0..<bins {
+        let cols = step.min(area.width - x * step)
+        let n = (rows * cols).to_double()
+        let block = if orientation >= 5 {
+          x * across + band
+        } else {
+          band * across + x
         }
-        let k = block * 3
+        let k = x * stride
         for c in 0..<3 {
-          data[k + c] /= n
+          data[block * 3 + c] = Float::from_double(sums[k + c] / n)
+        }
+        if !recovery.is_empty() {
+          recovery[block] = Float::from_double(sums[k + 3] / n)
         }
       }
+      sums.fill(0.0)
     }
   }
   { ..tile, recovery, }
