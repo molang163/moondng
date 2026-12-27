@@ -38,6 +38,7 @@ pub struct Plan {
 }
 pub fn Plan::dng(Self, Bytes, FixedArray[UInt16]) -> Bytes raise @moondng.DngError
 pub fn Plan::finish(Self, FixedArray[UInt16]) -> @moondng.RawImage raise @moondng.DngError
+pub fn Plan::report(Self, @moondng.RawImage) -> @json.Json
 pub fn Plan::rows(Self, y~ : Int32, height~ : Int32) -> FixedArray[UInt16] raise @moondng.DngError
 
 // Type aliases

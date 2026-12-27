@@ -54,7 +54,6 @@ async fn burst(output : String, args : ArrayView[String]) -> Unit {
   }
   let plan = @burst.prepare(frames, reference?)
   let raw = plan.finish(plan.rows(y=0, height=plan.height))
-  let m = raw.meta
   save(
     output,
     if png {
@@ -68,16 +67,5 @@ async fn burst(output : String, args : ArrayView[String]) -> Unit {
       raw.to_le_bytes()
     },
   )
-  let report : Json = {
-    "reference": plan.reference,
-    "aligned": plan.aligned,
-    "used": ToJson::to_json(plan.alignments.map(a => a.usable)),
-    "motion": ToJson::to_json(plan.alignments.map(a => a.global)),
-    "width": m.width,
-    "height": m.height,
-    "white": m.white,
-    "black": ToJson::to_json(m.black),
-    "noise_profile": ToJson::to_json(m.hints.noise_profile),
-  }
-  println(report.stringify())
+  println(plan.report(raw).stringify())
 }

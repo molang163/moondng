@@ -134,3 +134,22 @@ pub fn Plan::dng(
     noise_profile=noise,
   )
 }
+
+///|
+/// Diagnostics for the rendered raster. Motions and usage flags follow
+/// the original input order, including the reference and rejected frames.
+pub fn Plan::report(self : Plan, raw : @dng.RawImage) -> Json {
+  let m = raw.meta
+  let report : Json = {
+    "reference": self.reference,
+    "aligned": self.aligned,
+    "used": ToJson::to_json(self.alignments.map(a => a.usable)),
+    "motion": ToJson::to_json(self.alignments.map(a => a.global)),
+    "width": m.width,
+    "height": m.height,
+    "white": m.white,
+    "black": ToJson::to_json(m.black),
+    "noise_profile": ToJson::to_json(m.hints.noise_profile),
+  }
+  report
+}
