@@ -323,6 +323,8 @@ sample cache. Run from the repository root.
 moon build --release --target all
 "$py" tools/verify_compression.py         # CI
 "$py" tools/verify_compression.py --full  # extra layouts, precisions and scans
+# Optional second reference for the full run
+"$py" tools/verify_compression.py --full --dng-validate /path/to/dng_validate
 ```
 
 The script compares raw samples with original arrays, libjpeg-turbo or
@@ -332,6 +334,11 @@ libjxl's 8-bit output. The full run also requires exact agreement with
 check the lookup result and compute the maximum black level over actual
 active sites in each plane. All four targets must produce identical raw
 bytes and, for level tests, identical 16-bit sensor PNGs.
+
+The [optional Adobe comparison](#optional-adobe-comparison) runs
+`dng_validate -1` on the same DNGs. It reports SDK rejections, point
+transforms, rescaling, partial predictor groups and 8-bit rounding
+separately. See the [counts and examples](../docs/verification.md#合成压缩和电平样本).
 
 ## Numeric storage
 

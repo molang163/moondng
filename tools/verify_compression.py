@@ -7,6 +7,7 @@ imagecodecs, libjpeg-turbo's cjpeg, Node and moonrun. The full suite also
 uses djxl for floating-point output. No photos or downloads.
 """
 import argparse
+from collections import Counter
 import io
 import json
 from pathlib import Path
@@ -73,10 +74,62 @@ def check_hints(path):
                 raise ValueError(f"{path.name}: incorrect {key}")
 
 
+def adobe_stage1(validator, path, counts):
+    """Compare the optional SDK output with the already verified native bytes."""
+    with tifffile.TiffFile(path) as tif:
+        page = tif.pages[0]
+        bits = page.bitspersample
+        dtype = "<f4" if page.sampleformat == 3 else "<u4" if bits == 32 else "<u2"
+        group = {1: "Levels" if path.name.startswith("levels-") else "Uncompressed",
+                 7: "SOF3", 8: "Deflate", 34892: "DCT", 52546: "JPEG XL"}[page.compression]
+        stride = {34892: 2, 34893: 4, 34894: 2, 34895: 4}.get(page.predictor, 1)
+        short_group = not page.is_tiled and page.imagewidth % stride != 0
+        planar = page.planarconfig == 2
+    sdk = subprocess.run([validator, "-1", path.with_suffix(""), path], capture_output=True, text=True)
+    output = path.with_suffix(".tif")
+    if sdk.returncode == 106 and not output.exists():
+        if planar and "Unsupported PlanarConfiguration" in sdk.stderr:
+            counts[group, "rejected planar storage"] += 1
+            return
+        if group == "Levels" and "LinearizationTable count" in sdk.stderr:
+            counts[group, "rejected table length"] += 1
+            return
+        if path.stem in ("sof3-shared", "sof3-multiscan", "sof3-components-5", "sof3-components-255"):
+            counts[group, "rejected shared tables or multiple scans"] += 1
+            return
+    if sdk.returncode or "*** Error" in sdk.stderr + sdk.stdout:
+        raise ValueError(f"{path.name}: {sdk.stderr} {sdk.stdout}")
+    actual = np.fromfile(path.with_suffix(".raw"), dtype)
+    ref = tifffile.imread(output, maxworkers=1).astype(dtype).ravel()
+    if actual.size != ref.size:
+        raise ValueError(f"{path.name}: Adobe returned {ref.size} values, expected {actual.size}")
+    if ref.tobytes() == actual.tobytes():
+        counts[group, "exact"] += 1
+        return
+    if path.stem == "sof3-predictor-5" or path.stem.startswith("sof3-pt-"):
+        shift = 2 if path.stem == "sof3-predictor-5" else bits - 1
+        if np.array_equal(ref.astype("u4") << shift, actual):
+            counts[group, "exact after point transform"] += 1
+            return
+    if group == "JPEG XL" and 8 < bits < 16:
+        if np.array_equal(np.rint(ref.astype(float) * ((1 << bits) - 1) / 65535), actual):
+            counts[group, "exact after rescaling"] += 1
+            return
+    if group == "Deflate" and short_group:
+        counts[group, "different with partial predictor group"] += 1
+        return
+    if path.name == "jxl-lossy-rgb8.dng" and np.abs(actual.astype(int) - ref).max() == 1:
+        counts[group, "different by one"] += 1
+        return
+    raise ValueError(f"{path.name}: unexpected difference from Adobe stage 1")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true", help="expand layouts, sampling and precision combinations")
-    full = parser.parse_args().full
+    parser.add_argument("--dng-validate", help="also report stage 1 comparisons with Adobe DNG SDK 1.7.1")
+    args = parser.parse_args()
+    full = args.full
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         suites = {"SOF3": audit_sof3.cases(folder, full), "DCT": audit_lossy.cases(folder, full),
@@ -94,6 +147,12 @@ def main():
             if not count:
                 raise ValueError(f"{name}: no cases")
             print(f"{name}: {exact}/{count} exact vs reference", flush=True)
+        if args.dng_validate:
+            counts = Counter()
+            for path in paths:
+                adobe_stage1(args.dng_validate, path, counts)
+            for (group, result), count in sorted(counts.items()):
+                print(f"Adobe {group}: {count} {result}", flush=True)
         for i in range(0, len(paths), 256):
             subprocess.run(["node", "tools/verify_backends.mjs", "--samples", *paths[i:i+256]], check=True)
         print(f"{len(paths)} DNGs matched on native, wasm, wasm-gc and js")
