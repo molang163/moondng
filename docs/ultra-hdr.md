@@ -129,13 +129,13 @@ PY
 
 ## 用 Android 系统解码器复测
 
-实测 Android 15 的 AOSP ATD x86_64 模拟器。默认的 `ImageDecoder` 为 9 份文件都返回了带增益图的 `HARDWARE` 位图。再用 `BitmapFactory` 和软件模式的 `ImageDecoder` 逐像素对照主图，并与 libultrahdr 拆出的灰度 JPEG 逐点核对增益。两条路径都通过了像素、增益范围、gamma、黑位偏移和显示上限检查。
+在 Android 15 的 AOSP ATD x86_64 模拟器（AE3A.240806.019）上，默认的 `ImageDecoder` 为 9 份灰度增益图文件都返回了带增益图的 `HARDWARE` 位图。再用 `BitmapFactory` 和软件模式的 `ImageDecoder` 逐像素对照主图，并与 libultrahdr 拆出的灰度 JPEG 逐点核对增益。两条路径都通过了像素、增益范围、gamma、黑位偏移和显示上限检查。
 
 样本包括 CLI 和离线 Worker 导出、日落原图和三联图、暗场、两份全尺寸 iPhone 导出，以及上限为 3.5 倍和 6 倍的自定义文件。暗场增益全零。1919×1077 的裁切图按 1/8 缩放，系统读到 240×135 的增益图和 6.0000024 倍上限。另将 Sigma fp 文件中的两套元数据分别屏蔽一套，仅留 XMP 或 ISO 时都能正确解码。
 
-Android 14 的 AOSP ATD x86_64 镜像（UE1A.230829.036.A1）上，两种软件解码器都通过了上述 9 份文件的逐点核对。单留 XMP 时能识别增益图，单留 ISO 时读不到。该镜像报告不支持单通道 `R_8` 纹理，默认 `ImageDecoder` 返回的硬件位图丢了灰度增益图。用 Android 自带的 `Bitmap.compress` 生成两份对照 JPEG，硬件位图同样丢了灰度增益图，保留了 RGB 增益图。
+Android 14 的 AOSP ATD x86_64 镜像（UE1A.230829.036.A1）上，两种软件解码器都通过了上述 9 份文件的逐点核对。单留 XMP 时能识别增益图，单留 ISO 时读不到。默认 `ImageDecoder` 返回的硬件位图丢了灰度增益图。用 Android 自带的 `Bitmap.compress` 生成两份对照 JPEG，硬件位图同样丢了灰度增益图，保留了 RGB 增益图。两台模拟器都报告不支持 160×120 单通道 `R_8` 采样纹理，仅凭这一项无法判断是否需要兼容模式。
 
-在这台 Android 14 模拟器上，命令行和 Worker 以 RGB 方式导出的 Sigma fp 照片均通过默认硬件和两种软件解码检查。Chromium 的三档峰值与灰度版本一致。以上结果只代表受测环境，没有测量手机屏幕亮度。
+用 RGB 增益图再测四份文件，包括命令行和 Worker 导出的 Sigma fp 照片、日落原图和三联图。两台模拟器的默认硬件解码都保留了增益图，软件解码读出的三个通道都与灰度版逐点相同。Android 15 也通过了 RGB 版 Sigma fp 单留 XMP 和单留 ISO 的检查。以上结果只代表受测环境，没有测量手机屏幕亮度。
 
 用上一节生成的三份 JPEG，在 Android 14 或更新的模拟器上运行[验证程序](../tools/CheckUltraHdr.java)。主机使用 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。将 `serial` 改成 `adb devices` 列出的目标模拟器。程序先核对两种软件解码的像素，再检查默认解码器。任一步失败都返回 1。若只测软件解码，在最后的 `4` 后加 `--software-only`。
 
