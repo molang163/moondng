@@ -101,3 +101,47 @@ PY
 ```
 
 </details>
+
+## Converted DNGs · 经转换器生成的 DNG
+
+This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted by [dnglab 0.9.0](https://github.com/dnglab/dnglab/releases/tag/v0.9.0). The two raw comparisons answer different questions. Does moondng read the **DNG** exactly as LibRaw and Adobe do? How do those values compare with LibRaw unpacking the **original camera file**? Only the first checks moondng’s DNG decoder.
+
+这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
+
+用 moondng 原生 CLI（`42b9030`）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **6 个品牌、7 款机型、7 份 DNG**。三方读取的 **58,633,728 个采样值全部一致**。其中 4 份与 LibRaw 直接解包相机原片也完全相同。
+
+“DNG”列是三方逐值对照的差异数 / 总数，“原片”列是直接读原片时的差异数 / 最大绝对差。最后一列是成片对 Adobe 的块误差中位数 / p95（0–255），方法见下。
+
+| Brand / 品牌 | Model / 机型 | 原片编号 | 份数 | DNG | 原片 | RGB |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Canon | `EOS Digital Rebel XT` | #1230 CR2 | 1 | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
+| Canon | `EOS R6` | #4659 CR3 | 1 | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
+| Fujifilm | `X-S10` | #4190 RAF | 1 | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
+| Nikon | `D2H` | #5227 NEF | 1 | 0 / 4,113,408 | 3,418,982 / 8 | 0.0027 / 0.0153 |
+| Olympus | `E-10` | #5424 ORF | 1 | 0 / 3,799,104 | 3,799,104 / 2481 | 0.0041 / 0.0092 |
+| Panasonic | `DMC-LX7` | #7008 RW2 | 1 | 0 / 2,015,104 | 相同 | 0.0064 / 0.0122 |
+| Sony | `ILCE-7S` | #1582 ARW | 1 | 0 / 5,271,552 | 3,832,143 / 8 | 0.0040 / 0.0151 |
+
+### 原片直读差在哪儿
+
+- **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L899-L907)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
+- **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1427-L1429)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
+- **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
+
+### 重新对照一个目录 · Reproduce locally
+
+在仓库根目录运行。需要 MoonBit、Python 3、NumPy、Pillow、tifffile、imagecodecs、C++ 编译器、pkg-config、LibRaw 开发包和 Adobe DNG SDK 的 `dng_validate`。准备好文件和依赖后可离线运行。dnglab 只在从原片生成测试文件时用到。
+
+```sh
+moon build --release --target native cmd/moondng
+# 例如用原片 5227.NEF 生成 5227.dng
+mkdir -p converted
+dnglab convert --embed-raw false -j 1 originals/5227.NEF converted/5227.dng
+python3 tools/compare_cameras.py converted --originals originals > results.jsonl
+```
+
+[脚本](../tools/compare_cameras.py)递归找 `.dng` 和 `.DNG`，每份输出一行 JSON。原片可省略，给了 `--originals` 就按相对子目录和不含扩展名的文件名配对。可用 `--cli` 指定 moondng，用 `--sdk` 或环境变量 `DNG_VALIDATE` 指定 Adobe 程序。退出码 0 表示各项完成且请求的原值比较都相同，1 表示有原值差异、缺少参照或某份失败，2 表示参数或输入目录有误。遇到一个坏文件会继续检查后面的文件。
+
+- `libraw` 和 `adobe.stage1` 检查 DNG 主图裁剪、旋转前的每个分量。带线性化表的整数图先让 LibRaw 用恒等表。对带三条全图多项式的有损 RGB8 JPEG，LibRaw 解包时已应用映射，所以先验证映射能区分所有 8 位码，再在映射后比较，另用 SDK 核对原码。某个参照不支持时显示错误。
+- `original` 直接和 LibRaw 解包原片的值比较，要求行列数和通道数相同。转换器若裁切、缩放或改过数值，不能把差异归到 DNG 解码器。
+- 成片用 [项目的 Adobe 对照设置](../tools/verify_display.py)，忽略增强附图、关闭 SDK 自动黑场，缺少曲线时在临时副本里给双方加恒等曲线。比较 16 位 sRGB 成片中完整 16 × 16 块的平均 RGB，按块取三个通道中最大的绝对差，以 0–255 为单位报告中位数和第 95 百分位。边缘不满一块的区域只参加原值对照。统计值没有设合格线。不同的去马赛克、色彩处理和量化都会影响成片数值。
