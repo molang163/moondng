@@ -319,11 +319,34 @@ fn start_panel() -> Unit {
   app.sync.push(() => by_id("clipping").mark("on", app.clipping))
   let dark = by_id("clip-dark")
   let bright = by_id("clip-bright")
-  view.drawn.push(() => {
-    draw_histogram(chart)
-    dark.mark("on", clipped(false) > 0.002)
-    bright.mark("on", clipped(true) > 0.002)
-  })
+  view.drawn.push(
+    calmly(() => {
+      draw_histogram(chart)
+      dark.mark("on", clipped(false) > 0.002)
+      bright.mark("on", clipped(true) > 0.002)
+    }),
+  )
+}
+
+///|
+/// Charts follow a moving control ten times a second, which saves time for
+/// the photograph. The last state is always drawn.
+fn calmly(act : () -> Unit) -> () -> Unit {
+  let drawn = Ref(0.0)
+  let timer = Ref(0)
+  let draw = () => {
+    drawn.val = now()
+    act()
+  }
+  () => {
+    cancel(timer.val)
+    let wait = drawn.val + 100.0 - now()
+    if app.grabbed is None || wait <= 0.0 {
+      draw()
+    } else {
+      timer.val = after(wait, draw)
+    }
+  }
 }
 
 ///|

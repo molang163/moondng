@@ -201,7 +201,13 @@ fn curve_editor() -> Js {
     () => channel.val,
     i => channel.val = i,
   )
-  app.sync.push(draw)
-  view.drawn.push(draw)
+  let seen = Ref(false)
+  let paint = () => if seen.val { draw() }
+  on_sight(paper, on => {
+    seen.val = on
+    paint()
+  })
+  app.sync.push(paint)
+  view.drawn.push(calmly(paint))
   row("", [color_only(tabs), paper])
 }

@@ -86,9 +86,9 @@ def desktop(page):
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
     before = jpeg(page)
     # Every look shows its own version of this photograph.
-    expect(page.locator(".presets canvas")).to_have_count(10)
-    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets canvas")]
-        .map(c => c.toDataURL())).size === 10""")
+    expect(page.locator(".presets i")).to_have_count(10)
+    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
+        .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 10""")
     expose(page, "#adjust", 0.8)
     light = page.locator("#section-light")
     light.get_by_role("button", name="Reset light", exact=True).click()

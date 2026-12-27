@@ -42,8 +42,9 @@ extern "js" fn Js::say(self : Js, text : String) -> Unit =
   #|(e, text) => { if (e.textContent !== text) e.textContent = text }
 
 ///|
+/// Writing an attribute costs a look at the styles, even if nothing changes.
 extern "js" fn Js::attr(self : Js, name : String, value : String) -> Unit =
-  #|(e, name, value) => { e.setAttribute(name, value) }
+  #|(e, name, value) => { if (e.getAttribute(name) !== value) e.setAttribute(name, value) }
 
 ///|
 extern "js" fn Js::mark(self : Js, name : String, on : Bool) -> Unit =
@@ -158,6 +159,11 @@ extern "js" fn prefers_chinese() -> Bool =
 ///|
 extern "js" fn on_resize(element : Js, act : () -> Unit) -> Unit =
   #|(e, act) => { new ResizeObserver(() => act()).observe(e) }
+
+///|
+/// Tell when an element scrolls or folds into view, and out of it.
+extern "js" fn on_sight(element : Js, act : (Bool) -> Unit) -> Unit =
+  #|(e, act) => { new IntersectionObserver(all => act(all.at(-1).isIntersecting)).observe(e) }
 
 ///|
 extern "js" fn pixel_ratio() -> Double =
@@ -281,6 +287,21 @@ extern "js" fn Js::put(
   #|(canvas, buffer, x, y, width) => {
   #|  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), width), x, y);
   #|  buffer.transfer?.(0);
+  #|}
+
+///|
+/// Show RGBA pixels as the background of an element. Unlike a canvas this
+/// adds no layer for the browser to blend whenever the photograph changes.
+extern "js" fn Js::backdrop(
+  self : Js,
+  buffer : Js,
+  width : Int32,
+  height : Int32,
+) -> Unit =
+  #|(e, buffer, w, h) => {
+  #|  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  #|  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), w), 0, 0);
+  #|  e.style.backgroundImage = `url(${c.toDataURL()})`;
   #|}
 
 ///|
