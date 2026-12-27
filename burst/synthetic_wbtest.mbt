@@ -135,7 +135,9 @@ test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
     }
   }
   let single = [0.0, 0.0]
+  let mean = [0.0, 0.0]
   let merged = [0.0, 0.0]
+  let count = [0, 0]
   for y in 16..<176 {
     for x in 16..<240 {
       let k = if x >= 80 && x < 188 && y >= 76 && y < 116 { 1 } else { 0 }
@@ -143,13 +145,28 @@ test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
       let p = y * 256 + x
       let a = photos[0].samples[p].to_double() - signal
       let b = result.samples[p].to_double() / 15.0 - signal
+      let mut sum = 0.0
+      for image in photos {
+        sum += image.samples[p].to_double()
+      }
+      let avg = sum / 8.0 - signal
+      count[k] += 1
       single[k] += a * a
+      mean[k] += avg * avg
       merged[k] += b * b
     }
   }
   let gain = (single[0] / merged[0]).sqrt()
   let displacement = error / points.to_double()
   let motion = (merged[1] / single[1]).sqrt()
+  for i, name in ["static", "moving"] {
+    let n = count[i].to_double()
+    let errors = [single, mean, merged].map(e => (e[i] / n).sqrt())
+    println(
+      "\{name} RMSE (single, mean, burst): \{errors[0]}, \{errors[1]}, \{errors[2]}",
+    )
+    assert_true(merged[i] < mean[i])
+  }
   println(
     "eight frames: gain=\{gain}, alignment=\{displacement} px, moving/single=\{motion}",
   )
@@ -164,6 +181,67 @@ test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
     photos[0].meta.hints.noise_profile[0].offset / 8.0).abs() <
     1.0e-18,
   )
+}
+
+///|
+test "a slanted step keeps its contrast after odd and even displacements" {
+  let shifts = [
+    (0, 0),
+    (5, -3),
+    (-3, 5),
+    (8, 4),
+    (-6, 0),
+    (-4, 2),
+    (2, 7),
+    (1, 0),
+  ]
+  // One sharp step through a textured background. Use differences two
+  // sites apart to compare the same Bayer phase on either side.
+  fn value(x : Int32, y : Int32, phase : Int32) -> Int32 {
+    target(x, y, phase, -200) + (if x >= 96 + y / 5 { 1600 } else { 0 })
+  }
+  let images = Array::makei(shifts.length(), i => {
+    let (dx, dy) = shifts[i]
+    let img = photo(i, dx, dy)
+    for y in 0..<192 {
+      for x in 0..<256 {
+        let phase = (y & 1) * 2 + (x & 1)
+        let p = y * 256 + x
+        let added = value(x - dx, y - dy, phase) -
+          target(x - dx, y - dy, phase, -200)
+        img.samples[p] = (img.samples[p].to_int() + added).to_uint16()
+      }
+    }
+    img
+  })
+  let plan = prepare(images, reference=0)
+  let result = plan.rows(y=0, height=192)
+  assert_eq(plan.aligned, shifts.length())
+  let mut truth = 0.0
+  let mut single = 0.0
+  let mut mean = 0.0
+  let mut burst = 0.0
+  for y in 16..<176 {
+    let edge = 96 + y / 5
+    for x in (edge - 2)..<edge {
+      let phase = (y & 1) * 2 + (x & 1)
+      let p = y * 256 + x
+      truth += (value(x + 2, y, phase) - value(x, y, phase)).to_double()
+      single += images[0].samples[p + 2].to_double() -
+        images[0].samples[p].to_double()
+      for img in images {
+        mean += (img.samples[p + 2].to_double() - img.samples[p].to_double()) /
+          8.0
+      }
+      burst += (result[p + 2].to_double() - result[p].to_double()) / 15.0
+    }
+  }
+  let contrast = [single, mean, burst].map(s => s / truth)
+  println(
+    "edge contrast (single, mean, burst): \{contrast[0]}, \{contrast[1]}, \{contrast[2]}",
+  )
+  assert_true((burst / truth - 1.0).abs() < 0.05)
+  assert_true((burst - truth).abs() < (mean - truth).abs())
 }
 
 ///|
