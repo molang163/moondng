@@ -95,3 +95,47 @@ test "do not erase malformed XMP or silently accept misspelled sliders" {
     assert_true(result is Err(_))
   }
 }
+
+///|
+test "partial recipes keep nested settings and colour band defaults" {
+  let text =
+    #|{"geometry":{"width":0.25},"mixer":[{"hue":23.0}],
+    #| "locals":[{"shape":{"kind":"stored","name":"天空"},"exposure":-1.5}],
+    #| "curve":[[0,0],[0.5,0.6],[1,1]]}
+  let e = parse_edits(@utf8.encode(text))
+  assert_eq(e.geometry.width, 0.25)
+  assert_eq(e.geometry.height, 1.0)
+  assert_eq(e.mixer.length(), 8)
+  assert_eq(e.mixer[0].hue, 23.0)
+  assert_eq(e.mixer[1].hue, 0.0)
+  assert_eq(e.locals[0].shape, Stored("天空"))
+  assert_eq(e.locals[0].exposure, -1.5)
+  assert_eq(parse_edits(@utf8.encode(e.to_json().stringify())), e)
+}
+
+///|
+test "reject settings that the interactive parser would silently change" {
+  for
+    (text, path) in [
+      ("{\"geometry\":{\"widht\":0.25}}", "geometry.widht"),
+      ("{\"geometry\":{\"quarter_turns\":1.5}}", "geometry.quarter_turns"),
+      ("{\"mixer\":[{\"hue\":250}]}", "mixer[0].hue"),
+      ("{\"mixer\":[{},{},{},{},{},{},{},{},{}]}", "mixer"),
+      ("{\"red_curve\":[[0,0],[0.001,0.2],[1,1]]}", "red_curve"),
+      ("{\"locals\":[{\"shape\":{\"kind\":\"linear\"}}]}", "locals"),
+      (
+        "{\"locals\":[{\"shape\":{\"kind\":\"stored\",\"name\":\"Sky\"},\"exposur\":2}]}",
+        "locals[0].exposur",
+      ),
+      (
+        "{\"locals\":[{\"shape\":{\"kind\":\"brush\",\"strokes\":[{\"points\":[[1]]}]}}]}",
+        "locals[0].shape.strokes[0].points",
+      ),
+    ] {
+    let result = Ok(parse_edits(@utf8.encode(text))) catch { e => Err(e) }
+    guard result is Err(@dng.InvalidOption(reason)) else {
+      fail("accepted \{text}")
+    }
+    assert_true(reason.contains(path))
+  }
+}

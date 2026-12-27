@@ -26,6 +26,18 @@ class ConvertTest(unittest.TestCase):
             broken.write_bytes(fixture(samples=b"invalid zlib data", compression=8))
             invalid = d / "bad.json"
             invalid.write_text('{"exposur": 1}')
+            bad_mask = d / "bad mask.json"
+            bad_mask.write_text('{"locals":[{"shape":{"kind":"stored","name":"Sky"},"exposur":2}]}')
+            recipe = d / "local.json"
+            changes = {
+                "geometry": {"width": 0.75}, "curve": [[0, 0], [0.5, 0.6], [1, 1]],
+                "mixer": [{"hue": 23}],
+                "locals": [
+                    {"shape": {"kind": "stored", "name": "天空"}, "exposure": -1.5},
+                    {"shape": {"kind": "brush", "strokes": [{"points": [[0.2, 0.3]]}]}},
+                ],
+            }
+            recipe.write_text(json.dumps(changes))
             wide = d / "uint32.dng"
             wide.write_bytes(fixture(samples=bytes(4 * 3 * 4), bits=32))
             expected = json.loads(EDITS.read_text())
@@ -55,8 +67,24 @@ class ConvertTest(unittest.TestCase):
                     jpeg = d / (name + " from xl.dng")
                     run("convert", xl, jpeg, "--compression", "jpeg")
                     self.assertEqual(jpeg.read_bytes(), (d / "native from xl.dng").read_bytes())
+                    local = d / (name + " local.dng")
+                    run("convert", out, local, "--edits", recipe)
+                    saved = d / "saved.json"
+                    saved.write_text(run("edits", local))
+                    updated = json.loads(saved.read_text())
+                    self.assertEqual(updated["geometry"]["width"], 0.75)
+                    self.assertEqual(updated["curve"], changes["curve"])
+                    self.assertEqual(updated["mixer"][0]["hue"], 23)
+                    self.assertEqual(updated["locals"][0]["shape"], changes["locals"][0]["shape"])
+                    self.assertEqual(updated["locals"][0]["exposure"], -1.5)
+                    stroke = updated["locals"][1]["shape"]["strokes"][0]
+                    self.assertEqual(stroke["points"], [[0.2, 0.3]])
+                    again = d / (name + " again.dng")
+                    run("convert", out, again, "--edits", saved)
+                    self.assertEqual(local.read_bytes(), again.read_bytes())
                     for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
                                             (SAMPLE, ["--edits", invalid]),
+                                            (SAMPLE, ["--edits", bad_mask]),
                                             (SAMPLE, ["--edits", EDITS, "--edits", EDITS])]:
                         bad = d / "unexpected.dng"
                         run("convert", source, bad, *options, fail=True)

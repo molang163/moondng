@@ -22,6 +22,8 @@ node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
 
 ## 调整存在哪里
 
+`--edits` 和 `@write.parse_edits` 接受完整或部分配方。只调一个色带和裁剪宽度，就可以写 `{"mixer":[{"hue":23}],"geometry":{"width":0.75}}`。色带从红色开始，省略的后续色带取中性值。曲线上的点用 0 到 1 表示，横坐标递增，相邻点至少隔 1/256。拼错字段、超出范围或保存时会丢失的点都会报错，错误信息会标出 `locals[0].exposur` 这样的具体位置。要把一张照片的调整用于下一张，把 `edits` 命令的输出存为 JSON，再交给 `--edits`。
+
 主目录的 XMP（标签 700）里有两份信息。
 
 - `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
@@ -41,7 +43,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 | 手里有的材料 | 调用方式 |
 |---|---|
-| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.parse_edits(json_bytes)` 接受部分顶层字段 |
+| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.read_edits(result)` 取回完整配方 |
 | 全幅像素与相机信息 | `@write.encode(data, width~, height~, bits~, camera~)`，彩色相机提供行优先的 XYZ 到相机 3×3 矩阵、标定光源和三项 AsShotNeutral |
 | 合成像素与参考 DNG | `@write.replace(source, data, bits~, black~, white~, noise_profile~)`，沿用相机配置和裁剪，清掉旧预览、遮罩、线性化表和摘要，再为新像素生成摘要 |
 

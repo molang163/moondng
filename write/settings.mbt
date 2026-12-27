@@ -2,28 +2,52 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Read a UTF-8 darkroom recipe. A subset of the top-level properties
-/// is sufficient. Missing sliders start at their neutral values.
+/// Read a UTF-8 darkroom recipe. Omitted fields use darkroom defaults.
+/// Reject unknown keys and values that would be discarded or clamped.
 pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
   let json = @json.parse(@utf8.decode(data)) catch {
     _ => raise @dng.InvalidOption("expected a UTF-8 JSON edit recipe")
   }
-  guard json is Object(fields) else {
+  guard json is Object(_) else {
     raise @dng.InvalidOption("expected a JSON object of darkroom settings")
   }
   let edits = @edit.Edits::parse(json)
-  guard edits.to_json() is Object(normal) else {
-    raise @dng.InvalidOption("invalid edit recipe")
-  }
-  for key, value in fields {
-    match (value, normal.get(key)) {
-      (Number(x, ..), Some(Number(y, ..))) if x == y => ()
-      (Null, Some(Null)) | (True, Some(True)) | (False, Some(False)) => ()
-      (Object(_), Some(Object(_))) | (Array(_), Some(Array(_))) => ()
-      _ => raise @dng.InvalidOption("unknown or invalid edit: \{key}")
-    }
-  }
+  check_setting(json, edits.to_json(), "")
   edits
+}
+
+///|
+// The darkroom recovers malformed presets for interactive use. On export
+// every supplied field must survive, including fields in strokes and masks.
+fn check_setting(
+  given : Json,
+  saved : Json,
+  path : String,
+) -> Unit raise @dng.DngError {
+  if given == saved {
+    return
+  }
+  match (given, saved) {
+    (Object(fields), Object(normal)) =>
+      for key, value in fields {
+        let child = if path == "" { key } else { "\{path}.\{key}" }
+        guard normal.get(key) is Some(expected) else {
+          raise @dng.InvalidOption("unknown or invalid edit: \{child}")
+        }
+        check_setting(value, expected, child)
+      }
+    (Array(values), Array(normal)) => {
+      // A partial mixer fills the remaining colour bands with neutral values.
+      guard values.length() == normal.length() ||
+        (path == "mixer" && values.length() < normal.length()) else {
+        raise @dng.InvalidOption("invalid items in edit: \{path}")
+      }
+      for i, value in values {
+        check_setting(value, normal[i], "\{path}[\{i}]")
+      }
+    }
+    _ => raise @dng.InvalidOption("unknown or invalid edit: \{path}")
+  }
 }
 
 ///|
