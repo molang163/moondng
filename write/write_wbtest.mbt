@@ -489,6 +489,58 @@ test "a missing orientation and subfile type get TIFF defaults on transcode" {
 }
 
 ///|
+test "Auto preserves lossy RGB JPEG strips and tiles, including shared tables" {
+  // One zero DC and one end-of-block bit per plane, then two one bits.
+  let table = b"\x01" + Bytes::make(16, 0)
+  let tables = b"\xff\xdb\x00\x43\x00" +
+    Bytes::make(64, 1) +
+    b"\xff\xc4\x00\x26\x00" +
+    table +
+    b"\x10" +
+    table
+  let frame = b"\xff\xc0\x00\x11\x08\x00\x08\x00\x08\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+  let scan = b"\xff\xda\x00\x0c\x03\x01\x00\x02\x00\x03\x00\x00\x3f\x00\x03\xff\xd9"
+  for shared in [false, true] {
+    let l = layout(8, 8, 3, 0, 0, Unsigned(8), LosslessJPEG)
+    let base = test_camera(LinearRGB).container(l)
+    let enc = start(base, l, None)
+    let fields = base.raw.fields
+    fields[259] = shorts(true, [34892])
+    let block = if shared {
+      let common = b"\xff\xd8" + tables + b"\xff\xd9"
+      fields[347] = Field(7, common.length(), common[:])
+      for tag in [322, 323, 324, 325] {
+        fields.remove(tag)
+      }
+      fields[273] = longs(true, [])
+      fields[278] = longs(true, [8])
+      fields[279] = longs(true, [])
+      b"\xff\xd8" + frame + scan
+    } else {
+      b"\xff\xd8" + tables + frame + scan + b"\x00"
+    }
+    let header_size = base.prefix(false, [0], 0L).length
+    let source = { ..enc, header_size, sizes: [block.length()], }.seal([block])
+    let copied = convert(source)
+    verify(source, copied)
+    verify_prefix(source, copied)
+    check_dng(small(8 * 8 * 3, _ => 128), copied)
+    assert_eq(@dng.inspect_dng(copied).compression, 34892)
+    let tags = @dng.tiff_directories(copied)[0].fields
+    let tag = if shared { 273 } else { 324 }
+    assert_true(tags[tag] is Payloads([stored]) && stored.to_owned() == block)
+    let forced = convert(source, compression=LosslessJPEG)
+    verify(source, forced)
+    assert_eq(@dng.inspect_dng(forced).compression, 7)
+    let (writer, _) = transcode(source)
+    let changed = Ok(writer.push(small(8 * 8 * 3, _ => 127))) catch {
+      e => Err(e)
+    }
+    assert_true(changed is Err(@dng.InvalidOption(_)))
+  }
+}
+
+///|
 test "LinearRaw SOF3 overrange widens only the container and preserves white" {
   // As in the Galaxy S23, the JPEG frame and the TIFF both declare 12 bits.
   // Put the outlier in the last sample, after a complete digest band.

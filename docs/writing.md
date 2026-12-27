@@ -56,9 +56,11 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ## 分块与兼容性
 
-`--compression auto` 对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+`--compression auto` 通常对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
 
-`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。上述三种编码每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+原片已用有损 JPEG（`Compression=34892`）时，若通道按像素交错、按普通行序存放且没有子块重排，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
+
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。复用 JPEG 时会核对传入的行，改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
 
 经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
 
@@ -80,7 +82,7 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 三通道整数图像通常有不少细节在红、绿、蓝三个通道里重复。编码器逐块比较直接写 RGB 和可逆地拆成亮度、两个色差（YCoCg-R）各需多少字节，连同码表和补齐位一起算，只写较小的一种。色差可以为负，计算时用 32 位有符号整数，只需额外保留上一行。
 
-JPEG XL 的标签 51111 先对每个压缩块的有效字节求 MD5，再按目录顺序拼接这些摘要求一次 MD5。块间对齐字节和独立透明蒙版不计入。换压缩方式后这个摘要会变，命令行仍会逐值比较解码前后的感光数据。
+JPEG XL 和原样保留的有损 JPEG 先对每个压缩块的有效字节求 MD5，若有共享 JPEG 表则在末尾追加表的 MD5。按目录顺序拼接这些摘要求一次 MD5 就得到标签 51111。块间对齐字节和独立透明蒙版不计入。换压缩方式后这个摘要会变，命令行仍会逐值比较解码前后的感光数据。
 
 下表只计主图压缩数据，单位为字节。用 `cjxl` 0.13.0 对同一批带边缘填充的块逐块做无损编码，`-d 0 -e 7`，扣除容器开销。Adobe DNG SDK 1.7.1 按自己的方式对完整图像分组和重排。#7280 上 SDK 选择了普通无损 JPEG，因此该格留空。
 

@@ -192,13 +192,21 @@ fn DngFile::block_digest(file : DngFile) -> Bytes raise DngError {
   for i, start in layout.offsets {
     total.block(data[start:start + layout.counts[i]])
   }
+  file.digest_jpeg_tables(total)
+  total.finish()
+}
+
+///|
+fn DngFile::digest_jpeg_tables(
+  file : DngFile,
+  total : RawDigest,
+) -> Unit raise DngError {
   if file.main.meta.compression == 34892 &&
     file.raw.entries.get(347) is Some(at) &&
     file.raw.entry_count(at) > 0 {
     let (_, n, pos) = file.raw.field(347, [7])
-    total.block(data[pos:pos + n])
+    total.block(file.raw.file.data[pos:pos + n])
   }
-  total.finish()
 }
 
 ///|

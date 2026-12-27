@@ -148,7 +148,7 @@ fn Container::storage(
   // required opcodes, but remove floors imposed by the old compression.
   let mut backward = if l.compression == 52546 {
     0x01070000
-  } else if l.float || l.compression == 8 || self.mask is Some(_) {
+  } else if l.float || l.compression is (8 | 34892) || self.mask is Some(_) {
     0x01040000
   } else {
     0x01010000
@@ -212,6 +212,11 @@ fn Container::storage(
   root[50707] = version_bytes(backward)
   root.remove(50972)
   root[51111] = bytes(Bytes::make(16, 0))
+  if l.compression == 34892 {
+    // Reuse the original JPEG geometry and shared tables. prefix() will
+    // replace the offsets and counts in either strip or tile form.
+    return
+  }
   for
     tag in [
       266, 273, 278, 279, 317, 322, 323, 324, 325, 339, 347, 50974, 50975, 52547,

@@ -188,8 +188,8 @@ pub fn RawRows::next_range(
 /// Return exactly the next n rows. The last call ends at ImageLength.
 /// A tall uncompressed strip is read directly into the requested band.
 /// A prefix-only reader requires the exact range from next_range(n).
-/// For JPEG XL output, pass a compressed digest from the first read to
-/// hash each physical tile as it enters the cache.
+/// For JPEG XL or lossy JPEG, pass a compressed digest from the first read
+/// to hash physical blocks in order and any shared JPEG tables last.
 pub fn RawRows::read(
   self : RawRows,
   n : Int32,
@@ -217,11 +217,11 @@ pub fn RawRows::read(
   let out = SampleData::make(m, n * pitch)
   let layout = self.image.layout
   if block_digest is Some(digest) {
-    guard m.compression == 52546 &&
+    guard m.compression is (34892 | 52546) &&
       m.row_interleave_factor == 1 &&
       m.column_interleave_factor == 1 &&
       layout.block_planes == m.samples_per_pixel else {
-      raise InvalidOption("expected JPEG XL blocks in row order")
+      raise InvalidOption("expected lossy JPEG or JPEG XL blocks in row order")
     }
     // A handoff inside a decoded tile row must not hash its blocks twice.
     let first = (self.y + layout.height - 1) / layout.height * layout.across
@@ -229,6 +229,9 @@ pub fn RawRows::read(
     for i in first..<limit {
       let offset = layout.offsets[i] - base
       digest.block(data[offset:offset + layout.counts[i]])
+    }
+    if self.y + n == m.height {
+      self.file.digest_jpeg_tables(digest)
     }
   }
   let direct = m.compression == 1 &&

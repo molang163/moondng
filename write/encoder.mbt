@@ -12,6 +12,7 @@ pub struct Encoder {
   priv file : Container
   priv l : Layout
   priv digest : @dng.RawDigest
+  priv original : (@dng.RawRows, Array[BytesView])?
   priv sizes : Array[Int32]
   priv mut y : Int32
   priv mut tiles : Array[Tile]
@@ -24,6 +25,7 @@ fn start(
   l : Layout,
   meta : @dng.Metadata?,
   edits? : @edit.Edits,
+  original? : (@dng.RawRows, Array[BytesView]),
 ) -> Encoder raise @dng.DngError {
   if edits is Some(settings) {
     file.set_edits(settings)
@@ -34,7 +36,8 @@ fn start(
     header_size,
     file,
     l,
-    digest: @dng.RawDigest::new(compressed=l.compression == 52546),
+    digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
+    original,
     sizes: [],
     y: 0,
     tiles: [],
@@ -109,6 +112,8 @@ pub fn Encoder::replace(
 ///|
 /// Open a lossless transcode. Read rows_needed() rows from the returned
 /// reader and pass each band to push until rows_needed() returns zero.
+/// Auto can reuse existing lossy JPEG blocks and requires unchanged rows.
+/// Use replace to supply different samples.
 pub fn transcode(
   source : Bytes,
   compression~ : Compression = Auto,
@@ -135,6 +140,35 @@ pub fn transcode(
     Unsigned(m.bits.max(8))
   }
   let l = sensor_layout(m, format, compression, true)
+  // Keep the exact DCT stream. Re-encoding its decoded codes as SOF3 can
+  // change how third-party readers apply the original linearization opcodes.
+  if compression == Auto &&
+    m.compression == 34892 &&
+    m.planar_configuration == 1 &&
+    m.row_interleave_factor == 1 &&
+    m.column_interleave_factor == 1 &&
+    m.sub_tile_rows == 1 &&
+    m.sub_tile_cols == 1 {
+    let file = from_source(source, m, replace=false)
+    let (tag, tw, th) = if m.tile_count > 0 {
+      (324, m.tile_width, m.tile_height)
+    } else {
+      (273, m.width, m.rows_per_strip)
+    }
+    guard file.raw.fields.get(tag) is Some(Payloads(parts)) else {
+      raise @dng.Invalid("missing lossy JPEG blocks")
+    }
+    let copy = {
+      ..l,
+      compression: 34892,
+      tw,
+      th,
+      across: ceil_div(m.width, tw),
+      blocks: parts.length(),
+    }
+    let original = (@dng.read_rows(source), parts)
+    return (start(file, copy, Some(m), edits?, original~), reader)
+  }
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
   let file = from_source(source, m, replace=false, mask?)
@@ -145,6 +179,15 @@ pub fn transcode(
 /// Size in full rows of the next logical digest band. Zero at end.
 pub fn Encoder::rows_needed(self : Encoder) -> Int32 {
   (self.l.height - self.y).min(256)
+}
+
+///|
+fn Encoder::emit(self : Encoder, chunks : Array[Bytes], block : Bytes) -> Unit {
+  self.sizes.push(block.length())
+  chunks.push(block)
+  if block.length() % 2 != 0 {
+    chunks.push(b"\x00")
+  }
 }
 
 ///|
@@ -168,6 +211,22 @@ pub fn Encoder::push(
     )
   }
   self.closed = true
+  let chunks = []
+  if self.original is Some((original, parts)) {
+    let expected = original.read(rows, block_digest=self.digest)
+    guard difference(data, expected) is None else {
+      raise @dng.InvalidOption(
+        "cannot reuse lossy JPEG blocks for changed samples",
+      )
+    }
+    self.y += rows
+    let limit = ceil_div(self.y, l.th) * l.across
+    while self.sizes.length() < limit {
+      self.emit(chunks, parts[self.sizes.length()].to_owned())
+    }
+    self.closed = false
+    return chunks
+  }
   if l.compression != 52546 {
     self.digest.rows(
       data,
@@ -176,7 +235,6 @@ pub fn Encoder::push(
       byte_codes=l.byte_codes,
     )
   }
-  let chunks = []
   for row in 0..<rows {
     if self.tiles.is_empty() {
       self.tiles = Array::makei(l.across, _ => l.tile())
@@ -199,11 +257,7 @@ pub fn Encoder::push(
         if l.compression == 52546 {
           self.digest.block(block)
         }
-        self.sizes.push(block.length())
-        chunks.push(block)
-        if block.length() % 2 != 0 {
-          chunks.push(b"\x00")
-        }
+        self.emit(chunks, block)
       }
       self.tiles = []
     }

@@ -279,7 +279,20 @@ def metadata(source, output, before, after, edits=False):
                 allow_default(254, 4, 0)
                 if q.offset != after["ifd_offset"]:
                     raise ValueError("different main image selected")
-                skip.update(storage)
+                if before.get("compression") == after.get("compression") == 34892:
+                    # The writer can change offsets and the TIFF count type,
+                    # but must retain JPEG tables, geometry and every stream.
+                    skip.update((279, 325))
+                    total = 0
+                    for u, v in zip(payloads(p, x), payloads(q, y), strict=True):
+                        same, n = u == v, len(u)
+                        del u, v
+                        if not same:
+                            raise ValueError("changed stored JPEG block")
+                        total += n
+                    details["preserved_jpeg_bytes"] = total
+                else:
+                    skip.update(storage)
                 if before["bits"] != after["bits"] and 50717 not in p.tags:
                     skip.add(50717)
             else:
@@ -480,7 +493,7 @@ def verify(args, source, folder, row):
             v["tag"] == 51111 and v["matches"] for v in json.loads(verified)):
         errors["verify"] = "missing NewRawImageDigest"
 
-    lossy = blackmagic(row) or before["compression"] == 34892
+    lossy = blackmagic(row) or (before["compression"] == 34892 and after["compression"] != 34892)
     codes = None
     for tool in ("raw", "develop", "libraw", "adobe"):
         if tool == "libraw" and before["sample_format"] == 1 and before["bits"] > 16:
@@ -596,7 +609,9 @@ def check_coverage(row, full):
         errors["verify"] = "missing matching NewRawImageDigest"
     if row.get("added") != []:
         errors["warnings"] = "new or unchecked warnings"
-    if (full or "convert_s" in row) and jpeg_expected(source) and not out["sof3"]:
+    preserved = (source["compression"] == out["compression"] == 34892
+                 and row["metadata"].get("preserved_jpeg_bytes") == source["payload"] == out["payload"])
+    if (full or "convert_s" in row) and jpeg_expected(source) and not out["sof3"] and not preserved:
         errors["compression"] = "auto did not write lossless JPEG"
     if not sdk and "sdk_write" not in row["gaps"]:
         errors["sdk"] = "missing reference"

@@ -59,7 +59,7 @@ fn open_verifier(
   {
     before,
     after,
-    sum: @dng.RawDigest::new(compressed=m.compression == 52546),
+    sum: @dng.RawDigest::new(compressed=m.compression is (34892 | 52546)),
     y: 0,
   }
 }
@@ -98,11 +98,11 @@ fn Verifier::compare(
   let m = self.after.meta
   let planes = m.samples_per_pixel
   let rows = (m.height - self.y).min(256)
-  let jxl = m.compression == 52546
+  let compressed = m.compression is (34892 | 52546)
   let b = self.after.read(
     rows,
     chunk?=data,
-    block_digest?=if jxl { Some(self.sum) } else { None },
+    block_digest?=if compressed { Some(self.sum) } else { None },
   )
   let a = self.before.read(rows)
   if difference(a, b) is Some(i) {
@@ -112,7 +112,7 @@ fn Verifier::compare(
       "sample mismatch at x=\{x}, y=\{row}, plane=\{i % planes}",
     )
   }
-  if !jxl {
+  if !compressed {
     let byte_codes = m.bits == 8 ||
       (m.linearization_entries > 0 && m.linearization_entries <= 256)
     self.sum.rows(b, width=m.width, planes~, byte_codes~)
@@ -138,7 +138,11 @@ pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
     raise @dng.InvalidOption("incomplete DNG verification")
   }
   let digest = self.sum.finish(
-    mask?=if m.compression == 52546 { None } else { self.after.mask_digest() },
+    mask?=if m.compression is (34892 | 52546) {
+      None
+    } else {
+      self.after.mask_digest()
+    },
   )
   guard m.capture.new_raw_image_digest == Some(@hex.encode(digest)) else {
     raise @dng.Invalid("missing or mismatched NewRawImageDigest")

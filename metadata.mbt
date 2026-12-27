@@ -356,7 +356,7 @@ fn Ifd::layout(
     // A writer can read back the prefix separately from the main image.
     // All directories, other images and tables must fit in the prefix.
     guard !planar &&
-      compression is (1 | 7 | 8 | 52546) &&
+      compression is (1 | 7 | 8 | 34892 | 52546) &&
       offsets.is_sorted() &&
       offsets[0] == self.file.data.length() else {
       raise Unsupported(
