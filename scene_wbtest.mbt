@@ -512,31 +512,35 @@ test "the editor overview averages corrected pixels after a radial warp" {
   for i in 0..<src.samples.length() {
     src.samples[i] = (i * 79 % 1250).to_uint16()
   }
-  let raw = {
-    ..src,
-    meta: { ..src.meta, orientation: 1, camera: color_fixture(), },
-  }
-  let full = raw.scene()
-  for step in [2, 3] {
-    let small = raw.scene(step~)
-    for y in 0..<small.height {
-      for x in 0..<small.width {
-        let h = step.min(full.height - y * step)
-        let w = step.min(full.width - x * step)
-        for c in 0..<3 {
-          let mut sum = 0.0F
-          for j in 0..<h {
-            for i in 0..<w {
-              let p = (y * step + j) * full.width + x * step + i
-              sum += full.data[3 * p + c]
-            }
+  let area : Rect = { x: 0, y: 0, width: 5, height: 4, }
+  for orientation in 1..<=8 {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, orientation, camera: color_fixture(), },
+    }
+    let layout = area.layout(orientation).unwrap()
+    let full = raw.scene()
+    for step in [2, 3, 5] {
+      let small = raw.scene(step~)
+      let expected = FixedArray::make(small.data.length(), 0.0F)
+      let counts = FixedArray::make(small.width * small.height, 0)
+      // Add in sensor order, including reversed and transposed crops.
+      for y in 0..<area.height {
+        for x in 0..<area.width {
+          let p = layout.origin + y * layout.step_y + x * layout.step_x
+          let i = p % full.width / step
+          let j = p / full.width / step
+          let block = j * small.width + i
+          counts[block] += 1
+          for c in 0..<3 {
+            expected[3 * block + c] += full.data[3 * p + c]
           }
-          assert_eq(
-            small.data[3 * (y * small.width + x) + c],
-            sum / Float::from_int(h * w),
-          )
         }
       }
+      for k in 0..<expected.length() {
+        expected[k] /= Float::from_int(counts[k / 3])
+      }
+      assert_eq(small.data, expected)
     }
   }
 }
