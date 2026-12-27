@@ -51,7 +51,8 @@ int main(int argc, char **argv) {
     }
     const std::streamoff bytes = width * height * channels * 2;
     if (actual.tellg() != bytes) {
-        std::cerr << "Expected " << bytes << " bytes, got " << actual.tellg() << '\n';
+        std::cerr << "LibRaw " << width << 'x' << height << 'x' << channels
+                  << ": expected " << bytes << " bytes, got " << actual.tellg() << '\n';
         return 1;
     }
     actual.seekg(0);
