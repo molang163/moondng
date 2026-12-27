@@ -311,6 +311,16 @@ priv enum WarpBuffer {
 }
 
 ///|
+// Wasm-GC stores RGB array elements as references. Reusing a flat f64
+// ring avoids allocating an object for every reconstructed pixel.
+#cfg(target="wasm-gc")
+const PACK_WARP_RGB : Bool = false
+
+///|
+#cfg(not(target="wasm-gc"))
+const PACK_WARP_RGB : Bool = true
+
+///|
 // Keep only the span of reconstructed scanlines touched by one output row.
 // The two row bounds are monotone because both scale bounds are positive.
 priv struct WarpRows {
@@ -350,7 +360,7 @@ fn WarpRows::new(
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
-  let packed = shared && channels == 3 && opacity is None
+  let packed = PACK_WARP_RGB && shared && channels == 3 && opacity is None
   let stride = if packed { 1 } else { stride }
   let pitch = stride * region.width
   let rows = if packed {
