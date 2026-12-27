@@ -168,16 +168,33 @@ test "JPEG XL boxes, fragments, duplicates and incomplete streams" {
     let dng = decode(jxl_fixture(signature + stream))
     assert_eq(dng.samples[29], 7296)
   }
+  let expected = decode(jxl_fixture(jxl_mono)).to_le_bytes()
+  for stream in [boxed, first + last] {
+    for n in [1, 2, 3, 16] {
+      let raw = reassemble(jxl_fixture(signature + stream + Bytes::make(n, 0)))
+      assert_eq(raw.to_le_bytes(), expected)
+      assert_eq(
+        raw.meta.compatibility.issues
+        .filter(i => i.field == "StripByteCounts")
+        .length(),
+        1,
+      )
+    }
+  }
   for
     stream in [
       first,
+      first + b"\x00\x00",
       last,
       first + first + last,
       first + last + first,
       first + complete,
       boxed + boxed,
       boxed + last,
-      boxed + b"\x00",
+      boxed + b"\x00\x00\x01",
+      boxed + b"\x00\x00\x00\x08xml",
+      boxed[:boxed.length() - 1].to_owned(),
+      complete + b"\x00",
       b"\x00\x00\x00\x01jxlc",
       b"\xff\xff\xff\xffjxlc",
       b"\x00\x00\x00\x01jxlc\xff\xff\xff\xff\xff\xff\xff\xff",

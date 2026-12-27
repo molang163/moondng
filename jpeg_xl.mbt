@@ -36,7 +36,10 @@ fn Ifd::jxl_parameters(
 // ISO/IEC 18181-2. Pass just the codestream to the decoder. A DNG block
 // must be self-contained: the streaming reader would otherwise accept a
 // missing final box or consume metadata belonging to another TIFF block.
-fn jxl_codestream(block : BytesView) -> BytesView raise DngError {
+fn jxl_codestream(
+  block : BytesView,
+  padded? : Ref[Bool],
+) -> BytesView raise DngError {
   if block.length() >= 2 && block[:2] == @container.codestream_sig {
     return block
   }
@@ -49,6 +52,14 @@ fn jxl_codestream(block : BytesView) -> BytesView raise DngError {
   let mut last = false
   let fragments = @buffer.Buffer()
   while pos < block.length() {
+    // Only a bounded, complete box can end before TIFF alignment bytes.
+    // A raw codestream or a size-zero box still owns every remaining byte.
+    if (single is Some(_) || last) && block[pos:].iter().all(b => b == 0) {
+      if padded is Some(flag) {
+        flag.val = true
+      }
+      break
+    }
     let parsed = @container.ContainerBoxHeader::parse(block[pos:]) catch {
       _ => raise Invalid("bad JPEG XL box header")
     }
@@ -108,8 +119,9 @@ fn check_jxl(
   bits : Int32,
   planes : Int32,
   sample_format~ : Int32 = 1,
+  padded? : Ref[Bool],
 ) -> Int32 raise DngError {
-  let stream = jxl_codestream(block)
+  let stream = jxl_codestream(block, padded?)
   let bs = @bitstream.Bitstream::new_range(
     stream.data(),
     stream.start_offset(),

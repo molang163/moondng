@@ -193,8 +193,11 @@ class CliTest(unittest.TestCase):
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
         out = self.folder / "sensor.raw"
+        signature = bytes.fromhex("0000000c4a584c200d0a870a00000014667479706a786c20000000006a786c20")
+        boxed = signature + pack(">I4s", len(stream) + 8, b"jxlc") + stream
         for block, bits, width in [
                 (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),
+                (boxed[:-1], 13, 6), (boxed + b"\0\0\1", 13, 6),
                 (stream, 8, 6), (stream, 12, 6),
                 # TOC adjusted to hide a missing hybrid integer payload or a longer truncation.
                 (stream[:12] + b"\xc8" + stream[13:-1], 13, 6),
@@ -207,6 +210,12 @@ class CliTest(unittest.TestCase):
                                         bits=13, samples=stream))
         self.cli("raw", self.source, out)
         self.assertEqual(out.read_bytes(), pack("<30H", *(17 + 251*i for i in range(30))))
+        self.source.write_bytes(fixture(camera=True, width=6, height=5, compression=52546,
+                                        bits=13, samples=boxed + bytes(3)))
+        report = json.loads(self.cli("check", self.source, status=1))
+        self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+        self.cli("raw", self.source, "padded.raw")
+        self.assertEqual((self.folder / "padded.raw").read_bytes(), out.read_bytes())
 
     def test_strip_cannot_alias_external_metadata(self):
         # The 24-byte sensor strip is immediately followed by ColorMatrix1.
