@@ -470,11 +470,21 @@ def drag_preview(page, cdp, canvas):
     image = page.locator(canvas)
     expect(image).to_be_visible()
     width, height = image.evaluate("c => [c.width, c.height]")
+    # Keep the pixels in the browser. Check that Undo also restores the
+    # photo along with the slider and canvas dimensions.
+    original = image.evaluate_handle("""c => {
+        const pixels = () => new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer);
+        const before = pixels();
+        return () => {
+            const now = pixels();
+            return now.length === before.length && before.every((p, i) => p === now[i]);
+        };
+    }""")
 
     def draft():
         page.wait_for_function("""([id, w, h]) => {
             const c = document.querySelector(id);
-            return [2, 3].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
+            return [2, 3, 4, 5, 6].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
         }""", arg=[canvas, width, height], timeout=3000)
 
     end = x + box["width"] * .12, y
@@ -484,7 +494,7 @@ def drag_preview(page, cdp, canvas):
         drag(page, (x, y), end, held=draft)
     expect(image).to_have_js_property("width", width)
     expect(image).to_have_js_property("height", height)
-    if float(track.get_attribute("aria-valuenow")) < 1:
+    if float(track.get_attribute("aria-valuenow")) < 1 or original.evaluate("matches => matches()"):
         raise ValueError("dragging did not change exposure")
     undo = page.locator("#undo")
     if canvas == "#detail":
@@ -500,6 +510,8 @@ def drag_preview(page, cdp, canvas):
     expect(track).to_have_attribute("aria-valuenow", "0")
     if canvas == "#detail":
         expect(image).to_have_js_property("keptDetail", True)
+    page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+    original.dispose()
 
 
 def phone_export(page):

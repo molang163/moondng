@@ -217,9 +217,10 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
   if geometry {
     view.moved()
   }
-  refresh()
   if moving {
+    // Let the workers render while the controls catch up.
     view.redraw(draft=true)
+    refresh()
   } else {
     settle()
   }

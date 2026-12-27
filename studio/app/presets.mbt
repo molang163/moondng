@@ -210,6 +210,15 @@ fn draw_looks() -> Unit {
   // The subject of an upright photograph is rarely below its middle.
   let y = (h - rows.to_double() / scale) * 0.4
   let list = looks.map(look => small(look.edits))
+  // The photograph has been idle for 120 ms. Prepare the first drag at
+  // the same time as the preset thumbnails, without painting the draft.
+  if view.reduction == 0 &&
+    view.fit &&
+    !view.busy &&
+    edits().noise == 0.0 &&
+    edits().color_noise == 0.0 {
+    view.render_base(warm=true)
+  }
   let mut next = 0
   fn work(hand : Js) {
     guard next < list.length() && looks_of.val == now else { return }

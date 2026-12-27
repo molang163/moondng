@@ -541,6 +541,7 @@ fn main {
   start_keys()
   on_resize(view.box, () => {
     if view.ready {
+      view.reduction = 0
       view.arrange()
       view.redraw()
     }

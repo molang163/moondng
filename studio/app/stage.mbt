@@ -79,7 +79,7 @@ let view : Stage = {
   want_base: false,
   want_detail: false,
   draft: false,
-  reduction: 2,
+  reduction: 0,
   last_reduction: 1,
   frame_ms: 0.0,
   base_area: None,
@@ -324,16 +324,26 @@ fn Stage::redraw(self : Stage, draft~ : Bool = false) -> Unit {
 }
 
 ///|
-// Keep the layout and scene at full size. Reduce the work while dragging,
-// but keep a desktop's 1:1 view and hovered presets at full resolution.
-fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
-  if self.draft &&
-    (
-      touch_screen() ||
-      (self.fit && app.grabbed is Some(_) && width * height > 200_000)
-    ) &&
-    width.min(height) >= pool.hands.length() * self.reduction {
-    self.reduction
+// Reduce only the raster, keeping the layout and scene at full size.
+fn Stage::draft_step(self : Stage, width : Int32, height : Int32) -> Int32 {
+  let pixels = width * height
+  let hands = pool.hands.length()
+  // Start with about one small picture per worker. Below a third of
+  // full size, leave at least one such picture across all the workers.
+  let target = 40_000
+  let mut step = self.reduction
+  if step == 0 {
+    step = 2
+    while step < 6 && pixels > target * hands * step * step {
+      step += 1
+    }
+    self.reduction = step
+  }
+  while step > 3 && pixels < target * step * step {
+    step -= 1
+  }
+  if width.min(height) >= hands * step {
+    step
   } else {
     1
   }
@@ -342,17 +352,18 @@ fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
 ///|
 fn Stage::pace(self : Stage, step : Int32, start : Double) -> Unit {
   // The first frame at a new size includes preparing its linear pixels.
-  // Don't let that cost trigger another resize. At a third of the linear
-  // size, going back to half means 2.25 times as many pixels.
+  // Don't let that cost trigger another resize. Leave part of each 16.7 ms
+  // frame for input, layout and compositing. Moving from a third to half
+  // size costs 2.25 times as many pixels.
   if self.last_reduction != step {
-    self.frame_ms = 10.0
+    self.frame_ms = 8.0
   } else if step > 1 {
     // A single fast or late reply should not change the resolution.
-    self.frame_ms = (3.0 * self.frame_ms + now() - start) / 4.0
-    if self.frame_ms > 15.0 {
-      self.reduction = 3
-    } else if self.frame_ms < 5.0 {
-      self.reduction = 2
+    self.frame_ms = (3.0 * self.frame_ms + (now() - start).min(20.0)) / 4.0
+    if self.frame_ms > 11.5 {
+      self.reduction = (step + 1).min(6)
+    } else if self.frame_ms < 4.0 {
+      self.reduction = (step - 1).max(2)
     }
   }
   self.last_reduction = step
@@ -456,16 +467,30 @@ fn Stage::options(self : Stage) -> String {
 
 ///|
 /// Render the whole picture at the size it has on the screen.
-fn Stage::render_base(self : Stage) -> Unit {
+fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
   let session = self.session
   let area = extent()
   // arrange() already fitted the picture on open, resize and crop. During
   // a drag a fresh measurement would force layout after every input event.
-  let fit = if self.draft && self.fit { self.zoom } else { self.fitting() }
+  let fit = if (self.draft || warm) && self.fit {
+    self.zoom
+  } else {
+    self.fitting()
+  }
   let full = fit.min(1.0 / self.step.to_double())
   let w = (area.width * full).ceil().to_int().max(1)
   let h = (area.height * full).ceil().to_int().max(1)
-  let step = self.preview_step(w, h)
+  // Leave the desktop's 1:1 view and hovered presets at full resolution.
+  let touch = touch_screen()
+  let dragging = self.draft && (touch || app.grabbed is Some(_))
+  let step = if (warm || dragging) && (touch || (self.fit && w * h > 200_000)) {
+    self.draft_step(w, h)
+  } else {
+    1
+  }
+  if warm && step == 1 {
+    return
+  }
   let scale = full / step.to_double()
   let width = (w + step / 2) / step
   let height = (h + step / 2) / step
@@ -474,8 +499,9 @@ fn Stage::render_base(self : Stage) -> Unit {
   let text = now.to_json().stringify()
   let cache = if step > 1 { 3 } else { 0 }
   // The histogram and curve are painted at 10 Hz during a drag.
-  let histogram = step == 1 || start - self.counted >= 100.0
-  let more = "\{self.options()},\"slot\":0,\"cache\":\{cache},\"histogram\":\{if histogram { 1 } else { 0 }}"
+  let histogram = !warm && (step == 1 || start - self.counted >= 100.0)
+  let options = if warm { ",\"draft\":1" } else { self.options() }
+  let more = "\{options},\"slot\":0,\"cache\":\{cache},\"histogram\":\{if histogram { 1 } else { 0 }}"
   let list = shares(width, height, pool.hands.length(), now.margin(scale))
   gather(
     list.length(),
@@ -495,12 +521,13 @@ fn Stage::render_base(self : Stage) -> Unit {
             more,
           ),
           "histogram": Json::boolean(histogram),
+          "warm": Json::boolean(warm),
         },
         act,
       )
     },
     replies => {
-      if session != self.session {
+      if warm || session != self.session {
         return
       }
       self.busy = false
@@ -591,7 +618,11 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let bottom = (self.center_y + half_y).min(area.y + area.height)
   let width = ((right - left) * scale).ceil().to_int().max(1)
   let height = ((bottom - top) * scale).ceil().to_int().max(1)
-  let reduction = self.preview_step(width, height)
+  let reduction = if self.draft && touch_screen() {
+    self.draft_step(width, height)
+  } else {
+    1
+  }
   let selected = shown()
   let text = selected.to_json().stringify()
   let more = "\{self.options()},\"slot\":1,\"cache\":1"
@@ -833,7 +864,7 @@ fn Stage::open(
   self.ready = false
   self.late_overview = None
   self.busy = false
-  self.reduction = if pool.hands.length() <= 2 { 3 } else { 2 }
+  self.reduction = 0
   self.last_reduction = 1
   self.sampled = 0
   self.idle = act
@@ -1208,7 +1239,8 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
         give_scene(hand, tile, 0, copy=true, scene => {
           if physical_equal(hands, pool.hands) && scene.str("error").is_empty() {
             hands.push(hand)
-            // Detail rectangles are partitioned by the number of hands.
+            // Both the draft size and detail partitions depend on this count.
+            self.reduction = 0
             self.tiles = ""
           }
         })

@@ -114,9 +114,10 @@ const actions = {
     api.scene(slot, width, height, x, y, step);
     return {};
   },
-  render({request, histogram}) {
+  render({request, histogram, warm}) {
     const start = performance.now();
     const size = checked(api.render(putText(request)));
+    if (warm) return {};
     return {buffer: take(size), histogram: histogram ? take(4096, size) : null, time: performance.now() - start};
   },
   neutral({x, y}) {
