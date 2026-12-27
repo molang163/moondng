@@ -37,9 +37,13 @@ pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo
 
 pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
 
+pub fn read_rows(Bytes) -> RawRows raise DngError
+
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
 pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
+
+pub fn tiff_directories(Bytes) -> Array[TiffDirectory] raise DngError
 
 pub fn unpack_original(BytesView) -> OriginalArchive raise DngError
 
@@ -49,7 +53,7 @@ pub async fn verify_digests_at(Int64, async (Int64, Int32) -> Bytes) -> Array[Di
 
 // Errors
 #derive(@debug.Debug)
-pub suberror DngError {
+pub(all) suberror DngError {
   Invalid(String)
   Unsupported(String)
   InvalidOption(String)
@@ -526,6 +530,13 @@ pub struct RawBlock {
   length : Int32
 }
 
+pub struct RawDigest {
+  // private fields
+}
+pub fn RawDigest::finish(Self, mask? : Bytes) -> Bytes raise DngError
+pub fn RawDigest::new() -> Self
+pub fn RawDigest::rows(Self, SampleData, width~ : Int32, planes~ : Int32, byte_codes? : Bool) -> Unit raise DngError
+
 pub struct RawImage {
   meta : Metadata
   mut data : SampleData
@@ -550,6 +561,12 @@ pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
 pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
+
+pub struct RawRows {
+  meta : Metadata
+  // private fields
+}
+pub fn RawRows::read(Self, Int32) -> SampleData raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {
@@ -626,6 +643,19 @@ pub struct TagInfo {
   tag : Int32
   field_type : Int32
   count : UInt64
+}
+
+pub struct TiffDirectory {
+  name : String
+  offset : Int32
+  next : Int32
+  fields : Map[Int32, TiffValue]
+}
+
+pub(all) enum TiffValue {
+  Field(Int32, Int32, BytesView)
+  Directories(Array[Int32])
+  Payloads(Array[BytesView])
 }
 
 #derive(Eq, @debug.Debug)

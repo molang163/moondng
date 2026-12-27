@@ -564,6 +564,7 @@ fn RawImage::place_block(
   pending : BlockAssembly,
   stored : Int32,
   grouped : Bool,
+  origin~ : Int32 = 0,
 ) -> Unit raise DngError {
   let meta = self.meta
   let layout = self.layout
@@ -588,7 +589,7 @@ fn RawImage::place_block(
       for row in 0..<h.min(height - top) {
         let field_y = y + top + row
         let dest_y = if rows.length() == 0 { field_y } else { rows[field_y] }
-        let dest = dest_y * pitch + channel
+        let dest = (dest_y - origin) * pitch + channel
         let src = (base + row * w) * n
         if packed && columns.length() == 0 {
           block.copy_to(pixels, src, dest + (x + left) * planes, used * n)
