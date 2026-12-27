@@ -45,16 +45,18 @@ fn padded_deflate(block : BytesView, size : Int32) -> Bytes raise DngError {
 // DNG 1.7.1 p. 22. Horizontal differences wrap at the precision of one
 // sample. Floating predictors instead difference the shuffled bytes of
 // an entire row, continuing across the boundaries between byte planes.
-fn decode_deflate(
+fn RawImage::decode_deflate(
+  self : RawImage,
+  index : Int32,
   block : BytesView,
-  meta : Metadata,
-  samples : Int32,
   rows : Int32,
-  planes : Int32,
   padded? : Ref[Bool],
 ) -> SampleData raise DngError {
+  let meta = self.meta
+  let planes = self.layout.block_planes
+  let samples = self.layout.width * planes
   let bytes = meta.bits / 8
-  let stride = (samples * meta.bits + 7) / 8
+  let stride = self.layout.row_bytes(meta.bits, planes)
   let size = rows * stride
   let data = @zlib.decompress(block, max_output_bytes=size) catch {
     @zlib.ZlibError(TrailingData, _) => {
@@ -70,7 +72,7 @@ fn decode_deflate(
   let tiff = Tiff::{ data, le: meta.little_endian, }
   let out = SampleData::make(meta, samples * rows)
   if meta.predictor == 1 {
-    tiff.read_rows(0, meta.bits, stride, out, 0, samples, samples, rows)
+    self.read_rows(index, tiff, 0, out, rows)
     return out
   }
   let step = planes *
@@ -110,7 +112,8 @@ fn decode_deflate(
           for b in 1..<bytes {
             code = (code << 8) | row[i + b * samples].to_int()
           }
-          a[y * samples + i] = expand_float(code, meta.bits)
+          let pos = y * samples + i
+          a[pos] = self.block_float(index, pos, code)
         }
       }
     }

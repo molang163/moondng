@@ -805,11 +805,16 @@ fn parse_ifds(
   }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
-  if linearization_entries == 0 &&
-    jxl_bits is Some(depth) &&
-    depth != bits &&
-    levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
-    raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
+  if sample_format == 1 &&
+    linearization_entries == 0 &&
+    levels.white.any(v => v > (0xffff_ffffU >> (32 - bits)).to_double()) {
+    if jxl_bits is Some(depth) && depth != bits {
+      raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
+    }
+    versions.issues.push({
+      field: "WhiteLevel",
+      message: "exceeds BitsPerSample range without a LinearizationTable",
+    })
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
     compression,
