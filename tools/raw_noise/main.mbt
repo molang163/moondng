@@ -59,16 +59,15 @@ async fn main {
     fail("expected input.dng output.ppm mode")
   }
   let raw = @dng.decode(@fs.read_binary(input))
-  let m = raw.linearize()
+  let image = match mode {
+    "raw" => @burst.denoise(raw)
+    "none" | "edit" | "edit0" => raw
+    _ => fail("mode: none raw edit edit0")
+  }
+  let m = image.linearize()
   let (w, h) = (m.width, m.height)
   guard w == 256 && h == 256 && raw.meta.cfa_plane_color == [0, 1, 2] else {
     fail("expected a 256 by 256 Bayer test crop in RGB plane order")
-  }
-  match mode {
-    "raw" => clean(m, raw.meta.hints.noise_profile)
-    "estimate" => clean(m, [])
-    "none" | "edit" | "edit0" => ()
-    _ => fail("mode: none raw estimate edit edit0")
   }
   let data = FixedArray::make(w * h * 3, 0.0F)
   for y in 0..<h {

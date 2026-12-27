@@ -10,6 +10,8 @@ import {
 // Values
 pub fn bracket(Array[@moondng.RawImage], reference? : Int32) -> Bracket raise @moondng.DngError
 
+pub fn denoise(@moondng.RawImage, strength? : Double) -> @moondng.RawImage raise @moondng.DngError
+
 pub fn merge(Array[@moondng.RawImage], reference? : Int32) -> @moondng.RawImage raise @moondng.DngError
 
 pub fn prepare(Array[@moondng.RawImage], reference? : Int32, y? : Int32, height? : Int32) -> Plan raise @moondng.DngError

@@ -59,10 +59,8 @@ def compare(args, row, tmp):
     dst = tmp / "render.ppm"
     moon = run(args, ref, dst, "none")[0]
     lib = run(args, ref, dst, "lib-none")[0]
-    images = {mode: run(args, src, dst, mode)[0] for mode in MODES}
-    np.testing.assert_array_equal(images["none"], images["edit0"])
-    # Hide only NoiseProfile in a private copy. Automatic fallback must match
-    # the forced estimate. Keep the measured input and the original untouched.
+    # Exercise the same public filter with and without NoiseProfile.
+    # Change only the tag number of a private copy.
     with tifffile.TiffFile(src) as tf:
         tag = tf.pages[0].tags[51041]
         offset, order = tag.offset, tf.byteorder
@@ -70,14 +68,21 @@ def compare(args, row, tmp):
     buf[offset : offset + 2] = (65000).to_bytes(2, "little" if order == "<" else "big")
     missing = tmp / "missing.dng"
     missing.write_bytes(buf)
-    np.testing.assert_array_equal(images["estimate"], run(args, missing, dst, "raw")[0])
+
+    def render(mode):
+        if mode == "estimate":
+            return run(args, missing, dst, "raw")
+        return run(args, src, dst, mode)
+
+    images = {mode: render(mode)[0] for mode in MODES}
+    np.testing.assert_array_equal(images["none"], images["edit0"])
     if np.array_equal(images["raw"], images["estimate"]):
         raise ValueError("NoiseProfile has no effect")
     times = {mode: [] for mode in MODES}
     for n in range(args.rounds):
         i = n % len(MODES)
         for mode in MODES[i:] + MODES[:i]:
-            img, ms = run(args, src, dst, mode)
+            img, ms = render(mode)
             np.testing.assert_array_equal(images[mode], img)
             times[mode].append(ms)
     for mode, img in images.items():

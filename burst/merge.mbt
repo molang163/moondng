@@ -172,6 +172,34 @@ fn Tile::merge(
 }
 
 ///|
+// Preserve optical margins from the reference at the new code scale.
+fn Frame::copy_margins(
+  base : Frame,
+  dst : @dng.Samples,
+  y : Int32,
+  height : Int32,
+) -> Unit {
+  let w = base.pitch
+  let area = base.raw.meta.active
+  let src = base.raw.samples
+  if w != base.w || base.h != base.raw.meta.height {
+    let factor = 65535.0 / base.raw.meta.white
+    for j in y..<(y + height) {
+      for i in 0..<w {
+        if j >= area.y &&
+          j < area.y + area.height &&
+          i >= area.x &&
+          i < area.x + area.width {
+          continue
+        }
+        let value = src[j * w + i].to_double() * factor
+        dst[(j - y) * w + i] = (value + 0.5).min(65535.0).to_int().to_uint16()
+      }
+    }
+  }
+}
+
+///|
 /// Compute any subset of the planned rows. Adjacent bands may split an
 /// 8x8 patch: evaluate the original full patch, then emit only the requested
 /// rows. There is no order-dependent overlap or shared mutable accumulator.
@@ -196,22 +224,7 @@ pub fn Plan::rows(
   let black = base.pedestal()
   let scale = 65535.0 - black
   let area = base.raw.meta.active
-  if w != base.w || base.h != base.raw.meta.height {
-    // Preserve optical margins from the reference at the new code scale.
-    let factor = 65535.0 / base.raw.meta.white
-    for j in y..<(y + height) {
-      for i in 0..<w {
-        if j >= area.y &&
-          j < area.y + area.height &&
-          i >= area.x &&
-          i < area.x + area.width {
-          continue
-        }
-        let value = src[j * w + i].to_double() * factor
-        dst[(j - y) * w + i] = (value + 0.5).min(65535.0).to_int().to_uint16()
-      }
-    }
-  }
+  base.copy_margins(dst, y, height)
   let tile = Tile::new()
   let top = (y - area.y).max(0)
   let end = (y + height - area.y).min(base.h)
