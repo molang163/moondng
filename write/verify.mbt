@@ -30,7 +30,15 @@ fn difference(a : @dng.SampleData, b : @dng.SampleData) -> Int32? {
 ///|
 /// Decode both rasters in bands and compare every stored value, including
 /// masked margins and the sign of zero. Also recompute NewRawImageDigest.
-pub fn verify(source : Bytes, result : Bytes) -> Unit raise @dng.DngError {
+/// If a recipe was supplied, check that it can be recovered unchanged.
+pub fn verify(
+  source : Bytes,
+  result : Bytes,
+  edits? : @edit.Edits,
+) -> Unit raise @dng.DngError {
+  if edits is Some(expected) && read_edits(result) != Some(expected) {
+    raise @dng.Invalid("missing or mismatched darkroom recipe")
+  }
   let before = @dng.read_rows(source)
   let after = @dng.read_rows(result)
   let m = after.meta

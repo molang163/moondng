@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Read a UTF-8 darkroom recipe. A subset of the top-level properties
+/// is sufficient. Missing sliders start at their neutral values.
+pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
+  let json = @json.parse(@utf8.decode(data)) catch {
+    _ => raise @dng.InvalidOption("expected a UTF-8 JSON edit recipe")
+  }
+  guard json is Object(fields) else {
+    raise @dng.InvalidOption("expected a JSON object of darkroom settings")
+  }
+  let edits = @edit.Edits::parse(json)
+  guard edits.to_json() is Object(normal) else {
+    raise @dng.InvalidOption("invalid edit recipe")
+  }
+  for key, value in fields {
+    match (value, normal.get(key)) {
+      (Number(x, ..), Some(Number(y, ..))) if x == y => ()
+      (Null, Some(Null)) | (True, Some(True)) | (False, Some(False)) => ()
+      (Object(_), Some(Object(_))) | (Array(_), Some(Array(_))) => ()
+      _ => raise @dng.InvalidOption("unknown or invalid edit: \{key}")
+    }
+  }
+  edits
+}
+
+///|
+/// Read a moondng recipe saved in the main XMP packet. Returns None if
+/// only third-party metadata is present. Camera Raw sliders alone cannot
+/// reproduce the darkroom's tone mapping, brushes or mask references.
+pub fn read_edits(source : Bytes) -> @edit.Edits? raise @dng.DngError {
+  if !@dng.list_tags(source).any(t => t.directory == "ifd0" && t.tag == 700) {
+    return None
+  }
+  let packet = @dng.tag_bytes(source, "ifd0", 700)
+  if packet[:].find(@utf8.encode(recipe_ns)) is None {
+    return None
+  }
+  let (_, encoded) = xmp_settings(packet[:], None)
+  guard encoded is Some(text) else { return None }
+  let data = @base64.decode(text, ignore_whitespace=true) catch {
+    _ => raise @dng.Invalid("invalid moondng XMP recipe")
+  }
+  Some(parse_edits(data))
+}
+
+///|
+// Process version 11 uses the 2012 basic panel. Use the same numerical
+// scales when they exist. White balance temperature and tint are a pair.
+fn camera_raw(e : @edit.Edits) -> Map[String, String] {
+  fn integer(x : Double) -> String {
+    x.round().to_int().to_string()
+  }
+  let values = {
+    "HasSettings": "True",
+    "ProcessVersion": "11.0",
+    "WhiteBalance": "As Shot",
+    "Exposure2012": e.exposure.to_string(),
+    "Contrast2012": integer(e.contrast),
+    "Highlights2012": integer(e.highlights),
+    "Shadows2012": integer(e.shadows),
+    "Whites2012": integer(e.whites),
+    "Blacks2012": integer(e.blacks),
+    "Clarity2012": integer(e.clarity),
+    "Dehaze": integer(e.dehaze),
+    "Vibrance": integer(e.vibrance),
+    "Saturation": integer(e.saturation),
+    "ConvertToGrayscale": if e.monochrome {
+      "True"
+    } else {
+      "False"
+    },
+    "Sharpness": integer(e.sharpen),
+    "SharpenRadius": e.sharpen_radius.to_string(),
+    "SharpenEdgeMasking": integer(e.sharpen_masking),
+    "LuminanceSmoothing": integer(e.noise),
+    "ColorNoiseReduction": integer(e.color_noise),
+    "PostCropVignetteAmount": integer(e.vignette),
+    "GrainAmount": integer(e.grain),
+  }
+  if e.temperature is Some(kelvin) {
+    values["WhiteBalance"] = "Custom"
+    values["Temperature"] = integer(kelvin)
+    values["Tint"] = integer(e.tint)
+  }
+  let colors = [
+    "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta",
+  ]
+  for i, band in e.mixer {
+    let color = colors[i]
+    values["HueAdjustment" + color] = integer(band.hue)
+    values["SaturationAdjustment" + color] = integer(band.saturation)
+    values["LuminanceAdjustment" + color] = integer(band.luminance)
+  }
+  values
+}
+
+///|
+fn Container::set_edits(
+  self : Container,
+  edits : @edit.Edits,
+) -> Unit raise @dng.DngError {
+  let root = self.dirs[0].fields
+  let original = match root.get(700) {
+    None => b""[:]
+    Some(Field(_, _, packet)) => packet
+    _ => raise @dng.Invalid("invalid XMP tag")
+  }
+  guard @edit.Edits::parse(edits.to_json()) == edits else {
+    raise @dng.InvalidOption("settings outside darkroom ranges")
+  }
+  let (packet, _) = xmp_settings(original, Some(edits))
+  root[700] = bytes(@utf8.encode(packet))
+}

@@ -23,7 +23,11 @@ fn start(
   file : Container,
   l : Layout,
   meta : @dng.Metadata?,
+  edits? : @edit.Edits,
 ) -> Encoder raise @dng.DngError {
+  if edits is Some(settings) {
+    file.set_edits(settings)
+  }
   file.storage(l, meta)
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
@@ -46,10 +50,11 @@ pub fn Encoder::new(
   format~ : SampleFormat,
   camera~ : Camera,
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> Encoder raise @dng.DngError {
   let (planes, side) = camera.sensor.shape()
   let l = layout(width, height, planes, side, side, format, compression)
-  start(camera.container(l), l, None)
+  start(camera.container(l), l, None, edits?)
 }
 
 ///|
@@ -87,6 +92,7 @@ pub fn Encoder::replace(
   white? : Array[Double],
   noise_profile? : Array[Double],
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> Encoder raise @dng.DngError {
   let m = @dng.inspect_dng(source)
   let l = sensor_layout(m, format, compression, false)
@@ -97,7 +103,7 @@ pub fn Encoder::replace(
     m.black_repeat_dim
   }
   file.levels(l, black, white, noise_profile, m.color_planes, repeat)
-  start(file, l, Some(m))
+  start(file, l, Some(m), edits?)
 }
 
 ///|
@@ -106,6 +112,7 @@ pub fn Encoder::replace(
 pub fn transcode(
   source : Bytes,
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   let reader = @dng.read_rows(source)
   let m = reader.meta
@@ -123,7 +130,7 @@ pub fn transcode(
   }
   let l = sensor_layout(m, format, compression, true)
   let file = from_source(source, m, replace=false)
-  (start(file, l, Some(m)), reader)
+  (start(file, l, Some(m), edits?), reader)
 }
 
 ///|
@@ -269,6 +276,7 @@ pub fn encode(
   camera~ : Camera,
   bits? : Int32,
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> Bytes raise @dng.DngError {
   let enc = Encoder::new(
     width~,
@@ -276,6 +284,7 @@ pub fn encode(
     format=sample_format(data, bits),
     camera~,
     compression~,
+    edits?,
   )
   enc.assemble(enc.push(data))
 }
@@ -291,6 +300,7 @@ pub fn replace(
   white? : Array[Double],
   noise_profile? : Array[Double],
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> Bytes raise @dng.DngError {
   let enc = Encoder::replace(
     source,
@@ -299,18 +309,21 @@ pub fn replace(
     white?,
     noise_profile?,
     compression~,
+    edits?,
   )
   enc.assemble(enc.push(data))
 }
 
 ///|
-/// Change only the main image storage and its dependent metadata.
+/// Change the main image storage, optionally embedding a darkroom recipe
+/// and Camera Raw settings. Without edits, preserve the original XMP bytes.
 /// For large files use transcode to consume each chunk as it is produced.
 pub fn convert(
   source : Bytes,
   compression~ : Compression = Auto,
+  edits? : @edit.Edits,
 ) -> Bytes raise @dng.DngError {
-  let (enc, reader) = transcode(source, compression~)
+  let (enc, reader) = transcode(source, compression~, edits?)
   let chunks = []
   while enc.rows_needed() > 0 {
     chunks.append(enc.push(reader.read(enc.rows_needed())))
