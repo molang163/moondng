@@ -434,7 +434,12 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["check", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
-      let report = info.compatibility
+      // Only a complete inflate can locate the verified zlib trailer.
+      let report = if info.compression == 8 {
+        read_input(path, @dng.decode, @dng.decode_at).meta.compatibility
+      } else {
+        info.compatibility
+      }
       println(ToJson::to_json(report).stringify(indent=2))
       if !report.issues.is_empty() {
         @stdio.stderr.text.write("moondng: DNG compatibility issues found\n")

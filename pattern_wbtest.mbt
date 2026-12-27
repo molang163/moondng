@@ -32,14 +32,19 @@ test "CFA codes use active coordinates and plane order is independent of the til
     ] {
     assert_true(container_error(container_fixture(extra~)) is Invalid(_))
   }
-  assert_true(
-    container_error(
-      container_fixture(root_extra={ 50706: (1, [1, 2, 0, 0]) }, extra={
-        50711: (3, [6]),
-      }),
-    )
-    is Invalid(_),
+  let old = decode(
+    container_fixture(root_extra={ 50706: (1, [1, 2, 0, 0]) }, extra={
+      50711: (3, [6]),
+    }),
   )
+  assert_eq(old.meta.cfa_layout, 6)
+  let report = old.meta.compatibility
+  assert_true(
+    report.issues.any(i => {
+      i.field == "DNGVersion" && i.message.contains("CFALayout")
+    }),
+  )
+  assert_true(report.issues.any(i => i.field == "DNGBackwardVersion"))
 }
 
 ///|

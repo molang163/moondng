@@ -95,6 +95,7 @@ fn Chroma::rgb(
 ///|
 // Full-range JPEG RGB with 16 fractional bits and a single rounding
 // step for green, including both chroma terms.
+#inline
 fn jpeg_rgb8(out : Samples, i : Int32, l : Int32, u : Int32, v : Int32) -> Unit {
   let cb = u - 128
   let cr = v - 128

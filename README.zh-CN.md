@@ -184,7 +184,7 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 
 ## 如何验证
 
-[91 份按 SHA-256 去重的 CC0 文件](docs/cameras.md)中，90 份能显影出全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。Blackmagic #7317 的 12 位 CFA 应使用无损 Huffman JPEG，实际却存了 DCT 数据，`info` 和 `develop` 都明确拒绝。
+0.4.0 在 [91 份按 SHA-256 去重的 CC0 文件](docs/cameras.md)中显影出 90 份全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。当前源码还能读取 [Blackmagic #7317、#4439 和 #4440](docs/verification.md#blackmagic-12-位有损-jpeg)。这三张照片在压缩值 7 下用有损 SOF1 存储 12 位 CFA，`check` 会提示这种写法不符合规范。
 
 | 核对内容 | 实测结果 |
 | --- | --- |

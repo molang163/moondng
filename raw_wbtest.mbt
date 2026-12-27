@@ -108,7 +108,7 @@ test "out-of-order packed tiles discard padding on both axes" {
 }
 
 ///|
-test "single packed strip tolerates a short trailer but not row padding" {
+test "strip trailers never change the packed row stride" {
   fn fixture(count : Int32) -> Bytes {
     container_fixture(omit=[278], extra={
       258: (3, [12]),
@@ -122,9 +122,40 @@ test "single packed strip tolerates a short trailer but not row padding" {
   let raw = reassemble(Bytes::from_array(data))
   assert_eq(raw.samples.length(), 30)
   assert_eq(raw.samples[29].to_int(), 255)
-  for n in [44, 50, 54] {
-    assert_true(container_error(fixture(n)) is Invalid(_))
+  assert_true(container_error(fixture(44)) is Invalid(_))
+  for n in [50, 54] {
+    let padded = reassemble(fixture(n))
+    assert_eq(padded.to_le_bytes(), decode(fixture(45)).to_le_bytes())
+    assert_true(
+      padded.meta.compatibility.issues.any(i => i.field == "StripByteCounts"),
+    )
   }
+}
+
+///|
+test "ignore only the unused suffix of each tile and planar strip" {
+  let tiles = tile_fixture(extra={ 325: (3, [13, 15, 12, 14]) })
+  let raw = reassemble(tiles)
+  assert_eq(raw.to_le_bytes(), decode(tile_fixture()).to_le_bytes())
+  assert_eq(
+    raw.meta.compatibility.issues
+    .filter(i => i.field == "TileByteCounts")
+    .length(),
+    1,
+  )
+  let strips = Array::makei(6, i => {
+    Bytes::make(if i % 2 == 0 { 18 } else { 12 }, i.to_byte())
+  })
+  let expected = decode(linear_blocks(strips, 8, 1, extra={ 278: (4, [3]) }))
+  let padded = strips.map(strip => strip + b"\x00\xff")
+  let actual = reassemble(linear_blocks(padded, 8, 1, extra={ 278: (4, [3]) }))
+  assert_eq(actual.to_le_bytes(), expected.to_le_bytes())
+  assert_eq(
+    actual.meta.compatibility.issues
+    .filter(i => i.field == "StripByteCounts")
+    .length(),
+    1,
+  )
 }
 
 ///|
