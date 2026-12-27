@@ -649,8 +649,10 @@ fn parse_ifds(
       guard bits >= 8 && bits <= 32 else {
         raise Unsupported("BitsPerSample \{bits}, expected 8 to 32")
       }
-      guard compression != 8 || bits == 32 else {
-        raise Unsupported("Deflate integer RAW requires 32-bit samples")
+      guard compression != 8 || bits is (8 | 16 | 32) else {
+        raise Unsupported(
+          "Deflate integer RAW requires 8-, 16- or 32-bit samples",
+        )
       }
       guard bits <= 16 || compression == 1 || compression == 8 else {
         raise Unsupported("JPEG integer samples must fit in 16 bits")
@@ -796,6 +798,13 @@ fn parse_ifds(
     versions.issues.push({
       field: "Compression",
       message: "nonstandard 12-bit CFA JPEG SOF1, expected lossless SOF3",
+    })
+  }
+  if compression == 8 && sample_format == 1 && bits != 32 {
+    // Adobe reports a DNG conformance error but decodes these TIFF widths.
+    versions.issues.push({
+      field: "Compression",
+      message: "nonstandard \{bits}-bit integer Deflate RAW, expected 32 bits",
     })
   }
   if layout.jpeg_tables is Some(jpeg) && jpeg.has_dri {
