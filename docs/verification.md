@@ -188,6 +188,35 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 
 [合成回归](../compatibility_wbtest.mbt)覆盖默认版本、未来版本承诺、主图与附图编码、可选指令和自定义光源。修复了三个漏报及一个误拒绝。旧版未检查附图浮点和压缩的引入版本、部分附图类型及其必填字符串、带遮光区却无黑电平估计的情况。相机标识长度为零时，旧版在尝试补充型号时中断。现在会在报告里标明问题。[附图测试](../tools/verify_auxiliary.py)还验证了损坏的可选蒙版无法提取时，主图原值仍逐字节相同。
 
+### 目录、布局及附图
+
+[结构对照脚本](../tools/verify_structure.py)用 #2671、#2649、#7280、#7279、#6584、#1327 和合成图生成变体。每次改一个字段，另测大端与 BigTIFF、逆序与块间留空等组合。对照 Adobe DNG SDK 1.7.1 的 `dng_validate -1`，双方都拒绝，或都能读且第一阶段样本逐值相同，计为一致。8 份未改动的对照图单列，不计入变体。
+
+| 项目 | 变体 | 一致 | 核对内容及差异 |
+|---|---:|---:|---|
+| 逐个删除 IFD0 和主图标签 | 329 | 320 | Adobe 拒绝的 9 份仍能读出原始值，涉及图像角色、颜色矩阵或线性化表 |
+| 替换合法字段类型 | 82 | 82 | 包括 SHORT、LONG、RATIONAL 以及两条带的内联地址和字节数 |
+| 容器和目录 | 46 | 42 | 覆盖 BigTIFF LONG8。4 份标签降序的文件 Adobe 拒绝，库仍读出正确原值 |
+| 条带、分块及交错 | 59 | 59 | 有效区和裁剪起点为奇数、逆序加间隙、子块、边界及 1 至 3 像素小图 |
+| 版本声明 | 61 | 50 | 11 份文件声明的最低读取版本高于 1.7.1.0，Adobe 接受，库拒绝 |
+| 损坏附图 | 91 | 52 | Adobe 拒绝的 39 份仍能读出主图并给出提示。5 份目录或名称偏移越界，双方都拒绝 |
+| 增强层裁剪 | 8 | 8 | 另逐值核对第三阶段的增强层。7 个裁剪核对全图，1 个放大样例核对尺寸及四角 |
+
+共 **676 个变体，613 个判定一致**，其中 537 个共同读取，76 个共同拒绝。库多读的 52 个与未修改样本或独立生成的数组逐值相同。所有可读取的 383 个实拍变体还与 LibRaw 的存储值逐一核对，最大差 0。
+
+**最低读取版本。** DNG 1.7.1.0 规范第 24 页要求读取器遵守 `DNGBackwardVersion`。当它高于文件自身的 `DNGVersion` 时，SDK 会按后者调低要求。moondng 仍检查文件明示的下限，超过 1.7.1.0 就拒绝。仅文件版本较新、最低版本兼容时，仍可读取。
+
+在仓库根目录运行。需要 NumPy、tifffile、C++ 编译器、pkg-config、LibRaw 开发包和 [Adobe 的 dng_validate](../tools/README.md#optional-adobe-comparison)。前两行准备原生 CLI 和 6 张 CC0 样片，之后只需最后一条命令即可离线复测。脚本在临时目录生成副本，LibRaw 对照失败或不可用也会返回非零退出码。
+
+```sh
+moon build --target native --release cmd/moondng
+python3 tools/verify_structure.py --cache ~/.cache/moondng --fetch-only
+python3 tools/verify_structure.py --cache ~/.cache/moondng \
+  --cli _build/native/release/build/cmd/moondng/moondng.exe --adobe /path/to/dng_validate
+```
+
+**另测并发和重复调用。** [命令行测试](../tools/test_cli.py)让 8 个进程同时写同一路径。合成图和 #7280 的 RAW、PNG、PPM 共 4 组，每组恰好 1 个成功，输出与独立运行逐字节一致，目录无残留。对同一份 `RawImage` [连续及交错显影](../develop_wbtest.mbt)，四后端的合成图和两张实拍的原生结果均可重复。离线暗房 4b44e44 在桌面 Chrome 和模拟手机视口连续拖入 5 张图，最终选中第 5 张。导出期间切换被阻止，取消后可换片。两次导出的 JPEG 都与同视口单独打开该片时的输出逐字节一致。
+
 ### 元数据与原件
 
 从源码构建后，可按[操作示例](metadata.md)检查自己的原片，或[重跑对照](../tools/README.md#metadata-and-recovery)。只读取已核对来源和 SHA-256 的 CC0 样片。以下分开记录原生标签、改写副本和合成输入。
