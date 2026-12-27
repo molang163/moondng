@@ -2,9 +2,11 @@
 
 Develop DNG photos from cameras and phones, read capture settings and export sensor samples in pure MoonBit.
 
-[简体中文](README.zh-CN.md) · <!-- ONLINE -->[Download the offline darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [User guide](docs/guide.md)
+[Open the online darkroom](https://molang163.github.io/moondng/) · [Download the offline version with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [简体中文](README.zh-CN.md) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [User guide](docs/guide.md)
 
-Building from source requires [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Check with `moon version --all` and run `moon upgrade` if your compiler is older. The offline download needs only a browser with Wasm-GC.
+Both versions of the darkroom run in a browser with Wasm-GC and process your photos on your device.
+
+Building from source requires [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Check with `moon version --all` and run `moon upgrade` if your compiler is older.
 
 ![The darkroom on a desktop and a phone showing sensor readings](docs/darkroom-en.jpg)
 

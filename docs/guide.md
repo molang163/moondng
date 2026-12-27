@@ -167,7 +167,9 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 
 ## Offline darkroom
 
-[Download the offline darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html). Save `moondng-example.html` and open it in a browser with Wasm-GC. Try the included photo or choose your own DNG, even offline.
+[Open the online darkroom](https://molang163.github.io/moondng/) in a browser with Wasm-GC. Choose one of the five sample photos or open your own DNG. The browser processes your photo locally without uploading it.
+
+For offline use, [download the darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) and open `moondng-example.html` in your browser.
 
 To build the 0.5.0 editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
 
