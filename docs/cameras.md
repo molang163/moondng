@@ -108,9 +108,13 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、116 款机型、127 份 DNG**。三方读取的 **1,310,005,708 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，82 份逐值相同，38 份有数值差异，6 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。共试了 167 份，dnglab 生成 140 份，另有 27 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-这批主图包括 RGGB 82 份、GRBG 15 份、BGGR 11 份、GBRG 10 份、RGB 4 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。按转换后 DNG 的品牌和机型计数，同品牌的地区别名按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、117 款机型、129 份 DNG**。三方读取的 **1,360,597,928 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，84 份逐值相同，38 份有数值差异，6 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+
+这批主图包括 RGGB 83 份、GRBG 15 份、BGGR 12 份、GBRG 10 份、RGB 4 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+
+按转换后 DNG 的品牌和机型计数，同品牌的地区别名按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
 “原片编号”列的位深取自样片库的拍摄模式，能核实 NEF 主图位深的用文件内的值，未注明的留空。“排列”列显示 DNG 主图的滤阵或通道和存储位深。转换可能改变位深，例如 8 位 KDC 转成白电平 255 的 16 位 DNG。
 
@@ -157,6 +161,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
 | Fujifilm | `X-S10` | #4190† RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Hasselblad | `H4D-H3D` | #2851† 3FR 16b | 1 | RGGB 16b | 0 / 39,621,472 | 相同 | 0.0024 / 0.0095 |
+| Hasselblad | `H5D-40` | #1640 FFF 16b | 1 | RGGB 16b | 0 / 41,392,260 | 相同 | 0.0030 / 0.0108 |
 | Hasselblad | `Lunar` | #4051† ARW 12b | 1 | RGGB 16b | 0 / 24,337,152 | 17,640,577 / 2 | 0.0091 / 0.0241 |
 | Kodak | `DC120` | #2338 KDC 8b | 1 | GRBG 16b | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
 | Kodak | `DCS520C` | #2573† TIF 12b | 1 | GRBG 16b | 0 / 2,013,760 | 1,435,042 / 15 | 0.0048 / 0.0097 |
@@ -213,7 +218,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `XZ-1` | #1759 ORF 16b | 1 | RGGB 16b | 0 / 10,156,800 | 相同 | 0.0040 / 0.0102 |
 | OM Digital Solutions | `TG-7` | #6946† ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
 | Panasonic | `DMC-FZ28` | #7330 RW2 | 1 | BGGR 16b | 0 / 7,723,576 | 相同 | 0.0121 / 0.0363 |
-| Panasonic | `DMC-FZ35` | #2700 RW2 | 1 | BGGR 16b | 0 / 9,199,960 | 相同 | 0.0067 / 0.0140 |
+| Panasonic | `DMC-FZ35`<br>`DMC-FZ38` | #2700 RW2<br>#1779 RW2 | 2 | BGGR 16b<br>BGGR 16b | 0 / 9,199,960<br>0 / 9,199,960 | 相同<br>相同 | 0.0067 / 0.0140<br>0.0091 / 0.0439 |
 | Panasonic | `DMC-G10` | #4009 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0060 / 0.0139 |
 | Panasonic | `DMC-GF1` | #1478 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0211 / 0.0412 |
 | Panasonic | `DMC-LX3` | #1395 RW2 | 1 | BGGR 16b | 0 / 7,788,312 | 相同 | 0.0049 / 0.0142 |
@@ -273,6 +278,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - Nikon Z6_3（NEF，#7810、#7808、#7809、#7811）。不支持高效率压缩。
 - Nikon Z6_3（NEF，#7814、#7812）。不支持高效率★压缩。
 - RaspberryPi RP_imx219（RAW，#4200）。未找到对应解码器。
+- Light L16（LRI，#4445）。未找到对应解码器。
 
 ### 逐份说明
 
