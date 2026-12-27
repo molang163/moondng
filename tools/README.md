@@ -28,8 +28,8 @@ The four targets are native, wasm, wasm-gc and js. Native and wasm build the fil
 
 Run [regress.py](regress.py) from the repository root. Both modes build the
 CLI and web adapter for all four release targets and compare against the
-previous native CLI. Save that binary once. This example builds 0.4.0 from a clone
-that contains the release commit.
+0.5.0 native CLI. Build it once from a clone that contains the commit below.
+If you previously saved a 0.4.0 baseline, replace it before running the new checks.
 
 ```sh
 export MOON_WORK=off
@@ -39,7 +39,7 @@ mkdir -p "$cache"
   set -e
   previous=$(mktemp -d)
   trap 'rm -rf "$previous"' EXIT
-  git archive 47990b1f3008c016d020aa07e248a488f0aead17 | tar -x -C "$previous"
+  git archive 4699356d4259bf24a9a03dd16009be8a9273de70 | tar -x -C "$previous"
   cd "$previous"
   moon build --release --target native cmd/moondng
   cp _build/native/release/build/cmd/moondng/moondng.exe "$cache/baseline"
@@ -61,30 +61,24 @@ py=~/.cache/moondng-env/bin/python
 "$py" tools/regress.py 全量
 ```
 
-- **快速** checks 11 files. Nine must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM, with one required change to `info`
-  for #3229 (also #2061 and #2599 in the full run). These three files
-  use Tq = 1 in lossless JPEG frames. The script inserts the new SOF3
-  warning in the baseline before comparing bytes. It compares stored values
+- **快速** checks 11 files. Ten must match the baseline byte for byte
+  on `info`, `raw` and default RGB8 PPM. The script compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
-  #2649, #7280, the newly supported #7317 and the invalid file #3839.
+  #2649, #7280, #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
-  [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
-  the script repeats the baseline and raw comparisons above. It also
-  requires an `image 0` warning in `info` for six broken previews.
-  The first strip has zero length in #3024, #3025 and #4709. Its declared
-  size extends past EOF in #2738, #3552 and #3563. No other changes
-  to `info` are allowed. The script checks RAW and RGB8 on four targets,
-  then compares with the [Adobe render](#optional-adobe-comparison).
+  [remaining files](regression_samples.tsv). For all 255 files readable by 0.5.0,
+  the script repeats the baseline and raw comparisons above, including the
+  existing SOF3 and preview diagnostics in `info`. It checks RAW and RGB8
+  on four targets and compares 252 photos with the
+  [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
   16×16 block contributes the largest absolute difference in channel means
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  Blackmagic #4439, #4440 and #7317 must fail on 0.4.0 and decode on
-  all four current targets. The JPEG12 and linearization checks below
-  cover their raw codes. The Adobe SDK rejects these files, so there is
+  Blackmagic #4439, #4440 and #7317 also go through the JPEG12 and
+  linearization checks below. The Adobe SDK rejects these files, so there is
   no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
