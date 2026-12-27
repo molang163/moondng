@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-[复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
+[快速和全量回归](../tools/README.md#quick-and-full-regression) · [复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
 
 2026-12-22 至 26 日（UTC），在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
 
@@ -261,7 +261,7 @@ LibRaw 0.22.3 在 `unpack` 中已经应用 `OpcodeList2` 的三条必选三次�
 - **原值。** [LibRaw 对照程序](../tools/libraw_float.cpp)关闭浮点转整数，按 `raw_pitch` 读取 `rawdata.float_image`。另一条路径用 tifffile 和 imagecodecs，FP24 预测块逐块解压、还原字节平面并去掉填充。两种参考都与 moondng 输出的 **140,304,000 个 FP32 位模式逐一相同**。这里没有扣黑、裁剪或套曲线。Ubuntu 的 LibRaw 0.21.2 和 0.21.5 软件包实测可读三份未压缩图，三份 Deflate 都报错。CI 使用显式启用 zlib 的 LibRaw 0.22.3。
 - **字节序。** DNG 第 20 页对非 8、16、32 位的打包顺序有通用说明。FP24 无预测时，Adobe 读取器、HDRMerge 实拍、LibRaw 与 tifffile 都按 TIFF 字节序解释。这里对未压缩和预测器 1 的 FP24 采用同一处理。浮点差分则先按整行还原连续字节差分，再按最高有效字节平面在前重组。无符号 24 位整数始终高位在前。大小端均有独立重封测试。
 - **显影。** 从 Python 解出的浮点阵列独立计算 5796 × 3870 裁剪内每个像素。黑白电平校正、双线性去马赛克、白平衡、线性 sRGB、手动 Malvar 调色及默认 PNG 六种输出与未取整理想值的绝对差均不超过半个输出码值（按六位小数报告）。#884 另外核对了方向 6。Native、Wasm、Wasm-GC、JS 对六份文件的 RAW 和 RGB8 逐字节相同。Chrome 159 离线打开 #884 后下载的 RAW 和 PNG 与 Native 相同，抽查 2400 个预览像素与 PNG 的屏幕转换结果相同。窄屏用 390 × 844 触控视口模拟。
-- **布局。** 用 #2649 和 #1031 的 Bayer 和 RGB 裁片[重新编码 76 组](../tools/verify_layouts.py)，逐值检查 17–32 位整数、三种浮点、七种预测器、交错与分平面、子块边缘和全图交错。单平面有损 JPEG 与 `jpeg8_decode` 最大差为 0。十组代表布局另在四个后端核对原值、默认图和调色输出。17 位 CFA 与大端 32 位分平面 RGB 各自带一张 65,539 项的表。旧版把表中每项的 16 位宽度当成了索引宽度，拒绝超过 65,536 项的表。现在按需读取，查表前后都逐值核对，包括超出表尾的码值。
+- **布局。** 用 #2649 和 #1031 的 Bayer 和 RGB 裁片[重新编码 94 组](../tools/verify_layouts.py)，逐值检查 8–32 位整数、三种浮点、七种预测器、交错与分平面、子块边缘和全图交错。8–16 位的 RGB 组使用大端 BigTIFF。单平面有损 JPEG 与 `jpeg8_decode` 最大差为 0。十组代表布局另在四个后端核对原值、默认图和调色输出。17 位 CFA 与大端 32 位分平面 RGB 各自带一张 65,539 项的表。旧版把表中每项的 16 位宽度当成了索引宽度，拒绝超过 65,536 项的表。现在按需读取，查表前后都逐值核对，包括超出表尾的码值。
 - **偏移。** 用 LG #3864 的目录和真实像素[重封稀疏 BigTIFF](../tools/verify_bigtiff.py)。逻辑长度 8,605,980,672 字节，原始目录位于 4,294,967,312，像素从 8,590,000,128 开始。Native、Wasm 命令行的 RAW 和 PPM 都与小文件完全相同，12 种坏输入均拒绝。回归用例还原了一次实测缺陷，搬移条带后再看扇区对齐或文件尾会误判，修复后改用原地址、原文件长度和原始标签占用区间，在 4 GiB 两侧检查了正确和错误填充。这项验证仍有 512 MiB 累计读取上限。
 - **重封时新增的预览。** LG 原片没有预览，测试重封时在首目录加了占位预览。`info` 开始列出附图后，旧测试把这项差别误判为主图元数据变化。现在分别检查两种情况。占位预览缺少尺寸，不能自动选中或导出，主图原值仍然完整。补齐目录并写入 4 × 2 合成灰度图后，核对预览的目录、默认选择和全部 8 个样本，再逐项比对主图元数据和输出。
 - **半精度 JPEG XL。** [16 例对照](../tools/verify_jxl_half.py)包括 63,488 种有限 binary16 位模式，以及将同组 HDRMerge 原片裁切后重封的 24,576 个值，与 `djxl` 的 FP32 输出逐位相同。强制 Gabor、EPF 或两者一起开启时最大绝对差低于 0.000000001。两组有损 VarDCT 的最大 `|差值| / (1 + |参考|)` 低于 0.000003。三组带标定数据的图另做四端对比。它们不能充当相机直接拍出的半精度 JPEG XL 文件。部分组合[仍未支持](jpeg-xl-limits.md)。
