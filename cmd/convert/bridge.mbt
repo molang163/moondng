@@ -72,7 +72,8 @@ pub fn begin(
       return -1
     }
   }
-  let source = Bytes::from_array(data[:])
+  // The host hands over a fresh buffer and never writes to it again.
+  let source = data.unsafe_reinterpret_as_bytes()
   let edits = if recipe.length() == 0 {
     None
   } else {
@@ -145,12 +146,22 @@ pub fn read_offset() -> Int32 {
 }
 
 ///|
-// Begin with a header and the file length. Each following call supplies
-// the requested band. As with step(), -1 is an error and -2 means EOF.
+// Reuse the result of finish() after the host has compared it with the file.
+#export_name("startVerify")
+pub fn start_verify(header : Bytes, size : Int32) -> Int32 {
+  verify_range(header, size)
+}
+
+///|
 #export_name("verify")
-pub fn verify(data : FixedArray[Byte], size : Int32) -> Int32 {
+pub fn verify(data : FixedArray[Byte]) -> Int32 {
+  verify_range(data.unsafe_reinterpret_as_bytes(), 0)
+}
+
+///|
+// As with step(), -1 is an error and -2 means EOF.
+fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
   try {
-    let bytes = Bytes::from_array(data[:])
     let check = if size > 0 {
       guard current.val is Some(job) else { return -1 }
       current.val = None

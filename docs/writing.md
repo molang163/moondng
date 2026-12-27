@@ -12,7 +12,7 @@ moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
 
 第一条会压缩主图，再从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--edits`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
 
-Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码和核对仍在 MoonBit 中完成。
+Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码、解码和像素核对都在 MoonBit 中完成。
 
 ```sh
 moon build cmd/convert --target js,wasm-gc --release
@@ -64,7 +64,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~)` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
 
-四端命令行都按这个顺序核对。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。读回时只需保存含附图的文件头和当前要用的主图分块。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
+四端命令行每次从磁盘读回最多 1 MiB 的文件头，和 `enc.finish()` 的结果逐字节对照，覆盖目录、相机信息、预览和其他帧。全部相同后复用这份文件头，按行分段核对主图。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
 
 少数三星手机把末尾的 YCbCr 预览长度写成实际字节数的两倍。只有单条带、偶数宽高、特定的位深标法和文件结尾都与每像素 1.5 字节吻合时，才按实际长度保存预览。预览的原始内容和位深标签沿用原片，Adobe 仍会指出原有的位深问题。
 

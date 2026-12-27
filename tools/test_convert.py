@@ -19,6 +19,20 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    def test_large_private_data(self):
+        # Span two complete readback blocks and a short final block.
+        private = b"Camera\0" + bytes(range(251)) * 8500 + b"end"
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "private.dng"
+            source.write_bytes(fixture(digests=[(50740, private)]))
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = Path(work) / (name + ".dng")
+                    subprocess.run([*cmd, "convert", source, out], check=True, capture_output=True)
+                    data = out.read_bytes()
+                    self.assertEqual(data.count(private), 1)
+                    self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
+
     def test_convert(self):
         with tempfile.TemporaryDirectory() as work:
             d = Path(work)

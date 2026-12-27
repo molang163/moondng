@@ -25,10 +25,9 @@ function readInput(path) {
   return readFileSync(path);
 }
 
-function readRange(fd, position, length) {
-  const data = Buffer.allocUnsafe(length);
-  for (let i = 0; i < length;) {
-    const n = readSync(fd, data, i, length - i, position + i);
+function readInto(fd, position, data) {
+  for (let i = 0; i < data.length;) {
+    const n = readSync(fd, data, i, data.length - i, position + i);
     if (!n) throw new Error("short read");
     i += n;
   }
@@ -53,15 +52,23 @@ function convert(api, path, output, code, recipe) {
       if (count < 0) throw new Error(message(api.error()));
       for (let i = 0; i < count; ++i) pos = write(fd, fromModule(api, api.chunk(i)), pos);
     }
-    const header = fromModule(api, api.finish());
-    if (!header.length) throw new Error(message(api.error()));
-    if (header.length !== first || pos > 0x7fffffff) throw new Error("converted image exceeds the CLI verification limit");
-    write(fd, header, 0);
+    const header = api.finish();
+    if (!api.length(header)) throw new Error(message(api.error()));
+    if (api.length(header) !== first || pos > 0x7fffffff) throw new Error("converted image exceeds the CLI verification limit");
+    // Keep large previews in the module. Transfer and verify one block at a time.
+    const scratch = Buffer.allocUnsafe(Math.min(first, 1024 * 1024));
+    for (let offset = 0; offset < first; offset += scratch.length) {
+      const n = Math.min(first - offset, scratch.length);
+      const part = fromModule(api, header, offset, n);
+      write(fd, part, offset);
+      const disk = readInto(fd, offset, scratch.subarray(0, n));
+      if (!disk.equals(part)) throw new Error("DNG header mismatch in block at byte " + offset);
+    }
     if (fstatSync(fd).size !== pos) throw new Error("output size mismatch");
-    let count = api.verify(toModule(api, readRange(fd, 0, first)), pos);
+    let count = api.startVerify(header, pos);
     while (count >= 0) {
-      const band = readRange(fd, api.readOffset(), count);
-      count = api.verify(toModule(api, band), 0);
+      const band = readInto(fd, api.readOffset(), Buffer.allocUnsafe(count));
+      count = api.verify(toModule(api, band));
     }
     if (count !== -2) throw new Error(message(api.error()));
     verified = true;

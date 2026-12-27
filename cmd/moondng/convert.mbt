@@ -55,12 +55,17 @@ async fn convert(
     raise @dng.Unsupported("converted image exceeds the CLI verification limit")
   }
   file.at(0).write(header)
-  let check = @write.Verifier::new(
-    source,
-    file.at(0).read_exactly(enc.header_size),
-    size.to_int(),
-    edits?,
-  )
+  // Previews and other frames can dwarf the main image. Check them too,
+  // then reuse the verified header instead of keeping a second copy.
+  let disk = file.at(0)
+  for pos = 0; pos < header.length(); {
+    let n = (header.length() - pos).min(1024 * 1024)
+    guard header[pos:pos + n] == disk.read_exactly(n)[:] else {
+      raise @dng.Invalid("DNG header mismatch in block at byte \{pos}")
+    }
+    continue pos + n
+  }
+  let check = @write.Verifier::new(source, header, size.to_int(), edits?)
   while check.next_range() is Some((offset, count)) {
     check.push(
       if count == 0 {

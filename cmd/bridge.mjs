@@ -22,10 +22,9 @@ export function toModule(api, bytes) {
   return data;
 }
 
-export function fromModule(api, data) {
-  if (data instanceof Uint8Array) return data;
-  const length = api.length(data);
+export function fromModule(api, data, offset = 0, length = api.length(data) - offset) {
+  if (data instanceof Uint8Array) return data.subarray(offset, offset + length);
   const out = Buffer.allocUnsafe((length + 3) & ~3);
-  for (let i = 0; i < length; i += 4) out.writeInt32LE(api.get32(data, i), i);
+  for (let i = 0; i < length; i += 4) out.writeInt32LE(api.get32(data, offset + i), i);
   return out.subarray(0, length);
 }
