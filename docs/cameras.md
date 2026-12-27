@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 226 份，dnglab 生成 198 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 228 份，dnglab 生成 200 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、173 款机型、187 份 DNG**。三方读取的 **2,098,047,030 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，119 份逐值相同，59 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、174 款机型、189 份 DNG**。三方读取的 **2,125,463,838 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，120 份逐值相同，60 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 111 份、BGGR 21 份、GBRG 19 份、GRBG 18 份、RGB 13 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 112 份、BGGR 21 份、GBRG 20 份、GRBG 18 份、RGB 13 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -129,7 +129,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS 300D`<br>`EOS Digital Rebel` | #3162 CRW<br>#1308 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,518,336<br>0 / 6,518,336 | 相同<br>相同 | 0.0043 / 0.0088<br>0.0078 / 0.0197 |
 | Canon | `EOS 30D` | #1791 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0054 / 0.0340 |
 | Canon | `EOS 350D`<br>`EOS Digital Rebel XT`<br>`EOS Kiss Digital N` | #758 CR2<br>#1230 CR2<br>#1185 CR2 | 3 | RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 8,185,248<br>0 / 8,185,248<br>0 / 8,185,248 | 相同<br>相同<br>相同 | 0.0089 / 0.0166<br>0.0127 / 0.0235<br>0.0037 / 0.0067 |
-| Canon | `EOS 400D` | #1764 CR2 | 1 | RGGB 16b | 0 / 10,351,656 | 相同 | 0.0026 / 0.0070 |
+| Canon | `EOS 400D`<br>`EOS Digital Rebel XTi` | #1764 CR2<br>#930 CR2 | 2 | RGGB 16b<br>RGGB 16b | 0 / 10,351,656<br>0 / 10,351,656 | 相同<br>相同 | 0.0026 / 0.0070<br>0.0046 / 0.0093 |
 | Canon | `EOS 40D` | #2102 CR2 | 1 | RGB 16b | 0 / 7,558,272 | 7,558,272 / 25100 | 0.0078 / 0.0106 |
 | Canon | `EOS 50D` | #1794 CR2 | 1 | RGB 16b | 0 / 11,290,752 | 11,290,398 / 41904 | 0.0026 / 0.0164 |
 | Canon | `EOS 5D` | #1346 CR2 | 1 | RGGB 16b | 0 / 13,222,104 | 相同 | 0.0067 / 0.0262 |
@@ -281,6 +281,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `K2000` | #5239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0041 / 0.0092 |
 | Pentax | `K200D` | #5247 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0029 / 0.0107 |
 | Phase One | `IQ140` | #2023 TIF | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,099 / 1178 | 0.0021 / 0.0084 |
+| Phase One | `P20+` | #4367 IIQ | 1 | GBRG 16b | 0 / 17,065,152 | 17,065,025 / 19627 | 0.0027 / 0.0118 |
 | Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
 | Phase One | `P65+` | #2767 IIQ | 1 | RGGB 16b | 0 / 15,522,304 | 15,521,809 / 65532 | 0.0065 / 0.0178 |
 | Samsung | `GX-1L` | #8115 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0046 / 0.0082 |
@@ -351,7 +352,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#1307、#1746、#1981**。Canon EOS D30、PowerShot G5 和 PowerShot A640 也缺少拍摄白平衡。采用 D55 回退后，三份都能按默认白平衡显影。#1981 是 CHDK 的 10 位原始数据，转成 16 位 DNG 后白电平为 1023，10,356,192 个采样和原片相同。
 - **#1347**。Kodak DCS760C 的 DCR 由 [LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/kodak_decoders.cpp#L420-L440)。[dnglab 的 DCR 解码](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcr.rs#L181-L198)以 0 初始化[抖动函数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/bits.rs#L209-L249)，状态一直为 0，取每个表项的下界。本片 6,128,640 个值全部比直接查表低 1。
 - **#2635**。Kodak DCS Pro SLR/n 的 DCR 也走 #1347 的查表路径。原片中 727 个零保持为零，其余 13,601,465 个值各减 1。把原片各值减 1 后限制在非负范围，逐个重现了 DNG 的 13,602,192 个值。
-- **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。
+- **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。裁剪区的 7,990,272 个感光点经黑白电平校正后仍与 SDK 全同，差异出现在去马赛克时。用同色相邻点做双线性插值，逐值复现 SDK 四个通道的 31,961,088 个值。moondng 按[实际位置对邻点加权拟合](../pattern.mbt)，诊断图输出的红、绿、蓝三通道在各自实测位置均与 SDK 相同，在插值位置有差异。用 SDK 校正后的感光点按距离的四次方倒数加权重算，和 moondng 的三个通道最多差 1 个 16 位码值。
 - **#1785**。Nikon D1X 的旧式 MakerNote 存有 567 点线性化曲线。用种子 3473259 按 #5227 的方法重放抖动，5,333,072 个值全部吻合。
 - Olympus ORF 中，[dnglab 按图像高度解包](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/orf.rs#L228-L246)，[LibRaw 对 Olympus 高度向上取偶数](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2239-L2262)，下列原片直读会多一行。按 DNG 尺寸核对，重叠部分逐值相同。#1799 C5060WZ（2608 × 1949，5,082,992 个值）、#780 C7070WZ（3088 × 2309，7,130,192 个值）、#2420 SP510UZ（3088 × 2309，7,130,192 个值）、#8609 SP550UZ（3088 × 2309，7,130,192 个值）。
 - **#2012、#2390、#4729、#5674**。样片库分别列作 A570 IS、PowerShot A550、PowerShot A620 和 IXUS 75，原片均为 9,219,600 字节。与 #1271 的情况相同，dnglab 将四份都认成 PowerShot A620。各有 7,375,680 个原值与原片相同，按转换后的配置计一款。
@@ -380,6 +381,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#3497**。ARRI ALEXA Mini 的 ARI 原片在 LibRaw 打开阶段就报格式不支持。转成 BGGR 的 DNG 后，三方读出的 7,539,648 个值全相同。
 - **#4051**。Hasselblad Lunar 的 ARW 与 #1582 用同一套曲线拐点。用同样的方法逐行重放抖动，24,337,152 个值全部匹配。跳过抖动则可重现相对原片的 17,640,577 处差异，最大差为 2。
 - **#4190**。Fujifilm X-S10 的 6 × 6 X-Trans 采用[绿色拟合和色差插值](verification.md)，与 SDK 显影存在可测差异，块误差 p95 为 1.4063。原片和 DNG 的 26,697,888 个采样完全相同。
+- **#4367**。Phase One P20+ 的 IIQ S 在转换时扣去 1024 的黑电平，修复坏列并做平场校正，DNG 黑电平为 0。与直读原片差异最大的位置 (x, y) = (3180, 20) 落在 dnglab 日志标明的三条坏列之一。LibRaw 读出 29,468，写入前的 `dnglab analyze --raw-pixel` 已给出 9,841，全部 17,065,152 个值均与 DNG 相同。
 - **#4456**。Nikon E5700 的 NEF 有绿、品红、黄、青四种滤色片，和 #2073 的 2 × 2 排列相同。4,956,224 个原值均与原片一致。
 - **#7082**。Pentax K-3 Mark III Monochrome 的 26,628,096 个原值逐个相同。成片中位差 28.6497，原因是[单色显示曲线](verification.md)不同。用 256 × 256 的单色灰阶图测量 SDK 对全部 65,536 个输入值的响应，应用到 moondng 的 RGB16 线性输出。6192 × 4128 成片的 99,846 个完整块的平均 RGB 与 SDK 全部一致。表中仍列两边原来的显示结果。
 - **#7745、#7765、#7818**。样片库把这些 NEF 标为 8 位，主图实际为 14 位。以 #7745 为例，这个压缩版本用[恒等表再加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L688-L763)，24,498,560 个值中有 18,375,539 个比直接解包低 1，其余相同。
