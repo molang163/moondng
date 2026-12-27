@@ -744,7 +744,7 @@ fn parse_ifds(
   guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
-  let levels = raw.levels(bits, planes, sample_format, active)
+  let levels = raw.levels(bits, planes, sample_format, active, versions.issues)
   let (linearization_entries, table_offset) = raw.linearization()
   guard sample_format != 3 || linearization_entries == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
@@ -858,7 +858,7 @@ fn parse_ifds(
     }
   }
   if active.width != width || active.height != height {
-    guard versions.backward >= 0x01010000U else {
+    guard versions.reader >= 0x01010000U else {
       raise Invalid("non-default ActiveArea requires DNGBackwardVersion >= 1.1")
     }
     versions.uses("masked pixels", 0x01010000U)

@@ -157,6 +157,10 @@ fn Ifd::camera_profiles(
     let index = profiles.length()
     let label = dir.text(50936)
     let name = if label.is_empty() && !extra.is_empty() {
+      issues.push({
+        field: profile_field(index, "ProfileName"),
+        message: "missing name in multi-profile DNG, using Embedded",
+      })
       "Embedded"
     } else {
       label
