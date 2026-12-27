@@ -196,7 +196,7 @@ python3 studio/build.py _build/site --gallery
 
 [DNG 1.7.1.0 标准覆盖表](dng-coverage.md)逐项说明实拍验证、合成测试和未支持的组合。CR3、NEF、ARW 等相机原生文件属于其他格式。
 
-- **存储**支持大小端 Classic TIFF 与 BigTIFF、SubIFD、条带、分块、分平面和交错排列。未压缩可读 8–32 位无符号整数或 16/24/32 位浮点。Deflate 支持 32 位无符号整数和浮点，按数据类型处理 DNG 预测器。
+- **存储**支持大小端 Classic TIFF 与 BigTIFF、SubIFD、条带、分块、分平面和交错排列。未压缩可读 8–32 位无符号整数或 16/24/32 位浮点。Deflate 支持 32 位无符号整数和浮点，按数据类型处理 DNG 预测器。与 Adobe DNG SDK 一样，读取 8 位或 16 位无符号整数 Deflate 主图时会提示编码不符合规范。
 - **压缩**支持无损 JPEG SOF3、8 位有损 JPEG LinearRaw 和 [8–16 位无符号整数或半精度浮点的 JPEG XL 静态图像](jpeg-xl-limits.md)。
 - **显影**支持四种 Bayer 排列、X-Trans、单色和最多 16 通道的 LinearRaw，具体受压缩格式限制。可处理线性化、黑白电平、[14 种校正指令](dng-coverage.md#7--opcode-processing--校正指令)、白平衡、[相机配置](camera-profiles.md)、小数裁剪和八种方向。遇到无法执行的必选指令会报错。
 - **其他数据**可用 `tags`、`tag`、`original` 和 `verify` [查看元数据、恢复原件和核对摘要](metadata.md)。用 [`extract`](auxiliary-images.md) 提取预览、增强图、缩小 RAW、深度图和蒙版。分享附件和 JSON 前请留意地理位置和设备标识。

@@ -16,6 +16,8 @@ pub fn decode_pass_group(@bitstream.Bitstream, PassGroupParams) -> Unit raise @b
 
 pub fn decode_pass_group_modular(@bitstream.Bitstream, FrameHeader, @modular.MaConfig?, Int32, Int32, @modular.TransformedModularSubimage, Bool, @grid.AllocTracker?) -> Unit raise @bitstream.JxlError
 
+pub fn first_frame_offset(@bitstream.Bitstream, @image.ImageHeader, Int32) -> Int32 raise @bitstream.JxlError
+
 // Errors
 
 // Types and methods

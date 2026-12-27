@@ -209,26 +209,14 @@ pub fn UninitializedJxlImage::try_init(
   } else {
     None
   }
-  bitstream.zero_pad_to_byte()
-  let skip_bytes = if image_header.metadata.preview is Some(_) {
-    let frame = @frame.Frame::parse(
-      bitstream,
-      image_header,
-      tracker=self.tracker,
-    ) catch {
-      e if e.unexpected_eof() => return NeedMoreData(self)
-      e => raise e
-    }
-    let bytes_read = bitstream.num_read_bits() / 8
-    let x = frame.toc().total_byte_size()
-    if buffer.length() < bytes_read + x {
-      return NeedMoreData(self)
-    }
-    x
-  } else {
-    0
+  let bytes_read = @frame.first_frame_offset(
+    bitstream,
+    image_header,
+    buffer.length(),
+  ) catch {
+    e if e.unexpected_eof() => return NeedMoreData(self)
+    e => raise e
   }
-  let bytes_read = bitstream.num_read_bits() / 8 + skip_bytes
   let rest = buffer[bytes_read:]
   let render_spot_color = !image_header.metadata.grayscale()
   let mut builder = @render.RenderContext::builder()

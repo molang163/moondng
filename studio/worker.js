@@ -64,10 +64,10 @@ const actions = {
     const note = takeText(api.peek(edge)), {at, length} = JSON.parse(note);
     return {note, buffer: length ? take(length, at) : null};
   },
-  async open({file, pixels}) {
+  async open({file, pixels, replica = false}) {
     const start = performance.now();
     await (file ? load(file) : previewLoad);
-    const info = takeText(need(api.open(pixels)));
+    const info = takeText(need(api.open(pixels, replica)));
     return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
   },
   async decode({file, index, keep, send}) {
@@ -101,9 +101,9 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer}) {
+  scene({slot, width, height, x, y, step, buffer, prepare}) {
     putBuffer(buffer);
-    api.scene(slot, width, height, x, y, step);
+    api.scene(slot, width, height, x, y, step, prepare);
     return {};
   },
   render({request, histogram}) {

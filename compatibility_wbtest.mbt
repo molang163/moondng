@@ -341,34 +341,31 @@ test "main image codecs set reader floors independently of optional images" {
 
 ///|
 test "unknown file orientation keeps stored positions and reports the original value" {
-  let unknown = { 274: (3, [9]) }
-  for
-    bytes in [
-      container_fixture(root_extra=unknown),
-      container_fixture(root_omit=[274], extra=unknown),
-    ] {
-    let raw = decode(bytes)
-    assert_eq(raw.meta.orientation, 1)
-    assert_eq(
-      raw.meta.compatibility.issues
-      .filter(i => i.field == "Orientation")
-      .length(),
-      1,
-    )
-    assert_true(
-      raw.meta.compatibility.issues.any(i => {
-        i.field == "Orientation" && i.message.contains("9")
-      }),
-    )
-    raw.samples[2 * 6 + 2] = 40000
-    let pixels = raw.develop(stage=Sensor, tone=Linear).pixels
-    assert_eq(
-      pixels,
-      raw.develop(stage=Sensor, tone=Linear, orientation=1).pixels,
-    )
-    assert_true(pixels[0] != pixels[3])
+  for (kind, value) in [(3, 9), (3, 0), (1, 0), (4, 0)] {
+    let unknown = { 274: (kind, [value]) }
+    for
+      bytes in [
+        container_fixture(root_extra=unknown),
+        container_fixture(root_omit=[274], extra=unknown),
+      ] {
+      let raw = decode(bytes)
+      assert_eq(raw.meta.orientation, 1)
+      assert_eq(raw.meta.auxiliary[0].orientation, 1)
+      let issues = raw.meta.compatibility.issues.filter(i => {
+        i.field == "Orientation"
+      })
+      assert_eq(issues.length(), 1)
+      assert_true(issues[0].message.contains(value.to_string()))
+      raw.samples[2 * 6 + 2] = 40000
+      let pixels = raw.develop(stage=Sensor, tone=Linear).pixels
+      assert_eq(
+        pixels,
+        raw.develop(stage=Sensor, tone=Linear, orientation=1).pixels,
+      )
+      assert_true(pixels[0] != pixels[3])
+    }
   }
-  for v in [0, 10, 65535] {
+  for v in [10, 65535] {
     assert_true(
       container_error(container_fixture(root_extra={ 274: (3, [v]) }))
       is Invalid("invalid Orientation"),

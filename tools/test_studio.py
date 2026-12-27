@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from test_cli import fixture
+from verify_multicolor import bayer, write as write_cfa
 from verify_opcodes import write as write_linear
 from verify_render import read_ppm16
 
@@ -227,41 +228,105 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
-def reopen_during_startup(page):
-    # Exercise the WebKit startup path on Chromium. Hold the first messages
-    # until the file picker returns, before any worker can be ready.
+def hold_worker_starts(page):
+    # Exercise WebKit's startup path on Chromium, releasing workers in
+    # a controlled order even when the machine running the test is fast.
     page.add_init_script("""{
         Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
         const post = Worker.prototype.postMessage;
-        const pending = [];
-        let bytes = true;
+        const pending = window.starts = [];
+        const scenes = window.scenes = new Set();
+        const painters = window.painters = new Set();
+        const encoders = window.encoders = new Set();
+        let bytes = true, hold = true;
         Worker.prototype.postMessage = function(...args) {
-            if (args[0].kind !== "start") return post.apply(this, args);
-            bytes &&= args[0].module instanceof ArrayBuffer;
-            pending.push(() => post.apply(this, args));
-            window.resumeStartup = () => {
-                delete navigator.vendor;
-                Worker.prototype.postMessage = post;
-                for (const start of pending) start();
-                return [pending.length, bytes];
-            };
+            const m = args[0];
+            if (m.kind === "render" && m.histogram) painters.add(this);
+            if (m.kind === "strip" && "raw_x" in JSON.parse(m.request)) encoders.add(this);
+            if (m.kind === "start") {
+                this.addEventListener("message", ({data}) => {
+                    if (data.kind === "scene" && !data.error) scenes.add(this);
+                });
+                if (hold) {
+                    bytes &&= m.module instanceof ArrayBuffer;
+                    pending.push(() => post.apply(this, args));
+                    return;
+                }
+            }
+            return post.apply(this, args);
+        };
+        window.startOne = () => {
+            const initial = pending.length;
+            pending.pop()();
+            return [initial, bytes];
+        };
+        window.resumeStartup = () => {
+            delete navigator.vendor;
+            hold = false;
+            for (const start of pending.splice(0)) start();
         };
     }""")
     page.reload()
-    page.wait_for_function("() => typeof window.resumeStartup === 'function'")
+    page.wait_for_function("() => starts.length > 0")
+
+
+def reopen_during_startup(page):
+    # Let the second worker finish first, then hold the others until the
+    # photo is editable.
+    hold_worker_starts(page)
     with page.expect_file_chooser() as chosen:
         page.locator("#choose").click()
     chosen.value.set_files(SAMPLE)
     expect(page.locator("html.started")).to_have_count(0)
-    initial, bytes_only = page.evaluate("window.resumeStartup()")
+    initial, bytes_only = page.evaluate("window.startOne()")
     if initial != 2:
         raise ValueError(f"expected two simultaneous worker starts, got {initial}")
     if not bytes_only:
         raise ValueError("WebKit workers must receive Wasm bytes to compile independently")
     ready(page)
     expect(page.locator("html.started")).to_have_count(1)
+    if page.evaluate("painters.size") != 1:
+        raise ValueError("expected a single worker to render the first photo")
+    early = download(page, "JPEG").read_bytes()
+    page.evaluate("window.resumeStartup()")
+    page.wait_for_function("() => scenes.size === 8")
     if len(page.workers) != 8:
         raise ValueError(f"expected eight workers after startup, got {len(page.workers)}")
+    page.evaluate("painters.clear()")
+    page.locator("#adjust").get_by_role("slider", name="Brightness", exact=True).press("ArrowRight")
+    page.wait_for_function("() => painters.size === 8")
+    page.locator("#undo").click()
+    if download(page).read_bytes() != early:
+        raise ValueError("late workers changed the export")
+
+
+def late_bayer_export(page):
+    # Enough rows for eight independent JPEG strips, unlike the bundled
+    # single-block sample. Start with two workers and add six after opening.
+    page.context.new_cdp_session(page).send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
+    hold_worker_starts(page)
+    page.evaluate("startOne(); startOne()")
+    page.wait_for_function("() => starts.length === 2")
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    samples = np.tile(samples, (80, 4))
+    tags[50829] = ("I", (1, 3, *samples.shape))
+    tags[50720] = ("I", (112, 2048))
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        early = download(page, "JPEG").read_bytes()
+        if page.evaluate("encoders.size") != 2:
+            raise ValueError("expected two workers to encode the first JPEG")
+        page.evaluate("encoders.clear(); resumeStartup()")
+        page.wait_for_function("() => scenes.size === 8")
+        if download(page).read_bytes() != early:
+            raise ValueError("late Bayer replicas changed the JPEG")
+        count = page.evaluate("encoders.size")
+        if count != 8:
+            raise ValueError(f"expected eight workers to encode Bayer strips after startup, got {count}")
+    page.context.close()
 
 
 def desktop(page, rgb, raw):
@@ -696,7 +761,7 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
                     pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
-                    pool.submit(run_section, panorama)]
+                    pool.submit(run_section, panorama), pool.submit(run_section, late_bayer_export)]
             for job in jobs:
                 job.result()
 

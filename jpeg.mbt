@@ -201,10 +201,10 @@ fn JpegReader::lossless_frame(
   guard n > 0 && p.length() == 6 + 3 * n && rows > 0 && columns > 0 else {
     raise Invalid("invalid JPEG frame dimensions or component count")
   }
-  // Some cameras declare a wider TIFF container than the JPEG precision.
-  // Predict in the actual JPEG domain, with no scaling to the container.
-  guard precision >= 2 && precision <= 16 && precision <= self.precision else {
-    raise Invalid("invalid JPEG precision for BitsPerSample")
+  // Predict at the frame precision. TIFF codes are right-aligned, even
+  // when a general-purpose encoder uses a wider JPEG frame.
+  guard precision >= 2 && precision <= 16 else {
+    raise Invalid("invalid lossless JPEG precision")
   }
   // DNG 1.7.1, Compression: the JPEG raster may regroup adjacent samples.
   // Compare the total without multiplying unchecked 16-bit dimensions.
@@ -810,6 +810,14 @@ fn decode_sof3(
   }
   jpeg.finish(count)
   jpeg.report_sof3(issues)
+  if jpeg.precision > bits {
+    let limit = 1 << bits
+    for i in 0..<out.length() {
+      guard out[i].to_int() < limit else {
+        raise Invalid("JPEG sample exceeds BitsPerSample range")
+      }
+    }
+  }
   if chroma is Some(k) && ycbcr_width > 0 {
     jpeg.expand_chroma(out, k.cosited)
   }
