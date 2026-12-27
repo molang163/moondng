@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import tempfile
 import time
 
 from playwright.sync_api import sync_playwright
@@ -29,7 +30,34 @@ def renderer_peak(browser):
     return f"{peak / 1024:.1f} MiB" if peak else "unavailable"
 
 
-def exercise(browser, args, mobile):
+def edit_download(browser, studio, dng):
+    # Reuse the studio's real controls. Measuring the burst renderer is
+    # complete before opening a second page with its own editing workers.
+    from PIL import Image, ImageStat
+    from test_studio import download, expose, open_page, ready
+
+    def exported(page):
+        with Image.open(download(page, "PNG", 8)) as image:
+            assert image.format == "PNG" and image.mode == "RGB"
+            return image.size, sum(ImageStat.Stat(image).mean) / 3
+
+    errors = []
+    page = open_page(browser, studio, errors)
+    with page.expect_file_chooser() as chosen:
+        page.locator("#choose").click()
+    chosen.value.set_files(dng)
+    ready(page)
+    size, before = exported(page)
+    expose(page, "#adjust", 0.8)
+    edited_size, after = exported(page)
+    if size != edited_size or after <= before:
+        raise ValueError(f"unexpected +0.8 EV export: {size} {before} -> {edited_size} {after}")
+    print(f"studio: {size[0]}x{size[1]} PNG, mean RGB {before:.2f} -> {after:.2f} at +0.8 EV", flush=True)
+    assert not errors, errors
+    page.context.close()
+
+
+def exercise(browser, args, mobile, dng=None):
     mode = "mobile" if mobile else "desktop"
     viewport = {"width": 360, "height": 780} if mobile else {"width": 1366, "height": 836}
     context = browser.new_context(viewport=viewport, is_mobile=mobile, has_touch=mobile, offline=True)
@@ -91,15 +119,18 @@ def exercise(browser, args, mobile):
     assert download.suggested_filename == "burst.png"
     if download.path().read_bytes() != args.expected.read_bytes():
         raise ValueError(f"{mode} PNG differs from {args.expected}")
-    if args.expected_dng:
+    if args.expected_dng or dng:
         assert raw.is_visible(), status.inner_text()
         with page.expect_download() as event:
             raw.tap() if mobile else raw.click()
         download = event.value
         assert download.suggested_filename == "burst.dng"
-        if download.path().read_bytes() != args.expected_dng.read_bytes():
-            raise ValueError(f"{mode} DNG differs from {args.expected_dng}")
-        print(f"{mode}: DNG matches {args.expected_dng}", flush=True)
+        if args.expected_dng:
+            if download.path().read_bytes() != args.expected_dng.read_bytes():
+                raise ValueError(f"{mode} DNG differs from {args.expected_dng}")
+            print(f"{mode}: DNG matches {args.expected_dng}", flush=True)
+        if dng:
+            download.save_as(dng)
     print(f"{mode}: {len(workers)} worker(s), {elapsed:.2f} s, peak renderer RSS {renderer_peak(browser)}, "
           f"{status.inner_text()} PNG matches {args.expected}", flush=True)
     snapshot("done")
@@ -119,14 +150,18 @@ def main():
     parser.add_argument("--reference", type=int, default=-1, help="zero-based index, or -1 for automatic")
     parser.add_argument("--expected", type=Path, required=True, help="PNG produced by the CLI for the same inputs")
     parser.add_argument("--expected-dng", type=Path, help="also compare the DNG download to the CLI")
+    parser.add_argument("--studio", type=Path, help="open the downloaded DNG in this offline studio and export an edit")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
     if not 3 <= len(args.photos) <= 15 or not -1 <= args.reference < len(args.photos):
         parser.error("provide 3–15 input frames and a valid reference")
-    with sync_playwright() as p:
+    with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
         browser = p.chromium.launch(executable_path=args.browser, args=["--disable-gpu"])
-        for mobile in (False, True):
-            exercise(browser, args, mobile)
+        dng = Path(tmp) / "burst.dng" if args.studio else None
+        exercise(browser, args, False, dng)
+        exercise(browser, args, True)
+        if dng:
+            edit_download(browser, args.studio, dng)
         browser.close()
 
 
