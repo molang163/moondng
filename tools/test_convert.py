@@ -82,9 +82,20 @@ class ConvertTest(unittest.TestCase):
                     again = d / (name + " again.dng")
                     run("convert", out, again, "--edits", saved)
                     self.assertEqual(local.read_bytes(), again.read_bytes())
+                    studio = d / "studio.moondng.json"
+                    studio.write_text(json.dumps({
+                        "version": 1, "edits": updated, "format": "jpg", "bits": 8,
+                        "edge": 1600, "quality": 92,
+                        "sampling": {"width": 1006, "height": 746, "touch": False},
+                    }))
+                    imported = d / (name + " from studio.dng")
+                    run("convert", out, imported, "--edits", studio)
+                    self.assertEqual(local.read_bytes(), imported.read_bytes())
+                    studio.write_text('{"version": 1, "edits": {"exposure": 0.5}}')
                     for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
                                             (SAMPLE, ["--edits", invalid]),
                                             (SAMPLE, ["--edits", bad_mask]),
+                                            (SAMPLE, ["--edits", studio]),
                                             (SAMPLE, ["--edits", EDITS, "--edits", EDITS])]:
                         bad = d / "unexpected.dng"
                         run("convert", source, bad, *options, fail=True)

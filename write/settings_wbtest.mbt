@@ -153,6 +153,28 @@ test "partial recipes keep nested settings and colour band defaults" {
 }
 
 ///|
+test "studio recipes must contain one complete unambiguous edit" {
+  let edits = { ..@edit.Edits::new(), exposure: 0.8, }
+  let payload = edits.to_json().stringify()
+  let recipe =
+    $|{"version":1,"edits":\{payload},"format":"jpg","quality":92,
+    $| "bits":8,"edge":1600,"sampling":{"width":1006,"height":746,"touch":false}}
+  assert_eq(parse_edits(@utf8.encode(recipe)), edits)
+  for
+    bad in [
+      "{\"version\":2,\"edits\":\{payload}}",
+      "{\"edits\":\{payload}}",
+      "{\"version\":1,\"edits\":\{payload},\"exposure\":3}",
+      "{\"version\":1,\"edits\":{\"exposure\":0.8}}",
+      "{\"exposure\":0.2,\"exposure\":1.5}",
+      "{\"geometry\":{\"width\":0.2,\"width\":0.5}}",
+    ] {
+    let parsed = Ok(parse_edits(@utf8.encode(bad))) catch { e => Err(e) }
+    assert_true(parsed is Err(@dng.InvalidOption(_)))
+  }
+}
+
+///|
 test "reject settings that the interactive parser would silently change" {
   for
     (text, path) in [
