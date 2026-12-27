@@ -4,7 +4,7 @@ Develop DNG photos from cameras and phones, read capture settings and export sen
 
 [简体中文](README.zh-CN.md) · <!-- ONLINE -->[Download the offline darkroom 0.4.0 with a Canon DNG](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Mooncakes 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) · [User guide](docs/guide.md)
 
-Building from source requires [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Check with `moon version --all`. The offline download needs only a browser with Wasm-GC.
+Building from source requires [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Check with `moon version --all` and run `moon upgrade` if your compiler is older. The offline download needs only a browser with Wasm-GC.
 
 ![The source build of the darkroom on a desktop and a phone showing sensor readings](docs/darkroom-en.jpg)
 

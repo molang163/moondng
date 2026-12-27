@@ -4,7 +4,7 @@
 
 [English](README.md) · <!-- ONLINE -->[下载离线暗房 0.4.0（含佳能样片）](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Mooncakes 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) · [使用指南](docs/guide.zh-CN.md)
 
-编译需要 [MoonBit](https://www.moonbitlang.com/download/) 的 `moonc` **1.0.0-rc3 或更新版本**。用 `moon version --all` 查看。打开离线版只需支持 Wasm-GC 的浏览器。
+编译需要 [MoonBit](https://www.moonbitlang.com/download/) 的 `moonc` **1.0.0-rc3 或更新版本**。用 `moon version --all` 查看，版本过低时运行 `moon upgrade`。打开离线版只需支持 Wasm-GC 的浏览器。
 
 ![源码版暗房，电脑上调整照片，手机上查看感光点的读数](docs/darkroom.jpg)
 
