@@ -69,6 +69,7 @@ fn decode_jpeg(data : Bytes) -> (Int32, Int32, FixedArray[Double]) {
   let mut height = 0
   let mut interval = 0
   let mut double = false
+  let mut gray = false
   while r.word(r.at) != 0xffda {
     let marker = r.word(r.at)
     let size = r.word(r.at + 2)
@@ -79,6 +80,7 @@ fn decode_jpeg(data : Bytes) -> (Int32, Int32, FixedArray[Double]) {
       0xffc0 => {
         height = r.word(p + 1)
         width = r.word(p + 3)
+        gray = data[p + 5] == 1
         double = data[p + 7] == b'\x22'
       }
       0xffc4 => {
@@ -108,11 +110,13 @@ fn decode_jpeg(data : Bytes) -> (Int32, Int32, FixedArray[Double]) {
   let planes = Array::makei(3, _ => FixedArray::make(stride * down * side, 0.0))
   let last = [0, 0, 0]
   for mcu in 0..<(across * down) {
-    if mcu > 0 && mcu % interval == 0 {
+    if interval > 0 && mcu > 0 && mcu % interval == 0 {
       assert_marker(r, 0xffd0 + (mcu / interval - 1) % 8)
       last.fill(0)
     }
-    let parts = if double {
+    let parts = if gray {
+      [(0, 0, 0)]
+    } else if double {
       [(0, 0, 0), (0, 8, 0), (0, 0, 8), (0, 8, 8), (1, 0, 0), (2, 0, 0)]
     } else {
       [(0, 0, 0), (1, 0, 0), (2, 0, 0)]
@@ -377,4 +381,18 @@ test "the restart interval fits its JPEG marker even on wide panoramas" {
       assert_true(writer.strip > 0 && writer.strip % 16 == 0)
     }
   }
+}
+
+///|
+test "8-bit RGB strips round trip and grayscale blocks pad their last sample" {
+  let pixels = Bytes::makei(17 * 13, i => (i * 53 % 256).to_byte())
+  let rgb = Bytes::makei(17 * 13 * 3, i => pixels[i / 3])
+  assert_eq(Raster::from_rgb8(17, 13, rgb).bytes(), rgb)
+  let (w, h, decoded) = decode_jpeg(jpeg_gray(17, 13, pixels, quality=100))
+  assert_eq((w, h), (17, 13))
+  for i in 0..<decoded.length() {
+    assert_true((decoded[i] - rgb[i].to_int().to_double()).abs() < 2.0)
+  }
+  let (_, _, black) = decode_jpeg(jpeg_gray(1, 1, b"\x00"))
+  assert_true(black[0].abs() < 0.5)
 }
