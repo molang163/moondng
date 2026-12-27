@@ -134,7 +134,6 @@ fn check_jxl(
   guard header.size.width == width && header.size.height == height else {
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
-  guard !m.have_animation else { raise Unsupported("JPEG XL animation") }
   for ec in m.ec_info {
     // In XYB the spot colors need compositing after conversion to linear RGB.
     if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
@@ -209,6 +208,11 @@ fn check_jxl(
     }
     guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")
+    }
+    // A single still can carry timing metadata. Do not choose between
+    // multiple animation frames, even if one has zero duration.
+    guard !m.have_animation || frame.is_last else {
+      raise Unsupported("JPEG XL animation")
     }
     guard frame.is_keyframe() == frame.is_last &&
       (
