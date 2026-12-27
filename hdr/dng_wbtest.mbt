@@ -4,7 +4,10 @@
 ///|
 // A uniform 8×8 monochrome LinearRaw. Only the HDR sibling in group G
 // contains a 2×2 ProfileGainTableMap2. Its right column triples the light.
-fn profile_pair(group : Int32) -> @dng.RawImage raise @dng.DngError {
+fn profile_pair(
+  group : Int32,
+  offset~ : Int32 = 0,
+) -> @dng.RawImage raise @dng.DngError {
   let buf = @buffer.Buffer()
   fn ifd(fields : Array[(Int32, Int32, Int32, Int32)]) -> Unit {
     buf.write_uint16_le(fields.length().to_uint16())
@@ -23,7 +26,7 @@ fn profile_pair(group : Int32) -> @dng.RawImage raise @dng.DngError {
     (258, 3, 1, 8),
     (259, 3, 1, 1),
     (262, 3, 1, 34892),
-    (273, 4, 1, 352),
+    (273, 4, 1, 376),
     (277, 3, 1, 1),
     (278, 3, 1, 8),
     (279, 4, 1, 64),
@@ -36,11 +39,12 @@ fn profile_pair(group : Int32) -> @dng.RawImage raise @dng.DngError {
   buf.write_bytesview(b"IIRC\x08\x00\x00\x00")
   ifd([
     (50936, 2, 4, 0x524448),
-    (52544, 7, 88, 72),
-    (52551, 7, 8, 64),
+    (51109, 10, 1, 176),
+    (52544, 7, 88, 88),
+    (52551, 7, 8, 80),
     (52552, 2, 2, group),
   ])
-  buf.write_uint16_le(0)
+  buf.write_bytesview(b"\x00".repeat(272 - buf.length()))
   buf.write_bytesview(b"\x01\x00\x01\x00")
   buf.write_float_le(4.0F)
   buf.write_int_le(2)
@@ -57,8 +61,31 @@ fn profile_pair(group : Int32) -> @dng.RawImage raise @dng.DngError {
     buf.write_float_le(n)
   }
   buf.write_bytesview(b"\x00\x00\xff\xff".repeat(2))
+  buf.write_int_le(offset)
+  buf.write_int_le(1)
   buf.write_bytesview(b"\x80".repeat(64))
   @dng.decode(buf.to_bytes())
+}
+
+///|
+test "linear rows take the HDR sibling's exposure offset and spatial gain before edits" {
+  let raw = profile_pair(0x47, offset=-1)
+  let source = hdr_profile(raw)
+  assert_eq(raw.meta.camera.baseline_ev, 0.0)
+  assert_eq(source.meta.camera.baseline_ev, -1.0)
+  let target = source.develop_float(exposure=1.0, look=true)
+  let color = source.scene_linear_color()
+  let tile = source.scene(linear=true, y=3, height=1)
+  color.to_linear(tile.data, 8, 0.5, 3.5, 1.0, 0.0)
+  for i in 0..<24 {
+    tile.data[i] *= 2.0F
+  }
+  color.to_display(tile.data, 8, 0.5, 3.5, 1.0, 0.0)
+  for i, v in tile.data {
+    let expected = read_float(target.pixels, (3 * 24 + i) * 4)
+    assert_true((expected - v.to_double()).abs() < 0.00001)
+  }
+  assert_true(tile.data[0] < 1.0F && tile.data[21] > 1.4F)
 }
 
 ///|
