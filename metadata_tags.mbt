@@ -34,7 +34,7 @@ fn TagIndex::new(
   }
   let mut index = 0
   for dir in other {
-    if image_role(dir.scalar(254, default=0)) is Some(_) {
+    if image_role(dir.subfile_type()) is Some(_) {
       if dir.position != root.position {
         dirs["aux-\{index}"] = dir
       }

@@ -216,3 +216,104 @@ test "8/0/8 thumbnail requires exactly one complete RGB8 strip" {
     assert_true((Ok(decode_auxiliary(bad)) catch { e => Err(e) }) is Err(_))
   }
 }
+
+///|
+test "damaged auxiliary fields warn without replacing or blocking the sensor" {
+  for be in [true, false] {
+    let expected = decode(container_fixture(be~)).to_le_bytes()
+    for (role, photo) in [(1, 1), (4, 4), (8, 51177), (65540, 52527)] {
+      let tags = {
+        254: (4, [role]),
+        256: (4, [2]),
+        257: (4, [2]),
+        258: (3, [8]),
+        262: (3, [photo]),
+        273: (4, [700]),
+        279: (4, [4]),
+      }
+      fn image() -> Bytes {
+        container_fixture(be~, root_extra=tags) + b"\x01\x02\x03\x04"
+      }
+      for
+        (tag, bad) in [
+          (256, (2, [65, 0])),
+          (258, (2, [65, 0])),
+          (262, (2, [65, 0])),
+          (273, (2, [65, 0])),
+          (273, (4, [704])),
+          (279, (4, [3])),
+        ] {
+        let saved = tags[tag]
+        tags[tag] = bad
+        let data = image()
+        let raw = decode(data)
+        assert_eq(raw.to_le_bytes(), expected)
+        assert_eq(raw.meta.auxiliary[0].subfile_type, role)
+        assert_true(
+          raw.meta.compatibility.issues.any(i => i.field == "image 0"),
+        )
+        assert_true(
+          (Ok(decode_auxiliary(data, index=0)) catch { e => Err(e) }) is Err(_),
+        )
+        tags[tag] = saved
+      }
+      assert_false(
+        decode(image()).meta.compatibility.issues.any(i => i.field == "image 0"),
+      )
+      tags[254] = (2, [65, 0])
+      let unknown = decode(image())
+      assert_eq(unknown.to_le_bytes(), expected)
+      assert_true(unknown.meta.auxiliary.is_empty())
+      assert_true(
+        unknown.meta.compatibility.issues.any(i => i.field == "NewSubfileType"),
+      )
+      tags[254] = (4, [role])
+      tags[273] = (4, [640])
+      assert_true(container_error(image()) is Invalid(_))
+    }
+  }
+}
+
+///|
+test "only a recognized auxiliary IFD can end early at a zero next link" {
+  for be in [true, false] {
+    let original = container_fixture(be~)
+    for count in [10, 256] {
+      let bytes = original.to_array()
+      store_tiff_uint(bytes, 8, count, 2, !be)
+      let raw = decode(Bytes::from_array(bytes))
+      assert_eq(raw.to_le_bytes(), decode(original).to_le_bytes())
+      assert_true(raw.meta.compatibility.issues.any(i => i.field == "image 0"))
+    }
+    let bad = original.to_array()
+    store_tiff_uint(bad, 192, 256, 2, !be)
+    assert_true(container_error(Bytes::from_array(bad)) is Invalid(_))
+  }
+}
+
+///|
+test "the short last strip of a preview may end exactly at the last row" {
+  for be in [true, false] {
+    let tags = {
+      256: (4, [2]),
+      257: (4, [3]),
+      258: (3, [8]),
+      262: (3, [1]),
+      273: (4, [700, 704]),
+      278: (3, [2]),
+      279: (3, [4, 2]),
+    }
+    for n in [2, 1] {
+      tags[279] = (3, [4, n])
+      let data = container_fixture(be~, root_extra=tags, root_omit=[
+          50931, 50932,
+        ]) +
+        b"123456"
+      let meta = decode(data).meta
+      assert_eq(
+        meta.compatibility.issues.any(i => i.field == "image 0"),
+        n == 1,
+      )
+    }
+  }
+}
