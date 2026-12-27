@@ -80,17 +80,15 @@ def blocks(img, n):
     return img[:h*n, :w*n].reshape(h, n, w, n).mean(axis=(1, 3))
 
 
-def regions(google, variation):
+def regions(google):
     # Classify complete 32x32 tiles only. Use 8x8 means to suppress CFA and shot noise.
     low = np.sqrt(blocks(google, 8).clip(min=0))
     light = blocks(low, 4)
     texture = blocks(low**2, 4) - light**2
     dark = light <= np.quantile(light, 1 / 3)
-    change = blocks(variation, 4)
     return {
         "shadow": dark & (texture <= np.quantile(texture[dark], 0.25)),
         "detail": texture >= np.quantile(texture, 0.9),
-        "change": change >= np.quantile(change, 0.9),
     }
 
 
@@ -205,7 +203,9 @@ def compare(cli, group, out):
         avg += frame
         low.append(np.sqrt(blocks(frame, 8).clip(min=0)))
     avg /= len(files)
-    masks = regions(google, np.var(low, axis=0))
+    masks = regions(google)
+    change = blocks(np.var(low, axis=0), 4)
+    masks["change"] = change >= np.quantile(change, 0.9)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         path = Path(scratch) / "burst.raw"
         result = subprocess.check_output([cli, "burst", path, "--reference", str(ref), *files])
