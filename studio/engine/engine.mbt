@@ -16,8 +16,7 @@ priv struct State {
   mut incoming : FixedArray[UInt16]
   mut detail : FixedArray[Float]
   mut color : (Double?, Double, @edit.Photo)?
-  /// The whole photograph at a reduced size, then the visible part in full
-  /// size if the view needs it.
+  /// Overview, detail and its optional unclipped partner for HDR export.
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
@@ -39,7 +38,7 @@ let state : State = {
   incoming: [],
   detail: [],
   color: None,
-  scenes: [None, None],
+  scenes: [None, None, None],
   analysis: None,
   analysis_exact: false,
   renderers: [None, None, None],
@@ -196,6 +195,29 @@ pub fn open_file(pixels : Bool) -> Int32 {
 }
 
 ///|
+/// Use the same profile for the camera samples and their row transforms.
+/// In particular, a display tile may have clipped channels before binning.
+fn camera_tile(
+  raw : @dng.RawImage,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  step : Int32,
+  ahd : Bool,
+  linear : Bool,
+  reuse : FixedArray[Float],
+) -> @dng.SceneTile raise @dng.DngError {
+  let source = if linear { @hdr.hdr_profile(raw) } else { raw }
+  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+    AHD
+  } else {
+    Bilinear
+  }
+  source.scene(x~, y~, width~, height~, step~, algorithm~, linear~, reuse~)
+}
+
+///|
 /// Take a rectangle in photograph pixels out of the decoded file, averaging
 /// `step` × `step` pixels. `tile_part` hands out its pixels. Returns false
 /// after an error.
@@ -207,25 +229,23 @@ pub fn tile(
   height : Int32,
   step : Int32,
   ahd : Bool,
+  linear : Bool,
 ) -> Bool {
   guard state.raw is Some(raw) else { return false }
-  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
-    AHD
-  } else {
-    Bilinear
-  }
-  let part = raw.scene(
-    x~,
-    y~,
-    width~,
-    height~,
-    step~,
-    algorithm~,
-    reuse=state.scratch,
+  let part = camera_tile(
+    raw,
+    x,
+    y,
+    width,
+    height,
+    step,
+    ahd,
+    linear,
+    state.scratch,
   ) catch {
     _ => return false
   }
-  if raw.scene_size() == (width, height) {
+  if !linear && raw.scene_size() == (width, height) {
     // The whole photograph shows where to look at the noise.
     state.parts = @edit.Scene::new(
       part.width,
@@ -305,7 +325,7 @@ pub fn noise(bytes : Int32) -> Unit {
 
 ///|
 /// Take Float32 pixels from memory as the overview (slot 0) or the detail
-/// (slot 1) of the photograph.
+/// (slot 1) of the photograph. Slot 2 follows slot 1 for Ultra HDR.
 #export_name("scene")
 pub fn scene(
   slot : Int32,
@@ -332,9 +352,10 @@ pub fn scene(
   if slot == 0 {
     state.analysis = None
     state.renderers.fill(None)
-  } else {
+  } else if slot == 1 {
     // Only the detail depends on it.
     state.detail = data
+    state.scenes[2] = None
     state.renderers[1] = None
   }
 }
@@ -347,18 +368,23 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  let (width, height) = raw.scene_size()
   let color = raw.scene_color(temperature?, tint~)
-  let photo = @edit.Photo::new(
+  let photo = editor_photo(raw, color)
+  state.color = Some((temperature, tint, photo))
+  state.analysis_exact = false
+  Some(photo)
+}
+
+///|
+fn editor_photo(raw : @dng.RawImage, color : @dng.SceneColor) -> @edit.Photo {
+  let (width, height) = raw.scene_size()
+  @edit.Photo::new(
     width,
     height,
     to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
     to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
     noise?=state.noise,
   )
-  state.color = Some((temperature, tint, photo))
-  state.analysis_exact = false
-  Some(photo)
 }
 
 ///|

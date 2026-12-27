@@ -5,6 +5,7 @@ import argparse
 import base64
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 import numpy as np
@@ -24,7 +25,7 @@ async input => {
     return (kind, args = {}) => new Promise((resolve, reject) => {
       worker.onerror = e => reject(Error(e.message));
       worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
-      worker.postMessage({kind, id: 1, ...args}, args.buffer ? [args.buffer] : []);
+      worker.postMessage({kind, id: 1, ...args}, [args.buffer, args.linear].filter(Boolean));
     });
   }
   async function expectError(promise, message) {
@@ -41,9 +42,9 @@ async input => {
   for (let index = 0; index < blocks; index++)
     await source("decode", {file, index, keep: true, send: false});
   const {width, height} = JSON.parse(info), strip = 128;
-  async function tile(y, height, step) {
+  async function tile(y, height, step, ultraHdr = false) {
     const rect = {x: 0, y, width, height};
-    const {parts} = await source("tile", {...rect, step, ahd: step === 1, parts: [rect]});
+    const {parts} = await source("tile", {...rect, step, ahd: step === 1, parts: [rect], ultraHdr});
     return parts[0];
   }
   for (const ask of hands) await ask("scene", {slot: 0, ...await tile(0, height, 4)});
@@ -52,6 +53,13 @@ async input => {
   })});
   await expectError(start(source, {gain_map_scale: 3}), "gain map scale");
   await expectError(start(source, {headroom: 1}), "headroom");
+  await start(replica, {});
+  const detail = {slot: 1, ...await tile(0, strip, 1)};
+  await expectError(replica("scene", {...detail, buffer: detail.buffer.slice(0),
+                                       linear: new ArrayBuffer(1)}), "invalid linear tile");
+  await replica("scene", detail);
+  const request = JSON.stringify({x: 0, y: 0, width, height: strip, slot: 1, cache: 1, scale: 1});
+  await expectError(replica("strip", {index: 0, request}), "missing linear tile");
   async function photo(options, scale) {
     const [{buffer: header}] = await Promise.all(hands.map(ask => start(ask, options)));
     const scans = [], gains = [];
@@ -62,7 +70,7 @@ async input => {
       if (ask === source)
         Object.assign(rect, {raw_x: 0, raw_y: y, raw_width: width, raw_height: rows, raw_step: 1});
       else
-        await ask("scene", {slot: 1, ...await tile(y, rows, 1)});
+        await ask("scene", {slot: 1, ...await tile(y, rows, 1, !!scale)});
       const part = await ask("strip", {index, request: JSON.stringify(rect)});
       scans[index] = part.buffer;
       if (scale) {
@@ -102,6 +110,7 @@ async input => {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('decoder', help='compiled tools/uhdr_ref.cpp')
+    parser.add_argument('--cli', help='also compare gain bytes with moondng develop --algorithm ahd')
     parser.add_argument('--browser', help='Chromium executable')
     parser.add_argument('--engine', type=Path,
                         default=ROOT / '_build/wasm-gc/release/build/studio/engine/engine.wasm')
@@ -137,6 +146,13 @@ def main():
             peak = np.fromfile(root / 'full.rgba16f', '<f2').reshape(-1, 4)[:, :3].max()
             if (name == 'dark' and codes != (0, 0)) or (name == 'hdr' and (codes[1] == 0 or peak <= 1)):
                 raise ValueError(f'unexpected highlights for {name}')
+            if name == 'hdr' and args.cli:
+                reference = root / 'cli.jpg'
+                subprocess.run([args.cli, 'develop', ROOT / 'examples/7280.dng', reference,
+                                '--algorithm', 'ahd', '--exposure', '1', '--ultra-hdr'], check=True)
+                decode(args.decoder, reference, root / 'cli')
+                if (root / 'cli.gain.jpg').read_bytes() != (root / 'full.gain.jpg').read_bytes():
+                    raise ValueError('worker gain map differs from CLI float development')
             print(f'{name} {jpeg.stat().st_size} bytes, gain {codes}, linear RGB peak {peak:.4f}')
 
 

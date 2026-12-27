@@ -38,11 +38,18 @@ let linear = source.develop_float(look=profile.hdr)
 let jpeg = @hdr.jpeg(raw.develop(), linear~)
 ```
 
-暗房按相同尺寸和质量建立 `@edit.JpegWriter` 和 `@hdr.GainMap::new(writer)`。每个 Worker 调用 `gain.render(index, renderer, edits)`，一次得到普通 JPEG 图带和未压缩的增益码。它读取显示曲线之前的线性亮度，包含局部编辑和暗角，排除锐化边界。也可将已有的 sRGB8 和线性 RGB Float32 图带传给 `gain.strip`。输入若已裁白，两种入口都无法找回丢掉的亮度。
+暗房按相同尺寸和质量建立 `@edit.JpegWriter` 和 `@hdr.GainMap::new(writer)`。每个 Worker 调用 `gain.render(index, renderer, edits, linear=(photo, scene))`，一次得到普通 JPEG 图带和未压缩的增益码。主图照常渲染。在线性一侧，对同一份 `source = @hdr.hdr_profile(raw)` 调用 `source.scene(linear=true, ...)` 和 `source.scene_linear_color(...)`，分别构建同一区域的 `Scene` 和 `Photo`。这样在去马赛克和缩图前就能保住过白的通道，并使用该配置的基线曝光、局部增益和外观。用户曝光只在编辑时应用一次。
+
+增益包含局部编辑和暗角，排除锐化边界。若渲染器自身已保留高光且无需单独的 HDR 配置，可省略 `linear`，使用显示曲线之前的亮度。也可将已有的 sRGB8 和线性 RGB Float32 图带传给 `gain.strip`。输入若已裁白，换颜色变换无法找回丢掉的亮度。
 
 按编号拼接各增益图带，把所有主图图带的总字节数和合并的增益码传给 `gain.finish(scan_size, codes, exif~)`。把返回的文件头、按编号排列的原主图图带和返回的附图顺序连接。图带长度包括重启标记和 EOI，不计旧 JPEG 头。Exif 为可选 TIFF 负载。
 
-网页可复用暗房 JPEG 的尺寸、质量、图带高度、编辑参数和分工。给每个 Worker 的 `output` 请求设置 `format: "ultra-hdr"`，可选 `headroom` 和 `gain_map_scale`，默认均为 4。此时先返回空头。照常发送 `strip` 请求，每条回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。下例中 `ask` 负责发送消息并返回对应的回复。
+网页可复用暗房 JPEG 的尺寸、质量、图带高度、编辑参数和分工。给每个 Worker 的 `output` 请求设置 `format: "ultra-hdr"`，可选 `headroom` 和 `gain_map_scale`，默认均为 4。此时先返回空头。
+
+- Worker 持有原片时，照常在 `strip` 请求中给出 `raw_x` 等取图参数。
+- 跨 Worker 传输细节图块时，给 `tile` 增加 `ultraHdr: true`。每个 `part` 包含 `buffer` 和 `linear` 两份 Float32 RGB 数据，连同坐标一起发到接收方的 `scene`，指定 `slot: 1`。两份缓冲区都可转移。概览图仍只发普通图块。
+
+每条 `strip` 回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。下例中 `ask` 负责发送消息并返回对应的回复。
 
 ```js
 const scans = strips.map(part => part.buffer)
@@ -52,7 +59,7 @@ const result = await ask("finish", {scanSize, buffer})
 const jpeg = new Blob([result.buffer, ...scans, result.gain], {type: "image/jpeg"})
 ```
 
-用 `moon build --release --target wasm-gc studio/engine` 构建后，安装 Python Playwright 和 Chromium，运行 `python3 tools/test_hdr_worker.py ./uhdr_ref`。测试用两个离线 Worker 分别从原片和传入的图块编码，倒序处理图带，再检查 Exif、普通版像素、两套元数据、亮部和暗场。
+用 `moon build --release --target wasm-gc studio/engine` 构建后，安装 Python Playwright 和 Chromium，运行 `python3 tools/test_hdr_worker.py ./uhdr_ref --cli moondng`。测试用两个离线 Worker 分别从原片和传入的图块编码，倒序处理图带，再检查 Exif、普通版像素、两套元数据、亮部和暗场。`--cli` 可选，用于逐字节核对同参数 AHD 浮点显影得到的增益 JPEG。实测 Sigma fp、#915 和基线曝光 −0.5 EV 的 #1988 都一致。#1988 在原曝光下增益全零，增加 0.5 EV 后增益码为 0–40。
 
 ## 外部解码实测
 

@@ -90,16 +90,21 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts}) {
+  tile({x, y, width, height, step, ahd, parts, ultraHdr = false}) {
     const start = performance.now();
-    need(api.tile(x, y, width, height, step, ahd));
     const up = n => Math.ceil(n / step);
-    const list = parts.map(p => {
-      const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
-      const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
-      return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
-    });
-    api.tile_end();
+    function cut(linear) {
+      need(api.tile(x, y, width, height, step, ahd, linear));
+      const list = parts.map(p => {
+        const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
+        const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
+        return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
+      });
+      api.tile_end();
+      return list;
+    }
+    const list = cut(false);
+    if (ultraHdr) cut(true).forEach((part, i) => { list[i].linear = part.buffer; });
     return {parts: list, time: performance.now() - start};
   },
   flat() {
@@ -109,9 +114,15 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer}) {
+  scene({slot, width, height, x, y, step, buffer, linear}) {
+    if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
+      throw Error("invalid linear tile for Ultra HDR");
     putBuffer(buffer);
     api.scene(slot, width, height, x, y, step);
+    if (linear) {
+      putBuffer(linear);
+      api.scene(2, width, height, x, y, step);
+    }
     return {};
   },
   render({request, histogram}) {
@@ -186,7 +197,8 @@ onmessage = ({data}) => {
   queue = queue.then(async () => {
     try {
       const reply = await actions[data.kind](data);
-      const buffers = [reply.buffer, reply.gain, reply.histogram, reply.alpha, ...(reply.parts ?? []).map(p => p.buffer)];
+      const buffers = [reply.buffer, reply.gain, reply.histogram, reply.alpha];
+      for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear);
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
       postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});

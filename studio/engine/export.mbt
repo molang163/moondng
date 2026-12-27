@@ -3,7 +3,7 @@
 ///|
 priv enum Output {
   JPEG(@edit.JpegWriter)
-  Ultra(@hdr.GainMap, Bytes)
+  Ultra(@hdr.GainMap, Bytes, @edit.Photo)
   PNG(@png.Writer, Int32)
   PPM(Int32)
 }
@@ -49,6 +49,7 @@ pub fn output_start(size : Int32) -> Int32 {
   // Resolve the same color transform as the preview before dispatching any
   // full-resolution strips. A bad white point must fail the whole export.
   state.export_plan = None
+  state.scenes[2] = None
   let source = photo(edits) catch { e => return -failure(Show::to_string(e)) }
   guard source is Some(_) else { return 0 }
   let width = number(request, "width").to_int()
@@ -107,7 +108,18 @@ pub fn output_start(size : Int32) -> Int32 {
         let map = @hdr.GainMap::new(jpeg, headroom~, scale~) catch {
           @hdr.InvalidOption(reason) => return -failure(reason)
         }
-        (Ultra(map, exif), b"")
+        guard state.raw is Some(raw) else { return 0 }
+        let linear = try {
+          let source = @hdr.hdr_profile(raw)
+          let color = source.scene_linear_color(
+            temperature?=edits.temperature,
+            tint=edits.tint,
+          )
+          editor_photo(source, color)
+        } catch {
+          e => return -failure(Show::to_string(e))
+        }
+        (Ultra(map, exif, linear), b"")
       } else {
         (JPEG(jpeg), jpeg.header(exif~))
       }
@@ -129,36 +141,41 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
     let y = number(request, "raw_y").to_int()
     let height = number(request, "raw_height").to_int()
     let step = number(request, "raw_step").to_int()
-    let algorithm : @dng.Demosaicer = if step == 1 && raw.meta.bayer.is_bayer() {
-      AHD
-    } else {
-      Bilinear
+    let count = if writer is Ultra(_, _, _) { 2 } else { 1 }
+    for slot in 1..<=count {
+      let reuse = if slot == 1 { state.scratch } else { state.detail }
+      let tile = camera_tile(
+        raw,
+        x,
+        y,
+        width,
+        height,
+        step,
+        step == 1,
+        slot == 2,
+        reuse,
+      ) catch {
+        e => return -failure(Show::to_string(e)).to_int64()
+      }
+      if step == 1 {
+        if slot == 1 {
+          state.scratch = tile.data
+        } else {
+          state.detail = tile.data
+        }
+      }
+      state.scenes[slot] = Some(
+        @edit.Scene::new(
+          tile.width,
+          tile.height,
+          tile.data,
+          x=x.to_double(),
+          y=y.to_double(),
+          step=step.to_double(),
+          pyramid=false,
+        ),
+      )
     }
-    let tile = raw.scene(
-      x~,
-      y~,
-      width~,
-      height~,
-      step~,
-      algorithm~,
-      reuse=state.scratch,
-    ) catch {
-      e => return -failure(Show::to_string(e)).to_int64()
-    }
-    if step == 1 {
-      state.scratch = tile.data
-    }
-    state.scenes[1] = Some(
-      @edit.Scene::new(
-        tile.width,
-        tile.height,
-        tile.data,
-        x=x.to_double(),
-        y=y.to_double(),
-        step=step.to_double(),
-        pyramid=false,
-      ),
-    )
     state.renderers[1] = None
   }
   let result = renderer_for(request, edits) catch {
@@ -169,8 +186,17 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
   state.renderers[1] = None
   state.scenes[1] = None
   let part = match writer {
-    Ultra(map, _) => {
-      let (scan, gain) = map.render(index, renderer, edits) catch {
+    Ultra(map, _, photo) => {
+      guard state.scenes[2] is Some(scene) else {
+        return -failure("missing linear tile for Ultra HDR").to_int64()
+      }
+      state.scenes[2] = None
+      let (scan, gain) = map.render(
+        index,
+        renderer,
+        edits,
+        linear=(photo, scene),
+      ) catch {
         @hdr.InvalidOption(reason) => return -failure(reason).to_int64()
       }
       return output_pair(scan, gain)
@@ -187,7 +213,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
 /// The JPEG scans stay with the page, ready to go between these two parts.
 #export_name("output_finish")
 pub fn output_finish(size : Int32, scan_size : Int32) -> Int64 {
-  guard state.export_plan is Some((Ultra(map, exif), _)) else {
+  guard state.export_plan is Some((Ultra(map, exif, _), _)) else {
     return -failure("no Ultra HDR export in progress").to_int64()
   }
   let (header, secondary) = map.finish(scan_size, read_bytes(size), exif~) catch {
