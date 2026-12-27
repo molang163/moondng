@@ -47,6 +47,11 @@ async function load(file) {
   }
 }
 
+function picture(size) {
+  const note = takeText(size), {at, length, error} = JSON.parse(note);
+  return {note, error, buffer: length ? take(length, at) : null};
+}
+
 // The first worker receives the file only with peek. Share the result of
 // loading it so open never tries to parse a partial file after a read error.
 let previewLoad;
@@ -61,8 +66,11 @@ const actions = {
   async peek({file, edge}) {
     previewLoad = load(file);
     await previewLoad;
-    const note = takeText(api.peek(edge)), {at, length} = JSON.parse(note);
-    return {note, buffer: length ? take(length, at) : null};
+    return picture(api.peek(edge));
+  },
+  async thumbnail({file, edge}) {
+    if (file) await load(file);
+    return picture(api.thumbnail(edge));
   },
   async open({file, pixels}) {
     const start = performance.now();

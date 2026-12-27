@@ -26,6 +26,7 @@ priv struct Frame {
   file : Js
   cell : Js
   thumb : Js
+  mut has_thumb : Bool
   mut info : Info?
   mut error : String
   mut edits : @edit.Edits
@@ -205,6 +206,9 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     return
   }
   if app.grabbed is None {
+    if moving {
+      pause_strip()
+    }
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry

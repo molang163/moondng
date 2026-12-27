@@ -9,7 +9,6 @@ fn add_files(files : Js) -> Unit {
   }
   let count = files.num("length").to_int()
   let mut first : Frame? = None
-  let added = []
   let mut skipped = 0
   let mut oversized = 0
   for i in 0..<count {
@@ -31,9 +30,8 @@ fn add_files(files : Js) -> Unit {
     let frame = Frame::new(name, file)
     if first is None {
       first = Some(frame)
-    } else {
-      added.push(frame)
     }
+    previews.push(frame)
   }
   let messages = []
   if oversized > 0 {
@@ -66,46 +64,92 @@ fn add_files(files : Js) -> Unit {
     }
     view.open(frame)
   }
-  fill_strip(added)
 }
 
 ///|
 let thumbnail_worker : Ref[Js?] = Ref(None)
 
 ///|
+let previews : Array[Frame] = []
+
+///|
 let thumbnails : Array[Frame] = []
 
 ///|
-/// One helper reads embedded previews, even when more files are dropped
-/// before it finishes. Keep just the active file in its queue.
-fn fill_strip(frames : Array[Frame]) -> Unit {
-  thumbnails.append(frames)
-  if thumbnails.is_empty() || thumbnail_worker.val is Some(_) {
+/// A new selection takes priority over any background decode. Leave the
+/// unfinished file at the front of its queue for the next idle period.
+fn pause_strip() -> Unit {
+  if thumbnail_worker.val is Some(worker) {
+    worker.end()
+    thumbnail_worker.val = None
+  }
+}
+
+///|
+/// Read embedded images first. Develop the remaining thumbnails one at
+/// a time on a separate worker, after the selected photo is on screen.
+fn fill_strip() -> Unit {
+  if thumbnail_worker.val is Some(_) ||
+    exporter.running ||
+    app.grabbed is Some(_) ||
+    (previews.is_empty() && thumbnails.is_empty()) {
+    return
+  }
+  fn pending() -> Bool {
+    for queue in [previews, thumbnails] {
+      while !queue.is_empty() {
+        let frame = queue[0]
+        if !frame.has_thumb && frame.error.is_empty() {
+          return true
+        }
+        ignore(queue.remove(0))
+      }
+    }
+    false
+  }
+  if !pending() {
     return
   }
   let worker = spawn()
   thumbnail_worker.val = Some(worker)
-  fn next() {
-    if thumbnails.is_empty() {
-      worker.end()
-      thumbnail_worker.val = None
+  fn active() -> Bool {
+    thumbnail_worker.val is Some(current) && physical_equal(worker, current)
+  }
+  fn next(loaded : Frame?) {
+    if !pending() {
+      pause_strip()
       return
     }
-    let frame = thumbnails.remove(0)
+    let develop = previews.is_empty()
+    let queue = if develop { thumbnails } else { previews }
+    let frame = queue[0]
+    let reuse = loaded is Some(last) && physical_equal(last, frame)
     pool.ask(
       worker,
-      "peek",
+      if develop {
+        "thumbnail"
+      } else {
+        "peek"
+      },
       { "edge": 200 },
       reply => {
+        guard active() else { return }
+        ignore(queue.remove(0))
         frame.show_picture(reply, (picture, turn) => {
-          if frame.info is None {
+          if !frame.has_thumb {
             frame.thumb.paint_turned(picture, turn, 128)
+            frame.has_thumb = true
           }
         })
-        next()
+        if !develop && !reply.flag("buffer") && reply.str("error").is_empty() {
+          thumbnails.push(frame)
+          next(Some(frame))
+        } else {
+          next(None)
+        }
       },
       key="file",
-      value=frame.file,
+      value=if reuse { nothing() } else { frame.file },
     )
   }
   pool.ask(
@@ -113,10 +157,12 @@ fn fill_strip(frames : Array[Frame]) -> Unit {
     "start",
     {},
     reply => {
+      guard active() else { return }
       if !reply.str("error").is_empty() {
+        previews.clear()
         thumbnails.clear()
       }
-      next()
+      next(None)
     },
     key="module",
     value=pool.engine,
@@ -144,11 +190,9 @@ fn close_photos() -> Unit {
   app.comparing = false
   app.tool = Look
   app.mask = -1
+  previews.clear()
   thumbnails.clear()
-  if thumbnail_worker.val is Some(worker) {
-    worker.end()
-    thumbnail_worker.val = None
-  }
+  pause_strip()
   by_id("strip").clear()
   by_id("notice").show(false)
   by_id("original").show(false)
@@ -191,6 +235,7 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     file,
     cell,
     thumb,
+    has_thumb: false,
     info: None,
     error: "",
     edits: starting(),
@@ -248,6 +293,7 @@ fn keep_thumb() -> Unit {
   let width = (height * area.width / area.height).clamp(min=64.0, max=256.0)
   frame.thumb.resize(width.round().to_int(), 128)
   frame.thumb.paint(view.base, 0.0, 0.0, width, height, true)
+  frame.has_thumb = true
 }
 
 ///|
@@ -393,5 +439,10 @@ fn start_library() -> Unit {
       frame.cell.mark("edited", frame.edits != starting())
     }
   })
-  view.drawn.push(() => if app.grabbed is None { keep_thumb() })
+  view.drawn.push(() => {
+    if app.grabbed is None {
+      keep_thumb()
+      fill_strip()
+    }
+  })
 }

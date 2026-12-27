@@ -507,6 +507,7 @@ fn Stage::render_base(self : Stage) -> Unit {
       let error = failed(replies)
       if !error.is_empty() {
         page().mark("waiting", false)
+        fill_strip()
         notice(engine_message(error))
         self.pump()
         return
@@ -824,6 +825,7 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  pause_strip()
   pool.join = None
   pool.hands = pool.ready.copy()
   self.session += 1
@@ -906,6 +908,7 @@ fn Stage::open(
     self.place()
     frame.error = reason
     page().mark("waiting", false)
+    fill_strip()
     refresh()
     if on_error is Some(send) {
       send(engine_message(reason))

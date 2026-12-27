@@ -1,8 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Where `peek` puts the picture, behind its description.
+/// The picture follows its description in memory.
 const PICTURE : Int32 = 65536
+
+///|
+/// Develop only a small, oriented scene. Neither the full-size RGB image
+/// nor the sensor samples need to live past this request.
+fn small_picture(edge : Int32) -> @edit.Raster raise @dng.DngError {
+  let raw = @dng.decode(take_file())
+  let photo = calibrated_photo(raw, raw.scene_color())
+  let step = (photo.width.max(photo.height) - 1) / edge + 1
+  let tile = raw.scene(step~)
+  let scene = @edit.Scene::new(
+    tile.width,
+    tile.height,
+    tile.data,
+    step=step.to_double(),
+    pyramid=false,
+  )
+  let renderer = @edit.Renderer::new(
+    photo,
+    @edit.Analysis::deferred(scene, photo),
+    scene,
+    tile.width,
+    tile.height,
+    scale=1.0 / step.to_double(),
+  )
+  renderer.render_once(@edit.Edits::new())
+}
+
+///|
+/// Filmstrip fallback for photographs without an embedded preview.
+#export_name("thumbnail")
+pub fn thumbnail(edge : Int32) -> Int32 {
+  let image = small_picture(edge.clamp(min=1, max=256)) catch {
+    e => return failure(Show::to_string(e))
+  }
+  let length = image.width * image.height * 4
+  guard reserve(PICTURE + length) else { return failure("out of memory") }
+  image.rgba((i, word) => store_word(PICTURE + i * 4, word))
+  write_json({
+    "kind": "rgba",
+    "picture_width": Json::number(image.width.to_double()),
+    "picture_height": Json::number(image.height.to_double()),
+    "orientation": 1,
+    "at": Json::number(PICTURE.to_double()),
+    "length": Json::number(length.to_double()),
+  })
+}
 
 ///|
 /// Position and length of a JPEG stream that is stored in one piece in the

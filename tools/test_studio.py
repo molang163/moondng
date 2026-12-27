@@ -512,13 +512,25 @@ def phone_export(page):
                              size: image.size, type: image.type};
         };
     }""")
+    # The second file has no embedded image. Its left-to-right ramp becomes
+    # top-to-bottom with TIFF orientation 6, even before selecting that frame.
+    ramp = np.broadcast_to(np.arange(512, dtype="<u2") * 120, (384, 512))
+    portrait = fixture(width=512, height=384, samples=ramp.tobytes())
     page.locator("#file").set_input_files([
-        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": SAMPLE.read_bytes()}
-        for name in ("17822.dng", "DSC_0024.dng", "17823.DNG")
+        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": data}
+        for name, data in [("17822.dng", SAMPLE.read_bytes()), ("DSC_0024.dng", portrait),
+                           ("17823.DNG", SAMPLE.read_bytes())]
     ])
     ready(page)
     expect(page.locator(".frame .file")).to_have_text(
         ["20240229_191021.dng", "DSC_0024.dng", "20240229_191021.DNG"])
+    page.wait_for_function("""() => {
+        const c = document.querySelectorAll(".frame canvas")[1];
+        const pixel = y => c.getContext("2d").getImageData(c.width / 2, c.height * y, 1, 1).data;
+        const top = pixel(.1), bottom = pixel(.9);
+        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60;
+    }""", timeout=10000)
+    expect(page.locator(".frame.on .file")).to_have_text("20240229_191021.dng")
     page.locator("#export").tap()
     dialog = page.locator("#saver")
     quality = dialog.get_by_role("slider", name="Quality")

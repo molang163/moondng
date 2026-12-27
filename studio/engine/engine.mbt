@@ -357,6 +357,22 @@ pub fn scene(
 }
 
 ///|
+fn calibrated_photo(
+  raw : @dng.RawImage,
+  color : @dng.SceneColor,
+  noise? : @edit.NoiseSample,
+) -> @edit.Photo {
+  let (width, height) = raw.scene_size()
+  @edit.Photo::new(
+    width,
+    height,
+    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
+    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
+    noise?,
+  )
+}
+
+///|
 /// The photograph with the white balance of the edits.
 fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
   let { temperature, tint, .. } = edits
@@ -364,15 +380,8 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  let (width, height) = raw.scene_size()
   let color = raw.scene_color(temperature?, tint~)
-  let photo = @edit.Photo::new(
-    width,
-    height,
-    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
-    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
-    noise?=state.noise,
-  )
+  let photo = calibrated_photo(raw, color, noise?=state.noise)
   state.color = Some((temperature, tint, photo))
   state.analysis_exact = false
   Some(photo)
