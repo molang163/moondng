@@ -111,9 +111,7 @@ pub fn first_frame_offset(
   length : Int32,
 ) -> Int32 raise @bitstream.JxlError {
   bs.zero_pad_to_byte()
-  guard image.metadata.preview is Some(p) else {
-    return bs.num_read_bits() / 8
-  }
+  guard image.metadata.preview is Some(p) else { return bs.num_read_bits() / 8 }
   let header = FrameHeader::parse(bs, {
     ..image,
     size: { ..image.size, width: p.width, height: p.height, },
