@@ -51,7 +51,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 `--compression auto` 对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
 
-`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。上述三种编码每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
 
 经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
 
@@ -60,6 +60,34 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 四端命令行都按这个顺序核对。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。读回时只需保存含附图的文件头和当前要用的主图分块。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
 
 少数三星手机把末尾的 YCbCr 预览长度写成实际字节数的两倍。只有单条带、偶数宽高、特定的位深标法和文件结尾都与每像素 1.5 字节吻合时，才按实际长度保存预览。预览的原始内容和位深标签沿用原片，Adobe 仍会指出原有的位深问题。
+
+## 可选的无损 JPEG XL
+
+用 `--compression jxl` 或给写出函数传 `compression=LosslessJPEGXL`。要求读者支持 DNG 1.7 和 JPEG XL。普通版 LibRaw 0.22.3 拒绝这种文件，接入 Adobe DNG SDK 的版本可以读取。若要兼顾旧软件，保留默认的 `auto`。
+
+```sh
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/jxl.dng --compression jxl --edits examples/edits.json
+```
+
+支持一或三通道的 8–16 位整数和 16 位浮点。每块最大 256 × 256，用纯 MoonBit 写独立的 Modular 码流，`JXLDistance` 为零。整数放在 16 位码流的低位，不做缩放。8 位输入的 TIFF 位深也扩到 16 位，保留原白电平和线性化表，避免带 SDK 的 LibRaw 把两个相邻的字节当成一个感光值。半精度浮点按原始位模式编码。
+
+JPEG XL 的标签 51111 先对每个压缩块的有效字节求 MD5，再按目录顺序拼接这些摘要求一次 MD5。块间对齐字节和独立透明蒙版不计入。换压缩方式后这个摘要会变，命令行仍会逐值比较解码前后的感光数据。
+
+下表只计主图压缩数据，单位为字节。用 `cjxl` 0.13.0 对同一批带边缘填充的块逐块做无损编码，`-d 0 -e 7`，扣除容器开销。Adobe DNG SDK 1.7.1 按自己的方式对完整图像分组和重排。#7280 上 SDK 选择了普通无损 JPEG，因此该格留空。
+
+| 实拍 | moondng | cjxl | Adobe JPEG XL |
+|---|---:|---:|---:|
+| #7280 | 788,820 | 841,861 | — |
+| #2671 | 456,119 | 463,847 | 395,519 |
+| #2649 | 1,367,660 | 1,264,253 | 1,230,925 |
+| #3974 | 8,100,279 | 7,797,607 | 7,441,193 |
+
+[对照脚本](../tools/verify_jxl_write.py) 用 imagecodecs 调用 libjxl 逐块读回，用 Python 复算摘要，并对照 moondng 的原值和默认成片、Adobe 的第一阶段原值与诊断、原始标签和附图。`--sizes` 额外运行 `cjxl` 和 `dng_validate -losslessJXL`，只适用于整数输入。可加 `--example-edits` 指向下文的 Adobe XMP 读取器，或加 `--libraw-jxl` 指向用 `MOONDNG_USE_DNGSDK` 编译的 [libraw_compare](../tools/libraw_compare.cpp) 做整数对照。后者与 Adobe 共用 JPEG XL 解码路径。
+
+```sh
+moon build cmd/moondng --target native --release
+python3 tools/verify_jxl_write.py --sizes examples/7280.dng
+```
 
 ## 实测与复现
 
