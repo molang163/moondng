@@ -28,6 +28,7 @@ priv struct Stage {
   mut replicas : Int32
   mut idle : PendingExport?
   mut step : Int32
+  mut sampling : @recipe.Sampling
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
   /// the middle.
@@ -64,6 +65,7 @@ let view : Stage = {
   replicas: 1,
   idle: None,
   step: 1,
+  sampling: { width: 1.0, height: 1.0, touch: false, },
   fit: true,
   zoom: 1.0,
   center_x: 0.0,
@@ -172,9 +174,8 @@ fn Stage::on_screen(self : Stage, x : Double, y : Double) -> (Double, Double) {
 }
 
 ///|
-/// The zoom that shows everything, leaving some space around the picture.
-fn Stage::fitting(self : Stage) -> Double {
-  let area = extent()
+/// Space in device pixels for the fitted photograph.
+fn Stage::fit_pixels(self : Stage) -> (Double, Double) {
   let space = if app.tool is (Look | Details) {
     if touch_screen() {
       4.0
@@ -187,9 +188,18 @@ fn Stage::fitting(self : Stage) -> Double {
     44.0
   }
   let k = pixel_ratio()
-  let across = (self.box.box_width() - 2.0 * space).max(40.0) * k / area.width
-  let down = (self.box.box_height() - 2.0 * space).max(40.0) * k / area.height
-  across.min(down).min(2.0)
+  (
+    (self.box.box_width() - 2.0 * space).max(40.0) * k,
+    (self.box.box_height() - 2.0 * space).max(40.0) * k,
+  )
+}
+
+///|
+/// The zoom that shows everything, leaving some space around the picture.
+fn Stage::fitting(self : Stage) -> Double {
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  (across / area.width).min(down / area.height).min(2.0)
 }
 
 ///|
@@ -765,16 +775,6 @@ fn give_scene(
 }
 
 ///|
-/// Longer side of the reduced copy held by every hand.
-fn overview_edge() -> Double {
-  if touch_screen() {
-    1280.0
-  } else {
-    2048.0
-  }
-}
-
-///|
 /// Open a photograph of the film strip and run `act` when it can be used.
 fn Stage::open(
   self : Stage,
@@ -1053,12 +1053,16 @@ fn Stage::fetch_overview(
   session : Int32,
   fail : (String) -> Unit,
 ) -> Unit {
-  let edge = info.width.max(info.height).to_double()
-  // Keep enough samples for the fitted canvas and an ordinary window
-  // resize. Avoid copying a 2K image to eight hands on a laptop.
-  let screen = (1.0 / self.fitting()).floor().to_int()
-  let step = screen.min((edge / 1280.0).to_int())
-  self.step = (edge / overview_edge()).ceil().to_int().max(step).max(1)
+  // A crop may already have been recalled. Express the fitted bounds in
+  // terms of the whole photograph for a recipe, before any further edits.
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  self.sampling = {
+    width: across * info.width.to_double() / area.width,
+    height: down * info.height.to_double() / area.height,
+    touch: touch_screen(),
+  }
+  self.step = self.sampling.step(info.width, info.height)
   fetch_tiles(
     [(0, 0, info.width, info.height)],
     self.step,

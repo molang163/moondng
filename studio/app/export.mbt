@@ -49,6 +49,7 @@ fn export_line(zh : String, en : String, control : Js) -> Js {
 
 ///|
 fn start_export() -> Unit {
+  register_recipe(save_recipe)
   let box = by_id("saver")
   label("export", "导出", "Export")
   hint("export", "导出 (Ctrl+E)", "Export (Ctrl+E)")
@@ -324,6 +325,41 @@ fn export_name(name : String, suffix : String) -> String {
 }
 
 ///|
+fn export_format() -> (String, String) {
+  match exporter.format {
+    1 => ("png", "image/png")
+    2 => ("ppm", "image/x-portable-pixmap")
+    _ => ("jpg", "image/jpeg")
+  }
+}
+
+///|
+/// A download action for the export dialog. Raw samples ignore edits.
+fn save_recipe() -> Bool {
+  guard view.ready &&
+    !exporter.running &&
+    exporter.format != 3 &&
+    app.current is Some(frame) else {
+    return false
+  }
+  let settings : @recipe.Settings = {
+    version: 1,
+    edits: @edit.Edits::parse(frame.edits.to_json()).to_json(),
+    format: export_format().0,
+    edge: exporter.edge,
+    quality: exporter.quality.to_int(),
+    bits: exporter.bits,
+    sampling: view.sampling,
+  }
+  save_parts(
+    [text_part(ToJson::to_json(settings).stringify())],
+    export_name(frame.name, "moondng.json"),
+    "application/json",
+  )
+  true
+}
+
+///|
 fn export_samples(
   frame : Frame,
   info : Info,
@@ -401,11 +437,7 @@ fn export_photo(
     0.0
   }
   let quality = exporter.quality.to_int()
-  let (format, mime) = match exporter.format {
-    1 => ("png", "image/png")
-    2 => ("ppm", "image/x-portable-pixmap")
-    _ => ("jpg", "image/jpeg")
-  }
+  let (format, mime) = export_format()
   // Each hand needs the source, linear and output pixels of a strip at
   // once. Keep them small on phones, even for panoramas.
   let rows = if touch_screen() {
