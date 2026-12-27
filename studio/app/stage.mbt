@@ -802,8 +802,7 @@ fn Stage::open(
   mask_view.listed = ""
   app.picking = false
   app.trying = None
-  crop_frame.shape = 0
-  crop_frame.upright = false
+  crop_frame.clear()
   by_id("compare").mark("on", false)
   by_id("original").show(false)
   self.box.style("cursor", "")

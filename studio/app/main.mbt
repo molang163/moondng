@@ -517,7 +517,7 @@ fn start_keys() -> Unit {
           app.picking = false
           mask_view.adding = Nothing
           refresh()
-        } else {
+        } else if !crop_frame.cancel() {
           use_tool(Look)
         }
       _ => ()

@@ -15,6 +15,8 @@ priv struct CropFrame {
   /// Choice of the shape, and whether it stands upright.
   mut shape : Int32
   mut upright : Bool
+  /// The choice that belongs to every crop so far, for undo and redo.
+  mut chosen : Array[(@edit.Geometry, Int32, Bool)]
 }
 
 ///|
@@ -38,6 +40,7 @@ let crop_frame : CropFrame = {
   start: @edit.Geometry::whole(),
   shape: 0,
   upright: false,
+  chosen: [],
 }
 
 ///|
@@ -67,6 +70,58 @@ fn CropFrame::ratio(self : CropFrame) -> Double {
   } else {
     ratio
   }
+}
+
+///|
+/// Another photograph starts without a shape.
+fn CropFrame::clear(self : CropFrame) -> Unit {
+  self.grab = Nothing
+  self.shape = 0
+  self.upright = false
+  self.chosen = []
+}
+
+///|
+/// Remember the shape once the crop rests.
+fn CropFrame::note(self : CropFrame) -> Unit {
+  guard app.grabbed is None else { return }
+  let now = (edits().geometry, self.shape, self.upright)
+  if self.chosen.last() is Some(last) && last.0 == now.0 {
+    ignore(self.chosen.pop())
+  }
+  self.chosen.push(now)
+  if self.chosen.length() > 200 {
+    ignore(self.chosen.remove(0))
+  }
+}
+
+///|
+/// Undo and redo bring back the shape together with the crop. Otherwise the
+/// next drag would jump to a shape that was already undone.
+fn CropFrame::recall(self : CropFrame) -> Unit {
+  let geometry = edits().geometry
+  for i in 0..<self.chosen.length() {
+    let (crop, shape, upright) = self.chosen[self.chosen.length() - 1 - i]
+    if crop == geometry {
+      self.shape = shape
+      self.upright = upright
+      return
+    }
+  }
+  self.shape = 0
+  self.upright = false
+}
+
+///|
+/// Give up the movement under way. True if there was one.
+fn CropFrame::cancel(self : CropFrame) -> Bool {
+  if self.grab == Nothing {
+    return false
+  }
+  self.grab = Nothing
+  write_geometry(self.start, true)
+  settle()
+  true
 }
 
 ///|
@@ -289,7 +344,10 @@ fn crop_panel() -> Array[Js] {
     overlay.add(part.0)
   }
   view.placed.push(() => crop_frame.draw())
-  app.sync.push(() => crop_frame.draw())
+  app.sync.push(() => {
+    crop_frame.note()
+    crop_frame.draw()
+  })
   fn apply_shape() {
     let ratio = crop_frame.ratio()
     if ratio > 0.0 {
@@ -398,6 +456,11 @@ fn crop_panel() -> Array[Js] {
 fn use_tool(tool : Tool) -> Unit {
   if app.tool == tool || app.current is None {
     return
+  }
+  if app.grabbed is Some(_) {
+    // A shortcut may arrive while the pointer still holds something.
+    crop_frame.grab = Nothing
+    settle()
   }
   let plane = app.tool == Crop || tool == Crop
   let before = view.fitting()
