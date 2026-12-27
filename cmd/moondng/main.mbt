@@ -8,8 +8,8 @@ let help =
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
-  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|deflate|none]
-  #|    Reopen and verify every sample and the new digest before keeping the file.
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none]
+  #|    Read back and verify every sample and the new digest before keeping the file.
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT

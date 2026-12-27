@@ -1,5 +1,6 @@
 import {
   "molang163/moondng" @dng,
+  "molang163/moondng/internal/ljpeg",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/encoding/hex",

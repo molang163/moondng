@@ -40,6 +40,7 @@ pub fn Camera::new(String, Sensor, make? : String, color_matrix? : Array[Double]
 pub(all) enum Compression {
   Auto
   Uncompressed
+  LosslessJPEG
   Deflate
 }
 

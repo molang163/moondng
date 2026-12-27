@@ -2,12 +2,17 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-async fn convert(path : String, output : String, opts : ArrayView[String]) -> Unit {
+async fn convert(
+  path : String,
+  output : String,
+  opts : ArrayView[String],
+) -> Unit {
   let compression : @write.Compression = match opts {
-    [] | ["--compression","auto"] => Auto
-    ["--compression","none"] => Uncompressed
-    ["--compression","deflate"] => Deflate
-    _ => raise Usage("convert expects --compression auto|deflate|none")
+    [] | ["--compression", "auto"] => Auto
+    ["--compression", "none"] => Uncompressed
+    ["--compression", "jpeg"] => LosslessJPEG
+    ["--compression", "deflate"] => Deflate
+    _ => raise Usage("convert expects --compression auto|jpeg|deflate|none")
   }
   let source = read_input(path, data => data, (_, _) => {
     raise Usage("convert input exceeds the 512 MiB CLI limit")

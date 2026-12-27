@@ -333,3 +333,49 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   check_dng(pixels, merged)
   assert_true(@dng.inspect_dng(merged).auxiliary.is_empty())
 }
+
+///|
+test "automatic lossless JPEG keeps all codes across sensor patterns and tile boundaries" {
+  let mut seed = 734927
+  for sensor in [Monochrome, Bayer(RGGB), xtrans(), LinearRGB] {
+    let camera = test_camera(sensor)
+    let (planes, _) = sensor.shape()
+    for bits in 8..<=16 {
+      let (width, height) = match bits {
+        8 => (1, 1)
+        9 => (1, 259)
+        10 => (321, 1)
+        12 => (256, 17)
+        16 => (263, 257)
+        _ => (17, 13)
+      }
+      let data = small(width * height * planes, i => {
+        // Deterministic on both JS (which requests each byte) and native.
+        let x = i * 1664525 + seed
+        ((x >> 9) ^ (i * 19937)) & ((1 << bits) - 1)
+      })
+      seed = seed * 1664525 + 1013904223
+      let plain = encode(data, width~, height~, camera~, bits~, compression=Uncompressed)
+      let jpeg = convert(plain)
+      let m = @dng.inspect_dng(jpeg)
+      assert_eq(m.compression, 7)
+      assert_eq(m.bits, bits)
+      assert_true(m.first_sof3 is Some(_))
+      check_dng(data, jpeg)
+      verify(plain, jpeg)
+      verify(jpeg, convert(jpeg, compression=Uncompressed))
+      if bits == 16 {
+        assert_true(m.tile_count > 1)
+        assert_eq(jpeg, encode(data, width~, height~, camera~, bits~, compression=LosslessJPEG))
+      }
+    }
+  }
+}
+
+///|
+test "reject lossless JPEG when the sample type exceeds its precision" {
+  for data in [@dng.SampleData::U32([42U]), F32([1.5])] {
+    let file = Ok(encode(data, width=1, height=1, camera=test_camera(Monochrome), compression=LosslessJPEG)) catch { e => Err(e) }
+    assert_true(file is Err(@dng.InvalidOption(_)))
+  }
+}
