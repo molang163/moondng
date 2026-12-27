@@ -73,6 +73,8 @@ const jpeg = new Blob([result.buffer, ...scans, result.gain], {type: "image/jpeg
 
 用 `moon build --release --target wasm-gc studio/engine` 构建后，安装 Python Playwright 和 Chromium，运行 `python3 tools/test_hdr_worker.py ./uhdr_ref --cli moondng`。测试用两个离线 Worker 分别从原片和传入的图块编码，倒序处理图带，再检查 Exif、普通版像素、两套元数据、亮部和暗场。`--cli` 可选，用于逐字节核对同参数 AHD 浮点显影得到的增益 JPEG。实测 Sigma fp、#915 和基线曝光 −0.5 EV 的 #1988 都一致。#1988 在原曝光下增益全零，增加 0.5 EV 后增益码为 0–40。
 
+加上 `--check-canvas` 可让 Chromium 自己解码并绘制导出的 JPEG。测试开启实验性的 `CanvasGlobalHDRHeadroom`，分别给半精度画布设置 0、1、2 档高光余量。Chromium 156 读回的 Sigma fp 亮部峰值为普通白的 1.000、1.813、3.285 倍，最后一档与 libultrahdr 的 3.326 相差约 1.2%。普通版在三档都为 1.000。暗场在两个解码器上的峰值分别为 0.117 和 0.132，因此测试在浏览器内逐像素检查调高上限时暗场是否变亮。画布测试不测量手机或显示器的实际亮度。
+
 ## 外部解码实测
 
 用仓库的 Sigma fp 样张 `examples/7280.dng`，1920×1080，曝光 +1 EV。Google libultrahdr 2.0.2 解出线性 RGBA 半精度像素。比较对象是压缩前的 8 位成片还原为线性 RGB 后乘上逐像素目标倍数，误差包含两次 JPEG 压缩、增益图重采样和解码舍入。表中每一项误差按 RGB 通道统计，普通白为 1。

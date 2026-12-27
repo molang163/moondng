@@ -106,23 +106,74 @@ async input => {
 }
 """
 
+# Ask Chromium to draw each JPEG itself. Its default canvas has zero stops
+# above SDR white, even when the display advertises a high dynamic range.
+CANVAS = """
+async photos => {
+  const peaks = {};
+  let fallback;
+  for (const name of ["plain", "hdr", "dark"]) {
+    const img = new Image();
+    img.src = "data:image/jpeg;base64," + photos[name];
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d", {colorType: "float16", willReadFrequently: true});
+    if (!("globalHDRHeadroom" in ctx)) throw Error("canvas HDR headroom is unavailable");
+    let base;
+    peaks[name] = [];
+    for (const stops of [0, 1, 2]) {
+      ctx.globalHDRHeadroom = stops;
+      ctx.drawImage(img, 0, 0);
+      const rgb = ctx.getImageData(0, 0, img.width, img.height, {pixelFormat: "rgba-float16"}).data;
+      if (!(rgb instanceof Float16Array)) throw Error("expected float16 canvas pixels");
+      if (stops === 0) base = rgb;
+      if (name === "plain" && stops === 0) fallback = rgb;
+      let peak = 0;
+      for (let i = 0; i < rgb.length; i++) {
+        if (i % 4 === 3) continue;
+        if (name === "hdr" && stops === 0 && rgb[i] !== fallback[i])
+          throw Error("canvas SDR fallback pixels differ");
+        if (name !== "hdr" && Math.abs(rgb[i] - base[i]) > 0.001)
+          throw Error("unexpected canvas gain on " + name);
+        peak = Math.max(peak, rgb[i]);
+      }
+      // The default canvas color space is sRGB, including above 1.0.
+      peaks[name].push(peak <= 0.04045 ? peak/12.92 : ((peak + 0.055)/1.055)**2.4);
+    }
+  }
+  const [low, mid, high] = peaks.hdr;
+  if (!(low <= 1 && mid > 1 && high > mid)) throw Error("missing canvas highlights");
+  return peaks;
+}
+"""
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('decoder', help='compiled tools/uhdr_ref.cpp')
     parser.add_argument('--cli', help='also compare gain bytes with moondng develop --algorithm ahd')
+    parser.add_argument('--check-canvas', action='store_true',
+                        help='test Chromium experimental float16 canvas at 0, 1 and 2 stops')
     parser.add_argument('--browser', help='Chromium executable')
     parser.add_argument('--engine', type=Path,
                         default=ROOT / '_build/wasm-gc/release/build/studio/engine/engine.wasm')
     args = parser.parse_args()
+    flags = ['--disable-gpu']
+    if args.check_canvas:
+        flags.append('--enable-blink-features=CanvasGlobalHDRHeadroom')
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.browser or shutil.which('google-chrome-stable'),
-                                     args=['--disable-gpu'])
+                                     args=flags)
         page = browser.new_page(offline=True)
         page.set_content('<input type="file" multiple>')
         files = page.locator('input')
         files.set_input_files([ROOT / 'studio/worker.js', args.engine, ROOT / 'examples/7280.dng'])
         result = files.evaluate(EXPORT)
+        if args.check_canvas:
+            peaks = page.evaluate(CANVAS, result)
+            print(f'Chromium {browser.version} linear RGB peaks at 0/1/2 stops: {peaks}')
         browser.close()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -146,6 +197,11 @@ def main():
             peak = np.fromfile(root / 'full.rgba16f', '<f2').reshape(-1, 4)[:, :3].max()
             if (name == 'dark' and codes != (0, 0)) or (name == 'hdr' and (codes[1] == 0 or peak <= 1)):
                 raise ValueError(f'unexpected highlights for {name}')
+            # Compare the bright peak across decoders. For a dark scene the
+            # control is the same decoder at zero stops, checked per pixel.
+            if (args.check_canvas and name == 'hdr' and
+                    not np.isclose(peaks[name][-1], float(peak), rtol=0.03)):
+                raise ValueError('canvas highlight peak differs from libultrahdr by more than 3%')
             if name == 'hdr' and args.cli:
                 reference = root / 'cli.jpg'
                 subprocess.run([args.cli, 'develop', ROOT / 'examples/7280.dng', reference,
