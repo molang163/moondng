@@ -9,11 +9,14 @@ import subprocess
 import sys
 import tempfile
 
+import imagecodecs
 import numpy as np
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from test_cli import fixture
+from verify_opcodes import write as write_linear
+from verify_render import read_ppm16
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/7280.dng"
@@ -57,16 +60,58 @@ def expose(page, panel, amount):
         raise ValueError(f"exposure did not follow the pointer: {value} vs {amount}")
 
 
-def download(page, format_name=None):
+def download(page, format_name=None, bits=None):
     page.locator("#export").click()
     box = page.locator("#saver")
     if format_name:
         box.get_by_role("button", name=format_name, exact=True).click()
+    if bits:
+        box.get_by_role("button", name=f"{bits}-bit", exact=True).click()
     with page.expect_download(timeout=60000) as dl:
         box.get_by_role("button", name="Export", exact=True).click()
     expect(page.locator("#notice")).to_contain_text(dl.value.suggested_filename)
     expect(page.locator("#notice button")).to_have_count(0)
     return dl.value.path()
+
+
+def full_size(page, rgb, raw):
+    """Check the unedited Sigma photograph before cropping or moving any sliders."""
+    height, width, _ = rgb.shape
+    for bits in (8, 16):
+        ppm = download(page, "PPM", bits)
+        with Image.open(ppm) as image:
+            if (image.format, image.mode, image.size) != ("PPM", "RGB", (width, height)):
+                raise ValueError(f"PPM{bits}: got {image.format} {image.mode} {image.size}")
+            image.load()
+            # Pillow reduces 16-bit RGB to eight bits. Read the full big-endian
+            # samples too, and reject a 16-bit payload when we requested eight.
+            if bits == 8 and ppm.stat().st_size != len(f"P6\n{width} {height}\n255\n") + rgb.size:
+                raise ValueError("expected an 8-bit PPM payload")
+            pixels = np.asarray(image) if bits == 8 else read_ppm16(ppm, width, height)
+        # The native AHD reference and Wasm scene round at most one RGB16
+        # code apart. RGB8 quantization can contribute another 128 codes.
+        delta = np.abs(pixels.astype(np.int32) * (257 if bits == 8 else 1) - rgb).max()
+        if delta > (129 if bits == 8 else 1):
+            raise ValueError(f"PPM{bits}: max RGB16 difference from native AHD is {delta}")
+        png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
+        if png.dtype != (np.uint8 if bits == 8 else np.uint16) or png.shape != rgb.shape:
+            raise ValueError(f"PNG{bits}: got {png.dtype} {png.shape}")
+        np.testing.assert_array_equal(png, pixels, err_msg=f"PNG{bits} differs from PPM{bits}")
+
+    if download(page, "RAW data").read_bytes() != raw:
+        raise ValueError("RAW download differs from native sensor samples")
+
+    # JPEG is lossy. Compare the RGB means of 24 x 15 patches across #7280.
+    def patches(values):
+        return values.reshape(15, 72, 24, 80, 3).mean(axis=(1, 3))
+
+    with Image.open(download(page, "JPEG")) as image:
+        if (image.format, image.mode, image.size) != ("JPEG", "RGB", (width, height)):
+            raise ValueError(f"JPEG: got {image.format} {image.mode} {image.size}")
+        delta = np.abs(patches(np.asarray(image)) - patches(rgb) / 257).max()
+        if delta > 3:
+            raise ValueError(f"JPEG: max RGB patch difference from native AHD is {delta:.2f}")
+    print(f"PPM/PNG 8/16-bit RGB {width}x{height}, JPEG max patch error {delta:.2f}, RAW {len(raw)} bytes")
 
 
 def jpeg(page, format_name=None):
@@ -182,7 +227,7 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
-def desktop(page):
+def desktop(page, rgb, raw):
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
         large = Path(directory) / "oversize.dng"
@@ -197,6 +242,7 @@ def desktop(page):
     chosen.value.set_files(SAMPLE)
     ready(page)
     expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    full_size(page, rgb, raw)
     page.get_by_role("button", name="Crop", exact=True).click()
     crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
@@ -297,7 +343,8 @@ def desktop(page):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     expect(notice).to_contain_text("20240229_191021.dng")
     expect(notice).to_contain_text("white")
-    raw = download(page, "RAW data").read_bytes()
+    if download(page, "RAW data").read_bytes() != raw:
+        raise ValueError("invalid white balance changed the native sensor samples")
     if downloads != ["20240229_191021.u16le"]:
         raise ValueError(f"unexpected downloads with invalid white balance: {downloads}")
     page.keyboard.press("Control+z")
@@ -430,7 +477,7 @@ def hold(page, cdp):
     expect(page.locator("#undo")).to_be_disabled()
 
 
-def phone(page):
+def phone(page, rgb, raw):
     page.locator(".sample").tap()
     ready(page)
     expect(page.locator("#notice")).to_contain_text("Hold to see the original")
@@ -439,6 +486,7 @@ def phone(page):
     for button in page.locator("header button:visible").all():
         expect(button).to_be_in_viewport(ratio=1)
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
+    full_size(page, rgb, raw)
     cdp = page.context.new_cdp_session(page)
     drag_preview(page, cdp, "#base")
     hold(page, cdp)
@@ -490,11 +538,69 @@ def phone(page):
     page.context.close()
 
 
+def panorama(page):
+    # With three workers, PPM transfers LinearRaw strips between workers.
+    # PNG renders on the worker holding the original samples.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 5})
+    page.reload()
+    page.locator("html.started").wait_for()
+    height = 16
+    with tempfile.TemporaryDirectory() as folder:
+        for width, turn, bits in ((70000, False, 8), (65536, False, 16), (70000, True, 16)):
+            y, x = np.ogrid[:height, :width]
+            ramp = ((53 * x + 137 * y) % 65536).astype(np.uint16)
+            source = np.rot90(ramp) if turn else ramp
+            photo = Path(folder) / f"panorama-{source.shape[1]}x{source.shape[0]}.dng"
+            write_linear(photo, source, {})
+            page.locator("#file").set_input_files(photo)
+            ready(page)
+            if turn:
+                # A tall source turned in the editor needs a full-height tile.
+                page.get_by_role("button", name="Crop", exact=True).click()
+                crop = page.locator("#crop")
+                crop.get_by_role("button", name="Turn right", exact=True).click()
+                crop.get_by_role("button", name="Done", exact=True).click()
+            png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
+            if png.shape != (height, width, 3) or png.dtype != (np.uint8 if bits == 8 else np.uint16):
+                raise ValueError(f"panorama PNG{bits}: got {png.shape} {png.dtype}")
+            ppm = download(page, "PPM", bits).read_bytes()
+            header = f"P6\n{width} {height}\n{2**bits - 1}\n".encode()
+            if ppm != header + png.astype(png.dtype.newbyteorder(">"), copy=False).tobytes():
+                raise ValueError(f"{photo.name}: PPM{bits} differs from PNG{bits}")
+    page.context.close()
+
+
+def low_memory(page):
+    # A real Wasm memory.grow failure on #7280 should not look like a
+    # malformed TIFF. The next, smaller file must open in the same tab.
+    page.locator("#file").set_input_files(SAMPLE)
+    problem = page.locator("#load-error")
+    expect(problem).to_contain_text("Not enough memory", timeout=30000)
+    expect(page.locator("#export")).to_be_disabled()
+    page.locator("#language").click()
+    expect(problem).to_contain_text("内存")
+    page.locator("#language").click()
+    with page.expect_file_chooser() as picker:
+        page.locator("#retry").click()
+    ramp = np.broadcast_to(np.arange(128, dtype="<u2") * 400, (96, 128))
+    small = fixture(width=128, height=96, samples=ramp.tobytes())
+    picker.value.set_files({"name": "small.dng", "mimeType": "image/x-adobe-dng", "buffer": small})
+    ready(page)
+    expect(problem).to_be_hidden()
+    with Image.open(download(page, "JPEG")) as image:
+        image.load()
+        if image.size != (96, 128):
+            raise ValueError(f"wrong photo after memory error: {image.size}")
+    page.context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
+    parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     parser.add_argument("--browser", help="Chrome or Chromium executable")
-    parser.add_argument("--jobs", type=int, default=1, help="parallel desktop and phone sections (default: 1)")
+    parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -503,13 +609,28 @@ def main():
         if not args.html:
             subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
 
-        def run_section(section):
+        cli = args.cli
+        if not cli:
+            subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
+            cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
+        png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
+        subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
+        subprocess.run([cli, "raw", SAMPLE, samples], check=True)
+        rgb, raw = imagecodecs.png_decode(png.read_bytes()), samples.read_bytes()
+        if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
+            raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
+
+        def run_section(section, *references):
             errors = []
+            flags = ["--disable-gpu", "--disable-background-networking"]
+            if section is low_memory:
+                # 32 x 64 KiB is just under the size of the bundled DNG.
+                flags.append("--js-flags=--wasm-max-mem-pages=32")
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                             args=["--disable-gpu", "--disable-background-networking"])
+                                             args=flags)
                 try:
-                    section(open_page(browser, path, errors, mobile=section is not desktop))
+                    section(open_page(browser, path, errors, mobile=section in (phone, phone_export)), *references)
                 finally:
                     browser.close()
                 if errors:
@@ -517,7 +638,11 @@ def main():
                 print(f"Chrome {browser.version}: {section.__name__} passed", flush=True)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            list(pool.map(run_section, (desktop, phone, phone_export)))
+            jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
+                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
+                    pool.submit(run_section, panorama)]
+            for job in jobs:
+                job.result()
 
 
 if __name__ == "__main__":

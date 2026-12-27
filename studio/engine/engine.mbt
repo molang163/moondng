@@ -241,9 +241,10 @@ pub fn tile(
 
 ///|
 /// Write part of the last tile to memory as Float32, counted in pixels of
-/// the tile. Returns width << 16 | height of what the tile has there.
+/// the tile. Return the clipped width and height in the high and low
+/// 32 bits respectively. Either side of a panorama can exceed 65535.
 #export_name("tile_part")
-pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int32 {
+pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
   guard state.tile is Some(tile) else { return 0 }
   let width = width.min(tile.width - x)
   let height = height.min(tile.height - y)
@@ -257,7 +258,7 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int32 {
       store_float((j * line + i) * 4, data[at + i])
     }
   }
-  (width << 16) | height
+  (width.to_int64() << 32) | height.to_int64()
 }
 
 ///|
