@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng/internal/ljpeg"
+
+// Values
+pub fn encode(FixedArray[UInt16], Int32, Int32, Int32, Int32) -> Bytes
+
+pub fn layout(Int32, Int32, Int32, Int32, Int32) -> (Int32, Int32, Int32)
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
