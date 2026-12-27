@@ -179,7 +179,7 @@ async fn BigSource::directory(
   let auxiliary = big &&
     !metadata &&
     area == 0 &&
-    image_role(dir.scalar(254, default=0)) is Some(_)
+    image_role(dir.subfile_type()) is Some(_)
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
   for at in dir.all_slots() {
@@ -325,21 +325,9 @@ async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
       best = Some(dir)
     } else if candidate == 0 {
       other.push(dir)
-      for (a, b) in [(273, 279), (324, 325), (513, 514)] {
-        if dir.entries.contains(a) && dir.entries.contains(b) {
-          let (offsets, counts) = self.blocks(
-            dir,
-            a,
-            b,
-            1_000_000 - self.reserved.length(),
-          )
-          for j, start in offsets {
-            if counts[j] != 0 {
-              self.reserved.push((start, start + counts[j]))
-            }
-          }
-        }
-      }
+      dir.reserve_preview(self.size, 1_000_000 - self.reserved.length(), (a, b) => {
+        self.reserved.push((a, b))
+      })
     }
     let children = [next]
     if dir.next_in_value {
@@ -625,7 +613,7 @@ async fn BigSource::masks(
   let offsets = Map([])
   if !names.is_empty() {
     for dir in other {
-      if dir.scalar(254, default=0) == 65540 && names.contains(dir.text(52526)) {
+      if dir.subfile_type() == 65540 && names.contains(dir.text(52526)) {
         let (mask, original) = source.load(dir, auxiliary=true)
         offsets[loaded.length()] = original
         loaded.push(mask)

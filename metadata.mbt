@@ -40,17 +40,11 @@ fn Ifd::geometry(
     active.height > 0 else {
     raise Invalid("invalid ActiveArea")
   }
-  // Enhanced data may already have lost the optically masked borders.
-  // Apply the original crop once, relative to its own active image.
-  let (origin, size) = if enhanced is Some(m) &&
-    !self.entries.contains(50719) &&
-    !self.entries.contains(50720) {
-    let x = active.width.to_double() / m.active.width.to_double()
-    let y = active.height.to_double() / m.active.height.to_double()
-    (
-      [m.default_crop_origin[0] * x, m.default_crop_origin[1] * y],
-      [m.default_crop_size[0] * x, m.default_crop_size[1] * y],
-    )
+  // The SDK's ReadEnhancedImage inherits the crop as a pair in pixels.
+  // Only an explicit size starts a new crop, with a default origin of zero.
+  let inherited = enhanced is Some(_) && !self.entries.contains(50720)
+  let (origin, size) = if inherited && enhanced is Some(m) {
+    (m.default_crop_origin.copy(), m.default_crop_size.copy())
   } else {
     (
       self.crop_origin(),
@@ -62,18 +56,22 @@ fn Ifd::geometry(
   }
   // DNG stores horizontal/vertical offsets relative to ActiveArea. Check the
   // original coordinates before snapping both edges to whole pixels.
-  let right = origin[0] + size[0]
-  let bottom = origin[1] + size[1]
-  guard right <= active.width.to_double() && bottom <= active.height.to_double() else {
+  guard inherited ||
+    (
+      origin[0] + size[0] <= active.width.to_double() &&
+      origin[1] + size[1] <= active.height.to_double()
+    ) else {
     raise Invalid("DefaultCrop outside ActiveArea")
   }
-  let x = origin[0].round().to_int()
-  let y = origin[1].round().to_int()
+  let (left, w) = crop_source(origin[0], size[0], active.width)
+  let (top, h) = crop_source(origin[1], size[1], active.height)
+  let x = left.round().to_int()
+  let y = top.round().to_int()
   let crop = Rect::{
     x: active.x + x,
     y: active.y + y,
-    width: right.round().to_int() - x,
-    height: bottom.round().to_int() - y,
+    width: (left + w).round().to_int() - x,
+    height: (top + h).round().to_int() - y,
   }
   guard crop.width > 0 && crop.height > 0 else {
     raise Invalid("empty DefaultCrop")
