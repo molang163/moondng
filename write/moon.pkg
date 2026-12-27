@@ -1,0 +1,12 @@
+import {
+  "molang163/moondng" @dng,
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/compress/zlib",
+  "moonbitlang/core/string",
+}
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/compress/zlib" ],
+)
