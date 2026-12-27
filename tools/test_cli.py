@@ -287,6 +287,35 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
+        common = ["--quality", "88", "--exposure", "1.25"]
+        self.cli("develop", self.source, "base.jpg", *common)
+        self.cli("develop", self.source, "pair.JPEG", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2")
+        base = (self.folder / "base.jpg").read_bytes()
+        pair = (self.folder / "pair.JPEG").read_bytes()
+        self.assertEqual(base[base.index(b"\xff\xda"):],
+                         pair[pair.index(b"\xff\xda"):pair.index(b"\xff\xd9\xff\xd8")+2])
+        self.assertIn(b'Item:Semantic="GainMap"', pair)
+        self.assertIn(b'hdrgm:GainMapMax="3', pair)
+        self.assertEqual(pair.count(b"urn:iso:std:iso:ts:21496:-1\0"), 2)
+        self.assertEqual(pair.count(b"ICC_PROFILE\0"), 1)
+        self.assertEqual(pair.count(b"MPF\0"), 1)
+        self.assertTrue(pair.endswith(b"\xff\xd9"))
+        self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
+        self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
+
+    def test_jpeg_option_errors_leave_no_output(self):
+        for output, options in [
+                ("bad.png", ["--ultra-hdr"]), ("bad.pfm", ["--quality", "92"]),
+                ("bad.jpg", ["--bits", "16"]), ("bad.jpg", ["--tone", "linear"]),
+                ("bad.jpg", ["--quality", "101"]), ("bad.jpg", ["--headroom", "4"]),
+                ("bad.jpg", ["--ultra-hdr", "--headroom", "1"]),
+                ("bad.jpg", ["--ultra-hdr", "--gain-map-scale", "3"])]:
+            with self.subTest(options=options):
+                self.cli("develop", self.source, output, *options, status=2)
+                self.assertFalse((self.folder / output).exists())
+
     def test_profiles_and_look(self):
         photo = fixture(profiles=True)
         self.source.write_bytes(photo)
