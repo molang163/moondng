@@ -132,6 +132,16 @@ pub(all) struct NullCms {
 }
 pub impl ColorManagementSystem for NullCms
 
+pub struct SourceTransform {
+  bias : XybBias
+  matrix : FixedArray[Float]
+  encoding : @image.EnumColourEncoding
+  fused : Bool
+  target : Double
+}
+pub fn SourceTransform::apply(Self, Array[FixedArray[Float]], Int32) -> Int32 raise @bitstream.JxlError
+pub fn SourceTransform::new(@image.ImageMetadata, @image.EnumColourEncoding) -> Self
+
 type XybBias
 pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> MixedLms
 pub fn XybBias::new(FixedArray[Float]) -> Self
