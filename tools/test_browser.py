@@ -910,7 +910,7 @@ def exercise(page, cli, files, folder, *, full=True):
     open_photo(page, dual)
     pick("(0, 0) · R 第 1 路 · 原值 640")
     control("compare").click()
-    control("sample").select_option(value="1")
+    control("sample").select_option(label="2")
     ready()
     expect(control("sample")).to_have_value("1")
     expect(control("aLabel")).to_contain_text("第 1 路")
