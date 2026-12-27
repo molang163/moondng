@@ -108,7 +108,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`42b9030`）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **6 个品牌、7 款机型、7 份 DNG**。三方读取的 **58,633,728 个采样值全部一致**。其中 4 份与 LibRaw 直接解包相机原片也完全相同。
+用 moondng 原生 CLI（`42b9030`）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **6 个品牌、8 款机型、8 份 DNG**。三方读取的 **77,710,848 个采样值全部一致**。其中 4 份与 LibRaw 直接解包相机原片也完全相同。
 
 “DNG”列是三方逐值对照的差异数 / 总数，“原片”列是直接读原片时的差异数 / 最大绝对差。最后一列是成片对 Adobe 的块误差中位数 / p95（0–255），方法见下。
 
@@ -116,6 +116,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | Canon | `EOS Digital Rebel XT` | #1230 CR2 | 1 | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
 | Canon | `EOS R6` | #4659 CR3 | 1 | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
+| Fujifilm | `FinePix S5000` | #2726 RAF | 1 | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `X-S10` | #4190 RAF | 1 | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Nikon | `D2H` | #5227 NEF | 1 | 0 / 4,113,408 | 3,418,982 / 8 | 0.0027 / 0.0153 |
 | Olympus | `E-10` | #5424 ORF | 1 | 0 / 3,799,104 | 3,799,104 / 2481 | 0.0041 / 0.0092 |
@@ -124,6 +125,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 ### 原片直读差在哪儿
 
+- **#2726**。Fujifilm FinePix S5000 的 RAF 经 LibRaw 解包是 1472 × 2160 单通道，dnglab 已转成 2944 × 2160 三通道 LinearRaw，两边没有一一对应的采样位置。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L899-L907)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1427-L1429)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
 - **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
