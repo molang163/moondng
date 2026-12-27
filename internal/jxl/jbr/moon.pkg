@@ -1,0 +1,9 @@
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/brotli",
+  "molang163/moondng/internal/jxl/frame",
+  "molang163/moondng/internal/jxl/grid",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/hashmap",
+  "moonbitlang/core/hashset",
+}
