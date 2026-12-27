@@ -364,7 +364,8 @@ fn PrefixHistogram::peek_entry(
   self : PrefixHistogram,
   bitstream : @bitstream.Bitstream,
 ) -> Int32 {
-  let peeked = bitstream.peek_bits(MAX_PREFIX_BITS)
+  // A split-zero literal can read up to 31 more bits directly from buf.
+  let peeked = bitstream.peek_bits(MAX_PREFIX_BITS, extra=31)
   let entry = self.toplevel_entries[(peeked & self.toplevel_mask).reinterpret_as_int()]
   if entry >= 1 << 24 {
     let offset = (peeked.reinterpret_as_int() >> self.toplevel_bits) &

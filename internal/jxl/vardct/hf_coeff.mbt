@@ -33,8 +33,41 @@ let coeff_num_nonzero_context : FixedArray[Int32] = [
 /// Single-pass scans visit each nonzero coefficient exactly once. Progressive
 /// scans need a signed integer grid until all refinement bits have arrived.
 pub(all) enum HfCoeffOutput {
-  SinglePass(FixedArray[@grid.SubGrid[Float]], HfDequant)
+  SinglePass(
+    FixedArray[@grid.SubGrid[Float]],
+    HfDequant,
+    @grid.Grid[HfCorrelation],
+  )
   Accumulate(FixedArray[@grid.SubGrid[Int32]])
+}
+
+///|
+/// Chroma-from-luma slopes for one 64x64 cell of an HF group.
+#valtype
+pub(all) struct HfCorrelation(Float, Float)
+
+///|
+// A single scan visits Y before X and B in each disjoint varblock. A
+// nonzero Y therefore seeds both chroma planes. Where X or B also has a
+// residual, add it to its predictor with the same order and signed-zero
+// behavior as the dense pass. All-zero positions stay at positive zero.
+#inline
+fn HfCorrelation::write(
+  self : HfCorrelation,
+  planes : FixedArray[@grid.SubGrid[Float]],
+  c : Int32,
+  x : Int32,
+  y : Int32,
+  value : Float,
+) -> Unit {
+  if c == 1 {
+    planes[1].set(x, y, value)
+    planes[0].set(x, y, 0.0F + self.0 * value)
+    planes[2].set(x, y, 0.0F + self.1 * value)
+  } else {
+    let k = if c == 0 { self.0 } else { self.1 }
+    planes[c].set(x, y, value + k * planes[1].get(x, y))
+  }
 }
 
 ///|
@@ -275,11 +308,11 @@ pub fn write_hf_coeff(
           continue
         }
         let weights : FixedArray[Float] = match hf_coeff_output {
-          SinglePass(_, dequant) => dequant.weights(c, dct_select)
+          SinglePass(_, dequant, _) => dequant.weights(c, dct_select)
           Accumulate(_) => []
         }
         let scale = match hf_coeff_output {
-          SinglePass(_, dequant) => dequant.scale(c, qf)
+          SinglePass(_, dequant, _) => dequant.scale(c, qf)
           Accumulate(_) => 0.0F
         }
         let mut is_prev_coeff_nonzero = if non_zeros <= num_blocks * 4 {
@@ -322,9 +355,10 @@ pub fn write_hf_coeff(
           let x = sx * 8 + dx
           let y = sy * 8 + dy
           match hf_coeff_output {
-            SinglePass(planes, dequant) => {
+            SinglePass(planes, dequant, corr) => {
               let weight = weights[dy * (w8 * 8) + dx]
-              planes[c].set(x, y, dequant.coefficient(c, coeff, weight, scale))
+              let value = dequant.coefficient(c, coeff, weight, scale)
+              corr.get(x >> 6, y >> 6).write(planes, c, x, y, value)
             }
             Accumulate(planes) => {
               let grid = planes[c]

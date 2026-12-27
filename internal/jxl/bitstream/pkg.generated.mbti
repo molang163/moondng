@@ -60,7 +60,7 @@ pub fn Bitstream::consume_bits(Self, Int32) -> Unit raise JxlError
 pub fn Bitstream::new(Bytes) -> Self
 pub fn Bitstream::new_range(Bytes, Int32, Int32) -> Self
 pub fn Bitstream::num_read_bits(Self) -> Int32
-pub fn Bitstream::peek_bits(Self, Int32) -> UInt32
+pub fn Bitstream::peek_bits(Self, Int32, extra? : Int32) -> UInt32
 pub fn Bitstream::peek_bits_prefilled(Self, Int32) -> UInt32
 pub fn Bitstream::read_bits(Self, Int32) -> UInt32 raise JxlError
 pub fn Bitstream::read_bits_int(Self, Int32) -> Int32 raise JxlError

@@ -11,6 +11,8 @@ pub fn read_clusters(@bitstream.Bitstream, Int32) -> (Int32, FixedArray[Int32]) 
 
 pub fn read_permutation(@bitstream.Bitstream, Decoder, Int32, Int32) -> Array[Int32] raise @bitstream.JxlError
 
+pub fn read_rle_literal(@bitstream.Bitstream, FixedArray[Int32]) -> Int32 raise @bitstream.JxlError
+
 // Errors
 
 // Types and methods
@@ -35,6 +37,7 @@ pub fn DecoderNoLz77::single_token(Self, Int32) -> UInt32?
 
 type DecoderRleMode
 pub fn DecoderRleMode::cluster_map(Self) -> FixedArray[Int32]
+pub fn DecoderRleMode::literal_table(Self, Int32) -> FixedArray[Int32]
 pub fn DecoderRleMode::read_varint_clustered(Self, @bitstream.Bitstream, Int32) -> RleToken raise @bitstream.JxlError
 pub fn DecoderRleMode::read_varint_clustered_packed(Self, @bitstream.Bitstream, Int32) -> Int64 raise @bitstream.JxlError
 

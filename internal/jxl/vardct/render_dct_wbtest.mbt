@@ -158,42 +158,54 @@ test "dct_2d on a strided subgrid only touches the view" {
 }
 
 ///|
-test "strided inverse DCT preserves sparse row rounding and surrounding pixels" {
-  for (w, h) in [(8, 16), (16, 32), (32, 8), (32, 32)] {
-    let stride = w + 5
-    let start = stride + 3
-    let buf = FixedArray::make(stride * (h + 2), 7.0F)
-    let grid = @grid.SubGrid::from_buf(buf, start, w, h, stride)
-    for y in 0..<h {
-      for x in 0..<w {
-        grid.set(
-          x,
-          y,
-          if y == 1 {
-            Float::from_int(x - 5)
-          } else if y == 4 {
-            -0.0F
-          } else {
-            0.0F
-          },
-        )
+test "strided inverse DCT matches scalar rounding and preserves the border" {
+  for w in [8, 16, 32] {
+    for h in [8, 16, 32] {
+      for dense in [false, true] {
+        let rng = { state: (w * 7 + h).reinterpret_as_uint(), }
+        let stride = w + 5
+        let start = stride + 3
+        let buf = FixedArray::make(stride * (h + 2), 7.0F)
+        let grid = @grid.SubGrid::from_buf(buf, start, w, h, stride)
+        for y in 0..<h {
+          for x in 0..<w {
+            grid.set(
+              x,
+              y,
+              if dense {
+                rng.next()
+              } else if y == 1 {
+                Float::from_int(x - 5)
+              } else if y == 4 {
+                -0.0F
+              } else {
+                0.0F
+              },
+            )
+          }
+        }
+        let expected = buf.copy()
+        let scratch = FixedArray::make(w.max(h), 0.0F)
+        for y in 0..<h {
+          dct(expected, start + y * stride, w, scratch, 0, Inverse)
+        }
+        for x in 0..<w {
+          let column = FixedArray::makei(h, y => {
+            expected[start + y * stride + x]
+          })
+          dct(column, 0, h, scratch, 0, Inverse)
+          for y in 0..<h {
+            expected[start + y * stride + x] = column[y]
+          }
+        }
+        dct_2d(grid, Inverse)
+        for i in 0..<buf.length() {
+          assert_eq(
+            buf[i].reinterpret_as_int(),
+            expected[i].reinterpret_as_int(),
+          )
+        }
       }
-    }
-    let expected = buf.copy()
-    let scratch = FixedArray::make(w.max(h), 0.0F)
-    for y in 0..<h {
-      dct(expected, start + y * stride, w, scratch, 0, Inverse)
-    }
-    for x in 0..<w {
-      let column = FixedArray::makei(h, y => expected[start + y * stride + x])
-      dct(column, 0, h, scratch, 0, Inverse)
-      for y in 0..<h {
-        expected[start + y * stride + x] = column[y]
-      }
-    }
-    dct_2d(grid, Inverse)
-    for i in 0..<buf.length() {
-      assert_eq(buf[i].reinterpret_as_int(), expected[i].reinterpret_as_int())
     }
   }
 }

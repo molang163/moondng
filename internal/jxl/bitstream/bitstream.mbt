@@ -95,15 +95,18 @@ fn Bitstream::refill(self : Bitstream) -> Unit {
 }
 
 ///|
-/// Peeks `n` bits (n <= 32), refilling the buffer first.
+/// Peeks `n` bits (n <= 32). A prefix decoder can request lookahead for
+/// the following payload. Only consumption checks the end of the group.
 #inline
-pub fn Bitstream::peek_bits(self : Bitstream, n : Int32) -> UInt32 {
-  // A symbol consumes at most 16 bits, then its prefilled hybrid integer
-  // may consume another 31. Plain reads use at most 32.
-  if self.remaining_buf_bits < 47 {
+pub fn Bitstream::peek_bits(
+  self : Bitstream,
+  n : Int32,
+  extra~ : Int32 = 0,
+) -> UInt32 {
+  if self.remaining_buf_bits < n + extra {
     self.refill()
   }
-  (self.buf & ((1UL << n) - 1)).to_uint()
+  self.peek_bits_prefilled(n)
 }
 
 ///|

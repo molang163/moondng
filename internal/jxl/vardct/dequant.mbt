@@ -272,13 +272,16 @@ fn dct_quant_weights(
   // The reference scales the coordinates before finding the distance.
   let dx_step = steps / sqrt_2_plus_eps / wm1
   let dy_step = steps / sqrt_2_plus_eps / hm1
+  // In the fused case, swapping x and y changes which square is rounded.
+  let symmetric = !fused && width == height
   for y in 0..<height {
     let dy = if fused {
       Float::from_int(y) * dy_step
     } else {
       Float::from_int(y) / hm1
     }
-    for x in 0..<width {
+    let end = if symmetric { y + 1 } else { width }
+    for x in 0..<end {
       let distance = if fused {
         let dx = Float::from_int(x) * dx_step
         @color.mul_add_f32(dx, dx, dy * dy).sqrt()
@@ -286,7 +289,11 @@ fn dct_quant_weights(
         let dx = Float::from_int(x) / wm1
         (dx * dx + dy * dy).sqrt() * steps / sqrt_2_plus_eps
       }
-      ret[y * width + x] = interpolate(distance, bands, fused)
+      let weight = interpolate(distance, bands, fused)
+      ret[y * width + x] = weight
+      if symmetric {
+        ret[x * width + y] = weight
+      }
     }
   }
   ret
@@ -486,6 +493,10 @@ fn DequantMatrixParams::into_matrix(
     }
   }
   let (width, height) = dct_select.dequant_matrix_size()
+  // Only radial DCT tables are symmetric. Raw tables can be arbitrary.
+  if !fused && width == height && self.encoding is Dct(_) {
+    return { weights, transposed: weights, }
+  }
   let transposed = FixedArray::makei(3, c => {
     let matrix = weights[c]
     FixedArray::makei(matrix.length(), idx => {

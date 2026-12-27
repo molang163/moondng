@@ -18,20 +18,36 @@ fn RleState::decode(
   bs : @bitstream.Bitstream,
   decoder : @coding.DecoderRleMode,
   cluster : Int32,
+  table : FixedArray[Int32],
 ) -> Int32 raise @bitstream.JxlError {
   if self.repeat > 0 {
     self.repeat -= 1
   } else {
-    // A literal is a zero-extended u32, a repeat of n samples is -1-n.
-    // Avoid allocating an RleToken for each pixel and stop at the first EOF.
-    let token = decoder.read_varint_clustered_packed(bs, cluster)
-    if token < 0L {
-      self.repeat = (-1L - token).to_uint() - 1
+    let literal = @coding.read_rle_literal(bs, table)
+    if literal >= 0 {
+      self.value = unpack_signed_u32(literal.reinterpret_as_uint())
     } else {
-      self.value = unpack_signed_u32(token.to_uint())
+      self.decode_slow(bs, decoder, cluster)
     }
   }
   self.value
+}
+
+///|
+#inline(never)
+fn RleState::decode_slow(
+  self : RleState,
+  bs : @bitstream.Bitstream,
+  decoder : @coding.DecoderRleMode,
+  cluster : Int32,
+) -> Unit raise @bitstream.JxlError {
+  // A literal is a zero-extended u32, a repeat of n samples is -1-n.
+  let token = decoder.read_varint_clustered_packed(bs, cluster)
+  if token < 0L {
+    self.repeat = (-1L - token).to_uint() - 1
+  } else {
+    self.value = unpack_signed_u32(token.to_uint())
+  }
 }
 
 ///|
@@ -109,10 +125,16 @@ fn decode_fast_lossless(
   if height == 0 {
     return
   }
+  // Avoid expanding a 1024-entry table for small auxiliary grids.
+  let table = if width * height >= 4096 {
+    decoder.literal_table(cluster)
+  } else {
+    []
+  }
   let mut w = 0
   let off = grid.row_offset(0)
   for x in 0..<width {
-    let token = rle_state.decode(bs, decoder, cluster)
+    let token = rle_state.decode(bs, decoder, cluster, table)
     w = w + token
     buf[off + x] = w
   }
@@ -122,14 +144,14 @@ fn decode_fast_lossless(
     if width == 0 {
       continue
     }
-    let token = rle_state.decode(bs, decoder, cluster)
+    let token = rle_state.decode(bs, decoder, cluster, table)
     let mut w = token + buf[prev]
     buf[out] = w
     for x in 1..<width {
       let nw = buf[prev + x - 1]
       let n = buf[prev + x]
       let pred = grad_clamped(n, w, nw)
-      let token = rle_state.decode(bs, decoder, cluster)
+      let token = rle_state.decode(bs, decoder, cluster, table)
       w = token + pred
       buf[out + x] = w
     }

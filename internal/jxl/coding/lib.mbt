@@ -193,6 +193,60 @@ struct DecoderRleMode {
 }
 
 ///|
+/// Combine short split-zero literals with their payloads. A nested entry
+/// has the high marker bit set, so its prefix exceeds MAX_TOPLEVEL_BITS.
+/// Repeats and long literals use the regular decoder.
+pub fn DecoderRleMode::literal_table(
+  self : DecoderRleMode,
+  cluster : Int32,
+) -> FixedArray[Int32] {
+  guard self.inner.code is PrefixCode(dist) &&
+    self.inner.configs[cluster].split_exponent == 0 else {
+    return []
+  }
+  let hist = dist[cluster]
+  FixedArray::makei(1 << MAX_TOPLEVEL_BITS, bits => {
+    let entry = hist.toplevel_entries[bits &
+      hist.toplevel_mask.reinterpret_as_int()]
+    let prefix = entry >> 16
+    let token = entry & 0xffff
+    if token >= self.min_symbol || prefix > MAX_TOPLEVEL_BITS {
+      -1
+    } else if token == 0 {
+      prefix
+    } else {
+      let n = token - 1
+      if prefix + n > MAX_TOPLEVEL_BITS {
+        -1
+      } else {
+        let leading = 1 << n
+        let value = leading | ((bits >> prefix) & (leading - 1))
+        (value << 4) | (prefix + n)
+      }
+    }
+  })
+}
+
+///|
+/// A nonnegative table entry packs the literal and a four-bit length.
+/// A miss leaves the input untouched for the full prefix or ANS decoder.
+#inline
+pub fn read_rle_literal(
+  bs : @bitstream.Bitstream,
+  table : FixedArray[Int32],
+) -> Int32 raise @bitstream.JxlError {
+  if table.length() == 0 {
+    return -1
+  }
+  let entry = table[bs.peek_bits(MAX_TOPLEVEL_BITS).reinterpret_as_int()]
+  if entry < 0 {
+    return -1
+  }
+  bs.consume_bits(entry & 15)
+  entry >> 4
+}
+
+///|
 /// Decoded token from an entropy decoder in RLE mode.
 #derive(Eq, Debug)
 pub(all) enum RleToken {
