@@ -171,6 +171,8 @@ class CliTest(unittest.TestCase):
         result = subprocess.run([CLI, "info", self.folder], capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(str(self.folder).encode(), result.stderr)
+        self.assertNotIn(b"invalid DNG", result.stderr)
+        self.assertNotIn(b"File::size()", result.stderr)
 
     def test_raw_requires_output_before_linearized_flag(self):
         self.cli("raw", self.source, "--linearized", status=2)
