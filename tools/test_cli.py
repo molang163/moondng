@@ -152,6 +152,31 @@ class CliTest(unittest.TestCase):
             self.assertEqual([i["field"] for i in result["issues"]], ["SOF3"] if se or ah else [])
             self.assertEqual(result["image_digest"]["status"], "match")
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
+                         "needs the Linux always-full device")
+    def test_standard_output_failure(self):
+        self.source.write_bytes(fixture(camera=True))
+        with open("/dev/full", "wb", buffering=0) as full:
+            for action in ("info", "tags", "check", "verify"):
+                with self.subTest(action=action):
+                    self.assertTrue(self.cli(action, self.source, status=1 if action == "verify" else 0))
+                    result = subprocess.run([CLI, action, self.source], cwd=self.folder,
+                                            stdout=full, stderr=subprocess.PIPE)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"standard output", result.stderr)
+
+    def test_directory_read_error_names_input(self):
+        result = subprocess.run([CLI, "info", self.folder], capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(self.folder).encode(), result.stderr)
+
+    def test_raw_requires_output_before_linearized_flag(self):
+        self.cli("raw", self.source, "--linearized", status=2)
+        path = self.folder / "--linearized"
+        self.assertFalse(path.exists())
+        self.cli("raw", self.source, "./--linearized")
+        self.assertEqual(path.read_bytes(), RAMP)
+
     def test_info_raw_and_no_overwrite(self):
         meta = json.loads(self.cli("info", self.source))
         self.assertEqual((meta["width"], meta["height"], meta["bayer"]), (4, 3, "BGGR"))
@@ -243,6 +268,42 @@ class CliTest(unittest.TestCase):
                     self.cli(command, self.source, file, status=1)
                     self.assertFalse((self.folder / file).exists())
                 self.assertEqual(self.source.read_bytes(), original)
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks may require elevated privileges")
+    def test_output_does_not_replace_dangling_symlink(self):
+        link = self.folder / "original.raw"
+        target = self.folder / "missing.raw"
+        link.symlink_to(target)
+        before = set(self.folder.iterdir())
+        self.cli("raw", self.source, link, status=1)
+        self.assertEqual(set(self.folder.iterdir()), before)
+        self.assertEqual(link.readlink(), target)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
+    def test_short_write_leaves_no_partial_output_and_can_retry(self):
+        import resource
+        import signal
+
+        def limit_output():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+
+        for action, name in [("raw", "sensor.raw"), ("develop", "color.png")]:
+            with self.subTest(action=action):
+                before = set(self.folder.iterdir())
+                output = self.folder / name
+                result = subprocess.run([CLI, action, self.source, output],
+                                        capture_output=True, preexec_fn=limit_output)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(set(self.folder.iterdir()), before)
+                self.assertIn(name.encode(), result.stderr)
+                self.assertNotIn(b"WriterError.TransportError", result.stderr)
+                self.cli(action, self.source, output)
+                complete = output.read_bytes()
+                self.assertGreater(len(complete), 8)
+                self.cli(action, self.source, output, status=1)
+                self.assertEqual(output.read_bytes(), complete)
+                self.assertEqual(set(self.folder.iterdir()), before | {output})
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
