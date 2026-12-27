@@ -7,9 +7,11 @@ python tools/verify_convert.py --summary run.jsonl
 python tools/verify_convert.py --summary run.jsonl --full  # require all 257 IDs
 python tools/verify_convert.py --cli ./moondng --compare converted.dng original.dng
 
-Each decoder is compared with itself. Missing source references are reported
-as gaps, separate from failed output checks. Two corrupt CC0 inputs must be
-rejected, as in regress.py. RAW / SDK compares the main SOF3 byte counts only.
+Each decoder is compared with itself. If Adobe cannot open a Blackmagic
+source or LibRaw cannot open a JPEG XL source, check its output against
+moondng's source codes and still report the missing reference as a gap.
+Two corrupt CC0 inputs must be rejected, as in regress.py. RAW / SDK compares
+the main SOF3 byte counts only.
 """
 import argparse
 from collections import defaultdict
@@ -506,8 +508,12 @@ def verify(args, source, folder, row):
             a, b = [attempt(side + "_" + tool, raster, args, tool, path, info,
                             Path(work) / (side + ".raw"), warnings[side])
                     for side, path, info in sides]
-            if a is not None and b is not None:
-                if tool == "raw" and lossy:
+            if a is None and b is not None and codes is not None and tool in ("adobe", "libraw"):
+                # Keep this separate from a same-decoder before/after comparison.
+                key = tool + "_vs_raw"
+                row[key] = attempt(key, compare, b, codes)
+            elif a is not None and b is not None:
+                if tool == "raw" and (lossy or before["compression"] == 52546):
                     codes = a
                 row[tool] = attempt(tool, compare, a, b)
                 if row[tool] and row[tool]["different"]:
@@ -625,13 +631,20 @@ def check_coverage(row, full):
             errors["jpeg_ratio"] = "lossless JPEG size differs from SDK by more than 2%"
     for key in ("raw", "develop", "libraw", "adobe"):
         result = row.get(key)
-        if not result:
-            if key not in row["gaps"] and "source_" + key not in row["gaps"]:
+        if "source_" + key in row["gaps"]:
+            # These source formats are unsupported by one reader. Its output
+            # must still match every code in the source decoded by moondng.
+            if result or not row.get("raw") or row.get(key + "_vs_raw") != row["raw"]:
+                errors[key + "_vs_raw"] = "missing or different output samples"
+        elif not result:
+            if key not in row["gaps"]:
                 errors[key] = "missing comparison"
         elif key != "develop" and result["count"] != np.prod(shape(source)):
             errors[key] = "incomplete sample count"
-        elif result["different"] and not (key == "libraw" and row.get("lossy")):
-            errors[key] = "different samples or bytes"
+        elif result["different"]:
+            reference = (row.get("lossy") or {}).get("output_vs_raw")
+            if key != "libraw" or not reference or reference != row.get("raw"):
+                errors[key] = "different samples or bytes"
 
 
 def summary(path, full=False):

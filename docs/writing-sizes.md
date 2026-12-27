@@ -18,12 +18,14 @@
 | 主图无损 JPEG | 与 SDK 都写出 SOF3 的 242 对，负载共 4,097,311,960 / 4,097,379,324 字节。单张比例范围 99.98144% 至 100.02268% |
 
 - #1023 和 #1033 原本用有损 JPEG。自动转存逐字节保留两张照片的 136 个 JPEG 块，合计 6,354,199 字节。LibRaw 仍会应用原有的 MapPolynomial 曲线，三方各自读回 97,718,400 个值都与原片相同。
-- #4439、#4440、#7317 的 Blackmagic 非标准 12 位 JPEG 在两种逆变换实现中有舍入差异。LibRaw 读取转存文件的值与 moondng 相等。Adobe 拒读这三份原片。
-- #7783 的 JPEG XL 原片在普通版 LibRaw 0.22.3 中无法打开。另用接入 Adobe DNG SDK 的 LibRaw 0.22.3 核对，原片、默认转存和带示例调整的转存各 36,000,000 个值都与 moondng 原片一致。该版本解码原片用到了 Adobe 的代码，单列这次补验。
+- #4439、#4440、#7317 的 Blackmagic 非标准 12 位 JPEG 在两种逆变换实现中有舍入差异。Adobe 拒读原片。默认转存和带示例调整的转存都能被 Adobe 和 LibRaw 打开，两者分别读出的 20,120,064 个值都与 moondng 从原片解出的值一致。
+- #7783 的 JPEG XL 原片在普通版 LibRaw 0.22.3 中无法打开。默认转存和带示例调整的转存都能打开，读出的 36,000,000 个值均与 moondng 原片一致。另用接入 Adobe DNG SDK 的 LibRaw 0.22.3 核对，原片和两份转存也都逐值一致。该版本解码原片用到了 Adobe 的代码，单列这次补验。
 - #4264 的前后三方原值都相同，Adobe 另存参考 DNG 失败。
 - Adobe 在 8 份原片上已有预览诊断，转存后仍能看到。#1043、#1193、#1950、#2685、#2738 是无效的 BitsPerSample，#3552、#3563 是预览位深超出要求，#3214 是缩略图目录把宽高写为零。预览字节均保留。
 
-复核 #7783 时，把 `LIBRAW_JXL` 指向启用 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)，把 `DNG` 指向该原片。三个比较都应显示 `differences=0/36000000`。
+这四份用 `3f2d149` 的命令行补验。运行 [verify_convert.py](../tools/verify_convert.py) 时，原片读不了的那一方会单独记录 `adobe_vs_raw` 或 `libraw_vs_raw`。结果须覆盖全部原值且差异为零，原片缺少对照的记录仍计入缺口。复用旧版 JSONL 汇总时，需要重新跑这四份。
+
+复核 #7783 的 SDK 版 LibRaw 时，把 `LIBRAW_JXL` 指向启用 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)，把 `DNG` 指向该原片。三个比较都应显示 `differences=0/36000000`。
 
 ```sh
 moon build cmd/moondng --target native --release
