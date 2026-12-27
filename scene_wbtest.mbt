@@ -485,6 +485,50 @@ test "preview averages only measured sites after phase-specific black levels in 
 }
 
 ///|
+test "the editor overview averages corrected pixels after a radial warp" {
+  // Shadows and dehaze use this overview even for a full-size export.
+  // Filtering a smaller sensor grid changes the analysis at contrast edges.
+  let src = decode(
+    container_fixture(extra={
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+      50717: (3, [1032]),
+      51022: (7, one_opcode(1, warp_payload([0.94], radial=0.085))),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (i * 79 % 1250).to_uint16()
+  }
+  let raw = {
+    ..src,
+    meta: { ..src.meta, orientation: 1, camera: color_fixture(), },
+  }
+  let full = raw.scene()
+  for step in [2, 3] {
+    let small = raw.scene(step~)
+    for y in 0..<small.height {
+      for x in 0..<small.width {
+        let h = step.min(full.height - y * step)
+        let w = step.min(full.width - x * step)
+        for c in 0..<3 {
+          let mut sum = 0.0F
+          for j in 0..<h {
+            for i in 0..<w {
+              let p = (y * step + j) * full.width + x * step + i
+              sum += full.data[3 * p + c]
+            }
+          }
+          assert_eq(
+            small.data[3 * (y * small.width + x) + c],
+            sum / Float::from_int(h * w),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
 test "negative EV rows preserve the scalar display transform at neutral and clipped endpoints" {
   let raw = decode(container_fixture())
   let camera = { ..color_fixture(), baseline_ev: -0.5, }
