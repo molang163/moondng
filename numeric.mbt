@@ -6,7 +6,7 @@
 /// Main-image values in uncropped raster order. Only one buffer is allocated.
 /// Floating samples are widened exactly to binary32, including signed zero
 /// and subnormal values. JPEG XL may reconstruct intermediate values.
-pub enum SampleData {
+pub(all) enum SampleData {
   U16(Samples)
   U32(FixedArray[UInt32])
   F32(FixedArray[Float])

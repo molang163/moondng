@@ -778,6 +778,9 @@ fn RawImage::render(
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
 ) -> Rendered raise DngError {
+  guard self.data.length() > 0 else {
+    raise InvalidOption("image has no decoded pixels")
+  }
   let meta = self.meta
   guard sample == 0 ||
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {

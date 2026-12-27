@@ -56,7 +56,7 @@ test "planar strips reassemble RGB after grouping and global row and column inte
     50975: (3, [2]),
     52547: (4, [2]),
   })
-  let raw = decode(dng)
+  let raw = reassemble(dng)
   assert_eq(raw.meta.strip_count, 6)
   assert_eq(raw.meta.planar_configuration, 2)
   for i in 0..<30 {
@@ -72,7 +72,7 @@ test "planar DCT strips do not undergo an RGB conversion" {
   let blocks = [b"\x3f", b"\xa1", b"\x9d"].map(entropy => {
     head + dct_scan(entropy, selectors=b"\x01\x00") + b"\xff\xd9"
   })
-  let raw = decode(linear_blocks(blocks, 8, 34892))
+  let raw = reassemble(linear_blocks(blocks, 8, 34892))
   for i in 0..<30 {
     assert_eq(raw.data[3 * i], 128.0)
     assert_eq(raw.data[3 * i + 1], 129.0)
@@ -103,7 +103,7 @@ test "integer Deflate preserves the per-channel stride for chunky and planar RGB
     } else {
       [@zlib.compress(chunky.to_bytes())]
     }
-    let raw = decode(
+    let raw = reassemble(
       linear_blocks(blocks, 32, 8, extra={
         284: (3, [if planar { 2 } else { 1 }]),
         317: (3, [2]),
@@ -133,8 +133,43 @@ test "sub-tiles include full edge padding before clipped rows and columns are di
       }
     }
   }
-  let raw = decode(Bytes::from_array(f))
+  let raw = reassemble(Bytes::from_array(f))
   for i in 0..<25 {
     assert_eq(raw.data[i], i.to_double())
   }
+}
+
+///|
+test "unused uncompressed tile padding need not be a finite float" {
+  // The 6x5 image occupies part of an 8x6 tile. Fill unused slots
+  // with arbitrary bytes and keep the actual IEEE half samples at 1.
+  let header = container_fixture(
+    omit=[273, 278, 279, 50713, 50714],
+    root_extra={ 50706: (1, [1, 4, 0, 0]) },
+    extra={
+      258: (3, [16]),
+      339: (3, [3]),
+      322: (4, [8]),
+      323: (4, [6]),
+      324: (4, [700]),
+      325: (4, [96]),
+    },
+  )
+  let bytes = Array::make(96, b'\xff')
+  for y in 0..<5 {
+    for x in 0..<6 {
+      let pos = 2 * (y * 8 + x)
+      bytes[pos] = b'\x00'
+      bytes[pos + 1] = b'\x3c'
+    }
+  }
+  let raw = reassemble(header + Bytes::from_array(bytes))
+  for i in 0..<30 {
+    assert_eq(raw.data[i], 1.0)
+  }
+  bytes[2 * (4 * 8 + 5) + 1] = b'\x7c'
+  let invalid = Ok(decode(header + Bytes::from_array(bytes))) catch {
+    e => Err(e)
+  }
+  assert_true(invalid is Err(Invalid(_)))
 }

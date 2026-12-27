@@ -253,6 +253,7 @@ fn Ifd::camera_profiles(
 ///|
 /// Select another embedded profile without re-reading or copying samples.
 /// Indices correspond to meta.camera_profiles. The original stays usable.
+/// An incomplete image gives a fresh header with no blocks received.
 pub fn RawImage::with_profile(
   self : RawImage,
   index : Int32,
@@ -269,7 +270,7 @@ pub fn RawImage::with_profile(
     profile_gain_dims: p.info.profile_gain_dims,
     profile_gain_version: p.info.profile_gain_version,
   }
-  { ..self, meta, }
+  { ..self, meta, pending: None, }
 }
 
 ///|
