@@ -394,35 +394,40 @@ test "large linear previews agree with unbinned camera samples and small windows
       data: U16(samples),
       lens,
     }
-    let full = raw.scene()
-    // The large region uses the lookup path. An aligned subregion
-    // with the same partial last column and row uses direct evaluation.
     let step = if orientation % 2 == 0 { 7 } else { 4 }
-    let reduced = raw.scene(step~)
-    let part = raw.scene(x=step * 4, y=step * 6, step~)
-    for j in 0..<reduced.height {
-      for i in 0..<reduced.width {
-        let x0 = i * step
-        let y0 = j * step
-        let x1 = (x0 + step).min(full.width)
-        let y1 = (y0 + step).min(full.height)
-        for c in 0..<3 {
-          let mut total = 0.0
-          for y in y0..<y1 {
-            for x in x0..<x1 {
-              total += full.data[(y * full.width + x) * 3 + c].to_double()
-            }
+    check_linear_blocks(raw, step)
+    // Fractional crops go through the full reconstruction path.
+    let meta = { ..raw.meta, default_crop_origin: [1.5, 1.75], }
+    check_linear_blocks({ ..raw, meta, }, 31)
+  }
+}
+
+///|
+// Compare with the mean of the Float samples that scene(step=1) returns.
+// A smaller, aligned rectangle keeps the same partial last column and row.
+fn check_linear_blocks(raw : RawImage, step : Int32) -> Unit raise {
+  let full = raw.scene()
+  let reduced = raw.scene(step~)
+  let part = raw.scene(x=step * 4, y=step * 6, step~)
+  for j in 0..<reduced.height {
+    for i in 0..<reduced.width {
+      let x0 = i * step
+      let y0 = j * step
+      let x1 = (x0 + step).min(full.width)
+      let y1 = (y0 + step).min(full.height)
+      for c in 0..<3 {
+        let mut total = 0.0
+        for y in y0..<y1 {
+          for x in x0..<x1 {
+            total += full.data[(y * full.width + x) * 3 + c].to_double()
           }
-          let expected = Float::from_double(
-            total / ((x1 - x0) * (y1 - y0)).to_double(),
-          )
-          assert_eq(reduced.data[(j * reduced.width + i) * 3 + c], expected)
-          if i >= 4 && j >= 6 {
-            assert_eq(
-              part.data[((j - 6) * part.width + i - 4) * 3 + c],
-              expected,
-            )
-          }
+        }
+        let expected = Float::from_double(
+          total / ((x1 - x0) * (y1 - y0)).to_double(),
+        )
+        assert_eq(reduced.data[(j * reduced.width + i) * 3 + c], expected)
+        if i >= 4 && j >= 6 {
+          assert_eq(part.data[((j - 6) * part.width + i - 4) * 3 + c], expected)
         }
       }
     }
