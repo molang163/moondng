@@ -876,6 +876,18 @@ fn parse_ifds(
   versions.opcodes(lens.lists)
   versions.profiles(profile_dirs, color_planes)
   let auxiliary = auxiliary_info(other, orientation, versions~)
+  // As in the SDK, a bad rectangle invalidates the entire optional list.
+  // ActiveArea and the rectangle count limit remain strict.
+  let masked_areas = raw.masked_areas(width, height, active) catch {
+    Invalid(message) => {
+      versions.issues.push({
+        field: "MaskedAreas",
+        message: "\{message}, ignoring all masked rectangles",
+      })
+      []
+    }
+    e => raise e
+  }
   let compatibility = versions.report(root, raw)
   // Before 1.1, category 16 in lossless JPEG included extra bits.
   let legacy = versions.file < 0x01010000U
@@ -964,7 +976,7 @@ fn parse_ifds(
     default_crop_origin,
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
-    masked_areas: raw.masked_areas(width, height, active),
+    masked_areas,
     hints: raw.sensor_hints(
       root,
       color_planes,
