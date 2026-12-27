@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""DNG 1.7.1 chapter 6: recover known colors from independent camera readings.
+"""Audit color transforms, camera profiles and opcodes with NumPy and DNG SDK 1.7.1.
+Pass --cache for real-camera controls and --html for the Studio WASM checks.
 
 python3 tools/audit_color.py --cli ./moondng --adobe ./dng_validate
 """
@@ -11,6 +12,10 @@ import tempfile
 import numpy as np
 import tifffile
 
+import audit_opcodes
+import audit_photos
+import audit_profiles
+import audit_sliders
 from render_reference import (adapt, locus, rgb_to_xyz, srgb_encode, tangent,
                               triple_from_uv, xyz)
 from verify_profile_math import D50, RIMM, TO_SRGB
@@ -245,6 +250,22 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True, type=Path)
     parser.add_argument('--adobe', required=True, type=Path)
+    parser.add_argument('--cache', type=Path, action='append', help='CC0 sample directory, repeatable')
+    parser.add_argument('--ledger', type=Path, help='also check the full-frame 0.4.0 ranking')
+    parser.add_argument('--html', type=Path, help='offline Studio HTML with embedded engine')
     args = parser.parse_args()
+    if args.ledger and not args.cache:
+        parser.error('--ledger requires --cache')
+    cli, adobe = args.cli.resolve(), args.adobe.resolve()
     with tempfile.TemporaryDirectory() as folder:
-        raise SystemExit(int(verify(args.cli.resolve(), args.adobe.resolve(), Path(folder)) != 0))
+        failed = verify(cli, adobe, Path(folder))
+        failed += audit_opcodes.verify(cli, adobe, Path(folder))
+    common = ['--cli', str(cli), '--adobe', str(adobe)]
+    audit_profiles.main(common)
+    if args.cache:
+        paths = [item for path in args.cache for item in ('--cache', str(path))]
+        ledger = ['--ledger', str(args.ledger)] if args.ledger else []
+        audit_photos.main(common + paths + ledger)
+    if args.html:
+        audit_sliders.main(['--html', str(args.html)])
+    raise SystemExit(int(failed != 0))

@@ -121,11 +121,11 @@ def fixture(path, pixels, hdr=False, ev=0., offset=0., black=1, levels=3,
                                           default_black_render=black or 0, profile_gain_version=gain or 0)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--adobe", required=True, type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     pixels = np.random.default_rng(51110).integers(2000, 40000, (12, 16, 3), dtype="u2")
     pixels[0, :5] = [[0]*3, [65535]*3, [10000]*3, [10000, 2000, 2010], [60000, 15000, 30000]]
     cli, validator = args.cli.resolve(), args.adobe.resolve()

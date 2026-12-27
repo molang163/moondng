@@ -202,14 +202,14 @@ def check(cli, adobe, source, folder):
     return controlled < original
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--adobe", required=True, type=Path)
     parser.add_argument("--cache", required=True, action="append", type=Path)
     parser.add_argument("--ledger", type=Path, help="verify the ranking from the release TSV")
     parser.add_argument("--sample", action="append", choices=TOP)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     samples = {s["id"]: s for name in ("samples", "extra_samples", "compat_samples", "regression_samples")
                for s in read_samples(name + ".tsv")}
     scores = ranking(args.ledger, samples) if args.ledger else {}

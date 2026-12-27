@@ -261,6 +261,37 @@ done
 
 `verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. For an independent measurement of the negative baseline exposure response, add `--dng-validate /path/to/dng_validate` to the math test. This optional step uses the Adobe DNG SDK tool on generated ramps. See the [measurement method and limits](../docs/verification.md#显影白点与基准曝光). The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
 
+### Color and opcode audit
+
+Use the Python environment above, the native CLI and your own Adobe DNG SDK 1.7.1
+`dng_validate`. Run from the repository root. The base command generates 77
+color, 30 profile and 33 opcode fixtures in temporary directories.
+
+```sh
+"$py" tools/audit_color.py --cli "$cli" --adobe /path/to/dng_validate
+```
+
+[Color](audit_color.py), [profiles](audit_profiles.py) and [opcodes](audit_opcodes.py)
+compare SDK stages and renders with NumPy, then check CLI output against the
+corresponding model. The output distinguishes the two renderers' choices for
+monochrome tone, black rendering, RGB interpolation, HDR tables and curves.
+The report lists SDK resampling differences separately. Two folded warps exercise
+the required rejection and optional skip policies.
+
+- Add `--cache "$cache"` for [20 real-camera controls](audit_photos.py).
+  Repeat the flag for split caches. Use the [regression](#quick-and-full-regression) inputs
+  already on disk. The script checks hashes and never downloads or edits originals.
+  The ranking uses the 0.4.0 survey median of the largest absolute RGB8 channel
+  difference per 16 × 16 block. The five monochrome and one X-Trans tests
+  use 384 × 384 sensor crops without lens opcodes. The other 14 reuse calibration
+  tags on identical 32 × 32 color charts. Each control must reduce the median
+  on that crop or chart. With the release TSV, add `--ledger /path/to/survey.tsv`
+  to verify all 257 manifest hashes and the order of the top 20 of 252 paired renders.
+- Add `--html /path/to/studio.html` for the [slider checks](audit_sliders.py)
+  with Node.js 22 or later. These run the offline file's embedded WASM on a
+  synthetic ramp and color patch, without a browser. They test the engine's
+  temperature and tint grid, tone and color extremes, and detail/effects resets.
+
 ### Optional Adobe comparison
 
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
