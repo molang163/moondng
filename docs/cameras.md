@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 194 份，dnglab 生成 167 份，另有 27 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 202 份，dnglab 生成 174 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、143 款机型、156 份 DNG**。三方读取的 **1,692,270,726 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，101 份逐值相同，46 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、150 款机型、163 份 DNG**。三方读取的 **1,778,392,486 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，105 份逐值相同，49 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 95 份、GBRG 18 份、GRBG 16 份、BGGR 14 份、RGB 8 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 97 份、GBRG 18 份、BGGR 16 份、GRBG 16 份、RGB 11 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -133,7 +133,9 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS 40D` | #2102† CR2 | 1 | RGB 16b | 0 / 7,558,272 | 7,558,272 / 25100 | 0.0078 / 0.0106 |
 | Canon | `EOS 50D` | #1794 CR2 | 1 | RGB 16b | 0 / 11,290,752 | 11,290,398 / 41904 | 0.0026 / 0.0164 |
 | Canon | `EOS 5D Mark II` | #1595 CR2 | 1 | RGB 16b | 0 / 15,769,728 | 15,769,627 / 37853 | 0.0113 / 0.0352 |
+| Canon | `EOS 60D` | #995 CR2 | 1 | RGB 16b | 0 / 13,436,928 | 13,436,928 / 34152 | 0.0019 / 0.0029 |
 | Canon | `EOS 6D` | #801 CR2 | 1 | RGB 16b | 0 / 14,971,392 | 14,971,284 / 36003 | 0.0035 / 0.0108 |
+| Canon | `EOS 70D` | #786 CR2 | 1 | RGB 16b | 0 / 14,971,392 | 14,971,276 / 31082 | 0.0009 / 0.0023 |
 | Canon | `EOS 7D` | #129 CR2 | 1 | RGB 16b | 0 / 13,436,928 | 13,436,445 / 33997 | 0.0056 / 0.0156 |
 | Canon | `EOS 7D Mark II` | #1066 CR2 | 1 | RGB 16b | 0 / 14,971,392 | 14,971,392 / 27385 | 0.0004 / 0.0057 |
 | Canon | `EOS D30` | #1307 CRW | 1 | RGGB 16b | 0 / 3,238,144 | 相同 | 0.0078 / 0.0241 |
@@ -147,6 +149,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS RP` | #4671 CR3 | 1 | RGGB 16b | 0 / 10,708,992 | 相同 | 0.0073 / 0.0346 |
 | Canon | `EOS-1D` | #1958† TIF | 1 | GRBG 16b | 0 / 4,148,352 | 相同 | 0.0029 / 0.0079 |
 | Canon | `EOS-1D Mark II N` | #1781 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0049 / 0.0130 |
+| Canon | `EOS-1D Mark IV` | #4260 CR2 | 1 | RGB 16b | 0 / 11,985,408 | 11,985,407 / 29567 | 0.0014 / 0.0057 |
 | Canon | `EOS-1D X Mark III` | #4654 CR3 | 1 | RGGB 16b | 0 / 20,646,144 | 相同 | 0.0055 / 0.0193 |
 | Canon | `EOS-1Ds` | #3194 TIF | 1 | GRBG 16b | 0 / 11,094,876 | 相同 | 0.0052 / 0.0172 |
 | Canon | `PowerShot A620` | #2012 CRW<br>#2390 CRW<br>#4729 CRW<br>#5674 CRW | 4 | RGGB 16b<br>RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680 | 相同<br>相同<br>相同<br>相同 | 0.0116 / 0.0285<br>0.0118 / 0.0290<br>0.0203 / 0.0263<br>0.0100 / 0.0307 |
@@ -181,6 +184,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Minolta | `Alpha Sweet Digital`<br>`Dynax 5D` | #8070 MRW<br>#4246 MRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同 | 0.0048 / 0.0317<br>0.0108 / 0.0495 |
 | Minolta | `Alpha-7 Digital`<br>`Dynax 7D`<br>`Maxxum 7D` | #3919 MRW<br>#1826 MRW<br>#3365 MRW | 3 | RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同<br>相同 | 0.0044 / 0.0103<br>0.0060 / 0.0112<br>0.0031 / 0.0087 |
 | Minolta | `DiMAGE 5` | #7795† MRW | 1 | RGGB 16b | 0 / 3,174,464 | 相同 | 0.0041 / 0.0074 |
+| Minolta | `DiMAGE A2` | #4419 MRW | 1 | RGGB 16b | 0 / 8,036,032 | 相同 | 0.0022 / 0.0050 |
 | Nikon | `1 J1` | #2956 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 7,417,981 / 6 抖动 | 0.0047 / 0.0154 |
 | Nikon | `1 J2` | #923 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 7,738,375 / 4 抖动 | 0.0021 / 0.0158 |
 | Nikon | `1 S1` | #5661 NEF 12b | 1 | RGGB 16b | 0 / 10,280,592 | 6,353,518 / 822 末行 | 0.0081 / 0.0191 |
@@ -223,9 +227,12 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-410` | #1173 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0034 / 0.0078 |
 | Olympus | `E-420` | #2150 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0036 / 0.0079 |
 | Olympus | `E-450` | #5782 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0096 / 0.0221 |
+| Olympus | `E-5` | #2152 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
 | Olympus | `E-510` | #5449 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0045 / 0.0079 |
+| Olympus | `E-620` | #1805 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0061 / 0.0142 |
 | Olympus | `E-M5 Mark II` | #2857† ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
+| Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
 | Olympus | `SP510UZ` | #2420 ORF 12b | 1 | GBRG 16b | 0 / 7,130,192 | 尺寸不同 | 0.0058 / 0.0140 |
 | Olympus | `SP550UZ` | #8609 ORF 12b | 1 | BGGR 16b | 0 / 7,130,192 | 尺寸不同 | 0.0034 / 0.0074 |
 | Olympus | `Stylus1`<br>`Stylus1s` | #3331 ORF 16b<br>#2602 ORF 16b | 2 | RGGB 16b<br>RGGB 16b | 0 / 11,968,000<br>0 / 11,968,000 | 相同<br>相同 | 0.0056 / 0.0135<br>0.0063 / 0.0153 |
@@ -311,6 +318,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - Nikon Z6_3（NEF，#7814、#7812）。不支持高效率★压缩。
 - RaspberryPi RP_imx219（RAW，#4200）。未找到对应解码器。
 - Light L16（LRI，#4445）。未找到对应解码器。
+- Sigma SD14（X3F，#4462）。缺少 TIFF Make 标签。
 
 ### 逐份说明
 
@@ -329,9 +337,12 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
   - #2102 EOS 40D sRAW2。(878, 1103, 465) → (3080, 3866, 1631)。
   - #1794 EOS 50D sRAW2。(383, 764, 502) → (1338, 2691, 1747)。
   - #1595 EOS 5D Mark II sRAW2。(569, 778, 219) → (1998, 2719, 774)。
+  - #995 EOS 60D sRAW2。(514, 742, 352) → (1810, 2591, 1244)。
   - #801 EOS 6D sRAW2。(2947, 7027, 5525) → (8940, 21540, 17158)。
+  - #786 EOS 70D sRAW2。(766, 2071, 1678) → (2551, 6348, 4682)。
   - #129 EOS 7D sRAW2。(86, 87, 40) → (293, 315, 137)。
   - #1066 EOS 7D Mark II sRAW2。(1273, 2687, 1723) → (3912, 8240, 5277)。
+  - #4260 EOS-1D Mark IV sRAW2。(1665, 3638, 2277) → (5839, 12737, 7987)。
 - **#2338**。Kodak DC120 的原片是 8 位 KDC，DNG 用 16 位存放，白电平仍为 255。DNG 没写拍摄白平衡，SDK 给出警告并使用 D55，原生版 `42b9030` 读对了全部采样，默认显影却报错。从 `99781e5` 起回退到 D55，本次原生版输出 1280 × 960。另用一对 32 × 32 的测试图对照缺省白平衡和显式白点 (0.3324, 0.3474)，SDK 的两幅成片相同，修复版的两幅也逐字节相同。
 - **#2346**。Sony DSLR-A100 的 ARW 从右向左逐列解码。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L335-L342) 写出 3880 × 2608，[LibRaw 额外解出左侧一列并减去一行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L3182-L3194)。跳过原片的第一列，前 2607 行共 10,115,160 个值全部一致。[LibRaw 只写入调整后高度内的行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1371-L1383)，缓冲区末行是 0，DNG 末行范围为 70–2631。
 - **#2465**。Kodak EOS DCS 3 的 TIFF 含有 [256 项灰度表](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcs.rs#L57-L68)。以每行前 4 个字节为种子，按 [dnglab 的解包步骤](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decompressors/packed.rs#L308-L337)重放抖动，1,310,720 个值和 DNG 完全相同。直接查表可重现 1,217,430 处差异和最大差 23。这份 DNG 也缺拍摄白平衡。
