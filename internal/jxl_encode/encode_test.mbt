@@ -65,3 +65,29 @@ test "binary16 preserves signs, subnormals and maximum finite samples" {
     assert_eq(actual[i].reinterpret_as_int(), values[i].reinterpret_as_int())
   }
 }
+
+///|
+test "RGB tiles use reversible colour differences only when smaller" {
+  let (w, h) = (173, 83)
+  let mut seed = 767
+  let values = FixedArray::makei(w * h, _ => {
+    seed = seed * 1664525 + 1013904223
+    (seed >> 8) & 65535
+  })
+  let src = FixedArray::makei(w * h * 3, i => {
+    // Two transitions between extreme red and blue force signed chroma
+    // residuals outside the range of an untransformed 16-bit sample.
+    let x = match i {
+      0 | 5 | 6 => 65535
+      1 | 2 | 3 | 4 | 7 | 8 => 0
+      _ => (values[i / 3] + i % 3).min(65535)
+    }
+    x.to_uint16()
+  })
+  let bytes = @jxl_encode.encode(src, w, h, 3, 16)
+  assert_true(bytes.length() < 4 * w * h)
+  let actual = decoded(bytes, w, h, 3)
+  for i in 0..<src.length() {
+    assert_eq((actual[i] * 65535.0F + 0.5F).to_int(), src[i].to_int())
+  }
+}

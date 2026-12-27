@@ -3,7 +3,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// At most 34 hybrid integer tokens. Repeatedly join the lightest two
+// At most 36 hybrid integer tokens. Repeatedly join the lightest two
 // subtrees, then walk the parent links from the root back to the leaves.
 // Rescale the counts if a highly skewed tile needs more than 15 bits.
 fn lengths(count : FixedArray[Int32]) -> FixedArray[Int32] {
