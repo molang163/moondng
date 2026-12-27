@@ -356,11 +356,19 @@ def drag_preview(page, cdp, canvas):
     if float(track.get_attribute("aria-valuenow")) < 1:
         raise ValueError("dragging did not change exposure")
     undo = page.locator("#undo")
+    if canvas == "#detail":
+        # Check the instant of undo, before a new worker reply could hide a
+        # flash of the lower-resolution overview at 1:1.
+        image.evaluate("""c => window.addEventListener("click", () => {
+            c.keptDetail = c.getClientRects().length > 0
+        }, {once: true})""")
     if cdp:
         undo.tap()
     else:
         undo.click()
     expect(track).to_have_attribute("aria-valuenow", "0")
+    if canvas == "#detail":
+        expect(image).to_have_js_property("keptDetail", True)
 
 
 def phone_export(page):

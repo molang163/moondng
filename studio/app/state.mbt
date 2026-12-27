@@ -262,13 +262,16 @@ fn redo() -> Unit {
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   app.grabbed = None
   app.revision += 1
+  let geometry = self.edits.geometry != edits.geometry
   self.edits = edits
   crop_frame.recall()
   if app.mask >= edits.locals.length() {
     app.mask = -1
   }
   self.save()
-  view.moved()
+  if geometry {
+    view.moved()
+  }
   refresh()
   view.redraw()
 }
