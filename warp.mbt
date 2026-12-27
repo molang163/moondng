@@ -533,9 +533,9 @@ fn WarpPoint::filter(
 }
 
 ///|
-fn WarpFilter::plane(
+fn[T : RowChannel] WarpFilter::plane(
   self : WarpFilter,
-  values : FixedArray[Double],
+  values : FixedArray[T],
   width : Int32,
   offset~ : Int32 = 0,
 ) -> Double {
@@ -550,16 +550,16 @@ fn WarpFilter::plane(
 
 ///|
 #inline
-fn WarpFilter::line(
+fn[T : RowChannel] WarpFilter::line(
   self : WarpFilter,
-  row : FixedArray[Double],
+  row : FixedArray[T],
   c : Int32,
 ) -> Double {
   cubic(
-    row[self.x0 + c],
-    row[self.x1 + c],
-    row[self.x2 + c],
-    row[self.x3 + c],
+    T::read(row[self.x0 + c]),
+    T::read(row[self.x1 + c]),
+    T::read(row[self.x2 + c]),
+    T::read(row[self.x3 + c]),
     self.tx,
   )
 }
