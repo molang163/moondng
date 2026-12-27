@@ -56,19 +56,19 @@ The SDK and the photos are external test inputs.
 
 ```sh
 py=~/.cache/moondng-env/bin/python
-"$py" tools/regress.py 快速 --fetch-only   # once, 153 MB
+"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
 "$py" tools/regress.py 快速
 "$py" tools/regress.py 全量 --fetch-only   # extend the same cache to 7.77 GB
 "$py" tools/regress.py 全量
 ```
 
-- **快速** checks 10 files. Nine must match the baseline byte for byte
+- **快速** checks 11 files. Nine must match the baseline byte for byte
   on `info`, `raw` and default RGB8 PPM. The script compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
-  #2649, #7280 and the expected rejection #7317.
+  #2649, #7280, the newly supported #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
-  [remaining files](regression_samples.tsv). For all 252 readable files,
+  [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
   the script repeats the baseline and raw comparisons above, checks RAW
   and RGB8 on four targets, then compares with the [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
@@ -76,7 +76,10 @@ py=~/.cache/moondng-env/bin/python
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  #3839, #3978, #4439, #4440 and #7317 must be rejected.
+  Blackmagic #4439, #4440 and #7317 must fail on 0.4.0 and decode on
+  all four current targets. The JPEG12 and linearization checks below
+  cover their raw codes. The Adobe SDK rejects these files, so there is
+  no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
   each of 200 deterministic mutations (seed 42).
@@ -117,12 +120,13 @@ The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` for single-c
 - `lut` compares stored codes with an identity LibRaw curve, then `raw … --linearized` with unchanged LibRaw unpack. Both must pass. The summary counts the original sites only once.
 - `rgb` and `rgb-lut` use the same checks on all three stored channels per pixel. Row pitch may include a fourth word per pixel. On #6734, LibRaw reports data corruption but unpacks the same above-precision codes. moondng must warn and preserve them.
 - `rgb-dct` compares all reconstructed 8-bit RGB codes against libjpeg-turbo via tifffile and imagecodecs. On these files LibRaw applies three required curves during unpack. The checker independently evaluates the curves on all 256 codes, verifies that they remain distinguishable, maps the CLI output to that 16-bit domain and compares again. Both comparisons require zero maximum absolute error on these fixtures. Neither can recover the values discarded by JPEG.
-- `reject-dct` requires `info`, `raw` and `develop` to reject the 12-bit CFA DCT image labeled compression 7, with an explicit error, empty stdout and no output file.
+- `cfa-dct` checks every 12-bit Blackmagic code against libjpeg-turbo via imagecodecs. Each JPEG row contains two consecutive CFA rows. The linearized output must match the DNG lookup table exactly. LibRaw's floating-point inverse transform may differ by one code after clipping to 0–4095. The compatibility report must flag the nonstandard compression.
 
-To check just the new files and the related rejection, use the following selection. Add the same three sample options to the download step to limit the cache.
+To check both kinds of lossy JPEG, select the following files. Use the same sample options with `--fetch-only` first. #4439 and #4440 come from [the extended set](regression_samples.tsv).
 
 ```sh
-"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023 --sample 7317
+"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023
+"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 7317 --sample 4439 --sample 4440
 "$py" tools/verify_linear.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023
 ```
 
@@ -187,11 +191,11 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" --all
 ```
 
-[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. The two known unreadable headers must fail without JSON. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
+[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. #7317 must report the nonstandard compression and return its metadata. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
 
 ## Auxiliary images
 
-Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejection #7317. #1110 has unknown orientation (9) and displays in stored order.
+Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` requires auxiliary images except for #7317, which checks the empty list. #1110 has unknown orientation (9) and displays in stored order.
 
 ```sh
 "$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only
@@ -246,8 +250,8 @@ done
 
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
 [auxiliary survey](#auxiliary-images) download with `--all` supplies the
-85 camera inputs, including the negative case #7317 tested by `verify_raw.py`.
-This comparison processes the other 84. Repeat `--sample` for a subset or
+85 camera inputs. The SDK cannot read #7317, so this comparison processes
+the other 84. Repeat `--sample` for a subset or
 omit both sample options for the entire set.
 
 ```sh

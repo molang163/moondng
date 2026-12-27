@@ -12,21 +12,26 @@ priv struct JpegTables {
 }
 
 ///|
-fn Ifd::jpeg_tables(self : Ifd, lossless : Bool) -> JpegTables? raise DngError {
+fn Ifd::jpeg_tables(
+  self : Ifd,
+  lossless : Bool,
+  cfa_dct~ : Bool = false,
+) -> JpegTables? raise DngError {
   guard self.entries.contains(347) else { return None }
   let (_, size, start) = self.field(347, [7])
-  Some(read_jpeg_tables(self.file.data[start:start + size], lossless))
+  Some(read_jpeg_tables(self.file.data[start:start + size], lossless, cfa_dct~))
 }
 
 ///|
 fn read_jpeg_tables(
   data : BytesView,
   lossless : Bool,
+  cfa_dct~ : Bool = false,
 ) -> JpegTables raise DngError {
   guard data.has_prefix(b"\xff\xd8") && data.has_suffix(b"\xff\xd9") else {
     raise Invalid("expected SOI and EOI in JPEGTables")
   }
-  let jpeg = JpegReader::new(data, 1, 0, 0, None)
+  let jpeg = JpegReader::new(data, 1, 0, if cfa_dct { 12 } else { 8 }, None)
   let ac = FixedArray::make(4, None)
   let quant = FixedArray::make(4, None)
   while true {

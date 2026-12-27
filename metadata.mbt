@@ -361,13 +361,25 @@ fn Ifd::layout(
   if recovered_strip_size {
     counts[0] = 2 * width * height
   }
+  // Some Blackmagic tiles store two CFA rows per 12-bit SOF1 scanline.
+  // Require the same frame type and geometry for every tile.
+  let cfa_dct = compression == 7 &&
+    bits == 12 &&
+    tiled &&
+    samples_per_pixel == 1 &&
+    self.scalar(262) == 32803 &&
+    jpeg_has_sof1(self.file.data, offsets[0], counts[0])
   let layout = Storage::{
     jpeg_tables: if compression is (7 | 34892) {
-      self.jpeg_tables(compression == 7 && !baseline_preview)
+      self.jpeg_tables(
+        compression == 7 && !baseline_preview && !cfa_dct,
+        cfa_dct~,
+      )
     } else {
       None
     },
     baseline_preview,
+    cfa_dct,
     chroma,
     tiled,
     width: w,
@@ -445,7 +457,7 @@ fn Ifd::layout(
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
       jxl_bits = Some(depth)
-    } else if compression == 34892 || baseline_preview {
+    } else if compression == 34892 || baseline_preview || cfa_dct {
       let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
@@ -457,6 +469,7 @@ fn Ifd::layout(
           planes~,
           sector=layout.sector(i),
           preview=baseline_preview,
+          cfa_dct~,
           baseline_only~,
           shared?=layout.jpeg_tables,
         ),
@@ -746,6 +759,12 @@ fn parse_ifds(
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")
+  }
+  if layout.cfa_dct {
+    versions.issues.push({
+      field: "Compression",
+      message: "nonstandard 12-bit CFA JPEG SOF1, expected lossless SOF3",
+    })
   }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
