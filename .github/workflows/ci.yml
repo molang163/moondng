@@ -137,7 +137,7 @@ jobs:
       - name: Check the development steps, attachments and downloads in offline Chrome
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
-          python3 tools/test_browser.py --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
+          python3 tools/test_browser.py --jobs 4 --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
       - name: Measure neutral patches, clipped highlights and remosaicing quality
         run: |
           python3 tools/verify_chart.py --cache ~/.cache/moondng --cli "$CLI"

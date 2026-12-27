@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the local HTML with Playwright and compare downloads with the native CLI."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import shutil
@@ -234,11 +235,22 @@ def check_warnings(page, folder):
     return path
 
 
-def check_layers(page, cli, folder, source):
-    """Start on #4264's main image, then exercise real and generated layers."""
+def open_planes(page, folder):
     import tifffile
 
     from verify_auxiliary import auxiliary_pages, write_auxiliary
+
+    path = folder / "planes.dng"
+    images = write_auxiliary(path, big=True)
+    # The broken semantic plane is not needed by the main profile.
+    with tifffile.TiffFile(path, mode="r+") as tif:
+        auxiliary_pages(tif, images)["person_b"].tags[262].overwrite(4)
+    open_photo(page, path)
+    return path
+
+
+def check_layers(page, cli, folder, source):
+    """Start on #4264's main image, then exercise real and generated layers."""
 
     def control(name):
         return page.locator("#raw-" + name)
@@ -299,12 +311,7 @@ def check_layers(page, cli, folder, source):
     expect(control("mask")).to_have_value("-1")
     expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
 
-    path = folder / "planes.dng"
-    images = write_auxiliary(path, big=True)
-    # The broken semantic plane is not needed by the main profile.
-    with tifffile.TiffFile(path, mode="r+") as tif:
-        auxiliary_pages(tif, images)["person_b"].tags[262].overwrite(4)
-    open_photo(page, path)
+    path = open_planes(page, folder)
     expect(control("mask")).to_have_value("-1")
     expect(control("bits")).to_have_value("8")
     page.set_viewport_size({"width": 320, "height": 568})
@@ -342,7 +349,7 @@ def check_layers(page, cli, folder, source):
     print("Sky PNG16, aligned sky, layer samples, preview, enhanced, depth, per-layer history and recovery matched")
 
 
-def check_file_tools(page, source, folder):
+def check_file_tools(page, source, folder, site):
     """Use real Exif/XMP, then a damaged copy and an independent four-fork packet."""
     import tifffile
     from verify_digests import PARTS, damage, write_packet_file
@@ -373,7 +380,7 @@ def check_file_tools(page, source, folder):
         return event.value.suggested_filename, event.value.path().read_bytes()
 
 
-    page.goto((folder / "moondng.html").as_uri())
+    page.goto((site / "moondng.html").as_uri())
     bad = folder / "bad-digest.dng"
     damage(source, bad, 50972)
     # Scanners #3215 and #4272 use UNDEFINED. Accepting the type must not skip verification.
@@ -469,7 +476,7 @@ def check_file_tools(page, source, folder):
     print("Compatibility, Exif, XMP, damaged digest, archive recovery, layer selection and metadata reset passed")
 
 
-def exercise(page, cli, files, folder, *, full=True):
+def inspector(page, cli, folder, *, full=True):
     def control(name):
         return page.locator("#raw-" + name)
 
@@ -522,29 +529,48 @@ def exercise(page, cli, files, folder, *, full=True):
                                                         "clientY": box["y"] + .02})
         expect(control("point")).to_contain_text(expected)
 
-    check_file_tools(page, files["2649"], folder)
-    if not full:
-        # No Chromium-only touch emulation. WebKit cannot read a File
-        # transferred directly from file:// to a Blob worker.
-        page.goto((folder / "moondng.html").as_uri())
-        for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
-            open_photo(page, files[key])
-            expect(control("size")).to_have_text(size)
-            control("compare").click()
-            control("stage-2").click()
-            ready()
-            expect(control("reference")).to_be_visible()
-            expect(control("step")).to_contain_text("偏色")
-            export("png", files[key], "--stage", "balanced")
-        # Reopen after comparison so the mask export starts at the final stage.
-        page.reload()
-        open_photo(page, files["4264"])
-        control("bits").select_option("16")
-        ready()
-        check_layers(page, cli, folder, files["4264"])
-        return
+    return control, ready, export, fit, pick
 
-    page.goto((folder / "moondng-example.html").as_uri())
+
+def check_sof1(page, source, control, export):
+    open_photo(page, source, drop=True)
+    expect(detail(page, "压缩")).to_have_text("有损 JPEG SOF1 · 12 位 CFA")
+    expect(control("tools")).to_contain_text("0–4095")
+    expect(control("samples")).to_contain_text("导出解码 RAW")
+    control("photo").hover()
+    expect(control("point")).to_contain_text("解码值")
+    export("raw", source)
+    export("png", source)
+
+
+def check_other_engines(page, cli, files, folder, site):
+    control, ready, export, _, _ = inspector(page, cli, folder, full=False)
+    check_file_tools(page, files["2649"], folder, site)
+    # No Chromium-only touch emulation. WebKit cannot read a File
+    # transferred directly from file:// to a Blob worker.
+    page.goto((site / "moondng.html").as_uri())
+    for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
+        open_photo(page, files[key])
+        expect(control("size")).to_have_text(size)
+        control("compare").click()
+        control("stage-2").click()
+        ready()
+        expect(control("reference")).to_be_visible()
+        expect(control("step")).to_contain_text("偏色")
+        export("png", files[key], "--stage", "balanced")
+    # Reopen after comparison so the mask export starts at the final stage.
+    page.reload()
+    open_photo(page, files["4264"])
+    control("bits").select_option("16")
+    ready()
+    check_layers(page, cli, folder, files["4264"])
+    check_sof1(page, files["7317"], control, export)
+
+
+def check_edits(page, cli, files, folder, site):
+    control, ready, export, fit, _ = inspector(page, cli, folder)
+    check_file_tools(page, files["2649"], folder, site)
+    page.goto((site / "moondng-example.html").as_uri())
     page.locator("#shortcuts").click()
     page.locator("#licenses-title").click()
     expect(page.locator("#guide pre")).to_be_visible()
@@ -683,14 +709,7 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     export("png", files["2649"], "--algorithm", "ahd")
     fit()
-    open_photo(page, files["7317"], drop=True)
-    expect(detail(page, "压缩")).to_have_text("有损 JPEG SOF1 · 12 位 CFA")
-    expect(control("tools")).to_contain_text("0–4095")
-    expect(control("samples")).to_contain_text("导出解码 RAW")
-    control("photo").hover()
-    expect(control("point")).to_contain_text("解码值")
-    export("raw", files["7317"])
-    export("png", files["7317"])
+    check_sof1(page, files["7317"], control, export)
     invalid = folder / "invalid.dng"
     invalid.write_bytes(b"invalid header")
     truncated = folder / "short.dng"
@@ -722,7 +741,12 @@ def exercise(page, cli, files, folder, *, full=True):
     page.reload()
     expect(page.locator("#export")).to_be_disabled()
     expect(page.locator("#inspector")).to_be_hidden()
-    page.goto((folder / "moondng.html").as_uri())
+
+
+def check_profiles(page, cli, files, folder, site):
+    control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto((site / "moondng.html").as_uri())
     expect(page.locator("#samples .sample")).to_have_count(0)
     with page.expect_file_chooser() as chooser:
         page.locator("#choose").click()
@@ -873,6 +897,12 @@ def exercise(page, cli, files, folder, *, full=True):
     export("raw", files["4264"])
     fit()
     check_layers(page, cli, folder, files["4264"])
+
+
+def check_sensors(page, cli, files, folder, site):
+    control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.goto((site / "moondng.html").as_uri())
+    open_planes(page, folder)
     # Switching among sensor types must clear stale controls and readings.
     open_photo(page, files["974"])
     expect(control("stage-1")).to_be_disabled()
@@ -929,7 +959,6 @@ def exercise(page, cli, files, folder, *, full=True):
     export("png", trimmed, "--lens", "off")
 
     from verify_multicolor import four_plane, write, write_dual
-    from verify_sensor import fixture as sensor_fixture
     wide = folder / "four-plane.dng"
     samples, tags, _ = four_plane()
     write(wide, samples, tags)
@@ -954,9 +983,7 @@ def exercise(page, cli, files, folder, *, full=True):
     control("undo").click()
     ready()
     expect(control("sample")).to_have_value("0")
-    scale = folder / "scaled.dng"
-    sensor_fixture(scale, "rgb", scaled=True)
-    open_photo(page, scale)
+    scale = open_scaled(page, folder)
     expect(control("sample")).to_be_hidden()
     expect(control("size")).to_have_text("8 × 24")
     control("compare").click()
@@ -972,6 +999,22 @@ def exercise(page, cli, files, folder, *, full=True):
     export("png", scale, "--best-quality")
     expect(detail(page, "缩放")).to_contain_text("1.5 × 0.66667 · 最佳质量再乘 1.5")
     fit()
+
+
+def open_scaled(page, folder):
+    from verify_sensor import fixture as sensor_fixture
+    scale = folder / "scaled.dng"
+    sensor_fixture(scale, "rgb", scaled=True)
+    open_photo(page, scale)
+    return scale
+
+
+def check_recovery(page, cli, files, folder, site):
+    control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.goto((site / "moondng.html").as_uri())
+    open_scaled(page, folder)
+    control("bestQuality").check()
+    ready()
     # Close while a large lossy main image is loading. A late worker
     # message must never overwrite the next image or enable stale exports.
     page.locator("#raw-viewport").drop({"files": files["1023"]})
@@ -1128,7 +1171,7 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(temperature).to_have_attribute("aria-valuenow", picked)
 
     page.set_viewport_size({"width": 390, "height": 844})
-    page.goto((folder / "moondng-example.html").as_uri())
+    page.goto((site / "moondng-example.html").as_uri())
     fit()
     page.locator("#samples .sample").click()
     inspect_photo(page)
@@ -1171,10 +1214,13 @@ def main():
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium",
                         help="full Chromium suite or a shorter photo, layer and export test on other engines")
     parser.add_argument("--browser", help="optional executable for the selected engine")
+    parser.add_argument("--jobs", type=int, default=1, help="parallel Chromium sections (default: 1)")
     args = parser.parse_args()
-    ids = ("2649", "4264")
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    ids = ("2649", "4264", "7317")
     if args.engine == "chromium":
-        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7317", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
+        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:
@@ -1185,25 +1231,40 @@ def main():
     executable = args.browser
     if full:
         executable = executable or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
-    with sync_playwright() as p, tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as directory:
+        site = Path(directory)
         build = [sys.executable, ROOT / "studio/build.py"]
-        subprocess.run([*build, Path(folder) / "moondng.html", "--no-samples"], check=True)
+        subprocess.run([*build, site / "moondng.html", "--no-samples"], check=True)
         if full:
-            subprocess.run([*build, Path(folder) / "moondng-example.html"], check=True)
+            subprocess.run([*build, site / "moondng-example.html"], check=True)
         flags = ["--disable-gpu", "--disable-gpu-compositing", "--disable-gpu-rasterization",
                  "--disable-webgl", "--disable-vulkan", "--ozone-platform=headless"] if full else []
-        browser = getattr(p, args.engine).launch(executable_path=executable, args=flags)
-        context = browser.new_context(viewport={"width": 1366, "height": 836}, locale="zh-CN", offline=True, has_touch=True)
-        page = context.new_page()
-        errors, remote = [], []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("request", lambda r: remote.append(r.url) if r.url.startswith(("http:", "https:")) else None)
-        exercise(page, args.cli.resolve(), files, Path(folder), full=full)
-        browser.close()
-        if errors or remote:
-            raise ValueError(f"page errors {errors}, network requests {remote}")
+
+        def run_section(section):
+            # The HTML is read-only. Each thread owns its Playwright driver,
+            # browser and working directory for fixtures and native exports.
+            with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+                browser = getattr(p, args.engine).launch(executable_path=executable, args=flags)
+                try:
+                    context = browser.new_context(viewport={"width": 1366, "height": 836},
+                                                  locale="zh-CN", offline=True, has_touch=True)
+                    page = context.new_page()
+                    errors, remote = [], []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.on("request", lambda r: remote.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+                    section(page, args.cli.resolve(), files, Path(folder), site)
+                finally:
+                    browser.close()
+                if errors or remote:
+                    raise ValueError(f"{section.__name__}: page errors {errors}, network requests {remote}")
+                print(f"{args.engine} {section.__name__} passed", flush=True)
+                return browser.version
+
+        sections = (check_edits, check_profiles, check_sensors, check_recovery) if full else (check_other_engines,)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            versions = list(pool.map(run_section, sections))
         scope = "open, edit, probe, export and recovery" if full else "open, edit, layer export and recovery"
-        print(f"{args.engine} {browser.version}: offline {scope} passed")
+        print(f"{args.engine} {versions[0]}: offline {scope} passed")
 
 
 if __name__ == "__main__":
