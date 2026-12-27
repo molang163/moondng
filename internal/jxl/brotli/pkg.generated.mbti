@@ -15,9 +15,7 @@ pub fn dictionary_data() -> Bytes
 // Errors
 
 // Types and methods
-pub struct DecompressorWriter {
-  // private fields
-}
+type DecompressorWriter
 pub fn DecompressorWriter::close(Self) -> Unit raise @bitstream.JxlError
 pub fn DecompressorWriter::flush(Self) -> Unit raise @bitstream.JxlError
 pub fn DecompressorWriter::get_ref(Self) -> Bytes

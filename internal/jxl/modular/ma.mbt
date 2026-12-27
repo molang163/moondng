@@ -5,11 +5,11 @@
 /// decoded in the given context. The configuration consists of two
 /// components: the MA tree itself, and the distribution information of an
 /// entropy decoder. These components are read from the bitstream.
-pub struct MaConfig {
-  priv num_tree_nodes : Int32
-  priv tree_depth : Int32
-  priv tree : MaTreeNode
-  priv decoder : @coding.Decoder
+struct MaConfig {
+  num_tree_nodes : Int32
+  tree_depth : Int32
+  tree : MaTreeNode
+  decoder : @coding.Decoder
 }
 
 ///|
@@ -202,10 +202,10 @@ fn is_infinite_tree_dist(decoder : @coding.Decoder) -> Bool {
 
 ///|
 /// A "flat" meta-adaptive tree, constructed with `MaConfig::make_flat_tree`.
-pub struct FlatMaTree {
-  priv nodes : Array[FlatMaTreeNode]
-  priv need_self_correcting : Bool
-  priv max_prev_channel_depth : Int32
+struct FlatMaTree {
+  nodes : Array[FlatMaTreeNode]
+  need_self_correcting : Bool
+  max_prev_channel_depth : Int32
 }
 
 ///|

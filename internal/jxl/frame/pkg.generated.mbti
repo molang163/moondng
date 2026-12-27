@@ -84,9 +84,7 @@ pub(all) struct EpfSigma {
 pub fn EpfSigma::default() -> Self
 pub fn EpfSigma::parse(@bitstream.Bitstream, Encoding) -> Self raise @bitstream.JxlError
 
-pub struct Frame {
-  // private fields
-}
+type Frame
 pub fn Frame::adjust_region(Self, (Int32, Int32, Int32, Int32)) -> (Int32, Int32, Int32, Int32)
 pub fn Frame::alloc_tracker(Self) -> @grid.AllocTracker?
 pub fn Frame::current_loading_group(Self) -> TocGroup?
@@ -361,9 +359,7 @@ pub(all) struct Splines {
 pub fn Splines::estimate_area(Self, (Float, Float)?) -> UInt64
 pub fn Splines::parse(@bitstream.Bitstream, FrameHeader) -> Self raise @bitstream.JxlError
 
-pub struct Toc {
-  // private fields
-}
+type Toc
 pub fn Toc::bookmark(Self) -> Int32
 pub fn Toc::group_index_bitstream_order(Self, TocGroupKind) -> Int32
 pub fn Toc::is_single_entry(Self) -> Bool

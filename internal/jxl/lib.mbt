@@ -30,9 +30,9 @@
 
 ///|
 /// JPEG XL image decoder builder.
-pub struct JxlImageBuilder {
-  priv mut tracker : @grid.AllocTracker?
-  priv mut force_wide_buffers : Bool
+struct JxlImageBuilder {
+  mut tracker : @grid.AllocTracker?
+  mut force_wide_buffers : Bool
 }
 
 ///|
@@ -130,12 +130,12 @@ pub fn JxlImageBuilder::read(
 ///   }
 /// }
 /// ```
-pub struct UninitializedJxlImage {
-  priv tracker : @grid.AllocTracker?
-  priv reader : @container.ContainerParser
-  priv buffer : Buffer
-  priv aux_boxes : AuxBoxList
-  priv force_wide_buffers : Bool
+struct UninitializedJxlImage {
+  tracker : @grid.AllocTracker?
+  reader : @container.ContainerParser
+  buffer : Buffer
+  aux_boxes : AuxBoxList
+  force_wide_buffers : Bool
 }
 
 ///|
@@ -257,12 +257,12 @@ fn default_cms() -> &@color.ColorManagementSystem {
 
 ///|
 /// JPEG XL image.
-pub struct JxlImage {
-  priv reader : @container.ContainerParser
-  priv image_header : @image.ImageHeader
-  priv ctx : @render.RenderContext
-  priv mut render_spot_color : Bool
-  priv inner : JxlImageInner
+struct JxlImage {
+  reader : @container.ContainerParser
+  image_header : @image.ImageHeader
+  ctx : @render.RenderContext
+  mut render_spot_color : Bool
+  inner : JxlImageInner
 }
 
 // # Constructors and data-feeding methods
@@ -907,17 +907,17 @@ pub(all) enum RenderResult {
 
 ///|
 /// The result of rendering a keyframe.
-pub struct Render {
-  priv keyframe_index : Int32
-  priv name : String
-  priv duration : UInt32
-  priv orientation : Int32
-  priv image : @render.ImageWithRegion
-  priv extra_channels : Array[ExtraChannel]
-  priv target_frame_region : @render.Region
-  priv color_bit_depth : @image.BitDepth
-  priv is_cmyk : Bool
-  priv render_spot_color : Bool
+struct Render {
+  keyframe_index : Int32
+  name : String
+  duration : UInt32
+  orientation : Int32
+  image : @render.ImageWithRegion
+  extra_channels : Array[ExtraChannel]
+  target_frame_region : @render.Region
+  color_bit_depth : @image.BitDepth
+  is_cmyk : Bool
+  render_spot_color : Bool
 }
 
 ///|
@@ -1039,10 +1039,10 @@ pub fn Render::extra_channels(
 
 ///|
 /// Extra channel of the image.
-pub struct ExtraChannel {
-  priv ty : @image.ExtraChannelType
-  priv name : String
-  priv bit_depth : @image.BitDepth
+struct ExtraChannel {
+  ty : @image.ExtraChannelType
+  name : String
+  bit_depth : @image.BitDepth
 }
 
 ///|

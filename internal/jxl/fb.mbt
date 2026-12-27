@@ -2,11 +2,11 @@
 
 ///|
 /// Frame buffer representing a decoded image.
-pub struct FrameBuffer {
-  priv width : Int32
-  priv height : Int32
-  priv channels : Int32
-  priv buf : FixedArray[Float]
+struct FrameBuffer {
+  width : Int32
+  height : Int32
+  channels : Int32
+  buf : FixedArray[Float]
 }
 
 ///|
@@ -165,17 +165,17 @@ pub fn FrameBuffer::buf_grouped(
 
 ///|
 /// Image stream that writes to a caller's buffer.
-pub struct ImageStream {
-  priv orientation : Int32
-  priv width : Int32
-  priv height : Int32
-  priv grids : Array[@render.ImageBuffer]
-  priv start_offset_xy : Array[(Int32, Int32)]
-  priv bit_depth : Array[@image.BitDepth]
-  priv spot_colors : Array[ImageStreamSpotColor]
-  priv mut y : Int32
-  priv mut x : Int32
-  priv mut c : Int32
+struct ImageStream {
+  orientation : Int32
+  width : Int32
+  height : Int32
+  grids : Array[@render.ImageBuffer]
+  start_offset_xy : Array[(Int32, Int32)]
+  bit_depth : Array[@image.BitDepth]
+  spot_colors : Array[ImageStreamSpotColor]
+  mut y : Int32
+  mut x : Int32
+  mut c : Int32
 }
 
 ///|

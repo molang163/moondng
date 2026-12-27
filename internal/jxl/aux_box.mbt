@@ -10,9 +10,9 @@ priv enum DataKind {
 }
 
 ///|
-pub struct AuxBoxReader {
-  priv mut data : DataKind
-  priv mut done : Bool
+struct AuxBoxReader {
+  mut data : DataKind
+  mut done : Bool
 }
 
 ///|
@@ -163,12 +163,12 @@ pub fn[T, U] AuxBoxData::map(
 ///|
 /// Auxiliary box list of a JPEG XL container, which may contain Exif and/or
 /// XMP metadata.
-pub struct AuxBoxList {
-  priv boxes : Array[(@container.ContainerBoxType, AuxBoxReader)]
-  priv jbrd : Jbrd
-  priv mut current_box_ty : @container.ContainerBoxType?
-  priv mut current_box : AuxBoxReader
-  priv mut last_box : Bool
+struct AuxBoxList {
+  boxes : Array[(@container.ContainerBoxType, AuxBoxReader)]
+  jbrd : Jbrd
+  mut current_box_ty : @container.ContainerBoxType?
+  mut current_box : AuxBoxReader
+  mut last_box : Bool
 }
 
 ///|

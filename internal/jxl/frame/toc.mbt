@@ -3,13 +3,13 @@
 ///
 /// Frame data are organized in groups. TOC specified the size and order of each group, and it is
 /// decoded after the frame header.
-pub struct Toc {
-  priv num_lf_groups : Int32
-  priv num_groups : Int32
-  priv groups : Array[TocGroup]
-  priv bitstream_to_original : Array[Int32]
-  priv original_to_bitstream : Array[Int32]
-  priv total_size : Int32
+struct Toc {
+  num_lf_groups : Int32
+  num_groups : Int32
+  groups : Array[TocGroup]
+  bitstream_to_original : Array[Int32]
+  original_to_bitstream : Array[Int32]
+  total_size : Int32
 }
 
 ///|

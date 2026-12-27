@@ -6,10 +6,10 @@
 /// Input is buffered and decoded on demand: `flush` / `get_ref` decode the
 /// input seen so far (a truncated stream yields the output decoded so far),
 /// `close` additionally requires the stream to be complete.
-pub struct DecompressorWriter {
-  priv input : Array[Byte]
-  priv mut decoded_len : Int32
-  priv mut output : Bytes
+struct DecompressorWriter {
+  input : Array[Byte]
+  mut decoded_len : Int32
+  mut output : Bytes
 }
 
 ///|

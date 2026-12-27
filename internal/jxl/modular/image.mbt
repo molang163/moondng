@@ -3,9 +3,9 @@
 ///
 /// Upstream is `Single(grid)` or `Merged { leader, members }`; here `members`
 /// is empty for `Single`.
-pub struct TransformedGrid {
-  priv mut grid : @grid.SubGrid[Int32]
-  priv members : Array[TransformedGrid]
+struct TransformedGrid {
+  mut grid : @grid.SubGrid[Int32]
+  members : Array[TransformedGrid]
 }
 
 ///|
@@ -47,14 +47,14 @@ fn TransformedGrid::unmerge(
 }
 
 ///|
-pub struct ModularImageDestination {
-  priv header : ModularHeader
-  priv ma_ctx : MaConfig
-  priv group_dim : Int32
-  priv bit_depth : Int32
-  priv channels : ModularChannels
-  priv meta_channels : Array[@grid.Grid[Int32]]
-  priv image_channels : Array[@grid.Grid[Int32]]
+struct ModularImageDestination {
+  header : ModularHeader
+  ma_ctx : MaConfig
+  group_dim : Int32
+  bit_depth : Int32
+  channels : ModularChannels
+  meta_channels : Array[@grid.Grid[Int32]]
+  image_channels : Array[@grid.Grid[Int32]]
 }
 
 ///|
@@ -351,15 +351,15 @@ pub(all) struct TransformedGlobalModular {
 }
 
 ///|
-pub struct TransformedModularSubimage {
-  priv header : ModularHeader
-  priv ma_ctx : MaConfig
-  priv bit_depth : Int32
-  priv nb_meta_channels : Int32
-  priv channel_info : Array[ModularChannelInfo]
-  priv channel_indices : Array[Int32]
-  priv grid : Array[TransformedGrid]
-  priv mut partial : Bool
+struct TransformedModularSubimage {
+  header : ModularHeader
+  ma_ctx : MaConfig
+  bit_depth : Int32
+  nb_meta_channels : Int32
+  channel_info : Array[ModularChannelInfo]
+  channel_indices : Array[Int32]
+  grid : Array[TransformedGrid]
+  mut partial : Bool
 }
 
 ///|
@@ -570,13 +570,13 @@ pub fn TransformedModularSubimage::decode(
 }
 
 ///|
-pub struct RecursiveModularImage {
-  priv header : ModularHeader
-  priv ma_ctx : MaConfig
-  priv bit_depth : Int32
-  priv channels : ModularChannels
-  priv meta_channels : Array[@grid.Grid[Int32]]
-  priv image_channels : Array[TransformedGrid]
+struct RecursiveModularImage {
+  header : ModularHeader
+  ma_ctx : MaConfig
+  bit_depth : Int32
+  channels : ModularChannels
+  meta_channels : Array[@grid.Grid[Int32]]
+  image_channels : Array[TransformedGrid]
 }
 
 ///|

@@ -5,9 +5,9 @@
 
 ///|
 /// Parameters for decoding `HfPass`.
-pub struct HfPassParams {
-  priv hf_block_ctx : HfBlockContext
-  priv num_hf_presets : Int32
+struct HfPassParams {
+  hf_block_ctx : HfBlockContext
+  num_hf_presets : Int32
 }
 
 ///|
@@ -23,9 +23,9 @@ pub fn HfPassParams::new(
 ///
 /// Includes distribution for the entropy decoder and the order of HF coefficients. This struct is
 /// passed as a parameter when [decoding HF coefficients][write_hf_coeff].
-pub struct HfPass {
-  priv permutation : FixedArray[FixedArray[FixedArray[Int32]]]
-  priv hf_dist : @coding.Decoder
+struct HfPass {
+  permutation : FixedArray[FixedArray[FixedArray[Int32]]]
+  hf_dist : @coding.Decoder
 }
 
 ///|

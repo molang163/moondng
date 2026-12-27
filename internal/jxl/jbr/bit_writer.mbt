@@ -3,10 +3,10 @@
 ///|
 /// MSB-first bit writer for JPEG entropy-coded segments, with 0xFF byte
 /// stuffing.
-pub struct BitWriter {
-  priv output : Array[Byte]
-  priv mut buf : UInt64
-  priv mut valid_buf_bits : Int32
+struct BitWriter {
+  output : Array[Byte]
+  mut buf : UInt64
+  mut valid_buf_bits : Int32
 }
 
 ///|

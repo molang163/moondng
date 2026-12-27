@@ -17,15 +17,15 @@
 /// JPEG XL frame.
 ///
 /// A frame represents a single unit of image that can be displayed or referenced by other frames.
-pub struct Frame {
-  priv tracker : @grid.AllocTracker?
-  priv image_header : @image.ImageHeader
-  priv header : FrameHeader
-  priv toc : Toc
-  priv data : Array[GroupData]
-  priv all_group_offsets : AllGroupOffsets
-  priv mut reading_data_index : Int32
-  priv pass_shifts : @sorted_map.SortedMap[Int32, (Int32, Int32)]
+struct Frame {
+  tracker : @grid.AllocTracker?
+  image_header : @image.ImageHeader
+  header : FrameHeader
+  toc : Toc
+  data : Array[GroupData]
+  all_group_offsets : AllGroupOffsets
+  mut reading_data_index : Int32
+  pass_shifts : @sorted_map.SortedMap[Int32, (Int32, Int32)]
 }
 
 ///|
