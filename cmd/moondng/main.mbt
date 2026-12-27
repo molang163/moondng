@@ -16,7 +16,11 @@ let help =
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
-  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm [options]
+  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm|OUTPUT.jpg [options]
+  #|  --quality N     JPEG quality, 1 to 100 (default 92)
+  #|  --ultra-hdr     Include a gain map in an sRGB JPEG (.jpg or .jpeg)
+  #|  --headroom N    HDR peak as a multiple of SDR white, 1.01 to 32 (default 4)
+  #|  --gain-map-scale N   Divide both dimensions by 1, 2, 4 (default) or 8
   #|
   #|  --image INDEX   Develop an enhanced image or reduced RAW instead of the main sensor
   #|  --mask INDEX    Use a transparency or semantic mask as alpha
@@ -198,9 +202,14 @@ async fn develop(
   let suffix = output.to_lower()
   let png = suffix.has_suffix(".png")
   let pfm = suffix.has_suffix(".pfm")
-  guard png || pfm || suffix.has_suffix(".ppm") else {
-    raise Usage("output filename must end in .ppm, .png or .pfm")
+  let jpeg = suffix.has_suffix(".jpg") || suffix.has_suffix(".jpeg")
+  guard png || pfm || jpeg || suffix.has_suffix(".ppm") else {
+    raise Usage("output filename must end in .ppm, .png, .pfm, .jpg or .jpeg")
   }
+  let mut ultra = false
+  let mut quality = 92
+  let mut headroom : Double? = None
+  let mut scale : Int32? = None
   let mut exposure = 0.0
   let mut brightness = 0.0
   let mut saturation = 1.0
@@ -227,12 +236,44 @@ async fn develop(
   for args = options {
     match args {
       [] => break
+      ["--ultra-hdr", .. rest] => {
+        ultra = true
+        continue rest
+      }
       ["--best-quality", .. rest] => {
         best_quality = true
         continue rest
       }
       [option, value, .. rest] => {
         match option {
+          "--quality" => {
+            guard jpeg else { raise Usage("--quality requires JPEG output") }
+            quality = @string.parse_int(value) catch {
+              _ => raise Usage("expected an integer after --quality")
+            }
+            guard quality >= 1 && quality <= 100 else {
+              raise Usage("JPEG quality must be between 1 and 100")
+            }
+          }
+          "--headroom" => {
+            let n = @string.parse_double(value) catch {
+              _ => raise Usage("expected a number after --headroom")
+            }
+            guard n >= 1.01 && n <= 32.0 else {
+              raise Usage("headroom must be between 1.01 and 32")
+            }
+            headroom = Some(n)
+          }
+          "--gain-map-scale" =>
+            scale = Some(
+              match value {
+                "1" => 1
+                "2" => 2
+                "4" => 4
+                "8" => 8
+                _ => raise Usage("gain map scale must be 1, 2, 4 or 8")
+              },
+            )
           "--exposure"
           | "--brightness"
           | "--saturation"
@@ -345,6 +386,16 @@ async fn develop(
       [option] => raise Usage("missing value for '\{option}'")
     }
   }
+  guard !ultra || jpeg else { raise Usage("--ultra-hdr requires JPEG output") }
+  guard ultra || (headroom is None && scale is None) else {
+    raise Usage("--headroom and --gain-map-scale require --ultra-hdr")
+  }
+  guard !jpeg || (stage == SRGB && bits == 8 && tone != Linear) else {
+    raise Usage("JPEG requires 8-bit sRGB with natural or clip tone")
+  }
+  guard !ultra || (mask_index is None && icc == Off) else {
+    raise Usage("Ultra HDR requires DNG color without a mask")
+  }
   guard !pfm || tone == Linear else { raise Usage("PFM requires linear tone") }
   guard icc == Off || selected is None else {
     raise Usage("choose either --icc or --camera-profile")
@@ -370,8 +421,14 @@ async fn develop(
     read_photo(path)
   }
   let raw = if selected is Some(name) { select_profile(raw, name) } else { raw }
-  if pfm {
-    let image = raw.develop_float(
+  let linear = if pfm || ultra {
+    let source = if ultra && selected is None {
+      @hdr.hdr_profile(raw)
+    } else {
+      raw
+    }
+    let profile = source.meta.camera_profiles[source.meta.selected_profile]
+    let scene = source.develop_float(
       sample~,
       best_quality~,
       exposure~,
@@ -386,12 +443,17 @@ async fn develop(
       highlights~,
       stage~,
       algorithm~,
-      look=look.unwrap_or(false),
+      look=look.unwrap_or(ultra && profile.hdr),
       icc~,
       orientation?,
     )
-    save(output, image.pfm())
-    return
+    if pfm {
+      save(output, scene.pfm())
+      return
+    }
+    Some(scene)
+  } else {
+    None
   }
   let mask = if mask_index is Some(i) {
     Some(read_layer(path, Some(i)))
@@ -421,7 +483,14 @@ async fn develop(
     tone~,
     bits~,
   )
-  save(output, if png { image.png() } else { image.ppm() })
+  let data = if jpeg {
+    @hdr.jpeg(image, linear?, quality~, headroom?, scale?)
+  } else if png {
+    image.png()
+  } else {
+    image.ppm()
+  }
+  save(output, data)
 }
 
 ///|
@@ -524,7 +593,7 @@ async fn run(args : ArrayView[String]) -> Unit {
 ///|
 async fn main {
   run(@env.args()[1:]) catch {
-    Usage(message) => {
+    Usage(message) | @hdr.InvalidOption(message) => {
       @stdio.stderr.text.write("moondng: \{message}\n")
       @env.exit(2)
     }
