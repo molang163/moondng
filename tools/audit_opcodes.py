@@ -54,10 +54,14 @@ def cases():
     expected = ramp[4:15, 4:16].copy()
     expected[..., 2] = 65535 - expected[..., 2]
     yield "three-trims", ramp, lists, {"on": expected}, tags
-    pitch = pack(">8I", 1, 3, 17, 19, 1, 2, 100001, 1)
+    pitch = pack(">8I", 1, 3, 17, 19, 1, 2, 0xffffffff, 1)
     expected = rgb.copy()
     expected[1, 3:, 1:] = 45000
     yield "long-pitch", rgb, {51009: [table(pitch, [45000])]}, {"on": expected}, ()
+
+    # SDK intersects a nonempty plane span with the available channels.
+    extra_planes = pack(">8I", 1, 3, 17, 19, 1, 3, 3, 4)
+    yield "extra-planes", rgb, {51009: [table(extra_planes, [45000])]}, {"on": mapped}, ()
 
     # pp. 111–112. The same-phase neighborhood is uniform, so the answer
     # does not depend on the bad-pixel interpolation kernel.
@@ -106,13 +110,17 @@ def cases():
         selected[:] = np.floor(np.clip(selected*a if kind >= 12 else selected+a, 0, 65535) + .5)
     yield "axis-order", rgb, {51008: ops}, {"on": expected}, ()
     for tag, kind, count in ((51009, 10, 6), (51022, 11, 4)):
-        for dtype, amount in (("u2", 1024), ("f4", .125)):
+        for dtype, amount in (("u1", 1024), ("u2", 1024), ("u4", .125), ("f4", .125)):
             # SDK 1.7.1 adds in 16-bit codes on integer stages, in units of
             # linear white on floating-point stages. Compare both paths.
-            image = rgb if dtype == "u2" else (rgb/65535).astype(dtype)
-            unit = 1 if dtype == "u2" else 65535
-            expected = image.astype(float) * unit
-            expected[roi] += amount * unit
+            if dtype == "f4":
+                image = (rgb / 65535).astype(dtype)
+                expected = image.astype(float) * 65535
+            else:
+                white = np.iinfo(dtype).max
+                image = np.rint(rgb / 65535 * white).astype(dtype)
+                expected = image.astype(float) / white * 65535
+            expected[roi] += amount if dtype in ("u1", "u2") else amount * 65535
             op = vector(kind, area, [amount] * count)
             yield f"delta-{tag}-{dtype}", image, {tag: [op]}, {"on": expected}, ()
 
