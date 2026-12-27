@@ -65,6 +65,24 @@ test "edits survive JSON text" {
 }
 
 ///|
+test "a narrow crop keeps its pixel dimensions when reopened" {
+  let crop = Geometry::whole().with_frame(
+    { x: 0.0, y: 0.0, width: 48.0, height: 4000.0, },
+    6016,
+    4000,
+  )
+  for geometry in [crop, crop.rotate(1)] {
+    let edits = { ..Edits::new(), geometry, }
+    let restored = Edits::parse(@json.parse(edits.to_json().stringify()))
+    assert_eq(
+      restored.geometry.output_size(6016, 4000),
+      geometry.output_size(6016, 4000),
+    )
+    assert_eq(restored.geometry, geometry)
+  }
+}
+
+///|
 test "damaged or foreign presets fall back to no change" {
   for text in ["null", "[]", "{}", "{\"exposure\": \"a\", \"mixer\": 3}"] {
     assert_eq(Edits::parse(@json.parse(text)), Edits::new())

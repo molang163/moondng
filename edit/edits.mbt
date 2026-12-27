@@ -400,14 +400,25 @@ fn Local::to_json(self : Local) -> Json {
 
 ///|
 fn Geometry::parse(json : Json) -> Geometry {
+  // A valid crop can be narrower than 1% of a large photo. Only use the
+  // old minimum for invalid extents. output_size handles pixel rounding.
+  fn extent(key : String) -> Double {
+    let size = number(json, key, 0.0, 1.0, fallback=1.0)
+    if size > 0.0 {
+      size
+    } else {
+      0.01
+    }
+  }
+
   {
     mirror: flag(json, "mirror", false),
     quarter_turns: number(json, "quarter_turns", 0.0, 3.0).to_int(),
     angle: number(json, "angle", -45.0, 45.0),
     center_x: number(json, "center_x", 0.0, 1.0, fallback=0.5),
     center_y: number(json, "center_y", 0.0, 1.0, fallback=0.5),
-    width: number(json, "width", 0.01, 1.0, fallback=1.0),
-    height: number(json, "height", 0.01, 1.0, fallback=1.0),
+    width: extent("width"),
+    height: extent("height"),
   }
 }
 
