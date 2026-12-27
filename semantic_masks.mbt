@@ -230,7 +230,7 @@ fn semantic_masks(
   // Bound total retained mask samples, including multiple named instances.
   let mut remaining = 100_000_000
   for i, dir in dirs {
-    if dir.scalar(254, default=0) != 65540 {
+    if dir.subfile_type() != 65540 {
       continue
     }
     let name = dir.text(52526)

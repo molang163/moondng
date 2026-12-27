@@ -202,6 +202,48 @@ fn Ifd::first_component(
 }
 
 ///|
+// Check uncompressed strips without decoding pixels. Each row ends on
+// a byte boundary and the final strip of each plane can have fewer rows.
+fn Ifd::check_auxiliary_strips(
+  self : Ifd,
+  image : AuxiliaryInfo,
+) -> Unit raise DngError {
+  let (w, h, bits, samples) = (
+    image.width,
+    image.height,
+    image.bits,
+    image.samples_per_pixel,
+  )
+  guard w > 0 &&
+    h > 0 &&
+    w <= 100_000 &&
+    h <= 100_000 &&
+    bits > 0 &&
+    bits <= 32 &&
+    samples > 0 &&
+    samples <= 16 else {
+    return
+  }
+  let rows = self.numbers(278, 1, [3, 4], default=[h.to_double()])[0]
+    .min(h.to_double())
+    .to_int()
+  guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
+  let planes = if self.scalar(284, default=1) == 2 { samples } else { 1 }
+  let row = (w * bits * (samples / planes) + 7) / 8
+  let strips = 1 + (h - 1) / rows
+  let counts = self.addresses(279, 1_000_000)
+  guard counts.length() == planes * strips else {
+    raise Invalid("wrong strip count")
+  }
+  for i, count in counts {
+    let height = rows.min(h - i % strips * rows)
+    guard count >= row.to_uint64() * height.to_uint64() else {
+      raise Invalid("short uncompressed strip \{i}")
+    }
+  }
+}
+
+///|
 fn auxiliary_info(
   dirs : Array[Ifd],
   orientation : Int32,
@@ -210,15 +252,68 @@ fn auxiliary_info(
   let items = []
   let issues = versions.map(v => v.issues).unwrap_or([])
   for dir in dirs {
-    let code = dir.scalar(254, default=0)
+    let code = dir.subfile_type()
+    if code < 0 {
+      issues.push({
+        field: "NewSubfileType",
+        message: "invalid role at offset \{dir.position}, ignoring image",
+      })
+      continue
+    }
     guard image_role(code) is Some(role) else { continue }
-    let width = dir.scalar(256, default=0)
-    let height = dir.scalar(257, default=0)
-    let photo = dir.scalar(262, default=0)
-    let compression = dir.scalar(259, default=1)
+    let label = "image \{items.length()}"
+    if dir.auxiliary_issue is Some(message) {
+      issues.push({ field: label, message, })
+    }
+    // Keep the directory index, but make malformed images unselectable.
+    let (width, height, photo, compression, samples, bits, format) = annotation(
+      issues,
+      label,
+      (0, 0, 0, 0, 0, 0, 0),
+      () => {
+        for (offset, count) in [(273, 279), (324, 325)] {
+          if dir.entries.contains(offset) || dir.entries.contains(count) {
+            for tag in [256, 257, 258, 262, offset, count] {
+              guard dir.entries.contains(tag) else {
+                raise Invalid("missing tag \{tag}")
+              }
+            }
+          }
+        }
+        (
+          dir.scalar(256, default=0),
+          dir.scalar(257, default=0),
+          dir.scalar(262, default=0),
+          dir.scalar(259, default=1),
+          dir.scalar(277, default=1),
+          dir.first_component(258, 0),
+          dir.first_component(339, 1),
+        )
+      },
+    )
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
     )
+    // A secondary IFD can override the main orientation. Leave invalid
+    // overrides unselectable, without affecting the main image.
+    let rotation = annotation(issues, "Orientation", 0, () => {
+      let value = dir.scalar(274, default=orientation)
+      guard value >= 1 && value <= 9 else {
+        raise Invalid("invalid Orientation in \{label}")
+      }
+      if value == 9 {
+        // IFD 0 is already checked as the source of the main orientation.
+        if versions is Some(check) && dir.position != check.root_position {
+          issues.push({
+            field: "Orientation",
+            message: "unknown value 9 in \{label}, assuming 1",
+          })
+        }
+        1
+      } else {
+        value
+      }
+    })
     let image = AuxiliaryInfo::{
       index: items.length(),
       role,
@@ -226,17 +321,19 @@ fn auxiliary_info(
       ifd_offset: dir.position,
       width,
       height,
-      samples_per_pixel: dir.scalar(277, default=1),
-      bits: dir.first_component(258, 0),
-      sample_format: dir.first_component(339, 1),
+      samples_per_pixel: samples,
+      bits,
+      sample_format: format,
       compression,
       jxl_distance,
       jxl_effort,
       jxl_decode_speed,
       photometric: photo,
-      orientation: dir.display_orientation(orientation),
+      orientation: rotation,
       preview: if role is (Preview | Alternative) {
-        Some(dir.preview_info(photo, issues))
+        annotation(issues, label, None, () => {
+          Some(dir.preview_info(photo, issues))
+        })
       } else {
         None
       },
@@ -266,13 +363,20 @@ fn auxiliary_info(
         ""
       },
       mask_sub_area: if role == Semantic {
-        dir.mask_area(width, height)
+        annotation(issues, "MaskSubArea", [], () => dir.mask_area(width, height))
       } else {
         []
       },
     }
+    if compression == 1 &&
+      photo != 6 &&
+      dir.auxiliary_issue is None &&
+      dir.entries.contains(273) &&
+      dir.entries.contains(279) {
+      annotation(issues, label, (), () => dir.check_auxiliary_strips(image))
+    }
     if versions is Some(check) {
-      check.image(dir, image)
+      check.image(image)
     }
     items.push(image)
   }
