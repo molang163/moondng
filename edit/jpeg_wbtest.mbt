@@ -265,15 +265,43 @@ test "written pictures decode to what was encoded" {
 
 ///|
 test "a strip does not depend on the pixels around it" {
-  let whole = sample_picture(40, 48)
-  let writer = JpegWriter::new(40, 48, quality=90, subsampled=true, strip=16)
+  // Offset in both axes, with an incomplete last row and column of MCUs.
+  let whole = sample_picture(51, 43)
+  let stride = 37 * 3
   let part : Raster = {
-    width: 40,
-    height: 16,
+    width: 37,
+    height: 11,
     margin: 0,
-    data: FixedArray::makei(40 * 16 * 3, i => whole.data[16 * 40 * 3 + i]),
+    data: FixedArray::makei(stride * 11, i => {
+      whole.data[whole.index(5, 21 + i / stride) + i % stride]
+    }),
   }
-  assert_eq(writer.encode(whole, 1, y=16), writer.encode(part, 1))
+  for subsampled in [false, true] {
+    let writer = JpegWriter::new(37, 27, quality=90, subsampled~, strip=16)
+    assert_eq(writer.encode(whole, 1, x=5, y=21), writer.encode(part, 1))
+  }
+}
+
+///|
+test "a long AC code cannot discard pending bits or escape a marker" {
+  let bits = BitSink::new(64)
+  let separate = BitSink::new(64)
+  // Seven pending bits, sixteen prefix bits and ten amplitude bits exceed
+  // one word. Include positive and negative values, and a stuffed byte.
+  let code = ac_luma_codes[0xfa]
+  assert_eq(code & 31, 16)
+  for value in [1023, -1023] {
+    for out in [bits, separate] {
+      out.put(0x7f, 7)
+    }
+    bits.coefficient(code, value, 10)
+    separate.put(code >> 5, 16)
+    separate.put(if value > 0 { 1023 } else { 0 }, 10)
+  }
+  let body = separate.finish()
+  let strip = bits.finish(marker=0xd9)
+  assert_eq(strip[:body.length()].to_owned(), body)
+  assert_eq(strip[body.length():].to_owned(), b"\xff\xd9")
 }
 
 ///|
@@ -293,7 +321,7 @@ test "the Exif block points to its values" {
     focal_length: 35.0,
     focal_length_35mm: 0,
   }
-  let data = caption.exif(6000, 4000)
+  let mut data = caption.exif(6000, 4000)
   fn word(at : Int32) -> Int32 {
     data[at].to_int() | (data[at + 1].to_int() << 8)
   }
@@ -320,6 +348,10 @@ test "the Exif block points to its values" {
     @utf8.decode_lossy(data[at:at + entry.1 - 1])
   }
 
+  fn scalar(entry : (Int32, Int32, Int32)) -> (Int32, Int32, Int32) {
+    (entry.0, entry.1, long(entry.2))
+  }
+
   assert_eq(data[:8], b"II*\x00\x08\x00\x00\x00"[:])
   let main = entries(8)
   assert_eq(text(main[0x0110]), "M11")
@@ -331,6 +363,31 @@ test "the Exif block points to its values" {
   assert_eq((long(stop), long(stop + 4)), (18, 10))
   assert_eq(long(shot[0xa002].2), 6000)
   assert_false(shot.contains(0xa433))
+  assert_eq(scalar(shot[0x8827]), (3, 1, 200))
+  assert_false(shot.contains(0x8830))
+  assert_false(shot.contains(0x8833))
+  for iso in [65536, 102400, 204800] {
+    data = { ..caption, iso, }.exif(6000, 4000)
+    let high = entries(long(entries(8)[0x8769].2))
+    assert_eq(scalar(high[0x8827]), (3, 1, 65535))
+    assert_eq(scalar(high[0x8830]), (3, 1, 3))
+    assert_eq(scalar(high[0x8833]), (4, 1, iso))
+    assert_false(high.contains(0x8831))
+    assert_false(high.contains(0x8832))
+  }
+  for
+    (tag, kind, value) in [
+      (0x8831, 1, 102400U),
+      (0x8832, 2, 204800U),
+      (0x8833, 3, 65535U),
+      (0x8833, 3, 3000000000U),
+    ] {
+    data = caption.exif(6000, 4000, sensitivity=(tag, value))
+    let high = entries(long(entries(8)[0x8769].2))
+    assert_eq(scalar(high[0x8827]), (3, 1, 65535))
+    assert_eq(scalar(high[0x8830]), (3, 1, kind))
+    assert_eq(scalar(high[tag]), (4, 1, value.reinterpret_as_int()))
+  }
 }
 
 ///|
@@ -348,5 +405,12 @@ test "the restart interval fits its JPEG marker even on wide panoramas" {
       assert_eq(reader.word(reader.at + 4), interval)
       assert_true(writer.strip > 0 && writer.strip % 16 == 0)
     }
+  }
+}
+
+///|
+test "an exact strip boundary does not add an empty JPEG strip" {
+  for (height, count) in [(31, 2), (32, 2), (33, 3)] {
+    assert_eq(JpegWriter::new(16, height, strip=16).strips(), count)
   }
 }

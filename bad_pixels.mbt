@@ -11,6 +11,24 @@ priv struct BadPixels {
 }
 
 ///|
+// List 2 markers identify 16-bit linear codes. Quantize only the
+// comparison, never the neighbor values used to estimate a repair.
+fn BadPixels::defective(
+  self : BadPixels,
+  i : Int32,
+  value : Double,
+  normalized : Bool,
+) -> Bool {
+  match self.marker {
+    Some(marker) => {
+      let code = if normalized { (value * 65535.0).round() } else { value }
+      code == marker.to_double()
+    }
+    None => self.sites.contains(i)
+  }
+}
+
+///|
 // OpcodeList1 precedes LinearizationTable. Always read the untouched plane
 // so adjacent defects cannot inherit values repaired earlier in scan order.
 // Search matching Bayer sites, including the same of the two green phases.
@@ -41,6 +59,7 @@ fn BadPixels::repair(
   w : Int32,
   integer : Bool,
   read : (Int32) -> Double,
+  normalized~ : Bool = false,
   valid? : (Int32) -> Bool,
 ) -> Double raise DngError {
   for radius = 2; radius <= 8; radius = radius + 2 {
@@ -60,11 +79,8 @@ fn BadPixels::repair(
         }
         let i = row * w + col
         let v = read(i)
-        let usable = match self.marker {
-          Some(marker) => v != marker.to_double()
-          None => !self.sites.contains(i)
-        }
-        if usable && valid.map_or(true, defined => defined(i)) {
+        if !self.defective(i, v, normalized) &&
+          valid.map_or(true, defined => defined(i)) {
           sum += v
           count += 1
         }

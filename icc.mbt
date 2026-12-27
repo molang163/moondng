@@ -3,8 +3,17 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Embedded ICC device-to-PCS transform. An empty pre_matrix means identity.
-/// Otherwise it has channels rows and one column per camera color plane.
+/// Describes the embedded ICC transform from device values to the profile
+/// connection space (PCS). An empty pre_matrix means identity. Otherwise
+/// it has channels rows and one column per camera color plane.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let channels = meta.as_shot_icc.map(profile => profile.channels)
+///   assert_eq(channels, None)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct IccInfo {
   version : String
@@ -358,8 +367,21 @@ fn IccCurve::apply(self : IccCurve, value : Double) -> Double {
 }
 
 ///|
-/// Use the DNG color matrices by default or explicitly select one of
-/// the two independent embedded ICC device profiles in IFD 0.
+/// Use Off for the default DNG matrices or select the AsShot or Current
+/// ICC profile in IFD 0. ICC rendering requires the SRGB stage without
+/// a white balance override, DNG look or highlight recovery.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let mode : @moondng.IccMode = if raw.meta.current_icc is Some(_) {
+///     Current
+///   } else {
+///     Off
+///   }
+///   assert_eq(raw.develop(icc=mode).stage, @moondng.SRGB)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum IccMode {
   Off

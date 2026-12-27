@@ -7,6 +7,9 @@ test "linear, sRGB and shoulder use a single final quantization" {
   assert_eq(quantize(0.5, false, 65535), 48192)
   assert_true((srgb_transfer(0.003) - 0.03876).abs() < 1.0e-12)
   assert_true((srgb_transfer(0.5) - 0.7353569830524495).abs() < 1.0e-12)
+  // A half-strength green has linear sRGB luminance 0.3576.
+  let RGB(_, green, _) = natural(0.0, 0.5, 0.0)
+  assert_true((green - 0.6872667910447762).abs() < 1.0e-12)
   let RGB(r, g, b) = natural(2.0, 0.25, 0.1)
   assert_true((r - 1.0).abs() < 1.0e-12 && r > g && g > b && b > 0.0)
   assert_eq(natural(1.5, 1.5, 1.5).tuple(), (1.0, 1.0, 1.0))
@@ -369,5 +372,50 @@ test "an embedded tone curve is the display default and respects explicit opt-ou
       raw.develop(stage~, tone=Linear).pixels,
       raw.develop(stage~, tone=Linear, look=false).pixels,
     )
+  }
+}
+
+///|
+test "repeated and interleaved development preserves raw samples and pixels" {
+  let sensor = decode(container_fixture())
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  for i in 0..<raw.samples.length() {
+    raw.samples[i] = (1000 + i * 1737).to_uint16()
+  }
+  let samples = raw.to_le_bytes()
+  let original = raw.develop().pixels
+  assert_eq(raw.develop().pixels, original)
+  let edited = raw.develop(exposure=-1.0, algorithm=AHD).pixels
+  assert_true(edited != original)
+  assert_eq(raw.develop().pixels, original)
+  assert_eq(raw.develop(exposure=-1.0, algorithm=AHD).pixels, edited)
+  assert_eq(raw.to_le_bytes(), samples)
+}
+
+///|
+test "tone curve index preserves the original spline with uniform and clustered knots" {
+  for clustered in [false, true] {
+    let points = []
+    for i in 0..<=256 {
+      let x = i.to_double() / 256.0
+      points.push(if clustered { x * x * x * x } else { x })
+      points.push(x * (2.0 - x))
+    }
+    let raw = decode(
+      container_fixture(root_extra={ 50940: hue_sat_field(points) }),
+    )
+    let curve = raw.chosen().curve.unwrap()
+    assert_true(!curve.bins.is_empty())
+    let reference = { ..curve, bins: [], }
+    for i in 0..<=1024 {
+      let x = i.to_double() / 1024.0
+      assert_eq(curve.value(x), reference.value(x))
+    }
+    for i in 0..<256 {
+      let x = curve.x[i]
+      let mid = (x + curve.x[i + 1]) / 2.0
+      assert_eq(curve.value(x), reference.value(x))
+      assert_eq(curve.value(mid), reference.value(mid))
+    }
   }
 }

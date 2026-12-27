@@ -4,8 +4,13 @@
 ///|
 // TIFF Deflate is one complete RFC 1950 stream per strip/tile, without
 // a preset dictionary. Header inspection doesn't inflate the image.
-fn check_deflate(block : BytesView) -> Unit raise DngError {
-  guard block.length() >= 6 else { raise Invalid("truncated Deflate stream") }
+fn check_deflate(block : BytesView, size : Int32) -> Unit raise DngError {
+  // A DEFLATE match copies at most 258 bytes with at least one bit each
+  // for length and distance. Exclude the two-byte header and Adler-32.
+  // Check *every* block before the first one can allocate the whole raster.
+  guard block.length() - 6 >= (size + 1031) / 1032 else {
+    raise Invalid("truncated Deflate stream")
+  }
   let cmf = block[0].to_int()
   let flg = block[1].to_int()
   guard (cmf & 15) == 8 &&
@@ -19,26 +24,28 @@ fn check_deflate(block : BytesView) -> Unit raise DngError {
 ///|
 // A padded block can end beyond the RFC 1950 trailer. The streaming
 // reader locates and verifies that trailer without guessing how many
-// bytes to trim. One extra output byte distinguishes overflow from EOF.
+// bytes to trim. Grow only with verified progress, never with a claimed
+// strip size. The decoder can keep producing from previously accepted input.
 fn padded_deflate(block : BytesView, size : Int32) -> Bytes raise DngError {
   let decoder = @zlib.Decoder()
-  let output = FixedArray::make(size + 1, b'\x00')
+  let chunk = FixedArray::make(size.min(65536), b'\x00')
+  let output = @buffer.Buffer(capacity=chunk.length())
   let mut offset = 0
-  let mut written = 0
-  while offset < block.length() && !decoder.is_finished() {
-    let step = decoder.step(block[offset:], output.mut_view(start=written)) catch {
+  while !decoder.is_finished() {
+    let step = decoder.step(block[offset:], chunk.mut_view()) catch {
       e => raise Invalid("invalid Deflate stream: \{e}")
     }
-    guard step.consumed > 0 && written + step.produced <= size else {
+    guard step.produced <= size - output.length() &&
+      (step.consumed > 0 || step.produced > 0 || decoder.is_finished()) else {
       raise Invalid("invalid Deflate output length")
     }
     offset += step.consumed
-    written += step.produced
+    output.write_bytesview(Bytes::from_array(chunk[:step.produced]))
   }
-  guard decoder.is_finished() && written == size else {
+  guard output.length() == size else {
     raise Invalid("incomplete Deflate stream")
   }
-  Bytes::from_array(output[:size])
+  output.to_bytes()
 }
 
 ///|

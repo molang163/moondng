@@ -527,8 +527,9 @@ test "reject invalid SOF3 fields, missing tables, unsupported JPEG modes and mal
 ///|
 test "SOF3 ignores unused Tq, Se and Ah and uses the low four point bits" {
   let dht = jpeg_part(0xc4, jpeg_table(b"\x01"))
-  let issues : Array[CompatibilityIssue] = []
   for (tq, se, pt) in [(255, 0, 1), (0, 63, 1), (0, 0, 0xf1)] {
+    // No earlier field may supply this case's warning.
+    let issues : Array[CompatibilityIssue] = []
     let frame = jpeg_frame(
       1,
       1,
@@ -541,8 +542,10 @@ test "SOF3 ignores unused Tq, Se and Ah and uses the low four point bits" {
     let body = frame + dht + scan + b"\x7f"
     assert_eq(jpeg_read(body, 1), [130])
     let data = b"\xff\xd8" + body + b"\xff\xd9"
-    let info = check_sof3(data, 0, data.length(), 1, 1, 8, issues~)
-    assert_eq(info.point_transform, 1)
+    for _ in 0..<2 {
+      let info = check_sof3(data, 0, data.length(), 1, 1, 8, issues~)
+      assert_eq(info.point_transform, 1)
+    }
     assert_eq(issues.length(), 1)
     assert_eq(issues[0].field, "SOF3")
   }

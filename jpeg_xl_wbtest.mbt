@@ -223,18 +223,24 @@ test "JPEG XL skips a separate preview before the first main frame" {
 }
 
 ///|
-test "JPEG XL blocks stay in storage order regardless of codestream orientation" {
+test "JPEG XL blocks stay in storage order for all eight codestream orientations" {
   let main = jxl_mono[8:].to_owned()
-  // Mirror and rotate the codestream. TIFF independently requests rotation 6.
-  for
-    head in [
-      b"\xff\x0a\x20\x20\x03\x3f\x40\xd1\x4a", b"\xff\x0a\x20\x20\x0b\x3f\x40\xd1\x4a",
-    ] {
-    let raw = decode(jxl_fixture(head + main))
+  let reference = decode(jxl_fixture(jxl_mono))
+  let displayed = reference.develop(stage=Sensor)
+  for i in 0..<8 {
+    // Explicit extra fields flag, followed by the three orientation bits.
+    let flags = Bytes::from_array([(1 + 2 * i).to_byte()])
+    let block = b"\xff\x0a\x20\x20" + flags + b"\x3f\x40\xd1\x4a" + main
+    let file = jxl_fixture(block)
+    let raw = decode(file)
     assert_eq(raw.meta.orientation, 6)
-    for i in 0..<30 {
-      assert_eq(raw.samples[i].to_int(), 17 + i * 251)
-    }
+    assert_eq(raw.to_le_bytes(), reference.to_le_bytes())
+    let image = raw.develop(stage=Sensor)
+    assert_eq((image.width, image.height), (displayed.width, displayed.height))
+    assert_eq(image.pixels, displayed.pixels)
+    let header = decode_header(file)
+    header.put_block(0, header.decode_block(0, block))
+    assert_eq(header.to_le_bytes(), reference.to_le_bytes())
   }
 }
 
@@ -816,6 +822,28 @@ test "JPEG XL XYB with an ICC profile yields linear gray" {
   let raw = decode(jxl_fixture(gray))
   for i in 0..<30 {
     assert_eq(raw.samples[i], 10966)
+  }
+  // Reuse the codestream as a rendered preview. Its original kTRC has
+  // already been accounted for by XYB decoding, so only encode sRGB here.
+  let data = container_fixture(root_omit=[50723, 50931, 50932], root_extra={
+      256: (4, [6]),
+      257: (4, [5]),
+      258: (3, [16]),
+      259: (3, [52546]),
+      262: (3, [1]),
+      273: (4, [700]),
+      277: (3, [1]),
+      278: (4, [5]),
+      279: (4, [gray.length()]),
+      50706: (1, [1, 7, 1, 0]),
+    }) +
+    gray
+  let preview = decode_auxiliary(data)
+  assert_eq(preview.data[0], 10966.0)
+  let image = preview.develop(orientation=1)
+  // round(255 * (1.055 * (10966 / 65535)^(1 / 2.4) - 0.055))
+  for i in 0..<90 {
+    assert_eq(image.pixels[i].to_int(), 114)
   }
   // Declare RGB while retaining a monochrome ICC.
   let rgb = gray[:6].to_owned() + b"\x70" + gray[7:].to_owned()

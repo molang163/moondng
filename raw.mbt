@@ -2,11 +2,19 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// All decoded main-image samples, including optically masked margins.
-/// A pixel starts at (y * meta.width + x) * meta.samples_per_pixel.
-/// For LinearRaw the consecutive channels are in camera order.
-/// Lossy JPEG and JPEG XL codes are reconstructed from the compressed main image.
-/// Samples have not been normalized or white balanced.
+/// Main image in uncropped sensor order, before black subtraction,
+/// normalization or white balance. Pixel (x, y) starts at
+/// `(y * meta.width + x) * meta.samples_per_pixel` in `data`, with
+/// consecutive camera channels for LinearRaw and reconstructed codes for
+/// lossy JPEG and JPEG XL.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq((raw.meta.width, raw.meta.height), (4, 4))
+///   assert_eq(raw.data.length(), 16)
+/// }
+/// ```
 pub struct RawImage {
   meta : Metadata
   mut data : SampleData
@@ -25,10 +33,17 @@ pub struct RawImage {
 }
 
 ///|
-/// Read one decoded code in uncropped coordinates, including masked margins.
-/// For a multi-sample CFA each plane records the same filter color.
-/// Returns None for a coordinate or plane outside this image or for
-/// wide/float storage. Use value_at for all input formats.
+/// Read a uint16 code at a zero-based sensor position, including masked
+/// margins. Returns None for other storage types or an invalid position
+/// or plane. Use `value_at` for wider or floating-point samples.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.sample_at(1, 0), Some(128))
+///   assert_eq(raw.sample_at(1, 0, plane=1), None)
+/// }
+/// ```
 pub fn RawImage::sample_at(
   self : RawImage,
   x : Int32,
@@ -41,8 +56,16 @@ pub fn RawImage::sample_at(
 }
 
 ///|
-/// Read an unscaled sample as Double at an uncropped sensor coordinate.
-/// Outside the image or its channel range this returns None.
+/// Read an unscaled code as a Double at a zero-based sensor position.
+/// An invalid position, plane or incomplete image returns None.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.value_at(3, 3), Some(128.0))
+///   assert_eq(raw.value_at(4, 3), None)
+/// }
+/// ```
 pub fn RawImage::value_at(
   self : RawImage,
   x : Int32,
@@ -126,8 +149,16 @@ fn Tiff::unpack_row(
 }
 
 ///|
-/// One strip or tile in TIFF logical order, with its original file range.
-/// A separate plane has its own indices. The last strip can be shorter.
+/// A strip or tile in TIFF logical order, with a zero-based block index,
+/// file offset in bytes and byte count. Separate planes have distinct
+/// indices and the last strip can be shorter.
+///
+/// ```mbt check
+/// test {
+///   let blocks = @moondng.decode_header(example_dng()).blocks()
+///   assert_eq((blocks[0].index, blocks[0].length), (0, 16))
+/// }
+/// ```
 pub struct RawBlock {
   index : Int32
   offset : Int64
@@ -135,8 +166,17 @@ pub struct RawBlock {
 }
 
 ///|
-/// The decoded block in storage order, including space for tile padding.
-/// Keep both fields when transferring a result between workers.
+/// Samples for a single strip or tile in storage order, including tile
+/// padding. Transfer both the data and the SOF3 overrange count when
+/// returning the block from a worker.
+///
+/// ```mbt check
+/// test {
+///   let image = @moondng.decode_header(example_dng())
+///   let block = image.decode_block(0, Bytes::make(16, 128))
+///   assert_eq((block.data.length(), block.sof3_overrange), (16, 0))
+/// }
+/// ```
 pub(all) struct DecodedBlock {
   data : SampleData
   sof3_overrange : Int32
@@ -155,17 +195,38 @@ priv struct BlockAssembly {
 }
 
 ///|
-/// Parse a complete DNG, including block ranges, codec headers, lookup
-/// tables and any required masks, without decoding the main image.
-/// data and samples remain empty until every block has been supplied.
-/// The original file can be released after this call.
+/// Parse the complete file, block ranges, codec headers, lookup tables
+/// and required masks, raising DngError on invalid or unsupported input.
+/// You can release the file now and fetch blocks separately. The sample
+/// buffers stay empty until `put_block` receives the last block.
+///
+/// ```mbt check
+/// test {
+///   let image = @moondng.decode_header(example_dng())
+///   assert_eq(image.meta.width, 4)
+///   assert_eq(image.data.length(), 0)
+/// }
+/// ```
 pub fn decode_header(data : Bytes) -> RawImage raise DngError {
   parse_dng(data, decode_masks=true).header(data)
 }
 
 ///|
-/// Decode CFA or LinearRaw strips or tiles at their stored precision. Lossy JPEG
-/// returns reconstructed 8-bit RGB codes before OpcodeList2 corrections.
+/// Decode the main CFA or LinearRaw image at stored precision, raising
+/// DngError for malformed or unsupported data. Lossy JPEG yields
+/// reconstructed 8-bit RGB codes before OpcodeList2 corrections.
+///
+/// The examples use `example_dng()` from
+/// [example_test.mbt](https://github.com/molang163/moondng/blob/main/example_test.mbt),
+/// a 4×4 RGGB BigTIFF with a preview and an embedded original.
+/// Pass your own DNG bytes in its place.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.value_at(0, 0), Some(128.0))
+/// }
+/// ```
 pub fn decode(data : Bytes) -> RawImage raise DngError {
   decode_header(data).decode_all(data)
 }
@@ -214,8 +275,15 @@ fn Parsed::unpack(parsed : Parsed, data : Bytes) -> SampleData raise DngError {
 }
 
 ///|
-/// List the byte ranges to fetch. In a sparse BigTIFF these still refer
-/// to the source file, not the compact buffer used by decode_at.
+/// List strips or tiles in logical order. Byte offsets refer to the
+/// original file even when `decode_at` has compacted a sparse BigTIFF.
+///
+/// ```mbt check
+/// test {
+///   let image = @moondng.decode_header(example_dng())
+///   assert_eq(image.blocks().map(b => b.length), [16])
+/// }
+/// ```
 pub fn RawImage::blocks(self : RawImage) -> Array[RawBlock] {
   let layout = self.layout
   Array::makei(layout.offsets.length(), i => {
@@ -229,8 +297,21 @@ pub fn RawImage::blocks(self : RawImage) -> Array[RawBlock] {
 }
 
 ///|
-/// Decode exactly one file range from blocks(). Reads no other block and
-/// does not change this image. Each worker can use its own decode_header.
+/// Decode exactly one range from `blocks()` without changing the image
+/// or reading other blocks. Raises InvalidOption for an unknown index and
+/// DngError for a wrong byte count or invalid or unsupported data.
+///
+/// ```mbt check
+/// test {
+///   let file = example_dng()
+///   let image = @moondng.decode_header(file)
+///   let block = image.blocks()[0]
+///   let start = block.offset.to_int()
+///   let bytes = file[start:start + block.length].to_owned()
+///   let part = image.decode_block(block.index, bytes)
+///   assert_eq(part.data[0], 128.0)
+/// }
+/// ```
 pub fn RawImage::decode_block(
   self : RawImage,
   index : Int32,
@@ -259,7 +340,9 @@ pub fn RawImage::decode_block(
       raise Invalid("inconsistent JPEG XL precision between blocks")
     }
   } else if m.compression == 8 {
-    check_deflate(bytes[:])
+    let size = layout.row_bytes(m.bits, layout.block_planes) *
+      layout.stored_rows(index, m.height)
+    check_deflate(bytes[:], size)
   }
   self.read_block(index, bytes[:])
 }
@@ -506,9 +589,19 @@ fn RawImage::read_block(
 }
 
 ///|
-/// Supply each index once on a single receiving image, in any order.
-/// The last call publishes the complete raster. An unpadded single block
-/// may become the image buffer itself, so do not mutate it after transfer.
+/// Supply each block once in any order to one receiving image, which
+/// publishes the raster on the last call. InvalidOption reports a bad
+/// index, duplicate or incompatible block. A single unpadded block may
+/// be reused directly, so stop writing to its buffer after transfer.
+///
+/// ```mbt check
+/// test {
+///   let image = @moondng.decode_header(example_dng())
+///   let part = image.decode_block(0, Bytes::make(16, 128))
+///   image.put_block(0, part)
+///   assert_eq(image.value_at(0, 0), Some(128.0))
+/// }
+/// ```
 pub fn RawImage::put_block(
   self : RawImage,
   index : Int32,
@@ -655,10 +748,17 @@ fn RawImage::linear_code(self : RawImage, v : Double) -> Double {
 }
 
 ///|
-/// Headerless little-endian uint16 (8–16-bit integer input), uint32
-/// (17–32-bit integer input), or binary32 (all floating input), in raster
-/// order. linearized=true expands a nonempty lookup table to uint16
-/// without subtracting black, cropping, or applying any corrections.
+/// Return headerless, little-endian raster data as uint16 for 8–16 bits,
+/// uint32 for 17–32 bits or binary32 for floating-point input.
+/// `linearized=true` applies a nonempty lookup table to produce uint16
+/// codes without black subtraction, cropping or other corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.to_le_bytes().length(), 4 * 4 * 2)
+/// }
+/// ```
 pub fn RawImage::to_le_bytes(
   self : RawImage,
   linearized~ : Bool = false,
@@ -675,7 +775,15 @@ pub fn RawImage::to_le_bytes(
 }
 
 ///|
-/// Export native sample codes in raster order (uint16, uint32 or binary32).
+/// Export the stored uint16, uint32 or binary32 samples in raster order,
+/// least significant byte first, without a header or any scaling.
+///
+/// ```mbt check
+/// test {
+///   let codes = @moondng.SampleData::U32([0x12345678U])
+///   assert_eq(codes.to_le_bytes(), b"\x78\x56\x34\x12")
+/// }
+/// ```
 pub fn SampleData::to_le_bytes(self : SampleData) -> Bytes {
   let n = self.length()
   match self {

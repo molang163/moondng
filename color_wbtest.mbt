@@ -116,11 +116,72 @@ test "invalid white balance and malformed matrices are reported" {
       (Ok(color_transform(info)) catch { e => Err(e) }) is Err(Invalid(_)),
     )
   }
-  let missing_white = { ..camera, neutral: [], }
-  assert_true(
-    (Ok(color_transform(missing_white)) catch { e => Err(e) })
-    is Err(Unsupported(_)),
+}
+
+///|
+// dng_validate 1.7.1 matches an explicit D55 chromaticity exactly.
+test "missing white tags use D55 for single, dual, triple and extra-plane cameras" {
+  for
+    camera in [
+      color_fixture(),
+      { ..color_fixture(), profile2: Some(tungsten_profile()), },
+      triple_fixture(),
+      redundant_camera(),
+    ] {
+    let missing = { ..camera, neutral: [], white_xy: [], }
+    let explicit = { ..missing, white_xy: [0.3324, 0.3474], }
+    for tint in [0.0, 4.5] {
+      let a = color_transform(missing, tint~)
+      let b = color_transform(explicit, tint~)
+      assert_eq(a.matrix, b.matrix)
+      assert_eq(a.gains, b.gains)
+      assert_eq(a.temperature, b.temperature)
+      assert_eq(a.tint, b.tint)
+    }
+  }
+  let src = decode(
+    container_fixture(root_extra={
+      50721: (10, [1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
+    }),
   )
+  src.samples.fill(30000)
+  assert_true(src.meta.camera.neutral.is_empty())
+  assert_true(src.meta.camera.white_xy.is_empty())
+  check_scene(src)
+}
+
+///|
+test "Bradford adaptation stays bounded at extreme warm whites" {
+  let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  let camera = {
+    ..color_fixture(),
+    analog: [1.0, 1.0, 1.0],
+    neutral: [1.0, 1.0, 0.01],
+    profile1: {
+      ..color_fixture().profile1,
+      color: identity,
+      calibration: identity,
+    },
+  }
+  let t = color_transform(camera)
+  check_rgb(t.gains, [1.0, 1.0, 100.0])
+  // Independent two-step adaptation through D50, with each source
+  // cone ratio limited to [0.1, 10] before mapping to display D65.
+  check_rgb(transformed_rgb(t, [1.0, 1.0, 0.01]), [
+    1.071257288665615, 1.04674027381659, -0.383159005706303,
+  ])
+  for
+    result in [
+      t,
+      color_transform(camera, temperature=2000.0, tint=29.0),
+      color_transform({
+        ..camera,
+        neutral: [1.0, 1.0, (0.0685 - 0.0389) / 1.0296],
+      }),
+    ] {
+    assert_true(result.matrix.all(v => v.is_finite() && v.abs() < 20.0))
+    assert_true(result.matrix[8] > 0.0)
+  }
 }
 
 ///|

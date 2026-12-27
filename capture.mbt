@@ -2,8 +2,17 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Directory and length of a metadata packet. Read the original bytes
-/// with tag_bytes. A MakerNote may depend on offsets in the original file.
+/// A metadata packet's directory, tag and byte count. Use `tag_bytes` to
+/// read the payload, keeping in mind that a MakerNote may refer to offsets
+/// in the original file.
+///
+/// ```mbt check
+/// test {
+///   let packets = @moondng.inspect_dng(example_dng()).capture.packets
+///   let originals = packets.filter(p => p.kind == "original")
+///   assert_eq(originals.map(p => p.tag), [50828])
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct MetadataPacket {
   directory : String
@@ -13,10 +22,17 @@ pub struct MetadataPacket {
 }
 
 ///|
-/// Signed decimal degrees, meters above sea level and the GPS date as stored.
-/// Unknown coordinates (including 0/0 or absent hemisphere) stay absent.
-/// An interrupted fix (status "V") has no usable location. Original
-/// GPS fields are always available through tag_bytes.
+/// GPS coordinates in signed decimal degrees, altitude in meters above sea
+/// level and date as stored. Unknown coordinates (0/0 or missing hemisphere)
+/// and interrupted fixes (status "V") omit the location. Use `tag_bytes` to
+/// read the original fields.
+///
+/// ```mbt check
+/// test {
+///   let gps = @moondng.inspect_dng(example_dng()).capture.gps
+///   assert_eq(gps.bind(fix => fix.latitude), None)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct GpsInfo {
   status : String?
@@ -27,10 +43,28 @@ pub struct GpsInfo {
 }
 
 ///|
-/// Camera and capture fields. Dedicated Exif values take precedence over
-/// TIFF/EP fields in IFD0. Exposure time is in seconds, lens lengths in mm.
-/// lens_info is [shortest, longest, f-number at shortest, f-number at longest].
-/// copyright and editor_copyright hold the photographer and editor notices.
+/// Camera and exposure metadata, with dedicated Exif values taking precedence
+/// over TIFF/EP fields in IFD0. Exposure time is in seconds, exposure bias
+/// in EV and focal lengths in mm.
+///
+/// When present, `lens_info` gives the shortest and longest focal lengths
+/// followed by their respective f-numbers. `copyright` and `editor_copyright`
+/// hold the photographer's and editor's notices.
+///
+/// When `iso` comes from an extended Exif field, pair `iso_tag` with `iso`
+/// to pass the original sensitivity to `Caption::exif` in the edit package.
+///
+/// ```mbt check
+/// test {
+///   let capture = @moondng.inspect_dng(example_dng()).capture
+///   assert_eq(capture.unique_camera_model, Some("Test"))
+///   let sensitivity = match (capture.iso_tag, capture.iso) {
+///     (Some(tag), Some(value)) => Some((tag, value))
+///     _ => None
+///   }
+///   assert_eq(sensitivity, None)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct CaptureInfo {
   unique_camera_model : String?
@@ -43,6 +77,9 @@ pub struct CaptureInfo {
   exposure_time : Double?
   f_number : Double?
   iso : UInt32?
+  /// Extended Exif field used for iso, if any: SOS (34865), REI (34866)
+  /// or ISO speed (34867). A plain PhotographicSensitivity has no such tag.
+  iso_tag : Int32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
@@ -393,10 +430,10 @@ fn TagIndex::capture(
   }
   // CIPA DC-X008 Annex G: a SHORT of 65535 may be saturated. Only use
   // long values designated by SensitivityType, never a different measure.
-  fn sensitivity() -> UInt32? raise DngError {
+  fn sensitivity() -> (UInt32?, Int32?) raise DngError {
     let value = short(34855)
     if value is Some(n) && n > 0 && n < 65535 {
-      return Some(n.reinterpret_as_uint())
+      return (Some(n.reinterpret_as_uint()), None)
     }
     let kind = short(34864).unwrap_or(0)
     let candidates = match kind {
@@ -415,14 +452,14 @@ fn TagIndex::capture(
         let (_, _, pos) = dir.field(tag, [4], count=1)
         let extended = dir.file.word(pos).reinterpret_as_uint()
         if extended > 0 && (value != Some(65535) || extended >= 65535) {
-          return Some(extended)
+          return (Some(extended), Some(tag))
         }
       }
     }
     if value == Some(65535) {
-      Some(65535U)
+      (Some(65535U), None)
     } else {
-      None
+      (None, None)
     }
   }
   fn positive(tag : Int32) -> Double? raise DngError {
@@ -480,6 +517,7 @@ fn TagIndex::capture(
     (None, None),
     () => root.copyrights(),
   )
+  let (iso, iso_tag) = annotation(issues, "ISO", (None, None), sensitivity)
   let gps = match self.dirs.get("gps") {
     Some(dir) =>
       annotation(issues, "GPSStatus", None, () => dir.gps_info(issues))
@@ -510,7 +548,8 @@ fn TagIndex::capture(
       exposure(33434, 37377)
     }),
     f_number: annotation(issues, "FNumber", None, () => exposure(33437, 37378)),
-    iso: annotation(issues, "ISO", None, sensitivity),
+    iso,
+    iso_tag,
     exposure_bias: annotation(issues, "ExposureBiasValue", None, () => {
       number(37380)
     }),

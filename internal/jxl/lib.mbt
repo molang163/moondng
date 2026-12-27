@@ -193,8 +193,8 @@ pub fn UninitializedJxlImage::try_init(
     e if e.unexpected_eof() => return NeedMoreData(self)
     e => raise e
   }
-  // A DNG block is a rectangle in the TIFF storage grid. Keep it in that
-  // grid when computing render bounds as well as when streaming samples.
+  // DNG needs the stored rectangle for both the render bounds and the
+  // sample stream. TIFF orientation is applied to the assembled raster.
   let image_header = if apply_orientation || header.metadata.orientation == 1 {
     header
   } else {

@@ -199,11 +199,7 @@ fn check_jxl(
     } catch {
       _ => raise Invalid("invalid JPEG XL frame header")
     }
-    guard frame.width > 0 &&
-      frame.height > 0 &&
-      frame.width <= 100_000 &&
-      frame.height <= 100_000 &&
-      frame.width <= 100_000_000 / frame.height else {
+    guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")
     }
     guard frame.is_keyframe() == frame.is_last &&

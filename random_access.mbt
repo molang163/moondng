@@ -179,7 +179,7 @@ async fn BigSource::directory(
   let auxiliary = big &&
     !metadata &&
     area == 0 &&
-    image_role(dir.scalar(254, default=0)) is Some(_)
+    image_role(dir.subfile_type()) is Some(_)
   let bytes = file.data.to_array()
   let extra = @buffer.Buffer()
   for at in dir.all_slots() {
@@ -325,21 +325,9 @@ async fn BigSource::scan(self : BigSource, other : Array[Ifd]) -> (Ifd, Ifd) {
       best = Some(dir)
     } else if candidate == 0 {
       other.push(dir)
-      for (a, b) in [(273, 279), (324, 325), (513, 514)] {
-        if dir.entries.contains(a) && dir.entries.contains(b) {
-          let (offsets, counts) = self.blocks(
-            dir,
-            a,
-            b,
-            1_000_000 - self.reserved.length(),
-          )
-          for j, start in offsets {
-            if counts[j] != 0 {
-              self.reserved.push((start, start + counts[j]))
-            }
-          }
-        }
-      }
+      dir.reserve_preview(self.size, 1_000_000 - self.reserved.length(), (a, b) => {
+        self.reserved.push((a, b))
+      })
     }
     let children = [next]
     if dir.next_in_value {
@@ -510,7 +498,19 @@ async fn BigSource::tag_index(self : BigSource) -> TagIndex {
 }
 
 ///|
-/// Read the BigTIFF tag inventory without fetching image blocks or archives.
+/// List the BigTIFF fields without fetching image blocks or archives.
+/// Supply the file size in bytes and an exact reader taking a byte offset
+/// and length. Read errors propagate and invalid input raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let tags = @moondng.list_tags_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_true(tags.any(t => t.directory == "ifd0" && t.tag == 50706))
+/// }
+/// ```
 pub async fn list_tags_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -544,7 +544,22 @@ async fn BigSource::tag_value(
 }
 
 ///|
-/// Random-access counterpart to tag_bytes for a BigTIFF file.
+/// Fetch one BigTIFF field in file byte order. The size, callback offset
+/// and requested length are in bytes. Raises DngError for a missing or
+/// invalid field and propagates reader errors.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let version = @moondng.tag_bytes_at(
+///     file.length().to_int64(),
+///     (pos, n) => file[pos.to_int():pos.to_int() + n].to_owned(),
+///     "ifd0",
+///     50706,
+///   )
+///   assert_eq(version, b"\x01\x07\x00\x00")
+/// }
+/// ```
 pub async fn tag_bytes_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -625,7 +640,7 @@ async fn BigSource::masks(
   let offsets = Map([])
   if !names.is_empty() {
     for dir in other {
-      if dir.scalar(254, default=0) == 65540 && names.contains(dir.text(52526)) {
+      if dir.subfile_type() == 65540 && names.contains(dir.text(52526)) {
         let (mask, original) = source.load(dir, auxiliary=true)
         offsets[loaded.length()] = original
         loaded.push(mask)
@@ -636,8 +651,19 @@ async fn BigSource::masks(
 }
 
 ///|
-/// Inspect a BigTIFF DNG via exact random reads at file-relative positions.
-/// At most 512 MiB of directory data and main-image blocks may be read.
+/// Read BigTIFF metadata with a file size and exact ranges in bytes.
+/// Read errors propagate. Invalid or unsupported input, including reads
+/// over the 512 MiB input budget, raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let meta = @moondng.inspect_dng_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq((meta.width, meta.height), (4, 4))
+/// }
+/// ```
 pub async fn inspect_dng_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -647,8 +673,20 @@ pub async fn inspect_dng_at(
 }
 
 ///|
-/// Decode a BigTIFF DNG without reading previews or sparse gaps.
-/// The callback must return exactly the requested number of bytes.
+/// Decode the main BigTIFF image without reading previews or sparse
+/// gaps. Supply the file size in bytes and return exactly the requested
+/// bytes at each offset. Read errors propagate and short reads or
+/// unsupported data raise DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let raw = @moondng.decode_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq(raw.value_at(3, 0), Some(128.0))
+/// }
+/// ```
 pub async fn decode_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,

@@ -4,6 +4,13 @@
 ///|
 /// Row-major color filter pattern at the top left of ActiveArea.
 /// NoCFA indicates LinearRaw, including a single monochrome plane.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.bayer, @moondng.RGGB)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum Bayer {
   RGGB
@@ -16,6 +23,13 @@ pub(all) enum Bayer {
 }
 
 ///|
+/// Write the filter pattern name as it appears in the Bayer enum.
+///
+/// ```mbt check
+/// test {
+///   assert_eq(Show::to_string(@moondng.GRBG), "GRBG")
+/// }
+/// ```
 pub impl Show for Bayer with fn output(self, logger) {
   logger.write_string(
     match self {
@@ -31,15 +45,39 @@ pub impl Show for Bayer with fn output(self, logger) {
 }
 
 ///|
+/// Encode the filter pattern name as a JSON string.
+///
+/// ```mbt check
+/// test {
+///   assert_true(ToJson::to_json(@moondng.BGGR) is String("BGGR"))
+/// }
+/// ```
 pub impl ToJson for Bayer with fn to_json(self) {
   ToJson::to_json(Show::to_string(self))
 }
 
 ///|
-/// RGB channel for a rectangular 2x2 Bayer array, or -1 for other layouts.
-/// Use Metadata::color_at for an arbitrary CFA, including X-Trans.
-/// x and y are relative to the active area, before cropping or rotation.
+/// Return 0 for red, 1 for green or 2 for blue on a rectangular 2×2
+/// Bayer array, and −1 for other layouts. Coordinates start at the active
+/// area origin before cropping or rotation. Use Metadata::color_at for
+/// other patterns such as X-Trans.
+///
+/// ```mbt check
+/// test {
+///   assert_eq(@moondng.GRBG.channel(1, 0), 0)
+///   assert_eq(@moondng.XTrans.channel(1, 0), -1)
+/// }
+/// ```
 pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
+  let site = self.phase(x, y)
+  if site < 0 {
+    return -1
+  }
+  (site & 1) + (site >> 1)
+}
+
+///|
+fn Bayer::phase(self : Bayer, x : Int32, y : Int32) -> Int32 {
   // The red site has parity (0,0), (1,0), (0,1) or (1,1) respectively.
   // The number of axes on which a site differs gives its channel.
   let red = match self {
@@ -49,11 +87,18 @@ pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
     BGGR => 3
     NoCFA | XTrans | OtherCFA => return -1
   }
-  ((x ^ red) & 1) + ((y ^ (red >> 1)) & 1)
+  (((y & 1) << 1) | (x & 1)) ^ red
 }
 
 ///|
-/// Pixel rectangle in unrotated, full sensor coordinates.
+/// A rectangle in unrotated sensor pixels, with (x, y) at its top left.
+///
+/// ```mbt check
+/// test {
+///   let crop : @moondng.Rect = { x: 8, y: 6, width: 4, height: 3, }
+///   assert_eq(crop.sensor_position(0, 0, 1), Some((8, 6)))
+/// }
+/// ```
 #derive(Eq, Debug, ToJson)
 pub(all) struct Rect {
   x : Int32
@@ -63,8 +108,17 @@ pub(all) struct Rect {
 }
 
 ///|
-/// TIFF orientation expressed as output pixel strides while scanning
-/// a cropped source left to right. This avoids a second rotated image.
+/// Output dimensions and pixel strides for a TIFF orientation. For each
+/// crop-local (x, y), write to `origin + x * step_x + y * step_y` to avoid
+/// a second rotation pass.
+///
+/// ```mbt check
+/// test {
+///   let crop : @moondng.Rect = { x: 8, y: 6, width: 4, height: 3, }
+///   let layout = crop.layout(6).unwrap()
+///   assert_eq(layout.origin + layout.step_x, 5)
+/// }
+/// ```
 pub struct Layout {
   width : Int32
   height : Int32
@@ -74,7 +128,16 @@ pub struct Layout {
 }
 
 ///|
-/// Return the final display layout, or None for invalid geometry.
+/// Return the display layout for TIFF orientation 1–8. Returns None for
+/// invalid dimensions, a pixel count above Int32 range or an invalid orientation.
+///
+/// ```mbt check
+/// test {
+///   let crop : @moondng.Rect = { x: 8, y: 6, width: 4, height: 3, }
+///   let rotated = crop.layout(6).unwrap()
+///   assert_eq((rotated.width, rotated.height), (3, 4))
+/// }
+/// ```
 pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
   let w = self.width
   let h = self.height
@@ -99,6 +162,14 @@ pub fn Rect::layout(self : Rect, orientation : Int32) -> Layout? {
 /// Map a zero-based pixel of the oriented image back to full sensor coordinates.
 /// This handles integer crops only. For a rendered image including scale,
 /// fractional crops or lens corrections use RawImage::source_position.
+/// Returns None for an invalid layout or a pixel outside the oriented crop.
+///
+/// ```mbt check
+/// test {
+///   let crop : @moondng.Rect = { x: 8, y: 6, width: 4, height: 3, }
+///   assert_eq(crop.sensor_position(0, 0, 6), Some((8, 8)))
+/// }
+/// ```
 pub fn Rect::sensor_position(
   self : Rect,
   x : Int32,

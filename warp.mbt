@@ -15,115 +15,6 @@ priv struct Warp {
 }
 
 ///|
-// Bound both the scale f and the derivative of r*f on a box. For the
-// division model, the derivative is (f-r*f') / f². Fisheye uses atan(r)
-// instead of r, so only the sign of its angular derivative matters.
-fn valid_warp_curve(
-  k : FixedArray[Double],
-  kind : Int32,
-  reciprocal : Bool,
-  center : OpticalCenter,
-  active : Rect,
-) -> Bool {
-  let degree = if kind == 14 { 14 } else { 3 }
-  let (ty, tx) = if kind == 2 {
-    (0.0, 0.0)
-  } else {
-    (k[degree + 1], k[degree + 2])
-  }
-  let side = active.width.max(active.height).to_double()
-  // Leave room for powers and pixel offsets, including fractional probes
-  // just outside the first and last pixel centers.
-  guard k.all(v => (v * side * 256.0).is_finite()) else { return false }
-  // Bound the cost of a degenerate or numerically ambiguous curve.
-  let mut budget = 4096
-  fn check(
-    x0 : Double,
-    x1 : Double,
-    y0 : Double,
-    y1 : Double,
-    depth : Int32,
-  ) -> Bool {
-    budget -= 1
-    guard budget >= 0 else { return false }
-    let x = 0.0.clamp(min=x0, max=x1)
-    let y = 0.0.clamp(min=y0, max=y1)
-    let near = x * x + y * y
-    let far = (x0 * x0).max(x1 * x1) + (y0 * y0).max(y1 * y1)
-    let (lo, hi) = if kind == 14 {
-      (
-        near.sqrt().clamp(min=k[17], max=k[18]),
-        far.sqrt().clamp(min=k[17], max=k[18]),
-      )
-    } else {
-      (near, far)
-    }
-    // Interval Horner evaluation on nonnegative radii. Subdivide only
-    // when the bounds cannot certify the whole region at once.
-    let mut f = 0.0
-    let mut upper = 0.0
-    let mut d = 0.0
-    let mut slope = 0.0
-    for i = degree; i >= 0; i = i - 1 {
-      let power = if kind == 14 { i } else { 2 * i }
-      let factor = if reciprocal { 1 - power } else { 1 + power }
-      f = k[i] + f * (if f < 0.0 { hi } else { lo })
-      upper = k[i] + upper * (if upper < 0.0 { lo } else { hi })
-      // Write D(z) = D(lo) + (z-lo)*slope(z) to keep the bound
-      // tight near a shallow minimum of the radial derivative.
-      slope = d + slope * (if slope < 0.0 { hi } else { lo })
-      d = factor.to_double() * k[i] + d * lo
-    }
-    d += (hi - lo) * slope.min(0.0)
-    if f > 0.0 && d > 0.0 && (!reciprocal || (2.0 * side / f).is_finite()) {
-      if tx == 0.0 && ty == 0.0 {
-        return true
-      }
-      if reciprocal {
-        f = 1.0 / upper
-        d = d / upper / upper
-      }
-      // In the radial and perpendicular basis, the symmetric Jacobian
-      // has diagonal (d+6p, f+2p) and off-diagonal 2q. Positive definiteness
-      // throughout the image implies injectivity and increasing axes.
-      let p = (tx * x0).min(tx * x1) + (ty * y0).min(ty * y1)
-      let q = ((ty * x0).min(ty * x1) - (tx * y0).max(tx * y1))
-        .abs()
-        .max(((ty * x0).max(ty * x1) - (tx * y0).min(tx * y1)).abs())
-      // Outside the valid range, r*f(clamp(r)) has derivative f.
-      if kind == 14 && (near.sqrt() < k[17] || far.sqrt() > k[18]) {
-        d = d.min(f)
-      }
-      let a = d + 6.0 * p
-      let b = f + 2.0 * p
-      if a > 0.0 && b > 0.0 && a.sqrt() * b.sqrt() > 2.0 * q {
-        return true
-      }
-    }
-    guard depth > 0 else { return false }
-    if x1 - x0 >= y1 - y0 {
-      let mid = (x0 + x1) * 0.5
-      check(x0, mid, y0, y1, depth - 1) && check(mid, x1, y0, y1, depth - 1)
-    } else {
-      let mid = (y0 + y1) * 0.5
-      check(x0, x1, y0, mid, depth - 1) && check(x0, x1, mid, y1, depth - 1)
-    }
-  }
-  if tx == 0.0 && ty == 0.0 {
-    let far = if kind == 2 { @math.atan(1.0) } else { 1.0 }
-    return check(0.0, far, 0.0, 0.0, 48)
-  }
-  let scale = center.scale.sqrt()
-  check(
-    -center.cx * scale,
-    ((active.width - 1).to_double() - center.cx) * scale,
-    -center.cy * scale,
-    ((active.height - 1).to_double() - center.cy) * scale,
-    48,
-  )
-}
-
-///|
 fn Tiff::warp(
   self : Tiff,
   pos : Int32,
@@ -257,6 +148,15 @@ fn Warp::position_at(
 /// Resolve a display pixel to a stored sensor site. For a warped RGB image
 /// this is the nearest site to the green channel's sampling position.
 /// The other channels can be at different, fractional source positions.
+/// Use the same options as develop. Returns None for an out-of-bounds
+/// pixel, invalid sample or unavailable geometry or lens correction.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.source_position(0, 0, orientation=6), Some((0, 3)))
+/// }
+/// ```
 pub fn RawImage::source_position(
   self : RawImage,
   x : Int32,
@@ -402,6 +302,25 @@ fn Warp::source_span(self : Warp, area : Rect, w : Int32, h : Int32) -> Rect {
 }
 
 ///|
+// A shared geometric map reads the same 4x4 neighborhood in all three
+// channels. Store these triples together. Independent color warps, extra
+// camera planes and premultiplied alpha retain the scalar layout.
+priv enum WarpBuffer {
+  Triplets(FixedArray[RGB])
+  Components(FixedArray[Double])
+}
+
+///|
+// Wasm-GC stores RGB array elements as references. Reusing a flat f64
+// ring avoids allocating an object for every reconstructed pixel.
+#cfg(target="wasm-gc")
+const PACK_WARP_RGB : Bool = false
+
+///|
+#cfg(not(target="wasm-gc"))
+const PACK_WARP_RGB : Bool = true
+
+///|
 // Keep only the span of reconstructed scanlines touched by one output row.
 // The two row bounds are monotone because both scale bounds are positive.
 priv struct WarpRows {
@@ -412,7 +331,9 @@ priv struct WarpRows {
   opacity : Opacity?
   bounds : Rect
   region : Rect
-  rows : FixedArray[FixedArray[Double]]
+  capacity : Int32
+  pitch : Int32
+  rows : WarpBuffer
   mut next : Int32
 }
 
@@ -434,14 +355,33 @@ fn WarpRows::new(
   guard n <= 36_000_000 / stride / region.width else {
     raise Unsupported("WarpRectilinear needs too many buffered scanlines")
   }
-  let rows = FixedArray::makei(n, _ => {
-    FixedArray::make(stride * region.width, 0.0)
-  })
+  // A single ring lets all channels share the same four row offsets.
+  // Reading a cubic neighborhood never takes ownership of a scanline.
   // Some cameras store three identical curves. Keep all three in metadata.
   let k = op.curves
   let shared = k.all(curve => curve == k[0])
+  let packed = PACK_WARP_RGB && shared && channels == 3 && opacity is None
+  let stride = if packed { 1 } else { stride }
+  let pitch = stride * region.width
+  let rows = if packed {
+    WarpBuffer::Triplets(FixedArray::make(n * pitch, RGB(0.0, 0.0, 0.0)))
+  } else {
+    WarpBuffer::Components(FixedArray::make(n * pitch, 0.0))
+  }
   let opacity = opacity.map(a => { ..a, sensor: true, })
-  { op, shared, channels, stride, opacity, bounds, region, rows, next: 0, }
+  {
+    op,
+    shared,
+    channels,
+    stride,
+    opacity,
+    bounds,
+    region,
+    capacity: n,
+    pitch,
+    rows,
+    next: 0,
+  }
 }
 
 ///|
@@ -466,25 +406,32 @@ fn WarpRows::prepare(
   let end = end.min(area.y + area.height)
   for row in self.next.max(first).max(area.y)..<end {
     source.prepare(row - area.y)
-    let dst = self.rows[row % self.rows.length()]
-    for x in area.x..<(area.x + area.width) {
-      let i = (x - area.x) * self.stride
-      if self.channels != 3 {
-        for c in 0..<self.channels {
-          dst[i + c] = correct_channel(
-            before,
-            x,
-            row,
-            self.bounds.width,
-            self.bounds.height,
-            c,
-            gains[c],
-            source.channel(x - area.x, row - area.y, c),
-          )
+    let base = row % self.capacity * self.pitch
+    if self.rows is Triplets(dst) && before.is_empty() {
+      let y = row - area.y
+      let j = source.local_y(y)
+      if source is Average(m, _) && j > 0 && j + 1 < m.height && area.width > 2 {
+        let y = j
+        let site = m.bayer.phase(0, y)
+        let first = y * m.width
+        let right = area.width - 1
+        dst[base] = m.edge(0, y)
+        for x in 1..<right {
+          dst[base + x] = m.interior(first + x, site ^ (x & 1))
         }
-      } else {
+        dst[base + right] = m.edge(right, y)
+        continue
+      }
+      for x in 0..<area.width {
+        dst[base + x] = source.pixel(x, y)
+      }
+      continue
+    }
+    for x in area.x..<(area.x + area.width) {
+      let i = base + (x - area.x) * self.stride
+      if self.channels == 3 {
         let RGB(r, g, b) = source.pixel(x - area.x, row - area.y)
-        let RGB(r, g, b) = if !before.is_empty() {
+        let pixel = if !before.is_empty() {
           correct_rgb(
             before,
             x,
@@ -499,11 +446,29 @@ fn WarpRows::prepare(
         } else {
           RGB(r, g, b)
         }
-        dst[i] = r
-        dst[i + 1] = g
-        dst[i + 2] = b
+        match self.rows {
+          Triplets(dst) => dst[i] = pixel
+          Components(dst) => {
+            dst[i] = pixel.0
+            dst[i + 1] = pixel.1
+            dst[i + 2] = pixel.2
+          }
+        }
+      } else if self.rows is Components(dst) {
+        for c in 0..<self.channels {
+          dst[i + c] = correct_channel(
+            before,
+            x,
+            row,
+            self.bounds.width,
+            self.bounds.height,
+            c,
+            gains[c],
+            source.channel(x - area.x, row - area.y, c),
+          )
+        }
       }
-      if self.opacity is Some(a) {
+      if self.opacity is Some(a) && self.rows is Components(dst) {
         let weight = a.at(x, row)
         for c in 0..<self.channels {
           dst[i + c] *= weight
@@ -550,7 +515,7 @@ fn WarpRows::filter(
 ) -> WarpFilter {
   self.op
   .position(x, y, c)
-  .filter(self.bounds, self.stride, self.rows.length(), left=self.region.x)
+  .filter(self.bounds, self.stride, self.capacity, left=self.region.x)
 }
 
 ///|
@@ -567,15 +532,20 @@ fn WarpPoint::filter(
   let sy = self.v.clamp(min=b.y.to_double(), max=bottom.to_double())
   let i = sx.to_int()
   let j = sy.to_int()
+  // Step within the ring, replicating the image edges before wrapping.
+  let y1 = j % n
+  let y0 = if j == b.y { y1 } else if y1 == 0 { n - 1 } else { y1 - 1 }
+  let y2 = if j == bottom { y1 } else if y1 + 1 == n { 0 } else { y1 + 1 }
+  let y3 = if j + 1 >= bottom { y2 } else if y2 + 1 == n { 0 } else { y2 + 1 }
   {
     x0: ((i - 1).max(b.x) - left) * channels,
     x1: (i - left) * channels,
     x2: ((i + 1).min(right) - left) * channels,
     x3: ((i + 2).min(right) - left) * channels,
-    y0: (j - 1).max(b.y) % n,
-    y1: j % n,
-    y2: (j + 1).min(bottom) % n,
-    y3: (j + 2).min(bottom) % n,
+    y0,
+    y1,
+    y2,
+    y3,
     tx: sx - i.to_double(),
     ty: sy - j.to_double(),
   }
@@ -586,12 +556,13 @@ fn WarpFilter::plane(
   self : WarpFilter,
   values : FixedArray[Double],
   width : Int32,
+  offset~ : Int32 = 0,
 ) -> Double {
   cubic(
-    self.line(values, self.y0 * width),
-    self.line(values, self.y1 * width),
-    self.line(values, self.y2 * width),
-    self.line(values, self.y3 * width),
+    self.line(values, self.y0 * width + offset),
+    self.line(values, self.y1 * width + offset),
+    self.line(values, self.y2 * width + offset),
+    self.line(values, self.y3 * width + offset),
     self.ty,
   )
 }
@@ -614,27 +585,103 @@ fn WarpFilter::line(
 
 ///|
 fn WarpRows::sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
-  let v = self.raw_sample(f, c)
-  if self.opacity is Some(_) {
-    unpremultiply(v, self.raw_sample(f, self.channels))
-  } else {
-    v
+  match self.rows {
+    Triplets(rows) => {
+      let pixel = f.rgb(rows, self.pitch)
+      if c == 0 {
+        pixel.0
+      } else if c == 1 {
+        pixel.1
+      } else {
+        pixel.2
+      }
+    }
+    Components(rows) => {
+      let v = f.plane(rows, self.pitch, offset=c)
+      if self.opacity is Some(_) {
+        unpremultiply(v, f.plane(rows, self.pitch, offset=self.channels))
+      } else {
+        v
+      }
+    }
   }
 }
 
 ///|
-fn WarpRows::raw_sample(self : WarpRows, f : WarpFilter, c : Int32) -> Double {
-  cubic(
-    f.line(self.rows[f.y0], c),
-    f.line(self.rows[f.y1], c),
-    f.line(self.rows[f.y2], c),
-    f.line(self.rows[f.y3], c),
-    f.ty,
+fn cubic_rgb(a : RGB, b : RGB, c : RGB, d : RGB, t : Double) -> RGB {
+  RGB(
+    cubic(a.0, b.0, c.0, d.0, t),
+    cubic(a.1, b.1, c.1, d.1, t),
+    cubic(a.2, b.2, c.2, d.2, t),
   )
 }
 
 ///|
+fn WarpFilter::triplets(
+  self : WarpFilter,
+  rows : FixedArray[RGB],
+  base : Int32,
+) -> RGB {
+  cubic_rgb(
+    rows[base + self.x0],
+    rows[base + self.x1],
+    rows[base + self.x2],
+    rows[base + self.x3],
+    self.tx,
+  )
+}
+
+///|
+fn WarpFilter::rgb(
+  self : WarpFilter,
+  rows : FixedArray[RGB],
+  pitch : Int32,
+) -> RGB {
+  cubic_rgb(
+    self.triplets(rows, self.y0 * pitch),
+    self.triplets(rows, self.y1 * pitch),
+    self.triplets(rows, self.y2 * pitch),
+    self.triplets(rows, self.y3 * pitch),
+    self.ty,
+  )
+}
+
+///|
+// For interior pixels the four cubic taps are always consecutive. With
+// no ring wrap, the next triplet row starts exactly one pitch later.
+#inline
+fn cubic_strip(rows : FixedArray[RGB], i : Int32, t : Double) -> RGB {
+  cubic_rgb(rows[i], rows[i + 1], rows[i + 2], rows[i + 3], t)
+}
+
+///|
 fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
+  if self.rows is Triplets(rows) {
+    let site = self.op.position(x, y, 0)
+    let pitch = self.pitch
+    let ix = site.u.to_int()
+    let iy = site.v.to_int()
+    let col = ix - self.region.x
+    let slot = iy % self.capacity
+    if ix > self.region.x &&
+      col < pitch - 2 &&
+      iy > 0 &&
+      iy < self.bounds.height - 2 &&
+      slot > 0 &&
+      slot < self.capacity - 2 {
+      let p = (slot - 1) * pitch + col - 1
+      let t = site.u - ix.to_double()
+      return cubic_rgb(
+        cubic_strip(rows, p, t),
+        cubic_strip(rows, p + pitch, t),
+        cubic_strip(rows, p + 2 * pitch, t),
+        cubic_strip(rows, p + 3 * pitch, t),
+        site.v - iy.to_double(),
+      )
+    }
+    let f = site.filter(self.bounds, 1, self.capacity, left=self.region.x)
+    return f.rgb(rows, pitch)
+  }
   let red = self.filter(x, y, 0)
   let green = if self.shared { red } else { self.filter(x, y, 1) }
   let blue = if self.shared { red } else { self.filter(x, y, 2) }

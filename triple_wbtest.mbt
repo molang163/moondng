@@ -51,6 +51,33 @@ test "three lights have exact endpoints and interpolate on both axes" {
 }
 
 ///|
+test "manual white outside a three-light camera gamut is an option error" {
+  let c = triple_fixture()
+  // At 2000 K the blue response Z - Y/4 is negative, at 5000 K it is positive.
+  fn limited(p : Profile) -> Profile {
+    { ..p, color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -0.25, 1.0], }
+  }
+  let camera = {
+    ..c,
+    profile1: limited(c.profile1),
+    profile2: c.profile2.map(limited),
+    profile3: c.profile3.map(limited),
+  }
+  assert_true(color_transform(camera).triple)
+  assert_true(color_transform(camera, temperature=5000.0).triple)
+  for single in [true, false] {
+    let result = Ok(color_transform(camera, temperature=2000.0, single~)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(InvalidOption(_)))
+  }
+  let bad = { ..camera, white_xy: [0.55, 0.42], }
+  assert_true(
+    (Ok(color_transform(bad)) catch { e => Err(e) }) is Err(Invalid(_)),
+  )
+}
+
+///|
 test "camera neutral iteration recovers the initial white with nonconstant color matrices" {
   let c = triple_fixture()
   fn scale(p : Profile, r : Double, b : Double) -> Profile {

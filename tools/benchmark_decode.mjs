@@ -2,11 +2,11 @@
 // Compare release builds using the same input and Web adapter.
 import {execFileSync} from "node:child_process";
 import {hash} from "node:crypto";
-import {mkdtempSync, readFileSync as read, rmSync, unlinkSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync as read, rmSync, unlinkSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
-import {createEngine} from "../web/engine.mjs";
+import {createEngine} from "../studio/inspect/engine.mjs";
 
 const {values, positionals} = parseArgs({
   options: {baseline: {type: "string"}, runs: {type: "string", default: "5"}, render: {type: "boolean"}},
@@ -25,7 +25,11 @@ const builds = [{name: "current", dir: join(import.meta.dirname, "../_build")}];
 if (values.baseline) builds.unshift({name: "baseline", dir: values.baseline});
 for (const build of builds) {
   build.cli = join(build.dir, "native/release/build/cmd/moondng/moondng.exe");
-  const wasm = read(join(build.dir, "wasm-gc/release/build/web/web.wasm"));
+  const release = join(build.dir, "wasm-gc/release/build");
+  const adapter = join(release, "studio/inspect/inspect.wasm");
+  // Releases up to 0.4.0 built the same API under web/.
+  const wasm = read(build.name === "baseline" && !existsSync(adapter)
+    ? join(release, "web/web.wasm") : adapter);
   const {instance} = await WebAssembly.instantiate(wasm);
   build.engine = createEngine(instance.exports);
 }
