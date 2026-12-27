@@ -414,6 +414,7 @@ fn Ifd::layout(
   let mut index = 0
   let mut first = None
   let mut jxl_bits = None
+  let padded = Ref(false)
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -451,8 +452,8 @@ fn Ifd::layout(
         n == 1 &&
         bits < 16 &&
         extra < rows.min(stride)
-      if extra > 0 && !packed_trailer && issues is Some(notes) {
-        layout.note_padding(notes)
+      if extra > 0 && !packed_trailer {
+        padded.val = true
       }
     } else if compression == 8 {
       check_deflate(self.file.data[offset:offset + count])
@@ -464,6 +465,7 @@ fn Ifd::layout(
         bits,
         planes,
         sample_format~,
+        padded~,
       ) catch {
         Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
         Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
@@ -511,6 +513,9 @@ fn Ifd::layout(
         first = Some(header)
       }
     }
+  }
+  if padded.val && issues is Some(notes) {
+    layout.note_padding(notes)
   }
   (layout, first, jxl_bits)
 }
