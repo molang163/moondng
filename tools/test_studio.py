@@ -119,6 +119,31 @@ def undo_auto(page):
     return result
 
 
+def undo_pick(page, before):
+    pick = page.get_by_role("button", name="Pick gray", exact=True)
+    white = page.locator("#section-white .back")
+    area = page.locator("#base").bounding_box()
+    center = (area["x"] + area["width"] / 2, area["y"] + area["height"] / 2)
+    # Make sure the sample is a usable gray point before racing its reply.
+    pick.click()
+    page.mouse.click(*center)
+    expect(white).to_be_visible()
+    page.locator("#undo").click()
+    expect(white).to_be_hidden()
+
+    page.locator("#section-light").get_by_role("slider", name="Brightness", exact=True).press("Shift+ArrowRight")
+    pick.click()
+    # The stage asks for white balance on pointerdown. Undo in that same turn.
+    page.locator("#stage").evaluate("""stage => stage.addEventListener('pointerdown',
+        () => document.querySelector('#undo').click(), {once: true})""")
+    page.mouse.click(*center)
+    # Wait for the same worker to export before inspecting the history.
+    if not np.array_equal(jpeg(page), before):
+        raise ValueError("a pending gray pick changed the photo after undo")
+    expect(white).to_be_hidden()
+    expect(page.locator("#redo")).to_be_enabled()
+
+
 def desktop(page):
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
@@ -139,6 +164,7 @@ def desktop(page):
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
     before = undo_auto(page)
+    undo_pick(page, before)
     # Every look shows its own version of this photograph.
     expect(page.locator(".presets i")).to_have_count(10)
     page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]

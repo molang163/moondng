@@ -56,6 +56,8 @@ priv struct App {
   mut trying : @edit.Edits?
   /// The next click on the picture chooses a neutral spot.
   mut picking : Bool
+  /// An edit, a history change, or a new request supersedes a pending adjustment.
+  mut revision : Int32
   /// Mark pixels without detail.
   mut clipping : Bool
   /// The slider that straightens is in use.
@@ -77,6 +79,7 @@ let app : App = {
   comparing: false,
   trying: None,
   picking: false,
+  revision: 0,
   clipping: false,
   turning: false,
   grabbed: None,
@@ -171,6 +174,24 @@ fn refresh() -> Unit {
 }
 
 ///|
+/// Auto and the gray picker both write to history when their answer arrives.
+/// Even an edit followed by Undo must keep its redo step.
+fn ask_adjustment(
+  kind : String,
+  fields : Map[String, Json],
+  apply : (Js) -> Unit,
+) -> Unit {
+  let session = view.session
+  app.revision += 1
+  let revision = app.revision
+  pool.ask(pool.hands[0], kind, fields, reply => {
+    if session == view.session && revision == app.revision {
+      apply(reply)
+    }
+  })
+}
+
+///|
 /// Change the edits while a control moves. The picture follows at once, the
 /// undo step is recorded when the movement ends.
 fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
@@ -187,6 +208,7 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry
+  app.revision += 1
   frame.edits = edits
   if geometry {
     view.moved()
@@ -239,6 +261,7 @@ fn redo() -> Unit {
 ///|
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   app.grabbed = None
+  app.revision += 1
   self.edits = edits
   crop_frame.recall()
   if app.mask >= edits.locals.length() {
