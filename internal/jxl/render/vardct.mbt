@@ -155,16 +155,34 @@ fn render_vardct(
     let width = modular_region.width
     let height = modular_region.height
     let fb = ImageWithRegion::new(3, tracker)
-    for shift in shifts_cbycr {
+    let planes = if frame_header.is_keyframe() && tracker is Some(t) {
+      t.take_planes()
+    } else {
+      None
+    }
+    for c, shift in shifts_cbycr {
       let (w8, h8) = shift.shift_size(((width + 7) / 8, (height + 7) / 8))
       let width = w8 * 8
       let height = h8 * 8
-      let buffer = @grid.Grid::with_alloc_tracker(
-        width,
-        height,
-        (0.0 : Float),
-        tracker,
-      )
+      let buffer = if planes is Some(p) &&
+        tracker is Some(t) &&
+        p[c].length().to_int64() == width.to_int64() * height.to_int64() {
+        // Reused grids count against this tile's limit too. Uncoded
+        // coefficients must start at positive zero, even in edge tiles.
+        let buf = p[c]
+        t.alloc(buf.length(), 4)
+        // The native compiler can lower this bounded loop to memset.
+        for i in 0..<buf.length() {
+          buf.unsafe_set(i, 0.0F)
+        }
+        @grid.Grid::from_buf(width, height, buf)
+      } else {
+        let grid = @grid.Grid::with_alloc_tracker(width, height, 0.0F, tracker)
+        if planes is Some(p) {
+          p[c] = grid.buf()
+        }
+        grid
+      }
       fb.append_channel_shifted(F32(buffer), modular_region, shift)
     }
     fb

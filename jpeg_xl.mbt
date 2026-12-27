@@ -290,20 +290,39 @@ fn jxl_error(err : @bitstream.JxlError) -> DngError {
 }
 
 ///|
+// Only the sequential decoder lends storage across tiles. put_block
+// copies the integers before the next tile needs them. The VarDCT
+// planes are private to the renderer and never reach a DecodedBlock.
+priv struct JxlScratch {
+  mut pixels : Samples?
+  planes : FixedArray[FixedArray[Float]]
+}
+
+///|
 fn decode_jxl(
   block : BytesView,
   width : Int32,
   height : Int32,
   bits : Int32,
   planes : Int32,
-  scratch? : Samples,
+  scratch? : JxlScratch,
 ) -> Samples raise DngError {
   let n = width * height * planes
   let out = match scratch {
-    Some(buf) if buf.length() == n => buf
+    Some(work) if work.pixels is Some(buf) && buf.length() == n => buf
     _ => make_samples(n)
   }
-  decode_jxl_into(block, width, height, planes, Integer(out, 1 << bits))
+  decode_jxl_into(
+    block,
+    width,
+    height,
+    planes,
+    Integer(out, 1 << bits),
+    scratch?,
+  )
+  if scratch is Some(work) {
+    work.pixels = Some(out)
+  }
   out
 }
 
@@ -332,10 +351,12 @@ fn decode_jxl_into(
   height : Int32,
   planes : Int32,
   output : JxlOutput,
+  scratch? : JxlScratch,
 ) -> Unit raise DngError {
   let input = jxl_codestream(block)
+  let reuse = scratch.map(work => work.planes)
   let image = @jxl.JxlImage::builder()
-    .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L))
+    .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L, reuse?))
     .read(input.to_owned(), apply_orientation=false) catch {
       e => raise jxl_error(e)
     }

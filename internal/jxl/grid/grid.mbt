@@ -4,11 +4,25 @@
 /// Shared by reference: copies of the value share the counter.
 pub struct AllocTracker {
   mut bytes_left : Int64
+  mut reuse : FixedArray[FixedArray[Float]]?
 }
 
 ///|
-pub fn AllocTracker::with_limit(bytes : Int64) -> AllocTracker {
-  { bytes_left: bytes, }
+pub fn AllocTracker::with_limit(
+  bytes : Int64,
+  reuse? : FixedArray[FixedArray[Float]],
+) -> AllocTracker {
+  { bytes_left: bytes, reuse, }
+}
+
+///|
+/// Lend the previous tile's planes to at most one frame of this image.
+pub fn AllocTracker::take_planes(
+  self : AllocTracker,
+) -> FixedArray[FixedArray[Float]]? {
+  let planes = self.reuse
+  self.reuse = None
+  planes
 }
 
 ///|

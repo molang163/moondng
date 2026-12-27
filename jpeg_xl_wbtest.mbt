@@ -94,6 +94,39 @@ test "JPEG XL strips stay distinct through sequential and independent decoding" 
 }
 
 ///|
+test "JPEG XL clears uncoded VarDCT coefficients and resizes the last strip" {
+  // cjxl 0.13.0 -m 0 -e 3 -d 0.5 --gaborish=0 --epf=0, gray16.
+  // First a 6x9 ramp, then 6x9 and 6x1 constants. djxl decodes the
+  // constants to 11988 and 43015. Neither strip has any AC residual.
+  let ramp = @hex.decode(
+    "ff0a40000ae027292e0400130800cc0197e9285d9228328e4dd2091c92c4428c7101c60000183073d23d70a0a2420a37b8b18000906ff97fd8eade30f72e0a2565132c731e2bdb2df408b59844783f284883f15028d419ac602216de4409992f929398f7131e1140fe50db17f502c8c8d18b0c88325a0feeec042e069607948f9c8fc4",
+  )
+  let flat = @hex.decode(
+    "ff0a40000ae027292e0400130800680097e9285d9228328e4dd2091c92c4120d208c98b9020e4c2a4900",
+  )
+  let last = @hex.decode(
+    "ff0a00000ae027292e0400130800640097e9285d9228328e4dd2091c92c44a0d204c9ab92083554902",
+  )
+  let flat_pos = 700 + ramp.length()
+  let file = jxl_fixture(ramp + flat + last, extra={
+    257: (4, [19]),
+    273: (4, [700, flat_pos, flat_pos + flat.length()]),
+    278: (4, [9]),
+    279: (4, [ramp.length(), flat.length(), last.length()]),
+  })
+  let raw = decode(file)
+  let header = decode_header(file)
+  for i, bytes in [ramp, flat, last] {
+    header.put_block(i, header.decode_block(i, bytes))
+  }
+  assert_eq(raw.to_le_bytes(), header.to_le_bytes())
+  for i in 54..<114 {
+    let expected = if i < 108 { 11988 } else { 43015 }
+    assert_true((raw.samples[i].to_int() - expected).abs() <= 1)
+  }
+}
+
+///|
 test "JPEG XL precision and optional tag validation" {
   let empty = decode(jxl_fixture(jxl_mono, bits=13, extra={ 50712: (4, []) }))
   assert_eq(empty.samples[0].to_int(), 17)

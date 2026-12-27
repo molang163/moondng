@@ -101,8 +101,11 @@ for comparisons against `djxl`.
   conversion to an integer. Other values pass through the clipping and
   finite-value checks. For linear RGB, a bitwise OR of the integer codes
   checks the whole span against the TIFF bit depth before publishing it.
-  Sequential decoding can reuse a 16-bit tile buffer after copying it into
-  the raster. Independently decoded blocks always own their buffers.
+  Sequential decoding of integer tiles reuses the 16-bit tile buffer after
+  copying it into the raster. VarDCT keyframes can also reuse three private
+  float planes. Each plane is charged against the new tile's allocation
+  limit and cleared before reading sparse coefficients. Independently
+  decoded blocks always own their buffers.
   The general stream reader still handles internally padded output.
 
 ## Reproduce the single-thread timings
