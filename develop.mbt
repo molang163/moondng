@@ -283,12 +283,16 @@ pub fn Image::preview_rgb8(self : Image) -> Bytes {
 /// by the least amount that brings the brightest channel back in gamut.
 #inline
 fn natural(r : Double, g : Double, b : Double) -> RGB {
-  let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0)
+  let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  let y = if luminance <= 0.0 { 0.0 } else { luminance }
   if y >= 1.0 {
     return RGB(1.0, 1.0, 1.0)
   }
   let scale = (2.0 + y) / (1.0 + 2.0 * y)
-  let peak = r.max(g).max(b)
+  // The peak is only used in the highlight formula when positive.
+  // Equal signed zeros take the same in-gamut branch.
+  let rg = if r > g { r } else { g }
+  let peak = if rg > b { rg } else { b }
   if peak * scale <= 1.0 {
     return RGB(r * scale, g * scale, b * scale)
   }

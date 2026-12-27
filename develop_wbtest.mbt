@@ -16,6 +16,33 @@ test "linear, sRGB and shoulder use a single final quantization" {
 }
 
 ///|
+test "negative exposure maps the endpoints and preserves hue in any channel order" {
+  // At half gain the endpoints 1/4 and 1 become 1/8 and 1.
+  // A value of 1/2 is a third of the way between them.
+  for lo in 0..<3 {
+    for mid in 0..<3 {
+      if lo == mid {
+        continue
+      }
+      let hi = 3 - lo - mid
+      let x = [0.0, 0.0, 0.0]
+      x[lo] = 0.25
+      x[mid] = 0.5
+      x[hi] = 1.5
+      let RGB(r, g, b) = tone_channels(false, 0.5, None, x[0], x[1], x[2])
+      let y = [r, g, b]
+      assert_eq(y[lo], 0.125)
+      assert_true((y[mid] - 5.0 / 12.0).abs() < 1.0e-15)
+      assert_eq(y[hi], 1.0)
+    }
+  }
+  let black = tone_channels(false, 0.5, None, -0.0, -0.5, 0.0)
+  assert_eq(black.tuple(), (0.0, 0.0, 0.0))
+  assert_eq(black.0.reinterpret_as_uint64(), 0UL)
+  assert_eq(natural(-0.25, 0.0, 0.0).tuple(), (-0.5, 0.0, 0.0))
+}
+
+///|
 test "linear samples get a display transfer only in the RGB8 preview" {
   // A pixel from the Canon sample. The downloaded PNG is tagged gAMA = 1.
   let image : Image = {
