@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 270 份，dnglab 生成 241 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 278 份，dnglab 生成 249 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、213 款机型、229 份 DNG**。三方读取的 **2,754,196,286 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，149 份逐值相同，67 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、219 款机型、237 份 DNG**。三方读取的 **2,850,251,070 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，157 份逐值相同，67 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 137 份、BGGR 28 份、GRBG 21 份、GBRG 21 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 137 份、BGGR 34 份、GRBG 22 份、GBRG 22 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -290,12 +290,18 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Panasonic | `DMC-FZ8` | #2282 RAW | 1 | BGGR 16b | 0 / 7,258,470 | 相同 | 0.0054 / 0.0092 |
 | Panasonic | `DMC-G10` | #4009 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0060 / 0.0139 |
 | Panasonic | `DMC-G2` | #6242 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0025 / 0.0053 |
+| Panasonic | `DMC-G3` | #2108 RW2 | 1 | GRBG 16b | 0 / 12,337,920 | 相同 | 0.0046 / 0.0130 |
 | Panasonic | `DMC-G6` | #1094 RW2 | 1 | BGGR 16b | 0 / 12,054,784 | 相同 | 0.0020 / 0.0291 |
+| Panasonic | `DMC-G7`<br>`DMC-G70` | #1962 RW2<br>#6138 RW2 | 2 | BGGR 16b<br>BGGR 16b | 0 / 11,943,680<br>0 / 11,943,680 | 相同<br>相同 | 0.0059 / 0.0118<br>0.0048 / 0.0142 |
 | Panasonic | `DMC-GF1` | #1478 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0211 / 0.0412 |
 | Panasonic | `DMC-GF2` | #6264 RW2 | 1 | GBRG 16b | 0 / 9,255,232 | 相同 | 0.0083 / 0.0154 |
 | Panasonic | `DMC-GF6` | #742 RW2 | 1 | GRBG 16b | 0 / 11,943,680 | 相同 | 0.0072 / 0.0174 |
+| Panasonic | `DMC-GF7` | #2461 RW2 | 1 | BGGR 16b | 0 / 11,943,680 | 相同 | 0.0055 / 0.0121 |
+| Panasonic | `DMC-GF8` | #6514 RW2 | 1 | BGGR 16b | 0 / 11,943,680 | 相同 | 0.0059 / 0.0139 |
 | Panasonic | `DMC-GH1` | #1320 RW2 | 1 | GBRG 16b | 0 / 9,180,416 | 相同 | 0.0104 / 0.0303 |
+| Panasonic | `DMC-GH3` | #2564 RW2 | 1 | GBRG 16b | 0 / 12,054,784 | 相同 | 0.0043 / 0.0193 |
 | Panasonic | `DMC-GH4` | #2568 RW2 | 1 | BGGR 16b | 0 / 12,054,784 | 相同 | 0.0063 / 0.0159 |
+| Panasonic | `DMC-GM1`<br>`DMC-GM1S` | #5836 RW2<br>#6821 RW2 | 2 | BGGR 16b<br>BGGR 16b | 0 / 11,943,680<br>0 / 11,943,680 | 相同<br>相同 | 0.0046 / 0.0097<br>0.0063 / 0.0137 |
 | Panasonic | `DMC-GM5` | #1853 RW2 | 1 | BGGR 16b | 0 / 11,943,680 | 相同 | 0.0046 / 0.0110 |
 | Panasonic | `DMC-LF1` | #1030 RW2 | 1 | RGGB 16b | 0 / 11,139,072 | 相同 | 0.0063 / 0.0106 |
 | Panasonic | `DMC-LX100` | #1139 RW2 | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0054 / 0.0142 |
