@@ -13,9 +13,9 @@ This table compares [0.3.0](https://github.com/molang163/moondng/tree/a04b5ee0f2
 | **0.3.0** | Published, within the stated limits · 已发布，以本行限制为准 |
 | **0.4.0** | Added or changed in this version · 此版本新增或调整 |
 
-Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See [implementation limits](jpeg-xl-limits.md) for unsupported combinations and one known truncation case.
+Page numbers refer to the [PDF][spec] on [Adobe’s download page][adobe]. The [JPEG XL table][jxl] includes CFA (32803). See the [current limits](jpeg-xl-limits.md) and [regression tests](verification.md#jpeg-xl-主图).
 
-页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。[实现限制](jpeg-xl-limits.md)列出拒绝的组合和一种可能漏报的截断。
+页码以 [Adobe 下载区][adobe]的 [1.7.1.0 PDF][spec] 为准。[第 21 页][jxl]明确列出 JPEG XL 的 CFA 类型（32803）。另见[当前限制](jpeg-xl-limits.md)和[回归测试](verification.md#jpeg-xl-主图)。
 
 ## Preface and 1 · 前言与引言 · pp. 9–12
 
@@ -57,15 +57,23 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 **0.4.0** 在解码前检查 JPEG XL 画布、块长度和唯一的完整显示帧。9–15 位原码放进 16 位码流时逐值检查，查表后白电平可以更高。非 XYB 的 ICC 码流直接取值。XYB 加 ICC、动画、附加通道、流内预览和旋转会报错。第 125 页对写入方建议的最低向后兼容版本为 1.7，读取时允许实拍原片保留较早的版本声明。
 
+**After 0.4.0** the decoder accepts XYB with embedded ICC and returns linear sRGB or linear gray, matching libjxl and Adobe DNG SDK stage 1. It also decodes one-row Gabor filters and finite Modular half-float frames, and rejects incomplete entropy data. See the [current JPEG XL limits](jpeg-xl-limits.md).
+
+**0.4.0 之后**支持带内嵌 ICC 的 XYB，按 libjxl 默认输出和 Adobe DNG SDK 第一阶段取线性 sRGB 或线性灰度。也能读取单行 Gabor 和有限的 Modular 半精度帧，熵数据截断时会报错。详见[当前 JPEG XL 限制](jpeg-xl-limits.md)。
+
 **0.4.0** also requires TIFF `Predictor=1` for compression 34892 and 52546. It decodes [#1033](../tools/samples.tsv#L62) and [#1023](../tools/samples.tsv#L66), which **0.3.0** rejects. It still rejects [#7317](../tools/samples.tsv#L13). Its 12-bit CFA uses DCT under compression 7, where lossless JPEG is required.
 
 **0.4.0** 对压缩值 34892 和 52546 也要求 TIFF `Predictor=1`。已能解码 **0.3.0** 无法打开的 [#1033](../tools/samples.tsv#L62) 和 [#1023](../tools/samples.tsv#L66)。[#7317](../tools/samples.tsv#L13) 的 12 位 CFA 主图标为压缩值 7，按规范须用无损 JPEG，实际用了 DCT，仍明确拒绝。
 
+**After 0.4.0** the reader handles the [Blackmagic extension](verification.md#blackmagic-12-位有损-jpeg) for tiled 12-bit CFA images. Each SOF1 row stores two CFA rows in order. `check` reports a `Compression` issue on these files.
+
+**0.4.0 之后**增加了对 [Blackmagic 分块 12 位 CFA](verification.md#blackmagic-12-位有损-jpeg) 的兼容。SOF1 的一行依次存放两行 CFA 数据，`check` 会指出 `Compression` 不符合规范。
+
 [Numeric storage](../numeric.mbt) · [Deflate](../deflate.mbt) · [BigTIFF](../random_access.mbt) · [Independent results / 独立对照](verification.md#浮点与分块存储)
 
-`DNGVersion` must reach 1.4 for floating samples, Deflate and lossy JPEG, or 1.7 for JPEG XL. For non-default sub-tiles or interleaved fields the tag descriptions explicitly require a minimum `DNGBackwardVersion`. We enforce those requirements. For the compression methods we tolerate a lower backward-version declaration on otherwise readable camera files, following the distinction between the writer recommendations in Appendix A and the required tag rules.
+The compatibility report flags a low `DNGVersion` for CFA layouts 6–9 (1.3), floating-point samples, Deflate and lossy JPEG (1.4), or JPEG XL (1.7). A readable image can still be decoded. Like Adobe DNG SDK 1.7.1, moondng rejects a `DNGBackwardVersion` below 1.1 for a non-default active area, 1.2 for non-default sub-tiles or row interleaving, or 1.7 for column interleaving. Column interleaving at 1.7.0 produces a warning about the 1.7.1 requirement.
 
-浮点、Deflate 和有损 JPEG 要求 `DNGVersion` 至少为 1.4，JPEG XL 至少为 1.7。非默认子块、行列交错的标签定义明确要求最低 `DNGBackwardVersion`，读取时会检查。压缩方式在附录中另有针对写入方的向后兼容版本建议，部分实拍文件保留了较早的声明，读取时允许这种情况。
+对于 CFA 排列 6–9（1.3）、浮点、Deflate 和有损 JPEG（1.4）、JPEG XL（1.7），`DNGVersion` 偏低会产生提示，数据有效时仍可解码。与 Adobe DNG SDK 1.7.1 一致，非默认有效区要求 `DNGBackwardVersion` 至少为 1.1，非默认子块和行交错要求至少为 1.2，列交错要求至少为 1.7。列交错声明 1.7.0 时可读取，并提示应为 1.7.1。
 
 [IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [DCT](../jpeg_dct.mbt) · [Hierarchy / 分层](../jpeg_hierarchical.mbt) · [JPEGTables](../jpeg_tables.mbt) · [JPEG XL](../jpeg_xl.mbt)
 
@@ -191,16 +199,16 @@ The [compatibility report](../compatibility.mbt) compares the declared minimum w
 
 | No. · PDF | Feature and version rule / 功能与版本规则 | Current reader / 当前处理 |
 | --- | --- | --- |
-| 1 · 123 | Stored masked pixels require active bounds, minimum 1.1 · 保留遮光像素时指定有效区 | Check ActiveArea and report the floor · 检查有效区并推算下限 |
+| 1 · 123 | Stored masked pixels require active bounds, minimum 1.1 · 保留遮光像素时指定有效区 | Enforce for non-default ActiveArea · 非默认有效区读取时强制检查 |
 | 2 · 123 | Legacy category 16 for DNG 1.0, standard lossless JPEG from 1.1 · 旧版无损差值编码 | Select by file version · 按文件版本选择编码规则 |
 | 3 · 123 | Non-default sub-tile blocks, 1.2 · 非默认子块 | Enforce on read · 读取时强制检查 |
 | 4 · 124 | Non-default row interleaving, 1.2 · 非默认行交错 | Enforce on read · 读取时强制检查 |
 | 5 · 124 | Non-default preview color space, 1.2 · 非默认预览色域 | Compare each preview with its photometric default · 按预览的颜色类型比较默认值 |
-| 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | Check file version and report the floor · 检查文件版本并推算下限 |
+| 6 · 124 | CFA layouts 6–9, 1.3 · 错位排列 | Report low version declarations · 声明版本偏低时提示 |
 | 7 · 124 | Required opcodes set a version floor, starting at 1.3 · 按必选指令确定最低版本 | Check all three lists, including required fallbacks. Ignore flag bit 1 for the floor · 覆盖三张表及必选后备指令，允许预览省略不等于可选 |
-| 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | Enforce file version and report the floor · 强制文件版本并推算下限 |
+| 8 · 124 | Floating-point main image, 1.4 · 浮点主图 | Report low version declarations · 声明版本偏低时提示 |
 | 9 · 124 | Full-resolution transparency IFD (4), 1.4 · 全分辨率透明度 | Exclude reduced masks (5) · 不计缩小透明度图 |
-| 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | Enforce file version and report the floor · 强制文件版本并推算下限 |
+| 10 · 124 | Deflate main image, 1.4 · Deflate 主图 | Report low version declarations · 声明版本偏低时提示 |
 | 11 · 125 | Lossy JPEG main image, 1.4 · 有损 JPEG 主图 | Check 8-bit LinearRaw · 检查 8 位线性相机数据 |
 | 12 · 125 | Optional depth map · 深度图本身不提高最低版本 | Check 1.5 and depth type 51177 · 检查版本 1.5 和深度图类型 51177 |
 | 13 · 125 | Optional enhanced image · 增强图本身不提高最低版本 | Check 1.5, LinearRaw and EnhanceParams · 检查 1.5、线性相机数据和增强参数 |
@@ -208,8 +216,8 @@ The [compatibility report](../compatibility.mbt) compares the declared minimum w
 | 15 · 125 | Optional spatial profile gain · 可选的局部增益表 | Check 1.6 for V1 · 检查第一版增益的引入版本 1.6 |
 | 16 · 125 | Required extended warp, 1.6 · 必选的第 14 号指令 | Include the opcode header version · 同时核对指令头中的版本 |
 | 17 · 125 | Custom illuminant 255 in slot 1 or 2, 1.6. A third calibration alone does not raise the minimum · 前两组使用自定光源才触发此要求 | Check IFD 0 and camera profiles · 检查首目录和相机配置目录 |
-| 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | Enforce file version, report low backward declarations. JPEG XL previews alone do not raise the floor · 文件版本须达标，向后兼容版本偏低会提示。仅预览采用 JPEG XL 时不抬高下限 |
-| 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | Enforce on read · 读取时强制检查 |
+| 18 · 125 | JPEG XL main image, 1.7 · JPEG XL 主图 | Report low version declarations. JPEG XL previews alone do not raise the floor · 声明版本偏低时提示。仅预览采用 JPEG XL 时不抬高下限 |
+| 19 · 125–126 | Non-default column interleaving, 1.7.1 · 非默认列交错 | Warn at 1.7.0 and reject below it · 1.7.0 时提示，低于此版本拒绝读取 |
 | 20 · 126 | Optional gain table in a camera profile IFD · 相机配置目录内的可选增益表 | Check V2 in 1.7. Use the precedence on p. 88 · 检查第二版增益的引入版本 1.7，优先级按第 88 页 |
 
 [adobe]: https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
