@@ -227,6 +227,37 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
+def reopen_during_startup(page):
+    # Hold the first startup messages until the file picker returns, so
+    # even a fast machine exercises the queue before any worker is ready.
+    page.add_init_script("""{
+        const post = Worker.prototype.postMessage;
+        const pending = [];
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind !== "start") return post.apply(this, args);
+            pending.push(() => post.apply(this, args));
+            window.resumeStartup = () => {
+                Worker.prototype.postMessage = post;
+                for (const start of pending) start();
+                return pending.length;
+            };
+        };
+    }""")
+    page.reload()
+    page.wait_for_function("() => typeof window.resumeStartup === 'function'")
+    with page.expect_file_chooser() as chosen:
+        page.locator("#choose").click()
+    chosen.value.set_files(SAMPLE)
+    expect(page.locator("html.started")).to_have_count(0)
+    initial = page.evaluate("window.resumeStartup()")
+    if initial != 2:
+        raise ValueError(f"expected two simultaneous worker starts, got {initial}")
+    ready(page)
+    expect(page.locator("html.started")).to_have_count(1)
+    if len(page.workers) != 8:
+        raise ValueError(f"expected eight workers after startup, got {len(page.workers)}")
+
+
 def desktop(page, rgb, raw):
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
@@ -284,13 +315,9 @@ def desktop(page, rgb, raw):
     expect(page.locator("#about")).to_contain_text("1920 × 1080")
     page.locator("#undo").click()
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
-    # With two workers a failed preview can replace the export error before
-    # the next animation frame. Exercise that path even on large CI runners.
     cdp = page.context.new_cdp_session(page)
-    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 2})
-    page.reload()
-    page.locator("#file").set_input_files(SAMPLE)
-    ready(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
+    reopen_during_startup(page)
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
     expect(brightness).to_have_attribute("aria-valuenow", "20")
     if not np.array_equal(jpeg(page), masked):
@@ -299,6 +326,9 @@ def desktop(page, rgb, raw):
     page.keyboard.press("c")
     page.keyboard.press("Escape")
     expect(page.locator("#adjust")).to_be_visible()
+    # With two workers a failed preview can replace the export error before
+    # the next animation frame. Exercise that path even on large CI runners.
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 2})
     page.locator("#home").click()
     expect(page.locator("#choose")).to_be_visible()
     expect(page.locator(".frame")).to_have_count(0)
