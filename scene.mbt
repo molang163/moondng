@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// A rectangular part of an oriented photo. x and y are full-size pixel
+/// coordinates. Each output pixel is an interleaved, shot-balanced Float
+/// triple before color rendering. The last block can be smaller than step.
+/// Recovered highlights may exceed 1. Pass recovery_row to to_linear
+/// when developing such a tile.
+pub struct SceneTile {
+  width : Int32
+  height : Int32
+  x : Int32
+  y : Int32
+  step : Int32
+  data : FixedArray[Float]
+  priv recovery : FixedArray[Float]
+}
+
+///|
+/// Extra headroom above white for a local row of this tile. After
+/// resampling, a recovered highlight mixed with shadows can fall below
+/// white in all three channels. Pass this view alongside the RGB row
+/// to SceneColor::to_linear. It is empty when no recovery was needed.
+pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] {
+  guard y >= 0 && y < self.height else { abort("row outside scene tile") }
+  if self.recovery.is_empty() {
+    []
+  } else {
+    self.recovery[y * self.width:(y + 1) * self.width]
+  }
+}
+
+///|
+/// Size of the default crop after scaling and orientation. Use the same
+/// lens setting as scene and scene_color. This does not read pixels.
+pub fn RawImage::scene_size(
+  self : RawImage,
+  lens~ : Bool = true,
+) -> (Int32, Int32) {
+  self.meta.display_size(lens~).unwrap_or((0, 0))
+}
+
+///|
+// Expand in sensor space after locating the first and last resampling
+// footprints. Start on a complete Bayer cell so that the mosaic phase and
+// the original black-level pattern never depend on the tile origin.
+fn RenderGeometry::mosaic_region(
+  self : RenderGeometry,
+  area : Rect,
+  meta : Metadata,
+  plan : OpcodePlan,
+  algorithm : Demosaicer,
+  highlights : Bool,
+) -> Rect? {
+  guard meta.bayer.is_bayer() &&
+    !highlights &&
+    (
+      plan.stored.is_empty() ||
+      (meta.sample_format == 1 && plan.stored is [Repair(_, _)])
+    ) &&
+    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
+    !plan.rgb.any(op => op is Trim(_)) &&
+    (plan.rgb.is_empty() || meta.cfa_plane_color == [0, 1, 2]) else {
+    return None
+  }
+  let mut warp : Warp? = None
+  for op in plan.rgb {
+    if op is Deform(w, _) {
+      guard w.streaming && warp is None else { return None }
+      warp = Some(w)
+    }
+  }
+  let radius = match algorithm {
+    Bilinear => 1
+    Malvar => 2
+    AHD => 6
+  }
+  fn span(
+    origin : Double,
+    extent : Double,
+    count : Int32,
+    limit : Int32,
+    first : Int32,
+    length : Int32,
+  ) -> (Int32, Int32) {
+    let a = footprint(origin, extent, count, limit, first)
+    let b = footprint(origin, extent, count, limit, first + length - 1)
+    (a.first, b.end - a.first)
+  }
+  let (x, width) = span(
+    self.x - meta.active.x.to_double(),
+    self.width,
+    self.bounds.width,
+    meta.active.width,
+    area.x,
+    area.width,
+  )
+  let (y, height) = span(
+    self.y - meta.active.y.to_double(),
+    self.height,
+    self.bounds.height,
+    meta.active.height,
+    area.y,
+    area.height,
+  )
+  let taps : Rect = { x, y, width, height, }
+  let sites = if warp is Some(w) {
+    w.source_span(taps, meta.active.width, meta.active.height)
+  } else {
+    taps
+  }
+  let x = (sites.x - radius).max(0) / 2 * 2
+  let y = (sites.y - radius).max(0) / 2 * 2
+  let width = (sites.x + sites.width + radius).min(meta.active.width) - x
+  let height = (sites.y + sites.height + radius).min(meta.active.height) - y
+  if width == meta.active.width && height == meta.active.height {
+    None
+  } else {
+    Some({ x, y, width, height, })
+  }
+}
+
+///|
+/// Reconstruct a tile, with dimensions and offset in full-size display
+/// pixels. Omit width or height to extend to the corresponding image edge.
+/// At step 1, demosaicing can use measured neighbors outside the requested
+/// area. Larger steps reduce the image for interactive previews. When the
+/// crop aligns with a Bayer grid and the corrections are pointwise, each
+/// block averages the measured sites of each color directly, independent
+/// of the demosaicer. The final partial block can borrow missing colors
+/// from adjacent sites. Other geometries reduce the reconstructed scene.
+/// Apply scene_color().to_linear before making linear-light edits.
+pub fn RawImage::scene(
+  self : RawImage,
+  x~ : Int32 = 0,
+  y~ : Int32 = 0,
+  width? : Int32,
+  height? : Int32,
+  step~ : Int32 = 1,
+  algorithm~ : Demosaicer = Bilinear,
+  lens~ : Bool = true,
+  highlights~ : Bool = false,
+) -> SceneTile raise DngError {
+  guard self.data.length() > 0 else {
+    raise InvalidOption("image has no decoded pixels")
+  }
+  let meta = self.meta
+  let orientation = meta.orientation
+  guard meta.render_geometry(false, lens~) is Some(g) &&
+    g.bounds.layout(orientation) is Some(full) else {
+    raise Invalid("invalid render geometry")
+  }
+  guard step > 0 && x >= 0 && x < full.width && y >= 0 && y < full.height else {
+    raise InvalidOption("invalid scene origin or step")
+  }
+  let w = width.unwrap_or(full.width - x)
+  let h = height.unwrap_or(full.height - y)
+  guard w > 0 && w <= full.width - x && h > 0 && h <= full.height - y else {
+    raise InvalidOption("scene rectangle exceeds the displayed image")
+  }
+  guard g.bounds.sensor_position(x, y, orientation) is Some((x0, y0)) &&
+    g.bounds.sensor_position(x + w - 1, y + h - 1, orientation)
+    is Some((x1, y1)) else {
+    raise InvalidOption("invalid scene rectangle")
+  }
+  let area = Rect::{
+    x: x0.min(x1),
+    y: y0.min(y1),
+    width: (x1 - x0).abs() + 1,
+    height: (y1 - y0).abs() + 1,
+  }
+  guard area.layout(orientation) is Some(layout) else {
+    raise Invalid("invalid scene layout")
+  }
+  let plan = self.lens.select(lens)
+  let output = self.scene_output(plan, look=false)
+  let across = (w - 1) / step + 1
+  let down = (h - 1) / step + 1
+  let data = FixedArray::make(across * down * 3, 0.0F)
+  let tile = SceneTile::{
+    width: across,
+    height: down,
+    x,
+    y,
+    step,
+    data,
+    recovery: [],
+  }
+  let start_x = g.x.to_int() - meta.active.x + area.x
+  let start_y = g.y.to_int() - meta.active.y + area.y
+  if step > 1 &&
+    !highlights &&
+    output.icc is None &&
+    g.step_x == 1.0 &&
+    g.step_y == 1.0 &&
+    g.x == g.x.floor() &&
+    g.y == g.y.floor() &&
+    plan.stored.is_empty() &&
+    plan.rgb.is_empty() &&
+    !plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) &&
+    (
+      (
+        meta.bayer.is_bayer() &&
+        meta.active.width >= 2 &&
+        meta.active.height >= 2
+      ) ||
+      (meta.bayer == NoCFA && meta.color_planes == 3 && algorithm == Bilinear)
+    ) {
+    let source = LinearSource::new(
+      self,
+      if meta.bayer == NoCFA {
+        output.gains
+      } else {
+        unity_rgb
+      },
+      lens,
+    )
+    source.bin(tile, layout, area, start_x, start_y, output)
+    return tile
+  }
+  let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
+  let frame = self.render_source(
+    plan,
+    output,
+    SRGB,
+    algorithm,
+    lens,
+    highlights,
+    true,
+    0,
+    region?,
+  )
+  let scale = ScaleRows::new(
+    meta,
+    g,
+    frame.channels + (if frame.recovered is Some(_) { 1 } else { 0 }),
+    false,
+    output.clip_camera && frame.channels > 1,
+    [],
+    window=area,
+  )
+  if step == 1 && scale is None && frame.direct_rgb(output) {
+    for j in 0..<area.height {
+      frame.prepare(start_y + j)
+      frame.camera_row(
+        data,
+        layout.origin + j * layout.step_y,
+        layout.step_x,
+        start_x,
+        start_y + j,
+        area.width,
+        output,
+      )
+    }
+    return tile
+  }
+  let recovery = if frame.recovered is Some(_) && output.clip_camera {
+    FixedArray::make(across * down, 0.0F)
+  } else {
+    []
+  }
+  let values = FixedArray::make(frame.channels, 0.0)
+  for j in 0..<area.height {
+    if scale is Some(s) {
+      s.prepare(frame, j, None)
+    } else {
+      frame.prepare(start_y + j)
+    }
+    let row = layout.origin + j * layout.step_y
+    for i in 0..<area.width {
+      let excess = if scale is Some(s) {
+        let base = i * s.channels
+        for c in 0..<frame.channels {
+          values[c] = s.values[base + c]
+        }
+        if frame.recovered is Some(_) {
+          s.values[base + frame.channels]
+        } else {
+          0.0
+        }
+      } else {
+        frame.read(start_x + i, start_y + j, values, 0)
+      }
+      if frame.preview_gain != 1.0 {
+        for c in 0..<frame.channels {
+          values[c] /= frame.preview_gain
+        }
+      }
+      let RGB(r, g, b) = output.project(values)
+      let RGB(r, g, b) = output.camera_value(r, g, b, excess)
+      let p = row + i * layout.step_x
+      if step == 1 {
+        if !recovery.is_empty() {
+          recovery[p] = Float::from_double(excess)
+        }
+        data[3 * p] = Float::from_double(r)
+        data[3 * p + 1] = Float::from_double(g)
+        data[3 * p + 2] = Float::from_double(b)
+      } else {
+        let block = p / w / step * across + p % w / step
+        if !recovery.is_empty() {
+          recovery[block] += Float::from_double(excess)
+        }
+        let k = block * 3
+        data[k] += Float::from_double(r)
+        data[k + 1] += Float::from_double(g)
+        data[k + 2] += Float::from_double(b)
+      }
+    }
+  }
+  if step > 1 {
+    for j in 0..<down {
+      let rows = step.min(h - j * step)
+      for i in 0..<across {
+        let cols = step.min(w - i * step)
+        let n = Float::from_int(rows * cols)
+        let block = j * across + i
+        if !recovery.is_empty() {
+          recovery[block] /= n
+        }
+        let k = block * 3
+        for c in 0..<3 {
+          data[k + c] /= n
+        }
+      }
+    }
+  }
+  { ..tile, recovery, }
+}

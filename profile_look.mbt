@@ -91,11 +91,11 @@ fn ProfileLook::apply(
   r : Double,
   g : Double,
   b : Double,
-) -> (Double, Double, Double) {
+) -> RGB {
   let map_tone = self.curve is Some(_) || self.shadow_gain < 1.0
-  let (r, g, b) = if self.table is Some(_) || map_tone {
-    let (r, g, b) = matrix_rgb(self.to_rimm, r, g, b)
-    let (r, g, b) = if self.table is Some(table) {
+  let RGB(r, g, b) = if self.table is Some(_) || map_tone {
+    let RGB(r, g, b) = matrix_rgb(self.to_rimm, r, g, b)
+    let RGB(r, g, b) = if self.table is Some(table) {
       // Exposure can send the three channels beyond the table's white.
       // Clip each display channel before computing hue and saturation.
       if self.display {
@@ -104,14 +104,18 @@ fn ProfileLook::apply(
         table.map_rimm(r, g, b)
       }
     } else {
-      (r, g, b)
+      RGB(r, g, b)
     }
-    let (r, g, b) = if map_tone { self.map_tone(r, g, b) } else { (r, g, b) }
+    let RGB(r, g, b) = if map_tone {
+      self.map_tone(r, g, b)
+    } else {
+      RGB(r, g, b)
+    }
     matrix_rgb(self.to_srgb, r, g, b)
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
-  guard self.rgb is Some(tables) else { return (r, g, b) }
+  guard self.rgb is Some(tables) else { return RGB(r, g, b) }
   for i, group in self.masks {
     let mut weight = 0.0
     for mask in group {

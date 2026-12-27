@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn check_scene(
+  raw : RawImage,
+  algorithm~ : Demosaicer = Bilinear,
+  lens~ : Bool = true,
+  highlights~ : Bool = false,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+) -> Unit raise {
+  let exposure = if highlights { -1.0 } else { 0.0 }
+  let image = raw.develop(
+    algorithm~,
+    temperature?,
+    tint~,
+    lens~,
+    highlights~,
+    exposure~,
+  )
+  let scene = raw.scene(algorithm~, lens~, highlights~)
+  let color = raw.scene_color(temperature?, tint~, lens~)
+  let (w, h) = raw.scene_size(lens~)
+  assert_eq((w, h), (image.width, image.height))
+  assert_eq((scene.width, scene.height), (w, h))
+  let row = FixedArray::make(3 * w + 1, -10.0F)
+  for y in 0..<h {
+    scene.data.blit_to(row, src_offset=y * 3 * w, dst_offset=0, len=3 * w)
+    color.to_linear(
+      row,
+      w,
+      0.5,
+      y.to_double() + 0.5,
+      1.0,
+      0.0,
+      recovery=scene.recovery_row(y),
+    )
+    if highlights {
+      for c in 0..<(3 * w) {
+        row[c] *= 0.5F
+      }
+    }
+    color.to_display(row, w, 0.5, y.to_double() + 0.5, 1.0, 0.0)
+    assert_eq(row[3 * w], -10.0F)
+    for i in 0..<(w * 3) {
+      let code = quantize(row[i].to_double(), false, 255)
+      assert_true((code - image.pixels[y * 3 * w + i].to_int()).abs() <= 1)
+    }
+  }
+  // Join non-square windows including the last partial strip.
+  for y = 0; y < h; y = y + 2 {
+    for x = 0; x < w; x = x + 3 {
+      let tile = raw.scene(
+        x~,
+        y~,
+        width=(w - x).min(3),
+        height=(h - y).min(2),
+        algorithm~,
+        lens~,
+        highlights~,
+      )
+      assert_eq((tile.x, tile.y, tile.step), (x, y, 1))
+      for j in 0..<tile.height {
+        let recovery = scene.recovery_row(y + j)
+        if !recovery.is_empty() {
+          assert_eq(tile.recovery_row(j), recovery[x:x + tile.width])
+        } else {
+          assert_true(tile.recovery_row(j).is_empty())
+        }
+        for i in 0..<(3 * tile.width) {
+          assert_eq(
+            tile.data[3 * j * tile.width + i],
+            scene.data[3 * ((y + j) * w + x) + i],
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "scene rows and windows match development across rotations, gain maps and fractional crops" {
+  let src = decode(
+    container_fixture(extra={
+      52525: gain_curves(),
+      50714: (3, [0, 0]),
+      50717: (3, [10000]),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (50 + i * 157 % 2000).to_uint16()
+  }
+  for orientation in 1..<=8 {
+    let meta = {
+      ..src.meta,
+      orientation,
+      camera: color_fixture(),
+      default_crop_origin: [0.0, 0.0],
+      default_crop_size: [5.0, 4.0],
+    }
+    check_scene({ ..src, meta, })
+    check_scene({
+      ..src,
+      meta: {
+        ..meta,
+        default_crop_origin: [0.3, 0.6],
+        default_crop_size: [4.5, 3.1],
+        default_scale: [1.6, 1.5],
+      },
+    })
+  }
+}
+
+///|
+test "optional trims use the same lens mode for scene bounds and spatial color" {
+  let trim = one_opcode(6, opcode_words([1, 1, 4, 5]), optional=true)
+  for tag in [51009, 51022] {
+    let extra = {
+      52525: gain_curves(),
+      50714: (3, [0, 0]),
+      50717: (3, [10000]),
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+    }
+    extra[tag] = (7, trim)
+    let src = decode(container_fixture(extra~))
+    src.samples.fill(1200)
+    for orientation in 1..<=8 {
+      let raw = {
+        ..src,
+        meta: { ..src.meta, orientation, camera: color_fixture(), },
+      }
+      check_scene(raw, lens=false)
+      check_scene(raw)
+    }
+  }
+}
+
+///|
+test "scene hue calibration keeps green recovery visible under negative exposure" {
+  let src = decode(
+    container_fixture(extra={ 50714: (3, [0, 0]), 50717: (3, [100]) }, root_extra={
+      50937: (4, [1, 2, 2]),
+      50938: hue_sat_field([
+        0.0, 1.0, 1.0, -20.0, 1.0, 0.4, 0.0, 1.0, 1.0, 20.0, 1.0, 1.2,
+      ]),
+    }),
+  )
+  let camera = { ..color_fixture(), neutral: [0.5, 1.0, 0.5], }
+  src.samples.fill(60)
+  src.samples[14] = 100
+  for orientation in [1, 6] {
+    let raw = { ..src, meta: { ..src.meta, orientation, camera, }, }
+    let scene = raw.scene(highlights=true)
+    assert_true(raw.scene_color().out.hue_sat is Some(_))
+    assert_true(scene.data.any(v => v > 1.15F))
+    check_scene(raw, highlights=true)
+    assert_true(raw.scene().recovery_row(0).is_empty())
+    let small = raw.scene(highlights=true, step=2)
+    for y in 0..<small.height {
+      for x in 0..<small.width {
+        let mut total = 0.0F
+        let mut n = 0
+        for v in (2 * y)..<(2 * y + 2).min(scene.height) {
+          for u in (2 * x)..<(2 * x + 2).min(scene.width) {
+            total += scene.recovery_row(v)[u]
+            n += 1
+          }
+        }
+        assert_true(
+          (small.recovery_row(y)[x] - total / Float::from_int(n)).abs() <
+          1.0e-6F,
+        )
+      }
+    }
+  }
+  // Only the four neighbors of the clipped green are bright. After
+  // mixing with the darker sites the largest channel no longer tells
+  // us how much extra range the value-dependent table needs.
+  src.samples.fill(10)
+  for i in [8, 13, 15, 20] {
+    src.samples[i] = 90
+  }
+  src.samples[14] = 100
+  for scale in [1.0 / 3.0, 2.0 / 3.0, 1.5] {
+    let raw = {
+      ..src,
+      meta: {
+        ..src.meta,
+        orientation: 1,
+        camera,
+        default_scale: [scale, scale],
+      },
+    }
+    check_scene(raw, highlights=true)
+    if scale < 0.5 {
+      let tile = raw.scene(highlights=true)
+      assert_eq((tile.width, tile.height), (1, 1))
+      assert_true(tile.data.all(v => v < 1.0F))
+      assert_true(tile.recovery_row(0)[0] > 0.0F)
+    }
+  }
+}
+
+///|
+test "scene color applies negative baseline once and maps fractional view steps in sensor space" {
+  let src = decode(
+    container_fixture(extra={
+      52525: gain_curves(),
+      50714: (3, [0, 0]),
+      50717: (3, [10000]),
+    }),
+  )
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  raw.samples.fill(1800)
+  check_scene(raw)
+  check_scene(raw, temperature=4200.0, tint=8.0)
+  let color = raw.scene_color()
+  assert_false(color.plain())
+  let v = FixedArray::make(9, 0.1F)
+  color.to_linear(v, 3, 1.25, 2.5, 0.5, -0.75)
+  for i in 0..<3 {
+    let pixel = FixedArray::make(3, 0.1F)
+    color.to_linear(
+      pixel,
+      1,
+      1.25 + 0.5 * i.to_double(),
+      2.5 - 0.75 * i.to_double(),
+      0.0,
+      0.0,
+    )
+    for c in 0..<3 {
+      assert_eq(v[i * 3 + c], pixel[c])
+    }
+  }
+  assert_true(v[0] != v[6])
+}
+
+///|
+test "LinearRaw scene covers partial blocks and rejects invalid requests before allocation" {
+  let src = decode(linear_fixture())
+  let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
+  check_scene(raw)
+  let tile = raw.scene(x=1, step=0x7fffffff)
+  assert_eq((tile.width, tile.height), (1, 1))
+  let all = raw.scene(x=1)
+  for c in 0..<3 {
+    assert_eq(tile.data[c], (all.data[c] + all.data[3 + c]) / 2.0F)
+  }
+  for n in [-1, 0, 0x7fffffff] {
+    assert_true(
+      (Ok(raw.scene(width=n)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+    )
+    assert_true(
+      (Ok(raw.scene(height=n)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+    )
+  }
+  assert_true(
+    (Ok(raw.scene(x=-1)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(raw.scene(y=2)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(raw.scene(step=0)) catch { e => Err(e) }) is Err(InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(raw.scene_color(profile=9)) catch { e => Err(e) })
+    is Err(InvalidOption(_)),
+  )
+}
+
+///|
+test "interior tiles keep Bayer phase and the complete AHD neighborhood" {
+  let src = decode(container_fixture())
+  let active : Rect = { x: 0, y: 0, width: 33, height: 29, }
+  let meta = {
+    ..src.meta,
+    width: active.width,
+    height: active.height,
+    active,
+    camera: color_fixture(),
+    default_crop_origin: [0.25, 0.75],
+    default_crop_size: [31.25, 27.25],
+    default_scale: [1.125, 0.875],
+  }
+  let samples = make_samples(meta.width * meta.height)
+  for i in 0..<samples.length() {
+    samples[i] = (i * (i + 135) % 21007).to_uint16()
+  }
+  let plan = OpcodePlan::new(active)
+  let lens = { ..src.lens, full: plan, required: plan, }
+  let raw = { ..src, meta, samples, data: U16(samples), lens, }
+  let op = Warp::{
+    kind: 1,
+    reciprocal: false,
+    streaming: true,
+    center: { cx: 16.0, cy: 14.0, scale: 1.0 / 452.0, },
+    curves: [0.95, 1.0, 1.06].map(k => {
+      FixedArray::from_array([k, 0.28, -0.19, 0.0])
+    }),
+    low: 0.95,
+    high: 1.2,
+  }
+  let plan = { ..plan, rgb: [Deform(op, active)], }
+  let warped = {
+    ..raw,
+    meta: { ..meta, orientation: 7, },
+    lens: { ..lens, full: plan, required: plan, },
+  }
+  let g = warped.meta.render_geometry(false).unwrap()
+  for algorithm in [Demosaicer::Bilinear, Malvar, AHD] {
+    check_scene(raw, algorithm~)
+    guard g.mosaic_region(
+        { x: 8, y: 10, width: 3, height: 2, },
+        warped.meta,
+        plan,
+        algorithm,
+        false,
+      )
+      is Some(region) else {
+      fail("a small warped tile must not need the full mosaic")
+    }
+    assert_true(region.width < active.width && region.height < active.height)
+    check_scene(warped, algorithm~)
+  }
+}
+
+///|
+test "cell normalization matches per-site black correction and channel gains" {
+  let gains = [0.75, 1.25, 2.0]
+  for pattern in [[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]] {
+    let raw = decode(
+      container_fixture(extra={
+        33422: (1, pattern),
+        50713: (3, [2, 2]),
+        50714: (5, [1, 2, 3, 2, 5, 2, 7, 2]),
+        50717: (3, [1000]),
+      }),
+    )
+    for i in 0..<raw.samples.length() {
+      raw.samples[i] = (i * 347 % 1228).to_uint16()
+    }
+    // An explicit zero delta exercises the general path, including an odd
+    // stride and a cropped active area that starts away from the RAW origin.
+    let reference = {
+      ..raw,
+      meta: {
+        ..raw.meta,
+        black_delta_v: Array::make(raw.meta.active.height, 0.0),
+      },
+    }
+    assert_true(raw.cell_levels())
+    assert_false(reference.cell_levels())
+    assert_eq(raw.linearize(gains~).values, reference.linearize(gains~).values)
+  }
+  let raw = decode(linear_fixture())
+  let n = raw.samples.length()
+  for
+    data in [
+      raw.data,
+      U32(FixedArray::makei(n, i => raw.samples[i].to_uint())),
+      F32(FixedArray::makei(n, i => Float::from_int(raw.samples[i].to_int()))),
+    ] {
+    let a = LinearSource::new({ ..raw, data, }, gains, true)
+    let b = LinearSource::new(
+      { ..raw, data, meta: { ..raw.meta, black_delta_h: [0.0, 0.0, 0.0], }, },
+      gains,
+      true,
+    )
+    for y in 0..<2 {
+      for x in 0..<3 {
+        assert_eq(a.pixel(x, y).tuple(), b.pixel(x, y).tuple())
+      }
+    }
+  }
+}
+
+///|
+test "preview averages only measured sites after phase-specific black levels in display order" {
+  for pattern in [[0, 1, 1, 2], [1, 0, 2, 1], [1, 2, 0, 1], [2, 1, 1, 0]] {
+    let src = decode(
+      container_fixture(extra={
+        33422: (1, pattern),
+        50719: (3, [0, 0]),
+        50720: (3, [5, 4]),
+        50717: (3, [1032]),
+      }),
+    )
+    for i in 0..<src.samples.length() {
+      src.samples[i] = (i * 79 % 1250).to_uint16()
+    }
+    for orientation in 1..<=8 {
+      let raw = {
+        ..src,
+        meta: { ..src.meta, orientation, camera: color_fixture(), },
+      }
+      let photo = raw.scene()
+      let output = raw.scene_color().out
+      let plane = raw.linearize(gains=output.gains)
+      let bounds = Rect::{ x: 0, y: 0, width: 5, height: 4, }
+      for step in [2, 3, 0x7fffffff] {
+        let tile = raw.scene(step~, algorithm=AHD)
+        for j in 0..<tile.height {
+          for i in 0..<tile.width {
+            let sums = FixedArray::make(3, 0.0)
+            let n = FixedArray::make(3, 0)
+            let x0 = i * step
+            let y0 = j * step
+            for y in y0..<(y0 + step.min(photo.height - y0)) {
+              for x in x0..<(x0 + step.min(photo.width - x0)) {
+                let (u, v) = bounds.sensor_position(x, y, orientation).unwrap()
+                let c = raw.meta.color_at(u, v).unwrap()
+                n[c] += 1
+                sums[c] += plane.values[v * 5 + u]
+              }
+            }
+            for c in 0..<3 {
+              let out = tile.data[(j * tile.width + i) * 3 + c].to_double()
+              if n[c] > 0 {
+                let mean = sums[c] / n[c].to_double()
+                let value = if output.clip_camera {
+                  mean.min(1.0)
+                } else {
+                  mean
+                }
+                assert_true((out - value).abs() <= 1.0e-6)
+              } else {
+                assert_true(out.is_finite() && out >= 0.0)
+              }
+            }
+          }
+        }
+      }
+      for y in [0, 1, photo.height - 1] {
+        for x in [0, 1, photo.width - 1] {
+          let small = raw.scene(x~, y~, width=1, height=1, step=3)
+          for c in 0..<3 {
+            let expected = photo.data[3 * (y * photo.width + x) + c]
+            assert_true((small.data[c] - expected).abs() < 1.0e-6F)
+          }
+        }
+      }
+    }
+  }
+}
