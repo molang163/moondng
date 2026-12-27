@@ -123,3 +123,22 @@ part of the MoonBit decoder or browser runtime.
 | [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) | PNG, JPEG and ImageCms preview verification, MIT-CMU |
 | [Playwright for Python](https://github.com/microsoft/playwright-python/blob/main/LICENSE) | Local offline Chrome tests, Apache-2.0 |
 | [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](../.github/workflows/ci.yml). |
+
+## Handheld RAW bursts
+
+- Samuel W. Hasinoff, Dillon Sharlet, Ryan Geiss, Andrew Adams, Jonathan T.
+  Barron, Florian Kainz, Jiawen Chen and Marc Levoy,
+  [Burst photography for high dynamic range and low-light imaging on mobile cameras](https://www.hdrplusdata.org/hdrplus.pdf),
+  ACM Transactions on Graphics 35(6), 2016, and the
+  [supplement](https://hdrplusdata.org/hdrplus_supp.pdf). The MoonBit implementation
+  uses Bayer-cell pyramids and local block registration. It estimates subpixel
+  shifts from symmetric gradients and tests residuals in the spatial domain.
+- The same authors' [Google HDR+ Burst Photography Dataset](https://hdrplusdata.org/dataset.html)
+  and [storage notes](https://storage.googleapis.com/hdrplusdata/README.html),
+  licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+  The [burst comparison](burst.md) identifies twelve scenes from
+  `gs://hdrplusdata/20171106_subset/`. Inputs come from `bursts/<scene>/`.
+  Google reference indices and merged RAWs come from `results_20171023/<scene>/`.
+  The originals stay outside the repository. Locally generated comparison sheets
+  crop, white-balance, brighten, scale and label this material and retain
+  attribution and the same license.
