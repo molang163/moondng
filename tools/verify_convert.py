@@ -4,6 +4,7 @@ Unless --libraw points at a prebuilt dump helper, build it with pkg-config and C
 
 python tools/verify_convert.py --cli ./moondng --sdk ./dng_validate *.dng > run.jsonl
 python tools/verify_convert.py --summary run.jsonl
+python tools/verify_convert.py --summary run.jsonl --full  # require all 257 IDs
 python tools/verify_convert.py --cli ./moondng --compare converted.dng original.dng
 
 Each decoder is compared with itself. Missing source references are reported
@@ -19,17 +20,20 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 from time import perf_counter
 
 import numpy as np
 import tifffile
+from regress import REJECT
+from verify_raw import BLACKMAGIC_DCT, read_samples
 
 
 def run(*args, warnings=None):
     p = subprocess.run(args, capture_output=True, timeout=300, text=True, errors="replace")
     if warnings is not None:
-        for line in p.stderr.splitlines():
+        for line in (p.stderr + "\n" + p.stdout).splitlines():
             if line.startswith("***") or "warning:" in line.lower():
                 warnings.add(line.strip())
     if p.returncode:
@@ -45,7 +49,8 @@ def describe(cli, path):
         payload = sum(page.databytecounts)
     return dict(bytes=path.stat().st_size, ifd_offset=offset, payload=payload, sof3=bool(meta.get("first_sof3")),
                 **{k: meta[k] for k in ("make", "model", "width", "height", "samples_per_pixel",
-                                       "bits", "sample_format", "compression")})
+                                       "bits", "sample_format", "compression", "orientation",
+                                       "linearization_entries")})
 
 
 def metadata(source, output, before, after):
@@ -77,7 +82,16 @@ def metadata(source, output, before, after):
         images = lambda t: [*t.pages, *(t.pages[0].pages or [])]
         for i, (p, q) in enumerate(zip(images(a), images(b), strict=True)):
             skip = set(pointers)
+
+            def allow_default(code, dtype, value):
+                if code not in p.tags and code in q.tags:
+                    t = q.tags[code]
+                    if t.dtype != dtype or t.count != 1 or t.value != value:
+                        raise ValueError(f"invalid default for tag {code}")
+                    skip.add(code)
+
             if i == 0:
+                allow_default(274, 3, before["orientation"])
                 skip.update((50706, 50707, 50972, 51111))
                 for code in (34665, 34853):
                     if (code in p.tags) != (code in q.tags):
@@ -89,8 +103,9 @@ def metadata(source, output, before, after):
                         try:
                             np.testing.assert_equal(entries(p.tags[code]), entries(q.tags[code]))
                         except AssertionError as e:
-                            raise ValueError(f"changed IFD {code}: {str(e)[:200]}") from e
+                            raise ValueError(f"changed IFD {code}") from e
             if p.offset == before["ifd_offset"]:
+                allow_default(254, 4, 0)
                 if q.offset != after["ifd_offset"]:
                     raise ValueError("different main image selected")
                 skip.update(storage)
@@ -132,15 +147,18 @@ def raster(args, tool, source, info, dest, warnings):
             raise ValueError(f"stage 1 cannot represent {info['bits']} bits: {pixels.dtype}")
         return pixels.reshape(shape(info))
     if tool == "libraw":
-        header = run(args.libraw, source, dest, warnings=warnings)
+        mode = ["--stored"] if info["linearization_entries"] else []
+        header = run(args.libraw, source, dest, *mode, warnings=warnings)
         w, h, channels, size = map(int, header.split()[-4:])
-        if info["sample_format"] == 1 and info["bits"] > 16:
-            raise ValueError("LibRaw does not export 32-bit integer samples")
-        if info["sample_format"] == 3 and size != 4:
-            raise ValueError("LibRaw did not return floating-point samples")
+        if size != (4 if info["sample_format"] == 3 else 2):
+            raise ValueError("unexpected LibRaw sample type")
         a = np.memmap(dest, mode="r", dtype={2: "=u2", 4: "=f4"}[size]).reshape(h, w, channels)
         # color4_image can contain a fourth padding word for LinearRaw RGB.
-        return a[:, :, :3] if channels == 4 and info["samples_per_pixel"] == 3 else a
+        if channels == 4 and info["samples_per_pixel"] == 3:
+            a = a[:, :, :3]
+        if a.shape != shape(info):
+            raise ValueError(f"LibRaw dimensions {a.shape} vs {shape(info)}")
+        return a
     if tool == "develop":
         ppm = dest.with_suffix(".ppm")
         run(args.cli, "develop", source, ppm, warnings=warnings)
@@ -160,6 +178,54 @@ def compare(a, b):
     return {"count": int(a.size), "different": sum(
         int(np.count_nonzero(a[i:i+step] != b[i:i+step]))
         for i in range(0, len(a), step))}
+
+
+def jpeg_expected(info):
+    return (info["sample_format"] == 1 and info["bits"] <= 16
+            and info["samples_per_pixel"] <= 4)
+
+
+def blackmagic(row):
+    info = row["source"]
+    return (row["id"] in BLACKMAGIC_DCT and info["compression"] == 7
+            and not info["sof3"] and info["bits"] == 12)
+
+
+def lossy_reference(source, row, a, b, codes):
+    """Keep the direct LibRaw comparison. Explain known lossy source differences separately."""
+    result = {"output_vs_raw": compare(b, codes)}
+    if result["output_vs_raw"]["different"]:
+        raise ValueError("LibRaw output differs from original moondng codes")
+    if blackmagic(row):
+        # See verify_raw.check_cfa_dct. LibRaw uses a floating IDCT.
+        peak = np.abs(np.subtract(a.clip(max=4095), codes, dtype=np.int32)).max()
+        if peak > 1:
+            raise ValueError("Blackmagic LibRaw IDCT difference exceeds one code")
+        return dict(result, reason="LibRaw 12-bit IDCT", clipped_max=int(peak))
+
+    # For lossy LinearRaw, LibRaw unpack already applied three MapPolynomial
+    # opcodes. As in verify_raw.check_dct require a one-to-one mapping.
+    from render_reference import opcodes, polynomial
+    with tifffile.TiffFile(source) as tif:
+        page, = [p for p in tif.pages[0].pages if p.offset == row["source"]["ifd_offset"]]
+        curves = list(opcodes(page.tags, 51009))
+    if len(curves) != 3 or codes.shape[2] != 3 or codes.max() > 255:
+        raise ValueError("expected three RGB8 curves")
+    different = 0
+    for c, (op, flags, payload) in enumerate(curves):
+        if op != 8 or flags & 1:
+            raise ValueError("expected required MapPolynomial")
+        area, coeffs = polynomial(payload)
+        if area != (0, 0, *codes.shape[:2], c, 1, 1, 1):
+            raise ValueError("expected a full-frame curve")
+        mapped = np.polynomial.polynomial.polyval(np.arange(256) / 255, coeffs)
+        lut = (mapped.clip(0, 1) * 65535).astype("u2")
+        if not np.all(lut[1:] > lut[:-1]):
+            raise ValueError("ambiguous LibRaw curve")
+        different += int(np.count_nonzero(a[..., c] != lut[codes[..., c]]))
+    if different:
+        raise ValueError(f"{different} source values disagree after MapPolynomial")
+    return dict(result, reason="LibRaw MapPolynomial", mapped_different=different)
 
 
 def verify(args, source, folder, row):
@@ -183,13 +249,16 @@ def verify(args, source, folder, row):
             attempt("source_raw", run, args.cli, "raw", source, folder / "source.raw")
             # Only these two CC0 files are unreadable by the current CLI.
             # Paired-row Blackmagic files must convert even when Adobe rejects them.
-            if (source.stem in {"3839", "3978"}
+            if (source.stem in REJECT and not (folder / "source.raw").exists()
                     and errors.keys() == {"source_info", "source_raw", "convert"}
-                    and all(v.startswith("exit 1:") and "invalid TIFF byte order" in v
+                    and all(v.startswith("exit 1:") and REJECT[source.stem] in v
                             for v in errors.values())):
                 row["rejected"] = errors["convert"]
                 errors.clear()
             return
+    if source.stem in REJECT:
+        errors["reject"] = "corrupt input must be rejected"
+        return
     row["output"] = attempt("output_info", describe, args.cli, out)
     if not row["source"] or not row["output"]:
         return
@@ -210,8 +279,15 @@ def verify(args, source, folder, row):
             report = json.loads(check.stdout)
             info["digest"] = report["image_digest"]
             info["issues"] = report["issues"]
-            if side == "source" and check.returncode == 1:
-                row["gaps"][key] = errors.pop(key)
+            if check.returncode == 1 and (info["issues"] or info["digest"]["status"] == "mismatch"):
+                if side == "source":
+                    if info["digest"]["status"] == "mismatch":
+                        row["gaps"][key] = "source digest mismatch"
+                    del errors[key]
+                elif (info["digest"]["status"] == "match"
+                      and all(issue in before.get("issues", []) for issue in info["issues"])):
+                    # A retained source issue (e.g. a broken preview) isn't a new issue.
+                    del errors[key]
         elif not check.returncode:
             errors[key] = "empty report"
     verified = attempt("verify", run, args.cli, "verify", out)
@@ -219,15 +295,25 @@ def verify(args, source, folder, row):
             v["tag"] == 51111 and v["matches"] for v in json.loads(verified)):
         errors["verify"] = "missing NewRawImageDigest"
 
+    lossy = blackmagic(row) or before["compression"] == 34892
+    codes = None
     for tool in ("raw", "develop", "libraw", "adobe"):
+        if tool == "libraw" and before["sample_format"] == 1 and before["bits"] > 16:
+            row["gaps"]["libraw"] = "LibRaw does not export uint32 samples"
+            continue
         with tempfile.TemporaryDirectory(dir=folder) as work:
             a, b = [attempt(side + "_" + tool, raster, args, tool, path, info,
                             Path(work) / (side + ".raw"), warnings[side])
                     for side, path, info in sides]
             if a is not None and b is not None:
+                if tool == "raw" and lossy:
+                    codes = a
                 row[tool] = attempt(tool, compare, a, b)
                 if row[tool] and row[tool]["different"]:
-                    errors[tool] = "different bytes" if tool == "develop" else "different samples"
+                    if tool == "libraw" and lossy and codes is not None:
+                        row["lossy"] = attempt(tool, lossy_reference, source, row, a, b, codes)
+                    else:
+                        errors[tool] = "different bytes" if tool == "develop" else "different samples"
             del a, b
     # dng_validate can report a bad digest and still exit successfully.
     for side, messages in warnings.items():
@@ -239,19 +325,30 @@ def verify(args, source, folder, row):
     if row["added"]:
         errors["warnings"] = "new warnings"
 
-    # A failed source reference cannot establish equality. Keep testing the
-    # output and never silently turn a missing comparison into zero differences.
-    for key in ("source_adobe", "source_libraw"):
-        if key in errors:
-            row["gaps"][key] = errors.pop(key)
     sdk = folder / "reference.dng"
     if attempt("sdk_write", run, args.sdk, "-ignoreEnhanced", "-dng", sdk, source) is not None:
         ref = row["sdk"] = attempt("sdk_info", describe, args.cli, sdk)
-        if (ref and ref["sof3"] and after["sof3"] and shape(after) == shape(ref)
-                and row.get("raw") and not row["raw"]["different"]):
-            row["jpeg_ratio"] = round(after["payload"] / ref["payload"], 6)
-    elif "source_adobe" in row["gaps"]:
-        row["gaps"]["sdk_write"] = errors.pop("sdk_write")
+        if ref and ref["sof3"] and after["sof3"]:
+            if shape(after) != shape(ref):
+                errors["sdk_shape"] = "different SDK main image dimensions"
+            elif row.get("raw") and not row["raw"]["different"]:
+                row["jpeg_ratio"] = round(after["payload"] / ref["payload"], 6)
+
+
+def known_gap(row, key, message):
+    info = row["source"]
+    if key in ("source_adobe", "sdk_write") and blackmagic(row):
+        return message.startswith("exit 106: *** Error: File format is invalid ***")
+    if key == "sdk_write" and row["id"] == "4264":
+        return (message.startswith("exit 100:")
+                and "*** Error: Unknown error (Compressed tile count mismatch) ***" in message
+                and row.get("adobe") and not row["adobe"]["different"])
+    if key == "source_libraw":
+        return (info["compression"] == 52546
+                and message.startswith("exit 1: LibRaw: Unsupported file format or not RAW file"))
+    if key == "libraw":
+        return info["sample_format"] == 1 and info["bits"] > 16 and message.startswith("LibRaw does not export")
+    return key == "source_check" and message == "source digest mismatch"
 
 
 def photo(args, source, base):
@@ -264,19 +361,73 @@ def photo(args, source, base):
     return row
 
 
-def summary(path):
+def full_set(ids):
+    manifests = ("samples.tsv", "extra_samples.tsv", "compat_samples.tsv", "regression_samples.tsv")
+    expected = {s["id"] for name in manifests for s in read_samples(name)}
+    return len(ids) == len(expected) == 257 and set(ids) == expected
+
+
+def check_coverage(row, full):
+    """A partial report or a missing comparison must not count as a verified row."""
+    errors = row["errors"]
+    if row.get("source"):
+        for key, message in list(errors.items()):
+            if known_gap(row, key, message):
+                row["gaps"][key] = errors.pop(key)
+        for key, message in list(row["gaps"].items()):
+            if not known_gap(row, key, message):
+                errors[key] = row["gaps"].pop(key)
+    if errors:
+        return
+    if "rejected" in row or row["id"] in REJECT:
+        if row["id"] not in REJECT or REJECT[row["id"]] not in row.get("rejected", ""):
+            errors["reject"] = "unexpected rejection status"
+        return
+    source, out, sdk = row["source"], row.get("output"), row.get("sdk")
+    if not source or not out or not row.get("metadata"):
+        errors["report"] = "missing description or metadata comparison"
+        return
+    if not any(v["tag"] == 51111 and v["matches"] for v in out.get("digest", {}).get("checks", [])):
+        errors["verify"] = "missing matching NewRawImageDigest"
+    if row.get("added") != []:
+        errors["warnings"] = "new or unchecked warnings"
+    if (full or "convert_s" in row) and jpeg_expected(source) and not out["sof3"]:
+        errors["compression"] = "auto did not write lossless JPEG"
+    if not sdk and "sdk_write" not in row["gaps"]:
+        errors["sdk"] = "missing reference"
+    if sdk and sdk["sof3"] and out["sof3"]:
+        if "jpeg_ratio" not in row:
+            errors["jpeg_ratio"] = "missing JPEG comparison"
+        elif not 98 * sdk["payload"] <= 100 * out["payload"] <= 102 * sdk["payload"]:
+            errors["jpeg_ratio"] = "lossless JPEG size differs from SDK by more than 2%"
+    for key in ("raw", "develop", "libraw", "adobe"):
+        result = row.get(key)
+        if not result:
+            if key not in row["gaps"] and "source_" + key not in row["gaps"]:
+                errors[key] = "missing comparison"
+        elif key != "develop" and result["count"] != np.prod(shape(source)):
+            errors[key] = "incomplete sample count"
+        elif result["different"] and not (key == "libraw" and row.get("lossy")):
+            errors[key] = "different samples or bytes"
+
+
+def summary(path, full=False):
     groups = defaultdict(list)
     with path.open() as f:
         for line in f:
             row = json.loads(line)
+            check_coverage(row, full)
             info = row["source"] or {}
-            groups[info.get("model") or info.get("make") or "?"].append(row)
+            groups[(info.get("model") or info.get("make") or "?").strip()].append(row)
     if not groups:
         raise ValueError("empty report")
-    print("| Camera | Verified | Gaps | Rejected | Failed | Original B | Converted B |"
-          " Mean convert s | JPEG pairs | RAW / SDK |")
-    print("|---|" + "---:|" * 9)
     all_rows = [row for group in groups.values() for row in group]
+    if full and not full_set([r["id"] for r in all_rows]):
+        print("expected all 257 distinct regression IDs", file=sys.stderr)
+        return 1
+    print("| Camera | All 3 exact | RAW differs | Gaps | Rejected | Failed | Original B | Converted B |"
+          " Mean convert s | JPEG pairs | RAW / SDK |")
+    print("|---|" + "---:|" * 10)
     for camera, rows in [*sorted(groups.items()), ("Total", all_rows)]:
         pairs = [r for r in rows if r.get("output") and r.get("source")]
         jpeg = [r for r in pairs if "jpeg_ratio" in r]
@@ -288,12 +439,21 @@ def summary(path):
                  sum(r["sdk"]["payload"] for r in jpeg)) if jpeg else None
         failed = sum(bool(r["errors"]) for r in rows)
         rejected = sum("rejected" in r for r in rows)
-        gaps = sum(bool(r["gaps"]) and not r["errors"] for r in rows)
-        verified = len(rows) - failed - rejected - gaps
-        print(f"| {camera} | {verified} | {gaps} | {rejected} | {failed} |"
+        gaps = sum(bool(r["gaps"]) for r in rows)
+        tools = ("raw", "libraw", "adobe")
+        exact = sum(all(r.get(k) and not r[k]["different"] and r[k]["count"] == int(np.prod(shape(r["source"])))
+                        for k in tools) for r in rows)
+        different = sum(any(r.get(k) and r[k]["different"] for k in tools) for r in rows)
+        print(f"| {camera} | {exact} | {different} | {gaps} | {rejected} | {failed} |"
               f" {size} | {out} | {avg} | {len(jpeg)} |",
               f"{ratio:.2%} |" if ratio else "— |")
-    return int(any(row["errors"] for row in all_rows) or (ratio is not None and abs(ratio - 1) > 0.02))
+    print("\nRAW equality, differences, gaps and failures are independent counts.")
+    for row in all_rows:
+        if row["gaps"] or row.get("lossy") or row["errors"]:
+            print(f"- {row['id']}:", (row.get("lossy") or {}).get("reason", ""),
+                  "gaps", sorted(row["gaps"]), "failed", sorted(row["errors"]))
+    return int(any(row["errors"] for row in all_rows) or (full and ratio is None)
+               or (ratio is not None and not 0.98 <= ratio <= 1.02))
 
 
 def main():
@@ -302,28 +462,40 @@ def main():
     p.add_argument("--sdk", default=os.getenv("DNG_VALIDATE", "dng_validate"))
     p.add_argument("--libraw", help="prebuilt libraw_dump or lrall")
     p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--full", action="store_true", help="require all 257 unique regression IDs")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--compare", type=Path, help="check an existing output instead of calling convert")
     mode.add_argument("--summary", type=Path, help="print a camera table from JSONL")
     p.add_argument("sources", nargs="*", type=Path)
     args = p.parse_args()
     if args.summary:
-        return summary(args.summary)
+        return summary(args.summary, args.full)
     if args.jobs < 1 or not args.sources or args.compare and len(args.sources) != 1:
         p.error("supply inputs, a positive job count, and only one input with --compare")
+    if args.full and not full_set([s.stem for s in args.sources]):
+        p.error("expected all 257 distinct regression IDs")
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
         if not args.libraw:
             args.libraw = base / "libraw_dump"
             flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libraw"], text=True)
-            subprocess.run(["c++", "-std=c++11", "-O2", Path(__file__).with_name("libraw_dump.cpp"),
-                            "-o", args.libraw, *shlex.split(flags)], check=True)
+            cxx = os.environ.get("CXX", "c++")
+            flags = shlex.split(flags)
+            if "clang++" in cxx and "-fopenmp" in flags:
+                flags.remove("-fopenmp")  # no OpenMP calls in the helper
+            subprocess.run([cxx, "-std=c++11", "-O2", Path(__file__).with_name("libraw_dump.cpp"),
+                            "-o", args.libraw, *flags], check=True)
         failed = False
+        output_bytes = sdk_bytes = 0
         with ThreadPoolExecutor(args.jobs) as pool:
             for row in pool.map(lambda f: photo(args, f, base), args.sources):
+                check_coverage(row, args.full)
                 print(json.dumps(row, ensure_ascii=False), flush=True)
                 failed |= bool(row["errors"])
-        return int(failed)
+                if "jpeg_ratio" in row:
+                    output_bytes += row["output"]["payload"]
+                    sdk_bytes += row["sdk"]["payload"]
+        return int(failed or (args.full and (not sdk_bytes or not 0.98 <= output_bytes / sdk_bytes <= 1.02)))
 
 
 if __name__ == "__main__":

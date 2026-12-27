@@ -1,15 +1,21 @@
 // Test-only helper for verify_convert.py. Emit uncropped, native-endian samples.
 #include <libraw.h>
 #include <cstdio>
+#include <cstring>
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    const bool stored = argc == 4 && std::strcmp(argv[3], "--stored") == 0;
+    if (argc != 3 && !stored) return 2;
     LibRaw reader;
     auto &params = reader.imgdata.rawparams;
     params.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
     params.use_dngsdk = 0;
     params.use_rawspeed = 0;
     int error = reader.open_file(argv[1]);
+    if (!error && stored) {
+        // Preserve codes before the linearization table, as in libraw_compare.
+        for (unsigned i = 0; i != 65536; ++i) reader.imgdata.color.curve[i] = i;
+    }
     if (!error) error = reader.unpack();
     if (error) {
         std::fprintf(stderr, "LibRaw: %s\n", libraw_strerror(error));
