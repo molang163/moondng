@@ -43,6 +43,9 @@ pub struct CaptureInfo {
   exposure_time : Double?
   f_number : Double?
   iso : UInt32?
+  /// Extended Exif field used for iso, if any: SOS (34865), REI (34866)
+  /// or ISO speed (34867). A plain PhotographicSensitivity has no such tag.
+  iso_tag : Int32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
@@ -393,10 +396,10 @@ fn TagIndex::capture(
   }
   // CIPA DC-X008 Annex G: a SHORT of 65535 may be saturated. Only use
   // long values designated by SensitivityType, never a different measure.
-  fn sensitivity() -> UInt32? raise DngError {
+  fn sensitivity() -> (UInt32?, Int32?) raise DngError {
     let value = short(34855)
     if value is Some(n) && n > 0 && n < 65535 {
-      return Some(n.reinterpret_as_uint())
+      return (Some(n.reinterpret_as_uint()), None)
     }
     let kind = short(34864).unwrap_or(0)
     let candidates = match kind {
@@ -415,14 +418,14 @@ fn TagIndex::capture(
         let (_, _, pos) = dir.field(tag, [4], count=1)
         let extended = dir.file.word(pos).reinterpret_as_uint()
         if extended > 0 && (value != Some(65535) || extended >= 65535) {
-          return Some(extended)
+          return (Some(extended), Some(tag))
         }
       }
     }
     if value == Some(65535) {
-      Some(65535U)
+      (Some(65535U), None)
     } else {
-      None
+      (None, None)
     }
   }
   fn positive(tag : Int32) -> Double? raise DngError {
@@ -480,6 +483,7 @@ fn TagIndex::capture(
     (None, None),
     () => root.copyrights(),
   )
+  let (iso, iso_tag) = annotation(issues, "ISO", (None, None), sensitivity)
   let gps = match self.dirs.get("gps") {
     Some(dir) =>
       annotation(issues, "GPSStatus", None, () => dir.gps_info(issues))
@@ -510,7 +514,8 @@ fn TagIndex::capture(
       exposure(33434, 37377)
     }),
     f_number: annotation(issues, "FNumber", None, () => exposure(33437, 37378)),
-    iso: annotation(issues, "ISO", None, sensitivity),
+    iso,
+    iso_tag,
     exposure_bias: annotation(issues, "ExposureBiasValue", None, () => {
       number(37380)
     }),

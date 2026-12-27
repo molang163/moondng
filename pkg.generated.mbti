@@ -150,6 +150,7 @@ pub struct CaptureInfo {
   exposure_time : Double?
   f_number : Double?
   iso : UInt32?
+  iso_tag : Int32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
