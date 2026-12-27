@@ -25,6 +25,16 @@ function readInput(path) {
   return readFileSync(path);
 }
 
+function readRange(fd, position, length) {
+  const data = Buffer.allocUnsafe(length);
+  for (let i = 0; i < length;) {
+    const n = readSync(fd, data, i, length - i, position + i);
+    if (!n) throw new Error("short read");
+    i += n;
+  }
+  return data;
+}
+
 function convert(api, path, output, code, recipe) {
   const message = bytes => new TextDecoder().decode(fromModule(api, bytes));
   const edits = recipe ? readInput(recipe) : Buffer.alloc(0);
@@ -48,14 +58,12 @@ function convert(api, path, output, code, recipe) {
     if (header.length !== first || pos > 0x7fffffff) throw new Error("converted image exceeds the CLI verification limit");
     write(fd, header, 0);
     if (fstatSync(fd).size !== pos) throw new Error("output size mismatch");
-    const result = Buffer.allocUnsafe(pos);
-    for (let i = 0; i < pos;) {
-      const n = readSync(fd, result, i, pos - i, i);
-      if (!n) throw new Error("short read");
-      i += n;
+    let count = api.verify(toModule(api, readRange(fd, 0, first)), pos);
+    while (count >= 0) {
+      const band = readRange(fd, api.readOffset(), count);
+      count = api.verify(toModule(api, band), 0);
     }
-    const error = message(api.verify(toModule(api, result)));
-    if (error) throw new Error(error);
+    if (count !== -2) throw new Error(message(api.error()));
     verified = true;
     console.log(`verified ${size} -> ${pos} bytes`);
   } finally {

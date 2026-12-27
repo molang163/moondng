@@ -8,6 +8,8 @@
 pub struct RawRows {
   meta : Metadata
   priv image : RawImage
+  priv file : DngFile
+  priv external : Bool
   priv source : Bytes
   priv mut band : SampleData
   priv mut top : Int32
@@ -16,16 +18,63 @@ pub struct RawRows {
 
 ///|
 /// Open the main image without allocating a full destination raster.
-pub fn read_rows(data : Bytes) -> RawRows raise DngError {
-  let image = parse_dng(data).header(data)
-  { meta: image.meta, image, source: data, band: image.data, top: 0, y: 0, }
+/// With file_size, supply only the prefix emitted by the DNG writer.
+/// Main image blocks must follow in order. Fetch the bytes requested by
+/// next_range and supply them to read, which validates the compressed data.
+pub fn read_rows(data : Bytes, file_size? : Int32) -> RawRows raise DngError {
+  if file_size is Some(n) && n <= data.length() {
+    raise Invalid("missing main image after DNG prefix")
+  }
+  let (index, reserved) = TagIndex::open(data)
+  let file = index.parse_image(reserved, file_size?)
+  let image = file.main.header(data)
+  let meta = image.meta
+  if file_size is Some(_) &&
+    (meta.row_interleave_factor != 1 || meta.column_interleave_factor != 1) {
+    raise Unsupported("interleaved fields require the full image")
+  }
+  {
+    meta,
+    image,
+    file,
+    external: file_size is Some(_),
+    source: data,
+    band: image.data,
+    top: 0,
+    y: 0,
+  }
 }
 
 ///|
-fn RawRows::block(self : RawRows, i : Int32) -> DecodedBlock raise DngError {
+/// Digest the full-resolution transparency mask, if present, for tag 51111.
+pub fn RawRows::mask_digest(self : RawRows) -> Bytes? raise DngError {
+  for info in self.meta.auxiliary {
+    if info.role is Transparency {
+      let (dir, info) = self.file.select_image(Some(info.index))
+      let mask = self.file.decode_layer(dir, info, [], [])
+      let sum = RawDigest::new()
+      sum.rows(
+        mask.data,
+        width=info.width,
+        planes=info.samples_per_pixel,
+        byte_codes=info.bits == 8,
+      )
+      return Some(sum.finish())
+    }
+  }
+  None
+}
+
+///|
+fn RawRows::block(
+  self : RawRows,
+  i : Int32,
+  data : Bytes,
+  base : Int32,
+) -> DecodedBlock raise DngError {
   let layout = self.image.layout
-  let off = layout.offsets[i]
-  self.image.read_block(i, self.source[off:off + layout.counts[i]])
+  let off = layout.offsets[i] - base
+  self.image.read_block(i, data[off:off + layout.counts[i]])
 }
 
 ///|
@@ -33,6 +82,9 @@ fn RawRows::block(self : RawRows, i : Int32) -> DecodedBlock raise DngError {
 /// Only three-channel LinearRaw permits such codes. This can decode every
 /// tile, including padding. A single strip is reused by subsequent reads.
 pub fn RawRows::has_sof3_overrange(self : RawRows) -> Bool raise DngError {
+  guard !self.external else {
+    raise InvalidOption("overrange check requires the full source")
+  }
   let m = self.meta
   if m.first_sof3 is None || m.bayer != NoCFA || m.samples_per_pixel != 3 {
     return false
@@ -45,7 +97,7 @@ pub fn RawRows::has_sof3_overrange(self : RawRows) -> Bool raise DngError {
     return self.image.sof3_overrange > 0
   }
   for i in 0..<blocks {
-    if self.block(i).sof3_overrange > 0 {
+    if self.block(i, self.source, 0).sof3_overrange > 0 {
       return true
     }
   }
@@ -53,7 +105,11 @@ pub fn RawRows::has_sof3_overrange(self : RawRows) -> Bool raise DngError {
 }
 
 ///|
-fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
+fn RawRows::load_band(
+  self : RawRows,
+  data : Bytes,
+  base : Int32,
+) -> Unit raise DngError {
   let image = self.image
   let m = self.meta
   let layout = image.layout
@@ -65,12 +121,12 @@ fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
   let rows = layout.height.min(m.height - y)
   let first = y / layout.height * layout.across
   let planar = layout.block_planes != m.samples_per_pixel
-  self.top = y
   if !planar &&
     !image.grouped() &&
     layout.width == m.width &&
     layout.stored_rows(first, m.height) == rows {
-    self.band = self.block(first).data
+    self.band = self.block(first, data, base).data
+    self.top = y
     return
   }
   let pixels = SampleData::make(m, rows * m.width * m.samples_per_pixel)
@@ -88,7 +144,7 @@ fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
       let i = first + c * layout.blocks_per_plane + x
       image.place_block(
         i,
-        self.block(i).data,
+        self.block(i, data, base).data,
         target,
         layout.stored_rows(i, m.height),
         image.grouped(),
@@ -97,15 +153,57 @@ fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
     }
   }
   self.band = pixels
+  self.top = y
+}
+
+///|
+/// Return (file offset, byte count) for the next n rows of a prefix-only
+/// reader. Already decoded rows can require an empty byte range.
+pub fn RawRows::next_range(
+  self : RawRows,
+  n : Int32,
+) -> (Int32, Int32) raise DngError {
+  let m = self.meta
+  guard self.external && n > 0 && n <= m.height - self.y else {
+    raise InvalidOption("expected remaining rows of a prefix reader")
+  }
+  let layout = self.image.layout
+  let top = self.y.max(
+    self.top + self.band.length() / (m.width * m.samples_per_pixel),
+  )
+  if top >= self.y + n {
+    return (0, 0)
+  }
+  let start = layout.offsets[top / layout.height * layout.across]
+  let last = ((self.y + n - 1) / layout.height + 1) * layout.across - 1
+  (start, layout.offsets[last] + layout.counts[last] - start)
 }
 
 ///|
 /// Return exactly the next n rows. The last call ends at ImageLength.
 /// A tall uncompressed strip is read directly into the requested band.
-pub fn RawRows::read(self : RawRows, n : Int32) -> SampleData raise DngError {
+/// A prefix-only reader requires the exact range from next_range(n).
+pub fn RawRows::read(
+  self : RawRows,
+  n : Int32,
+  chunk? : Bytes,
+) -> SampleData raise DngError {
   let m = self.meta
   guard n > 0 && n <= m.height - self.y else {
     raise InvalidOption("row count outside remaining image")
+  }
+  let (data, base) = match chunk {
+    Some(bytes) => {
+      let (start, count) = self.next_range(n)
+      guard bytes.length() == count else {
+        raise Invalid("wrong DNG band length")
+      }
+      (bytes, start)
+    }
+    None => {
+      guard !self.external else { raise InvalidOption("missing DNG band") }
+      (self.source, 0)
+    }
   }
   let pitch = m.width * m.samples_per_pixel
   let out = SampleData::make(m, n * pitch)
@@ -119,7 +217,7 @@ pub fn RawRows::read(self : RawRows, n : Int32) -> SampleData raise DngError {
   while self.y < end {
     let dst = (n - (end - self.y)) * pitch
     if direct {
-      let tiff = Tiff::{ data: self.source, le: m.little_endian, }
+      let tiff = Tiff::{ data, le: m.little_endian, }
       let row = self.y % layout.height
       let take = (layout.height - row).min(end - self.y)
       let stride = layout.row_bytes(m.bits, layout.block_planes)
@@ -129,7 +227,7 @@ pub fn RawRows::read(self : RawRows, n : Int32) -> SampleData raise DngError {
         self.image.read_rows(
           i,
           tiff,
-          layout.offsets[i] + row * stride,
+          layout.offsets[i] - base + row * stride,
           out,
           take,
           dest_offset=dst + x * m.samples_per_pixel,
@@ -139,7 +237,7 @@ pub fn RawRows::read(self : RawRows, n : Int32) -> SampleData raise DngError {
       self.y += take
     } else {
       if self.y == self.top + self.band.length() / pitch {
-        self.load_band()
+        self.load_band(data, base)
       }
       let pos = (self.y - self.top) * pitch
       let take = (end - self.y).min((self.band.length() - pos) / pitch)

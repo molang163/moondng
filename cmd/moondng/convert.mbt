@@ -54,6 +54,21 @@ async fn convert(
     raise @dng.Unsupported("converted image exceeds the CLI verification limit")
   }
   file.at(0).write(header)
-  @write.verify(source, file.at(0).read_exactly(size.to_int()), edits?)
+  let check = @write.Verifier::new(
+    source,
+    file.at(0).read_exactly(enc.header_size),
+    size.to_int(),
+    edits?,
+  )
+  while check.next_range() is Some((offset, count)) {
+    check.push(
+      if count == 0 {
+        b""
+      } else {
+        file.at(offset.to_int64()).read_exactly(count)
+      },
+    )
+  }
+  check.finish()
   println("verified \{source.length()} -> \{size} bytes")
 }

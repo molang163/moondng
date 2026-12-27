@@ -39,7 +39,7 @@ pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo
 
 pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
 
-pub fn read_rows(Bytes) -> RawRows raise DngError
+pub fn read_rows(Bytes, file_size? : Int32) -> RawRows raise DngError
 
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
@@ -568,7 +568,9 @@ pub struct RawRows {
   // private fields
 }
 pub fn RawRows::has_sof3_overrange(Self) -> Bool raise DngError
-pub fn RawRows::read(Self, Int32) -> SampleData raise DngError
+pub fn RawRows::mask_digest(Self) -> Bytes? raise DngError
+pub fn RawRows::next_range(Self, Int32) -> (Int32, Int32) raise DngError
+pub fn RawRows::read(Self, Int32, chunk? : Bytes) -> SampleData raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {

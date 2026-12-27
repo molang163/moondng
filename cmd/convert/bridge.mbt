@@ -132,14 +132,52 @@ pub fn finish() -> Bytes {
 }
 
 ///|
+let checking : Ref[@write.Verifier?] = Ref(None)
+
+///|
+let offset : Ref[Int32] = Ref(0)
+
+///|
+#export_name("readOffset")
+pub fn read_offset() -> Int32 {
+  offset.val
+}
+
+///|
+// Begin with a header and the file length. Each following call supplies
+// the requested band. As with step(), -1 is an error and -2 means EOF.
 #export_name("verify")
-pub fn verify(data : FixedArray[Byte]) -> Bytes {
-  guard current.val is Some(job) else { return b"no open image" }
-  current.val = None
-  @write.verify(job.source, Bytes::from_array(data[:]), edits?=job.edits) catch {
-    e => return @utf8.encode(Show::to_string(e))
+pub fn verify(data : FixedArray[Byte], size : Int32) -> Int32 {
+  try {
+    let bytes = Bytes::from_array(data[:])
+    let check = if size > 0 {
+      guard current.val is Some(job) else { return -1 }
+      current.val = None
+      @write.Verifier::new(job.source, bytes, size, edits?=job.edits)
+    } else {
+      guard checking.val is Some(check) else { return -1 }
+      check.push(bytes)
+      check
+    }
+    match check.next_range() {
+      Some((pos, n)) => {
+        checking.val = Some(check)
+        offset.val = pos
+        n
+      }
+      None => {
+        checking.val = None
+        check.finish()
+        -2
+      }
+    }
+  } catch {
+    e => {
+      checking.val = None
+      failure.val = @utf8.encode(Show::to_string(e))
+      -1
+    }
   }
-  b""
 }
 
 ///|

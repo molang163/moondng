@@ -2,24 +2,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn mask_digest(source : Bytes, m : @dng.Metadata) -> Bytes? raise @dng.DngError {
-  for info in m.auxiliary {
-    if info.role is Transparency {
-      let mask = @dng.decode_auxiliary(source, index=info.index)
-      let sum = @dng.RawDigest::new()
-      sum.rows(
-        mask.data,
-        width=info.width,
-        planes=info.samples_per_pixel,
-        byte_codes=info.bits == 8,
-      )
-      return Some(sum.finish())
-    }
-  }
-  None
-}
-
-///|
 // A replacement has no valid rendered preview. Put the main sensor in
 // IFD0 and keep only metadata directories reachable from that new root.
 fn replacement(
@@ -84,6 +66,7 @@ fn from_source(
   source : Bytes,
   m : @dng.Metadata,
   replace~ : Bool,
+  mask? : Bytes,
 ) -> Container raise @dng.DngError {
   let views = @dng.tiff_directories(source)
   let dirs = views.map(d => Directory::{
@@ -127,7 +110,7 @@ fn from_source(
       dirs,
       raw: dir,
       le: m.little_endian,
-      mask: mask_digest(source, m),
+      mask,
       movable_notes: m.capture.maker_note_safe,
     }
   }

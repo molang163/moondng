@@ -129,7 +129,7 @@ pub fn transcode(
     Unsigned(m.bits.max(8))
   }
   let l = sensor_layout(m, format, compression, true)
-  let file = from_source(source, m, replace=false)
+  let file = from_source(source, m, replace=false, mask?=reader.mask_digest())
   (start(file, l, Some(m), edits?), reader)
 }
 

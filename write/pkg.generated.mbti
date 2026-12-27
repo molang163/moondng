@@ -73,6 +73,12 @@ pub(all) enum Sensor {
   LinearRGB
 }
 
+type Verifier
+pub fn Verifier::finish(Self) -> Unit raise @moondng.DngError
+pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits) -> Self raise @moondng.DngError
+pub fn Verifier::next_range(Self) -> (Int32, Int32)? raise @moondng.DngError
+pub fn Verifier::push(Self, Bytes) -> Unit raise @moondng.DngError
+
 // Type aliases
 
 // Traits

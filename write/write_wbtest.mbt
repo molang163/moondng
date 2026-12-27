@@ -209,6 +209,10 @@ test "reject precision loss and detect mismatched samples or a damaged image dig
       e => Err(e)
     }
     assert_true(bad is Err(@dng.Invalid(_)))
+    let prefix = Ok(verify_prefix(reference, Bytes::from_array(data))) catch {
+      e => Err(e)
+    }
+    assert_true(prefix is Err(@dng.Invalid(_)))
     data[i] = data[i] ^ 1
   }
 }
@@ -318,6 +322,16 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   let original = enc.assemble(enc.push(pixels))
   let result = convert(original, compression=Uncompressed)
   verify(original, result)
+  verify_prefix(original, result)
+  guard result[:].find(alpha[:]) is Some(pos) else { fail("no alpha channel") }
+  let changed = result.to_array()
+  changed[pos] = changed[pos] ^ 1
+  let bad_mask = Ok(verify_prefix(original, Bytes::from_array(changed))) catch {
+    e => Err(e)
+  }
+  assert_true(
+    bad_mask is Err(@dng.Invalid("missing or mismatched NewRawImageDigest")),
+  )
   for data in [original, result] {
     check_dng(pixels, data)
     assert_eq(data[128:179].to_owned(), note.to_owned())
@@ -608,5 +622,81 @@ test "preserve a packed YCbCr preview only when its entire strip ends at EOF" {
     assert_eq(actual.to_owned(), b"\x0c\x00\x00\x00")
     assert_eq(stored.to_owned(), payload)
     assert_eq(prev.to_owned(), next.to_owned())
+  }
+}
+
+///|
+fn verify_prefix(
+  source : Bytes,
+  output : Bytes,
+  edits? : @edit.Edits,
+  header_size? : Int32,
+) -> Unit raise {
+  let start = match header_size {
+    Some(n) => n
+    None => @dng.decode_header(output).blocks()[0].offset.to_int()
+  }
+  let check = Verifier::new(
+    source,
+    output[:start].to_owned(),
+    output.length(),
+    edits?,
+  )
+  let mut previous = start
+  while check.next_range() is Some((pos, n)) {
+    if n > 0 {
+      assert_true(pos >= previous && pos - previous <= 1)
+      previous = pos + n
+    }
+    check.push(output[pos:pos + n].to_owned())
+  }
+  assert_true(previous == output.length() || previous + 1 == output.length())
+  check.finish()
+}
+
+///|
+test "read back ordered blocks across digest bands and reject incomplete input" {
+  let (width, height) = (311, 773)
+  let camera = test_camera(Bayer(RGGB))
+  let data = small(width * height, i => (i * 3319) & 4095)
+  let source = encode(
+    data,
+    width~,
+    height~,
+    bits=12,
+    camera~,
+    compression=Uncompressed,
+  )
+  let edits = parse_edits(b"{\"exposure\":0.5}")
+  let jpeg = convert(source, edits~)
+  verify_prefix(source, jpeg, edits~)
+  verify_prefix(jpeg, source)
+  let floats = encode(
+    F32(FixedArray::makei(17 * height, i => Float::from_int(i) / 32.0)),
+    width=17,
+    height~,
+    camera~,
+    bits=32,
+  )
+  verify_prefix(floats, floats)
+  let first = @dng.decode_header(jpeg).blocks()[0].offset.to_int()
+  let header = jpeg[:first].to_owned()
+  let size = jpeg.length()
+  let early = Verifier::new(source, header, size)
+  let unfinished = Ok(early.finish()) catch { e => Err(e) }
+  assert_true(unfinished is Err(@dng.InvalidOption(_)))
+  let short = Ok(Verifier::new(source, header, size - 2)) catch { e => Err(e) }
+  assert_true(short is Err(@dng.Invalid(_)))
+  let bad = Ok(early.push(b"")) catch { e => Err(e) }
+  assert_true(bad is Err(@dng.Invalid(_)))
+  for pos in [first, size - 3] {
+    let bytes = jpeg.to_array()
+    bytes[pos] = bytes[pos] ^ 255
+    let result = Ok(
+      verify_prefix(source, Bytes::from_array(bytes), header_size=first),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(_))
   }
 }
