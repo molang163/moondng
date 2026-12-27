@@ -66,6 +66,19 @@ fn SampleData::tile_digest(
   byte_codes : Bool,
 ) -> Bytes {
   let total = DngMd5::new()
+  total.tiles(pixels, width, height, planes, byte_codes)
+  total.finish()
+}
+
+///|
+fn DngMd5::tiles(
+  total : DngMd5,
+  pixels : SampleData,
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+  byte_codes : Bool,
+) -> Unit {
   for y = 0; y < height; y = y + 256 {
     for x = 0; x < width; x = x + 256 {
       let tile = DngMd5::new()
@@ -85,7 +98,64 @@ fn SampleData::tile_digest(
       total.update(tile.finish())
     }
   }
-  total.finish()
+}
+
+///|
+/// Incremental NewRawImageDigest (51111). Feed each complete 256-row band
+/// in order, with one shorter band allowed at the bottom.
+pub struct RawDigest {
+  priv total : DngMd5
+  priv mut last : Bool
+  priv mut done : Bool
+}
+
+///|
+/// Start an image digest. Use a separate digest for a transparency mask.
+pub fn RawDigest::new() -> RawDigest {
+  { total: DngMd5::new(), last: false, done: false, }
+}
+
+///|
+/// Hash uncropped rows with interleaved samples, without physical tile
+/// padding. Select byte_codes for 8-bit data or a short linearization table.
+pub fn RawDigest::rows(
+  self : RawDigest,
+  data : SampleData,
+  width~ : Int32,
+  planes~ : Int32,
+  byte_codes~ : Bool = false,
+) -> Unit raise DngError {
+  guard !self.last &&
+    !self.done &&
+    width > 0 &&
+    planes > 0 &&
+    width <= data.length() / planes &&
+    data.length() % (width * planes) == 0 else {
+    raise InvalidOption("invalid image digest band")
+  }
+  let height = data.length() / (width * planes)
+  self.total.tiles(data, width, height, planes, byte_codes)
+  self.last = height % 256 != 0
+}
+
+///|
+/// Return the 16-byte tag payload, optionally incorporating the full
+/// transparency mask digest (not a semantic mask or thumbnail).
+pub fn RawDigest::finish(
+  self : RawDigest,
+  mask? : Bytes,
+) -> Bytes raise DngError {
+  guard !self.done else { raise InvalidOption("image digest already finished") }
+  self.done = true
+  let digest = self.total.finish()
+  if mask is Some(alpha) {
+    guard alpha.length() == 16 else {
+      raise InvalidOption("invalid mask digest")
+    }
+    dng_md5(digest + alpha)
+  } else {
+    digest
+  }
 }
 
 ///|

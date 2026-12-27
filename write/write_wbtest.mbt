@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+#cfg(not(target="js"))
+fn small(n : Int32, f : (Int32) -> Int32) -> @dng.SampleData {
+  U16(FixedArray::makei(n, i => f(i).to_uint16()))
+}
+
+///|
+#cfg(target="js")
+fn small(
+  n : Int32,
+  f : (Int32) -> Int32,
+) -> @dng.SampleData raise @dng.DngError {
+  let data = FixedArray::makei(n * 2, i => (f(i / 2) >> (i % 2 * 8)).to_byte())
+  U16(@dng.Samples::from_le_bytes(data))
+}
+
+///|
+fn test_camera(sensor : Sensor) -> Camera {
+  if sensor is Monochrome {
+    return Camera::new("Mono", sensor)
+  }
+  Camera::new(
+    "Reference",
+    sensor,
+    make="Lab",
+    color_matrix=[0.65, -0.2, 0.04, -0.07, 1.1, 0.03, 0.1, 0.22, 0.7],
+    neutral=[0.5, 1.0, 0.75],
+  )
+}
+
+///|
+fn check_dng(data : @dng.SampleData, file : Bytes) -> Unit raise {
+  let raw = @dng.decode(file)
+  assert_eq(raw.data.to_le_bytes(), data.to_le_bytes())
+  let digests = @dng.verify_digests(file)
+  assert_eq(digests.length(), 1)
+  assert_eq(digests[0].tag, 51111)
+  assert_true(digests[0].matches)
+  assert_eq(raw.meta.compatibility.issues.length(), 0)
+}
+
+///|
+fn xtrans() -> Sensor {
+  let cell = [0, 1, 0, 1, 2, 1, 1, 0, 1]
+  XTrans(
+    Array::makei(36, i => {
+      let x = i % 6
+      let y = i / 6
+      let v = cell[y % 3 * 3 + x % 3]
+      if (x / 3 + y / 3) % 2 == 0 {
+        v
+      } else {
+        2 - v
+      }
+    }),
+  )
+}
+
+///|
+test "create packed mono, Bayer, X-Trans and linear DNG with exact row padding" {
+  for sensor in [Monochrome, Bayer(GRBG), xtrans(), LinearRGB] {
+    let camera = test_camera(sensor)
+    let (planes, _) = sensor.shape()
+    for bits in 8..<=16 {
+      let width = bits + 3
+      let height = 11
+      let data = small(width * height * planes, i => {
+        (((i + 1) * 99133) ^ (i << 2)) & ((1 << bits) - 1)
+      })
+      let file = encode(
+        data,
+        width~,
+        height~,
+        bits~,
+        camera~,
+        compression=Uncompressed,
+      )
+      check_dng(data, file)
+      let m = @dng.inspect_dng(file)
+      assert_eq(m.bits, bits)
+      assert_eq(m.compatibility.backward_version, "1.1.0.0")
+      if sensor is XTrans(_) {
+        assert_eq(m.bayer, XTrans)
+      }
+      if sensor is Bayer(order) {
+        assert_eq(m.bayer, order)
+      }
+    }
+  }
+}
+
+///|
+test "Deflate integer prediction and byte-shuffled floating-point prediction" {
+  for sensor in [Monochrome, Bayer(RGGB), LinearRGB] {
+    let (planes, _) = sensor.shape()
+    let camera = test_camera(sensor)
+    for width in [1, 17, 32] {
+      let height = 13
+      let n = width * height * planes
+      let wide = @dng.SampleData::U32(
+        FixedArray::makei(n, i => {
+          0xffffffffU - i.reinterpret_as_uint() * 1664525U
+        }),
+      )
+      let codes : Array[Float] = [
+        -0.0,
+        0.0,
+        -1.25,
+        4.75,
+        Float::reinterpret_from_int(0x33800000),
+        65504.0,
+      ]
+      let real = @dng.SampleData::F32(
+        FixedArray::makei(n, i => codes[i % codes.length()]),
+      )
+      for (data, bits) in [(wide, 32), (real, 16), (real, 24), (real, 32)] {
+        let compressed = encode(data, width~, height~, camera~, bits~)
+        check_dng(data, compressed)
+        let m = @dng.inspect_dng(compressed)
+        assert_eq(m.compression, 8)
+        assert_eq(m.compatibility.backward_version, "1.4.0.0")
+        let unpacked = convert(compressed, compression=Uncompressed)
+        verify(compressed, unpacked)
+        check_dng(data, unpacked)
+      }
+    }
+  }
+}
+
+///|
+test "replace a reference with 16 bit and float merged sensor data" {
+  let camera = test_camera(Bayer(BGGR))
+  let reference = encode(
+    small(99, i => i),
+    width=11,
+    height=9,
+    camera~,
+    bits=8,
+    compression=Uncompressed,
+  )
+  let merged = small(99, i => i * 500)
+  let file = replace(
+    reference,
+    merged,
+    black=[4.0, 5.0, 5.0, 6.0],
+    white=[65535.0],
+    noise_profile=[0.02, 0.0001],
+    compression=Uncompressed,
+  )
+  check_dng(merged, file)
+  let m = @dng.inspect_dng(file)
+  assert_eq(m.black, [4.0, 5.0, 5.0, 6.0])
+  assert_eq(m.white_levels, [65535.0])
+  assert_eq(m.bayer, BGGR)
+  assert_eq(m.crop, @dng.inspect_dng(reference).crop)
+  assert_eq(
+    @dng.tag_bytes(reference, "ifd0", 50721),
+    @dng.tag_bytes(file, "ifd0", 50721),
+  )
+  assert_eq(@dng.tag_bytes(file, "ifd0", 51041).length(), 16)
+  let hdr = @dng.SampleData::F32(
+    FixedArray::makei(99, i => Float::from_int(i) / 17.0),
+  )
+  let result = replace(file, hdr)
+  check_dng(hdr, result)
+  assert_eq(@dng.inspect_dng(result).sample_format, 3)
+}
+
+///|
+test "reject precision loss and detect mismatched samples or a damaged image digest" {
+  let camera = test_camera(Monochrome)
+  let invalid = small(1, _ => 256)
+  let a = Ok(
+    encode(
+      invalid,
+      width=1,
+      height=1,
+      camera~,
+      bits=8,
+      compression=Uncompressed,
+    ),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(a is Err(@dng.InvalidOption(_)))
+  for bits in [16, 24] {
+    let b = Ok(encode(F32([0.1]), width=1, height=1, camera~, bits~)) catch {
+      e => Err(e)
+    }
+    assert_true(b is Err(@dng.InvalidOption(_)))
+  }
+  let reference = encode(
+    small(1, _ => 42),
+    width=1,
+    height=1,
+    camera~,
+    compression=Uncompressed,
+  )
+  verify(reference, reference)
+  let data = reference.to_array()
+  let tag = @dng.tag_bytes(reference, "ifd0", 51111)
+  guard reference[:].find(tag) is Some(at) else { fail("no digest") }
+  for i in [at, data.length() - 1] {
+    data[i] = data[i] ^ 1
+    let bad = Ok(verify(reference, Bytes::from_array(data))) catch {
+      e => Err(e)
+    }
+    assert_true(bad is Err(@dng.Invalid(_)))
+    data[i] = data[i] ^ 1
+  }
+}
+
+///|
+test "streaming output spans physical tile rows and a short last digest band" {
+  let camera = test_camera(Monochrome)
+  let width = 259
+  let height = 513
+  let data = FixedArray::makei(width * height, i => {
+    (i % 31).reinterpret_as_uint()
+  })
+  let file = encode(U32(data), width~, height~, camera~)
+  let (enc, input) = transcode(file)
+  let chunks = []
+  for rows in [256, 256, 1] {
+    assert_eq(enc.rows_needed(), rows)
+    chunks.append(enc.push(input.read(rows)))
+  }
+  assert_eq(enc.rows_needed(), 0)
+  let header = enc.finish()
+  assert_eq(header.length(), enc.header_size)
+  let out = @buffer.Buffer()
+  out.write_bytesview(header)
+  for chunk in chunks {
+    out.write_bytesview(chunk)
+  }
+  assert_eq(file, out.to_bytes())
+  let repeated = Ok(enc.finish()) catch { e => Err(e) }
+  assert_true(repeated is Err(@dng.InvalidOption(_)))
+}
+
+///|
+test "select TIFF width at the actual 4 GiB boundary without allocating gigabytes" {
+  let camera = test_camera(Monochrome)
+  let enc = Encoder::new(
+    width=65536,
+    height=32768,
+    format=Unsigned(16),
+    camera~,
+    compression=Uncompressed,
+  )
+  let size = 65536 * 256 * 2
+  for _ in 0..<128 {
+    enc.sizes.push(size)
+  }
+  enc.sizes[127] -= enc.header_size
+  assert_eq(enc.seal()[:4].to_owned(), b"II\x2a\x00")
+  enc.sizes[127] += 2
+  assert_eq(enc.seal()[:4].to_owned(), b"II\x2b\x00")
+}

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+fn mask_digest(source : Bytes, m : @dng.Metadata) -> Bytes? raise @dng.DngError {
+  for info in m.auxiliary {
+    if info.role is Transparency {
+      let mask = @dng.decode_auxiliary(source, index=info.index)
+      let sum = @dng.RawDigest::new()
+      sum.rows(
+        mask.data,
+        width=info.width,
+        planes=info.samples_per_pixel,
+        byte_codes=info.bits == 8,
+      )
+      return Some(sum.finish())
+    }
+  }
+  None
+}
+
+///|
+// A replacement has no valid rendered preview. Put the main sensor in
+// IFD0 and keep only metadata directories reachable from that new root.
+fn replacement(
+  root : Directory,
+  raw : Directory,
+  source : Array[Directory],
+  le : Bool,
+) -> Container {
+  let fields = root.fields
+  if root.id != raw.id {
+    for tag in [254, 256, 257, 258, 259, 262, 266, 273, 277, 278, 279, 284, 301, 317, 318, 319, 320, 322, 323, 324, 325, 338, 339, 347, 513, 514, 529, 530, 531, 532, 34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112] {
+      fields.remove(tag)
+    }
+    for tag, value in raw.fields {
+      if tag != 274 || !fields.contains(274) { fields[tag] = value }
+    }
+  }
+  for tag in [330, 50712, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51041, 51111, 52545, 52548, 52550] {
+    fields.remove(tag)
+  }
+  let main = Directory::{ id: root.id, next: 0, fields }
+  let dirs = [main]
+  let seen = Map([])
+  seen[root.id] = true
+  for i = 0; i < dirs.length(); i = i + 1 {
+    let ptrs = [dirs[i].next]
+    for _, entry in dirs[i].fields {
+      if entry is Directories(ids) { ptrs.append(ids) }
+    }
+    for ptr in ptrs {
+      if ptr == 0 || seen.contains(ptr) { continue }
+      for dir in source {
+        if dir.id == ptr {
+          seen[ptr] = true
+          dirs.push(dir)
+          break
+        }
+      }
+    }
+  }
+  { dirs, raw: main, le, mask: None }
+}
+
+///|
+fn from_source(
+  source : Bytes,
+  m : @dng.Metadata,
+  replace~ : Bool,
+) -> Container raise @dng.DngError {
+  let views = @dng.tiff_directories(source)
+  let dirs = views.map(d => Directory::{
+    id: d.offset,
+    next: d.next,
+    fields: d.fields,
+  })
+  for dir in dirs {
+    if dir.id != m.ifd_offset {
+      continue
+    }
+    if replace {
+      return replacement(dirs[0], dir, dirs, m.little_endian)
+    }
+    return {
+      dirs,
+      raw: dir,
+      le: m.little_endian,
+      mask: mask_digest(source, m),
+    }
+  }
+  raise @dng.Invalid("missing main TIFF directory")
+}
+
+///|
+fn version_bytes(v : Int32) -> @dng.TiffValue {
+  let out = @buffer.Buffer()
+  out.write_int_be(v)
+  bytes(out.to_bytes())
+}
+
+///|
+fn version_number(text : String) -> Int32 {
+  let mut result = 0
+  for part in text.split(".") {
+    let value = @string.parse_int(part) catch { _ => 0 }
+    result = (result << 8) | value
+  }
+  result
+}
+
+///|
+fn Container::storage(
+  self : Container,
+  l : Layout,
+  meta : @dng.Metadata?,
+) -> Unit {
+  let le = self.le
+  let root = self.dirs[0].fields
+  let raw = self.raw.fields
+  // NewRawImageDigest is optional to older readers. Category 16 in SOF3
+  // follows DNG 1.1. Preserve non-storage feature requirements, including
+  // required opcodes, but remove floors imposed by the old compression.
+  let mut backward = if l.float || l.compression == 8 || self.mask is Some(_) {
+    0x01040000
+  } else {
+    0x01010000
+  }
+  let mut version = 0x01040000
+  if meta is Some(m) {
+    version = version.max(version_number(m.version))
+    for r in m.compatibility.requirements {
+      match r.feature {
+        "JPEG XL"
+        | "lossy JPEG"
+        | "Deflate"
+        | "floating-point samples"
+        | "RowInterleaveFactor"
+        | "ColumnInterleaveFactor"
+        | "SubTileBlockSize" => ()
+        _ => backward = backward.max(version_number(r.version))
+      }
+    }
+    if m.profile_gain_version > 0 {
+      version = version.max(0x01060000)
+    }
+    for aux in m.auxiliary {
+      if aux.compression == 52546 {
+        version = version.max(0x01070000)
+      }
+      match aux.role {
+        Semantic => version = version.max(0x01060000)
+        Enhanced | Depth | ReducedDepth => version = version.max(0x01050000)
+        _ => ()
+      }
+    }
+    if l.bits != m.bits && !raw.contains(50717) {
+      raw[50717] = longs(
+        le,
+        m.white_levels.map(x => x.to_uint().reinterpret_as_int()),
+      )
+    }
+  }
+  root[50706] = version_bytes(version.max(backward))
+  root[50707] = version_bytes(backward)
+  root.remove(50972)
+  root[51111] = bytes(Bytes::make(16, 0))
+  for
+    tag in [
+      266, 273, 278, 279, 317, 322, 323, 324, 325, 339, 347, 50974, 50975, 52547,
+      52553, 52554, 52555,
+    ] {
+    raw.remove(tag)
+  }
+  raw[258] = shorts(le, Array::make(l.planes, l.bits))
+  raw[259] = shorts(le, [l.compression])
+  raw[277] = shorts(le, [l.planes])
+  raw[284] = shorts(le, [1])
+  if l.float {
+    raw[339] = shorts(le, Array::make(l.planes, 3))
+  }
+  if l.predictor != 1 {
+    raw[317] = shorts(le, [l.predictor])
+  }
+  // Offset and byte count values are generated when the prefix is sealed.
+  if l.compression == 1 {
+    raw[273] = longs(le, [])
+    raw[278] = longs(le, [l.th])
+    raw[279] = longs(le, [])
+  } else {
+    raw[322] = longs(le, [l.tw])
+    raw[323] = longs(le, [l.th])
+    raw[324] = longs(le, [])
+    raw[325] = longs(le, [])
+  }
+}
