@@ -144,8 +144,9 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
         if pixels >= 40_000_000:
             limits.enter_context(large_images)
         count = pixels * info["samples_per_pixel"]
-        for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
-            before, now = folder / ("before" + suffix), folder / ("now" + suffix)
+        raw, ppm = folder / "now.raw", folder / "now.ppm"
+        for op, now in [("raw", raw), ("develop", ppm)]:
+            before = folder / ("before" + now.suffix)
             run(CLI, op, source, now)
             run(baseline, op, source, before)
             if not filecmp.cmp(before, now, shallow=False):
@@ -163,12 +164,13 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
                     if (magic != b"P6\n" or peak != b"255\n" or min(w, h) < 1 or
                             now.stat().st_size != f.tell() + w * h * 3):
                         raise ValueError("invalid RGB8 PPM")
-            now.unlink()
         if sdk or source.stem in ("2649", "7280", "7317"):
             # One process checks all four targets in sequence. Large images
             # can exceed five minutes when eight files share the machine.
-            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source,
-                timeout=600)
+            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs",
+                "--native-reference", raw, ppm, source, timeout=600)
+        raw.unlink()
+        ppm.unlink()
         # dng_validate cannot read paired-row SOF1. raw_reference checks JPEG12.
         if sdk and source.stem not in BLACKMAGIC_DCT:
             return count, adobe(source, sdk, baseline, folder)

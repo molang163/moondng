@@ -92,6 +92,11 @@ serially or `--jobs 8` for up to eight photos in parallel. This also sets
 the MoonBit build job count. To limit memory use, at most three photos
 of 40 megapixels or more enter pixel processing at once.
 
+For each four-target comparison, the runner passes the freshly checked
+native files to `verify_backends.mjs --native-reference RAW PPM INPUT.dng`.
+This form takes one photo. Standalone runs without the option still
+generate their own native outputs.
+
 Only `--fetch-only` downloads photos. Every run verifies their SHA-256.
 Use `--cache DIR` repeatedly to search multiple directories (downloads go in
 the first), `--baseline FILE` to override the saved CLI, or `--sample 3229`
