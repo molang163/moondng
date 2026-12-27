@@ -1,0 +1,5 @@
+numpy
+Pillow
+tifffile
+imagecodecs
+playwright==1.66.1
