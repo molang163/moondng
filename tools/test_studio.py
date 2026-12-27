@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from test_cli import fixture
+from verify_opcodes import write as write_linear
 from verify_render import read_ppm16
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -537,6 +538,39 @@ def phone(page, rgb, raw):
     page.context.close()
 
 
+def panorama(page):
+    # With three workers, PPM transfers LinearRaw strips between workers.
+    # PNG renders on the worker holding the original samples.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 5})
+    page.reload()
+    page.locator("html.started").wait_for()
+    height = 16
+    with tempfile.TemporaryDirectory() as folder:
+        for width, turn, bits in ((70000, False, 8), (65536, False, 16), (70000, True, 16)):
+            y, x = np.ogrid[:height, :width]
+            ramp = ((53 * x + 137 * y) % 65536).astype(np.uint16)
+            source = np.rot90(ramp) if turn else ramp
+            photo = Path(folder) / f"panorama-{source.shape[1]}x{source.shape[0]}.dng"
+            write_linear(photo, source, {})
+            page.locator("#file").set_input_files(photo)
+            ready(page)
+            if turn:
+                # A tall source turned in the editor needs a full-height tile.
+                page.get_by_role("button", name="Crop", exact=True).click()
+                crop = page.locator("#crop")
+                crop.get_by_role("button", name="Turn right", exact=True).click()
+                crop.get_by_role("button", name="Done", exact=True).click()
+            png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
+            if png.shape != (height, width, 3) or png.dtype != (np.uint8 if bits == 8 else np.uint16):
+                raise ValueError(f"panorama PNG{bits}: got {png.shape} {png.dtype}")
+            ppm = download(page, "PPM", bits).read_bytes()
+            header = f"P6\n{width} {height}\n{2**bits - 1}\n".encode()
+            if ppm != header + png.astype(png.dtype.newbyteorder(">"), copy=False).tobytes():
+                raise ValueError(f"{photo.name}: PPM{bits} differs from PNG{bits}")
+    page.context.close()
+
+
 def low_memory(page):
     # A real Wasm memory.grow failure on #7280 should not look like a
     # malformed TIFF. The next, smaller file must open in the same tab.
@@ -605,7 +639,8 @@ def main():
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
-                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory)]
+                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
+                    pool.submit(run_section, panorama)]
             for job in jobs:
                 job.result()
 

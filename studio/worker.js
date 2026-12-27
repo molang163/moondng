@@ -87,7 +87,7 @@ const actions = {
     const up = n => Math.ceil(n / step);
     const list = parts.map(p => {
       const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
-      const width = size >>> 16, height = size & 65535;
+      const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
       return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
     });
     api.tile_end();
