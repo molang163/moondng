@@ -95,7 +95,7 @@ fn Ifd::view_fields(self : Ifd) -> Map[Int32, TiffValue] raise DngError {
 /// Referenced bytes are borrowed. DNG private data and MakerNotes stay
 /// opaque. Unknown field types cannot be relocated safely.
 pub fn tiff_directories(data : Bytes) -> Array[TiffDirectory] raise DngError {
-  let (index, _) = TagIndex::open(data)
+  let (index, _) = TagIndex::open(data, keep_other_raw=true)
   let dirs = []
   for name, dir in index.dirs {
     let next = if dir.next_in_value || exif_directory(name) {

@@ -502,3 +502,50 @@ test "LinearRaw SOF3 overrange widens only the container and preserves white" {
     }
   }
 }
+
+///|
+test "a later frame keeps its own full-resolution RAW SubIFD and Exif" {
+  let l = layout(9, 7, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0] = { ..file.dirs[0], next: 100, }
+  file.dirs.push({
+    id: 100,
+    next: 0,
+    fields: { 330: Directories(4, [200]), 34665: Directories(4, [300]) },
+  })
+  let second = Bytes::makei(9 * 7 * 2, i => (i + 1).to_byte())
+  file.dirs.push({
+    id: 200,
+    next: 0,
+    fields: {
+      254: longs(true, [0]),
+      256: longs(true, [9]),
+      257: longs(true, [7]),
+      258: shorts(true, [16]),
+      259: shorts(true, [1]),
+      262: shorts(true, [34892]),
+      273: Payloads([second[:]]),
+      278: longs(true, [7]),
+      279: longs(true, [second.length()]),
+    },
+  })
+  file.dirs.push({ id: 300, next: 0, fields: { 34855: shorts(true, [800]) }, })
+  let enc = start(file, l, None)
+  let src = enc.assemble(enc.push(small(63, i => i)))
+  let dst = convert(src)
+  verify(src, dst)
+  let dirs = @dng.tiff_directories(dst)
+  let tables = Map([])
+  for d in dirs {
+    tables[d.offset] = d.fields
+  }
+  let frame = tables[dirs[0].next]
+  guard frame[330] is Directories(_, [raw]) &&
+    frame[34665] is Directories(_, [exif]) &&
+    tables[raw][273] is Payloads([pixels]) &&
+    tables[exif][34855] is Field(3, 1, iso) else {
+    fail("missing frame data")
+  }
+  assert_eq(pixels.to_owned(), second)
+  assert_eq(iso.to_owned(), b"\x20\x03")
+}

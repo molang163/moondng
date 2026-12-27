@@ -43,11 +43,24 @@ def run(*args, warnings=None):
     return p.stdout
 
 
+def images(pages, parent=()):
+    """Keep each frame's SubIFDs attached to that frame, including other RAWs."""
+    for index, page in enumerate(pages):
+        path = (*parent, index)
+        yield path, page
+        offsets = tuple(o for o in page.subifds or () if o)
+        if offsets:
+            children = [p for p in page.pages or () if p is not None]
+            if tuple(p.offset for p in children) != offsets:
+                raise ValueError(f"unresolved SubIFDs on page {path}")
+            yield from images(children, path)
+
+
 def describe(cli, path):
     meta = json.loads(run(cli, "info", path))
     with tifffile.TiffFile(path) as tif:
         offset = int(meta.get("ifd_offset64", meta["ifd_offset"]))
-        page, = [p for p in [*tif.pages, *(tif.pages[0].pages or [])] if p.offset == offset]
+        page, = [p for _, p in images(tif.pages) if p.offset == offset]
         payload = sum(page.databytecounts)
         main_ifd0 = offset == tif.pages[0].offset
     return dict(bytes=path.stat().st_size, ifd_offset=offset, main_ifd0=main_ifd0,
@@ -204,8 +217,9 @@ def metadata(source, output, before, after, edits=False):
           mmap.mmap(g.fileno(), 0, access=mmap.ACCESS_READ) as y):
         if a.byteorder != b.byteorder:
             raise ValueError("file byte order changed")
-        images = lambda t: [*t.pages, *(t.pages[0].pages or [])]
-        for i, (p, q) in enumerate(zip(images(a), images(b), strict=True)):
+        for (i, p), (j, q) in zip(images(a.pages), images(b.pages), strict=True):
+            if i != j:
+                raise ValueError(f"image directory moved from {i} to {j}")
             skip = set(pointers)
             left, right = linked_metadata(p, x, a.tiff), linked_metadata(q, y, b.tiff)
             for key in left.keys() | right.keys():
@@ -220,22 +234,22 @@ def metadata(source, output, before, after, edits=False):
                         raise ValueError(f"invalid default for tag {code}")
                     skip.add(code)
 
-            if i == 0:
+            if i == (0,):
                 if edits:
                     skip.add(700)
                 allow_default(274, 3, before["orientation"])
                 skip.update((50706, 50707, 50972, 51111))
-                for code in (34665, 34853):
-                    if (code in p.tags) != (code in q.tags):
-                        raise ValueError(f"lost or added IFD {code}")
-                    if code in p.tags:
-                        def entries(t):
-                            return {k: v for k, v in t.value.items()
-                                    if k not in ("InteroperabilityTag", "InteroperabilityIFD")}
-                        try:
-                            np.testing.assert_equal(entries(p.tags[code]), entries(q.tags[code]))
-                        except AssertionError as e:
-                            raise ValueError(f"changed IFD {code}") from e
+            for code in (34665, 34853):
+                if (code in p.tags) != (code in q.tags):
+                    raise ValueError(f"page {i} lost or added IFD {code}")
+                if code in p.tags:
+                    def entries(t):
+                        return {k: v for k, v in t.value.items()
+                                if k not in ("InteroperabilityTag", "InteroperabilityIFD")}
+                    try:
+                        np.testing.assert_equal(entries(p.tags[code]), entries(q.tags[code]))
+                    except AssertionError as e:
+                        raise ValueError(f"page {i} changed IFD {code}") from e
             if p.offset == before["ifd_offset"]:
                 allow_default(254, 4, 0)
                 if q.offset != after["ifd_offset"]:
