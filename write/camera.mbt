@@ -240,7 +240,13 @@ fn Camera::container(
   fields[50719] = longs(true, [crop.x - active.x, crop.y - active.y])
   fields[50720] = longs(true, [crop.width, crop.height])
   let raw = Directory::{ id: 8, next: 0, fields, }
-  let file = Container::{ dirs: [raw], raw, le: true, mask: None, }
+  let file = Container::{
+    dirs: [raw],
+    raw,
+    le: true,
+    mask: None,
+    movable_notes: true,
+  }
   file.levels(l, self.black, self.white, self.noise_profile, colors, [
     l.cfa_h.max(1),
     l.cfa_w.max(1),

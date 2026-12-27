@@ -27,6 +27,7 @@ fn replacement(
   raw : Directory,
   source : Array[Directory],
   le : Bool,
+  movable_notes : Bool,
 ) -> Container {
   let fields = root.fields
   if root.id != raw.id {
@@ -47,7 +48,7 @@ fn replacement(
   for i = 0; i < dirs.length(); i = i + 1 {
     let ptrs = [dirs[i].next]
     for _, entry in dirs[i].fields {
-      if entry is Directories(ids) { ptrs.append(ids) }
+      if entry is Directories(_, ids) { ptrs.append(ids) }
     }
     for ptr in ptrs {
       if ptr == 0 || seen.contains(ptr) { continue }
@@ -60,7 +61,7 @@ fn replacement(
       }
     }
   }
-  { dirs, raw: main, le, mask: None }
+  { dirs, raw: main, le, mask: None, movable_notes }
 }
 
 ///|
@@ -80,13 +81,14 @@ fn from_source(
       continue
     }
     if replace {
-      return replacement(dirs[0], dir, dirs, m.little_endian)
+      return replacement(dirs[0], dir, dirs, m.little_endian, m.capture.maker_note_safe)
     }
     return {
       dirs,
       raw: dir,
       le: m.little_endian,
       mask: mask_digest(source, m),
+      movable_notes: m.capture.maker_note_safe,
     }
   }
   raise @dng.Invalid("missing main TIFF directory")

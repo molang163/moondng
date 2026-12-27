@@ -654,7 +654,7 @@ pub struct TiffDirectory {
 
 pub(all) enum TiffValue {
   Field(Int32, Int32, BytesView)
-  Directories(Array[Int32])
+  Directories(Int32, Array[Int32])
   Payloads(Array[BytesView])
 }
 
