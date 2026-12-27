@@ -134,8 +134,14 @@ fn check_jxl(
   guard header.size.width == width && header.size.height == height else {
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
-  guard !m.have_animation && !m.have_preview && m.num_extra == 0 else {
-    raise Unsupported("JPEG XL animation, preview or extra channel")
+  guard !m.have_animation && !m.have_preview else {
+    raise Unsupported("JPEG XL animation or preview")
+  }
+  for ec in m.ec_info {
+    // In XYB the spot colors need compositing after conversion to linear RGB.
+    if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
+      raise Unsupported("unsupported JPEG XL extra channel")
+    }
   }
   guard (planes == 1 && m.grayscale()) ||
     (planes == 3 && m.colour_encoding.colour_space() == Rgb) else {
@@ -371,7 +377,9 @@ fn decode_jxl_into(
   // Blending happens in the signalled color space. Its result has already
   // left XYB, even though we requested the unconverted planes above.
   let transforms = if render.color_transform_done() { None } else { source }
-  let stream = render.stream()
+  // Like DNG SDK stage 1, request just the gray or RGB color planes.
+  // Alpha still participates in frame blending. Keep premultiplied codes.
+  let stream = render.stream_no_alpha()
   let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
