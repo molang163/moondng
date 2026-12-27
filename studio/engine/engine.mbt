@@ -340,14 +340,14 @@ pub fn scene(
 
 ///|
 /// The photograph with the white balance of the edits.
-fn photo(edits : @edit.Edits) -> @edit.Photo? {
+fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
   let { temperature, tint, .. } = edits
   if state.color is Some((t, g, photo)) && t == temperature && g == tint {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
   let (width, height) = raw.scene_size()
-  let color = raw.scene_color(temperature?, tint~) catch { _ => return None }
+  let color = raw.scene_color(temperature?, tint~)
   let photo = @edit.Photo::new(
     width,
     height,
@@ -370,7 +370,7 @@ fn render(
   request : Json,
   edits : @edit.Edits,
   once~ : Bool = false,
-) -> (@edit.Renderer, @edit.Raster)? {
+) -> (@edit.Renderer, @edit.Raster)? raise @dng.DngError {
   guard photo(edits) is Some(photo) else { return None }
   let slot = number(request, "slot").to_int()
   guard state.scenes[0] is Some(overview) && state.scenes[slot] is Some(scene) else {
@@ -419,12 +419,15 @@ fn render(
 /// Render as RGBA into memory, followed by the histogram as 1024 Int32. The
 /// request can ask for the area of a local adjustment with `mask`, counted
 /// from 1, and for marks on clipped pixels with `clip`. Returns the number of
-/// picture bytes, or 0 if nothing can be shown.
+/// picture bytes, 0 if nothing can be shown, or a negative error length.
 #export_name("render")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
-  guard render(request, edits) is Some((renderer, raster)) else { return 0 }
+  let result = render(request, edits) catch {
+    e => return -failure(Show::to_string(e))
+  }
+  guard result is Some((renderer, raster)) else { return 0 }
   let bytes = raster.width * raster.height * 4
   guard reserve(bytes + 4096) else { return 0 }
   if number(request, "histogram") != 0.0 {
@@ -493,7 +496,8 @@ fn field(json : Json, key : String) -> Json {
 #export_name("suggest")
 pub fn suggest(size : Int32) -> Int32 {
   let edits = @edit.Edits::parse(field(read_json(size), "edits"))
-  guard photo(edits) is Some(photo) && state.scenes[0] is Some(overview) else {
+  let image = photo(edits) catch { e => return -failure(Show::to_string(e)) }
+  guard image is Some(photo) && state.scenes[0] is Some(overview) else {
     return 0
   }
   let analysis = @edit.Analysis::new(overview, photo)

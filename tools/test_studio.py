@@ -154,6 +154,25 @@ def desktop(page):
     expect(page.locator("#copy")).to_be_visible()
     if not np.array_equal(jpeg(page), masked):
         raise ValueError("edits changed after returning home and opening another file")
+
+    # Both values are inside their sliders, but together they do not
+    # describe a physical white point. A reset must restore the same edit.
+    white = page.locator("#section-white")
+    if not white.locator("input").first.is_visible():
+        white.locator(".head").click()
+    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
+        field = white.get_by_role("textbox", name=label, exact=True)
+        field.fill(value)
+        field.press("Enter")
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("white")
+    page.locator("#export").click()
+    page.locator("#saver .primary").click()
+    expect(notice).to_contain_text("20240229_191021.dng")
+    expect(notice).to_contain_text("white")
+    white.locator(".back").click()
+    if not np.array_equal(jpeg(page), masked):
+        raise ValueError("resetting the invalid white balance changed the other edits")
     page.context.close()
 
 

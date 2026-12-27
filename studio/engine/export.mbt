@@ -102,7 +102,10 @@ pub fn output_strip(size : Int32, index : Int32) -> Int32 {
     )
     state.renderers[1] = None
   }
-  guard render(request, edits, once=true) is Some((_, raster)) else { return 0 }
+  let result = render(request, edits, once=true) catch {
+    e => return -failure(Show::to_string(e))
+  }
+  guard result is Some((_, raster)) else { return 0 }
   // A finished export strip is never rendered again.
   state.renderers[1] = None
   state.scenes[1] = None

@@ -98,14 +98,14 @@ const actions = {
   },
   render({request, histogram}) {
     const start = performance.now();
-    const size = need(api.render(putText(request)));
+    const size = checked(api.render(putText(request)));
     return {buffer: take(size), histogram: histogram ? take(4096, size) : null, time: performance.now() - start};
   },
   neutral({x, y}) {
     return {white: takeText(need(api.neutral(x, y)))};
   },
   suggest({request}) {
-    return {edits: takeText(need(api.suggest(putText(request))))};
+    return {edits: takeText(checked(api.suggest(putText(request))))};
   },
   output({request}) {
     return {buffer: take(checked(api.output_start(putText(request))) - 1)};
