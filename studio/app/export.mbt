@@ -273,7 +273,7 @@ fn run_export() -> Unit {
         },
         error => {
           if !error.is_empty() {
-            finish("\{frame.name}: \{error}")
+            finish("\{frame.name}: \{engine_message(error)}")
           } else {
             view.busy = false
             count += 1
