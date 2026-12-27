@@ -162,6 +162,18 @@ fn RawRows::load_band(
 }
 
 ///|
+fn RawRows::release_band(self : RawRows) -> Unit {
+  // A full decode for interleaved fields or the SOF3 precision check
+  // also left the completed raster on the private image header.
+  if self.image.data.length() > 0 {
+    self.image.data = SampleData::make(self.meta, 0)
+    self.image.samples = make_samples(0)
+  }
+  self.band = self.image.data
+  self.top = self.y
+}
+
+///|
 /// Return (file offset, byte count) for the next n rows of a prefix-only
 /// reader. Already decoded rows can require an empty byte range.
 pub fn RawRows::next_range(
@@ -214,7 +226,6 @@ pub fn RawRows::read(
     }
   }
   let pitch = m.width * m.samples_per_pixel
-  let out = SampleData::make(m, n * pitch)
   let layout = self.image.layout
   if block_digest is Some(digest) {
     guard m.compression is (34892 | 52546) &&
@@ -240,6 +251,18 @@ pub fn RawRows::read(
     m.column_interleave_factor == 1 &&
     layout.block_planes == m.samples_per_pixel
   let end = self.y + n
+  if !direct {
+    if self.band.length() == 0 {
+      self.load_band(data, base)
+    }
+    if self.y == self.top && self.band.length() == n * pitch {
+      let band = self.band
+      self.y = end
+      self.release_band()
+      return band
+    }
+  }
+  let out = SampleData::make(m, n * pitch)
   while self.y < end {
     let dst = (n - (end - self.y)) * pitch
     if direct {
@@ -262,13 +285,16 @@ pub fn RawRows::read(
       }
       self.y += take
     } else {
-      if self.y == self.top + self.band.length() / pitch {
+      if self.band.length() == 0 {
         self.load_band(data, base)
       }
       let pos = (self.y - self.top) * pitch
       let take = (end - self.y).min((self.band.length() - pos) / pitch)
       self.band.copy_to(out, pos, dst, take * pitch)
       self.y += take
+      if pos + take * pitch == self.band.length() {
+        self.release_band()
+      }
     }
   }
   out

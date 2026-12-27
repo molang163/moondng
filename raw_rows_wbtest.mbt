@@ -30,6 +30,13 @@ test "sequential bands span packed tiles, strips, field order and compressed row
       out.write_bytesview(rows.read(1).to_le_bytes())
     }
     assert_eq(out.to_bytes(), expected.to_le_bytes())
+    assert_eq(rows.band.length(), 0)
+    assert_eq(rows.image.data.length(), 0)
+    assert_eq(rows.image.samples.length(), 0)
+    let whole = read_rows(source)
+    let full = whole.read(rows.meta.height)
+    assert_eq(whole.band.length(), 0)
+    assert_eq(full.to_le_bytes(), expected.to_le_bytes())
     let result = Ok(rows.read(1)) catch { e => Err(e) }
     assert_true(result is Err(InvalidOption(_)))
   }
