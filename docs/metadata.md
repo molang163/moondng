@@ -30,17 +30,29 @@ Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The o
 
 | Result / 结果 | CLI / 命令行 |
 | --- | --- |
-| No findings in the checked headers · 已检查的字段未发现问题 | Exit 0, JSON with empty `issues` · 返回 0，JSON 中问题列表为空 |
-| Readable main image header with discrepancies · 能读取主图头，但有提示 | Exit 1, JSON plus a diagnostic on stderr · 返回 1，输出 JSON，错误流给出提示 |
-| Invalid or unsupported structure · 结构损坏或不支持 | Exit 1, diagnostic on stderr without a report · 返回 1，错误流给出原因，无 JSON |
+| No issues and image digests match or are absent · 无提示，图像摘要一致或缺失 | Exit 0, JSON with empty `issues` · 返回 0，JSON 中问题列表为空 |
+| Compatibility issue or image digest mismatch · 有兼容提示或图像摘要不符 | Exit 1, JSON plus a diagnostic on stderr · 返回 1，输出 JSON，错误流给出提示 |
+| Cannot read the structure, digest field or required samples · 文件结构、摘要字段或所需采样无法读取 | Exit 1, diagnostic on stderr without a report · 返回 1，错误流给出原因，无 JSON |
 
-Read the same report from `info` under `compatibility`, from `@dng.inspect_dng(bytes).compatibility` or in the darkroom under **原片信息 → 读取兼容性**. `file_version` identifies the declared format. `backward_version` is the declared minimum, or the first two version bytes followed by zeros if `backward_version_explicit` is false. The largest value in `requirements` gives `minimum_reader`, starting at 1.0.0.0. See [Appendix A](dng-coverage.md#appendix-a--backward-compatibility--向后兼容) for the 20 rules and [verification](verification.md#读取兼容性) for the real files.
+`check` adds `image_digest.status` and `image_digest.checks` to the report. The status is `match` when all stored image digests agree, `mismatch` when any differs, or `absent` when neither tag is present. Each check lists `tag`, `expected`, `actual` and `matches`. In MoonBit, `check_dng` and `check_dng_at` return the compatibility report and the array of image checks. A mismatch never blocks `raw` or `develop`.
 
-`info` 的 `compatibility`、库的 `@dng.inspect_dng(bytes).compatibility` 和暗房的**原片信息 → 读取兼容性**使用相同的结果。`file_version` 是文件版本，`backward_version` 是声明的最低读取版本。若 `backward_version_explicit` 为假，后者按文件版本前两位补两个零。`minimum_reader` 从 1.0.0.0 起算，取 `requirements` 中各项要求的最大值。参见[附录 A 的 20 条规则](dng-coverage.md#appendix-a--backward-compatibility--向后兼容)和[实拍核对](verification.md#读取兼容性)。
+`check` 的 `image_digest.status` 有三种结果。`match` 表示所有图像摘要一致，`mismatch` 表示至少一项不符，`absent` 表示两个标签都没有。`image_digest.checks` 逐项列出标签编号、文件自带值、实算值和匹配结果。MoonBit 的 `check_dng` 和 `check_dng_at` 返回兼容报告和图像摘要结果数组。摘要不符仍可用 `raw` 导出采样或用 `develop` 显影。
 
-`issues` identifies version conflicts and missing or malformed fields. Checks cover orientation, the camera identifier, multichannel color matrices, stored black estimates with masked areas, auxiliary photometric types, enhancement descriptions and semantic names. Structural requirements for layouts, CFA tags and transforms are enforced while reading. The check does not decode every image or certify the entire file. Use `raw` to test the main samples, `extract` to read a particular layer and [`verify`](#originals-and-checks--原件和摘要) to compare stored digests.
+Read the header checks from `info` under `compatibility`, from `@dng.inspect_dng(bytes).compatibility` or in the darkroom under **原片信息 → 读取兼容性**. `file_version` identifies the declared format. `backward_version` is the declared minimum, or the first two version bytes followed by zeros if `backward_version_explicit` is false. The largest value in `requirements` gives `minimum_reader`, starting at 1.0.0.0. See [Appendix A](dng-coverage.md#appendix-a--backward-compatibility--向后兼容) for the 20 rules and [verification](verification.md#读取兼容性) for the real files.
 
-`issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。这一步只查文件头和相关元数据，不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 核对文件内的摘要。
+`info` 的 `compatibility`、库的 `@dng.inspect_dng(bytes).compatibility` 和暗房的**原片信息 → 读取兼容性**显示文件头检查结果。`file_version` 是文件版本，`backward_version` 是声明的最低读取版本。若 `backward_version_explicit` 为假，后者按文件版本前两位补两个零。`minimum_reader` 从 1.0.0.0 起算，取 `requirements` 中各项要求的最大值。参见[附录 A 的 20 条规则](dng-coverage.md#appendix-a--backward-compatibility--向后兼容)和[实拍核对](verification.md#读取兼容性)。
+
+A strip or tile can include extra bytes after its complete payload. For uncompressed blocks the stored dimensions determine the row stride. For Deflate, `check` inflates the main image to verify the output length and Adler-32 before reporting a trailer. `info` only inspects the zlib header. The existing short trailer convention for a single packed strip stays quiet. Overlaps, missing samples and damaged checksums still fail.
+
+条带或分块在完整数据后可以有尾部填充。未压缩数据按存储尺寸计算行长。对于 Deflate，`check` 会解压主图，核对输出长度和 Adler-32 后再提示有填充，`info` 只读 zlib 头。原有的单条带紧凑打包短尾仍按正常文件处理。块重叠、样本缺失和校验错误仍会报错。
+
+For lossless JPEG, `info` checks `Tq` in the SOF3 frame header and `Se` and `Ah` in the first scan header (SOS) of each main-image strip or tile. It reports nonzero values that the decoder ignores. A header-only `check` covers the same fields. When verifying an image digest, `check` also reads later scans and reports these fields once per file.
+
+对于无损 JPEG，`info` 逐条带或分块检查主图的 SOF3 帧头和首个扫描头（SOS）。帧头中的 `Tq` 或首个扫描头中的 `Se`、`Ah` 非零时，解码器会忽略这些值并给出提示。只读文件头时，`check` 的检查范围相同。核对图像摘要时，`check` 还会读到后续扫描头，整份文件只提示一次。
+
+`issues` identifies version conflicts and missing or malformed fields. Checks cover orientation, the camera identifier, multichannel color matrices, stored black estimates with masked areas, auxiliary photometric types, enhancement descriptions and semantic names. Structural requirements for layouts, CFA tags and transforms are enforced while reading. The check does not decode every image or certify the entire file. Use `raw` to test the main samples, `extract` to read a particular layer and [`verify`](#originals-and-checks--原件和摘要) to include the embedded original in digest checks.
+
+`issues` 列出版本冲突及缺失或有误的字段。检查包括方向、相机标识、多通道颜色矩阵、遮光区对应的黑电平估计、附图类型、增强说明和语义名称。存储布局、CFA 标签及变换的必要条件在读取时直接检查。检查通过不能证明所有图层都能解码或整份文件合规。用 `raw` 读完主图采样，`extract` 检查指定图层，[`verify`](#originals-and-checks--原件和摘要) 同时核对内嵌原件摘要。
 
 If a directory repeats a tag, the last entry supplies the value. Exif, GPS and interoperability directories are terminal. A nonzero next pointer there is reported and ignored. A damaged optional field can be omitted while the image and other fields remain readable. See `issues` for details. The reader still checks the file ranges of known TIFF types, including earlier entries of a repeated tag. `verify` accepts a 16-byte digest stored as BYTE or UNDEFINED and fails on a malformed digest.
 

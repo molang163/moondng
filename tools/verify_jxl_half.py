@@ -116,15 +116,14 @@ def check(cli, path, shape, blocks, *, rows=None, tags=None, white=1, distance=0
 def boundaries(cli, folder):
     # Freeze tiny synthetic libjxl 0.13 codestreams so encoder choices cannot
     # remove the very frame/flag combinations being tested.
-    gabor = "JPEG XL Gabor filter on a single row"
     pixels = np.full((97, 200), 0.5, "f2")
     pixels[:96] = np.linspace(0, 1, 200, dtype="f2")
     first = imagecodecs.jpegxl_encode(pixels[:96], lossless=True)
-    for name, flags, error in (("short", "01", None), ("short-gabor", "11", f"strip 1: {gabor}")):
+    for name, flags in (("short", "01"), ("short-gabor", "11")):
         # 200x1 Modular constant 0.5. Only the default Gabor bit changes.
         last = bytes.fromhex(f"ff0a00008e31028a16010802{flags}0038004b188b1580ddd97f082f86500060")
         check(cli, folder / f"{name}.dng", pixels.shape, [first, last], rows=96,
-              original=pixels if not error else None, reject=error)
+              original=pixels)
     dot = bytes.fromhex("ff0a00104640d1220800110024004b188b15c279fc00c0")
     check(cli, folder / "dot-gabor.dng", (1, 1), [dot], original=np.array([[0.5]]))
     col = bytes.fromhex("ff0a28000030028a16010800110058004b188b15420ad8b80020fd10007c0084fdffa3f83433")
@@ -133,16 +132,64 @@ def boundaries(cli, folder):
     # 4000, with a binary16 sRGB header. Its sampled size is 3x1.
     small = bytes.fromhex("ff0a08000a304a8a1b014013880200c4006713285d9228328e4dd2091c92c42a0d"
                           "204a993993c1aa24910c61e7ea089c8abfddfe5f6c539a8bec3b0810b70e002200")
-    check(cli, folder / "resampled.dng", (2, 6), [small], distance=1, reject=gabor)
+    check(cli, folder / "resampled.dng", (2, 6), [small], distance=1, limit=1e-5)
     # Insert a zero-filled level-1 LF frame (5x1) before a 36x5 frame.
-    for name, flags, reason in (("lf-gabor", "04", gabor), ("lf", "00", "auxiliary frames")):
+    for name, flags in (("lf-gabor", "04"), ("lf", "00")):
         data = bytes.fromhex(f"ff0a20004630028a1601 0a00{flags}00 18004b188b158201 "
                              "0800010038004b188b1580ddd37f14af6e480040")
-        check(cli, folder / f"{name}.dng", (5, 36), [data], reject=reason)
+        check(cli, folder / f"{name}.dng", (5, 36), [data])
     for name, value in (("nan", np.nan), ("infinity", np.inf)):
         a = np.full((5, 6), value, dtype="f2")
         check(cli, folder / f"{name}.dng", a.shape, [imagecodecs.jpegxl_encode(a, lossless=True)],
               reject="non-finite")
+
+
+def modular_features(cli, folder):
+    # Freeze frame headers and flag combinations independently of the installed
+    # encoder's heuristics. All color planes must be expanded before filtering.
+    rgb = bytes.fromhex("ff0a28104600458b")
+    up = bytes.fromhex("ff0a58104600458b")  # same payload, 2x upsampling
+    body = bytes.fromhex("4b3846dced15848a34288b9b019ce4c0490ebcc911000351ee02006906090028d206fb1f"
+                         "10f95fd5110224c00a")
+    shape = (6, 6, 3)
+    for name, flags in (("gabor", "1100"), ("epf", "21007800"), ("both", "5100f000")):
+        data = rgb + bytes.fromhex(f"0800{flags} b400") + body
+        check(cli, folder / f"{name}.dng", shape, [data], distance=0.5, limit=1e-8)
+
+    # Save the first frame to reference slot zero. Add its values to the
+    # second frame, or copy a 2x2 patch at (2, 2) to the top left.
+    blend = rgb + bytes.fromhex("0c000000b400") + body + bytes.fromhex("08400400b400") + body
+    check(cli, folder / "blend.dng", shape, [blend])
+    patch = bytes.fromhex("58001000d400f20f1a429094022ee11871b757102ad2a02c6e067092032739f02647000c"
+                          "44b90b00a4192400a0481bec7f40e47f55470890002b00")
+    check(cli, folder / "patch.dng", shape, [rgb + bytes.fromhex("0c400000b400") + body + patch])
+    check(cli, folder / "ycbcr.dng", shape, [rgb + bytes.fromhex("4800400000b400") + body],
+          distance=0.5, limit=2e-7)
+
+    # Noise must be synthesized at output resolution, also for monochrome.
+    mono = bytes.fromhex("ff0a28104640d122180010007c00082080000208208000024b38499044c6150a8d890700"
+                         "c03011416626c7715d")
+    check(cli, folder / "gray-noise.dng", (6, 6), [mono], distance=0.5, limit=1e-8)
+    noise = up + bytes.fromhex("18081000dc0008208000020820800002") + body
+    check(cli, folder / "up-noise.dng", (12, 12, 3), [noise], distance=0.5, limit=1e-7)
+    # Default Gabor, patch, a spline from (1, 1) to (5, 2), 2x and noise.
+    effects = bytes.fromhex("a8800011009401f20f1a42909402ca3f68084128de00000000000000c000000000000000"
+                            "0000000000000000c00000000000000000020820800002082080c0128e11777b05a1220d"
+                            "cae2660027397092036f7204c04094bb00409a4102008ab4c1fe0744fe5775840009b002")
+    data = up + bytes.fromhex("8c400000b400") + body + effects
+    check(cli, folder / "effects.dng", (12, 12, 3), [data], distance=0.5, limit=1e-6)
+
+    # A VarDCT frame with UseLfFrame. Its Modular helper supplies a single
+    # 0.5 sample per channel, including in the one-plane grayscale case.
+    ac = bytes.fromhex("e00310020018016713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef"
+                       "1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a987"
+                       "8403a49110")
+    gray = bytes.fromhex("ff0a28104640d1220a00000024004b188b15c279fc00c0")
+    color = rgb + bytes.fromhex("0a0000002c004b188b15c279c11f800030")
+    check(cli, folder / "gray-lf.dng", (6, 6), [gray + ac], distance=0.5, limit=1e-6)
+    check(cli, folder / "rgb-lf.dng", shape, [color + ac], distance=0.5, limit=1e-6)
+    nan = bytes.fromhex("ff0a28104640d1220a00000028004b188b1542828003c007")
+    check(cli, folder / "gray-lf-nan.dng", (6, 6), [nan + ac], reject="non-finite")
 
 
 def verify(cli, folder, cache):
@@ -154,12 +201,7 @@ def verify(cli, folder, cache):
     check(cli, folder / "jxl-half-hdrmerge.dng", crop.shape,
           [imagecodecs.jpegxl_encode(crop, lossless=True)], tags=tags, original=crop)
 
-    # Synthetic Modular RGB, distance 0.5. The bottom right 4x4 input has
-    # half codes 1 + 400*(6*y+x) + 50*c. Use the same payload for all filters.
-    for name, flags in (("gabor", "1100"), ("epf", "21007800"), ("both", "5100f000")):
-        data = bytes.fromhex(f"ff0a28104600458b0800{flags} b4004b3846dced15848a34288b9b019ce4c0"
-                             "490ebcc911000351ee02006906090028d206fb1f10f95fd5110224c00a")
-        check(cli, folder / f"{name}.dng", (6, 6, 3), [data], distance=0.5, limit=1e-8)
+    modular_features(cli, folder)
 
     y, x = np.mgrid[:72, :72]
     rgb = np.stack([x/40 - 0.125, y/35 + 0.02, (x+y)/30], axis=-1).astype("f2")

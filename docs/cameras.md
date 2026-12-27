@@ -4,7 +4,9 @@ On 2026-12-26 UTC, the native 0.4.0 candidate with the [camera fixes at 719793d]
 
 2026 年 12 月 26 日，用 0.4.0 候选版的原生 CLI 检查了 91 份按 SHA-256 去重的 CC0 原片。**90 份能读取信息并按默认设置输出全尺寸 RGB 图像**，分属 25 个品牌，`info` 里的机型名称去掉末尾空格后有 69 种。逐份检查了退出码、PPM 文件头和像素数据长度。[颜色与采样精度另有验证](verification.md)。
 
-数字编号对应 raw.pixls.us。点开四份清单可以查原件、授权和校验值。
+Since 0.4.0, the decoder also reads Blackmagic #7317 and two files outside this survey, #4439 and #4440. See the [12-bit JPEG checks](verification.md#blackmagic-12-位有损-jpeg).
+
+当前源码已支持 Blackmagic #7317 及本次调查之外的 #4439、#4440。下表保留 0.4.0 的结果。数字编号对应 raw.pixls.us。点开四份清单可以查原件、授权和校验值。
 
 | Manifest / 清单 | Files / 文件数 | Developed / 成片数 |
 | --- | ---: | ---: |
@@ -54,7 +56,7 @@ Eleven further files are tested [separately](verification.md#额外相机回归)
 - 样片包括相机、手机应用和转换软件生成的 DNG。例如 #2644 来自 Adobe DNG Converter，#7023 来自 Lightroom，#2649 来自 MLVFS，#915 来自 Camera+。表里有某台设备的样片，不代表它能直接拍摄 DNG 或所有模式都能读。
 
 <details>
-<summary>Reproduce the survey · 复跑 91 份样片</summary>
+<summary>Reproduce the 0.4.0 survey · 用 0.4.0 的 CLI 复跑 91 份样片</summary>
 
 在仓库根目录按[验证说明](../tools/README.md)准备原生程序 `$cli`、Python 环境 `$py` 和样片目录 `$cache`。首次下载需要几 GiB 空间。以下命令会先校验所有原件，逐张显影后删除临时的 PPM 文件，最后打印成功份数和不同机型名称数。
 
