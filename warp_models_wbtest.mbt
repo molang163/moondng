@@ -177,3 +177,134 @@ test "warp validation catches folded mappings, zero divisors and overflowing coo
     assert_true(parse_warp_model(kind, data, required=false) is None)
   }
 }
+
+///|
+fn warp2_terms(
+  radial : Array[Double],
+  tangent~ : Double = 0.0,
+  lo~ : Double = 0.0,
+  hi~ : Double = 1.0,
+  division~ : Int32 = 0,
+) -> Bytes {
+  let k = Array::make(19, 0.0)
+  for i, v in radial {
+    k[i] = v
+  }
+  k[15] = tangent
+  k[17] = lo
+  k[18] = hi
+  warp_model_bytes([k], division~)
+}
+
+///|
+test "narrow radial minima with small tangential terms are not folds" {
+  let e = 0.00001
+  // The radial derivatives are (r²−1/2)²+e, (r−3/4)²+e and
+  // ((r−1/2)²(4r+1)+e)/f². The decentering term is smaller.
+  let original = warp_model_bytes([
+    [0.25 + e, -1.0 / 3.0, 0.2, 0.0, e / 10.0, 0.0],
+  ])
+  let times = warp2_terms([0.5625 + e, -0.75, 1.0 / 3.0], tangent=e / 10.0)
+  let divide = warp2_terms(
+    [0.25 + e, 0.0, 3.0, -2.0],
+    tangent=e / 12.0,
+    division=1,
+  )
+  for (kind, data) in [(1, original), (14, times), (14, divide)] {
+    assert_true(parse_warp_model(kind, data) is Some(_))
+  }
+}
+
+///|
+test "extended radius limits constrain the radial polynomial and its derivative" {
+  // w'(r) = 9(1-2r)^8 + 1e-5. A shallow valley need not cross zero.
+  let k = [
+    9.00001, -72.0, 336.0, -1008.0, 2016.0, -2688.0, 2304.0, -1152.0, 256.0,
+  ]
+  assert_true(parse_warp_model(14, warp2_terms(k, hi=0.75)) is Some(_))
+  k[0] = 8.99999
+  assert_true(
+    parse_warp_model(14, warp2_terms(k, hi=0.75), required=false) is None,
+  )
+  // At the center the divisor f(r) = r - r²/4 is evaluated at 1/4.
+  let div = [0.0, 1.0, -0.25]
+  assert_true(
+    parse_warp_model(14, warp2_terms(div, lo=0.25, hi=0.8, division=1))
+    is Some(_),
+  )
+  assert_true(
+    parse_warp_model(14, warp2_terms(div, hi=0.8, division=1), required=false)
+    is None,
+  )
+}
+
+///|
+test "a large coefficient at a small clamped radius still gives finite positions" {
+  let k = Array::make(15, 0.0)
+  k[0] = 1.0
+  k[14] = 1.0e306
+  guard parse_warp_model(14, warp2_terms(k, hi=1.0e-22)) is Some(w) else {
+    fail("missing warp")
+  }
+  expect_warp_point(w.position(8, 0, 0), 8.06, -0.08)
+}
+
+///|
+test "check between samples on the off-center image boundary" {
+  // For f=a+3r with ty=1 on y=-0.8, det J =
+  // (a+6r-4.8)(a+3r-1.6)-4(r²-0.64). Its minimum over
+  // [0.8,1] is at r=(24-9a)/28, between the pixel centers.
+  let limit = 0.035203563478806536
+  for a in [0.0353, limit + 1.0e-10] {
+    assert_true(
+      parse_warp_model(14, warp2_terms([a, 3.0], tangent=1.0)) is Some(_),
+    )
+  }
+  for a in [0.0352, limit - 1.0e-10] {
+    let data = warp2_terms([a, 3.0], tangent=1.0)
+    assert_true(parse_warp_model(14, data, required=false) is None)
+  }
+}
+
+///|
+test "positive definiteness is invariant under a change in coordinate scale" {
+  for scale in [1.0e-200, 1.0, 1.0e200] {
+    for (slope, accepted) in [(0.15, true), (0.21, false)] {
+      // At y=-0.8 on the vertical axis, d+6p = 1-4.8*slope.
+      let bytes = warp_model_bytes([[scale, 0.0, 0.0, 0.0, scale * slope, 0.0]])
+      assert_eq(parse_warp_model(1, bytes, required=false) is Some(_), accepted)
+    }
+  }
+}
+
+///|
+test "singular endpoints are rejected even when the coefficient products round up" {
+  // f(r)=(0.43-r)(1+2r). All positions outside r=0.43 divide by zero.
+  let pole = warp2_terms([0.43, -0.14, -2.0], hi=0.43, division=1)
+  // 3.07 - 3*0.24 - 5*0.47 is exactly zero even for the binary inputs.
+  let flat = warp_model_bytes([[3.07, -0.24, -0.47, 0.0, 0.0, 0.0]])
+  for (kind, data) in [(14, pole), (1, flat)] {
+    assert_true(parse_warp_model(kind, data, required=false) is None)
+  }
+}
+
+///|
+test "angular and clamped outer regions are checked over their full radius" {
+  // d/dθ of the fisheye polynomial is (θ²-1/2)²±e.
+  for e in [-0.00000001, 0.00000001] {
+    let fish = warp_model_bytes([[0.25 + e, -1.0 / 3.0, 0.2, 0.0]])
+    assert_eq(parse_warp_model(2, fish, required=false) is Some(_), e > 0)
+  }
+  // Up to r=1/2, d>=1 and 6|p|<=0.9. At (0,-0.8) d+6p<0.
+  let outer = warp2_terms([1.0, 0.1], tangent=0.3, lo=0.1, hi=0.5)
+  assert_true(parse_warp_model(14, outer, required=false) is None)
+}
+
+///|
+test "positive determinant at arbitrary angles with a small radial intercept" {
+  // With s=e+cr, d=e+2cr, the determinant for any tangential
+  // projection p is 16p²+(8e+10cr)p+(e+2cr)(e+cr)-4r².
+  // At c=8/√7 its minimum over all real p is ecr/2.
+  let data = warp2_terms([1.0e-9, 8.0 / 7.0.sqrt()], tangent=1.0)
+  assert_true(parse_warp_model(14, data) is Some(_))
+}

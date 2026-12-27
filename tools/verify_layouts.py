@@ -75,7 +75,7 @@ def encode(block, bits, compression, predictor, endian):
         return ic.jpeg8_encode(block, level=90)
     if compression == 52546:
         return ic.jpegxl_encode(block, lossless=True, effort=3, numthreads=1)
-    if block.dtype.kind == "u" and bits < 32:
+    if block.dtype.kind == "u" and bits not in (8, 16, 32):
         return ic.packints_encode(block, bits, runlen=block.size // len(block))
     dist = {1: 0, 2: 1, 3: 1, 34892: 2, 34893: 4, 34894: 2, 34895: 4}[predictor]
     if not dist:
@@ -94,7 +94,7 @@ def encode(block, bits, compression, predictor, endian):
 
 
 def check(cli, path, sample, bits, compression=1, predictor=1, *,
-          floating=False, planar=False, tiled=False, endian="<", lookup=False):
+          floating=False, planar=False, tiled=False, endian="<", lookup=False, big=False):
     values, tags = sample
     pixels = quantize(values, bits, floating)
     height, width = pixels.shape[:2]
@@ -128,7 +128,7 @@ def check(cli, path, sample, bits, compression=1, predictor=1, *,
     # FP24 streams so it takes byte counts from the supplied segments, then
     # declare their actual precision and compression in the IFD.
     fp24 = floating and bits == 24
-    tifffile.imwrite(path, iter(blocks), shape=shape, dtype=pixels.dtype, byteorder=endian,
+    tifffile.imwrite(path, iter(blocks), bigtiff=big, shape=shape, dtype=pixels.dtype, byteorder=endian,
                      bitspersample=None if fp24 else bits, compression=8 if fp24 else compression,
                      predictor=predictor, photometric="rgb" if rgb else "cfa",
                      planarconfig=2 if planar else 1, metadata=None, extratags=tags, **layout)
@@ -144,7 +144,7 @@ def check(cli, path, sample, bits, compression=1, predictor=1, *,
                 page.tags[259].overwrite(1)
 
     info = json.loads(subprocess.check_output([cli, "info", path]))
-    fields = dict(width=width, height=height, version="1.7.1.0", little_endian=endian == "<",
+    fields = dict(width=width, height=height, big_tiff=big, version="1.7.1.0", little_endian=endian == "<",
                   bits=bits, linearization_entries=len(table) if lookup else 0,
                   rows_per_strip=0 if tiled else STRIP_ROWS,
                   tile_height=TILE[0] if tiled else 0, tile_width=TILE[1] if tiled else 0,
@@ -197,9 +197,9 @@ def main():
             if export:
                 keep.append(path)
 
-        for bits in range(17, 32):
+        for bits in range(8, 32):
             run(f"cfa-u{bits}", cfa, bits, export=bits == 31)
-            run(f"rgb-u{bits}", rgb, bits, endian=">")
+            run(f"rgb-u{bits}", rgb, bits, endian=">", big=bits <= 16)
         run("planar-u31", rgb, 31, planar=True, tiled=True, export=True)
         run("planar-u32", rgb, 32, planar=True)
         run("rgb-u32", rgb, 32, tiled=True, endian=">")

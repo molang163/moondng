@@ -62,16 +62,23 @@ def blocks(image):
     return data.mean((1, 3), dtype=np.float32) / 257
 
 
-def compare(cli, sdk, source, folder, *, pixels=False):
+def sdk_reference(sdk, source, folder):
     copy = folder / "controlled.dng"
     added = controls(source, copy)
     result = subprocess.run([sdk, "-ignoreEnhanced", "-16", "-tif", folder / "ref", copy],
-                            text=True, capture_output=True)
+                            text=True, capture_output=True, timeout=240)
     if result.returncode or not (folder / "ref.tif").is_file():
         raise ValueError(f"#{source.stem} SDK render failed\n{result.stderr}\n{result.stdout}")
-    ref = tifffile.imread(folder / "ref.tif")
+    ref = tifffile.imread(folder / "ref.tif", maxworkers=1)
     if ref.dtype != np.uint16 or not (ref.ndim == 2 or (ref.ndim == 3 and ref.shape[2] == 3)):
         raise ValueError(f"unexpected SDK result {ref.shape}, {ref.dtype}")
+    # If the source already has its own curve, keep its exact length. Some
+    # cameras need end-of-file to recover a short final StripByteCount.
+    return (copy if added else source), ref
+
+
+def compare(cli, sdk, source, folder, *, pixels=False):
+    controlled, ref = sdk_reference(sdk, source, folder)
     height, width = ref.shape[:2]
     target = blocks(ref)
     if not pixels:
@@ -100,9 +107,7 @@ def compare(cli, sdk, source, folder, *, pixels=False):
         out.unlink()
         return result
 
-    # If the source already has its own curve, keep its exact length. Some
-    # cameras need end-of-file to recover a short final StripByteCount.
-    rendered = develop(copy if added else source, "--look", "on", full=pixels)
+    rendered = develop(controlled, "--look", "on", full=pixels)
     diff = np.abs(rendered - target).max(axis=2)
     med, p95, tail = np.percentile(diff, [50, 95, 99.9])
     report = f"#{source.stem} median={med:.4f} p95={p95:.4f} p99.9={tail:.4f}"
