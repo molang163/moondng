@@ -38,6 +38,7 @@ priv struct Job {
   source : Bytes
   encoder : @write.Encoder
   input : @dng.RawRows
+  edits : @edit.Edits?
   mut chunks : Array[Bytes]
 }
 
@@ -55,7 +56,11 @@ pub fn error() -> Bytes {
 
 ///|
 #export_name("begin")
-pub fn begin(data : FixedArray[Byte], code : Int32) -> Int32 {
+pub fn begin(
+  data : FixedArray[Byte],
+  code : Int32,
+  recipe : FixedArray[Byte],
+) -> Int32 {
   let compression : @write.Compression = match code {
     0 => Auto
     1 => Uncompressed
@@ -67,13 +72,25 @@ pub fn begin(data : FixedArray[Byte], code : Int32) -> Int32 {
     }
   }
   let source = Bytes::from_array(data[:])
-  let (encoder, input) = @write.transcode(source, compression~) catch {
+  let edits = if recipe.length() == 0 {
+    None
+  } else {
+    Some(
+      @write.parse_edits(Bytes::from_array(recipe[:])) catch {
+        e => {
+          failure.val = @utf8.encode(Show::to_string(e))
+          return -1
+        }
+      },
+    )
+  }
+  let (encoder, input) = @write.transcode(source, compression~, edits?) catch {
     e => {
       failure.val = @utf8.encode(Show::to_string(e))
       return -1
     }
   }
-  current.val = Some({ source, encoder, input, chunks: [], })
+  current.val = Some({ source, encoder, input, edits, chunks: [], })
   encoder.header_size
 }
 
@@ -119,8 +136,25 @@ pub fn finish() -> Bytes {
 pub fn verify(data : FixedArray[Byte]) -> Bytes {
   guard current.val is Some(job) else { return b"no open image" }
   current.val = None
-  @write.verify(job.source, Bytes::from_array(data[:])) catch {
+  @write.verify(job.source, Bytes::from_array(data[:]), edits?=job.edits) catch {
     e => return @utf8.encode(Show::to_string(e))
   }
   b""
+}
+
+///|
+#export_name("readEdits")
+pub fn read_edits(data : FixedArray[Byte]) -> Bytes {
+  let edits = @write.read_edits(Bytes::from_array(data[:])) catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      return b""
+    }
+  }
+  @utf8.encode(
+    match edits {
+      Some(e) => e.to_json().stringify()
+      None => "null"
+    },
+  )
 }

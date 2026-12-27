@@ -1,6 +1,7 @@
 import {
   "molang163/moondng" @dng,
   "molang163/moondng/write",
+  "molang163/moondng/edit",
   "moonbitlang/core/encoding/utf8",
 }
 

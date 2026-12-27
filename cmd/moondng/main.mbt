@@ -8,8 +8,9 @@ let help =
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
-  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none]
-  #|    Read back and verify every sample and the new digest before keeping the file.
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none] [--edits FILE.json]
+  #|    Verify samples, the new digest and any supplied recipe before keeping the file.
+  #|  moondng edits INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
@@ -568,6 +569,17 @@ async fn run(args : ArrayView[String]) -> Unit {
         read,
       ) => @dng.tag_bytes_at(size, read, dir, tag))
       save(output, data)
+    }
+    ["edits", path] => {
+      let edits = read_input(path, @write.read_edits, (_, _) => {
+        raise Usage("edits input exceeds the 512 MiB CLI limit")
+      })
+      println(
+        match edits {
+          Some(e) => e.to_json().stringify()
+          None => "null"
+        },
+      )
     }
     ["convert", path, output, .. opts] => convert(path, output, opts)
     ["develop", path, output, .. opts] => develop(path, output, opts)

@@ -6,7 +6,8 @@ import {closeSync, fstatSync, openSync, readFileSync, readSync, statSync, unlink
 import {loadModule, toModule, fromModule} from "../bridge.mjs";
 
 function usage() {
-  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none]");
+  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none] [--edits FILE.json]");
+  console.error("node cmd/convert/main.mjs --target js|wasm-gc edits INPUT.dng");
   process.exit(2);
 }
 
@@ -19,11 +20,18 @@ function write(fd, data, position) {
   return position + data.length;
 }
 
-function convert(api, path, output, code) {
+function readInput(path) {
+  if (statSync(path).size > 536870912) throw new Error("input exceeds the 512 MiB CLI limit");
+  return readFileSync(path);
+}
+
+function convert(api, path, output, code, recipe) {
   const message = bytes => new TextDecoder().decode(fromModule(api, bytes));
-  const size = statSync(path).size;
-  if (size > 536870912) throw new Error("convert input exceeds the 512 MiB CLI limit");
-  const first = api.begin(toModule(api, readFileSync(path)), code);
+  const edits = recipe ? readInput(recipe) : Buffer.alloc(0);
+  if (recipe && !edits.length) throw new Error("empty edit recipe");
+  const input = readInput(path);
+  const size = input.length;
+  const first = api.begin(toModule(api, input), code, toModule(api, edits));
   if (first < 0) throw new Error(message(api.error()));
   const fd = openSync(output, "wx+");
   let verified = false;
@@ -56,13 +64,25 @@ function convert(api, path, output, code) {
 }
 
 const [flag, target, command, source, output, ...args] = process.argv.slice(2);
-if (flag !== "--target" || !["js", "wasm-gc"].includes(target) || command !== "convert" || !source || !output) usage();
-if (args.length && (args.length !== 2 || args[0] !== "--compression")) usage();
-const code = new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["deflate", 8]]).get(args[1] ?? "auto");
+if (flag !== "--target" || !["js", "wasm-gc"].includes(target) || !source) usage();
+if (command === "edits" ? output !== undefined : command !== "convert" || !output) usage();
+const options = new Map();
+for (let i = 0; i < args.length; i += 2) {
+  const key = args[i];
+  if (!["--edits", "--compression"].includes(key) || options.has(key) || !args[i + 1]) usage();
+  options.set(key, args[i + 1]);
+}
+const code = new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
 if (code === undefined) usage();
 try {
   const api = await loadModule(target, "convert");
-  convert(api, source, output, code);
+  if (command === "edits") {
+    const data = fromModule(api, api.readEdits(toModule(api, readInput(source))));
+    if (!data.length) throw new Error(new TextDecoder().decode(fromModule(api, api.error())));
+    console.log(new TextDecoder().decode(data));
+  } else {
+    convert(api, source, output, code, options.get("--edits"));
+  }
 } catch (error) {
   console.error("moondng: " + error.message);
   process.exitCode = 1;
