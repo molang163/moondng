@@ -118,3 +118,31 @@ for boost in (1, 2, 4):
     print(boost, float(rgba[:, :3].max()))
 PY
 ```
+
+## 用 Android 系统解码器复测
+
+实测 Android 15 的 AOSP ATD x86_64 模拟器。默认的 `ImageDecoder` 为 9 份文件都返回了带增益图的 `HARDWARE` 位图。再用 `BitmapFactory` 和软件模式的 `ImageDecoder` 逐像素对照主图，并与 libultrahdr 拆出的灰度 JPEG 逐点核对增益。两条路径都通过了像素、增益范围、gamma、黑位偏移和显示上限检查。
+
+样本包括 CLI 和离线 Worker 导出、日落原图和三联图、暗场、两份全尺寸 iPhone 导出，以及上限为 3.5 倍和 6 倍的自定义文件。暗场增益全零。1919×1077 的裁切图按 1/8 缩放，系统读到 240×135 的增益图和 6.0000024 倍上限。另将 Sigma fp 文件中的两套元数据分别屏蔽一套，仅留 XMP 或 ISO 时都能正确解码。这些测试没有测量屏幕亮度。
+
+用上一节生成的三份 JPEG，在 Android 14 或更新的模拟器上运行[验证程序](../tools/CheckUltraHdr.java)。主机使用 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。将 `serial` 改成 `adb devices` 列出的目标模拟器。
+
+```sh
+(
+set -eu
+serial=emulator-5664
+jar="$ANDROID_HOME/platforms/android-37.0/android.jar"
+mkdir -p out/java out/dex
+javac --release 11 -cp "$jar" -d out/java tools/CheckUltraHdr.java
+"$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 34 --lib "$jar" \
+  --output out/dex out/java/CheckUltraHdr.class
+dir=$(adb -s "$serial" shell mktemp -d /data/local/tmp/moondng.XXXXXX)
+cleanup() {
+  adb -s "$serial" shell "cd '$dir' && rm -f classes.dex base.jpg hdr.jpg boost4.gain.jpg && rmdir '$dir'"
+}
+trap cleanup EXIT
+adb -s "$serial" push out/dex/classes.dex out/base.jpg out/hdr.jpg out/boost4.gain.jpg "$dir/"
+adb -s "$serial" shell "cd '$dir' && chmod 444 classes.dex && \
+  CLASSPATH=$dir/classes.dex app_process / CheckUltraHdr base.jpg hdr.jpg boost4.gain.jpg 4"
+)
+```

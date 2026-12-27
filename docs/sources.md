@@ -68,6 +68,10 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso-21496-1-compatibility)
   and checked the binary field layout against [Skia's reader](https://skia.googlesource.com/skia/+/refs/heads/main/src/codec/SkGainmapInfo.cpp).
   See also [Apple's HDR image overview](https://developer.apple.com/videos/play/wwdc2024/10177/).
+- The [Android decoder check](../tools/CheckUltraHdr.java) follows Android's
+  [Ultra HDR display guide](https://developer.android.com/media/grow/ultra-hdr/display)
+  and reads the public [Gainmap](https://developer.android.com/reference/android/graphics/Gainmap)
+  fields. It runs separately from the MoonBit encoder.
 - DNG 1.7.1.0 pp. 86–88 and 94–96 describe the spatial profile table,
   dynamic range and matching profile groups. See [the export notes](ultra-hdr.md)
   for the choices specific to this renderer and for reproducible comparisons.
