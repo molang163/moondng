@@ -5,9 +5,13 @@
 /// copy of the photograph and renders one band of the picture.
 priv struct Pool {
   mut engine : Js
-  hands : Array[Js]
+  // All workers, initialized workers, and those serving this photo.
+  mut workers : Array[Js]
+  ready : Array[Js]
+  mut hands : Array[Js]
+  mut starting : Int32
+  mut join : ((Js) -> Unit)?
   mut last : Int32
-  mut available : Bool
   mut failure : String
   pending : Array[() -> Unit]
 }
@@ -15,16 +19,19 @@ priv struct Pool {
 ///|
 let pool : Pool = {
   engine: nothing(),
+  workers: [],
+  ready: [],
   hands: [],
+  starting: 0,
+  join: None,
   last: 0,
-  available: false,
   failure: "",
   pending: [],
 }
 
 ///|
 fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
-  if self.available {
+  if !self.ready.is_empty() {
     act()
   } else if !self.failure.is_empty() {
     page().mark("waiting", false)
@@ -48,45 +55,55 @@ fn Pool::start(self : Pool) -> Unit {
   fn launch(engine : Js) {
     self.engine = engine
     let count = processors()
-    let mut waiting = count
+    let workers = []
+    self.workers = workers
+    self.starting = count
     fn start_one() {
+      let hand = spawn()
+      workers.push(hand)
       fn started(reply : Js) {
-        waiting -= 1
-        if !self.failure.is_empty() {
+        if !physical_equal(workers, self.workers) {
           return
         }
-        if !reply.str("error").is_empty() {
-          fail(reply.str("error"))
-        } else if self.hands.length() < count {
-          start_one()
-        } else if waiting == 0 {
-          self.available = true
-          page().mark("started", true)
-          for act in self.pending {
-            act()
+        self.starting -= 1
+        if reply.str("error").is_empty() {
+          self.ready.push(hand)
+          if self.ready.length() == 1 {
+            page().mark("started", true)
+            for act in self.pending {
+              act()
+            }
+            self.pending.clear()
+          } else if self.join is Some(add) {
+            add(hand)
           }
-          self.pending.clear()
+        } else if self.starting == 0 && self.ready.is_empty() {
+          fail(reply.str("error"))
+        }
+        if workers.length() < count {
+          start_one()
+        } else if self.starting == 0 {
+          self.join = None
         }
       }
-      let hand = spawn()
-      self.hands.push(hand)
       self.ask(hand, "start", {}, started, key="module", value=engine)
     }
-    // Start at most two engines at a time, then render with the full pool.
+    // Keep at most two engines starting at a time.
     for _ in 0..<count.min(2) {
       start_one()
     }
   }
 
-  if self.available {
+  if !self.ready.is_empty() {
     // A fresh instance releases the previous photograph and the high-water
     // mark of the worker's linear memory. Reuse the downloaded engine.
-    self.available = false
     page().mark("started", false)
-    for hand in self.hands {
+    for hand in self.workers {
       hand.end()
     }
-    self.hands.clear()
+    self.join = None
+    self.ready.clear()
+    self.hands = []
     launch(self.engine)
   } else {
     load_engine(launch, fail)

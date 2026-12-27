@@ -230,40 +230,68 @@ def undo_pick(page, before):
 
 
 def reopen_during_startup(page):
-    # Exercise the WebKit startup path on Chromium. Hold the first messages
-    # until the file picker returns, before any worker can be ready.
+    # Exercise WebKit's startup path on Chromium. Let the second worker
+    # finish first, then hold the others until the photo is editable.
     page.add_init_script("""{
         Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
         const post = Worker.prototype.postMessage;
-        const pending = [];
-        let bytes = true;
+        const pending = window.starts = [];
+        const scenes = window.scenes = new Set();
+        const painters = window.painters = new Set();
+        let bytes = true, hold = true;
         Worker.prototype.postMessage = function(...args) {
-            if (args[0].kind !== "start") return post.apply(this, args);
-            bytes &&= args[0].module instanceof ArrayBuffer;
-            pending.push(() => post.apply(this, args));
-            window.resumeStartup = () => {
-                delete navigator.vendor;
-                Worker.prototype.postMessage = post;
-                for (const start of pending) start();
-                return [pending.length, bytes];
-            };
+            const m = args[0];
+            if (m.kind === "render" && m.histogram) painters.add(this);
+            if (m.kind === "start") {
+                this.addEventListener("message", ({data}) => {
+                    // The first worker keeps its own overview. Others receive a copy.
+                    if (!data.error && (data.kind === "scene" || data.histogram)) scenes.add(this);
+                });
+                if (hold) {
+                    bytes &&= m.module instanceof ArrayBuffer;
+                    pending.push(() => post.apply(this, args));
+                    return;
+                }
+            }
+            return post.apply(this, args);
+        };
+        window.startOne = () => {
+            const initial = pending.length;
+            pending.pop()();
+            return [initial, bytes];
+        };
+        window.resumeStartup = () => {
+            delete navigator.vendor;
+            hold = false;
+            for (const start of pending.splice(0)) start();
         };
     }""")
     page.reload()
-    page.wait_for_function("() => typeof window.resumeStartup === 'function'")
+    page.wait_for_function("() => starts.length > 0")
     with page.expect_file_chooser() as chosen:
         page.locator("#choose").click()
     chosen.value.set_files(SAMPLE)
     expect(page.locator("html.started")).to_have_count(0)
-    initial, bytes_only = page.evaluate("window.resumeStartup()")
+    initial, bytes_only = page.evaluate("window.startOne()")
     if initial != 2:
         raise ValueError(f"expected two simultaneous worker starts, got {initial}")
     if not bytes_only:
         raise ValueError("WebKit workers must receive Wasm bytes to compile independently")
     ready(page)
     expect(page.locator("html.started")).to_have_count(1)
+    if page.evaluate("painters.size") != 1:
+        raise ValueError("expected a single worker to render the first photo")
+    early = download(page, "JPEG").read_bytes()
+    page.evaluate("window.resumeStartup()")
+    page.wait_for_function("() => scenes.size === 8")
     if len(page.workers) != 8:
         raise ValueError(f"expected eight workers after startup, got {len(page.workers)}")
+    page.evaluate("painters.clear()")
+    page.locator("#adjust").get_by_role("slider", name="Brightness", exact=True).press("ArrowRight")
+    page.wait_for_function("() => painters.size === 8")
+    page.locator("#undo").click()
+    if download(page).read_bytes() != early:
+        raise ValueError("late workers changed the export")
 
 
 def desktop(page, rgb, raw):

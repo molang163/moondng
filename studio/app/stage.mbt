@@ -23,8 +23,11 @@ priv struct Stage {
   mut session : Int32
   /// The hands hold the overview of the current photograph.
   mut ready : Bool
+  /// Kept until the first frame is drawn, for workers still starting up.
+  mut late_overview : Js?
   mut decode_ms : Double
-  mut sampled : Bool
+  /// Number of hands with a noise measurement for this photo.
+  mut sampled : Int32
   /// Hands that can demosaic and render a strip in the same worker.
   mut replicas : Int32
   mut idle : PendingExport?
@@ -62,8 +65,9 @@ let view : Stage = {
   detail: by_id("detail"),
   session: 0,
   ready: false,
+  late_overview: None,
   decode_ms: 0.0,
-  sampled: false,
+  sampled: 0,
   replicas: 1,
   idle: None,
   step: 1,
@@ -360,7 +364,8 @@ fn Stage::pump(self : Stage) -> Unit {
     return
   }
   let current = edits()
-  if !self.sampled && (current.noise > 0.0 || current.color_noise > 0.0) {
+  if self.sampled < pool.hands.length() &&
+    (current.noise > 0.0 || current.color_noise > 0.0) {
     self.busy = true
     self.measure_noise()
     return
@@ -533,6 +538,10 @@ fn Stage::render_base(self : Stage) -> Unit {
         act()
       }
       self.pace(step, start)
+      if self.late_overview is Some(tile) {
+        self.late_overview = None
+        self.expand(tile)
+      }
       self.pump()
     },
   )
@@ -748,7 +757,11 @@ fn fetch_tiles(
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
   fields["overview"] = Json::boolean(overview)
-  let transfers = if overview && pool.hands.length() == 1 { [] } else { parts }
+  let transfers = if overview && pool.starting == 0 && pool.ready.length() == 1 {
+    []
+  } else {
+    parts
+  }
   fields["parts"] = Json::array(
     transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
@@ -811,13 +824,16 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  pool.join = None
+  pool.hands = pool.ready.copy()
   self.session += 1
   let session = self.session
   self.ready = false
+  self.late_overview = None
   self.busy = false
   self.reduction = if pool.hands.length() <= 2 { 3 } else { 2 }
   self.last_reduction = 1
-  self.sampled = false
+  self.sampled = 0
   self.idle = act
   frame.error = ""
   self.want_base = false
@@ -1096,7 +1112,7 @@ fn Stage::fetch_overview(
       return
     }
     // An unsplit overview is already on the source hand. With a single
-    // hand no pixels cross the worker boundary at all.
+    // hand and no pending starts no pixels cross the worker boundary.
     let first = if count == 1 { 1 } else { 0 }
     let tile = if count > 1 {
       join_bands(FixedArray::from_array(bands))
@@ -1104,10 +1120,17 @@ fn Stage::fetch_overview(
       bands.get(0).unwrap_or(nothing())
     }
     let n = pool.hands.length() - first
+    let more = pool.starting > 0 || pool.hands.length() < pool.ready.length()
     gather(
       n,
       (i, receive) => {
-        give_scene(pool.hands[first + i], tile, 0, receive, copy=i + 1 < n)
+        give_scene(
+          pool.hands[first + i],
+          tile,
+          0,
+          receive,
+          copy=more || i + 1 < n,
+        )
       },
       replies => {
         if session != self.session {
@@ -1119,6 +1142,9 @@ fn Stage::fetch_overview(
           return
         }
         self.ready = true
+        if more {
+          self.late_overview = Some(tile)
+        }
         self.arrange()
         refresh()
         self.redraw()
@@ -1160,15 +1186,53 @@ fn Stage::fetch_overview(
 }
 
 ///|
+/// Late workers need the same color data and overview before they can
+/// render. They don't hold raw samples or take part in block assembly.
+fn Stage::expand(self : Stage, tile : Js) -> Unit {
+  guard app.current is Some(frame) else { return }
+  // Finishing an export invalidates render requests but keeps the photo.
+  // Opening or closing a photo replaces the whole group.
+  let hands = pool.hands
+  fn add(hand : Js) {
+    pool.ask(
+      hand,
+      "open",
+      { "pixels": false },
+      reply => {
+        guard physical_equal(hands, pool.hands) && reply.str("error").is_empty() else {
+          return
+        }
+        give_scene(hand, tile, 0, copy=true, scene => {
+          if physical_equal(hands, pool.hands) && scene.str("error").is_empty() {
+            hands.push(hand)
+            // Detail rectangles are partitioned by the number of hands.
+            self.tiles = ""
+          }
+        })
+      },
+      key="file",
+      value=frame.file,
+    )
+  }
+  for i in pool.hands.length()..<pool.ready.length() {
+    add(pool.ready[i])
+  }
+  if pool.starting > 0 {
+    pool.join = Some(add)
+  }
+}
+
+///|
 /// No noise measurement is needed to open an unedited photograph.
 fn Stage::measure_noise(self : Stage) -> Unit {
   let session = self.session
+  let count = pool.hands.length()
   fn finish(error : String) {
     if self.session != session {
       return
     }
     self.busy = false
-    self.sampled = true
+    self.sampled = count
     if !error.is_empty() {
       notice(engine_message(error))
     }
@@ -1183,7 +1247,7 @@ fn Stage::measure_noise(self : Stage) -> Unit {
       return
     }
     gather(
-      pool.hands.length(),
+      count,
       (i, receive) => {
         pool.ask(
           pool.hands[i],
