@@ -260,9 +260,14 @@ test "select TIFF width at the actual 4 GiB boundary without allocating gigabyte
     enc.sizes.push(size)
   }
   enc.sizes[127] -= enc.header_size
-  assert_eq(enc.seal()[:4].to_owned(), b"II\x2a\x00")
+  assert_eq(enc.seal([])[:4].to_owned(), b"II\x2a\x00")
   enc.sizes[127] += 2
-  assert_eq(enc.seal()[:4].to_owned(), b"II\x2b\x00")
+  assert_eq(enc.seal([])[:4].to_owned(), b"II\x2b\x00")
+  // A Bytes result cannot hold even 2 GiB. Reuse one chunk to exercise
+  // the size check before allocating the destination.
+  let chunks = Array::make(2048, Bytes::make(1024 * 1024, 0))
+  let full = Ok(enc.seal(chunks)) catch { e => Err(e) }
+  assert_true(full is Err(@dng.Unsupported(_)))
 }
 
 ///|
@@ -507,7 +512,7 @@ test "LinearRaw SOF3 overrange widens only the container and preserves white" {
         payload.write_byte(0)
       }
     }
-    let src = enc.seal() + payload.to_bytes()
+    let src = enc.seal([payload.to_bytes()])
     assert_eq(@dng.decode(src).sof3_overrange, if high > 4095 { 1 } else { 0 })
     for compression in [LosslessJPEG, LosslessJPEGXL, Uncompressed] {
       let dst = convert(src, compression~)

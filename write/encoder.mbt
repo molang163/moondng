@@ -213,7 +213,10 @@ pub fn Encoder::push(
 }
 
 ///|
-fn Encoder::seal(self : Encoder) -> Bytes raise @dng.DngError {
+fn Encoder::seal(
+  self : Encoder,
+  chunks : Array[Bytes],
+) -> Bytes raise @dng.DngError {
   let mut size = self.header_size.to_int64()
   for n in self.sizes {
     size += n.to_int64() + (n & 1).to_int64()
@@ -224,13 +227,21 @@ fn Encoder::seal(self : Encoder) -> Bytes raise @dng.DngError {
   } else {
     self.header_size
   }
-  self.file.prefix(big, self.sizes, first.to_int64()).flatten()
+  self.file.prefix(big, self.sizes, first.to_int64()).flatten(chunks)
 }
 
 ///|
 /// Return the TIFF header and relocated metadata to put before the chunks.
 /// Use BigTIFF only when the actual result crosses the 32-bit address limit.
 pub fn Encoder::finish(self : Encoder) -> Bytes raise @dng.DngError {
+  self.assemble([])
+}
+
+///|
+fn Encoder::assemble(
+  self : Encoder,
+  chunks : Array[Bytes],
+) -> Bytes raise @dng.DngError {
   guard !self.closed &&
     self.y == self.l.height &&
     self.sizes.length() == self.l.blocks else {
@@ -240,30 +251,7 @@ pub fn Encoder::finish(self : Encoder) -> Bytes raise @dng.DngError {
   self.file.dirs[0].fields[51111] = bytes(
     self.digest.finish(mask?=self.file.mask),
   )
-  self.seal()
-}
-
-///|
-fn Encoder::assemble(
-  self : Encoder,
-  chunks : Array[Bytes],
-) -> Bytes raise @dng.DngError {
-  let header = self.finish()
-  let mut n = header.length()
-  for chunk in chunks {
-    guard n <= 0x7fffffff - chunk.length() else {
-      raise @dng.Unsupported(
-        "DNG exceeds Bytes capacity, use the streaming Encoder",
-      )
-    }
-    n += chunk.length()
-  }
-  let out = @buffer.Buffer(capacity=n)
-  out.write_bytesview(header)
-  for chunk in chunks {
-    out.write_bytesview(chunk)
-  }
-  out.to_bytes()
+  self.seal(chunks)
 }
 
 ///|

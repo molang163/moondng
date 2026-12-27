@@ -137,22 +137,37 @@ fn Prefix::append(
 }
 
 ///|
-fn Prefix::flatten(self : Prefix) -> Bytes raise @dng.DngError {
-  let out = @buffer.Buffer(capacity=self.length)
+// The final size is known. Fill a single zeroed array so alignment gaps and
+// immovable MakerNotes don't require a second copy of the entire file.
+fn Prefix::flatten(
+  self : Prefix,
+  chunks : Array[Bytes],
+) -> Bytes raise @dng.DngError {
+  let mut size = self.length
+  for chunk in chunks {
+    guard size <= 0x7fffffff - chunk.length() else {
+      raise @dng.Unsupported(
+        "DNG exceeds Bytes capacity, use the streaming Encoder",
+      )
+    }
+    size += chunk.length()
+  }
+  let out = FixedArray::make(size, b'\x00')
   self.spans.sort_by_key(pair => pair.0)
+  let mut end = 0
   for (start, span) in self.spans {
-    guard start >= out.length() else {
+    guard start >= end && start <= self.length - span.length() else {
       raise @dng.Invalid("overlapping TIFF metadata")
     }
-    while out.length() < start {
-      out.write_byte(0)
-    }
-    out.write_bytesview(span)
+    out.blit_from_bytesview(start, span)
+    end = start + span.length()
   }
-  while out.length() < self.length {
-    out.write_byte(0)
+  let mut pos = self.length
+  for chunk in chunks {
+    out.blit_from_bytes(pos, chunk, 0, chunk.length())
+    pos += chunk.length()
   }
-  out.to_bytes()
+  out.unsafe_reinterpret_as_bytes()
 }
 
 ///|
