@@ -151,13 +151,6 @@ fn RenderGeometry::mosaic_region(
 ///|
 /// Reconstruct a tile, with dimensions and offset in full-size display
 /// pixels. Omit width or height to extend to the corresponding image edge.
-/// At step 1, demosaicing can use measured neighbors outside the requested
-/// area. Larger steps reduce the image for interactive previews. When the
-/// crop aligns with a Bayer grid and the corrections are pointwise, each
-/// block averages the measured sites of each color directly, independent
-/// of the demosaicer. The final partial block can borrow missing colors
-/// from adjacent sites. Other geometries reduce the reconstructed scene.
-/// Apply scene_color().to_linear before making linear-light edits.
 /// Raises InvalidOption for missing pixels, invalid bounds, a nonpositive
 /// step or incompatible options, Invalid for malformed image data, and
 /// Unsupported for unavailable calibration or unsupported corrections.
@@ -169,6 +162,14 @@ fn RenderGeometry::mosaic_region(
 ///   assert_eq((tile.width, tile.height), (2, 1))
 /// }
 /// ```
+///
+/// At step 1, demosaicing can use measured neighbors outside the requested
+/// area. Larger steps reduce the image for interactive previews. When the
+/// crop aligns with a Bayer grid and the corrections are pointwise, each
+/// block averages the measured sites of each color directly, independent
+/// of the demosaicer. The final partial block can borrow missing colors
+/// from adjacent sites. Other geometries reduce the reconstructed scene.
+/// Apply scene_color().to_linear before making linear-light edits.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
