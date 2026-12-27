@@ -32,8 +32,7 @@ jobs:
       - run: moon check --target all --deny-warn
       - run: moon fmt --check
       - run: moon info
-      # rc2 and rc3 write different generated-file headers. Check every API change.
-      - run: git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$"
+      - run: git diff --exit-code
       - run: moon test --target all
       - run: moon test --target all --release
       - run: moon build --release --target native
