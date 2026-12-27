@@ -102,12 +102,12 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
-          key: raw-pip-${{ runner.os }}-${{ runner.arch }}-playwright-1.66.1
+          key: raw-pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/requirements-studio.txt') }}
       - name: Install independent reference tools
         run: |
           sudo apt-get update && sudo apt-get install -y libraw-dev libraw-bin pkg-config libjpeg-turbo-progs
           python3 -m venv "$RUNNER_TEMP/render"
-          "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
+          "$RUNNER_TEMP/render/bin/python" -m pip install -r .github/requirements-studio.txt
           echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
       - run: moon build --release --target all
         if: matrix.group != 'bayer'
