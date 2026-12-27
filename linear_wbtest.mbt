@@ -218,7 +218,7 @@ test "MapPolynomial rejects invalid degree, size, planes, pitch and non-finite c
       b"",
       polynomial_payload(Array::make(10, 1.0)),
       polynomial_payload([1.0]) + b"\x00",
-      polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 3, 1, 1]),
+      polynomial_payload([1.0], region=[0, 0, 2, 3, 3, 1, 1, 1]),
       polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 1, 0, 1]),
       polynomial_payload([0.0 / 0.0]),
     ] {

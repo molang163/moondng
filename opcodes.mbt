@@ -86,6 +86,7 @@ fn Tiff::opcode(
   bayer : Bool,
   required : Bool,
   site_budget : Ref[Int32],
+  linear_u16~ : Bool,
 ) -> Correction? raise DngError {
   let effect : Correction = match kind {
     1 | 2 | 14 => {
@@ -157,7 +158,11 @@ fn Tiff::opcode(
         guard v.is_finite() else {
           raise Invalid("non-finite row or column value")
         }
-        values[i] = v
+        // Delta is in the stage's sample units. dng_validate uses
+        // unsigned 16-bit stages after linearizing up to 16-bit codes
+        // and floating-point stages for wider and floating-point RAW.
+        // A scale factor, by contrast, is always dimensionless.
+        values[i] = if kind <= 11 && linear_u16 { v / 65535.0 } else { v }
       }
       Axis(a, values, rows, kind >= 12)
     }
@@ -174,6 +179,7 @@ fn Ifd::lens(
   height : Int32,
   planes~ : Int32,
   bayer~ : Bool,
+  linear_u16~ : Bool,
   color_planes~ : Int32,
 ) -> Lens raise DngError {
   let be = Tiff::{ data: self.file.data, le: false, }
@@ -240,6 +246,7 @@ fn Ifd::lens(
             bayer && list != 2,
             mandatory,
             site_budget,
+            linear_u16=list != 0 && linear_u16,
           )
         } else {
           None

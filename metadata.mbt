@@ -753,6 +753,7 @@ fn parse_ifds(
     height,
     planes~,
     bayer=bayer.is_bayer(),
+    linear_u16=sample_format == 1 && bits <= 16,
     color_planes~,
   )
   let colorimetric_reference = if root.entries.contains(50879) {
