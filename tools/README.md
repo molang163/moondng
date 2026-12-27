@@ -72,8 +72,12 @@ py=~/.cache/moondng-env/bin/python
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
   [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
-  the script repeats the baseline and raw comparisons above, checks RAW
-  and RGB8 on four targets, then compares with the [Adobe render](#optional-adobe-comparison).
+  the script repeats the baseline and raw comparisons above. It also
+  requires an `image 0` warning in `info` for six broken previews.
+  The first strip has zero length in #3024, #3025 and #4709. Its declared
+  size extends past EOF in #2738, #3552 and #3563. No other changes
+  to `info` are allowed. The script checks RAW and RGB8 on four targets,
+  then compares with the [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
   16×16 block contributes the largest absolute difference in channel means
   on a 0–255 scale. The check fails if either the median or the 95th
