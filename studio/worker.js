@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Moves blocks of memory between the page and the MoonBit engine. The page
-// gives the first message the compiled module, so each worker starts fast.
+// Moves blocks of memory between the page and the MoonBit engine.
 let api;
 
 function put(bytes) {
@@ -53,7 +52,9 @@ async function load(file) {
 let previewLoad;
 const actions = {
   async start({module}) {
-    api = (await WebAssembly.instantiate(module, {})).exports;
+    // Bytes yield a module and an instance. A compiled module yields just the instance.
+    const result = await WebAssembly.instantiate(module, {});
+    api = (result.instance ?? result).exports;
     return {};
   },
   // Description and embedded preview. The file stays loaded for `open`.

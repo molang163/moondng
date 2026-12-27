@@ -72,8 +72,7 @@ fn Pool::start(self : Pool) -> Unit {
       self.hands.push(hand)
       self.ask(hand, "start", {}, started, key="module", value=engine)
     }
-    // WebKit can abort when many workers instantiate the same module at
-    // once. Start at most two at a time, then render with the full pool.
+    // Start at most two engines at a time, then render with the full pool.
     for _ in 0..<count.min(2) {
       start_one()
     }
@@ -81,7 +80,7 @@ fn Pool::start(self : Pool) -> Unit {
 
   if self.available {
     // A fresh instance releases the previous photograph and the high-water
-    // mark of the worker's linear memory. Keep the compiled module.
+    // mark of the worker's linear memory. Reuse the downloaded engine.
     self.available = false
     page().mark("started", false)
     for hand in self.hands {

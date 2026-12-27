@@ -228,18 +228,22 @@ def undo_pick(page, before):
 
 
 def reopen_during_startup(page):
-    # Hold the first startup messages until the file picker returns, so
-    # even a fast machine exercises the queue before any worker is ready.
+    # Exercise the WebKit startup path on Chromium. Hold the first messages
+    # until the file picker returns, before any worker can be ready.
     page.add_init_script("""{
+        Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
         const post = Worker.prototype.postMessage;
         const pending = [];
+        let bytes = true;
         Worker.prototype.postMessage = function(...args) {
             if (args[0].kind !== "start") return post.apply(this, args);
+            bytes &&= args[0].module instanceof ArrayBuffer;
             pending.push(() => post.apply(this, args));
             window.resumeStartup = () => {
+                delete navigator.vendor;
                 Worker.prototype.postMessage = post;
                 for (const start of pending) start();
-                return pending.length;
+                return [pending.length, bytes];
             };
         };
     }""")
@@ -249,9 +253,11 @@ def reopen_during_startup(page):
         page.locator("#choose").click()
     chosen.value.set_files(SAMPLE)
     expect(page.locator("html.started")).to_have_count(0)
-    initial = page.evaluate("window.resumeStartup()")
+    initial, bytes_only = page.evaluate("window.resumeStartup()")
     if initial != 2:
         raise ValueError(f"expected two simultaneous worker starts, got {initial}")
+    if not bytes_only:
+        raise ValueError("WebKit workers must receive Wasm bytes to compile independently")
     ready(page)
     expect(page.locator("html.started")).to_have_count(1)
     if len(page.workers) != 8:
