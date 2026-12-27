@@ -1,6 +1,6 @@
 # moondng
 
-[简体中文](README.zh-CN.md) · [Library](#library-example) · [CLI](#cli-and-library) · [Offline darkroom](#offline-darkroom) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Download 0.4.0](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Library](#library-example) · [CLI](#cli-and-library) · [Offline darkroom](#offline-darkroom) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -60,6 +60,10 @@ On LG #1043 and Sigma #7280, `t-ujiie-g/tiff` recovered every sensor value that 
 
 ## Offline darkroom
 
+[Download the offline 0.4.0 release with a Canon DNG](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html). Save `moondng-example.html` and open it in a browser with Wasm-GC. Try the included photo or choose your own DNG, even offline.
+
+The screenshot and editing tools described here are from the development version. To build it from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
+
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
@@ -74,7 +78,7 @@ Open `_build/moondng.html` directly in a browser with Wasm-GC. The single file i
 To host the installable version with five [CC0 examples](studio/photos/gallery.tsv), build a directory and serve it over HTTPS or localhost.
 
 ```sh
-python3 studio/build.py _build/site --gallery --sample-cache ~/.cache/moondng
+python3 studio/build.py _build/site --gallery
 ```
 
 The build downloads missing examples and verifies their checksums. To embed all five in one offline file, replace `_build/site` with `_build/gallery.html` (about 210 MB). On the hosted site, a visitor downloads each DNG only when selecting it. After the first visit the service worker can reopen the app offline. Your own photos are processed locally. See [how the studio works](docs/studio.md) for the preview and export pipelines.

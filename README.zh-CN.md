@@ -1,6 +1,6 @@
 # moondng
 
-[English](README.md) · [库调用示例](#库调用示例) · [命令行](#命令行和库) · [离线暗房](#在浏览器里使用暗房) · [实测相机](docs/cameras.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
+[English](README.md) · [下载离线版 0.4.0](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [库调用示例](#库调用示例) · [命令行](#命令行和库) · [离线暗房](#在浏览器里使用暗房) · [实测相机](docs/cameras.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -60,6 +60,10 @@ moon run examples/probe --target native --release -- "$photo"
 
 ## 在浏览器里使用暗房
 
+[下载 0.4.0 单文件版，内含佳能原片](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html)。保存后用支持 Wasm-GC 的浏览器打开 `moondng-example.html`，点样片或选择自己的 DNG 就能试，断网也能用。
+
+上方截图和下方修图功能来自开发版。要从源码构建，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
+
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
@@ -74,7 +78,7 @@ python3 studio/build.py _build/moondng.html
 要搭建可安装的网页版本并放入五张 [CC0 样片](studio/photos/gallery.tsv)，构建一个目录，再通过 HTTPS 或本机 localhost 访问。
 
 ```sh
-python3 studio/build.py _build/site --gallery --sample-cache ~/.cache/moondng
+python3 studio/build.py _build/site --gallery
 ```
 
 构建时会下载缺少的样片并核对校验值。把输出路径改成 `_build/gallery.html`，就能得到内嵌这五张原片的单文件（约 210 MB）。用目录搭建网站时，访客点选后才会下载对应的 DNG。首次访问并缓存应用后，可以离线重新打开。自己的照片始终在本机处理。预览、分块和导出算法见[暗房工作原理](docs/studio.md)。
