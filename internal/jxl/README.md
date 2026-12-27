@@ -70,7 +70,8 @@ for comparisons against `djxl`.
 - The bit reader refills a word at a time when at least eight bytes remain
   in the group. The short tail uses byte reads. ANS clusters share a single
   contiguous alias table. The decoder reads the next 16 bits only when the
-  state needs renormalization.
+  state needs renormalization. The symbol loop returns short literals
+  directly, leaving longer hybrid integers to the payload reader.
 - Modular RLE uses a ten-bit lookup for short split-zero literals in larger
   gradient grids. Longer codes, repeats and other configurations use the
   packed integer decoder. Fixed predictors skip unused
@@ -90,8 +91,8 @@ for comparisons against `djxl`.
   use four lanes from MoonBit core's experimental `simd` package. The JS,
   Wasm and Wasm GC builds use one scalar lane with the same arithmetic order.
   Groups of rows containing only positive zero skip the horizontal transform.
-- Gabor filtering shares input taps between four adjacent outputs and reuses
-  one plane of scratch when EPF is off.
+- Gabor filtering shares input taps between four adjacent outputs. Without
+  cropping or EPF, it updates each plane in place using two scratch rows.
 - The DNG reader borrows dense planes, writes integer codes directly, and
   combines inverse XYB, the source color matrix and linear RGB packing.
   Samples in [0, 1) are scaled in double precision and rounded with a bounded

@@ -326,7 +326,10 @@ fn AnsCoder::read_symbol_from(
   let offset = offset + pos
   let next_state = (state >> 12) * dist + offset
   self.state = if next_state < 0x10000 {
-    (next_state << 16) | bitstream.read_bits(16)
+    // Keep the fixed-width refill inline. consume_bits checks short tails.
+    let refill = bitstream.peek_bits(16)
+    bitstream.consume_bits(16)
+    (next_state << 16) | refill
   } else {
     next_state
   }
