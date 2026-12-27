@@ -721,6 +721,7 @@ fn fetch_tiles(
   fail : (String) -> Unit,
   ahd~ : Bool = false,
   overview~ : Bool = false,
+  worker~ : Int32 = 0,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -751,7 +752,7 @@ fn fetch_tiles(
   fields["parts"] = Json::array(
     transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
-  pool.ask(pool.hands[0], "tile", fields, reply => {
+  pool.ask(pool.hands[worker], "tile", fields, reply => {
     let error = reply.str("error")
     if error.is_empty() {
       act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
@@ -1085,46 +1086,76 @@ fn Stage::fetch_overview(
   // Keep enough samples for the fitted canvas and an ordinary window
   // resize. Avoid copying a 2K image to eight hands on a laptop.
   let screen = (1.0 / self.fitting()).floor().to_int()
-  let step = screen.min((edge / 1280.0).to_int())
-  self.step = (edge / overview_edge()).ceil().to_int().max(step).max(1)
-  fetch_tiles(
-    [(0, 0, info.width, info.height)],
-    self.step,
-    tiles => {
-      if session != self.session {
-        return
+  let fit_step = screen.min((edge / 1280.0).to_int())
+  let step = (edge / overview_edge()).ceil().to_int().max(fit_step).max(1)
+  self.step = step
+  let rows = (info.height - 1) / step + 1
+  let count = if step == 1 { 1 } else { self.replicas.min(rows) }
+  fn share(bands : Array[Js]) {
+    if session != self.session {
+      return
+    }
+    // An unsplit overview is already on the source hand. With a single
+    // hand no pixels cross the worker boundary at all.
+    let first = if count == 1 { 1 } else { 0 }
+    let tile = if count > 1 {
+      join_bands(FixedArray::from_array(bands))
+    } else {
+      bands.get(0).unwrap_or(nothing())
+    }
+    let n = pool.hands.length() - first
+    gather(
+      n,
+      (i, receive) => {
+        give_scene(pool.hands[first + i], tile, 0, receive, copy=i + 1 < n)
+      },
+      replies => {
+        if session != self.session {
+          return
+        }
+        let error = failed(replies)
+        if !error.is_empty() {
+          fail(error)
+          return
+        }
+        self.ready = true
+        self.arrange()
+        refresh()
+        self.redraw()
+        mention_gestures()
+      },
+    )
+  }
+  if count == 1 {
+    fetch_tiles(
+      [(0, 0, info.width, info.height)],
+      step,
+      share,
+      fail,
+      overview=true,
+    )
+    return
+  }
+  // A replica already has every sensor sample. Split at overview row
+  // boundaries so each partial bin belongs to exactly one worker.
+  gather(
+    count,
+    (i, receive) => {
+      let start = rows * i / count * step
+      let end = if i + 1 == count {
+        info.height
+      } else {
+        rows * (i + 1) / count * step
       }
-      // The first hand kept its tile in the engine. Share it only with peers.
-      gather(
-        pool.hands.length() - 1,
-        (i, receive) => {
-          give_scene(
-            pool.hands[i + 1],
-            tiles[0],
-            0,
-            receive,
-            copy=i + 2 < pool.hands.length(),
-          )
-        },
-        replies => {
-          if session != self.session {
-            return
-          }
-          let error = failed(replies)
-          if !error.is_empty() {
-            fail(error)
-            return
-          }
-          self.ready = true
-          self.arrange()
-          refresh()
-          self.redraw()
-          mention_gestures()
-        },
+      fetch_tiles(
+        [(0, start, info.width, end - start)],
+        step,
+        tiles => receive(tiles[0]),
+        fail,
+        worker=i,
       )
     },
-    fail,
-    overview=true,
+    share,
   )
 }
 
