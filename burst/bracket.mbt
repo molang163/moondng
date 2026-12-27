@@ -20,7 +20,7 @@ pub struct Bracket {
 /// known, with FNumber either present on all inputs or absent on all.
 ///
 /// Raises InvalidOption for equal exposures, missing exposure metadata,
-/// a brighter reference or no aligned longer exposure.
+/// a brighter reference or no usable signal from a longer exposure.
 pub fn bracket(
   images : Array[@dng.RawImage],
   reference? : Int32,
@@ -44,7 +44,7 @@ pub fn bracket(
   guard ratios.any(r => r > 1.08) else {
     raise @dng.InvalidOption("use a regular burst for equal exposures")
   }
-  let frames = images.map(raw => Frame::new(raw))
+  let frames = images.mapi((i, raw) => Frame::new(raw, gain=ratios[i]))
   let reference = match reference {
     Some(i) if ratios[i] == 1.0 => i
     Some(_) =>
@@ -65,16 +65,7 @@ pub fn bracket(
   }
   let base = frames[reference]
   let m = base.raw.meta
-  let plan = register(frames, reference, ratios, 0, m.height)
-  let mut longer = false
-  for i, a in plan.alignments {
-    if a.usable && ratios[i] > 1.08 {
-      longer = true
-    }
-  }
-  guard longer else {
-    raise @dng.InvalidOption("no longer exposure aligned to the reference")
-  }
+  let plan = register(frames, reference, 0, m.height)
   let pixels = FixedArray::make(m.width * m.height, 0.0F)
   // Optical margins have no active-area black pattern. Scale them with
   // the same reference maximum pedestal used to normalize the active sites.
@@ -107,6 +98,9 @@ pub fn bracket(
         }
       }
     }
+  }
+  guard tile.used_long else {
+    raise @dng.InvalidOption("no usable signal from a longer exposure")
   }
   // Saturation changes the variance model with brightness. A single
   // global linear NoiseProfile would misstate the merged noise.

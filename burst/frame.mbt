@@ -39,6 +39,7 @@ priv struct Frame {
   origin : Int32
   black : Array[Double]
   scale : Double
+  gain : Double
   noise : Array[Noise]
 }
 
@@ -49,7 +50,10 @@ fn Frame::signal(self : Frame, index : Int32, phase : Int32) -> Double {
 }
 
 ///|
-fn Frame::new(raw : @dng.RawImage) -> Frame raise @dng.DngError {
+fn Frame::new(
+  raw : @dng.RawImage,
+  gain~ : Double = 1.0,
+) -> Frame raise @dng.DngError {
   let m = raw.meta
   let a = m.active
   let src = raw.bayer_codes()
@@ -84,6 +88,7 @@ fn Frame::new(raw : @dng.RawImage) -> Frame raise @dng.DngError {
     codes,
     black,
     scale,
+    gain,
     origin,
     w: a.width,
     h: a.height,
@@ -97,8 +102,8 @@ fn Frame::new(raw : @dng.RawImage) -> Frame raise @dng.DngError {
     Noise::{ shot: 0.0, read: 0.0, }
   }
   for phase in 0..<4 {
-    if profile.is_empty() {
-      noise.push(estimate)
+    let model = if profile.is_empty() {
+      estimate
     } else {
       let color = m.cfa_pattern[phase]
       let plane = if profile.length() == 1 {
@@ -107,8 +112,10 @@ fn Frame::new(raw : @dng.RawImage) -> Frame raise @dng.DngError {
         m.cfa_plane_color.search(color).unwrap()
       }
       let model = profile[plane]
-      noise.push({ shot: model.scale, read: model.offset, })
+      Noise::{ shot: model.scale, read: model.offset, }
     }
+    // In reference units var(s) = var_sensor(gain * s) / gain².
+    noise.push({ shot: model.shot / gain, read: model.read / (gain * gain), })
   }
   frame
 }

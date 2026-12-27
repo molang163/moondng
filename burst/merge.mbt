@@ -10,6 +10,7 @@ priv struct Tile {
   reliability : FixedArray[Double]
   sum : FixedArray[Double]
   weights : FixedArray[Double]
+  mut used_long : Bool
 }
 
 ///|
@@ -19,7 +20,6 @@ fn Tile::add(
   self : Tile,
   base : Frame,
   other : Frame,
-  gain : Double,
   motion : Motion,
   x : Int32,
   y : Int32,
@@ -44,6 +44,8 @@ fn Tile::add(
   let start = other.origin + (y + dy) * pitch + x + dx
   let k = (1.0 - 2.0 * fx * (1.0 - fx)) * (1.0 - 2.0 * fy * (1.0 - fy))
   let codes = other.codes
+  let unit = other.scale / other.gain
+  let longer = other.gain > 1.0
   let mut energy = 0.0
   let mut drift = 0.0
   let mut variance = 0.0
@@ -63,7 +65,7 @@ fn Tile::add(
         let b = codes[pos + sx].to_double()
         let c = codes[pos + vertical].to_double()
         let d = codes[pos + sx + vertical].to_double()
-        if gain > 1.0 {
+        if longer {
           peak = a.max(b).max(c).max(d)
         }
         (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy
@@ -71,7 +73,7 @@ fn Tile::add(
       // A clipped interpolation tap cannot measure scene radiance. It
       // also says nothing about motion in the rest of this patch.
       let mut headroom = 1.0
-      if gain > 1.0 {
+      if longer {
         let high = (peak - other.black[phase]) * other.scale
         if high >= 0.98 {
           self.reliability[n] = 0.0
@@ -82,11 +84,11 @@ fn Tile::add(
         }
         headroom = ((0.98 - high) / 0.12).min(1.0)
       }
-      let signal = (code - other.black[phase]) * other.scale / gain
+      let signal = (code - other.black[phase]) * unit
       let r = self.base[n]
       let mean = (signal + r) * 0.5
       let ref_noise = base.noise[phase].variance(mean)
-      let alt_noise = other.noise[phase].variance(mean * gain) / (gain * gain)
+      let alt_noise = other.noise[phase].variance(mean)
       let pair_variance = (ref_noise + k * alt_noise).max(1.0e-12)
       let delta = signal - r
       let diff = delta * delta / pair_variance
@@ -95,7 +97,7 @@ fn Tile::add(
       variance += pair_variance
       self.values[n] = signal
       let weight = ((25.0 - diff) / 12.0).clamp(min=0.0, max=1.0)
-      self.reliability[n] = if gain > 1.0 {
+      self.reliability[n] = if longer {
         // Inverse variance in short-frame units. Interpolation smooths
         // fine detail, so don't reward it for reducing noise.
         weight * headroom * ref_noise.max(1.0e-12) / alt_noise.max(1.0e-12)
@@ -116,6 +118,10 @@ fn Tile::add(
   if trust <= 0.0 {
     return
   }
+  // Positive trust means at least one unclipped site has positive weight.
+  if other.gain > 1.08 {
+    self.used_long = true
+  }
   for i in 0..<n {
     let weight = trust * self.reliability[i]
     self.sum[i] += self.values[i] * weight
@@ -131,6 +137,7 @@ fn Tile::new() -> Tile {
     reliability: FixedArray::make(64, 0.0),
     sum: FixedArray::make(64, 0.0),
     weights: FixedArray::make(64, 0.0),
+    used_long: false,
   }
 }
 
@@ -159,7 +166,7 @@ fn Tile::merge(
   for index, f in plan.frames {
     let a = plan.alignments[index]
     if index != plan.reference && a.usable {
-      self.add(base, f, plan.gains[index], a.at(tx, ty), tx, ty, tw, th)
+      self.add(base, f, a.at(tx, ty), tx, ty, tw, th)
     }
   }
 }

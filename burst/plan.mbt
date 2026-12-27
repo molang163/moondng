@@ -12,7 +12,6 @@ pub struct Plan {
   y : Int32
   height : Int32
   priv frames : Array[Frame]
-  priv gains : Array[Double]
 }
 
 ///|
@@ -37,14 +36,13 @@ pub fn prepare(
     Some(i) => i
     None => choose(frames)
   }
-  register(frames, reference, Array::make(frames.length(), 1.0), y, height)
+  register(frames, reference, y, height)
 }
 
 ///|
 fn register(
   frames : Array[Frame],
   reference : Int32,
-  gains : Array[Double],
   y : Int32,
   height : Int32,
 ) -> Plan {
@@ -58,7 +56,7 @@ fn register(
     let field = if i == reference {
       constant(zero, true)
     } else {
-      let gain = gains[i]
+      let gain = f.gain
       if level != gain {
         pyramid = base.pyramid(gain~)
         level = gain
@@ -72,7 +70,7 @@ fn register(
       aligned += 1
     }
   }
-  { frames, gains, reference, alignments, aligned, y, height, }
+  { frames, reference, alignments, aligned, y, height, }
 }
 
 ///|

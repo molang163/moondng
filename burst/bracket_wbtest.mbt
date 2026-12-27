@@ -107,3 +107,14 @@ test "a bracket needs a usable long frame, valid exposure metadata and a short r
   )
   assert_eq(bracket([a, b, a], reference=2).reference, 2)
 }
+
+///|
+test "an entirely saturated longer exposure adds no information" {
+  let a = photo(0, 0, 0, shutter=1)
+  let b = photo(1, 0, 0, shutter=2)
+  a.samples.fill(3000)
+  b.samples.fill(4369)
+  assert_true(
+    (Ok(bracket([a, b])) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
+  )
+}
