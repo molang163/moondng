@@ -117,7 +117,7 @@ async fn write_line(line : String) -> Unit {
 }
 
 ///|
-async fn save(path : String, data : Bytes) -> Unit {
+async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -131,6 +131,9 @@ async fn save(path : String, data : Bytes) -> Unit {
   try {
     {
       defer file.close()
+      if header is Some(prefix) {
+        file.write(prefix)
+      }
       file.write(data)
     }
     @fs.rename(tmp, path, replace=false)
@@ -145,6 +148,15 @@ async fn save(path : String, data : Bytes) -> Unit {
       }
       raise FileError("cannot write '\{path}': \{cause}")
     }
+  }
+}
+
+///|
+async fn save_image(path : String, image : @dng.Image, png : Bool) -> Unit {
+  if png {
+    save(path, image.png())
+  } else {
+    save(path, image.pixels, header=image.ppm_header())
   }
 }
 
@@ -238,7 +250,7 @@ async fn extract(
     }
   }
   let image = read_layer(path, index).develop(bits~, orientation?, align~)
-  save(output, if png { image.png() } else { image.ppm() })
+  save_image(output, image, png)
 }
 
 ///|
@@ -473,7 +485,7 @@ async fn develop(
     tone~,
     bits~,
   )
-  save(output, if png { image.png() } else { image.ppm() })
+  save_image(output, image, png)
 }
 
 ///|
