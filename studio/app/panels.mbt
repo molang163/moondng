@@ -24,21 +24,23 @@ fn white(e : @edit.Edits) -> (Double, Double) {
 ///|
 /// At the camera's own temperature only the shift in tint is kept, because that
 /// temperature may lie outside the slider. Without a shift nothing is adjusted.
+/// A shift beyond the range of the edits is stored as an absolute white instead.
 fn with_white(
   e : @edit.Edits,
   temperature : Double,
   tint : Double,
 ) -> @edit.Edits {
   let (t, g) = shot_white()
-  if (t - temperature).abs() < 0.5 {
-    let shift = (tint - g).clamp(min=-150.0, max=150.0)
+  let shift = tint - g
+  let settable = t >= 2000.0 && t <= 15000.0
+  if (t - temperature).abs() < 0.5 && (shift.abs() <= 150.0 || !settable) {
     {
       ..e,
       temperature: None,
       tint: if shift.abs() < 0.05 {
         0.0
       } else {
-        shift
+        shift.clamp(min=-150.0, max=150.0)
       },
     }
   } else {
@@ -463,9 +465,11 @@ fn adjust_panel() -> Array[Js] {
 }
 
 ///|
-/// Let the engine choose exposure and tones.
+/// Let the engine choose exposure and tones. Its answer describes the edits it
+/// was asked about, so anything done in the meantime makes it worthless.
 fn suggest() -> Unit {
   let session = view.session
+  let asked = edits()
   if !view.ready {
     return
   }
@@ -474,7 +478,9 @@ fn suggest() -> Unit {
     "suggest",
     { "request": Json::string("{\"edits\":\{edits().to_json().stringify()}}") },
     reply => {
-      if session == view.session && reply.str("error").is_empty() {
+      if session == view.session &&
+        edits() == asked &&
+        reply.str("error").is_empty() {
         change(parse_edits(reply.str("edits")))
       }
     },

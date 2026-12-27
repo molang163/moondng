@@ -66,6 +66,43 @@ def jpeg(page):
         return np.array(image.convert("RGB"), dtype=np.int16)
 
 
+def crop_history(page):
+    """Escape gives up a drag, and undo brings back the shape together with the crop."""
+    crop, frame, undo = page.locator("#crop"), page.locator("#overlay .border"), page.locator("#undo")
+
+    def size():
+        box = frame.bounding_box()
+        return round(box["width"]), round(box["height"])
+
+    def pull(distance, escape=False):
+        box = frame.bounding_box()
+        x, y = box["x"] + box["width"] - 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - distance, y, steps=9)
+        if escape:
+            page.keyboard.press("Escape")
+        page.mouse.up()
+
+    whole = size()
+    pull(100, escape=True)
+    expect(undo).to_be_disabled()
+    expect(crop).to_be_visible()
+    if size() != whole:
+        raise ValueError(f"Escape kept the crop: {size()} vs {whole}")
+    for shape in ("1:1", "16:9"):
+        crop.get_by_role("button", name=shape, exact=True).click()
+    undo.click()
+    expect(crop.get_by_role("button", name="1:1", exact=True)).to_have_attribute("aria-pressed", "true")
+    square = size()
+    pull(35)
+    if size()[0] >= square[0] or abs(size()[0] - size()[1]) > 1:
+        raise ValueError(f"the square crop changed its shape: {square} to {size()}")
+    undo.click()
+    undo.click()
+    expect(undo).to_be_disabled()
+
+
 def desktop(page):
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
@@ -82,13 +119,14 @@ def desktop(page):
     ready(page)
     expect(page.locator("#name")).to_have_text("20240229_191021.dng")
     page.get_by_role("button", name="Crop", exact=True).click()
+    crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
     before = jpeg(page)
     # Every look shows its own version of this photograph.
-    expect(page.locator(".presets canvas")).to_have_count(10)
-    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets canvas")]
-        .map(c => c.toDataURL())).size === 10""")
+    expect(page.locator(".presets i")).to_have_count(10)
+    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
+        .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 10""")
     expose(page, "#adjust", 0.8)
     light = page.locator("#section-light")
     light.get_by_role("button", name="Reset light", exact=True).click()

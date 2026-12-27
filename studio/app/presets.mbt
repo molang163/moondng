@@ -72,9 +72,9 @@ let presets : Array[(String, String, String)] = [
 ///|
 /// Put a look on top of the current white balance, crop, detail and local
 /// adjustments.
-fn with_preset(now : @edit.Edits, text : String) -> @edit.Edits {
+fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
   for_photo({
-    ..parse_edits(text),
+    ..look,
     temperature: now.temperature,
     tint: now.tint,
     exposure: now.exposure,
@@ -91,7 +91,7 @@ fn with_preset(now : @edit.Edits, text : String) -> @edit.Edits {
 ///|
 /// A look and its small picture on the shelf.
 priv struct Look {
-  text : String
+  edits : @edit.Edits
   picture : Js
 }
 
@@ -112,19 +112,20 @@ fn preset_shelf() -> Js {
   let box = create("div", "presets")
   for preset in presets {
     let (zh, en, text) = preset
-    let picture = canvas(1, 1)
+    let look = parse_edits(text)
+    let picture = create("i", "")
     let b = create("button", "")
     b.attr("type", "button")
     b.add(picture)
     b.add(caption(zh, en, ""))
     b.on("click", _ => {
       app.trying = None
-      change(with_preset(edits(), text))
+      change(with_preset(edits(), look))
       b.reveal()
     })
     b.on("pointerenter", e => {
       if e.str("pointerType") == "mouse" && view.ready {
-        app.trying = Some(with_preset(edits(), text))
+        app.trying = Some(with_preset(edits(), look))
         view.redraw(draft=true)
       }
     })
@@ -135,11 +136,11 @@ fn preset_shelf() -> Js {
       }
     })
     app.sync.push(() => {
-      let on = view.ready && with_preset(edits(), text) == edits()
+      let on = view.ready && with_preset(edits(), look) == edits()
       b.mark("on", on)
       b.attr("aria-pressed", on.to_string())
     })
-    looks.push({ text, picture, })
+    looks.push({ edits: look, picture, })
     // These are about color, or do nothing without it.
     box.add(
       if en is ("Vivid" | "Golden" | "Night" | "Film" | "B&W") {
@@ -155,7 +156,7 @@ fn preset_shelf() -> Js {
       shown.val = view.session
       looks_of.val = ""
       for look in looks {
-        look.picture.wipe()
+        look.picture.style("background-image", "none")
       }
     }
   })
@@ -185,15 +186,15 @@ fn draw_looks() -> Unit {
   let down = looks[0].picture.box_height() * k
   guard across >= 8.0 && down >= 8.0 else { return }
   // Sharpness and grain cannot be seen at this size.
-  fn small(text : String) -> String {
-    let e = with_preset(edits(), text)
+  fn small(look : @edit.Edits) -> String {
+    let e = with_preset(edits(), look)
     { ..e, sharpen: 0.0, noise: 0.0, color_noise: 0.0, grain: 0.0, }
     .to_json()
     .stringify()
   }
 
   let session = view.session
-  let now = "\{session} \{across} \{small("{}")}"
+  let now = "\{session} \{across} \{small(parse_edits("{}"))}"
   if now == looks_of.val {
     return
   }
@@ -208,7 +209,7 @@ fn draw_looks() -> Unit {
   let x = (w - columns.to_double() / scale) / 2.0
   // The subject of an upright photograph is rarely below its middle.
   let y = (h - rows.to_double() / scale) * 0.4
-  let list = looks.map(look => small(look.text))
+  let list = looks.map(look => small(look.edits))
   let mut next = 0
   fn work(hand : Js) {
     guard next < list.length() && looks_of.val == now else { return }
@@ -235,8 +236,7 @@ fn draw_looks() -> Unit {
       },
       reply => {
         if looks_of.val == now && reply.str("error").is_empty() {
-          looks[i].picture.resize(columns, rows)
-          looks[i].picture.put(reply.get("buffer"), 0, 0, columns)
+          looks[i].picture.backdrop(reply.get("buffer"), columns, rows)
         }
         work(hand)
       },

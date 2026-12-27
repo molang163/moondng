@@ -240,6 +240,7 @@ fn redo() -> Unit {
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   app.grabbed = None
   self.edits = edits
+  crop_frame.recall()
   if app.mask >= edits.locals.length() {
     app.mask = -1
   }
