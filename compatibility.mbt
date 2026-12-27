@@ -130,16 +130,8 @@ fn Ifd::version(
     requirements: [],
     issues,
   }
-  // pp. 20–21 specify these encodings by file version. Real JPEG XL
-  // cameras sometimes declare a lower backward version than recommended.
-  if file < 0x01040000U && (sample_format == 3 || compression is (8 | 34892)) {
-    raise Invalid(
-      "floating point, Deflate and lossy JPEG require DNGVersion >= 1.4",
-    )
-  }
-  if file < 0x01070000U && compression == 52546 {
-    raise Invalid("JPEG XL requires DNGVersion >= 1.7")
-  }
+  // Report old version declarations for self-describing encodings. The
+  // sample, codec and layout checks still apply to the data itself.
   if sample_format == 3 {
     check.uses("floating-point samples", 0x01040000U)
   }
@@ -149,7 +141,7 @@ fn Ifd::version(
     52546 => check.uses("JPEG XL", 0x01070000U)
     _ => ()
   }
-  // The storage tags themselves require these minima (pp. 56, 97).
+  // Non-default storage layouts also have hard backward version floors.
   if subtiles {
     guard backward >= 0x01020000U else {
       raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
@@ -163,10 +155,9 @@ fn Ifd::version(
     check.uses("RowInterleaveFactor", 0x01020000U)
   }
   if column_factor > 1 {
-    guard backward >= 0x01070100U else {
-      raise Invalid(
-        "ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7.1",
-      )
+    // SDK 1.7.1 accepts 1.7.0 with a warning and rejects earlier versions.
+    guard backward >= 0x01070000U else {
+      raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7")
     }
     check.uses("ColumnInterleaveFactor", 0x01070100U)
   }

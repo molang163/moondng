@@ -6,14 +6,13 @@ import {
   "moonbitlang/core/compress/zlib",
   "moonbitlang/core/math",
   "moonbitlang/core/double",
-  "suica/jxl",
-  "suica/jxl/bitstream",
-  "suica/jxl/color",
-  "suica/jxl/container",
-  "suica/jxl/frame",
-  "suica/jxl/grid",
-  "suica/jxl/image",
-  "suica/jxl/render",
+  "molang163/moondng/internal/jxl",
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/color",
+  "molang163/moondng/internal/jxl/container",
+  "molang163/moondng/internal/jxl/frame",
+  "molang163/moondng/internal/jxl/grid",
+  "molang163/moondng/internal/jxl/image",
 }
 
 options(

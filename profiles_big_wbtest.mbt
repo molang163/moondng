@@ -220,8 +220,32 @@ async test "BigTIFF validates profile and mask ranges before copying blocks" {
     let full = Ok(decode(Bytes::from_array(data))) catch { e => Err(e) }
     assert_true(full is Err(Invalid(msg)) && msg.contains("overlap"))
   }
-  // Truncated CR header, IFD and field, pointers into the header, and a
-  // chained IFD. Classic offsets are big-endian relative to byte 1024.
+  for (at, value) in [(644, 64), (1074, 134217729)] {
+    let data = original.to_array()
+    store_tiff_uint(data, at, value, 4, at == 644)
+    assert_true(reject(data, 1073741824L) is Unsupported(_))
+  }
+}
+
+///|
+async fn check_profiles_at(data : Array[Byte]) -> RawImage {
+  let bytes = Bytes::from_array(data)
+  let full = decode(bytes)
+  let ranged = decode_at(bytes.length().to_int64(), (pos, n) => {
+    let i = pos.to_int()
+    bytes[i:i + n].to_owned()
+  })
+  assert_eq(full.meta.info_json(), ranged.meta.info_json())
+  assert_eq(full.to_le_bytes(), ranged.to_le_bytes())
+  full
+}
+
+///|
+async test "a damaged extra profile does not hide the main image" {
+  let original = big_profile_fixture()
+  let sensor = decode(original).to_le_bytes()
+  // Truncated CR header, IFD and field, pointers into the header, chained
+  // IFD, out-of-range LONG8 offset and bad RGB table inside a valid IFD.
   for
     (at, value) in [
       (652, 8188),
@@ -230,17 +254,78 @@ async test "BigTIFF validates profile and mask ranges before copying blocks" {
       (1028, 4),
       (1066, 4),
       (1082, 32),
+      (656, 1),
+      (1184, 0),
     ] {
     let data = original.to_array()
-    store_tiff_uint(data, at, value, 4, at == 652)
-    assert_true(reject(data, 8192L) is Invalid(_))
+    store_tiff_uint(data, at, value, 4, at == 652 || at == 656)
+    let image = check_profiles_at(data)
+    assert_eq(image.to_le_bytes(), sensor)
+    assert_eq(image.meta.selected_profile, 0)
+    assert_eq(image.meta.camera_profiles.length(), 1)
+    assert_true(image.masks.is_empty())
+    assert_true(
+      image.meta.compatibility.issues.any(i => i.field == "ExtraCameraProfiles"),
+    )
   }
-  let data = original.to_array()
-  data[659] = 128
-  assert_true(reject(data, 8192L) is Invalid(_))
-  for (at, value) in [(644, 64), (1074, 134217729)] {
-    let data = original.to_array()
-    store_tiff_uint(data, at, value, 4, at == 644)
-    assert_true(reject(data, 1073741824L) is Unsupported(_))
+}
+
+///|
+async test "keep later profiles and their masks after skipping invalid entries" {
+  for be in [false, true] {
+    let data = big_profile_fixture(be~).to_array()
+    // A bad address and a corrupt copy of Extra precede the valid profile.
+    store_tiff_uint(data, 644, 4, 8, !be)
+    store_tiff_uint(data, 652, 816, 8, !be)
+    for i, p in [0, 2650, 1024, 1024] {
+      store_tiff_uint(data, 816 + 8 * i, p, 8, !be)
+    }
+    for i in 0..<220 {
+      data[2650 + i] = data[1024 + i]
+    }
+    store_tiff_uint(data, 2650 + 160, 0, 4, be)
+    let image = check_profiles_at(data)
+    assert_eq(image.meta.camera_profiles.map(p => p.name), ["Base", "Extra"])
+    assert_eq(image.meta.selected_profile, 1)
+    assert_eq(image.masks.length(), 1)
+    assert_eq(
+      image.meta.compatibility.issues
+      .filter(i => i.field == "ExtraCameraProfiles")
+      .length(),
+      3,
+    )
+    // Remove both ProfileName tags, leaving other fields intact.
+    store_tiff_uint(data, 680, 50942, 2, !be)
+    store_tiff_uint(data, 1058, 50942, 2, be)
+    let unnamed = check_profiles_at(data)
+    assert_eq(unnamed.meta.camera_profiles.map(p => p.name), [
+      "Embedded", "Embedded",
+    ])
+    assert_eq(unnamed.meta.selected_profile, 0)
+  }
+}
+
+///|
+async test "profile I/O failures propagate even for an optional directory" {
+  let bytes = big_profile_fixture()
+  for short in [true, false] {
+    let result = Ok(
+      inspect_dng_at(8192L, (pos, n) => {
+        if pos == 1024L {
+          if short {
+            return b""
+          }
+          raise DngError::Invalid("source failed")
+        }
+        let i = pos.to_int()
+        bytes[i:i + n].to_owned()
+      }),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      result is Err(DngError::Invalid(msg)) &&
+      msg == (if short { "short BigTIFF read" } else { "source failed" }),
+    )
   }
 }
