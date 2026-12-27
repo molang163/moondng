@@ -279,7 +279,7 @@ Use libjxl 0.13.0 with AVX2 and fused multiply-add in the inverse transform
 RGB16 scenes to the depth and ICC cases. It fails if any lossy code differs
 from `djxl` by more than one. The static CI build of libjxl can itself differ
 by up to 26 codes on these PQ scenes, so this comparison is opt-in.
-See the [per-curve results](../docs/jpeg-xl-limits.md#有损近黑复测).
+See the [per-curve results](../docs/verification.md#jpeg-xl-近黑复测).
 
 ```sh
 "$py" tools/verify_jxl_depth.py --cli "$cli" --near-black

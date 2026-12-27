@@ -175,7 +175,7 @@ For local development, run `moon work init moondng myproject` in their parent to
 The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photographs, synthetic tests and unsupported combinations. Native CR3, NEF and ARW files are outside this project's scope.
 
 - **Storage.** Classic TIFF and BigTIFF, both byte orders, SubIFDs, strips, tiles, separate planes and interleaving. Uncompressed 8–32-bit unsigned integers or 16/24/32-bit floats. Deflate with DNG predictors for 32-bit unsigned or floating samples.
-- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and [selected integer and binary16 JPEG XL images](docs/jpeg-xl-limits.md). The [built-in JPEG XL decoder](internal/jxl/README.md) is based on [suica/jxl 0.1.1](docs/sources.md#jpeg-xl).
+- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and [JPEG XL stills with 8–16 bit unsigned or binary16 samples](docs/jpeg-xl-limits.md).
 - **Development.** Four Bayer orders, X-Trans, monochrome and up to 16 LinearRaw channels subject to the codec. Linearization, black and white levels, [14 opcode types](docs/dng-coverage.md#7--opcode-processing--校正指令), white balance, [camera profiles](docs/camera-profiles.md), fractional crops and all eight orientations. Unsupported required operations fail.
 - **Other data.** [Read metadata and recover originals](docs/metadata.md) with `tags`, `tag`, `original` and `verify`. Use [`extract`](docs/auxiliary-images.md) for previews, enhanced and reduced RAW, depth and masks. Check attachments and JSON for location and camera identifiers before sharing.
 - **Memory.** The browser accepts files up to 256 MiB. The CLI reads large BigTIFFs by range with a cumulative 512 MiB budget. Full-size sample and output buffers can still exhaust memory on smaller devices.
@@ -197,5 +197,12 @@ The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photog
 ## License
 
 [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [Technical references and fixture licenses](docs/sources.md)
+
+The [JPEG XL decoder](internal/jxl/README.md) includes [suica/jxl 0.1.1](docs/sources.md#jpeg-xl)
+by suica and the jxl.mbt contributors, a MoonBit port of jxl-oxide 0.12.6
+by Wonwoo Choi and contributors. We use the [MIT license](internal/jxl/LICENSE-MIT).
+moondng adds [DNG block and sample handling](jpeg_xl.mbt), fixes truncated
+streams, one-row filtering, floating-point and color decoding, and speeds up
+entropy decoding and inverse transforms.
 
 **This product includes DNG technology under license by Adobe.**
