@@ -49,29 +49,38 @@ fn Pool::start(self : Pool) -> Unit {
     self.engine = engine
     let count = processors()
     let mut waiting = count
-    let started = (reply : Js) => {
-      waiting -= 1
-      if !reply.str("error").is_empty() {
-        fail(reply.str("error"))
-      } else if waiting == 0 && self.failure.is_empty() {
-        self.available = true
-        page().mark("started", true)
-        for act in self.pending {
-          act()
+    fn start_one() {
+      fn started(reply : Js) {
+        waiting -= 1
+        if !self.failure.is_empty() {
+          return
         }
-        self.pending.clear()
+        if !reply.str("error").is_empty() {
+          fail(reply.str("error"))
+        } else if self.hands.length() < count {
+          start_one()
+        } else if waiting == 0 {
+          self.available = true
+          page().mark("started", true)
+          for act in self.pending {
+            act()
+          }
+          self.pending.clear()
+        }
       }
-    }
-    for _ in 0..<count {
       let hand = spawn()
       self.hands.push(hand)
       self.ask(hand, "start", {}, started, key="module", value=engine)
+    }
+    // Start at most two engines at a time, then render with the full pool.
+    for _ in 0..<count.min(2) {
+      start_one()
     }
   }
 
   if self.available {
     // A fresh instance releases the previous photograph and the high-water
-    // mark of the worker's linear memory. Keep the compiled module.
+    // mark of the worker's linear memory. Reuse the downloaded engine.
     self.available = false
     page().mark("started", false)
     for hand in self.hands {

@@ -82,6 +82,7 @@ pub fn JxlImageBuilder::build_uninit(
 pub fn JxlImageBuilder::read(
   self : JxlImageBuilder,
   data : Bytes,
+  apply_orientation~ : Bool = true,
 ) -> JxlImage raise @bitstream.JxlError {
   let mut uninit = self.build_uninit()
   let len = data.length()
@@ -92,7 +93,7 @@ pub fn JxlImageBuilder::read(
     // it cannot use yet, which is fed again with the rest.
     let consumed = uninit.feed_bytes(data[pos:])
     pos += consumed
-    match uninit.try_init() {
+    match uninit.try_init(apply_orientation~) {
       NeedMoreData(x) => {
         uninit = x
         if consumed == 0 || pos >= len {
@@ -184,12 +185,20 @@ pub enum InitializeResult {
 ///   invalid bitstream was given.
 pub fn UninitializedJxlImage::try_init(
   self : UninitializedJxlImage,
+  apply_orientation~ : Bool = true,
 ) -> InitializeResult raise @bitstream.JxlError {
   let buffer = self.buffer.to_bytes()
   let bitstream = @bitstream.Bitstream::new(buffer)
-  let image_header = @image.ImageHeader::parse(bitstream) catch {
+  let header = @image.ImageHeader::parse(bitstream) catch {
     e if e.unexpected_eof() => return NeedMoreData(self)
     e => raise e
+  }
+  // DNG needs the stored rectangle for both the render bounds and the
+  // sample stream. TIFF orientation is applied to the assembled raster.
+  let image_header = if apply_orientation || header.metadata.orientation == 1 {
+    header
+  } else {
+    { ..header, metadata: { ..header.metadata, orientation: 1, }, }
   }
   let embedded_icc = if image_header.metadata.colour_encoding.want_icc() {
     let icc = @color.read_icc(bitstream) catch {

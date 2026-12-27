@@ -222,6 +222,7 @@ pub fn RawImage::scene(
   let output = self.scene_output(plan, look=false)
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
+  check_float_output(across, down)
   let size = across * down * 3
   let data = match reuse {
     Some(buffer) if step == 1 &&

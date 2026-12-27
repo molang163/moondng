@@ -29,6 +29,7 @@ CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
 CACHE = Path.home() / ".cache" / "moondng"
 QUICK = "2649 7280 1033 884 7783 7317 3839 3215 2644 3229 3973".split()
 REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
+BAD_PREVIEW = {"2738", "3024", "3025", "3552", "3563", "4709"}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300):
@@ -121,8 +122,7 @@ def adobe(source, sdk, baseline, folder):
 
 
 def check_info(key, old, new):
-    # Require just this additional issue. Preserve the baseline's exact
-    # number formatting, whitespace and bytes outside that one insertion.
+    # Require the known new diagnostic, preserving every other byte.
     if key in SOF3_TQ:
         start = b'    "issues": [\n'
         old = old.replace(start, start + b'''      {
@@ -130,6 +130,13 @@ def check_info(key, old, new):
         "message": "ignored nonzero Tq, Se or Ah in lossless JPEG"
       },
 ''', 1)
+    elif key in BAD_PREVIEW:
+        old = old.replace(b'    "issues": []', b'''    "issues": [
+      {
+        "field": "image 0",
+        "message": "block 0 outside file or empty"
+      }
+    ]''', 1)
     if old != new:
         prev, info = json.loads(old), json.loads(new)
         keys = [k for k in sorted(prev.keys() | info.keys())
@@ -181,7 +188,10 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
                         raise ValueError("invalid RGB8 PPM")
             now.unlink()
         if sdk or source.stem in ("2649", "7280", "7317"):
-            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source)
+            # One process checks all four targets in sequence. Large images
+            # can exceed five minutes when eight files share the machine.
+            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source,
+                timeout=600)
         return count, adobe(source, sdk, baseline, folder) if sdk and not added else None
 
 

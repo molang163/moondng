@@ -32,8 +32,7 @@ jobs:
       - run: moon check --target all --deny-warn
       - run: moon fmt --check
       - run: moon info
-      # rc2 and rc3 write different generated-file headers. Check every API change.
-      - run: git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$"
+      - run: git diff --exit-code
       - run: moon test --target all
       - run: moon test --target all --release
       - run: moon build --release --target native
@@ -194,7 +193,7 @@ jobs:
           key: browser-fp24-${{ hashFiles('tools/verify_storage.py') }}
       - name: Edit, crop, mask and reopen a DNG in the offline studio
         if: matrix.group == 'browser'
-        run: python3 tools/test_studio.py --jobs 3
+        run: python3 tools/test_studio.py --jobs 3 --cli "$CLI"
       - name: Install the site and reopen a local DNG with the server stopped
         if: matrix.group == 'browser'
         run: |

@@ -9,6 +9,11 @@ release builds. The [camera manifest](../tools/samples.tsv) and
 Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
 
+For the [five-file comparison](libraw-speed.md) on 2026-12-27 UTC, we rebuilt
+moondng 0.4.0 and `1be6305` in Native release mode with MoonBit CLI 0.1.20261218
+and moonc v1.0.0-rc3+59b6157b9. We timed both builds and LibRaw 0.22.3 on
+one CPU core. The comparison includes the commands and output dimensions.
+
 ## JPEG XL
 
 ### JPEG XL in memory

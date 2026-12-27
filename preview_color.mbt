@@ -133,8 +133,7 @@ priv enum JxlPreviewSpace {
 }
 
 ///|
-// ISO/IEC 18181-1 Annex E. The raw decoder restores codes in the
-// codestream's color encoding. An ICC payload identifies those codes.
+// ISO/IEC 18181-1 Annex E. Match the color encoding of the decoded samples.
 // Prefer an explicit DNG preview tag over a generic enum, which may
 // have been supplied by the compressor. All strips must agree.
 fn Ifd::jxl_preview_space(
@@ -152,10 +151,19 @@ fn Ifd::jxl_preview_space(
       stream.start_offset(),
       stream.length(),
     )
-    let encoding = @image.ImageHeader::parse(bs).metadata.colour_encoding catch {
+    let metadata = @image.ImageHeader::parse(bs).metadata catch {
         _ => raise Invalid("invalid JPEG XL preview header")
       }
-    let current : JxlPreviewSpace? = match encoding {
+    let current : JxlPreviewSpace? = match metadata.colour_encoding {
+      // For XYB with an ICC profile, decode_jxl returns linear gray or
+      // linear sRGB. The ICC describes the input before XYB conversion.
+      IccProfile(space) if metadata.xyb_encoded =>
+        Some(
+          Encoding({
+            ..@image.EnumColourEncoding::srgb_linear(Relative),
+            colour_space: space,
+          }),
+        )
       IccProfile(_) => {
         let profile = @color.decode_icc(@color.read_icc(bs)) catch {
           _ => raise Invalid("invalid JPEG XL preview ICC profile")

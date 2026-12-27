@@ -103,10 +103,10 @@ fn JpegReader::open(
   }
   guard width > 0 &&
     height > 0 &&
-    width <= 100_000_000 / height &&
+    width <= MAX_IMAGE_PIXELS / height &&
     planes >= 1 &&
     planes <= 16 &&
-    width <= 300_000_000 / height / planes else {
+    width <= MAX_IMAGE_SAMPLES / height / planes else {
     raise Invalid("invalid JPEG segment dimensions")
   }
   JpegReader::new(block, alignment, width * height * planes, bits, shared)

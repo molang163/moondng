@@ -340,7 +340,9 @@ pub fn RawImage::decode_block(
       raise Invalid("inconsistent JPEG XL precision between blocks")
     }
   } else if m.compression == 8 {
-    check_deflate(bytes[:])
+    let size = layout.row_bytes(m.bits, layout.block_planes) *
+      layout.stored_rows(index, m.height)
+    check_deflate(bytes[:], size)
   }
   self.read_block(index, bytes[:])
 }

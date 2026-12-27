@@ -47,9 +47,8 @@ fn DngFile::select_image(
   guard info.width > 0 && info.height > 0 else {
     raise Invalid("empty auxiliary image")
   }
-  guard info.width <= 100_000 &&
-    info.height <= 100_000 &&
-    info.width <= 100_000_000 / info.height else {
+  guard fits_image_size(info.width, info.height) &&
+    info.samples_per_pixel <= MAX_IMAGE_SAMPLES / info.height / info.width else {
     raise Unsupported("auxiliary image too large")
   }
   guard info.orientation >= 1 && info.orientation <= 8 else {
@@ -319,7 +318,7 @@ fn DngFile::decode_layer(
     dir.semantic_mask(
       info.semantic_name,
       self.main,
-      100_000_000,
+      MAX_IMAGE_PIXELS,
       source_offsets,
       self.reserved,
     ).data

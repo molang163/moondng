@@ -433,12 +433,16 @@ extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
 // Workers
 
 ///|
-/// Compile the engine once and start a worker with it.
+/// Load the engine for the pool and the thumbnail worker.
 extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit =
   #|(act, fail) => {
   #|  const packed = document.getElementById("engine-wasm");
   #|  const bytes = packed ? fetch("data:application/wasm;base64," + packed.textContent.trim()) : fetch("engine.wasm");
-  #|  bytes.then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)).then(act, e => fail(String(e?.message ?? e)));
+  #|  // WebKit can abort even after startup when several workers use the
+  #|  // same compiled module. Give each worker its own bytes to compile.
+  #|  bytes.then(r => r.arrayBuffer())
+  #|    .then(b => navigator.vendor.startsWith("Apple") ? b : WebAssembly.compile(b))
+  #|    .then(act, e => fail(String(e?.message ?? e)));
   #|}
 
 ///|

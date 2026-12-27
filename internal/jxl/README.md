@@ -21,6 +21,9 @@ and regenerate the internal package interfaces with `moon info`.
 
 ## Local changes
 
+- Allow DNG to disable codestream orientation when setting render bounds
+  and reading pixels. TIFF orientation applies once to the assembled image.
+  Standalone JPEG XL reads still honor the codestream orientation.
 - Propagate end-of-input when reading a hybrid integer payload
   ([upstream issue 3](https://github.com/suica/jxl.mbt/issues/3)).
 - Decode signed zero, subnormals, infinity and NaN in Modular floating-point

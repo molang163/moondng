@@ -147,10 +147,10 @@ fn start_gestures() -> Unit {
     }
   })
   box.on("wheel", e => {
-    stop(e)
     if !view.ready {
       return
     }
+    stop(e)
     let lines = if e.num("deltaMode") == 1.0 { 16.0 } else { 1.0 }
     let speed = if e.flag("ctrlKey") { 0.01 } else { 0.0016 }
     let (x, y) = view.pointed(e)
