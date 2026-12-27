@@ -1,0 +1,29 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/develop"
+
+import {
+  "molang163/moondng",
+}
+
+// Values
+pub fn camera_image(@moondng.AuxiliaryImage) -> @moondng.RawImage raise Usage
+
+pub fn image_index(String) -> Int32 raise Usage
+
+pub fn plan(String, ArrayView[String]) -> Plan raise Usage
+
+// Errors
+pub suberror Usage {
+  Usage(String)
+}
+
+// Types and methods
+pub struct Plan {
+  image : Int32?
+  mask : Int32?
+  encode : (@moondng.RawImage, @moondng.AuxiliaryImage?) -> Bytes raise
+}
+
+// Type aliases
+
+// Traits

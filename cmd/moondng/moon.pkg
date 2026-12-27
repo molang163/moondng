@@ -1,6 +1,7 @@
 import {
   "molang163/moondng" @dng,
   "molang163/moondng/hdr",
+  "molang163/moondng/internal/develop",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/io",
   "moonbitlang/core/async/stdio",
