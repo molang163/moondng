@@ -58,12 +58,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--no-samples", action="store_true", help="leave out the sample photographs")
     mode.add_argument("--gallery", action="store_true",
-                      help="include five CC0 examples in a site folder, downloading missing files")
+                      help="include five CC0 examples in the HTML file or site, downloading missing files")
     parser.add_argument("--sample-cache", type=pathlib.Path,
                         default=pathlib.Path.home() / ".cache/moondng", help="local DNG cache for --gallery")
     args = parser.parse_args()
-    if args.gallery and args.out.suffix == ".html":
-        parser.error("--gallery needs a site folder, not a single HTML file")
     samples = examples(args)
     engine = compile_package("wasm-gc", "studio/engine")
     script = (HERE / "inspect-view.js").read_text() + "\n" + compile_package("js", "studio/app").read_text()

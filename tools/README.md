@@ -319,20 +319,29 @@ Use Node.js 24+ and a Chrome/Chromium build with Wasm-GC. Playwright uses the in
 node tools/verify_backends.mjs "$cache/3864.dng" "$cache/2206.dng" "$cache/2919.dng"
 node tools/verify_backends.mjs --advanced "$cache/5098.dng" "$cache/2649.dng" "$cache/2599.dng" "$cache/7280.dng" "$cache/4169.dng" "$cache/4264.dng"
 node tools/verify_backends.mjs "$cache/7104.dng"
-node tools/verify_backends.mjs --advanced "$cache/1033.dng" "$cache/1023.dng"
+node tools/verify_backends.mjs --advanced "$cache/1033.dng" "$cache/1023.dng" "$cache/1110.dng"
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli"
 ```
 
 The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. Other sensors use edited PNG16 without Bayer controls, the last reading of a multi-sample CFA and the best-quality size when present. The test transfers the preview buffer before encoding to catch detached data. A failed load must invalidate the previous image.
 
-The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It cancels #1023, opens #1033, checks its three curves and RGB probe, compares downloads with the native CLI and checks that the next photo has fresh metadata. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
+The Chromium test builds two single-file pages with `studio/build.py`, one with #7280 and one without examples. It opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It cancels #1023, opens #1033, checks its three curves and RGB probe, compares downloads with the native CLI and checks that the next photo has fresh metadata. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
 
-For a shorter cross-browser check, install a matching Playwright engine in the same environment. It opens #2649 and #4264 offline, applies +0.5 EV, compares each download with the native CLI and reads it back through a local file picker. This covers a WebKit failure to read a File passed to a worker from a file URL. It then reloads the page, checks #4264’s 16-bit sky cutout and aligned mask, and tries synthetic layers at a 320 px viewport, including recovery from a damaged layer.
+For a shorter cross-browser check, install a matching Playwright engine in the same environment. It opens #2649 and #4264 offline, pins a comparison, selects the white-balanced stage, compares each download with the native CLI and reads it back through a local file picker. This covers a WebKit failure to read a File passed to a worker from a file URL. It then reloads the page, checks #4264’s 16-bit sky cutout and aligned mask, and tries synthetic layers at a 320 px viewport, including recovery from a damaged layer.
 
 ```sh
 "$py" -m playwright install firefox webkit
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine firefox
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine webkit
+```
+
+To exercise the editor itself and the installable site, including local edits, downloads, the five CC0 examples and offline reopening, run the following from the same environment.
+
+```sh
+python3 studio/build.py _build/moondng.html
+"$py" tools/test_studio.py --html _build/moondng.html
+python3 studio/build.py _build/site --gallery --sample-cache "$cache"
+"$py" tools/test_studio_site.py _build/site
 ```
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).
