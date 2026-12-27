@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 228 份，dnglab 生成 200 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 234 份，dnglab 生成 206 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、174 款机型、189 份 DNG**。三方读取的 **2,125,463,838 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，120 份逐值相同，60 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、180 款机型、195 份 DNG**。三方读取的 **2,252,906,334 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，123 份逐值相同，61 份有数值差异，9 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 112 份、BGGR 21 份、GBRG 20 份、GRBG 18 份、RGB 13 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 115 份、BGGR 21 份、GBRG 21 份、GRBG 18 份、RGB 15 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -170,9 +170,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Epson | `R-D1` | #2680 ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0064 / 0.0125 |
 | Epson | `R-D1s` | #2834 ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0045 / 0.0126 |
 | Epson | `R-D1x` | #3158 ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0049 / 0.0119 |
+| Fujifilm | `FinePix S2Pro` | #3562 RAF | 1 | RGB 16b | 0 / 38,719,488 | 通道不同 | 0.0024 / 0.0073 |
 | Fujifilm | `FinePix S5000` | #2726 RAF | 1 | RGB 16b | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `FinePix S5200` | #1970 RAF | 1 | RGB 16b | 0 / 31,713,024 | 通道不同 | 0.0012 / 0.0027 |
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
+| Fujifilm | `FinePix S7000` | #3495 RAF | 1 | RGB 16b | 0 / 37,847,040 | 通道不同 | 0.0038 / 0.0060 |
 | Fujifilm | `X-S10` | #4190 RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Hasselblad | `H4D-H3D` | #2851 3FR 16b | 1 | RGGB 16b | 0 / 39,621,472 | 相同 | 0.0024 / 0.0095 |
 | Hasselblad | `H5D-40` | #1640 FFF 16b | 1 | RGGB 16b | 0 / 41,392,260 | 相同 | 0.0030 / 0.0108 |
@@ -185,6 +187,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Kodak | `P712` | #2345 KDC | 1 | BGGR 16b | 0 / 7,133,280 | 相同 | 0.0048 / 0.0241 |
 | Leaf | `Aptus 22` | #3196 MOS 16b | 1 | RGGB 16b | 0 / 21,418,752 | 相同 | 0.0019 / 0.0204 |
 | Leaf | `Credo 40` | #2014 IIQ | 1 | RGGB 16b | 0 / 40,811,392 | 40,811,389 / 1170 | 0.0126 / 0.0206 |
+| Leica | `C (Typ 112)` | #4963 RWL | 1 | RGGB 16b | 0 / 11,139,072 | 相同 | 0.0051 / 0.0077 |
 | Leica | `D-LUX (Typ 109)` | #807 RWL | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0043 / 0.0107 |
 | Leica | `D-LUX 4` | #2646 RWL | 1 | BGGR 16b | 0 / 9,735,768 | 相同 | 0.0080 / 0.0315 |
 | Leica | `D-LUX 5` | #2811 RWL | 1 | GRBG 16b | 0 / 8,173,872 | 相同 | 0.0039 / 0.0149 |
@@ -217,6 +220,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `D3S` | #5207 NEF 12b | 1 | RGGB 16b | 0 / 12,195,072 | 8,214,806 / 4 抖动 | 0.0026 / 0.0089 |
 | Nikon | `D40` | #3618 NEF 12b | 1 | BGGR 16b | 0 / 6,122,560 | 4,941,920 / 8 抖动 | 0.0035 / 0.0100 |
 | Nikon | `D40X` | #804 NEF 12b | 1 | GBRG 16b | 0 / 10,212,864 | 7,934,892 / 121 末行 | 0.0033 / 0.0110 |
+| Nikon | `D4S` | #2221 NEF 12b | 1 | RGGB 16b | 0 / 16,229,568 | 10,711,041 / 2 抖动 | 0.0047 / 0.0135 |
 | Nikon | `D50` | #1282 NEF 12b | 1 | BGGR 16b | 0 / 6,122,560 | 4,742,380 / 7 抖动 | 0.0055 / 0.0122 |
 | Nikon | `D500` | #2518 NEF 12b | 1 | RGGB 16b | 0 / 11,726,400 | 8,791,995 / 1 抖动 | 0.0065 / 0.0111 |
 | Nikon | `D5000` | #1341 NEF 12b | 1 | GBRG 16b | 0 / 12,481,536 | 8,362,536 / 5 抖动 | 0.0073 / 0.0198 |
@@ -249,6 +253,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-P1` | #5099 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
 | Olympus | `E-PL2` | #1788 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0045 / 0.0079 |
+| Olympus | `E-PL3` | #1330 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0053 / 0.0367 |
 | Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
 | Olympus | `SP510UZ` | #2420 ORF 12b | 1 | GBRG 16b | 0 / 7,130,192 | 尺寸不同 | 0.0058 / 0.0140 |
 | Olympus | `SP550UZ` | #8609 ORF 12b | 1 | BGGR 16b | 0 / 7,130,192 | 尺寸不同 | 0.0034 / 0.0074 |
@@ -256,6 +261,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `TG-5` | #1723 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0051 / 0.0207 |
 | Olympus | `XZ-1` | #1759 ORF 16b | 1 | RGGB 16b | 0 / 10,156,800 | 相同 | 0.0040 / 0.0102 |
 | OM Digital Solutions | `TG-7` | #6946 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
+| Panasonic | `DMC-FZ100` | #5467 RW2 | 1 | GBRG 16b | 0 / 11,104,128 | 相同 | 0.0028 / 0.0084 |
 | Panasonic | `DMC-FZ150` | #2666 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0064 / 0.0187 |
 | Panasonic | `DMC-FZ200` | #4186 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0147 / 0.0268 |
 | Panasonic | `DMC-FZ28` | #7330 RW2 | 1 | BGGR 16b | 0 / 7,723,576 | 相同 | 0.0121 / 0.0363 |
@@ -311,12 +317,14 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | GoPro `HERO10 Black` | #4883 GPR 16b | 1.3.0.0 | GBRG 16b | 0 / 23,251,968 | LibRaw 无法解包 | 0.0070 / 0.0189 |
 | GoPro `FUSION` | #7371 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 9,312,000 | LibRaw 无法解包 | 0.0324 / 0.1829 |
 
-**保留 Super CCD 交错排列。** 对上表中的 RAF 另加 `--staggered keep`，保留单通道滤阵。下列结果单列，不重复计入相机和样片数。Adobe SDK 对错位感光点作双线性插值，moondng [按物理位置拟合邻域](../pattern.mbt)，成片误差与默认输出的三通道图分别报告。
+**保留 Super CCD 交错排列。** 对上表中用 Super CCD 拍摄的 RAF 另加 `--staggered keep`，保留单通道滤阵。4 份共 21,226,112 个采样与原片及两套 DNG 参照逐值相同，单列结果，不重复计入相机和样片数。Adobe SDK 对错位感光点作双线性插值，moondng [按物理位置拟合邻域](../pattern.mbt)，成片误差与默认输出的三通道图分别报告。
 
 | 原片与机型 | CFALayout | 主图 | DNG | 原片 | RGB |
 | --- | ---: | --- | ---: | ---: | ---: |
 | #1970 FinePix S5200 | 4 | 1904 × 2776 | 0 / 5,285,504 | 相同 | 0.1626 / 1.1011 |
 | #2726 FinePix S5000 | 4 | 1472 × 2160 | 0 / 3,179,520 | 相同 | 0.4312 / 2.3417 |
+| #3495 FinePix S7000 | 4 | 2048 × 3080 | 0 / 6,307,840 | 相同 | 0.2236 / 0.9555 |
+| #3562 FinePix S2Pro | 2 | 2944 × 2192 | 0 / 6,453,248 | 相同 | 0.0830 / 0.8398 |
 
 以下是胶片扫描仪，单独对照，不计入上表的相机数。
 
@@ -375,7 +383,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#2346**。Sony DSLR-A100 的 ARW 从右向左逐列解码。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L335-L342) 写出 3880 × 2608，[LibRaw 额外解出左侧一列并减去一行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L3182-L3194)。跳过原片的第一列，前 2607 行共 10,115,160 个值全部一致。[LibRaw 只写入调整后高度内的行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1371-L1383)，缓冲区末行是 0，DNG 末行范围为 70–2631。
 - **#2465**。Kodak EOS DCS 3 的 TIFF 含有 [256 项灰度表](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcs.rs#L57-L68)。以每行前 4 个字节为种子，按 [dnglab 的解包步骤](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decompressors/packed.rs#L308-L337)重放抖动，1,310,720 个值和 DNG 完全相同。直接查表可重现 1,217,430 处差异和最大差 23。这份 DNG 也缺拍摄白平衡。
 - **#2573**。Kodak DCS520C 的 12 位 TIFF 采用无损 JPEG，[dnglab 用 CR2 解码器处理它](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/mod.rs#L1151-L1155)。用原片 4096 项灰度表和第一个码值 482 作种子，[重放抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L119-L132)后 2,013,760 个值与 DNG 全相同，直接查表可重现 1,435,042 处差异和最大差 15。
-- **Fujifilm Super CCD**。LibRaw 读 RAF 时返回单通道交错采样。[dnglab 默认先去马赛克](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/dng/convert.rs#L401-L414)，输出三通道 LinearRaw，原值无法按同一坐标逐个对比。本批宽度翻倍的文件有 #2726 FinePix S5000（1472 × 2160 → 2944 × 2160）、#1970 FinePix S5200（1904 × 2776 → 3808 × 2776）。
+- **Fujifilm Super CCD**。LibRaw 读 RAF 时返回单通道交错采样。[dnglab 默认先去马赛克](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/dng/convert.rs#L401-L414)，输出三通道 LinearRaw，原值无法按同一坐标逐个对比。按交错方向把宽或高扩为两倍，尺寸按旋转前的宽 × 高列出。#3562 FinePix S2Pro（2944 × 2192 → 2944 × 4384）、#2726 FinePix S5000（1472 × 2160 → 2944 × 2160）、#1970 FinePix S5200（1904 × 2776 → 3808 × 2776）、#3495 FinePix S7000（2048 × 3080 → 4096 × 3080）。
 - **#2851**。原片清单把本机列作 Hasselblad H3D，表中用转换后 DNG 的 Model 字段 `H4D-H3D`，只计一款。
 - **#2908**。GoPro HERO7 Black 的 GPR 已带 DNG 1.3 文件头，主图压缩编号为 9。与重写表中其余标明无法解包的 GPR 一样，本机 LibRaw 0.22.3 对原片返回“不支持的格式”。重写后 #2908 的 1200 万个 DNG 采样可全部核对。#4883 HERO10 Black 的重写文件缺拍摄白平衡，改用 D55 回退后可显影，23,251,968 个采样也与两套参照一致。
 - **#3497**。ARRI ALEXA Mini 的 ARI 原片在 LibRaw 打开阶段就报格式不支持。转成 BGGR 的 DNG 后，三方读出的 7,539,648 个值全相同。
@@ -397,7 +405,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
   - #3698 末 3 行取值 97–127，其余 10,201,152 个值重放前最大差 8，种子 5845743。
   - #2104 末 3 行取值 96–112，其余 10,201,152 个值重放前最大差 7，种子 15384243。
 - 原片列带“抖动”的 NEF 也按 #5227 的方法逐份重算，每份都重现了 DNG 的全部采样。按曲线分组，括号内是每份原片的种子。
-  - 257 点，#923（9234830）、#928（2862521）、#961（16577784）、#1325（12841467）、#1341（16315361）、#1386（16332772）、#2210（16318436）、#2255（16376807）、#2956（13275386）、#3055（16579576）、#3516（16377831）、#4229（16366567）、#5207（16333797）。
+  - 257 点，#923（9234830）、#928（2862521）、#961（16577784）、#1325（12841467）、#1341（16315361）、#1386（16332772）、#2210（16318436）、#2221（13067262）、#2255（16376807）、#2956（13275386）、#3055（16579576）、#3516（16377831）、#4229（16366567）、#5207（16333797）。
   - 683 点，#1117（5679575）、#1282（13956975）、#2060（16605949）、#3618（16424940）、#8079（16285504）、#9065（16568060）、#9066（922324）。
   - 恒等表，#2518（15361967）、#4723（13994659）、#7745（13902500）、#7765（15532531）、#7818（13963906）。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
