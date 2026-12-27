@@ -1,0 +1,262 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "molang163/moondng/edit"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub const NOISE_TILE : Int32 = 128
+
+pub fn natural(FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct Analysis {
+  width : Int32
+  height : Int32
+  scale_x : Double
+  scale_y : Double
+  // private fields
+}
+pub fn Analysis::new(Scene, Photo) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Band {
+  hue : Double
+  saturation : Double
+  luminance : Double
+}
+
+pub struct Bitmap {
+  width : Int32
+  height : Int32
+  // private fields
+}
+pub fn Bitmap::new(Int32, Int32, FixedArray[Float]) -> Self
+pub fn Bitmap::paint(Array[Stroke], Int32, Int32) -> Self
+
+pub(all) struct Caption {
+  make : String
+  model : String
+  lens_make : String
+  lens_model : String
+  date : String
+  offset : String
+  artist : String
+  copyright : String
+  exposure_time : Double
+  f_number : Double
+  iso : Int32
+  focal_length : Double
+  focal_length_35mm : Int32
+}
+pub fn Caption::exif(Self, Int32, Int32) -> Bytes
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Edits {
+  temperature : Double?
+  tint : Double
+  exposure : Double
+  contrast : Double
+  highlights : Double
+  shadows : Double
+  whites : Double
+  blacks : Double
+  clarity : Double
+  dehaze : Double
+  vibrance : Double
+  saturation : Double
+  curve : Array[Point]
+  red_curve : Array[Point]
+  green_curve : Array[Point]
+  blue_curve : Array[Point]
+  mixer : Array[Band]
+  monochrome : Bool
+  shadow_tint : Tint
+  midtone_tint : Tint
+  highlight_tint : Tint
+  sharpen : Double
+  sharpen_radius : Double
+  sharpen_masking : Double
+  noise : Double
+  color_noise : Double
+  vignette : Double
+  grain : Double
+  geometry : Geometry
+  locals : Array[Local]
+}
+pub fn Edits::margin(Self, Double) -> Int32
+pub fn Edits::new() -> Self
+pub fn Edits::parse(@json.Json) -> Self
+pub fn Edits::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Frame {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Geometry {
+  mirror : Bool
+  quarter_turns : Int32
+  angle : Double
+  center_x : Double
+  center_y : Double
+  width : Double
+  height : Double
+}
+pub fn Geometry::covers(Self, Frame, Int32, Int32) -> Bool
+pub fn Geometry::flip(Self) -> Self
+pub fn Geometry::frame(Self, Int32, Int32) -> Frame
+pub fn Geometry::mapping(Self, Int32, Int32) -> Mapping
+pub fn Geometry::output_size(Self, Int32, Int32) -> (Int32, Int32)
+pub fn Geometry::reach(Self, Frame, Frame, Int32, Int32) -> Frame
+pub fn Geometry::rotate(Self, Int32) -> Self
+pub fn Geometry::straighten(Self, Double, Int32, Int32) -> Self
+pub fn Geometry::to_json(Self) -> @json.Json
+pub fn Geometry::uncropped(Self) -> Self
+pub fn Geometry::whole() -> Self
+pub fn Geometry::with_frame(Self, Frame, Int32, Int32) -> Self
+pub fn Geometry::with_ratio(Self, Double, Int32, Int32) -> Self
+
+pub struct JpegWriter {
+  width : Int32
+  height : Int32
+  quality : Int32
+  subsampled : Bool
+  strip : Int32
+  // private fields
+}
+pub fn JpegWriter::encode(Self, Raster, Int32, x? : Int32, y? : Int32) -> Bytes
+pub fn JpegWriter::header(Self, exif? : Bytes) -> Bytes
+pub fn JpegWriter::new(Int32, Int32, quality? : Int32, subsampled? : Bool, strip? : Int32) -> Self
+pub fn JpegWriter::strips(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Local {
+  shape : Shape
+  invert : Bool
+  enabled : Bool
+  exposure : Double
+  highlights : Double
+  shadows : Double
+  clarity : Double
+  warmth : Double
+  tint : Double
+  saturation : Double
+}
+pub fn Local::new(Shape) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct Mapping {
+  a : Double
+  b : Double
+  c : Double
+  d : Double
+  tx : Double
+  ty : Double
+}
+
+type NoiseSample
+pub fn NoiseSample::new(FixedArray[Float]) -> Self?
+
+pub struct Photo {
+  width : Int32
+  height : Int32
+  to_linear : ((FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit)?
+  to_display : (FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
+  noise : NoiseSample?
+  masks : Map[String, Bitmap]
+  // private fields
+}
+pub fn Photo::new(Int32, Int32, to_linear? : (FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit, to_display? : (FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit, noise? : NoiseSample, masks? : Map[String, Bitmap]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+
+pub struct Raster {
+  width : Int32
+  height : Int32
+  // private fields
+}
+pub fn Raster::bytes(Self, bits? : Int32) -> Bytes
+pub fn Raster::histogram(Self) -> FixedArray[Int32]
+pub fn Raster::rgba(Self, (Int32, Int32) -> Unit) -> Unit
+pub fn Raster::show_clipping(Self) -> Unit
+
+pub struct Renderer {
+  width : Int32
+  height : Int32
+  x : Double
+  y : Double
+  scale : Double
+  // private fields
+}
+pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
+pub fn Renderer::render(Self, Edits) -> Raster
+pub fn Renderer::show_mask(Self, Edits, Int32) -> Unit
+pub fn Renderer::suggest(Self, Edits) -> Edits
+pub fn Renderer::update(Self, Photo, Analysis) -> Unit
+
+pub struct Scene {
+  width : Int32
+  height : Int32
+  x : Double
+  y : Double
+  step : Double
+  // private fields
+}
+pub fn Scene::average(Self, Double, Double, Int32) -> FixedArray[Double]
+pub fn Scene::flat_parts(Self, Int32, Int32) -> Array[(Int32, Int32)]
+pub fn Scene::new(Int32, Int32, FixedArray[Float], x? : Double, y? : Double, step? : Double, pyramid? : Bool) -> Self
+pub fn Scene::view(Self, Mapping, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> View
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Shape {
+  Linear(Point, Point)
+  Radial(Point, Double, Double, angle~ : Double, feather~ : Double)
+  Brush(Array[Stroke])
+  Stored(String)
+}
+
+type Spline
+pub fn Spline::at(Self, Double) -> Double
+pub fn Spline::new(Array[Point]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Stroke {
+  points : Array[Point]
+  radius : Double
+  softness : Double
+  erase : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Tint {
+  hue : Double
+  strength : Double
+  luminance : Double
+}
+
+pub struct View {
+  width : Int32
+  height : Int32
+  x : Double
+  y : Double
+  scale : Double
+  // private fields
+}
+
+// Type aliases
+pub type Rows = (FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
+
+// Traits

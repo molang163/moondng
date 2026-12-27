@@ -97,6 +97,9 @@ fn RawImage::mosaic(
   opacity? : Opacity,
   region? : Rect,
 ) -> Mosaic raise DngError {
+  guard self.data.length() > 0 else {
+    raise InvalidOption("image has no decoded pixels")
+  }
   let meta = self.meta
   guard meta.bayer != NoCFA && sample >= 0 && sample < meta.samples_per_pixel else {
     raise InvalidOption("expected a valid CFA sample plane")
