@@ -423,6 +423,8 @@ test "preview averages only measured sites after phase-specific black levels in 
         33422: (1, pattern),
         50719: (3, [0, 0]),
         50720: (3, [5, 4]),
+        50713: (3, [2, 2]),
+        50714: (5, [1, 2, 3, 2, 5, 2, 7, 2]),
         50717: (3, [1032]),
       }),
     )
@@ -434,12 +436,23 @@ test "preview averages only measured sites after phase-specific black levels in 
         ..src,
         meta: { ..src.meta, orientation, camera: color_fixture(), },
       }
+      // Use the scalar path as a reference for adjacent, differently
+      // calibrated sites and the odd last column of a mirrored crop.
+      let scalar = {
+        ..raw,
+        meta: {
+          ..raw.meta,
+          black_delta_v: Array::make(raw.meta.active.height, 0.0),
+        },
+      }
+      assert_true(raw.cell_levels() && !scalar.cell_levels())
       let photo = raw.scene()
       let output = raw.scene_color().out
       let plane = raw.linearize(gains=output.gains)
       let bounds = Rect::{ x: 0, y: 0, width: 5, height: 4, }
       for step in [2, 3, 0x7fffffff] {
         let tile = raw.scene(step~, algorithm=AHD)
+        assert_eq(tile.data, scalar.scene(step~, algorithm=AHD).data)
         for j in 0..<tile.height {
           for i in 0..<tile.width {
             let sums = FixedArray::make(3, 0.0)

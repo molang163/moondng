@@ -82,19 +82,36 @@ fn LinearSource::bin(
         counts[c] = 0
       }
       if direct && self.raw.data is U16(samples) {
+        // Adjacent Bayer samples have distinct colors. Keep both sums
+        // local to a row, adding each channel in the original site order.
+        let width = xs.end - xs.start
+        let pairs = width / 2
+        let extra = width & 1
         for y in ys.start..<ys.end {
-          let pos = (y + meta.active.y) * meta.width + meta.active.x
-          let row = (y & 1) * 2
-          for x in xs.start..<xs.end {
-            let phase = row + (x & 1)
-            let c = pattern[phase]
-            sums[c] += normalize_site(
-              samples[pos + x].to_double(),
-              meta.black[phase],
+          let pos = (y + meta.active.y) * meta.width + meta.active.x + xs.start
+          let phase = (y & 1) * 2 + (xs.start & 1)
+          let a = pattern[phase]
+          let b = pattern[phase ^ 1]
+          let black_a = meta.black[phase]
+          let black_b = meta.black[phase ^ 1]
+          let mut u = sums[a]
+          let mut v = sums[b]
+          for p in 0..<pairs {
+            let k = pos + p * 2
+            u += normalize_site(samples[k].to_double(), black_a, scale)
+            v += normalize_site(samples[k + 1].to_double(), black_b, scale)
+          }
+          if extra != 0 {
+            u += normalize_site(
+              samples[pos + width - 1].to_double(),
+              black_a,
               scale,
             )
-            counts[c] += 1
           }
+          sums[a] = u
+          sums[b] = v
+          counts[a] += pairs + extra
+          counts[b] += pairs
         }
       } else {
         for y in ys.start..<ys.end {
