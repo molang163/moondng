@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Read-only alignment and source samples. Indices follow input order.
+/// aligned counts usable frames including the reference. Each worker may
+/// restrict its local search to a band of full, uncropped sensor rows.
+pub struct Plan {
+  reference : Int32
+  aligned : Int32
+  alignments : Array[Alignment]
+  y : Int32
+  height : Int32
+  priv frames : Array[Frame]
+}
+
+///|
+/// Select a sharp reference, then align one alternate at a time. All images
+/// must be decoded single-sample Bayer frames, with matching geometry and
+/// exposure. Reference and row numbers are zero-based. Retain the input
+/// pixels unchanged until the last call to rows.
+pub fn prepare(
+  images : Array[@dng.RawImage],
+  reference? : Int32,
+  y~ : Int32 = 0,
+  height? : Int32,
+) -> Plan raise @dng.DngError {
+  check_inputs(images, reference)
+  let m = images[0].meta
+  let height = height.unwrap_or(m.height - y)
+  guard y >= 0 && height > 0 && y <= m.height - height else {
+    raise @dng.InvalidOption("invalid burst row range")
+  }
+  let frames = images.map(raw => Frame::new(raw))
+  let reference = match reference {
+    Some(i) => i
+    None => choose(frames)
+  }
+  let base = frames[reference]
+  let pyramid = base.pyramid()
+  let alignments = []
+  let mut aligned = 0
+  for i, f in frames {
+    let field = if i == reference {
+      constant(zero, true)
+    } else {
+      align(
+        pyramid,
+        f.pyramid(),
+        base.noise[0],
+        y - m.active.y,
+        y + height - m.active.y,
+      )
+    }
+    alignments.push(field)
+    if field.usable {
+      aligned += 1
+    }
+  }
+  { frames, reference, alignments, aligned, y, height, }
+}
+
+///|
+// Keep a pedestal for negative fluctuations. Clipping each input to black
+// before averaging would brighten deep shadows, especially in high-ISO bursts.
+fn Frame::pedestal(self : Frame) -> Double {
+  let m = self.raw.meta
+  (65535.0 * m.black_max[0] / m.white).round().clamp(min=0.0, max=65534.0)
+}
+
+///|
+/// Adopt the complete set of rows in raster order. The NoiseProfile
+/// describes the static, well-registered case. Rejected regions retain
+/// more noise, up to that of the reference. One usable frame is unchanged.
+pub fn Plan::finish(
+  self : Plan,
+  data : @dng.Samples,
+) -> @dng.RawImage raise @dng.DngError {
+  let base = self.frames[self.reference]
+  let m = base.raw.meta
+  guard data.length() == m.width * m.height else {
+    raise @dng.InvalidOption("expected a full burst raster")
+  }
+  if self.aligned == 1 {
+    return base.raw
+  }
+  let noise = []
+  let divisor = (self.aligned * self.aligned).to_double()
+  for color in m.cfa_plane_color {
+    let phase = m.cfa_pattern.search(color).unwrap()
+    let mut shot = 0.0
+    let mut read = 0.0
+    for i, frame in self.frames {
+      if self.alignments[i].usable {
+        shot += frame.noise[phase].shot
+        read += frame.noise[phase].read
+      }
+    }
+    noise.push(shot / divisor)
+    noise.push(read / divisor)
+  }
+  base.raw.with_mosaic(
+    U16(data),
+    black=[base.pedestal()],
+    white=65535.0,
+    noise_profile=noise,
+  )
+}

@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// A single-strip RGGB DNG. The exposure fields are TIFF/EP tags in IFD0.
+fn sensor(
+  w : Int32,
+  h : Int32,
+  profile~ : Bool = true,
+  shutter~ : Int32 = 1,
+) -> Bytes {
+  let header = Array::make(320, b'\x00')
+  fn put(p : Int32, v : Int32, n : Int32) -> Unit {
+    for i in 0..<n {
+      header[p + i] = (v >> (i * 8)).to_byte()
+    }
+  }
+  let tags = [
+    (256, 4, 1, w),
+    (257, 4, 1, h),
+    (258, 3, 1, 16),
+    (259, 3, 1, 1),
+    (262, 3, 1, 32803),
+    (273, 4, 1, 320),
+    (277, 3, 1, 1),
+    (278, 4, 1, h),
+    (279, 4, 1, w * h * 2),
+    (33421, 3, 2, 0x00020002),
+    (33422, 1, 4, 0x02010100),
+    (33434, 5, 1, 260),
+    (34855, 3, 1, 400),
+    (50706, 1, 4, 0x0401),
+    (50714, 3, 1, 64),
+    (50717, 4, 1, 4369),
+  ]
+  if profile {
+    tags.push((51041, 5, 2, 268))
+  }
+  put(0, 0x4949, 2)
+  put(2, 42, 2)
+  put(4, 8, 4)
+  put(8, tags.length(), 2)
+  for i, (tag, kind, count, value) in tags {
+    let pos = 10 + i * 12
+    put(pos, tag, 2)
+    put(pos + 2, kind, 2)
+    put(pos + 4, count, 4)
+    put(pos + 8, value, 4)
+  }
+  put(260, shutter, 4)
+  put(264, 30, 4)
+  // Nearly constant variance, 12 codes RMS above a 64-code pedestal.
+  put(268, 1, 4)
+  put(272, 1000000000, 4)
+  put(276, 144, 4)
+  put(280, 4305 * 4305, 4)
+  Bytes::from_array(header) + Bytes::make(w * h * 2, 0)
+}
+
+///|
+fn target(x : Int32, y : Int32, phase : Int32, object : Int32) -> Int32 {
+  if x >= object && x < object + 24 && y >= 76 && y < 116 {
+    return 3600
+  }
+  let p = (x + 256) % 128 - 64
+  let q = (y + 384) % 96 - 48
+  let detail = ((x + 3 * y + 2048) % 83 - 41).abs() * 4
+  let tone = (p * p + 2 * q * q) / 9 + detail + (x + 2 * y)
+  350 + tone + phase * 130
+}
+
+///|
+fn photo(
+  number : Int32,
+  dx : Int32,
+  dy : Int32,
+  moving~ : Bool = false,
+  profile~ : Bool = true,
+  w~ : Int32 = 256,
+  h~ : Int32 = 192,
+  shutter~ : Int32 = 1,
+) -> @dng.RawImage raise @dng.DngError {
+  let raw = @dng.decode(sensor(w, h, profile~, shutter~))
+  let mut seed = 0x9e3779b9U * (number + 1).reinterpret_as_uint()
+  let left = if moving { 80 + number * 12 } else { -200 }
+  for y in 0..<h {
+    for x in 0..<w {
+      let phase = (y & 1) * 2 + (x & 1)
+      let true_code = target(x - dx, y - dy, phase, left)
+      let mut offset = -40
+      // Independent deterministic uniform deviates, variance 4 * 440 / 12.
+      for _ in 0..<4 {
+        seed = seed ^ (seed << 13)
+        seed = seed ^ (seed >> 17)
+        seed = seed ^ (seed << 5)
+        offset += (seed % 21U).reinterpret_as_int()
+      }
+      raw.samples[y * w + x] = (true_code + offset).to_uint16()
+    }
+  }
+  raw
+}
+
+///|
+test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
+  let shifts = [
+    (0, 0),
+    (-8, 4),
+    (2, 8),
+    (6, -4),
+    (-4, -6),
+    (4, 0),
+    (8, 6),
+    (0, -4),
+  ]
+  let photos = Array::makei(8, i => {
+    photo(i, shifts[i].0, shifts[i].1, moving=true)
+  })
+  let plan = prepare(photos, reference=0)
+  let result = plan.finish(plan.rows(y=0, height=192))
+  let mut error = 0.0
+  let mut points = 0
+  for i in 1..<8 {
+    for y = 16; y < 192; y = y + 32 {
+      for x = 16; x < 256; x = x + 32 {
+        if x >= 64 && x < 208 && y >= 64 && y < 128 {
+          continue
+        }
+        let m = plan.alignments[i].at(x, y)
+        let dx = m.dx - shifts[i].0.to_double()
+        let dy = m.dy - shifts[i].1.to_double()
+        error += (dx * dx + dy * dy).sqrt()
+        points += 1
+      }
+    }
+  }
+  let single = [0.0, 0.0]
+  let merged = [0.0, 0.0]
+  for y in 16..<176 {
+    for x in 16..<240 {
+      let k = if x >= 80 && x < 188 && y >= 76 && y < 116 { 1 } else { 0 }
+      let signal = target(x, y, (y & 1) * 2 + (x & 1), 80).to_double()
+      let p = y * 256 + x
+      let a = photos[0].samples[p].to_double() - signal
+      let b = result.samples[p].to_double() / 15.0 - signal
+      single[k] += a * a
+      merged[k] += b * b
+    }
+  }
+  let gain = (single[0] / merged[0]).sqrt()
+  let displacement = error / points.to_double()
+  let motion = (merged[1] / single[1]).sqrt()
+  println(
+    "eight frames: gain=\{gain}, alignment=\{displacement} px, moving/single=\{motion}",
+  )
+  assert_eq(plan.aligned, 8)
+  assert_true(gain >= 0.9 * 8.0.sqrt())
+  assert_true(displacement < 0.5)
+  assert_true(motion <= 1.0)
+  assert_eq(result.meta.white, 65535.0)
+  assert_eq(result.meta.black, [960.0, 960.0, 960.0, 960.0])
+  assert_true(
+    (result.meta.hints.noise_profile[0].offset -
+    photos[0].meta.hints.noise_profile[0].offset / 8.0).abs() <
+    1.0e-18,
+  )
+}
+
+///|
+test "single and identical frames, upper limit, mismatches and missing profile" {
+  let a = photo(0, 0, 0, profile=false, w=97, h=75)
+  assert_eq(merge([a]).to_le_bytes(), a.to_le_bytes())
+  let same = prepare(Array::make(15, a))
+  assert_eq(same.reference, 0)
+  assert_eq(same.aligned, 15)
+  for f in same.alignments {
+    assert_eq(f.global, zero)
+  }
+  let result = same.finish(same.rows(y=0, height=75))
+  for i in 0..<a.samples.length() {
+    assert_eq(result.samples[i].to_int(), 15 * a.samples[i].to_int())
+  }
+  assert_true(result.meta.hints.noise_profile[0].offset > 0.0)
+  let b = photo(1, 0, 0, w=97, h=75)
+  let unrelated = photo(2, 0, 0, w=97, h=75)
+  unrelated.samples.fill(3960)
+  let batch = prepare([unrelated, a, b])
+  assert_true(batch.reference != 0)
+  assert_false(batch.alignments[0].usable)
+  assert_eq(batch.aligned, 2)
+  let bright = photo(3, 0, 0, w=97, h=75, shutter=2)
+  for bad in [[], Array::make(16, a), [a, bright], [a, photo(0, 0, 0)]] {
+    assert_true(
+      (Ok(merge(bad)) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
+    )
+  }
+  assert_true(
+    (Ok(merge([a], reference=1)) catch { e => Err(e) })
+    is Err(@dng.InvalidOption(_)),
+  )
+}
+
+///|
+test "odd translations and out-of-order bands match a serial merge" {
+  let images = [photo(0, 0, 0), photo(1, 5, -3), photo(2, -9, 7)]
+  let full = prepare(images, reference=0)
+  for (i, dx, dy) in [(1, 5.0, -3.0), (2, -9.0, 7.0)] {
+    let m = full.alignments[i].global
+    println("odd: \{m.dx},\{m.dy}")
+    assert_true((m.dx - dx).abs() < 0.5 && (m.dy - dy).abs() < 0.5)
+  }
+  let expected = full.rows(y=0, height=192)
+  for (y, height) in [(91, 101), (0, 37), (37, 54)] {
+    let partial = prepare(images, reference=0, y~, height~)
+    let result = partial.rows(y~, height~)
+    for i in 0..<result.length() {
+      assert_eq(result[i], expected[y * 256 + i])
+    }
+  }
+}

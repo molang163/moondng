@@ -49,7 +49,7 @@ pub async fn verify_digests_at(Int64, async (Int64, Int32) -> Bytes) -> Array[Di
 
 // Errors
 #derive(@debug.Debug)
-pub suberror DngError {
+pub(all) suberror DngError {
   Invalid(String)
   Unsupported(String)
   InvalidOption(String)

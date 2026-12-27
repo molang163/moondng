@@ -5,7 +5,7 @@
 ///|
 /// Invalid input, unsupported DNG features, or invalid rendering options.
 #derive(Debug)
-pub suberror DngError {
+pub(all) suberror DngError {
   Invalid(String)
   Unsupported(String)
   InvalidOption(String)

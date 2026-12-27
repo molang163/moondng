@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// Reused for the whole band. A motion decision covers eight sensor pixels
+// per axis, smaller than the matching window so an occlusion stays local.
+priv struct Tile {
+  base : FixedArray[Double]
+  values : FixedArray[Double]
+  reliability : FixedArray[Double]
+  sum : FixedArray[Double]
+  weights : FixedArray[Double]
+}
+
+///|
+// Bilinear interpolation on the four separate Bayer lattices. Neighbors
+// are two sites apart, even when the camera moved an odd number of pixels.
+fn Tile::add(
+  self : Tile,
+  base : Frame,
+  other : Frame,
+  motion : Motion,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+) -> Unit {
+  let u = motion.dx * 0.5
+  let v = motion.dy * 0.5
+  let dx = u.floor().to_int() * 2
+  let dy = v.floor().to_int() * 2
+  let fx = u - u.floor()
+  let fy = v - v.floor()
+  let sx = if fx == 0.0 { 0 } else { 2 }
+  let sy = if fy == 0.0 { 0 } else { 2 }
+  if x + dx < 0 ||
+    x + dx + sx + width > other.w ||
+    y + dy < 0 ||
+    y + dy + sy + height > other.h {
+    return
+  }
+  let pitch = other.pitch
+  let start = other.origin + (y + dy) * pitch + x + dx
+  let k = (1.0 - 2.0 * fx * (1.0 - fx)) * (1.0 - 2.0 * fy * (1.0 - fy))
+  let codes = other.codes
+  let mut energy = 0.0
+  let mut drift = 0.0
+  let mut variance = 0.0
+  let mut n = 0
+  for j in 0..<height {
+    let row = start + pitch * j
+    let vertical = sy * pitch
+    for i in 0..<width {
+      let phase = ((j & 1) << 1) | (i & 1)
+      let pos = row + i
+      let a = codes[pos].to_double()
+      let code = if sx + sy == 0 {
+        a
+      } else {
+        let b = codes[pos + sx].to_double()
+        let c = codes[pos + vertical].to_double()
+        let d = codes[pos + sx + vertical].to_double()
+        (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy
+      }
+      let signal = (code - other.black[phase]) * other.scale
+      let r = self.base[n]
+      let mean = (signal + r) * 0.5
+      let pair_variance = (base.noise[phase].variance(mean) +
+      k * other.noise[phase].variance(mean)).max(1.0e-12)
+      let delta = signal - r
+      let diff = delta * delta / pair_variance
+      energy += diff
+      drift += delta
+      variance += pair_variance
+      self.values[n] = signal
+      self.reliability[n] = ((25.0 - diff) / 12.0).clamp(min=0.0, max=1.0)
+      n += 1
+    }
+  }
+  // Reject coherent residuals (motion or flicker) as well as excess
+  // difference energy. Keep equal weights over the whole noise plateau.
+  let chi = energy / n.to_double()
+  let bias = drift * drift / variance
+  let trust = ((3.2 - chi) / 1.5).min((32.0 - bias) / 16.0).min(1.0)
+  if trust <= 0.0 {
+    return
+  }
+  for i in 0..<n {
+    let weight = trust * self.reliability[i]
+    self.sum[i] += self.values[i] * weight
+    self.weights[i] += weight
+  }
+}
+
+///|
+/// Compute any subset of the planned rows. Adjacent bands may split an
+/// 8x8 patch: evaluate the original full patch, then emit only the requested
+/// rows. There is no order-dependent overlap or shared mutable accumulator.
+pub fn Plan::rows(
+  self : Plan,
+  y~ : Int32,
+  height~ : Int32,
+) -> @dng.Samples raise @dng.DngError {
+  guard y >= self.y && height > 0 && y <= self.y + self.height - height else {
+    raise @dng.InvalidOption("rows outside the planned burst range")
+  }
+  let base = self.frames[self.reference]
+  let w = base.pitch
+  let dst = samples(w * height)
+  let src = base.raw.samples
+  if self.aligned == 1 {
+    for i in 0..<dst.length() {
+      dst[i] = src[y * w + i]
+    }
+    return dst
+  }
+  let black = base.pedestal()
+  let scale = 65535.0 - black
+  let area = base.raw.meta.active
+  if w != base.w || base.h != base.raw.meta.height {
+    // Preserve optical margins from the reference at the new code scale.
+    let factor = 65535.0 / base.raw.meta.white
+    for j in y..<(y + height) {
+      for i in 0..<w {
+        if j >= area.y &&
+          j < area.y + area.height &&
+          i >= area.x &&
+          i < area.x + area.width {
+          continue
+        }
+        let value = src[j * w + i].to_double() * factor
+        dst[(j - y) * w + i] = (value + 0.5).min(65535.0).to_int().to_uint16()
+      }
+    }
+  }
+  let tile = Tile::{
+    base: FixedArray::make(64, 0.0),
+    values: FixedArray::make(64, 0.0),
+    reliability: FixedArray::make(64, 0.0),
+    sum: FixedArray::make(64, 0.0),
+    weights: FixedArray::make(64, 0.0),
+  }
+  let top = (y - area.y).max(0)
+  let end = (y + height - area.y).min(base.h)
+  for ty = top / 8 * 8; ty < end; ty = ty + 8 {
+    let th = (base.h - ty).min(8)
+    for tx = 0; tx < base.w; tx = tx + 8 {
+      let tw = (base.w - tx).min(8)
+      let mut n = 0
+      for j in 0..<th {
+        let row = base.origin + (ty + j) * w + tx
+        for i in 0..<tw {
+          let value = base.signal(row + i, (j & 1) * 2 + (i & 1))
+          tile.base[n] = value
+          tile.sum[n] = value
+          tile.weights[n] = 1.0
+          n += 1
+        }
+      }
+      for index, f in self.frames {
+        let a = self.alignments[index]
+        if index != self.reference && a.usable {
+          tile.add(base, f, a.at(tx, ty), tx, ty, tw, th)
+        }
+      }
+      for j in (top - ty).max(0)..<(end - ty).min(th) {
+        let row = base.origin + (ty + j - y) * w + tx
+        for i in 0..<tw {
+          let p = j * tw + i
+          let v = black + scale * (tile.sum[p] / tile.weights[p])
+          dst[row + i] = (v + 0.5)
+            .clamp(min=0.0, max=65535.0)
+            .to_int()
+            .to_uint16()
+        }
+      }
+    }
+  }
+  dst
+}
+
+///|
+/// Merge one to fifteen equal-exposure Bayer photos. The result goes
+/// directly to RawImage::develop or scene. One frame is an identity.
+pub fn merge(
+  images : Array[@dng.RawImage],
+  reference? : Int32,
+) -> @dng.RawImage raise @dng.DngError {
+  let plan = prepare(images, reference?)
+  if plan.aligned == 1 {
+    return images[plan.reference]
+  }
+  plan.finish(plan.rows(y=0, height=plan.height))
+}
