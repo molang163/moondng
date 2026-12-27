@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 252 份，dnglab 生成 223 份，另有 29 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 255 份，dnglab 生成 226 份，另有 29 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、196 款机型、212 份 DNG**。三方读取的 **2,534,722,350 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，134 份逐值相同，65 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、199 款机型、215 份 DNG**。三方读取的 **2,572,574,782 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，136 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 126 份、BGGR 24 份、GBRG 21 份、GRBG 19 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 128 份、BGGR 24 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -184,6 +184,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Hasselblad | `H5D-40` | #1640 FFF 16b | 1 | RGGB 16b | 0 / 41,392,260 | 相同 | 0.0030 / 0.0108 |
 | Hasselblad | `Lunar` | #4051 ARW 12b | 1 | RGGB 16b | 0 / 24,337,152 | 17,640,577 / 2 | 0.0091 / 0.0241 |
 | Kodak | `DC120` | #2338 KDC 8b | 1 | GRBG 16b | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
+| Kodak | `DCS Pro 14nx` | #2319 DCR 12b | 1 | GRBG 16b | 0 / 13,602,192 | 13,602,192 / 5 | 0.0038 / 0.0066 |
 | Kodak | `DCS Pro SLR/n` | #2635 DCR 12b | 1 | GRBG 16b | 0 / 13,602,192 | 13,601,465 / 1 | 0.0077 / 0.0272 |
 | Kodak | `DCS520C` | #2573 TIF 12b | 1 | GRBG 16b | 0 / 2,013,760 | 1,435,042 / 15 | 0.0048 / 0.0097 |
 | Kodak | `DCS760C` | #1347 DCR 12b | 1 | GRBG 16b | 0 / 6,128,640 | 6,128,640 / 1 | 0.0045 / 0.0103 |
@@ -311,6 +312,8 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Sony | `DSC-R1` | #3221 SR2 14b | 1 | GRBG 16b | 0 / 10,390,272 | 相同 | 0.0056 / 0.0311 |
 | Sony | `DSLR-A100` | #2346 ARW | 1 | RGGB 16b | 0 / 10,119,040 | 尺寸不同 | 0.0068 / 0.0350 |
 | Sony | `DSLR-A200` | #2271 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0165 / 0.0365 |
+| Sony | `DSLR-A230` | #2448 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0063 / 0.0107 |
+| Sony | `DSLR-A390` | #2497 ARW 12b | 1 | RGGB 16b | 0 / 14,131,200 | 相同 | 0.0071 / 0.0119 |
 | Sony | `DSLR-A500` | #2088 ARW 12b | 1 | RGGB 16b | 0 / 12,255,104 | 8,415,573 / 8 抖动 | 0.0034 / 0.0149 |
 | Sony | `DSLR-A700` | #2521 ARW 8b | 1 | RGGB 16b | 0 / 12,246,528 | 9,019,464 / 8 抖动 | 0.0096 / 0.0278 |
 | Sony | `ILCE-7M5` | #8849 ARW 14b | 1 | RGGB 16b | 0 / 14,328,320 | LibRaw 无法解包 | 0.0044 / 0.0129 |
@@ -378,6 +381,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#1271、#1765**。两份 CHDK 原始数据都是 7,710,960 字节。样片库分别写作 PowerShot A540 和 S3 IS，[dnglab 按文件大小匹配无文件头的原始数据](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/mod.rs#L1061-L1069)，两份都写成 S3 IS。每份的 6,168,768 个值都和原片一致，只计 S3 IS 一款，不能据此确认 A540 的相机配置。
 - **#1307、#1746、#1981**。Canon EOS D30、PowerShot G5 和 PowerShot A640 也缺少拍摄白平衡。采用 D55 回退后，三份都能按默认白平衡显影。#1981 是 CHDK 的 10 位原始数据，转成 16 位 DNG 后白电平为 1023，10,356,192 个采样和原片相同。
 - **#1347**。Kodak DCS760C 的 DCR 由 [LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/kodak_decoders.cpp#L420-L440)。[dnglab 的 DCR 解码](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcr.rs#L181-L198)以 0 初始化[抖动函数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/bits.rs#L209-L249)，状态一直为 0，取每个表项的下界。本片 6,128,640 个值全部比直接查表低 1。
+- **#2319**。Kodak DCS Pro 14nx 的 DCR 同样按 #1347 取查表下界。下界由相邻表项的间距决定，转换后比直接查表低 1、2、3、4、5 的采样依次有 12,463,937、1,137,546、603、55、51 个。用原片 1,024 项线性化表逐值重算，13,602,192 个值全同。例如 (x, y) = (2545, 259) 所在的连续三个表项依次为 2656、2665、2675，直接查表得到 2665，dnglab 下调 5 得到 2660。
 - **#2635**。Kodak DCS Pro SLR/n 的 DCR 也走 #1347 的查表路径。原片中 727 个零保持为零，其余 13,601,465 个值各减 1。把原片各值减 1 后限制在非负范围，逐个重现了 DNG 的 13,602,192 个值。
 - **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。裁剪区的 7,990,272 个感光点经黑白电平校正后仍与 SDK 全同，差异出现在去马赛克时。用同色相邻点做双线性插值，逐值复现 SDK 四个通道的 31,961,088 个值。moondng 按[实际位置对邻点加权拟合](../pattern.mbt)，诊断图输出的红、绿、蓝三通道在各自实测位置均与 SDK 相同，在插值位置有差异。用 SDK 校正后的感光点按距离的四次方倒数加权重算，和 moondng 的三个通道最多差 1 个 16 位码值。
 - **#1785**。Nikon D1X 的旧式 MakerNote 存有 567 点线性化曲线。用种子 3473259 按 #5227 的方法重放抖动，5,333,072 个值全部吻合。
