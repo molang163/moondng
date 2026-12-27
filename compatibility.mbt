@@ -3,7 +3,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// A feature that raises the Appendix A reader floor above DNG 1.0.
+/// A feature that requires a reader newer than DNG 1.0 under Appendix A.
+/// `version` gives the minimum reader version for that feature.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   let features = report.requirements.map(r => r.feature)
+///   assert_false(features.contains("JPEG XL"))
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct VersionRequirement {
   feature : String
@@ -11,8 +20,17 @@ pub struct VersionRequirement {
 }
 
 ///|
-/// A declaration or required field that needs attention. Structural errors
-/// which prevent safe decoding still raise DngError before a report exists.
+/// A field and diagnostic for a problem the reader could tolerate.
+/// Structural errors that prevent safe decoding raise `DngError` before
+/// a report is available.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   let warnings = report.issues.filter(i => i.field == "Orientation")
+///   assert_true(warnings.is_empty())
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct CompatibilityIssue {
   field : String
@@ -20,9 +38,17 @@ pub struct CompatibilityIssue {
 }
 
 ///|
-/// Reader compatibility inferred from the main image, profiles and auxiliary
-/// directory headers. The minimum is independent of the writer's declaration.
-/// This is a metadata check, not a certification of the file or its pixels.
+/// The writer's version declarations and the minimum reader version inferred
+/// from the main image, profiles and auxiliary directory headers. The report
+/// covers metadata alone and cannot certify the file or its pixels.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   assert_eq(report.file_version, "1.7.0.0")
+///   assert_eq(report.minimum_reader, "1.0.0.0")
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct DngCompatibility {
   file_version : String
@@ -67,6 +93,7 @@ priv struct VersionCheck {
   root_position : Int64
   file : UInt32
   backward : UInt32
+  reader : UInt32
   mut minimum : UInt32
   requirements : Array[VersionRequirement]
   issues : Array[CompatibilityIssue]
@@ -113,19 +140,34 @@ fn Ifd::version(
   } else {
     file & 0xffff0000U
   }
-  guard file >> 24 == 1U else {
+  guard file >= 0x01000000U else {
     raise Unsupported("DNGVersion \{version_text(file)}")
   }
-  guard backward >> 24 == 1U && backward <= 0x01070100U else {
-    raise Unsupported("DNGBackwardVersion \{version_text(backward)}")
+  // DNG p. 24 gates reading on the minimum reader, including when a
+  // newer writer advertises a compatible subset. Check the ceiling before
+  // correcting an inconsistent pair of declarations.
+  let required = if backward == 0U { file & 0xffff0000U } else { backward }
+  guard required <= 0x01070100U else {
+    raise Unsupported("DNGBackwardVersion \{version_text(required)}")
   }
-  guard backward <= file else {
-    raise Invalid("inconsistent DNGBackwardVersion")
+  let reader = required.max(0x01000000U).min(file)
+  if file >> 24 > 1U {
+    issues.push({
+      field: "DNGVersion",
+      message: "newer major version, checking declared backward compatibility",
+    })
+  }
+  if reader != backward {
+    issues.push({
+      field: "DNGBackwardVersion",
+      message: "inconsistent declaration, using \{version_text(reader)} for layout checks",
+    })
   }
   let check : VersionCheck = {
     root_position: self.position,
     file,
     backward,
+    reader,
     minimum: 0x01000000U,
     requirements: [],
     issues,
@@ -143,20 +185,20 @@ fn Ifd::version(
   }
   // Non-default storage layouts also have hard backward version floors.
   if subtiles {
-    guard backward >= 0x01020000U else {
+    guard reader >= 0x01020000U else {
       raise Invalid("SubTileBlockSize requires DNGBackwardVersion >= 1.2")
     }
     check.uses("SubTileBlockSize", 0x01020000U)
   }
   if row_factor > 1 {
-    guard backward >= 0x01020000U else {
+    guard reader >= 0x01020000U else {
       raise Invalid("RowInterleaveFactor requires DNGBackwardVersion >= 1.2")
     }
     check.uses("RowInterleaveFactor", 0x01020000U)
   }
   if column_factor > 1 {
     // SDK 1.7.1 accepts 1.7.0 with a warning and rejects earlier versions.
-    guard backward >= 0x01070000U else {
+    guard reader >= 0x01070000U else {
       raise Invalid("ColumnInterleaveFactor requires DNGBackwardVersion >= 1.7")
     }
     check.uses("ColumnInterleaveFactor", 0x01070100U)
@@ -286,20 +328,8 @@ fn Ifd::required_ascii(
 }
 
 ///|
-fn VersionCheck::image(
-  self : VersionCheck,
-  dir : Ifd,
-  image : AuxiliaryInfo,
-) -> Unit raise DngError {
+fn VersionCheck::image(self : VersionCheck, image : AuxiliaryInfo) -> Unit {
   let label = "image \{image.index}"
-  // IFD 0 can also be a preview. Its orientation is diagnosed once
-  // in report, where the main image inherits it.
-  if dir.position != self.root_position && dir.scalar(274, default=1) == 9 {
-    self.issues.push({
-      field: "Orientation",
-      message: "unknown value 9 in \{label}, assuming 1",
-    })
-  }
   if image.preview is Some(p) &&
     p.color_space != preview_default_space(image.photometric) {
     self.uses("PreviewColorSpace (\{label})", 0x01020000U)
@@ -393,7 +423,7 @@ fn VersionCheck::report(
       message: "MaskedAreas without a stored black level estimate, assuming zero",
     })
   }
-  if self.backward < self.minimum {
+  if self.reader < self.minimum && self.reader == self.backward {
     self.issues.push({
       field: "DNGBackwardVersion",
       message: "declared minimum \{version_text(self.backward)} is below \{version_text(self.minimum)}",

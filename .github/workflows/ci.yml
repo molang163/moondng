@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -28,8 +32,7 @@ jobs:
       - run: moon check --target all --deny-warn
       - run: moon fmt --check
       - run: moon info
-      # rc2 and rc3 write different generated-file headers. Check every API change.
-      - run: git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$"
+      - run: git diff --exit-code
       - run: moon test --target all
       - run: moon test --target all --release
       - run: moon build --release --target native
@@ -43,10 +46,46 @@ jobs:
       - name: Check the editable scene against full development and a separate viewport
         run: moon run examples/scene --target wasm --release -- examples/7280.dng
 
-  raw:
+  # One writer per run, even when the public archives are completely cold.
+  raw-fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
+      COMPAT_SAMPLES: &compat-samples >-
+        --sample 3229 --sample 2915 --sample 3215 --sample 1287 --sample 3045 --sample 4272
+        --sample 3214 --sample 2155 --sample 6757 --sample 2055 --sample 3974
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &raw-cache
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
+          restore-keys: raw-pixls-
+      - name: Download and verify CC0 fixtures
+        run: &fetch-raw |
+          python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
+          read -ra samples <<< "$COMPAT_SAMPLES"
+          python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only "${samples[@]}"
+
+  raw:
+    needs: raw-fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {group: decode}
+          - {group: backends}
+          - {group: browser}
+          - {group: linear}
+          - {group: bayer, shard: 0}
+          - {group: bayer, shard: 1}
+          - {group: bayer, shard: 2}
+    env:
+      COMPAT_SAMPLES: *compat-samples
       OPENBLAS_NUM_THREADS: 1
       OMP_NUM_THREADS: 1
       CLI: _build/native/release/build/cmd/moondng/moondng.exe
@@ -57,8 +96,13 @@ jobs:
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - run: moon update
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.group != 'bayer'
         with:
           node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: raw-pip-${{ runner.os }}-${{ runner.arch }}-playwright-1.66.1
       - name: Install independent reference tools
         run: |
           sudo apt-get update && sudo apt-get install -y libraw-dev libraw-bin pkg-config libjpeg-turbo-progs
@@ -66,25 +110,26 @@ jobs:
           "$RUNNER_TEMP/render/bin/python" -m pip install numpy Pillow tifffile imagecodecs playwright==1.66.1
           echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
       - run: moon build --release --target all
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/moondng
-          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
-          restore-keys: raw-pixls-
-      - name: Download and verify CC0 fixtures
-        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only
+        if: matrix.group != 'bayer'
+      - run: moon build --release --target native
+        if: matrix.group == 'bayer'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *raw-cache
+      # Recheck the hashes on each runner. A cache miss can still fetch the files.
+      - name: Verify CC0 fixtures
+        run: *fetch-raw
       - name: Compare stored and expanded samples, JPEG RGB codes and LibRaw unpack
+        if: matrix.group == 'decode'
         run: python3 tools/verify_raw.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Check camera and scanner compatibility against LibRaw and TIFF fields
+        if: matrix.group == 'decode'
         run: |
-          samples=(--cache ~/.cache/moondng --sample 3229 --sample 2915 --sample 3215
-                   --sample 1287 --sample 3045 --sample 4272
-                   --sample 3214 --sample 2155 --sample 6757 --sample 2055 --sample 3974)
-          python3 tools/verify_raw.py "${samples[@]}" --fetch-only
-          python3 tools/verify_raw.py "${samples[@]}" --cli "$CLI"
-          python3 tools/verify_metadata.py "${samples[@]}" --cli "$CLI"
+          read -ra samples <<< "$COMPAT_SAMPLES"
+          python3 tools/verify_raw.py --cache ~/.cache/moondng "${samples[@]}" --cli "$CLI"
+          python3 tools/verify_metadata.py --cache ~/.cache/moondng "${samples[@]}" --cli "$CLI"
           python3 tools/verify_monochrome.py --scanners --cache ~/.cache/moondng --cli "$CLI"
       - name: Check reader compatibility, Exif, original files, image digests and user crops
+        if: matrix.group == 'decode'
         run: |
           cache=~/.cache/moondng
           out="$RUNNER_TEMP/metadata"
@@ -94,6 +139,7 @@ jobs:
           node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
             "$cache"/{2649,1033,3215,3214,2155,6757,2055,3974}.dng "$out"/{classic,big}-*.dng
       - name: Compare photographic previews and Apple sky mask with independent decoders
+        if: matrix.group == 'decode'
         run: |
           cache=~/.cache/moondng
           python3 -u tools/verify_auxiliary_photos.py --cache "$cache" --cli "$CLI" \
@@ -103,18 +149,22 @@ jobs:
             node --max-old-space-size=6144 tools/verify_backends.mjs --auxiliary "$cache/$id.dng"
           done
       - name: Check sequential, progressive and hierarchical JPEG using repacked CC0 tiles
+        if: matrix.group == 'decode'
         run: |
           out=$(mktemp -d)
           python3 tools/verify_progressive.py --cli "$CLI"
+          python3 tools/verify_compression.py
           python3 tools/verify_dct_modes.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           python3 tools/verify_hierarchical.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           node tools/verify_backends.mjs "$out"/*.dng
       - name: Check monochrome levels, X-Trans sites, color conversion and LibRaw interpolation
+        if: matrix.group == 'decode'
         run: |
           python3 -u tools/verify_monochrome.py --cache ~/.cache/moondng --cli "$CLI"
           python3 -u tools/verify_vignette.py --cache ~/.cache/moondng --cli "$CLI"
           python3 -u tools/verify_xtrans.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Match Canon strip and lossless tile pairs for both Bayer and LinearRaw
+        if: matrix.group == 'decode'
         run: |
           out=$(mktemp -d)
           compare_pair() {
@@ -128,23 +178,45 @@ jobs:
           compare_pair 1022 1024 malvar
           compare_pair 1031 1032 bilinear
       - name: Compare raw values, edits and drafts on four backends across sensor types
+        if: matrix.group == 'backends'
         run: |
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
-          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
+          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023,1110}.dng
+      - name: Compare monochrome, X-Trans and Bayer edits on four backends
+        if: matrix.group == 'linear'
+        run: |
           node tools/verify_backends.mjs --advanced ~/.cache/moondng/{974,1087,7081,2644,1955}.dng
-      - name: Exercise all three local HTML builds and downloads in offline Chrome
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.group == 'browser'
+        with:
+          path: ${{ runner.temp }}/fp
+          key: browser-fp24-${{ hashFiles('tools/verify_storage.py') }}
+      - name: Edit, crop, mask and reopen a DNG in the offline studio
+        if: matrix.group == 'browser'
+        run: python3 tools/test_studio.py --jobs 3 --cli "$CLI"
+      - name: Install the site and reopen a local DNG with the server stopped
+        if: matrix.group == 'browser'
+        run: |
+          python3 studio/build.py "$RUNNER_TEMP/studio-site"
+          python3 tools/test_studio_site.py "$RUNNER_TEMP/studio-site"
+      - name: Check the development steps, attachments and downloads in offline Chrome
+        if: matrix.group == 'browser'
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
-          python3 tools/test_browser.py --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
+          python3 tools/test_browser.py --jobs 4 --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
       - name: Measure neutral patches, clipped highlights and remosaicing quality
+        if: matrix.group == 'decode'
         run: |
           python3 tools/verify_chart.py --cache ~/.cache/moondng --cli "$CLI"
           python3 tools/quality.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Check RGB strips and tiles, curves, profile gain and warning counts
+        if: matrix.group == 'linear'
         run: python3 -u tools/verify_linear.py --cache ~/.cache/moondng --cli "$CLI"
       - name: Check six full-resolution outputs for every supported Bayer fixture
-        run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --advanced
+        if: matrix.group == 'bayer'
+        run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --advanced --shard ${{ matrix.shard }} 3
       - name: Independently check adaptive interpolation and its borders
+        if: matrix.group == 'decode'
         run: python3 -u tools/verify_render.py --cache ~/.cache/moondng --cli "$CLI" --ahd --sample 2671 --sample 7280
 
   storage:
@@ -163,11 +235,17 @@ jobs:
         with:
           node-version: "24"
       - run: moon update && moon build --release --target all
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/pip
+            ${{ runner.temp }}/raw.tar.gz
+          key: reference-${{ runner.os }}-${{ runner.arch }}-libraw-0.22.3
       - name: Build the independent LibRaw reference with Deflate enabled
         run: |
           sudo apt-get update && sudo apt-get install -y zlib1g-dev liblcms2-2 pkg-config
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o raw.tar.gz https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
+          test -f raw.tar.gz || curl -fsSL --retry 3 -o raw.tar.gz https://www.libraw.org/data/LibRaw-0.22.3.tar.gz
           echo '789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4  raw.tar.gz' | sha256sum -c -
           tar xzf raw.tar.gz
           cd LibRaw-0.22.3
@@ -251,11 +329,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/pip
+            ${{ runner.temp }}/jxl.tar.lz
+          key: reference-${{ runner.os }}-${{ runner.arch }}-jxl-0.13.0
       - name: Install checksum-verified libjxl tools and Python references
         run: |
           sudo apt-get update && sudo apt-get install -y libarchive-tools
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o jxl.tar.lz https://github.com/libjxl/libjxl/releases/download/v0.13.0/jxl-linux-x86_64-static.tar.lz
+          test -f jxl.tar.lz || curl -fsSL --retry 3 -o jxl.tar.lz https://github.com/libjxl/libjxl/releases/download/v0.13.0/jxl-linux-x86_64-static.tar.lz
           echo '637599dae477dbb4e6d6ee71b0554e8a65c20dc25fd2892cf2bebb935d54d527  jxl.tar.lz' | sha256sum -c -
           bsdtar -xf jxl.tar.lz tools/cjxl tools/djxl tools/jxlinfo
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"

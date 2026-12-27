@@ -32,7 +32,8 @@ fn Palette::inverse_inner(
     let mut ok = true
     for x in 0..<width {
       let index = buf[off + x]
-      if index < 0 || index >= nb_colors {
+      // The first nb_deltas entries are residuals, even for in-range indices.
+      if index < nb_deltas || index >= nb_colors {
         ok = false
         break
       }
@@ -46,7 +47,10 @@ fn Palette::inverse_inner(
   if is_simple {
     return inverse_simple(palette, targets)
   }
-  let need_delta : Array[(Int32, Int32)] = []
+  // Expansion overwrites the index plane. Keep one bit per pixel for the
+  // prediction pass, since even a full-size image can consist of deltas.
+  let need_delta = FixedArray::make((width * height + 31) / 32, 0U)
+  let mut last_delta = -1
   let channels = targets.length()
   guard channels == palette.height else {
     abort("assertion failed: palette channel count")
@@ -63,7 +67,9 @@ fn Palette::inverse_inner(
     for x in 0..<width {
       let index = index_grid.get(x, y)
       if index < nb_deltas {
-        need_delta.push((x, y))
+        let i = y * width + x
+        need_delta[i / 32] = need_delta[i / 32] | (1U << (i % 32))
+        last_delta = i
       }
       if index >= 0 && index < nb_colors {
         for c in 0..<channels {
@@ -106,7 +112,7 @@ fn Palette::inverse_inner(
       }
     }
   }
-  if need_delta.is_empty() {
+  if last_delta < 0 {
     return
   }
   let d_pred = self.d_pred
@@ -114,29 +120,20 @@ fn Palette::inverse_inner(
   let predictor = PredictorState::new()
   for grid in targets {
     predictor.reset(width, [], wp_header)
-    let mut idx = 0
     let buf = grid.buf
-    let mut done = false
-    for y in 0..<height {
+    for y in 0..<(last_delta / width + 1) {
       let off = grid.row_offset(y)
-      for x in 0..<width {
+      let start = y * width
+      for x in 0..<width.min(last_delta - start + 1) {
+        let i = start + x
         predictor.prepare_prediction()
         let mut sample_value = buf[off + x]
-        let (dx, dy) = need_delta[idx]
-        if dx == x && dy == y {
+        if (need_delta[i / 32] & (1U << (i % 32))) != 0U {
           let diff = d_pred.predict(predictor)
           sample_value = sample_value + diff
           buf[off + x] = sample_value
-          idx += 1
-          if idx >= need_delta.length() {
-            done = true
-            break
-          }
         }
         predictor.record(sample_value)
-      }
-      if done {
-        break
       }
     }
   }

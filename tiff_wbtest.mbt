@@ -530,3 +530,48 @@ test "check compressed headers before allocating a large sensor" {
   let result = Ok(parse_dng(data)) catch { e => Err(e) }
   assert_true(result is Err(Invalid("missing JPEG SOI or EOI")))
 }
+
+///|
+test "image area, stored samples and padded tile limits are independent" {
+  for (w, h) in [(11648, 8736), (14204, 10652), (16000, 16000)] {
+    let file = container_fixture(omit=[50713, 50714], extra={
+      256: (4, [w]),
+      257: (4, [h]),
+      258: (3, [32, 32]),
+      273: (4, [664]),
+      277: (3, [2]),
+      278: (4, [h]),
+      279: (4, [36]),
+    })
+    // A two-channel 16000-square frame fits exactly. The 36-byte strip
+    // cannot contain it and must fail before any sensor buffer exists.
+    assert_true(
+      container_error(file) is Invalid("invalid byte count for strip 0"),
+    )
+  }
+  assert_true(
+    container_error(
+      container_fixture(extra={ 256: (4, [16001]), 257: (4, [16000]) }),
+    )
+    is Unsupported("raw image too large: 16001x16000"),
+  )
+  for planar in [1, 2] {
+    let file = linear_fixture(extra={
+      256: (4, [16000]),
+      257: (4, [10667]),
+      284: (3, [planar]),
+    })
+    assert_true(container_error(file) is Unsupported("too many stored samples"))
+  }
+  let tile = container_fixture(omit=[273, 278, 279, 50713, 50714], extra={
+    258: (3, [16, 16, 16]),
+    277: (3, [3]),
+    322: (4, [16000]),
+    323: (4, [16000]),
+    324: (4, [664]),
+    325: (4, [36]),
+  })
+  assert_true(
+    container_error(tile) is Unsupported("too many samples in padded tile"),
+  )
+}

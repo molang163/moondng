@@ -170,18 +170,6 @@ def profile_gain_table_map(root_tags, tags, byteorder, width, height):
 
 def triple_weights(tags, uv):
     """Independent reciprocal-temperature projection of the three calibration whites."""
-    def coordinates(white):
-        lo, hi = 1/15000, 1/1667
-        for _ in range(52):
-            m = (lo + hi) / 2
-            t = 1/m
-            if (white - locus(t)) @ tangent(t) > 0:
-                hi = m
-            else:
-                lo = m
-        dx, dy = tangent(t)
-        return np.array([1e6*m, 1e4 * (white-locus(t)) @ [dy, -dx] / np.hypot(dx, dy)])
-
     points = []
     for i in (1, 2, 3):
         light = tags.valueof(f"CalibrationIlluminant{i}")
@@ -194,7 +182,24 @@ def triple_weights(tags, uv):
         else:
             x, y = {17: (.44757, .40745), 20: (.33242, .34743), 21: (.3127, .329),
                     22: (.29902, .31485), 23: (.34567, .3585)}[light]
-        points.append(coordinates(np.array([4*x, 6*y]) / (3 - 2*x + 12*y)))
+        points.append(np.array([4*x, 6*y]) / (3 - 2*x + 12*y))
+    return triple_from_uv(points, uv)
+
+
+def triple_from_uv(whites, uv):
+    def coordinates(white):
+        lo, hi = 1/15000, 1/1667
+        for _ in range(52):
+            m = (lo + hi) / 2
+            t = 1/m
+            if (white - locus(t)) @ tangent(t) > 0:
+                hi = m
+            else:
+                lo = m
+        dx, dy = tangent(t)
+        return np.array([1e6*m, 1e4 * (white-locus(t)) @ [dy, -dx] / np.hypot(dx, dy)])
+
+    points = [coordinates(white) for white in whites]
     distance = np.linalg.norm(np.array(points) - coordinates(uv), axis=1)
     if distance.min() <= 1e-9:
         return np.eye(3)[distance.argmin()]

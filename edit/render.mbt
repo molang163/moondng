@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Everything outside the edits that belongs to one photograph: its size,
-/// the camera's own color rendering and the masks stored in the file.
+/// The uncropped photograph's pixel dimensions, color transforms, noise sample
+/// and named masks. Reuse it across edits of the same photograph.
+///
+/// ```mbt check
+/// test {
+///   let sky = @edit.Bitmap::new(1, 2, [1.0, 0.0])
+///   let photo = @edit.Photo::new(400, 800, masks={ "sky": sky })
+///   assert_true(photo.masks.get("sky") is Some(_))
+/// }
+/// ```
 pub struct Photo {
   width : Int32
   height : Int32
@@ -18,8 +26,18 @@ pub struct Photo {
 }
 
 ///|
-/// Without `to_linear` the scene must already contain linear sRGB. Without
-/// `to_display` the default rendering of `RawImage::develop` is used.
+/// Describe a full-size photograph in pixels and supply its optional color
+/// transforms, noise sample and masks. The defaults expect linear sRGB input
+/// and use the same natural display curve as `RawImage::develop`.
+///
+/// ```mbt check
+/// test {
+///   let photo = @edit.Photo::new(800, 600)
+///   let pixel : FixedArray[Float] = [0.25, 0.25, 0.25]
+///   (photo.to_display)(pixel, 1, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(pixel[0] > 0.25F)
+/// }
+/// ```
 pub fn Photo::new(
   width : Int32,
   height : Int32,
@@ -40,9 +58,18 @@ pub fn Photo::new(
 }
 
 ///|
-/// The default display curve: twice the brightness in the shadows, easing to
-/// white. A color too bright for the display loses only as much saturation
-/// as needed. Same formula as Natural in the development package.
+/// Apply the default Natural display curve to `count` linear sRGB pixels in
+/// place, ignoring the position and step. It roughly doubles deep shadows,
+/// eases toward white and desaturates bright colors only as needed.
+///
+/// ```mbt check
+/// test {
+///   let row : FixedArray[Float] = [0.25, 0.25, 0.25, 2.0, 2.0, 2.0]
+///   @edit.natural(row, 2, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row[0] > 0.25F)
+///   assert_eq(row[3], 1.0F)
+/// }
+/// ```
 pub fn natural(
   row : FixedArray[Float],
   count : Int32,
@@ -81,7 +108,19 @@ pub fn natural(
 }
 
 ///|
-/// Finished pixels: sRGB code values from 0 to 1, three per pixel.
+/// A rendered rectangle with three sRGB code values from 0 to 1 per pixel.
+/// Call `bytes` to keep a copy across renders.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [1.0, 1.0, 1.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   assert_eq(raster.bytes(), b"\xff\xff\xff")
+/// }
+/// ```
 pub struct Raster {
   width : Int32
   height : Int32
@@ -103,9 +142,22 @@ fn Raster::index(self : Raster, x : Int32, y : Int32) -> Int32 {
 }
 
 ///|
-/// Renders one rectangle of the finished picture again and again while the
-/// edits change. Results of slow steps and all buffers are kept between
-/// calls, so moving a slider allocates nothing proportional to the picture.
+/// Renders the same rectangle as the edits change. It reuses intermediate
+/// results and pixel buffers across calls so that moving a slider avoids
+/// allocating a new image each time.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.25, 0.25, 0.25])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let base = @edit.Edits::new()
+///   let before = renderer.render(base).bytes()
+///   let after = renderer.render({ ..base, exposure: 1.0, }).bytes()
+///   assert_true(after[0] > before[0])
+/// }
+/// ```
 pub struct Renderer {
   priv mut photo : Photo
   priv mut analysis : Analysis
@@ -134,9 +186,19 @@ priv struct Buffers {
 }
 
 ///|
-/// Prepare `width` × `height` pixels. `analysis` and `scene` must belong to
-/// the photograph. The scene may be cut out of it if it reaches far enough
-/// around the rectangle, see `Edits::margin`.
+/// Prepare a raster of the given dimensions at finished coordinates `(x, y)`,
+/// with `scale` raster pixels per finished pixel. Use analysis from the same
+/// photograph and a scene covering the rectangle plus `Edits::margin`.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(4, 2, FixedArray::make(24, 0.5F))
+///   let photo = @edit.Photo::new(4, 2)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let preview = @edit.Renderer::new(photo, maps, scene, 2, 1, scale=0.5)
+///   assert_eq(preview.render(@edit.Edits::new()).bytes().length(), 6)
+/// }
+/// ```
 pub fn Renderer::new(
   photo : Photo,
   analysis : Analysis,
@@ -163,8 +225,22 @@ pub fn Renderer::new(
 }
 
 ///|
-/// Continue with another color rendering of the same photograph, for example
-/// after a change of the white balance.
+/// Switch to new color transforms and matching analysis for the same
+/// photograph, for example after changing the white balance.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.25, 0.25, 0.25])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let edits = @edit.Edits::new()
+///   let before = renderer.render(edits).bytes()
+///   let linear = @edit.Photo::new(1, 1, to_display=(_, _, _, _, _, _) => ())
+///   renderer.update(linear, @edit.Analysis::new(scene, linear))
+///   assert_true(renderer.render(edits).bytes()[0] < before[0])
+/// }
+/// ```
 pub fn Renderer::update(
   self : Renderer,
   photo : Photo,
@@ -428,9 +504,46 @@ fn TonePlan::apply(
 }
 
 ///|
-/// Render the rectangle with the given edits. The result belongs to the
-/// renderer and is overwritten by the next call.
+/// Apply the edits to this rectangle and return the renderer's output buffer.
+/// The next render can overwrite it, so copy the pixels with `bytes` before
+/// rendering again.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.25, 0.25, 0.25])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render({ ..@edit.Edits::new(), exposure: 2.0, })
+///   assert_eq(raster.bytes()[0], b'\xff')
+/// }
+/// ```
 pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
+  self.draw(edits, cache=true)
+}
+
+///|
+/// Render an export strip in the buffer that held its linear pixels.
+/// Later renders rebuild the linear pixels and leave this raster intact.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.5, 0.5, 0.5])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let base = @edit.Edits::new()
+///   let saved = renderer.render_once({ ..base, brightness: 50.0, })
+///   let preview = renderer.render(base)
+///   assert_true(saved.bytes()[0] > preview.bytes()[0])
+/// }
+/// ```
+pub fn Renderer::render_once(self : Renderer, edits : Edits) -> Raster {
+  self.draw(edits, cache=false)
+}
+
+///|
+fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
   let source = view.data
@@ -440,7 +553,10 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
   let unit_step = 1.0 / view.scale
   let dx = m.a * unit_step
   let dy = m.c * unit_step
-  let { output, row, region, local_row, scratch, } = self.buffers_for(view)
+  let { output, row, region, local_row, scratch, } = self.buffers_for(
+    view,
+    cache~,
+  )
   let out = output.data
   let masks = edits.mask_plans(photo)
   let tone = edits.tone_plan(!masks.is_empty())
@@ -451,9 +567,10 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
   } else {
     Some(channels.map(channel_curve))
   }
-  let color = edits.color_plan()
   let local_saturation = masks.iter().any(k => k.local_edit.saturation != 0.0)
+  let color = edits.color_plan(local_saturation~)
   let vignette = Vignette::new(edits, photo, view)
+  let midtones = Float::from_double(@math.pow(2.0, edits.brightness / 50.0))
   for y in 0..<height {
     let at = y * width * 3
     source.blit_to(row, len=width * 3, src_offset=at)
@@ -471,6 +588,17 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
     tone.apply(row, width, region, local_row)
     if vignette is Some(v) {
       v.apply(row, width, y)
+    }
+    // Same midtone curve as develop --brightness, in scene-linear RGB.
+    if midtones != 1.0F {
+      for p in 0..<width {
+        let i = p * 3
+        let scale = midtones /
+          (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
+        row[i] *= scale
+        row[i + 1] *= scale
+        row[i + 2] *= scale
+      }
     }
     (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {
@@ -502,30 +630,55 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
 }
 
 ///|
-fn Renderer::buffers_for(self : Renderer, view : View) -> Buffers {
+fn Renderer::buffers_for(
+  self : Renderer,
+  view : View,
+  cache~ : Bool,
+) -> Buffers {
   let margin = (view.width - self.width) / 2
-  if self.buffers is Some(b) && b.output.margin == margin {
+  if cache && self.buffers is Some(b) && b.output.margin == margin {
     return b
   }
+  // Each row is loaded before its output is written. Both caches can
+  // reference the same pixels when the input is already linear RGB.
+  let data = if cache {
+    FixedArray::make(view.width * view.height * 3, 0.0F)
+  } else {
+    self.view = None
+    self.linear = None
+    view.data
+  }
   let buffers = {
-    output: {
-      width: self.width,
-      height: self.height,
-      margin,
-      data: FixedArray::make(view.width * view.height * 3, 0.0F),
-    },
+    output: { width: self.width, height: self.height, margin, data, },
     row: FixedArray::make(view.width * 3, 0.0F),
     region: Region::new(self.analysis, view.width),
     local_row: LocalRow::new(view.width),
     scratch: FixedArray::make(view.width, 0.0F),
   }
-  self.buffers = Some(buffers)
+  if cache {
+    self.buffers = Some(buffers)
+  }
   buffers
 }
 
 ///|
-/// Tint the area of one local adjustment in the last rendered picture, so
-/// the user can see where it applies.
+/// Call this after `render` to tint its raster in place for the local
+/// adjustment at zero-based `index`. It has no effect after `render_once`
+/// or when the mask is missing or the index is invalid.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.0, 0.0, 0.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let top = @edit.Local::new(Linear({ x: 0.5, y: 0.0, }, { x: 0.5, y: 1.0, }))
+///   let edits = { ..@edit.Edits::new(), locals: [top], }
+///   let raster = renderer.render(edits)
+///   renderer.show_mask(edits, 0)
+///   assert_true(raster.bytes()[0] > 0)
+/// }
+/// ```
 pub fn Renderer::show_mask(
   self : Renderer,
   edits : Edits,
@@ -563,8 +716,17 @@ pub fn Renderer::show_mask(
 }
 
 ///|
-/// How far the scene has to reach beyond a rectangle for its pixels to be the
-/// same as in the whole picture, in raster pixels.
+/// Return the extra scene coverage needed on each side of a tile, in raster
+/// pixels, so its edges match a full render. Use the same `scale` as the
+/// renderer.
+///
+/// ```mbt check
+/// test {
+///   let base = @edit.Edits::new()
+///   let sharp = { ..base, sharpen: 50.0, }
+///   assert_true(sharp.margin(1.0) > base.margin(1.0))
+/// }
+/// ```
 pub fn Edits::margin(self : Edits, scale : Double) -> Int32 {
   // Leave room to align the coarsest block grid and resample at the edges.
   let noise = self.noise_margin(scale)
@@ -615,6 +777,15 @@ fn Renderer::linear_view(self : Renderer, edits : Edits) -> View {
     None => {
       let view = self.scene_view(edits.geometry, margin)
       if photo.to_linear is None {
+        view
+      } else if scale == 1.0 &&
+        self.scene.step == 1.0 &&
+        edits.geometry.angle == 0.0 &&
+        edits.geometry.quarter_turns == 0 &&
+        !edits.geometry.mirror {
+        // Full-size rows are cheap to read again on a white balance change.
+        // Give this copy to the color transform instead of keeping two.
+        self.view = None
         view
       } else {
         { ..view, data: view.data.copy(), }
@@ -750,8 +921,22 @@ fn Vignette::apply(
 }
 
 ///|
-/// 8-bit RGBA with full opacity through a callback that receives the pixel
-/// index and one little-endian word per pixel.
+/// Call `store` for each pixel in row order with its zero-based index and a
+/// packed 32-bit word. In little-endian memory the bytes are red, green, blue
+/// and alpha, with alpha always 255.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.0, 0.0, 0.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   let words = FixedArray::make(raster.width * raster.height, 0)
+///   raster.rgba((i, rgba) => words[i] = rgba)
+///   assert_eq(words[0], 255 << 24)
+/// }
+/// ```
 pub fn Raster::rgba(self : Raster, store : (Int32, Int32) -> Unit) -> Unit {
   let data = self.data
   for y in 0..<self.height {
@@ -767,7 +952,20 @@ pub fn Raster::rgba(self : Raster, store : (Int32, Int32) -> Unit) -> Unit {
 }
 
 ///|
-/// 8-bit RGB, or 16-bit RGB with the high byte first.
+/// Copy the pixels as interleaved RGB in row order. Each channel uses one byte
+/// by default or two bytes, most significant first, with `bits=16`.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [1.0, 1.0, 1.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   assert_eq(raster.bytes().length(), 3)
+///   assert_eq(raster.bytes(bits=16).length(), 6)
+/// }
+/// ```
 pub fn Raster::bytes(self : Raster, bits~ : Int32 = 8) -> Bytes {
   let line = self.width * 3
   fn value(i : Int32) -> Float {

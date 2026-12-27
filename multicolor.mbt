@@ -18,7 +18,7 @@ fn Reconstruction::channel(
       p.interpolate(x, y, phase, c).clamp(min=0.0, max=p.gains[c])
     }
     Gray(m) => m.values[y * m.width + x]
-    Average(_) | Filter(_) | Adaptive(_) => {
+    Average(_, _) | Filter(_) | Adaptive(_) => {
       let RGB(r, g, b) = self.pixel(x, y)
       if c == 0 {
         r

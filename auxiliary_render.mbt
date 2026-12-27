@@ -11,8 +11,16 @@ fn AuxiliaryInfo::code_scale(self : AuxiliaryInfo) -> Double {
 }
 
 ///|
-/// Distance at a stored depth-map coordinate, in the units of Metadata.depth.
-/// Returns None for unknown calibration, a non-depth layer, or an invalid site.
+/// Return the distance at zero-based column `x` and row `y` in the stored
+/// depth map, in the units of `Metadata.depth`. Unknown distances, non-depth
+/// images and out-of-bounds coordinates return `None`.
+///
+/// ```mbt check
+/// test {
+///   let preview = @moondng.decode_auxiliary(example_dng())
+///   assert_eq(preview.distance_at(0, 0), None)
+/// }
+/// ```
 pub fn AuxiliaryImage::distance_at(
   self : AuxiliaryImage,
   x : Int32,
@@ -219,10 +227,22 @@ fn AuxiliaryImage::aligned_plane(
 }
 
 ///|
-/// Display an auxiliary image in its own orientation. For a mask or depth
-/// layer, align=true renders the corresponding camera crop. Numeric maps
-/// are linear grayscale. Rendered previews use their own profile, without
-/// reapplying any camera transform. For RAW controls use camera_image.
+/// Render an 8- or 16-bit RGB image using the layer's orientation by default.
+/// Masks and depth maps render as linear grayscale, with `align=true` mapping
+/// them to the camera crop. Rendered previews use their own profile.
+/// Use `camera_image` for additional RAW controls.
+///
+/// Invalid depth, orientation or alignment options raise `InvalidOption`.
+/// Malformed input raises `Invalid`, and unsupported rendering features
+/// raise `Unsupported`.
+///
+/// ```mbt check
+/// test {
+///   let preview = @moondng.decode_auxiliary(example_dng())
+///   let image = preview.develop(bits=16)
+///   assert_eq(image.pixels.length(), 6) // One RGB pixel
+/// }
+/// ```
 pub fn AuxiliaryImage::develop(
   self : AuxiliaryImage,
   bits~ : Int32 = 8,

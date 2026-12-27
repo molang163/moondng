@@ -308,3 +308,83 @@ test "malformed trim, lookup and row parameters are rejected before decoding" {
     is Invalid(_),
   )
 }
+
+///|
+test "list 2 markers use 16-bit linear codes for defects and their neighbors" {
+  for marker in [1, 12345, 65535] {
+    let raw = decode(
+      container_fixture(extra={
+        50714: (3, [0, 0]),
+        50717: (3, [65535]),
+        51009: (7, one_opcode(4, opcode_words([marker, 0]))),
+      }),
+    )
+    raw.samples.fill(20000)
+    // Two adjacent defects of the same phase must not repair each other.
+    raw.samples[14] = marker.to_uint16()
+    raw.samples[16] = marker.to_uint16()
+    if marker == 1 {
+      raw.samples[7] = 65535
+    }
+    let linear = raw.linearize()
+    for i in [6, 8] {
+      assert_eq((linear.values[i] * 65535.0).round(), 20000.0)
+    }
+    if marker == 1 {
+      assert_eq(linear.values[0], 1.0)
+    }
+  }
+}
+
+///|
+test "linear integer row and column deltas are in 16-bit units" {
+  for (kind, n) in [(10, 4), (11, 5)] {
+    let payload = opcode_words(
+      [0, 0, 4, 5, 0, 1, 1, 1, n] + Array::make(n, 0x44800000),
+    )
+    let record = one_opcode(kind, payload)
+    let raw = decode(
+      container_fixture(extra={
+        50714: (3, [0, 0]),
+        50717: (3, [4095]),
+        51009: (7, record),
+        51022: (7, record),
+      }),
+    )
+    raw.samples.fill(1000)
+    let linear = raw.linearize().values
+    let v = 1000.0 / 4095.0 + 1024.0 / 65535.0
+    assert_true((linear[8] - v).abs() < 1.0e-12)
+    let after = correct_channel(raw.lens.full.rgb, 3, 1, 5, 4, 0, 2.0, 2.0 * v)
+    assert_true((after - 2.0 * (v + 1024.0 / 65535.0)).abs() < 1.0e-12)
+  }
+}
+
+///|
+test "opcode plane count is clipped to channels present without wrapping" {
+  for count in [2, 3, -1] {
+    let data = opcode_words([0, 0, 4, 5, 1, count, 1, 1, 2, 0])
+    let raw = decode(
+      container_fixture(extra={ 51022: (7, one_opcode(7, data)) }),
+    )
+    for c in 0..<3 {
+      assert_eq(
+        correct_channel(raw.lens.full.rgb, 3, 1, 5, 4, c, 1.0, 0.5),
+        if c == 0 {
+          0.5
+        } else {
+          0.0
+        },
+      )
+    }
+  }
+  for (plane, count) in [(0, 0), (3, 1), (-1, 1)] {
+    let data = opcode_words([0, 0, 4, 5, plane, count, 1, 1, 2, 0])
+    assert_true(
+      container_error(
+        container_fixture(extra={ 51022: (7, one_opcode(7, data)) }),
+      )
+      is Invalid(_),
+    )
+  }
+}

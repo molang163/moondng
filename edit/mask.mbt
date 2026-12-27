@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Weights from 0 to 1 covering the whole photograph at a reduced size, for
-/// painted areas and masks stored in the file.
+/// A mask covering the whole photograph, often at reduced resolution. Each
+/// weight ranges from zero for no effect to one for the full adjustment.
+///
+/// ```mbt check
+/// test {
+///   let mask = @edit.Bitmap::new(1, 2, [1.0, 0.0])
+///   let photo = @edit.Photo::new(400, 800, masks={ "sky": mask })
+///   assert_eq(photo.masks["sky"].height, 2)
+/// }
+/// ```
 pub struct Bitmap {
   width : Int32
   height : Int32
@@ -10,7 +18,15 @@ pub struct Bitmap {
 }
 
 ///|
-/// Wrap `width × height` weights.
+/// Wrap a row-major array of mask weights without copying it. Aborts unless
+/// both dimensions are positive and the array has one weight per pixel.
+///
+/// ```mbt check
+/// test {
+///   let ramp = @edit.Bitmap::new(3, 1, [0.0, 0.5, 1.0])
+///   assert_eq((ramp.width, ramp.height), (3, 1))
+/// }
+/// ```
 pub fn Bitmap::new(
   width : Int32,
   height : Int32,
@@ -27,8 +43,22 @@ pub fn Bitmap::new(
 const BRUSH_EDGE : Int32 = 1024
 
 ///|
-/// Paint strokes for a photograph of the given size. Within a stroke the
-/// strongest touch counts, later strokes add to or erase earlier ones.
+/// Paint a mask for the given photograph dimensions, limiting its longer side
+/// to 1,024 pixels. The strongest touch wins within each stroke, and later
+/// strokes add to or erase earlier ones.
+///
+/// ```mbt check
+/// test {
+///   let dot : @edit.Stroke = {
+///     points: [{ x: 0.5, y: 0.5, }],
+///     radius: 0.1,
+///     softness: 0.5,
+///     erase: false,
+///   }
+///   let mask = @edit.Bitmap::paint([dot], 2048, 1024)
+///   assert_eq((mask.width, mask.height), (1024, 512))
+/// }
+/// ```
 pub fn Bitmap::paint(
   strokes : Array[Stroke],
   width : Int32,
@@ -52,7 +82,11 @@ fn Bitmap::add(self : Bitmap, stroke : Stroke) -> Unit {
   let h = self.height
   let data = self.data
   let radius = (stroke.radius * w.max(h).to_double()).max(0.5)
-  let core = radius * (1.0 - stroke.softness)
+  // A tiny stroke can pass between all four neighbouring pixel centers.
+  // Widen its falloff on both sides to approximate partial pixel coverage.
+  let spread = (1.0 - radius).max(0.0)
+  let core = radius * (1.0 - stroke.softness) - spread
+  let radius = radius + spread
   let mut left = w
   let mut top = h
   let mut right = -1

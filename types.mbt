@@ -3,7 +3,15 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Invalid input, unsupported DNG features, or invalid rendering options.
+/// `Invalid` describes malformed input, `Unsupported` a feature or size the
+/// library cannot handle, and `InvalidOption` an invalid caller selection.
+///
+/// ```mbt check
+/// test {
+///   let result = Ok(@moondng.inspect_dng(b"")) catch { e => Err(e) }
+///   assert_true(result is Err(@moondng.DngError::Invalid(_)))
+/// }
+/// ```
 #derive(Debug)
 pub(all) suberror DngError {
   Invalid(String)
@@ -12,6 +20,19 @@ pub(all) suberror DngError {
 }
 
 ///|
+/// Format the error category and message for display.
+///
+/// ```mbt check
+/// test {
+///   let message = try {
+///     ignore(@moondng.inspect_dng(b""))
+///     ""
+///   } catch {
+///     e => Show::to_string(e)
+///   }
+///   assert_eq(message, "invalid DNG: truncated TIFF header")
+/// }
+/// ```
 pub impl Show for DngError with fn output(self, logger) {
   match self {
     Invalid(msg) => logger <+ "invalid DNG: \{msg}"
@@ -21,7 +42,17 @@ pub impl Show for DngError with fn output(self, logger) {
 }
 
 ///|
-/// A single calibration set. Matrices use row-major order.
+/// Camera calibration for one illuminant, with matrices in row-major order.
+/// For a custom light, `illuminant_xy` holds its chromaticity, derived from
+/// the spectrum when needed.
+///
+/// ```mbt check
+/// test {
+///   let profile = @moondng.inspect_dng(example_dng()).camera.profile1
+///   assert_eq(profile.illuminant, 21) // D65
+///   assert_eq(profile.color.length(), 9)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub(all) struct Profile {
   illuminant : Int32
@@ -34,9 +65,17 @@ pub(all) struct Profile {
 }
 
 ///|
-/// Empty arrays indicate absent tags. Calibration defaults to identity and
-/// analog balance defaults to unity. A DNG may specify white XY instead of neutral.
-/// baseline_ev includes the embedded profile's BaselineExposureOffset.
+/// Camera calibration, as-shot white balance (`neutral` or `white_xy`) and
+/// baseline exposure in EV, including the profile's BaselineExposureOffset.
+/// Empty arrays mark missing tags. Calibration defaults to the identity
+/// matrix and analog balance to unity.
+///
+/// ```mbt check
+/// test {
+///   let camera = @moondng.inspect_dng(example_dng()).camera
+///   assert_eq(camera.neutral, [1.0, 1.0, 1.0])
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub(all) struct Camera {
   neutral : Array[Double]
@@ -49,9 +88,17 @@ pub(all) struct Camera {
 }
 
 ///|
-/// Frame and first scan of the first logical strip or tile. JPEG precision
-/// is independent of the TIFF container width and the camera white level.
-/// Other blocks and later scans can use different coding parameters.
+/// Lossless JPEG frame and first scan of the first logical strip or tile.
+/// Precision in bits can differ from the TIFF sample width and camera white
+/// level, and later scans or blocks may use different settings.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let precision = meta.first_sof3.map(scan => scan.precision)
+///   assert_eq(precision.unwrap_or(meta.bits), 8)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct Sof3Info {
   precision : Int32
@@ -61,9 +108,18 @@ pub struct Sof3Info {
 }
 
 ///|
-/// One opcode header in file order. Version and flags retain all four
-/// big-endian bytes as unsigned integers. The selection fields describe the
-/// normal and lens=false pipelines, including the DNG 1.6 fallback rule.
+/// One opcode header in file order, with all four big-endian bytes of each
+/// version and flags word preserved as unsigned integers. `applied` describes
+/// the default pipeline and `required_only` the `lens=false` pipeline, including
+/// the DNG 1.6 fallback rule.
+///
+/// ```mbt check
+/// test {
+///   let lists = @moondng.inspect_dng(example_dng()).opcode_lists
+///   let active = lists[1].filter(op => op.applied)
+///   assert_eq(active.length(), 0)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct OpcodeInfo {
   id : UInt32
@@ -74,31 +130,43 @@ pub struct OpcodeInfo {
 }
 
 ///|
-/// Sensor geometry and camera metadata. black_repeat_dim is [rows, columns].
-/// black is interleaved in row-column-sample order, expanded to 2x2 only
-/// for periods fitting that shape. Empty deltas mean zero. black_max
-/// contains each sample plane's peak including both active-area deltas.
-/// white_levels contains one value per sample plane. The original white
-/// field is the first of these. Crop is absolute with rounded edges.
-/// default_crop_origin is relative to ActiveArea. The two crop arrays
-/// retain fractional edges. default_scale is horizontal, then vertical.
-/// Strip fields are zero for tiles, tile fields are zero for strips.
-/// Tile dimensions include padding at the right and bottom edges.
-/// Row/column interleave factors describe the file. Decoded samples are
-/// always in raster order, regardless of these factors.
-/// first_sof3 is present only for lossless JPEG. polynomial_count
-/// counts MapPolynomial operations in OpcodeList2.
-/// jxl_bits is the JPEG XL codestream precision, which can exceed bits.
-/// sample_format is TIFF SampleFormat (1 unsigned, 3 floating point).
-/// jxl_distance, jxl_effort and jxl_decode_speed are optional encoder hints.
-/// Missing distance does not establish whether compression was lossless.
-/// recovered_strip_size marks a complete 16-bit sensor ending at EOF
-/// whose single strip reports only the active columns.
-/// bad_pixel_marker is the full unsigned FixBadPixelsConstant value.
-/// The older bad_pixel_constant is absent when it would overflow Int32.
-/// hue_sat_maps counts the selected profile’s ProfileHueSatMap tables.
-/// profile_gain_dims is [rows, columns, curve samples] for the selected map.
-/// profile_gain_version is 0 (absent), 1 (52525) or 2 (52544).
+/// Sensor geometry, storage layout and camera metadata for the main image.
+///
+/// `black_repeat_dim` is [rows, columns]. `black` follows row-column-sample
+/// order, expanded to 2×2 only for periods that fit. Empty deltas mean zero.
+/// `black_max` includes both active-area deltas in each plane's peak.
+/// `white_levels` contains one value per sample plane, with the first in `white`.
+///
+/// `crop` has absolute, rounded edges. `default_crop_origin` is relative to
+/// ActiveArea and, like `default_crop_size`, retains fractional values.
+/// `default_scale` gives horizontal and vertical factors in that order.
+///
+/// Strip fields are zero for tiled images and tile fields are zero for strips.
+/// Tile dimensions include right and bottom padding. Interleave factors
+/// describe the file layout. Decoded samples always follow raster order.
+/// `recovered_strip_size` marks a complete 16-bit sensor ending at EOF whose
+/// single strip reports only the active columns.
+///
+/// `sample_format` is TIFF SampleFormat (1 unsigned, 3 floating point).
+/// Only lossless JPEG supplies `first_sof3`. JPEG XL codestream precision
+/// (`jxl_bits`) can exceed `bits`. The optional encoder hints are `jxl_distance`,
+/// `jxl_effort` and `jxl_decode_speed`. Missing distance leaves losslessness
+/// unknown.
+///
+/// `polynomial_count` counts MapPolynomial operations in OpcodeList2.
+/// `bad_pixel_marker` holds the unsigned FixBadPixelsConstant value.
+/// The older `bad_pixel_constant` is absent when it would overflow Int32.
+/// `hue_sat_maps` counts ProfileHueSatMap tables in the selected profile.
+/// `profile_gain_dims` is [rows, columns, curve samples] for the selected
+/// map. `profile_gain_version` is 0 (absent), 1 (52525) or 2 (52544).
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.white_levels, [255.0])
+///   assert_eq(meta.black_at(0, 0), Some(0.0))
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct Metadata {
   make : String
@@ -193,8 +261,17 @@ pub struct Metadata {
 }
 
 ///|
-/// Metadata for CLI and browser clients. Keep one JSON number per field
-/// even when the original MoonBit field is too narrow for its value.
+/// Return CLI and browser metadata with full-width offsets and bad-pixel
+/// codes under their original keys. The JSON includes `preferred_preview`
+/// when available and uses null for unknown lens values.
+///
+/// ```mbt check
+/// test {
+///   let json = @moondng.inspect_dng(example_dng()).info_json()
+///   guard json is Object(fields) else { fail("expected a metadata object") }
+///   assert_eq(fields["preferred_preview"], Json::number(0.0))
+/// }
+/// ```
 pub fn Metadata::info_json(self : Metadata) -> Json {
   let json = ToJson::to_json(self)
   if json is Object(fields) {
