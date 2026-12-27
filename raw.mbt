@@ -271,14 +271,21 @@ fn RawImage::decode_all(
   data : Bytes,
 ) -> RawImage raise DngError {
   let padded = Ref(false)
+  let mut scratch : Samples? = None
   for i, offset in self.layout.offsets {
     let block = self.read_block(
       i,
       data[offset:offset + self.layout.counts[i]],
       padded~,
+      scratch?,
       issues=self.meta.compatibility.issues,
     )
     self.put_block(i, block)
+    // For a multiblock image put_block has copied the tile by this point.
+    // Only the private sequential decoder can recycle its storage.
+    if self.meta.compression == 52546 && block.data is U16(buf) {
+      scratch = Some(buf)
+    }
   }
   if padded.val {
     self.layout.note_padding(self.meta.compatibility.issues)
@@ -419,6 +426,7 @@ fn RawImage::read_block(
   i : Int32,
   bytes : BytesView,
   padded? : Ref[Bool],
+  scratch? : Samples,
   issues? : Array[CompatibilityIssue],
 ) -> DecodedBlock raise DngError {
   let meta = self.meta
@@ -441,7 +449,7 @@ fn RawImage::read_block(
       if meta.sample_format == 3 {
         F32(decode_jxl_float(bytes, w, rows, planes))
       } else {
-        U16(decode_jxl(bytes, w, rows, meta.bits, planes))
+        U16(decode_jxl(bytes, w, rows, meta.bits, planes, scratch?))
       }
     7 | 34892 if layout.baseline_preview ||
       layout.cfa_dct ||

@@ -296,8 +296,13 @@ fn decode_jxl(
   height : Int32,
   bits : Int32,
   planes : Int32,
+  scratch? : Samples,
 ) -> Samples raise DngError {
-  let out = make_samples(width * height * planes)
+  let n = width * height * planes
+  let out = match scratch {
+    Some(buf) if buf.length() == n => buf
+    _ => make_samples(n)
+  }
   decode_jxl_into(block, width, height, planes, Integer(out, 1 << bits))
   out
 }
@@ -475,26 +480,37 @@ fn decode_jxl_into(
         let bm = matrix[7]
         let bs = matrix[8]
         let scale = max_code.to_double()
+        // Validate the complete span before reading the three planes.
+        guard count <= x.length() &&
+          count <= y.length() &&
+          count <= b.length() &&
+          pos + count <= out.length() / 3 else {
+          raise Invalid("short JPEG XL output")
+        }
+        let mut seen = 0
         for i in 0..<count {
-          let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+          let @color.MixedLms(l, m, s) = bias.mixed_lms(
+            x.unsafe_get(i),
+            y.unsafe_get(i),
+            b.unsafe_get(i),
+          )
           let red = rl * l + rm * m + rs * s
           let green = gl * l + gm * m + gs * s
           let blue = bl * l + bm * m + bs * s
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
-          // limit is a power of two.
-          let combined = r | g | blue_code
-          guard combined >= 0 else {
-            raise Invalid("non-finite JPEG XL sample")
-          }
-          guard combined < limit else {
-            raise Invalid("JPEG XL sample exceeds BitsPerSample range")
-          }
+          seen = seen | r | g | blue_code
           let j = (pos + i) * 3
           out[j] = r.to_uint16()
           out[j + 1] = g.to_uint16()
           out[j + 2] = blue_code.to_uint16()
+        }
+        // The block stays private until validation. A negative sentinel
+        // flags a non-finite sample. The code limit is a power of two.
+        guard seen >= 0 else { raise Invalid("non-finite JPEG XL sample") }
+        guard seen < limit else {
+          raise Invalid("JPEG XL sample exceeds BitsPerSample range")
         }
         pos += count
         continue

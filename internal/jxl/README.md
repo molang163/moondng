@@ -78,7 +78,9 @@ for comparisons against `djxl`.
   keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
   Square radial tables share their transposes when rounding is symmetric.
-  Custom tables are still parsed and validated eagerly. In single-pass
+  The double-precision pairs used to emulate fused multiply-add in the
+  table calculation are unboxed. Custom tables are still parsed and
+  validated eagerly. In single-pass
   VarDCT without chroma subsampling, nonzero coefficients can be dequantized
   directly into the output planes.
   Each luma value also seeds the two chroma predictors before their residuals
@@ -94,8 +96,11 @@ for comparisons against `djxl`.
   combines inverse XYB, the source color matrix and linear RGB packing.
   Samples in [0, 1) are scaled in double precision and rounded with a bounded
   conversion to an integer. Other values pass through the clipping and
-  finite-value checks. The general stream reader still handles internally
-  padded output.
+  finite-value checks. For linear RGB, a bitwise OR of the integer codes
+  checks the whole span against the TIFF bit depth before publishing it.
+  Sequential decoding can reuse a 16-bit tile buffer after copying it into
+  the raster. Independently decoded blocks always own their buffers.
+  The general stream reader still handles internally padded output.
 
 ## Reproduce the single-thread timings
 

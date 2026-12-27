@@ -70,6 +70,30 @@ test "JPEG XL extracts right-aligned codes, preserves empty SHORT LUT and expose
 }
 
 ///|
+test "JPEG XL strips stay distinct through sequential and independent decoding" {
+  // 6x5 uint16 samples of 30000, lossless libjxl 0.13.0.
+  let second = @hex.decode(
+    "ff0a2020fc00458b0800010038004b188b154282027082a901000000",
+  )
+  let file = jxl_fixture(jxl_mono + second, extra={
+    257: (4, [10]),
+    273: (4, [700, 700 + jxl_mono.length()]),
+    279: (4, [jxl_mono.length(), second.length()]),
+  })
+  let raw = decode(file)
+  let header = decode_header(file)
+  let a = header.decode_block(0, jxl_mono)
+  let b = header.decode_block(1, second)
+  header.put_block(1, b)
+  header.put_block(0, a)
+  for i in 0..<30 {
+    assert_eq(raw.samples[i].to_int(), 17 + i * 251)
+    assert_eq(raw.samples[i + 30], 30000)
+  }
+  assert_eq(header.to_le_bytes(), raw.to_le_bytes())
+}
+
+///|
 test "JPEG XL precision and optional tag validation" {
   let empty = decode(jxl_fixture(jxl_mono, bits=13, extra={ 50712: (4, []) }))
   assert_eq(empty.samples[0].to_int(), 17)
@@ -765,6 +789,24 @@ test "JPEG XL plane count applies to the IFD, including separately stored planes
       )
     }
   }
+}
+
+///|
+test "linear XYB checks the last channel of the last pixel against TIFF depth" {
+  // cjxl 0.13.0, linear RGB16, distance 0.1. Only the last blue sample
+  // exceeds 12 bits. djxl decodes it to 58919.
+  let block = @hex.decode(
+    "ff0a2020fc24142d0200130800fc00ffffaa5ec2d86c2f0c12124e61e3e26d737368629c86fa459851496211a29d07020084f0b35497b98c6f02af010000c803204fedb49328601600004017802e",
+  )
+  let values = decode_jxl(block, 6, 5, 16, 3)
+  for i in 0..<89 {
+    assert_true(values[i] < 4096)
+  }
+  assert_true((values[89].to_int() - 58919).abs() <= 1)
+  let narrow = Ok(decode_jxl(block, 6, 5, 12, 3)) catch { e => Err(e) }
+  assert_true(
+    narrow is Err(Invalid("JPEG XL sample exceeds BitsPerSample range")),
+  )
 }
 
 ///|
