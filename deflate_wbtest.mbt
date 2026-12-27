@@ -87,6 +87,34 @@ test "a padded zlib stream crosses the incremental input boundary" {
 }
 
 ///|
+test "padded Deflate can produce several chunks from a single input buffer" {
+  let data = Bytes::make(3 * 65536, 0x9e)
+  let block = @zlib.compress(data) + b"\xff"
+  assert_true(block.length() < 65536)
+  check_deflate(block[:], data.length())
+  assert_eq(padded_deflate(block[:], data.length()), data)
+  for size in [data.length() - 1, data.length() + 1] {
+    let result = Ok(padded_deflate(block[:], size)) catch { e => Err(e) }
+    assert_true(result is Err(Invalid(_)))
+  }
+}
+
+///|
+test "inspect rejects an impossible later Deflate strip before assembling the first" {
+  let first = @zlib.compress(Bytes::make(4096 * 3 * 4, 0))
+  let last = @zlib.compress(b"\x00") + b"\x00"
+  let file = numeric_fixture(32, 1, first + last, extra={
+    256: (4, [4096]),
+    257: (4, [6]),
+    259: (3, [8]),
+    273: (4, [700, 700 + first.length()]),
+    278: (4, [3]),
+    279: (4, [first.length(), last.length()]),
+  })
+  assert_true(container_error(file) is Invalid("truncated Deflate stream"))
+}
+
+///|
 test "Deflate rejects invalid combinations, bad checksums and the wrong decoded length" {
   let data = @zlib.compress(Bytes::make(60, 0))
   for

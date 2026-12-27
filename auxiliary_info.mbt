@@ -265,8 +265,8 @@ fn Ifd::check_auxiliary_strips(
   )
   guard w > 0 &&
     h > 0 &&
-    w <= 100_000 &&
-    h <= 100_000 &&
+    w <= MAX_IMAGE_SIDE &&
+    h <= MAX_IMAGE_SIDE &&
     bits > 0 &&
     bits <= 32 &&
     samples > 0 &&

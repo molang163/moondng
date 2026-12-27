@@ -1047,6 +1047,15 @@ fn store_float(
 }
 
 ///|
+// Float RGB has three four-byte components. Include the header space
+// reserved by FloatImage::pfm and check before building the source planes.
+fn check_float_output(width : Int32, height : Int32) -> Unit raise DngError {
+  guard width <= (0x7fff_ffff - 40) / 12 / height else {
+    raise Unsupported("floating-point RGB output too large")
+  }
+}
+
+///|
 fn RawImage::render(
   self : RawImage,
   exposure~ : Double,
@@ -1096,6 +1105,9 @@ fn RawImage::render(
     g
   }
   let crop = geometry.bounds
+  if bits == 32 {
+    check_float_output(crop.width, crop.height)
+  }
   guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }

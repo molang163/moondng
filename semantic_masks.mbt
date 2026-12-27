@@ -116,7 +116,9 @@ fn Ifd::semantic_mask(
   let width = self.scalar(256)
   let height = self.scalar(257)
   guard width > 0 && height > 0 else { raise Invalid("empty semantic mask") }
-  guard width <= 100_000 && height <= 100_000 && width <= remaining / height else {
+  guard width <= MAX_IMAGE_SIDE &&
+    height <= MAX_IMAGE_SIDE &&
+    width <= remaining / height else {
     raise Unsupported("semantic masks exceed image size limits")
   }
   let bits = self.scalar(258)
@@ -228,7 +230,7 @@ fn semantic_masks(
     return masks
   }
   // Bound total retained mask samples, including multiple named instances.
-  let mut remaining = 100_000_000
+  let mut remaining = MAX_IMAGE_PIXELS
   for i, dir in dirs {
     if dir.subfile_type() != 65540 {
       continue
