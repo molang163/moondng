@@ -145,13 +145,22 @@ fn Frame::estimate(self : Frame) -> Noise {
   }
   let floor = self.scale * self.scale / 12.0
   let points : Array[(Double, Double)] = []
+  let mut upper = 0.02
   for k, values in bins {
     if values.length() >= 48 {
       values.sort()
+      let n = values.length().to_double()
+      let level = means[k] / n
       let sigma = values[values.length() / 2] / 0.67448975
-      points.push(
-        (means[k] / values.length().to_double(), (sigma * sigma).max(floor)),
-      )
+      points.push((level, (sigma * sigma).max(floor)))
+      // Texture can steepen the fit, but shot noise alone cannot exceed
+      // total noise in a flat patch. Allow for median uncertainty and half
+      // a quantisation step of the diagonal (0.5 DN between samples).
+      if level > 0.0 {
+        let bound = sigma * (1.0 + 2.5 / n.sqrt()) +
+          0.25 * self.scale / 0.67448975
+        upper = upper.min(bound * bound / level)
+      }
     }
   }
   if points.is_empty() {
@@ -175,7 +184,7 @@ fn Frame::estimate(self : Frame) -> Noise {
   let intercepts = points.map(p => p.1 - p.0 * shot)
   intercepts.sort()
   {
-    shot,
+    shot: shot.min(upper).max(1.0e-12),
     read: intercepts[intercepts.length() / 2].clamp(min=floor, max=0.001),
   }
 }

@@ -102,6 +102,33 @@ fn photo(
 }
 
 ///|
+test "bright texture cannot turn clean shadows into high shot noise" {
+  let raw = photo(0, 0, 0, profile=false)
+  // The same ~12 DN noise in seven patches. Only the four brightest ones
+  // have detail on the scale of the same-colour diagonal estimator.
+  for y in 0..<192 {
+    for x in 0..<256 {
+      let phase = (y & 1) * 2 + (x & 1)
+      let i = y * 256 + x
+      let noise = raw.samples[i].to_int() - target(x, y, phase, -200)
+      let level = 45 << (x * 7 / 256)
+      let texture = if level < 360 {
+        0
+      } else if ((x ^ y) & 2) == 0 {
+        level / 16
+      } else {
+        -level / 16
+      }
+      raw.samples[i] = (64 + level + noise + texture).to_uint16()
+    }
+  }
+  let model = Frame::new(raw).noise[0]
+  let sigma = model.variance(90.0 / 4305.0).sqrt() * 4305.0
+  println("shadow noise with bright texture: \{sigma} DN")
+  assert_true(sigma > 7.0 && sigma < 20.0)
+}
+
+///|
 test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
   let shifts = [
     (0, 0),
