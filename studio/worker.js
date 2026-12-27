@@ -72,7 +72,7 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts}) {
+  tile({x, y, width, height, step, ahd, parts, overview}) {
     const start = performance.now();
     need(api.tile(x, y, width, height, step, ahd));
     const up = n => Math.ceil(n / step);
@@ -81,7 +81,7 @@ const actions = {
       const width = size >>> 16, height = size & 65535;
       return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
     });
-    api.tile_end();
+    api.tile_end(overview);
     return {parts: list, time: performance.now() - start};
   },
   flat() {

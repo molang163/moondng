@@ -22,6 +22,25 @@ test "an unedited full-size view returns the scene exactly" {
 }
 
 ///|
+test "a view builds only the needed levels and reuses them after zooming" {
+  let pixels = numbered(67, 49)
+  let scene = Scene::new(67, 49, pixels)
+  let m = Geometry::whole().mapping(67, 49)
+  ignore(scene.view(m, 34, 25, scale=0.5))
+  assert_eq(scene.levels.length(), 1)
+  let small = scene.view(m, 11, 8, scale=0.16)
+  assert_eq(scene.levels.length(), 3)
+  let reduced = scene.levels[2]
+  assert_eq(reduced.data, scene.levels[0].halve().halve().data)
+  ignore(scene.view(m, 67, 49))
+  assert_eq(scene.view(m, 11, 8, scale=0.16).data, small.data)
+  assert_true(physical_equal(reduced.data, scene.levels[2].data))
+  let detail = Scene::new(67, 49, pixels, pyramid=false)
+  ignore(detail.view(m, 11, 8, scale=0.16))
+  assert_eq(detail.levels.length(), 1)
+}
+
+///|
 test "quarter turns and the mirror move whole pixels" {
   let scene = Scene::new(3, 2, numbered(3, 2))
   fn pixels(turns : Int32, mirror : Bool) -> Array[Int32] {

@@ -692,6 +692,7 @@ fn fetch_tiles(
   act : (Array[Js]) -> Unit,
   fail : (String) -> Unit,
   ahd~ : Bool = false,
+  overview~ : Bool = false,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -717,13 +718,15 @@ fn fetch_tiles(
   let fields = rectangle(left, top, right - left, bottom - top)
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
+  fields["overview"] = Json::boolean(overview)
+  let transfers = if overview && pool.hands.length() == 1 { [] } else { parts }
   fields["parts"] = Json::array(
-    parts.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
+    transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
   pool.ask(pool.hands[0], "tile", fields, reply => {
     let error = reply.str("error")
     if error.is_empty() {
-      act(Array::makei(parts.length(), i => reply.get("parts").at(i)))
+      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
     } else {
       fail(error)
     }
@@ -1063,15 +1066,16 @@ fn Stage::fetch_overview(
       if session != self.session {
         return
       }
+      // The first hand kept its tile in the engine. Share it only with peers.
       gather(
-        pool.hands.length(),
+        pool.hands.length() - 1,
         (i, receive) => {
           give_scene(
-            pool.hands[i],
+            pool.hands[i + 1],
             tiles[0],
             0,
             receive,
-            copy=i + 1 < pool.hands.length(),
+            copy=i + 2 < pool.hands.length(),
           )
         },
         replies => {
@@ -1092,6 +1096,7 @@ fn Stage::fetch_overview(
       )
     },
     fail,
+    overview=true,
   )
 }
 

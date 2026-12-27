@@ -11,6 +11,7 @@ pub struct Scene {
   x : Double
   y : Double
   step : Double
+  priv pyramid : Bool
   priv levels : Array[Level]
 }
 
@@ -24,7 +25,8 @@ priv struct Level {
 ///|
 /// Wrap `width × height` pixels, three values each. `x` and `y` are the
 /// position of the upper left corner in photograph pixels. The array is used
-/// in place. Levels are only built with `pyramid=true`.
+/// in place. With `pyramid=true`, each reduced level is built the first
+/// time a view needs it. Keep the pixels unchanged while using the scene.
 pub fn Scene::new(
   width : Int32,
   height : Int32,
@@ -37,13 +39,7 @@ pub fn Scene::new(
   guard width > 0 && height > 0 && data.length() == width * height * 3 else {
     abort("a scene needs three values for every pixel")
   }
-  let levels : Array[Level] = [{ width, height, data, }]
-  while pyramid &&
-        levels[levels.length() - 1] is last &&
-        last.width.max(last.height) > 16 {
-    levels.push(last.halve())
-  }
-  { width, height, x, y, step, levels, }
+  { width, height, x, y, step, pyramid, levels: [{ width, height, data, }], }
 }
 
 ///|
@@ -245,7 +241,14 @@ pub fn Scene::view(
   let ratio = (m.a * m.d - m.b * m.c).abs().sqrt() / (scale * self.step)
   let mut n = 0
   let mut size = 1.0
-  while ratio > 2.0 * size && n + 1 < self.levels.length() {
+  while self.pyramid && ratio > 2.0 * size {
+    if n + 1 == self.levels.length() {
+      let last = self.levels[n]
+      if last.width.max(last.height) <= 16 {
+        break
+      }
+      self.levels.push(last.halve())
+    }
     n += 1
     size *= 2.0
   }

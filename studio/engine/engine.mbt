@@ -25,8 +25,7 @@ priv struct State {
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
   mut scratch : FixedArray[Float]
-  /// Flat parts of the photograph and the noise measured there.
-  mut parts : Array[(Int32, Int32)]
+  /// Noise measured in flat parts of the photograph on request.
   mut noise : @edit.NoiseSample?
   mut export_plan : (Output, @edit.Edits)?
 }
@@ -45,7 +44,6 @@ let state : State = {
   renderers: [None, None, None],
   tile: None,
   scratch: [],
-  parts: [],
   noise: None,
   export_plan: None,
 }
@@ -143,7 +141,6 @@ pub fn open_file(pixels : Bool) -> Int32 {
   state.renderers.fill(None)
   state.tile = None
   state.scratch = []
-  state.parts = []
   state.noise = None
   state.export_plan = None
   let data = take_file()
@@ -225,16 +222,6 @@ pub fn tile(
   ) catch {
     _ => return false
   }
-  if raw.scene_size() == (width, height) {
-    // The whole photograph shows where to look at the noise.
-    state.parts = @edit.Scene::new(
-      part.width,
-      part.height,
-      part.data,
-      step=step.to_double(),
-      pyramid=false,
-    ).flat_parts(width, height)
-  }
   state.tile = Some(part)
   true
 }
@@ -261,25 +248,42 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int32 {
 }
 
 ///|
-/// Forget the last tile.
+/// Keep the source hand's own overview. Only detail tiles may be recycled
+/// as scratch space for subsequent calls to scene().
 #export_name("tile_end")
-pub fn tile_end() -> Unit {
-  if state.tile is Some(tile) && tile.step == 1 {
-    state.scratch = tile.data
+pub fn tile_end(overview : Bool) -> Unit {
+  if state.tile is Some(tile) {
+    if overview {
+      state.scratch = []
+      keep_overview(
+        @edit.Scene::new(
+          tile.width,
+          tile.height,
+          tile.data,
+          step=tile.step.to_double(),
+        ),
+      )
+    } else if tile.step == 1 {
+      state.scratch = tile.data
+    }
   }
   state.tile = None
 }
 
 ///|
-/// Write the flat parts found by the last `tile` of the whole photograph to
-/// memory as Float32. Returns the number of bytes.
+/// Locate flat parts on the overview when noise reduction is first used.
+/// Write full-resolution samples to memory as Float32 and return the byte count.
 #export_name("flat_parts")
 pub fn flat_parts() -> Int32 {
-  guard state.raw is Some(raw) else { return 0 }
+  guard state.raw is Some(raw) && state.scenes[0] is Some(overview) else {
+    return 0
+  }
+  let (width, height) = raw.scene_size()
+  let parts = overview.flat_parts(width, height)
   let side = @edit.NOISE_TILE
   let size = side * side * 12
-  guard reserve(state.parts.length() * size) else { return 0 }
-  for n, place in state.parts {
+  guard reserve(parts.length() * size) else { return 0 }
+  for n, place in parts {
     let (x, y) = place
     let part = raw.scene(x~, y~, width=side, height=side) catch {
       _ => return 0
@@ -288,7 +292,7 @@ pub fn flat_parts() -> Int32 {
       store_float(n * size + i * 4, v)
     }
   }
-  state.parts.length() * size
+  parts.length() * size
 }
 
 ///|
@@ -299,6 +303,13 @@ pub fn noise(bytes : Int32) -> Unit {
     FixedArray::makei(bytes / 4, i => load_float(i * 4)),
   )
   state.color = None
+  state.renderers.fill(None)
+}
+
+///|
+fn keep_overview(overview : @edit.Scene) -> Unit {
+  state.scenes[0] = Some(overview)
+  state.analysis = None
   state.renderers.fill(None)
 }
 
@@ -325,14 +336,20 @@ pub fn scene(
   for i in 0..<size {
     data[i] = load_float(i * 4)
   }
-  state.scenes[slot] = Some(
-    @edit.Scene::new(width, height, data, x~, y~, step~, pyramid=slot == 0),
+  let scene = @edit.Scene::new(
+    width,
+    height,
+    data,
+    x~,
+    y~,
+    step~,
+    pyramid=slot == 0,
   )
   if slot == 0 {
-    state.analysis = None
-    state.renderers.fill(None)
+    keep_overview(scene)
   } else {
     // Only the detail depends on it.
+    state.scenes[slot] = Some(scene)
     state.detail = data
     state.renderers[1] = None
   }
