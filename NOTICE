@@ -2,6 +2,10 @@ moondng
 Copyright 2026 moondng contributors
 
 This product includes DNG technology under license by Adobe.
+This product includes Gain Map technology under license by Adobe.
+
+Gain Map specification and patent license
+https://helpx.adobe.com/camera-raw/desktop/hdr-and-advanced-output/gain-map.html
 
 DNG specification and patent license:
 https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html

@@ -2,6 +2,8 @@
 
 **This product includes DNG technology under license by Adobe.**
 
+**This product includes Gain Map technology under license by Adobe.**
+
 moondng source is licensed under [Apache-2.0](../LICENSE). See [NOTICE](../NOTICE).
 The DNG decoder and image processing code were implemented in MoonBit from the
 public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer.
@@ -53,6 +55,22 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for PNG and Deflate DNG blocks. The HTML builder includes both projects' notices and the Apache
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
+
+## Ultra HDR JPEG
+
+- The [Ultra HDR Image Format](https://developer.android.com/media/platform/hdr-image-format)
+  defines the linear luminance ratio, log coding, GContainer directory and
+  XMP fields. See the [Adobe Gain Map specification and patent license](https://helpx.adobe.com/camera-raw/desktop/hdr-and-advanced-output/gain-map.html).
+- [CIPA DC-007](https://www.cipa.jp/std/documents/e/DC-X007_E.pdf) defines
+  the MP Index and offsets in a multi-picture JPEG. The primary image carries
+  a generated sRGB ICC profile from the existing MoonBit JPEG XL color package.
+- For [ISO 21496-1](https://www.iso.org/standard/86775.html) we used the public
+  [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso-21496-1-compatibility)
+  and checked the binary field layout against [Skia's reader](https://skia.googlesource.com/skia/+/refs/heads/main/src/codec/SkGainmapInfo.cpp).
+  See also [Apple's HDR image overview](https://developer.apple.com/videos/play/wwdc2024/10177/).
+- DNG 1.7.1.0 pp. 86–88 and 94–96 describe the spatial profile table,
+  dynamic range and matching profile groups. See [the export notes](ultra-hdr.md)
+  for the choices specific to this renderer and for reproducible comparisons.
 
 ## JPEG XL
 
@@ -115,6 +133,7 @@ part of the MoonBit decoder or browser runtime.
 
 | Tool | Use and upstream license |
 | --- | --- |
+| [Google libultrahdr 2.0.2](https://github.com/google/libultrahdr/blob/v2.0.2/LICENSE-APACHE) | External test decoder for JPEG_R, Apache-2.0. Only the optional [comparison tool](../tools/uhdr_ref.cpp) links it. |
 | [LibRaw](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT) | RAW unpack reference and optional `dcraw_emu` comparison, LGPL 2.1 or CDDL 1.0 |
 | [NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) | Independent numerical computation, BSD-3-Clause with bundled notices |
 | [tifffile](https://github.com/cgohlke/tifffile/blob/master/LICENSE) | Independent TIFF tag and strip reading, BSD-3-Clause |

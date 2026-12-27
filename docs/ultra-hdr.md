@@ -1,0 +1,70 @@
+# 从 DNG 导出 Ultra HDR JPEG
+
+**This product includes Gain Map technology under license by Adobe.**
+
+同一张照片可以导出普通 JPEG 和带增益图的 JPEG。支持增益图的屏幕会按可用亮度还原高光。普通看图软件读取第一张 JPEG，得到和普通导出逐像素相同的成片。
+
+```sh
+moondng develop photo.dng plain.jpg
+moondng develop photo.dng light.jpg --ultra-hdr
+moondng develop photo.dng lamps.jpg --ultra-hdr --headroom 6 --gain-map-scale 2 --quality 95
+```
+
+`--headroom` 指 HDR 上限相对普通白的倍数，默认 4，可选 1.01 到 32。`--gain-map-scale` 取 1、2、4 或 8，默认宽高各缩为 1/4，边缘不足一格时向上取整。细灯丝、点状反光可试 1 或 2。主图质量默认 92，增益图质量 90。两种 JPEG 都用不透明的 8 位 sRGB，Ultra HDR 需要 DNG 颜色处理，不支持蒙版合成。
+
+## 高光从哪里来
+
+先用原有显影流程生成普通成片。另用同样的白平衡、曝光、裁切和方向得到未裁白的线性 sRGB。若当前 DNG 配置有唯一同组 HDR 配置，只在线性一侧选用它。`--camera-profile` 指定时两侧都用指定配置。HDR 配置默认启用自己的外观，`--look` 可以覆盖。沿用 DNG 的局部增益表和 HDR 颜色变换，`--profile-gain off` 可关闭局部增益。相机的最大输出提示不改变用户设置的上限。
+
+线性亮度 Y = 0.2126 R + 0.7152 G + 0.0722 B。令普通白为 1，目标上限为 H，d = (H − 1) / 2。用以下倍数乘普通成片解开 sRGB 曲线后的每个通道。
+
+- Y ≤ 1 时保持原值。
+- 1 < Y ≤ 1 + d 时乘 Y。
+- 更亮时乘 H − d² / (Y − 1)。接缝两边斜率相同，极亮处逐渐接近 H。
+
+每格先分别平均 HDR 和 SDR 的线性亮度，取二者的比值。全黑格的比值记作 1。以 log₂ 比值除以 log₂ H，再量化到 0–255。没有超过白点的照片，整张图的编码值都是零。灰度增益图保留普通成片的色相，已经裁成白色的太阳无法恢复独立的通道颜色。缩小增益图会让细亮线和旁边的暗像素共享增益。
+
+一个文件里有两张 JPEG，共用一份增益数据。主图带 sRGB ICC 和 MPF 索引。主图与附图都写了 Ultra HDR XMP 和 ISO 21496-1 APP2。两套参数使用相同的档数，gamma 为 1，两个黑位偏移均为 0。格式来源见[规范清单](sources.md#ultra-hdr-jpeg)。
+
+## 库和 Worker
+
+在 `moon.pkg` 中导入 `molang163/moondng` 为 `@dng`，再导入 `molang163/moondng/hdr`。以下调用使用默认显影参数，省略 `linear` 即为普通 JPEG。
+
+```mbt nocheck
+let raw = @dng.decode(data)
+let source = @hdr.hdr_profile(raw)
+let profile = source.meta.camera_profiles[source.meta.selected_profile]
+let linear = source.develop_float(look=profile.hdr)
+let jpeg = @hdr.jpeg(raw.develop(), linear~)
+```
+
+暗房按相同尺寸和质量建立 `@edit.JpegWriter` 和 `@hdr.GainMap::new(writer)`。每个 Worker 调用 `gain.render(index, renderer, edits)`，一次得到普通 JPEG 图带和未压缩的增益码。它读取显示曲线之前的线性亮度，包含局部编辑和暗角，排除锐化边界。也可将已有的 sRGB8 和线性 RGB Float32 图带传给 `gain.strip`。输入若已裁白，两种入口都无法找回丢掉的亮度。
+
+按编号拼接各增益图带，把所有主图图带的总字节数和合并的增益码传给 `gain.finish(scan_size, codes, exif~)`。把返回的文件头、按编号排列的原主图图带和返回的附图顺序连接。图带长度包括重启标记和 EOI，不计旧 JPEG 头。Exif 为可选 TIFF 负载。
+
+## 外部解码实测
+
+用仓库的 Sigma fp 样张 `examples/7280.dng`，1920×1080，曝光 +1 EV。Google libultrahdr 2.0.2 解出线性 RGBA 半精度像素。比较对象是压缩前的 8 位成片还原为线性 RGB 后乘上逐像素目标倍数，误差包含两次 JPEG 压缩、增益图重采样和解码舍入。表中每一项误差按 RGB 通道统计，普通白为 1。
+
+| 增益图宽高 | 文件字节 | 平均绝对误差 | 均方根误差 | 最大绝对误差 | 过白区域平均绝对误差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1/4 | 576537 | 0.00766 | 0.02872 | 1.691 | 0.11405 |
+| 1/2 | 583972 | 0.00649 | 0.01752 | 1.251 | 0.06227 |
+| 原尺寸 | 609866 | 0.00569 | 0.00978 | 0.480 | 0.02209 |
+
+普通 JPEG 为 570698 字节。共享测试机单独分配一个物理核，Wasm 发布版 CLI 用 `moonrun` 交替执行五轮，从读取 DNG 到写完文件的中位耗时为普通 5.58 秒，默认 HDR 9.06 秒。当前 CLI 显影两次，额外保存线性 RGB，每像素 12 字节。数值仅代表这张照片和这台负载较高的机器。
+
+Pillow 解码主图与普通版完全一致。单独保留任一套增益元数据再交给 libultrahdr，线性输出与双元数据版本逐字节相同。此图曝光降到 −5 EV 后，所有增益码都为 0。上述检查不代表手机真机亮度测试。
+
+复测需要带开发头文件的 libultrahdr、C++17 编译器、Python、NumPy 和 Pillow。只在这个独立测试工具中链接 Google 库。运行时用空目录保存输出，原片若有成对配置，导出 PFM 时需显式指定对应 HDR 配置和 `--look on`。
+
+```sh
+c++ -std=c++17 tools/uhdr_ref.cpp -luhdr -o uhdr_ref
+mkdir -p out
+for name in base.jpg display.ppm scene.pfm; do
+  moondng develop examples/7280.dng "out/$name" --exposure 1
+done
+moondng develop examples/7280.dng out/hdr.jpg --exposure 1 --ultra-hdr
+python3 tools/verify_ultra_hdr.py "$PWD/uhdr_ref" out/base.jpg out/hdr.jpg \
+  out/display.ppm out/scene.pfm --check-both
+```
