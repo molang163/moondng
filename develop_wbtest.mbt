@@ -391,3 +391,31 @@ test "repeated and interleaved development preserves raw samples and pixels" {
   assert_eq(raw.develop(exposure=-1.0, algorithm=AHD).pixels, edited)
   assert_eq(raw.to_le_bytes(), samples)
 }
+
+///|
+test "tone curve index preserves the original spline with uniform and clustered knots" {
+  for clustered in [false, true] {
+    let points = []
+    for i in 0..<=256 {
+      let x = i.to_double() / 256.0
+      points.push(if clustered { x * x * x * x } else { x })
+      points.push(x * (2.0 - x))
+    }
+    let raw = decode(
+      container_fixture(root_extra={ 50940: hue_sat_field(points) }),
+    )
+    let curve = raw.chosen().curve.unwrap()
+    assert_true(!curve.bins.is_empty())
+    let reference = { ..curve, bins: [], }
+    for i in 0..<=1024 {
+      let x = i.to_double() / 1024.0
+      assert_eq(curve.value(x), reference.value(x))
+    }
+    for i in 0..<256 {
+      let x = curve.x[i]
+      let mid = (x + curve.x[i + 1]) / 2.0
+      assert_eq(curve.value(x), reference.value(x))
+      assert_eq(curve.value(mid), reference.value(mid))
+    }
+  }
+}
