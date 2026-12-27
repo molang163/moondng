@@ -146,12 +146,7 @@ fn triple_balance(
     let (u, v, _, _) = planckian(k)
     (u, v)
   } else if camera.neutral.is_empty() {
-    guard camera.white_xy is [x, y] else {
-      raise Unsupported("missing AsShotNeutral or AsShotWhiteXY")
-    }
-    guard x > 0.0 && y > 0.0 && x + y < 1.0 else {
-      raise Invalid("invalid AsShotWhiteXY chromaticity")
-    }
+    let (x, y) = camera.shot_xy()
     xy_uv(x, y)
   } else {
     guard camera.white_xy.is_empty() else {
@@ -223,7 +218,11 @@ fn triple_balance(
     }
     let xyz = [x, 1.0, z]
     let values = mul3(matrix(w2, w3), xyz)
-    check_channels(values, n, "camera neutral")
+    if temperature is Some(_) || tint != 0.0 {
+      check_manual_neutral(values)
+    } else {
+      check_channels(values, n, "camera neutral")
+    }
     (values, Some(xyz))
   }
   (k, shot + tint, neutral, white, w2, w3)
