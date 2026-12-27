@@ -116,6 +116,11 @@ extern "js" fn Js::box_height(self : Js) -> Double =
   #|(e) => e.getBoundingClientRect().height
 
 ///|
+/// Bring an element of a scrolling row to its middle.
+extern "js" fn Js::reveal(self : Js) -> Unit =
+  #|(e) => { e.scrollIntoView({ block: "nearest", inline: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) }
+
+///|
 /// Keep receiving a pointer that leaves the element.
 extern "js" fn Js::capture(self : Js, event : Js) -> Unit =
   #|(e, event) => { try { e.setPointerCapture(event.pointerId) } catch {} }
@@ -328,6 +333,22 @@ extern "js" fn Js::paint(
   #|}
 
 ///|
+/// Fill the canvas with a few pixels of another one, as sharp squares.
+extern "js" fn Js::enlarge(
+  self : Js,
+  source : Js,
+  x : Int32,
+  y : Int32,
+  columns : Int32,
+  rows : Int32,
+) -> Unit =
+  #|(c, source, x, y, columns, rows) => {
+  #|  const g = c.getContext("2d");
+  #|  g.imageSmoothingEnabled = false;
+  #|  g.drawImage(source, x, y, columns, rows, 0, 0, c.width, c.height);
+  #|}
+
+///|
 /// Draw one or more closed or open lines given as an SVG path.
 extern "js" fn Js::path(
   self : Js,
@@ -341,6 +362,38 @@ extern "js" fn Js::path(
   #|  if (fill) { g.fillStyle = fill; g.fill(p, "evenodd") }
   #|  if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(p) }
   #|}
+
+///|
+/// Pixels of a picture that fills a small box, as RGBA from 0 to 255.
+extern "js" fn shrink(
+  picture : Js,
+  width : Int32,
+  height : Int32,
+) -> FixedArray[Int32] =
+  #|(p, w, h) => {
+  #|  const c = document.createElement("canvas"), g = (c.width = w, c.height = h, c.getContext("2d"));
+  #|  const k = Math.max(w / p.naturalWidth, h / p.naturalHeight), W = p.naturalWidth * k, H = p.naturalHeight * k;
+  #|  g.imageSmoothingQuality = "high";
+  #|  g.drawImage(p, (w - W) / 2, (h - H) / 2, W, H);
+  #|  return Array.from(g.getImageData(0, 0, w, h).data);
+  #|}
+
+///|
+extern "js" fn bytes_of(values : FixedArray[Int32]) -> Js =
+  #|(values) => Uint8ClampedArray.from(values).buffer
+
+///|
+extern "js" fn when_loaded(picture : Js, act : () -> Unit) -> Unit =
+  #|(picture, act) => { picture.decode().then(act, () => {}) }
+
+///|
+extern "js" fn next_frame(act : () -> Unit) -> Unit =
+  #|(act) => { requestAnimationFrame(() => act()) }
+
+///|
+/// The person asked for less movement on the screen.
+extern "js" fn calm() -> Bool =
+  #|() => matchMedia("(prefers-reduced-motion: reduce)").matches
 
 ///|
 extern "js" fn Js::blend(self : Js, mode : String) -> Unit =

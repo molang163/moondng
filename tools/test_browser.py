@@ -97,6 +97,32 @@ def inspect_photo(page):
     expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
     expect(page.locator("#raw-photo")).to_be_visible()
     expect(page.locator("#raw-status")).to_be_hidden()
+    # The view starts with the sensor. Most checks here need the last step.
+    final = page.locator("#raw-stage-3")
+    expect(final).to_have_attribute("aria-pressed", "false")
+    final.click()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
+
+
+def check_magnifier(page):
+    """Squares have the color of the filter that the readout names."""
+    page.locator("#raw-stage-0").click()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
+    seen = set()
+    box = page.locator("#raw-photo").bounding_box()
+    for i in range(6):
+        page.locator("#raw-surface").dispatch_event("pointermove", {
+            "clientX": box["x"] + box["width"] * (.3 + .0131 * i), "clientY": box["y"] + box["height"] * (.4 + .0077 * i)})
+        name = re.search(r" · ([RGB]) · ", page.locator("#raw-point").inner_text())[1]
+        middle = page.locator("#raw-loupe").evaluate("""c => [...c.getContext("2d")
+            .getImageData(c.width / 2, c.height / 2, 1, 1).data].slice(0, 3)""")
+        if "RGB"[int(np.argmax(middle))] != name:
+            raise ValueError(f"magnifier shows {middle} for a {name} photosite")
+        seen.add(name)
+    if len(seen) < 2:
+        raise ValueError("the magnifier did not follow the pointer")
+    page.locator("#raw-stage-3").click()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
 
 
 def open_photo(page, source, *, drop=False):
@@ -542,7 +568,8 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("size")).to_have_text("2816 × 2112")
     control("photo").hover()
     expect(control("point")).to_contain_text(" · 原值 ")
-    control("zoom").click()
+    check_magnifier(page)
+    control("full").click()
     expect(control("scale")).to_have_text("100%")
     start = control("surface").bounding_box()
     page.mouse.move(410, 350)
@@ -555,9 +582,10 @@ def exercise(page, cli, files, folder, *, full=True):
     control("in").click()
     expect(control("scale")).to_have_text("150%")
     control("out").click()
-    expect(control("zoom")).to_have_text("适应窗口")
+    expect(control("scale")).to_have_text("100%")
     page.keyboard.press("z")
     expect(control("scale")).not_to_have_text("100%")
+    expect(control("fit")).to_have_class("on")
     export("raw", files["5098"])
     export("png", files["5098"])
 
@@ -626,9 +654,10 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("size")).to_have_text("2112 × 2816")
     export("png", files["5098"], "--stage", "balanced", "--tone", "clip", "--algorithm", "malvar",
            "--orientation", "6", "--bits", "16")
+    # The step is where the person looks, not a setting to reset or undo.
     control("reset").click()
     ready()
-    expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
+    expect(control("stage-2")).to_have_attribute("aria-pressed", "true")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.keyboard.press("Control+z")
@@ -638,7 +667,7 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("size")).to_have_text("2112 × 2816")
     page.keyboard.press("Control+Shift+z")
     ready()
-    expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
+    expect(control("stage-2")).to_have_attribute("aria-pressed", "true")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.set_viewport_size({"width": 390, "height": 844})

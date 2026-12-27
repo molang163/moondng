@@ -49,9 +49,15 @@ fn Inspection::show_stage(self : Inspection, stage : Int32, icc : Bool) -> Unit 
     )
   }
   let desc = match stage {
+    0 if mono =>
+      say(
+        "黑白传感器的每个感光点只记录亮度，越亮的地方越白。",
+        "Every photosite of a monochrome sensor records brightness. Brighter sites look whiter.",
+      )
     0 =>
       say(
-        "每个感光点只记录一个亮度值，越亮的地方越白。", "Each sensor site records one value. Brighter sites look whiter.",
+        "每个感光点只记录一种颜色的亮度。放大镜里标出了各点前面的滤镜颜色。",
+        "Each photosite records the brightness of one color. The magnifier shows the filter in front of each site.",
       )
     1 if planes == 2 =>
       say(
@@ -68,12 +74,12 @@ fn Inspection::show_stage(self : Inspection, stage : Int32, icc : Bool) -> Unit 
       )
     1 =>
       say(
-        "借用相邻感光点的读数，补齐每个像素缺少的颜色。",
-        "Nearby sensor readings fill in each pixel’s missing colors.",
+        "借用相邻感光点的读数，补齐每个像素缺的两种颜色。光源还没校正，颜色是偏的。",
+        "Nearby readings fill in the two colors each pixel lacks. The light still tints the image.",
       )
     2 =>
       say(
-        "按拍摄时的光线校正偏色，让灰色回到中性。", "Compensate for the light source so gray looks neutral.",
+        "按拍摄时的光线校正偏色，白色和灰色回到中性。", "Compensate for the light source so white and gray look neutral.",
       )
     _ if icc =>
       say(
@@ -90,8 +96,8 @@ fn Inspection::show_stage(self : Inspection, stage : Int32, icc : Bool) -> Unit 
       )
     _ =>
       say(
-        "用相机配置把颜色转换成 sRGB，得到屏幕上看到的照片。",
-        "The camera profile converts colors to sRGB for display.",
+        "按这台相机的颜色特性换算成屏幕颜色，得到最后看到的照片。",
+        "The profile of this camera turns its colors into those of the screen, which gives the final photo.",
       )
   }
   by_id("raw-step").say(desc)
@@ -259,7 +265,8 @@ fn Inspection::set(self : Inspection, key : String, value : Double) -> Unit {
 
 ///|
 fn Inspection::tools(self : Inspection) -> Unit {
-  let body = by_id("raw-tools")
+  let tools = by_id("raw-tools")
+  let mut body = tools
   body.clear()
   let v = self.settings
   let info = self.info
@@ -461,6 +468,10 @@ fn Inspection::tools(self : Inspection) -> Unit {
       }
     }
     if !profiles.is_empty() || iccs.length() > 1 {
+      // The profile matters from the white balance on.
+      let group = create("div", "")
+      body.add(group)
+      body = group
       heading("相机配置", "Camera profile")
       if iccs.length() > 1 {
         menu("icc", say("颜色转换", "Conversion"), iccs, stage == 3)
@@ -495,10 +506,15 @@ fn Inspection::tools(self : Inspection) -> Unit {
       if field_of(p, "hdr") is True {
         summary.push("HDR")
       }
-      if field_of(p, "baseline_ev") is Number(x, ..) {
-        summary.push("\{to_fixed(x, 2)} EV")
+      if field_of(p, "baseline_ev") is Number(x, ..) && x != 0.0 {
+        summary.push(
+          say("基准曝光 ", "Baseline exposure ") +
+          (if x > 0.0 { "+" } else { "" }) +
+          "\{to_fixed(x, 2)} EV",
+        )
       }
-      body.add(item("p", summary.filter(s => !s.is_empty()).join(" · ")))
+      let summary = summary.filter(s => !s.is_empty())
+      body.add(item("p", summary.join(" · ")))
       let active = stage == 3 && !icc
       if entries(p, "profile_gain_dims")
         is [Number(rows, ..), Number(cols, ..), Number(levels, ..)] &&
@@ -538,6 +554,12 @@ fn Inspection::tools(self : Inspection) -> Unit {
           active && (creative || v["hueSat"] != 0.0),
         )
       }
+      // A single plain profile has nothing to choose or tell.
+      group.show(
+        stage >= 2 &&
+        (group.get("children").num("length") > 2.0 || !summary.is_empty()),
+      )
+      body = tools
     }
     let masks = [(-1, say("不使用", "None"))]
     for a in entries(self.meta, "auxiliary") {

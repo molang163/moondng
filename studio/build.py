@@ -43,7 +43,7 @@ def offline_site(out, samples):
     for name in ("manifest.webmanifest", "icon-192.png", "icon-512.png"):
         shutil.copy(HERE / name, out)
         assets.append(name)
-    assets.extend(f"photos/{key}.jpg" for key in samples)
+    assets.extend(f"photos/{key}.jpg" for key in ("hero", *samples))
     worker = (HERE / "offline.js").read_text()
     worker = worker.replace("__ASSETS__", json.dumps(assets))
     digest = hashlib.sha256(worker.encode())
@@ -72,17 +72,20 @@ def main():
                         (ROOT / "NOTICE", ROOT / "LICENSE", home / "lib/core/NOTICE"))
     html = html.replace("<!--NOTICES-->", escape(notices))
     style = (HERE / "style.css").read_text() + "\n" + (HERE / "inspect.css").read_text()
-    for name, (camera, path) in samples.items():
+
+    def picture(name):
         image = HERE / "photos" / f"{name}.jpg"
         if args.out.suffix == ".html":
-            src = "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
-        else:
-            (args.out / "photos").mkdir(parents=True, exist_ok=True)
-            shutil.copy(image, args.out / "photos")
-            src = f"photos/{name}.jpg"
+            return "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
+        (args.out / "photos").mkdir(parents=True, exist_ok=True)
+        shutil.copy(image, args.out / "photos")
+        return f"photos/{name}.jpg"
+
+    html = html.replace("<!--HERO-->", picture("hero"))
+    for name, (camera, path) in samples.items():
         extra = "ISO 4000" if name == "7023" else "DNG"
         card = (f'<button class="sample" type="button" data-sample="{name}">'
-                f'<img alt="" src="{src}"><span class="caption">{escape(camera)}'
+                f'<img alt="" src="{picture(name)}"><span class="caption">{escape(camera)}'
                 f'<span class="size">{extra} · {path.stat().st_size / 1e6:.1f} MB</span></span></button>')
         html = html.replace("<!--SAMPLES-->", card + "<!--SAMPLES-->")
 

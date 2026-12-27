@@ -120,8 +120,26 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
     file_size(frame.file.num("size")),
   ]
   panel.add(item("p", subtitle.join(" · ")))
-  let inspect = item("button", say("显影过程", "Development steps"))
+  let inspect = create("button", "")
+  inspect.attr("type", "button")
   inspect.attr("id", "inspect")
+  let mosaic = create("i", "mosaic")
+  for _ in 0..<4 {
+    mosaic.add(create("b", ""))
+  }
+  inspect.add(mosaic)
+  let words = create("span", "")
+  words.add(item("strong", say("显影过程", "Development steps")))
+  words.add(
+    item(
+      "small",
+      say(
+        "看传感器的读数怎样一步步变成照片", "See sensor readings turn into a photo, step by step",
+      ),
+    ),
+  )
+  inspect.add(words)
+  inspect.add(icon("m9 5 7 7-7 7"))
   inspect.on("click", _ => open_inspector(frame, meta))
   panel.add(inspect)
   let shot = create("dl", "")
@@ -134,7 +152,7 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
     detail_row(
       shot,
       say("拍摄时间", "Captured"),
-      date + text_of(c, "offset_time_original"),
+      "\{plain_date(date)} \{text_of(c, "offset_time_original")}",
     )
   }
   let crop = entries(meta, "default_user_crop")
@@ -214,7 +232,15 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
     ]
   } else {
     [
-      value_of(meta, "strip_count") + say(" 个条带", " strips"),
+      value_of(meta, "strip_count") +
+      say(
+        " 个条带",
+        if number_of(meta, "strip_count") == 1.0 {
+          " strip"
+        } else {
+          " strips"
+        },
+      ),
       "\{info.raw_width} × \{value_of(meta, "rows_per_strip")}",
     ]
   }

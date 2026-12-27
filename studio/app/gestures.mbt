@@ -9,6 +9,10 @@ priv struct Gesture {
   mut tool : Bool
   mut selected : Int32
   mut adding : Adding
+  /// Waits for a finger that rests on the picture.
+  mut rest : Int32
+  /// The finger has moved far enough to mean it.
+  mut moving : Bool
 }
 
 ///|
@@ -17,6 +21,8 @@ let gesture : Gesture = {
   tool: false,
   selected: -1,
   adding: Nothing,
+  rest: 0,
+  moving: false,
 }
 
 ///|
@@ -33,6 +39,11 @@ fn Gesture::center(self : Gesture) -> (Double, Double, Double) {
 fn start_gestures() -> Unit {
   let box = view.box
   let points = gesture.points
+  fn end_rest() {
+    cancel(gesture.rest)
+    compare_original(false)
+  }
+
   box.on("pointerdown", e => {
     // The middle button moves the picture with any tool.
     if !view.ready ||
@@ -47,8 +58,16 @@ fn start_gestures() -> Unit {
       gesture.selected = app.mask
       gesture.adding = mask_view.adding
       gesture.tool = e.num("button") == 0.0 && press_tool(e)
-    } else if gesture.tool {
-      cancel_tool()
+      gesture.moving = gesture.tool || e.str("pointerType") != "touch"
+      if !gesture.moving {
+        gesture.rest = after(380.0, () => compare_original(true))
+      }
+    } else {
+      end_rest()
+      gesture.moving = true
+      if gesture.tool {
+        cancel_tool()
+      }
     }
   })
   box.on("pointermove", e => {
@@ -62,6 +81,16 @@ fn start_gestures() -> Unit {
     let nx = e.num("clientX")
     let ny = e.num("clientY")
     if points.length() == 1 {
+      if !gesture.moving {
+        // A resting finger trembles.
+        if app.comparing || (nx - x).abs() + (ny - y).abs() < 9.0 {
+          return
+        }
+        end_rest()
+        gesture.moving = true
+        points[id] = (nx, ny)
+        return
+      }
       points[id] = (nx, ny)
       if gesture.tool {
         drag_tool(e)
@@ -86,6 +115,9 @@ fn start_gestures() -> Unit {
     }
   })
   fn release(e : Js) {
+    if points.contains(e.num("pointerId").to_int()) {
+      end_rest()
+    }
     points.remove(e.num("pointerId").to_int())
     if points.is_empty() && gesture.tool {
       if e.str("type") == "pointercancel" {
@@ -99,6 +131,7 @@ fn start_gestures() -> Unit {
 
   box.on("pointerup", release)
   box.on("pointercancel", release)
+  box.on("contextmenu", e => if touch_screen() { stop(e) })
   box.on("dblclick", e => {
     stop(e)
     if !view.ready ||

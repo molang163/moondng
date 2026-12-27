@@ -300,6 +300,50 @@ fn text_of(json : Json, key : String) -> String {
 }
 
 ///|
+/// "LG Mobile" and "LG-H815" name the brand twice, "Leica Camera AG" is the
+/// company behind it. Keep the brand once.
+fn camera_name(make : String, model : String) -> String {
+  let brand = []
+  for word in make.split(" ") {
+    let plain = word.to_lower().trim(chars=",.").to_owned()
+    if plain
+      is ("camera"
+      | "ag"
+      | "mobile"
+      | "imaging"
+      | "company"
+      | "corporation"
+      | "corp"
+      | "co"
+      | "ltd"
+      | "inc"
+      | "design"
+      | "techwin"
+      | "electronics"
+      | "eastman") {
+      continue
+    }
+    brand.push(word.to_owned())
+  }
+  let brand = brand.join(" ")
+  if brand.is_empty() || model.to_lower().has_prefix(brand.to_lower()) {
+    model
+  } else {
+    "\{brand} \{model}".trim().to_owned()
+  }
+}
+
+///|
+/// 2026:12:27 15:08:23 is how Exif writes a date.
+fn plain_date(date : String) -> String {
+  match date.split_once(" ") {
+    Some((day, time)) if day.length() == 10 =>
+      "\{day.to_owned().replace_all(old=":", new="-")} \{time}"
+    _ => date
+  }
+}
+
+///|
 /// Read the engine's report. A failed file gives the reason instead.
 fn Info::parse(text : String) -> Result[Info, String] {
   let json = @json.parse(text) catch { _ => Json::null() }
@@ -314,19 +358,15 @@ fn Info::parse(text : String) -> Result[Info, String] {
   }
   let make = text_of(json, "make")
   let model = text_of(json, "model")
-  let camera = if model.to_lower().has_prefix(make.to_lower()) {
-    model
-  } else {
-    "\{make} \{model}"
-  }
+  let camera = camera_name(make, model)
   let shot = []
   let time = number_of(json, "exposure_time")
   if time > 0.0 {
     shot.push(
       if time < 0.4 {
-        "1/\{to_fixed(1.0 / time, 0)} s"
+        "1/\{to_fixed(1.0 / time, 0)}\u{a0}s"
       } else {
-        "\{to_fixed(time, 1)} s"
+        "\{to_fixed(time, 1)}\u{a0}s"
       },
     )
   }
@@ -334,16 +374,16 @@ fn Info::parse(text : String) -> Result[Info, String] {
     shot.push("f/\{to_fixed(number_of(json, "f_number"), 1)}")
   }
   if number_of(json, "iso") > 0.0 {
-    shot.push("ISO \{to_fixed(number_of(json, "iso"), 0)}")
+    shot.push("ISO\u{a0}\{to_fixed(number_of(json, "iso"), 0)}")
   }
   if number_of(json, "focal_length") > 0.0 {
-    shot.push("\{to_fixed(number_of(json, "focal_length"), 0)} mm")
+    shot.push("\{to_fixed(number_of(json, "focal_length"), 0)}\u{a0}mm")
   }
   Ok({
     width: number_of(json, "width").to_int(),
     height: number_of(json, "height").to_int(),
     camera,
-    shot: shot.join("  "),
+    shot: shot.join(" · "),
     temperature: number_of(json, "temperature"),
     tint: number_of(json, "tint"),
     planes: number_of(json, "planes").to_int(),

@@ -28,9 +28,9 @@ moon update
 moon add molang163/moondng@0.4.0
 ```
 
-![离线暗房里，雪山原片的两种显影设置在同一位置对比](docs/darkroom.jpg)
+![离线暗房，电脑上在修图，手机上显示传感器记录的读数](docs/darkroom.jpg)
 
-LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第一次显影，右侧改用 Malvar 并降低 0.65 EV。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
+LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0，用了「通透」预设。手机上是显影过程的第一步，放大镜里能看到每个感光点前面的滤镜颜色。另有[相同参数下三种去马赛克的局部对照](docs/verification.md#去马赛克)。
 
 ## 用原生命令行查看压缩原片
 

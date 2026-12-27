@@ -28,9 +28,9 @@ moon update
 moon add molang163/moondng@0.4.0
 ```
 
-![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
+![The offline darkroom on a desktop, and on a phone showing what the sensor recorded](docs/darkroom-en.jpg)
 
-LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the original edit on the left and shows Malvar at −0.65 EV on the right. See a [same-exposure comparison of all three methods](docs/verification.md#去马赛克).
+LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0, with the Clear look. The phone shows the first development step. Its magnifier gives every photosite the color of its filter. See a [same-exposure comparison of the three demosaicing methods](docs/verification.md#去马赛克).
 
 ## Inspect a compressed DNG with the native CLI
 

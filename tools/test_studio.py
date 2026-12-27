@@ -85,7 +85,16 @@ def desktop(page):
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
     before = jpeg(page)
+    # Every look shows its own version of this photograph.
+    expect(page.locator(".presets canvas")).to_have_count(10)
+    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets canvas")]
+        .map(c => c.toDataURL())).size === 10""")
     expose(page, "#adjust", 0.8)
+    light = page.locator("#section-light")
+    light.get_by_role("button", name="Reset light", exact=True).click()
+    expect(light.get_by_role("slider", name="Exposure", exact=True)).to_have_attribute("aria-valuenow", "0")
+    expect(light.locator(".back")).to_be_hidden()
+    page.locator("#undo").click()
     exposed = jpeg(page)
     brightness = page.locator("#adjust").get_by_role("slider", name="Brightness", exact=True)
     brightness.press("Shift+ArrowRight")
@@ -249,16 +258,31 @@ def phone_export(page):
     page.context.close()
 
 
+def hold(page, cdp):
+    """A resting finger shows the original. A moving one does not."""
+    page.locator(".presets button").last.tap()
+    area = page.locator("#stage").bounding_box()
+    x, y = area["x"] + area["width"] * .4, area["y"] + area["height"] * .5
+    original = page.locator("#original")
+    swipe(cdp, [(x, y)], [(x, y)], held=lambda: expect(original).to_be_visible())
+    expect(original).to_be_hidden()
+    swipe(cdp, [(x, y)], [(x + 60, y)], held=lambda: page.wait_for_timeout(500) or expect(original).to_be_hidden())
+    page.locator("#undo").tap()
+    expect(page.locator("#undo")).to_be_disabled()
+
+
 def phone(page):
     page.locator(".sample").tap()
     ready(page)
+    expect(page.locator("#notice")).to_contain_text("Hold to see the original")
     expect(page.locator("#strip")).to_be_hidden()
     expect(page.locator("#copy")).to_be_hidden()
-    for button in page.locator("header button").all():
+    for button in page.locator("header button:visible").all():
         expect(button).to_be_in_viewport(ratio=1)
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     cdp = page.context.new_cdp_session(page)
     drag_preview(page, cdp, "#base")
+    hold(page, cdp)
     page.locator("#full").tap()
     drag_preview(page, cdp, "#detail")
     page.locator("#fit").tap()
@@ -292,10 +316,14 @@ def phone(page):
     expect(page.locator(".local")).to_have_count(0)
     expect(page.locator("#undo")).to_be_disabled()
     page.locator("#fit").tap()
+    page.locator("#home").tap()
     page.locator("#language").tap()
+    expect(page.locator("#choose")).to_contain_text("选择照片")
+    page.locator(".sample").tap()
+    ready(page)
     expect(page.locator("#export")).to_have_text("导出")
     page.set_viewport_size({"width": 390, "height": 844})
-    expect(page.locator("#fit")).to_be_in_viewport(ratio=1)
+    expect(page.locator("#full")).to_be_in_viewport(ratio=1)
     page.set_viewport_size({"width": 667, "height": 375})
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     if page.locator("#base").bounding_box()["height"] <= 140:

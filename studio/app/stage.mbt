@@ -815,6 +815,7 @@ fn Stage::open(
   app.grabbed = None
   page().mark("open", true)
   page().mark("waiting", true)
+  show_progress(0.0)
   self.place()
   refresh()
   // The first hand looks for the camera's preview, which can be shown long
@@ -969,6 +970,7 @@ fn Stage::decode_blocks(
         return
       }
       remaining -= 1
+      show_progress((count - remaining).to_double() / count.to_double())
       if remaining == 0 {
         done()
       } else {
@@ -1086,6 +1088,7 @@ fn Stage::fetch_overview(
           self.arrange()
           refresh()
           self.redraw()
+          mention_gestures()
         },
       )
     },

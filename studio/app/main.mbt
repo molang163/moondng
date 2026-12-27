@@ -95,7 +95,37 @@ fn hint(id : String, zh : String, en : String) -> Unit {
 }
 
 ///|
+/// Most people have never saved a RAW file, and need one to begin.
+fn start_howto() -> Unit {
+  label("ask", "手机怎么拍 RAW？", "How do I shoot RAW?")
+  label("howto-title", "怎么拍 RAW", "How to shoot RAW")
+  label("howto-close", "知道了", "Done")
+  let body = by_id("howto-body")
+  for
+    entry in [
+      (
+        "安卓手机", "Android", "相机切到「专业」模式，打开 RAW。有的手机要在专业模式的设置里找。",
+        "Switch the camera to Pro mode and turn on RAW. Some phones keep it in the settings of that mode.",
+      ),
+      (
+        "iPhone Pro", "iPhone Pro", "在「设置 → 相机 → 格式」里打开 Apple ProRAW，拍照时点亮 RAW。",
+        "Turn on Apple ProRAW in Settings → Camera → Formats, then tap RAW when taking the photo.",
+      ),
+      (
+        "相机", "Camera", "把画质设成 DNG。其他 RAW 格式可以先用免费的 Adobe DNG Converter 转换。",
+        "Set the image format to DNG. Adobe DNG Converter turns other RAW formats into DNG for free.",
+      ),
+    ] {
+    body.add(caption_of("dt", entry.0, entry.1))
+    body.add(caption_of("dd", entry.2, entry.3))
+  }
+  by_id("ask").on("click", _ => by_id("howto").call("showModal"))
+}
+
+///|
 fn start_bar() -> Unit {
+  start_hero()
+  start_howto()
   label("choose-label", "选择照片", "Choose photos")
   if touch_screen() {
     label("lead", "打开 DNG 照片", "Open a DNG photo")
@@ -106,9 +136,11 @@ fn start_bar() -> Unit {
     "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
   )
   if by_id("samples").get("children").num("length") > 1.0 {
-    label("try", "试试样片 · 点按下载", "Choose a sample to download")
+    label(
+      "try", "没有 DNG？点一张试试", "No DNG at hand? Try one of these",
+    )
   } else {
-    label("try", "试试样片", "Try a sample")
+    label("try", "没有 DNG？试试这张", "No DNG at hand? Try this one")
   }
   label("made", "用 MoonBit 编写", "Built with MoonBit")
   label("source", "源码", "Source")
@@ -185,7 +217,7 @@ fn start_bar() -> Unit {
         by_id("about").say(
           [info.camera, info.shot, "\{w} × \{h}"]
           .filter(v => !v.is_empty())
-          .join("  ·  "),
+          .join(" · "),
         )
       }
       Some(frame) => {
@@ -200,6 +232,17 @@ fn start_bar() -> Unit {
     by_id("full").mark("on", !view.fit && view.zoom == 1.0)
     by_id("zoom").say("\{to_fixed(view.zoom * 100.0, 0)}%")
   })
+}
+
+///|
+/// Say how far a slow photograph has come, on top of whatever is shown.
+fn show_progress(share : Double) -> Unit {
+  let text = if share > 0.0 {
+    say("正在解码 ", "Decoding ") + "\{(share * 100.0).to_int()}%"
+  } else {
+    say("正在读取照片…", "Reading the photo…")
+  }
+  by_id("busy").say(text)
 }
 
 ///|
@@ -228,17 +271,37 @@ fn start_panel() -> Unit {
     masks.add(part)
   }
   start_details()
-  let tools = [Look, Crop, Mask, Details]
-  let tabs = choice(
-    [
-      ("调整", "Adjust"),
-      ("裁剪", "Crop"),
-      ("局部", "Local"),
-      ("信息", "Info"),
-    ],
-    () => tools.search(app.tool).unwrap_or(0),
-    i => use_tool(tools[i]),
-  )
+  let tabs = create("div", "choice")
+  for
+    entry in [
+      (
+        Look,
+        "调整",
+        "Adjust",
+        "M4 7h8M18 7h2M4 17h2M12 17h8M15 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M9 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5",
+      ),
+      (Crop, "裁剪", "Crop", "M7 2.5V17h14.5M2.5 7H17v14.5"),
+      (
+        Mask,
+        "局部",
+        "Local",
+        "m20 4-9.5 9.5M10 13a3.6 3.6 0 0 0-4 3.5c0 2-1.5 2.5-3 2.5 1.2 1.5 3 2 4.7 2A4.2 4.2 0 0 0 12 17c0-2-.8-3.3-2-4Z",
+      ),
+      (
+        Details,
+        "信息",
+        "Info",
+        "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 11v5.5M12 7.6v.1",
+      ),
+    ] {
+    let (tool, zh, en, paths) = entry
+    let b = symbol(paths, zh, en, "", () => use_tool(tool))
+    app.sync.push(() => {
+      b.mark("on", app.tool == tool)
+      b.attr("aria-pressed", (app.tool == tool).to_string())
+    })
+    tabs.add(b)
+  }
   by_id("tabs").add(tabs)
   app.sync.push(() => {
     panel.show(app.tool == Look)
@@ -262,6 +325,19 @@ fn start_panel() -> Unit {
 }
 
 ///|
+/// Gestures leave no trace on the screen, so mention them once.
+fn mention_gestures() -> Unit {
+  if touch_screen() && stored("moondng-gestures").is_empty() {
+    store("moondng-gestures", "1")
+    notice(
+      say(
+        "按住照片看原片，双指缩放", "Hold to see the original, pinch to zoom",
+      ),
+    )
+  }
+}
+
+///|
 fn mark_clipping() -> Unit {
   app.clipping = !app.clipping
   refresh()
@@ -270,20 +346,51 @@ fn mark_clipping() -> Unit {
 
 ///|
 fn start_keys() -> Unit {
-  hint("shortcuts", "使用帮助和快捷键 (?)", "Help and shortcuts (?)")
-  label("guide-title", "使用帮助和快捷键", "Help and shortcuts")
+  hint("shortcuts", "使用帮助 (?)", "Help (?)")
+  label("guide-title", "使用帮助", "Help")
+  label("process-title", "显影过程", "Development steps")
   label(
     "licenses-title", "许可与样片来源", "Licenses and sample credits",
   )
   label("guide-close", "知道了", "Done")
-  label(
-    "touch-guide", "双指或滚轮缩放，拖动画面平移。双击滑杆还原单项，点数字可直接输入。按住对比按钮查看原片。",
-    "Pinch or scroll to zoom, then drag to pan. Double-click a slider to reset it, or tap its number to type. Hold Compare to see the original.",
-  )
-  label(
-    "process-guide", "在「信息 → 显影过程」里，按 1–4 切换阶段，C 分屏对比，Z 缩放，R 还原。左边保留对比前的画面，直方图和 PNG 对应右边的当前阶段。主界面的调整不影响这里的照片。",
-    "In Info → Development steps, use 1–4 to switch stages, C to compare, Z to zoom and R to reset. The left side stays fixed. The histogram and PNG use the current stage on the right. Editor adjustments stay separate.",
-  )
+  let hand = if touch_screen() {
+    [
+      ("按住照片", "Hold the photo", "看原片", "See the original"),
+      ("双指", "Two fingers", "缩放和移动", "Zoom and move"),
+      (
+        "双击照片", "Double-tap the photo", "实际像素 / 适合屏幕", "Actual pixels / Fit",
+      ),
+      ("双击滑杆", "Double-tap a slider", "还原这一项", "Reset it"),
+      ("点数字", "Tap a number", "直接输入", "Type a value"),
+    ]
+  } else {
+    [
+      ("滚轮", "Scroll", "缩放", "Zoom"),
+      ("拖动照片", "Drag the photo", "平移", "Move around"),
+      (
+        "双击照片", "Double-click the photo", "实际像素 / 适合窗口",
+        "Actual pixels / Fit",
+      ),
+      ("双击滑杆", "Double-click a slider", "还原这一项", "Reset it"),
+      ("点数字", "Click a number", "直接输入", "Type a value"),
+    ]
+  }
+  let moves = by_id("moves")
+  for entry in hand {
+    moves.add(caption_of("dt", entry.2, entry.3))
+    moves.add(caption_of("dd", entry.0, entry.1))
+  }
+  let steps = by_id("process-guide")
+  for
+    entry in [
+      ("1 – 4", "切换步骤", "Choose a step"),
+      ("C", "分屏对比", "Split view"),
+      ("Z", "实际像素 / 适合窗口", "Actual pixels / Fit"),
+      ("R", "还原", "Reset"),
+    ] {
+    steps.add(caption_of("dt", entry.1, entry.2))
+    steps.add(caption_of("dd", entry.0, entry.0))
+  }
   let keys = by_id("keys")
   for
     entry in [
@@ -304,8 +411,8 @@ fn start_keys() -> Unit {
       ("Ctrl C / Ctrl V", "复制 / 粘贴调整", "Copy / Paste edits"),
       ("Ctrl E", "导出", "Export"),
     ] {
-    keys.add(caption(entry.1, entry.2, "key-action"))
-    keys.add(caption(entry.0, entry.0, "key"))
+    keys.add(caption_of("dt", entry.1, entry.2))
+    keys.add(caption_of("dd", entry.0, entry.0))
   }
   let help = () => by_id("guide").call("showModal")
   by_id("shortcuts").on("click", _ => help())

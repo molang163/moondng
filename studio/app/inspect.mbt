@@ -25,6 +25,14 @@ priv struct Inspection {
   mut rendering : Bool
   mut ready : Bool
   mut closed : Bool
+  /// The step on the screen. It stays when another layer or an earlier
+  /// setting comes back, and the story starts at the sensor.
+  mut step : Double
+  /// Color filters in front of the first photosites as shown, a square with
+  /// `repeat` of them on each side.
+  mut filters : Array[Int32]
+  mut repeat : Int32
+  mut seen : Double
 }
 
 ///|
@@ -185,8 +193,11 @@ fn Inspection::pump(self : Inspection) -> Unit {
       if !reason.is_empty() {
         inspect_status(reason, error=true)
       } else {
-        self.canvas.show_raw(reply, settings)
+        if self.value("stage") == 0.0 && !self.plain() {
+          self.learn_filters()
+        }
         self.ready = true
+        self.canvas.show_raw(reply, settings)
         self.calibration(reply)
         inspect_status("")
       }
@@ -200,6 +211,13 @@ fn Inspection::change(self : Inspection) -> Unit {
   self.revision += 1
   self.ready = false
   let h = self.histories[self.index]
+  // Looking at another step changes nothing, so it leaves no trace here.
+  if !self.plain() {
+    self.step = self.value("stage")
+    if h.cursor >= 0 {
+      h.steps[h.cursor]["stage"] = self.step
+    }
+  }
   if h.cursor < 0 || h.steps[h.cursor] != self.settings {
     while h.steps.length() > h.cursor + 1 {
       ignore(h.steps.pop())
@@ -208,7 +226,6 @@ fn Inspection::change(self : Inspection) -> Unit {
     h.cursor += 1
   }
   inspect_status(say("正在显影…", "Rendering…"))
-  by_id("raw-point").say(say("指向照片查看原值", "Point at a pixel"))
   self.pump()
 }
 
@@ -218,7 +235,9 @@ fn Inspection::recall(self : Inspection, delta : Int32) -> Unit {
   let next = h.cursor + delta
   guard h.steps.get(next) is Some(settings) else { return }
   h.cursor = next
+  let stage = self.value("stage")
   self.settings = settings.copy()
+  self.settings["stage"] = stage
   self.tools()
   self.change()
 }
@@ -242,6 +261,8 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
   self.ready = false
   self.revision += 1
   self.settings = {}
+  self.filters = []
+  self.repeat = 0
   by_id("raw-process").show(false)
   self.canvas.call("reset")
   by_id("raw-tools").clear()
@@ -280,6 +301,20 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
       } else {
         self.defaults()
         self.histories[index] = { steps: [], cursor: -1, }
+      }
+      if !self.plain() {
+        self.settings["stage"] = if text_of(info, "bayer") != "NoCFA" {
+          self.step
+        } else if number_of(info, "color_planes") == 1.0 {
+          // Nothing to fill in and nothing to balance.
+          if self.step == 0.0 {
+            0.0
+          } else {
+            3.0
+          }
+        } else {
+          self.step.max(1.0)
+        }
       }
       self.tools()
       self.change()
@@ -379,6 +414,7 @@ fn Inspection::probe(
 ) -> Unit {
   guard self.ready && !self.saving else { return }
   let revision = self.revision
+  self.magnify(x, y, geometry)
   pool.ask(
     pool.hands[0],
     "inspectProbe",
@@ -408,6 +444,139 @@ fn Inspection::probe(
       by_id("raw-point").attr("title", value)
     },
   )
+}
+
+///|
+/// Ask which filter covers each of the first photosites. The answer already
+/// includes the crop and the orientation of the picture.
+fn Inspection::learn_filters(self : Inspection) -> Unit {
+  let n = match text_of(self.info, "bayer") {
+    "RGGB" | "GRBG" | "GBRG" | "BGGR" => 2
+    "XTrans" => 6
+    "NoCFA" => 0
+    _ =>
+      match entries(self.info, "cfa_repeat_dim") {
+        [Number(h, ..), Number(w, ..)] if h.max(w) <= 8.0 => h.max(w).to_int()
+        _ => 0
+      }
+  }
+  let key = self.value("orientation")
+  if n == 0 || (self.repeat == n && self.seen == key) {
+    return
+  }
+  self.seen = key
+  self.repeat = n
+  self.filters = []
+  let revision = self.revision
+  gather(
+    n * n,
+    (i, receive) => {
+      pool.ask(
+        pool.hands[0],
+        "inspectProbe",
+        {
+          "x": int(i % n),
+          "y": int(i / n),
+          "stage": int(0),
+          "lens": int(-1),
+          "sample": int(-1),
+        },
+        receive,
+      )
+    },
+    replies => {
+      guard self.active() && self.revision == revision else {
+        self.repeat = 0
+        return
+      }
+      self.filters = replies.map(reply => {
+        let site = @json.parse(reply.str("info")) catch { _ => Json::null() }
+        match field_of(site, "channel") {
+          Number(c, ..) => c.to_int()
+          _ => -1
+        }
+      })
+      self.canvas.call("again")
+    },
+  )
+}
+
+///|
+/// Show the neighborhood of a pixel. On the first step every photosite gets
+/// the color of its filter, which the gray picture cannot show.
+fn Inspection::magnify(
+  self : Inspection,
+  x : Int32,
+  y : Int32,
+  geometry : Js,
+) -> Unit {
+  let loupe = by_id("raw-loupe")
+  let source = by_id(
+    if geometry.flag("frozen") {
+      "raw-reference"
+    } else {
+      "raw-photo"
+    },
+  )
+  let across = 13
+  let down = 9
+  let cell = 24
+  let left = x - across / 2
+  let top = y - down / 2
+  loupe.resize(across * cell, down * cell)
+  loupe.wipe()
+  loupe.enlarge(source, left, top, across, down)
+  fn squares(keep : (Int32, Int32) -> Bool) -> String {
+    let path = StringBuilder()
+    for j in 0..<down {
+      for i in 0..<across {
+        if left + i >= 0 && top + j >= 0 && keep(left + i, top + j) {
+          path.write_string(
+            "M\{i * cell} \{j * cell}h\{cell}v\{cell}h-\{cell}z",
+          )
+        }
+      }
+    }
+    path.to_string()
+  }
+
+  if geometry.num("stage") == 0.0 && !self.filters.is_empty() {
+    let n = self.repeat
+    loupe.blend("multiply")
+    for
+      c, color in [
+        "#ff5247", "#4fdc6a", "#5490ff", "#3fd9d9", "#e45ad8", "#f0dc4a",
+      ] {
+      loupe.path(
+        squares((i, j) => self.filters[j % n * n + i % n] == c),
+        color,
+        "",
+        0.0,
+      )
+    }
+    // Keep the filters apart in the shadows too.
+    loupe.blend("lighter")
+    for
+      c, color in [
+        "#3a0d0a", "#0b3012", "#0c1a3c", "#0a2c2c", "#300e2c", "#302a0a",
+      ] {
+      loupe.path(
+        squares((i, j) => self.filters[j % n * n + i % n] == c),
+        color,
+        "",
+        0.0,
+      )
+    }
+    loupe.blend("source-over")
+  }
+  loupe.path(squares((_, _) => true), "", "rgba(0,0,0,.45)", 1.0)
+  loupe.path(
+    "M\{across / 2 * cell} \{down / 2 * cell}h\{cell}v\{cell}h-\{cell}z",
+    "",
+    "#fff",
+    3.0,
+  )
+  loupe.show(true)
 }
 
 ///|
@@ -475,7 +644,7 @@ fn Inspection::key(self : Inspection, e : Js) -> Unit {
   }
   match key {
     "r" => by_id("raw-reset").call("click")
-    "z" => by_id("raw-zoom").call("click")
+    "z" => if self.ready { self.canvas.call("toggle") }
     "c" => by_id("raw-compare").call("click")
     "j" => if self.ready { self.canvas.call("warnings") }
     "1" | "2" | "3" | "4" if !self.plain() => {
@@ -511,6 +680,8 @@ fn start_inspector() -> Unit {
   }
   hint("raw-layer", "图层", "Layer")
   hint("raw-handle", "对比分界", "Split position")
+  label("raw-fit", "适应", "Fit")
+  hint("raw-full", "实际像素 (Z)", "Actual pixels (Z)")
   hint("raw-in", "放大", "Zoom in")
   hint("raw-out", "缩小", "Zoom out")
   raw_canvas.val = inspection_canvas((x, y, geometry) => {
@@ -537,7 +708,9 @@ fn start_inspector() -> Unit {
   })
   by_id("raw-reset").on("click", _ => {
     if inspection.val is Some(v) {
+      let stage = v.value("stage")
       v.defaults()
+      v.settings["stage"] = stage
       v.tools()
       v.change()
     }
@@ -589,6 +762,10 @@ fn open_inspector(frame : Frame, meta : Json) -> Unit {
     rendering: false,
     ready: false,
     closed: false,
+    step: 0.0,
+    filters: [],
+    repeat: 0,
+    seen: 0.0,
   }
   inspection.val = Some(v)
   let selector = by_id("raw-layer")
@@ -601,6 +778,7 @@ fn open_inspector(frame : Frame, meta : Json) -> Unit {
       raw_layer_title(layer),
     )
   }
+  selector.show(!entries(meta, "auxiliary").is_empty())
   by_id("inspector").call("showModal")
   v.select(-1)
 }

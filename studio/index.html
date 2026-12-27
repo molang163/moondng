@@ -30,14 +30,16 @@
       <svg id="overlay" hidden></svg>
       <div id="welcome">
         <div class="intro">
-          <svg viewBox="0 0 80 64" aria-hidden="true"><g transform="rotate(-10 36 34)"><rect x="8" y="9" width="56" height="42" rx="5"/></g><rect x="14" y="13" width="58" height="44" rx="5"/><path d="M14 48l17-17 13 13 9-9 19 19"/><circle cx="54" cy="25" r="5" class="sun"/></svg>
+          <div id="hero" aria-hidden="true"><img id="hero-photo" alt="" src="<!--HERO-->"><canvas id="hero-sensor" width="1" height="1"></canvas></div>
           <h1 id="lead"></h1>
           <p id="promise"></p>
           <button id="choose" type="button" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span id="choose-label"></span></button>
+          <button id="ask" type="button" class="link"></button>
         </div>
         <div id="try-samples" hidden><span id="try"></span><div id="samples"><!--SAMPLES--></div></div>
       </div>
       <div class="spinner" aria-hidden="true"></div>
+      <div id="busy" role="status"></div>
       <div id="load-error" hidden>
         <p id="load-message" role="alert"></p>
         <button id="retry" type="button" class="primary"></button>
@@ -110,19 +112,24 @@
         <div id="raw-surface" hidden>
           <canvas id="raw-photo"></canvas>
           <canvas id="raw-reference" hidden></canvas>
+          <i id="raw-spot" hidden></i>
         </div>
         <div id="raw-divider" hidden>
           <span id="raw-aLabel"></span><span id="raw-bLabel"></span>
           <div id="raw-handle" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><b>‹ ›</b></div>
         </div>
+        <canvas id="raw-loupe" hidden></canvas>
       </div>
       <div class="raw-readout">
         <span id="raw-size"></span>
         <output id="raw-point"></output>
-        <button id="raw-out">−</button>
-        <button id="raw-zoom">100%</button>
-        <button id="raw-in">+</button>
-        <span id="raw-scale"></span>
+        <div class="zoom">
+          <button id="raw-fit"></button>
+          <button id="raw-full">1:1</button>
+          <button id="raw-out">−</button>
+          <span id="raw-scale"></span>
+          <button id="raw-in">+</button>
+        </div>
       </div>
       <p id="raw-status" role="status" hidden></p>
     </div>
@@ -154,11 +161,21 @@
   </dialog>
   <dialog id="guide" aria-labelledby="guide-title">
     <h2 class="title" id="guide-title"></h2>
-    <p id="touch-guide"></p>
-    <p id="process-guide"></p>
-    <dl id="keys"></dl>
+    <div class="columns">
+      <dl id="keys" class="keys"></dl>
+      <div>
+        <dl id="moves" class="keys"></dl>
+        <h3 id="process-title"></h3>
+        <dl id="process-guide" class="keys"></dl>
+      </div>
+    </div>
     <details class="licenses"><summary id="licenses-title"></summary><pre><!--NOTICES--></pre></details>
     <form method="dialog" class="buttons done"><button class="primary" id="guide-close"></button></form>
+  </dialog>
+  <dialog id="howto" aria-labelledby="howto-title">
+    <h2 class="title" id="howto-title"></h2>
+    <dl id="howto-body"></dl>
+    <form method="dialog" class="buttons done"><button class="primary" id="howto-close"></button></form>
   </dialog>
   <dialog id="saver">
     <div id="saver-body"></div>

@@ -524,16 +524,6 @@ fn shape_name(shape : @edit.Shape) -> String {
 }
 
 ///|
-fn icon(paths : String) -> Js {
-  let svg = create_svg("svg")
-  svg.attr("viewBox", "0 0 24 24")
-  let path = create_svg("path")
-  path.attr("d", paths)
-  svg.add(path)
-  svg
-}
-
-///|
 fn mask_panel() -> Array[Js] {
   let overlay = by_id("overlay")
   for
@@ -553,18 +543,36 @@ fn mask_panel() -> Array[Js] {
     refresh()
     view.redraw()
   }
-  let add = row("buttons add", [
-    toggle("渐变", "Linear", () => mask_view.adding == Linear, on => {
-      start(if on { Linear } else { Nothing })
-    }),
-    toggle("径向", "Radial", () => mask_view.adding == Radial, on => {
-      start(if on { Radial } else { Nothing })
-    }),
-    button("画笔", "Brush", "", () => {
-      mask_view.adding = Nothing
-      mask_view.erase = false
-      add_local(Brush([]), false)
-    }),
+  fn shape(paths : String, zh : String, en : String, kind : Adding) -> Js {
+    let b = symbol(paths, zh, en, "toggle", () => {
+      start(if mask_view.adding == kind { Nothing } else { kind })
+    })
+    app.sync.push(() => {
+      b.mark("on", mask_view.adding == kind)
+      b.attr("aria-pressed", (mask_view.adding == kind).to_string())
+    })
+    b
+  }
+
+  let add = row("cards add", [
+    shape("M4 4h16v16H4zM4 8h16M4 11h16M4 13.5h16", "渐变", "Linear", Linear),
+    shape(
+      "M12 5C7 5 3 8 3 12s4 7 9 7 9-3 9-7-4-7-9-7M12 9.5c-2.3 0-4 1-4 2.5s1.7 2.5 4 2.5 4-1 4-2.5-1.7-2.5-4-2.5",
+      "径向",
+      "Radial",
+      Radial,
+    ),
+    symbol(
+      "m20 4-9.5 9.5M10 13a3.6 3.6 0 0 0-4 3.5c0 2-1.5 2.5-3 2.5 1.2 1.5 3 2 4.7 2A4.2 4.2 0 0 0 12 17c0-2-.8-3.3-2-4Z",
+      "画笔",
+      "Brush",
+      "",
+      () => {
+        mask_view.adding = Nothing
+        mask_view.erase = false
+        add_local(Brush([]), false)
+      },
+    ),
   ])
   let help = create("p", "help")
   let list = create("div", "locals")

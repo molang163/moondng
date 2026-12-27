@@ -362,10 +362,22 @@ fn crop_panel() -> Array[Js] {
     section("shape", "比例", "Shape", [shape]),
     section("turn", "方向", "Direction", [
       angle,
-      row("buttons", [
-        button("左转", "Turn left", "", () => turn(-1)),
-        button("右转", "Turn right", "", () => turn(1)),
-        button("左右翻转", "Mirror", "", () => {
+      row("cards", [
+        symbol(
+          "M9 11h11v9H9zM4 10a8 8 0 0 1 8-6M4 4.5V10h5.5",
+          "左转",
+          "Turn left",
+          "",
+          () => turn(-1),
+        ),
+        symbol(
+          "M4 11h11v9H4zM20 10a8 8 0 0 0-8-6M20 4.5V10h-5.5",
+          "右转",
+          "Turn right",
+          "",
+          () => turn(1),
+        ),
+        symbol("M12 3v18M9 7v10H3zM15 7v10h6z", "翻转", "Mirror", "", () => {
           write_geometry(edits().geometry.flip(), false)
         }),
       ]),
@@ -388,6 +400,7 @@ fn use_tool(tool : Tool) -> Unit {
     return
   }
   let plane = app.tool == Crop || tool == Crop
+  let before = view.fitting()
   app.tool = tool
   app.picking = false
   view.box.style("cursor", "")
@@ -396,6 +409,9 @@ fn use_tool(tool : Tool) -> Unit {
     view.base_area = None
     view.fit = true
     view.moved()
+  } else if view.fit && view.fitting() != before {
+    // Handles need more space around the photograph than sliders do.
+    view.arrange()
   }
   refresh()
   view.redraw()

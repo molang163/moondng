@@ -315,47 +315,83 @@ fn color_only(box : Js) -> Js {
 }
 
 ///|
+let wand = "M5 21 15 11M13 9l2 2M18 3v4M16 5h4M9 3v3M7.5 4.5h3M20 13v3M18.5 14.5h3"
+
+///|
 fn adjust_panel() -> Array[Js] {
-  let pick = toggle("吸管取灰", "Pick gray", () => app.picking, on => {
-    app.picking = on
+  let pick = symbol(
+    "m13 6 5 5M12 7 4.5 14.5 3 21l6.5-1.5L17 12M14 7l3-3a2 2 0 0 1 3 0 2 2 0 0 1 0 3l-3 3",
+    "吸管取灰",
+    "Pick gray",
+    "icon",
+    () => {
+      app.picking = !app.picking
+      refresh()
+    },
+  )
+  let black = toggle("黑白", "B&W", () => edits().monochrome, on => {
+    change({ ..edits(), monochrome: on, })
   })
-  let shot = button("恢复拍摄值", "Reset to as shot", "", () => {
-    change({ ..edits(), temperature: None, tint: 0.0, })
-  })
-  let auto = button("自动", "Auto", "", suggest)
+  black.mark("mini", true)
   let balance = section(
     "white",
     "白平衡",
     "White balance",
-    [..sliders(white_controls()), row("buttons", [pick, shot])],
+    sliders(white_controls()),
+    actions=[pick],
+    clear=e => { ..e, temperature: None, tint: 0.0, },
   )
-  app.sync.push(() => balance.show(white_available()))
+  app.sync.push(() => {
+    balance.show(white_available())
+    pick.mark("on", app.picking)
+    pick.attr("aria-pressed", app.picking.to_string())
+  })
   [
     section(
       "light",
       "影调",
       "Light",
-      [..sliders(light_controls()), row("buttons", [auto])],
+      sliders(light_controls()),
+      actions=[symbol(wand, "自动", "Auto", "mini", suggest)],
+      clear=e => {
+        ..e,
+        exposure: 0.0,
+        brightness: 0.0,
+        contrast: 0.0,
+        highlights: 0.0,
+        shadows: 0.0,
+        whites: 0.0,
+        blacks: 0.0,
+      },
     ),
     balance,
     section(
       "presence",
       "质感",
       "Presence",
-      [
-        ..sliders(presence_controls()),
-        color_only(
-          row("buttons", [
-            toggle("黑白", "Black & white", () => edits().monochrome, on => {
-              change({ ..edits(), monochrome: on, })
-            }),
-          ]),
-        ),
-      ],
+      sliders(presence_controls()),
+      actions=[color_only(black)],
+      clear=e => {
+        ..e,
+        clarity: 0.0,
+        dehaze: 0.0,
+        vibrance: 0.0,
+        saturation: 0.0,
+        monochrome: false,
+      },
     ),
-    section("curve", "曲线", "Curve", [curve_editor()], open=false),
+    section("curve", "曲线", "Curve", [curve_editor()], open=false, clear=e => {
+      ..e,
+      curve: [],
+      red_curve: [],
+      green_curve: [],
+      blue_curve: [],
+    }),
     color_only(
-      section("mixer", "颜色", "Color mixer", [mixer_panel()], open=false),
+      section("mixer", "颜色", "Color mixer", [mixer_panel()], open=false, clear=e => {
+        ..e,
+        mixer: starting().mixer,
+      }),
     ),
     color_only(
       section(
@@ -364,28 +400,46 @@ fn adjust_panel() -> Array[Js] {
         "Color grading",
         [grading_panel()],
         open=false,
+        clear=e => {
+          let plain = starting()
+          {
+            ..e,
+            shadow_tint: plain.shadow_tint,
+            midtone_tint: plain.midtone_tint,
+            highlight_tint: plain.highlight_tint,
+          }
+        },
       ),
     ),
     section(
       "detail",
       "细节",
       "Detail",
-      [
-        ..sliders(detail_controls()),
-        row("buttons", [
-          button("增强细节", "Enhance detail", "", () => {
-            change(
-              for_photo({
-                ..edits(),
-                sharpen: 40.0,
-                sharpen_masking: 20.0,
-                color_noise: 50.0,
-              }),
-            )
-          }),
-        ]),
-      ],
+      sliders(detail_controls()),
       open=false,
+      actions=[
+        symbol(wand, "增强", "Enhance", "mini", () => {
+          change(
+            for_photo({
+              ..edits(),
+              sharpen: 40.0,
+              sharpen_masking: 20.0,
+              color_noise: 50.0,
+            }),
+          )
+        }),
+      ],
+      clear=e => {
+        let plain = starting()
+        {
+          ..e,
+          sharpen: plain.sharpen,
+          sharpen_radius: plain.sharpen_radius,
+          sharpen_masking: plain.sharpen_masking,
+          noise: plain.noise,
+          color_noise: plain.color_noise,
+        }
+      },
     ),
     section(
       "effects",
@@ -393,6 +447,7 @@ fn adjust_panel() -> Array[Js] {
       "Effects",
       sliders(effect_controls()),
       open=false,
+      clear=e => { ..e, vignette: 0.0, grain: 0.0, },
     ),
   ]
 }
@@ -434,21 +489,28 @@ fn draw_histogram(target : Js) -> Unit {
   let top = inner[inner.length() * 97 / 100] * 1.25 + 1.0
   let width = target.num("width")
   let height = target.num("height")
-  target.wipe()
-  target.blend("lighter")
-  for c, color in ["#7d3431", "#2d6a3a", "#33508f"] {
+  fn hill(level : (Int32) -> Double) -> String {
     let path = StringBuilder()
     path.write_string("M0 \{height}")
     for i in 0..<256 {
-      let v = (counts[c * 256 + i] / top).min(1.0)
+      let v = (level(i) / top).min(1.0)
       let x = to_fixed(i.to_double() / 255.0 * width, 1)
       let y = to_fixed(height - v * (height - 2.0), 1)
       path.write_string("L\{x} \{y}")
     }
     path.write_string("L\{width} \{height}Z")
-    target.path(path.to_string(), color, "", 0.0)
+    path.to_string()
+  }
+
+  target.wipe()
+  target.blend("lighter")
+  for c, color in ["#74332f", "#2a6439", "#2f4a86"] {
+    target.path(hill(i => counts[c * 256 + i]), color, "", 0.0)
   }
   target.blend("source-over")
+  // The part that all three share says nothing about color.
+  let shared = i => counts[i].min(counts[256 + i]).min(counts[512 + i])
+  target.path(hill(shared), "#8d8d8d", "", 0.0)
 }
 
 ///|

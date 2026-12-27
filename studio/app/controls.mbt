@@ -100,9 +100,9 @@ let first_click : Ref[(@edit.Edits, Array[@edit.Edits], Array[@edit.Edits])?] = 
 )
 
 ///|
-/// Label, number and track of one control. Drag anywhere on the track, hold
+/// Label, track and number of one control. Drag anywhere on the track, hold
 /// Shift for small steps, double-click to reset, type a number, or use the
-/// arrow keys.
+/// arrow keys. A short line marks the untouched value of a two-way control.
 fn slider(control : Control) -> Js {
   let row = create("div", "slider")
   let label = create("span", "name")
@@ -138,11 +138,10 @@ fn slider(control : Control) -> Js {
     }
     shown.val = Some((value, zero))
     let place = control.place(value) * 100.0
-    let from = if control.low >= 0.0 {
-      0.0
-    } else {
-      control.place(zero) * 100.0
-    }
+    let start = control.place(zero) * 100.0
+    let from = if control.low >= 0.0 { 0.0 } else { start }
+    track.style("--zero", "\{start}%")
+    track.mark("two", start > 1.0 && start < 99.0)
     knob.style("left", "\{place}%")
     fill.style("left", "\{place.min(from)}%")
     fill.style("width", "\{(place - from).abs()}%")
@@ -224,7 +223,11 @@ fn slider(control : Control) -> Js {
     let step = (e.num("clientX") - last.val) / track.box_width()
     last.val = e.num("clientX")
     place.val += if e.flag("shiftKey") { step * 0.2 } else { step }
-    write(control.value_at(place.val), true)
+    // A finger hides the line it should return to, so stop there.
+    let zero = (control.zero)()
+    let near = (place.val - control.place(zero)).abs() * track.box_width()
+    let caught = near < 4.0 && e.str("pointerType") == "touch"
+    write(if caught { zero } else { control.value_at(place.val) }, true)
   })
   fn release(e : Js) {
     if dragging.val == Some(e.num("pointerId").to_int()) {
@@ -314,8 +317,48 @@ fn button(zh : String, en : String, css : String, act : () -> Unit) -> Js {
 }
 
 ///|
+/// A button with a symbol before its text. Narrow places hide the text.
+fn symbol(
+  paths : String,
+  zh : String,
+  en : String,
+  css : String,
+  act : () -> Unit,
+) -> Js {
+  let b = create("button", css)
+  b.attr("type", "button")
+  b.add(icon(paths))
+  b.add(caption(zh, en, ""))
+  b.on("click", _ => act())
+  let sync = () => b.attr("title", say(zh, en))
+  app.sync.push(sync)
+  sync()
+  b
+}
+
+///|
+/// Lines on a grid of 24 units.
+fn icon(paths : String) -> Js {
+  let svg = create_svg("svg")
+  svg.attr("viewBox", "0 0 24 24")
+  svg.attr("aria-hidden", "true")
+  let path = create_svg("path")
+  path.attr("d", paths)
+  svg.add(path)
+  svg
+}
+
+///|
 fn caption(zh : String, en : String, css : String) -> Js {
-  let e = create("span", css)
+  let e = caption_of("span", zh, en)
+  e.attr("class", css)
+  e
+}
+
+///|
+/// An element with text in both languages.
+fn caption_of(tag : String, zh : String, en : String) -> Js {
+  let e = create(tag, "")
   let sync = () => e.say(say(zh, en))
   app.sync.push(sync)
   sync()
@@ -323,13 +366,17 @@ fn caption(zh : String, en : String, css : String) -> Js {
 }
 
 ///|
-/// A foldable group of controls. The state of each group is kept.
+/// A foldable group of controls. The state of each group is kept. `clear`
+/// returns the edits without this group: a dot in the title tells that the
+/// group is in use, even while it is folded, and a button resets it.
 fn section(
   id : String,
   zh : String,
   en : String,
   parts : Array[Js],
   open~ : Bool = true,
+  actions~ : Array[Js] = [],
+  clear? : (@edit.Edits) -> @edit.Edits,
 ) -> Js {
   let box = create("section", "group")
   box.attr("id", "section-\{id}")
@@ -340,7 +387,30 @@ fn section(
   for part in parts {
     body.add(part)
   }
-  box.add(head)
+  let top = create("div", "top")
+  let side = create("div", "actions")
+  top.add(head)
+  top.add(side)
+  if clear is Some(clear) {
+    let back = symbol(
+      "M4 5v6h6M4 11a8 8 0 1 1 1.6 6",
+      "还原\{zh}",
+      "Reset \{en.to_lower()}",
+      "icon back",
+      () => change(clear(edits())),
+    )
+    side.add(back)
+    app.sync.push(() => {
+      let now = edits()
+      let used = clear(now) != now
+      box.mark("used", used)
+      back.show(used)
+    })
+  }
+  for action in actions {
+    side.add(action)
+  }
+  box.add(top)
   box.add(body)
   let state = Ref(
     match stored("moondng-open:\{id}") {

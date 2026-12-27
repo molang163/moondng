@@ -3,11 +3,19 @@
 ///|
 /// Looks to start from. Each one only names what it changes.
 let presets : Array[(String, String, String)] = [
+  ("原图", "Original", "{}"),
   (
     "通透",
     "Clear",
     (
       #|{"contrast":14,"highlights":-35,"shadows":22,"whites":14,"blacks":-8,"clarity":14,"dehaze":10,"vibrance":18}
+    ),
+  ),
+  (
+    "鲜艳",
+    "Vivid",
+    (
+      #|{"contrast":10,"highlights":-22,"shadows":14,"blacks":-6,"clarity":8,"vibrance":42,"saturation":10}
     ),
   ),
   (
@@ -33,7 +41,7 @@ let presets : Array[(String, String, String)] = [
   ),
   (
     "冷夜",
-    "Blue night",
+    "Night",
     (
       #|{"contrast":12,"highlights":-20,"blacks":-6,"shadow_tint":{"hue":250,"strength":34},"midtone_tint":{"hue":245,"strength":12},"highlight_tint":{"hue":70,"strength":14},"saturation":-10,"vignette":-18}
     ),
@@ -47,14 +55,14 @@ let presets : Array[(String, String, String)] = [
   ),
   (
     "黑白",
-    "Black & white",
+    "B&W",
     (
       #|{"monochrome":true,"contrast":12,"highlights":-18,"shadows":10,"clarity":12}
     ),
   ),
   (
     "黑白·浓",
-    "Dramatic B&W",
+    "Noir",
     (
       #|{"monochrome":true,"contrast":38,"highlights":-34,"shadows":-8,"whites":18,"blacks":-22,"clarity":34,"dehaze":12,"vignette":-24,"grain":18}
     ),
@@ -81,14 +89,38 @@ fn with_preset(now : @edit.Edits, text : String) -> @edit.Edits {
 }
 
 ///|
-/// Resting the pointer on a look shows it on the photograph.
+/// A look and its small picture on the shelf.
+priv struct Look {
+  text : String
+  picture : Js
+}
+
+///|
+let looks : Array[Look] = []
+
+///|
+/// The photograph and the edits that the small pictures show.
+let looks_of : Ref[String] = Ref("")
+
+///|
+let looks_timer : Ref[Int32] = Ref(0)
+
+///|
+/// Every look on the current photograph, so they can be compared at a
+/// glance. Resting the pointer on one also shows it in full size.
 fn preset_shelf() -> Js {
   let box = create("div", "presets")
   for preset in presets {
     let (zh, en, text) = preset
-    let b = button(zh, en, "", () => {
+    let picture = canvas(1, 1)
+    let b = create("button", "")
+    b.attr("type", "button")
+    b.add(picture)
+    b.add(caption(zh, en, ""))
+    b.on("click", _ => {
       app.trying = None
       change(with_preset(edits(), text))
+      b.reveal()
     })
     b.on("pointerenter", e => {
       if e.str("pointerType") == "mouse" && view.ready {
@@ -103,22 +135,114 @@ fn preset_shelf() -> Js {
       }
     })
     app.sync.push(() => {
-      let now = edits()
-      b.mark(
-        "on",
-        app.current is Some(_) &&
-        now != starting() &&
-        with_preset(now, text) == now,
-      )
+      let on = view.ready && with_preset(edits(), text) == edits()
+      b.mark("on", on)
+      b.attr("aria-pressed", on.to_string())
     })
-    // Color grading is the defining feature of these looks.
+    looks.push({ text, picture, })
+    // These are about color, or do nothing without it.
     box.add(
-      if en == "Golden" || en == "Blue night" || en == "Film" {
+      if en is ("Vivid" | "Golden" | "Night" | "Film" | "B&W") {
         color_only(b)
       } else {
         b
       },
     )
   }
+  let shown = Ref(0)
+  app.sync.push(() => {
+    if shown.val != view.session {
+      shown.val = view.session
+      looks_of.val = ""
+      for look in looks {
+        look.picture.wipe()
+      }
+    }
+  })
+  view.drawn.push(() => {
+    cancel(looks_timer.val)
+    looks_timer.val = after(120.0, draw_looks)
+  })
   box
+}
+
+///|
+/// Render the small pictures one after another on every hand, and stop as
+/// soon as the hands are needed for the photograph itself.
+fn draw_looks() -> Unit {
+  fn quiet() -> Bool {
+    view.ready &&
+    app.tool == Look &&
+    app.grabbed is None &&
+    app.trying is None &&
+    !app.comparing &&
+    !exporter.running
+  }
+
+  guard quiet() else { return }
+  let k = pixel_ratio()
+  let across = looks[0].picture.box_width() * k
+  let down = looks[0].picture.box_height() * k
+  guard across >= 8.0 && down >= 8.0 else { return }
+  // Sharpness and grain cannot be seen at this size.
+  fn small(text : String) -> String {
+    let e = with_preset(edits(), text)
+    { ..e, sharpen: 0.0, noise: 0.0, color_noise: 0.0, grain: 0.0, }
+    .to_json()
+    .stringify()
+  }
+
+  let session = view.session
+  let now = "\{session} \{across} \{small("{}")}"
+  if now == looks_of.val {
+    return
+  }
+  looks_of.val = now
+  let (width, height) = photo_size()
+  let (w, h) = edits().geometry.output_size(width, height)
+  let w = w.to_double()
+  let h = h.to_double()
+  let scale = (across / w).max(down / h).min(1.0)
+  let columns = across.min(w * scale).to_int().max(1)
+  let rows = down.min(h * scale).to_int().max(1)
+  let x = (w - columns.to_double() / scale) / 2.0
+  // The subject of an upright photograph is rarely below its middle.
+  let y = (h - rows.to_double() / scale) * 0.4
+  let list = looks.map(look => small(look.text))
+  let mut next = 0
+  fn work(hand : Js) {
+    guard next < list.length() && looks_of.val == now else { return }
+    if !quiet() {
+      looks_of.val = ""
+      return
+    }
+    let i = next
+    next += 1
+    pool.ask(
+      hand,
+      "render",
+      {
+        "request": request(
+          list[i],
+          x,
+          y,
+          columns,
+          rows,
+          scale,
+          ",\"slot\":0,\"cache\":2",
+        ),
+        "histogram": false,
+      },
+      reply => {
+        if looks_of.val == now && reply.str("error").is_empty() {
+          looks[i].picture.resize(columns, rows)
+          looks[i].picture.put(reply.get("buffer"), 0, 0, columns)
+        }
+        work(hand)
+      },
+    )
+  }
+  for hand in pool.hands {
+    work(hand)
+  }
 }

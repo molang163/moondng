@@ -35,6 +35,12 @@ fn export_frames(current : Frame) -> Array[Frame] {
 }
 
 ///|
+/// One line of the export dialog.
+fn export_line(zh : String, en : String, control : Js) -> Js {
+  row("line", [caption(zh, en, "name"), control])
+}
+
+///|
 fn start_export() -> Unit {
   let box = by_id("saver")
   label("export", "导出", "Export")
@@ -42,19 +48,24 @@ fn start_export() -> Unit {
   by_id("export").on("click", _ => open_export())
   let parts = by_id("saver-body")
   parts.add(caption("导出照片", "Export photos", "title"))
-  let format = choice(
-    [
-      ("JPEG", "JPEG"),
-      ("PNG", "PNG"),
-      ("PPM", "PPM"),
-      ("RAW 原值", "RAW data"),
-    ],
-    () => exporter.format,
-    i => exporter.format = i,
+  let format = export_line(
+    "格式",
+    "Format",
+    choice(
+      [
+        ("JPEG", "JPEG"),
+        ("PNG", "PNG"),
+        ("PPM", "PPM"),
+        ("RAW 原值", "RAW data"),
+      ],
+      () => exporter.format,
+      i => exporter.format = i,
+    ),
   )
   let sizes = [0, 4096, 2560, 1600]
-  let size = row("sizes", [
-    caption("长边", "Long edge", "name"),
+  let size = export_line(
+    "长边",
+    "Long edge",
     choice(
       [
         ("原尺寸", "Full size"),
@@ -65,7 +76,7 @@ fn start_export() -> Unit {
       () => sizes.search(exporter.edge).unwrap_or(0),
       i => exporter.edge = sizes[i],
     ),
-  ])
+  )
   let quality = slider(
     brush_amount(
       "质量",
@@ -76,15 +87,23 @@ fn start_export() -> Unit {
       high=100.0,
     ),
   )
-  let depth = choice(
-    [("8 位", "8-bit"), ("16 位", "16-bit")],
-    () => if exporter.bits == 8 { 0 } else { 1 },
-    i => exporter.bits = if i == 0 { 8 } else { 16 },
+  let depth = export_line(
+    "位深",
+    "Bit depth",
+    choice(
+      [("8 位", "8-bit"), ("16 位", "16-bit")],
+      () => if exporter.bits == 8 { 0 } else { 1 },
+      i => exporter.bits = if i == 0 { 8 } else { 16 },
+    ),
   )
-  let scope = choice(
-    [("这一张", "This photo"), ("改过的", "Edited"), ("全部", "All")],
-    () => exporter.scope,
-    i => exporter.scope = i,
+  let scope = export_line(
+    "范围",
+    "Photos",
+    choice(
+      [("这一张", "This one"), ("改过的", "Edited"), ("全部", "All")],
+      () => exporter.scope,
+      i => exporter.scope = i,
+    ),
   )
   let settings = row("settings", [format, size, quality, depth, scope])
   parts.add(settings)

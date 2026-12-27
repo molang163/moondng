@@ -58,7 +58,7 @@ fn add_files(files : Js) -> Unit {
   if first is Some(frame) {
     cancel_sample()
     // A drop can land on a modal that still refers to the previous photo.
-    for id in ["inspector", "layer", "guide", "saver"] {
+    for id in ["inspector", "layer", "guide", "howto", "saver"] {
       let dialog = by_id(id)
       if dialog.flag("open") {
         dialog.call("close")

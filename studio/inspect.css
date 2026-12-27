@@ -17,7 +17,9 @@
 #raw-handle::before {content:"";position:absolute;inset:0 16px;background:white;box-shadow:0 0 3px #0006}
 #raw-handle b {position:relative;display:grid;place-items:center;width:32px;height:32px;border:1px solid #0002;border-radius:50%;background:white;color:#30363b;font:700 19px system-ui;box-shadow:0 1px 6px #0005}
 
-#inspect { width: 100%; margin: 4px 0 12px; color: var(--lamp) }
+#raw-spot { position: absolute; width: 16px; height: 16px; margin: -8px; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0006; pointer-events: none }
+#raw-loupe { position: absolute; z-index: 3; left: 10px; bottom: 10px; width: 208px; border: 1px solid #ffffff3d; border-radius: 7px; background: #111; box-shadow: 0 4px 18px #0009; pointer-events: none }
+#raw-loupe.right { left: auto; right: 10px }
 #inspector {
   width: 100%; height: 100%; max-width: 100%; max-height: 100%;
   border: 0; border-radius: 0; color: var(--text); background: var(--canvas);
@@ -35,7 +37,7 @@
 .raw-action { display: flex; align-items: center; justify-content: center; flex: none; gap: 7px; padding-inline: 12px }
 .raw-action svg { width: 17px; height: 17px }
 #inspector button { white-space: nowrap; min-height: 32px }
-#inspector button[aria-pressed=true] { color: var(--lamp); background: #ff9b3d16 }
+#inspector button[aria-pressed=true] { color: var(--lamp); background: #ff9b3d1c }
 #inspector select {
   appearance: none; border: none; padding: 4px 28px 4px 10px;
   background: linear-gradient(45deg, transparent 50%, var(--quiet) 51%) right 14px center / 5px 5px no-repeat,
@@ -43,7 +45,9 @@
   border-radius: 5px; min-width: 0; min-height: 32px; text-overflow: ellipsis; cursor: pointer;
 }
 #inspector select:hover:enabled { background-color: #333 }
-#inspector select:disabled, #raw-tools label:has(input:disabled) { opacity: .5; cursor: default }
+#inspector select:disabled { opacity: .5; cursor: default }
+/* Show the settings that matter for this step. */
+#raw-tools label:has([disabled]) { display: none }
 .raw-view { grid-area: view; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; position: relative; padding-top: 8px }
 #raw-viewport { grid-row: 2 }
 #raw-process { text-align: center; padding: 4px 12px 12px; min-width: 0 }
@@ -54,10 +58,10 @@
 #raw-stage button:enabled:hover:not(.on) { background: var(--raised); color: var(--text) }
 #raw-step { color: var(--quiet); font-size: 13px; line-height: 1.5; text-wrap: balance }
 .raw-readout { grid-row: 3; padding: 5px 12px; color: var(--quiet); font: 12px/1.4 ui-monospace, monospace; gap: 4px }
-.raw-readout button { min-width: 34px; color: var(--text); background: none }
-.raw-readout button:hover:enabled { background: var(--raised) }
+.raw-readout .zoom { font: 13px/1.4 var(--font); color: var(--text) }
+.raw-readout :is(#raw-out, #raw-in) { min-width: 32px; padding-inline: 4px }
+.raw-readout #raw-scale { min-width: 46px }
 #raw-size { margin-right: 12px }
-#raw-scale { width: 48px; text-align: right }
 #raw-point { flex: 1; color: var(--text); overflow-wrap: anywhere; max-height: 3em; overflow-y: auto; user-select: text; -webkit-user-select: text }
 #raw-status { position: absolute; grid-row: 2; top: 10px; align-self: start; justify-self: center; z-index: 4; max-width: 92%; padding: 6px 12px; background: #191919eb; color: var(--text); border-radius: 6px; pointer-events: none; overflow-wrap: anywhere }
 #raw-status.error { color: #ffb48e }
@@ -91,10 +95,14 @@
   #raw-stage button { font-size: 12px; padding-inline: 2px }
   #raw-stage button::before { margin-right: 4px }
   #raw-step { font-size: 12px }
-  .raw-readout { padding: 3px 6px; font-size: 11px }
-  #raw-scale { width: 39px }
+  .raw-readout { padding: 3px 6px 3px 10px; font-size: 11px }
+  #raw-loupe { width: min(143px, 35vw); left: 8px; bottom: 8px }
+  #raw-loupe.right { right: 8px }
   #raw-divider span { font-size: 0; top: 6px; padding: 4px 6px }
   #raw-divider span::before { content: attr(data-short); font-size: 11px }
+}
+@media (max-width: 720px) {
+  .raw-readout :is(#raw-out, #raw-in) { display: none }
 }
 @media (max-width: 720px) and (orientation: portrait) {
   #inspector { grid-template: "top" 50px "view" minmax(0, 1.7fr) "tools" minmax(132px, 1fr) / minmax(0, 1fr) }
@@ -104,8 +112,10 @@
   #raw-duration { grid-area: time }
 }
 @media (max-width: 400px), (orientation: landscape) and (max-width: 640px) {
+  :lang(en) #raw-title, :lang(en) #raw-stage button::before { display: none }
+}
+@media (max-width: 340px) {
   #raw-stage button::before { display: none }
-  :lang(en) #raw-title { display: none }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   #inspector { grid-template-columns: minmax(0, 1fr) min(42vw, 290px); grid-template-rows: 48px minmax(0, 1fr) }

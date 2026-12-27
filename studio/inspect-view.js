@@ -12,21 +12,22 @@ function inspectionCanvas(probe) {
     ctx.clearRect(0, 0, width, height);
     // A square-root axis keeps midtones visible with large spikes at the ends.
     const peak = Math.max(1, ...counts);
-    ctx.globalCompositeOperation = "screen";
-    for (const [c, color] of ["#ff5b61", "#4fc493", "#608dff"].entries()) {
+    const hill = (level, color) => {
       ctx.beginPath();
       ctx.moveTo(0, height);
       for (let x = 0; x < 256; x++) {
-        const value = Math.sqrt(counts[c * 256 + x] / peak);
-        ctx.lineTo(x * width / 255, height - value * (height - 2));
+        ctx.lineTo(x * width / 255, height - Math.sqrt(level(x) / peak) * (height - 2));
       }
       ctx.lineTo(width, height);
-      ctx.fillStyle = color + "96";
+      ctx.fillStyle = color;
       ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.7;
-      ctx.stroke();
+    };
+    ctx.globalCompositeOperation = "lighter";
+    for (const [c, color] of ["#74332f", "#2a6439", "#2f4a86"].entries()) {
+      hill(x => counts[c * 256 + x], color);
     }
+    ctx.globalCompositeOperation = "source-over";
+    hill(x => Math.min(counts[x], counts[256 + x], counts[512 + x]), "#8d8d8d");
     const ratio = n => n > 0 && n / pixels < .001 ? "<0.1%" : (100 * n / pixels).toFixed(1) + "%";
     el("shadows").textContent = say("纯黑 ", "Black ") + ratio(shadows);
     el("lights").textContent = say("纯白 ", "White ") + ratio(lights);
@@ -75,11 +76,13 @@ function inspectionCanvas(probe) {
 
   const viewport = el("viewport"), surface = el("surface"), photo = el("photo");
   const reference = el("reference"), divider = el("divider");
-  const handle = el("handle");
+  const handle = el("handle"), spot = el("spot"), loupe = el("loupe");
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption, pinned;
   const pointers = new Map();
-  let pinch, currentGeometry, frozenGeometry;
+  let pinch, currentGeometry, frozenGeometry, picked;
+  // Like the editor, count one photo pixel per device pixel as 100%.
+  const unit = () => 1 / (window.devicePixelRatio || 1);
   const fitScale = () => Math.min(1, viewport.clientWidth / photo.width, viewport.clientHeight / photo.height);
   const canPan = () => photo.width * scale > viewport.clientWidth || photo.height * scale > viewport.clientHeight;
 
@@ -108,9 +111,10 @@ function inspectionCanvas(probe) {
     surface.style.height = h + "px";
     surface.style.transform = "translate(" + x + "px," + y + "px)";
     surface.classList.toggle("pan", canPan());
-    surface.classList.toggle("detail", scale > 1);
-    el("scale").textContent = Math.round(scale * 100) + "%";
-    el("zoom").textContent = !fit && scale === 1 ? say("适应窗口", "Fit") : "100%";
+    surface.classList.toggle("detail", scale > unit());
+    el("scale").textContent = Math.round(scale / unit() * 100) + "%";
+    mark("fit", fit);
+    mark("full", !fit && scale === unit());
     el("in").disabled = scale >= 8;
     el("out").disabled = scale <= fitScale();
     divide(split);
@@ -127,17 +131,22 @@ function inspectionCanvas(probe) {
   }
 
   function mark(id, active) {
-    surface.classList.toggle(id, active);
+    el(id).classList.toggle("on", active);
     el(id).setAttribute("aria-pressed", String(active));
   }
 
+  function warn(id, active) {
+    surface.classList.toggle(id, active);
+    mark(id, active);
+  }
+
   function warnings(active = !surface.matches(".shadows, .lights")) {
-    mark("shadows", active);
-    mark("lights", active);
+    warn("shadows", active);
+    warn("lights", active);
   }
 
   for (const id of ["shadows", "lights"]) {
-    el(id).onclick = () => mark(id, !surface.classList.contains(id));
+    el(id).onclick = () => warn(id, !surface.classList.contains(id));
   }
 
   // On a narrow portrait, keep the changed setting instead of covering the sky.
@@ -148,7 +157,7 @@ function inspectionCanvas(probe) {
 
   function compare(on) {
     if (on) {
-      frozenGeometry = currentGeometry;
+      frozenGeometry = {...currentGeometry, frozen: true};
       reference.width = photo.width;
       reference.height = photo.height;
       reference.getContext("2d", {alpha: false}).drawImage(photo, 0, 0);
@@ -176,13 +185,13 @@ function inspectionCanvas(probe) {
     pinch = null;
     surface.classList.remove("dragging");
     fit = true;
-    surface.hidden = true;
+    surface.hidden = spot.hidden = loupe.hidden = true;
+    picked = null;
     photo.width = photo.height = 0;
     el("size").textContent = "";
     el("scale").textContent = el("duration").textContent = "—";
-    el("point").textContent = say("指向照片查看原值", "Point at a pixel");
-    el("zoom").textContent = "100%";
-    for (const id of ["zoom", "out", "in", "compare"]) el(id).disabled = true;
+    el("point").textContent = "";
+    for (const id of ["fit", "full", "out", "in", "compare"]) el(id).disabled = true;
     const graph = el("histogram");
     graph.getContext("2d").clearRect(0, 0, graph.width, graph.height);
     for (const id of ["shadows", "lights"]) el(id).disabled = true;
@@ -196,6 +205,7 @@ function inspectionCanvas(probe) {
     if (data.alpha) data.alpha = new Uint8Array(data.alpha);
     if (photo.width !== data.width || photo.height !== data.height) {
       fit = true;
+      picked = null;
       compare(false);
     }
     paint(photo, data);
@@ -209,12 +219,16 @@ function inspectionCanvas(probe) {
       label("bLabel", "B", caption.filter(Boolean).join(" · "), caption[diff] || say("当前", "Current"));
     }
     el("lights").disabled = el("shadows").disabled = false;
-    el("zoom").disabled = false;
+    el("fit").disabled = el("full").disabled = false;
     surface.hidden = false;
     place();
+    // Stay at one place, so the steps can be compared there.
+    read(...picked ?? [photo.width >> 1, photo.height >> 1], currentGeometry);
   }
 
-  el("zoom").onclick = () => zoom(!fit && scale === 1 ? 0 : 1);
+  const toggle = (...at) => zoom(fit ? unit() : 0, ...at);
+  el("fit").onclick = () => zoom(0);
+  el("full").onclick = () => zoom(unit());
   el("out").onclick = () => zoom(scale / 1.5);
   el("in").onclick = () => zoom(scale * 1.5);
   el("compare").onclick = () => compare(divider.hidden);
@@ -226,21 +240,30 @@ function inspectionCanvas(probe) {
   };
   surface.ondblclick = e => {
     const rect = viewport.getBoundingClientRect();
-    zoom(!fit && scale === 1 ? 0 : 1, e.clientX - rect.left, e.clientY - rect.top);
+    toggle(e.clientX - rect.left, e.clientY - rect.top);
   };
+  function read(px, py, geometry) {
+    picked = [px, py];
+    spot.style.left = 100 * (px + .5) / photo.width + "%";
+    spot.style.top = 100 * (py + .5) / photo.height + "%";
+    spot.hidden = false;
+    probe(px, py, geometry);
+  }
   function pick(e) {
     const r = photo.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const px = Math.floor((e.clientX - r.left) * photo.width / r.width);
     const py = Math.floor((e.clientY - r.top) * photo.height / r.height);
     if (px < 0 || px >= photo.width || py < 0 || py >= photo.height) return;
-    if (frozenGeometry) {
-      const d = divider.getBoundingClientRect();
-      if (e.clientX < d.left + split * d.width) {
-        return probe(px, py, frozenGeometry);
-      }
+    // The magnifier moves out of the way.
+    const box = viewport.getBoundingClientRect(), {width, height} = loupe.getBoundingClientRect();
+    if (e.clientY > box.bottom - height - 40) {
+      if (e.clientX < box.left + width + 40) loupe.classList.add("right");
+      else if (e.clientX > box.right - width - 40) loupe.classList.remove("right");
     }
-    probe(px, py, currentGeometry);
+    const d = divider.getBoundingClientRect();
+    const old = frozenGeometry && e.clientX < d.left + split * d.width;
+    read(px, py, old ? frozenGeometry : currentGeometry);
   }
   function fingers() {
     const [a, b] = pointers.values(), box = viewport.getBoundingClientRect();
@@ -271,7 +294,7 @@ function inspectionCanvas(probe) {
       x = cx - pinch.px * scale;
       y = cy - pinch.py * scale;
     } else {
-      if (!canPan()) return;
+      if (!canPan()) return pick(e);
       x += e.clientX - last.clientX;
       y += e.clientY - last.clientY;
     }
@@ -296,5 +319,6 @@ function inspectionCanvas(probe) {
     }
   };
   new ResizeObserver(place).observe(viewport);
-  return {show, reset, warnings, fit: () => zoom(0), clearComparison: () => compare(false)};
+  const again = () => { if (picked) read(...picked, currentGeometry); };
+  return {show, reset, warnings, again, toggle: () => toggle(), fit: () => zoom(0), clearComparison: () => compare(false)};
 }

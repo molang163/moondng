@@ -201,10 +201,7 @@ fn curve_editor() -> Js {
     () => channel.val,
     i => channel.val = i,
   )
-  let reset = button("恢复直线", "Reset curve", "", () => {
-    change(with_curve(edits(), channel.val, []))
-  })
   app.sync.push(draw)
   view.drawn.push(draw)
-  row("", [color_only(tabs), paper, row("buttons", [reset])])
+  row("", [color_only(tabs), paper])
 }
