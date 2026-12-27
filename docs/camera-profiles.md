@@ -59,6 +59,16 @@ For `srgb` with `natural` or `clip`, an SDR profile with a look table or tone cu
 4. 若使用风格表，曝光后在 ProPhoto RGB 中查表，SDR 显示在查表前再次限幅。随后按下文处理负基准曝光，再使用启用的相机曲线。两条曲线都只映射最小与最大通道，中间通道保持相对位置。最后使用启用的局部颜色表。配置内的颜色表优先于 IFD0。同名蒙版取最大覆盖率，空名称用于背景，可按权重求和或依次合成。
 5. 最后调整亮度、饱和度。相机曲线、ICC 或已有输出色调的图像会跳过额外的自然曲线。浮点导出保留到达输出端的负值和超白值，无法找回传感器已截断的信号。HDR 配置按不同标签进行编码与还原，曲线终点之外按末端斜率延伸。网页仍显示 SDR。
 
+### White point and table limits · 白点和查表边界
+
+When both `AsShotNeutral` and `AsShotWhiteXY` are absent, moondng uses D55 (x = 0.3324, y = 0.3474), following the SDK. On the inverse color-matrix path, it limits each Bradford cone response ratio from D50 to the source white to 0.1–10. This keeps very warm whites usable even when the short-wave response crosses zero.
+
+拍摄白平衡的两个标签都缺失时，moondng 和 SDK 一样选用 D55（x = 0.3324，y = 0.3474）。反解颜色矩阵时，从 D50 到拍摄白点的三个 Bradford 锥体响应比各自限在 0.1–10。这样即使极暖白点的短波响应降到零以下，仍能计算色适应。
+
+The linear/sRGB encoding tags for hue/saturation and look tables apply only with multiple value planes. A single-plane HDR look table works on linear values and can preserve values above 1. RGB tables use trilinear interpolation. The [profile checks](../tools/audit_profiles.py) account for differences from Adobe SDK 1.7.1 in RGB interpolation, single-plane HDR looks, HDR curve extrapolation and automatic black rendering.
+
+色相饱和度表和风格表只有在明度层数大于 1 时才使用线性或 sRGB 编码标签。单层 HDR 风格表直接处理线性值，可以保留大于 1 的亮度。RGB 表采用三线性插值。[配置对照](../tools/audit_profiles.py)分别核对两端在 RGB 插值、单层 HDR 风格表、HDR 曲线外推和自动黑场上的不同处理。
+
 ### Negative camera exposure · 负基准曝光
 
 DNG 1.7.1 defines the meaning of `BaselineExposure` but leaves the display curve to the renderer. We [measured](verification.md#显影白点与基准曝光) the following behavior with Adobe `dng_validate` 1.7.1 (2835). For negative effective camera EV, including the selected profile offset, use `s = 2^EV` and the following SDR mapping on 0 ≤ x ≤ 1.
