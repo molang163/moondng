@@ -1,9 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 · Offline photo editor and reusable RAW tiles
+
+[Open the darkroom](README.md#offline-darkroom) · [Try a scene tile](examples/scene/main.mbt) · [实测与复现](docs/verification.md)
+
+### Offline editing
+
+- Replace the browser demo with a [local editor](docs/studio.md). Open several DNGs, set white balance from a gray patch, crop, reduce noise and apply brushed or graduated adjustments. Compare edits at actual pixel size or inspect the sensor, demosaicing and color stages separately.
+- Export one photo or a selection as JPEG, 8/16-bit PNG or PPM. JPEG keeps selected capture settings and omits GPS and body serial numbers. RAW export keeps the uncropped sensor raster.
+- Build the editor with `python3 studio/build.py _build/moondng.html`. The default file embeds a Sigma fp DNG. Use `--no-samples` for the smallest download or `--gallery` for [five CC0 photographs](studio/photos/gallery.tsv). The previous `web/` entry point has been retired.
+
+### MoonBit library and CLI
 
 - Building from source now requires `moonc` 1.0.0-rc3 or newer. Check with `moon version --all` and upgrade with `moon upgrade`.
-- Read [oriented scene tiles](examples/scene/main.mbt), bin measured Bayer sites for previews and reuse the same camera data for profile, white balance and exposure edits. Full development and the editor share the two row color passes. The editor retains float32 RGB and full development keeps double precision through quantization.
+- Read oriented, cropped windows with `RawImage::scene`, reuse float RGB buffers at full size and apply white balance, profiles and exposure with `SceneColor`. Full development keeps double precision through quantization. The new [edit package](edit/pkg.generated.mbti) supports reusable adjustments, masks and strip rendering.
+- Decode strips or tiles independently. Pass the complete file to `decode_header`, fetch the ranges returned by `blocks()` and call `decode_block` for each one. One receiver can accept blocks in any order with `put_block`. Samples become available after the last block.
+- **CLI change** — `check` now verifies stored main-image digests as well as compatibility. It returns 1 on a mismatch or compatibility issue. A missing digest alone still passes. Use `verify` to require a digest or check the embedded original. Library callers can use `check_dng` or `check_dng_at`.
+- Write CLI output to a temporary file beside the destination. Move it into place after a successful write and refuse to overwrite an existing file. Report failed reads, short writes and standard output errors.
+
+### Decoding and rendering
+
+- Raise the image limit to 256 million pixels and cap RAW data at 512 million channel samples. Check compressed strip lengths before allocating the full raster. [A 103 MP GFX 100 test](docs/verification.md#富士-gfx-100) compares the DNG with the source RAF, LibRaw and the Adobe DNG SDK. Available memory and codec limits can be lower.
+- Decode paired 12-bit CFA rows in [three Blackmagic DNGs](docs/verification.md#blackmagic-12-位有损-jpeg) and flag their nonstandard lossy JPEG encoding. Validate Deflate trailers and ignore unused floating-point padding outside the image.
+- Bundle the [MoonBit JPEG XL decoder](internal/jxl/README.md) derived from suica/jxl 0.1.1. Correct Modular palette deltas, layered color reconstruction and near-black VarDCT rounding. Render XYB previews with an input ICC profile as decoded linear gray or linear sRGB. Read JPEG XL blocks in storage order for all eight codestream orientations, then apply the TIFF orientation once to the assembled image. See [supported streams](docs/jpeg-xl-limits.md) and [licenses](NOTICE).
+- **Rendering changes** — Use D55 when both as-shot white tags are absent. Bound extreme chromatic adaptation, skip incomplete optional color tables with a diagnostic and apply opcode offsets and gain planes in the correct units and channels. [Color and correction checks](docs/verification.md#颜色与校正指令交叉验证)
+- Reuse Bayer scanlines, lens warp rows and repeated 8-bit LinearRaw colors. Keep the same preview averaging for shadow and dehaze analysis during full-size export. [Measurement methods](docs/benchmarks.md)
 
 ## 0.4.0 · Camera profiles, corrections and more sensor formats
 

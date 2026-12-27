@@ -2,13 +2,13 @@
 
 Develop DNG photos from cameras and phones, read capture settings and export sensor samples in pure MoonBit.
 
-[简体中文](README.zh-CN.md) · <!-- ONLINE -->[Download the offline darkroom 0.4.0 with a Canon DNG](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Mooncakes 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) · [User guide](docs/guide.md)
+[简体中文](README.zh-CN.md) · <!-- ONLINE -->[Download the offline darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [User guide](docs/guide.md)
 
 Building from source requires [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Check with `moon version --all` and run `moon upgrade` if your compiler is older. The offline download needs only a browser with Wasm-GC.
 
-![The source build of the darkroom on a desktop and a phone showing sensor readings](docs/darkroom-en.jpg)
+![The darkroom on a desktop and a phone showing sensor readings](docs/darkroom-en.jpg)
 
-The screenshot shows the source build with the Clear preset on [LG H815 sample #1043](tools/samples.tsv), CC0. The phone magnifier shows the filter color at each sensor site. [Compare three demosaicing methods at the same exposure](docs/verification.md#去马赛克).
+The screenshot shows the Clear preset on [LG H815 sample #1043](tools/samples.tsv), CC0. The phone magnifier shows the filter color at each sensor site. [Compare three demosaicing methods at the same exposure](docs/verification.md#去马赛克).
 
 ## Try a real DNG
 
@@ -30,14 +30,14 @@ Open `_build/fp.png` to see a bicycle and color chart under red light. The bundl
 
 ## Library example
 
-In an existing project, run `moon add molang163/moondng@0.4.0`. To try the bundled photo, start in the repository root and create a project beside it. The Mooncakes package omits the DNG.
+In an existing project, run `moon add molang163/moondng`. To try the bundled photo, start in the repository root and create a project beside it. The Mooncakes package omits the DNG.
 
 ```sh
 cd ..
 moon new rawdemo
 cd rawdemo
 moon update
-moon add molang163/moondng@0.4.0
+moon add molang163/moondng
 ```
 
 Replace `cmd/main/moon.pkg` with
@@ -70,7 +70,7 @@ moon run cmd/main --target wasm --release
 cd ../moondng
 ```
 
-[Metadata, thumbnails and custom color processing](examples/README.md) · [Library API and file I/O](docs/guide.md#library-example) · [Scene API in the checkout](docs/guide.md#edit-a-scene-from-this-checkout)
+[Metadata, thumbnails and custom color processing](examples/README.md) · [Library API and file I/O](docs/guide.md#library-example) · [Scene API in 0.5.0](docs/guide.md#edit-a-scene-from-this-checkout)
 
 ## Command line
 
@@ -83,19 +83,23 @@ moon run cmd/moondng --target wasm --release -- raw examples/7280.dng _build/fp.
 moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/fp16.png --bits 16 --exposure -0.5
 ```
 
+To check for corrupt pixels, run `check` before exporting and read `image_digest.status`. In two files with stored digests, [flipping one bit in one sample](docs/verification.md#元数据与原件) changed `match` to `mismatch` even though both photos still exported. The bundled Sigma file reports `absent` because it has no image digest.
+
 [RAW sample formats](docs/guide.md#raw-sample-formats) · [All develop options](docs/guide.md#develop-options) · [Native builds and PowerShell](docs/guide.md#inspect-a-compressed-dng-with-the-native-cli) · [TIFF reader comparison](docs/guide.md#what-the-tiff-readers-return)
 
 ## Offline darkroom
 
-Open the downloaded `moondng-example.html`. Choose the Canon sample or drop in your own DNG. For Bayer images, press **1–4** to see the mosaic, demosaicing, white balance and final color. Adjust exposure, then export a PNG or save the RAW samples. The browser processes photos locally, even offline.
+Open the downloaded `moondng-example.html`. Choose the sample or drop in your own DNG. Adjust exposure, then export a PNG or save the RAW samples. Processing stays on your device, even offline.
 
-For the crop, local edits and batch export shown in the source build, run this in the repository root. On Windows you can use `python` in place of `python3`.
+In 0.5.0, use **Adjust** to edit the photo. Open **Info → Development steps** and press **1–4** to see the Bayer mosaic, demosaicing, white balance and final color.
+
+To build an offline copy from source, run this in the repository root. On Windows you can use `python` in place of `python3`.
 
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
 
-Open `_build/moondng.html` and try the Sigma sample. Edit in **Adjust**. Check each stage separately under **Info → Development steps**. Export JPEG, PNG, PPM or RAW samples. [Shortcuts, export and hosting](docs/guide.md#offline-darkroom) · [How the darkroom works](docs/studio.md)
+Open `_build/moondng.html` and try the Sigma sample. Crop photos, apply local edits and batch export JPEG, PNG or PPM. RAW export saves the uncropped sensor data. [Shortcuts, export and hosting](docs/guide.md#offline-darkroom) · [How the darkroom works](docs/studio.md)
 
 ## Scope
 
@@ -106,7 +110,9 @@ The library, CLI and darkroom share one decoder and require no external codecs. 
 | Input | Bayer, X-Trans, monochrome and LinearRaw DNG | No direct CR3, NEF or ARW input. Only one frame is selected |
 | Compression | Uncompressed, lossless JPEG and selected lossy JPEG, Deflate and JPEG XL variants | [JPEG XL limits](docs/jpeg-xl-limits.md) depend on bit depth and encoding |
 | Development | Black and white levels, white balance, camera profiles, lens corrections, crop and rotation | Unsupported required corrections fail |
-| Output | CLI exports PNG, PPM, floating-point PFM and RAW samples | The browser accepts up to 256 MiB per input. Full-size output also depends on available memory |
+| Output | CLI exports PNG, PPM, floating-point PFM and RAW samples | Float RGB images and individual scene tiles are limited to 178,956,967 pixels |
+
+**Size limits.** Limits apply to each input image, padded block and PNG/PPM output separately. Each side can reach 100,000 pixels, with up to 256 million pixels in total. The RAW image and each padded block can hold up to 512 million samples across all channels (170,666,666 pixels for RGB). JPEG XL also has a 1 GiB grid buffer budget per block. The browser accepts 256 MiB per file. The CLI can read 512 MiB in total. Low memory can stop processing below these limits. [GFX 100 test at 103 MP](docs/verification.md#富士-gfx-100)
 
 [Detailed scope](docs/guide.md#scope) · [Metadata and originals](docs/metadata.md) · [Previews, depth and masks](docs/auxiliary-images.md) · [Implementation · 中文](docs/implementation.md)
 
@@ -115,7 +121,7 @@ The library, CLI and darkroom share one decoder and require no external codecs. 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
 - [CI](.github/workflows/ci.yml) runs the example above on Linux, macOS and Windows and compares the Wasm and native CLI PNGs byte for byte.
-- Version 0.4.0 developed [90 of 91 distinct CC0 files](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md) at full size. See also the [Blackmagic results](docs/verification.md#blackmagic-12-位有损-jpeg) for the source build.
+- On 2026-12-27 we tested [257 CC0 files](docs/verification.md#全量回归). RAW and default RGB8 output matched 0.4.0 byte for byte on 252 files. Version 0.5.0 also decoded [three Blackmagic files](docs/verification.md#blackmagic-12-位有损-jpeg) and rejected two invalid files as expected.
 - Tests compare [sensor samples](docs/verification.md#传感器原值) individually with LibRaw and other decoders, and [rendered color](docs/verification.md#显影白点与基准曝光) in blocks with the Adobe DNG SDK. [Reproduce](tools/README.md) · [Results](docs/guide.md#verification) · [Changes](CHANGELOG.md)
 
 ## License

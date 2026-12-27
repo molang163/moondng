@@ -103,7 +103,7 @@ Start in the parent directory of the `moondng` checkout. This places the new pro
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng@0.4.0
+moon add molang163/moondng
 ```
 
 Replace `cmd/main/moon.pkg` with
@@ -148,7 +148,8 @@ Only the file I/O example is limited to Wasm and Native. The [library](../pkg.ge
 - `raw.value_at(x, y, plane=0)` returns an uncropped value or `None` outside the image. `raw.data[i]` returns a `Double` from `U16`, `U32` or `F32` storage. The legacy `raw.samples` and `raw.sample_at` only expose `U16`. For wider or floating data they return an empty array and `None`.
 - Use `raw.sensor_plane(sample=0)` for CFA data. `meta.black_at` uses active-area coordinates. Map stored coordinates through `raw.mosaic_site` before calling `meta.color_at`. A trimmed site or early warp can leave no exact match.
 - `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. For a [thumbnail](../examples/develop/main.mbt), call `develop(preview_edge=320)`, then `adjust()` on the view in `image.preview`. `image.preview_rgb8()` returns the full image.
-- In the checkout (unavailable in Mooncakes 0.4.0), `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](../examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
+- To decode individual strips or tiles in 0.5.0, start with `let raw = @dng.decode_header(file)` using the complete file. For each entry in `raw.blocks()`, read `length` bytes at `offset` and pass just those bytes to `raw.decode_block(index, bytes)`. Call `raw.put_block(index, block)` once per result, in any order. The last call makes the full raster available.
+- In 0.5.0, `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](../examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
 For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Run `moon tree` in `myproject` to see which copy it uses. To try the installed package again, open a new terminal in `myproject` and run `export MOON_WORK=off` in zsh or Bash, or `$env:MOON_WORK = "off"` in PowerShell.
 
@@ -166,9 +167,9 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 
 ## Offline darkroom
 
-[Download the offline 0.4.0 release with a Canon DNG](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html). Save `moondng-example.html` and open it in a browser with Wasm-GC. Try the included photo or choose your own DNG, even offline.
+[Download the offline darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html). Save `moondng-example.html` and open it in a browser with Wasm-GC. Try the included photo or choose your own DNG, even offline.
 
-The [README screenshot](../README.md) and editing tools described here are from the development version. To build it from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
+To build the 0.5.0 editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
 
 ```sh
 python3 studio/build.py _build/moondng.html
@@ -205,7 +206,7 @@ The [DNG 1.7.1.0 coverage table](dng-coverage.md) distinguishes real photographs
 
 The linked reports give the versions and test conditions for these results.
 
-Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
+On 2026-12-26, version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md), covering 25 brands and 69 model names including converted files. Version 0.5.0 also reads [Blackmagic #7317, #4439 and #4440](verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
 
 | What was compared | Result |
 | --- | --- |
