@@ -519,6 +519,10 @@ def exercise(page, cli, files, folder, *, full=True):
     page.locator("#shortcuts").click()
     page.locator("#licenses-title").click()
     expect(page.locator("#guide pre")).to_be_visible()
+    credits = page.locator("#guide pre").text_content()
+    for source in (ROOT / "NOTICE", ROOT / "LICENSE", ROOT / "internal/jxl/LICENSE-MIT"):
+        if source.is_file() and source.read_text(encoding="utf-8").strip() not in credits:
+            raise ValueError(f"offline credits omit {source.name}")
     page.locator("#guide-close").click()
     expect(page.locator("#guide")).to_be_hidden()
     page.locator("#samples .sample").click()
