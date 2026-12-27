@@ -355,7 +355,14 @@ test "automatic lossless JPEG keeps all codes across sensor patterns and tile bo
         ((x >> 9) ^ (i * 19937)) & ((1 << bits) - 1)
       })
       seed = seed * 1664525 + 1013904223
-      let plain = encode(data, width~, height~, camera~, bits~, compression=Uncompressed)
+      let plain = encode(
+        data,
+        width~,
+        height~,
+        camera~,
+        bits~,
+        compression=Uncompressed,
+      )
       let jpeg = convert(plain)
       let m = @dng.inspect_dng(jpeg)
       assert_eq(m.compression, 7)
@@ -366,7 +373,17 @@ test "automatic lossless JPEG keeps all codes across sensor patterns and tile bo
       verify(jpeg, convert(jpeg, compression=Uncompressed))
       if bits == 16 {
         assert_true(m.tile_count > 1)
-        assert_eq(jpeg, encode(data, width~, height~, camera~, bits~, compression=LosslessJPEG))
+        assert_eq(
+          jpeg,
+          encode(
+            data,
+            width~,
+            height~,
+            camera~,
+            bits~,
+            compression=LosslessJPEG,
+          ),
+        )
       }
     }
   }
@@ -375,7 +392,17 @@ test "automatic lossless JPEG keeps all codes across sensor patterns and tile bo
 ///|
 test "reject lossless JPEG when the sample type exceeds its precision" {
   for data in [@dng.SampleData::U32([42U]), F32([1.5])] {
-    let file = Ok(encode(data, width=1, height=1, camera=test_camera(Monochrome), compression=LosslessJPEG)) catch { e => Err(e) }
+    let file = Ok(
+      encode(
+        data,
+        width=1,
+        height=1,
+        camera=test_camera(Monochrome),
+        compression=LosslessJPEG,
+      ),
+    ) catch {
+      e => Err(e)
+    }
     assert_true(file is Err(@dng.InvalidOption(_)))
   }
 }
