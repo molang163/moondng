@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn for_photo(@edit.Edits, Int32) -> @edit.Edits
+
 pub fn output_size(@edit.Geometry, (Int32, Int32), Int32) -> (Int32, Int32)
 
 pub fn tile_for((Int32, Int32), @edit.Mapping, Area, Int32) -> (Int32, Int32, Int32, Int32)
@@ -54,7 +56,7 @@ pub(all) struct Settings {
   sampling : Sampling
 }
 pub fn Settings::parse(String) -> Result[Self, String]
-pub fn Settings::plan(Self, (Int32, Int32)) -> Plan?
+pub fn Settings::plan(Self, (Int32, Int32), planes? : Int32) -> Plan?
 
 // Type aliases
 

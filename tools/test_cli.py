@@ -13,6 +13,7 @@ import unittest
 import zlib
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
+RECIPE = Path(__file__).resolve().parents[1] / "examples/light.moondng.json"
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
 # The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
 JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
@@ -84,6 +85,66 @@ class CliTest(unittest.TestCase):
         if status:
             self.assertIn(b"moondng:", result.stderr)
         return result.stdout
+
+    def test_batch_validates_the_recipe_before_writing(self):
+        recipe = self.folder / "edits.json"
+        for text in ["{", "{}", '{"version":1,"edits":{}}',
+                     json.dumps({**json.loads(RECIPE.read_text()), "format": "../../foo"})]:
+            recipe.write_text(text)
+            self.cli("batch", ".", "out", "--recipe", recipe, status=2)
+            self.assertFalse((self.folder / "out").exists())
+        self.cli("batch", ".", "out", "--recipe", "absent", status=1)
+        self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_batch_reports_each_failure_and_preserves_completed_files(self):
+        output = self.folder / "out"
+        output.mkdir()
+        self.cli("batch", output, "empty", "--recipe", RECIPE, status=1)
+        (self.folder / "nested.dng").mkdir()
+        (self.folder / "nested.dng/inner.dng").write_bytes(fixture())
+        (self.folder / "untouched.txt").write_bytes(b"not a photo")
+        (self.folder / "broken.dng").write_bytes(b"truncated")
+        (self.folder / "月光.DnG").write_bytes(fixture(camera=True))
+        existing = output / "Bayer ramp.jpg"
+        existing.write_bytes(b"keep")
+        result = subprocess.run([CLI, "batch", ".", output, "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("broken.dng", result.stderr)
+        self.assertIn("Bayer ramp.jpg", result.stderr)
+        self.assertIn("2 of 3", result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [str(output / "月光.jpg")])
+        self.assertEqual(existing.read_bytes(), b"keep")
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["Bayer ramp.jpg", "月光.jpg"])
+        self.assertTrue((output / "月光.jpg").read_bytes().endswith(b"\xff\xd9"))
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_batch_applies_saved_edits_in_name_order(self):
+        (self.folder / "2.DNG").write_bytes(fixture())
+        out = self.folder / "new" / "photos"
+        paths = self.cli("batch", ".", out, "--recipe", RECIPE)
+        first, second = out / "2.jpg", out / "Bayer ramp.jpg"
+        self.assertEqual(paths.decode().splitlines(), [str(first), str(second)])
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        values = json.loads(RECIPE.read_text())
+        values["edits"]["exposure"] = -2
+        (self.folder / "dim.json").write_text(json.dumps(values))
+        self.cli("batch", ".", "dim", "--recipe", "dim.json")
+        self.assertNotEqual((self.folder / "dim/2.jpg").read_bytes(), first.read_bytes())
+
+    def test_batch_continues_after_a_missing_link_target(self):
+        try:
+            (self.folder / "0.DNG").symlink_to("missing")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        result = subprocess.run([CLI, "batch", ".", "out", "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot open input", result.stderr)
+        self.assertIn("0.DNG", result.stderr)
+        self.assertIn("1 of 2", result.stderr)
+        self.assertTrue((self.folder / "out/Bayer ramp.jpg").is_file())
 
     def test_check_distinguishes_diagnostics_from_decode_errors(self):
         # The ramp has no UniqueCameraModel. info can still describe it.

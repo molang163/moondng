@@ -80,9 +80,39 @@ pub struct Plan {
 }
 
 ///|
+/// Apply the same camera restrictions when pasting a style in the
+/// studio or replaying a recipe on a folder with different sensors.
+pub fn for_photo(e : @edit.Edits, planes : Int32) -> @edit.Edits {
+  if planes != 1 {
+    return if planes == 3 { e } else { { ..e, temperature: None, tint: 0.0, } }
+  }
+  let plain = @edit.Edits::new()
+  {
+    ..e,
+    temperature: None,
+    tint: 0.0,
+    vibrance: 0.0,
+    saturation: 0.0,
+    red_curve: [],
+    green_curve: [],
+    blue_curve: [],
+    mixer: plain.mixer,
+    monochrome: false,
+    shadow_tint: plain.shadow_tint,
+    midtone_tint: plain.midtone_tint,
+    highlight_tint: plain.highlight_tint,
+    color_noise: 0.0,
+  }
+}
+
+///|
 /// JPEG is limited to 65535 pixels on each axis.
-pub fn Settings::plan(self : Settings, source : (Int32, Int32)) -> Plan? {
-  let edits = @edit.Edits::parse(self.edits)
+pub fn Settings::plan(
+  self : Settings,
+  source : (Int32, Int32),
+  planes~ : Int32 = 3,
+) -> Plan? {
+  let edits = for_photo(@edit.Edits::parse(self.edits), planes)
   let (width, height) = output_size(edits.geometry, source, self.edge)
   let (full, _) = edits.geometry.output_size(source.0, source.1)
   let scale = width.to_double() / full.to_double()

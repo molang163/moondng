@@ -42,6 +42,21 @@ test "the overview adapts to each file and to the original device" {
 }
 
 ///|
+test "color adjustments adapt to the receiving sensor" {
+  let edits = {
+    ..@edit.Edits::new(),
+    temperature: Some(6000.0),
+    tint: 15.0,
+    exposure: 0.8,
+    color_noise: 50.0,
+    vibrance: 20.0,
+  }
+  assert_eq(for_photo(edits, 3), edits)
+  assert_eq(for_photo(edits, 4), { ..edits, temperature: None, tint: 0.0, })
+  assert_eq(for_photo(edits, 1), { ..@edit.Edits::new(), exposure: 0.8, })
+}
+
+///|
 test "a rotated crop uses the source axes and the last strip can be short" {
   let settings : Settings = {
     version: 1,

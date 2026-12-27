@@ -13,6 +13,9 @@ let help =
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
+  #|  moondng batch INPUT_DIR OUTPUT_DIR --recipe SETTINGS.moondng.json
+  #|    Apply the studio edits to each DNG in INPUT_DIR, without descending into subfolders.
+  #|    The recipe selects JPEG, PNG or PPM, size, quality and bit depth.
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
@@ -125,6 +128,11 @@ async fn write_line(line : String) -> Unit {
 
 ///|
 async fn save(path : String, data : Bytes) -> Unit {
+  save_with(path, file => file.write(data))
+}
+
+///|
+async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -138,7 +146,7 @@ async fn save(path : String, data : Bytes) -> Unit {
   try {
     {
       defer file.close()
-      file.write(data)
+      write(file)
     }
     @fs.rename(tmp, path, replace=false)
   } catch {
@@ -567,6 +575,8 @@ async fn run(args : ArrayView[String]) -> Unit {
       ) => @dng.tag_bytes_at(size, read, dir, tag))
       save(output, data)
     }
+    ["batch", source, output, "--recipe", recipe] =>
+      batch(source, output, recipe)
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
