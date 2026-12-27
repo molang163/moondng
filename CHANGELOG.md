@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read [oriented scene tiles](examples/scene/main.mbt), bin measured Bayer sites for previews and reuse the same camera data for profile, white balance and exposure edits. Full development and the editor share the two row color passes. The editor retains float32 RGB and full development keeps double precision through quantization.
+
 ## 0.4.0 · Camera profiles, corrections and more sensor formats
 
 [Run the bundled DNG](README.md#try-a-real-dng) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes since 0.3.0](docs/dng-coverage.md)

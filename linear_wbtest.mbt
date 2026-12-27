@@ -74,7 +74,7 @@ test "LinearRaw preserves the sensor codes when applying a short LUT and rejects
   assert_eq(raw.to_le_bytes(linearized=true)[30], 50)
   assert_eq(raw.samples[15], 65535)
   let src = LinearSource::new(raw, [1.0, 2.0, 4.0], true)
-  let (r, g, b) = src.pixel(2, 0)
+  let (r, g, b) = src.pixel(2, 0).tuple()
   assert_true((r - 0.5).abs() < 1.0e-10)
   assert_true((g - 0.24).abs() < 1.0e-10)
   assert_true((b - 0.48).abs() < 1.0e-10)
@@ -137,14 +137,14 @@ test "MapPolynomial uses active coordinates and normalized values before white b
     let raw = decode(linear_fixture(be=optional, extra={ 51009: (7, code) }))
     let gains = [2.0, 1.0, 3.0]
     let src = LinearSource::new(raw, gains, true)
-    assert_eq(src.pixel(1, 0), (0.5, 0.15625, 3.0))
-    assert_eq(src.pixel(2, 0), (2.0, 0.0, 1.5))
+    assert_eq(src.pixel(1, 0).tuple(), (0.5, 0.15625, 3.0))
+    assert_eq(src.pixel(2, 0).tuple(), (2.0, 0.0, 1.5))
     assert_eq(raw.meta.lens_required, !optional)
     assert_eq(raw.meta.lens_optional, optional)
     assert_eq(raw.meta.gain_map_count, 0)
     assert_eq(raw.meta.polynomial_count, 1)
     assert_eq(
-      LinearSource::new(raw, gains, false).pixel(1, 0),
+      LinearSource::new(raw, gains, false).pixel(1, 0).tuple(),
       if optional {
         (1.0, 0.25, 3.0)
       } else {
@@ -179,7 +179,7 @@ test "OpcodeList2 keeps the order of maps and curves and clips each result" {
     let raw = decode(linear_fixture(extra={ 51009: (7, list) }))
     let src = LinearSource::new(raw, [1.0, 1.0, 1.0], false)
     assert_eq(
-      src.pixel(1, 0),
+      src.pixel(1, 0).tuple(),
       if first {
         (0.5, 0.0, 1.0)
       } else {

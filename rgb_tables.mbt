@@ -172,12 +172,7 @@ fn RgbTable::decode(self : RgbTable, x : Double) -> Double {
 ///|
 // Trilinear interpolation, blue index fastest. The upper endpoint uses
 // the last interval at fraction 1, keeping all eight vertices in range.
-fn RgbTable::lookup(
-  self : RgbTable,
-  r : Double,
-  g : Double,
-  b : Double,
-) -> (Double, Double, Double) {
+fn RgbTable::lookup(self : RgbTable, r : Double, g : Double, b : Double) -> RGB {
   let n = self.divisions
   let scale = (n - 1).to_double()
   let r = self.encode(r) * scale
@@ -201,7 +196,7 @@ fn RgbTable::lookup(
     let a = plane(p)
     self.decode(a + fr * (plane(p + 3 * n * n) - a))
   }
-  (channel(base), channel(base + 1), channel(base + 2))
+  RGB(channel(base), channel(base + 1), channel(base + 2))
 }
 
 ///|
@@ -211,34 +206,34 @@ fn RgbTable::apply(
   g : Double,
   b : Double,
   hdr : Bool,
-) -> (Double, Double, Double) {
-  let (r, g, b) = if self.to_table.is_empty() {
-    (r, g, b)
+) -> RGB {
+  let RGB(r, g, b) = if self.to_table.is_empty() {
+    RGB(r, g, b)
   } else {
     matrix_rgb(self.to_table, r, g, b)
   }
-  let (r, g, b) = if hdr {
-    (hdr_encode(r), hdr_encode(g), hdr_encode(b))
+  let RGB(r, g, b) = if hdr {
+    RGB(hdr_encode(r), hdr_encode(g), hdr_encode(b))
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
   let x = r.clamp(min=0.0, max=1.0)
   let y = g.clamp(min=0.0, max=1.0)
   let z = b.clamp(min=0.0, max=1.0)
-  let (u, v, w) = self.lookup(x, y, z)
+  let RGB(u, v, w) = self.lookup(x, y, z)
   // Restore the original excursion in table space, before HDR decoding.
-  let (r, g, b) = if self.gamut_extension {
-    (u + (r - x), v + (g - y), w + (b - z))
+  let RGB(r, g, b) = if self.gamut_extension {
+    RGB(u + (r - x), v + (g - y), w + (b - z))
   } else {
-    (u, v, w)
+    RGB(u, v, w)
   }
-  let (r, g, b) = if hdr {
-    (hdr_decode(r), hdr_decode(g), hdr_decode(b))
+  let RGB(r, g, b) = if hdr {
+    RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
   } else {
-    (r, g, b)
+    RGB(r, g, b)
   }
   if self.to_srgb.is_empty() {
-    (r, g, b)
+    RGB(r, g, b)
   } else {
     matrix_rgb(self.to_srgb, r, g, b)
   }
@@ -254,7 +249,7 @@ fn RgbTables::apply(
   b : Double,
   weights : FixedArray[Double],
   hdr : Bool,
-) -> (Double, Double, Double) {
+) -> RGB {
   let mut sum = 0.0
   for i in 0..<self.tables.length() {
     if i != self.background {
@@ -279,20 +274,20 @@ fn RgbTables::apply(
       continue
     }
     if self.sequential {
-      let (u, v, w) = table.apply(x, y, z, hdr)
+      let RGB(u, v, w) = table.apply(x, y, z, hdr)
       x += weight * (u - x)
       y += weight * (v - y)
       z += weight * (w - z)
     } else {
-      let (u, v, w) = table.apply(r, g, b, hdr)
+      let RGB(u, v, w) = table.apply(r, g, b, hdr)
       x += weight * u
       y += weight * v
       z += weight * w
     }
   }
   if !self.sequential && sum > 1.0 {
-    (x / sum, y / sum, z / sum)
+    RGB(x / sum, y / sum, z / sum)
   } else {
-    (x, y, z)
+    RGB(x, y, z)
   }
 }

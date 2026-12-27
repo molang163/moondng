@@ -168,3 +168,60 @@ test "parts cleaned separately fit together" {
   let edits = { ..edits, sharpen: 0.0, }
   assert_eq(plain, part(scene, photo, analysis, edits, 1.0, 0, 0, 256, 256))
 }
+
+///|
+test "remove isolated light, dark and colored points without erasing thin lines" {
+  let noisy = with_noise(fields(), 5.0e-4, 4.0e-6)
+  let sample = measure_fields(noisy)
+  let bright = 256 * 64 + 42
+  let dark = 256 * 64 + 174
+  let red = 256 * 86 + 70
+  for c in 0..<3 {
+    noisy[bright * 3 + c] = 0.9F
+    noisy[dark * 3 + c] = 0.0F
+    for j in 36..<96 {
+      noisy[(256 * j + 20) * 3 + c] = 0.9F
+    }
+  }
+  noisy[red * 3] = 1.0F
+  let scene = Scene::new(256, 256, noisy)
+  let view = scene.view(Geometry::whole().mapping(256, 256), 256, 256)
+  let quiet = view.quiet(sample, 50.0, 50.0, 0, 0, 256, 256).data
+  for c in 0..<3 {
+    assert_true((quiet[bright * 3 + c] - 0.05F).abs() < 0.025F)
+    assert_true((quiet[dark * 3 + c] - 0.30F).abs() < 0.05F)
+    assert_true((quiet[red * 3 + c] - 0.05F).abs() < 0.025F)
+    assert_true(quiet[(256 * 64 + 20) * 3 + c] > 0.8F)
+  }
+  let half = view.quiet(sample, 25.0, 25.0, 0, 0, 256, 256).data
+  assert_true(quiet[bright * 3] < half[bright * 3] && half[bright * 3] < 0.9F)
+  assert_true(quiet[dark * 3] > half[dark * 3] && half[dark * 3] > 0.0F)
+  assert_eq(noisy[red * 3], 1.0F)
+}
+
+///|
+test "reduce color differences across 16 pixel patches" {
+  let noisy = with_noise(FixedArray::make(256 * 256 * 3, 0.1F), 5.0e-4, 4.0e-6)
+  for i in 0..<(256 * 256) {
+    let block = i / 256 / 16 * 16 + i % 256 / 16
+    let stain = grain_pattern[block] * 0.002F
+    noisy[i * 3] += stain
+    noisy[i * 3 + 2] -= stain
+  }
+  let sample = measure_fields(noisy)
+  let scene = Scene::new(256, 256, noisy)
+  let view = scene.view(Geometry::whole().mapping(256, 256), 256, 256)
+  let quiet = view.quiet(sample, 0.0, 50.0, 0, 0, 256, 256).data
+  fn mottling(pixels : FixedArray[Float]) -> Double {
+    let mut err = 0.0
+    for y in 1..<15 {
+      for x in 1..<15 {
+        let (r, _) = spread(pixels, 0, x * 16, y * 16, 16)
+        let (b, _) = spread(pixels, 2, x * 16, y * 16, 16)
+        err += (r - b) * (r - b)
+      }
+    }
+    (err / 196.0).sqrt()
+  }
+  assert_true(mottling(quiet) < 0.5 * mottling(noisy))
+}

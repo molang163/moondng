@@ -65,7 +65,7 @@ test "only identical radial curves share a filter, preserving the declared plane
     guard raw.lens.full.rgb[0] is Deform(op, _) else { fail("missing warp") }
     let rows = WarpRows::new(op, 6, 6)
     rows.prepare(source, 4, [], [1.0, 1.0, 1.0])
-    let (r, g, b) = rows.pixel(4, 4)
+    let RGB(r, g, b) = rows.pixel(4, 4)
     assert_eq(rows.shared, !scales.contains(1.0))
     assert_eq(r, 14.0)
     assert_eq(g, if scales.length() == 1 { 14.0 } else { 28.0 * scales[1] })
