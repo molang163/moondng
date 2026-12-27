@@ -396,10 +396,8 @@ fn Ifd::display_orientation(
     return fallback
   }
   let value = self.ints(274, 1, types=[1, 3, 4])[0]
-  guard value >= 1 && value <= 9 else {
-    raise Invalid("invalid Orientation\{location}")
-  }
-  if value == 9 {
+  guard value <= 9 else { raise Invalid("invalid Orientation\{location}") }
+  if value is (0 | 9) {
     issues.push({
       field: "Orientation",
       message: "unknown value \{value}\{location}, assuming 1",

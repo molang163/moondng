@@ -377,6 +377,7 @@ test "a secondary orientation cannot block or rotate the main image" {
       (tag, expected) in [
         ((2, [65, 0]), 0),
         ((3, [11]), 0),
+        ((3, [0]), 1),
         ((3, [9]), 1),
         ((1, [6]), 6),
         ((1, [255]), 0),
