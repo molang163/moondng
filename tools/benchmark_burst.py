@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alternate native/Wasm release CLIs and verify their full burst rasters."""
+"""Alternate native/Wasm release CLIs and compare full burst rasters or denoised DNGs."""
 import argparse
 from hashlib import sha256
 import json
@@ -17,27 +17,38 @@ def main():
     parser.add_argument("inputs", type=Path, nargs="+")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--verify-all", action="store_true", help="also compare JS and Wasm-GC once")
+    parser.add_argument("--denoise", action="store_true", help="denoise one input and write a DNG")
     args = parser.parse_args()
     if args.runs < 1 or not 1 <= len(args.inputs) <= 15:
         parser.error("expected 1–15 inputs and a positive run count")
+    if args.denoise and len(args.inputs) != 1:
+        parser.error("--denoise expects a single input")
     times = {key: [] for key in TARGETS}
     expected = None
     with tempfile.TemporaryDirectory() as folder:
-        output = Path(folder) / "burst.raw"
+        output = Path(folder) / ("filtered.dng" if args.denoise else "burst.raw")
+        command = ["denoise", args.inputs[0], output] if args.denoise else ["burst", output, *args.inputs]
 
         def run(name, program):
             nonlocal expected
             start = perf_counter()
-            report = subprocess.check_output([*program, "burst", output, *args.inputs])
+            report = subprocess.check_output([*program, *command])
             elapsed = perf_counter() - start
-            info = json.loads(report)
             samples = output.read_bytes()
             output.unlink()
-            if len(samples) != 2 * info["width"] * info["height"]:
-                raise ValueError(f"{name}: wrong raster size")
-            signature = (info["reference"], info["used"], sha256(samples).hexdigest())
+            digest = sha256(samples).hexdigest()
+            if args.denoise:
+                if not samples.startswith((b"II*\0", b"MM\0*")):
+                    raise ValueError(f"{name}: missing DNG header")
+                signature = digest
+            else:
+                info = json.loads(report)
+                if len(samples) != 2 * info["width"] * info["height"]:
+                    raise ValueError(f"{name}: wrong raster size")
+                signature = (info["reference"], info["used"], digest)
             if expected is None:
-                print(f"reference, frames and raw SHA-256: {signature}", flush=True)
+                label = "DNG SHA-256" if args.denoise else "reference, frames and raw SHA-256"
+                print(f"{label}: {signature}", flush=True)
                 expected = signature
             if signature != expected:
                 raise ValueError(f"{name}: inconsistent result {signature}")

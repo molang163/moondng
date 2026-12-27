@@ -53,6 +53,17 @@ let file = plan.dng(original_files[plan.reference], pixels)
 
 结果是线性 Float32 Bayer，黑电平 0、白电平 1，保留负的噪声波动。高光主要来自短曝光，暗处还用了长曝光，整张图无法用一对线性噪声参数描述，所以省略 `NoiseProfile`。`.raw` 是小端 Float32，JSON 的 `exposure_ratios` 按输入顺序给出曝光比。相机若对不同 ISO 使用不同曲线，或者两张之间照明变了，曝光比会失准。
 
+## 单张 RAW 降噪
+
+只有一张时可以单独降噪。输出仍是能调白平衡和曝光的 Bayer DNG。强度默认为 1，取值 0–1。想保留低反差的草叶、头发等细纹，可以调低强度。0 会原样返回输入文件。
+
+```sh
+"$cli" denoise shot.dng clean.dng --strength 0.7
+"$cli" develop clean.dng clean.png --exposure 1
+```
+
+库里用 `@burst.denoise(image, strength=0.7)` 取得 `RawImage`，或用 `@burst.denoise_dng(bytes, strength=0.7)` 直接取得 DNG 字节。输入限制与连拍相同。每个 2×2 Bayer 单元在周围 5×5 个单元里找相似区域。按 `NoiseProfile` 或从照片估计的方差，判断两块 3×3 邻域之间的差异能否用噪声解释。四个位置共用一个权重，各自只与相同位置的像素平均。每次处理 64 行单元，上下各多读 3 行。孤立的弱细节仍可能被当作噪声抹平。输出改为 16 位线性码值，各处降噪量不同，去掉原来的全局 `NoiseProfile`。
+
 ## 实测与复查
 
 `moon test burst --target all --release` 使用已知位移、独立噪声和移动物体。八张手持模拟图的静止区降噪 2.66 倍，达到 √8 的 94.1%。静止块的二维位移平均误差为 0.171 像素。另测 3 张和 15 张静止图，降噪分别为 1.72 和 3.84 倍。
@@ -99,6 +110,39 @@ let file = plan.dng(original_files[plan.reference], pixels)
 | 夕阳 | 4.33 | 暗部 | 0.000782 | 0.001560 | 0.000432 |
 | 夕阳 | 4.33 | 高光 | 0.006665 | 0.107981 | 0.006664 |
 
+### 单张实测
+
+模拟斜边两侧的平坦区 RMSE 从 12.09 降到 2.69 个原始码值，去掉噪声标签后为 2.58。两种情况下的边缘对比度都是已知真值的 99.96%。
+
+实拍取上表教堂、河岸和山洞各两个 256×256 裁块。每组选一张作为输入，其余 6、6、7 张对齐平均作为参考。参考图仍有噪声和插值误差。每个引擎对参考图关闭降噪，按自己的双线性去马赛克结果衡量误差。比较中央 224×224 的线性相机 RGB，报告六块的平均 PSNR 和色差误差（R−G、G−B 的 RMSE × 1000）。另外在输入副本中隐藏噪声标签，测同一算法的估计分支。
+
+| 处理方式 | PSNR（dB）↑ | 色差误差 ↓ | 单块耗时（ms） |
+|---|---:|---:|---:|
+| moondng 关闭降噪 | 47.515 | 7.137 | 15.611 |
+| 原暗房，亮度与彩色降噪均为 0 | 47.515 | 7.137 | 25.202 |
+| 原暗房，两项均为 50 | 49.652 | 4.038 | 56.767 |
+| 单张 RAW，读取噪声标签 | 51.708 | 3.661 | 20.157 |
+| 单张 RAW，估计噪声 | 51.495 | 3.655 | 22.337 |
+| LibRaw 0.22.3 关闭降噪 | 47.508 | 7.142 | 5.573 |
+| LibRaw FBDD 1 | 49.004 | 5.439 | 8.151 |
+| LibRaw FBDD 2 | 48.606 | 5.642 | 11.537 |
+| LibRaw 小波，阈值 100 | 48.126 | 6.712 | 8.743 |
+
+单张 RAW 的 PSNR 在这六块上都高于暗房两项设为 50 的结果，平均高 2.06 dB。LibRaw 的三个设置都更快。各方法轮换九轮，先取每块耗时中位数，再取六块的中位数。原生命令行计时包括进程启动、解码、处理、写出 16 位 PPM，暗房两项还包括显示渲染。画质比较用显示渲染前的数据。
+
+下面的命令沿用上面的 `DATA` 目录，另需 C++17、pkg-config 和 LibRaw 开发包。输出目录 `_build/noise/samples` 须为新目录。清单记录每一块用了哪些帧。
+
+```sh
+repo=$PWD
+(cd DATA && sha256sum -c "$repo/tools/raw_noise/frames.sha256")
+python3 tools/raw_noise/build_refs.py DATA _build/noise/samples
+moon build tools/raw_noise --target native --release
+c++ -std=c++17 -O2 tools/raw_noise/libraw-denoise.cpp -o _build/noise/libraw-denoise \
+    $(pkg-config --cflags --libs libraw)
+python3 tools/raw_noise/compare.py _build/noise/samples \
+    _build/native/release/build/tools/raw_noise/raw_noise.exe _build/noise/libraw-denoise
+```
+
 ### 耗时与内存
 
 用 4032×3024 的向日葵 8 张，自动选中第 7 张。Linux、Ryzen 7 6800H、MoonBit rc3，命令行各预热一次再交替跑五轮，启动、读入、对齐、合成、写 RAW 合计中位数为原生 1.993 秒、Wasm 5.175 秒。原生、Wasm、JS、Wasm-GC 选帧和 RAW 逐字节一致。
@@ -118,3 +162,5 @@ python3 tools/test_burst.py --expected auto.png --expected-dng auto.dng \
 ```
 
 最后一步另需 Chrome 和支持 `Locator.drop` 的 Python Playwright。它会把下载的 DNG 交给离线暗房，导出一次 PNG，调亮 0.8 EV 再导出，验证尺寸和亮度。
+
+单张降噪用河岸全图 `DATA/0047_20160609_133132_746/payload_N002.dng`，同机同样交替五轮。从启动到写完无损 DNG，原生和 Wasm 的中位数为 1.410 秒和 13.617 秒，峰值 RSS 为 83.3 MiB 和 136.8 MiB。四端 DNG 逐字节一致。用 `python3 tools/benchmark_burst.py --denoise --verify-all DATA/0047_20160609_133132_746/payload_N002.dng` 可复测耗时和文件一致性。

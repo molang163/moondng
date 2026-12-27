@@ -147,4 +147,6 @@ part of the MoonBit decoder or browser runtime.
   Google reference indices and merged RAWs come from `results_20171023/<scene>/`.
   The originals stay outside the repository. Locally generated comparison sheets
   crop, white-balance, brighten, scale and label this material and retain
-  attribution and the same license.
+  attribution and the same license. The [single-image noise comparison](burst.md#单张实测)
+  uses crops and aligned averages from [22 of these frames](../tools/raw_noise/frames.sha256)
+  under the same license.
