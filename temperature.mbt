@@ -71,6 +71,17 @@ fn check_white_options(
 }
 
 ///|
+// DNG p. 36 allows both as-shot tags to be absent. Use the D55 fallback
+// observed in dng_validate 1.7.1 without inventing a tag in the metadata.
+fn Camera::shot_xy(self : Camera) -> (Double, Double) raise DngError {
+  match self.white_xy {
+    [] => (0.3324, 0.3474)
+    [x, y] if x > 0.0 && y > 0.0 && x + y < 1.0 => (x, y)
+    _ => raise Invalid("invalid AsShotWhiteXY chromaticity")
+  }
+}
+
+///|
 /// DNG 1.7.1 pp. 101–102. At each candidate temperature, invert the
 /// interpolated XYZ-to-camera matrix on the measured neutral. Bisect until
 /// the resulting chromaticity lies on that temperature's normal to the
@@ -118,12 +129,7 @@ fn white_balance(
     check_channels(camera.neutral, camera.analog.length(), "AsShotNeutral")
     None
   } else {
-    guard !camera.white_xy.is_empty() else {
-      raise Unsupported("missing AsShotNeutral or AsShotWhiteXY")
-    }
-    guard camera.white_xy is [x, y] && x > 0.0 && y > 0.0 && x + y < 1.0 else {
-      raise Invalid("invalid AsShotWhiteXY chromaticity")
-    }
+    let (x, y) = camera.shot_xy()
     Some([x / y, 1.0, (1.0 - x - y) / y])
   }
   fn xyz_at(k : Double) -> Array[Double] raise DngError {

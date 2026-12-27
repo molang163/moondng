@@ -129,12 +129,13 @@ fn blend_matrix(
 
 ///|
 /// Adapt the XYZ white of balanced unit RGB directly to sRGB D65.
-/// In linear Bradford space two successive adaptations via D50 cancel
-/// the intermediate white. For ForwardMatrix, use its actual D50 row sums
+/// In linear Bradford space the intermediate D50 cancels unless a
+/// response needs limiting. For ForwardMatrix, use its actual D50 row sums
 /// to account for quantization of rational tag values.
 fn xyz_to_srgb(
   xyz : Array[Double],
   source_white? : Array[Double],
+  xyz_to_camera? : Array[Double],
 ) -> Array[Double] raise DngError {
   let bradford = [
     0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296,
@@ -145,6 +146,41 @@ fn xyz_to_srgb(
     Some(xyz) => mul3(bradford, xyz)
     None => multiply(cones, Array::make(n, 1.0), n)
   }
+  let inverse = inverse3(bradford, "Bradford")
+  if xyz_to_camera is Some(cm) {
+    // DNG p. 102. A valid, very warm XYZ white can project to zero or
+    // negative short-wave response. Bound adaptation relative to D50 as
+    // in dng_validate, independent of the scale of the camera matrix.
+    let y = match source_white {
+      Some(w) => w[1]
+      None => xyz[n:2 * n].fold(init=0.0, (sum, v) => sum + v)
+    }
+    guard y.is_finite() && y > 0.0 && white.all(v => v.is_finite()) else {
+      raise Invalid("invalid camera white for Bradford adaptation")
+    }
+    let bounded = mul3(bradford, [0.34567 / 0.35850, 1.0, 0.29583 / 0.35850])
+    let mut limited = false
+    for i in 0..<3 {
+      let value = white[i] / y
+      let bound = value.clamp(min=bounded[i] * 0.1, max=bounded[i] * 10.0)
+      if value != bound {
+        limited = true
+      }
+      bounded[i] = bound
+    }
+    if limited {
+      // Re-evaluate first saturation at the bounded white. The original
+      // gains still describe the measured neutral, not this new white.
+      let sensor = mul3(cm, mul3(inverse, bounded))
+      let peak = sensor.fold(init=0.0, (a, b) => a.max(b))
+      guard peak > 0.0 && peak.is_finite() else {
+        raise Invalid("invalid camera response at bounded white")
+      }
+      for i in 0..<3 {
+        white[i] = bounded[i] / peak
+      }
+    }
+  }
   check_positive3(white, "Bradford white response")
   let d65 = mul3(bradford, [0.3127 / 0.3290, 1.0, 0.3583 / 0.3290])
   let adapted = cones.mapi((i, x) => x * d65[i / n] / white[i / n])
@@ -153,7 +189,7 @@ fn xyz_to_srgb(
     3.240969941905, -1.537383177570, -0.498610760293, -0.969243636281, 1.875967501508,
     0.041555057407, 0.055630079697, -0.203976958889, 1.056971514243,
   ]
-  mul3(srgb, mul3(inverse3(bradford, "Bradford"), adapted))
+  mul3(srgb, mul3(inverse, adapted))
 }
 
 ///|
@@ -168,9 +204,10 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 }
 
 ///|
-/// Use as-shot white balance unless a black-body temperature (1667–15000 K)
-/// is supplied. Tint (−150 to +150) shifts that white by tint / 3000 in
-/// CIE 1960 uv along the isotherm. Positive tint adds magenta to the image.
+/// Use as-shot white balance (D55 when neither white tag is present)
+/// unless a black-body temperature (1667–15000 K) is supplied. Tint
+/// (−150 to +150) shifts that white by tint / 3000 in CIE 1960 uv along
+/// the isotherm. Positive tint adds magenta to the image.
 /// A temperature/tint pair must yield a physical white for this camera.
 ///
 /// By default, interpolate two complete calibrations in reciprocal kelvins
@@ -384,7 +421,15 @@ fn Camera::transform(
       multiply(forward, balanced, n)
     }
   }
-  let matrix = xyz_to_srgb(xyz, source_white?)
+  let matrix = if forward.is_empty() {
+    xyz_to_srgb(
+      xyz,
+      source_white?,
+      xyz_to_camera=multiply(calibration, color, n),
+    )
+  } else {
+    xyz_to_srgb(xyz)
+  }
   guard matrix.all(x => x.is_finite()) else {
     raise Invalid("non-finite sRGB matrix")
   }

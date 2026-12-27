@@ -582,8 +582,7 @@ fn RawImage::render_source(
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
-      let shot = if as_shot ||
-        (meta.camera.neutral.is_empty() && meta.camera.white_xy.is_empty()) {
+      let shot = if as_shot {
         gains
       } else {
         color_transform(meta.camera).gains
