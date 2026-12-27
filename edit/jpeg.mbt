@@ -201,9 +201,9 @@ fn BitSink::bytes(self : BitSink, data : Bytes) -> Unit {
 }
 
 ///|
-/// Append up to 16 bits. A byte 0xFF is followed by zero (B.1.1.5).
+/// Append up to 25 bits. A byte 0xFF is followed by zero (B.1.1.5).
 fn BitSink::put(self : BitSink, value : Int32, size : Int32) -> Unit {
-  let mut bits = (self.bits << size) | value.reinterpret_as_uint()
+  let bits = (self.bits << size) | value.reinterpret_as_uint()
   let mut count = self.count + size
   while count >= 8 {
     count -= 8
@@ -213,17 +213,20 @@ fn BitSink::put(self : BitSink, value : Int32, size : Int32) -> Unit {
       self.byte(0)
     }
   }
-  bits = bits & ((1U << count) - 1)
+  // Only the low count bits will be read. Earlier bytes fall off the top.
   self.bits = bits
   self.count = count
 }
 
 ///|
-fn BitSink::finish(self : BitSink) -> Bytes {
+fn BitSink::finish(self : BitSink, marker? : Int32) -> Bytes {
   if self.count > 0 {
     // Pad with ones.
     let missing = 8 - self.count
     self.put((1 << missing) - 1, missing)
+  }
+  if marker is Some(code) {
+    self.word(0xff00 | code)
   }
   Bytes::from_array(self.data[:self.length])
 }
@@ -306,29 +309,29 @@ pub fn JpegWriter::encode(
   let down = (rows + side - 1) / side
   let out = BitSink::new(self.width * rows / 3 + 64)
   let last = [0, 0, 0]
-  // One row of blocks as three padded planes, centered on zero.
-  let stride = across * side
-  let planes = Array::makei(3, _ => FixedArray::make(stride * side, 0.0F))
+  // Convert one MCU at a time. In 4:4:4 the three planes are already
+  // contiguous DCT blocks, so the transform can overwrite them directly.
+  let planes = FixedArray::makei(3, _ => FixedArray::make(side * side, 0.0F))
   let block = FixedArray::make(64, 0.0F)
   for j in 0..<down {
-    self.load_rows(
-      raster,
-      x,
-      y + j * side,
-      rows - j * side,
-      stride,
-      side,
-      planes,
-    )
     for i in 0..<across {
+      load_mcu(
+        raster,
+        x + i * side,
+        y + j * side,
+        (self.width - i * side).min(side),
+        rows - j * side,
+        side,
+        planes,
+      )
       if self.subsampled {
         for k in 0..<4 {
-          let at = k / 2 * 8 * stride + i * 16 + k % 2 * 8
+          let at = k / 2 * 128 + k % 2 * 8
           for v in 0..<8 {
             planes[0].blit_to(
               block,
               len=8,
-              src_offset=at + v * stride,
+              src_offset=at + v * 16,
               dst_offset=v * 8,
             )
           }
@@ -344,16 +347,11 @@ pub fn JpegWriter::encode(
         for c in 1..<3 {
           let plane = planes[c]
           for v in 0..<8 {
-            let at = v * 2 * stride + i * 16
+            let at = v * 32
             for u in 0..<8 {
               let k = at + u * 2
               block[v * 8 + u] = 0.25F *
-                (
-                  plane[k] +
-                  plane[k + 1] +
-                  plane[k + stride] +
-                  plane[k + stride + 1]
-                )
+                (plane[k] + plane[k + 1] + plane[k + 16] + plane[k + 17])
             }
           }
           last[c] = put_block(
@@ -367,18 +365,10 @@ pub fn JpegWriter::encode(
         }
       } else {
         for c in 0..<3 {
-          for v in 0..<8 {
-            planes[c].blit_to(
-              block,
-              len=8,
-              src_offset=v * stride + i * 8,
-              dst_offset=v * 8,
-            )
-          }
           last[c] = if c == 0 {
             put_block(
               out,
-              block,
+              planes[c],
               self.luma_scale,
               last[c],
               dc_luma_codes,
@@ -387,7 +377,7 @@ pub fn JpegWriter::encode(
           } else {
             put_block(
               out,
-              block,
+              planes[c],
               self.chroma_scale,
               last[c],
               dc_chroma_codes,
@@ -398,40 +388,29 @@ pub fn JpegWriter::encode(
       }
     }
   }
-  let body = out.finish()
   let marker = if index + 1 < self.strips() { 0xd0 + index % 8 } else { 0xd9 }
-  Bytes::makei(body.length() + 2, i => {
-    if i < body.length() {
-      body[i]
-    } else if i == body.length() {
-      b'\xff'
-    } else {
-      marker.to_byte()
-    }
-  })
+  out.finish(marker~)
 }
 
 ///|
 /// Convert to luma and color differences. Rows and columns past the end
 /// repeat the border.
-fn JpegWriter::load_rows(
-  self : JpegWriter,
+fn load_mcu(
   raster : Raster,
   x : Int32,
   y : Int32,
+  width : Int32,
   rows : Int32,
-  stride : Int32,
   side : Int32,
-  planes : Array[FixedArray[Float]],
+  planes : FixedArray[FixedArray[Float]],
 ) -> Unit {
   let data = raster.data
   let luma = planes[0]
   let blue = planes[1]
   let red = planes[2]
-  let width = self.width
   for v in 0..<side {
     let mut i = raster.index(x, y + v.min(rows - 1))
-    let at = v * stride
+    let at = v * side
     for u in 0..<width {
       let r = data[i] * 255.0F
       let g = data[i + 1] * 255.0F
@@ -442,7 +421,7 @@ fn JpegWriter::load_rows(
       red[at + u] = (r - light) * 0.7132668F
       i += 3
     }
-    for u in width..<stride {
+    for u in width..<side {
       luma[at + u] = luma[at + width - 1]
       blue[at + u] = blue[at + width - 1]
       red[at + u] = red[at + width - 1]
@@ -494,9 +473,23 @@ fn transform(d : FixedArray[Float], at : Int32, step : Int32) -> Unit {
 }
 
 ///|
-/// Number of bits of the magnitude of a coefficient.
-fn magnitude(v : Int32) -> Int32 {
-  32 - (if v < 0 { -v } else { v }).clz()
+/// The Huffman prefix and the signed amplitude fit the same accumulator
+/// except for a 16-bit prefix followed by ten amplitude bits.
+fn BitSink::coefficient(
+  self : BitSink,
+  code : Int32,
+  value : Int32,
+  size : Int32,
+) -> Unit {
+  let data = if value < 0 { value + (1 << size) - 1 } else { value }
+  let prefix = code >> 5
+  let length = code & 31
+  if length + size > 25 {
+    self.put(prefix, length)
+    self.put(data, size)
+  } else {
+    self.put((prefix << size) | data, length + size)
+  }
 }
 
 ///|
@@ -515,27 +508,17 @@ fn put_block(
   for i in 0..<8 {
     transform(d, i, 8)
   }
-  fn level(k : Int32) -> Int32 {
-    let i = zigzag[k]
-    let v = d[i] * scale[i]
-    (if v < 0.0F { v - 0.5F } else { v + 0.5F }).to_int()
-  }
-
-  fn value(v : Int32, size : Int32) {
-    if size > 0 {
-      out.put(if v < 0 { v + (1 << size) - 1 } else { v }, size)
-    }
-  }
-
-  let first = level(0)
+  let v = d[0] * scale[0]
+  let first = (if v < 0.0F { v - 0.5F } else { v + 0.5F }).to_int()
   let change = first - last
-  let size = magnitude(change)
-  out.put(dc[size] >> 5, dc[size] & 31)
-  value(change, size)
+  let size = 32 - change.abs().clz()
+  out.coefficient(dc[size], change, size)
   let mut run = 0
   for k in 1..<64 {
-    let v = level(k)
-    if v == 0 {
+    let i = zigzag[k]
+    let value = d[i] * scale[i]
+    let magnitude = (value.abs() + 0.5F).to_int()
+    if magnitude == 0 {
       run += 1
       continue
     }
@@ -544,11 +527,11 @@ fn put_block(
       run -= 16
     }
     // Baseline coefficients have at most ten bits.
-    let v = v.clamp(min=-1023, max=1023)
-    let size = magnitude(v)
+    let magnitude = magnitude.min(1023)
+    let v = if value < 0.0F { -magnitude } else { magnitude }
+    let size = 32 - magnitude.clz()
     let code = ac[(run << 4) | size]
-    out.put(code >> 5, code & 31)
-    value(v, size)
+    out.coefficient(code, v, size)
     run = 0
   }
   if run > 0 {
