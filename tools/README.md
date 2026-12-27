@@ -514,5 +514,7 @@ python3 studio/build.py _build/site --gallery --sample-cache "$cache"
 On desktop and in a touch viewport, the editor test downloads the full-size Sigma #7280 exports.
 It compares every 8- and 16-bit PPM and PNG channel with the native AHD result, checks 360 RGB
 patches in the decoded JPEG and compares the RAW bytes with `moondng raw`. Omit `--cli` to build the native executable.
+A separate Chromium process limits each Wasm memory to 2 MiB. The test checks the memory error in
+both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

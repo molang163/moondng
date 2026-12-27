@@ -537,12 +537,36 @@ def phone(page, rgb, raw):
     page.context.close()
 
 
+def low_memory(page):
+    # A real Wasm memory.grow failure on #7280 should not look like a
+    # malformed TIFF. The next, smaller file must open in the same tab.
+    page.locator("#file").set_input_files(SAMPLE)
+    problem = page.locator("#load-error")
+    expect(problem).to_contain_text("Not enough memory", timeout=30000)
+    expect(page.locator("#export")).to_be_disabled()
+    page.locator("#language").click()
+    expect(problem).to_contain_text("内存")
+    page.locator("#language").click()
+    with page.expect_file_chooser() as picker:
+        page.locator("#retry").click()
+    ramp = np.broadcast_to(np.arange(128, dtype="<u2") * 400, (96, 128))
+    small = fixture(width=128, height=96, samples=ramp.tobytes())
+    picker.value.set_files({"name": "small.dng", "mimeType": "image/x-adobe-dng", "buffer": small})
+    ready(page)
+    expect(problem).to_be_hidden()
+    with Image.open(download(page, "JPEG")) as image:
+        image.load()
+        if image.size != (96, 128):
+            raise ValueError(f"wrong photo after memory error: {image.size}")
+    page.context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     parser.add_argument("--browser", help="Chrome or Chromium executable")
-    parser.add_argument("--jobs", type=int, default=1, help="parallel desktop and phone sections (default: 1)")
+    parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -564,11 +588,15 @@ def main():
 
         def run_section(section, *references):
             errors = []
+            flags = ["--disable-gpu", "--disable-background-networking"]
+            if section is low_memory:
+                # 32 x 64 KiB is just under the size of the bundled DNG.
+                flags.append("--js-flags=--wasm-max-mem-pages=32")
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                             args=["--disable-gpu", "--disable-background-networking"])
+                                             args=flags)
                 try:
-                    section(open_page(browser, path, errors, mobile=section is not desktop), *references)
+                    section(open_page(browser, path, errors, mobile=section in (phone, phone_export)), *references)
                 finally:
                     browser.close()
                 if errors:
@@ -577,7 +605,7 @@ def main():
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
-                    pool.submit(run_section, phone_export)]
+                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory)]
             for job in jobs:
                 job.result()
 
