@@ -23,6 +23,14 @@ const checked = value => {
   return need(value);
 };
 
+// A strip can also carry gain samples. Only lengths cross the Wasm ABI.
+function outputParts(size) {
+  if (size <= 0n) checked(Number(size));
+  const length = Number(size & 0xffffffffn) - 1, extra = Number(size >> 32n);
+  const buffer = take(length);
+  return extra ? {buffer, gain: take(extra, length)} : {buffer};
+}
+
 // Requests are serialized below. Only one file range can be outstanding.
 let receiveBytes;
 function read(file, start, end) {
@@ -121,7 +129,10 @@ const actions = {
     return {buffer: take(checked(api.output_start(putText(request))) - 1)};
   },
   strip({request, index}) {
-    return {buffer: take(checked(api.output_strip(putText(request), index)) - 1)};
+    return outputParts(api.output_strip(putText(request), index));
+  },
+  finish({scanSize, buffer}) {
+    return outputParts(api.output_finish(putBuffer(buffer), scanSize));
   },
   samples({first, count}) {
     return {buffer: take(need(api.samples(first, count)))};
@@ -175,7 +186,7 @@ onmessage = ({data}) => {
   queue = queue.then(async () => {
     try {
       const reply = await actions[data.kind](data);
-      const buffers = [reply.buffer, reply.histogram, reply.alpha, ...(reply.parts ?? []).map(p => p.buffer)];
+      const buffers = [reply.buffer, reply.gain, reply.histogram, reply.alpha, ...(reply.parts ?? []).map(p => p.buffer)];
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
       postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});

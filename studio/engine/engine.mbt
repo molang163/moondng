@@ -362,16 +362,15 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
 }
 
 ///|
-/// Render part of the finished picture. The request holds the edits, the
+/// Prepare part of the finished picture. The request holds the edits, the
 /// position `x`, `y` of the first raster pixel in finished pixels, the
 /// raster size `width` × `height`, the `scale`, the scene `slot` and the
 /// `cache` that keeps the prepared rectangle. With `draft` set, a change of
 /// the white balance keeps the old analysis.
-fn render(
+fn renderer_for(
   request : Json,
   edits : @edit.Edits,
-  once~ : Bool = false,
-) -> (@edit.Renderer, @edit.Raster)? raise @dng.DngError {
+) -> @edit.Renderer? raise @dng.DngError {
   guard photo(edits) is Some(photo) else { return None }
   let slot = number(request, "slot").to_int()
   guard state.scenes[0] is Some(overview) && state.scenes[slot] is Some(scene) else {
@@ -408,12 +407,7 @@ fn render(
     }
   }
   renderer.update(photo, analysis)
-  let raster = if once {
-    renderer.render_once(edits)
-  } else {
-    renderer.render(edits)
-  }
-  Some((renderer, raster))
+  Some(renderer)
 }
 
 ///|
@@ -425,10 +419,11 @@ fn render(
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
-  let result = render(request, edits) catch {
+  let result = renderer_for(request, edits) catch {
     e => return -failure(Show::to_string(e))
   }
-  guard result is Some((renderer, raster)) else { return 0 }
+  guard result is Some(renderer) else { return 0 }
+  let raster = renderer.render(edits)
   let bytes = raster.width * raster.height * 4
   guard reserve(bytes + 4096) else { return 0 }
   if number(request, "histogram") != 0.0 {

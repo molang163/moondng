@@ -42,6 +42,18 @@ let jpeg = @hdr.jpeg(raw.develop(), linear~)
 
 按编号拼接各增益图带，把所有主图图带的总字节数和合并的增益码传给 `gain.finish(scan_size, codes, exif~)`。把返回的文件头、按编号排列的原主图图带和返回的附图顺序连接。图带长度包括重启标记和 EOI，不计旧 JPEG 头。Exif 为可选 TIFF 负载。
 
+网页可复用暗房 JPEG 的尺寸、质量、图带高度、编辑参数和分工。给每个 Worker 的 `output` 请求设置 `format: "ultra-hdr"`，可选 `headroom` 和 `gain_map_scale`，默认均为 4。此时先返回空头。照常发送 `strip` 请求，每条回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。下例中 `ask` 负责发送消息并返回对应的回复。
+
+```js
+const scans = strips.map(part => part.buffer)
+const scanSize = scans.reduce((size, part) => size + part.byteLength, 0)
+const buffer = await new Blob(strips.map(part => part.gain)).arrayBuffer()
+const result = await ask("finish", {scanSize, buffer})
+const jpeg = new Blob([result.buffer, ...scans, result.gain], {type: "image/jpeg"})
+```
+
+用 `moon build --release --target wasm-gc studio/engine` 构建后，安装 Python Playwright 和 Chromium，运行 `python3 tools/test_hdr_worker.py ./uhdr_ref`。测试用两个离线 Worker 分别从原片和传入的图块编码，倒序处理图带，再检查 Exif、普通版像素、两套元数据、亮部和暗场。
+
 ## 外部解码实测
 
 用仓库的 Sigma fp 样张 `examples/7280.dng`，1920×1080，曝光 +1 EV。Google libultrahdr 2.0.2 解出线性 RGBA 半精度像素。比较对象是压缩前的 8 位成片还原为线性 RGB 后乘上逐像素目标倍数，误差包含两次 JPEG 压缩、增益图重采样和解码舍入。表中每一项误差按 RGB 通道统计，普通白为 1。

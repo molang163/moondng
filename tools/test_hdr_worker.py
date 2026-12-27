@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Export the sample on two offline studio workers and read it back with libultrahdr."""
+import argparse
+import base64
+from pathlib import Path
+import shutil
+import tempfile
+
+import numpy as np
+from PIL import Image, ImageChops
+from playwright.sync_api import sync_playwright
+
+from verify_ultra_hdr import decode, independent_metadata
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPORT = """
+async input => {
+  const [script, wasm, file] = input.files;
+  const url = URL.createObjectURL(new Blob([script], {type: "text/javascript"}));
+  const module = await WebAssembly.compile(await wasm.arrayBuffer());
+  function hand() {
+    const worker = new Worker(url);
+    return (kind, args = {}) => new Promise((resolve, reject) => {
+      worker.onerror = e => reject(Error(e.message));
+      worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data);
+      worker.postMessage({kind, id: 1, ...args}, args.buffer ? [args.buffer] : []);
+    });
+  }
+  async function expectError(promise, message) {
+    try { await promise; } catch (e) {
+      if (e.message.includes(message)) return;
+      throw e;
+    }
+    throw Error("expected rejection: " + message);
+  }
+  const source = hand(), replica = hand(), hands = [source, replica];
+  for (const ask of hands) await ask("start", {module});
+  const {info, blocks} = await source("open", {file, pixels: true});
+  await replica("open", {file, pixels: false});
+  for (let index = 0; index < blocks; index++)
+    await source("decode", {file, index, keep: true, send: false});
+  const {width, height} = JSON.parse(info), strip = 128;
+  async function tile(y, height, step) {
+    const rect = {x: 0, y, width, height};
+    const {parts} = await source("tile", {...rect, step, ahd: step === 1, parts: [rect]});
+    return parts[0];
+  }
+  for (const ask of hands) await ask("scene", {slot: 0, ...await tile(0, height, 4)});
+  const start = (ask, options) => ask("output", {request: JSON.stringify({
+    format: "ultra-hdr", width, height, quality: 92, strip, edits: {exposure: 1}, ...options
+  })});
+  await expectError(start(source, {gain_map_scale: 3}), "gain map scale");
+  await expectError(start(source, {headroom: 1}), "headroom");
+  async function photo(options, scale) {
+    const [{buffer: header}] = await Promise.all(hands.map(ask => start(ask, options)));
+    const scans = [], gains = [];
+    // Alternate local RAW decoding and remote tiles, with the partial strip first.
+    for (let index = Math.ceil(height/strip)-1; index >= 0; index--) {
+      const ask = hands[index % 2], y = index * strip, rows = Math.min(strip, height-y);
+      const rect = {x: 0, y, width, height: rows, slot: 1, cache: 1, scale: 1};
+      if (ask === source)
+        Object.assign(rect, {raw_x: 0, raw_y: y, raw_width: width, raw_height: rows, raw_step: 1});
+      else
+        await ask("scene", {slot: 1, ...await tile(y, rows, 1)});
+      const part = await ask("strip", {index, request: JSON.stringify(rect)});
+      scans[index] = part.buffer;
+      if (scale) {
+        if (part.gain.byteLength !== Math.ceil(width/scale)*Math.ceil(rows/scale))
+          throw Error("incorrect gain strip length");
+        gains[index] = part.gain;
+      } else if (part.gain) throw Error("stale gain on ordinary JPEG");
+    }
+    let output = [header, ...scans];
+    if (scale) {
+      if (header.byteLength) throw Error("premature header");
+      const scanSize = scans.reduce((n, bytes) => n + bytes.byteLength, 0);
+      const buffer = await new Blob(gains).arrayBuffer();
+      await expectError(replica("finish", {scanSize, buffer: buffer.slice(1)}), "gain map size");
+      const both = await replica("finish", {scanSize, buffer});
+      output = [both.buffer, ...scans, both.gain];
+    } else {
+      await expectError(source("finish", {scanSize: 1, buffer: new ArrayBuffer(0)}), "no Ultra HDR");
+    }
+    const jpeg = new Blob(output, {type: "image/jpeg"});
+    const bitmap = await createImageBitmap(jpeg);
+    if (bitmap.width !== width || bitmap.height !== height) throw Error("bad JPEG size");
+    bitmap.close();
+    const reader = new FileReader();
+    reader.readAsDataURL(jpeg);
+    return new Promise(resolve => reader.onload = () => resolve(reader.result.split(",")[1]));
+  }
+  const hdr = await photo({}, 4);
+  const plain = await photo({format: "jpg"});
+  const dark = await photo({headroom: 3.5, gain_map_scale: 2, quality: 85,
+                                     edits: {exposure: -5}}, 2);
+  return {hdr, plain, dark};
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('decoder', help='compiled tools/uhdr_ref.cpp')
+    parser.add_argument('--browser', help='Chromium executable')
+    parser.add_argument('--engine', type=Path,
+                        default=ROOT / '_build/wasm-gc/release/build/studio/engine/engine.wasm')
+    args = parser.parse_args()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=args.browser or shutil.which('google-chrome-stable'),
+                                     args=['--disable-gpu'])
+        page = browser.new_page(offline=True)
+        page.set_content('<input type="file" multiple>')
+        files = page.locator('input')
+        files.set_input_files([ROOT / 'studio/worker.js', args.engine, ROOT / 'examples/7280.dng'])
+        result = files.evaluate(EXPORT)
+        browser.close()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, b64 in result.items():
+            (root / f'{name}.jpg').write_bytes(base64.b64decode(b64))
+        with Image.open(root / 'plain.jpg') as plain, Image.open(root / 'hdr.jpg') as hdr:
+            if not plain.getexif() or plain.getexif() != hdr.getexif():
+                raise ValueError('missing or changed Exif')
+            if ImageChops.difference(plain, hdr).getbbox():
+                raise ValueError('SDR fallback pixels differ')
+        for name, scale, headroom in [('hdr', 4, 4.), ('dark', 2, 3.5)]:
+            jpeg = root / f'{name}.jpg'
+            meta = decode(args.decoder, jpeg, root / 'full')
+            independent_metadata(args.decoder, jpeg.read_bytes(), root)
+            if not np.isclose(meta['hdr_capacity_max'], headroom):
+                raise ValueError('incorrect display boost')
+            with Image.open(root / 'full.gain.jpg') as gain:
+                if gain.size != (1920//scale, 1080//scale) or gain.mode != 'L':
+                    raise ValueError('incorrect gain map')
+                codes = gain.getextrema()
+            peak = np.fromfile(root / 'full.rgba16f', '<f2').reshape(-1, 4)[:, :3].max()
+            if (name == 'dark' and codes != (0, 0)) or (name == 'hdr' and (codes[1] == 0 or peak <= 1)):
+                raise ValueError(f'unexpected highlights for {name}')
+            print(f'{name} {jpeg.stat().st_size} bytes, gain {codes}, linear RGB peak {peak:.4f}')
+
+
+if __name__ == '__main__':
+    main()
