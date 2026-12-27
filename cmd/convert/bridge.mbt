@@ -65,6 +65,7 @@ pub fn begin(
     0 => Auto
     1 => Uncompressed
     7 => LosslessJPEG
+    52546 => LosslessJPEGXL
     8 => Deflate
     _ => {
       failure.val = b"unknown compression"

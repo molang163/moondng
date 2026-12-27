@@ -356,7 +356,7 @@ fn Ifd::layout(
     // A writer can read back the prefix separately from the main image.
     // All directories, other images and tables must fit in the prefix.
     guard !planar &&
-      compression is (1 | 7 | 8) &&
+      compression is (1 | 7 | 8 | 52546) &&
       offsets.is_sorted() &&
       offsets[0] == self.file.data.length() else {
       raise Unsupported(
@@ -427,7 +427,13 @@ fn Ifd::layout(
   }
   let mut index = 0
   let mut first = None
-  let mut jxl_bits = None
+  // The writer stores narrow codes right-aligned in a full byte or word.
+  // Each arriving JPEG XL block must match this declared output layout.
+  let mut jxl_bits = if file_size is Some(_) && compression == 52546 {
+    Some(if bits == 8 { 8 } else { 16 })
+  } else {
+    None
+  }
   let padded = Ref(false)
   let mut end = 8
   for i in physical {

@@ -534,8 +534,9 @@ pub struct RawBlock {
 }
 
 type RawDigest
+pub fn RawDigest::block(Self, BytesView) -> Unit raise DngError
 pub fn RawDigest::finish(Self, mask? : Bytes) -> Bytes raise DngError
-pub fn RawDigest::new() -> Self
+pub fn RawDigest::new(compressed? : Bool) -> Self
 pub fn RawDigest::rows(Self, SampleData, width~ : Int32, planes~ : Int32, byte_codes? : Bool) -> Unit raise DngError
 
 pub struct RawImage {
@@ -570,7 +571,7 @@ pub struct RawRows {
 pub fn RawRows::has_sof3_overrange(Self) -> Bool raise DngError
 pub fn RawRows::mask_digest(Self) -> Bytes? raise DngError
 pub fn RawRows::next_range(Self, Int32) -> (Int32, Int32) raise DngError
-pub fn RawRows::read(Self, Int32, chunk? : Bytes) -> SampleData raise DngError
+pub fn RawRows::read(Self, Int32, chunk? : Bytes, block_digest? : RawDigest) -> SampleData raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {

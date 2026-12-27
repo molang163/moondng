@@ -23,8 +23,9 @@ async fn convert(
     None | Some("auto") => Auto
     Some("none") => Uncompressed
     Some("jpeg") => LosslessJPEG
+    Some("jxl") => LosslessJPEGXL
     Some("deflate") => Deflate
-    _ => raise Usage("convert expects --compression auto|jpeg|deflate|none")
+    _ => raise Usage("convert expects --compression auto|jpeg|jxl|deflate|none")
   }
   let edits = match recipe {
     None => None

@@ -74,7 +74,12 @@ fn RawRows::block(
 ) -> DecodedBlock raise DngError {
   let layout = self.image.layout
   let off = layout.offsets[i] - base
-  self.image.read_block(i, data[off:off + layout.counts[i]])
+  let bytes = data[off:off + layout.counts[i]]
+  if self.external {
+    self.image.read_external_block(i, bytes)
+  } else {
+    self.image.read_block(i, bytes)
+  }
 }
 
 ///|
@@ -183,10 +188,13 @@ pub fn RawRows::next_range(
 /// Return exactly the next n rows. The last call ends at ImageLength.
 /// A tall uncompressed strip is read directly into the requested band.
 /// A prefix-only reader requires the exact range from next_range(n).
+/// For JPEG XL output, pass a compressed digest from the first read to
+/// hash each physical tile as it enters the cache.
 pub fn RawRows::read(
   self : RawRows,
   n : Int32,
   chunk? : Bytes,
+  block_digest? : RawDigest,
 ) -> SampleData raise DngError {
   let m = self.meta
   guard n > 0 && n <= m.height - self.y else {
@@ -208,6 +216,21 @@ pub fn RawRows::read(
   let pitch = m.width * m.samples_per_pixel
   let out = SampleData::make(m, n * pitch)
   let layout = self.image.layout
+  if block_digest is Some(digest) {
+    guard m.compression == 52546 &&
+      m.row_interleave_factor == 1 &&
+      m.column_interleave_factor == 1 &&
+      layout.block_planes == m.samples_per_pixel else {
+      raise InvalidOption("expected JPEG XL blocks in row order")
+    }
+    // A handoff inside a decoded tile row must not hash its blocks twice.
+    let first = (self.y + layout.height - 1) / layout.height * layout.across
+    let limit = (self.y + n + layout.height - 1) / layout.height * layout.across
+    for i in first..<limit {
+      let offset = layout.offsets[i] - base
+      digest.block(data[offset:offset + layout.counts[i]])
+    }
+  }
   let direct = m.compression == 1 &&
     !self.image.grouped() &&
     m.row_interleave_factor == 1 &&

@@ -34,7 +34,7 @@ fn start(
     header_size,
     file,
     l,
-    digest: @dng.RawDigest::new(),
+    digest: @dng.RawDigest::new(compressed=l.compression == 52546),
     sizes: [],
     y: 0,
     tiles: [],
@@ -118,7 +118,13 @@ pub fn transcode(
   let m = reader.meta
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
-    Floating(if m.compression == 52546 { 32 } else { m.bits })
+    Floating(
+      if m.compression == 52546 && compression != LosslessJPEGXL {
+        32
+      } else {
+        m.bits
+      },
+    )
   } else if m.bits > 16 {
     Unsigned(32)
   } else if m.bits < 16 && reader.has_sof3_overrange() {
@@ -129,7 +135,9 @@ pub fn transcode(
     Unsigned(m.bits.max(8))
   }
   let l = sensor_layout(m, format, compression, true)
-  let file = from_source(source, m, replace=false, mask?=reader.mask_digest())
+  // The JPEG XL digest covers only the compressed primary image.
+  let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
+  let file = from_source(source, m, replace=false, mask?)
   (start(file, l, Some(m), edits?), reader)
 }
 
@@ -160,12 +168,14 @@ pub fn Encoder::push(
     )
   }
   self.closed = true
-  self.digest.rows(
-    data,
-    width=l.width,
-    planes=l.planes,
-    byte_codes=l.byte_codes,
-  )
+  if l.compression != 52546 {
+    self.digest.rows(
+      data,
+      width=l.width,
+      planes=l.planes,
+      byte_codes=l.byte_codes,
+    )
+  }
   let chunks = []
   for row in 0..<rows {
     if self.tiles.is_empty() {
@@ -186,6 +196,9 @@ pub fn Encoder::push(
       }
       for tile in self.tiles {
         let block = tile.encode(l, self.file.le, height)
+        if l.compression == 52546 {
+          self.digest.block(block)
+        }
         self.sizes.push(block.length())
         chunks.push(block)
         if block.length() % 2 != 0 {

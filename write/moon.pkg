@@ -1,6 +1,7 @@
 import {
   "molang163/moondng" @dng,
   "molang163/moondng/internal/ljpeg",
+  "molang163/moondng/internal/jxl_encode",
   "molang163/moondng/edit",
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/base64",

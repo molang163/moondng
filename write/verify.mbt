@@ -56,7 +56,12 @@ fn open_verifier(
     m.sample_format == before.meta.sample_format else {
     raise @dng.Invalid("converted image geometry or sample format changed")
   }
-  { before, after, sum: @dng.RawDigest::new(), y: 0, }
+  {
+    before,
+    after,
+    sum: @dng.RawDigest::new(compressed=m.compression == 52546),
+    y: 0,
+  }
 }
 
 ///|
@@ -93,7 +98,12 @@ fn Verifier::compare(
   let m = self.after.meta
   let planes = m.samples_per_pixel
   let rows = (m.height - self.y).min(256)
-  let b = self.after.read(rows, chunk?=data)
+  let jxl = m.compression == 52546
+  let b = self.after.read(
+    rows,
+    chunk?=data,
+    block_digest?=if jxl { Some(self.sum) } else { None },
+  )
   let a = self.before.read(rows)
   if difference(a, b) is Some(i) {
     let row = self.y + i / planes / m.width
@@ -102,9 +112,11 @@ fn Verifier::compare(
       "sample mismatch at x=\{x}, y=\{row}, plane=\{i % planes}",
     )
   }
-  let byte_codes = m.bits == 8 ||
-    (m.linearization_entries > 0 && m.linearization_entries <= 256)
-  self.sum.rows(b, width=m.width, planes~, byte_codes~)
+  if !jxl {
+    let byte_codes = m.bits == 8 ||
+      (m.linearization_entries > 0 && m.linearization_entries <= 256)
+    self.sum.rows(b, width=m.width, planes~, byte_codes~)
+  }
   self.y += rows
 }
 
@@ -125,7 +137,9 @@ pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
   guard self.y == m.height else {
     raise @dng.InvalidOption("incomplete DNG verification")
   }
-  let digest = self.sum.finish(mask?=self.after.mask_digest())
+  let digest = self.sum.finish(
+    mask?=if m.compression == 52546 { None } else { self.after.mask_digest() },
+  )
   guard m.capture.new_raw_image_digest == Some(@hex.encode(digest)) else {
     raise @dng.Invalid("missing or mismatched NewRawImageDigest")
   }

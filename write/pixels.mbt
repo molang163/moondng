@@ -5,11 +5,13 @@
 /// Choose an encoding for the main image. Auto uses lossless JPEG for
 /// 8–16 bit images with up to four samples per pixel, strips for larger
 /// plane counts, and predicted Deflate for uint32 and floating point.
+/// LosslessJPEGXL is opt-in for one or three uint8–16 or float16 planes.
 #derive(Eq, Debug)
 pub(all) enum Compression {
   Auto
   Uncompressed
   LosslessJPEG
+  LosslessJPEGXL
   Deflate
 }
 
@@ -37,6 +39,18 @@ priv struct Layout {
   across : Int32
   blocks : Int32
   byte_codes : Bool
+}
+
+///|
+// LibRaw 0.22.3 with the DNG SDK unpacks an 8-bit JPEG XL stage as
+// adjacent pairs of bytes. Use a word for storage without rescaling the
+// codes or changing the input limits, linearization table or white level.
+fn Layout::storage_bits(self : Layout) -> Int32 {
+  if self.compression == 52546 && self.bits == 8 {
+    16
+  } else {
+    self.bits
+  }
 }
 
 ///|
@@ -85,6 +99,11 @@ fn layout(
       raise @dng.InvalidOption(
         "lossless JPEG needs 1–4 uint8–16 samples per pixel",
       )
+    LosslessJPEGXL if bits <= 16 && planes is (1 | 3) => 52546
+    LosslessJPEGXL =>
+      raise @dng.InvalidOption(
+        "lossless JPEG XL needs 1 or 3 uint8–16 or float16 samples per pixel",
+      )
     Uncompressed => 1
     Deflate if wide => 8
     Deflate =>
@@ -92,6 +111,8 @@ fn layout(
   }
   let (tw, th) = if compression == 1 {
     (width, height.min(256))
+  } else if compression == 52546 {
+    (tile_side(width, 256), tile_side(height, 256))
   } else {
     let budget = if compression == 7 { 128 * 1024 } else { 512 * 1024 }
     let pixels = budget / (planes * ((bits + 7) / 8))
@@ -338,6 +359,28 @@ fn Tile::encode(
 ) -> Bytes raise @dng.DngError {
   let pitch = l.tw * l.planes
   let n = pitch * rows
+  if l.compression == 52546 {
+    let codes = match self {
+      Short(a) => a
+      Real(a) => {
+        let half = FixedArray::make(n, (0).to_uint16())
+        for i in 0..<n {
+          half[i] = float_code(a[i], 16).to_uint16()
+        }
+        half
+      }
+      Wide(_) => raise @dng.InvalidOption("JPEG XL cannot store uint32")
+    }
+    return @jxl_encode.encode(
+      codes,
+      l.tw,
+      rows,
+      l.planes,
+      l.storage_bits(),
+      bayer=l.cfa_w == 2 && l.cfa_h == 2,
+      floating=l.float,
+    )
+  }
   let raw = match self {
     Short(a) if l.compression == 7 => {
       let (w, h, c) = @ljpeg.layout(l.tw, rows, l.planes, l.cfa_w, l.cfa_h)

@@ -324,12 +324,22 @@ pub fn RawImage::decode_block(
   guard bytes.length() == layout.counts[index] else {
     raise Invalid("wrong byte count for block \{index}")
   }
+  self.read_external_block(index, bytes[:])
+}
+
+///|
+fn RawImage::read_external_block(
+  self : RawImage,
+  index : Int32,
+  bytes : BytesView,
+) -> DecodedBlock raise DngError {
+  let layout = self.layout
   // A caller-supplied slice can differ from the bytes checked by header().
   // In particular, check every JPEG XL frame before allocating its grids.
   let m = self.meta
   if m.compression == 52546 {
     let depth = check_jxl(
-      bytes[:],
+      bytes,
       layout.width,
       layout.stored_rows(index, m.height),
       m.bits,
@@ -342,9 +352,9 @@ pub fn RawImage::decode_block(
   } else if m.compression == 8 {
     let size = layout.row_bytes(m.bits, layout.block_planes) *
       layout.stored_rows(index, m.height)
-    check_deflate(bytes[:], size)
+    check_deflate(bytes, size)
   }
-  self.read_block(index, bytes[:])
+  self.read_block(index, bytes)
 }
 
 ///|

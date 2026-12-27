@@ -8,7 +8,7 @@ let help =
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
-  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none] [--edits FILE.json]
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none] [--edits FILE.json]
   #|    Verify samples, the new digest and any supplied recipe before keeping the file.
   #|  moondng edits INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]

@@ -109,18 +109,33 @@ fn DngMd5::tiles(
 }
 
 ///|
-/// Incremental NewRawImageDigest (51111). Feed each complete 256-row band
-/// in order, with one shorter band allowed at the bottom.
+/// Incremental NewRawImageDigest (51111). Feed either compressed blocks
+/// or complete 256-row bands in order, with a shorter final band allowed.
 struct RawDigest {
   total : DngMd5
+  compressed : Bool
   mut last : Bool
   mut done : Bool
 }
 
 ///|
-/// Start an image digest. Use a separate digest for a transparency mask.
-pub fn RawDigest::new() -> RawDigest {
-  { total: DngMd5::new(), last: false, done: false, }
+/// Start an image digest. Set compressed for JPEG XL or lossy JPEG. All
+/// other encodings use rows and a separate digest for a transparency mask.
+pub fn RawDigest::new(compressed~ : Bool = false) -> RawDigest {
+  { total: DngMd5::new(), compressed, last: false, done: false, }
+}
+
+///|
+/// Append exactly one declared compressed payload, excluding TIFF alignment
+/// bytes. Visit strips or tiles in directory order and JPEG tables last.
+pub fn RawDigest::block(
+  self : RawDigest,
+  data : BytesView,
+) -> Unit raise DngError {
+  guard self.compressed && !self.done && data.length() > 0 else {
+    raise InvalidOption("invalid compressed image digest block")
+  }
+  self.total.update(dng_md5(data))
 }
 
 ///|
@@ -133,7 +148,8 @@ pub fn RawDigest::rows(
   planes~ : Int32,
   byte_codes~ : Bool = false,
 ) -> Unit raise DngError {
-  guard !self.last &&
+  guard !self.compressed &&
+    !self.last &&
     !self.done &&
     width > 0 &&
     planes > 0 &&
@@ -157,7 +173,7 @@ pub fn RawDigest::finish(
   self.done = true
   let digest = self.total.finish()
   if mask is Some(alpha) {
-    guard alpha.length() == 16 else {
+    guard !self.compressed && alpha.length() == 16 else {
       raise InvalidOption("invalid mask digest")
     }
     dng_md5(digest + alpha)
@@ -170,17 +186,17 @@ pub fn RawDigest::finish(
 // Lossy JPEG and JPEG XL digest the stored strips/tiles, in directory
 // order, including the declared padding. JPEG XL uses this even if lossless.
 fn DngFile::block_digest(file : DngFile) -> Bytes raise DngError {
-  let total = DngMd5::new()
+  let total = RawDigest::new(compressed=true)
   let data = file.raw.file.data
   let layout = file.main.layout
   for i, start in layout.offsets {
-    total.update(dng_md5(data[start:start + layout.counts[i]]))
+    total.block(data[start:start + layout.counts[i]])
   }
   if file.main.meta.compression == 34892 &&
     file.raw.entries.get(347) is Some(at) &&
     file.raw.entry_count(at) > 0 {
     let (_, n, pos) = file.raw.field(347, [7])
-    total.update(dng_md5(data[pos:pos + n]))
+    total.block(data[pos:pos + n])
   }
   total.finish()
 }

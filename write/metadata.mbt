@@ -146,7 +146,9 @@ fn Container::storage(
   // NewRawImageDigest is optional to older readers. Category 16 in SOF3
   // follows DNG 1.1. Preserve non-storage feature requirements, including
   // required opcodes, but remove floors imposed by the old compression.
-  let mut backward = if l.float || l.compression == 8 || self.mask is Some(_) {
+  let mut backward = if l.compression == 52546 {
+    0x01070000
+  } else if l.float || l.compression == 8 || self.mask is Some(_) {
     0x01040000
   } else {
     0x01010000
@@ -199,7 +201,7 @@ fn Container::storage(
         _ => ()
       }
     }
-    if l.bits != m.bits && !raw.contains(50717) {
+    if l.storage_bits() != m.bits && !raw.contains(50717) {
       raw[50717] = longs(
         le,
         m.white_levels.map(x => x.to_uint().reinterpret_as_int()),
@@ -217,10 +219,13 @@ fn Container::storage(
     ] {
     raw.remove(tag)
   }
-  raw[258] = shorts(le, Array::make(l.planes, l.bits))
+  raw[258] = shorts(le, Array::make(l.planes, l.storage_bits()))
   raw[259] = shorts(le, [l.compression])
   raw[277] = shorts(le, [l.planes])
   raw[284] = shorts(le, [1])
+  if l.compression == 52546 {
+    raw[52553] = Field(11, 1, b"\x00\x00\x00\x00"[:]) // JXLDistance = 0.0
+  }
   if l.float {
     raw[339] = shorts(le, Array::make(l.planes, 3))
   }

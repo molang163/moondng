@@ -6,7 +6,7 @@ import {closeSync, fstatSync, openSync, readFileSync, readSync, statSync, unlink
 import {loadModule, toModule, fromModule} from "../bridge.mjs";
 
 function usage() {
-  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|deflate|none] [--edits FILE.json]");
+  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none] [--edits FILE.json]");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc edits INPUT.dng");
   process.exit(2);
 }
@@ -80,7 +80,7 @@ for (let i = 0; i < args.length; i += 2) {
   if (!["--edits", "--compression"].includes(key) || options.has(key) || !args[i + 1]) usage();
   options.set(key, args[i + 1]);
 }
-const code = new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
+const code = new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["jxl", 52546], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
 if (code === undefined) usage();
 try {
   const api = await loadModule(target, "convert");

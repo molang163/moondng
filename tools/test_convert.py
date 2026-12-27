@@ -26,6 +26,8 @@ class ConvertTest(unittest.TestCase):
             broken.write_bytes(fixture(samples=b"invalid zlib data", compression=8))
             invalid = d / "bad.json"
             invalid.write_text('{"exposur": 1}')
+            wide = d / "uint32.dng"
+            wide.write_bytes(fixture(samples=bytes(4 * 3 * 4), bits=32))
             expected = json.loads(EDITS.read_text())
             for name, cmd in COMMANDS.items():
                 with self.subTest(target=name):
@@ -46,7 +48,15 @@ class ConvertTest(unittest.TestCase):
                     copy = d / (name + " copy.dng")
                     run("convert", out, copy, "--compression", "none")
                     self.assertEqual(json.loads(run("edits", copy)), actual)
-                    for source, options in [(broken, []), (SAMPLE, ["--edits", invalid]),
+                    xl = d / (name + " xl.dng")
+                    run("convert", SAMPLE, xl, "--compression", "jxl", "--edits", EDITS)
+                    self.assertEqual(xl.read_bytes(), (d / "native xl.dng").read_bytes())
+                    self.assertEqual(json.loads(run("edits", xl)), actual)
+                    jpeg = d / (name + " from xl.dng")
+                    run("convert", xl, jpeg, "--compression", "jpeg")
+                    self.assertEqual(jpeg.read_bytes(), (d / "native from xl.dng").read_bytes())
+                    for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
+                                            (SAMPLE, ["--edits", invalid]),
                                             (SAMPLE, ["--edits", EDITS, "--edits", EDITS])]:
                         bad = d / "unexpected.dng"
                         run("convert", source, bad, *options, fail=True)

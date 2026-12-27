@@ -46,6 +46,7 @@ pub(all) enum Compression {
   Auto
   Uncompressed
   LosslessJPEG
+  LosslessJPEGXL
   Deflate
 }
 

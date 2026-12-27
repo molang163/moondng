@@ -323,6 +323,10 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   let result = convert(original, compression=Uncompressed)
   verify(original, result)
   verify_prefix(original, result)
+  let xl = convert(original, compression=LosslessJPEGXL)
+  check_dng(pixels, xl)
+  verify_prefix(original, xl)
+  verify(xl, convert(xl))
   guard result[:].find(alpha[:]) is Some(pos) else { fail("no alpha channel") }
   let changed = result.to_array()
   changed[pos] = changed[pos] ^ 1
@@ -505,7 +509,7 @@ test "LinearRaw SOF3 overrange widens only the container and preserves white" {
     }
     let src = enc.seal() + payload.to_bytes()
     assert_eq(@dng.decode(src).sof3_overrange, if high > 4095 { 1 } else { 0 })
-    for compression in [LosslessJPEG, Uncompressed] {
+    for compression in [LosslessJPEG, LosslessJPEGXL, Uncompressed] {
       let dst = convert(src, compression~)
       verify(src, dst)
       let raw = @dng.decode(dst)
@@ -671,6 +675,21 @@ test "read back ordered blocks across digest bands and reject incomplete input" 
   let jpeg = convert(source, edits~)
   verify_prefix(source, jpeg, edits~)
   verify_prefix(jpeg, source)
+  let xl = convert(source, compression=LosslessJPEGXL, edits~)
+  verify_prefix(source, xl, edits~)
+  verify(source, xl, edits~)
+  check_dng(data, xl)
+  let blocks = @dng.decode_header(xl).blocks()
+  assert_true(blocks.length() > 2)
+  let start = blocks[0].offset.to_int()
+  let corrupt = xl.to_array()
+  corrupt[blocks[1].offset.to_int()] = 0
+  let damaged = Ok(
+    verify_prefix(source, Bytes::from_array(corrupt), header_size=start),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(damaged is Err(@dng.Invalid(_)))
   let floats = encode(
     F32(FixedArray::makei(17 * height, i => Float::from_int(i) / 32.0)),
     width=17,
@@ -698,5 +717,76 @@ test "read back ordered blocks across digest bands and reject incomplete input" 
       e => Err(e)
     }
     assert_true(result is Err(_))
+  }
+}
+
+///|
+test "JPEG XL preserves sensor codes and binary16 with a compressed digest" {
+  for sensor in [Monochrome, Bayer(BGGR), xtrans(), LinearRGB] {
+    let camera = test_camera(sensor)
+    let (planes, _) = sensor.shape()
+    let n = 13 * 7 * planes
+    for bits in 8..<=16 {
+      let data = small(n, i => (i * 40503 + 255) & ((1 << bits) - 1))
+      let src = encode(data, width=13, height=7, bits~, camera~)
+      let xl = convert(src, compression=LosslessJPEGXL)
+      let m = @dng.inspect_dng(xl)
+      assert_eq(m.version, "1.7.0.0")
+      assert_eq(m.compatibility.backward_version, "1.7.0.0")
+      assert_eq(m.bits, if bits == 8 { 16 } else { bits })
+      assert_eq(m.white_levels, @dng.inspect_dng(src).white_levels)
+      assert_eq(m.compression, 52546)
+      assert_eq(m.jxl_distance, Some(0.0))
+      assert_eq(m.jxl_bits, Some(16))
+      check_dng(data, xl)
+      verify_prefix(src, xl)
+      let back = convert(xl)
+      verify(xl, back)
+      assert_eq(@dng.inspect_dng(back).jxl_distance, None)
+      if bits > 8 {
+        assert_eq(
+          @dng.tag_bytes(back, "ifd0", 51111),
+          @dng.tag_bytes(src, "ifd0", 51111),
+        )
+      }
+      assert_true(
+        @dng.tag_bytes(xl, "ifd0", 51111) != @dng.tag_bytes(src, "ifd0", 51111),
+      )
+    }
+    let set : Array[Float] = [
+      0.0,
+      -0.0,
+      -0.5,
+      65504.0,
+      Float::reinterpret_from_int(0x33800000),
+    ]
+    let half = @dng.SampleData::F32(
+      FixedArray::makei(n, i => set[i % set.length()]),
+    )
+    let xl = encode(
+      half,
+      width=13,
+      height=7,
+      bits=16,
+      camera~,
+      compression=LosslessJPEGXL,
+    )
+    check_dng(half, xl)
+    verify_prefix(xl, convert(xl, compression=LosslessJPEGXL))
+    verify(xl, convert(xl))
+  }
+  for format in [SampleFormat::Unsigned(32), Floating(24), Floating(32)] {
+    let bad = Ok(
+      Encoder::new(
+        width=1,
+        height=1,
+        format~,
+        camera=test_camera(Monochrome),
+        compression=LosslessJPEGXL,
+      ),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(bad is Err(@dng.InvalidOption(_)))
   }
 }
