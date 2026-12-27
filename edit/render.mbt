@@ -431,6 +431,19 @@ fn TonePlan::apply(
 /// Render the rectangle with the given edits. The result belongs to the
 /// renderer and is overwritten by the next call.
 pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
+  self.draw(edits, cache=true)
+}
+
+///|
+/// Render an export strip without allocating another image for the output.
+/// This consumes the cached linear pixels. Later renders start afresh and
+/// leave the returned raster intact.
+pub fn Renderer::render_once(self : Renderer, edits : Edits) -> Raster {
+  self.draw(edits, cache=false)
+}
+
+///|
+fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
   let source = view.data
@@ -440,7 +453,10 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
   let unit_step = 1.0 / view.scale
   let dx = m.a * unit_step
   let dy = m.c * unit_step
-  let { output, row, region, local_row, scratch, } = self.buffers_for(view)
+  let { output, row, region, local_row, scratch, } = self.buffers_for(
+    view,
+    cache~,
+  )
   let out = output.data
   let masks = edits.mask_plans(photo)
   let tone = edits.tone_plan(!masks.is_empty())
@@ -502,24 +518,34 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
 }
 
 ///|
-fn Renderer::buffers_for(self : Renderer, view : View) -> Buffers {
+fn Renderer::buffers_for(
+  self : Renderer,
+  view : View,
+  cache~ : Bool,
+) -> Buffers {
   let margin = (view.width - self.width) / 2
-  if self.buffers is Some(b) && b.output.margin == margin {
+  if cache && self.buffers is Some(b) && b.output.margin == margin {
     return b
   }
+  // Each row is loaded before its output is written. Both caches can
+  // reference the same pixels when the input is already linear RGB.
+  let data = if cache {
+    FixedArray::make(view.width * view.height * 3, 0.0F)
+  } else {
+    self.view = None
+    self.linear = None
+    view.data
+  }
   let buffers = {
-    output: {
-      width: self.width,
-      height: self.height,
-      margin,
-      data: FixedArray::make(view.width * view.height * 3, 0.0F),
-    },
+    output: { width: self.width, height: self.height, margin, data, },
     row: FixedArray::make(view.width * 3, 0.0F),
     region: Region::new(self.analysis, view.width),
     local_row: LocalRow::new(view.width),
     scratch: FixedArray::make(view.width, 0.0F),
   }
-  self.buffers = Some(buffers)
+  if cache {
+    self.buffers = Some(buffers)
+  }
   buffers
 }
 
@@ -615,6 +641,15 @@ fn Renderer::linear_view(self : Renderer, edits : Edits) -> View {
     None => {
       let view = self.scene_view(edits.geometry, margin)
       if photo.to_linear is None {
+        view
+      } else if scale == 1.0 &&
+        self.scene.step == 1.0 &&
+        edits.geometry.angle == 0.0 &&
+        edits.geometry.quarter_turns == 0 &&
+        !edits.geometry.mirror {
+        // Full-size rows are cheap to read again on a white balance change.
+        // Give this copy to the color transform instead of keeping two.
+        self.view = None
         view
       } else {
         { ..view, data: view.data.copy(), }
