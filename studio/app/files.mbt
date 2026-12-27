@@ -178,7 +178,7 @@ fn show_layers(panel : Js, frame : Frame, layers : Array[Json]) -> Unit {
         by_id("layer-align").set_flag("disabled", false)
         by_id("layer-error").say("")
         show_layer(entry)
-        by_id("layer").call("showModal")
+        by_id("layer").open_dialog()
       })
     })
   }

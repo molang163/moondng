@@ -95,6 +95,12 @@ extern "js" fn Js::call(self : Js, name : String) -> Unit =
   #|(e, name) => { e[name]() }
 
 ///|
+/// Open a dialog without choosing one of its controls. Safari would frame
+/// the first one as if somebody had come there with a keyboard.
+extern "js" fn Js::open_dialog(self : Js) -> Unit =
+  #|(dialog) => { dialog.tabIndex = -1; dialog.showModal(); dialog.focus() }
+
+///|
 extern "js" fn Js::matches(self : Js, selector : String) -> Bool =
   #|(e, s) => Boolean(e?.closest?.(s))
 

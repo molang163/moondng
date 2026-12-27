@@ -176,7 +176,7 @@ fn open_export() -> Unit {
   if view.ready && !exporter.running {
     use_tool(Look)
     refresh()
-    by_id("saver").call("showModal")
+    by_id("saver").open_dialog()
   }
 }
 

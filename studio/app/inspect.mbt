@@ -616,7 +616,7 @@ fn Inspection::key(self : Inspection, e : Js) -> Unit {
     return
   }
   if key == "?" {
-    by_id("guide").call("showModal")
+    by_id("guide").open_dialog()
     return
   }
   if e.flag("ctrlKey") || e.flag("metaKey") {
@@ -779,6 +779,6 @@ fn open_inspector(frame : Frame, meta : Json) -> Unit {
     )
   }
   selector.show(!entries(meta, "auxiliary").is_empty())
-  by_id("inspector").call("showModal")
+  by_id("inspector").open_dialog()
   v.select(-1)
 }

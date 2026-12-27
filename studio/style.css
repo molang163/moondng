@@ -298,6 +298,7 @@ aside { grid-area: side; display: flex; flex-direction: column; min-height: 0; m
 
 dialog { margin: auto; width: min(360px, 92vw); padding: 18px 20px 20px; border: 1px solid #3a3a3a; border-radius: 10px; background: #232323; color: var(--text); box-shadow: 0 20px 60px #000a; }
 dialog::backdrop { background: #000a; }
+dialog:focus { outline: none; }
 dialog[open]:not(#inspector) { animation: rise .16s ease-out; }
 @keyframes rise { from { opacity: 0; translate: 0 10px; } }
 dialog .title { display: block; margin-bottom: 14px; font-size: 16px; font-weight: 600; }

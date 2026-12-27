@@ -119,7 +119,7 @@ fn start_howto() -> Unit {
     body.add(caption_of("dt", entry.0, entry.1))
     body.add(caption_of("dd", entry.2, entry.3))
   }
-  by_id("ask").on("click", _ => by_id("howto").call("showModal"))
+  by_id("ask").on("click", _ => by_id("howto").open_dialog())
 }
 
 ///|
@@ -416,7 +416,7 @@ fn start_keys() -> Unit {
     keys.add(caption_of("dt", entry.1, entry.2))
     keys.add(caption_of("dd", entry.0, entry.0))
   }
-  let help = () => by_id("guide").call("showModal")
+  let help = () => by_id("guide").open_dialog()
   by_id("shortcuts").on("click", _ => help())
   window().on("keydown", e => {
     if page().matches(":has(dialog[open])") ||
