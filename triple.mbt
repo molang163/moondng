@@ -218,7 +218,11 @@ fn triple_balance(
     }
     let xyz = [x, 1.0, z]
     let values = mul3(matrix(w2, w3), xyz)
-    check_channels(values, n, "camera neutral")
+    if temperature is Some(_) || tint != 0.0 {
+      check_manual_neutral(values)
+    } else {
+      check_channels(values, n, "camera neutral")
+    }
     (values, Some(xyz))
   }
   (k, shot + tint, neutral, white, w2, w3)

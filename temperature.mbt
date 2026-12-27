@@ -71,6 +71,13 @@ fn check_white_options(
 }
 
 ///|
+fn check_manual_neutral(values : Array[Double]) -> Unit raise DngError {
+  guard values.all(x => x > 0.0 && x.is_finite()) else {
+    raise InvalidOption("temperature and tint are outside this camera's range")
+  }
+}
+
+///|
 // DNG p. 36 allows both as-shot tags to be absent. Use the D55 fallback
 // observed in dng_validate 1.7.1 without inventing a tag in the metadata.
 fn Camera::shot_xy(self : Camera) -> (Double, Double) raise DngError {
@@ -109,11 +116,7 @@ fn white_balance(
     }
     let xyz = [x, 1.0, z]
     let neutral = mul3(xyz_to_camera(k), xyz)
-    guard neutral.all(x => x > 0.0 && x.is_finite()) else {
-      raise InvalidOption(
-        "temperature and tint are outside this camera's range",
-      )
-    }
+    check_manual_neutral(neutral)
     (neutral, Some(xyz))
   }
 
