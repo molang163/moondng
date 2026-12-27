@@ -4,11 +4,38 @@
 
 Measured on 2026-12-22 UTC unless noted, Arch Linux x86_64, AMD Ryzen 7 6800H, 30 GiB of RAM.
 MoonBit CLI 0.1.20261207, moonc v1.0.0-rc2, Node.js 26.15.1. All builds are
-release builds. Inputs are the public files in [the camera manifest](../tools/samples.tsv).
+release builds. The [camera manifest](../tools/samples.tsv) and
+[JPEG XL sample list](../tools/verify_jxl.py) identify the public inputs.
 Medians are local wall-clock times with warm file caches. CPU frequency, other
 work on the machine, the JS runtime and I/O can all affect the result.
 
 ## JPEG XL
+
+### JPEG XL in memory
+
+On 2026-12-26 and 2026-12-27 UTC we measured the [original decoder at ee2699e](https://github.com/molang163/moondng/commit/ee2699e65d1cdbd944a20dca78ed46a351eab9de)
+and [the updated decoder](https://github.com/molang163/moondng/commit/1f71e5438ef4ba04f7838ba7ecfecd53629d2f30)
+merged with [scene support](https://github.com/molang163/moondng/commit/1ac5758b9518c14435bc5fd52f6457f802e7cca9)
+on logical CPU 6. Each cell gives a median in milliseconds after one warm-up
+and three measured runs. The last column uses libjxl 0.13.0 on the same
+CPU during the second session.
+
+| DNG | Blocks | Native before → after (ms) | Wasm-GC before → after (ms) | libjxl (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| iPhone 15 Pro, 48.8 MP, lossy | 48 | 11,896 → 1,454 | 9,297 → 2,734 | 630 |
+| Galaxy S24, 12 MP, lossless | 1 | 1,258 → 290 | 1,997 → 869 | 281 |
+
+Native times include TIFF parsing and assembly. Wasm-GC times cover
+`engine.load` in Node, including the input copy. The single-thread libjxl
+reference decodes the indexed JPEG XL blocks and leaves them separate.
+All three exclude file I/O, rendering and output checks. The iPhone native
+time was 2.31× the libjxl time. A browser's time to first render also
+depends on worker scheduling, development and display.
+
+Every timed decode matched its warm-up. The two moondng builds produced
+identical raw bytes for both DNGs. See the [benchmark commands and sample checks](../internal/jxl/README.md#reproduce-the-single-thread-timings).
+
+### Full CLI and browser operations
 
 2026-12-23 UTC, one observed run per operation on the machine above. The [JPEG XL inputs](../tools/verify_jxl.py) were already cached. Native `raw` writes a full uint16 raster. Native `develop` reopens the file and writes the default PPM. Both include I/O. Peak RSS comes from `wait4` for each new CLI process. Browser timing runs from file selection to the enabled PNG export button in a new, offline, software-rendered Chrome 159.0.8154.112 session at 1366 × 836. Browser memory is the peak sum of proportional set sizes of the new Chrome processes, sampled about every 130 ms, including the browser itself. RSS and PSS have different definitions.
 
@@ -22,7 +49,7 @@ work on the machine, the JS runtime and I/O can all affect the result.
 
 The 50 MP single strip needs substantial working memory. A low virtual address-space limit can also prevent the native allocator from reserving memory, even when observed RSS is lower. A browser can terminate a worker or a whole tab before reporting allocation failure. Use the native CLI when memory is limited. #7023 was measured using a temporary copy with the two full-size IFD roles exchanged. See [validation](verification.md#jpeg-xl-主图).
 
-`python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
+The old darkroom built by `python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
 
 ## Lossy JPEG LinearRaw
 
@@ -97,7 +124,7 @@ do
   git archive "$rev" | tar -x -C "$tmp/$rev"
   (cd "$tmp/$rev" && moon build --release --target native && moon build web --release --target wasm-gc)
 done
-cp tools/benchmark_decode.mjs "$tmp/35e3546/tools/"
+git show v0.4.0:tools/benchmark_decode.mjs > "$tmp/35e3546/tools/benchmark_decode.mjs"
 for id in 2649 2599 2671 873 1376 2640 996 5098
 do
   node "$tmp/35e3546/tools/benchmark_decode.mjs" "$cache/$id.dng" --baseline "$tmp/65c8dc4/_build"

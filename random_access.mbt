@@ -8,6 +8,7 @@
 priv struct BigSource {
   size : UInt64
   read_at : async (Int64, Int32) -> Bytes
+  mut read_failed : Bool
   mut remaining : Int32
   mut profile_budget : UInt64
   reserved : Array[(UInt64, UInt64)]
@@ -27,6 +28,11 @@ async fn BigSource::read(
   }
   let n = length.to_int()
   self.remaining -= n
+  // A failed callback, even one raising DngError, must propagate when the
+  // caller is loading an optional directory.
+  errdefer {
+    self.read_failed = true
+  }
   let bytes = (self.read_at)(pos.reinterpret_as_int64(), n)
   guard bytes.length() == n else { raise Invalid("short BigTIFF read") }
   bytes
@@ -481,6 +487,7 @@ fn BigSource::new(
   BigSource::{
     size: size.reinterpret_as_uint64(),
     read_at,
+    read_failed: false,
     remaining: 536870912,
     profile_budget: 134217728UL,
     reserved: [],
@@ -560,16 +567,29 @@ async fn open_big(
 }
 
 ///|
+async fn BigSource::extra_profile(source : BigSource, base : UInt64) -> Ifd {
+  let (header, relative) = profile_header(source.read(base, 8), 0)
+  source.reserved.push((base, base + 8))
+  let (dir, _, _) = source.directory(header, base + relative, base~)
+  dir
+}
+
+///|
 async fn BigSource::parse_image(
   source : BigSource,
   index : TagIndex,
 ) -> DngFile {
   let { root, raw, other, .. } = index
   let extra = []
-  for base in root.profile_offsets() {
-    let (header, relative) = profile_header(source.read(base, 8), 0)
-    source.reserved.push((base, base + 8))
-    let (dir, _, _) = source.directory(header, base + relative, base~)
+  let issues = []
+  for base in root.profile_offsets(issues) {
+    let dir = source.extra_profile(base) catch {
+      DngError::Invalid(_) if !source.read_failed => {
+        ignored_profile(issues, base)
+        continue
+      }
+      e => raise e
+    }
     extra.push(dir)
   }
   source.reserved.sort_by_key(range => range.0)
@@ -580,7 +600,6 @@ async fn BigSource::parse_image(
   } else {
     None
   }
-  let issues = []
   let capture = index.capture(issues, compact=true, owner?)
   let parsed = parse_ifds(
     root,

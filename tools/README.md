@@ -56,19 +56,22 @@ The SDK and the photos are external test inputs.
 
 ```sh
 py=~/.cache/moondng-env/bin/python
-"$py" tools/regress.py 快速 --fetch-only   # once, 153 MB
+"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
 "$py" tools/regress.py 快速
 "$py" tools/regress.py 全量 --fetch-only   # extend the same cache to 7.77 GB
 "$py" tools/regress.py 全量
 ```
 
-- **快速** checks 10 files. Nine must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM. The script compares stored values
+- **快速** checks 11 files. Nine must match the baseline byte for byte
+  on `info`, `raw` and default RGB8 PPM, with one required change to `info`
+  for #3229 (also #2061 and #2599 in the full run). These three files
+  use Tq = 1 in lossless JPEG frames. The script inserts the new SOF3
+  warning in the baseline before comparing bytes. It compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
-  #2649, #7280 and the expected rejection #7317.
+  #2649, #7280, the newly supported #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
-  [remaining files](regression_samples.tsv). For all 252 readable files,
+  [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
   the script repeats the baseline and raw comparisons above, checks RAW
   and RGB8 on four targets, then compares with the [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
@@ -76,7 +79,10 @@ py=~/.cache/moondng-env/bin/python
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  #3839, #3978, #4439, #4440 and #7317 must be rejected.
+  Blackmagic #4439, #4440 and #7317 must fail on 0.4.0 and decode on
+  all four current targets. The JPEG12 and linearization checks below
+  cover their raw codes. The Adobe SDK rejects these files, so there is
+  no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
   each of 200 deterministic mutations (seed 42).
@@ -117,12 +123,13 @@ The [test executable](libraw_compare.cpp) reads `rawdata.raw_image` for single-c
 - `lut` compares stored codes with an identity LibRaw curve, then `raw … --linearized` with unchanged LibRaw unpack. Both must pass. The summary counts the original sites only once.
 - `rgb` and `rgb-lut` use the same checks on all three stored channels per pixel. Row pitch may include a fourth word per pixel. On #6734, LibRaw reports data corruption but unpacks the same above-precision codes. moondng must warn and preserve them.
 - `rgb-dct` compares all reconstructed 8-bit RGB codes against libjpeg-turbo via tifffile and imagecodecs. On these files LibRaw applies three required curves during unpack. The checker independently evaluates the curves on all 256 codes, verifies that they remain distinguishable, maps the CLI output to that 16-bit domain and compares again. Both comparisons require zero maximum absolute error on these fixtures. Neither can recover the values discarded by JPEG.
-- `reject-dct` requires `info`, `raw` and `develop` to reject the 12-bit CFA DCT image labeled compression 7, with an explicit error, empty stdout and no output file.
+- `cfa-dct` checks every 12-bit Blackmagic code against libjpeg-turbo via imagecodecs. Each JPEG row contains two consecutive CFA rows. The linearized output must match the DNG lookup table exactly. LibRaw's floating-point inverse transform may differ by one code after clipping to 0–4095. The compatibility report must flag the nonstandard compression.
 
-To check just the new files and the related rejection, use the following selection. Add the same three sample options to the download step to limit the cache.
+To check both kinds of lossy JPEG, select the following files. Use the same sample options with `--fetch-only` first. #4439 and #4440 come from [the extended set](regression_samples.tsv).
 
 ```sh
-"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023 --sample 7317
+"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023
+"$py" tools/verify_raw.py --cache "$cache" --cli "$cli" --sample 7317 --sample 4439 --sample 4440
 "$py" tools/verify_linear.py --cache "$cache" --cli "$cli" --sample 1033 --sample 1023
 ```
 
@@ -170,7 +177,7 @@ To compare all eleven files against Adobe's renderer, keep the `samples` array a
 
 ## Metadata and recovery
 
-Start with the four release builds, Python environment and CC0 cache above. The default set uses seventeen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
+Start with the four release builds, Python environment and CC0 cache above. The default set uses eighteen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
 
 ```sh
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli"
@@ -187,11 +194,23 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" --all
 ```
 
-[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. The two known unreadable headers must fail without JSON. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
+To reproduce the image digest check on all 24 tagged photographs in the 257-file regression, use Bash and one cache directory. Only the first Python command downloads files. The second compares `check` with the TIFF fields, recomputes the digests independently and tests `verify` on damaged copies.
+
+```bash
+photos=()
+for id in 1022 1023 1024 1031 1032 1033 1372 1383 1988 2640 2644 2649 \
+          2912 3023 3215 3496 3502 3662 4176 4272 5961 6168 7023 7751; do
+  photos+=(--sample "$id")
+done
+"$py" tools/regress.py 快速 --fetch-only --cache "$cache" "${photos[@]}"
+"$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" "${photos[@]}"
+```
+
+[verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. #7317 must report the nonstandard compression and return its metadata. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
 
 ## Auxiliary images
 
-Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejection #7317. #1110 has unknown orientation (9) and displays in stored order.
+Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` requires auxiliary images except for #7317, which checks the empty list. #1110 has unknown orientation (9) and displays in stored order.
 
 ```sh
 "$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only
@@ -246,8 +265,8 @@ done
 
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
 [auxiliary survey](#auxiliary-images) download with `--all` supplies the
-85 camera inputs, including the negative case #7317 tested by `verify_raw.py`.
-This comparison processes the other 84. Repeat `--sample` for a subset or
+85 camera inputs. The SDK cannot read #7317, so this comparison processes
+the other 84. Repeat `--sample` for a subset or
 omit both sample options for the entire set.
 
 ```sh
@@ -312,6 +331,8 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
 ```
 
+[verify_jxl_half.py](verify_jxl_half.py) compares floats with the FP32 output of `djxl` before rounding. It checks every finite binary16 pattern, short strips, filters, YCbCr, reference and low-frequency frames, blending, patches, splines, upsampling and noise. It also checks rejection of NaN and infinity, including NaN in a low-frequency frame.
+
 The first command downloads six [CC0 inputs with pinned hashes](verify_storage.py). Restrict both fetch and verification with e.g. `--sample fp24-deflate`. After fetching the full camera cache, run `"$py" tools/test_browser.py --cache "$cache" --storage-cache "$cache" --cli "$cli"` to include FP24 exports and error recovery in offline Chromium. The output directory above contains only crops and generated test files. [Results](../docs/verification.md#浮点与分块存储) · [Remaining JPEG XL limitations](../docs/jpeg-xl-limits.md).
 
 ## JPEG XL
@@ -330,11 +351,24 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,apple15,sam24-14,7783}.dng
 ```
 
-`--output` is optional and never overwrites existing files. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
+`--output` is optional and never overwrites existing files. The bit-depth check compares lossless codes with the source and uses the default linear output of `djxl` for XYB with embedded RGB and gray profiles. The camera check extracts actual blocks, compares decoded values with `djxl` and checks optional encoder metadata. #7023 uses a temporary file with its enhanced IFD promoted. The unmodified file selects the SOF3 main image. CI uses `--sample sam24-16 --sample apple15` for the two camera checks plus the smaller generated cases. Allow several GiB for the full local run. See the [measured results](../docs/verification.md#jpeg-xl-主图).
 
-### Known JPEG XL truncation case
+### JPEG XL near-black regression
 
-The current upstream decoder can miss an incomplete final hybrid integer when the entropy group and TOC are shortened together. To reproduce with the [original ramp](test_cli.py), run from the repository root.
+Use libjxl 0.13.0 with AVX2 and fused multiply-add in the inverse transform
+(`-ffp-contract=fast` with GCC on x86-64). The following command adds 14
+RGB16 scenes to the depth and ICC cases. It fails if any lossy code differs
+from `djxl` by more than one. The static CI build of libjxl can itself differ
+by up to 26 codes on these PQ scenes, so this comparison is opt-in.
+See the [per-curve results](../docs/verification.md#jpeg-xl-近黑复测).
+
+```sh
+"$py" tools/verify_jxl_depth.py --cli "$cli" --near-black
+```
+
+### JPEG XL truncation regression
+
+The [CLI test](test_cli.py) shortens the entropy group and its TOC entry together. Only consuming the final hybrid integer reveals the missing bits. To check the same file manually, run from the repository root.
 
 ```sh
 work=$(mktemp -d)
@@ -347,11 +381,12 @@ short = JXL_RAMP[:12] + b"\xc8" + JXL_RAMP[13:-1]
 (p / "short.jxl").write_bytes(short)
 (p / "short.dng").write_bytes(fixture(width=6, height=5, samples=short, compression=52546))
 PY
-djxl "$work/short.jxl" "$work/short.pgm"
-"$cli" raw "$work/short.dng" "$work/short.raw"
+if djxl "$work/short.jxl" "$work/short.pgm"; then exit 1; fi
+if "$cli" raw "$work/short.dng" "$work/short.raw"; then exit 1; fi
+test ! -e "$work/short.raw"
 ```
 
-`djxl` rejects the stream. With `suica/jxl 0.1.1`, the second command may succeed with a wrong final sample (observed 7288, original 7296). This is a known defect. After an upstream fix the regression should require rejection and no output file. Ordinary truncation without adjusting the TOC is already covered by the CLI and MoonBit tests.
+Both decoders must reject the shortened stream. The original `suica/jxl 0.1.1` could silently return 7288 for the final sample instead of 7296. The [local decoder](../internal/jxl/README.md) propagates the end-of-input error. The CLI and MoonBit tests also cover ordinary truncation without adjusting the TOC. A [progressive VarDCT test](../jpeg_xl_wbtest.mbt) shortens a 70-byte group to 69 bytes and requires an error even when the decoder has a complete low-frequency frame.
 
 ## Recompute the image independently
 
@@ -381,20 +416,31 @@ Use Node.js 24+ and a Chrome/Chromium build with Wasm-GC. Playwright uses the in
 node tools/verify_backends.mjs "$cache/3864.dng" "$cache/2206.dng" "$cache/2919.dng"
 node tools/verify_backends.mjs --advanced "$cache/5098.dng" "$cache/2649.dng" "$cache/2599.dng" "$cache/7280.dng" "$cache/4169.dng" "$cache/4264.dng"
 node tools/verify_backends.mjs "$cache/7104.dng"
-node tools/verify_backends.mjs --advanced "$cache/1033.dng" "$cache/1023.dng"
-"$py" tools/test_browser.py --cache "$cache" --cli "$cli"
+node tools/verify_backends.mjs --advanced "$cache/1033.dng" "$cache/1023.dng" "$cache/1110.dng"
+"$py" tools/test_browser.py --jobs 4 --cache "$cache" --cli "$cli"
 ```
 
 The backend comparison reads release builds from `_build`. Keep them unchanged during the run. It compares the original RAW and default RGB8 byte-for-byte. `--advanced` also compares edited Malvar PNG16, AHD PNG8 with highlight recovery, JS and Wasm-GC draft pixels and subsequent full-size exports. Other sensors use edited PNG16 without Bayer controls, the last reading of a multi-sample CFA and the best-quality size when present. The test transfers the preview buffer before encoding to catch detached data. A failed load must invalidate the previous image.
 
-The Playwright test builds all three HTML variants and opens them with `file://` in an offline browser context. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It cancels #1023, opens #1033, checks its three curves and RGB probe, compares downloads with the native CLI and checks that the next photo has fresh metadata. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
+The Chromium test builds two single-file pages with `studio/build.py`, one with #7280 and one without examples. Each of the four sections opens a fresh offline browser and reads these pages via `file://`. Use `--jobs 4` to run all sections concurrently, or omit it to run one at a time. It rejects page errors and HTTP requests, tests drag/drop, reopening after a rejected file, undo, white picking, comparison geometry, local brightness compensation, pure black/white warnings and two-finger zoom on a narrow layout. It cancels #1023, opens #1033, checks its three curves and RGB probe, compares downloads with the native CLI and checks that the next photo has fresh metadata. It decodes the PNG independently to check the preview, then reopens it in Chromium. For linear RGB16, the viewer may use the high byte before gamma conversion. The test reports that path explicitly and requires the canvas to match the full-depth reference regardless.
 
-For a shorter cross-browser check, install a matching Playwright engine in the same environment. It opens #2649 and #4264 offline, applies +0.5 EV, compares each download with the native CLI and reads it back through a local file picker. This covers a WebKit failure to read a File passed to a worker from a file URL. It then reloads the page, checks #4264’s 16-bit sky cutout and aligned mask, and tries synthetic layers at a 320 px viewport, including recovery from a damaged layer.
+All three engines open the 12-bit Blackmagic #7317 via drag and drop and compare both its decoded RAW and PNG against the native CLI.
+
+For a shorter cross-browser check, install a matching Playwright engine in the same environment. It opens #2649 and #4264 offline, pins a comparison, selects the white-balanced stage, compares each download with the native CLI and reads it back through a local file picker. This covers a WebKit failure to read a File passed to a worker from a file URL. It then reloads the page, checks #4264’s 16-bit sky cutout and aligned mask, and tries synthetic layers at a 320 px viewport, including recovery from a damaged layer.
 
 ```sh
 "$py" -m playwright install firefox webkit
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine firefox
 "$py" tools/test_browser.py --cache "$cache" --cli "$cli" --engine webkit
+```
+
+To exercise the editor itself and the installable site, including local edits, downloads, the five CC0 examples and offline reopening, run the following from the same environment.
+
+```sh
+python3 studio/build.py _build/moondng.html
+"$py" tools/test_studio.py --jobs 3 --html _build/moondng.html
+python3 studio/build.py _build/site --gallery --sample-cache "$cache"
+"$py" tools/test_studio_site.py _build/site
 ```
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

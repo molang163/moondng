@@ -56,7 +56,8 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## JPEG XL
 
-- The [Mooncakes package suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) is a pure MoonBit port of jxl-oxide 0.12.6. We use the unmodified package under its MIT option. [Source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241), registry archive SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. The [NOTICE](../NOTICE) file contains the license and additional upstream notices. The offline darkroom embeds those notices.
+- suica and the jxl.mbt contributors ported [jxl-oxide 0.12.6](https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4) by Wonwoo Choi and the jxl-oxide contributors to MoonBit. We imported the decoder and selected tests from [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) under the [MIT option](../internal/jxl/LICENSE-MIT). The [source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241) corresponds to the registry archive with SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. [NOTICE](../NOTICE) includes the copyright and license texts for the decoder and its components. The offline darkroom embeds those notices.
+- moondng supplies the [DNG integration](../jpeg_xl.mbt) that reads TIFF blocks, checks channel counts and precision, and writes the stored samples. [Local changes to the decoder](../internal/jxl/README.md#local-changes) cover truncated input, one-row filtering, Modular floating-point frames, ICC and transfer functions, entropy decoding and inverse transforms. See the [supported combinations](jpeg-xl-limits.md) and [tests against djxl](verification.md#jpeg-xl-主图).
 - [DNG 1.7.1.0](dng-coverage.md) pp. 21–22, 56, 97–99 and 125–126 cover compressed samples, interleaving, encoder tags and version compatibility. [ISO/IEC 18181-1:2024](https://www.iso.org/standard/85066.html), L.2.2, specifies the inverse XYB scaling. See [ITU-R BT.2100-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf), Tables 4, 5 and Note 5i, for PQ and HLG.
 - [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) tools `cjxl`, `djxl` and `jxlinfo` are independent test programs. The [CI workflow](../.github/workflows/ci.yml) checks the SHA-256 of the static Linux archive before extracting them. No native libjxl code is linked into moondng.
 
@@ -96,14 +97,20 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
 8.19.0 was used for thumbnail sizing and arranging the crops.
 
 - [Lake preview](canon-5098.png) uses #5098, default output resized to 864 px.
-- [Darkroom](darkroom.jpg) is an offline browser capture of #1043 at 1440 × 900,
-  bilinear at 0 EV on A and Malvar at −0.65 EV on B.
+- [Darkroom](darkroom.jpg) and its [English version](darkroom-en.jpg) put two
+  offline browser captures of #1043 together, 1440 × 900 with the Clear look
+  and 390 × 844 at the first development step. The filmstrip includes #7023,
+  #7273, #2130 and #4264.
 - [Branches](branches.png) compares three renders of #1297 at identical settings.
   Crop each at (2414, 846), size 64 × 64, place bilinear, Malvar and AHD
   side by side with one-pixel gaps, then enlarge 5× with nearest neighbors.
-- [Welcome photographs](../web/photos/) are reduced Malvar renders of #1043,
-  #5098, #2671 and #5961. An optional local HTML build embeds the complete
-  #5098 DNG or all four originals so the browser can decode them offline.
+- [Studio thumbnails](../studio/photos/) show #7280 and the five
+  [gallery photographs](../studio/photos/gallery.tsv) developed with moondng.
+  The default offline HTML embeds #7280. A gallery build uses the five
+  complete CC0 originals from raw.pixls.us, either embedded for offline use
+  or downloaded on demand when serving a site directory.
+- [Start page picture](../studio/photos/hero.jpg) is #7751 at +0.25 EV and
+  saturation 1.2, cropped to its middle and resized to 1200 × 545.
 
 ## Development tools
 
