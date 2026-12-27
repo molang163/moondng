@@ -142,8 +142,8 @@ pub fn Geometry::reach(
 
 ///|
 /// Straighten to an angle in degrees. The crop keeps its center and shape and
-/// shrinks only if it would leave the photograph. A crop that already was as
-/// large as possible stays so, which lets it grow again.
+/// shrinks only if it would leave the photograph. A centered crop that was
+/// already as large as possible stays so, which lets it grow again.
 pub fn Geometry::straighten(
   self : Geometry,
   angle : Double,
@@ -151,7 +151,9 @@ pub fn Geometry::straighten(
   height : Int32,
 ) -> Geometry {
   let largest = self.uncropped().shrink(self.angle, width, height)
-  let start = if (self.width - largest.width).abs() < 1.0e-6 &&
+  let start = if (self.center_x - 0.5).abs() < 1.0e-9 &&
+    (self.center_y - 0.5).abs() < 1.0e-9 &&
+    (self.width - largest.width).abs() < 1.0e-6 &&
     (self.height - largest.height).abs() < 1.0e-6 {
     self.uncropped()
   } else {

@@ -49,7 +49,11 @@ pub fn Raster::show_clipping(self : Raster) -> Unit {
 /// opens only as much of the shadows and highlights as the picture has.
 pub fn Renderer::suggest(self : Renderer, edits : Edits) -> Edits {
   let plain = { ..Edits::new(), geometry: edits.geometry, }
+  // show_mask needs the view (including the sharpening margin) that
+  // belongs to the last rendered raster, even after a suggestion.
+  let rendered = self.linear
   let source = self.linear_view(plain).data
+  self.linear = rendered
   let bins = FixedArray::make(640, 0)
   let count = source.length() / 3
   for p in 0..<count {

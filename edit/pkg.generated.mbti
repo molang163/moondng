@@ -53,7 +53,7 @@ pub(all) struct Caption {
   focal_length : Double
   focal_length_35mm : Int32
 }
-pub fn Caption::exif(Self, Int32, Int32) -> Bytes
+pub fn Caption::exif(Self, Int32, Int32, sensitivity? : (Int32, UInt32)) -> Bytes
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Edits {

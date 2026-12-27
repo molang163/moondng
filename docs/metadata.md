@@ -83,6 +83,7 @@ The CLI `info` result mirrors [Metadata](../pkg.generated.mbti) from `inspect_dn
 | Field | Meaning · 用法 |
 | --- | --- |
 | `capture` | Camera, lens, date, seconds, f-number, ISO, focal length in mm, copyright, GPS in signed degrees, IDs and stored digests. Interrupted GPS fixes have no usable location. 相机、镜头、日期、曝光秒数、光圈、感光度、焦距、版权、经纬度、标识及文件自带的摘要。定位中断时不输出坐标。 |
+| `capture.iso_tag` | When `iso` comes from an extended Exif field, this is its tag number (34865 for SOS, 34866 for REI, 34867 for ISO speed). 当感光度取自扩展字段时，这里给出对应标签号，分别表示标准输出感光度、推荐曝光指数和 ISO 速度。 |
 | `capture.packets`, `capture.iptc` | Packet locations and ordered IIM records. Repeated keywords stay separate. ASCII and declared UTF-8 application text are decoded when possible. 附件目录和有序 IPTC 数据集，保留重复关键词。其他编码或二进制内容可取原字节。 |
 | `hints`, `masked_areas` | Noise models, sensitivity to sharpening, linear range, shadow and other rendering hints, masked sensor rectangles. These describe the file. No automatic denoising or black re-estimation is inferred. 噪声模型、锐化、线性区间、阴影等提示和遮光矩形。保留相机黑电平，不擅自降噪或重估。 |
 | `default_user_crop` | Top, left, bottom and right as fractions of the default crop before orientation. Affects rendering, aligned masks and probes. Full RAW export stays uncropped. 相对于默认画框的上、左、下、右边界，先裁剪再旋转。显影、蒙版对齐和取样都会使用，原值导出保留完整传感器范围。 |

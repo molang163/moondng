@@ -48,7 +48,14 @@ pub fn output_start(size : Int32) -> Int32 {
         strip=number(request, "strip").to_int(),
       )
       let exif = match state.raw {
-        Some(raw) => caption(raw.meta).exif(width, height)
+        Some(raw) => {
+          let c = raw.meta.capture
+          let sensitivity = match (c.iso_tag, c.iso) {
+            (Some(tag), Some(value)) => Some((tag, value))
+            _ => None
+          }
+          caption(raw.meta).exif(width, height, sensitivity?)
+        }
         None => b""
       }
       (JPEG(jpeg), jpeg.header(exif~))

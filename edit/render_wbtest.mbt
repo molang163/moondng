@@ -418,6 +418,45 @@ test "masks cover the described areas" {
 }
 
 ///|
+test "asking for a suggestion keeps the last render's mask coordinates" {
+  let scene = landscape(24, 16)
+  let photo = Photo::new(24, 16)
+  let r = Renderer::new(photo, Analysis::new(scene, photo), scene, 24, 16)
+  let gradient = Local::new(Linear({ x: 0.25, y: 0.5, }, { x: 0.75, y: 0.5, }))
+  let edits = { ..Edits::new(), sharpen: 40.0, locals: [gradient], }
+  let first = r.render(edits)
+  let plain = first.bytes()
+  r.show_mask(edits, 0)
+  let marked = first.bytes()
+  assert_true(marked != plain)
+  let second = r.render(edits)
+  let _ = r.suggest(edits)
+  r.show_mask(edits, 0)
+  assert_true(second.bytes() == marked)
+}
+
+///|
+test "local saturation leaves missing masks and unselected pixels untouched" {
+  let scene = landscape(60, 40)
+  let photo = Photo::new(60, 40)
+  let r = Renderer::new(photo, Analysis::new(scene, photo), scene, 60, 40)
+  let plain = r.render(Edits::new()).bytes(bits=16)
+  let absent = { ..Local::new(Stored("sky")), saturation: 50.0, }
+  let edits = { ..Edits::new(), locals: [absent], }
+  assert_true(r.render(edits).bytes(bits=16) == plain)
+  let left = Linear({ x: 0.25, y: 0.5, }, { x: 0.5, y: 0.5, })
+  let changed = r
+    .render({ ..edits, locals: [{ ..absent, shape: left, }], })
+    .bytes(bits=16)
+  assert_true(changed != plain)
+  for y in 0..<40 {
+    for i in ((y * 60 + 30) * 6)..<((y + 1) * 60 * 6) {
+      assert_eq(changed[i], plain[i])
+    }
+  }
+}
+
+///|
 test "sharpening keeps flat areas, grain averages out" {
   let scene = Scene::new(
     128,

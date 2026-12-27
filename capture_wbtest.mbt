@@ -5,6 +5,7 @@
 test "prefer separate Exif, preserve MakerNote safety, raw identity and private data" {
   let m = inspect_dng(exif_fixture())
   assert_eq(m.capture.iso, Some(800))
+  assert_eq(m.capture.iso_tag, None)
   assert_false(m.capture.maker_note_safe)
   assert_eq(m.capture.packets.length(), 1)
   assert_eq(m.capture.packets[0].kind, "maker-note")
@@ -259,15 +260,15 @@ test "ISO overflow follows the designated long value, and APEX fills missing exp
         }),
       ).capture
     assert_eq(c.iso, Some(102400U))
+    assert_eq(c.iso_tag, Some(34867))
     assert_eq(c.exposure_time, Some(4.0))
     assert_eq(c.f_number, Some(4.0))
     for (kind, tag) in [(1, 34865), (2, 34866), (5, 34867), (7, 34866)] {
       let tags = { 34855: (3, [65535]), 34864: (3, [kind]) }
       tags[tag] = (4, [204800])
-      assert_eq(
-        inspect_dng(container_fixture(be~, root_extra=tags)).capture.iso,
-        Some(204800U),
-      )
+      let capture = inspect_dng(container_fixture(be~, root_extra=tags)).capture
+      assert_eq(capture.iso, Some(204800U))
+      assert_eq(capture.iso_tag, Some(tag))
     }
     let info = inspect_dng(
       container_fixture(be~, root_extra={
@@ -279,6 +280,7 @@ test "ISO overflow follows the designated long value, and APEX fills missing exp
       }),
     )
     assert_eq(info.capture.iso, Some(65535U))
+    assert_eq(info.capture.iso_tag, None)
     assert_eq(info.capture.focal_length_35mm, None)
     guard info.info_json() is Object(fields) &&
       fields.get("capture") is Some(Object(capture)) else {
