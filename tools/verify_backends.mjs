@@ -6,8 +6,8 @@ import {hash} from "node:crypto";
 import {mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {createEngine} from "../web/engine.mjs";
-import * as js from "../_build/js/release/build/web/web.js";
+import {createEngine} from "../studio/inspect/engine.mjs";
+import * as js from "../_build/js/release/build/studio/inspect/inspect.js";
 
 const advanced = process.argv[2] === "--advanced";
 const profiles = process.argv[2] === "--profiles";
@@ -18,7 +18,7 @@ const files = process.argv.slice(advanced || profiles || auxiliary || metadata |
 if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
-const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
+const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/studio/inspect/inspect.wasm"));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const engines = {
   "wasm-gc": createEngine((await WebAssembly.instantiate(module)).exports),
