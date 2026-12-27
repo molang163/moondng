@@ -57,13 +57,13 @@ fn preview_color_fixture(
 
 ///|
 test "preview defaults, wide gamuts, and the linear ProPhoto toe" {
-  let (r, g, b) = preview_color_fixture(gray=true).apply([0.5])
+  let RGB(r, g, b) = preview_color_fixture(gray=true).apply([0.5])
   check_rgb([r, g, b], Array::make(3, 0.217637640824031))
-  let (r, g, b) = preview_color_fixture().apply([0.0, 0.5, 1.0])
+  let RGB(r, g, b) = preview_color_fixture().apply([0.0, 0.5, 1.0])
   check_rgb([r, g, b], [0.0, 0.214041140482233, 1.0])
-  let (r, g, b) = preview_color_fixture(space=3).apply([1.0, 0.5, 0.015625])
+  let RGB(r, g, b) = preview_color_fixture(space=3).apply([1.0, 0.5, 0.015625])
   check_rgb([r, g, b], [1.31161157854525, 0.21775552814439, -0.00923683367545])
-  let (r, g, b) = preview_color_fixture(space=4).apply([1.0, 0.5, 0.015625])
+  let RGB(r, g, b) = preview_color_fixture(space=4).apply([1.0, 0.5, 0.015625])
   check_rgb([r, g, b], [1.8250678109696, 0.12491543150336, -0.05144157778524])
   assert_true(
     (Ok(preview_color_fixture(space=0)) catch { e => Err(e) })
@@ -80,7 +80,7 @@ test "preview ICC uses the IFD first, then numbered JPEG APP2 fragments" {
   let curve = b"curv" + opcode_words([0, 0])
   let gray = icc_fixture(b"GRAY", b"kTRC", curve)
   assert_eq(
-    preview_color_fixture(gray=true, icc=gray).apply([0.5]),
+    preview_color_fixture(gray=true, icc=gray).apply([0.5]).tuple(),
     (0.5, 0.5, 0.5),
   )
   let table = b"mAB " +
@@ -97,7 +97,7 @@ test "preview ICC uses the IFD first, then numbered JPEG APP2 fragments" {
       preview_color_fixture(space=3, markers=[b + mpf + a, a + b]),
       preview_color_fixture(icc=rgb, markers=[a]),
     ] {
-    let (r, g, b) = color.apply([0.9642 * k, k, 0.8249 * k])
+    let RGB(r, g, b) = color.apply([0.9642 * k, k, 0.8249 * k])
     check_rgb([r, g, b], [1.0, 1.0, 1.0])
   }
   for

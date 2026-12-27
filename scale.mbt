@@ -192,6 +192,7 @@ fn ScaleRows::new(
   with_alpha : Bool,
   clip : Bool,
   edit_white : Array[Double],
+  window? : Rect,
 ) -> ScaleRows? {
   let x = g.x - meta.active.x.to_double()
   let y = g.y - meta.active.y.to_double()
@@ -203,10 +204,17 @@ fn ScaleRows::new(
   let channels = planes +
     (if edit_display { meta.color_planes } else { 0 }) +
     (if with_alpha { 1 } else { 0 })
-  let n = channels * g.bounds.width
+  // Keep the original footprint centers and crop edges on a subwindow.
+  // Recomputing the scale for a tile would repeat its boundary pixels.
+  let area = window.unwrap_or(g.bounds)
+  let n = channels * area.width
   Some({
-    horizontal: footprints(x, g.width, g.bounds.width, meta.active.width),
-    vertical: footprints(y, g.height, g.bounds.height, meta.active.height),
+    horizontal: FixedArray::makei(area.width, i => {
+      footprint(x, g.width, g.bounds.width, meta.active.width, area.x + i)
+    }),
+    vertical: FixedArray::makei(area.height, i => {
+      footprint(y, g.height, g.bounds.height, meta.active.height, area.y + i)
+    }),
     input: FixedArray::make(channels * meta.active.width, 0.0),
     rows: FixedArray::makei(2, _ => FixedArray::make(n, 0.0)),
     values: FixedArray::make(n, 0.0),

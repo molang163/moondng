@@ -167,8 +167,19 @@ Only the file I/O example is limited to Wasm and Native. The [library](pkg.gener
 - `raw.value_at(x, y, plane=0)` returns an uncropped value or `None` outside the image. `raw.data[i]` returns a `Double` from `U16`, `U32` or `F32` storage. The legacy `raw.samples` and `raw.sample_at` only expose `U16`. For wider or floating data they return an empty array and `None`.
 - Use `raw.sensor_plane(sample=0)` for CFA data. `meta.black_at` uses active-area coordinates. Map stored coordinates through `raw.mosaic_site` before calling `meta.color_at`. A trimmed site or early warp can leave no exact match.
 - `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. `develop(preview_edge=900)` can retain an interactive `EditPreview`.
+- On the development branch, `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
 For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). If a parent workspace interferes with a standalone checkout, set `MOON_WORK=off`.
+
+### Edit a scene from this checkout
+
+```sh
+moon run examples/scene --target wasm --release -- examples/7280.dng
+```
+
+Keep `SceneTile.data` as the original shot-balanced camera RGB (three interleaved floats per pixel). For each edit, copy a row, run `scene_color().to_linear`, adjust linear sRGB, then run `to_display` and the sRGB transfer function. Create the color settings once per edit. Positions are full-size pixel centers starting at `(0.5, 0.5)`. A horizontal row advances by `(1, 0)`. This keeps spatial profiles aligned. Clipping at capture white limits subsequent white balance changes. Pass the same `lens` setting to `scene_size`, `scene` and `scene_color` so optional trims leave spatial color edits aligned. For recovered highlights, pass `recovery=frame.recovery_row(y)` to `to_linear`. This preserves extra brightness even when a highlight and a shadow share a scaled pixel. The row is empty by default. Use `develop` for full-precision export.
+
+At `step=1` common Bayer windows read only a local neighborhood from the decoded raster, including the footprint of a single streaming lens warp. Some corrections, highlight recovery and irregular CFAs can still require the whole plane. At `step=4` the output has one pixel per 4×4 block, including partial edge blocks. Simple Bayer previews combine measured sites by color before demosaicing. They can differ from downsampling a finished image.
 
 ## Scope
 

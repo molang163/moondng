@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Color settings for editing a scene. Temperature and tint are zero when
+/// no camera white is available. This object does not retain RAW samples.
+pub struct SceneColor {
+  temperature : Double
+  tint : Double
+  priv out : OutputTransform
+  priv balance : Array[Double]
+  priv geometry : RenderGeometry
+  priv transpose : Bool
+}
+
+///|
+fn RawImage::scene_output(
+  self : RawImage,
+  plan : OpcodePlan,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  look? : Bool,
+) -> OutputTransform raise DngError {
+  let selected = self.chosen()
+  let enabled = look.unwrap_or(selected.default_look(SRGB, Natural))
+  let masks = if enabled {
+    self.masks.map(m => m.for_output(self.meta, plan, false, 0))
+  } else {
+    self.masks
+  }
+  OutputTransform::new(
+    self.meta.camera,
+    SRGB,
+    Natural,
+    0.0,
+    0.0,
+    1.0,
+    false,
+    temperature,
+    tint,
+    output_referred=self.meta.colorimetric_reference != 0,
+    selected~,
+    masks~,
+    look=enabled,
+  )
+}
+
+///|
+/// Prepare the two row transforms for a shot-balanced scene. Changing
+/// temperature, tint, profile or look does not re-run reconstruction.
+/// Use the same lens setting as scene to align spatial profiles and masks.
+/// A camera with more or fewer than three planes has already been projected
+/// to RGB, so its original planes cannot be rebalanced here.
+pub fn RawImage::scene_color(
+  self : RawImage,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  profile? : Int32,
+  look? : Bool,
+  lens~ : Bool = true,
+) -> SceneColor raise DngError {
+  let selected = match profile {
+    Some(p) => self.with_profile(p)
+    None => self
+  }
+  let meta = self.meta
+  let change = temperature is Some(_) ||
+    tint != 0.0 ||
+    selected.meta.selected_profile != meta.selected_profile
+  guard !change || meta.color_planes == 3 else {
+    raise InvalidOption(
+      "scene white balance and profile changes need three camera planes",
+    )
+  }
+  let plan = self.lens.select(lens)
+  let out = selected.scene_output(plan, temperature?, tint~, look?)
+  let balance = if change {
+    let shot = self.scene_output(plan, look=false)
+    out.gains.mapi((i, gain) => gain / shot.gains[i])
+  } else {
+    []
+  }
+  guard meta.render_geometry(false, lens~) is Some(g) &&
+    g.bounds.layout(meta.orientation) is Some(layout) else {
+    raise Invalid("invalid render geometry")
+  }
+  // The editor addresses pixel centers in the oriented picture. Spatial
+  // maps instead use unrotated locations relative to the ActiveArea.
+  let flip_x = layout.step_x < 0
+  let flip_y = layout.step_y < 0
+  let geometry = {
+    ..g,
+    x: g.x + plan.bounds.x.to_double() + (if flip_x { g.width } else { 0.0 }),
+    y: g.y + plan.bounds.y.to_double() + (if flip_y { g.height } else { 0.0 }),
+    step_x: if flip_x {
+      -g.step_x
+    } else {
+      g.step_x
+    },
+    step_y: if flip_y {
+      -g.step_y
+    } else {
+      g.step_y
+    },
+  }
+  let (temperature, tint) = match out.profile {
+    Some(p) => (p.temperature, p.tint)
+    None => (0.0, 0.0)
+  }
+  {
+    temperature,
+    tint,
+    out,
+    balance,
+    geometry,
+    transpose: meta.orientation >= 5,
+  }
+}
+
+///|
+/// True when the display pass is just the built-in Natural tone curve.
+pub fn SceneColor::plain(self : SceneColor) -> Bool {
+  self.out.look is None && self.out.tone == Natural
+}
+
+///|
+/// Convert count interleaved RGB triples to signed linear sRGB in place.
+/// The first center is (x, y), with the top-left pixel at (0.5, 0.5).
+/// Move by (dx, dy) per pixel, in the original oriented image's coordinates.
+/// The row must have room for at least count triples. If highlights
+/// were recovered, pass the corresponding SceneTile::recovery_row.
+/// Without that information only values still above white are visible.
+pub fn SceneColor::to_linear(
+  self : SceneColor,
+  row : FixedArray[Float],
+  count : Int32,
+  x : Double,
+  y : Double,
+  dx : Double,
+  dy : Double,
+  recovery~ : ArrayView[Float] = [],
+) -> Unit {
+  guard recovery.is_empty() || recovery.length() >= count else {
+    abort("scene recovery needs one value per pixel")
+  }
+  let line = self.line(row, count, x, y, dx, dy)
+  self.out.linear_row(
+    row,
+    count,
+    self.geometry,
+    line,
+    self.balance,
+    recovery,
+    scene=true,
+  )
+}
+
+///|
+/// Apply the display look and tone curve after linear edits, in place.
+/// The position and count have the same meaning as for to_linear. The
+/// result still needs the sRGB transfer function before byte encoding.
+pub fn SceneColor::to_display(
+  self : SceneColor,
+  row : FixedArray[Float],
+  count : Int32,
+  x : Double,
+  y : Double,
+  dx : Double,
+  dy : Double,
+) -> Unit {
+  let line = self.line(row, count, x, y, dx, dy)
+  self.out.display_row(row, count, self.geometry, line)
+}
+
+///|
+#valtype
+priv struct PixelLine {
+  x : Double
+  y : Double
+  dx : Double
+  dy : Double
+}
+
+///|
+fn SceneColor::line(
+  self : SceneColor,
+  row : FixedArray[Float],
+  count : Int32,
+  x : Double,
+  y : Double,
+  dx : Double,
+  dy : Double,
+) -> PixelLine {
+  guard count >= 0 && count <= row.length() / 3 else {
+    abort("scene row needs three values per pixel")
+  }
+  if self.transpose {
+    { x: y, y: x, dx: dy, dy: dx, }
+  } else {
+    { x, y, dx, dy, }
+  }
+}
+
+///|
+// Specialize the same two passes for a compact scene (Float) and for
+// full-precision development (Double). Neither needs a converted copy.
+priv trait RowChannel {
+  fn read(Self) -> Double
+  fn write(Double) -> Self
+}
+
+///|
+impl RowChannel for Float with fn read(v) {
+  v.to_double()
+}
+
+///|
+impl RowChannel for Float with fn write(v) {
+  Float::from_double(v)
+}
+
+///|
+impl RowChannel for Double with fn read(v) {
+  v
+}
+
+///|
+impl RowChannel for Double with fn write(v) {
+  v
+}
+
+///|
+// A three-channel row can go straight to its destination if every site
+// is already in spatial order. Scaling, warps and recovery use read().
+fn RenderSource::direct_rgb(self : RenderSource, out : OutputTransform) -> Bool {
+  self.channels == 3 &&
+  self.warp is None &&
+  self.after.is_empty() &&
+  self.recovered is None &&
+  out.icc is None
+}
+
+///|
+fn[T : RowChannel] RenderSource::camera_row(
+  self : RenderSource,
+  dst : FixedArray[T],
+  start : Int32,
+  stride : Int32,
+  left : Int32,
+  top : Int32,
+  count : Int32,
+  out : OutputTransform,
+) -> Unit {
+  let x = left - self.origin_x
+  let y = top - self.origin_y
+  let gain = self.preview_gain
+  for p in 0..<count {
+    let RGB(r, g, b) = self.source.pixel(x + p, y)
+    let RGB(r, g, b) = if gain == 1.0 {
+      RGB(r, g, b)
+    } else {
+      RGB(r / gain, g / gain, b / gain)
+    }
+    let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+    let i = (start + p * stride) * 3
+    dst[i] = T::write(r)
+    dst[i + 1] = T::write(g)
+    dst[i + 2] = T::write(b)
+  }
+}
+
+///|
+fn[T : RowChannel] OutputTransform::linear_row(
+  self : OutputTransform,
+  row : FixedArray[T],
+  count : Int32,
+  g : RenderGeometry,
+  line : PixelLine,
+  balance : Array[Double],
+  excess : ArrayView[T],
+  scene~ : Bool = false,
+) -> Unit {
+  // Resolve the common matrix-only transform once per row. Preserve the
+  // original multiplication order, including the final exposure scalar.
+  if balance.is_empty() &&
+    excess.length() == 0 &&
+    self.hue_sat is None &&
+    self.profile_gain is None &&
+    self.stage == SRGB &&
+    self.gains.length() == 3 &&
+    self.profile is Some(profile) {
+    let matrix = profile.matrix
+    let gain = self.gain
+    for p in 0..<count {
+      let i = p * 3
+      let RGB(r, g, b) = matrix_rgb(
+        matrix,
+        T::read(row[i]),
+        T::read(row[i + 1]),
+        T::read(row[i + 2]),
+      )
+      row[i] = T::write(r * gain)
+      row[i + 1] = T::write(g * gain)
+      row[i + 2] = T::write(b * gain)
+    }
+    return
+  }
+  let { x, y, dx, dy, } = line
+  for p in 0..<count {
+    let i = p * 3
+    let u = g.x + (x + p.to_double() * dx) * g.step_x
+    let v = g.y + (y + p.to_double() * dy) * g.step_y
+    let r = T::read(row[i])
+    let green = T::read(row[i + 1])
+    let b = T::read(row[i + 2])
+    let extra = if !self.clip_camera {
+      0.0
+    } else if !excess.is_empty() {
+      T::read(excess[p])
+    } else if scene && self.gains.length() == 3 {
+      // An RGB-only editor can still preserve unscaled recovered values.
+      r.max(green).max(b).max(1.0) - 1.0
+    } else {
+      0.0
+    }
+    let RGB(r, green, b) = if balance.is_empty() {
+      RGB(r, green, b)
+    } else {
+      self.camera_value(
+        r * balance[0],
+        green * balance[1],
+        b * balance[2],
+        extra,
+      )
+    }
+    let headroom = 1.0 + extra
+    let RGB(r, green, b) = self.linear_rgb(u, v, r, green, b, headroom)
+    row[i] = T::write(r)
+    row[i + 1] = T::write(green)
+    row[i + 2] = T::write(b)
+  }
+}
+
+///|
+fn[T : RowChannel] OutputTransform::display_row(
+  self : OutputTransform,
+  row : FixedArray[T],
+  count : Int32,
+  g : RenderGeometry,
+  line : PixelLine,
+) -> Unit {
+  if self.look is None && self.midtones == 1.0 && self.saturation == 1.0 {
+    if self.tone == Natural {
+      for p in 0..<count {
+        let i = p * 3
+        let RGB(r, g, b) = natural(
+          T::read(row[i]),
+          T::read(row[i + 1]),
+          T::read(row[i + 2]),
+        )
+        row[i] = T::write(r)
+        row[i + 1] = T::write(g)
+        row[i + 2] = T::write(b)
+      }
+    }
+    return
+  }
+  let { x, y, dx, dy, } = line
+  for p in 0..<count {
+    let i = p * 3
+    let u = g.x + (x + p.to_double() * dx) * g.step_x
+    let v = g.y + (y + p.to_double() * dy) * g.step_y
+    let RGB(r, green, b) = self.display_rgb(
+      u,
+      v,
+      T::read(row[i]),
+      T::read(row[i + 1]),
+      T::read(row[i + 2]),
+    )
+    row[i] = T::write(r)
+    row[i + 1] = T::write(green)
+    row[i + 2] = T::write(b)
+  }
+}

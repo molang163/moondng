@@ -43,9 +43,9 @@ test "RGBTables loads unaligned channels in either byte order, with blue varying
       let tables = rgb_tables_fixture(bytes, be~)
       assert_eq(tables.names, ["Ab"])
       let unit = [11.0 / 255.0, 2581.0 / 65535.0, 1.0 / 32.0][kind]
-      let (r, g, b) = tables.apply(0.25, 0.5, 0.75, [1.0], false)
+      let RGB(r, g, b) = tables.apply(0.25, 0.5, 0.75, [1.0], false)
       check_rgb([r, g, b], [8.25 * unit, 9.25 * unit, 10.25 * unit])
-      let (r, g, b) = tables.apply(1.0, 1.0, 1.0, [1.0], false)
+      let RGB(r, g, b) = tables.apply(1.0, 1.0, 1.0, [1.0], false)
       check_rgb([r, g, b], [21.0 * unit, 22.0 * unit, 23.0 * unit])
     }
   }
@@ -64,22 +64,28 @@ test "RGBTables uses background coverage, normalizes overlaps and preserves file
   let weighted = rgb_tables_fixture([3, 0, 0, 0, 0, 0, 0, 0] + blue + named)
   assert_eq(weighted.names, ["", "A", "a"])
   let weights : FixedArray[Double] = [1.0, 0.25, 0.5]
-  assert_eq(weighted.apply(0.25, 0.5, 0.75, weights, false), (0.25, 0.5, 0.25))
   assert_eq(
-    weighted.apply(0.25, 0.5, 0.75, [1.0, 0.75, 0.75], false),
+    weighted.apply(0.25, 0.5, 0.75, weights, false).tuple(),
+    (0.25, 0.5, 0.25),
+  )
+  assert_eq(
+    weighted.apply(0.25, 0.5, 0.75, [1.0, 0.75, 0.75], false).tuple(),
     (0.5, 0.5, 0.0),
   )
   let sequential = rgb_tables_fixture([3, 0, 0, 0, 1, 0, 0, 0] + blue + named)
   assert_eq(
-    sequential.apply(0.25, 0.5, 0.75, weights, false),
+    sequential.apply(0.25, 0.5, 0.75, weights, false).tuple(),
     (0.1953125, 0.640625, 0.3046875),
   )
   let fg = rgb_tables_fixture([2, 0, 0, 0, 0, 0, 0, 0] + named)
   assert_eq(
-    fg.apply(0.25, 0.5, 0.75, [0.25, 0.5], false),
+    fg.apply(0.25, 0.5, 0.75, [0.25, 0.5], false).tuple(),
     (0.3125, 0.625, 0.1875),
   )
-  assert_eq(fg.apply(-0.25, 0.5, 1.5, [0.0, 0.0], false), (-0.25, 0.5, 1.5))
+  assert_eq(
+    fg.apply(-0.25, 0.5, 1.5, [0.0, 0.0], false).tuple(),
+    (-0.25, 0.5, 1.5),
+  )
 }
 
 ///|
@@ -98,10 +104,10 @@ test "RGBTables handles both branches of the gamma curves and HDR" {
     let m = rgb_tables_fixture(
       [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, gamma, 0, 0] + grid,
     )
-    let (r, g, b) = m.apply(0.0001, 0.18, 0.96, [0.0], false)
+    let RGB(r, g, b) = m.apply(0.0001, 0.18, 0.96, [0.0], false)
     check_rgb([r, g, b], values)
     if gamma == 0 {
-      let (r, g, b) = m.apply(0.0, 1.0, 4.0, [0.0], true)
+      let RGB(r, g, b) = m.apply(0.0, 1.0, 4.0, [0.0], true)
       check_rgb([r, g, b], [16.0, 0.9846725292616156, 0.2305137663630603])
     }
   }
@@ -114,15 +120,18 @@ test "RGBTables gamut extension preserves negative and overrange values in table
     let m = rgb_tables_fixture(
       [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, color, 1] + grid,
     )
-    let (r, g, b) = m.apply(-0.25, 0.3, 1.75, [0.0], false)
+    let RGB(r, g, b) = m.apply(-0.25, 0.3, 1.75, [0.0], false)
     check_rgb([r, g, b], [-0.25, 0.3, 1.75])
-    let (r, g, b) = m.apply(3.0, 21.0, 1.0, [0.0], true)
+    let RGB(r, g, b) = m.apply(3.0, 21.0, 1.0, [0.0], true)
     check_rgb([r, g, b], [3.0, 21.0, 1.0])
   }
   let clipped = rgb_tables_fixture(
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0] + grid,
   )
-  assert_eq(clipped.apply(-0.25, 0.3, 1.75, [0.0], false), (0.0, 0.3, 1.0))
+  assert_eq(
+    clipped.apply(-0.25, 0.3, 1.75, [0.0], false).tuple(),
+    (0.0, 0.3, 1.0),
+  )
 }
 
 ///|
