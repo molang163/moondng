@@ -120,6 +120,27 @@ test "without edits the engine reproduces the default rendering" {
 }
 
 ///|
+test "brightness moves midtones but keeps black and white" {
+  let scene = Scene::new(3, 1, [
+    0.0F, 0.0F, 0.0F, 0.5F, 0.5F, 0.5F, 1.0F, 1.0F, 1.0F,
+  ])
+  let photo = Photo::new(3, 1)
+  let analysis = Analysis::new(scene, photo)
+  for (amount, middle) in [(-50, 1.0 / 3.0), (0, 0.5), (50, 2.0 / 3.0)] {
+    let edits = edits_for("{\"brightness\":\{amount}}")
+    let rgb = part(scene, photo, analysis, edits, 1.0, 0, 0, 3, 1)
+    let display = middle * (2.0 + middle) / (1.0 + 2.0 * middle)
+    for c in 0..<3 {
+      assert_eq(rgb[c], 0.0F)
+      assert_true(
+        (rgb[3 + c].to_double() - srgb_encode(display)).abs() < 1.0e-5,
+      )
+      assert_eq(rgb[6 + c], 1.0F)
+    }
+  }
+}
+
+///|
 test "separately rendered parts fit together without a seam" {
   let scene = landscape(160, 120)
   let photo = Photo::new(160, 120)

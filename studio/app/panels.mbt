@@ -90,6 +90,10 @@ fn light_controls() -> Array[Control] {
       step=0.05,
       digits=2,
     ),
+    amount("亮度", "Brightness", e => e.brightness, (e, v) => {
+      ..e,
+      brightness: v,
+    }),
     amount("对比度", "Contrast", e => e.contrast, (e, v) => {
       ..e,
       contrast: v,

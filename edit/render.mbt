@@ -454,6 +454,7 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
   let color = edits.color_plan()
   let local_saturation = masks.iter().any(k => k.local_edit.saturation != 0.0)
   let vignette = Vignette::new(edits, photo, view)
+  let midtones = Float::from_double(@math.pow(2.0, edits.brightness / 50.0))
   for y in 0..<height {
     let at = y * width * 3
     source.blit_to(row, len=width * 3, src_offset=at)
@@ -471,6 +472,17 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
     tone.apply(row, width, region, local_row)
     if vignette is Some(v) {
       v.apply(row, width, y)
+    }
+    // Same midtone curve as develop --brightness, in scene-linear RGB.
+    if midtones != 1.0F {
+      for p in 0..<width {
+        let i = p * 3
+        let scale = midtones /
+          (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
+        row[i] *= scale
+        row[i + 1] *= scale
+        row[i + 2] *= scale
+      }
     }
     (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {

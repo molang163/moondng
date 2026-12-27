@@ -13,6 +13,8 @@ pub(all) struct Edits {
   tint : Double
   /// Stops.
   exposure : Double
+  /// Midtone brightness, -100..100. Black and white stay fixed.
+  brightness : Double
   contrast : Double
   highlights : Double
   shadows : Double
@@ -130,6 +132,7 @@ pub fn Edits::new() -> Edits {
     temperature: None,
     tint: 0.0,
     exposure: 0.0,
+    brightness: 0.0,
     contrast: 0.0,
     highlights: 0.0,
     shadows: 0.0,
@@ -439,6 +442,7 @@ pub fn Edits::parse(json : Json) -> Edits {
     },
     tint: number(json, "tint", -150.0, 150.0),
     exposure: number(json, "exposure", -5.0, 5.0),
+    brightness: amount("brightness"),
     contrast: amount("contrast"),
     highlights: amount("highlights"),
     shadows: amount("shadows"),
@@ -490,6 +494,7 @@ pub fn Edits::to_json(self : Edits) -> Json {
     },
     "tint": Json::number(self.tint),
     "exposure": Json::number(self.exposure),
+    "brightness": Json::number(self.brightness),
     "contrast": Json::number(self.contrast),
     "highlights": Json::number(self.highlights),
     "shadows": Json::number(self.shadows),
