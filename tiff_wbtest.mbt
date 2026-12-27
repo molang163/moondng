@@ -303,7 +303,7 @@ test "interleave counts must fit the axis and the DNG backward version" {
     ] {
     assert_true(container_error(container_fixture(extra~)) is Invalid(_))
   }
-  for (tag, minor) in [(50975, 1), (52547, 7)] {
+  for (tag, minor) in [(50975, 1), (52547, 6)] {
     let data = container_fixture(
       root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, minor, 0, 0]) },
       extra=Map([(tag, (3, [2]))]),
@@ -454,7 +454,7 @@ test "all-zero crop origin pair means the active area origin, only as a whole" {
 test "only DNG versions before 1.1 use the legacy lossless JPEG convention" {
   for minor in [0, 1, 4] {
     let p = parse_dng(
-      container_fixture(root_extra={
+      container_fixture(omit=[50829], root_extra={
         50706: (1, [1, minor, 0, 0]),
         50707: (1, [1, 0, 0, 0]),
       }),
@@ -501,7 +501,7 @@ test "reject incomplete, conflicting, overlapping or unbounded tile layouts" {
       { 324: (4, [672, 640, 0x7fff_ffff, 656]) },
       { 325: (4, [12, 12, 12]) },
       { 325: (4, [12, 12, 12, 8]) },
-      { 325: (4, [13, 12, 12, 12]) },
+      { 325: (4, [17, 12, 12, 12]) }, // trailer overlaps the next tile
     ] {
     assert_true(container_error(tile_fixture(extra~)) is Invalid(_))
   }
