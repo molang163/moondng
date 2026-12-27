@@ -381,9 +381,6 @@ fn JpegReader::quantizers(
       q[k] = value
       i += bytes
     }
-    if self.shared is Some(t) && t.quant[selector] is Some(_) {
-      raise Invalid("JPEG block redefines a shared quantization table")
-    }
     quant[selector] = Some(q)
   }
 }

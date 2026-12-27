@@ -19,6 +19,7 @@ priv struct JpegReader {
   shared : JpegTables?
   tables : FixedArray[JpegHuffman?]
   mut restart : Int32
+  mut ignored_sof3_fields : Bool
   mut scanned : Int32 // SOF3 counts components. DCT uses a bit per plane.
 }
 
@@ -136,6 +137,7 @@ fn JpegReader::new(
       FixedArray::make(4, None)
     },
     restart: 0,
+    ignored_sof3_fields: false,
     scanned: 0,
   }
 }
@@ -241,9 +243,10 @@ fn JpegReader::lossless_frame(
       h,
       v,
     })
-    // SOF3 never dequantizes. Some cameras fill this unused selector
-    // with a table index instead of zero.
-    guard p[k + 2] <= 3 else { raise Invalid("invalid JPEG table selector") }
+    // SOF3 never dequantizes. Adobe's lossless decoder skips Tq.
+    if p[k + 2] != 0 {
+      self.ignored_sof3_fields = true
+    }
     self.ids.push(id)
   }
 }
@@ -255,7 +258,6 @@ fn JpegReader::huffman(
   self : JpegReader,
   p : BytesView,
   ac? : FixedArray[JpegHuffman?],
-  sof3~ : Bool = false,
 ) -> Unit raise DngError {
   guard !p.is_empty() else { raise Invalid("empty JPEG DHT") }
   let mut start = 0
@@ -277,11 +279,8 @@ fn JpegReader::huffman(
     } else {
       self.tables
     }
-    if self.shared is Some(t) &&
-      (if is_ac { t.ac[id] } else { t.dc[id] }) is Some(_) {
-      raise Invalid("JPEG block redefines a shared Huffman table")
-    }
-    let lossless = ac is None || (sof3 && !is_ac)
+    // T.81 B.2.4: the new definition replaces this block's copy of the slot.
+    let lossless = ac is None
     let limit = FixedArray::make(17, 0)
     let base = FixedArray::make(17, 0)
     let mut count = 0
@@ -306,9 +305,7 @@ fn JpegReader::huffman(
         let size = symbol.to_int() & 15
         // A DHT may precede the frame. Only progressive scans allow
         // zero sizes 0x10..0xe0 (EOB runs), checked once SOF is known.
-        guard size <=
-          (if sof3 { 10 } else if self.precision == 12 { 14 } else { 11 }) &&
-          (!sof3 || size > 0 || symbol == 0 || symbol == 0xf0) else {
+        guard size <= (if self.precision == 12 { 14 } else { 11 }) else {
           raise Invalid("invalid JPEG AC run or size")
         }
       } else if symbol.to_int() > 16 {
@@ -402,11 +399,11 @@ fn JpegReader::lossless_scan(
     components.push((index, table))
   }
   let predictor = p[1 + 2 * n].to_int()
-  let point = p[3 + 2 * n].to_int()
-  guard predictor >= 1 &&
-    predictor <= 7 &&
-    p[2 + 2 * n] == 0 &&
-    point < self.precision else {
+  let point = p[3 + 2 * n].to_int() & 15
+  if p[2 + 2 * n] != 0 || p[3 + 2 * n] > 15 {
+    self.ignored_sof3_fields = true
+  }
+  guard predictor >= 1 && predictor <= 7 && point < self.precision else {
     raise Invalid("invalid JPEG predictor or point transform")
   }
   // T.81 A.2. A single-component MCU is one sample on that
@@ -515,8 +512,12 @@ fn JpegReader::difference(
     if size != 0 && self.remaining >= size {
       self.remaining -= size
       let n = entry >> 5
-      let v = (self.cache >> self.remaining) & ((1 << n) - 1)
-      return jpeg_extend(v, n)
+      let mask = (1 << n) - 1
+      let v = (self.cache >> self.remaining) & mask
+      // JPEG extends the lower half by subtracting the mask. The mask
+      // itself is zero for category 0, so that case also needs no branch.
+      let negative = ((v << 1) - mask) >> 31
+      return v - (negative & mask)
     }
   }
   let n = self.category(table)
@@ -606,6 +607,16 @@ fn JpegReader::decode_scan(
       }
     }
   }
+  // A pair of adjacent sensor sites often forms one MCU. With predictor
+  // 1 each component needs just the last value of its own parity. Keep both
+  // registers across the row, initializing from the row above at column 0.
+  // lossless_scan has already checked the component order.
+  let pair = step == 2 &&
+    scan.components.length() == 2 &&
+    !scan.grouped &&
+    scan.predictor == 1 &&
+    pt == 0 &&
+    rgb_overrange is None
   let restart_rows = scan.restart_rows
   let mut rst = 0
   for y in 0..<scan.down {
@@ -615,6 +626,25 @@ fn JpegReader::decode_scan(
         raise Invalid("missing or out-of-sequence JPEG restart")
       }
       rst = (rst + 1) & 7
+    }
+    if pair {
+      let left = scan.components[0].1
+      let right = scan.components[1].1
+      let stride = scan.across * 2
+      let row = y * stride
+      let mut a = if first { initial } else { out[row - stride].to_int() }
+      let mut b = if first { initial } else { out[row - stride + 1].to_int() }
+      for x in 0..<scan.across {
+        a = (a + self.difference(left, legacy)) & 0xffff
+        b = (b + self.difference(right, legacy)) & 0xffff
+        // The combined range check is valid for a power-of-two limit.
+        guard (a | b) < initial * 2 else {
+          raise Invalid("JPEG sample exceeds precision")
+        }
+        out[row + 2 * x] = a.to_uint16()
+        out[row + 2 * x + 1] = b.to_uint16()
+      }
+      continue
     }
     if !scan.grouped {
       restore_row(y, scan.across, first, scan.components[:])
@@ -690,6 +720,7 @@ fn check_sof3(
   sector? : Int32,
   shared? : JpegTables,
   chroma? : Chroma,
+  issues? : Array[CompatibilityIssue],
 ) -> Sof3Info raise DngError {
   let jpeg = JpegReader::open(
     data,
@@ -709,6 +740,14 @@ fn check_sof3(
       0
     },
   )
+  if jpeg.ignored_sof3_fields &&
+    issues is Some(notes) &&
+    !notes.any(note => note.field == "SOF3") {
+    notes.push({
+      field: "SOF3",
+      message: "ignored nonzero Tq, Se or Ah in lossless JPEG",
+    })
+  }
   {
     precision: jpeg.precision,
     components: jpeg.ids.length(),

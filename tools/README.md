@@ -63,7 +63,10 @@ py=~/.cache/moondng-env/bin/python
 ```
 
 - **快速** checks 11 files. Nine must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM. The script compares stored values
+  on `info`, `raw` and default RGB8 PPM, with one required change to `info`
+  for #3229 (also #2061 and #2599 in the full run). These three files
+  use Tq = 1 in lossless JPEG frames. The script inserts the new SOF3
+  warning in the baseline before comparing bytes. It compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
   #2649, #7280, the newly supported #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),

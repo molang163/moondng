@@ -9,6 +9,7 @@ priv struct JpegTables {
   dc : FixedArray[JpegHuffman?]
   ac : FixedArray[JpegHuffman?]
   quant : FixedArray[FixedArray[Int32]?]
+  has_dri : Bool
 }
 
 ///|
@@ -34,6 +35,7 @@ fn read_jpeg_tables(
   let jpeg = JpegReader::new(data, 1, 0, if cfa_dct { 12 } else { 8 }, None)
   let ac = FixedArray::make(4, None)
   let quant = FixedArray::make(4, None)
+  let mut has_dri = false
   while true {
     match jpeg.marker() {
       0xd9 => {
@@ -42,12 +44,16 @@ fn read_jpeg_tables(
         }
         break
       }
-      0xc4 => jpeg.huffman(jpeg.segment(), ac~, sof3=lossless)
+      0xc4 =>
+        jpeg.huffman(jpeg.segment(), ac?=if lossless { None } else { Some(ac) })
       0xdb => jpeg.quantizers(jpeg.segment(), quant)
-      0xdd => jpeg.interval()
+      0xdd => {
+        jpeg.interval()
+        has_dri = true
+      }
       0xcc | 0xe0..<=0xef | 0xfe => ignore(jpeg.segment())
       _ => raise Invalid("unexpected marker in JPEGTables")
     }
   }
-  { dc: jpeg.tables, ac, quant, }
+  { dc: jpeg.tables, ac, quant, has_dri, }
 }

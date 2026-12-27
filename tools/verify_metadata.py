@@ -21,7 +21,7 @@ import tifffile
 from verify_digests import check_photo
 from verify_jxl import SAMPLES as JXL_SAMPLES
 from verify_profiles import embedded_profiles
-from verify_raw import read_samples, sample_file
+from verify_raw import SOF3_TQ, read_samples, sample_file
 from verify_storage import SAMPLES as STORAGE_SAMPLES
 
 
@@ -237,8 +237,12 @@ def check_compatibility(report, dirs, directory_issues):
         minima.append((1, 2, 0, 0))
     if value(raw, 52547, 1) != 1:
         minima.append((1, 7, 1, 0))
+        if version < bytes((1, 7, 1, 0)):
+            issues.append("DNGVersion")
     if value(raw, 50711, 1) >= 6:
         minima.append((1, 3, 0, 0))
+        if version < bytes((1, 3, 0, 0)):
+            issues.append("DNGVersion")
     for code in (51008, 51009, 51022):
         if code not in raw:
             continue
@@ -251,10 +255,14 @@ def check_compatibility(report, dirs, directory_issues):
                 minima.extend([tuple(v), (1, 6 if op == 14 else 3, 0, 0)])
             at += 16 + length
     compression = value(raw, 259)
-    if compression in (8, 34892) or 3 in np.atleast_1d(value(raw, 339, 1)):
-        minima.append((1, 4, 0, 0))
-    if compression == 52546:
-        minima.append((1, 7, 0, 0))
+    # A floating-point Deflate image has two independent requirements.
+    for used, since in ((3 in np.atleast_1d(value(raw, 339, 1)), (1, 4, 0, 0)),
+                        (compression in (8, 34892), (1, 4, 0, 0)),
+                        (compression == 52546, (1, 7, 0, 0))):
+        if used:
+            minima.append(since)
+            if version < bytes(since):
+                issues.append("DNGVersion")
     if 255 in (value(root, 50778), value(root, 50779)):
         minima.append((1, 6, 0, 0))
     gps = dirs.get("gps", {})
@@ -336,6 +344,8 @@ def check_info(cli, source, dirs, directory_issues):
     if source.stem == "7317":
         # Paired rows in a 12-bit SOF1 frame are a readable camera extension.
         directory_issues = [*directory_issues, "Compression"]
+    elif source.stem in SOF3_TQ:
+        directory_issues = [*directory_issues, "SOF3"]
     issues = check_compatibility(info["compatibility"], dirs, directory_issues)
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
             or json.loads(check.stdout) != info["compatibility"]):
