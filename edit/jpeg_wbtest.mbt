@@ -378,3 +378,10 @@ test "the restart interval fits its JPEG marker even on wide panoramas" {
     }
   }
 }
+
+///|
+test "an exact strip boundary does not add an empty JPEG strip" {
+  for (height, count) in [(31, 2), (32, 2), (33, 3)] {
+    assert_eq(JpegWriter::new(16, height, strip=16).strips(), count)
+  }
+}

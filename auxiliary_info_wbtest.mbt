@@ -216,3 +216,23 @@ test "8/0/8 thumbnail requires exactly one complete RGB8 strip" {
     assert_true((Ok(decode_auxiliary(bad)) catch { e => Err(e) }) is Err(_))
   }
 }
+
+///|
+test "stored depth coordinates use the row width before calibration" {
+  let data = container_fixture(root_omit=[50730, 50931, 50932], root_extra={
+    254: (4, [8]),
+    256: (3, [3]),
+    257: (3, [2]),
+    258: (3, [8]),
+    262: (3, [51177]),
+    273: (4, [700]),
+    279: (4, [6]),
+    51177: (3, [1]),
+    51178: (5, [1, 1]),
+    51179: (5, [4, 1]),
+  }) + b"\x00\x00\x00\x55\xaa\xff"
+  let map = decode_auxiliary(data, index=0)
+  assert_eq(map.distance_at(0, 1), Some(2.0))
+  assert_eq(map.distance_at(2, 1), Some(4.0))
+  assert_eq(map.distance_at(3, 0), None)
+}
