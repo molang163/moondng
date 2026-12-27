@@ -49,23 +49,33 @@ fn Pool::start(self : Pool) -> Unit {
     self.engine = engine
     let count = processors()
     let mut waiting = count
-    let started = (reply : Js) => {
-      waiting -= 1
-      if !reply.str("error").is_empty() {
-        fail(reply.str("error"))
-      } else if waiting == 0 && self.failure.is_empty() {
-        self.available = true
-        page().mark("started", true)
-        for act in self.pending {
-          act()
+    fn start_one() {
+      fn started(reply : Js) {
+        waiting -= 1
+        if !self.failure.is_empty() {
+          return
         }
-        self.pending.clear()
+        if !reply.str("error").is_empty() {
+          fail(reply.str("error"))
+        } else if self.hands.length() < count {
+          start_one()
+        } else if waiting == 0 {
+          self.available = true
+          page().mark("started", true)
+          for act in self.pending {
+            act()
+          }
+          self.pending.clear()
+        }
       }
-    }
-    for _ in 0..<count {
       let hand = spawn()
       self.hands.push(hand)
       self.ask(hand, "start", {}, started, key="module", value=engine)
+    }
+    // WebKit can abort when many workers instantiate the same module at
+    // once. Start at most two at a time, then render with the full pool.
+    for _ in 0..<count.min(2) {
+      start_one()
     }
   }
 
