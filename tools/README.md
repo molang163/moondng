@@ -313,6 +313,26 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 
 The monochrome check compares five entire renders. The X-Trans check compares measured sites exactly up to quantization, checks the color matrix on unclipped pixels and measures differences from LibRaw interpolation with the same color transform. It disables optional optics and profile maps for this comparison. The final three commands need no camera downloads. They test computed black levels, crop and scale, nine CFA layouts, additional channels, two distinct readings per site and invalid inputs. Omit `--output` for a temporary-only Python run.
 
+## Synthetic compression and levels
+
+Use the Python environment above, Node.js 24+, MoonBit and libjpeg-turbo's
+`cjpeg`. The full run also uses `djxl` 0.13.0. Both runs work offline without a
+sample cache. Run from the repository root.
+
+```sh
+moon build --release --target all
+"$py" tools/verify_compression.py         # CI
+"$py" tools/verify_compression.py --full  # extra layouts, precisions and scans
+```
+
+The script compares raw samples with original arrays, libjpeg-turbo or
+libjxl. Only the lossy 8-bit XYB case allows a one-code difference from
+libjxl's 8-bit output. The full run also requires exact agreement with
+`djxl` float output clipped to [0, 1] and rounded to 8 bits. Level tests
+check the lookup result and compute the maximum black level over actual
+active sites in each plane. All four targets must produce identical raw
+bytes and, for level tests, identical 16-bit sensor PNGs.
+
 ## Numeric storage
 
 Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](../.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.

@@ -2,7 +2,7 @@
 // Run from the project root after building the release targets. No npm packages.
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
-import {mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createEngine} from "../web/engine.mjs";
@@ -13,8 +13,9 @@ const profiles = process.argv[2] === "--profiles";
 const auxiliary = process.argv[2] === "--auxiliary";
 const metadata = process.argv[2] === "--metadata";
 const reject = process.argv[2] === "--reject";
-const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject] INPUT.dng ...");
+const samples = process.argv[2] === "--samples";
+const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject || samples ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject|--samples] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
 const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
@@ -290,9 +291,39 @@ function checkAuxiliary(path, folder) {
 }
 
 
+// verify_compression.py checks native RAW and sensor PNG against independent
+// references first. Full decoding can report padding that header-only info
+// cannot see, so only compare the decoded results here.
+function checkSamples(path, folder) {
+  const input = read(path);
+  const base = path.slice(0, -4);
+  const expected = read(base + ".raw");
+  const png = existsSync(base + ".png") ? read(base + ".png") : null;
+  const [cmd, ...args] = wasm;
+  const out = join(folder, "sensor");
+  execFileSync(cmd, [...args, "raw", path, out + ".raw"]);
+  compare(read(out + ".raw"), expected, path + " wasm RAW");
+  if (png) {
+    execFileSync(cmd, [...args, "develop", path, out + ".png", "--stage", "sensor", "--tone", "linear", "--bits", "16"]);
+    compare(read(out + ".png"), png, path + " wasm sensor");
+  }
+  for (const [name, engine] of Object.entries(engines)) {
+    engine.load(input);
+    compare(engine.raw(), expected, path + " " + name + " RAW");
+    if (png) {
+      engine.render({stage: 0, tone: 2, bits: 16});
+      compare(engine.png(), png, path + " " + name + " sensor");
+    }
+  }
+}
+
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
+    if (samples) {
+      checkSamples(path, folder);
+      continue;
+    }
     if (reject) {
       const dng = read(path);
       const reason = dng.readUInt16BE(0) === 0xffd8 ? /invalid TIFF byte order/ : /SOF3/;
