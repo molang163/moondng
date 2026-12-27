@@ -13,10 +13,10 @@ test "AHD keeps measured sites and uses MHC where its stencil is incomplete" {
       for y in 0..<height {
         a.prepare(y)
         for x in 0..<width {
-          let (r, g, b) = a.pixel(x, y)
+          let (r, g, b) = a.pixel(x, y).tuple()
           assert_eq([r, g, b][bayer.channel(x, y)], values[y * width + x])
           if x < 6 || y < 6 || x >= width - 6 || y >= height - 6 {
-            assert_eq((r, g, b), m.mhc(x, y))
+            assert_eq((r, g, b), m.mhc(x, y).tuple())
           }
         }
       }
@@ -52,7 +52,7 @@ test "AHD reproduces linear color ramps and edges in both directions" {
         a.prepare(y)
         for x in 6..<(width - 6) {
           let v = signal(x, y)
-          assert_eq(a.pixel(x, y), (v + 0.25, v, v - 0.125))
+          assert_eq(a.pixel(x, y).tuple(), (v + 0.25, v, v - 0.125))
         }
       }
     }
@@ -70,13 +70,13 @@ test "AHD can start at a crop, skip scanlines and seek backwards" {
   let full = Ahd::new(m)
   let expected = FixedArray::makei(height, y => {
     full.prepare(y)
-    FixedArray::makei(width, x => full.pixel(x, y))
+    FixedArray::makei(width, x => full.pixel(x, y).tuple())
   })
   let crop = Ahd::new(m)
   for y in [9, 10, 12, 15, 19, 24, 30, 37, 37, 8, 16, 25, 41, 48, 6] {
     crop.prepare(y)
     for x in 0..<width {
-      assert_eq(crop.pixel(x, y), expected[y][x])
+      assert_eq(crop.pixel(x, y).tuple(), expected[y][x])
     }
   }
 }
@@ -93,7 +93,7 @@ test "AHD keeps directional ties when raw values and white level scale together"
     let m : Mosaic = { width: 13, height: 13, bayer: RGGB, values, }
     let a = Ahd::new(m)
     a.prepare(6)
-    let (_, _, blue) = a.pixel(6, 6)
+    let (_, _, blue) = a.pixel(6, 6).tuple()
     blue
   }
   assert_true((center(1.0) - center(3.0)).abs() < 1.0e-12)

@@ -19,7 +19,7 @@ fn Reconstruction::channel(
     }
     Gray(m) => m.values[y * m.width + x]
     Average(_) | Filter(_) | Adaptive(_) => {
-      let (r, g, b) = self.pixel(x, y)
+      let RGB(r, g, b) = self.pixel(x, y)
       if c == 0 {
         r
       } else if c == 1 {
@@ -35,18 +35,18 @@ fn Reconstruction::channel(
 fn OutputTransform::project(
   self : OutputTransform,
   values : FixedArray[Double],
-) -> (Double, Double, Double) {
+) -> RGB {
   if self.icc is Some(icc) {
     return icc.apply(values)
   }
   let n = values.length()
   if n == 1 {
-    return (values[0], values[0], values[0])
+    return RGB(values[0], values[0], values[0])
   }
   // Diagnostic RGB images show up to three camera planes. With two planes
   // leave the unused blue component at zero. RGB uses the fused path in apply.
   guard n != 3 && self.stage == SRGB && self.profile is Some(profile) else {
-    return (values[0], values[1], if n == 2 { 0.0 } else { values[2] })
+    return RGB(values[0], values[1], if n == 2 { 0.0 } else { values[2] })
   }
   let m = profile.matrix
   let mut r = 0.0
@@ -58,5 +58,5 @@ fn OutputTransform::project(
     g += m[c + n] * v
     b += m[c + 2 * n] * v
   }
-  (r, g, b)
+  RGB(r, g, b)
 }

@@ -277,17 +277,13 @@ fn PatternSource::interpolate(
 }
 
 ///|
-fn PatternSource::pixel(
-  self : PatternSource,
-  x : Int32,
-  y : Int32,
-) -> (Double, Double, Double) {
+fn PatternSource::pixel(self : PatternSource, x : Int32, y : Int32) -> RGB {
   let phase = y % self.rows * self.cols + x % self.cols
   let g = self.interpolate(x, y, phase, 1)
   let base = if self.mosaic.bayer == XTrans { g } else { 0.0 }
   let r = self.interpolate(x, y, phase, 0) + base
   let b = self.interpolate(x, y, phase, 2) + base
-  (
+  RGB(
     r.clamp(min=0.0, max=self.gains[0]),
     g.clamp(min=0.0, max=self.gains[1]),
     b.clamp(min=0.0, max=self.gains[2]),

@@ -2,11 +2,11 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-[English](#read-and-develop-a-layer) · [中文](#选择和显影附图) · [API](../pkg.generated.mbti) · [Tests / 复现](../tools/README.md#auxiliary-images-on-main) · [Measurements / 数据](verification.md#附加图像)
+[English](#read-and-develop-a-layer) · [中文](#选择和显影附图) · [API](../pkg.generated.mbti) · [Tests / 复现](../tools/README.md#auxiliary-images) · [Measurements / 数据](verification.md#附加图像)
 
 ## Read and develop a layer
 
-Build from source. The published 0.3.0 library predates these APIs. The following examples use three CC0 files. The [verification environment](../tools/README.md#compare-stored-samples-and-lossy-jpeg-codes) supplies the Python dependencies for downloading and checking them.
+The auxiliary image APIs are available in moondng 0.4.0. These CLI examples run from the repository root with three CC0 files. The [verification environment](../tools/README.md#compare-stored-samples-and-lossy-jpeg-codes) supplies the Python dependencies for downloading and checking them.
 
 ```sh
 MOON_WORK=off moon build --release --target native

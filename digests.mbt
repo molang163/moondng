@@ -144,7 +144,7 @@ fn DngFile::image_checks(
   let shared = if m.compression is (34892 | 52546) {
     file.block_digest()
   } else {
-    let pixels = file.main.unpack(file.raw.file.data, Ref(0))
+    let pixels = file.main.unpack(file.raw.file.data)
     if legacy is Some(expected) && m.sample_format != 3 && mask is None {
       let rows = DngMd5::new()
       rows.samples(pixels, 0, pixels.length(), 1, false)

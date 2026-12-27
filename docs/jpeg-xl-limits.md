@@ -14,7 +14,7 @@
 - **XYB 和内嵌 ICC 同时出现。** 当前路径无法可靠逆变换至该 ICC 定义的原始码值。非 XYB 的 ICC 文件保留原码。测试方法见 [verify_jxl_repack.py](../tools/verify_jxl_repack.py)。
 - **非 XYB 的 Modular 半精度。** 依赖的 `src/image/lib.mbt` 中 `parse_integer_sample` 把指数为零的数按正规数处理，例如零会变成 2⁻¹⁵。Inf 和 NaN 也可能变成有限值。moondng 从公开接口取整型网格，按 IEEE binary16 展开后再调用 Gabor 和 EPF，保留正负零和次正规数，拒绝非有限值。若需要先经过辅助帧、帧间混合、YCbCr、放大、噪声、样条或补丁处理，当前无法在处理前获得可靠的原码，明确拒绝。这个限制也适用于 VarDCT 所引用的非 XYB Modular 半精度辅助帧。VarDCT 本身的浮点重建另有对照。
 
-运行[半精度验证](../tools/README.md#numeric-storage-on-main)可重现最后一条只剩单行、采样缩放、低频辅助帧、非有限值和滤镜前展开的边界。`short.dng` 与 `short-gabor.dng` 采用 96 行加 1 行的布局，末条只改变 Gabor 开关。整数测试见 [jpeg_xl_wbtest.mbt](../jpeg_xl_wbtest.mbt)。
+运行[半精度验证](../tools/README.md#numeric-storage)可重现最后一条只剩单行、采样缩放、低频辅助帧、非有限值和滤镜前展开的边界。`short.dng` 与 `short-gabor.dng` 采用 96 行加 1 行的布局，末条只改变 Gabor 开关。整数测试见 [jpeg_xl_wbtest.mbt](../jpeg_xl_wbtest.mbt)。
 
 ## 有损近黑误差
 

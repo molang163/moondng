@@ -40,6 +40,8 @@ jobs:
           moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
           _build/native/release/build/cmd/moondng/moondng.exe develop examples/7280.dng _build/fp-native.png
           git diff --no-index --exit-code _build/fp.png _build/fp-native.png
+      - name: Check the editable scene against full development and a separate viewport
+        run: moon run examples/scene --target wasm --release -- examples/7280.dng
 
   raw:
     runs-on: ubuntu-latest

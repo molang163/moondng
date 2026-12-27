@@ -106,7 +106,7 @@ To compare all eleven files against Adobe's renderer, keep the `samples` array a
 "$py" tools/verify_display.py --cli "$cli" --dng-validate "$validator" --pixels "${samples[@]}"
 ```
 
-## Metadata and recovery on main
+## Metadata and recovery
 
 Start with the four release builds, Python environment and CC0 cache above. The default set uses seventeen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
 
@@ -127,7 +127,7 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 
 [verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. The two known unreadable headers must fail without JSON. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).
 
-## Auxiliary images on main
+## Auxiliary images
 
 Use the Python environment from the raw comparison above. The default run checks every layer in #4264, #7273 and #7023. Add `--all` to **both** commands for the 91-file survey (about 2.5 GiB of inputs). It combines [samples.tsv](samples.tsv), the [JPEG XL set](verify_jxl.py), the [HDRMerge set](verify_storage.py) and [10 additional CC0 files](extra_samples.tsv). Existing files must match their SHA-256. A single `--sample ID` selects a file and requires auxiliary images except for the explicit rejection #7317. #1110 has unknown orientation (9) and displays in stored order.
 
@@ -162,7 +162,7 @@ node tools/verify_backends.mjs --advanced "$out/two"/*.dng
 
 The synthetic checks cover cropped masks, repeated instance names, RGBA output, black and white backgrounds, depth interpretation, preview color and shared tables. The JPEG tests change scan structure on public coefficients and add original small bitstreams. The two-channel check uses independent NumPy projection. The resulting DNGs can be reused in the offline darkroom.
 
-## Camera profiles on main
+## Camera profiles
 
 Use the same Python environment, the system Little CMS 2 shared library (`liblcms2-2` on Ubuntu), a release build of all targets and Node 24. Only the test harness loads Little CMS. For a smaller real-data run, add `--sample 7280` to `verify_profiles.py` and pass just that file to Node.
 
@@ -183,7 +183,7 @@ done
 ### Optional Adobe comparison
 
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
-[auxiliary survey](#auxiliary-images-on-main) download with `--all` supplies the
+[auxiliary survey](#auxiliary-images) download with `--all` supplies the
 85 camera inputs, including the negative case #7317 tested by `verify_raw.py`.
 This comparison processes the other 84. Repeat `--sample` for a subset or
 omit both sample options for the entire set.
@@ -198,7 +198,7 @@ checks original-file whites both with defaults and with `--look on`. It fails
 on a geometry mismatch, pink blocks or dim whites. It reports other color
 differences for manual review. See [interpretation](../docs/verification.md#显影白点与基准曝光).
 
-## Opcode lists on main
+## Opcode lists
 
 Use the same virtual environment, cache and release builds. Keep the generated LinearRaw and Bayer fixtures in a new directory. The fixture scripts compare 16-bit CLI results with independent NumPy calculations. The Node script compares real outputs across four backends.
 
@@ -216,7 +216,7 @@ node tools/verify_backends.mjs --advanced "$cache/1955.dng" "$cache/2644.dng" "$
 
 For the optional SDK comparison, use a separately licensed Adobe DNG SDK 1.7.1 `dng_validate -2 output-base input.dng`. Compare its stage 2 plane with the 16-bit `sensor` output. Crop the SDK image at (8, 8) to 3936 × 2608 for #1955 and at (20, 16) to 4896 × 3264 for #2644. [Reference domains and results](../docs/verification.md#校正指令与坐标).
 
-## Sensor geometry, monochrome and X-Trans on main
+## Sensor geometry, monochrome and X-Trans
 
 Use the same Python environment, release builds for all targets, Node.js 24+, LibRaw and its `dcraw_emu` example (Ubuntu package `libraw-bin`). After fetching the manifest, the checks run offline.
 
@@ -232,7 +232,7 @@ node tools/verify_backends.mjs --advanced "$out"/*.dng
 
 The monochrome check compares five entire renders. The X-Trans check compares measured sites exactly up to quantization, checks the color matrix on unclipped pixels and measures differences from LibRaw interpolation with the same color transform. It disables optional optics and profile maps for this comparison. The final three commands need no camera downloads. They test computed black levels, crop and scale, nine CFA layouts, additional channels, two distinct readings per site and invalid inputs. Omit `--output` for a temporary-only Python run.
 
-## Numeric storage on main
+## Numeric storage
 
 Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](../.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
 
@@ -252,7 +252,7 @@ node tools/verify_backends.mjs "$cache"/fp{16,24,32}-{plain,deflate}.dng
 
 The first command downloads six [CC0 inputs with pinned hashes](verify_storage.py). Restrict both fetch and verification with e.g. `--sample fp24-deflate`. After fetching the full camera cache, run `"$py" tools/test_browser.py --cache "$cache" --storage-cache "$cache" --cli "$cli"` to include FP24 exports and error recovery in offline Chromium. The output directory above contains only crops and generated test files. [Results](../docs/verification.md#浮点与分块存储) · [Remaining JPEG XL limitations](../docs/jpeg-xl-limits.md).
 
-## JPEG XL on main
+## JPEG XL
 
 Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](../.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
 

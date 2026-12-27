@@ -33,6 +33,11 @@ async test "random access follows the original 64-bit addresses in both byte ord
         sparse[i:i + n].to_owned()
       }
       let raw = decode_at(2L * high + 500L, read)
+      assert_eq(raw.blocks().map(b => b.offset), [
+        2L * high + 496L,
+        2L * high + 488L,
+      ])
+      assert_eq(raw.decode_block(0, read(2L * high + 496L, 4)).data[0], 4660.0)
       assert_eq(raw.meta.ifd_offset, -1)
       assert_eq(raw.meta.ifd_offset64, Some(high + 176L))
       assert_eq(raw.to_le_bytes(), decode(input).to_le_bytes())

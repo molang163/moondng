@@ -2,10 +2,10 @@
 
 This product includes DNG technology under license by Adobe.
 
-**Source checkout required.** The published 0.3.0 package predates these APIs.
+The profile APIs are available in moondng 0.4.0.
 These examples use [CC0 DNGs](../tools/samples.tsv). Run from the repository root with fresh output names.
 
-**请从源码构建。** 已发布的 0.3.0 没有这些新接口。下面的命令在仓库根目录运行，输出文件名需要尚未使用。
+moondng 0.4.0 提供相机配置接口。下面的命令在仓库根目录运行，输出文件名需要尚未使用。
 
 ```sh
 moon build --release --target native
@@ -82,4 +82,4 @@ At zero saturation, a HueSatMap or LookTable must preserve brightness. A finite,
 
 最多 64 套配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。用 [extract](auxiliary-images.md) 可导出独立蒙版或对齐后的蒙版。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
 
-[Run the checks · 复现](../tools/README.md#camera-profiles-on-main) · [Measured results · 实测](verification.md#相机配置与颜色) · [Sources · 来源](sources.md)
+[Run the checks · 复现](../tools/README.md#camera-profiles) · [Measured results · 实测](verification.md#相机配置与颜色) · [Sources · 来源](sources.md)

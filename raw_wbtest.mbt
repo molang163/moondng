@@ -17,7 +17,7 @@ test "strip order, unsigned samples above 32767, partial last strip and raw expo
       data[lo] = v.to_byte()
       data[hi] = (v.to_int() >> 8).to_byte()
     }
-    let raw = decode(Bytes::from_array(data))
+    let raw = reassemble(Bytes::from_array(data))
     let exported = raw.to_le_bytes()
     assert_eq(raw.samples.length(), 30)
     assert_eq(raw.sample_at(2, 2), Some(65535))
@@ -72,7 +72,7 @@ test "8 to 15 bit rows start at byte boundaries in either TIFF byte order" {
           data[start + i] = row[i]
         }
       }
-      let raw = decode(Bytes::from_array(data))
+      let raw = reassemble(Bytes::from_array(data))
       assert_eq(raw.meta.white, ((1 << bits) - 1).to_double())
       for i in 0..<25 {
         assert_eq(raw.samples[i].to_int(), expected[bits - 8][i % 5])
@@ -94,7 +94,7 @@ test "out-of-order packed tiles discard padding on both axes" {
         }
       }
     }
-    let raw = decode(Bytes::from_array(data))
+    let raw = reassemble(Bytes::from_array(data))
     assert_eq(raw.meta.strip_count, 0)
     assert_eq(raw.meta.rows_per_strip, 0)
     assert_eq(raw.meta.tile_width, 3)
@@ -119,7 +119,7 @@ test "single packed strip tolerates a short trailer but not row padding" {
   let data = fixture(48).to_array()
   data[684] = 0xff
   data[685] = 0xaa
-  let raw = decode(Bytes::from_array(data))
+  let raw = reassemble(Bytes::from_array(data))
   assert_eq(raw.samples.length(), 30)
   assert_eq(raw.samples[29].to_int(), 255)
   for n in [44, 50, 54] {
@@ -141,7 +141,7 @@ test "uncompressed fields span strips and keep odd edges in uncropped coordinate
         data[pos + x * 2 + (if be { 1 } else { 0 })] = (row * 6 + col).to_byte()
       }
     }
-    let raw = decode(Bytes::from_array(data))
+    let raw = reassemble(Bytes::from_array(data))
     assert_eq(raw.meta.row_interleave_factor, 2)
     assert_eq(raw.meta.column_interleave_factor, 4)
     for i in 0..<30 {
@@ -188,7 +188,7 @@ test "lossless JPEG decodes a short last strip and a padded last tile" {
       root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 1, 0]) },
       extra~,
     )
-    let restored = decode(interleaved + full + last)
+    let restored = reassemble(interleaved + full + last)
     for y, row in [0, 3, 1, 4, 2] {
       for x, col in [0, 2, 4, 1, 3, 5] {
         assert_eq(restored.samples[row * 6 + col].to_int(), 513 + x + y % 3)
@@ -206,7 +206,8 @@ test "active-width strip count needs a complete single sensor ending at EOF" {
     279: (4, [50]),
   }
   let data = container_fixture(extra=fields)
-  let raw = decode(data)
+  let raw = reassemble(data)
+  assert_eq(raw.blocks()[0].length, 60)
   assert_eq(raw.samples.length(), 30)
   assert_true(raw.meta.recovered_strip_size)
   let preview = { 273: (4, [692]), 279: (4, [8]) }
@@ -233,4 +234,102 @@ test "strip or tile bytes of a reduced preview cannot be used as raw samples" {
     ] {
     assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))
   }
+}
+
+///|
+fn reassemble(data : Bytes) -> RawImage raise {
+  let worker = decode_header(data)
+  let raw = decode_header(data)
+  let blocks = raw.blocks()
+  for j in 0..<blocks.length() {
+    let { index, offset, length, } = blocks[blocks.length() - 1 - j]
+    let start = offset.to_int()
+    let part = worker.decode_block(index, data[start:start + length].to_owned())
+    raw.put_block(index, part)
+  }
+  let whole = decode(data)
+  assert_eq(raw.to_le_bytes(), whole.to_le_bytes())
+  assert_eq(raw.sof3_overrange, whole.sof3_overrange)
+  raw
+}
+
+///|
+test "block errors leave the partial raster private and allow a retry" {
+  let file = container_fixture()
+  let header = decode_header(file)
+  let part = header.decode_block(0, Bytes::make(36, 0x11))
+  assert_eq(part.data.length(), 18)
+  assert_true(header.sample_at(0, 0) is None)
+  let invalid = Ok(header.develop()) catch { e => Err(e) }
+  assert_true(invalid is Err(InvalidOption(_)))
+  for i in [-1, 2] {
+    let bad = Ok(header.decode_block(i, b"")) catch { e => Err(e) }
+    assert_true(bad is Err(InvalidOption(_)))
+    let bad = Ok(header.put_block(i, part)) catch { e => Err(e) }
+    assert_true(bad is Err(InvalidOption(_)))
+  }
+  for n in [35, 37] {
+    let bad = Ok(header.decode_block(0, Bytes::make(n, 0))) catch {
+      e => Err(e)
+    }
+    assert_true(bad is Err(Invalid(_)))
+  }
+  for
+    wrong in [
+      { ..part, data: U16(make_samples(17)), },
+      { ..part, data: U32(FixedArray::make(18, 0)), },
+      { ..part, sof3_overrange: 1, },
+    ] {
+    let bad = Ok(header.put_block(0, wrong)) catch { e => Err(e) }
+    assert_true(bad is Err(InvalidOption(_)))
+  }
+  header.put_block(0, part)
+  let other = header.with_profile(0)
+  other.put_block(0, part)
+  let duplicate = Ok(header.put_block(0, part)) catch { e => Err(e) }
+  assert_true(duplicate is Err(InvalidOption(_)))
+  assert_eq(header.to_le_bytes(), b"")
+  let invalid = Ok(header.sensor_plane()) catch { e => Err(e) }
+  assert_true(invalid is Err(InvalidOption(_)))
+  header.put_block(1, header.decode_block(1, Bytes::make(24, 0x22)))
+  assert_eq(header.to_le_bytes(), Bytes::make(36, 0x11) + Bytes::make(24, 0x22))
+  assert_eq(other.data.length(), 0)
+  let done = Ok(header.put_block(0, part)) catch { e => Err(e) }
+  assert_true(done is Err(InvalidOption(_)))
+}
+
+///|
+test "sliced JPEG keeps shared tables and the original sector alignment" {
+  let tables = b"\xff\xd8" + jpeg_part(0xc4, jpeg_table(b"\x00")) + b"\xff\xd9"
+  let jpeg = b"\xff\xd8" +
+    jpeg_frame(6, 5) +
+    jpeg_scan() +
+    b"\x00\x00\x00\x03\xff\xd9"
+  // The *file* ends on a sector boundary. The detached slice does not.
+  let count = 1024 - 700
+  let bytes = jpeg + Bytes::make(count - jpeg.length(), 0xa5)
+  let header = container_fixture(omit=[278], extra={
+    258: (3, [8]),
+    259: (3, [7]),
+    273: (4, [700]),
+    279: (4, [count]),
+    347: (7, tables.to_array().map(b => b.to_int())),
+  })
+  let raw = reassemble(header + bytes)
+  assert_eq(raw.samples[29], 128)
+}
+
+///|
+test "JPEG XL slice is validated independently and keeps its lookup table" {
+  let file = jxl_fixture(jxl_mono, bits=13, extra={
+    50712: (3, [0, 65528]),
+    50717: (4, [65528]),
+  })
+  let header = decode_header(file)
+  let bad = Ok(header.decode_block(0, Bytes::make(jxl_mono.length(), 0))) catch {
+    e => Err(e)
+  }
+  assert_true(bad is Err(Invalid(_)))
+  let raw = reassemble(file)
+  assert_eq(raw.to_le_bytes(linearized=true)[:2].to_owned(), b"\xf8\xff")
 }
