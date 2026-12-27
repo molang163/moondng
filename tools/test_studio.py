@@ -265,6 +265,19 @@ def reopen_during_startup(page):
 
 
 def desktop(page, rgb, raw):
+    # The scrollable gallery and the photo share the same wheel listener.
+    size = page.viewport_size
+    page.set_viewport_size({"width": 900, "height": 560})
+    page.locator("#welcome").hover()
+    page.mouse.wheel(0, 1200)
+    page.wait_for_function("""() => {
+        const gallery = document.querySelector("#welcome");
+        const bottom = gallery.scrollHeight - gallery.clientHeight;
+        return gallery.scrollTop > 0 && bottom - gallery.scrollTop <= 1;
+    }""", timeout=5000)
+    expect(page.locator(".sample").last).to_be_in_viewport(ratio=1)
+    page.set_viewport_size(size)
+
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
         large = Path(directory) / "oversize.dng"
@@ -279,6 +292,13 @@ def desktop(page, rgb, raw):
     chosen.value.set_files(SAMPLE)
     ready(page)
     expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    zoom = page.locator("#zoom")
+    fitted = zoom.inner_text()
+    page.locator("#stage").hover()
+    page.mouse.wheel(0, -240)
+    expect(zoom).not_to_have_text(fitted)
+    page.locator("#fit").click()
+    expect(zoom).to_have_text(fitted)
     full_size(page, rgb, raw)
     page.get_by_role("button", name="Crop", exact=True).click()
     crop_history(page)
