@@ -24,6 +24,7 @@ priv struct State {
   /// Prepared rectangles by the `cache` number of the request.
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
+  mut scratch : FixedArray[Float]
   /// Flat parts of the photograph and the noise measured there.
   mut parts : Array[(Int32, Int32)]
   mut noise : @edit.NoiseSample?
@@ -43,6 +44,7 @@ let state : State = {
   analysis_exact: false,
   renderers: [None, None, None],
   tile: None,
+  scratch: [],
   parts: [],
   noise: None,
   export_plan: None,
@@ -140,6 +142,7 @@ pub fn open_file(pixels : Bool) -> Int32 {
   state.analysis = None
   state.renderers.fill(None)
   state.tile = None
+  state.scratch = []
   state.parts = []
   state.noise = None
   state.export_plan = None
@@ -211,7 +214,15 @@ pub fn tile(
   } else {
     Bilinear
   }
-  let part = raw.scene(x~, y~, width~, height~, step~, algorithm~) catch {
+  let part = raw.scene(
+    x~,
+    y~,
+    width~,
+    height~,
+    step~,
+    algorithm~,
+    reuse=state.scratch,
+  ) catch {
     _ => return false
   }
   if raw.scene_size() == (width, height) {
@@ -253,6 +264,9 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int32 {
 /// Forget the last tile.
 #export_name("tile_end")
 pub fn tile_end() -> Unit {
+  if state.tile is Some(tile) && tile.step == 1 {
+    state.scratch = tile.data
+  }
   state.tile = None
 }
 

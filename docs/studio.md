@@ -19,6 +19,8 @@
 
 [导出](../studio/app/export.mbt)按图带处理。JPEG 用重启标记隔开图带，可以并行编码后按顺序连接。质量 90 及以上使用 4:4:4，其余使用 4:2:0。PNG 把所有行依次送入同一条 zlib 流。RAW 保存未裁剪、未经显影的解码读数。对于有损压缩的原片，丢失的信息无法恢复。
 
+在 1:1 预览和原尺寸导出时，每个 Worker 可以把上一块用完的像素数组交给下一块。只有 `step=1`、数组长度恰好等于宽 × 高 × 3，且数组与浮点 RAW 原值分开存放时，`scene(reuse=...)` 才会重用它。需要同时保留两块画面时，应让它们各用自己的数组。
+
 ## 文件与隐私
 
 - 浏览器允许时，暗房按文件名、大小和最后修改时间在本机保存调整参数。删除网站数据也会清除这些设置。
@@ -39,6 +41,8 @@ A reduced Bayer preview combines neighboring sensor samples. Actual-pixel views 
 Tone analysis uses the reduced full image to guide local contrast across the boundaries of strips and zoomed regions. Gradients, brush strokes and the eraser use photo coordinates. Noise reduction estimates the noise level in flat patches and attenuates weak cosine coefficients in overlapping 8 × 8 blocks. It treats luminance and chroma separately and uses lower resolutions to suppress wider color blotches. The renderer includes surrounding pixels for denoising and sharpening, then encodes the inner rectangle.
 
 JPEG strips have restart markers, so workers can encode them independently. Quality 90 and above uses 4:4:4, lower settings use 4:2:0. PNG feeds successive rows into a single zlib stream. RAW preserves uncropped decoded samples, including the effects of any lossy source compression.
+
+For 1:1 previews and full-size exports, each worker can pass a finished tile’s pixel array to the next call to `scene(reuse=...)`. The array is reused only at `step=1`, with exactly width × height × 3 elements, and only if it is separate from the floating-point RAW samples. Use separate arrays to keep two tiles alive at once.
 
 ## Files and privacy
 

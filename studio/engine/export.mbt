@@ -75,8 +75,19 @@ pub fn output_strip(size : Int32, index : Int32) -> Int32 {
     } else {
       Bilinear
     }
-    let tile = raw.scene(x~, y~, width~, height~, step~, algorithm~) catch {
+    let tile = raw.scene(
+      x~,
+      y~,
+      width~,
+      height~,
+      step~,
+      algorithm~,
+      reuse=state.scratch,
+    ) catch {
       e => return -failure(Show::to_string(e))
+    }
+    if step == 1 {
+      state.scratch = tile.data
     }
     state.scenes[1] = Some(
       @edit.Scene::new(
