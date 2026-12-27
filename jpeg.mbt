@@ -740,6 +740,20 @@ fn check_sof3(
       0
     },
   )
+  jpeg.report_sof3(issues)
+  {
+    precision: jpeg.precision,
+    components: jpeg.ids.length(),
+    predictor: first.predictor,
+    point_transform: first.point,
+  }
+}
+
+///|
+fn JpegReader::report_sof3(
+  jpeg : JpegReader,
+  issues : Array[CompatibilityIssue]?,
+) -> Unit {
   if jpeg.ignored_sof3_fields &&
     issues is Some(notes) &&
     !notes.any(note => note.field == "SOF3") {
@@ -747,12 +761,6 @@ fn check_sof3(
       field: "SOF3",
       message: "ignored nonzero Tq, Se or Ah in lossless JPEG",
     })
-  }
-  {
-    precision: jpeg.precision,
-    components: jpeg.ids.length(),
-    predictor: first.predictor,
-    point_transform: first.point,
   }
 }
 
@@ -770,6 +778,7 @@ fn decode_sof3(
   shared? : JpegTables,
   rgb_overrange? : Ref[Int32],
   chroma? : Chroma,
+  issues? : Array[CompatibilityIssue],
 ) -> Samples raise DngError {
   let jpeg = JpegReader::open(
     data,
@@ -800,6 +809,7 @@ fn decode_sof3(
     jpeg.pos += 2
   }
   jpeg.finish(count)
+  jpeg.report_sof3(issues)
   if chroma is Some(k) && ycbcr_width > 0 {
     jpeg.expand_chroma(out, k.cosited)
   }

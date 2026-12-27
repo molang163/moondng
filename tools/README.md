@@ -177,7 +177,7 @@ To compare all eleven files against Adobe's renderer, keep the `samples` array a
 
 ## Metadata and recovery
 
-Start with the four release builds, Python environment and CC0 cache above. The default set uses seventeen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
+Start with the four release builds, Python environment and CC0 cache above. The default set uses eighteen images already in the raw test cache. For the full survey, first run the optional fetch command below. It verifies source hashes before testing. Keep the cache local since extracted fields can contain geographic and equipment identifiers.
 
 ```sh
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli"
@@ -192,6 +192,18 @@ node --max-old-space-size=6144 tools/verify_backends.mjs --metadata \
 # Optional full survey, including the JPEG XL and storage fixtures
 "$py" tools/verify_auxiliary_photos.py --cache "$cache" --fetch-only --all
 "$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" --all
+```
+
+To reproduce the image digest check on all 24 tagged photographs in the 257-file regression, use Bash and one cache directory. Only the first Python command downloads files. The second compares `check` with the TIFF fields, recomputes the digests independently and tests `verify` on damaged copies.
+
+```bash
+photos=()
+for id in 1022 1023 1024 1031 1032 1033 1372 1383 1988 2640 2644 2649 \
+          2912 3023 3215 3496 3502 3662 4176 4272 5961 6168 7023 7751; do
+  photos+=(--sample "$id")
+done
+"$py" tools/regress.py 快速 --fetch-only --cache "$cache" "${photos[@]}"
+"$py" tools/verify_metadata.py --cache "$cache" --cli "$cli" "${photos[@]}"
 ```
 
 [verify_metadata.py](verify_metadata.py) compares directory membership, field type, count, selected original bytes and capture values with tifffile. It also reconstructs the expected reader version and warnings from TIFF fields and opcode headers for the [survey](../docs/verification.md#读取兼容性), then checks the `check` and `info` reports and exit status. #7317 must report the nonstandard compression and return its metadata. [verify_digests.py](verify_digests.py) independently recomputes DNG checksums with hashlib, tests altered copies and recovers four zlib-compressed forks. [verify_user_crop.py](verify_user_crop.py) uses rational crop endpoints, NumPy and a temporary copy of #3009. [Results and limits](../docs/verification.md#元数据与原件).

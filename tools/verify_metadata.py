@@ -3,7 +3,7 @@
 
 Run: python3 tools/verify_metadata.py --cache /tmp/dngs --cli ./moondng
 Use the verify_raw.py cache, or --all with the full verify_auxiliary_photos.py cache.
-Use --sample to select additional camera regressions in compat_samples.tsv.
+Use --sample to select additional cameras or the four extra image-digest photos.
 """
 import argparse
 import json
@@ -347,11 +347,19 @@ def check_info(cli, source, dirs, directory_issues):
     elif source.stem in SOF3_TQ:
         directory_issues = [*directory_issues, "SOF3"]
     issues = check_compatibility(info["compatibility"], dirs, directory_issues)
+    root = dirs["ifd0"]
+    report = json.loads(check.stdout)
+    rows = []
+    for tag in (50972, 51111):
+        if tag in root:
+            stored = payload(root[tag]).hex()
+            rows.append(dict(tag=tag, expected=stored, actual=stored, matches=True))
+    if report.pop("image_digest") != dict(status="match" if rows else "absent", checks=rows):
+        raise ValueError("check: incorrect image digest report")
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
-            or json.loads(check.stdout) != info["compatibility"]):
+            or report != info["compatibility"]):
         raise ValueError("check: wrong exit status or inconsistent report")
     cap = info["capture"]
-    root = dirs["ifd0"]
     orientation = root.get(274, dirs.get("raw", {}).get(274))
     stored = orientation.value if orientation else 1
     if info["orientation"] != (1 if stored == 9 else stored):
@@ -419,7 +427,10 @@ def check_info(cli, source, dirs, directory_issues):
 
 def main():
     corpus = read_samples() + JXL_SAMPLES + STORAGE_SAMPLES + read_samples("extra_samples.tsv")
-    samples = {s["id"]: s for s in corpus + read_samples("compat_samples.tsv")}
+    # The 257-file set has four more images with digests beyond the original
+    # survey and the two scanners. Keep the established --all survey at 91.
+    extra = [s for s in read_samples("regression_samples.tsv") if s["id"] in {"1383", "2912", "3023", "3662"}]
+    samples = {s["id"]: s for s in corpus + read_samples("compat_samples.tsv") + extra}
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)

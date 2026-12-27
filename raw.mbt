@@ -276,6 +276,7 @@ fn RawImage::decode_all(
       i,
       data[offset:offset + self.layout.counts[i]],
       padded~,
+      issues=self.meta.compatibility.issues,
     )
     self.put_block(i, block)
   }
@@ -375,6 +376,7 @@ fn RawImage::read_block(
   i : Int32,
   bytes : BytesView,
   padded? : Ref[Bool],
+  issues? : Array[CompatibilityIssue],
 ) -> DecodedBlock raise DngError {
   let meta = self.meta
   let layout = self.layout
@@ -447,6 +449,7 @@ fn RawImage::read_block(
           sector=layout.sector(i),
           shared?=layout.jpeg_tables,
           chroma?=layout.chroma,
+          issues?,
           rgb_overrange?=if layout.chroma is None &&
             meta.bayer == NoCFA &&
             meta.samples_per_pixel == 3 {
