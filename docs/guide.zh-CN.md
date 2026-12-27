@@ -103,7 +103,7 @@ moon run examples/probe --target native --release -- $photo
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng@0.4.0
+moon add molang163/moondng
 ```
 
 用下列内容替换 `cmd/main/moon.pkg`。
@@ -148,7 +148,8 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
 - CFA 数据可以用 `raw.sensor_plane(sample=0)`。`meta.black_at` 以有效区左上角为原点。查询 `meta.color_at` 前先用 `raw.mosaic_site` 转换存储坐标。点被裁掉或发生早期畸变校正时，可能无法一一对应。
 - `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。制作[缩略图](../examples/develop/main.mbt)时，调用 `develop(preview_edge=320)`，从 `image.preview` 取出小图，再调用它的 `adjust()`。`image.preview_rgb8()` 返回整张大图。
-- 源码版（Mooncakes 0.4.0 暂无）可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](../examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
+- 0.5.0 可以逐条带或分块解码。先用 `let raw = @dng.decode_header(file)` 读取完整文件的头信息。遍历 `raw.blocks()`，从每块的 `offset` 处读取 `length` 个字节，只把这段数据传给 `raw.decode_block(index, bytes)`。用 `raw.put_block(index, block)` 汇集结果，每块传一次，顺序不限。收齐后即可读取整张原图的采样值。
+- 0.5.0 提供场景接口。用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](../examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
 需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。在 `myproject` 里运行 `moon tree`，可以看到用的是哪一份库。想再试发布包，在 `myproject` 里新开终端。zsh 和 Bash 用 `export MOON_WORK=off`，PowerShell 用 `$env:MOON_WORK = "off"`。
 
@@ -166,9 +167,9 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 ## 在浏览器里使用暗房
 
-[下载 0.4.0 单文件版，内含佳能原片](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html)。保存后用支持 Wasm-GC 的浏览器打开 `moondng-example.html`，点样片或选择自己的 DNG 就能试，断网也能用。
+[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html)。保存后用支持 Wasm-GC 的浏览器打开 `moondng-example.html`，点样片或选择自己的 DNG 就能试，断网也能用。
 
-[首页截图](../README.zh-CN.md)和下方修图功能来自开发版。要从源码构建，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
+要从源码构建 0.5.0 暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
 
 ```sh
 python3 studio/build.py _build/moondng.html
@@ -197,13 +198,15 @@ python3 studio/build.py _build/site --gallery
 - **压缩**支持无损 JPEG SOF3、8 位有损 JPEG LinearRaw 和 [8–16 位无符号整数或半精度浮点的 JPEG XL 静态图像](jpeg-xl-limits.md)。
 - **显影**支持四种 Bayer 排列、X-Trans、单色和最多 16 通道的 LinearRaw，具体受压缩格式限制。可处理线性化、黑白电平、[14 种校正指令](dng-coverage.md#7--opcode-processing--校正指令)、白平衡、[相机配置](camera-profiles.md)、小数裁剪和八种方向。遇到无法执行的必选指令会报错。
 - **其他数据**可用 `tags`、`tag`、`original` 和 `verify` [查看元数据、恢复原件和核对摘要](metadata.md)。用 [`extract`](auxiliary-images.md) 提取预览、增强图、缩小 RAW、深度图和蒙版。分享附件和 JSON 前请留意地理位置和设备标识。
-- **内存**方面，浏览器单文件上限 256 MiB。命令行按需读取大型 BigTIFF，累计读取上限 512 MiB。全尺寸图像的采样和输出缓冲区仍可能耗尽小内存设备的内存。
+- **输入尺寸**每边最多 100,000 像素。整图和含填充的单个分块都要同时满足 2.56 亿像素和 5.12 亿个原始样本两项上限。样本数按宽 × 高 × 每像素样本数计算，分平面存储也要合计。单通道 Bayer 可达 2.56 亿像素，三通道 LinearRaw 最多 170,666,666 像素。解码后每个样本占 2 或 4 字节。[JPEG XL](jpeg-xl-limits.md) 另有单块内存限制。
+- **输出尺寸**按裁剪和缩放后的结果计算。PNG 和 PPM 最多 2.56 亿像素，单边上限与输入相同。浮点 RGB 每像素占 12 字节，预留 40 字节的 PFM 文件头空间后，一张 PFM 或一个 `scene` 输出块最多 178,956,967 像素。更大的图像可分成小块读取，或增大 `scene` 的采样步长。
+- **内存**方面，浏览器单文件上限 256 MiB。命令行累计读取上限 512 MiB，大型 BigTIFF 按需分段读取。解码后的样本、处理缓冲区和输出合计可能远大于文件本身。即使图像尺寸合规，设备或进程可用内存不足时，运行时也可能在返回错误前直接中止。
 
 ## 如何验证
 
 下列历史结果各自对应链接中的版本和测试环境。
 
-0.4.0 在 [91 份按 SHA-256 去重的 CC0 文件](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md)中显影出 90 份全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。当前源码还能读取 [Blackmagic #7317、#4439 和 #4440](verification.md#blackmagic-12-位有损-jpeg)。这三张照片在压缩值 7 下用有损 SOF1 存储 12 位 CFA，`check` 会提示这种写法不符合规范。
+2026 年 12 月 26 日，0.4.0 在 [91 份按 SHA-256 去重的 CC0 文件](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md)中显影出 90 份全尺寸成片，覆盖 25 个品牌、69 个机型名称，包含转换生成的 DNG。0.5.0 还能读取 [Blackmagic #7317、#4439 和 #4440](verification.md#blackmagic-12-位有损-jpeg)。这三张照片在压缩值 7 下用有损 SOF1 存储 12 位 CFA，`check` 会提示这种写法不符合规范。
 
 | 核对内容 | 实测结果 |
 | --- | --- |

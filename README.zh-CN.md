@@ -2,13 +2,13 @@
 
 用纯 MoonBit 把相机和手机拍的 DNG 原片显影成照片，也能查看拍摄信息、导出传感器原值。
 
-[English](README.md) · <!-- ONLINE -->[下载离线暗房 0.4.0（含佳能样片）](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Mooncakes 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) · [使用指南](docs/guide.zh-CN.md)
+[English](README.md) · <!-- ONLINE -->[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [使用指南](docs/guide.zh-CN.md)
 
 编译需要 [MoonBit](https://www.moonbitlang.com/download/) 的 `moonc` **1.0.0-rc3 或更新版本**。用 `moon version --all` 查看，版本过低时运行 `moon upgrade`。打开离线版只需支持 Wasm-GC 的浏览器。
 
-![源码版暗房，电脑上调整照片，手机上查看感光点的读数](docs/darkroom.jpg)
+![暗房，电脑上调整照片，手机上查看感光点的读数](docs/darkroom.jpg)
 
-图中用源码版暗房给 LG H815 拍的 [CC0 样片 #1043](tools/samples.tsv) 加了「通透」预设。手机放大镜里的颜色对应各感光点前的滤镜。另见[同一曝光下的三种补色算法对照](docs/verification.md#去马赛克)。
+图中用暗房给 LG H815 拍的 [CC0 样片 #1043](tools/samples.tsv) 加了「通透」预设。手机放大镜里的颜色对应各感光点前的滤镜。另见[同一曝光下的三种补色算法对照](docs/verification.md#去马赛克)。
 
 ## 先显影一张真实照片
 
@@ -30,14 +30,14 @@ moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp
 
 ## 库调用示例
 
-已有项目可用 `moon add molang163/moondng@0.4.0` 安装。要用上面的样片试跑，从仓库根目录开始，在旁边新建项目。Mooncakes 包里不含样片。
+已有项目可用 `moon add molang163/moondng` 安装。要用上面的样片试跑，从仓库根目录开始，在旁边新建项目。Mooncakes 包里不含样片。
 
 ```sh
 cd ..
 moon new rawdemo
 cd rawdemo
 moon update
-moon add molang163/moondng@0.4.0
+moon add molang163/moondng
 ```
 
 把 `cmd/main/moon.pkg` 替换为
@@ -70,7 +70,7 @@ moon run cmd/main --target wasm --release
 cd ../moondng
 ```
 
-[读取拍摄信息、制作缩略图、逐行调色](examples/README.md) · [库接口和文件读写](docs/guide.zh-CN.md#库调用示例) · [场景接口（仅源码版）](docs/guide.zh-CN.md#用仓库里的原片试跑场景接口)
+[读取拍摄信息、制作缩略图、逐行调色](examples/README.md) · [库接口和文件读写](docs/guide.zh-CN.md#库调用示例) · [0.5.0 场景接口](docs/guide.zh-CN.md#用仓库里的原片试跑场景接口)
 
 ## 命令行
 
@@ -83,19 +83,23 @@ moon run cmd/moondng --target wasm --release -- raw examples/7280.dng _build/fp.
 moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/fp16.png --bits 16 --exposure -0.5
 ```
 
+要检查图像数据是否损坏，导出前先运行 `check`，看 `image_digest.status`。在两份带图像摘要的原片副本中[各翻转一个采样值的最低位](docs/verification.md#元数据与原件)后，照片仍能导出，结果却从 `match` 变成了 `mismatch`。附带的适马样片没有图像摘要，结果为 `absent`。
+
 [原值格式](docs/guide.zh-CN.md#原值格式) · [全部显影选项](docs/guide.zh-CN.md#显影选项) · [原生编译与 PowerShell](docs/guide.zh-CN.md#用原生命令行查看压缩原片) · [与 TIFF 库对照](docs/guide.zh-CN.md#同一张照片tiff-库读到了什么)
 
 ## 在浏览器里使用暗房
 
-打开下载的 `moondng-example.html`，点佳能样片或拖入自己的 DNG。用 **1–4** 查看拜耳原片从感光点、补色、白平衡到成片的过程。调整曝光，导出 PNG 或保存 RAW 原值。照片在本机处理，断网也能用。
+打开下载的 `moondng-example.html`，点样片或拖入自己的 DNG。调整曝光，导出 PNG 或保存 RAW 原值。照片在本机处理，断网也能用。
 
-要用图中的裁剪、局部调整和批量导出，在仓库根目录构建源码版。Windows 可用 `python` 代替 `python3`。
+在 0.5.0 的「调整」面板里修图。打开「信息 → 显影过程」，按 **1–4** 依次查看拜耳原片、补色、白平衡和成片。
+
+要自己构建离线版，在仓库根目录运行以下命令。Windows 可用 `python` 代替 `python3`。
 
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
 
-直接打开 `_build/moondng.html`，试用内置的适马样片。在**调整**里修图，在**信息 → 显影过程**里单独检查各阶段。可导出 JPEG、PNG、PPM 或 RAW 原值。[快捷键、导出与部署](docs/guide.zh-CN.md#在浏览器里使用暗房) · [暗房原理](docs/studio.md)
+直接打开 `_build/moondng.html`，试用内置的适马样片。可以裁剪、局部调整，再批量导出 JPEG、PNG 或 PPM。导出 RAW 时保存的是未经裁剪的传感器原值。[快捷键、导出与部署](docs/guide.zh-CN.md#在浏览器里使用暗房) · [暗房原理](docs/studio.md)
 
 ## 支持边界
 
@@ -106,7 +110,9 @@ python3 studio/build.py _build/moondng.html
 | 输入 | Bayer、X-Trans、单色、LinearRaw DNG | 不直接读 CR3、NEF 或 ARW。多帧只选一帧 |
 | 压缩 | 未压缩、无损 JPEG、部分有损 JPEG、Deflate 和 JPEG XL | [JPEG XL 限制](docs/jpeg-xl-limits.md)随位深和编码方式而异 |
 | 显影 | 黑白电平、白平衡、相机配置、镜头校正、裁剪和旋转 | 无法执行必选校正时会报错 |
-| 输出 | 命令行可写 PNG、PPM、浮点 PFM 和 RAW 原值 | 浏览器单个输入上限 256 MiB，全尺寸输出还受内存限制 |
+| 输出 | 命令行可写 PNG、PPM、浮点 PFM 和 RAW 原值 | 浮点 RGB 图像和单个场景输出块各不超过 178,956,967 像素 |
+
+**尺寸上限。** 输入图像、含填充的单块和 PNG、PPM 输出分别受限，每边最多 10 万像素，总计最多 2.56 亿像素。RAW 整图和单块各有 5.12 亿个采样的上限，三通道最多 170,666,666 像素。JPEG XL 每块另有 1 GiB 的网格缓冲区限制。浏览器单文件最多 256 MiB，命令行累计最多读取 512 MiB。内存不足时，尺寸在上限以内也可能中止。[富士 GFX 100 一亿像素实测](docs/verification.md#富士-gfx-100)
 
 [详细范围](docs/guide.zh-CN.md#支持边界) · [元数据与原件](docs/metadata.md) · [预览、深度图与蒙版](docs/auxiliary-images.md) · [实现原理](docs/implementation.md)
 
@@ -115,7 +121,7 @@ python3 studio/build.py _build/moondng.html
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
 - [持续集成](.github/workflows/ci.yml)在 Linux、macOS 和 Windows 上运行上面的显影示例，逐字节比对 Wasm 和原生命令行输出的 PNG。
-- 0.4.0 在 [91 份去重的 CC0 原片](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md)中显影出 90 份全尺寸成片。另见源码版对 [Blackmagic 原片](docs/verification.md#blackmagic-12-位有损-jpeg)的处理。
+- 2026 年 12 月 27 日实测的 [257 份 CC0 文件](docs/verification.md#全量回归)中，252 份的 RAW 和默认 RGB8 成片与 0.4.0 逐字节一致。0.5.0 还解出了[三份 Blackmagic 原片](docs/verification.md#blackmagic-12-位有损-jpeg)，按预期拒绝了两份格式错误的文件。
 - [传感器原值](docs/verification.md#传感器原值)与 LibRaw 等工具逐个核对，[成片颜色](docs/verification.md#显影白点与基准曝光)与 Adobe DNG SDK 分块比较。[复现命令](tools/README.md) · [详细结果](docs/guide.zh-CN.md#如何验证) · [变更记录](CHANGELOG.md)
 
 ## 许可

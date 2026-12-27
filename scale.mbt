@@ -108,9 +108,9 @@ fn Metadata::render_geometry(
     height > 0.0 &&
     w >= 1.0 &&
     h >= 1.0 &&
-    w <= 100000.0 &&
-    h <= 100000.0 &&
-    w * h <= 100000000.0 else {
+    w <= MAX_IMAGE_SIDE.to_double() &&
+    h <= MAX_IMAGE_SIDE.to_double() &&
+    w * h <= MAX_IMAGE_PIXELS.to_double() else {
     return None
   }
   Some({

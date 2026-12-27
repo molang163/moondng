@@ -1,6 +1,6 @@
 # Three ways to use moondng · 三个库调用示例
 
-Run each command from the [repository root](../README.md#try-a-real-dng) after `moon update`. The [Sigma fp DNG](../docs/sources.md) comes with the checkout. If you installed the library from Mooncakes, use your own DNG or get the [sample](https://raw.githubusercontent.com/molang163/moondng/v0.4.0/examples/7280.dng) separately.
+Run each command from the [repository root](../README.md#try-a-real-dng) after `moon update`. The [Sigma fp DNG](../docs/sources.md) comes with the checkout. If you installed the library from Mooncakes, use your own DNG or get the [sample](https://raw.githubusercontent.com/molang163/moondng/a6d5a0dac76112747892f411d105a17babdb4852/examples/7280.dng) separately.
 
 在[源码仓库根目录](../README.zh-CN.md#先显影一张真实照片)执行一次 `moon update`。下面三条命令可以单独运行。仓库附带适马 fp 原片。用 Mooncakes 安装库时，请换用自己的 DNG，或单独下载上面的样片。
 
@@ -36,6 +36,6 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 ## Use your own project · 换成自己的工程
 
-With [Mooncakes 0.4.0](../README.md#library-example), copy both `moon.pkg` and `main.mbt` from `probe` or `develop` to `cmd/main`. Run `moon run cmd/main` with the same options and your own file paths. The scene API requires the source checkout.
+After [installing moondng from Mooncakes](../README.md#library-example), copy both `moon.pkg` and `main.mbt` from `probe`, `develop` or `scene` to `cmd/main`. Run `moon run cmd/main` with the same options and your own file paths. The scene example requires 0.5.0 or newer.
 
-按[库调用示例](../README.zh-CN.md#库调用示例)安装 0.4.0。把 `probe` 或 `develop` 目录里的 `moon.pkg` 和 `main.mbt` 一起复制到 `cmd/main`，把命令开头换成 `moon run cmd/main`，再换成自己的文件路径。第三个示例需要仓库源码，0.4.0 没有场景接口。
+按[库调用示例](../README.zh-CN.md#库调用示例)安装 moondng。把 `probe`、`develop` 或 `scene` 目录里的 `moon.pkg` 和 `main.mbt` 一起复制到 `cmd/main`，把命令开头换成 `moon run cmd/main`，再换成自己的文件路径。场景示例需要 0.5.0 或更新版本。

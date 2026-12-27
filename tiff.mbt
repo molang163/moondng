@@ -3,6 +3,26 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+const MAX_IMAGE_SIDE : Int32 = 100_000
+
+///|
+const MAX_IMAGE_PIXELS : Int32 = 256_000_000
+
+///|
+// Raw samples can expand to four bytes each, even for packed input.
+// Bound the whole image and each padded block before multiplying by depth.
+const MAX_IMAGE_SAMPLES : Int32 = 512_000_000
+
+///|
+fn fits_image_size(w : Int32, h : Int32) -> Bool {
+  w > 0 &&
+  h > 0 &&
+  w <= MAX_IMAGE_SIDE &&
+  h <= MAX_IMAGE_SIDE &&
+  w <= MAX_IMAGE_PIXELS / h
+}
+
+///|
 priv struct Tiff {
   data : Bytes
   le : Bool
@@ -516,7 +536,7 @@ fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
     let w = self.scalar(256)
     let h = self.scalar(257)
     guard w > 0 && h > 0 else { raise Invalid("empty raw image") }
-    guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
+    guard fits_image_size(w, h) else {
       raise Unsupported("raw image too large: \{w}x\{h}")
     }
     return w * h

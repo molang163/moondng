@@ -144,6 +144,28 @@ test "JPEG XL checks frame, channels and precision before sample allocation" {
 }
 
 ///|
+test "JPEG XL blocks stay in storage order for all eight codestream orientations" {
+  let main = jxl_mono[8:].to_owned()
+  let reference = decode(jxl_fixture(jxl_mono))
+  let displayed = reference.develop(stage=Sensor)
+  for i in 0..<8 {
+    // Explicit extra fields flag, followed by the three orientation bits.
+    let flags = Bytes::from_array([(1 + 2 * i).to_byte()])
+    let block = b"\xff\x0a\x20\x20" + flags + b"\x3f\x40\xd1\x4a" + main
+    let file = jxl_fixture(block)
+    let raw = decode(file)
+    assert_eq(raw.meta.orientation, 6)
+    assert_eq(raw.to_le_bytes(), reference.to_le_bytes())
+    let image = raw.develop(stage=Sensor)
+    assert_eq((image.width, image.height), (displayed.width, displayed.height))
+    assert_eq(image.pixels, displayed.pixels)
+    let header = decode_header(file)
+    header.put_block(0, header.decode_block(0, block))
+    assert_eq(header.to_le_bytes(), reference.to_le_bytes())
+  }
+}
+
+///|
 test "JPEG XL boxes, fragments, duplicates and incomplete streams" {
   let signature = b"\x00\x00\x00\x0c\x4a\x58\x4c\x20\x0d\x0a\x87\x0a\x00\x00\x00\x14\x66\x74\x79\x70\x6a\x78\x6c\x20\x00\x00\x00\x00\x6a\x78\x6c\x20"
   fn part(index : UInt32, data : BytesView) -> Bytes {
