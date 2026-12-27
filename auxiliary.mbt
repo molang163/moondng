@@ -33,6 +33,9 @@ fn DngFile::select_image(
     raise InvalidOption("auxiliary image index out of range")
   }
   let info = m.auxiliary[i]
+  if info.role is (Preview | Alternative) && info.preview is None {
+    raise Invalid("invalid preview color or gain")
+  }
   guard info.width > 0 && info.height > 0 else {
     raise Invalid("empty auxiliary image")
   }

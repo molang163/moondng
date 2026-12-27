@@ -271,6 +271,15 @@ fn auxiliary_info(
       label,
       (0, 0, 0, 0, 0, 0, 0),
       () => {
+        for (offset, count) in [(273, 279), (324, 325)] {
+          if dir.entries.contains(offset) || dir.entries.contains(count) {
+            for tag in [256, 257, 258, 262, offset, count] {
+              guard dir.entries.contains(tag) else {
+                raise Invalid("missing tag \{tag}")
+              }
+            }
+          }
+        }
         (
           dir.scalar(256, default=0),
           dir.scalar(257, default=0),
@@ -322,7 +331,9 @@ fn auxiliary_info(
       photometric: photo,
       orientation: rotation,
       preview: if role is (Preview | Alternative) {
-        Some(dir.preview_info(photo, issues))
+        annotation(issues, label, None, () => {
+          Some(dir.preview_info(photo, issues))
+        })
       } else {
         None
       },

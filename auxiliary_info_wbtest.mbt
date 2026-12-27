@@ -406,3 +406,31 @@ test "a malformed mask rectangle does not block the main image" {
   assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
   assert_true(raw.meta.compatibility.issues.any(i => i.field == "MaskSubArea"))
 }
+
+///|
+test "incomplete strip and color fields make a preview unusable, not the sensor" {
+  let expected = decode(container_fixture()).to_le_bytes()
+  for tag in [256, 257, 258, 262, 273, 279, 50970, 51112] {
+    let tags = {
+      256: (4, [2]),
+      257: (4, [2]),
+      258: (3, [8]),
+      262: (3, [1]),
+      273: (4, [700]),
+      279: (4, [4]),
+    }
+    if tag > 50000 {
+      tags[tag] = (2, [65, 0])
+    } else {
+      tags.remove(tag)
+    }
+    let data = container_fixture(root_extra=tags, root_omit=[262, 50931]) +
+      b"1234"
+    let raw = decode(data)
+    assert_eq(raw.to_le_bytes(), expected)
+    assert_true(raw.meta.compatibility.issues.any(i => i.field == "image 0"))
+    assert_true(
+      (Ok(decode_auxiliary(data, index=0)) catch { e => Err(e) }) is Err(_),
+    )
+  }
+}
