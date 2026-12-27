@@ -163,4 +163,4 @@ python3 tools/test_burst.py --expected auto.png --expected-dng auto.dng \
 
 最后一步另需 Chrome 和支持 `Locator.drop` 的 Python Playwright。它会把下载的 DNG 交给离线暗房，导出一次 PNG，调亮 0.8 EV 再导出，验证尺寸和亮度。
 
-单张降噪用河岸全图 `DATA/0047_20160609_133132_746/payload_N002.dng`，同机同样交替五轮。从启动到写完无损 DNG，原生和 Wasm 的中位数为 1.410 秒和 13.617 秒，峰值 RSS 为 83.3 MiB 和 136.8 MiB。四端 DNG 逐字节一致。用 `python3 tools/benchmark_burst.py --denoise --verify-all DATA/0047_20160609_133132_746/payload_N002.dng` 可复测耗时和文件一致性。
+单张降噪用河岸全图 `DATA/0047_20160609_133132_746/payload_N002.dng`，把邻域比较中重复的边界检查移到循环范围里。每个后端先预热，再与改动前的 `a9e3098` 交替跑五轮。从启动到写完无损 DNG，原生中位数从 1.338 秒变为 1.324 秒，Wasm 从 13.163 秒降到 4.338 秒。新版峰值 RSS 分别为 83.6 MiB 和 138.2 MiB。四端 DNG 与改动前逐字节一致。用 `python3 tools/benchmark_burst.py --denoise --verify-all DATA/0047_20160609_133132_746/payload_N002.dng` 可复测耗时和文件一致性。

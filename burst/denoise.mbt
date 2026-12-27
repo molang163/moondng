@@ -66,6 +66,9 @@ fn filter_frame(
       }
     }
     // Process each pair once and update both cells symmetrically.
+    // Both x and x+dx are in [0,w), y and y+dy in [0,height).
+    // Thus i and i+shift are below count, and all four taps are below
+    // 4*count. The second loop shrinks each side by one for the 3x3 patch.
     for dy in 0..<=2 {
       for dx in -2..<=2 {
         if dy == 0 && dx <= 0 {
@@ -81,10 +84,11 @@ fn filter_frame(
             for k in 0..<4 {
               let a = i * 4 + k
               let b = a + shift * 4
-              let delta = src[a] - src[b]
-              d += delta * delta / (variance[a] + variance[b]).max(1.0e-14)
+              let delta = src.unsafe_get(a) - src.unsafe_get(b)
+              let noise = variance.unsafe_get(a) + variance.unsafe_get(b)
+              d += delta * delta / noise.max(1.0e-14)
             }
-            distance[i] = d * 0.25
+            distance.unsafe_set(i, d * 0.25)
           }
         }
         for y in 1..<(height - dy - 1) {
@@ -93,21 +97,23 @@ fn filter_frame(
             let mut sum = 0.0
             for r in -1..<=1 {
               let j = i + r * w
-              sum += distance[j - 1] + distance[j] + distance[j + 1]
+              sum += distance.unsafe_get(j - 1) +
+                distance.unsafe_get(j) +
+                distance.unsafe_get(j + 1)
             }
             // Flat noisy patches have expected distance one. Give the
             // center extra say to avoid averaging across fine edges.
-            let d = (sum + 3.0 * distance[i]) / 12.0
+            let d = (sum + 3.0 * distance.unsafe_get(i)) / 12.0
             let excess = (d - 1.0).max(0.0)
             let a = 1.0 / (1.0 + 4.0 * excess * excess)
             let j = i + shift
-            weight[i] += a
-            weight[j] += a
+            weight.unsafe_set(i, weight.unsafe_get(i) + a)
+            weight.unsafe_set(j, weight.unsafe_get(j) + a)
             for k in 0..<4 {
               let u = i * 4 + k
               let v = j * 4 + k
-              total[u] += a * src[v]
-              total[v] += a * src[u]
+              total.unsafe_set(u, total.unsafe_get(u) + a * src.unsafe_get(v))
+              total.unsafe_set(v, total.unsafe_get(v) + a * src.unsafe_get(u))
             }
           }
         }

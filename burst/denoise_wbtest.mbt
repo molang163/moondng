@@ -85,6 +85,30 @@ test "single image strength bounds and smallest sensor" {
 }
 
 ///|
+test "small denoise windows keep the outer Bayer cells and agree across one-row bands" {
+  for w in [2, 3, 4, 6, 8, 11, 17] {
+    for h in [2, 5, 7, 8, 11, 18] {
+      let input = photo(0, 0, 0, w~, h~)
+      let result = denoise(input)
+      let bands = filter_frame(Frame::new(input), 1.0, 1)
+      assert_eq(result.to_le_bytes(), bands.to_le_bytes())
+      // The outer cells have no full patch. No neighbor may update them.
+      for y in 0..<h {
+        for x in 0..<w {
+          if x < 2 || x / 2 >= w / 2 - 1 || y < 2 || y / 2 >= h / 2 - 1 {
+            let i = y * w + x
+            assert_eq(
+              result.samples[i].to_int(),
+              input.samples[i].to_int() * 15,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
 test "denoised DNG contains calibrated filtered samples and a fresh digest" {
   let input = sensor(139, 149)
   let raw = photo(0, 0, 0, w=139, h=149)
