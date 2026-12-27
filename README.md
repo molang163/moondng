@@ -36,9 +36,9 @@ LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the origin
 
 ## Inspect a compressed DNG with the native CLI
 
-Run from the moondng repository root. Native builds require a C compiler. The first build can take a minute or two. This example uses Python 3.9+ to download and verify a Canon file.
+Run from the moondng repository root. Native builds require a C compiler. This example uses Python 3.9+ to download and verify a Canon file.
 
-**macOS and Linux**
+**macOS and Linux (zsh or Bash)**
 
 ```sh
 moon build --release --target native
@@ -199,7 +199,7 @@ Only the file I/O example is limited to Wasm and Native. The [library](pkg.gener
 - `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. For a [thumbnail](examples/develop/main.mbt), call `develop(preview_edge=320)`, then `adjust()` on the view in `image.preview`. `image.preview_rgb8()` returns the full image.
 - In the checkout (unavailable in Mooncakes 0.4.0), `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
-For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). If a parent workspace interferes with a standalone checkout, set `MOON_WORK=off`.
+For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Run `moon tree` in `myproject` to see which copy it uses. To try the installed package again, open a new terminal in `myproject` and run `export MOON_WORK=off` in zsh or Bash, or `$env:MOON_WORK = "off"` in PowerShell.
 
 ### Edit a scene from this checkout
 

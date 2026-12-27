@@ -36,9 +36,9 @@ LG H815 拍摄的[第 1043 号原片](tools/samples.tsv)，CC0。左侧固定第
 
 ## 用原生命令行查看压缩原片
 
-在 moondng 仓库根目录运行。原生版本需要 C 编译器，首次编译可能要一两分钟。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
+在 moondng 仓库根目录运行。原生版本需要 C 编译器。下面用 Python 3.9+ 下载一张佳能原片并校验文件。
 
-**macOS 和 Linux**
+**macOS 和 Linux（zsh 或 Bash）**
 
 ```sh
 moon build --release --target native
@@ -201,7 +201,7 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。制作[缩略图](examples/develop/main.mbt)时，调用 `develop(preview_edge=320)`，从 `image.preview` 取出小图，再调用它的 `adjust()`。`image.preview_rgb8()` 返回整张大图。
 - 源码版（Mooncakes 0.4.0 暂无）可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
-需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。如果上层的工作区影响单独编译，可设置环境变量 `MOON_WORK=off`。
+需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。在 `myproject` 里运行 `moon tree`，可以看到用的是哪一份库。想再试发布包，在 `myproject` 里新开终端。zsh 和 Bash 用 `export MOON_WORK=off`，PowerShell 用 `$env:MOON_WORK = "off"`。
 
 ### 用仓库里的原片试跑场景接口
 
