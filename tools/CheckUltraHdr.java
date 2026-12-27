@@ -94,16 +94,21 @@ public final class CheckUltraHdr {
 
     public static void main(String[] args) {
         try {
-            require(args.length == 4, "Usage: CheckUltraHdr plain.jpg hdr.jpg gain.jpg headroom");
-            // Exercise the default allocator used by viewers first. The pixel
-            // comparisons below need software bitmaps for getPixels().
+            boolean softwareOnly = args.length == 5 && args[4].equals("--software-only");
+            require(args.length == 4 || softwareOnly,
+                    "Usage: CheckUltraHdr plain.jpg hdr.jpg gain.jpg headroom [--software-only]");
+            // Check the decoded pixels even if the default allocator later drops the map.
+            verify(args, false);
+            verify(args, true);
+            if (softwareOnly) {
+                System.out.println("Skipped default ImageDecoder (--software-only)");
+                return;
+            }
             Bitmap image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(new File(args[1])));
-            require(image.hasGainmap(), "Missing gain map in default ImageDecoder");
+            require(image.hasGainmap(), "Missing gain map in default ImageDecoder " + image.getConfig());
             check("full HDR", Float.parseFloat(args[3]), image.getGainmap().getDisplayRatioForFullHdr());
             System.out.println("Default ImageDecoder " + image.getConfig() + " with gain map");
             image.recycle();
-            verify(args, false);
-            verify(args, true);
         } catch (Exception | AssertionError error) {
             error.printStackTrace(System.err);
             System.exit(1);

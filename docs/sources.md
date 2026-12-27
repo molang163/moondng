@@ -71,7 +71,11 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 - The [Android decoder check](../tools/CheckUltraHdr.java) follows Android's
   [Ultra HDR display guide](https://developer.android.com/media/grow/ultra-hdr/display)
   and reads the public [Gainmap](https://developer.android.com/reference/android/graphics/Gainmap)
-  fields. It runs separately from the MoonBit encoder.
+  fields. It runs separately from the MoonBit encoder. See Android's
+  [R_8 buffer format](https://developer.android.com/reference/android/hardware/HardwareBuffer#R_8)
+  and [ImageDecoder hardware allocation](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/libs/hwui/jni/ImageDecoder.cpp#437)
+  for the distinction between decoding the JPEG and retaining the gain map
+  in a hardware bitmap.
 - DNG 1.7.1.0 pp. 86–88 and 94–96 describe the spatial profile table,
   dynamic range and matching profile groups. See [the export notes](ultra-hdr.md)
   for the choices specific to this renderer and for reproducible comparisons.
