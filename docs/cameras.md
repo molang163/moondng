@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 265 份，dnglab 生成 236 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 270 份，dnglab 生成 241 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、208 款机型、224 份 DNG**。三方读取的 **2,695,753,310 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，145 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、213 款机型、229 份 DNG**。三方读取的 **2,754,196,286 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，149 份逐值相同，67 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 136 份、BGGR 25 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 137 份、BGGR 28 份、GRBG 21 份、GBRG 21 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -153,6 +153,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS RP` | #4671 CR3 | 1 | RGGB 16b | 0 / 10,708,992 | 相同 | 0.0073 / 0.0346 |
 | Canon | `EOS-1D` | #1958 TIF | 1 | GRBG 16b | 0 / 4,148,352 | 相同 | 0.0029 / 0.0079 |
 | Canon | `EOS-1D Mark II N` | #1781 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0049 / 0.0130 |
+| Canon | `EOS-1D Mark III` | #2037 CR2 | 1 | RGGB 16b | 0 / 10,446,048 | 10,367,183 / 14720 | 0.0086 / 0.0250 |
 | Canon | `EOS-1D Mark IV` | #4260 CR2 | 1 | RGB 16b | 0 / 11,985,408 | 11,985,407 / 29567 | 0.0014 / 0.0057 |
 | Canon | `EOS-1D X Mark II` | #1060 CR2 | 1 | RGB 16b | 0 / 14,971,392 | 14,971,304 / 36038 | 0.0042 / 0.0247 |
 | Canon | `EOS-1D X Mark III` | #4654 CR3 | 1 | RGGB 16b | 0 / 20,646,144 | 相同 | 0.0055 / 0.0193 |
@@ -289,9 +290,13 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Panasonic | `DMC-FZ8` | #2282 RAW | 1 | BGGR 16b | 0 / 7,258,470 | 相同 | 0.0054 / 0.0092 |
 | Panasonic | `DMC-G10` | #4009 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0060 / 0.0139 |
 | Panasonic | `DMC-G2` | #6242 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0025 / 0.0053 |
+| Panasonic | `DMC-G6` | #1094 RW2 | 1 | BGGR 16b | 0 / 12,054,784 | 相同 | 0.0020 / 0.0291 |
 | Panasonic | `DMC-GF1` | #1478 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0211 / 0.0412 |
 | Panasonic | `DMC-GF2` | #6264 RW2 | 1 | GBRG 16b | 0 / 9,255,232 | 相同 | 0.0083 / 0.0154 |
+| Panasonic | `DMC-GF6` | #742 RW2 | 1 | GRBG 16b | 0 / 11,943,680 | 相同 | 0.0072 / 0.0174 |
 | Panasonic | `DMC-GH1` | #1320 RW2 | 1 | GBRG 16b | 0 / 9,180,416 | 相同 | 0.0104 / 0.0303 |
+| Panasonic | `DMC-GH4` | #2568 RW2 | 1 | BGGR 16b | 0 / 12,054,784 | 相同 | 0.0063 / 0.0159 |
+| Panasonic | `DMC-GM5` | #1853 RW2 | 1 | BGGR 16b | 0 / 11,943,680 | 相同 | 0.0046 / 0.0110 |
 | Panasonic | `DMC-LF1` | #1030 RW2 | 1 | RGGB 16b | 0 / 11,139,072 | 相同 | 0.0063 / 0.0106 |
 | Panasonic | `DMC-LX100` | #1139 RW2 | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0054 / 0.0142 |
 | Panasonic | `DMC-LX3` | #1395 RW2 | 1 | BGGR 16b | 0 / 7,788,312 | 相同 | 0.0049 / 0.0142 |
@@ -398,6 +403,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - Olympus ORF 中，[dnglab 按图像高度解包](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/orf.rs#L228-L246)，[LibRaw 对 Olympus 高度向上取偶数](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2239-L2262)，下列原片直读会多一行。按 DNG 尺寸核对，重叠部分逐值相同。#1799 C5060WZ（2608 × 1949，5,082,992 个值）、#780 C7070WZ（3088 × 2309，7,130,192 个值）、#2420 SP510UZ（3088 × 2309，7,130,192 个值）、#8609 SP550UZ（3088 × 2309，7,130,192 个值）。
 - **#2012、#2390、#4729、#5674**。样片库分别列作 A570 IS、PowerShot A550、PowerShot A620 和 IXUS 75，原片均为 9,219,600 字节。与 #1271 的情况相同，dnglab 将四份都认成 PowerShot A620。各有 7,375,680 个原值与原片相同，按转换后的配置计一款。
 - **#2014、#2023**。Leaf Credo 40 的 IIQ Sv2 和 Phase One IQ140 的 IIQ Sv2 Sensor+ 都与 #8010 一样，在不同阶段做传感器校正。两份 DNG 的黑电平均为 0。与解包原片相比，最常见的差分别是 −1022（2,832,442 处）和 −1026（64,176 处）。#2014 在 (x, y) = (3156, 2160) 达到最大差 1,170，LibRaw 读出 14,580，`dnglab analyze --raw-pixel` 读出 13,410，后者与 DNG 的 40,811,392 个值全部一致。
+- **#2037**。Canon EOS-1D Mark III 的 CR2 宽 3984 像素。[LibRaw 解包时将每个采样的写入位置提前两个像素](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L588-L595)，有效区[从第 76 列开始](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L233)（从 0 数），DNG 从第 78 列开始。跳过 DNG 开头的 264、1104 和 LibRaw 末尾的两个零，剩余 10,446,046 个采样逐个相同。表中列出未对齐时的差异。
 - **#2045**。Sony ILCE-7RM3 的压缩 ARW 中，曲线标签 28688 的四个值为 8000、10400、12900、14100。右移两位得到 #1582 的四个拐点，按行重放抖动后 42,560,000 个采样全同。直接查表时能复现 29,545,005 处差异，最大差为 3。
 - **#2073**。Canon PowerShot G1 的 2 × 2 滤色阵列有绿、品红、黄、青四种颜色，白电平为 1023。CRW 与 DNG 的 3,344,640 个采样值逐个相同。
 - **佳能 sRAW1 / sRAW2**。原片是降采样的 YCbCr，两个解码器都先还原成 RGB。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L786-L860) 与 [LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L723-L753) 的[白平衡系数处理](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/canon.cpp#L779-L789)和定标不同，乘积分别右移 8 位和 10 位。表中列出全部差异数，下面以首个像素为例，箭头从直读原片指向 DNG。
