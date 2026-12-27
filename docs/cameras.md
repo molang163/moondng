@@ -108,7 +108,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`42b9030`，#1351、#2338、#2465 的成片用 D55 回退修复版 `95e22a3` 的 Wasm CLI 复测）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、32 款机型、32 份 DNG**。三方读取的 **387,587,376 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，19 份逐值相同，10 份有数值差异，1 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`42b9030`，#1351、#2338、#2465 的成片用 D55 回退修复版 `95e22a3` 的 Wasm CLI 复测）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **17 个品牌、31 款机型、31 份 DNG**。三方读取的 **376,481,840 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，19 份逐值相同，10 份有数值差异，1 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
 
 “原片编号”列的位深取自样片库的拍摄模式，未注明的留空。“排列”列显示 DNG 主图的滤阵或通道和存储位深。转换可能改变位深，例如 8 位 KDC 转成白电平 255 的 16 位 DNG。
 
@@ -117,7 +117,6 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Brand / 品牌 | Model / 机型 | 原片编号 | 份数 | 排列 | DNG | 原片 | RGB |
 | --- | --- | --- | ---: | --- | ---: | ---: | ---: |
 | ARRI | `ALEXA Mini` | #3497 ARI | 1 | BGGR 16b | 0 / 7,539,648 | LibRaw 无法解包 | 0.0030 / 0.0046 |
-| Canon | `Canon PowerShot A610` | #4811 CRW 10b | 1 | RGGB 10b | 0 / 5,258,496 | 相同 | 0.0026 / 0.2866 |
 | Canon | `EOS 40D` | #2102 CR2 | 1 | RGB 16b | 0 / 7,558,272 | 7,558,272 / 25100 | 0.0078 / 0.0106 |
 | Canon | `EOS Digital Rebel XT` | #1230 CR2 | 1 | RGGB 16b | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
 | Canon | `EOS R6` | #4659 CR3 | 1 | RGGB 16b | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
@@ -125,7 +124,6 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Epson | `R-D1` | #2680 ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0064 / 0.0125 |
 | Fujifilm | `FinePix S5000` | #2726 RAF | 1 | RGB 16b | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `X-S10` | #4190 RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
-| GoPro | `HERO7 Black` | #2908 GPR 16b | 1 | RGGB 16b | 0 / 12,000,000 | LibRaw 无法解包 | 0.0039 / 0.0135 |
 | Hasselblad | `H4D-H3D` | #2851 3FR 16b | 1 | RGGB 16b | 0 / 39,621,472 | 相同 | 0.0024 / 0.0095 |
 | Hasselblad | `Lunar` | #4051 ARW 12b | 1 | RGGB 16b | 0 / 24,337,152 | 17,640,577 / 2 | 0.0091 / 0.0241 |
 | Kodak | `DC120` | #2338 KDC 8b | 1 | GRBG 16b | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
@@ -144,10 +142,19 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `K10D` | #2239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0069 / 0.0126 |
 | Phase One | `IQ140` | #2023 TIF | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,099 / 1178 | 0.0021 / 0.0084 |
 | Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
+| Samsung | `GX-1L` | #8115 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0046 / 0.0082 |
 | Samsung | `NX500` | #3668 SRW 12b | 1 | GRBG 16b | 0 / 28,166,656 | 相同 | 0.0040 / 0.0072 |
 | Sony | `DSC-F828` | #1351 SRF | 1 | RGBC 16b | 0 / 8,265,600 | 相同 | 0.0452 / 0.6635 |
 | Sony | `DSC-R1` | #3221 SR2 14b | 1 | GRBG 16b | 0 / 10,390,272 | 相同 | 0.0056 / 0.0311 |
 | Sony | `ILCE-7S` | #1582 ARW 14b | 1 | RGGB 16b | 0 / 5,271,552 | 3,832,143 / 8 | 0.0040 / 0.0151 |
+
+以下文件的扩展名虽然不是 `.dng`，但原片已经有 DNGVersion 标签。改写结果单列，不计入上表。
+
+| 品牌与机型 | 原片编号 | 原片版本 | 改写后排列 | DNG | 原片 | RGB |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Canon `PowerShot S2 IS` | #941 CR2 10b | 1.1.0.0 | RGGB 10b | 0 / 5,258,496 | 相同 | 0.0045 / 0.0084 |
+| GoPro `HERO7 Black` | #2908 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 12,000,000 | LibRaw 无法解包 | 0.0039 / 0.0135 |
+| Canon `Canon PowerShot A610` | #4811 CRW 10b | 1.3.0.0 | RGGB 10b | 0 / 5,258,496 | 相同 | 0.0026 / 0.2866 |
 
 以下是胶片扫描仪，单独对照，不计入上表的相机数。
 
@@ -162,10 +169,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - GITUP GIT2（RAW，#738、#737）。未找到对应解码器。
 - ImBack ImB35mm（RAW，#6785）。未找到对应解码器。
 - Paralenz Dive Camera（RAW，#2167）。未找到对应解码器。
+- SJCAM SJ6 LEGEND（RAW，#2201、#2200、#2199）。未找到对应解码器。
 
 ### 逐份说明
 
-- **#941**。Canon PowerShot S2 IS 的文件扩展名是 CR2，文件头已是 CHDK 写出的 DNG 1.1，本表排除这份重写结果。另测重写后 5,258,496 个采样值与原文件及两套参照全部相同，成片误差中位数 0.0045，p95 为 0.0084。
+- **#941、#4811**。Canon PowerShot S2 IS 的 CR2 和 PowerShot A610 的 CRW 实际是 CHDK 写出的 DNG 1.1 和 1.3。两份原片各有 5,258,496 个 10 位采样，重写后都逐个相同。
 - **#1347**。Kodak DCS760C 的 DCR 由 [LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/kodak_decoders.cpp#L420-L440)。[dnglab 的 DCR 解码](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcr.rs#L181-L198)以 0 初始化[抖动函数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/bits.rs#L209-L249)，状态一直为 0，取每个表项的下界。本片 6,128,640 个值全部比直接查表低 1。
 - **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。
 - **#2014、#2023**。Leaf Credo 40 的 IIQ Sv2 和 Phase One IQ140 的 IIQ Sv2 Sensor+ 都与 #8010 一样，在不同阶段做传感器校正。两份 DNG 的黑电平均为 0。与解包原片相比，最常见的差分别是 −1022（2,832,442 处）和 −1026（64,176 处）。
@@ -175,7 +183,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#2465**。Kodak EOS DCS 3 的 TIFF 含有 [256 项灰度表](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcs.rs#L57-L68)。以每行前 4 个字节为种子，按 [dnglab 的解包步骤](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decompressors/packed.rs#L308-L337)重放抖动，1,310,720 个值和 DNG 完全相同。直接查表可重现 1,217,430 处差异和最大差 23。这份 DNG 也缺拍摄白平衡。
 - **#2726**。Fujifilm FinePix S5000 的 RAF 经 LibRaw 解包是 1472 × 2160 单通道，dnglab 已转成 2944 × 2160 三通道 LinearRaw，两边没有一一对应的采样位置。
 - **#2851**。原片清单把本机列作 Hasselblad H3D，表中用转换后 DNG 的 Model 字段 `H4D-H3D`，只计一款。
-- **#2908**。本机 LibRaw 0.22.3 解包 GoPro HERO7 Black 的 GPR 返回“不支持的格式”，不能做原片比较。转换后的 1200 万个 DNG 采样可全部核对。
+- **#2908**。GoPro HERO7 Black 的 GPR 已带 DNG 1.3 文件头，主图压缩编号为 9。本机 LibRaw 0.22.3 解包这份原片返回“不支持的格式”，不能做原片比较。转换后的 1200 万个 DNG 采样可全部核对。
 - **#3497**。ARRI ALEXA Mini 的 ARI 原片在 LibRaw 打开阶段就报格式不支持。转成 BGGR 的 DNG 后，三方读出的 7,539,648 个值全相同。
 - **#4051**。Hasselblad Lunar 的 ARW 与 #1582 用同一套曲线拐点。用同样的方法逐行重放抖动，24,337,152 个值全部匹配。跳过抖动则可重现相对原片的 17,640,577 处差异，最大差为 2。
 - **#4190**。Fujifilm X-S10 的 6 × 6 X-Trans 采用[绿色拟合和色差插值](verification.md)，与 SDK 显影存在可测差异，块误差 p95 为 1.4063。原片和 DNG 的 26,697,888 个采样完全相同。
