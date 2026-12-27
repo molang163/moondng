@@ -30,11 +30,18 @@ def display_samples(element):
         canvas.height = source.naturalHeight || source.height;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(source, 0, 0);
+        // WebKit can leave the first draw transparent just after img.decode().
+        // The exported RGB PNG is opaque. Redraw only an unpainted image.
+        if (source.decode && ctx.getImageData(0, 0, 1, 1).data[3] === 0) {
+            await new Promise(requestAnimationFrame);
+            ctx.drawImage(source, 0, 0);
+        }
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         const samples = [];
         for (let y = canvas.height <= 40 ? 0 : 40; y < canvas.height; y += canvas.height <= 40 ? 1 : 96) {
             for (let x = canvas.width <= 40 ? 0 : 40; x < canvas.width; x += canvas.width <= 40 ? 1 : 96) {
                 const i = (y * canvas.width + x) * 4;
+                if (source.decode && pixels[i + 3] !== 255) throw new Error("PNG sample is not opaque");
                 samples.push(pixels[i], pixels[i + 1], pixels[i + 2]);
             }
         }
