@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: Apache-2.0
+
+///|
+// The few browser functions the interface needs. Everything else in this
+// package is plain MoonBit.
+
+///|
+/// Any JavaScript object: an element, an event, a file or a buffer.
+#external
+priv type Js
+
+///|
+extern "js" fn by_id(id : String) -> Js =
+  #|(id) => document.getElementById(id)
+
+///|
+extern "js" fn page() -> Js =
+  #|() => document.documentElement
+
+///|
+extern "js" fn window() -> Js =
+  #|() => window
+
+///|
+extern "js" fn create(tag : String, css : String) -> Js =
+  #|(tag, css) => { const e = document.createElement(tag); if (css) e.className = css; return e }
+
+///|
+extern "js" fn create_svg(tag : String) -> Js =
+  #|(tag) => document.createElementNS("http://www.w3.org/2000/svg", tag)
+
+///|
+extern "js" fn Js::add(self : Js, child : Js) -> Unit =
+  #|(e, child) => { e.append(child) }
+
+///|
+extern "js" fn Js::clear(self : Js) -> Unit =
+  #|(e) => { e.replaceChildren() }
+
+///|
+extern "js" fn Js::say(self : Js, text : String) -> Unit =
+  #|(e, text) => { if (e.textContent !== text) e.textContent = text }
+
+///|
+/// Writing an attribute costs a look at the styles, even if nothing changes.
+extern "js" fn Js::attr(self : Js, name : String, value : String) -> Unit =
+  #|(e, name, value) => { if (e.getAttribute(name) !== value) e.setAttribute(name, value) }
+
+///|
+extern "js" fn Js::mark(self : Js, name : String, on : Bool) -> Unit =
+  #|(e, name, on) => { e.classList.toggle(name, on) }
+
+///|
+extern "js" fn Js::show(self : Js, on : Bool) -> Unit =
+  #|(e, on) => { e.toggleAttribute("hidden", !on) }
+
+///|
+extern "js" fn Js::style(self : Js, name : String, value : String) -> Unit =
+  #|(e, name, value) => { e.style.setProperty(name, value) }
+
+///|
+extern "js" fn Js::on(self : Js, event : String, act : (Js) -> Unit) -> Unit =
+  #|(e, event, act) => { e.addEventListener(event, act, { passive: false }) }
+
+///|
+extern "js" fn Js::get(self : Js, key : String) -> Js =
+  #|(e, key) => e[key]
+
+///|
+extern "js" fn Js::at(self : Js, index : Int32) -> Js =
+  #|(e, i) => e[i]
+
+///|
+extern "js" fn Js::num(self : Js, key : String) -> Double =
+  #|(e, key) => { const v = Number(e[key]); return Number.isFinite(v) ? v : 0 }
+
+///|
+extern "js" fn Js::str(self : Js, key : String) -> String =
+  #|(e, key) => { const v = e[key]; return v === null || v === undefined ? "" : String(v) }
+
+///|
+extern "js" fn Js::flag(self : Js, key : String) -> Bool =
+  #|(e, key) => Boolean(e[key])
+
+///|
+extern "js" fn Js::set_str(self : Js, key : String, value : String) -> Unit =
+  #|(e, key, value) => { if (e[key] !== value) e[key] = value }
+
+///|
+extern "js" fn Js::set_flag(self : Js, key : String, value : Bool) -> Unit =
+  #|(e, key, value) => { e[key] = value }
+
+///|
+/// Call a method without arguments.
+extern "js" fn Js::call(self : Js, name : String) -> Unit =
+  #|(e, name) => { e[name]() }
+
+///|
+/// Open a dialog without choosing one of its controls. Safari would frame
+/// the first one as if somebody had come there with a keyboard.
+extern "js" fn Js::open_dialog(self : Js) -> Unit =
+  #|(dialog) => { dialog.tabIndex = -1; dialog.showModal(); dialog.focus() }
+
+///|
+extern "js" fn Js::matches(self : Js, selector : String) -> Bool =
+  #|(e, s) => Boolean(e?.closest?.(s))
+
+///|
+/// Left, top, width and height on the screen.
+extern "js" fn Js::box_left(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().left
+
+///|
+extern "js" fn Js::box_top(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().top
+
+///|
+extern "js" fn Js::box_width(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().width
+
+///|
+extern "js" fn Js::box_height(self : Js) -> Double =
+  #|(e) => e.getBoundingClientRect().height
+
+///|
+/// Bring an element of a scrolling row to its middle.
+extern "js" fn Js::reveal(self : Js) -> Unit =
+  #|(e) => { e.scrollIntoView({ block: "nearest", inline: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }) }
+
+///|
+/// Keep receiving a pointer that leaves the element.
+extern "js" fn Js::capture(self : Js, event : Js) -> Unit =
+  #|(e, event) => { try { e.setPointerCapture(event.pointerId) } catch {} }
+
+///|
+extern "js" fn after(ms : Double, act : () -> Unit) -> Int32 =
+  #|(ms, act) => setTimeout(act, ms)
+
+///|
+extern "js" fn cancel(timer : Int32) -> Unit =
+  #|(timer) => { clearTimeout(timer) }
+
+///|
+extern "js" fn now() -> Double =
+  #|() => performance.now()
+
+///|
+extern "js" fn stored(key : String) -> String =
+  #|(key) => { try { return localStorage.getItem(key) ?? "" } catch { return "" } }
+
+///|
+extern "js" fn store(key : String, value : String) -> Unit =
+  #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
+
+///|
+extern "js" fn prefers_chinese() -> Bool =
+  #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
+
+///|
+extern "js" fn on_resize(element : Js, act : () -> Unit) -> Unit =
+  #|(e, act) => { new ResizeObserver(() => act()).observe(e) }
+
+///|
+/// Tell when an element scrolls or folds into view, and out of it.
+extern "js" fn on_sight(element : Js, act : (Bool) -> Unit) -> Unit =
+  #|(e, act) => { new IntersectionObserver(all => act(all.at(-1).isIntersecting)).observe(e) }
+
+///|
+extern "js" fn pixel_ratio() -> Double =
+  #|() => window.devicePixelRatio || 1
+
+///|
+/// Processors to use for rendering. Phones get fewer to save memory.
+extern "js" fn processors() -> Int32 =
+  #|() => { const n = navigator.hardwareConcurrency || 4; return matchMedia("(pointer: coarse)").matches ? Math.min(3, n) : Math.max(2, Math.min(8, n - 2)) }
+
+///|
+extern "js" fn touch_screen() -> Bool =
+  #|() => matchMedia("(pointer: coarse)").matches
+
+///|
+extern "js" fn stop(event : Js) -> Unit =
+  #|(event) => { event.preventDefault(); event.stopPropagation() }
+
+///|
+extern "js" fn to_fixed(value : Double, digits : Int32) -> String =
+  #|(value, digits) => value.toFixed(digits)
+
+// Files
+
+///|
+/// Every file of a drop or a file dialog.
+extern "js" fn files_of(event : Js) -> Js =
+  #|(event) => Array.from(event.dataTransfer?.files ?? event.target?.files ?? [])
+
+///|
+/// A photograph packed into the page, or fetched next to it.
+extern "js" fn sample_file(
+  id : String,
+  name : String,
+  act : (Js) -> Unit,
+  fail : () -> Unit,
+) -> Js =
+  #|(id, name, act, fail) => {
+  #|  const packed = document.getElementById("sample-" + id);
+  #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
+  #|  const controller = new AbortController(), {signal} = controller;
+  #|  // A cloned service worker response keeps downloading after abort().
+  #|  // Cache only the completed example, independent of app updates.
+  #|  async function load() {
+  #|    let cache;
+  #|    if (!packed && "caches" in window) {
+  #|      try {
+  #|        cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
+  #|        const saved = await cache.match(url);
+  #|        if (saved) return saved.blob();
+  #|      } catch {} // Private browsing may disable storage.
+  #|    }
+  #|    const response = await fetch(url, {signal});
+  #|    if (!response.ok) throw Error(response.statusText);
+  #|    const blob = await response.blob();
+  #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
+  #|    return blob;
+  #|  }
+  #|  load().then(
+  #|    blob => { if (!signal.aborted) act(new File([blob], name, { lastModified: 0 })); },
+  #|    () => { if (!signal.aborted) fail(); });
+  #|  return controller;
+  #|}
+
+///|
+extern "js" fn download_file(
+  parts : FixedArray[Js],
+  name : String,
+  kind : String,
+) -> Js =
+  #|(parts, name, kind) => {
+  #|  const file = new File(parts, name, {type: kind});
+  #|  const a = document.createElement("a");
+  #|  a.href = URL.createObjectURL(file);
+  #|  a.download = name;
+  #|  a.click();
+  #|  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  #|  return file;
+  #|}
+
+///|
+fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
+  ignore(download_file(parts, name, kind))
+}
+
+///|
+extern "js" fn can_share(file : Js) -> Bool =
+  #|file => typeof navigator.share === "function" && navigator.canShare?.({files: [file]}) === true
+
+///|
+extern "js" fn share_file(file : Js, failed : () -> Unit) -> Unit =
+  #|(file, failed) => {
+  #|  navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") failed() });
+  #|}
+
+///|
+extern "js" fn Js::set_png(self : Js, bytes : Js) -> Unit =
+  #|(img, bytes) => {
+  #|  if (img.src) URL.revokeObjectURL(img.src);
+  #|  if (bytes) img.src = URL.createObjectURL(new Blob([bytes], {type: "image/png"}));
+  #|  else img.removeAttribute("src");
+  #|}
+
+///|
+extern "js" fn canvas(width : Int32, height : Int32) -> Js =
+  #|(w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c }
+
+///|
+extern "js" fn Js::resize(self : Js, width : Int32, height : Int32) -> Unit =
+  #|(c, w, h) => { if (c.width !== w) c.width = w; if (c.height !== h) c.height = h }
+
+///|
+/// Show RGBA pixels with `width` columns at a position of the canvas.
+extern "js" fn Js::put(
+  self : Js,
+  buffer : Js,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+) -> Unit =
+  #|(canvas, buffer, x, y, width) => {
+  #|  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), width), x, y);
+  #|  buffer.transfer?.(0);
+  #|}
+
+///|
+/// Show RGBA pixels as the background of an element. Unlike a canvas this
+/// adds no layer for the browser to blend whenever the photograph changes.
+extern "js" fn Js::backdrop(
+  self : Js,
+  buffer : Js,
+  width : Int32,
+  height : Int32,
+) -> Unit =
+  #|(e, buffer, w, h) => {
+  #|  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  #|  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), w), 0, 0);
+  #|  e.style.backgroundImage = `url(${c.toDataURL()})`;
+  #|}
+
+///|
+/// Turn a JPEG stream, or RGBA pixels if the size is given, into a picture
+/// that can be painted.
+extern "js" fn decode_picture(
+  buffer : Js,
+  width : Int32,
+  height : Int32,
+  act : (Js) -> Unit,
+) -> Unit =
+  #|(buffer, w, h, act) => {
+  #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
+  #|  createImageBitmap(source, { imageOrientation: "none" }).then(act, () => {});
+  #|}
+
+///|
+/// Fill the canvas with a picture stored in one of the eight TIFF
+/// orientations. The canvas gets the shape of the picture and the height.
+extern "js" fn Js::paint_turned(
+  self : Js,
+  source : Js,
+  orientation : Int32,
+  height : Int32,
+) -> Unit =
+  #|(c, s, o, height) => {
+  #|  const w = s.width, h = s.height, side = o > 4, W = side ? h : w, H = side ? w : h;
+  #|  const k = Math.min(1, height / H), g = c.getContext("2d");
+  #|  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  #|  g.imageSmoothingQuality = "high"; g.scale(c.width / W, c.height / H);
+  #|  const m = [, , [-1, 0, 0, 1, w, 0], [-1, 0, 0, -1, w, h], [1, 0, 0, -1, 0, h], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, h, 0], [0, -1, -1, 0, h, w], [0, -1, 1, 0, 0, w]][o];
+  #|  if (m) g.transform(...m);
+  #|  g.drawImage(s, 0, 0);
+  #|  g.setTransform(1, 0, 0, 1, 0, 0);
+  #|}
+
+///|
+extern "js" fn Js::wipe(self : Js) -> Unit =
+  #|(c) => { c.getContext("2d").clearRect(0, 0, c.width, c.height) }
+
+///|
+extern "js" fn Js::paint(
+  self : Js,
+  source : Js,
+  x : Double,
+  y : Double,
+  width : Double,
+  height : Double,
+  smooth : Bool,
+) -> Unit =
+  #|(c, source, x, y, w, h, smooth) => {
+  #|  const g = c.getContext("2d");
+  #|  g.imageSmoothingEnabled = smooth;
+  #|  g.imageSmoothingQuality = "high";
+  #|  g.drawImage(source, x, y, w, h);
+  #|}
+
+///|
+/// Fill the canvas with a few pixels of another one, as sharp squares.
+extern "js" fn Js::enlarge(
+  self : Js,
+  source : Js,
+  x : Int32,
+  y : Int32,
+  columns : Int32,
+  rows : Int32,
+) -> Unit =
+  #|(c, source, x, y, columns, rows) => {
+  #|  const g = c.getContext("2d");
+  #|  g.imageSmoothingEnabled = false;
+  #|  g.drawImage(source, x, y, columns, rows, 0, 0, c.width, c.height);
+  #|}
+
+///|
+/// Draw one or more closed or open lines given as an SVG path.
+extern "js" fn Js::path(
+  self : Js,
+  path : String,
+  fill : String,
+  stroke : String,
+  width : Double,
+) -> Unit =
+  #|(c, path, fill, stroke, width) => {
+  #|  const g = c.getContext("2d"), p = new Path2D(path);
+  #|  if (fill) { g.fillStyle = fill; g.fill(p, "evenodd") }
+  #|  if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(p) }
+  #|}
+
+///|
+/// Pixels of a picture that fills a small box, as RGBA from 0 to 255.
+extern "js" fn shrink(
+  picture : Js,
+  width : Int32,
+  height : Int32,
+) -> FixedArray[Int32] =
+  #|(p, w, h) => {
+  #|  const c = document.createElement("canvas"), g = (c.width = w, c.height = h, c.getContext("2d"));
+  #|  const k = Math.max(w / p.naturalWidth, h / p.naturalHeight), W = p.naturalWidth * k, H = p.naturalHeight * k;
+  #|  g.imageSmoothingQuality = "high";
+  #|  g.drawImage(p, (w - W) / 2, (h - H) / 2, W, H);
+  #|  return Array.from(g.getImageData(0, 0, w, h).data);
+  #|}
+
+///|
+extern "js" fn bytes_of(values : FixedArray[Int32]) -> Js =
+  #|(values) => Uint8ClampedArray.from(values).buffer
+
+///|
+extern "js" fn when_loaded(picture : Js, act : () -> Unit) -> Unit =
+  #|(picture, act) => { picture.decode().then(act, () => {}) }
+
+///|
+extern "js" fn next_frame(act : () -> Unit) -> Unit =
+  #|(act) => { requestAnimationFrame(() => act()) }
+
+///|
+/// The person asked for less movement on the screen.
+extern "js" fn calm() -> Bool =
+  #|() => matchMedia("(prefers-reduced-motion: reduce)").matches
+
+///|
+extern "js" fn Js::blend(self : Js, mode : String) -> Unit =
+  #|(c, mode) => { c.getContext("2d").globalCompositeOperation = mode }
+
+///|
+extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
+  #|(sum, buffer) => { const v = new Int32Array(buffer); for (let i = 0; i < v.length; i++) sum[i] += v[i] }
+
+// Workers
+
+///|
+/// Compile the engine once and start a worker with it.
+extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit =
+  #|(act, fail) => {
+  #|  const packed = document.getElementById("engine-wasm");
+  #|  const bytes = packed ? fetch("data:application/wasm;base64," + packed.textContent.trim()) : fetch("engine.wasm");
+  #|  bytes.then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)).then(act, e => fail(String(e?.message ?? e)));
+  #|}
+
+///|
+/// Requests belong to their worker. A script error must complete all its
+/// callbacks too, otherwise an open or export can wait forever.
+extern "js" fn spawn() -> Js =
+  #|() => {
+  #|  const packed = document.getElementById("worker-js");
+  #|  const url = packed ? URL.createObjectURL(new Blob([packed.textContent], { type: "text/javascript" })) : "worker.js";
+  #|  let worker;
+  #|  try { worker = new Worker(url) }
+  #|  catch (e) { return {failure: String(e.message || e), terminate() {}} }
+  #|  finally { if (packed) URL.revokeObjectURL(url) }
+  #|  const pending = worker.pending = new Map();
+  #|  worker.onmessage = async ({data}) => {
+  #|    const request = pending.get(data.id);
+  #|    if (!request) return;
+  #|    if (data.kind === "read" && request.file) {
+  #|      try {
+  #|        const bytes = await request.file.slice(data.start, data.end).arrayBuffer();
+  #|        worker.postMessage({kind: "bytes", bytes}, [bytes]);
+  #|      } catch (e) { worker.postMessage({kind: "bytes", error: String(e.message || e)}) }
+  #|      return;
+  #|    }
+  #|    pending.delete(data.id);
+  #|    request.act(data);
+  #|  };
+  #|  worker.onerror = worker.onmessageerror = e => {
+  #|    e.preventDefault();
+  #|    worker.terminate();
+  #|    worker.failure = e.message || "Worker stopped. Reload the page to try again.";
+  #|    for (const {act} of pending.values()) act({error: worker.failure});
+  #|    pending.clear();
+  #|  };
+  #|  return worker;
+  #|}
+
+///|
+/// Send named numbers and texts as JSON fields next to an object.
+extern "js" fn post(
+  worker : Js,
+  kind : String,
+  id : Int32,
+  fields : String,
+  key : String,
+  value : Js,
+  give : Bool,
+  act : (Js) -> Unit,
+) -> Unit =
+  #|(worker, kind, id, fields, key, value, give, act) => {
+  #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
+  #|  const m = { kind, id, ...JSON.parse(fields) };
+  #|  if (key) m[key] = value;
+  #|  // A WebKit blob worker on file: cannot read a cloned File. Let the
+  #|  // page transfer only the requested range, keeping the same memory cap.
+  #|  const file = location.protocol === "file:" && navigator.vendor.startsWith("Apple") && m.file;
+  #|  if (file) m.file = {size: file.size, proxy: id};
+  #|  try {
+  #|    worker.postMessage(m, give ? [value] : []);
+  #|    worker.pending.set(id, {act, file});
+  #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
+  #|}
+
+///|
+extern "js" fn Js::end(self : Js) -> Unit =
+  #|(worker) => { worker.terminate() }
+
+///|
+extern "js" fn nothing() -> Js =
+  #|() => null

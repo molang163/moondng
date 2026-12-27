@@ -112,14 +112,16 @@ timing, creates one decoder per block with no parallel runner, and keeps the
 resulting uint16 blocks in order. Its timing includes neither TIFF parsing nor
 assembly, and its sample count includes any tile padding.
 
-To reproduce the Wasm-GC column in the [timing results](../../docs/benchmarks.md#jpeg-xl-in-memory), use the same CPU and the Web adapter in this revision.
+To reproduce the Wasm-GC column in the [timing results](../../docs/benchmarks.md#jpeg-xl-in-memory), use the same CPU and the studio adapter in this revision.
+For a baseline through 0.4.0, build `web` in the old checkout and pass
+`--baseline /path/to/old/_build` to the current timing script.
 Use the same benchmark programs for both builds. The original revision
 predates `tools/benchmark_jxl`, so copy that directory into the baseline
 checkout before building the native benchmark.
 
 ```sh
 moon build --target native --release cmd/moondng
-moon build --target wasm-gc --release web
+moon build --target wasm-gc --release studio/inspect
 for id in apple15 sam24-16; do
     taskset -c 6 node --max-old-space-size=4096 tools/benchmark_decode.mjs \
         "$cache/$id.dng" --runs 3

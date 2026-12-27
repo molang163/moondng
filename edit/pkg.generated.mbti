@@ -60,6 +60,7 @@ pub(all) struct Edits {
   temperature : Double?
   tint : Double
   exposure : Double
+  brightness : Double
   contrast : Double
   highlights : Double
   shadows : Double
@@ -203,6 +204,7 @@ pub struct Renderer {
 }
 pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
 pub fn Renderer::render(Self, Edits) -> Raster
+pub fn Renderer::render_once(Self, Edits) -> Raster
 pub fn Renderer::show_mask(Self, Edits, Int32) -> Unit
 pub fn Renderer::suggest(Self, Edits) -> Edits
 pub fn Renderer::update(Self, Photo, Analysis) -> Unit

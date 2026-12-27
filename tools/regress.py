@@ -278,7 +278,7 @@ def main():
     if full and not sdk:
         parser.error("supply --sdk /path/to/dng_validate or set DNG_VALIDATE")
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-    run("moon", "build", "--release", "--target", "all", "-j", str(args.jobs), "cmd/moondng", "web")
+    run("moon", "build", "--release", "--target", "all", "-j", str(args.jobs), "cmd/moondng", "studio/inspect")
     failures = []
     samples = rejected = 0
     medians = []
