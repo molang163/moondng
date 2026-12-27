@@ -55,6 +55,14 @@ fn check_setting(
 /// only third-party metadata is present. Camera Raw sliders alone cannot
 /// reproduce the darkroom's tone mapping, brushes or mask references.
 pub fn read_edits(source : Bytes) -> @edit.Edits? raise @dng.DngError {
+  saved_edits(source, None)
+}
+
+///|
+fn saved_edits(
+  source : Bytes,
+  expected : @edit.Edits?,
+) -> @edit.Edits? raise @dng.DngError {
   if !@dng.list_tags(source).any(t => t.directory == "ifd0" && t.tag == 700) {
     return None
   }
@@ -62,7 +70,7 @@ pub fn read_edits(source : Bytes) -> @edit.Edits? raise @dng.DngError {
   if packet[:].find(@utf8.encode(recipe_ns)) is None {
     return None
   }
-  let (_, encoded) = xmp_settings(packet[:], None)
+  let (_, encoded) = xmp_settings(packet[:], None, expected?)
   guard encoded is Some(text) else { return None }
   let data = @base64.decode(text, ignore_whitespace=true) catch {
     _ => raise @dng.Invalid("invalid moondng XMP recipe")

@@ -29,7 +29,7 @@ node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
 - `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
 - `moondng:Edits` 是暗房配方的 UTF-8 JSON，经 Base64 编码。`edits` 命令只读这份配方，缺失时输出 `null`。笔刷、局部蒙版和色调映射在不同软件里没有一一对应的表现。内嵌预览和默认显影沿用原片，编辑参数不会烘焙进感光值。
 
-在仓库样片、带原有 XMP 的 #2649 和红米 #3974 上，Adobe XMP Toolkit 都读到了示例的 15 个 Camera Raw 属性。Adobe `dng_validate` 重写仓库样片后，仍能取出这两份设置。未用 Lightroom 或 Camera Raw 桌面界面做视觉对照。
+指定配方后，命令行和 `@write.verify` 会分别核对暗房配方与写入的全局 Camera Raw 属性。在仓库样片、带原有 XMP 的 #2649 和红米 #3974 上，Adobe XMP Toolkit 读回的 47 个 Camera Raw 属性都符合示例，包括八个色带的默认值。另在前两张里把红色色相改成 +23、橙色饱和度改成 −21、橙色明亮度改成 +31，三项都能单独读回。Adobe `dng_validate` 重写仓库样片后，仍能取出这两份设置。未用 Lightroom 或 Camera Raw 桌面界面做视觉对照。
 
 ## 从零写一张
 
@@ -91,6 +91,8 @@ JPEG XL 的标签 51111 先对每个压缩块的有效字节求 MD5，再按目�
 在三通道的 #1031 上，逐块选择色差编码把主图从 19,677,266 字节减到 16,995,278 字节，省了 13.63%。同一张照片的另一份压缩原片 #1032 得到相同的主图摘要。#6734 从 21,264,212 字节减到 20,504,954 字节，超出 4095 的 7,489 个值也全部保留。这两种照片上，`cjxl` 和 Adobe 都能压得更小。
 
 用 Ryzen 7 6800H 单核 Native release 对 #1031 转存，含示例配方和读回核对。直接写 RGB（`a3277c1`）与逐块选择交替跑七轮，耗时中位数分别为 1.859 和 2.275 秒，峰值内存中位数为 107,648 和 107,788 KiB。
+
+另一次在 #3974 上用同一版本（`f443946`）交替跑七轮，无损 JPEG 用 0.948 秒、峰值 35,400 KiB，JPEG XL 用 1.000 秒、峰值 37,964 KiB。其他任务的负载随时间变化，速度只在同一批里比较。
 
 [对照脚本](../tools/verify_jxl_write.py) 用 imagecodecs 调用 libjxl 逐块读回，用 Python 复算摘要，并对照 moondng 的原值和默认成片、Adobe 的第一阶段原值与诊断、原始标签和附图。`--sizes` 额外运行 `cjxl` 和 `dng_validate -losslessJXL`，只适用于整数输入。可加 `--example-edits` 指向下文的 Adobe XMP 读取器，或加 `--libraw-jxl` 指向用 `MOONDNG_USE_DNGSDK` 编译的 [libraw_compare](../tools/libraw_compare.cpp) 做整数对照。后者与 Adobe 共用 JPEG XL 解码路径。
 

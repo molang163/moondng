@@ -77,6 +77,45 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
   }
   let (again, _) = xmp_settings(@utf8.encode(next), Some(e))
   assert_eq(again, next)
+  ignore(xmp_settings(@utf8.encode(next), None, expected=e))
+  let element = next
+    .replace(old=" c:Exposure2012=\"0.75\"", new="")
+    .replace(
+      old="</r:Description>",
+      new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
+    )
+  ignore(xmp_settings(@utf8.encode(element), None, expected=e))
+}
+
+///|
+test "readback rejects a missing or changed Camera Raw value with an intact recipe" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let source = encode(
+    small(143, i => i),
+    width=13,
+    height=11,
+    bits=12,
+    camera=test_camera(Bayer(GBRG)),
+  )
+  let output = convert(source, edits~)
+  guard output[:].find(b"crs:Exposure2012=\"0.75\"") is Some(start) else {
+    fail("missing exposure")
+  }
+  // Rename the property, then change only its value. The private JSON
+  // recipe still says +0.75 in both files.
+  for i in [start + 4, start + 20] {
+    let damaged = output.to_array()
+    damaged[i] = damaged[i] ^ 1
+    let changed = Bytes::from_array(damaged)
+    assert_eq(read_edits(changed), Some(edits))
+    let full = Ok(verify(source, changed, edits~)) catch { e => Err(e) }
+    guard full is Err(@dng.Invalid(message)) else {
+      fail("verified damaged Camera Raw settings")
+    }
+    assert_true(message.contains("Camera Raw"))
+    let bands = Ok(verify_prefix(source, changed, edits~)) catch { e => Err(e) }
+    assert_true(bands is Err(@dng.Invalid(_)))
+  }
 }
 
 ///|

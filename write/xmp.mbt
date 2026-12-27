@@ -165,7 +165,7 @@ priv struct XmlElement {
   start : Int32
   content : Int32
   remove : Bool
-  recipe : Bool
+  property : Bool
 }
 
 ///|
@@ -175,6 +175,7 @@ priv struct XmlElement {
 fn xmp_settings(
   packet : BytesView,
   edits : @edit.Edits?,
+  expected? : @edit.Edits,
 ) -> (String, String?) raise @dng.DngError {
   let text = if packet.is_empty() {
     blank_xmp
@@ -193,6 +194,27 @@ fn xmp_settings(
     Some(e) => camera_raw(e)
     None => Map([])
   }
+  let required = match expected {
+    Some(e) => camera_raw(e)
+    None => Map([])
+  }
+  // The private recipe and the Camera Raw fields can be changed separately.
+  // Check the public values at their actual RDF paths during readback.
+  fn read_property(
+    uri : String,
+    key : String,
+    value : StringView,
+  ) -> Unit raise @dng.DngError {
+    if uri == recipe_ns && key == "Edits" {
+      found = Some(value.to_owned())
+    }
+    if uri == camera_ns && required.get(key) is Some(want) {
+      guard value == want[:] else {
+        raise @dng.Invalid("mismatched Camera Raw setting: \{key}")
+      }
+      required.remove(key)
+    }
+  }
   fn managed(uri : String, key : String) -> Bool {
     (uri == recipe_ns && key == "Edits") ||
     (
@@ -205,9 +227,10 @@ fn xmp_settings(
     out.write_string(value)
     cursor = end
   }
-  fn finish(el : XmlElement, end : Int32) -> Unit {
-    if el.recipe {
-      found = Some(text[el.content:end].trim().to_owned())
+  fn finish(el : XmlElement, end : Int32) -> Unit raise @dng.DngError {
+    if el.property {
+      let (uri, key) = qualified(el.name, el.ns)
+      read_property(uri, key, text[el.content:end].trim())
     }
     if el.remove {
       replace(el.start, reader.pos, "")
@@ -274,14 +297,12 @@ fn xmp_settings(
       start,
       content,
       remove: edits is Some(_) && property && managed(uri, key),
-      recipe: property && uri == recipe_ns && key == "Edits",
+      property,
     }
     if description {
       for attr in tag.attrs {
         let (uri, key) = qualified(attr.name, ns, attribute=true)
-        if uri == recipe_ns && key == "Edits" {
-          found = Some(attr.value)
-        }
+        read_property(uri, key, attr.value[:])
         if edits is Some(_) && managed(uri, key) {
           replace(attr.start, attr.end, "")
         }
@@ -300,6 +321,9 @@ fn xmp_settings(
   }
   guard stack.is_empty() && (inserted || edits is None) else {
     raise @dng.Invalid("incomplete XMP packet or missing RDF description")
+  }
+  if !required.is_empty() {
+    raise @dng.Invalid("missing Camera Raw settings")
   }
   out.write_stringview(text[cursor:])
   (out.to_string(), found)

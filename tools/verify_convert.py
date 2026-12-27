@@ -91,22 +91,24 @@ def example_settings(args, source, output, folder):
     required = dict(HasSettings="True", ProcessVersion="11.0", WhiteBalance="Custom",
                     Temperature="5100", Tint="-6", Exposure2012="0.75", Contrast2012="13",
                     Highlights2012="-33", Shadows2012="18", Whites2012="7", Blacks2012="-4",
-                    Clarity2012="12", Dehaze="4", Vibrance="14", Saturation="-5")
+                    Clarity2012="12", Dehaze="4", Vibrance="14", Saturation="-5",
+                    ConvertToGrayscale="False", Sharpness="0", SharpenRadius="1",
+                    SharpenEdgeMasking="0", LuminanceSmoothing="0", ColorNoiseReduction="0",
+                    PostCropVignetteAmount="0", GrainAmount="0")
+    required.update({kind + "Adjustment" + color: "0"
+                     for kind in ("Hue", "Saturation", "Luminance")
+                     for color in ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")})
     for key, value in required.items():
         if settings.get(key) != value:
             raise ValueError(f"changed or missing Camera Raw property {key}")
+    if "AutoTone" in settings:
+        raise ValueError("unexpected Camera Raw AutoTone override")
 
     def unedited(packet):
         root = ET.fromstring(packet)
         # Ignore only global settings we write. Nested Looks, camera profiles,
         # snapshots, other namespaces and free-form text are part of the test.
-        managed = set(required) | {
-            "ConvertToGrayscale", "Sharpness", "SharpenRadius", "SharpenEdgeMasking",
-            "LuminanceSmoothing", "ColorNoiseReduction", "PostCropVignetteAmount",
-            "GrainAmount", "AutoTone",
-        } | {kind + "Adjustment" + color for kind in ("Hue", "Saturation", "Luminance")
-             for color in ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")}
-        omit = {CRS + k for k in managed} | {RECIPE}
+        omit = {CRS + k for k in required} | {CRS + "AutoTone", RECIPE}
         for desc in root.iter(RDF + "RDF"):
             for obj in desc.findall(RDF + "Description"):
                 for key in omit:

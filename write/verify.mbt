@@ -44,7 +44,7 @@ fn open_verifier(
   edits : @edit.Edits?,
   file_size? : Int32,
 ) -> Verifier raise @dng.DngError {
-  if edits is Some(expected) && read_edits(result) != Some(expected) {
+  if edits is Some(_) && saved_edits(result, edits) != edits {
     raise @dng.Invalid("missing or mismatched darkroom recipe")
   }
   let before = @dng.read_rows(source)
@@ -148,7 +148,7 @@ pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
 ///|
 /// Decode both rasters in bands and compare every stored value, including
 /// masked margins and the sign of zero. Also recompute NewRawImageDigest.
-/// If a recipe was supplied, check that it can be recovered unchanged.
+/// If edits were supplied, check the recipe and the Camera Raw settings.
 pub fn verify(
   source : Bytes,
   result : Bytes,
