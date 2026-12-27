@@ -371,3 +371,20 @@ test "an embedded tone curve is the display default and respects explicit opt-ou
     )
   }
 }
+
+///|
+test "repeated and interleaved development preserves raw samples and pixels" {
+  let sensor = decode(container_fixture())
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  for i in 0..<raw.samples.length() {
+    raw.samples[i] = (1000 + i * 1737).to_uint16()
+  }
+  let samples = raw.to_le_bytes()
+  let original = raw.develop().pixels
+  assert_eq(raw.develop().pixels, original)
+  let edited = raw.develop(exposure=-1.0, algorithm=AHD).pixels
+  assert_true(edited != original)
+  assert_eq(raw.develop().pixels, original)
+  assert_eq(raw.develop(exposure=-1.0, algorithm=AHD).pixels, edited)
+  assert_eq(raw.to_le_bytes(), samples)
+}
