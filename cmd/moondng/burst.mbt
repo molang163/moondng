@@ -5,8 +5,9 @@
 async fn burst(output : String, args : ArrayView[String]) -> Unit {
   let suffix = output.to_lower()
   let png = suffix.has_suffix(".png")
-  guard png || suffix.has_suffix(".raw") else {
-    raise Usage("burst output must end in .png or .raw")
+  let dng = suffix.has_suffix(".dng")
+  guard png || dng || suffix.has_suffix(".raw") else {
+    raise Usage("burst output must end in .dng, .png or .raw")
   }
   let mut reference = None
   let mut exposure = 0.0
@@ -58,6 +59,11 @@ async fn burst(output : String, args : ArrayView[String]) -> Unit {
     output,
     if png {
       raw.develop(exposure~).png()
+    } else if dng {
+      let source = read_input(paths[plan.reference], bytes => bytes, (_, _) => {
+        raise Usage("burst DNG output requires a reference file up to 512 MiB")
+      })
+      plan.dng(source, raw.samples)
     } else {
       raw.to_le_bytes()
     },

@@ -36,6 +36,7 @@ pub struct Plan {
   height : Int32
   // private fields
 }
+pub fn Plan::dng(Self, Bytes, FixedArray[UInt16]) -> Bytes raise @moondng.DngError
 pub fn Plan::finish(Self, FixedArray[UInt16]) -> @moondng.RawImage raise @moondng.DngError
 pub fn Plan::rows(Self, y~ : Int32, height~ : Int32) -> FixedArray[UInt16] raise @moondng.DngError
 

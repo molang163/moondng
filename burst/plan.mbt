@@ -106,3 +106,31 @@ pub fn Plan::finish(
     noise_profile=noise,
   )
 }
+
+///|
+/// Write a complete raster in the metadata of the chosen reference.
+/// Pass the original bytes of images[plan.reference]. As for finish, a
+/// burst with no usable alternate is an identity, including original tags.
+pub fn Plan::dng(
+  self : Plan,
+  reference : Bytes,
+  data : @dng.Samples,
+) -> Bytes raise @dng.DngError {
+  let raw = self.finish(data)
+  if self.aligned == 1 {
+    return reference
+  }
+  let m = raw.meta
+  let noise = []
+  for model in m.hints.noise_profile {
+    noise.push(model.scale)
+    noise.push(model.offset)
+  }
+  @write.replace(
+    reference,
+    raw.data,
+    black=m.black,
+    white=m.white_levels,
+    noise_profile=noise,
+  )
+}
