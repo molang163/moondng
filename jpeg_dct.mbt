@@ -618,7 +618,7 @@ fn DctPart::block(
   if frame.cfa is Some(out) {
     self.plane.store_cfa(out, x, y, level, k == 1, coefficients, temp)
   } else {
-    self.plane.store(x, y, level, k == 1, coefficients, temp)
+    self.plane.store(x, y, level, k, coefficients, temp)
   }
 }
 
@@ -659,10 +659,11 @@ fn DctPlane::store(
   x : Int32,
   y : Int32,
   level : Int32,
-  dc_only : Bool,
+  zigzag_end : Int32,
   coefficients : FixedArray[Double],
   temp : FixedArray[Double],
 ) -> Unit {
+  let dc_only = zigzag_end == 1
   // Entropy and prediction include dummy units on the right and bottom.
   if x >= p.width || y >= p.height {
     return
@@ -698,8 +699,13 @@ fn DctPlane::store(
     return
   }
   coefficients[0] = level.to_double()
-  idct_pass(coefficients, temp, false)
-  idct_pass(temp, coefficients, true)
+  if zigzag_end <= 6 {
+    idct_low_pass(coefficients, temp, false)
+    idct_low_pass(temp, coefficients, true)
+  } else {
+    idct_pass(coefficients, temp, false)
+    idct_pass(temp, coefficients, true)
+  }
   for v in 0..<h {
     let at = (y + v) * p.width + x
     for u in 0..<w {
