@@ -102,6 +102,41 @@ fn bitstream_of(view : BytesView) -> @bitstream.Bitstream {
 }
 
 ///|
+/// Offset of the first non-preview frame. Call after the image header and ICC.
+/// Preview and main image share metadata but use different canvases, so their
+/// group counts (and therefore table-of-contents lengths) can differ.
+pub fn first_frame_offset(
+  bs : @bitstream.Bitstream,
+  image : @image.ImageHeader,
+  length : Int32,
+) -> Int32 raise @bitstream.JxlError {
+  bs.zero_pad_to_byte()
+  guard image.metadata.preview is Some(p) else {
+    return bs.num_read_bits() / 8
+  }
+  let header = FrameHeader::parse(bs, {
+    ..image,
+    size: { ..image.size, width: p.width, height: p.height, },
+  })
+  guard header.frame_type == RegularFrame &&
+    !header.have_crop &&
+    !header.flags.use_lf_frame() &&
+    header.blending_info.mode == Replace &&
+    header.ec_blending_info.all(i => i.mode == Replace) else {
+    raise ValidationFailed("invalid JPEG XL preview frame")
+  }
+  let toc = Toc::parse(bs, header)
+  let mut pos = bs.num_read_bits() / 8
+  for group in toc.groups {
+    guard group.size >= 0 && group.size <= length - pos else {
+      raise @bitstream.Eof
+    }
+    pos += group.size
+  }
+  pos
+}
+
+///|
 /// `FrameContext`: the image header and an optional allocation tracker.
 /// (The thread pool of upstream is dropped; everything runs sequentially.)
 pub fn Frame::parse(

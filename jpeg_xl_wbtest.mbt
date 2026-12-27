@@ -144,6 +144,44 @@ test "JPEG XL checks frame, channels and precision before sample allocation" {
 }
 
 ///|
+test "JPEG XL skips a separate preview before the first main frame" {
+  // A 4x4 lossless Modular preview with values 0..15. The two headers
+  // encode its width explicitly, then implicitly with a 1:1 ratio.
+  let preview = b"\x08\x00\x01\x00\x34\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\x38\xd8\x58\x00"
+  for
+    head in [
+      b"\xff\x0a\x20\x20\x21\x06\x30\xf0\x03\x14\xad\x04", b"\xff\x0a\x20\x20\x21\x86\xf0\x03\x14\xad\x04",
+    ] {
+    let frames = head + preview
+    let raw = decode(jxl_fixture(frames + jxl_mono[8:].to_owned()))
+    for i in 0..<30 {
+      assert_eq(raw.samples[i].to_int(), 17 + i * 251)
+    }
+    for n in head.length()..<=frames.length() {
+      assert_true(
+        container_error(jxl_fixture(frames[:n].to_owned())) is Invalid(_),
+      )
+    }
+  }
+}
+
+///|
+test "JPEG XL blocks stay in storage order regardless of codestream orientation" {
+  let main = jxl_mono[8:].to_owned()
+  // Mirror and rotate the codestream. TIFF independently requests rotation 6.
+  for
+    head in [
+      b"\xff\x0a\x20\x20\x03\x3f\x40\xd1\x4a", b"\xff\x0a\x20\x20\x0b\x3f\x40\xd1\x4a",
+    ] {
+    let raw = decode(jxl_fixture(head + main))
+    assert_eq(raw.meta.orientation, 6)
+    for i in 0..<30 {
+      assert_eq(raw.samples[i].to_int(), 17 + i * 251)
+    }
+  }
+}
+
+///|
 test "JPEG XL boxes, fragments, duplicates and incomplete streams" {
   let signature = b"\x00\x00\x00\x0c\x4a\x58\x4c\x20\x0d\x0a\x87\x0a\x00\x00\x00\x14\x66\x74\x79\x70\x6a\x78\x6c\x20\x00\x00\x00\x00\x6a\x78\x6c\x20"
   fn part(index : UInt32, data : BytesView) -> Bytes {
