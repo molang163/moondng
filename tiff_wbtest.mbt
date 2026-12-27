@@ -501,7 +501,7 @@ test "reject incomplete, conflicting, overlapping or unbounded tile layouts" {
       { 324: (4, [672, 640, 0x7fff_ffff, 656]) },
       { 325: (4, [12, 12, 12]) },
       { 325: (4, [12, 12, 12, 8]) },
-      { 325: (4, [13, 12, 12, 12]) },
+      { 325: (4, [17, 12, 12, 12]) }, // trailer overlaps the next tile
     ] {
     assert_true(container_error(tile_fixture(extra~)) is Invalid(_))
   }

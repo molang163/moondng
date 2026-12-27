@@ -270,11 +270,33 @@ fn RawImage::decode_all(
   self : RawImage,
   data : Bytes,
 ) -> RawImage raise DngError {
+  let padded = Ref(false)
   for i, offset in self.layout.offsets {
-    let block = self.read_block(i, data[offset:offset + self.layout.counts[i]])
+    let block = self.read_block(
+      i,
+      data[offset:offset + self.layout.counts[i]],
+      padded~,
+    )
     self.put_block(i, block)
   }
+  if padded.val {
+    self.layout.note_padding(self.meta.compatibility.issues)
+  }
   self
+}
+
+///|
+fn Storage::note_padding(
+  self : Storage,
+  issues : Array[CompatibilityIssue],
+) -> Unit {
+  let field = if self.tiled { "TileByteCounts" } else { "StripByteCounts" }
+  if !issues.any(note => note.field == field) {
+    issues.push({
+      field,
+      message: "ignored trailing bytes after complete image data",
+    })
+  }
 }
 
 ///|
@@ -352,6 +374,7 @@ fn RawImage::read_block(
   self : RawImage,
   i : Int32,
   bytes : BytesView,
+  padded? : Ref[Bool],
 ) -> DecodedBlock raise DngError {
   let meta = self.meta
   let layout = self.layout
@@ -385,7 +408,7 @@ fn RawImage::read_block(
       )
       block
     }
-    8 => decode_deflate(bytes, meta, w * planes, rows, planes)
+    8 => decode_deflate(bytes, meta, w * planes, rows, planes, padded?)
     52546 =>
       if meta.sample_format == 3 {
         F32(decode_jxl_float(bytes, w, rows, planes))

@@ -155,6 +155,23 @@ class CliTest(unittest.TestCase):
         self.cli("raw", self.source, "wide.raw")
         self.assertEqual((self.folder / "wide.raw").read_bytes(), codes)
 
+    def test_block_trailers_are_reported_after_complete_data_only(self):
+        for compression, bits, raw in [(1, 16, RAMP), (8, 32, pack("<12I", *range(12)))]:
+            block = raw if compression == 1 else zlib.compress(raw)
+            for length in (1, 2, 3, 16):
+                with self.subTest(compression=compression, length=length):
+                    data = fixture(camera=True, compression=compression, bits=bits, samples=block + bytes(length))
+                    self.source.write_bytes(data)
+                    report = json.loads(self.cli("check", self.source, status=1))
+                    self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+                    name = f"padded-{compression}-{length}.raw"
+                    self.cli("raw", self.source, name)
+                    self.assertEqual((self.folder / name).read_bytes(), raw)
+            self.source.write_bytes(fixture(camera=True, compression=compression, bits=bits, samples=block[:-1]))
+            self.assertEqual(self.cli("check", self.source, status=1), b"")
+            self.cli("raw", self.source, "short.raw", status=1)
+            self.assertFalse((self.folder / "short.raw").exists())
+
     def test_bad_float_and_deflate_leave_no_output(self):
         block = zlib.compress(bytes(48))
         for name, data, predictor in [

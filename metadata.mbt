@@ -441,11 +441,18 @@ fn Ifd::layout(
     if compression == 1 {
       let rows = layout.stored_rows(i, height)
       let extra = count - stride * rows
-      // Some cameras count trailing bytes in a single packed strip.
-      // Never infer an extra row or a longer per-row stride from them.
-      guard extra == 0 ||
-        (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
+      // Counts include any trailer. Only the stored dimensions determine
+      // the row stride. The overlap and bounds checks cover the full count.
+      guard extra >= 0 else {
         raise Invalid("invalid byte count for \{kind} \{i}")
+      }
+      // Preserve the established single packed strip convention.
+      let packed_trailer = !tiled &&
+        n == 1 &&
+        bits < 16 &&
+        extra < rows.min(stride)
+      if extra > 0 && !packed_trailer && issues is Some(notes) {
+        layout.note_padding(notes)
       }
     } else if compression == 8 {
       check_deflate(self.file.data[offset:offset + count])
