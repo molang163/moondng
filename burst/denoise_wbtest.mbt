@@ -83,3 +83,22 @@ test "single image strength bounds and smallest sensor" {
     )
   }
 }
+
+///|
+test "denoised DNG contains calibrated filtered samples and a fresh digest" {
+  let input = sensor(139, 149)
+  let raw = photo(0, 0, 0, w=139, h=149)
+  let source = @write.replace(input, raw.data, black=[64.0], white=[4369.0], noise_profile=[
+    0.000005, 0.000008,
+  ])
+  assert_eq(denoise_dng(source, strength=0.0), source)
+  let image = denoise(@dng.decode(source), strength=0.8)
+  let output = denoise_dng(source, strength=0.8)
+  let read = @dng.decode(output)
+  assert_eq(read.to_le_bytes(), image.to_le_bytes())
+  assert_eq(read.meta.black, image.meta.black)
+  assert_eq(read.meta.white, image.meta.white)
+  assert_true(read.meta.hints.noise_profile.is_empty())
+  let checks = @dng.verify_digests(output)
+  assert_true(!checks.is_empty() && checks.all(d => d.matches))
+}

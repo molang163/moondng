@@ -137,3 +137,23 @@ fn filter_frame(
   }
   base.raw.with_mosaic(U16(dst), black=[black], white=65535.0)
 }
+
+///|
+/// Decode, filter, and save an editable single-frame DNG. Zero strength
+/// returns the original file unchanged, including any embedded previews.
+pub fn denoise_dng(
+  source : Bytes,
+  strength~ : Double = 1.0,
+) -> Bytes raise @dng.DngError {
+  let raw = denoise(@dng.decode(source), strength~)
+  if strength == 0.0 {
+    source
+  } else {
+    @write.replace(
+      source,
+      raw.data,
+      black=raw.meta.black,
+      white=raw.meta.white_levels,
+    )
+  }
+}

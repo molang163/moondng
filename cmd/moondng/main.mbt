@@ -14,6 +14,7 @@ let help =
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
+  #|  moondng denoise INPUT.dng OUTPUT.dng [--strength 0..1]
   #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...
   #|    Merge up to 15 equal-exposure Bayer frames. Reference is zero-based (default auto).
   #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
@@ -573,6 +574,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       ) => @dng.tag_bytes_at(size, read, dir, tag))
       save(output, data)
     }
+    ["denoise", path, output, .. args] => denoise(path, output, args)
     ["burst", output, .. args] => burst(output, args)
     ["convert", path, output, .. opts] => convert(path, output, opts)
     ["develop", path, output, .. opts] => develop(path, output, opts)

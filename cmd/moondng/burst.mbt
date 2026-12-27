@@ -92,3 +92,27 @@ async fn burst_source(path : String) -> Bytes {
     raise Usage("burst DNG output requires a reference file up to 512 MiB")
   })
 }
+
+///|
+async fn denoise(
+  path : String,
+  output : String,
+  args : ArrayView[String],
+) -> Unit {
+  guard output.to_lower().has_suffix(".dng") else {
+    raise Usage("denoise output must end in .dng")
+  }
+  let strength = match args {
+    [] => 1.0
+    ["--strength", value] =>
+      @string.parse_double(value) catch {
+        _ => raise Usage("expected a number after --strength")
+      }
+    _ => raise Usage("denoise expects INPUT.dng OUTPUT.dng [--strength 0..1]")
+  }
+  let result = read_input(path, bytes => @burst.denoise_dng(bytes, strength~), (
+    _,
+    _,
+  ) => raise Usage("denoise input exceeds the 512 MiB CLI limit"))
+  save(output, result)
+}

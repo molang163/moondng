@@ -126,3 +126,14 @@ pub fn render(format : Int32, source : FixedArray[Byte], ev : Double) -> Bytes {
     }
   }
 }
+
+///|
+#export_name("denoise")
+pub fn denoise(data : FixedArray[Byte], strength : Double) -> Bytes {
+  @stack.denoise_dng(Bytes::from_array(data[:]), strength~) catch {
+    e => {
+      message.val = @utf8.encode(Show::to_string(e))
+      b""
+    }
+  }
+}
