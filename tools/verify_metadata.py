@@ -210,10 +210,16 @@ def check_compatibility(report, dirs, directory_issues):
             issues.append(name)
     version = payload(root[50706])[:4]
     backward = payload(root[50707])[:4] if 50707 in root else version[:2] + b"\0\0"
+    if version[0] > 1:
+        issues.append("DNGVersion")
     issues.extend(table_issues(root))
     if 50933 in root:
+        if not label(root, 50936):
+            issues.append("ProfileName")
         profiles = embedded_profiles(root[50933].parent.filehandle.path, root[50933].value)
         for index, tags in enumerate(profiles, 1):
+            if not label(tags, 50936):
+                issues.append(f"profile-{index}.ProfileName")
             issues.extend(table_issues(tags, f"profile-{index}."))
     minima = [(1, 0, 0, 0)]
 
@@ -320,6 +326,8 @@ def check_compatibility(report, dirs, directory_issues):
         issues.append("DNGVersion")
     if 50830 in raw and not {50714, 50715, 50716}.intersection(raw):
         issues.append("BlackLevel")
+    if 50713 not in raw and 50714 in raw and raw[50714].count > value(raw, 277, 1):
+        issues.append("BlackLevel")
     orientation = root.get(274, raw.get(274))
     if orientation is None or orientation.dtype != 3 or orientation.value == 9:
         issues.append("Orientation")
@@ -327,7 +335,7 @@ def check_compatibility(report, dirs, directory_issues):
         issues.append("UniqueCameraModel")
     if 50721 not in root and (value(raw, 262) == 32803 or value(raw, 277, 1) > 1):
         issues.append("ColorMatrix1")
-    if tuple(backward) < max(minima):
+    if backward > version or tuple(backward) < max(minima):
         issues.append("DNGBackwardVersion")
     compare(report, file_version=dotted(version), backward_version=dotted(backward),
             backward_version_explicit=50707 in root, minimum_reader=dotted(max(minima)))

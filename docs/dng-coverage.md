@@ -87,7 +87,7 @@ All 118 tag definitions on pp. 24–98 are grouped below. Metadata hints are che
 
 | PDF | Tags / 标签 | Status and limits / 阶段与范围 |
 | --- | --- | --- |
-| 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · Version 1.x, minimum reader version ≤ 1.7.1.0 and ≤ file version · 检查声明的最低读取版本。**0.4.0** · [Check the minimum against active features](#appendix-a--backward-compatibility--向后兼容) · 依据实际功能核对声明 |
+| 24 | `DNGVersion`, `DNGBackwardVersion` | **0.3.0** · DNGVersion ≥ 1.0, minimum reader ≤ 1.7.1.0. Warn on inconsistent declarations · 按最低读取版本判断，声明矛盾时提示。**0.4.0** · [Check the minimum against active features](#appendix-a--backward-compatibility--向后兼容) · 依据实际功能核对声明 |
 | 25 | `UniqueCameraModel`, `LocalizedCameraModel` | **0.3.0** · The former fills in a missing or empty TIFF Model · 前者用于补缺。**0.4.0** · Report both names and check the required ASCII identifier in IFD 0 · 读取两种机型名称，检查首目录必填的 ASCII 机型标识 |
 | 26 | `CFAPlaneColor`, `CFALayout` | **0.3.0** · RGB order, layout 1 · 仅 RGB 顺序和矩形。**0.4.0** · Pattern up to 64 × 64, 2–7 distinct colors, layouts 1–9 · 最大 64 × 64 周期，2–7 色和全部九种布局 |
 | 27–29 | `LinearizationTable`, `BlackLevelRepeatDim`, `BlackLevel`, `WhiteLevel` | **0.3.0** · Shared lookup, up to 2×2 black pattern and per-plane white · 共用查表、最大 2×2 黑电平和分通道白电平。**0.4.0** · Wide lookup indices, up to 1,000,000 black entries across planes, unsigned 32-bit ranges, float white defaults to 1 · 查表支持宽索引，各通道黑电平合计最多 100 万项，支持无符号 32 位，浮点默认白电平为 1 |
