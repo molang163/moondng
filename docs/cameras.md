@@ -108,7 +108,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`42b9030`，#1307、#1351、#1746、#1981、#2338、#2465 的成片用 D55 回退修复版 `95e22a3` 的 Wasm CLI 复测）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **17 个品牌、42 款机型、42 份 DNG**。三方读取的 **433,983,984 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，24 份逐值相同，16 份有数值差异，1 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`42b9030`，#1307、#1351、#1746、#1981、#2338、#2465、#4883 的成片用 D55 回退修复版 `95e22a3` 的 Wasm CLI 复测）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **17 个品牌、42 款机型、42 份 DNG**。三方读取的 **433,983,984 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，24 份逐值相同，16 份有数值差异，1 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
 
 “原片编号”列的位深取自样片库的拍摄模式，未注明的留空。“排列”列显示 DNG 主图的滤阵或通道和存储位深。转换可能改变位深，例如 8 位 KDC 转成白电平 255 的 16 位 DNG。
 
@@ -169,6 +169,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | GoPro `HERO7 Black` | #2908 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 12,000,000 | LibRaw 无法解包 | 0.0039 / 0.0135 |
 | GoPro `HERO8 Black` | #3949 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 12,000,000 | LibRaw 无法解包 | 0.0047 / 0.0150 |
 | Canon `Canon PowerShot A610` | #4811 CRW 10b | 1.3.0.0 | RGGB 10b | 0 / 5,258,496 | 相同 | 0.0026 / 0.2866 |
+| GoPro `HERO10 Black` | #4883 GPR 16b | 1.3.0.0 | GBRG 16b | 0 / 23,251,968 | LibRaw 无法解包 | 0.0070 / 0.0189 |
 | GoPro `FUSION` | #7371 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 9,312,000 | LibRaw 无法解包 | 0.0324 / 0.1829 |
 
 以下是胶片扫描仪，单独对照，不计入上表的相机数。
@@ -189,6 +190,8 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - Xiaomi Yi（RAW，#778）。未找到对应解码器。
 - Xiro Xplorer V（RAW，#3130）。未找到对应解码器。
 - Casio QV-5000SX（CAM，#4141）。未找到对应解码器。
+- Nikon Z5_2（NEF，#7737、#7735）。不支持高效率压缩。
+- Nikon Z5_2（NEF，#7742）。不支持高效率★压缩。
 
 ### 逐份说明
 
@@ -205,7 +208,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#2573**。Kodak DCS520C 的 12 位 TIFF 采用无损 JPEG，[dnglab 用 CR2 解码器处理它](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/mod.rs#L1151-L1155)。用原片 4096 项灰度表和第一个码值 482 作种子，[重放抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L119-L132)后 2,013,760 个值与 DNG 全相同，直接查表可重现 1,435,042 处差异和最大差 15。
 - **#2726**。Fujifilm FinePix S5000 的 RAF 经 LibRaw 解包是 1472 × 2160 单通道，dnglab 已转成 2944 × 2160 三通道 LinearRaw，两边没有一一对应的采样位置。
 - **#2851**。原片清单把本机列作 Hasselblad H3D，表中用转换后 DNG 的 Model 字段 `H4D-H3D`，只计一款。
-- **#2908**。GoPro HERO7 Black 的 GPR 已带 DNG 1.3 文件头，主图压缩编号为 9。与重写表中其余标明无法解包的 GPR 一样，本机 LibRaw 0.22.3 对原片返回“不支持的格式”。重写后的 1200 万个 DNG 采样可全部核对。
+- **#2908**。GoPro HERO7 Black 的 GPR 已带 DNG 1.3 文件头，主图压缩编号为 9。与重写表中其余标明无法解包的 GPR 一样，本机 LibRaw 0.22.3 对原片返回“不支持的格式”。重写后 #2908 的 1200 万个 DNG 采样可全部核对。#4883 HERO10 Black 的重写文件缺拍摄白平衡，改用 D55 回退后可显影，23,251,968 个采样也与两套参照一致。
 - **#3497**。ARRI ALEXA Mini 的 ARI 原片在 LibRaw 打开阶段就报格式不支持。转成 BGGR 的 DNG 后，三方读出的 7,539,648 个值全相同。
 - **#4051**。Hasselblad Lunar 的 ARW 与 #1582 用同一套曲线拐点。用同样的方法逐行重放抖动，24,337,152 个值全部匹配。跳过抖动则可重现相对原片的 17,640,577 处差异，最大差为 2。
 - **#4190**。Fujifilm X-S10 的 6 × 6 X-Trans 采用[绿色拟合和色差插值](verification.md)，与 SDK 显影存在可测差异，块误差 p95 为 1.4063。原片和 DNG 的 26,697,888 个采样完全相同。
