@@ -498,6 +498,40 @@ test "preview averages only measured sites after phase-specific black levels in 
 }
 
 ///|
+test "interior identity-warp Bayer rows match the edge-aware full frame" {
+  let src = decode(
+    container_fixture(extra={
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+      50717: (3, [1032]),
+      51022: (7, one_opcode(1, warp_payload([1.0]))),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (i * 79 % 1250).to_uint16()
+  }
+  for orientation in 1..<=8 {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, orientation, camera: color_fixture(), },
+    }
+    // Rows spanning the sensor border take the scalar path. Interior
+    // windows start on different colors and can have a negative stride.
+    let full = raw.scene()
+    for x in [1, 2] {
+      let width = full.width - x - 1
+      let tile = raw.scene(x~, y=1, width~, height=full.height - 2)
+      for j in 0..<tile.height {
+        let start = 3 * ((j + 1) * full.width + x)
+        for i in 0..<(3 * width) {
+          assert_eq(tile.data[3 * j * width + i], full.data[start + i])
+        }
+      }
+    }
+  }
+}
+
+///|
 test "the editor overview averages corrected pixels after a radial warp" {
   // Shadows and dehaze use this overview even for a full-size export.
   // Filtering a smaller sensor grid changes the analysis at contrast edges.
