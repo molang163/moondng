@@ -369,3 +369,40 @@ test "an enhanced layer inherits the main crop in pixels until it specifies its 
     assert_eq(crop, Rect::{ x, y: x, width: 4, height: 4, })
   }
 }
+
+///|
+test "a secondary orientation cannot block or rotate the main image" {
+  for be in [true, false] {
+    for
+      (tag, expected) in [
+        ((2, [65, 0]), 0),
+        ((3, [11]), 0),
+        ((3, [9]), 1),
+        ((3, [2]), 2),
+      ] {
+      let (file, big) = tiff_header(
+        container_fixture(be~, extra={ 254: (4, [1]), 274: tag }),
+      )
+      let versions = file.directory(8, big).version(1, 1, false, 1, 1)
+      let layer = auxiliary_info([file.directory(192, big)], 6, versions~)[0]
+      assert_eq(layer.orientation, expected)
+      assert_eq(
+        versions.issues.any(i => i.field == "Orientation"),
+        expected != 2,
+      )
+    }
+  }
+}
+
+///|
+test "a malformed mask rectangle does not block the main image" {
+  let data = container_fixture(root_extra={
+    254: (4, [65540]),
+    262: (3, [52527]),
+    52526: (2, [65, 0]),
+    52536: (3, [1]),
+  })
+  let raw = decode(data)
+  assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
+  assert_true(raw.meta.compatibility.issues.any(i => i.field == "MaskSubArea"))
+}

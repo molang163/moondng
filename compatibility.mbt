@@ -286,20 +286,8 @@ fn Ifd::required_ascii(
 }
 
 ///|
-fn VersionCheck::image(
-  self : VersionCheck,
-  dir : Ifd,
-  image : AuxiliaryInfo,
-) -> Unit raise DngError {
+fn VersionCheck::image(self : VersionCheck, image : AuxiliaryInfo) -> Unit {
   let label = "image \{image.index}"
-  // IFD 0 can also be a preview. Its orientation is diagnosed once
-  // in report, where the main image inherits it.
-  if dir.position != self.root_position && dir.scalar(274, default=1) == 9 {
-    self.issues.push({
-      field: "Orientation",
-      message: "unknown value 9 in \{label}, assuming 1",
-    })
-  }
   if image.preview is Some(p) &&
     p.color_space != preview_default_space(image.photometric) {
     self.uses("PreviewColorSpace (\{label})", 0x01020000U)

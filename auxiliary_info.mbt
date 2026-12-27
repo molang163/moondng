@@ -285,6 +285,26 @@ fn auxiliary_info(
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
     )
+    // A secondary IFD can override the main orientation. Leave invalid
+    // overrides unselectable, without affecting the main image.
+    let rotation = annotation(issues, "Orientation", 0, () => {
+      let value = dir.scalar(274, default=orientation)
+      guard value >= 1 && value <= 9 else {
+        raise Invalid("invalid Orientation in \{label}")
+      }
+      if value == 9 {
+        // IFD 0 is already checked as the source of the main orientation.
+        if versions is Some(check) && dir.position != check.root_position {
+          issues.push({
+            field: "Orientation",
+            message: "unknown value 9 in \{label}, assuming 1",
+          })
+        }
+        1
+      } else {
+        value
+      }
+    })
     let image = AuxiliaryInfo::{
       index: items.length(),
       role,
@@ -300,7 +320,7 @@ fn auxiliary_info(
       jxl_effort,
       jxl_decode_speed,
       photometric: photo,
-      orientation: dir.display_orientation(orientation),
+      orientation: rotation,
       preview: if role is (Preview | Alternative) {
         Some(dir.preview_info(photo, issues))
       } else {
@@ -332,7 +352,7 @@ fn auxiliary_info(
         ""
       },
       mask_sub_area: if role == Semantic {
-        dir.mask_area(width, height)
+        annotation(issues, "MaskSubArea", [], () => dir.mask_area(width, height))
       } else {
         []
       },
@@ -345,7 +365,7 @@ fn auxiliary_info(
       annotation(issues, label, (), () => dir.check_auxiliary_strips(image))
     }
     if versions is Some(check) {
-      check.image(dir, image)
+      check.image(image)
     }
     items.push(image)
   }
