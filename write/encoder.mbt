@@ -121,9 +121,9 @@ pub fn transcode(
     Floating(if m.compression == 52546 { 32 } else { m.bits })
   } else if m.bits > 16 {
     Unsigned(32)
-  } else if m.compression == 7 &&
-    m.first_sof3 is Some(s) &&
-    s.precision > m.bits {
+  } else if m.bits < 16 && reader.has_sof3_overrange() {
+    // E.g. Galaxy S23 stores 4183 in a nominally 12-bit SOF3 stream.
+    // Keep its original white level, including an implicit TIFF default.
     Unsigned(16)
   } else {
     Unsigned(m.bits.max(8))

@@ -22,6 +22,37 @@ pub fn read_rows(data : Bytes) -> RawRows raise DngError {
 }
 
 ///|
+fn RawRows::block(self : RawRows, i : Int32) -> DecodedBlock raise DngError {
+  let layout = self.image.layout
+  let off = layout.offsets[i]
+  self.image.read_block(i, self.source[off:off + layout.counts[i]])
+}
+
+///|
+/// Detect over-precision JPEG codes before choosing an output bit depth.
+/// Only three-channel LinearRaw permits such codes. This can decode every
+/// tile, including padding. A single strip is reused by subsequent reads.
+pub fn RawRows::has_sof3_overrange(self : RawRows) -> Bool raise DngError {
+  let m = self.meta
+  if m.first_sof3 is None || m.bayer != NoCFA || m.samples_per_pixel != 3 {
+    return false
+  }
+  let blocks = self.image.layout.offsets.length()
+  if blocks == 1 {
+    if self.image.data.length() == 0 {
+      self.band = self.image.decode_all(self.source).data
+    }
+    return self.image.sof3_overrange > 0
+  }
+  for i in 0..<blocks {
+    if self.block(i).sof3_overrange > 0 {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
   let image = self.image
   let m = self.meta
@@ -35,15 +66,11 @@ fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
   let first = y / layout.height * layout.across
   let planar = layout.block_planes != m.samples_per_pixel
   self.top = y
-  fn get(i : Int32) -> SampleData raise DngError {
-    let off = layout.offsets[i]
-    image.read_block(i, self.source[off:off + layout.counts[i]]).data
-  }
   if !planar &&
     !image.grouped() &&
     layout.width == m.width &&
     layout.stored_rows(first, m.height) == rows {
-    self.band = get(first)
+    self.band = self.block(first).data
     return
   }
   let pixels = SampleData::make(m, rows * m.width * m.samples_per_pixel)
@@ -61,7 +88,7 @@ fn RawRows::load_band(self : RawRows) -> Unit raise DngError {
       let i = first + c * layout.blocks_per_plane + x
       image.place_block(
         i,
-        get(i),
+        self.block(i).data,
         target,
         layout.stored_rows(i, m.height),
         image.grouped(),

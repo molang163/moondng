@@ -567,6 +567,7 @@ pub struct RawRows {
   meta : Metadata
   // private fields
 }
+pub fn RawRows::has_sof3_overrange(Self) -> Bool raise DngError
 pub fn RawRows::read(Self, Int32) -> SampleData raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)

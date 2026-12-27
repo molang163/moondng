@@ -464,3 +464,41 @@ test "a missing orientation and subfile type get TIFF defaults on transcode" {
   assert_eq(@dng.tag_bytes(dst, "ifd0", 274), b"\x01\x00")
   assert_eq(@dng.tag_bytes(dst, "ifd0", 254), b"\x00\x00\x00\x00")
 }
+
+///|
+test "LinearRaw SOF3 overrange widens only the container and preserves white" {
+  // As in the Galaxy S23, the JPEG frame and the TIFF both declare 12 bits.
+  // Put the outlier in the last sample, after a complete digest band.
+  for (high, blocks) in [(4095, 1), (4183, 1), (4183, 2)] {
+    let (width, height) = (8, 257 * blocks)
+    let base = layout(width, height, 3, 0, 0, Unsigned(12), LosslessJPEG)
+    let l = { ..base, th: 257, blocks, }
+    let file = test_camera(LinearRGB).container(l)
+    file.raw.fields.remove(50717)
+    let enc = start(file, l, None)
+    let n = width * l.th * 3
+    let payload = @buffer.Buffer()
+    for j in 0..<blocks {
+      let samples = FixedArray::makei(n, i => {
+        (if i == n - 1 && j == blocks - 1 { high } else { i % 4096 }).to_uint16()
+      })
+      let tile = @ljpeg.encode(samples, width, l.th, 3, 12)
+      enc.sizes.push(tile.length())
+      payload.write_bytesview(tile)
+      if tile.length() % 2 != 0 {
+        payload.write_byte(0)
+      }
+    }
+    let src = enc.seal() + payload.to_bytes()
+    assert_eq(@dng.decode(src).sof3_overrange, if high > 4095 { 1 } else { 0 })
+    for compression in [LosslessJPEG, Uncompressed] {
+      let dst = convert(src, compression~)
+      verify(src, dst)
+      let raw = @dng.decode(dst)
+      assert_eq(raw.meta.bits, if high > 4095 { 16 } else { 12 })
+      assert_eq(raw.meta.white_levels, [4095.0, 4095.0, 4095.0])
+      assert_eq(raw.value_at(7, height - 1, plane=2), Some(high.to_double()))
+      assert_eq(raw.sof3_overrange, 0)
+    }
+  }
+}
