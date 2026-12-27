@@ -185,18 +185,45 @@ test "Sigma sd Quattro #6757 repairs only the neutral value scales once per prof
 }
 
 ///|
+test "optional profile tables without dimensions are reported and left unapplied" {
+  let table = hue_sat_field([0.0, 1.0, 1.0, 90.0, 1.0, 1.0])
+  let reference = decode(container_fixture())
+  for be in [true, false] {
+    let source = container_fixture(be~, root_extra={
+      50938: table,
+      50939: table,
+      50982: table,
+    })
+    let raw = decode(source)
+    assert_eq(raw.to_le_bytes(), reference.to_le_bytes())
+    assert_true(raw.chosen().hue_sat is None && raw.chosen().look is None)
+    for name in ["ProfileHueSatMapDims", "ProfileLookTableDims"] {
+      assert_eq(
+        raw.meta.compatibility.issues.filter(i => i.field == name).length(),
+        1,
+      )
+    }
+    assert_eq(tag_bytes(source, "ifd0", 50938).length(), 24)
+    assert_eq(tag_bytes(source, "ifd0", 50982).length(), 24)
+  }
+}
+
+///|
+test "optional profile dimensions alone do not activate a table" {
+  let dims = (4, [1, 2, 1])
+  for root_extra in [{ 50937: dims }, { 50981: dims }] {
+    let raw = decode(container_fixture(root_extra~))
+    assert_true(raw.chosen().hue_sat is None && raw.chosen().look is None)
+  }
+}
+
+///|
 test "invalid map dimensions, types, scales and non-finite values fail inspection" {
   let dims = (4, [1, 2, 1])
   let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   assert_eq(inspect_dng(container_fixture()).hue_sat_maps, 0)
-  assert_eq(
-    inspect_dng(container_fixture(root_extra={ 50937: dims })).hue_sat_maps,
-    0,
-  )
   for
     root_extra in [
-      { 50981: dims },
-      { 50938: table },
       { 50937: dims, 52537: table },
       { 50937: (4, [0, 2, 1]), 50938: table },
       { 50937: (4, [1, 1, 1]), 50938: table },

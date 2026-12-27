@@ -180,10 +180,18 @@ def check_gps(gps, tags):
 
 
 def table_issues(tags, prefix=""):
-    for code, name in [(50938, "ProfileHueSatMapData1"), (50939, "ProfileHueSatMapData2"),
-                       (52537, "ProfileHueSatMapData3"), (50982, "ProfileLookTableData")]:
-        if code in tags and tags[code].count:
-            h, s, v = tags[50981 if code == 50982 else 50937].value
+    for dims, field, entries in (
+            (50937, "ProfileHueSatMapDims", ((50938, "ProfileHueSatMapData1"),
+                                             (50939, "ProfileHueSatMapData2"),
+                                             (52537, "ProfileHueSatMapData3"))),
+            (50981, "ProfileLookTableDims", ((50982, "ProfileLookTableData"),))):
+        for code, name in entries:
+            if code not in tags or not tags[code].count:
+                continue
+            if dims not in tags:
+                yield prefix + field
+                break
+            h, s, v = tags[dims].value
             grid = np.asarray(tags[code].value).reshape(v, h, s, 3)
             if np.any(grid[:, :, 0, 2] != 1):
                 yield prefix + name
