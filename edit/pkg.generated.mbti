@@ -21,6 +21,7 @@ pub struct Analysis {
   scale_y : Double
   // private fields
 }
+pub fn Analysis::deferred(Scene, Photo) -> Self
 pub fn Analysis::new(Scene, Photo) -> Self
 
 #derive(Eq, @debug.Debug)

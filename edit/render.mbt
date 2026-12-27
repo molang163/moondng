@@ -340,7 +340,7 @@ fn TonePlan::apply(
     }
     return
   }
-  let air = region.analysis.air
+  let air = region.analysis.regions.force().air
   let air_r = air[0]
   let air_g = air[1]
   let air_b = air[2]

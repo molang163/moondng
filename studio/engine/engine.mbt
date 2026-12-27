@@ -378,7 +378,7 @@ fn render(
   }
   let draft = number(request, "draft") != 0.0
   if state.analysis is None || (!draft && !state.analysis_exact) {
-    state.analysis = Some(@edit.Analysis::new(overview, photo))
+    state.analysis = Some(@edit.Analysis::deferred(overview, photo))
     state.analysis_exact = true
   }
   guard state.analysis is Some(analysis) else { return None }
@@ -500,7 +500,7 @@ pub fn suggest(size : Int32) -> Int32 {
   guard image is Some(photo) && state.scenes[0] is Some(overview) else {
     return 0
   }
-  let analysis = @edit.Analysis::new(overview, photo)
+  let analysis = @edit.Analysis::deferred(overview, photo)
   let g = edits.geometry
   let (w, h) = g.output_size(photo.width, photo.height)
   let scale = (400.0 / w.max(h).to_double()).min(1.0)
