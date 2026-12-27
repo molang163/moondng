@@ -248,46 +248,6 @@ fn check_jxl(
 }
 
 ///|
-// ISO/IEC 18181-1:2024, L.2.2 (inverse XYB). For mixed LMS after
-// the inverse nonlinearity, the linear result in the source primaries is
-//   M_XYZ_to_source * adaptation * M_sRGB_to_XYZ * M_opsin^-1 * (255 / target).
-// Fold the scale into the matrix and consume the mixed LMS values directly.
-// Requesting display RGB would clip intermediate wide-gamut samples and
-// tone-map targets above 255.
-// For monochrome, use the Y row of the RGB-to-XYZ transform.
-fn jxl_xyb(
-  m : @image.ImageMetadata,
-  enc : @image.EnumColourEncoding,
-) -> FixedArray[Float] {
-  let oim = m.opsin_inverse_matrix
-  let scale : Float = 255.0 / m.tone_mapping.intensity_target
-  if m.use_fused_xyb() {
-    return @color.opsin_to_linear(enc, oim.inv_mat, scale)
-  }
-  let opsin = FixedArray::makei(9, i => oim.inv_mat[i / 3][i % 3] * scale)
-  let mut xyz = @color.primaries_to_xyz_mat(
-    @image.Primaries::Srgb,
-    @image.WhitePoint::D65,
-  )
-  // Undo the encoding's adaptation to D65 even for Absolute intent.
-  // Rendering intent applies to a subsequent profile conversion.
-  if enc.white_point != D65 {
-    xyz = @color.matmul3(
-      @color.adapt_mat(@image.WhitePoint::D65, enc.white_point),
-      xyz,
-    )
-  }
-  if enc.colour_space == Grey {
-    @color.matmul3(FixedArray::makei(9, i => xyz[3 + i % 3]), opsin)
-  } else if enc.white_point == D65 && enc.primaries == Srgb {
-    opsin
-  } else {
-    let from_xyz = @color.xyz_to_primaries_mat(enc.primaries, enc.white_point)
-    @color.matmul3(@color.matmul3(from_xyz, xyz), opsin)
-  }
-}
-
-///|
 // The same truncating instruction as Double::to_int in core. This call
 // follows a [0, 1) check and a scale of at most 65535. No NaN, infinity
 // or out-of-range value reaches it.
@@ -316,86 +276,6 @@ fn jxl_clipped_code(v : Float, scale : Double) -> Int32 {
     0
   } else {
     scale.to_int()
-  }
-}
-
-///|
-// Restore only the declared transfer function. Keep the standard curves
-// here: display-oriented approximations can shift 16-bit sRGB codes.
-// ITU-R BT.2100-3 Tables 4 and 5, Note 5i. The XYB inverse has already
-// normalized display light by the source intensity target.
-fn jxl_transfer(
-  buf : Array[FixedArray[Float]],
-  count : Int32,
-  enc : @image.EnumColourEncoding,
-  target : Double,
-  planes : Int32,
-) -> Unit raise DngError {
-  if enc.tf == Linear {
-    return
-  }
-  if enc.tf == Pq {
-    // Use the same piecewise approximation as libjxl. At 1000 nits
-    // the exact ST 2084 curve can differ by seven codes near the join.
-    for c in 0..<planes {
-      @color.linear_to_pq(buf[c], Float::from_double(target), len=count)
-    }
-    return
-  }
-  if enc.tf == Hlg {
-    let y = @color.primaries_to_xyz_mat(enc.primaries, enc.white_point)
-    let gamma = 1.2 * @math.pow(1.111, @math.log2(target / 1000.0))
-    let exponent = 1.0 / gamma - 1.0
-    for i in 0..<count {
-      let luma = if planes == 1 {
-        buf[0][i]
-      } else {
-        y[3] * buf[0][i] + y[4] * buf[1][i] + y[5] * buf[2][i]
-      }
-      // Black has no inverse power factor. Negative reconstruction
-      // residuals must not feed a fractional power either.
-      let scale = if luma > 0 {
-        Float::from_double(@math.pow(luma.to_double(), exponent))
-      } else {
-        0.0
-      }
-      for c in 0..<planes {
-        buf[c][i] *= scale
-      }
-    }
-    for c in 0..<planes {
-      @color.linear_to_hlg(buf[c], len=count)
-    }
-    return
-  }
-  for c in 0..<planes {
-    for i in 0..<count {
-      // Negative reconstruction residuals survive in floating-point DNG.
-      // sRGB uses the signed curve. BT.709 keeps its linear toe.
-      let x = buf[c][i].to_double()
-      if x == 0.0 {
-        continue
-      }
-      let value = match enc.tf {
-        Srgb => if x < 0 { -srgb_transfer(-x) } else { srgb_transfer(x) }
-        Bt709 =>
-          if x < 0.018 {
-            4.5 * x
-          } else {
-            1.099 * @math.pow(x, 0.45) - 0.099
-          }
-        // libjxl's gamma stage clips reconstruction noise before raising
-        // it to a fractional power, also for DCI's fixed exponent.
-        Dci | Gamma(..) if x <= 1.0e-5 => 0.0
-        Dci => @math.pow(x, 1.0 / 2.6)
-        Gamma(g~, inverted~) => {
-          let g = g.to_double() / 1.0e7
-          @math.pow(x, if inverted { g } else { 1.0 / g })
-        }
-        _ => raise Unsupported("JPEG XL transfer function")
-      }
-      buf[c][i] = Float::from_double(value)
-    }
   }
 }
 
@@ -461,7 +341,7 @@ fn decode_jxl_into(
   }
   let m = image.image_header().metadata
   let frame = indexed.header()
-  let transforms = if m.xyb_encoded {
+  let source = if m.xyb_encoded {
     let enc = match m.colour_encoding {
       Enum(enc) => enc
       IccProfile(space) => {
@@ -486,13 +366,7 @@ fn decode_jxl_into(
       raise Unsupported("unknown JPEG XL transfer function")
     }
     image.request_color_encoding(@image.EnumColourEncoding::xyb(Perceptual))
-    Some(
-      (
-        @color.XybBias::new(m.opsin_inverse_matrix.opsin_bias),
-        jxl_xyb(m, enc),
-        enc,
-      ),
-    )
+    Some(@color.SourceTransform::new(m, enc))
   } else {
     // Identical input and output profiles bypass color management entirely.
     match m.colour_encoding {
@@ -509,12 +383,15 @@ fn decode_jxl_into(
     None
   }
   let render = image.render_frame(0) catch { e => raise jxl_error(e) }
+  // Blending happens in the signalled color space. Its result has already
+  // left XYB, even though we requested the unconverted planes above.
+  let transforms = if render.color_transform_done() { None } else { source }
   let stream = render.stream()
   let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
     (
-      (!m.xyb_encoded && channels == planes) ||
+      (transforms is None && channels == planes) ||
       (channels == 3 && (m.xyb_encoded || frame.encoding == VarDct))
     ) else {
     raise Invalid("unexpected JPEG XL output layout")
@@ -577,36 +454,32 @@ fn decode_jxl_into(
         }
       }
     }
-    if transforms is Some((bias, matrix, enc)) {
-      let x = buf[0]
-      let y = buf[1]
-      let b = buf[2]
-      // Keep the matrix in locals across the whole block. Linear RGB needs
-      // no transfer curve, so write its three codes directly to the DNG.
-      let rl = matrix[0]
-      let rm = matrix[1]
-      let rs = matrix[2]
-      let gl = matrix[3]
-      let gm = matrix[4]
-      let gs = matrix[5]
-      let bl = matrix[6]
-      let bm = matrix[7]
-      let bs = matrix[8]
-      let fused = m.use_fused_xyb()
-      let pack = enc.tf == Linear && planes == 3 && output is Integer(_, _)
-      let scale = max_code.to_double()
-      for i in 0..<count {
-        let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
-        if fused {
-          x[i] = @color.mul_add_f32(rs, s, @color.mul_add_f32(rm, m, rl * l))
-          y[i] = @color.mul_add_f32(gs, s, @color.mul_add_f32(gm, m, gl * l))
-          b[i] = @color.mul_add_f32(bs, s, @color.mul_add_f32(bm, m, bl * l))
-          continue
-        }
-        let red = rl * l + rm * m + rs * s
-        let green = gl * l + gm * m + gs * s
-        let blue = bl * l + bm * m + bs * s
-        if pack && output is Integer(out, limit) {
+    if transforms is Some(transform) {
+      // For linear RGB, round directly into the block instead of writing
+      // and reading another three full planes of floating-point samples.
+      if transform.encoding.tf == Linear &&
+        planes == 3 &&
+        output is Integer(out, limit) {
+        let bias = transform.bias
+        let matrix = transform.matrix
+        let x = buf[0]
+        let y = buf[1]
+        let b = buf[2]
+        let rl = matrix[0]
+        let rm = matrix[1]
+        let rs = matrix[2]
+        let gl = matrix[3]
+        let gm = matrix[4]
+        let gs = matrix[5]
+        let bl = matrix[6]
+        let bm = matrix[7]
+        let bs = matrix[8]
+        let scale = max_code.to_double()
+        for i in 0..<count {
+          let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+          let red = rl * l + rm * m + rs * s
+          let green = gl * l + gm * m + gs * s
+          let blue = bl * l + bm * m + bs * s
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
@@ -622,23 +495,13 @@ fn decode_jxl_into(
           out[j] = r.to_uint16()
           out[j + 1] = g.to_uint16()
           out[j + 2] = blue_code.to_uint16()
-        } else {
-          x[i] = red
-          y[i] = green
-          b[i] = blue
         }
-      }
-      if pack {
         pos += count
         continue
       }
-      jxl_transfer(
-        buf,
-        count,
-        enc,
-        m.tone_mapping.intensity_target.to_double(),
-        planes,
-      )
+      ignore(transform.apply(buf, count)) catch {
+        e => raise jxl_error(e)
+      }
     }
     // A grey VarDCT render may contain three channels. Keep the first.
     for c in 0..<planes {

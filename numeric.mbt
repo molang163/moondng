@@ -80,18 +80,22 @@ fn SampleData::copy_to(
 // Binary16 uses a 5-bit exponent and a 10-bit fraction. Adobe's 24-bit
 // TIFF float uses 7 and 16 respectively. Neither format has to round
 // when converted to binary32. Normalize subnormals before rebiasing.
-fn expand_float(code : Int32, bits : Int32) -> Float raise DngError {
+// Preserve NaN and infinity here: the caller knows whether a value
+// belongs to the image or merely occupies space in a padded tile.
+fn expand_float(code : Int32, bits : Int32) -> Float {
   if bits == 32 {
-    let v = Float::reinterpret_from_int(code)
-    guard v.is_finite() else { raise Invalid("non-finite floating sample") }
-    return v
+    return Float::reinterpret_from_int(code)
   }
   let (frac_bits, bias) = if bits == 16 { (10, 15) } else { (16, 63) }
   let sign = code >> (bits - 1) << 31
   let mask = (1 << frac_bits) - 1
   let mut fraction = code & mask
   let mut exp = (code >> frac_bits) & (2 * bias + 1)
-  guard exp != 2 * bias + 1 else { raise Invalid("non-finite floating sample") }
+  if exp == 2 * bias + 1 {
+    return Float::reinterpret_from_int(
+      sign | 0x7f80_0000 | (fraction << (23 - frac_bits)),
+    )
+  }
   if exp == 0 {
     if fraction == 0 {
       return Float::reinterpret_from_int(sign)

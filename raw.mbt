@@ -320,30 +320,69 @@ fn field_order(length : Int32, factor : Int32) -> FixedArray[Int32] {
 }
 
 ///|
-fn Tiff::read_rows(
-  self : Tiff,
+// A non-finite code is invalid only inside the raster. TIFF 6.0 p. 66
+// permits arbitrary padding. Invert the sub-tile order of place_block
+// only on this exceptional path, including truncated groups on both axes.
+fn RawImage::block_float(
+  self : RawImage,
+  index : Int32,
+  pos : Int32,
+  code : Int32,
+) -> Float raise DngError {
+  let v = expand_float(code, self.meta.bits)
+  if v.is_finite() {
+    return v
+  }
+  let layout = self.layout
+  if layout.tiled {
+    let used = self.block_rect(index)
+    let pixel = pos / layout.block_planes
+    let sy = self.meta.sub_tile_rows
+    let sx = self.meta.sub_tile_cols
+    let top = pixel / layout.width / sy * sy
+    let h = sy.min(layout.height - top)
+    let band = pixel - top * layout.width
+    let left = band / h / sx * sx
+    let w = sx.min(layout.width - left)
+    let within = band - left * h
+    if top + within / w >= used.height || left + within % w >= used.width {
+      return 0.0
+    }
+  }
+  raise Invalid("non-finite floating sample")
+}
+
+///|
+fn RawImage::read_rows(
+  self : RawImage,
+  index : Int32,
+  file : Tiff,
   start : Int32,
-  bits : Int32,
-  stride : Int32,
   output : SampleData,
-  first : Int32,
-  pitch : Int32,
-  samples : Int32,
   rows : Int32,
 ) -> Unit raise DngError {
-  for y in 0..<rows {
+  let bits = self.meta.bits
+  let planes = self.layout.block_planes
+  let stride = self.layout.row_bytes(bits, planes)
+  let pitch = self.layout.width * planes
+  // Grouped blocks need their full storage order for the scatter below.
+  let (samples, height) = if self.grouped() || self.meta.compression == 8 {
+    (pitch, rows)
+  } else {
+    let used = self.block_rect(index)
+    (used.width * planes, used.height)
+  }
+  for y in 0..<height {
     let pos = start + y * stride
-    let dest = first + y * pitch
+    let dest = y * pitch
     match output {
-      U16(a) => self.unpack_row(pos, bits, a, dest, samples)
-      U32(a) => self.unpack_unsigned(pos, bits, a, dest, samples)
+      U16(a) => file.unpack_row(pos, bits, a, dest, samples)
+      U32(a) => file.unpack_unsigned(pos, bits, a, dest, samples)
       F32(a) => {
         let step = bits / 8
         for x in 0..<samples {
-          a[dest + x] = expand_float(
-            self.float_code(pos + x * step, bits),
-            bits,
-          )
+          let code = file.float_code(pos + x * step, bits)
+          a[dest + x] = self.block_float(index, dest + x, code)
         }
       }
     }
@@ -390,27 +429,10 @@ fn RawImage::read_block(
     1 => {
       let block = SampleData::make(meta, w * rows * planes)
       let file = Tiff::{ data: bytes.data(), le: meta.little_endian, }
-      // Unused edge bytes can contain arbitrary floating bit patterns.
-      // Grouped blocks need their full storage order for the scatter below.
-      let (width, height) = if self.grouped() {
-        (w, rows)
-      } else {
-        let used = self.block_rect(i)
-        (used.width, used.height)
-      }
-      file.read_rows(
-        offset,
-        meta.bits,
-        layout.row_bytes(meta.bits, planes),
-        block,
-        0,
-        w * planes,
-        width * planes,
-        height,
-      )
+      self.read_rows(i, file, offset, block, rows)
       block
     }
-    8 => decode_deflate(bytes, meta, w * planes, rows, planes, padded?)
+    8 => self.decode_deflate(i, bytes, rows, padded?)
     52546 =>
       if meta.sample_format == 3 {
         F32(decode_jxl_float(bytes, w, rows, planes))
