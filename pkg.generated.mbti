@@ -533,6 +533,7 @@ pub struct RawImage {
   mut sof3_overrange : Int32
   // private fields
 }
+pub fn RawImage::bayer_codes(Self) -> FixedArray[UInt16] raise DngError
 pub fn RawImage::blocks(Self) -> Array[RawBlock]
 pub fn RawImage::decode_block(Self, Int32, Bytes) -> DecodedBlock raise DngError
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
@@ -549,6 +550,7 @@ pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
+pub fn RawImage::with_mosaic(Self, SampleData, black? : Array[Double], white~ : Double, noise_profile? : Array[Double]) -> Self raise DngError
 pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
