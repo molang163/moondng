@@ -132,6 +132,16 @@ def layout_cases():
         yield "layout", name, fixture(**opts)
 
 
+def remove(data, page, tag, fmt):
+    """Close the entry gap, moving the NextIFD link but no pointed-to bytes."""
+    n = len(page.tags)
+    end = page.offset + fmt.tagnosize + n * fmt.tagsize + fmt.offsetsize
+    out = bytearray(data)
+    pack_into(fmt.tagnoformat, out, page.offset, n - 1)
+    out[tag.offset:end] = data[tag.offset + fmt.tagsize:end] + bytes(fmt.tagsize)
+    return out
+
+
 def auxiliary_cases():
     file = BytesIO()
     raw = np.arange(32*32, dtype="<u2").reshape(32, 32)*61
@@ -145,6 +155,8 @@ def auxiliary_cases():
         for name, role, photo in layers:
             data = raw if name == "alpha" else raw[::2, ::2]
             extra = [(254, "I", 1, role, False), (274, "H", 1, 1, False)]
+            if name == "preview":
+                extra.extend([(50970, "I", 1, 1, False), (51112, "d", 1, 1., False)])
             if name == "semantic":
                 extra.append((52526, "s", 0, "subject", False))
                 extra.append((52536, "I", 4, (0, 0, 16, 16), False))
@@ -165,9 +177,13 @@ def auxiliary_cases():
             yield edit("short", p.tags[279].valueoffset, pack("<I", p.databytecounts[0] - 1))
             for tag in (254, 256, 257, 258, 259, 262, 273, 274, 277, 278, 279):
                 yield edit(f"type-{tag}", p.tags[tag].offset + 2, pack("<H", 2))
+            for tag in (256, 257, 258, 262, 273, 279):
+                yield "auxiliary", f"aux/{name}-delete-{tag}", remove(original, p, p.tags[tag], t.tiff)
             yield edit("orientation", p.tags[274].valueoffset, pack("<H", 11))
             yield edit("ifd", root.tags[330].valueoffset+4*i, pack("<I", len(original)))
             if name == "preview":
+                for tag in (50970, 51112):
+                    yield edit(f"type-{tag}", p.tags[tag].offset + 2, pack("<H", 2))
                 yield edit("one-extra", p.offset, pack("<H", len(p.tags) + 1))
                 yield edit("ifd-count", p.offset, pack("<H", 256))
             if name == "semantic":

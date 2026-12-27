@@ -21,7 +21,7 @@ import tempfile
 import numpy as np
 import tifffile
 
-from structure_fixtures import auxiliary_cases, enhanced_cases, field_cases, layout_cases, version_cases
+from structure_fixtures import auxiliary_cases, enhanced_cases, field_cases, layout_cases, remove, version_cases
 from verify_raw import build_reference, read_samples, sample_file
 
 
@@ -36,16 +36,6 @@ def photos(caches, fetch):
     for key in PHOTOS:
         folder = next((d for d in caches if (d / (key + ".dng")).exists()), caches[0])
         yield sample_file(samples[key], folder, fetch)
-
-
-def remove(data, page, tag, fmt):
-    """Close the entry gap, moving the NextIFD link but no pointed-to bytes."""
-    n = len(page.tags)
-    end = page.offset + fmt.tagnosize + n * fmt.tagsize + fmt.offsetsize
-    out = bytearray(data)
-    pack_into(fmt.tagnoformat, out, page.offset, n - 1)
-    out[tag.offset:end] = data[tag.offset + fmt.tagsize:end] + bytes(fmt.tagsize)
-    return out
 
 
 def retype(data, tag, order):
