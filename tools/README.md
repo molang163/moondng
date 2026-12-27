@@ -438,7 +438,7 @@ To exercise the editor itself and the installable site, including local edits, d
 
 ```sh
 python3 studio/build.py _build/moondng.html
-"$py" tools/test_studio.py --html _build/moondng.html
+"$py" tools/test_studio.py --jobs 3 --html _build/moondng.html
 python3 studio/build.py _build/site --gallery --sample-cache "$cache"
 "$py" tools/test_studio_site.py _build/site
 ```

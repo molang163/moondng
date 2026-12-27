@@ -1009,6 +1009,50 @@ def open_scaled(page, folder):
     return scale
 
 
+def check_white_limits(page, folder):
+    # This identity-matrix Bayer ramp has a 1800 K neutral, below the
+    # temperature slider's 2000 K minimum. Adjusting tint must keep it.
+    import tifffile
+    warm = folder / "warm.dng"
+    warm.write_bytes(fixture(width=32, height=32, samples=b"\x00\x08" * 1024, camera=True))
+    with tifffile.TiffFile(warm, mode="r+") as tif:
+        tif.pages[0].tags[50728].overwrite((1, 1, 743086, 1000000, 77989, 1000000))
+    open_photo(page, warm)
+    page.locator("#raw-close").click()
+    page.locator("#tabs button").first.click()
+    panel = page.locator("#section-white")
+    if not panel.locator("input").first.is_visible():
+        panel.locator(".head").click()
+    temperature = panel.get_by_role("slider", name="色温", exact=True)
+    tint = panel.get_by_role("slider", name="色调", exact=True)
+    shot = temperature.get_attribute("aria-valuenow")
+    if abs(float(shot) - 1800) > 1:
+        raise ValueError(f"wrong as-shot white balance: {shot} K")
+    tint.press("ArrowRight")
+    expect(tint).to_have_attribute("aria-valuenow", "1")
+    expect(temperature).to_have_attribute("aria-valuenow", shot)
+    page.locator("#undo").click()
+    expect(panel.locator(".back")).to_be_hidden()
+
+    # At 5000 K and +50 as shot, -150 needs a shift of -200. A clamped
+    # relative shift would leave this camera at -100 instead.
+    offset = folder / "offset.dng"
+    offset.write_bytes(warm.read_bytes())
+    with tifffile.TiffFile(offset, mode="r+") as tif:
+        tif.pages[0].tags[50728].overwrite((894993895, 1000000000, 1, 1, 673711800, 1000000000))
+    open_photo(page, offset)
+    page.locator("#raw-close").click()
+    page.locator("#tabs button").first.click()
+    if abs(float(tint.get_attribute("aria-valuenow")) - 50) > 0.1:
+        raise ValueError("wrong as-shot tint")
+    field = panel.get_by_role("textbox", name="色调", exact=True)
+    field.fill("-150")
+    field.press("Enter")
+    expect(tint).to_have_attribute("aria-valuenow", "-150")
+    if abs(float(temperature.get_attribute("aria-valuenow")) - 5000) > 1:
+        raise ValueError("changing tint shifted the white balance temperature")
+
+
 def check_recovery(page, cli, files, folder, site):
     control, ready, export, fit, pick = inspector(page, cli, folder)
     page.goto((site / "moondng.html").as_uri())
@@ -1170,24 +1214,7 @@ def check_recovery(page, cli, files, folder, site):
     page.locator("#redo").click()
     expect(temperature).to_have_attribute("aria-valuenow", picked)
 
-    # This identity-matrix Bayer ramp has a 1800 K neutral, below the
-    # temperature slider's 2000 K minimum. Adjusting tint must keep it.
-    import tifffile
-    warm = folder / "warm.dng"
-    warm.write_bytes(fixture(width=32, height=32, samples=b"\x00\x08" * 1024, camera=True))
-    with tifffile.TiffFile(warm, mode="r+") as tif:
-        tif.pages[0].tags[50728].overwrite((1, 1, 743086, 1000000, 77989, 1000000))
-    open_photo(page, warm)
-    control("close").click()
-    page.locator("#tabs button").first.click()
-    shot = temperature.get_attribute("aria-valuenow")
-    if abs(float(shot) - 1800) > 1:
-        raise ValueError(f"wrong as-shot white balance: {shot} K")
-    tint.press("ArrowRight")
-    expect(tint).to_have_attribute("aria-valuenow", "1")
-    expect(temperature).to_have_attribute("aria-valuenow", shot)
-    page.locator("#undo").click()
-    expect(panel.locator(".back")).to_be_hidden()
+    check_white_limits(page, folder)
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng-example.html").as_uri())

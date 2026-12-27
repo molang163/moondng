@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Drive the offline studio through its controls and decode the actual downloads."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -103,6 +104,21 @@ def crop_history(page):
     expect(undo).to_be_disabled()
 
 
+def undo_auto(page):
+    light = page.locator("#section-light")
+    brightness = light.get_by_role("slider", name="Brightness", exact=True)
+    brightness.press("Shift+ArrowRight")
+    expect(brightness).to_have_attribute("aria-valuenow", "10")
+    # Undo in the same turn, before the real worker can return the suggestion.
+    light.get_by_role("button", name="Auto", exact=True).evaluate(
+        "button => { button.click(); document.querySelector('#undo').click() }")
+    # The export runs after Auto on the same worker.
+    result = jpeg(page)
+    expect(brightness).to_have_attribute("aria-valuenow", "0")
+    expect(page.locator("#redo")).to_be_enabled()
+    return result
+
+
 def desktop(page):
     # A sparse local file exercises the size check before any worker reads it.
     with tempfile.TemporaryDirectory() as directory:
@@ -122,7 +138,7 @@ def desktop(page):
     crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
-    before = jpeg(page)
+    before = undo_auto(page)
     # Every look shows its own version of this photograph.
     expect(page.locator(".presets i")).to_have_count(10)
     page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
@@ -392,21 +408,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--browser", help="Chrome or Chromium executable")
+    parser.add_argument("--jobs", type=int, default=1, help="parallel desktop and phone sections (default: 1)")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    with tempfile.TemporaryDirectory() as folder:
         path = args.html or Path(folder) / "studio.html"
         if not args.html:
             subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
-        errors = []
-        browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                     args=["--disable-gpu", "--disable-background-networking"])
-        desktop(open_page(browser, path, errors))
-        phone(open_page(browser, path, errors, mobile=True))
-        phone_export(open_page(browser, path, errors, mobile=True))
-        browser.close()
-        if errors:
-            raise ValueError(f"offline studio made external requests or raised errors: {errors}")
-        print(f"Chrome {browser.version}: offline editing, reopening and touch gestures passed")
+
+        def run_section(section):
+            errors = []
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
+                                             args=["--disable-gpu", "--disable-background-networking"])
+                try:
+                    section(open_page(browser, path, errors, mobile=section is not desktop))
+                finally:
+                    browser.close()
+                if errors:
+                    raise ValueError(f"{section.__name__}: external requests or page errors: {errors}")
+                print(f"Chrome {browser.version}: {section.__name__} passed", flush=True)
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            list(pool.map(run_section, (desktop, phone, phone_export)))
 
 
 if __name__ == "__main__":
