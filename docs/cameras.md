@@ -110,7 +110,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 204 份，dnglab 生成 176 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 15 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、151 款机型、165 份 DNG**。三方读取的 **1,833,139,686 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，106 份逐值相同，50 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 9 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、151 款机型、165 份 DNG**。三方读取的 **1,833,139,686 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，106 份逐值相同，50 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
 这批主图包括 RGGB 98 份、GBRG 18 份、BGGR 16 份、GRBG 16 份、RGB 12 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
@@ -122,7 +122,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 | Brand / 品牌 | Model / 机型 | 原片编号 | 份数 | 排列 | DNG | 原片 | RGB |
 | --- | --- | --- | ---: | --- | ---: | ---: | ---: |
-| ARRI | `ALEXA Mini` | #3497† ARI | 1 | BGGR 16b | 0 / 7,539,648 | LibRaw 无法解包 | 0.0030 / 0.0046 |
+| ARRI | `ALEXA Mini` | #3497 ARI | 1 | BGGR 16b | 0 / 7,539,648 | LibRaw 无法解包 | 0.0030 / 0.0046 |
 | Canon | `EOS 1000D`<br>`EOS Kiss F` | #1616 CR2<br>#6457 CR2 | 2 | RGGB 16b<br>RGGB 16b | 0 / 10,351,656<br>0 / 10,351,656 | 相同<br>相同 | 0.0088 / 0.0140<br>0.0165 / 0.0591 |
 | Canon | `EOS 10D` | #2027 CRW | 1 | RGGB 16b | 0 / 6,518,336 | 相同 | 0.0034 / 0.0090 |
 | Canon | `EOS 20D` | #1018 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0162 / 0.0204 |
@@ -180,7 +180,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Leaf | `Aptus 22` | #3196† MOS 16b | 1 | RGGB 16b | 0 / 21,418,752 | 相同 | 0.0019 / 0.0204 |
 | Leaf | `Credo 40` | #2014† IIQ | 1 | RGGB 16b | 0 / 40,811,392 | 40,811,389 / 1170 | 0.0126 / 0.0206 |
 | Leica | `D-LUX 4` | #2646 RWL | 1 | BGGR 16b | 0 / 9,735,768 | 相同 | 0.0080 / 0.0315 |
-| Leica | `D-LUX 5` | #2811† RWL | 1 | GRBG 16b | 0 / 8,173,872 | 相同 | 0.0039 / 0.0149 |
+| Leica | `D-LUX 5` | #2811 RWL | 1 | GRBG 16b | 0 / 8,173,872 | 相同 | 0.0039 / 0.0149 |
 | Leica | `D-LUX 6` | #6011 RWL | 1 | GRBG 16b | 0 / 9,315,712 | 相同 | 0.0040 / 0.0116 |
 | Minolta | `Alpha Sweet Digital`<br>`Dynax 5D` | #8070 MRW<br>#4246 MRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同 | 0.0048 / 0.0317<br>0.0108 / 0.0495 |
 | Minolta | `Alpha-7 Digital`<br>`Dynax 7D`<br>`Maxxum 7D` | #3919 MRW<br>#1826 MRW<br>#3365 MRW | 3 | RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 6,056,128<br>0 / 6,056,128<br>0 / 6,056,128 | 相同<br>相同<br>相同 | 0.0044 / 0.0103<br>0.0060 / 0.0112<br>0.0031 / 0.0087 |
@@ -231,14 +231,14 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-5` | #2152 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
 | Olympus | `E-510` | #5449 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0045 / 0.0079 |
 | Olympus | `E-620` | #1805 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0061 / 0.0142 |
-| Olympus | `E-M5 Mark II` | #2857† ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
+| Olympus | `E-M5 Mark II` | #2857 ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
 | Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
 | Olympus | `SP510UZ` | #2420 ORF 12b | 1 | GBRG 16b | 0 / 7,130,192 | 尺寸不同 | 0.0058 / 0.0140 |
 | Olympus | `SP550UZ` | #8609 ORF 12b | 1 | BGGR 16b | 0 / 7,130,192 | 尺寸不同 | 0.0034 / 0.0074 |
 | Olympus | `Stylus1`<br>`Stylus1s` | #3331 ORF 16b<br>#2602 ORF 16b | 2 | RGGB 16b<br>RGGB 16b | 0 / 11,968,000<br>0 / 11,968,000 | 相同<br>相同 | 0.0056 / 0.0135<br>0.0063 / 0.0153 |
 | Olympus | `XZ-1` | #1759 ORF 16b | 1 | RGGB 16b | 0 / 10,156,800 | 相同 | 0.0040 / 0.0102 |
-| OM Digital Solutions | `TG-7` | #6946† ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
+| OM Digital Solutions | `TG-7` | #6946 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
 | Panasonic | `DMC-FZ150` | #2666 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0064 / 0.0187 |
 | Panasonic | `DMC-FZ200` | #4186 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0147 / 0.0268 |
 | Panasonic | `DMC-FZ28` | #7330 RW2 | 1 | BGGR 16b | 0 / 7,723,576 | 相同 | 0.0121 / 0.0363 |
@@ -261,9 +261,9 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `K110D` | #1309 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0027 / 0.0140 |
 | Pentax | `K200D` | #5247 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0029 / 0.0107 |
 | Phase One | `IQ140` | #2023 TIF | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,099 / 1178 | 0.0021 / 0.0084 |
-| Phase One | `P40+` | #8010† IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
+| Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
 | Phase One | `P65+` | #2767 IIQ | 1 | RGGB 16b | 0 / 15,522,304 | 15,521,809 / 65532 | 0.0065 / 0.0178 |
-| Samsung | `GX-1L` | #8115† PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0046 / 0.0082 |
+| Samsung | `GX-1L` | #8115 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0046 / 0.0082 |
 | Samsung | `NX500` | #3668† SRW 12b | 1 | GRBG 16b | 0 / 28,166,656 | 相同 | 0.0040 / 0.0072 |
 | Sinar | `eVolution 75` | #6942† STI 16b | 1 | GRBG 16b | 0 / 33,286,656 | 相同 | 0.0113 / 0.0289 |
 | Sony | `DSC-F828` | #1351 SRF | 1 | RGBC 16b | 0 / 8,265,600 | 相同 | 0.0452 / 0.6635 |
@@ -359,7 +359,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#4456**。Nikon E5700 的 NEF 有绿、品红、黄、青四种滤色片，和 #2073 的 2 × 2 排列相同。4,956,224 个原值均与原片一致。
 - **#7082**。Pentax K-3 Mark III Monochrome 的 26,628,096 个原值逐个相同。成片中位差 28.6497，原因是[单色显示曲线](verification.md)不同。用 256 × 256 的单色灰阶图测量 SDK 对全部 65,536 个输入值的响应，应用到 moondng 的 RGB16 线性输出。6192 × 4128 成片的 99,846 个完整块的平均 RGB 与 SDK 全部一致。表中仍列两边原来的显示结果。
 - **#7745、#7765、#7818**。样片库把这些 NEF 标为 8 位，主图实际为 14 位。以 #7745 为例，这个压缩版本用[恒等表再加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L688-L763)，24,498,560 个值中有 18,375,539 个比直接解包低 1，其余相同。
-- **#8010**。Phase One P40+ 的 IIQ S 经 [dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/iiq.rs#L592-L649) 做过包括黑电平在内的传感器校正，DNG 的黑电平标为 0。[LibRaw 的这一步](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/preprocessing/raw2image.cpp#L62-L79)在解包后的 raw2image 阶段。这份原片最常见的差为 −1024，有 184,860 个采样，不能用固定偏移消除所有差异。
+- **#8010**。Phase One P40+ 的 IIQ S 经 [dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/iiq.rs#L592-L649) 做过包括黑电平在内的传感器校正，DNG 的黑电平标为 0。[LibRaw 的这一步](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/preprocessing/raw2image.cpp#L62-L79)在解包后的 raw2image 阶段。这份原片最常见的差为 −1024，有 184,860 个采样，不能用固定偏移消除所有差异。绝对差超过 32,767 的 27 个值在写入前已经变成 0。最大差出现在 (x, y) = (1568, 2582)，LibRaw 给出 65,508，`dnglab analyze --raw-pixel` 给出 0，后者全部 10,363,904 个值与 DNG 相同。
 - **#2767**。Phase One P65+ 的 IIQ S 同样在转换时做传感器校正，DNG 黑电平为 0。与直读原片相比，最常见的差为 −968（121,759 处），绝对差超过 32,767 的 4 个点在转换时均变成 0。以峰值处为例，按零起点的 (x, y) = (3404, 3203)，LibRaw 给出 65,532，写入前的 `dnglab analyze --raw-pixel` 已给出 0。该命令的全部 15,522,304 个值和 DNG 相同。
 - **#8849**。Sony ILCE-7M5 的 14 位 ARW 主图压缩值为 32766，[dnglab 按 ARW6 处理](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L148-L160)，本机 LibRaw 0.22.3 在打开阶段报格式不支持。转成 4640 × 3088 的 DNG 后，14,328,320 个采样与两套参照逐个相同。
 - 原片列标“末行”的 NEF，LibRaw 对[D40X、D60、D80、D3000](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2083-L2090)和[Nikon 1 系列](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2198-L2205)分别扣去 3 行和 2 行，[解码只写到调整后的高度](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)。直读原片的缓冲区末尾全为 0，DNG 保存了这些行。其余各行按 #5227 重放抖动后逐个相同。
@@ -401,7 +401,9 @@ python3 tools/compare_cameras.py converted --originals originals > results.jsonl
 用 `dng_validate` 1.7.1 (2835) 对 22 份 CC0 输入及下述合成用例做了 89 次测试。写出 **81 份 DNG**，另有 6 次只输出预览、2 次写出失败。这里按选项计数，同一文件多次重写会重复计入采样数，不计入上面的机型统计。
 
 - 68 份主图的 689,523,984 个采样与 LibRaw 和 Adobe 阶段 1 全部一致，包括两份原本就用有损 JPEG 的 DNG。
-- 13 份有损 JPEG XL 主图的 10,416,128 个采样中，**51,260 个相差 1 级**。LibRaw 在这里调用 Adobe SDK。另用 `djxl` 0.13.0 逐块解为 16 位并还原行列交错，结果与 Adobe 逐值相同。这些差异出现在[有损 JPEG XL 的舍入](jpeg-xl-limits.md)上，数字只适用于本批样本和构建。上面的目录脚本会为这些文件返回 1。
+- 13 份有损 JPEG XL 主图的 10,416,128 个采样中，**51,260 个相差 1 级**。LibRaw 在这里调用 Adobe SDK。另用 `djxl` 0.13.0 逐块解为 16 位并还原行列交错，结果与 Adobe 逐值相同。[有损 JPEG XL 的误差](jpeg-xl-limits.md)只适用于本批样本和构建。上面的目录脚本会为这些文件返回 1。
+
+用 #2671 的有损马赛克和额外一张 48×27 缩略图分开检查浮点重建与取整。与 libjxl 的浮点结果相比，量化前的最大绝对差分别折合 0.03125 和 0.05078 级。用单精度缩放并按最近值取整（正中间取偶数），libjxl 的两张结果与 Adobe 全同。只把 moondng 的最后一步换成这种取整，差异数从 2,882、35 降到 2,704、30。两步都会影响最终码值。额外缩略图不计入上面的总数。
 
 例如，将 #2671 重写成有损马赛克 DNG 后重测。使用已链接 Adobe SDK 的 LibRaw 对照程序，构建说明见上文。
 
@@ -488,3 +490,32 @@ python3 tools/compare_cameras.py rewritten --libraw-compare /path/to/libraw_comp
 - iPhone 12 Pro #4264 的 2016×1512 天空遮罩用一条 JPEG 存储。SDK 把遮罩放大到 4032×3024 后，默认和 `-losslessJXL` 都在写出时报告 `Compressed tile count mismatch`。在副本中只把遮罩改为未压缩的相同像素，核实输入遮罩 3,048,192 个值和主图压缩数据一致后重试。两份都能写出，放大后的遮罩各 12,192,768 个值与独立读取的 TIFF 像素相同。
 - **#2671 合成**以原始阶段 1 为主图，附上亮度减半的阶段 3、绿色通道高 8 位的语义遮罩、水平透明度和垂直深度渐变。六次写出的所有附图均与 tifffile / imagecodecs 逐值一致。两次 `-transparency` 和 `-depthMap` 还各对照了导出的 TIFF，透明度和深度各 518,400 点全同。
 - 合成样本的 RGB 列比较默认主图与 Adobe 的白底图。Adobe 在显示编码后合成白底，moondng 默认输出主图，`--mask 1 --background white` 在线性光下合成。显式选白底时，五份原尺寸图为 24.8648 / 41.5753，缩略图为 33.1111 / 49.1142。另将 moondng 的 16 位成片按 Adobe 的顺序合成，即每通道取 `65535 − (65535 − 码值) × 透明度 / 255` 再取整，误差分别降至 0.0030 / 0.0071 和 0.0005 / 0.0016。
+
+## Google HDR+ 连拍 DNG · Burst photography
+
+[Google HDR+ 数据集](https://storage.googleapis.com/hdrplusdata/README.html)的 20171106_subset 中，6 款手机共 12 组，每组抽两帧和一份合成图。36 份 DNG 主图共 **437,036,544 个采样，全部与 LibRaw 和 Adobe 阶段 1 逐值相同**。这 6 款机型单独统计。
+
+取 `bursts/<组号>/payload_N<三位帧号>.dng` 中由 `reference_frame.txt` 标记的帧（从 0 开始）和另一帧，再取 `results_20171023/<组号>/merged.dng`。按[安卓官方设备表](https://source.android.com/docs/setup/reference/build-numbers)把 marlin 归为 Pixel XL、bullhead 归为 Nexus 5X。5a9e 的输入缺厂商和型号，Nexus 5 来自同组合成图。
+
+帧号、DNG 差异数 / 总数、成片块误差中位数 / p95 均按参考帧、另一帧、合成图排列。“DNG”列对照同一文件的主图。另将合成图与 LibRaw 直接解包的参考帧比较。两边尺寸相同时用全幅，否则取合成图的 ActiveArea，与输入帧尺寸和滤阵相同。偏移为合成图左、上两侧跳过的像素数。
+
+参考帧白电平是 1023，合成图是 16368。“合成与参考”列列出未缩放时的差异数、参考帧乘 16 后的差异数，以及后者的绝对差中位数 / p95（换回参考帧码值）。HDR+ 会配准并合并多帧，乘 16 仅统一白电平，多帧合成仍会改动原值。
+
+| 手机 | 组号 | 帧号 | DNG | RGB | 偏移 (x, y) | 合成与参考 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Nexus 6P | `0030_20151214_101221_477` | 000<br>007<br>merged | 0 / 12,192,768<br>0 / 12,192,768<br>0 / 12,354,240 | 0.0272 / 0.0532<br>0.0126 / 0.0430<br>0.0364 / 0.0889 | 48, 2 | 12,192,768<br>11,832,433<br>0.6250 / 2.8125 |
+| Pixel XL | `0127_20161107_171749_524` | 003<br>008<br>merged | 0 / 12,322,112<br>0 / 12,322,112<br>0 / 12,322,112 | 0.0106 / 0.0426<br>0.0104 / 0.0430<br>0.0121 / 0.0352 | 0, 0 | 12,322,112<br>12,228,946<br>2.3750 / 12.4375 |
+| Pixel XL | `0047_20160609_133132_746` | 002<br>006<br>merged | 0 / 12,289,728<br>0 / 12,289,728<br>0 / 12,322,112 | 0.0134 / 0.0214<br>0.0134 / 0.0214<br>0.0478 / 0.0898 | 0, 8 | 12,289,728<br>12,188,003<br>2.0625 / 7.4375 |
+| Pixel | `0132_20160917_175200_202` | 001<br>002<br>merged | 0 / 12,289,728<br>0 / 12,289,728<br>0 / 12,322,112 | 0.0057 / 0.0149<br>0.0057 / 0.0149<br>0.0046 / 0.0126 | 0, 8 | 12,289,728<br>12,062,767<br>1.0000 / 4.5000 |
+| Nexus 6 | `33TJ_20150612_201525_012` | 000<br>009<br>merged | 0 / 13,128,960<br>0 / 13,128,960<br>0 / 13,128,960 | 0.0416 / 0.2220<br>0.0692 / 0.2501<br>0.0154 / 0.0920 | 0, 0 | 13,128,960<br>12,892,238<br>1.0000 / 5.2500 |
+| Nexus 6 | `33TJ_20150606_224837_294` | 000<br>009<br>merged | 0 / 13,128,960<br>0 / 13,128,960<br>0 / 13,128,960 | 0.0038 / 0.0174<br>0.0067 / 0.0229<br>0.0254 / 0.0467 | 0, 0 | 13,128,960<br>13,095,630<br>6.4375 / 19.3125 |
+| Nexus 5 | `5a9e_20141006_102246_788` | 000<br>005<br>merged | 0 / 8,081,920<br>0 / 8,081,920<br>0 / 8,081,920 | 0.0026 / 0.0061<br>0.0025 / 0.0061<br>0.0026 / 0.0068 | 0, 0 | 8,081,920<br>8,012,931<br>2.0625 / 7.8125 |
+| Nexus 6P | `0030_20151121_161242_822` | 002<br>004<br>merged | 0 / 12,192,768<br>0 / 12,192,768<br>0 / 12,354,240 | 0.0243 / 0.1830<br>0.0239 / 0.1868<br>0.0107 / 0.0209 | 48, 2 | 12,192,768<br>11,966,477<br>0.9375 / 4.8750 |
+| Nexus 6P | `5066_20151225_152852_273` | 003<br>002<br>merged | 0 / 12,192,768<br>0 / 12,192,768<br>0 / 12,354,240 | 0.0076 / 0.0396<br>0.0075 / 0.0364<br>0.0105 / 0.0305 | 48, 2 | 12,192,768<br>11,952,885<br>0.9375 / 4.8125 |
+| Nexus 5X | `4742_20150918_130425_235` | 000<br>007<br>merged | 0 / 12,192,768<br>0 / 12,192,768<br>0 / 12,354,240 | 0.0164 / 0.2414<br>0.0272 / 0.2394<br>0.0114 / 0.0472 | 48, 2 | 12,192,768<br>11,936,783<br>0.8750 / 4.8750 |
+| Pixel XL | `0127_20161018_111029_303` | 002<br>006<br>merged | 0 / 12,289,728<br>0 / 12,289,728<br>0 / 12,322,112 | 0.0121 / 0.0226<br>0.0115 / 0.0225<br>0.0307 / 0.0611 | 0, 8 | 12,289,728<br>12,216,476<br>2.8125 / 9.1875 |
+| Nexus 6 | `33TJ_20150607_135208_428` | 000<br>009<br>merged | 0 / 13,128,960<br>0 / 13,128,960<br>0 / 13,128,960 | 0.5242 / 0.6438<br>0.5219 / 0.6404<br>0.0247 / 0.0293 | 0, 0 | 13,128,960<br>13,053,426<br>3.0000 / 9.6250 |
+
+Nexus 6 的 `33TJ_20150607_135208_428` 两帧成片误差最大。两边去马赛克后的 16 位值最多相差 1 级。随后 SDK 会对两个光源各自的 ColorMatrix 做归一化并保留四位小数，moondng 直接插值文件中的矩阵。对照实验只在临时副本中按 SDK 处理两张矩阵，D50 白点映射后的最大分量分别从 0.9620、1.0684 调到约 1。两张 Adobe 成片各 37,992,192 个值均未变化，moondng 对 Adobe 的 p95 从 0.6438、0.6404 降到 0.0376、0.0374。
+
+样片由 Samuel W. Hasinoff、Dillon Sharlet、Ryan Geiss、Andrew Adams、Jonathan T. Barron、Florian Kainz、Jiawen Chen 和 Marc Levoy 提供，见[论文与数据集](https://www.hdrplusdata.org/)，许可为 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。这里仅列测量结果。
