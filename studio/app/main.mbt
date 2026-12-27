@@ -237,7 +237,9 @@ fn start_bar() -> Unit {
 ///|
 /// Say how far a slow photograph has come, on top of whatever is shown.
 fn show_progress(share : Double) -> Unit {
-  let text = if share > 0.0 {
+  let text = if share >= 1.0 {
+    say("正在显影…", "Developing…")
+  } else if share > 0.0 {
     say("正在解码 ", "Decoding ") + "\{(share * 100.0).to_int()}%"
   } else {
     say("正在读取照片…", "Reading the photo…")

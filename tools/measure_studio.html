@@ -103,7 +103,8 @@ async function measure(frame, report, show) {
     let pos;
     for (let k = 0; k < steps; k++) {
       await tick();
-      pos = k < 25 ? .56 + k * .006 : k < 65 ? .704 - (k - 24) * .01 : .304 + (k - 64) * .01;
+      // Stay clear of zero, where the control holds on to a finger.
+      pos = k < 25 ? .56 + k * .015 : k < 65 ? .92 - (k - 24) * .009 : .56 + (k - 64) * .009;
       send("pointermove", pos);
       if (last !== value()) changes++;
       last = value();
