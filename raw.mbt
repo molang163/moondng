@@ -190,6 +190,7 @@ priv struct BlockAssembly {
   rows : FixedArray[Int32]
   columns : FixedArray[Int32]
   seen : FixedArray[Bool]
+  mut jxl : JxlScratch?
   mut remaining : Int32
   mut sof3_overrange : Int32
 }
@@ -339,6 +340,14 @@ pub fn RawImage::decode_block(
     guard m.jxl_bits == Some(depth) else {
       raise Invalid("inconsistent JPEG XL precision between blocks")
     }
+    // Only the worker assembling an image keeps the private float planes.
+    // A worker sending blocks elsewhere never starts an assembly.
+    if m.sample_format != 3 && self.pending is Some(assembly) {
+      if assembly.jxl is None {
+        assembly.jxl = Some(JxlScratch::new())
+      }
+      return self.read_block(index, bytes[:], scratch?=assembly.jxl)
+    }
   } else if m.compression == 8 {
     let size = layout.row_bytes(m.bits, layout.block_planes) *
       layout.stored_rows(index, m.height)
@@ -357,7 +366,7 @@ fn RawImage::decode_all(
   let scratch : JxlScratch? = if self.meta.compression == 52546 &&
     self.meta.sample_format != 3 &&
     self.layout.offsets.length() > 1 {
-    Some({ pixels: None, planes: [[], [], []], })
+    Some(JxlScratch::new())
   } else {
     None
   }
@@ -370,6 +379,10 @@ fn RawImage::decode_all(
       issues=self.meta.compatibility.issues,
     )
     self.put_block(i, block)
+    // Only this loop knows the caller cannot keep the decoded tile.
+    if scratch is Some(work) && block.data is U16(buf) {
+      work.pixels = Some(buf)
+    }
   }
   if padded.val {
     self.layout.note_padding(self.meta.compatibility.issues)
@@ -659,6 +672,7 @@ pub fn RawImage::put_block(
           rows: field_order(meta.height, meta.row_interleave_factor),
           columns: field_order(meta.width, meta.column_interleave_factor),
           seen: FixedArray::make(count, false),
+          jxl: None,
           remaining: count,
           sof3_overrange: 0,
         }

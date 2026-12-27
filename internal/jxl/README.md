@@ -107,8 +107,10 @@ for comparisons against `djxl`.
   Sequential decoding of integer tiles reuses the 16-bit tile buffer after
   copying it into the raster. VarDCT keyframes can also reuse three private
   float planes. Each plane is charged against the new tile's allocation
-  limit and cleared before reading sparse coefficients. Independently
-  decoded blocks always own their buffers.
+  limit and cleared before reading sparse coefficients. A worker assembling
+  a raster can reuse these planes between the first and last `put_block`.
+  Workers that only send blocks do not retain them. Each `decode_block`
+  result owns its sample buffer.
   The general stream reader still handles internally padded output.
 
 ## Reproduce the single-thread timings

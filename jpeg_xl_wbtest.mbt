@@ -116,9 +116,21 @@ test "JPEG XL clears uncoded VarDCT coefficients and resizes the last strip" {
   })
   let raw = decode(file)
   let header = decode_header(file)
-  for i, bytes in [ramp, flat, last] {
-    header.put_block(i, header.decode_block(i, bytes))
-  }
+  // Start assembly from the short strip, then keep both full strips
+  // alive until we can place them in reverse order.
+  let tail = header.decode_block(2, last)
+  assert_true(header.pending is None)
+  header.put_block(2, tail)
+  let a = header.decode_block(0, ramp)
+  let plane = header.pending.unwrap().jxl.unwrap().planes[0]
+  assert_true(plane.length() > 0)
+  let b = header.decode_block(1, flat)
+  assert_true(
+    physical_equal(plane, header.pending.unwrap().jxl.unwrap().planes[0]),
+  )
+  header.put_block(1, b)
+  header.put_block(0, a)
+  assert_true(header.pending is None)
   assert_eq(raw.to_le_bytes(), header.to_le_bytes())
   for i in 54..<114 {
     let expected = if i < 108 { 11988 } else { 43015 }

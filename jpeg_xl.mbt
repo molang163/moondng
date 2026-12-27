@@ -286,12 +286,16 @@ fn jxl_error(err : @bitstream.JxlError) -> DngError {
 }
 
 ///|
-// Only the sequential decoder lends storage across tiles. put_block
-// copies the integers before the next tile needs them. The VarDCT
+// Only decode_all lends pixels after put_block copies them. VarDCT
 // planes are private to the renderer and never reach a DecodedBlock.
 priv struct JxlScratch {
   mut pixels : Samples?
   planes : FixedArray[FixedArray[Float]]
+}
+
+///|
+fn JxlScratch::new() -> JxlScratch {
+  { pixels: None, planes: [[], [], []], }
 }
 
 ///|
@@ -316,9 +320,6 @@ fn decode_jxl(
     Integer(out, 1 << bits),
     scratch?,
   )
-  if scratch is Some(work) {
-    work.pixels = Some(out)
-  }
   out
 }
 
