@@ -108,29 +108,36 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`42b9030`，#2338 成片复测版本见下）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **7 个品牌、10 款机型、10 份 DNG**。三方读取的 **81,883,136 个采样值全部一致**。其中 6 份与 LibRaw 直接解包相机原片也完全相同。
+用 moondng 原生 CLI（`42b9030`，#2338 成片复测版本见下）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **10 个品牌、15 款机型、15 份 DNG**。三方读取的 **127,391,872 个采样值全部一致**。其中 8 份与 LibRaw 直接解包相机原片也完全相同。
 
 “DNG”列是三方逐值对照的差异数 / 总数，“原片”列是直接读原片时的差异数 / 最大绝对差。最后一列是成片对 Adobe 的块误差中位数 / p95（0–255），方法见下。
 
 | Brand / 品牌 | Model / 机型 | 原片编号 | 份数 | DNG | 原片 | RGB |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Canon | `Canon PowerShot A610` | #4811 CRW | 1 | 0 / 5,258,496 | 相同 | 0.0026 / 0.2866 |
+| Canon | `EOS 40D` | #2102 CR2 | 1 | 0 / 7,558,272 | 7,558,272 / 25100 | 0.0078 / 0.0106 |
 | Canon | `EOS Digital Rebel XT` | #1230 CR2 | 1 | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
 | Canon | `EOS R6` | #4659 CR3 | 1 | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
 | Canon | `PowerShot G1` | #2073 CRW | 1 | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
 | Fujifilm | `FinePix S5000` | #2726 RAF | 1 | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `X-S10` | #4190 RAF | 1 | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
+| GoPro | `HERO7 Black` | #2908 GPR | 1 | 0 / 12,000,000 | LibRaw 无法解包 | 0.0039 / 0.0135 |
 | Kodak | `DC120` | #2338 KDC | 1 | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
 | Nikon | `D2H` | #5227 NEF | 1 | 0 / 4,113,408 | 3,418,982 / 8 | 0.0027 / 0.0153 |
 | Olympus | `E-10` | #5424 ORF | 1 | 0 / 3,799,104 | 3,799,104 / 2481 | 0.0041 / 0.0092 |
 | Panasonic | `DMC-LX7` | #7008 RW2 | 1 | 0 / 2,015,104 | 相同 | 0.0064 / 0.0122 |
+| Pentax | `K10D` | #2239 PEF | 1 | 0 / 10,328,064 | 相同 | 0.0069 / 0.0126 |
+| Phase One | `P40+` | #8010 IIQ | 1 | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
 | Sony | `ILCE-7S` | #1582 ARW | 1 | 0 / 5,271,552 | 3,832,143 / 8 | 0.0040 / 0.0151 |
 
 ### 逐份说明
 
 - **#2073**。Canon PowerShot G1 的 2 × 2 滤色阵列有绿、品红、黄、青四种颜色，白电平为 1023。CRW 与 DNG 的 3,344,640 个采样值逐个相同。
+- **#2102**。Canon EOS 40D 的 sRAW2 存的是降采样的 YCbCr，两个解码器都先还原成 RGB。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L786-L860) 与 [LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L723-L753) 的白平衡系数处理和定标不同，乘积分别右移 8 位和 10 位。实测第一个像素分别为 (3080, 3866, 1631) 和 (878, 1103, 465)，转换后的三方读数一致。
 - **#2338**。Kodak DC120 的原片是 8 位 KDC，DNG 用 16 位存放，白电平仍为 255。DNG 没写拍摄白平衡，SDK 给出警告并使用 D55，原生版 `42b9030` 读对了全部采样，默认显影却报错。表中的成片数据来自 D55 回退修复版 `95e22a3` 的 Wasm CLI，输出 1280 × 960。另用一对 32 × 32 的测试图对照缺省白平衡和显式白点 (0.3324, 0.3474)，SDK 的两幅成片相同，修复版的两幅也逐字节相同。
-
 - **#2726**。Fujifilm FinePix S5000 的 RAF 经 LibRaw 解包是 1472 × 2160 单通道，dnglab 已转成 2944 × 2160 三通道 LinearRaw，两边没有一一对应的采样位置。
+- **#2908**。本机 LibRaw 0.22.3 解包 GoPro HERO7 Black 的 GPR 返回“不支持的格式”，不能做原片比较。转换后的 1200 万个 DNG 采样可全部核对。
+- **#8010**。Phase One P40+ 的 IIQ S 经 [dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/iiq.rs#L592-L649) 做过包括黑电平在内的传感器校正，DNG 的黑电平标为 0。[LibRaw 的这一步](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/preprocessing/raw2image.cpp#L62-L79)在解包后的 raw2image 阶段。这份原片最常见的差为 −1024，有 184,860 个采样，不能用固定偏移消除所有差异。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L899-L907)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1427-L1429)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
 - **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
