@@ -431,6 +431,27 @@ fn TonePlan::apply(
 /// Render the rectangle with the given edits. The result belongs to the
 /// renderer and is overwritten by the next call.
 pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
+  self.render_rows(edits, None)
+}
+
+///|
+/// As render, also return the signed linear sRGB luminance just before
+/// the display transform, after exposure, local adjustments and vignette.
+/// The packed plane excludes the extra margin used by sharpening.
+pub fn Renderer::render_with_luma(
+  self : Renderer,
+  edits : Edits,
+) -> (Raster, FixedArray[Float]) {
+  let values = FixedArray::make(self.width * self.height, 0.0F)
+  (self.render_rows(edits, Some(values)), values)
+}
+
+///|
+fn Renderer::render_rows(
+  self : Renderer,
+  edits : Edits,
+  luminance : FixedArray[Float]?,
+) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
   let source = view.data
@@ -471,6 +492,17 @@ pub fn Renderer::render(self : Renderer, edits : Edits) -> Raster {
     tone.apply(row, width, region, local_row)
     if vignette is Some(v) {
       v.apply(row, width, y)
+    }
+    if luminance is Some(plane) {
+      let j = y - output.margin
+      if j >= 0 && j < self.height {
+        for x in 0..<self.width {
+          let i = (x + output.margin) * 3
+          plane[j * self.width + x] = 0.2126F * row[i] +
+            0.7152F * row[i + 1] +
+            0.0722F * row[i + 2]
+        }
+      }
     }
     (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {

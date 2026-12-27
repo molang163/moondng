@@ -110,3 +110,38 @@ test "reject invalid headroom, scale, strip data and incomplete maps" {
   assert_true((Some(map.strip(1, b"", [])) catch { _ => None }) is None)
   assert_true((Some(map.finish(4, b"\x00")) catch { _ => None }) is None)
 }
+
+///|
+test "the editor keeps sharpening margins out of both planes, even after reuse" {
+  let photo = @edit.Photo::new(32, 16)
+  let data = FixedArray::makei(32 * 16 * 3, i => {
+    if i / 3 % 32 < 16 {
+      0.25F
+    } else {
+      1.0F
+    }
+  })
+  let scene = @edit.Scene::new(32, 16, data)
+  let renderer = @edit.Renderer::new(
+    photo,
+    @edit.Analysis::new(scene, photo),
+    scene,
+    32,
+    16,
+  )
+  let writer = @edit.JpegWriter::new(32, 16)
+  let gain = GainMap::new(writer)
+  let edits = { ..@edit.Edits::new(), exposure: 1.0, sharpen: 40.0, }
+  let (scan, codes) = gain.render(0, renderer, edits)
+  assert_eq(scan, writer.encode(renderer.render(edits), 0))
+  assert_eq(codes.length(), 32)
+  for i, code in codes {
+    if i % 8 < 4 {
+      assert_eq(code.to_int(), 0)
+    } else {
+      assert_true((code.to_int() - 128).abs() <= 1)
+    }
+  }
+  let (_, dim) = gain.render(0, renderer, @edit.Edits::new())
+  assert_eq(dim, b"\x00".repeat(32))
+}

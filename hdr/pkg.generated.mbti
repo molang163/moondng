@@ -27,6 +27,7 @@ pub struct GainMap {
 pub fn GainMap::boost(Self, Double) -> Double
 pub fn GainMap::finish(Self, Int32, BytesView, exif? : Bytes) -> (Bytes, Bytes) raise JpegError
 pub fn GainMap::new(@edit.JpegWriter, headroom? : Double, scale? : Int32) -> Self raise JpegError
+pub fn GainMap::render(Self, Int32, @edit.Renderer, @edit.Edits) -> (Bytes, Bytes) raise JpegError
 pub fn GainMap::strip(Self, Int32, BytesView, ArrayView[Float]) -> Bytes raise JpegError
 
 // Type aliases

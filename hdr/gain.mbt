@@ -115,12 +115,8 @@ pub fn GainMap::strip(
   sdr : BytesView,
   scene : ArrayView[Float],
 ) -> Bytes raise JpegError {
-  let writer = self.writer
-  guard index >= 0 && index < writer.strips() else {
-    raise InvalidOption("invalid JPEG strip index")
-  }
-  let rows = writer.strip.min(writer.height - index * writer.strip)
-  guard sdr.length() == rows * writer.width * 3 &&
+  let rows = self.rows(index)
+  guard sdr.length() == rows * self.writer.width * 3 &&
     scene.length() == sdr.length() else {
     raise InvalidOption("expected matching RGB strips")
   }
@@ -131,6 +127,35 @@ pub fn GainMap::strip(
       scene[at + 2].to_double(),
     )
   })
+}
+
+///|
+fn GainMap::rows(self : GainMap, index : Int32) -> Int32 raise JpegError {
+  let writer = self.writer
+  guard index >= 0 && index < writer.strips() else {
+    raise InvalidOption("invalid JPEG strip index")
+  }
+  writer.strip.min(writer.height - index * writer.strip)
+}
+
+///|
+/// Render one editor strip. Returns the ordinary JPEG scan bytes and
+/// uncompressed gain codes for this strip, ready to transfer to the caller.
+/// The renderer must be positioned at the start of the requested strip.
+pub fn GainMap::render(
+  self : GainMap,
+  index : Int32,
+  renderer : @edit.Renderer,
+  edits : @edit.Edits,
+) -> (Bytes, Bytes) raise JpegError {
+  let rows = self.rows(index)
+  guard renderer.width == self.writer.width && renderer.height == rows else {
+    raise InvalidOption("renderer size does not match the JPEG strip")
+  }
+  let (raster, light) = renderer.render_with_luma(edits)
+  let scan = self.writer.encode(raster, index)
+  let gain = self.reduce(raster.bytes(), rows, i => light[i / 3].to_double())
+  (scan, gain)
 }
 
 ///|
