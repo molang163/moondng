@@ -29,6 +29,11 @@ fn output_part(part : Bytes) -> Int32 {
 pub fn output_start(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
+  // Resolve the same color transform as the preview before dispatching any
+  // full-resolution strips. A bad white point must fail the whole export.
+  state.export_plan = None
+  let source = photo(edits) catch { e => return -failure(Show::to_string(e)) }
+  guard source is Some(_) else { return 0 }
   let width = number(request, "width").to_int()
   let height = number(request, "height").to_int()
   let bits = number(request, "bits").to_int()

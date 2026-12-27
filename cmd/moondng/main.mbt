@@ -68,8 +68,13 @@ async fn[A] read_input(
     err => raise FileError("cannot open input '\{path}': \{err}")
   }
   defer file.close()
+  if file.kind() is Directory {
+    raise FileError("cannot read '\{path}': input is a directory")
+  }
+  let size = file.size() catch {
+    err => raise FileError("cannot get size of input '\{path}': \{err}")
+  }
   try {
-    let size = file.size()
     if size <= 536870912L {
       return small(file.read_exactly(size.to_int()))
     }
@@ -81,6 +86,8 @@ async fn[A] read_input(
   } catch {
     @io.ReaderError::TransportError(inner, ..) =>
       raise FileError("cannot read '\{path}': \{inner}")
+    @io.ReaderError::UnexpectedEof =>
+      raise FileError("cannot read '\{path}': unexpected end of file")
     err => raise err
   }
 }

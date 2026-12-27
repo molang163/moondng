@@ -13,6 +13,13 @@ priv struct Export {
 }
 
 ///|
+/// While a batch runs, only the original selection needs its preview.
+priv struct PendingExport {
+  selected : Bool
+  run : () -> Unit
+}
+
+///|
 let exporter : Export = {
   edge: 0,
   quality: 92.0,
@@ -219,6 +226,7 @@ fn run_export() -> Unit {
   fn finish(message : String) {
     exporter.running = false
     exporter.cancel = None
+    let interrupted = view.idle is Some(_)
     view.idle = None
     view.busy = false
     by_id("saver").call("close")
@@ -228,7 +236,16 @@ fn run_export() -> Unit {
       view.session += 1
       view.tiles = ""
       refresh()
-      view.redraw()
+      // Canceling while the export waits for a preview invalidates that
+      // preview. Otherwise the canvas is still current. Do not retry failed
+      // edits and overwrite the export notice with the same preview error.
+      if interrupted {
+        view.redraw()
+      } else {
+        view.pump()
+        // Changing sessions also invalidated the preset thumbnails.
+        draw_looks()
+      }
     } else {
       view.open(current)
     }
@@ -262,7 +279,7 @@ fn run_export() -> Unit {
     by_id("export-status").say(
       "\{count + 1} / \{list.length()} · \{frame.name}",
     )
-    let act = () => {
+    let run = () => {
       view.busy = true
       export_photo(
         frame,
@@ -282,6 +299,7 @@ fn run_export() -> Unit {
         },
       )
     }
+    let act : PendingExport = { selected: physical_equal(frame, current), run, }
     if app.current is Some(now) && physical_equal(now, frame) && view.ready {
       view.idle = Some(act)
       view.pump()

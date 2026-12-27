@@ -7,13 +7,36 @@
 #include <iostream>
 #include <vector>
 
+#ifdef MOONDNG_USE_DNGSDK
+#include "dng_host.h"
+#include "dng_xmp_sdk.h"
+struct XmpRuntime {
+    XmpRuntime() { dng_xmp_sdk::InitializeSDK(); }
+    ~XmpRuntime() { dng_xmp_sdk::TerminateSDK(); }
+};
+#endif
+
 int main(int argc, char **argv) {
     const bool stored = argc == 4 && !std::strcmp(argv[3], "--stored");
     if (argc != 3 && !stored) {
         std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored]\n";
         return 2;
     }
+#ifdef MOONDNG_USE_DNGSDK
+    XmpRuntime xmp;
+    dng_host host;
+#endif
     LibRaw raw;
+#ifdef MOONDNG_USE_DNGSDK
+    // LibRaw 0.22.3 always delegates JPEG XL to the SDK when available.
+    // Keep its native decoders for other formats and request stage 1.
+    raw.set_dng_host(&host);
+    raw.imgdata.rawparams.use_dngsdk = LIBRAW_DNG_NONE;
+    raw.imgdata.rawparams.options &= ~(
+        LIBRAW_RAWOPTIONS_DNG_STAGE2 | LIBRAW_RAWOPTIONS_DNG_STAGE3 |
+        LIBRAW_RAWOPTIONS_DNG_STAGE2_IFPRESENT | LIBRAW_RAWOPTIONS_DNG_STAGE3_IFPRESENT |
+        LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL);
+#endif
     int err = raw.open_file(argv[1]);
     if (!err && stored) {
         // LibRaw normally expands LinearizationTable while unpacking. Use
@@ -51,7 +74,8 @@ int main(int argc, char **argv) {
     }
     const std::streamoff bytes = width * height * channels * 2;
     if (actual.tellg() != bytes) {
-        std::cerr << "Expected " << bytes << " bytes, got " << actual.tellg() << '\n';
+        std::cerr << "LibRaw " << width << 'x' << height << 'x' << channels
+                  << ": Expected " << bytes << " bytes, got " << actual.tellg() << '\n';
         return 1;
     }
     actual.seekg(0);

@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-Run from the repository root with a current MoonBit toolchain. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
+Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
 
 ## Build and run without a sample cache
 
@@ -14,8 +14,7 @@ moon check --deny-warn
 moon check --target all --deny-warn
 moon fmt --check
 moon info
-# moonc rc2 and rc3 use different generated-file comments.
-git diff --exit-code -I"^// Generated (using .moon info.|file), DON'T EDIT IT$" -- '*.mbti'
+git diff --exit-code
 moon test --target all
 moon test --target all --release
 moon build --release --target all
@@ -72,8 +71,12 @@ py=~/.cache/moondng-env/bin/python
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
   [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
-  the script repeats the baseline and raw comparisons above, checks RAW
-  and RGB8 on four targets, then compares with the [Adobe render](#optional-adobe-comparison).
+  the script repeats the baseline and raw comparisons above. It also
+  requires an `image 0` warning in `info` for six broken previews.
+  The first strip has zero length in #3024, #3025 and #4709. Its declared
+  size extends past EOF in #2738, #3552 and #3563. No other changes
+  to `info` are allowed. The script checks RAW and RGB8 on four targets,
+  then compares with the [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
   16×16 block contributes the largest absolute difference in channel means
   on a 0–255 scale. The check fails if either the median or the 95th
@@ -503,9 +506,15 @@ To exercise the editor itself and the installable site, including local edits, d
 
 ```sh
 python3 studio/build.py _build/moondng.html
-"$py" tools/test_studio.py --jobs 3 --html _build/moondng.html
+"$py" tools/test_studio.py --jobs 3 --html _build/moondng.html --cli "$cli"
 python3 studio/build.py _build/site --gallery --sample-cache "$cache"
 "$py" tools/test_studio_site.py _build/site
 ```
+
+On desktop and in a touch viewport, the editor test downloads the full-size Sigma #7280 exports.
+It compares every 8- and 16-bit PPM and PNG channel with the native AHD result, checks 360 RGB
+patches in the decoded JPEG and compares the RAW bytes with `moondng raw`. Omit `--cli` to build the native executable.
+A separate Chromium process limits each Wasm memory to 2 MiB. The test checks the memory error in
+both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

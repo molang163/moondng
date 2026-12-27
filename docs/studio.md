@@ -1,6 +1,6 @@
 # 暗房工作原理 · Inside the darkroom
 
-[离线版用法](../README.zh-CN.md#在浏览器里使用暗房) · [Build and use the studio](../README.md#offline-darkroom)
+[离线版用法](guide.zh-CN.md#在浏览器里使用暗房) · [Build and use the studio](guide.md#offline-darkroom)
 
 ## 从文件到首图
 

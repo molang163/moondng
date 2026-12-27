@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Moves blocks of memory between the page and the MoonBit engine. The page
-// gives the first message the compiled module, so each worker starts fast.
+// Moves blocks of memory between the page and the MoonBit engine.
 let api;
 
 function put(bytes) {
@@ -38,25 +37,36 @@ async function load(file) {
   if (file.size > 0x7fffffff) throw new Error("DNG exceeds the 2 GiB input limit");
   const part = 1 << 22;
   api.file(file.size);
-  for (let at = 0; at < file.size; at += part) {
-    api.file_part(at, putBuffer(await read(file, at, at + part)));
+  try {
+    for (let at = 0; at < file.size; at += part) {
+      api.file_part(at, putBuffer(await read(file, at, at + part)));
+    }
+  } catch (error) {
+    api.file(0);
+    throw error;
   }
 }
 
+// The first worker receives the file only with peek. Share the result of
+// loading it so open never tries to parse a partial file after a read error.
+let previewLoad;
 const actions = {
   async start({module}) {
-    api = (await WebAssembly.instantiate(module, {})).exports;
+    // Bytes yield a module and an instance. A compiled module yields just the instance.
+    const result = await WebAssembly.instantiate(module, {});
+    api = (result.instance ?? result).exports;
     return {};
   },
   // Description and embedded preview. The file stays loaded for `open`.
   async peek({file, edge}) {
-    await load(file);
+    previewLoad = load(file);
+    await previewLoad;
     const note = takeText(api.peek(edge)), {at, length} = JSON.parse(note);
     return {note, buffer: length ? take(length, at) : null};
   },
   async open({file, pixels}) {
     const start = performance.now();
-    if (file) await load(file);
+    await (file ? load(file) : previewLoad);
     const info = takeText(need(api.open(pixels)));
     return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
   },
@@ -78,7 +88,7 @@ const actions = {
     const up = n => Math.ceil(n / step);
     const list = parts.map(p => {
       const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
-      const width = size >>> 16, height = size & 65535;
+      const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
       return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
     });
     api.tile_end();

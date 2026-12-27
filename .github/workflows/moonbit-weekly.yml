@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The reference compiler is the one used for the 0.4.0 measurements.
-        version: [latest, '1.0.0-rc2+ca74ebe6d']
+        # Test the minimum supported toolchain alongside the latest one.
+        version: [latest, '1.0.0-rc3+59b6157b9']
     env:
       VERSION: ${{ matrix.version }}
     steps:
