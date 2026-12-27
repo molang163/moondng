@@ -4,21 +4,21 @@
 
 2026-12-27 UTC，在同一核上用两个 moondng 版本和 LibRaw 0.22.3 的 `dcraw_emu` 处理[五份 CC0 原片](../tools/samples.tsv)。每次启动新进程，从打开 DNG 计到写完 8 位 PPM 并退出。下表是六轮用时的中位数，单位为秒。
 
-| 原片 | moondng 输出 | LibRaw 输出 | [0.4.0](https://github.com/molang163/moondng/tree/47990b1f3008c016d020aa07e248a488f0aead17) | [8056bec](https://github.com/molang163/moondng/tree/8056bec39762244dc424dd68c53b5903f4b330b6) | dcraw_emu |
+| 原片 | moondng 输出 | LibRaw 输出 | [0.4.0](https://github.com/molang163/moondng/tree/47990b1f3008c016d020aa07e248a488f0aead17) | [1be6305](https://github.com/molang163/moondng/tree/1be63055ae654d2467f9e2c9796c1e6fe39b2df5) | dcraw_emu |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| #2649 Canon EOS 5D Mark III | 1904 × 1064 | 1920 × 1080 | 0.247 | 0.070 | 0.108 |
-| #873 Pentax K-5 II | 4928 × 3264 | 4950 × 3284 | 3.375 | 1.106 | 0.913 |
-| #1376 Pentax K-3 II | 6016 × 4000 | 6028 × 4024 | 5.280 | 1.615 | 1.328 |
-| #5961 Google Pixel 6 Pro | 4064 × 3056 | 4080 × 3072 | 3.507 | 1.432 | 0.713 |
-| #1033 Canon EOS 5D Mark III（有损 JPEG） | 3960 × 2640 | 3960 × 2640 | 4.651 | 0.344 | 0.259 |
+| #2649 Canon EOS 5D Mark III | 1904 × 1064 | 1920 × 1080 | 0.188 | 0.057 | 0.088 |
+| #873 Pentax K-5 II | 4928 × 3264 | 4950 × 3284 | 2.304 | 0.831 | 0.688 |
+| #1376 Pentax K-3 II | 6016 × 4000 | 6028 × 4024 | 3.430 | 1.317 | 0.964 |
+| #5961 Google Pixel 6 Pro | 4064 × 3056 | 4080 × 3072 | 2.442 | 0.943 | 0.495 |
+| #1033 Canon EOS 5D Mark III（有损 JPEG） | 3960 × 2640 | 3960 × 2640 | 3.157 | 0.255 | 0.191 |
 
-两版 moondng 的五份输出逐字节相同。`8056bec` 比 0.4.0 少用约 59% 到 93% 的时间。与 `dcraw_emu` 相比，`8056bec` 在 #2649 上快了约 38 毫秒，其余四份由 `dcraw_emu` 更快。
+两版 moondng 的五份输出逐字节相同。`1be6305` 比 0.4.0 少用约 61% 到 92% 的时间。与 `dcraw_emu` 相比，`1be6305` 在 #2649 上快了约 31 毫秒，其余四份由 `dcraw_emu` 更快。
 
 两边都选拍摄白平衡和双线性插值。#1033 已有三个颜色通道，跳过去马赛克。裁剪、方向、色调和颜色处理各按程序自身的流程，前四份的实际输出尺寸也有差别。用时只适合比较这几条命令的总耗时，不能据此判断画质或单独的解码速度。
 
 ## 复现
 
-Arch Linux x86_64，AMD Ryzen 7 6800H，30 GiB 内存，MoonBit CLI 0.1.20261207、moonc v1.0.0-rc2。两版 moondng 均为 Native release。固定一个逻辑核，限制 OpenMP 使用一个线程。每份文件各预热一次，再轮换三个程序的先后顺序，各测六次。计时之外核对每次输出的尺寸、长度和 SHA-256。机器负载会影响绝对时间，建议在同一次运行中比较。
+Arch Linux x86_64，AMD Ryzen 7 6800H，30 GiB 内存，MoonBit CLI 0.1.20261218、moonc v1.0.0-rc3+59b6157b9。两版 moondng 均为 Native release。固定一个逻辑核，限制 OpenMP 使用一个线程。每份文件各预热一次，再轮换三个程序的先后顺序，各测六次。计时之外核对每次输出的尺寸、长度和 SHA-256。机器负载会影响绝对时间，建议在同一次运行中比较。
 
 准备好 Git、MoonBit、Python 3、`taskset` 和 LibRaw 的 `dcraw_emu`，在空目录中运行。若本机没有逻辑核 14，换成一个可用的核。
 
@@ -26,7 +26,7 @@ Arch Linux x86_64，AMD Ryzen 7 6800H，30 GiB 内存，MoonBit CLI 0.1.20261207
 export MOON_WORK=off
 git clone https://github.com/molang163/moondng.git moondng-speed
 cd moondng-speed
-git switch --detach 8056bec39762244dc424dd68c53b5903f4b330b6
+git switch --detach 1be63055ae654d2467f9e2c9796c1e6fe39b2df5
 git worktree add --detach ../v040 47990b1f3008c016d020aa07e248a488f0aead17
 (cd ../v040 && moon build --release --target native cmd/moondng)
 moon build --release --target native cmd/moondng

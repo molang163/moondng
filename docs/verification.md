@@ -4,7 +4,9 @@
 
 [快速和全量回归](../tools/README.md#quick-and-full-regression) · [复现命令](../tools/README.md) · [样片和 SHA-256](../tools/samples.tsv) · [算法资料和许可](sources.md) · [性能测量](benchmarks.md) · [第一阶段记录](https://github.com/molang163/moondng/blob/e8938f9d4c47e62015af42ca24648100437f16e6/docs/verification.md)
 
-2026-12-22 至 26 日（UTC），在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
+下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
+
+2026-12-27（UTC）用 MoonBit 0.1.20261218、moonc v1.0.0-rc3 复测了 [Mooncakes 安装示例](#mooncakes-040)和[显影耗时](libraw-speed.md)。12 月 22 至 26 日的历史数据使用 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3。
 
 当前实现尚未覆盖 [DNG 1.7.1.0 的全部组合](dng-coverage.md)。例如，每个 [JPEG XL 分块](jpeg-xl-limits.md#图像和分块)最多解码 1 亿像素。若双精度计算仍无法判断畸变校正会不会使图像折叠，显影时会跳过可选校正，遇到必选校正则报错。
 
@@ -592,6 +594,10 @@ SDK 与 moondng 在单色显示曲线、自动黑场、RGB 插值、单层 HDR �
 附加对照中，单独抵消 moondng 读取的文件基准曝光，#2599 和 #4169 加 1 EV，#1376 加约 0.506 EV，RGB 平均绝对差分别降到 0.00025、0.01075 和 0.00036。
 
 #5961 Pixel 6 Pro 的差异最大。抵消 +0.72 EV 后差为 0.05421，再关闭可选畸变校正后为 0.05023。最后只在临时副本中将 OpcodeList2 的四个必选 GainMap 标记为可选，用 `--exposure -0.72 --lens off` 显影，差降到 0.00127，亮度相关系数升到 0.999986。对照端始终读取原片。这说明比较时必须说明增益图和曝光策略。正常显影时 `--lens off` 仍会执行这张原片的四条必选 GainMap 指令。
+
+## Mooncakes 0.4.0
+
+从空缓存运行 `moon update` 和 `moon add molang163/moondng@0.4.0`，按[当时的库调用示例](https://github.com/molang163/moondng/blob/f13e652078721c4ddb54cb3a6a0cdf8d023d7ab2/README.zh-CN.md#库调用示例)读取 [#7280 适马 fp](https://github.com/molang163/moondng/blob/47990b1f3008c016d020aa07e248a488f0aead17/examples/7280.dng)。Native 和 Wasm 都生成了 1920 × 1080 的 16 位 PNG，曝光 −0.5 EV。两者的输出与同一套 rc3 工具链编译的 [0.4.0 命令行](https://github.com/molang163/moondng/tree/47990b1f3008c016d020aa07e248a488f0aead17)逐字节相同，SHA-256 为 `c64e00f92274eb8b6162b243510fa9fcb6fdc08d60053528959ff51764737d28`。再次写入已有文件时，示例报错，原文件校验值不变。
 
 ## Mooncakes 0.3.0
 
