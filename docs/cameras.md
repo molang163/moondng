@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 234 份，dnglab 生成 206 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 240 份，dnglab 生成 211 份，另有 29 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、180 款机型、195 份 DNG**。三方读取的 **2,252,906,334 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，123 份逐值相同，61 份有数值差异，9 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、185 款机型、200 份 DNG**。三方读取的 **2,310,507,414 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，126 份逐值相同，63 份有数值差异，9 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 115 份、BGGR 21 份、GBRG 21 份、GRBG 18 份、RGB 15 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 118 份、BGGR 23 份、GBRG 21 份、GRBG 18 份、RGB 15 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -261,6 +261,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `TG-5` | #1723 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0051 / 0.0207 |
 | Olympus | `XZ-1` | #1759 ORF 16b | 1 | RGGB 16b | 0 / 10,156,800 | 相同 | 0.0040 / 0.0102 |
 | OM Digital Solutions | `TG-7` | #6946 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
+| Panasonic | `DMC-FX150` | #7412 RW2 | 1 | BGGR 16b | 0 / 11,260,984 | 相同 | 0.0112 / 0.0296 |
 | Panasonic | `DMC-FZ100` | #5467 RW2 | 1 | GBRG 16b | 0 / 11,104,128 | 相同 | 0.0028 / 0.0084 |
 | Panasonic | `DMC-FZ150` | #2666 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0064 / 0.0187 |
 | Panasonic | `DMC-FZ200` | #4186 RW2 | 1 | GBRG 16b | 0 / 9,382,016 | 相同 | 0.0147 / 0.0268 |
@@ -273,6 +274,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Panasonic | `DMC-GF1` | #1478 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0211 / 0.0412 |
 | Panasonic | `DMC-GF2` | #6264 RW2 | 1 | GBRG 16b | 0 / 9,255,232 | 相同 | 0.0083 / 0.0154 |
 | Panasonic | `DMC-GH1` | #1320 RW2 | 1 | GBRG 16b | 0 / 9,180,416 | 相同 | 0.0104 / 0.0303 |
+| Panasonic | `DMC-LF1` | #1030 RW2 | 1 | RGGB 16b | 0 / 11,139,072 | 相同 | 0.0063 / 0.0106 |
 | Panasonic | `DMC-LX100` | #1139 RW2 | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0054 / 0.0142 |
 | Panasonic | `DMC-LX3` | #1395 RW2 | 1 | BGGR 16b | 0 / 7,788,312 | 相同 | 0.0049 / 0.0142 |
 | Panasonic | `DMC-LX7` | #7008 RW2 | 1 | GRBG 16b | 0 / 2,015,104 | 相同 | 0.0064 / 0.0122 |
@@ -280,6 +282,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `*ist DL` | #1083 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0051 / 0.0127 |
 | Pentax | `*ist DS` | #4392 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0040 / 0.0158 |
 | Pentax | `K-3 Mark III Monochrome` | #7082 PEF 14b | 1 | Mono 16b | 0 / 26,628,096 | 相同 | 28.6497 / 46.1689 |
+| Pentax | `K-r` | #8171 PEF 12b | 1 | BGGR 16b | 0 / 12,481,536 | 相同 | 0.0031 / 0.0066 |
 | Pentax | `K100D` | #2262 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0037 / 0.0070 |
 | Pentax | `K100D Super` | #5804 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0047 / 0.0103 |
 | Pentax | `K10D` | #2239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0069 / 0.0126 |
@@ -302,6 +305,8 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Sony | `ILCE-7M5` | #8849 ARW 14b | 1 | RGGB 16b | 0 / 14,328,320 | LibRaw 无法解包 | 0.0044 / 0.0129 |
 | Sony | `ILCE-7RM3` | #2045 ARW 14b | 1 | RGGB 16b | 0 / 42,560,000 | 29,545,005 / 3 | 0.0032 / 0.0175 |
 | Sony | `ILCE-7S` | #1582 ARW 14b | 1 | RGGB 16b | 0 / 5,271,552 | 3,832,143 / 8 | 0.0040 / 0.0151 |
+| Sony | `ILCE-7SM2` | #1080 ARW 12b | 1 | RGGB 16b | 0 / 12,212,224 | 9,397,069 / 8 抖动 | 0.0069 / 0.0229 |
+| Sony | `ILCE-9M3` | #7367 ARW 14b | 1 | RGGB 16b | 0 / 10,507,264 | 7,491,172 / 8 抖动 | 0.0042 / 0.0107 |
 
 以下文件的扩展名虽然不是 `.dng`，但原片已经有 DNGVersion 标签。改写结果单列，不计入上表。
 
@@ -352,6 +357,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - RaspberryPi RP_imx219（RAW，#4200）。未找到对应解码器。
 - Light L16（LRI，#4445）。未找到对应解码器。
 - Sigma SD14（X3F，#4462）。缺少 TIFF Make 标签。
+- Nikon Z f（NEF，#6887）。不支持高效率压缩。
 
 ### 逐份说明
 
@@ -410,7 +416,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
   - 恒等表，#2518（15361967）、#4723（13994659）、#7745（13902500）、#7765（15532531）、#7818（13963906）。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - 下列 ARW 按 #1582 的方法，用原片曲线和各行开头的 16 位种子逐点重算，全部复现了转换后 DNG 的原值。按曲线拐点分组。
-  - #2088、#2521，拐点为 2000、2600、3225、3525。
+  - #1080、#2088、#2521、#7367，拐点为 2000、2600、3225、3525。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1461-L1489)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
 - **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
 
