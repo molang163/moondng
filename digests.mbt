@@ -111,10 +111,10 @@ fn DngMd5::tiles(
 ///|
 /// Incremental NewRawImageDigest (51111). Feed each complete 256-row band
 /// in order, with one shorter band allowed at the bottom.
-pub struct RawDigest {
-  priv total : DngMd5
-  priv mut last : Bool
-  priv mut done : Bool
+struct RawDigest {
+  total : DngMd5
+  mut last : Bool
+  mut done : Bool
 }
 
 ///|

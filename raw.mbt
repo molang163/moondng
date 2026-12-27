@@ -443,6 +443,8 @@ fn RawImage::read_rows(
   start : Int32,
   output : SampleData,
   rows : Int32,
+  dest_offset~ : Int32 = 0,
+  dest_pitch? : Int32,
 ) -> Unit raise DngError {
   let bits = self.meta.bits
   let planes = self.layout.block_planes
@@ -453,11 +455,12 @@ fn RawImage::read_rows(
     (pitch, rows)
   } else {
     let used = self.block_rect(index)
-    (used.width * planes, used.height)
+    (used.width * planes, used.height.min(rows))
   }
+  let target_pitch = dest_pitch.unwrap_or(pitch)
   for y in 0..<height {
     let pos = start + y * stride
-    let dest = y * pitch
+    let dest = dest_offset + y * target_pitch
     match output {
       U16(a) => file.unpack_row(pos, bits, a, dest, samples)
       U32(a) => file.unpack_unsigned(pos, bits, a, dest, samples)
@@ -465,7 +468,7 @@ fn RawImage::read_rows(
         let step = bits / 8
         for x in 0..<samples {
           let code = file.float_code(pos + x * step, bits)
-          a[dest + x] = self.block_float(index, dest + x, code)
+          a[dest + x] = self.block_float(index, y * pitch + x, code)
         }
       }
     }

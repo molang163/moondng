@@ -99,15 +99,14 @@ pub fn RawRows::read(self : RawRows, n : Int32) -> SampleData raise DngError {
       for col in 0..<layout.across {
         let i = self.y / layout.height * layout.across + col
         let x = col * layout.width
-        tiff.read_rows(
+        self.image.read_rows(
+          i,
+          tiff,
           layout.offsets[i] + row * stride,
-          m.bits,
-          stride,
           out,
-          dst + x * m.samples_per_pixel,
-          pitch,
-          (m.width - x).min(layout.width) * m.samples_per_pixel,
           take,
+          dest_offset=dst + x * m.samples_per_pixel,
+          dest_pitch=pitch,
         )
       }
       self.y += take
