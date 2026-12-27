@@ -12,6 +12,7 @@ This table compares [0.3.0](https://github.com/molang163/moondng/tree/a04b5ee0f2
 | --- | --- |
 | **0.3.0** | Published, within the stated limits · 已发布，以本行限制为准 |
 | **0.4.0** | Added or changed in this version · 此版本新增或调整 |
+
 The last column links to tests in this checkout. Run `moon test coverage_wbtest.mbt --target wasm` for the boundary cases added here. The [tools guide](../tools/README.md) lists inputs for the independent checks. A link shows a tested case, not every possible combination. Resource limits are moondng policies.
 
 最后一列链接到仓库中的测试。运行 `moon test coverage_wbtest.mbt --target wasm` 可复核本表补测的边界。外部对照所需的文件和命令见[工具说明](../tools/README.md)。每行只列代表性用例。内存、条目数等上限由本实现设置。
@@ -168,7 +169,7 @@ The three lists act on stored codes, linear values and reconstructed channels, i
 | 1 · 106–108 | `WarpRectilinear` | **0.4.0** · Radial and tangential terms, shared or per plane · 径向和切向，可共用或分通道 | [warp](../tools/verify_warp.py) · [warp_models](../warp_models_wbtest.mbt) · [warp](../warp_wbtest.mbt) |
 | 2 · 108–110 | `WarpFisheye` | **0.4.0** · Angle polynomial, shared or per plane · 鱼眼角度多项式，可共用或分通道 | [warp](../tools/verify_warp.py) · [warp_models](../warp_models_wbtest.mbt) |
 | 3 · 110–111 | `FixVignetteRadial` | **0.4.0** · All three lists · 三张表均可校正暗角 | [vignette](../tools/verify_vignette.py) · [render](../tools/verify_render.py) |
-| 4 · 111–112 | `FixBadPixelsConstant` | **0.4.0** · Bayer lists 1–2, unsigned LONG marker · 前两表的拜耳图，完整无符号标记 | [bad_pixels](../bad_pixels_wbtest.mbt) · [opcodes](../opcodes_wbtest.mbt) |
+| 4 · 111–112 | `FixBadPixelsConstant` | **0.4.0** · Bayer lists 1–2. List 2 can miss nonzero markers such as 65535 · 前两表的拜耳图。第二表会漏修部分非零标记，例如 65535 | [bad_pixels](../bad_pixels_wbtest.mbt) · [opcodes](../opcodes_wbtest.mbt) |
 | 5 · 112 | `FixBadPixelsList` | **0.4.0** · Bayer lists 1–2, points and rectangles, repeated repairs with ID 4 · 前两表的拜耳图，点、矩形及与 4 号组合的多次修复 | [bad_pixels](../bad_pixels_wbtest.mbt) · [opcodes](../opcodes_wbtest.mbt) |
 | 6 · 113 | `TrimBounds` | **0.4.0** · Each trim resets the origin for the next operation · 每次裁边后重设原点 | [opcodes](../tools/verify_opcodes.py) · [opcodes](../opcodes_wbtest.mbt) |
 | 7 · 113 | `MapTable` | **0.4.0** · 1–65536 entries, extend short tables with the last entry · 1–65,536 项，短表沿用最后一项 | [opcodes](../tools/verify_opcodes.py) · [opcodes](../opcodes_wbtest.mbt) |

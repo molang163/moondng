@@ -198,7 +198,7 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `inspect_dng` 读元数据，校验布局和首个扫描头。`decode` 读取全部采样。处理大型 BigTIFF 时，`inspect_dng_at` 和 `decode_at` 接收 64 位文件大小和异步分段读取函数。
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
 - CFA 数据可以用 `raw.sensor_plane(sample=0)`。`meta.black_at` 以有效区左上角为原点。查询 `meta.color_at` 前先用 `raw.mosaic_site` 转换存储坐标。点被裁掉或发生早期畸变校正时，可能无法一一对应。
-- `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。`develop(preview_edge=900)` 可保留交互预览。
+- `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。制作[缩略图](examples/develop/main.mbt)时，调用 `develop(preview_edge=320)`，从 `image.preview` 取出小图，再调用它的 `adjust()`。`image.preview_rgb8()` 返回整张大图。
 - 源码版（Mooncakes 0.4.0 暂无）可用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
 需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。如果上层的工作区影响单独编译，可设置环境变量 `MOON_WORK=off`。
