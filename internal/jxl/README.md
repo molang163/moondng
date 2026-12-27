@@ -49,6 +49,14 @@ for comparisons against `djxl`.
 
 ## Decoder changes for DNG
 
+- Parse the optional preview width only for an explicit aspect ratio
+  code of zero. Use the preview dimensions to count groups and validate
+  their byte ranges before skipping the preview. The preview pixels
+  themselves are not decoded.
+- Keep decoded tiles in storage order. DNG uses TIFF orientation for
+  the whole image, so the DNG reader disables codestream orientation
+  before computing render bounds and writing samples.
+
 - The bit reader refills a word at a time when at least eight bytes remain
   in the group. The short tail uses byte reads. ANS clusters share a single
   contiguous alias table. The decoder reads the next 16 bits only when the

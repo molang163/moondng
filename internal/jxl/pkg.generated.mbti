@@ -175,7 +175,7 @@ pub fn JxlImageBuilder::alloc_tracker(Self, @grid.AllocTracker) -> Self
 pub fn JxlImageBuilder::build_uninit(Self) -> UninitializedJxlImage
 pub fn JxlImageBuilder::default() -> Self
 pub fn JxlImageBuilder::force_wide_buffers(Self, Bool) -> Self
-pub fn JxlImageBuilder::read(Self, Bytes) -> JxlImage raise @bitstream.JxlError
+pub fn JxlImageBuilder::read(Self, Bytes, apply_orientation? : Bool) -> JxlImage raise @bitstream.JxlError
 
 #derive(@debug.Debug)
 pub(all) enum LoadResult {
@@ -230,7 +230,7 @@ pub(all) enum SampleKind {
 type UninitializedJxlImage
 pub fn UninitializedJxlImage::feed_bytes(Self, BytesView) -> Int32 raise @bitstream.JxlError
 pub fn UninitializedJxlImage::reader(Self) -> @container.ContainerParser
-pub fn UninitializedJxlImage::try_init(Self) -> InitializeResult raise @bitstream.JxlError
+pub fn UninitializedJxlImage::try_init(Self, apply_orientation? : Bool) -> InitializeResult raise @bitstream.JxlError
 
 // Type aliases
 
