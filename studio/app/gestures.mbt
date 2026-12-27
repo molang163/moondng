@@ -169,6 +169,7 @@ fn cancel_tool() -> Unit {
   if app.grabbed is Some(before) && app.current is Some(frame) {
     app.grabbed = None
     let geometry = frame.edits.geometry != before.geometry
+    app.revision += 1
     frame.edits = before
     if geometry {
       view.moved()
@@ -222,28 +223,19 @@ fn hover_tool(e : Js) -> Unit {
 fn pick_white(e : Js) -> Unit {
   let (x, y) = view.pointed(e)
   let (px, py) = to_photo(mapping(), x, y)
-  let session = view.session
   app.picking = false
-  pool.ask(
-    pool.hands[0],
-    "neutral",
-    { "x": Json::number(px), "y": Json::number(py) },
-    reply => {
-      if session != view.session {
-        return
-      }
-      let white = @json.parse(reply.str("white")) catch { _ => Json::null() }
-      let temperature = number_of(white, "temperature")
-      if temperature == 0.0 {
-        notice(
-          say(
-            "这里没法当作灰色，请换一个不过曝的中性位置", "This spot cannot be gray. Choose a neutral area that is not clipped",
-          ),
-        )
-        refresh()
-        return
-      }
-      change(with_white(edits(), temperature, number_of(white, "tint")))
-    },
-  )
+  ask_adjustment("neutral", { "x": Json::number(px), "y": Json::number(py) }, reply => {
+    let white = @json.parse(reply.str("white")) catch { _ => Json::null() }
+    let temperature = number_of(white, "temperature")
+    if temperature == 0.0 {
+      notice(
+        say(
+          "这里没法当作灰色，请换一个不过曝的中性位置", "This spot cannot be gray. Choose a neutral area that is not clipped",
+        ),
+      )
+      refresh()
+      return
+    }
+    change(with_white(edits(), temperature, number_of(white, "tint")))
+  })
 }

@@ -465,22 +465,16 @@ fn adjust_panel() -> Array[Js] {
 }
 
 ///|
-/// Let the engine choose exposure and tones. Its answer describes the edits it
-/// was asked about, so anything done in the meantime makes it worthless.
+/// Let the engine choose exposure and tones.
 fn suggest() -> Unit {
-  let session = view.session
-  let asked = edits()
   if !view.ready {
     return
   }
-  pool.ask(
-    pool.hands[0],
+  ask_adjustment(
     "suggest",
     { "request": Json::string("{\"edits\":\{edits().to_json().stringify()}}") },
     reply => {
-      if session == view.session &&
-        edits() == asked &&
-        reply.str("error").is_empty() {
+      if reply.str("error").is_empty() {
         change(parse_edits(reply.str("edits")))
       }
     },
