@@ -6,6 +6,7 @@ See tools/README.md for dependencies and how to save the previous release.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 import filecmp
 from fractions import Fraction
 import json
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from threading import Semaphore
 import zlib
 
 from verify_raw import (BLACKMAGIC_DCT, SOF3_TQ, build_reference, check_cfa_dct,
@@ -135,8 +137,8 @@ def check_info(key, old, new):
         raise ValueError("info differs: " + (", ".join(keys) or "serialization"))
 
 
-def photo(source, baseline, sdk, libraw, floats):
-    with tempfile.TemporaryDirectory() as tmp:
+def photo(source, baseline, sdk, libraw, floats, large_images):
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as limits:
         folder = Path(tmp)
         if source.stem in REJECT:
             for cli in (baseline, CLI):
@@ -153,7 +155,10 @@ def photo(source, baseline, sdk, libraw, floats):
         info = json.loads(new)
         if not added:
             check_info(source.stem, run(baseline, "info", source), new)
-        count = info["width"] * info["height"] * info["samples_per_pixel"]
+        pixels = info["width"] * info["height"]
+        if pixels >= 40_000_000:
+            limits.enter_context(large_images)
+        count = pixels * info["samples_per_pixel"]
         for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
             before, now = folder / ("before" + suffix), folder / ("now" + suffix)
             run(CLI, op, source, now)
@@ -237,6 +242,8 @@ def damage(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["快速", "全量"])
+    parser.add_argument("-j", "--jobs", type=int, choices=range(1, 9), default=2,
+                        help="parallel photos and build jobs (default: 2, at most 3 photos ≥40 MP)")
     parser.add_argument("--sample", action="append", help="rerun only these photos, repeatable")
     parser.add_argument("--cache", type=Path, action="append", help="sample directory, repeatable")
     parser.add_argument("--baseline", type=Path, default=os.getenv("MOONDNG_BASELINE", CACHE / "baseline"),
@@ -271,15 +278,16 @@ def main():
     if full and not sdk:
         parser.error("supply --sdk /path/to/dng_validate or set DNG_VALIDATE")
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-    run("moon", "build", "--release", "--target", "all", "-j", "4", "cmd/moondng", "web")
+    run("moon", "build", "--release", "--target", "all", "-j", str(args.jobs), "cmd/moondng", "web")
     failures = []
     samples = rejected = 0
     medians = []
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         libraw, floats = build_reference(work), build_libraw(work)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            tasks = {pool.submit(photo, src, baseline, sdk, libraw, floats): i
+        large_images = Semaphore(3)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            tasks = {pool.submit(photo, src, baseline, sdk, libraw, floats, large_images): i
                      for i, src in sources.items()}
             for task in as_completed(tasks):
                 try:

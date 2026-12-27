@@ -87,6 +87,11 @@ py=~/.cache/moondng-env/bin/python
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
   each of 200 deterministic mutations (seed 42).
 
+Both modes process two photos at a time by default. Set `--jobs 1` to run
+serially or `--jobs 8` for up to eight photos in parallel. This also sets
+the MoonBit build job count. To limit memory use, at most three photos
+of 40 megapixels or more enter pixel processing at once.
+
 Only `--fetch-only` downloads photos. Every run verifies their SHA-256.
 Use `--cache DIR` repeatedly to search multiple directories (downloads go in
 the first), `--baseline FILE` to override the saved CLI, or `--sample 3229`
