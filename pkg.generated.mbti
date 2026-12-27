@@ -531,9 +531,7 @@ pub struct RawBlock {
   length : Int32
 }
 
-pub struct RawDigest {
-  // private fields
-}
+type RawDigest
 pub fn RawDigest::finish(Self, mask? : Bytes) -> Bytes raise DngError
 pub fn RawDigest::new() -> Self
 pub fn RawDigest::rows(Self, SampleData, width~ : Int32, planes~ : Int32, byte_codes? : Bool) -> Unit raise DngError
