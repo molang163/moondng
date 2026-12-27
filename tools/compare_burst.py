@@ -4,7 +4,7 @@
 Usage: python compare_burst.py CLI DATA OUT [BURST ...]
 DATA/<burst>/ holds payload_N000.dng ..., reference_frame.txt and merged.dng.
 Requires NumPy, tifffile, imagecodecs and Pillow >= 10.1.
-RMSE uses (code - black) / (white - black), without clipping. PSNR peak is 1.
+RMSE uses (code - black) / (white - max_black), without clipping. PSNR peak is 1.
 Shadow/detail are defined on the Google merge. Change includes camera shake.
 Each row of crops uses a common gain set from the reference and Google merge.
 Hasinoff et al., SIGGRAPH Asia 2016. https://hdrplusdata.org/dataset.html
@@ -42,7 +42,7 @@ def normalize(raw, area, black, white):
             raise ValueError(f"bad black/white levels {black}/{white}")
         plane = out[i // 2::2, i % 2::2]
         plane -= b
-        plane /= white - b
+        plane /= white - black.max()
     return out
 
 
@@ -94,13 +94,34 @@ def regions(google, variation):
     }
 
 
-def metrics(image, google, masks):
+def edge_response(image, google):
+    # Project onto strong *signed* reference edges so uncorrelated noise
+    # doesn't look like extra contrast. Average one Bayer cell before taking
+    # a derivative to avoid counting the color mosaic as high frequencies.
+    test, ref = blocks(image, 2), blocks(google, 2)
+    cross = energy = 0.0
+    for axis in (0, 1):
+        grad = np.diff(ref, axis=axis)
+        mag = np.abs(grad)
+        mask = mag >= np.quantile(mag, 0.99)
+        selected = grad[mask].astype(np.float64)
+        cross += np.sum(np.diff(test, axis=axis)[mask] * selected)
+        energy += np.sum(selected**2)
+    return f"{cross/energy:.5f}" if energy else ""
+
+
+def metrics(image, google, masks, subject):
     error = np.square(image - google)
     rmse = math.sqrt(error.mean(dtype=np.float64))
     psnr = -20 * math.log10(rmse) if rmse else math.inf
     tiles = blocks(error, 32)
+    moving = ""
+    if subject:
+        _, x, y = subject
+        moving = f"{math.sqrt(error[y:y+192, x:x+192].mean(dtype=np.float64)):.8f}"
     return [f"{rmse:.8f}", f"{psnr:.3f}",
-            *(f"{math.sqrt(tiles[m].mean()):.8f}" for m in masks.values())]
+            *(f"{math.sqrt(tiles[m].mean()):.8f}" for m in masks.values()),
+            edge_response(image, google), moving]
 
 
 def contact_sheet(output, images, cfa, masks, wb, omitted):
@@ -198,7 +219,8 @@ def compare(cli, group, out):
     contact_sheet(out / f"{group.name}.png", images, cfa, masks, gains, omitted)
     for method, image in zip(("single", "mean", "moondng"), images.values()):
         aligned = info["aligned"] if method == "moondng" else ""
-        yield [group.name, len(files), ref, method, aligned, *metrics(image, google, masks), omitted]
+        yield [group.name, len(files), ref, method, aligned,
+               *metrics(image, google, masks, SUBJECTS.get(group.name)), omitted]
 
 
 def main():
@@ -220,7 +242,8 @@ def main():
     with (args.out / "metrics.tsv").open("w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(("burst", "frames", "reference", "method", "aligned", "rmse", "psnr_db",
-                         "shadow_rmse", "detail_rmse", "change_rmse", "excluded_long"))
+                         "shadow_rmse", "detail_rmse", "change_rmse", "edge_response",
+                         "subject_rmse", "excluded_long"))
         writer.writerows(rows)
 
 
