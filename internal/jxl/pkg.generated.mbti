@@ -204,6 +204,7 @@ pub fn RawExif::tiff_header_offset(Self) -> UInt32
 
 type Render
 pub fn Render::color_channels(Self) -> ArrayView[@render.ImageBuffer]
+pub fn Render::color_transform_done(Self) -> Bool
 pub fn Render::duration(Self) -> UInt32
 pub fn Render::extra_channels(Self) -> (Array[ExtraChannel], ArrayView[@render.ImageBuffer])
 pub fn Render::image_all_channels(Self) -> FrameBuffer

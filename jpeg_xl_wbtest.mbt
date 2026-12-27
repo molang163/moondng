@@ -519,6 +519,96 @@ test "JPEG XL VarDCT can use a grayscale Modular half helper" {
 }
 
 ///|
+// Lossless 6x5, palette [1,1], index 1. With two deltas the stored value
+// is a residual from West, which uses North on the first column.
+test "JPEG XL adds the predictor to in-range palette deltas" {
+  let delta = @hex.decode("ff0a2020fc00458b080001002800cb0258c0105e00040a08")
+  let plain = @hex.decode("ff0a2020fc00458b080001002400cb0258c0105e000408")
+  let image = decode(jxl_fixture(delta))
+  let control = decode(jxl_fixture(plain))
+  for i in 0..<30 {
+    assert_eq(image.samples[i].to_int(), i % 6 + i / 6 + 1)
+    assert_eq(control.samples[i].to_int(), 1)
+  }
+}
+
+///|
+// MA property 17 is the previous channel's sample. Four leaves trigger
+// table lookup, three use the general tree. Both give RGB(1,2,3) in djxl.
+test "JPEG XL MA lookup tables keep previous channels" {
+  let table = @hex.decode(
+    "ff0a2020fc00141702080001006c00cb0292341044da1b0000000000255f4001051470502c0c81e16038",
+  )
+  let tree = @hex.decode(
+    "ff0a2020fc00141702080001005800cb02923410449a05000000945c4001050cc542180e0e",
+  )
+  for block in [table, tree] {
+    let raw = decode(
+      jxl_fixture(block, extra={
+        258: (3, [16, 16, 16]),
+        262: (3, [34892]),
+        277: (3, [3]),
+        50714: (3, [0, 0, 0, 0, 0, 0]),
+      }),
+    )
+    for i in 0..<90 {
+      assert_eq(raw.samples[i].to_int(), i % 3 + 1)
+    }
+  }
+}
+
+///|
+// Two 6x5 layers (Replace, Add) with no animation. Encode constants 8192
+// and 16384 with libjxl 0.13 at distance 1. The last two codestreams use
+// 1000 nits. Adobe Stage 1 and djxl agree on all four output rasters.
+test "JPEG XL blended layers are already in the signalled color space" {
+  let gray = @hex.decode(
+    "ff0a2020fc24c58d00130014005400b59fe0258ccdf6c22021e1a46128372761885125090013220a005800b59fe0258ccdf6c22021e1a861483707c310a34a1200",
+  )
+  let rgb = @hex.decode(
+    "ff0a2020fc640200130014005400b59fe0258ccdf6c22021e1a46128372761885125090013220a005800b59fe0258ccdf6c22021e1a861483707c310a34a1200",
+  )
+  let linear = @hex.decode(
+    "ff0a2020013f09450bf418000000000200130014005800b59fe0258ccdf6c22021e1ac616837e79521469524000013220a005800b59fe0258ccdf6c22021e1b06188372707434c2a4900",
+  )
+  let hlg = @hex.decode(
+    "ff0a2020013f491908f418000000000200130014005400b59fe0258ccdf6c22021e1a0610837a731c4a892040013220a005800b59fe0258ccdf6c22021e1a861483727c010a34a1200",
+  )
+  for
+    (block, planes, expected) in [
+      (gray, 1, 24652),
+      (rgb, 3, 24652),
+      (linear, 3, 24563),
+      (hlg, 1, 24591),
+    ] {
+    assert_eq(check_jxl(block, 6, 5, 16, planes), 16)
+    for sample in decode_jxl(block, 6, 5, 16, planes) {
+      assert_true((sample.to_int() - expected).abs() <= 1)
+    }
+  }
+}
+
+///|
+// libjxl 0.13.0, 16x257 PGM, all uint16 samples 32768.
+// cjxl gray.pgm gray.jxl -m 0 -d 1 --photon_noise_iso=100 --num_threads=0
+test "JPEG XL noise mirrors the last row when the last group is one row high" {
+  let block = @hex.decode(
+    "ff0a00081ee027292e0410308128006cc0040c0000000000083000010518704002b59fe0258ccdf6c22021002ee05dbc18740d607900c024102f00fd88097519252580e002294900",
+  )
+  let raw = decode(
+    jxl_fixture(block, extra={
+      256: (4, [16]),
+      257: (4, [257]),
+      278: (4, [257]),
+    }),
+  )
+  // djxl gray.jxl ref.pgm --num_threads=0
+  for (i, expected) in [(0, 32780), (4080, 32791), (4096, 32794), (4111, 32778)] {
+    assert_true((raw.samples[i].to_int() - expected).abs() <= 1)
+  }
+}
+
+///|
 // Two constant uint16 strips, 6x4 and 6x1. Toggle the second frame's
 // Gabor flag without changing its sample payload or the TIFF layout.
 test "JPEG XL checks Gabor on the short final strip" {

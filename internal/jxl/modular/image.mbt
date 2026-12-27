@@ -533,11 +533,8 @@ fn TransformedModularSubimage::decode_inner(
       decode_single_node(
         bs, decoder, dist_multiplier, predictor, wp_header, grid, node,
       )
-    } else if ma_tree.simple_table() is Some(table) {
-      decode_simple_table(
-        bs, decoder, dist_multiplier, predictor, wp_header, grid, table,
-      )
     } else {
+      // A table is still an MA tree. Its key can depend on earlier channels.
       let depth = ma_tree.max_prev_channel_depth()
       let wp_header = if ma_tree.need_self_correcting() {
         Some(wp_header)
@@ -545,7 +542,13 @@ fn TransformedModularSubimage::decode_inner(
         None
       }
       predictor.reset(grid.width, filtered_prev[0:depth], wp_header)
-      decode_slow(bs, decoder, dist_multiplier, ma_tree, predictor, grid)
+      if ma_tree.simple_table() is Some(table) {
+        decode_simple_table(
+          bs, decoder, dist_multiplier, predictor, grid, table,
+        )
+      } else {
+        decode_slow(bs, decoder, dist_multiplier, ma_tree, predictor, grid)
+      }
     }
     filtered_prev.insert(0, grid)
   }

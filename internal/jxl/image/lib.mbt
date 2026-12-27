@@ -211,7 +211,10 @@ pub fn ImageMetadata::use_fused_xyb(self : ImageMetadata) -> Bool {
   self.colour_encoding is Enum(enc) &&
   (
     enc.tf is (Pq | Dci | Gamma(..)) ||
-    (enc.tf is (Srgb | Hlg) && self.bit_depth is IntegerSample(bits_per_sample=16))
+    (
+      enc.tf is (Srgb | Hlg) &&
+      self.bit_depth is IntegerSample(bits_per_sample=16)
+    )
   )
 }
 

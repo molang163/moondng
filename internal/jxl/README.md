@@ -31,6 +31,15 @@ and regenerate the internal package interfaces with `moon info`.
   noise at output resolution for both RGB and grayscale.
 - Report truncated VarDCT data in a fully loaded frame even when a
   low-frequency preview is available.
+- In Modular data, add the prediction to palette indices in the delta
+  prefix, including nonnegative indices. Retain the previous channels when
+  an MA decision tree becomes a lookup table. The palette tests compare
+  both direct lookup and reconstruction with libjxl 0.13 predictors.
+- Mirror the last noise row when a two-row filter border reaches across a
+  group boundary and the remaining group has only one row.
+- Convert XYB layers into the source encoding before blending. Reuse the
+  same matrices and transfer curves as the single-frame DNG path, without
+  display tone mapping or a second inverse XYB transform after blending.
 - Correct the mirrored centre weight of a one-row Gabor filter
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats

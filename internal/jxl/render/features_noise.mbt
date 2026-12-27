@@ -388,7 +388,9 @@ fn fill_once(
     (fill_y, adjacent_groups[4], adjacent_groups[3], adjacent_groups[5])
   }
   let (source_y, c, l, r) = match c {
-    Some(c) => (source_y, c, l, r)
+    // The two-row halo can reach past a one-row group at the bottom.
+    // Reflect the second read onto its sole row, including the corners.
+    Some(c) => (mirror(source_y, c.height), c, l, r)
     None =>
       if source_y <= height - 1 {
         (height - 1 - source_y, this, adjacent_groups[3], adjacent_groups[5])
