@@ -206,7 +206,8 @@ fn check_inputs(
     raise @dng.InvalidOption("burst reference index out of range")
   }
   let m = images[0].meta
-  let mut base = None
+  let mut lo = 0.0
+  let mut hi = 0.0
   for image in images {
     let o = image.meta
     guard m.width == o.width &&
@@ -221,10 +222,11 @@ fn check_inputs(
       )
     }
     if exposure(o) is Some(ev) {
-      if base is Some(b) && (ev > b * 1.08 || b > ev * 1.08) {
+      lo = if lo == 0.0 { ev } else { lo.min(ev) }
+      hi = hi.max(ev)
+      if hi > lo * 1.08 {
         raise @dng.InvalidOption("burst requires equal exposures")
       }
-      base = Some(base.unwrap_or(ev))
     }
   }
 }

@@ -327,3 +327,27 @@ test "local motion at a partial bottom edge is independent of band origin" {
     assert_eq(expected[i], actual[i])
   }
 }
+
+///|
+test "sharpness from non-red sites and pairwise exposure range" {
+  let blurry = photo(0, 0, 0, w=96, h=80)
+  let sharp = photo(0, 0, 0, w=96, h=80)
+  for y in 0..<80 {
+    for x in 0..<96 {
+      let i = y * 96 + x
+      blurry.samples[i] = 500
+      sharp.samples[i] = if (x & 1) == 0 {
+        500
+      } else if (x & 2) == 0 {
+        380
+      } else {
+        620
+      }
+    }
+  }
+  assert_eq(prepare([blurry, sharp, blurry]).reference, 1)
+  let bracket = [100, 94, 106].map(n => photo(n, 0, 0, w=16, h=16, shutter=n))
+  assert_true(
+    (Ok(prepare(bracket)) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
+  )
+}

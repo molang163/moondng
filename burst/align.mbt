@@ -93,12 +93,18 @@ fn Frame::signature(self : Frame) -> (Array[Double], Double) {
       cells[k] += v
       counts[k] += 1
       if x + 3 < self.w && y + 3 < self.h {
-        let gx = self.signal(i + 2, 0) - self.signal(i, 0)
-        let gy = self.signal(i + self.pitch * 2, 0) - self.signal(i, 0)
-        score += (gx * gx + gy * gy - 4.0 * self.noise[0].variance(v)).clamp(
-          min=-0.01,
-          max=0.04,
-        )
+        // The first phase alone can be dark or saturated. Use all
+        // four filters, always taking a derivative within one phase.
+        for phase in 0..<4 {
+          let p = i + (phase >> 1) * self.pitch + (phase & 1)
+          let a = self.signal(p, phase)
+          let gx = self.signal(p + 2, phase) - a
+          let gy = self.signal(p + 2 * self.pitch, phase) - a
+          score += (gx * gx + gy * gy - 4.0 * self.noise[phase].variance(a)).clamp(
+            min=-0.01,
+            max=0.04,
+          )
+        }
       }
     }
   }

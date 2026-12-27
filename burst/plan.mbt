@@ -37,7 +37,7 @@ pub fn prepare(
     None => choose(frames)
   }
   let base = frames[reference]
-  let pyramid = base.pyramid()
+  let pyramid = if frames.length() > 1 { base.pyramid() } else { [] }
   let alignments = []
   let mut aligned = 0
   for i, f in frames {
