@@ -72,10 +72,10 @@ const actions = {
     if (file) await load(file);
     return picture(api.thumbnail(edge));
   },
-  async open({file, pixels, workers}) {
+  async open({file, pixels, workers, extra = 0, replica = false}) {
     const start = performance.now();
     await (file ? load(file) : previewLoad);
-    const info = takeText(need(api.open(pixels, workers)));
+    const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra)));
     return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
   },
   async decode({file, index, keep, send}) {

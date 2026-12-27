@@ -29,7 +29,9 @@ priv struct Stage {
   /// Number of hands with a noise measurement for this photo.
   mut sampled : Int32
   /// Hands that can demosaic and render a strip in the same worker.
-  mut replicas : Int32
+  /// Late replicas can finish after workers with just the overview.
+  mut replicas : Array[Js]
+  mut replica_limit : Int32
   mut idle : PendingExport?
   mut step : Int32
   mut fit : Bool
@@ -68,7 +70,8 @@ let view : Stage = {
   late_overview: None,
   decode_ms: 0.0,
   sampled: 0,
-  replicas: 1,
+  replicas: [],
+  replica_limit: 1,
   idle: None,
   step: 1,
   fit: true,
@@ -959,7 +962,12 @@ fn Stage::open(
       pool.ask(
         pool.hands[i],
         "open",
-        { "pixels": Json::boolean(i == 0), "workers": int(pool.hands.length()) },
+        {
+          "pixels": Json::boolean(i == 0),
+          "workers": int(pool.hands.length()),
+          // Extra U16 samples to fit 96 MiB on touch and 384 MiB on desktop.
+          "extra": int(if touch_screen() { 50331648 } else { 201326592 }),
+        },
         receive,
         key="file",
         value=file,
@@ -984,19 +992,9 @@ fn Stage::open(
             frame.cell.call("scrollIntoView")
           }
           let blocks = replies[0].num("blocks").to_int()
-          // Keep extra Bayer samples under 96 MiB on a phone and 384 MiB
-          // on a desktop. Larger LinearRaw images stay on one worker.
-          let extra = if touch_screen() { 50331648 } else { 201326592 }
-          self.replicas = if blocks > 0 &&
-            info.bayer &&
-            info.channels == 1 &&
-            info.sample_type == "u16" {
-            (1 + extra / info.raw_width / info.raw_height).min(
-              pool.hands.length(),
-            )
-          } else {
-            1
-          }
+          self.replica_limit = info.replica_limit
+          let n = self.replica_limit.min(pool.hands.length())
+          self.replicas = pool.hands[:n].to_owned()
           self.decode_blocks(
             frame.file,
             blocks,
@@ -1043,8 +1041,9 @@ fn Stage::decode_blocks(
     let index = next
     next += 1
     // Keep a hand's own blocks in place and send only the remaining copies.
-    let keep = worker < self.replicas
-    let copies = if keep { self.replicas - 1 } else { self.replicas }
+    let replicas = self.replicas.length()
+    let keep = worker < replicas
+    let copies = if keep { replicas - 1 } else { replicas }
     fn assembled(replies : Array[Js]) {
       if self.session != session {
         return
@@ -1144,7 +1143,7 @@ fn Stage::fetch_overview(
   let step = (edge / overview_edge()).ceil().to_int().max(fit_step).max(1)
   self.step = step
   let rows = (info.height - 1) / step + 1
-  let count = if step == 1 { 1 } else { self.replicas.min(rows) }
+  let count = if step == 1 { 1 } else { self.replicas.length().min(rows) }
   fn share(bands : Array[Js]) {
     if session != self.session {
       return
@@ -1224,18 +1223,23 @@ fn Stage::fetch_overview(
 }
 
 ///|
-/// Late workers need the same color data and overview before they can
-/// render. They don't hold raw samples or take part in block assembly.
+/// Late workers join after the first frame. Reserve a slot before starting
+/// a decode so concurrent arrivals cannot exceed the Bayer memory budget.
 fn Stage::expand(self : Stage, tile : Js) -> Unit {
   guard app.current is Some(frame) else { return }
   // Finishing an export invalidates render requests but keeps the photo.
   // Opening or closing a photo replaces the whole group.
   let hands = pool.hands
+  let mut spare = self.replica_limit - self.replicas.length()
   fn add(hand : Js) {
+    let replica = spare > 0
+    if replica {
+      spare -= 1
+    }
     pool.ask(
       hand,
       "open",
-      { "pixels": false },
+      { "pixels": false, "replica": Json::boolean(replica) },
       reply => {
         guard physical_equal(hands, pool.hands) && reply.str("error").is_empty() else {
           return
@@ -1243,6 +1247,9 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
         give_scene(hand, tile, 0, copy=true, scene => {
           if physical_equal(hands, pool.hands) && scene.str("error").is_empty() {
             hands.push(hand)
+            if replica {
+              self.replicas.push(hand)
+            }
             // Both the draft size and detail partitions depend on this count.
             self.reduction = 0
             self.tiles = ""

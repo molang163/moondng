@@ -14,7 +14,7 @@ priv struct Info {
   raw_height : Int32
   channels : Int32
   sample_type : String
-  bayer : Bool
+  replica_limit : Int32
 }
 
 ///|
@@ -423,6 +423,6 @@ fn Info::parse(text : String) -> Result[Info, String] {
     raw_height: number_of(json, "raw_height").to_int(),
     channels: number_of(json, "channels").to_int(),
     sample_type: text_of(json, "type"),
-    bayer: field_of(json, "bayer") is True,
+    replica_limit: number_of(json, "replica_limit").to_int().max(1),
   })
 }

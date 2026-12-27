@@ -130,7 +130,7 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 /// description and color data are kept. Returns the length of a JSON report
 /// written to memory.
 #export_name("open")
-pub fn open_file(pixels : Bool, workers : Int32) -> Int32 {
+pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
   state.raw = None
   state.blocks = []
   state.incoming = []
@@ -144,6 +144,7 @@ pub fn open_file(pixels : Bool, workers : Int32) -> Int32 {
   state.noise = None
   state.export_plan = None
   let data = take_file()
+  let mut limit = 1
   let raw = try {
     let header = @dng.decode_header(data)
     let meta = header.meta
@@ -152,15 +153,19 @@ pub fn open_file(pixels : Bool, workers : Int32) -> Int32 {
     // hands, exchange a second copy of the sensor. Keep both hands for
     // expensive lens resampling. Multi-plane files still shed the input
     // before decoding their blocks.
-    let direct = workers is (1 | 2) &&
-      meta.samples_per_pixel == 1 &&
+    let multi = meta.tile_count.max(meta.strip_count) > 1
+    let bayer = meta.samples_per_pixel == 1 &&
       meta.bayer.is_bayer() &&
-      header.data is U16(_) &&
-      (workers == 1 || !header.scene_needs_warp())
-    if !direct && meta.tile_count.max(meta.strip_count) > 1 {
+      header.data is U16(_)
+    if multi && bayer {
+      limit += extra / meta.width / meta.height
+    }
+    let direct = bayer &&
+      (workers == 1 || (workers == 2 && !header.scene_needs_warp()))
+    if !direct && multi {
       state.blocks = block_batches(header)
     }
-    if pixels && state.blocks.is_empty() {
+    if (pixels && state.blocks.is_empty()) || (direct && limit > 1) {
       @dng.decode(data)
     } else {
       header
@@ -191,7 +196,7 @@ pub fn open_file(pixels : Bool, workers : Int32) -> Int32 {
     "raw_width": Json::number(meta.width.to_double()),
     "raw_height": Json::number(meta.height.to_double()),
     "channels": Json::number(meta.samples_per_pixel.to_double()),
-    "bayer": Json::boolean(meta.bayer.is_bayer()),
+    "replica_limit": Json::number(limit.to_double()),
     "type": Json::string(
       match raw.data {
         U16(_) => "u16"

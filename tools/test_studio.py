@@ -230,19 +230,21 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
-def reopen_during_startup(page):
-    # Exercise WebKit's startup path on Chromium. Let the second worker
-    # finish first, then hold the others until the photo is editable.
+def hold_worker_starts(page):
+    # Exercise WebKit's startup path on Chromium, releasing workers in
+    # a controlled order even when the machine running the test is fast.
     page.add_init_script("""{
         Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
         const post = Worker.prototype.postMessage;
         const pending = window.starts = [];
         const scenes = window.scenes = new Set();
         const painters = window.painters = new Set();
+        const encoders = window.encoders = new Set();
         let bytes = true, hold = true;
         Worker.prototype.postMessage = function(...args) {
             const m = args[0];
             if (m.kind === "render" && m.histogram) painters.add(this);
+            if (m.kind === "strip" && "raw_x" in JSON.parse(m.request)) encoders.add(this);
             if (m.kind === "start") {
                 this.addEventListener("message", ({data}) => {
                     // The first worker keeps its own overview. Others receive a copy.
@@ -269,6 +271,12 @@ def reopen_during_startup(page):
     }""")
     page.reload()
     page.wait_for_function("() => starts.length > 0")
+
+
+def reopen_during_startup(page):
+    # Let the second worker finish first, then hold the others until the
+    # photo is editable.
+    hold_worker_starts(page)
     with page.expect_file_chooser() as chosen:
         page.locator("#choose").click()
     chosen.value.set_files(SAMPLE)
@@ -293,6 +301,35 @@ def reopen_during_startup(page):
     page.locator("#undo").click()
     if download(page).read_bytes() != early:
         raise ValueError("late workers changed the export")
+
+
+def late_bayer_export(page):
+    # Enough rows for eight independent JPEG strips, unlike the bundled
+    # single-block sample. Start with two workers and add six after opening.
+    page.context.new_cdp_session(page).send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
+    hold_worker_starts(page)
+    page.evaluate("startOne(); startOne()")
+    page.wait_for_function("() => starts.length === 2")
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    samples = np.tile(samples, (80, 4))
+    tags[50829] = ("I", (1, 3, *samples.shape))
+    tags[50720] = ("I", (112, 2048))
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        early = download(page, "JPEG").read_bytes()
+        if page.evaluate("encoders.size") != 2:
+            raise ValueError("expected two workers to encode the first JPEG")
+        page.evaluate("encoders.clear(); resumeStartup()")
+        page.wait_for_function("() => scenes.size === 8")
+        if download(page).read_bytes() != early:
+            raise ValueError("late Bayer replicas changed the JPEG")
+        count = page.evaluate("encoders.size")
+        if count != 8:
+            raise ValueError(f"expected eight workers to encode Bayer strips after startup, got {count}")
+    page.context.close()
 
 
 def desktop(page, rgb, raw):
@@ -794,7 +831,8 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
                     pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
-                    pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips)]
+                    pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips),
+                    pool.submit(run_section, late_bayer_export)]
             for job in jobs:
                 job.result()
 

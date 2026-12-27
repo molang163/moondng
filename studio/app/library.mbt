@@ -175,6 +175,7 @@ fn close_photos() -> Unit {
   view.session += 1
   view.ready = false
   view.late_overview = None
+  view.replicas = []
   view.busy = false
   view.base_area = None
   view.detail_area = None
