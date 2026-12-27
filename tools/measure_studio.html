@@ -67,7 +67,8 @@ async function measure(frame, report, show) {
   const start = now();
   input.dispatchEvent(new w.Event("change", {bubbles: true}));
   await waitUntil(() => {
-    if (note() && !find("html.waiting")) throw Error(note());
+    // A first-time touch user sees a gesture tip once the preview is ready.
+    if (!draws.base.length && !find("html.waiting") && note()) throw Error(note());
     return draws.base.length && find("html.open:not(.waiting) #export:enabled") && !find("#base").hidden;
   }, "首图", 120000);
   report.openMs = round(draws.base[0] - start);
@@ -104,7 +105,8 @@ async function measure(frame, report, show) {
     for (let k = 0; k < steps; k++) {
       await tick();
       // Stay clear of zero, where the control holds on to a finger.
-      pos = k < 25 ? .56 + k * .015 : k < 65 ? .92 - (k - 24) * .009 : .56 + (k - 64) * .009;
+      // Finish at +0.55 EV so both drags and the export use the same edit.
+      pos = k < 25 ? .69 - k * .005 : k < 65 ? .57 + (k - 24) * .009 : .93 - (k - 64) * .015;
       send("pointermove", pos);
       if (last !== value()) changes++;
       last = value();
@@ -126,6 +128,7 @@ async function measure(frame, report, show) {
   find("#full").click();
   await waitUntil(() => !find("#detail").hidden && draws.detail.length, "1:1 预览");
   report.detail = await drag("detail", .554);
+  report.exposureEV = Number(track.getAttribute("aria-valuenow"));
   find("#fit").click();
   await delay(250);
 
