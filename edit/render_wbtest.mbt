@@ -86,6 +86,33 @@ let strong_edits : String =
   #|   "tint": 20, "highlights": -30}]}
 
 ///|
+test "a one-shot strip may consume the linear cache but never the scene" {
+  let scene = landscape(88, 64)
+  let original = scene.levels[0].data.copy()
+  let camera = Photo::new(88, 64, to_linear=(row, count, _, _, _, _) => {
+    for i in 0..<count {
+      row[3 * i] *= 1.3F
+    }
+  })
+  let strong = edits_for(strong_edits)
+  for photo in [Photo::new(88, 64), camera] {
+    let analysis = Analysis::new(scene, photo)
+    let renderer = Renderer::new(photo, analysis, scene, 88, 19, y=16.0)
+    for edits in [Edits::new(), strong] {
+      let expected = renderer.render(edits).data.copy()
+      let linear = renderer.linear_view(edits)
+      let saved = renderer.render_once(edits)
+      assert_true(physical_equal(saved.data, linear.data))
+      assert_eq(saved.data, expected)
+      assert_eq(renderer.render(edits).data, expected)
+      ignore(renderer.render(Edits::new()))
+      assert_eq(saved.data, expected)
+      assert_eq(scene.levels[0].data, original)
+    }
+  }
+}
+
+///|
 test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)
@@ -115,6 +142,60 @@ test "without edits the engine reproduces the default rendering" {
         (out[p * 3 + c].to_double() - srgb_encode(v.clamp(min=0.0, max=1.0))).abs() <
         1.0e-5,
       )
+    }
+  }
+}
+
+///|
+test "recoloring a full-size crop always starts from the scene" {
+  let data = numbered(10, 8)
+  let scene = Scene::new(10, 8, data, x=4.0, y=7.0)
+  fn camera(gain : Float) {
+    Photo::new(24, 24, to_linear=(row, n, _, _, _, _) => {
+      for i in 0..<(n * 3) {
+        row[i] *= gain
+      }
+    })
+  }
+  let photo = camera(1.0F)
+  let renderer = Renderer::new(
+    photo,
+    Analysis::new(scene, photo),
+    scene,
+    5,
+    3,
+    x=6.0,
+    y=10.0,
+  )
+  for gain in [2.0F, 0.5F, 1.0F] {
+    let photo = camera(gain)
+    renderer.update(photo, Analysis::new(scene, photo))
+    let result = renderer.linear_view(Edits::new()).data
+    for i in 0..<result.length() {
+      let p = ((i / 15 + 3) * 10 + 2) * 3 + i % 15
+      assert_eq(result[i], Float::from_int(p) * gain)
+    }
+  }
+  assert_eq(data, numbered(10, 8))
+}
+
+///|
+test "brightness moves midtones but keeps black and white" {
+  let scene = Scene::new(3, 1, [
+    0.0F, 0.0F, 0.0F, 0.5F, 0.5F, 0.5F, 1.0F, 1.0F, 1.0F,
+  ])
+  let photo = Photo::new(3, 1)
+  let analysis = Analysis::new(scene, photo)
+  for (amount, middle) in [(-50, 1.0 / 3.0), (0, 0.5), (50, 2.0 / 3.0)] {
+    let edits = edits_for("{\"brightness\":\{amount}}")
+    let rgb = part(scene, photo, analysis, edits, 1.0, 0, 0, 3, 1)
+    let display = middle * (2.0 + middle) / (1.0 + 2.0 * middle)
+    for c in 0..<3 {
+      assert_eq(rgb[c], 0.0F)
+      assert_true(
+        (rgb[3 + c].to_double() - srgb_encode(display)).abs() < 1.0e-5,
+      )
+      assert_eq(rgb[6 + c], 1.0F)
     }
   }
 }
@@ -334,6 +415,45 @@ test "masks cover the described areas" {
   assert_eq(at(3, 5), 0.0F)
   assert_eq(at(4, 0), 0.0F)
   assert_eq(at(4, 199), 1.0F)
+}
+
+///|
+test "asking for a suggestion keeps the last render's mask coordinates" {
+  let scene = landscape(24, 16)
+  let photo = Photo::new(24, 16)
+  let r = Renderer::new(photo, Analysis::new(scene, photo), scene, 24, 16)
+  let gradient = Local::new(Linear({ x: 0.25, y: 0.5, }, { x: 0.75, y: 0.5, }))
+  let edits = { ..Edits::new(), sharpen: 40.0, locals: [gradient], }
+  let first = r.render(edits)
+  let plain = first.bytes()
+  r.show_mask(edits, 0)
+  let marked = first.bytes()
+  assert_true(marked != plain)
+  let second = r.render(edits)
+  let _ = r.suggest(edits)
+  r.show_mask(edits, 0)
+  assert_true(second.bytes() == marked)
+}
+
+///|
+test "local saturation leaves missing masks and unselected pixels untouched" {
+  let scene = landscape(60, 40)
+  let photo = Photo::new(60, 40)
+  let r = Renderer::new(photo, Analysis::new(scene, photo), scene, 60, 40)
+  let plain = r.render(Edits::new()).bytes(bits=16)
+  let absent = { ..Local::new(Stored("sky")), saturation: 50.0, }
+  let edits = { ..Edits::new(), locals: [absent], }
+  assert_true(r.render(edits).bytes(bits=16) == plain)
+  let left = Linear({ x: 0.25, y: 0.5, }, { x: 0.5, y: 0.5, })
+  let changed = r
+    .render({ ..edits, locals: [{ ..absent, shape: left, }], })
+    .bytes(bits=16)
+  assert_true(changed != plain)
+  for y in 0..<40 {
+    for i in ((y * 60 + 30) * 6)..<((y + 1) * 60 * 6) {
+      assert_eq(changed[i], plain[i])
+    }
+  }
 }
 
 ///|

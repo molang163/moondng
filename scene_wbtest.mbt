@@ -239,6 +239,32 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "full resolution tiles reuse only matching scratch space, never RAW samples" {
+  let src = decode(
+    linear_fixture(extra={ 50719: (3, [0, 0]), 50720: (3, [3, 2]) }),
+  )
+  let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
+  let expected = raw.scene()
+  let n = expected.data.length()
+  let buffer = FixedArray::make(n, -1.0F)
+  let tile = raw.scene(reuse=buffer)
+  assert_true(physical_equal(tile.data, buffer))
+  assert_eq(tile.data, expected.data)
+  let small = raw.scene(step=2)
+  let other = FixedArray::make(small.data.length(), -1.0F)
+  assert_eq(raw.scene(reuse=other).data, expected.data)
+  assert_eq(raw.scene(step=2, reuse=other).data, small.data)
+  assert_eq(other, FixedArray::make(other.length(), -1.0F))
+  let input = FixedArray::makei(n, i => Float::from_int(raw.samples[i].to_int()))
+  let original = input.copy()
+  let floats = { ..raw, data: F32(input), }
+  let result = floats.scene(reuse=input)
+  assert_false(physical_equal(result.data, input))
+  assert_eq(input, original)
+  assert_eq(result.data, floats.scene().data)
+}
+
+///|
 test "LinearRaw scene covers partial blocks and rejects invalid requests before allocation" {
   let src = decode(linear_fixture())
   let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }

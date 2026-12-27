@@ -7,6 +7,7 @@ fn sample_edits() -> Edits {
     temperature: Some(5600.0),
     tint: -12.0,
     exposure: 1.25,
+    brightness: -25.0,
     highlights: -60.0,
     curve: [{ x: 0.0, y: 0.02, }, { x: 0.4, y: 0.5, }, { x: 1.0, y: 1.0, }],
     mixer: Array::makei(8, i => {
@@ -60,6 +61,24 @@ test "edits survive JSON text" {
   for edits in [Edits::new(), sample_edits()] {
     let text = edits.to_json().stringify()
     assert_eq(Edits::parse(@json.parse(text)), edits)
+  }
+}
+
+///|
+test "a narrow crop keeps its pixel dimensions when reopened" {
+  let crop = Geometry::whole().with_frame(
+    { x: 0.0, y: 0.0, width: 48.0, height: 4000.0, },
+    6016,
+    4000,
+  )
+  for geometry in [crop, crop.rotate(1)] {
+    let edits = { ..Edits::new(), geometry, }
+    let restored = Edits::parse(@json.parse(edits.to_json().stringify()))
+    assert_eq(
+      restored.geometry.output_size(6016, 4000),
+      geometry.output_size(6016, 4000),
+    )
+    assert_eq(restored.geometry, geometry)
   }
 }
 

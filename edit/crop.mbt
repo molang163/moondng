@@ -190,9 +190,9 @@ pub fn Geometry::reach(
 }
 
 ///|
-/// Set the crop angle in clockwise degrees, preserving the center and aspect
-/// ratio and shrinking the crop only as needed to fit. A maximal crop can grow
-/// again as the angle decreases.
+/// Set the crop angle in clockwise degrees, keeping the center and aspect
+/// ratio and shrinking the crop only as needed to fit. A centered crop that
+/// was as large as possible at the old angle can grow to fit the new one.
 ///
 /// ```mbt check
 /// test {
@@ -208,7 +208,9 @@ pub fn Geometry::straighten(
   height : Int32,
 ) -> Geometry {
   let largest = self.uncropped().shrink(self.angle, width, height)
-  let start = if (self.width - largest.width).abs() < 1.0e-6 &&
+  let start = if (self.center_x - 0.5).abs() < 1.0e-9 &&
+    (self.center_y - 0.5).abs() < 1.0e-9 &&
+    (self.width - largest.width).abs() < 1.0e-6 &&
     (self.height - largest.height).abs() < 1.0e-6 {
     self.uncropped()
   } else {

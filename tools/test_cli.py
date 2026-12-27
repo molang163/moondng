@@ -19,7 +19,7 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
             compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
-            camera=False, backward=None, digests=()):
+            camera=False, backward=None, digests=(), extra_tags=()):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -34,6 +34,7 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
+    entries.extend(extra_tags)
     if camera:
         entries.append((50708, 2, 4, int.from_bytes(b"Cam\0", "little")))
     if backward is not None:

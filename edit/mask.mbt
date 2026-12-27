@@ -82,7 +82,11 @@ fn Bitmap::add(self : Bitmap, stroke : Stroke) -> Unit {
   let h = self.height
   let data = self.data
   let radius = (stroke.radius * w.max(h).to_double()).max(0.5)
-  let core = radius * (1.0 - stroke.softness)
+  // A tiny stroke can pass between all four neighbouring pixel centers.
+  // Widen its falloff on both sides to approximate partial pixel coverage.
+  let spread = (1.0 - radius).max(0.0)
+  let core = radius * (1.0 - stroke.softness) - spread
+  let radius = radius + spread
   let mut left = w
   let mut top = h
   let mut right = -1

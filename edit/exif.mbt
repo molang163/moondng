@@ -148,6 +148,10 @@ fn directory(fields : Array[(Int32, ExifValue)], offset : Int32) -> Array[Byte] 
 /// Build the TIFF block for `JpegWriter::header` using the finished sRGB
 /// picture's width and height in pixels. The block contains no location data.
 ///
+/// Pass the original Exif tag and positive value as `sensitivity` to preserve
+/// standard output sensitivity (34865), recommended exposure index (34866)
+/// or ISO speed (34867). Otherwise the writer uses `iso` as the ISO speed.
+///
 /// ```mbt check
 /// test {
 ///   let shot : @edit.Caption = {
@@ -161,16 +165,23 @@ fn directory(fields : Array[(Int32, ExifValue)], offset : Int32) -> Array[Byte] 
 ///     copyright: "",
 ///     exposure_time: 1.0 / 250.0,
 ///     f_number: 4.0,
-///     iso: 100,
+///     iso: 102400,
 ///     focal_length: 35.0,
 ///     focal_length_35mm: 50,
 ///   }
 ///   let writer = @edit.JpegWriter::new(800, 600)
-///   let header = writer.header(exif=shot.exif(writer.width, writer.height))
+///   let exif = shot.exif(800, 600, sensitivity=(34866, 102400U))
+///   assert_true(exif != shot.exif(800, 600))
+///   let header = writer.header(exif~)
 ///   assert_eq(header[3], b'\xe1')
 /// }
 /// ```
-pub fn Caption::exif(self : Caption, width : Int32, height : Int32) -> Bytes {
+pub fn Caption::exif(
+  self : Caption,
+  width : Int32,
+  height : Int32,
+  sensitivity? : (Int32, UInt32),
+) -> Bytes {
   let main : Array[(Int32, ExifValue)] = []
   let shot : Array[(Int32, ExifValue)] = []
   fn text(to : Array[(Int32, ExifValue)], tag : Int32, value : String) {
@@ -194,10 +205,26 @@ pub fn Caption::exif(self : Caption, width : Int32, height : Int32) -> Bytes {
   if self.f_number > 0.0 {
     shot.push((0x829d, ratio(self.f_number)))
   }
-  if self.iso > 0 {
-    shot.push(
-      (0x8827, if self.iso < 65535 { Short(self.iso) } else { Short(65535) }),
-    )
+  // Exif 2.32, Annex G. A bare 65535 may itself be a saturated reading.
+  let (iso, tag) = match sensitivity {
+    Some((tag, value)) if tag >= 0x8831 && tag <= 0x8833 && value > 0U =>
+      (value, Some(tag))
+    _ =>
+      (
+        self.iso.max(0).reinterpret_as_uint(),
+        if self.iso > 65535 {
+          Some(0x8833)
+        } else {
+          None
+        },
+      )
+  }
+  if iso > 0U {
+    shot.push((0x8827, Short(iso.min(65535U).reinterpret_as_int())))
+    if tag is Some(tag) {
+      shot.push((0x8830, Short(tag - 0x8830)))
+      shot.push((tag, Long(iso.reinterpret_as_int())))
+    }
   }
   shot.push((0x9000, Raw(b"0232")))
   text(shot, 0x9003, self.date)
