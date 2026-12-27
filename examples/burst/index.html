@@ -53,6 +53,7 @@
   </div>
   <div class="feedback">
     <span id="status" role="status"></span>
+    <a id="raw" hidden download="burst.dng">下载 DNG</a>
     <a id="save" hidden download="burst.png">下载 PNG</a>
   </div>
   <img id="preview" alt="合成结果" hidden>
@@ -80,10 +81,15 @@ self.onmessage = async ({data: {files, reference, part, parts}}) => {
     if (!rows.length) throw new Error(api.error_message());
     if (part === 1) return postMessage({rows}, [rows.buffer]);
     const other = parts === 2 ? await bottom : new Uint8Array();
-    progress("正在显影并生成 PNG…");
+    progress("正在写入 DNG 并显影…");
+    api.include_dng(new Uint8Array(await files[info.reference].arrayBuffer()));
     const png = api.finish(other);
-    if (!png.length) throw new Error(api.error_message());
-    postMessage({png, info}, [png.buffer]);
+    const dng = api.dng();
+    if (!png.length && !dng.length) throw new Error(api.error_message());
+    const message = {info, warning: api.error_message()};
+    if (png.length) message.png = png;
+    if (dng.length) message.dng = dng;
+    postMessage(message, [png, dng].filter(a => a.length).map(a => a.buffer));
   } catch (e) {
     postMessage({error: e.message || String(e)});
   }
@@ -92,17 +98,25 @@ self.onmessage = async ({data: {files, reference, part, parts}}) => {
 <script type="module">
 const $ = id => document.getElementById(id);
 const pick = $("pick"), input = $("files"), reference = $("reference"), go = $("go");
-const save = $("save"), preview = $("preview"), status = $("status");
+const save = $("save"), raw = $("raw"), preview = $("preview"), status = $("status");
 const scriptURL = parts => URL.createObjectURL(new Blob(parts, {type: "text/javascript"}));
-const engine = scriptURL([Uint8Array.from(atob("/*ENGINE*/"), ch => ch.charCodeAt(0))]);
+function engineBytes(encoded) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded);
+  const raw = atob(encoded), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+const engine = scriptURL([engineBytes("/*ENGINE*/")]);
 const source = scriptURL([`import * as api from "${engine}";\n`, $("worker").textContent]);
 let files = [], workers = [];
 
 function clearResult() {
-  if (save.hidden) return;
-  URL.revokeObjectURL(save.href);
-  save.hidden = preview.hidden = true;
-  save.removeAttribute("href");
+  for (const link of [raw, save]) {
+    if (!link.hidden) URL.revokeObjectURL(link.href);
+    link.hidden = true;
+    link.removeAttribute("href");
+  }
+  preview.hidden = true;
   preview.removeAttribute("src");
 }
 
@@ -166,10 +180,18 @@ go.onclick = () => {
           worker.terminate();
           workers[0].postMessage(data.rows, [data.rows.buffer]);
         }
-        if (data.png) {
-          stop(`合成完成，参考帧为第 ${data.info.reference + 1} 张。`);
-          save.href = preview.src = URL.createObjectURL(new Blob([data.png], {type: "image/png"}));
-          save.hidden = preview.hidden = false;
+        if (data.png || data.dng) {
+          const info = data.info;
+          const warning = data.warning ? ` · ${data.png ? "DNG" : "PNG"} 导出失败，${data.warning}` : "";
+          stop(`合成完成，参考帧为第 ${info.reference + 1} 张，使用了 ${info.aligned} / ${files.length} 张。${warning}`, !!warning);
+          if (data.png) {
+            save.href = preview.src = URL.createObjectURL(new Blob([data.png], {type: "image/png"}));
+            save.hidden = preview.hidden = false;
+          }
+          if (data.dng) {
+            raw.href = URL.createObjectURL(new Blob([data.dng], {type: "image/x-adobe-dng"}));
+            raw.hidden = false;
+          }
         }
       };
       worker.postMessage({files, part, parts, reference: Number(reference.value)});

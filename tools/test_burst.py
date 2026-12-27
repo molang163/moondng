@@ -41,7 +41,7 @@ def exercise(browser, args, mobile):
     page.goto(args.html.resolve().as_uri())
     pick, go = page.locator("#pick"), page.locator("#go")
     reference, status = page.locator("#reference"), page.locator("#status")
-    save, preview = page.locator("#save"), page.locator("#preview")
+    save, raw, preview = page.locator("#save"), page.locator("#raw"), page.locator("#preview")
 
     def snapshot(step):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
@@ -71,7 +71,7 @@ def exercise(browser, args, mobile):
     go.click()
     page.keyboard.press("Enter")
     assert "已取消" in status.inner_text() and reference.is_enabled(), status.inner_text()
-    assert save.is_hidden() and preview.is_hidden()
+    assert save.is_hidden() and raw.is_hidden() and preview.is_hidden()
 
     reference.select_option(str(args.reference))
     snapshot("selected")
@@ -91,11 +91,20 @@ def exercise(browser, args, mobile):
     assert download.suggested_filename == "burst.png"
     if download.path().read_bytes() != args.expected.read_bytes():
         raise ValueError(f"{mode} PNG differs from {args.expected}")
+    if args.expected_dng:
+        assert raw.is_visible(), status.inner_text()
+        with page.expect_download() as event:
+            raw.tap() if mobile else raw.click()
+        download = event.value
+        assert download.suggested_filename == "burst.dng"
+        if download.path().read_bytes() != args.expected_dng.read_bytes():
+            raise ValueError(f"{mode} DNG differs from {args.expected_dng}")
+        print(f"{mode}: DNG matches {args.expected_dng}", flush=True)
     print(f"{mode}: {len(workers)} worker(s), {elapsed:.2f} s, peak renderer RSS {renderer_peak(browser)}, "
           f"{status.inner_text()} PNG matches {args.expected}", flush=True)
     snapshot("done")
     pick.drop({"files": [bad] * 3})
-    assert save.is_hidden() and preview.is_hidden() and reference.input_value() == "-1"
+    assert save.is_hidden() and raw.is_hidden() and preview.is_hidden() and reference.input_value() == "-1"
     page.reload()
     assert go.is_disabled() and save.is_hidden() and preview.is_hidden()
     assert not errors, errors
@@ -109,6 +118,7 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--reference", type=int, default=-1, help="zero-based index, or -1 for automatic")
     parser.add_argument("--expected", type=Path, required=True, help="PNG produced by the CLI for the same inputs")
+    parser.add_argument("--expected-dng", type=Path, help="also compare the DNG download to the CLI")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
     if not 3 <= len(args.photos) <= 15 or not -1 <= args.reference < len(args.photos):

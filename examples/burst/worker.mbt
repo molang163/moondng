@@ -87,6 +87,26 @@ pub fn merge_rows() -> FixedArray[Byte] {
 }
 
 ///|
+// Only the first worker reopens the reference. A failed DNG export
+// still permits a PNG, and vice versa.
+let reference_file : Ref[Bytes] = Ref(b"")
+
+///|
+let output_file : Ref[Bytes] = Ref(b"")
+
+///|
+#export_name("include_dng")
+pub fn include_dng(source : Bytes) -> Unit {
+  reference_file.val = source
+}
+
+///|
+#export_name("dng")
+pub fn dng() -> Bytes {
+  output_file.val
+}
+
+///|
 // The first worker joins the two little-endian views, then releases all
 // source frames and matching grids before allocating the RGB image.
 fn assemble(other : FixedArray[Byte]) -> @dng.RawImage raise @dng.DngError {
@@ -109,7 +129,17 @@ fn assemble(other : FixedArray[Byte]) -> @dng.RawImage raise @dng.DngError {
     )
     full
   }
-  p.finish(@dng.Samples::from_le_bytes(pixels))
+  let samples = @dng.Samples::from_le_bytes(pixels)
+  if !reference_file.val.is_empty() {
+    output_file.val = p.dng(reference_file.val, samples) catch {
+      e => {
+        failure.val = Show::to_string(e)
+        b""
+      }
+    }
+    reference_file.val = b""
+  }
+  p.finish(samples)
 }
 
 ///|
