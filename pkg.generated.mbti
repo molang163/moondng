@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "molang163/moondng"
 
 import {
@@ -154,6 +154,7 @@ pub struct CaptureInfo {
   exposure_time : Double?
   f_number : Double?
   iso : UInt32?
+  iso_tag : Int32?
   exposure_bias : Double?
   focal_length : Double?
   focal_length_35mm : Int32?
@@ -552,7 +553,7 @@ pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic
 pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
 pub fn RawImage::put_block(Self, Int32, DecodedBlock) -> Unit raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
-pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool) -> SceneTile raise DngError
+pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool, reuse? : FixedArray[Float]) -> SceneTile raise DngError
 pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool, lens? : Bool) -> SceneColor raise DngError
 pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError

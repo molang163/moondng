@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Stored uint16 codes in raster order. Index, iterate or call length() on
-/// all targets. JS uses compact byte storage for high-resolution RGB frames.
+/// Stored uint16 codes in raster order. Use indexing, iteration and
+/// `length()` on every target. JavaScript uses compact byte storage.
+///
+/// ```mbt check
+/// #cfg(not(target="js"))
+/// test {
+///   let samples : @moondng.Samples = [12, 34]
+///   assert_eq(samples[1], 34)
+/// }
+/// ```
 #cfg(not(target="js"))
 pub type Samples = FixedArray[UInt16]
 
@@ -31,8 +39,16 @@ fn stored_bytes(samples : Samples) -> Bytes {
 }
 
 ///|
-/// JS uses Uint8Array for bytes. An ordinary JS array of 3 x 50 MP can
-/// exceed the engine's dense array limit even on hosts with enough RAM.
+/// Compact uint16 samples in raster order on JavaScript. Each sample
+/// occupies two little-endian bytes in a shared Uint8Array.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([1, 2])
+///   assert_eq(samples[0], 513)
+/// }
+/// ```
 #cfg(target="js")
 pub struct Samples(FixedArray[Byte])
 
@@ -43,12 +59,30 @@ fn make_samples(n : Int32) -> Samples {
 }
 
 ///|
+/// Count uint16 samples across all channels, in units of two bytes.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([1, 0, 2, 0])
+///   assert_eq(samples.length(), 2)
+/// }
+/// ```
 #cfg(target="js")
 pub fn Samples::length(self : Samples) -> Int32 {
   self.0.length() / 2
 }
 
 ///|
+/// Read the uint16 sample at a zero-based index in `0..<length()`.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([0, 1])
+///   assert_eq(samples[0], 256)
+/// }
+/// ```
 #cfg(target="js")
 #alias("_[_]")
 pub fn Samples::at(self : Samples, i : Int32) -> UInt16 {
@@ -57,6 +91,16 @@ pub fn Samples::at(self : Samples, i : Int32) -> UInt16 {
 }
 
 ///|
+/// Store one uint16 sample at a zero-based index in `0..<length()`.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([0, 0])
+///   samples[0] = 300
+///   assert_eq(samples.as_le_bytes()[0], b'\x2c')
+/// }
+/// ```
 #cfg(target="js")
 #alias("_[_]=_")
 pub fn Samples::set(self : Samples, i : Int32, v : UInt16) -> Unit {
@@ -66,6 +110,15 @@ pub fn Samples::set(self : Samples, i : Int32, v : UInt16) -> Unit {
 }
 
 ///|
+/// Iterate over uint16 codes in raster order without copying the buffer.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([1, 0, 0, 1])
+///   assert_eq(samples.iter().to_array(), [1, 256])
+/// }
+/// ```
 #cfg(target="js")
 pub fn Samples::iter(self : Samples) -> Iter[UInt16] {
   let mut i = 0
@@ -82,6 +135,16 @@ pub fn Samples::iter(self : Samples) -> Iter[UInt16] {
 }
 
 ///|
+/// Replace every sample in the shared buffer with a single uint16 code.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([0, 0, 0, 0])
+///   samples.fill(1023)
+///   assert_eq(samples[1], 1023)
+/// }
+/// ```
 #cfg(target="js")
 pub fn Samples::fill(self : Samples, value : UInt16) -> Unit {
   for i in 0..<self.length() {
@@ -107,16 +170,36 @@ fn Samples::blit_to(
 }
 
 ///|
-/// JS only. Expose the backing Uint8Array without copying. Transfer its
-/// buffer only when done using these samples in the sending worker.
+/// Expose the JavaScript Uint8Array in little-endian order without
+/// copying. Transfer its buffer only after the sending worker has
+/// finished using the samples.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([0, 0])
+///   let bytes = samples.as_le_bytes()
+///   samples[0] = 256
+///   assert_eq(bytes[1].to_int(), 1)
+/// }
+/// ```
 #cfg(target="js")
 pub fn Samples::as_le_bytes(self : Samples) -> FixedArray[Byte] {
   self.0
 }
 
 ///|
-/// JS only. Adopt an even-length little-endian Uint8Array without copying.
-/// On other targets U16 accepts a FixedArray[UInt16] directly.
+/// Adopt a little-endian Uint8Array without copying on JavaScript.
+/// An odd byte count raises InvalidOption. Other targets accept a
+/// FixedArray[UInt16] directly in U16.
+///
+/// ```mbt check
+/// #cfg(target="js")
+/// test {
+///   let samples = @moondng.Samples::from_le_bytes([255, 255])
+///   assert_eq(samples[0], 65535)
+/// }
+/// ```
 #cfg(target="js")
 pub fn Samples::from_le_bytes(
   bytes : FixedArray[Byte],

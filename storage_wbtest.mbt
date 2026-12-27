@@ -140,36 +140,95 @@ test "sub-tiles include full edge padding before clipped rows and columns are di
 }
 
 ///|
-test "unused uncompressed tile padding need not be a finite float" {
-  // The 6x5 image occupies part of an 8x6 tile. Fill unused slots
-  // with arbitrary bytes and keep the actual IEEE half samples at 1.
-  let header = container_fixture(
-    omit=[273, 278, 279, 50713, 50714],
-    root_extra={ 50706: (1, [1, 4, 0, 0]) },
-    extra={
-      258: (3, [16]),
-      339: (3, [3]),
-      322: (4, [8]),
-      323: (4, [6]),
-      324: (4, [700]),
-      325: (4, [96]),
-    },
-  )
-  let bytes = Array::make(96, b'\xff')
-  for y in 0..<5 {
-    for x in 0..<6 {
-      let pos = 2 * (y * 8 + x)
-      bytes[pos] = b'\x00'
-      bytes[pos + 1] = b'\x3c'
+// The 6x5 raster sits in one 8x6 half-float tile. In storage order
+// a 4x5 sub-tile is followed by 4x3, 2x5 and 2x3 edge groups.
+fn float_tile(grouped : Bool, predictor : Int32, bad : Bool) -> Bytes {
+  let positions = if grouped {
+    [
+      0, 1, 2, 3, 4, 20, 5, 6, 7, 8, 9, 23, 10, 11, 12, 13, 14, 26, 15, 16, 17, 18,
+      19, 29, 32, 33, 34, 35, 36, 42,
+    ]
+  } else {
+    Array::makei(30, i => i / 6 * 8 + i % 6)
+  }
+  let samples = Array::make(48, 0xffff)
+  for i, pos in positions {
+    samples[pos] = if bad && i == 29 { 0x7c00 } else { 0x3c00 + i }
+  }
+  let bytes = @buffer.Buffer()
+  if predictor == 3 {
+    for y in 0..<6 {
+      let mut prev = 0
+      for shift in [8, 0] {
+        for x in 0..<8 {
+          let v = samples[y * 8 + x] >> shift
+          bytes.write_byte((v - prev).to_byte())
+          prev = v
+        }
+      }
+    }
+  } else {
+    for v in samples {
+      bytes.write_uint16_le(v.to_uint16())
     }
   }
-  let raw = reassemble(header + Bytes::from_array(bytes))
-  for i in 0..<30 {
-    assert_eq(raw.data[i], 1.0)
+  let payload = if predictor == 0 {
+    bytes.to_bytes()
+  } else {
+    @zlib.compress(bytes.to_bytes())
   }
-  bytes[2 * (4 * 8 + 5) + 1] = b'\x7c'
-  let invalid = Ok(decode(header + Bytes::from_array(bytes))) catch {
+  let tags = {
+    258: (3, [16]),
+    259: (3, [if predictor == 0 { 1 } else { 8 }]),
+    339: (3, [3]),
+    322: (4, [8]),
+    323: (4, [6]),
+    324: (4, [700]),
+    325: (4, [payload.length()]),
+  }
+  if grouped {
+    tags[50974] = (4, [4, 5])
+  }
+  if predictor != 0 {
+    tags[317] = (3, [predictor])
+  }
+  container_fixture(
+    omit=[273, 278, 279, 50713, 50714],
+    root_extra={ 50706: (1, [1, 4, 0, 0]) },
+    extra=tags,
+  ) +
+  payload
+}
+
+///|
+fn check_float_tile(grouped : Bool, predictor : Int32) -> Unit raise {
+  let raw = reassemble(float_tile(grouped, predictor, false))
+  for i in 0..<30 {
+    assert_eq(raw.data[i], 1.0 + i.to_double() / 1024.0)
+  }
+  let invalid = Ok(decode(float_tile(grouped, predictor, true))) catch {
     e => Err(e)
   }
-  assert_true(invalid is Err(Invalid(_)))
+  assert_true(invalid is Err(Invalid("non-finite floating sample")))
+}
+
+///|
+test "uncompressed tile padding can contain non-finite floats even in sub-tiles" {
+  for grouped in [false, true] {
+    check_float_tile(grouped, 0)
+  }
+}
+
+///|
+test "Deflate tile padding can contain non-finite floats" {
+  for grouped in [false, true] {
+    check_float_tile(grouped, 1)
+  }
+}
+
+///|
+test "byte prediction spans padding before validating floating samples" {
+  for grouped in [false, true] {
+    check_float_tile(grouped, 3)
+  }
 }

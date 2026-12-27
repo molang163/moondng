@@ -5,6 +5,7 @@
 test "prefer separate Exif, preserve MakerNote safety, raw identity and private data" {
   let m = inspect_dng(exif_fixture())
   assert_eq(m.capture.iso, Some(800))
+  assert_eq(m.capture.iso_tag, None)
   assert_false(m.capture.maker_note_safe)
   assert_eq(m.capture.packets.length(), 1)
   assert_eq(m.capture.packets[0].kind, "maker-note")
@@ -169,6 +170,21 @@ test "GPS signs, minutes, zero denominators and missing hemisphere" {
 }
 
 ///|
+test "GPS counts seconds in base 60 and accepts the antimeridian" {
+  let (dir, _, _) = raw_ifds(
+    container_fixture(root_extra={
+      1: (2, [83, 0]),
+      2: (5, [12, 1, 7, 1, 30, 1]),
+      3: (2, [69, 0]),
+      4: (5, [180, 1, 0, 1, 0, 1]),
+    }),
+  )
+  let gps = dir.gps_info([]).unwrap()
+  assert_eq(gps.latitude, Some(-12.125))
+  assert_eq(gps.longitude, Some(180.0))
+}
+
+///|
 test "a drone with two out-of-range coordinates has no GPS fix, including altitude" {
   for be in [true, false] {
     for lon in [120, 500, -500] {
@@ -223,6 +239,9 @@ test "broken GPS altitude and date do not erase usable coordinates" {
 ///|
 test "IPTC IIM repetition, UTF-8, binary values, extended sizes and LONG padding" {
   let packet = b"\x1c\x01\x5a\x00\x03\x1b%G\x1c\x02\x19\x00\x02AB\x1c\x02\x19\x80\x04\x00\x00\x00\x05caf\xc3\xa9\x1c\x02\x00\x00\x02\x00\x02\x00\x00"
+  let padded = parse_iptc(b"\x1c\x02\x19\x00\x04ABCD\x00\x00\x00")
+  assert_eq(padded.length(), 1)
+  assert_eq(padded[0].text, Some("ABCD"))
   let entries = parse_iptc(packet)
   assert_eq(entries.length(), 4)
   assert_eq(entries[1].dataset, 25)
@@ -238,8 +257,9 @@ test "IPTC IIM repetition, UTF-8, binary values, extended sizes and LONG padding
   }
   for
     damaged in [
-      b"bad", b"\x1c\x02\x19\x00\x02A", b"\x1c\x02\x19\x80\x00", b"\x1c\x02\x19\x80\x04\xff\xff\xff\xff",
-      b"\x1c\x02\x19\x80\x02\x00", b"\x1c\x02\x19\x00\x01A\x01",
+      b"\x1c\x02\x19\x00\x04ABCD\x00\x00\x00\x00", b"bad", b"\x1c\x02\x19\x00\x02A",
+      b"\x1c\x02\x19\x80\x00", b"\x1c\x02\x19\x80\x04\xff\xff\xff\xff", b"\x1c\x02\x19\x80\x02\x00",
+      b"\x1c\x02\x19\x00\x01A\x01",
     ] {
     let err = Ok(parse_iptc(damaged)) catch { e => Err(e) }
     assert_true(err is Err(DngError::Invalid(_)))
@@ -259,15 +279,15 @@ test "ISO overflow follows the designated long value, and APEX fills missing exp
         }),
       ).capture
     assert_eq(c.iso, Some(102400U))
+    assert_eq(c.iso_tag, Some(34867))
     assert_eq(c.exposure_time, Some(4.0))
     assert_eq(c.f_number, Some(4.0))
     for (kind, tag) in [(1, 34865), (2, 34866), (5, 34867), (7, 34866)] {
       let tags = { 34855: (3, [65535]), 34864: (3, [kind]) }
       tags[tag] = (4, [204800])
-      assert_eq(
-        inspect_dng(container_fixture(be~, root_extra=tags)).capture.iso,
-        Some(204800U),
-      )
+      let capture = inspect_dng(container_fixture(be~, root_extra=tags)).capture
+      assert_eq(capture.iso, Some(204800U))
+      assert_eq(capture.iso_tag, Some(tag))
     }
     let info = inspect_dng(
       container_fixture(be~, root_extra={
@@ -279,6 +299,7 @@ test "ISO overflow follows the designated long value, and APEX fills missing exp
       }),
     )
     assert_eq(info.capture.iso, Some(65535U))
+    assert_eq(info.capture.iso_tag, None)
     assert_eq(info.capture.focal_length_35mm, None)
     guard info.info_json() is Object(fields) &&
       fields.get("capture") is Some(Object(capture)) else {

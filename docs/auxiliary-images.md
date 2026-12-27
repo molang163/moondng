@@ -36,7 +36,7 @@ Read the zero-based `auxiliary[].index` from `info` each time. It identifies a d
 
 ### MoonBit
 
-Import `molang163/moondng` as `@dng` in a project using the [local checkout](../README.md#library-example). Both functions take the full contents of a file. Use the second with a semantic mask or a matching transparency image.
+Import `molang163/moondng` as `@dng` in a project using the [local checkout](guide.md#library-example). Both functions take the full contents of a file. Use the second with a semantic mask or a matching transparency image.
 
 ```mbt
 fn preview_png(bytes : Bytes) -> Bytes raise @dng.DngError {
@@ -53,7 +53,7 @@ fn masked_png(bytes : Bytes, index : Int32) -> Bytes raise @dng.DngError {
 
 - `inspect_dng(bytes).auxiliary` lists the directories. `Metadata::preferred_preview()` returns an optional index. Selection and full payload validation are separate operations. A listed layer can fail to decode.
 - `decode_auxiliary_at(size, read_at, index~)` reads selected BigTIFF ranges with 64-bit offsets. It shares the [random access limits](dng-coverage.md) of the main decoder.
-- `layer.data.to_le_bytes()` and `extract … .raw` return uncropped, unoriented, interleaved values in the [CLI numeric format](../README.md#cli-and-library). A baseline DCT preview yields gray or RGB8 codes in 16-bit words. A lossless YCbCr preview yields full-size Y, Cb, Cr after chroma interpolation. Both exports contain decoded samples.
+- `layer.data.to_le_bytes()` and `extract … .raw` return uncropped, unoriented, interleaved values in the [CLI numeric format](guide.md#raw-sample-formats). A baseline DCT preview yields gray or RGB8 codes in 16-bit words. A lossless YCbCr preview yields full-size Y, Cb, Cr after chroma interpolation. Both exports contain decoded samples.
 - `layer.camera_image` is present for rendered-from-RAW layers. Use its `develop` method to adjust exposure, white balance and applicable RAW controls. `EnhanceParams` describes processing already present in the enhanced data. moondng does not run the named denoiser.
 - A numeric layer renders as linear grayscale. `layer.develop(align=true)` projects its values onto the relevant RAW crop. `layer.distance_at(x,y)` uses stored depth coordinates and the reported distance units. An unknown calibration can yield `None`. An infinite far endpoint can yield positive infinity.
 - `Image.alpha` holds straight alpha separately from `pixels`, in the image's bit depth and big-endian order for 16 bits. `png()` preserves alpha. `ppm()` carries only RGB. Select `background=Black` or `background=White` during development to flatten. The CLI requires opaque output for PPM and rejects masks on PFM. Masked development uses the full image.

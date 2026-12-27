@@ -21,6 +21,9 @@ and regenerate the internal package interfaces with `moon info`.
 
 ## Local changes
 
+- Allow DNG to disable codestream orientation when setting render bounds
+  and reading pixels. TIFF orientation applies once to the assembled image.
+  Standalone JPEG XL reads still honor the codestream orientation.
 - Propagate end-of-input when reading a hybrid integer payload
   ([upstream issue 3](https://github.com/suica/jxl.mbt/issues/3)).
 - Decode signed zero, subnormals, infinity and NaN in Modular floating-point
@@ -31,13 +34,23 @@ and regenerate the internal package interfaces with `moon info`.
   noise at output resolution for both RGB and grayscale.
 - Report truncated VarDCT data in a fully loaded frame even when a
   low-frequency preview is available.
+- In Modular data, add the prediction to palette indices in the delta
+  prefix, including nonnegative indices. Retain the previous channels when
+  an MA decision tree becomes a lookup table. The palette tests compare
+  both direct lookup and reconstruction with libjxl 0.13 predictors.
+- Mirror the last noise row when a two-row filter border reaches across a
+  group boundary and the remaining group has only one row.
+- Convert XYB layers into the source encoding before blending. Reuse the
+  same matrices and transfer curves as the single-frame DNG path, without
+  display tone mapping or a second inverse XYB transform after blending.
 - Correct the mirrored centre weight of a one-row Gabor filter
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats
   its actual samples across the entire filter footprint.
 - For XYB with an embedded ICC profile, use the default linear sRGB or gray
   output used by libjxl and Adobe DNG SDK stage 1.
-- For XYB with PQ, DCI or explicit gamma, align the VarDCT quantization
+- For XYB with PQ, DCI or explicit gamma, and for integer 16-bit XYB
+  with sRGB or HLG, align the VarDCT quantization
   weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
   rounding. Emulate single-precision fused multiply-add on all four targets
   and apply the piecewise PQ approximation and near-black cutoff.
@@ -112,14 +125,16 @@ timing, creates one decoder per block with no parallel runner, and keeps the
 resulting uint16 blocks in order. Its timing includes neither TIFF parsing nor
 assembly, and its sample count includes any tile padding.
 
-To reproduce the Wasm-GC column in the [timing results](../../docs/benchmarks.md#jpeg-xl-in-memory), use the same CPU and the Web adapter in this revision.
+To reproduce the Wasm-GC column in the [timing results](../../docs/benchmarks.md#jpeg-xl-in-memory), use the same CPU and the studio adapter in this revision.
+For a baseline through 0.4.0, build `web` in the old checkout and pass
+`--baseline /path/to/old/_build` to the current timing script.
 Use the same benchmark programs for both builds. The original revision
 predates `tools/benchmark_jxl`, so copy that directory into the baseline
 checkout before building the native benchmark.
 
 ```sh
 moon build --target native --release cmd/moondng
-moon build --target wasm-gc --release web
+moon build --target wasm-gc --release studio/inspect
 for id in apple15 sam24-16; do
     taskset -c 6 node --max-old-space-size=4096 tools/benchmark_decode.mjs \
         "$cache/$id.dng" --runs 3

@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Interleaved linear-light RGB covering a rectangle of the photograph.
-/// One raster pixel spans `step` photograph pixels, so a reduced overview and
-/// a full-size detail share one coordinate system. Values may be negative or
-/// above 1. The smaller levels are averages used for reduced views.
+/// A rectangle of interleaved linear RGB, with values that can fall below zero
+/// or exceed one. Each pixel spans `step` photograph pixels per side, so
+/// overviews and full-resolution tiles share the same coordinates.
+///
+/// ```mbt check
+/// test {
+///   let tile = @edit.Scene::new(1, 1, [0.25, 0.5, 1.25], x=20.0, y=8.0)
+///   assert_eq(tile.average(20.5, 8.5, 0)[2], 1.25)
+/// }
+/// ```
 pub struct Scene {
   width : Int32
   height : Int32
@@ -22,9 +28,18 @@ priv struct Level {
 }
 
 ///|
-/// Wrap `width × height` pixels, three values each. `x` and `y` are the
-/// position of the upper left corner in photograph pixels. The array is used
-/// in place. Levels are only built with `pyramid=true`.
+/// Wrap row-major RGB data at photograph pixel coordinates `(x, y)` without
+/// copying it, building smaller levels by averaging unless `pyramid=false`.
+/// Aborts unless both dimensions are positive and the array contains exactly
+/// three values per pixel.
+///
+/// ```mbt check
+/// test {
+///   let pixels = FixedArray::make(4 * 2 * 3, 0.5F)
+///   let overview = @edit.Scene::new(4, 2, pixels, step=2.0, pyramid=false)
+///   assert_eq(overview.width.to_double() * overview.step, 8.0)
+/// }
+/// ```
 pub fn Scene::new(
   width : Int32,
   height : Int32,
@@ -75,8 +90,16 @@ fn Level::halve(self : Level) -> Level {
 }
 
 ///|
-/// Mean of the scene pixels up to `reach` pixels around a photograph
-/// position, three values.
+/// Return the mean red, green and blue values in a square centered at
+/// photograph coordinates `(x, y)`. The radius `reach` counts scene pixels and
+/// the window repeats edge pixels when it extends outside the scene.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(2, 1, [0.0, 0.0, 0.0, 0.75, 0.0, 0.0])
+///   assert_eq(scene.average(0.5, 0.5, 1)[0], 0.25)
+/// }
+/// ```
 pub fn Scene::average(
   self : Scene,
   x : Double,
@@ -105,10 +128,16 @@ pub fn Scene::average(
 }
 
 ///|
-/// Orientation, straightening and crop. The photograph is mirrored, turned
-/// clockwise by quarter turns, then a rectangle is cut out. The rectangle is
-/// given by its center and size as fractions of the turned photograph, and is
-/// itself turned clockwise by `angle` degrees around its center.
+/// Mirror the photograph, turn it clockwise in quarter turns and crop it. The
+/// crop center and size are fractions of the turned photograph, and `angle`
+/// rotates the crop clockwise in degrees around its center.
+///
+/// ```mbt check
+/// test {
+///   let middle = { ..@edit.Geometry::whole(), width: 0.5, height: 0.5, }
+///   assert_eq(middle.output_size(800, 600), (400, 300))
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Geometry {
   mirror : Bool
@@ -121,7 +150,14 @@ pub(all) struct Geometry {
 }
 
 ///|
-/// The whole photograph as stored.
+/// Return the full photograph with no mirror, rotation, straightening or crop.
+///
+/// ```mbt check
+/// test {
+///   let full = @edit.Geometry::whole()
+///   assert_eq(full.output_size(800, 600), (800, 600))
+/// }
+/// ```
 pub fn Geometry::whole() -> Geometry {
   {
     mirror: false,
@@ -135,8 +171,15 @@ pub fn Geometry::whole() -> Geometry {
 }
 
 ///|
-/// Maps output pixel edges to photograph pixel edges:
-/// x' = a·x + b·y + tx, y' = c·x + d·y + ty.
+/// An affine transform from finished pixel edges to original photograph pixel
+/// edges. The source coordinates are `a*x + b*y + tx` and `c*x + d*y + ty`.
+///
+/// ```mbt check
+/// test {
+///   let m = @edit.Geometry::whole().flip().mapping(800, 600)
+///   assert_eq(m.a * 100.0 + m.tx, 700.0)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub struct Mapping {
   a : Double
@@ -148,7 +191,15 @@ pub struct Mapping {
 }
 
 ///|
-/// Size of the finished picture for a photograph of the given size.
+/// Return the finished width and height in pixels after rotation and cropping.
+/// Each dimension rounds to the nearest pixel with a minimum of one.
+///
+/// ```mbt check
+/// test {
+///   let portrait = @edit.Geometry::whole().rotate(1)
+///   assert_eq(portrait.output_size(800, 600), (600, 800))
+/// }
+/// ```
 pub fn Geometry::output_size(
   self : Geometry,
   width : Int32,
@@ -166,7 +217,16 @@ pub fn Geometry::output_size(
 }
 
 ///|
-/// Output coordinates to photograph coordinates.
+/// Build the transform from finished coordinates back to the original
+/// photograph, given its full width and height in pixels.
+///
+/// ```mbt check
+/// test {
+///   let square = @edit.Geometry::whole().with_ratio(1.0, 800, 600)
+///   let m = square.mapping(800, 600)
+///   assert_eq((m.tx, m.ty), (100.0, 0.0))
+/// }
+/// ```
 pub fn Geometry::mapping(
   self : Geometry,
   width : Int32,
@@ -188,12 +248,6 @@ pub fn Geometry::mapping(
   let half_y = out_height.to_double() * 0.5
   let px = self.center_x * across - cos * half_x + sin * half_y
   let py = self.center_y * down - sin * half_x - cos * half_y
-  // An uncropped axis starts exactly on a pixel edge.
-  let (px, py) = if self.angle == 0.0 {
-    (px.round(), py.round())
-  } else {
-    (px, py)
-  }
   // Undo the quarter turns, then the mirror.
   let (a, b, c, d, tx, ty) = match turns {
     0 => (cos, -sin, sin, cos, px, py)
@@ -201,16 +255,36 @@ pub fn Geometry::mapping(
     2 => (-cos, sin, -sin, -cos, w - px, h - py)
     _ => (-sin, -cos, cos, -sin, w - py, px)
   }
-  if self.mirror {
-    { a: -a, b: -b, c, d, tx: w - tx, ty, }
+  let (a, b, tx) = if self.mirror { (-a, -b, w - tx) } else { (a, b, tx) }
+  // Snap to whole pixels in the source, so half-pixel ties always select
+  // the same row or column, even after a flip. Allow for rounding in 1-x.
+  if self.angle == 0.0 {
+    {
+      a,
+      b,
+      c,
+      d,
+      tx: (tx + 0.5 + 1.0e-9).floor(),
+      ty: (ty + 0.5 + 1.0e-9).floor(),
+    }
   } else {
     { a, b, c, d, tx, ty, }
   }
 }
 
 ///|
-/// Scene-linear pixels resampled for one rectangle of the output, before any
-/// edit. `scale` is output raster pixels per finished pixel.
+/// A rectangle of scene-linear pixels resampled before tone and color edits.
+/// The origin is in finished pixels and `scale` counts raster pixels per
+/// finished pixel.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(4, 2, FixedArray::make(24, 0.5F))
+///   let map = @edit.Geometry::whole().mapping(4, 2)
+///   let view = scene.view(map, 2, 1, scale=0.5)
+///   assert_eq(view.width.to_double() / view.scale, 4.0)
+/// }
+/// ```
 pub struct View {
   width : Int32
   height : Int32
@@ -224,8 +298,17 @@ pub struct View {
 }
 
 ///|
-/// Resample a scene. `x` and `y` are the upper left corner in finished
-/// pixels. Areas outside the scene repeat its border.
+/// Resample the scene into a raster of the given dimensions, starting at `(x,
+/// y)` in finished pixels. Areas outside the scene repeat its border.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(4, 2, FixedArray::make(24, 0.5F))
+///   let map = @edit.Geometry::whole().rotate(1).mapping(4, 2)
+///   let bottom = scene.view(map, 2, 2, y=2.0)
+///   assert_eq(bottom.y, 2.0)
+/// }
+/// ```
 pub fn Scene::view(
   self : Scene,
   mapping : Mapping,
@@ -254,6 +337,16 @@ pub fn Scene::view(
     (m.c * x + m.d * y + m.ty - self.y) * unit,
   )
   let spread = ratio / size
+  // An unrotated 1:1 strip is already on the output grid. Keep the
+  // edge-clamping sampler for margins extending past the photograph.
+  let copy = dx == (1.0, 0.0) &&
+    dy == (0.0, 1.0) &&
+    origin.0 == origin.0.floor() &&
+    origin.1 == origin.1.floor() &&
+    origin.0 >= 0.0 &&
+    origin.1 >= 0.0 &&
+    origin.0 + width.to_double() <= level.width.to_double() &&
+    origin.1 + height.to_double() <= level.height.to_double()
   // A turned picture at full size would lose sharpness with bilinear weights.
   let cubic = m.a != 0.0 && m.b != 0.0 && spread > 0.7 && spread < 1.4
   for j in 0..<height {
@@ -261,7 +354,15 @@ pub fn Scene::view(
     let sx = origin.0 + dy.0 * v
     let sy = origin.1 + dy.1 * v
     let row = j * width * 3
-    if cubic {
+    if copy {
+      level.data.blit_to(
+        data,
+        src_offset=((origin.1.to_int() + j) * level.width + origin.0.to_int()) *
+          3,
+        dst_offset=row,
+        len=width * 3,
+      )
+    } else if cubic {
       for i in 0..<width {
         let u = i.to_double() + 0.5
         level.cubic(sx + dx.0 * u, sy + dx.1 * u, data, row + i * 3)

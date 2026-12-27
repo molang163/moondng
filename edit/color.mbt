@@ -4,6 +4,7 @@
 /// Color edits in OKLab (Ottosson 2020), where equal steps look equal and
 /// a hue keeps its name while it gets lighter or more saturated.
 priv struct ColorPlan {
+  local_only : Bool
   /// Four values per hue step: cosine and sine of the shift, saturation
   /// factor, lightness factor minus one.
   hues : FixedArray[Float]
@@ -59,21 +60,22 @@ fn Tint::active(self : Tint) -> Bool {
 }
 
 ///|
-fn Edits::color_plan(self : Edits) -> ColorPlan? {
+fn Edits::color_plan(
+  self : Edits,
+  local_saturation~ : Bool = false,
+) -> ColorPlan? {
   let mixer = self.mixer
     .iter()
     .any(b => b.hue != 0.0 || b.saturation != 0.0 || b.luminance != 0.0)
   let graded = self.shadow_tint.active() ||
     self.midtone_tint.active() ||
     self.highlight_tint.active()
-  guard mixer ||
+  let global = mixer ||
     graded ||
     self.saturation != 0.0 ||
     self.vibrance != 0.0 ||
-    self.monochrome ||
-    self.locals.iter().any(l => l.enabled && l.saturation != 0.0) else {
-    return None
-  }
+    self.monochrome
+  guard global || local_saturation else { return None }
   let hues = FixedArray::make((HUE_STEPS + 1) * 4, 0.0F)
   for i in 0..<(HUE_STEPS + 1) {
     let degrees = (i % HUE_STEPS).to_double() * 360.0 / HUE_STEPS.to_double()
@@ -113,6 +115,7 @@ fn Edits::color_plan(self : Edits) -> ColorPlan? {
     }
   }
   Some({
+    local_only: !global,
     hues,
     mixer,
     saturation: Float::from_double(1.0 + self.saturation / 100.0),
@@ -148,6 +151,10 @@ fn ColorPlan::apply(
   let grading = self.grading
   let needs_hue = self.mixer || self.vibrance > 0.0F
   for p in 0..<count {
+    // An unnecessary round trip through OKLab can change a 16-bit export.
+    if self.local_only && local_saturation[p] == 1.0F {
+      continue
+    }
     let i = p * 3
     let r = unit(row[i])
     let g = unit(row[i + 1])

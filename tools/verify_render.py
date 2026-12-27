@@ -300,13 +300,23 @@ def main():
     samples = [s for s in read_samples() if s["expected"] in ("ok", "lut")]
     parser.add_argument("--sample", choices=[s["id"] for s in samples], action="append",
                         help="restrict to a camera file, repeat for several")
+    parser.add_argument("--shard", nargs=2, type=int, metavar=("INDEX", "COUNT"),
+                        help="run one zero-based partition of the selected camera files")
     parser.add_argument("--advanced", action="store_true",
                         help="also check Malvar with 4500 K, +17 tint, -0.5 EV, +0.25 brightness and 1.2 saturation in RGB16")
     parser.add_argument("--ahd", action="store_true",
                         help="also check adaptive interpolation in unbalanced linear RGB16")
     args = parser.parse_args()
+    if args.sample:
+        samples = [s for s in samples if s["id"] in args.sample]
+    if args.shard:
+        index, count = args.shard
+        if not 0 <= index < count:
+            parser.error("--shard requires 0 <= INDEX < COUNT")
+        # Stable across changes to the manifest order.
+        samples = [s for s in samples if int(s["id"]) % count == index]
     if not samples:
-        raise ValueError("no supported samples in samples.tsv")
+        parser.error("no supported samples in this selection")
     with tempfile.TemporaryDirectory() as build:
         reference = build_reference(Path(build))
         # All real 52525 fixtures here are LinearRaw. Also cover the Bayer path.
@@ -315,8 +325,6 @@ def main():
         print("Synthetic Bayer + profile gain:", end=" ", flush=True)
         verify(args.cli.resolve(), gain, Path(build), reference, advanced=True)
         for sample in samples:
-            if args.sample and sample["id"] not in args.sample:
-                continue
             print(f"#{sample['id']}", end=" ", flush=True)
             path = sample_file(sample, args.cache, False)
             with tempfile.TemporaryDirectory() as folder:

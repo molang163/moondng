@@ -2,10 +2,18 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// One auxiliary IFD, decoded without decoding the main sensor. data holds
-/// unrotated, unscaled samples. DCT JPEG yields grayscale or RGB codes.
-/// For reduced RAW and enhanced layers, camera_image shares the same data
+/// One auxiliary image decoded independently of the main sensor. `data`
+/// contains unrotated, unscaled samples (grayscale or RGB for DCT JPEG).
+/// For reduced RAW and enhanced layers, `camera_image` shares these samples
 /// and supports the usual RAW development controls.
+///
+/// ```mbt check
+/// test {
+///   let layer = @moondng.decode_auxiliary(example_dng(), index=0)
+///   assert_eq(layer.data.length(), 3)
+///   assert_true(layer.camera_image is None)
+/// }
+/// ```
 pub struct AuxiliaryImage {
   info : AuxiliaryInfo
   data : SampleData
@@ -33,12 +41,14 @@ fn DngFile::select_image(
     raise InvalidOption("auxiliary image index out of range")
   }
   let info = m.auxiliary[i]
+  if info.role is (Preview | Alternative) && info.preview is None {
+    raise Invalid("invalid preview color or gain")
+  }
   guard info.width > 0 && info.height > 0 else {
     raise Invalid("empty auxiliary image")
   }
-  guard info.width <= 100_000 &&
-    info.height <= 100_000 &&
-    info.width <= 100_000_000 / info.height else {
+  guard fits_image_size(info.width, info.height) &&
+    info.samples_per_pixel <= MAX_IMAGE_SAMPLES / info.height / info.width else {
     raise Unsupported("auxiliary image too large")
   }
   guard info.orientation >= 1 && info.orientation <= 8 else {
@@ -308,7 +318,7 @@ fn DngFile::decode_layer(
     dir.semantic_mask(
       info.semantic_name,
       self.main,
-      100_000_000,
+      MAX_IMAGE_PIXELS,
       source_offsets,
       self.reserved,
     ).data
@@ -353,8 +363,20 @@ fn DngFile::reduced_partner(
 }
 
 ///|
-/// Decode a single auxiliary image by its zero-based metadata index.
-/// Omit index to select the primary preview. Alternatives must be explicit.
+/// Decode one auxiliary image by its zero-based index in `Metadata.auxiliary`,
+/// or omit `index` for the preferred primary preview. Alternatives require
+/// an explicit index.
+///
+/// An invalid index or missing default preview raises `InvalidOption`.
+/// Malformed input raises `Invalid`, and unsupported encodings or sizes
+/// raise `Unsupported`.
+///
+/// ```mbt check
+/// test {
+///   let preview = @moondng.decode_auxiliary(example_dng())
+///   assert_eq(preview.info.index, 0)
+/// }
+/// ```
 pub fn decode_auxiliary(
   data : Bytes,
   index? : Int32,
@@ -381,7 +403,25 @@ pub fn decode_auxiliary(
 }
 
 ///|
-/// Decode the same auxiliary selection through a BigTIFF range reader.
+/// Decode an auxiliary image by index or the preferred preview from a BigTIFF
+/// of `size` bytes. The reader must return exactly the requested byte count
+/// at each absolute byte offset.
+///
+/// Reader errors propagate. Bad selections raise `InvalidOption`, short reads
+/// or malformed input raise `Invalid`, and unsupported formats or sizes
+/// raise `Unsupported`.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let preview = @moondng.decode_auxiliary_at(
+///     file.length().to_int64(),
+///     (pos, n) => file[pos.to_int():pos.to_int() + n].to_owned(),
+///     index=0,
+///   )
+///   assert_eq((preview.info.width, preview.info.height), (1, 1))
+/// }
+/// ```
 pub async fn decode_auxiliary_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,

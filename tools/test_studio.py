@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Drive the offline studio through its controls and decode the actual downloads."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import imagecodecs
+import numpy as np
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+
+from test_cli import fixture
+from verify_opcodes import write as write_linear
+from verify_render import read_ppm16
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "examples/7280.dng"
+
+
+def open_page(browser, path, errors, *, mobile=False):
+    size = (363, 690) if mobile else (1366, 836)
+    ctx = browser.new_context(offline=True, locale="en-US", has_touch=mobile, is_mobile=mobile,
+                              device_scale_factor=3.5 if mobile else 1,
+                              viewport=dict(zip(("width", "height"), size)))
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda e: errors.append(e.text) if e.type == "error" else None)
+    page.on("request", lambda r: errors.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
+    return page
+
+
+def ready(page):
+    page.locator("html.open:not(.waiting) #base:visible").wait_for()
+    expect(page.locator("#export")).to_be_enabled()
+
+
+def drag(page, start, end):
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*end, steps=9)
+    page.mouse.up()
+
+
+def expose(page, panel, amount):
+    track = page.locator(panel).get_by_role("slider", name="Exposure", exact=True)
+    track.scroll_into_view_if_needed()
+    box = track.bounding_box()
+    y = box["y"] + box["height"] / 2
+    center = box["x"] + 0.5 * box["width"]
+    drag(page, (center, y), (center + amount / 10 * box["width"], y))
+    value = float(track.get_attribute("aria-valuenow"))
+    if abs(value - amount) > 0.06:
+        raise ValueError(f"exposure did not follow the pointer: {value} vs {amount}")
+
+
+def download(page, format_name=None, bits=None):
+    page.locator("#export").click()
+    box = page.locator("#saver")
+    if format_name:
+        box.get_by_role("button", name=format_name, exact=True).click()
+    if bits:
+        box.get_by_role("button", name=f"{bits}-bit", exact=True).click()
+    with page.expect_download(timeout=60000) as dl:
+        box.get_by_role("button", name="Export", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text(dl.value.suggested_filename)
+    expect(page.locator("#notice button")).to_have_count(0)
+    return dl.value.path()
+
+
+def full_size(page, rgb, raw):
+    """Check the unedited Sigma photograph before cropping or moving any sliders."""
+    height, width, _ = rgb.shape
+    for bits in (8, 16):
+        ppm = download(page, "PPM", bits)
+        with Image.open(ppm) as image:
+            if (image.format, image.mode, image.size) != ("PPM", "RGB", (width, height)):
+                raise ValueError(f"PPM{bits}: got {image.format} {image.mode} {image.size}")
+            image.load()
+            # Pillow reduces 16-bit RGB to eight bits. Read the full big-endian
+            # samples too, and reject a 16-bit payload when we requested eight.
+            if bits == 8 and ppm.stat().st_size != len(f"P6\n{width} {height}\n255\n") + rgb.size:
+                raise ValueError("expected an 8-bit PPM payload")
+            pixels = np.asarray(image) if bits == 8 else read_ppm16(ppm, width, height)
+        # The native AHD reference and Wasm scene round at most one RGB16
+        # code apart. RGB8 quantization can contribute another 128 codes.
+        delta = np.abs(pixels.astype(np.int32) * (257 if bits == 8 else 1) - rgb).max()
+        if delta > (129 if bits == 8 else 1):
+            raise ValueError(f"PPM{bits}: max RGB16 difference from native AHD is {delta}")
+        png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
+        if png.dtype != (np.uint8 if bits == 8 else np.uint16) or png.shape != rgb.shape:
+            raise ValueError(f"PNG{bits}: got {png.dtype} {png.shape}")
+        np.testing.assert_array_equal(png, pixels, err_msg=f"PNG{bits} differs from PPM{bits}")
+
+    if download(page, "RAW data").read_bytes() != raw:
+        raise ValueError("RAW download differs from native sensor samples")
+
+    # JPEG is lossy. Compare the RGB means of 24 x 15 patches across #7280.
+    def patches(values):
+        return values.reshape(15, 72, 24, 80, 3).mean(axis=(1, 3))
+
+    with Image.open(download(page, "JPEG")) as image:
+        if (image.format, image.mode, image.size) != ("JPEG", "RGB", (width, height)):
+            raise ValueError(f"JPEG: got {image.format} {image.mode} {image.size}")
+        delta = np.abs(patches(np.asarray(image)) - patches(rgb) / 257).max()
+        if delta > 3:
+            raise ValueError(f"JPEG: max RGB patch difference from native AHD is {delta:.2f}")
+    print(f"PPM/PNG 8/16-bit RGB {width}x{height}, JPEG max patch error {delta:.2f}, RAW {len(raw)} bytes")
+
+
+def jpeg(page, format_name=None):
+    with Image.open(download(page, format_name)) as image:
+        if image.format != "JPEG" or image.size != (1080, 1080):
+            raise ValueError(f"wrong format or crop: {image.format} {image.size}")
+        return np.array(image.convert("RGB"), dtype=np.int16)
+
+
+def mirror_and_exif(page):
+    # A centered square in a 129 × 64 photograph starts halfway between
+    # two columns. Mirroring must reverse the same 64 columns.
+    y, x = np.indices((129, 64))
+    samples = ((y**2 + 3*x) % 227 * 173 + 1000).astype("<u2")
+    data = fixture(width=64, height=129, camera=True, samples=samples.tobytes(),
+                   extra_tags=[(34855, 3, 1, 65535), (34864, 3, 1, 2), (34866, 4, 1, 102400)])
+    page.locator("#file").set_input_files({"name": "odd.dng", "mimeType": "image/x-adobe-dng", "buffer": data})
+    ready(page)
+
+    def crop(action):
+        page.get_by_role("button", name="Crop", exact=True).click()
+        panel = page.locator("#crop")
+        panel.get_by_role("button", name=action, exact=True).click()
+        panel.get_by_role("button", name="Done", exact=True).click()
+        with Image.open(download(page, "PNG")) as image:
+            if image.format != "PNG" or image.size != (64, 64):
+                raise ValueError(f"wrong crop: {image.format} {image.size}")
+            return np.array(image)
+
+    square = crop("1:1")
+    if np.array_equal(square, square[:, ::-1]) or not np.array_equal(crop("Mirror"), square[:, ::-1]):
+        raise ValueError("mirroring changed the columns selected by the crop")
+    with Image.open(download(page, "JPEG")) as image:
+        exif = image.getexif().get_ifd(0x8769)
+        if (exif.get(34855), exif.get(34864), exif.get(34866)) != (65535, 2, 102400):
+            raise ValueError("JPEG lost the original recommended exposure index")
+
+
+def crop_history(page):
+    """Escape gives up a drag, and undo brings back the shape together with the crop."""
+    crop, frame, undo = page.locator("#crop"), page.locator("#overlay .border"), page.locator("#undo")
+
+    def size():
+        box = frame.bounding_box()
+        return round(box["width"]), round(box["height"])
+
+    def pull(distance, escape=False):
+        box = frame.bounding_box()
+        x, y = box["x"] + box["width"] - 2, box["y"] + box["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - distance, y, steps=9)
+        if escape:
+            page.keyboard.press("Escape")
+        page.mouse.up()
+
+    whole = size()
+    pull(100, escape=True)
+    expect(undo).to_be_disabled()
+    expect(crop).to_be_visible()
+    if size() != whole:
+        raise ValueError(f"Escape kept the crop: {size()} vs {whole}")
+    for shape in ("1:1", "16:9"):
+        crop.get_by_role("button", name=shape, exact=True).click()
+    undo.click()
+    expect(crop.get_by_role("button", name="1:1", exact=True)).to_have_attribute("aria-pressed", "true")
+    square = size()
+    pull(35)
+    if size()[0] >= square[0] or abs(size()[0] - size()[1]) > 1:
+        raise ValueError(f"the square crop changed its shape: {square} to {size()}")
+    undo.click()
+    undo.click()
+    expect(undo).to_be_disabled()
+
+
+def undo_auto(page):
+    light = page.locator("#section-light")
+    brightness = light.get_by_role("slider", name="Brightness", exact=True)
+    brightness.press("Shift+ArrowRight")
+    expect(brightness).to_have_attribute("aria-valuenow", "10")
+    # Undo in the same turn, before the real worker can return the suggestion.
+    light.get_by_role("button", name="Auto", exact=True).evaluate(
+        "button => { button.click(); document.querySelector('#undo').click() }")
+    # The export runs after Auto on the same worker.
+    result = jpeg(page)
+    expect(brightness).to_have_attribute("aria-valuenow", "0")
+    expect(page.locator("#redo")).to_be_enabled()
+    return result
+
+
+def undo_pick(page, before):
+    pick = page.get_by_role("button", name="Pick gray", exact=True)
+    white = page.locator("#section-white .back")
+    area = page.locator("#base").bounding_box()
+    center = (area["x"] + area["width"] / 2, area["y"] + area["height"] / 2)
+    # Make sure the sample is a usable gray point before racing its reply.
+    pick.click()
+    page.mouse.click(*center)
+    expect(white).to_be_visible()
+    page.locator("#undo").click()
+    expect(white).to_be_hidden()
+
+    page.locator("#section-light").get_by_role("slider", name="Brightness", exact=True).press("Shift+ArrowRight")
+    pick.click()
+    # The stage asks for white balance on pointerdown. Undo in that same turn.
+    page.locator("#stage").evaluate("""stage => stage.addEventListener('pointerdown',
+        () => document.querySelector('#undo').click(), {once: true})""")
+    page.mouse.click(*center)
+    # Wait for the same worker to export before inspecting the history.
+    if not np.array_equal(jpeg(page), before):
+        raise ValueError("a pending gray pick changed the photo after undo")
+    expect(white).to_be_hidden()
+    expect(page.locator("#redo")).to_be_enabled()
+
+
+def reopen_during_startup(page):
+    # Exercise the WebKit startup path on Chromium. Hold the first messages
+    # until the file picker returns, before any worker can be ready.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
+        const post = Worker.prototype.postMessage;
+        const pending = [];
+        let bytes = true;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind !== "start") return post.apply(this, args);
+            bytes &&= args[0].module instanceof ArrayBuffer;
+            pending.push(() => post.apply(this, args));
+            window.resumeStartup = () => {
+                delete navigator.vendor;
+                Worker.prototype.postMessage = post;
+                for (const start of pending) start();
+                return [pending.length, bytes];
+            };
+        };
+    }""")
+    page.reload()
+    page.wait_for_function("() => typeof window.resumeStartup === 'function'")
+    with page.expect_file_chooser() as chosen:
+        page.locator("#choose").click()
+    chosen.value.set_files(SAMPLE)
+    expect(page.locator("html.started")).to_have_count(0)
+    initial, bytes_only = page.evaluate("window.resumeStartup()")
+    if initial != 2:
+        raise ValueError(f"expected two simultaneous worker starts, got {initial}")
+    if not bytes_only:
+        raise ValueError("WebKit workers must receive Wasm bytes to compile independently")
+    ready(page)
+    expect(page.locator("html.started")).to_have_count(1)
+    if len(page.workers) != 8:
+        raise ValueError(f"expected eight workers after startup, got {len(page.workers)}")
+
+
+def desktop(page, rgb, raw):
+    # The scrollable gallery and the photo share the same wheel listener.
+    size = page.viewport_size
+    page.set_viewport_size({"width": 900, "height": 560})
+    page.locator("#welcome").hover()
+    page.mouse.wheel(0, 1200)
+    page.wait_for_function("""() => {
+        const gallery = document.querySelector("#welcome");
+        const bottom = gallery.scrollHeight - gallery.clientHeight;
+        return gallery.scrollTop > 0 && bottom - gallery.scrollTop <= 1;
+    }""", timeout=5000)
+    expect(page.locator(".sample").last).to_be_in_viewport(ratio=1)
+    page.set_viewport_size(size)
+
+    # A sparse local file exercises the size check before any worker reads it.
+    with tempfile.TemporaryDirectory() as directory:
+        large = Path(directory) / "oversize.dng"
+        with large.open("wb") as stream:
+            stream.truncate(256 * 1024 * 1024 + 1)
+        page.locator("#file").set_input_files(large)
+        expect(page.locator(".frame")).to_have_count(0)
+        expect(page.locator("#notice")).to_contain_text("256 MiB")
+        expect(page.locator("#choose")).to_be_visible()
+    with page.expect_file_chooser() as chosen:
+        page.locator("#choose").click()
+    chosen.value.set_files(SAMPLE)
+    ready(page)
+    expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    zoom = page.locator("#zoom")
+    fitted = zoom.inner_text()
+    page.locator("#stage").hover()
+    page.mouse.wheel(0, -240)
+    expect(zoom).not_to_have_text(fitted)
+    page.locator("#fit").click()
+    expect(zoom).to_have_text(fitted)
+    full_size(page, rgb, raw)
+    page.get_by_role("button", name="Crop", exact=True).click()
+    crop_history(page)
+    page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
+    page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
+    before = undo_auto(page)
+    undo_pick(page, before)
+    # Every look shows its own version of this photograph.
+    expect(page.locator(".presets i")).to_have_count(10)
+    page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
+        .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 10""")
+    expose(page, "#adjust", 0.8)
+    light = page.locator("#section-light")
+    light.get_by_role("button", name="Reset light", exact=True).click()
+    expect(light.get_by_role("slider", name="Exposure", exact=True)).to_have_attribute("aria-valuenow", "0")
+    expect(light.locator(".back")).to_be_hidden()
+    page.locator("#undo").click()
+    exposed = jpeg(page)
+    brightness = page.locator("#adjust").get_by_role("slider", name="Brightness", exact=True)
+    brightness.press("Shift+ArrowRight")
+    brightness.press("Shift+ArrowRight")
+    expect(brightness).to_have_attribute("aria-valuenow", "20")
+    brighter = jpeg(page)
+    if (brighter - exposed).mean() < 1:
+        raise ValueError("brightness had no effect on the JPEG")
+    page.locator("#tabs").get_by_role("button", name="Local", exact=True).click()
+    page.locator(".add").get_by_role("button", name="Radial", exact=True).click()
+    area = page.locator("#base").bounding_box()
+    middle = tuple(area[pos] + area[size] / 2 for pos, size in (("x", "width"), ("y", "height")))
+    drag(page, middle, (middle[0] + area["width"] * .25, middle[1] + area["height"] * .25))
+    expose(page, "#masks", -1.7)
+    masked = jpeg(page)
+    gain = (exposed - before).mean()
+    center = (brighter - masked)[510:570, 510:570].mean()
+    edge = np.abs(brighter[:100] - masked[:100]).max()
+    if gain < 4 or center < 10 or edge > 1:
+        raise ValueError(f"exported RGB change: exposure {gain:.1f}, radial {center:.1f}, outside {edge}")
+    print(f"JPEG 1080x1080, exposure +{gain:.1f}, radial -{center:.1f}, outside max {edge}")
+    page.locator("#reset").click()
+    expect(page.locator("#about")).to_contain_text("1920 × 1080")
+    page.locator("#undo").click()
+    expect(page.locator("#about")).to_contain_text("1080 × 1080")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
+    reopen_during_startup(page)
+    expect(page.locator("#about")).to_contain_text("1080 × 1080")
+    expect(brightness).to_have_attribute("aria-valuenow", "20")
+    if not np.array_equal(jpeg(page), masked):
+        raise ValueError("edits changed when reopening the file")
+    page.locator("#shortcuts").click()
+    page.keyboard.press("c")
+    page.keyboard.press("Escape")
+    expect(page.locator("#adjust")).to_be_visible()
+    # With two workers a failed preview can replace the export error before
+    # the next animation frame. Exercise that path even on large CI runners.
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 2})
+    page.locator("#home").click()
+    expect(page.locator("#choose")).to_be_visible()
+    expect(page.locator(".frame")).to_have_count(0)
+    page.locator("#file").set_input_files({"name": "broken.dng", "mimeType": "image/x-adobe-dng",
+                                           "buffer": b"II*\0"})
+    problem = page.locator("#load-error")
+    expect(problem).to_be_visible()
+    expect(problem).to_contain_text("broken.dng")
+    expect(problem).to_contain_text("incomplete")
+    page.locator("#language").click()
+    expect(problem).to_contain_text("不完整")
+    page.locator("#language").click()
+    expect(page.locator("#export")).to_be_disabled()
+    expect(page.locator("#base")).to_be_hidden()
+    with page.expect_file_chooser() as picker:
+        page.locator("#retry").click()
+    picker.value.set_files(SAMPLE)
+    ready(page)
+    expect(problem).to_be_hidden()
+    expect(page.locator("#strip")).to_be_visible()
+    expect(page.locator("#copy")).to_be_visible()
+    if not np.array_equal(jpeg(page), masked):
+        raise ValueError("edits changed after returning home and opening another file")
+
+    # Both values are inside their sliders, but together they do not
+    # describe a physical white point. A reset must restore the same edit.
+    white = page.locator("#section-white")
+    if not white.locator("input").first.is_visible():
+        white.locator(".head").click()
+    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
+        field = white.get_by_role("textbox", name=label, exact=True)
+        field.fill(value)
+        field.press("Enter")
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("white")
+    downloads = []
+    page.on("download", lambda file: downloads.append(file.suggested_filename))
+    page.locator("#export").click()
+    page.locator("#saver .primary").click()
+    expect(page.locator("#saver")).to_be_hidden()
+    # Don't accept a message that appeared and vanished within a single frame.
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    expect(notice).to_contain_text("20240229_191021.dng")
+    expect(notice).to_contain_text("white")
+    if download(page, "RAW data").read_bytes() != raw:
+        raise ValueError("invalid white balance changed the native sensor samples")
+    if downloads != ["20240229_191021.u16le"]:
+        raise ValueError(f"unexpected downloads with invalid white balance: {downloads}")
+    page.keyboard.press("Control+z")
+    tint = white.get_by_role("slider", name="Tint", exact=True)
+    expect(tint).not_to_have_attribute("aria-valuenow", "150")
+    if download(page).read_bytes() != raw:
+        raise ValueError("white balance changed the decoded sensor samples")
+    page.locator("#redo").click()
+    expect(tint).to_have_attribute("aria-valuenow", "150")
+    expect(notice).to_contain_text("white")
+    white.locator(".back").click()
+    if not np.array_equal(jpeg(page, "JPEG"), masked):
+        raise ValueError("resetting the invalid white balance changed the other edits")
+    page.locator("#home").click()
+    mirror_and_exif(page)
+    page.context.close()
+
+
+def swipe(cdp, start, end, *, held=None):
+    def send(kind, points):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
+    send("touchStart", start)
+    for k in range(1, 9):
+        send("touchMove", [(x + (u - x) * k / 8, y + (v - y) * k / 8)
+                           for (x, y), (u, v) in zip(start, end)])
+    if held:
+        held()
+    send("touchEnd", [])
+
+
+def drag_preview(page, cdp, canvas):
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    box = track.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    image = page.locator(canvas)
+    expect(image).to_be_visible()
+    width, height = image.evaluate("c => [c.width, c.height]")
+
+    def draft():
+        page.wait_for_function("""([id, w, h]) => {
+            const c = document.querySelector(id);
+            return [2, 3].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
+        }""", arg=[canvas, width, height], timeout=3000)
+
+    swipe(cdp, [(x, y)], [(x + box["width"] * .12, y)], held=draft)
+    expect(image).to_have_js_property("width", width)
+    expect(image).to_have_js_property("height", height)
+    if float(track.get_attribute("aria-valuenow")) < 1:
+        raise ValueError("finger moved but exposure did not change")
+    page.locator("#undo").tap()
+    expect(track).to_have_attribute("aria-valuenow", "0")
+
+
+def phone_export(page):
+    # Stand in only for the OS share sheet. Use a real picker File and verify
+    # the file handed off on a fresh tap against the actual JPEG download.
+    page.evaluate("""() => {
+        navigator.canShare = data => data.files?.[0]?.type === 'image/jpeg';
+        navigator.share = async ({files: [image]}) => {
+            window.shared = {active: navigator.userActivation.isActive, name: image.name,
+                             size: image.size, type: image.type};
+        };
+    }""")
+    page.locator("#file").set_input_files([
+        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": SAMPLE.read_bytes()}
+        for name in ("17822.dng", "DSC_0024.dng", "17823.DNG")
+    ])
+    ready(page)
+    expect(page.locator(".frame .file")).to_have_text(
+        ["20240229_191021.dng", "DSC_0024.dng", "20240229_191021.DNG"])
+    page.locator("#export").tap()
+    dialog = page.locator("#saver")
+    quality = dialog.get_by_role("slider", name="Quality")
+    track = quality.bounding_box()
+    bar = quality.locator("i").bounding_box()
+    if bar["x"] < track["x"] - .1 or bar["x"] + bar["width"] > track["x"] + track["width"] + .1:
+        raise ValueError("quality fill extends outside the track")
+    quality.press("ArrowLeft")
+    expect(quality).to_have_attribute("aria-valuenow", "91")
+    quality.press("Home")
+    expect(quality).to_have_attribute("aria-valuenow", "92")
+    with page.expect_download() as download:
+        dialog.get_by_role("button", name="Export", exact=True).tap()
+    name = download.value.suggested_filename
+    if name != "20240229_191021.jpg":
+        raise ValueError(f"unexpected download name {name}")
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("Saved to Downloads")
+    expect(notice).to_contain_text(name)
+    size = download.value.path().stat().st_size
+    expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
+    notice.get_by_role("button", name="Share").tap()
+    if page.evaluate("window.shared") != {"active": True, "name": name, "size": size, "type": "image/jpeg"}:
+        raise ValueError("Share did not pass the exported file on a user tap")
+    page.locator("#tabs button").last.tap()
+    page.locator("#inspect").tap()
+    expect(page.locator("#raw-title")).to_have_text("Development steps")
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+    descriptions = set()
+    for i in range(4):
+        button = page.locator(f"#raw-stage-{i}")
+        expect(button).to_be_in_viewport(ratio=1)
+        button.tap()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+        descriptions.add(page.locator("#raw-step").inner_text())
+    if "" in descriptions or len(descriptions) != 4:
+        raise ValueError("each development stage should have its own explanation")
+    page.locator("#raw-close").tap()
+    expect(page.locator("#details")).to_be_visible()
+    # Adding a photo should bring its thumbnail into the narrow filmstrip.
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator(".frame")).to_have_count(4)
+    expect(page.locator(".frame.on canvas")).to_be_in_viewport(ratio=1)
+    page.context.close()
+
+
+def hold(page, cdp):
+    """A resting finger shows the original. A moving one does not."""
+    page.locator(".presets button").last.tap()
+    area = page.locator("#stage").bounding_box()
+    x, y = area["x"] + area["width"] * .4, area["y"] + area["height"] * .5
+    original = page.locator("#original")
+    swipe(cdp, [(x, y)], [(x, y)], held=lambda: expect(original).to_be_visible())
+    expect(original).to_be_hidden()
+    swipe(cdp, [(x, y)], [(x + 60, y)], held=lambda: page.wait_for_timeout(500) or expect(original).to_be_hidden())
+    page.locator("#undo").tap()
+    expect(page.locator("#undo")).to_be_disabled()
+
+
+def phone(page, rgb, raw):
+    page.locator(".sample").tap()
+    ready(page)
+    expect(page.locator("#notice")).to_contain_text("Hold to see the original")
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.locator("#copy")).to_be_hidden()
+    for button in page.locator("header button:visible").all():
+        expect(button).to_be_in_viewport(ratio=1)
+    expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
+    full_size(page, rgb, raw)
+    cdp = page.context.new_cdp_session(page)
+    drag_preview(page, cdp, "#base")
+    hold(page, cdp)
+    page.locator("#full").tap()
+    drag_preview(page, cdp, "#detail")
+    page.locator("#fit").tap()
+    temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
+    temperature.scroll_into_view_if_needed()
+    box = temperature.bounding_box()
+    x, y = box["x"] + box["width"] / 4, box["y"] + box["height"] / 2
+    original = temperature.get_attribute("aria-valuenow")
+    # A tap while kinetic scrolling is still active stops the scroll.
+    # Wait for the panel to settle before selecting the next tool.
+    panel = page.locator("#adjust")
+    top = panel.evaluate("panel => panel.scrollTop")
+    panel.evaluate("""panel => {
+        const top = panel.scrollTop;
+        panel.addEventListener("scrollend", () => { panel.scrolled = panel.scrollTop - top > 25; });
+    }""")
+    swipe(cdp, [(x, y)], [(x + 2, y - 150)])
+    expect(panel).to_have_js_property("scrolled", True)
+    if panel.evaluate("panel => panel.scrollTop") - top < 25:
+        raise ValueError("vertical drag over a slider did not scroll the panel")
+    expect(temperature).to_have_attribute("aria-valuenow", original)
+    page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
+    page.locator(".add").get_by_role("button", name="Radial", exact=True).tap()
+    before = page.locator("#zoom").inner_text()
+    # Start on the photo, clear of the floating zoom buttons.
+    photo = page.locator("#base").bounding_box()
+    y = photo["y"] + photo["height"] / 2
+    x = photo["x"] + photo["width"] / 2
+    swipe(cdp, [(x - 55, y), (x + 55, y)], [(x - 130, y), (x + 130, y)])
+    expect(page.locator("#zoom")).not_to_have_text(before)
+    expect(page.locator(".local")).to_have_count(0)
+    expect(page.locator("#undo")).to_be_disabled()
+    page.locator("#fit").tap()
+    page.locator("#home").tap()
+    page.locator("#language").tap()
+    expect(page.locator("#choose")).to_contain_text("选择照片")
+    page.locator(".sample").tap()
+    ready(page)
+    expect(page.locator("#export")).to_have_text("导出")
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(page.locator("#full")).to_be_in_viewport(ratio=1)
+    page.set_viewport_size({"width": 667, "height": 375})
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    if page.locator("#base").bounding_box()["height"] <= 140:
+        raise ValueError("landscape photo is too short")
+    page.context.close()
+
+
+def panorama(page):
+    # With three workers, PPM transfers LinearRaw strips between workers.
+    # PNG renders on the worker holding the original samples.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 5})
+    page.reload()
+    page.locator("html.started").wait_for()
+    height = 16
+    with tempfile.TemporaryDirectory() as folder:
+        for width, turn, bits in ((70000, False, 8), (65536, False, 16), (70000, True, 16)):
+            y, x = np.ogrid[:height, :width]
+            ramp = ((53 * x + 137 * y) % 65536).astype(np.uint16)
+            source = np.rot90(ramp) if turn else ramp
+            photo = Path(folder) / f"panorama-{source.shape[1]}x{source.shape[0]}.dng"
+            write_linear(photo, source, {})
+            page.locator("#file").set_input_files(photo)
+            ready(page)
+            if turn:
+                # A tall source turned in the editor needs a full-height tile.
+                page.get_by_role("button", name="Crop", exact=True).click()
+                crop = page.locator("#crop")
+                crop.get_by_role("button", name="Turn right", exact=True).click()
+                crop.get_by_role("button", name="Done", exact=True).click()
+            png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
+            if png.shape != (height, width, 3) or png.dtype != (np.uint8 if bits == 8 else np.uint16):
+                raise ValueError(f"panorama PNG{bits}: got {png.shape} {png.dtype}")
+            ppm = download(page, "PPM", bits).read_bytes()
+            header = f"P6\n{width} {height}\n{2**bits - 1}\n".encode()
+            if ppm != header + png.astype(png.dtype.newbyteorder(">"), copy=False).tobytes():
+                raise ValueError(f"{photo.name}: PPM{bits} differs from PNG{bits}")
+    page.context.close()
+
+
+def low_memory(page):
+    # A real Wasm memory.grow failure on #7280 should not look like a
+    # malformed TIFF. The next, smaller file must open in the same tab.
+    page.locator("#file").set_input_files(SAMPLE)
+    problem = page.locator("#load-error")
+    expect(problem).to_contain_text("Not enough memory", timeout=30000)
+    expect(page.locator("#export")).to_be_disabled()
+    page.locator("#language").click()
+    expect(problem).to_contain_text("内存")
+    page.locator("#language").click()
+    with page.expect_file_chooser() as picker:
+        page.locator("#retry").click()
+    ramp = np.broadcast_to(np.arange(128, dtype="<u2") * 400, (96, 128))
+    small = fixture(width=128, height=96, samples=ramp.tobytes())
+    picker.value.set_files({"name": "small.dng", "mimeType": "image/x-adobe-dng", "buffer": small})
+    ready(page)
+    expect(problem).to_be_hidden()
+    with Image.open(download(page, "JPEG")) as image:
+        image.load()
+        if image.size != (96, 128):
+            raise ValueError(f"wrong photo after memory error: {image.size}")
+    page.context.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--html", type=Path, help="test an existing standalone build")
+    parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
+    parser.add_argument("--browser", help="Chrome or Chromium executable")
+    parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    with tempfile.TemporaryDirectory() as folder:
+        path = args.html or Path(folder) / "studio.html"
+        if not args.html:
+            subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
+
+        cli = args.cli
+        if not cli:
+            subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
+            cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
+        png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
+        subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
+        subprocess.run([cli, "raw", SAMPLE, samples], check=True)
+        rgb, raw = imagecodecs.png_decode(png.read_bytes()), samples.read_bytes()
+        if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
+            raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
+
+        def run_section(section, *references):
+            errors = []
+            flags = ["--disable-gpu", "--disable-background-networking"]
+            if section is low_memory:
+                # 32 x 64 KiB is just under the size of the bundled DNG.
+                flags.append("--js-flags=--wasm-max-mem-pages=32")
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
+                                             args=flags)
+                try:
+                    section(open_page(browser, path, errors, mobile=section in (phone, phone_export)), *references)
+                finally:
+                    browser.close()
+                if errors:
+                    raise ValueError(f"{section.__name__}: external requests or page errors: {errors}")
+                print(f"Chrome {browser.version}: {section.__name__} passed", flush=True)
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
+                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
+                    pool.submit(run_section, panorama)]
+            for job in jobs:
+                job.result()
+
+
+if __name__ == "__main__":
+    main()

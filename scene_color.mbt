@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Color settings for editing a scene. Temperature and tint are zero when
-/// no camera white is available. This object does not retain RAW samples.
+/// Reusable color settings for scene rows, independent of the RAW samples.
+/// Temperature in kelvins and tint are zero when no camera white is available.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let color = raw.scene_color(temperature=5000.0, tint=10.0)
+///   assert_eq((color.temperature, color.tint), (5000.0, 10.0))
+/// }
+/// ```
 pub struct SceneColor {
   temperature : Double
   tint : Double
@@ -51,6 +59,17 @@ fn RawImage::scene_output(
 /// Use the same lens setting as scene to align spatial profiles and masks.
 /// A camera with more or fewer than three planes has already been projected
 /// to RGB, so its original planes cannot be rebalanced here.
+/// Raises InvalidOption for invalid white settings, profile indices or
+/// changes requiring three camera planes, Invalid for malformed metadata,
+/// and Unsupported for missing calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let daylight = raw.scene_color(profile=0, temperature=5500.0)
+///   assert_eq(daylight.temperature, 5500.0)
+/// }
+/// ```
 pub fn RawImage::scene_color(
   self : RawImage,
   temperature? : Double,
@@ -119,6 +138,13 @@ pub fn RawImage::scene_color(
 
 ///|
 /// True when the display pass is just the built-in Natural tone curve.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_true(raw.scene_color(look=false).plain())
+/// }
+/// ```
 pub fn SceneColor::plain(self : SceneColor) -> Bool {
   self.out.look is None && self.out.tone == Natural
 }
@@ -130,6 +156,17 @@ pub fn SceneColor::plain(self : SceneColor) -> Bool {
 /// The row must have room for at least count triples. If highlights
 /// were recovered, pass the corresponding SceneTile::recovery_row.
 /// Without that information only values still above white are visible.
+/// The call aborts for a negative count, a short row or a nonempty
+/// recovery view with fewer than count entries.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let row = raw.scene(height=1)
+///   raw.scene_color().to_linear(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row.data[0] > 0.0F)
+/// }
+/// ```
 pub fn SceneColor::to_linear(
   self : SceneColor,
   row : FixedArray[Float],
@@ -159,6 +196,18 @@ pub fn SceneColor::to_linear(
 /// Apply the display look and tone curve after linear edits, in place.
 /// The position and count have the same meaning as for to_linear. The
 /// result still needs the sRGB transfer function before byte encoding.
+/// The call aborts for a negative count or fewer than count RGB triples.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let color = raw.scene_color()
+///   let row = raw.scene(height=1)
+///   color.to_linear(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   color.to_display(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row.data[0] > 0.0F && row.data[0] <= 1.0F)
+/// }
+/// ```
 pub fn SceneColor::to_display(
   self : SceneColor,
   row : FixedArray[Float],
@@ -230,14 +279,30 @@ impl RowChannel for Double with fn write(v) {
 }
 
 ///|
-// A three-channel row can go straight to its destination if every site
-// is already in spatial order. Scaling, warps and recovery use read().
+// Three camera channels can be written directly if they need no further
+// projection. Scaling, post-warp corrections and recovery use read().
 fn RenderSource::direct_rgb(self : RenderSource, out : OutputTransform) -> Bool {
   self.channels == 3 &&
-  self.warp is None &&
+  (self.warp is None || self.preview_gain == 1.0) &&
   self.after.is_empty() &&
   self.recovered is None &&
   out.icc is None
+}
+
+///|
+fn RenderSource::camera_pixel(
+  self : RenderSource,
+  x : Int32,
+  y : Int32,
+  out : OutputTransform,
+) -> RGB {
+  let RGB(r, g, b) = self.source.pixel(x, y)
+  let gain = self.preview_gain
+  if gain == 1.0 {
+    out.camera_value(r, g, b, 0.0)
+  } else {
+    out.camera_value(r / gain, g / gain, b / gain, 0.0)
+  }
 }
 
 ///|
@@ -253,15 +318,47 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
-  let gain = self.preview_gain
-  for p in 0..<count {
-    let RGB(r, g, b) = self.source.pixel(x + p, y)
-    let RGB(r, g, b) = if gain == 1.0 {
-      RGB(r, g, b)
-    } else {
-      RGB(r / gain, g / gain, b / gain)
+  if self.warp is Some(_) {
+    // Clamping after a warp precedes camera clipping. With no intervening
+    // operations we can combine the two upper bounds once for this row.
+    let gains = self.gains
+    let RGB(hr, hg, hb) = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    for p in 0..<count {
+      let RGB(r, g, b) = if self.rows is Some(cache) {
+        cache.pixel(left + p, top)
+      } else {
+        self.source.pixel(x + p, y)
+      }
+      let i = (start + p * stride) * 3
+      dst[i] = T::write(r.clamp(min=0.0, max=hr))
+      dst[i + 1] = T::write(g.clamp(min=0.0, max=hg))
+      dst[i + 2] = T::write(b.clamp(min=0.0, max=hb))
     }
-    let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+    return
+  }
+  // Most default crops leave a full interpolation border. Resolve the
+  // reconstruction and the start of the alternating CFA row only once.
+  let j = self.source.local_y(y)
+  if self.source is Average(m, _) &&
+    self.preview_gain == 1.0 &&
+    x > 0 &&
+    x + count < m.width &&
+    j > 0 &&
+    j + 1 < m.height {
+    let site = m.bayer.phase(x, j)
+    let base = j * m.width + x
+    for p in 0..<count {
+      let RGB(r, g, b) = m.interior(base + p, site ^ (p & 1))
+      let RGB(r, g, b) = out.camera_value(r, g, b, 0.0)
+      let i = (start + p * stride) * 3
+      dst[i] = T::write(r)
+      dst[i + 1] = T::write(g)
+      dst[i + 2] = T::write(b)
+    }
+    return
+  }
+  for p in 0..<count {
+    let RGB(r, g, b) = self.camera_pixel(x + p, y, out)
     let i = (start + p * stride) * 3
     dst[i] = T::write(r)
     dst[i + 1] = T::write(g)
@@ -362,6 +459,37 @@ fn[T : RowChannel] OutputTransform::display_row(
         row[i + 1] = T::write(g)
         row[i + 2] = T::write(b)
       }
+    }
+    return
+  }
+  // With only negative BaselineExposure the display curve has no table,
+  // masks or coordinates. Select it once for the whole row.
+  if self.tone == Natural &&
+    self.midtones == 1.0 &&
+    self.saturation == 1.0 &&
+    self.look is Some(look) &&
+    !look.hdr &&
+    look.shadow_gain < 1.0 &&
+    look.table is None &&
+    look.curve is None &&
+    look.rgb is None {
+    let to_rimm = look.to_rimm
+    let to_srgb = look.to_srgb
+    let gain = look.shadow_gain
+    for p in 0..<count {
+      let i = p * 3
+      let RGB(r, g, b) = matrix_rgb(
+        to_rimm,
+        T::read(row[i]),
+        T::read(row[i + 1]),
+        T::read(row[i + 2]),
+      )
+      let RGB(r, g, b) = tone_channels(false, gain, None, r, g, b)
+      let RGB(r, g, b) = matrix_rgb(to_srgb, r, g, b)
+      let RGB(r, g, b) = natural(r, g, b)
+      row[i] = T::write(r)
+      row[i + 1] = T::write(g)
+      row[i + 2] = T::write(b)
     }
     return
   }

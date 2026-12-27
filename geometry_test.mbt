@@ -38,3 +38,11 @@ test "all eight orientations on a non-square cropped image" {
   assert_true(crop.layout(9) is None)
   assert_true({ ..crop, width: 0x7fff_ffff, }.layout(1) is None)
 }
+
+///|
+test "layout accepts the last complete row that fits a signed pixel index" {
+  let crop : @moondng.Rect = { x: 0, y: 0, width: 0x3fff_ffff, height: 2, }
+  guard crop.layout(3) is Some(layout) else { fail("valid area rejected") }
+  assert_eq(layout.origin, 0x7fff_fffd)
+  assert_true({ ..crop, width: crop.width + 1, }.layout(3) is None)
+}

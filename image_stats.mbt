@@ -2,7 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// DNG sequence order is one-based. Zero index or count means unknown.
+/// A frame's identity and one-based position in a DNG sequence. A zero
+/// index or count means unknown, and `is_final` can be absent.
+///
+/// ```mbt check
+/// test {
+///   let sequence = @moondng.inspect_dng(example_dng()).sequence
+///   let frame = sequence.map(s => s.index).unwrap_or(0U)
+///   assert_eq(frame, 0U)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct ImageSequenceInfo {
   id : String
@@ -51,8 +60,18 @@ fn Ifd::image_sequence(self : Ifd) -> ImageSequenceInfo? raise DngError {
 }
 
 ///|
-/// Position in the sorted pixel distribution and one weighted value
-/// or one value for each color plane. Values may lie outside [0, 1].
+/// A fractional position in the sorted pixel distribution with one weighted
+/// value or one value per color plane. The position lies in [0, 1], while
+/// normalized values may fall outside that range.
+///
+/// ```mbt check
+/// test {
+///   let stats = @moondng.inspect_dng(example_dng()).image_stats
+///   let samples = stats.map(s => s.samples).unwrap_or([])
+///   let medians = samples.filter(sample => sample.position == 0.5)
+///   assert_true(medians.is_empty())
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct DistributionSample {
   position : Double
@@ -60,8 +79,16 @@ pub struct DistributionSample {
 }
 
 ///|
-/// Approximate statistics supplied by the writer, after black and white
-/// normalization. Child records are optional and can appear in any order.
+/// Approximate statistics recorded by the writer after black and white
+/// level normalization. Each statistic is optional, and child records can
+/// appear in any order.
+///
+/// ```mbt check
+/// test {
+///   let stats = @moondng.inspect_dng(example_dng()).image_stats
+///   assert_eq(stats.bind(s => s.weighted_average), None)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct ImageStats {
   weighted_average : Double?

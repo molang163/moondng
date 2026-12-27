@@ -78,12 +78,30 @@ fn probe(data : Bytes) -> Unit raise @dng.DngError {
 }
 
 ///|
-async fn main {
-  guard @env.args()[1:] is [path] else {
-    @stdio.stderr.text.write("usage: moon run examples/probe -- INPUT.dng\n")
-    @env.exit(2)
+// Read the camera settings without unpacking the sensor samples.
+fn info(data : Bytes) -> Unit raise @dng.DngError {
+  let meta = @dng.inspect_dng(data)
+  println("\{meta.model}  \{meta.width}x\{meta.height}  \{meta.bits} bits")
+  if meta.capture.iso is Some(iso) {
+    println("ISO \{iso}")
   }
-  probe(@fs.read_binary(path)) catch {
+  if meta.capture.lens_model is Some(lens) {
+    println("Lens \{lens}")
+  }
+}
+
+///|
+async fn main {
+  try {
+    match @env.args()[1:] {
+      ["--info", path] => info(@fs.read_binary(path))
+      [path] if path != "--info" => probe(@fs.read_binary(path))
+      _ => {
+        @stdio.stderr.text.write("usage: probe [--info] INPUT.dng\n")
+        @env.exit(2)
+      }
+    }
+  } catch {
     e => {
       @stdio.stderr.text.write("probe: \{e}\n")
       @env.exit(1)

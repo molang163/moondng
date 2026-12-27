@@ -114,7 +114,7 @@ def check_near_black(cli, folder):
                      for k in range(3)], axis=-1) * 65535
     source, stream = folder / "scene.ppm", folder / "scene.jxl"
     for tf, nits in (("DCI", 255), ("709", 255), ("SRG", 255), ("PeQ", 1000),
-                     ("PeQ", 4000), ("g0.4545455", 255), ("Lin", 255)):
+                     ("PeQ", 4000), ("g0.4545455", 255), ("Lin", 255), ("HLG", 1000)):
         for level in ("mid", "dark"):
             scene = (base + rng.normal(0, 65535 * .004, base.shape)).clip(0, 65535).round()
             if level == "dark":
@@ -126,6 +126,18 @@ def check_near_black(cli, folder):
                             "--num_threads=0", "--quiet"], check=True)
             path = folder / f"jxl-{tf}-{nits}-{level}.dng"
             check(cli, path, pixels, 16, "NoCFA", stream.read_bytes(), xyb=True)
+
+    # Inter-channel cancellation makes near-black sRGB sensitive to the
+    # inverse transform even outside the smooth gradients above.
+    pixels = pattern(16, True)
+    source.write_bytes(pnm(pixels, 16))
+    for mode, flags in (("sequential", []), ("ac", ["--progressive_ac"]),
+                        ("qac", ["--qprogressive_ac"]),
+                        ("dc-ac", ["--progressive_dc=2", "--progressive_ac"])):
+        subprocess.run(["cjxl", source, stream, "-d", "0.5", "-e", "7", *flags,
+                        "--num_threads=0", "--quiet"], check=True)
+        path = folder / f"jxl-srgb-{mode}.dng"
+        check(cli, path, pixels, 16, "NoCFA", stream.read_bytes(), xyb=True)
 
 
 def main():
