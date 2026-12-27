@@ -2,12 +2,14 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Choose an encoding for the main image. Auto uses strips for 8–16 bit
-/// unsigned samples and predicted Deflate for uint32 and floating point.
+/// Choose an encoding for the main image. Auto uses lossless JPEG for
+/// 8–16 bit images with up to four samples per pixel, strips for larger
+/// plane counts, and predicted Deflate for uint32 and floating point.
 #derive(Eq, Debug)
 pub(all) enum Compression {
   Auto
   Uncompressed
+  LosslessJPEG
   Deflate
 }
 
@@ -77,7 +79,10 @@ fn layout(
   }
   let wide = float || bits == 32
   let compression = match compression {
-    Auto => if wide { 8 } else { 1 }
+    Auto => if wide { 8 } else if planes <= 4 { 7 } else { 1 }
+    LosslessJPEG if !wide && planes <= 4 => 7
+    LosslessJPEG =>
+      raise @dng.InvalidOption("lossless JPEG needs 1–4 uint8–16 samples per pixel")
     Uncompressed => 1
     Deflate if wide => 8
     Deflate =>
@@ -86,7 +91,7 @@ fn layout(
   let (tw, th) = if compression == 1 {
     (width, height.min(256))
   } else {
-    let budget = 524288
+    let budget = if compression == 7 { 128 * 1024 } else { 512 * 1024 }
     let pixels = budget / (planes * ((bits + 7) / 8))
     let w = tile_side(width, (pixels.to_double().sqrt() + 0.5).to_int())
     (w, tile_side(height, pixels / w))
@@ -332,6 +337,10 @@ fn Tile::encode(
   let pitch = l.tw * l.planes
   let n = pitch * rows
   let raw = match self {
+    Short(a) if l.compression == 7 => {
+      let (w, h, c) = @ljpeg.layout(l.tw, rows, l.planes, l.cfa_w, l.cfa_h)
+      return @ljpeg.encode(a, w, h, c, l.bits)
+    }
     Short(a) => pack_short(a, n, pitch, l.bits, le)
     Wide(a) => l.wide_pixels(a, n, le)
     Real(a) => l.float_pixels(a, n, le)

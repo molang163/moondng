@@ -59,6 +59,7 @@ pub fn begin(data : FixedArray[Byte], code : Int32) -> Int32 {
   let compression : @write.Compression = match code {
     0 => Auto
     1 => Uncompressed
+    7 => LosslessJPEG
     8 => Deflate
     _ => {
       failure.val = b"unknown compression"
