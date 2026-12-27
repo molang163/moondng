@@ -356,8 +356,9 @@ node --max-old-space-size=5120 tools/verify_backends.mjs "$cache"/{sam24-16,appl
 ### JPEG XL near-black regression
 
 Use libjxl 0.13.0 with AVX2 and fused multiply-add in the inverse transform
-(`-ffp-contract=fast` with GCC on x86-64). The following command adds 14
-RGB16 scenes to the depth and ICC cases. It fails if any lossy code differs
+(`-ffp-contract=fast` with GCC on x86-64). The following command adds 16
+RGB16 gradients and four sequential or progressive sRGB codestreams to the
+depth and ICC cases. It fails if any lossy code differs
 from `djxl` by more than one. The static CI build of libjxl can itself differ
 by up to 26 codes on these PQ scenes, so this comparison is opt-in.
 See the [per-curve results](../docs/verification.md#jpeg-xl-近黑复测).

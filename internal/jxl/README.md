@@ -37,7 +37,8 @@ and regenerate the internal package interfaces with `moon info`.
   its actual samples across the entire filter footprint.
 - For XYB with an embedded ICC profile, use the default linear sRGB or gray
   output used by libjxl and Adobe DNG SDK stage 1.
-- For XYB with PQ, DCI or explicit gamma, align the VarDCT quantization
+- For XYB with PQ, DCI or explicit gamma, and for integer 16-bit XYB
+  with sRGB or HLG, align the VarDCT quantization
   weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
   rounding. Emulate single-precision fused multiply-add on all four targets
   and apply the piecewise PQ approximation and near-black cutoff.
