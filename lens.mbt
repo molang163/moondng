@@ -131,10 +131,18 @@ fn Tiff::gain_map(
   let area = self.op_area(pos, image_planes)
   let rows = self.word(pos + 32)
   let cols = self.word(pos + 36)
-  let spacing_y = self.real64(pos + 40)
-  let spacing_x = self.real64(pos + 48)
-  let origin_y = self.real64(pos + 56)
-  let origin_x = self.real64(pos + 64)
+  // A single point spans the whole axis. Match dng_gain_map::GetStream
+  // and normalize the unused geometry before validating any coordinates.
+  let (spacing_y, origin_y) = if rows == 1 {
+    (1.0, 0.0)
+  } else {
+    (self.real64(pos + 40), self.real64(pos + 56))
+  }
+  let (spacing_x, origin_x) = if cols == 1 {
+    (1.0, 0.0)
+  } else {
+    (self.real64(pos + 48), self.real64(pos + 64))
+  }
   let channels = self.word(pos + 72)
   guard channels >= 1 else { raise Invalid("invalid GainMap channels") }
   guard spacing_x > 0.0 && spacing_y > 0.0 else {

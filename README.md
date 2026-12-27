@@ -85,7 +85,7 @@ Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or vall
 
 ## CLI and library
 
-`check` prints [a compatibility report](docs/metadata.md#compatibility--读取兼容性) and exits with status 1 on a discrepancy. Open **原片信息 → 读取兼容性** in the darkroom or use `@dng.inspect_dng(data).compatibility` in MoonBit. A missing camera identifier, for example, can be reported while still allowing sample export. Use `verify` for embedded digests.
+`check` reports [compatibility and image digests](docs/metadata.md#compatibility--读取兼容性). A compatibility issue or a digest mismatch sets exit status 1. A missing image digest is allowed. Use `verify` to require a digest and include any embedded original. Header diagnostics are available under **原片信息 → 读取兼容性** in the darkroom and through `@dng.inspect_dng(data).compatibility` in MoonBit.
 
 `info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Each pixel contributes `samples_per_pixel` interleaved values even for separate planes. Typical Bayer, X-Trans and monochrome images have one value per site, RGB LinearRaw has three. The camera may already have interpolated or combined frames.
 
@@ -186,14 +186,14 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photographs, synthetic tests and unsupported combinations. Native CR3, NEF and ARW files are outside this project's scope.
 
 - **Storage.** Classic TIFF and BigTIFF, both byte orders, SubIFDs, strips, tiles, separate planes and interleaving. Uncompressed 8–32-bit unsigned integers or 16/24/32-bit floats. Deflate with DNG predictors for 32-bit unsigned or floating samples.
-- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and selected integer and binary16 JPEG XL images via [suica/jxl 0.1.1](docs/sources.md#jpeg-xl). See [JPEG XL restrictions](docs/jpeg-xl-limits.md), including a truncated stream that can go undetected.
+- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and [JPEG XL stills with 8–16 bit unsigned or binary16 samples](docs/jpeg-xl-limits.md).
 - **Development.** Four Bayer orders, X-Trans, monochrome and up to 16 LinearRaw channels subject to the codec. Linearization, black and white levels, [14 opcode types](docs/dng-coverage.md#7--opcode-processing--校正指令), white balance, [camera profiles](docs/camera-profiles.md), fractional crops and all eight orientations. Unsupported required operations fail.
 - **Other data.** [Read metadata and recover originals](docs/metadata.md) with `tags`, `tag`, `original` and `verify`. Use [`extract`](docs/auxiliary-images.md) for previews, enhanced and reduced RAW, depth and masks. Check attachments and JSON for location and camera identifiers before sharing.
 - **Memory.** The browser accepts files up to 256 MiB. The CLI reads large BigTIFFs by range with a cumulative 512 MiB budget. Full-size sample and output buffers can still exhaust memory on smaller devices.
 
 ## Verification
 
-[90 of 91 distinct CC0 files](docs/cameras.md) produced a full-size image, covering 25 brands and 69 model names. This includes converted files. Blackmagic #7317 stores DCT data where a 12-bit CFA image requires lossless Huffman JPEG. Both `info` and `develop` reject it.
+Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](docs/verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
 
 | What was compared | Result |
 | --- | --- |
@@ -208,5 +208,12 @@ The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photog
 ## License
 
 [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [Technical references and fixture licenses](docs/sources.md)
+
+The [JPEG XL decoder](internal/jxl/README.md) includes [suica/jxl 0.1.1](docs/sources.md#jpeg-xl)
+by suica and the jxl.mbt contributors, a MoonBit port of jxl-oxide 0.12.6
+by Wonwoo Choi and contributors. We use the [MIT license](internal/jxl/LICENSE-MIT).
+moondng adds [DNG block and sample handling](jpeg_xl.mbt), fixes truncated
+streams, one-row filtering, floating-point and color decoding, and speeds up
+entropy decoding and inverse transforms.
 
 **This product includes DNG technology under license by Adobe.**

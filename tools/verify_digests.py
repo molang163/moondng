@@ -135,6 +135,16 @@ def exercise(cli, path, expected):
     dest, broken = folder / "part.bin", folder / "wrong.dng"
     for tag in (50972, 51111, 50973, 50828):
         damage(path, broken, tag)
+        # check verifies both image tags, leaving archive bytes to verify.
+        result = subprocess.run([cli, "check", broken], capture_output=True)
+        report = json.loads(result.stdout)
+        image = report["image_digest"]
+        wrong = [row["tag"] for row in image["checks"] if not row["matches"]]
+        failed = tag in (50972, 51111)
+        if (wrong != ([tag] if failed else []) or [row["tag"] for row in image["checks"]] != [50972, 51111]
+                or image["status"] != ("mismatch" if failed else "match")
+                or result.returncode != int(failed or bool(report["issues"]))):
+            raise ValueError(f"{path.name}: wrong image digest verdict after changing {tag}")
         if tag != 50828:
             check(cli, broken, expected, wrong=[tag])
         if tag in (50828, 50973):
