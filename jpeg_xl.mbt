@@ -134,9 +134,7 @@ fn check_jxl(
   guard header.size.width == width && header.size.height == height else {
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
-  guard !m.have_animation && !m.have_preview else {
-    raise Unsupported("JPEG XL animation or preview")
-  }
+  guard !m.have_animation else { raise Unsupported("JPEG XL animation") }
   for ec in m.ec_info {
     // In XYB the spot colors need compositing after conversion to linear RGB.
     if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
@@ -185,9 +183,22 @@ fn check_jxl(
   // Only one frame is displayed. Check every helper's geometry and TOC,
   // and don't let the decoder follow a missing low-frequency reference.
   let mut lf_levels = 0
-  let mut reader = bs
   let mut remaining = stream.length()
+  if m.have_preview {
+    remaining -= @frame.first_frame_offset(bs, header, remaining) catch {
+      _ => raise Invalid("invalid JPEG XL preview frame")
+    }
+  }
   while true {
+    let reader = if remaining == stream.length() {
+      bs
+    } else {
+      @bitstream.Bitstream::new_range(
+        stream.data(),
+        stream.start_offset() + stream.length() - remaining,
+        remaining,
+      )
+    }
     let frame = try {
       reader.zero_pad_to_byte()
       @frame.FrameHeader::parse(reader, header)
@@ -228,11 +239,6 @@ fn check_jxl(
     if frame.is_last {
       break
     }
-    reader = @bitstream.Bitstream::new_range(
-      stream.data(),
-      stream.start_offset() + stream.length() - remaining,
-      remaining,
-    )
   }
   guard remaining == 0 else { raise Invalid("trailing JPEG XL frame data") }
   depth

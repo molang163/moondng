@@ -21,6 +21,8 @@ and regenerate the internal package interfaces with `moon info`.
 
 ## Local changes
 
+- Read a preview width only for an explicit aspect ratio. Use the preview
+  canvas to check its group lengths and locate the main image.
 - Allow DNG to disable codestream orientation when setting render bounds
   and reading pixels. TIFF orientation applies once to the assembled image.
   Standalone JPEG XL reads still honor the codestream orientation.

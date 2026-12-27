@@ -149,6 +149,46 @@ test "JPEG XL auxiliary channels do not add TIFF planes or unpremultiply colors"
 }
 
 ///|
+test "JPEG XL skips exactly one preview with its own dimensions and TOC" {
+  // libjxl Modular. An 8x8 preview (all 22) precedes a 16x16 RGB image.
+  let preview = @hex.decode("0800010040004b12a54205522c6bfd0f80aad0aa0901")
+  let frame = @hex.decode(
+    "080001005c004b124709a5130421050e88716230e6000cc56715300900",
+  )
+  for head in ["ff0a438438c0013101", "ff0a438438023101", "ff0a43840510404c"] {
+    let stream = @hex.decode(head) + preview + frame
+    assert_eq(check_jxl(stream, 16, 16, 8, 3), 8)
+    let rgb = decode_jxl(stream, 16, 16, 8, 3)
+    for i in 0..<(16 * 16 * 3) {
+      assert_eq(rgb[i].to_int(), 4 + i % 3)
+    }
+  }
+  // The main image has four groups. The preview still has just one.
+  let big = @hex.decode("ff0af81f61412026") +
+    preview +
+    @hex.decode(
+      "0802010038010000400664400664002b59918282c23d3b817395ccbf04459a83d7c8d737b9b177c543fcc7bbfb346b5caf1eedeaef7b3036f757a07ceed93ff57ab697fa7aff25f25084894db27d3b0b2970408c1b83b10700006002000314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe4218002",
+    )
+  assert_eq(check_jxl(big, 512, 512, 8, 3), 8)
+  assert_eq(decode_jxl(big, 512, 512, 8, 3)[512 * 512 * 3 - 1].to_int(), 6)
+  let head = @hex.decode("ff0a438438c0013101")
+  let good = head + preview + frame
+  for
+    bad in [
+      head + preview,
+      head + preview[:21].to_owned(),
+      head + b"\x0a" + preview[1:].to_owned() + frame,
+      good[:good.length() - 1].to_owned(),
+      good + b"\x00",
+    ] {
+    assert_true(
+      (Ok(check_jxl(bad, 16, 16, 8, 3)) catch { e => Err(e) })
+      is Err(Invalid(_)),
+    )
+  }
+}
+
+///|
 test "JPEG XL checks frame, channels and precision before sample allocation" {
   let mono8 = b"\xff\x0a\x20\x20\x10\x14\x37\x02\x08\x00\x01\x00\x44\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\xe0\xce\xe0\x25\x3d\xf0\x92\x00"
   let animated = b"\xff\x0a\x20\x20\x41\x13\x00\x08\x8a\x5b\x02\x08\x00\x01\x00\x44\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\xe0\xce\xe0\x25\x3d\xf0\x92\x00\x08\x00\x05\x00\x54\x00\x4b\x18\x8b\x15\x0a\x1d\x21\xf3\xb2\x27\x7c\xde\xc1\xba\x2e\x56\x89\xac\x14\x16\x11"
