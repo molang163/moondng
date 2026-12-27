@@ -10,17 +10,24 @@ priv struct Info {
   temperature : Double
   tint : Double
   planes : Int32
+  raw_width : Int32
+  raw_height : Int32
+  channels : Int32
+  sample_type : String
+  bayer : Bool
 }
 
 ///|
 /// One frame of the film strip.
 priv struct Frame {
   number : Int32
-  name : String
+  mut name : String
+  dated_label : Js?
   file : Js
   cell : Js
   thumb : Js
   mut info : Info?
+  mut error : String
   mut edits : @edit.Edits
   undo : Array[@edit.Edits]
   redo : Array[@edit.Edits]
@@ -33,6 +40,7 @@ priv enum Tool {
   Look
   Crop
   Mask
+  Details
 }
 
 ///|
@@ -243,7 +251,8 @@ fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
 
 ///|
 fn Frame::key(self : Frame) -> String {
-  "moondng-edits:\{self.name}:\{self.file.str("size")}:\{self.file.str("lastModified")}"
+  // The picker name stays the same before and after reading DateTimeOriginal.
+  "moondng-edits:\{self.file.str("name")}:\{self.file.str("size")}:\{self.file.str("lastModified")}"
 }
 
 ///|
@@ -338,5 +347,10 @@ fn Info::parse(text : String) -> Result[Info, String] {
     temperature: number_of(json, "temperature"),
     tint: number_of(json, "tint"),
     planes: number_of(json, "planes").to_int(),
+    raw_width: number_of(json, "raw_width").to_int(),
+    raw_height: number_of(json, "raw_height").to_int(),
+    channels: number_of(json, "channels").to_int(),
+    sample_type: text_of(json, "type"),
+    bayer: field_of(json, "bayer") is True,
   })
 }

@@ -102,7 +102,7 @@ fn start_gestures() -> Unit {
   box.on("dblclick", e => {
     stop(e)
     if !view.ready ||
-      app.tool != Look ||
+      app.tool is (Crop | Mask) ||
       e.get("target").matches("button, button *") {
       return
     }
@@ -151,7 +151,7 @@ fn press_tool(e : Js) -> Bool {
     return true
   }
   match app.tool {
-    Look => false
+    Look | Details => false
     Crop => crop_frame.press(e)
     Mask => mask_view.press(e)
   }
@@ -160,7 +160,7 @@ fn press_tool(e : Js) -> Bool {
 ///|
 fn drag_tool(e : Js) -> Unit {
   match app.tool {
-    Look => ()
+    Look | Details => ()
     Crop => crop_frame.drag(e)
     Mask => mask_view.drag(e)
   }
@@ -169,7 +169,7 @@ fn drag_tool(e : Js) -> Unit {
 ///|
 fn release_tool() -> Unit {
   match app.tool {
-    Look => ()
+    Look | Details => ()
     Crop => crop_frame.release()
     Mask => mask_view.release()
   }
@@ -178,7 +178,7 @@ fn release_tool() -> Unit {
 ///|
 fn hover_tool(e : Js) -> Unit {
   match app.tool {
-    Look => ()
+    Look | Details => ()
     Crop => crop_frame.hover(e)
     Mask => mask_view.hover(e)
   }

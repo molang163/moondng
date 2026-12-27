@@ -101,9 +101,11 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
 - [Branches](branches.png) compares three renders of #1297 at identical settings.
   Crop each at (2414, 846), size 64 × 64, place bilinear, Malvar and AHD
   side by side with one-pixel gaps, then enlarge 5× with nearest neighbors.
-- [Welcome photographs](../web/photos/) are reduced Malvar renders of #1043,
-  #5098, #2671 and #5961. An optional local HTML build embeds the complete
-  #5098 DNG or all four originals so the browser can decode them offline.
+- [Studio thumbnails](../studio/photos/) show #7280 and the five
+  [gallery photographs](../studio/photos/gallery.tsv) developed with moondng.
+  The default offline HTML embeds #7280. A gallery build uses the five
+  complete CC0 originals from raw.pixls.us, either embedded for offline use
+  or downloaded on demand when serving a site directory.
 
 ## Development tools
 

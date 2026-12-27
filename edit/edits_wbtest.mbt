@@ -7,6 +7,7 @@ fn sample_edits() -> Edits {
     temperature: Some(5600.0),
     tint: -12.0,
     exposure: 1.25,
+    brightness: -25.0,
     highlights: -60.0,
     curve: [{ x: 0.0, y: 0.02, }, { x: 0.4, y: 0.5, }, { x: 1.0, y: 1.0, }],
     mixer: Array::makei(8, i => {

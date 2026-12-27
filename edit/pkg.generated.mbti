@@ -60,6 +60,7 @@ pub(all) struct Edits {
   temperature : Double?
   tint : Double
   exposure : Double
+  brightness : Double
   contrast : Double
   highlights : Double
   shadows : Double

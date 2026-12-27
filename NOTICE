@@ -8,9 +8,10 @@ https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative
 
 The source repository includes an unmodified Sigma fp DNG from
 raw.pixls.us (#7280, CC0 1.0) at examples/7280.dng.
-The four welcome images in web/photos/ were developed with moondng
-from public raw.pixls.us DNGs #1043, #5098, #2671 and #5961 (CC0 1.0).
-Original URLs and checksums are in tools/samples.tsv.
+The studio/photos/ previews were developed with moondng from CC0 1.0
+raw.pixls.us DNGs #7280, #1043, #7023, #7273, #2130 and #4264.
+The optional gallery includes the last five originals. Source URLs and
+checksums are in tools/samples.tsv and studio/photos/gallery.tsv.
 https://creativecommons.org/publicdomain/zero/1.0/
 
 CIE 1931 standard observer data

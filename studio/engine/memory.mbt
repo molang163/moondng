@@ -26,6 +26,18 @@ extern "wasm" fn store_word(at : Int32, value : Int32) =
   #|(func (param i32 i32) (i32.store (local.get 0) (local.get 1)))
 
 ///|
+extern "wasm" fn load_word(at : Int32) -> Int32 =
+  #|(func (param i32) (result i32) (i32.load (local.get 0)))
+
+///|
+extern "wasm" fn store_short(at : Int32, value : Int32) =
+  #|(func (param i32 i32) (i32.store16 (local.get 0) (local.get 1)))
+
+///|
+extern "wasm" fn load_short(at : Int32) -> Int32 =
+  #|(func (param i32) (result i32) (i32.load16_u (local.get 0)))
+
+///|
 extern "wasm" fn load_float(at : Int32) -> Float =
   #|(func (param i32) (result f32) (f32.load (local.get 0)))
 

@@ -102,6 +102,7 @@ pub fn peek(edge : Int32) -> Int32 {
     "height": Json::number(height.to_double()),
     "make": Json::string(meta.make),
     "model": Json::string(meta.model),
+    "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
   }
   let mut stream : (Int32, Int32, Int32)? = None

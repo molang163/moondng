@@ -22,7 +22,7 @@ work on the machine, the JS runtime and I/O can all affect the result.
 
 The 50 MP single strip needs substantial working memory. A low virtual address-space limit can also prevent the native allocator from reserving memory, even when observed RSS is lower. A browser can terminate a worker or a whole tab before reporting allocation failure. Use the native CLI when memory is limited. #7023 was measured using a temporary copy with the two full-size IFD roles exchanged. See [validation](verification.md#jpeg-xl-主图).
 
-`python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
+The old darkroom built by `python3 tools/build_demo.py` without embedded DNGs grew from 931,524 to 1,967,576 bytes (gzip level 9 from 580,408 to 923,580 bytes). The included Wasm-GC binary grew from 182,610 to 950,770 bytes. Baseline [358dde6](https://github.com/molang163/moondng/commit/358dde68e8f48782c3431ab2c4cdf2243abfa2b6) and the JPEG XL build used the same rc2 compiler.
 
 ## Lossy JPEG LinearRaw
 
@@ -97,7 +97,7 @@ do
   git archive "$rev" | tar -x -C "$tmp/$rev"
   (cd "$tmp/$rev" && moon build --release --target native && moon build web --release --target wasm-gc)
 done
-cp tools/benchmark_decode.mjs "$tmp/35e3546/tools/"
+git show v0.4.0:tools/benchmark_decode.mjs > "$tmp/35e3546/tools/benchmark_decode.mjs"
 for id in 2649 2599 2671 873 1376 2640 996 5098
 do
   node "$tmp/35e3546/tools/benchmark_decode.mjs" "$cache/$id.dng" --baseline "$tmp/65c8dc4/_build"

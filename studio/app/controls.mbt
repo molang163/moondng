@@ -93,6 +93,13 @@ fn Control::snap(self : Control, value : Double) -> Double {
 }
 
 ///|
+/// The first click can move the knob before the browser recognizes a
+/// double click. Keep one snapshot for all tracks, including any redo branch.
+let first_click : Ref[(@edit.Edits, Array[@edit.Edits], Array[@edit.Edits])?] = Ref(
+  None,
+)
+
+///|
 /// Label, number and track of one control. Drag anywhere on the track, hold
 /// Shift for small steps, double-click to reset, type a number, or use the
 /// arrow keys.
@@ -131,7 +138,11 @@ fn slider(control : Control) -> Js {
     }
     shown.val = Some((value, zero))
     let place = control.place(value) * 100.0
-    let from = control.place(zero) * 100.0
+    let from = if control.low >= 0.0 {
+      0.0
+    } else {
+      control.place(zero) * 100.0
+    }
     knob.style("left", "\{place}%")
     fill.style("left", "\{place.min(from)}%")
     fill.style("width", "\{(place - from).abs()}%")
@@ -162,7 +173,13 @@ fn slider(control : Control) -> Js {
     if !view.ready || e.num("button") != 0.0 || !e.flag("isPrimary") {
       return
     }
-    stop(e)
+    // Keep the native mouse click count (pointerdown.detail is always 0).
+    if e.str("pointerType") == "mouse" {
+      e.call("stopPropagation")
+    } else {
+      first_click.val = None
+      stop(e)
+    }
     track.capture(e)
     dragging.val = Some(e.num("pointerId").to_int())
     last.val = e.num("clientX")
@@ -173,6 +190,18 @@ fn slider(control : Control) -> Js {
       touch_y.val = None
       track.call("focus")
       press()
+    }
+  })
+  track.on("mousedown", e => {
+    stop(e)
+    if e.num("detail") == 1.0 && app.current is Some(frame) {
+      first_click.val = Some(
+        (
+          app.grabbed.unwrap_or(frame.edits),
+          frame.undo.copy(),
+          frame.redo.copy(),
+        ),
+      )
     }
   })
   track.on("pointermove", e => {
@@ -214,6 +243,15 @@ fn slider(control : Control) -> Js {
   track.on("pointercancel", release)
   track.on("dblclick", e => {
     stop(e)
+    if first_click.val is Some((before, undo, redo)) &&
+      app.current is Some(frame) {
+      first_click.val = None
+      frame.undo.clear()
+      frame.undo.append(undo)
+      frame.redo.clear()
+      frame.redo.append(redo)
+      frame.restore(before)
+    }
     write((control.zero)(), false)
   })
   label.on("dblclick", _ => write((control.zero)(), false))

@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Settings of the export window. They stay the same until changed.
+/// Settings survive closing the dialog, including the last export size.
 priv struct Export {
-  /// Longer side, or zero for the full size.
   mut edge : Int32
   mut quality : Double
-  /// Photographs to write: this one, the edited ones or all.
+  mut format : Int32
+  mut bits : Int32
   mut scope : Int32
   mut running : Bool
-  mut stopped : Bool
+  mut cancel : (() -> Unit)?
 }
 
 ///|
 let exporter : Export = {
   edge: 0,
   quality: 92.0,
+  format: 0,
+  bits: 8,
   scope: 0,
   running: false,
-  stopped: false,
+  cancel: None,
+}
+
+///|
+fn export_frames(current : Frame) -> Array[Frame] {
+  if app.frames.length() == 1 || exporter.scope == 0 {
+    return [current]
+  }
+  if exporter.scope == 1 {
+    return app.frames.filter(f => f.edits != starting())
+  }
+  app.frames.copy()
 }
 
 ///|
@@ -28,10 +41,20 @@ fn start_export() -> Unit {
   hint("export", "导出 (Ctrl+E)", "Export (Ctrl+E)")
   by_id("export").on("click", _ => open_export())
   let parts = by_id("saver-body")
-  parts.add(caption("导出 JPEG", "Export JPEG", "title"))
+  parts.add(caption("导出照片", "Export photos", "title"))
+  let format = choice(
+    [
+      ("JPEG", "JPEG"),
+      ("PNG", "PNG"),
+      ("PPM", "PPM"),
+      ("RAW 原值", "RAW data"),
+    ],
+    () => exporter.format,
+    i => exporter.format = i,
+  )
   let sizes = [0, 4096, 2560, 1600]
-  parts.add(caption("尺寸", "Size", "name"))
-  parts.add(
+  let size = row("sizes", [
+    caption("长边", "Long edge", "name"),
     choice(
       [
         ("原尺寸", "Full size"),
@@ -42,48 +65,89 @@ fn start_export() -> Unit {
       () => sizes.search(exporter.edge).unwrap_or(0),
       i => exporter.edge = sizes[i],
     ),
-  )
-  parts.add(
-    slider(
-      brush_amount(
-        "质量",
-        "Quality",
-        () => exporter.quality,
-        v => exporter.quality = v,
-        low=60.0,
-        high=100.0,
-      ),
+  ])
+  let quality = slider(
+    brush_amount(
+      "质量",
+      "Quality",
+      () => exporter.quality,
+      v => exporter.quality = v,
+      low=60.0,
+      high=100.0,
     ),
+  )
+  let depth = choice(
+    [("8 位", "8-bit"), ("16 位", "16-bit")],
+    () => if exporter.bits == 8 { 0 } else { 1 },
+    i => exporter.bits = if i == 0 { 8 } else { 16 },
   )
   let scope = choice(
     [("这一张", "This photo"), ("改过的", "Edited"), ("全部", "All")],
     () => exporter.scope,
     i => exporter.scope = i,
   )
-  parts.add(scope)
+  let settings = row("settings", [format, size, quality, depth, scope])
+  parts.add(settings)
   let about = create("p", "help")
+  about.attr("id", "export-status")
+  about.attr("aria-live", "polite")
   parts.add(about)
   let bar = by_id("saver-bar")
-  parts.add(
-    row("buttons done", [
-      button("取消", "Cancel", "", () => {
-        exporter.stopped = true
-        box.call("close")
-      }),
-      button("导出", "Export", "primary", run_export),
-    ]),
-  )
+  fn cancel() {
+    match exporter.cancel {
+      Some(f) => f()
+      None => box.call("close")
+    }
+  }
+  box.on("cancel", e => {
+    stop(e)
+    cancel()
+  })
+  let save = button("导出", "Export", "primary", run_export)
+  parts.add(row("buttons done", [button("取消", "Cancel", "", cancel), save]))
   app.sync.push(() => {
     scope.show(app.frames.length() > 1)
-    parts.mark("running", exporter.running)
+    settings.set_flag("inert", exporter.running)
+    settings.mark("running", exporter.running)
     bar.show(exporter.running)
+    if exporter.running {
+      save.set_flag("disabled", true)
+      return
+    }
+    quality.show(exporter.format == 0)
+    depth.show(exporter.format == 1 || exporter.format == 2)
+    size.show(exporter.format != 3)
     guard app.current is Some({ info: Some(info), .. } as frame) else { return }
-    let (w, h) = export_size(frame.edits, info)
-    about.say(
+    let count = export_frames(frame).length()
+    save.set_flag("disabled", count == 0)
+    if count == 0 {
+      about.say(say("还没有调整过的照片。", "No edited photos yet."))
+      return
+    }
+    let detail = if exporter.format == 3 {
+      let size = "\{info.raw_width} × \{info.raw_height} × \{info.channels}"
+      let kind = match info.sample_type {
+        "f32" => "float32"
+        "u32" => "uint32"
+        _ => "uint16"
+      }
       say(
-        "\{w} × \{h} 像素，sRGB。文件直接存到你的下载文件夹。",
-        "\{w} × \{h} pixels, sRGB. Saved to your downloads.",
-      ),
+        "\{size}，小端 \{kind}，无文件头。按原始顺序保存，不应用调整。",
+        "\{size}, little-endian \{kind}. Headerless, in sensor order, without edits.",
+      )
+    } else {
+      let (w, h) = export_size(frame.edits, info)
+      say("\{w} × \{h} 像素，sRGB。", "\{w} × \{h} pixels, sRGB.")
+    }
+    about.say(
+      if count > 1 {
+        say(
+          "共 \{count} 张。请允许浏览器下载多个文件。",
+          "\{count} photos. Allow multiple downloads in your browser.",
+        )
+      } else {
+        detail
+      },
     )
   })
 }
@@ -112,80 +176,174 @@ fn export_size(edits : @edit.Edits, info : Info) -> (Int32, Int32) {
 }
 
 ///|
-/// Write the chosen photographs one after the other.
+/// Write one photograph at a time, then return to the original selection.
+/// Invalidating the session on cancel also discards any pending block,
+/// preview or strip, including the final strip of the last photograph.
 fn run_export() -> Unit {
-  guard app.current is Some(current) else { return }
-  let list = match exporter.scope {
-    0 => [current]
-    1 => app.frames.filter(f => f.edits != starting())
-    _ => app.frames.copy()
-  }
-  if list.is_empty() || exporter.running {
+  guard app.current is Some(current) && !exporter.running else { return }
+  let list = export_frames(current)
+  if list.is_empty() {
     return
   }
   exporter.running = true
-  exporter.stopped = false
+  by_id("saver-done").style("width", "0%")
   refresh()
   let start = now()
-  fn finish(count : Int32) {
+  let mut count = 0
+  let mut saved : Js? = None
+  fn save(parts : FixedArray[Js], name : String, mime : String) {
+    let file = download_file(parts, name, mime)
+    if list.length() == 1 {
+      saved = Some(file)
+    }
+  }
+  fn finish(message : String) {
     exporter.running = false
+    exporter.cancel = None
+    view.idle = None
+    view.busy = false
     by_id("saver").call("close")
-    refresh()
-    let seconds = to_fixed((now() - start) / 1000.0, 1)
-    if count > 0 {
-      notice(
+    if app.current is Some(frame) &&
+      physical_equal(frame, current) &&
+      view.ready {
+      view.session += 1
+      view.tiles = ""
+      refresh()
+      view.redraw()
+    } else {
+      view.open(current)
+    }
+    notice(message, file?=saved)
+  }
+  exporter.cancel = Some(() => {
+    finish(
+      say("已取消，导出 \{count} 张", "Canceled after \{count} photos"),
+    )
+  })
+
+  fn next() {
+    if count == list.length() {
+      if saved is Some(file) {
+        let name = file.str("name")
+        let size = file_size(file.num("size"))
+        let message = say("已保存到“下载”", "Saved to Downloads")
+        finish("\{message}\n\{name} · \{size}")
+        return
+      }
+      let seconds = to_fixed((now() - start) / 1000.0, 1)
+      finish(
         say(
           "已导出 \{count} 张，用时 \{seconds} 秒",
           "Exported \{count} in \{seconds} s",
         ),
       )
-    }
-  }
-
-  fn step(index : Int32) {
-    if exporter.stopped || index >= list.length() {
-      finish(index)
       return
     }
-    let frame = list[index]
+    let frame = list[count]
+    by_id("export-status").say(
+      "\{count + 1} / \{list.length()} · \{frame.name}",
+    )
     let act = () => {
+      view.busy = true
       export_photo(
         frame,
+        save,
         share => {
-          let done = (index.to_double() + share) / list.length().to_double()
+          let done = (count.to_double() + share) / list.length().to_double()
           by_id("saver-done").style("width", "\{done * 100.0}%")
         },
         error => {
           if !error.is_empty() {
-            exporter.running = false
-            by_id("saver").call("close")
-            refresh()
-            notice("\{frame.name}: \{error}")
+            finish("\{frame.name}: \{error}")
           } else {
-            step(index + 1)
+            view.busy = false
+            count += 1
+            next()
           }
         },
       )
     }
     if app.current is Some(now) && physical_equal(now, frame) && view.ready {
-      act()
+      view.idle = Some(act)
+      view.pump()
     } else {
-      view.open(frame, act~)
+      view.open(frame, act~, on_error=error => finish("\{frame.name}: \{error}"))
     }
   }
-
-  step(0)
+  next()
 }
 
 ///|
-/// Render and encode the current photograph in strips on all hands.
+fn file_stem(name : String) -> String {
+  match name.rev_find(".") {
+    Some(at) if at > 0 => name[:at].to_owned()
+    _ => name
+  }
+}
+
+///|
+fn export_name(name : String, suffix : String) -> String {
+  "\{file_stem(name)}.\{suffix}"
+}
+
+///|
+fn export_samples(
+  frame : Frame,
+  info : Info,
+  save : (FixedArray[Js], String, String) -> Unit,
+  progress : (Double) -> Unit,
+  done : (String) -> Unit,
+) -> Unit {
+  let session = view.session
+  let length = info.raw_width * info.raw_height * info.channels
+  let chunk = 1048576
+  let parts = FixedArray::make((length + chunk - 1) / chunk, nothing())
+  fn read(i : Int32) {
+    let first = i * chunk
+    let fields = {
+      "first": int(first),
+      "count": int(chunk.min(length - first)),
+    }
+    pool.ask(pool.hands[0], "samples", fields, reply => {
+      if session != view.session {
+        return
+      }
+      if !reply.str("error").is_empty() {
+        done(reply.str("error"))
+        return
+      }
+      parts[i] = reply.get("buffer")
+      progress((i + 1).to_double() / parts.length().to_double())
+      if i + 1 == parts.length() {
+        save(
+          parts,
+          export_name(frame.name, "\{info.sample_type}le"),
+          "application/octet-stream",
+        )
+        done("")
+      } else {
+        read(i + 1)
+      }
+    })
+  }
+  read(0)
+}
+
+///|
+/// JPEG restart markers and uncompressed PPM allow independent strips.
+/// PNG needs one zlib stream, so it uses a single hand in row order.
 fn export_photo(
   frame : Frame,
+  save : (FixedArray[Js], String, String) -> Unit,
   progress : (Double) -> Unit,
   done : (String) -> Unit,
 ) -> Unit {
   guard frame.info is Some(info) else {
-    done("")
+    done(say("找不到照片信息", "Missing photo details"))
+    return
+  }
+  if exporter.format == 3 {
+    export_samples(frame, info, save, progress, done)
     return
   }
   let session = view.session
@@ -195,51 +353,77 @@ fn export_photo(
   let scale = width.to_double() / full.to_double()
   let text = edits.to_json().stringify()
   let m = edits.geometry.mapping(info.width, info.height)
-  let step = (1.0 / scale + 0.001).to_int().max(1)
-  let margin = edits.margin(scale).to_double() / scale
+  let step = if scale > 0.5 { 1 } else { (1.0 / scale + 0.001).to_int() }
+  // tile_for already allows for interpolation. Only sharpening and noise
+  // reduction need additional rows outside the output strip.
+  let margin = if edits.sharpen > 0.0 ||
+    edits.noise > 0.0 ||
+    edits.color_noise > 0.0 {
+    edits.margin(scale).to_double() / scale
+  } else {
+    0.0
+  }
   let quality = exporter.quality.to_int()
-  let writer = @edit.JpegWriter::new(
-    width,
-    height,
-    quality~,
-    subsampled=quality < 90,
-    strip=256,
-  )
-  let count = writer.strips()
+  let (format, mime) = match exporter.format {
+    1 => ("png", "image/png")
+    2 => ("ppm", "image/x-portable-pixmap")
+    _ => ("jpg", "image/jpeg")
+  }
+  // Each hand needs the source, linear and output pixels of a strip at
+  // once. Keep them small on phones, even for panoramas.
+  let rows = if touch_screen() {
+    (393216 / width / 16).clamp(min=1, max=8) * 16
+  } else {
+    256
+  }
+  let strip = if format == "jpg" {
+    if width.max(height) > 65535 {
+      done(
+        say(
+          "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
+        ),
+      )
+      return
+    }
+    @edit.JpegWriter::new(
+      width,
+      height,
+      quality~,
+      subsampled=quality < 90,
+      strip=rows,
+    ).strip
+  } else {
+    rows
+  }
+  let count = (height + strip - 1) / strip
+  // With one large LinearRaw, leave the original on the first worker.
+  // It prepares the next strip while the other workers render and encode.
+  let has_samples = view.replicas > 1 ||
+    pool.hands.length() < 3 ||
+    format == "png"
+  let first = if has_samples { 0 } else { 1 }
+  let hands = if format == "png" {
+    1
+  } else if has_samples {
+    view.replicas.min(count)
+  } else {
+    (pool.hands.length() - first).min(count)
+  }
   let parts = FixedArray::make(count + 1, nothing())
-  // Keep the preview from using the same slots.
-  view.busy = true
   view.tiles = ""
   let plan = Json::string(
-    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"quality\":\{quality},\"subsampled\":\{if quality < 90 { 1 } else { 0 }},\"strip\":\{writer.strip}}",
+    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{exporter.bits},\"quality\":\{quality},\"strip\":\{strip}}",
   )
   let mut next = 0
   let mut waiting = count
-  let mut stopped = false
-  fn stop_with(error : String) {
-    if !stopped {
-      stopped = true
-      view.busy = false
-      view.redraw()
-      done(error)
-    }
-  }
-
   fn work(hand : Int32) {
-    if stopped || session != view.session {
-      return
-    }
-    if exporter.stopped {
-      stop_with("")
-      return
-    }
     if next >= count {
       return
     }
     let index = next
     next += 1
-    let top = index * writer.strip
-    let rows = writer.strip.min(height - top)
+    let top = index * strip
+    let rows = strip.min(height - top)
     let part = tile_for(
       m,
       {
@@ -250,11 +434,7 @@ fn export_photo(
       },
       step,
     )
-    let render = (tiles : Array[Js]) => {
-      if session != view.session {
-        return
-      }
-      give_scene(pool.hands[hand], tiles[0], 1)
+    fn encode(region : String) {
       pool.ask(
         pool.hands[hand],
         "strip",
@@ -266,7 +446,7 @@ fn export_photo(
             width,
             rows,
             scale,
-            ",\"slot\":1,\"cache\":1",
+            ",\"slot\":1,\"cache\":1\{region}",
           ),
           "index": int(index),
         },
@@ -275,42 +455,68 @@ fn export_photo(
             return
           }
           if !reply.str("error").is_empty() {
-            stop_with(reply.str("error"))
+            done(reply.str("error"))
             return
           }
           parts[index + 1] = reply.get("buffer")
           waiting -= 1
           progress(1.0 - waiting.to_double() / count.to_double())
           if waiting == 0 {
-            save_parts(parts, jpeg_name(frame.name), "image/jpeg")
-            stop_with("")
+            save(parts, export_name(frame.name, format), mime)
+            done("")
           } else {
             work(hand)
           }
         },
       )
     }
-    fetch_tiles([part], step, ahd=scale > 0.5, render, error => {
-      if session == view.session {
-        stop_with(error)
+    if has_samples {
+      let (x, y, w, h) = part
+      encode(
+        ",\"raw_x\":\{x},\"raw_y\":\{y},\"raw_width\":\{w},\"raw_height\":\{h},\"raw_step\":\{step}",
+      )
+    } else {
+      fetch_tiles(
+        [part],
+        step,
+        ahd=scale > 0.5,
+        tiles => {
+          if session != view.session {
+            return
+          }
+          give_scene(pool.hands[hand], tiles[0], 1, scene => {
+            if session != view.session {
+              return
+            }
+            if !scene.str("error").is_empty() {
+              done(scene.str("error"))
+              return
+            }
+            encode("")
+          })
+        },
+        error => if session == view.session { done(error) },
+      )
+    }
+  }
+  gather(
+    hands,
+    (i, receive) => {
+      pool.ask(pool.hands[first + i], "output", { "request": plan }, receive)
+    },
+    replies => {
+      if session != view.session {
+        return
       }
-    })
-  }
-
-  for i, hand in pool.hands {
-    pool.ask(hand, "jpeg", { "request": plan }, reply => {
-      if i == 0 {
-        parts[0] = reply.get("buffer")
+      let error = failed(replies)
+      if !error.is_empty() {
+        done(error)
+        return
       }
-      work(i)
-    })
-  }
-}
-
-///|
-fn jpeg_name(name : String) -> String {
-  match name.rev_find(".") {
-    Some(at) => "\{name[:at]}.jpg"
-    None => "\{name}.jpg"
-  }
+      parts[0] = replies[0].get("buffer")
+      for i in 0..<hands {
+        work(first + i)
+      }
+    },
+  )
 }
