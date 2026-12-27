@@ -3,10 +3,10 @@
 
 ///|
 fn app(marker : Byte, payload : Bytes) -> Bytes {
-  let out = @buffer.Buffer(capacity=payload.length()+4)
+  let out = @buffer.Buffer(capacity=payload.length() + 4)
   out.write_byte(0xff)
   out.write_byte(marker)
-  out.write_uint16_be((payload.length()+2).to_uint16())
+  out.write_uint16_be((payload.length() + 2).to_uint16())
   out.write_bytesview(payload)
   out.to_bytes()
 }
@@ -123,12 +123,21 @@ fn wrap(
   stops : Double,
 ) -> (Bytes, Bytes) {
   let microstops = (stops * 1000000.0 + 0.5).to_int()
-  let secondary = insert_metadata(gray, gain_xmp(microstops.to_double()/1000000.0) + gain_iso(microstops))
+  let secondary = insert_metadata(
+    gray,
+    gain_xmp(microstops.to_double() / 1000000.0) + gain_iso(microstops),
+  )
   let primary = insert_metadata(
-    header, container_xmp(secondary.length()) + srgb_icc + app(0xe2, iso_version),
+    header,
+    container_xmp(secondary.length()) + srgb_icc + app(0xe2, iso_version),
   )
   // The three-component SOS is the last 14 bytes in JpegWriter.header.
   let pos = primary.length() - 14
   let size = primary.length() + 90 + scan_size
-  (primary[:pos].to_owned() + mpf(pos, size, secondary.length()) + primary[pos:].to_owned(), secondary)
+  (
+    primary[:pos].to_owned() +
+    mpf(pos, size, secondary.length()) +
+    primary[pos:].to_owned(),
+    secondary,
+  )
 }

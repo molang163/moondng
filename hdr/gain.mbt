@@ -32,7 +32,7 @@ pub fn GainMap::new(
   guard width <= 0x7fffffff / height else {
     raise InvalidOption("gain map too large")
   }
-  { writer, width, height, scale, headroom, stops: @math.log2(headroom) }
+  { writer, width, height, scale, headroom, stops: @math.log2(headroom), }
 }
 
 ///|
@@ -54,7 +54,11 @@ pub fn GainMap::boost(self : GainMap, luminance : Double) -> Double {
 ///|
 let sdr_linear : FixedArray[Double] = FixedArray::makei(256, i => {
   let v = i.to_double() / 255.0
-  if v <= 0.04045 { v / 12.92 } else { @math.pow((v + 0.055) / 1.055, 2.4) }
+  if v <= 0.04045 {
+    v / 12.92
+  } else {
+    @math.pow((v + 0.055) / 1.055, 2.4)
+  }
 })
 
 ///|
@@ -85,8 +89,8 @@ fn GainMap::reduce(
         let at = 3 * (v * stride + u)
         let light = luma(
           sdr_linear[sdr[at].to_int()],
-          sdr_linear[sdr[at+1].to_int()],
-          sdr_linear[sdr[at+2].to_int()],
+          sdr_linear[sdr[at + 1].to_int()],
+          sdr_linear[sdr[at + 2].to_int()],
         )
         base += light
         extra += light * (self.boost(scene_y(at)) - 1.0)
@@ -116,12 +120,17 @@ pub fn GainMap::strip(
     raise InvalidOption("invalid JPEG strip index")
   }
   let rows = writer.strip.min(writer.height - index * writer.strip)
-  guard sdr.length() == rows * writer.width * 3 && scene.length() == sdr.length() else {
+  guard sdr.length() == rows * writer.width * 3 &&
+    scene.length() == sdr.length() else {
     raise InvalidOption("expected matching RGB strips")
   }
-  self.reduce(sdr, rows, at => luma(
-    scene[at].to_double(), scene[at+1].to_double(), scene[at+2].to_double(),
-  ))
+  self.reduce(sdr, rows, at => {
+    luma(
+      scene[at].to_double(),
+      scene[at + 1].to_double(),
+      scene[at + 2].to_double(),
+    )
+  })
 }
 
 ///|
@@ -134,7 +143,9 @@ pub fn GainMap::finish(
   map : BytesView,
   exif~ : Bytes = b"",
 ) -> (Bytes, Bytes) raise JpegError {
-  guard scan_size > 0 && map.length() == self.width * self.height && exif.length() <= 65000 else {
+  guard scan_size > 0 &&
+    map.length() == self.width * self.height &&
+    exif.length() <= 65000 else {
     raise InvalidOption("invalid scan size, gain map size or Exif length")
   }
   let gray = @edit.jpeg_gray(self.width, self.height, map)

@@ -25,16 +25,20 @@ pub fn hdr_profile(raw : @dng.RawImage) -> @dng.RawImage raise @dng.DngError {
       match_index = i
     }
   }
-  if match_index < 0 { raw } else { raw.with_profile(match_index) }
+  if match_index < 0 {
+    raw
+  } else {
+    raw.with_profile(match_index)
+  }
 }
 
 ///|
 fn read_float(data : Bytes, at : Int32) -> Double {
   Float::reinterpret_from_int(
     data[at].to_int() |
-    (data[at+1].to_int() << 8) |
-    (data[at+2].to_int() << 16) |
-    (data[at+3].to_int() << 24),
+    (data[at + 1].to_int() << 8) |
+    (data[at + 2].to_int() << 16) |
+    (data[at + 3].to_int() << 24),
   ).to_double()
 }
 
@@ -50,7 +54,9 @@ pub fn jpeg(
   scale~ : Int32 = 4,
   exif~ : Bytes = b"",
 ) -> Bytes raise JpegError {
-  guard image.bits == 8 && image.stage == SRGB && image.tone != Linear &&
+  guard image.bits == 8 &&
+    image.stage == SRGB &&
+    image.tone != Linear &&
     image.alpha is None else {
     raise InvalidOption("JPEG requires opaque 8-bit sRGB display pixels")
   }
@@ -76,18 +82,24 @@ pub fn jpeg(
   let mut size = 0
   for i in 0..<writer.strips() {
     let y = i * writer.strip
-    let rows = writer.strip.min(h-y)
+    let rows = writer.strip.min(h - y)
     let first = y * w * 3
-    let sdr = image.pixels[first:first+rows*w*3]
+    let sdr = image.pixels[first:first + rows * w * 3]
     let scan = writer.encode(@edit.Raster::from_rgb8(w, rows, sdr), i)
     scans.push(scan)
     size += scan.length()
     if gain is Some(g) && linear is Some(scene) {
       let data = scene.pixels
-      map.write_bytesview(g.reduce(sdr, rows, p => {
-        let at = (first+p)*4
-        luma(read_float(data,at), read_float(data,at+4), read_float(data,at+8))
-      }))
+      map.write_bytesview(
+        g.reduce(sdr, rows, p => {
+          let at = (first + p) * 4
+          luma(
+            read_float(data, at),
+            read_float(data, at + 4),
+            read_float(data, at + 8),
+          )
+        }),
+      )
     }
   }
   let (header, secondary) = if gain is Some(g) {
