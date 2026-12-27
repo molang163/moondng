@@ -400,7 +400,9 @@ fn align(
     let prior = 65536.0 / scale.to_double() * noise.variance(0.08).sqrt() * 0.08 +
       0.5
     for row in 0..<rows {
-      if (row + 1) * step <= top || row * step >= end {
+      // Each pyramid level rounds down to complete cells. The last
+      // matching row also supplies every leftover sensor row below it.
+      if (row + 1 < rows && (row + 1) * step <= top) || row * step >= end {
         continue
       }
       for col in 0..<cols {

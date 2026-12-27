@@ -218,3 +218,112 @@ test "odd translations and out-of-order bands match a serial merge" {
     }
   }
 }
+
+///|
+test "independent noise at both ends of the 3 to 15 frame range" {
+  let images = Array::makei(15, i => photo(i, 0, 0, w=160, h=128))
+  for n in [3, 15] {
+    let stack = merge(images[:n].to_owned(), reference=0)
+    let mut err = 0.0
+    let mut ref_err = 0.0
+    for y in 0..<128 {
+      for x in 0..<160 {
+        let value = target(x, y, (y & 1) * 2 + (x & 1), -200).to_double()
+        let i = y * 160 + x
+        let d = stack.samples[i].to_double() / 15.0 - value
+        let a = images[0].samples[i].to_double() - value
+        err += d * d
+        ref_err += a * a
+      }
+    }
+    let gain = (ref_err / err).sqrt()
+    println("\{n} frames, static gain=\{gain}")
+    assert_true(gain >= 0.9 * n.to_double().sqrt())
+  }
+}
+
+///|
+test "fractional shifts and a strip containing only the last odd row" {
+  let images = [photo(0, 0, 0, w=197, h=129)]
+  // Generate a half-pixel diagonal displacement of the scene while
+  // keeping the CFA fixed and adding noise at the destination sites.
+  for (k, dx, dy) in [(1, 4, -3), (2, -7, 4)] {
+    let image = photo(k, dx, dy, w=197, h=129)
+    for y in 0..<129 {
+      for x in 0..<197 {
+        let phase = (y & 1) * 2 + (x & 1)
+        let p = y * 197 + x
+        let a = target(x - dx, y - dy, phase, -200)
+        let b = target(x - dx - 1, y - dy, phase, -200)
+        let c = target(x - dx, y - dy - 1, phase, -200)
+        let d = target(x - dx - 1, y - dy - 1, phase, -200)
+        image.samples[p] = (image.samples[p].to_int() -
+        a +
+        (a + b + c + d + 2) / 4).to_uint16()
+      }
+    }
+    images.push(image)
+  }
+  let full = prepare(images, reference=0)
+  for (i, dx, dy) in [(1, 4.5, -2.5), (2, -6.5, 4.5)] {
+    let delta = full.alignments[i].global
+    let ex = delta.dx - dx
+    let ey = delta.dy - dy
+    println("fractional: \{delta.dx},\{delta.dy}")
+    assert_true((ex * ex + ey * ey).sqrt() < 0.5)
+  }
+  let band = prepare(images, reference=0, y=128, height=1)
+  let last = band.rows(y=128, height=1)
+  let all = full.rows(y=0, height=129)
+  for i in 0..<197 {
+    assert_eq(last[i], all[128 * 197 + i])
+  }
+  assert_true(
+    (Ok(band.rows(y=127, height=1)) catch { e => Err(e) })
+    is Err(@dng.InvalidOption(_)),
+  )
+  assert_true(
+    (Ok(band.finish(last)) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
+  )
+}
+
+///|
+test "rewritten sensor samples, calibration and image digest survive a DNG round trip" {
+  let input = sensor(111, 93)
+  let base = @dng.decode(input)
+  let plan = prepare([base, base, base], reference=1)
+  let rows = plan.rows(y=0, height=plan.height)
+  let raw = plan.finish(rows)
+  let encoded = plan.dng(input, rows)
+  let read = @dng.decode(encoded)
+  assert_eq(read.to_le_bytes(), raw.to_le_bytes())
+  assert_eq(read.meta.black, raw.meta.black)
+  assert_eq(read.meta.white, raw.meta.white)
+  assert_eq(
+    read.meta.hints.noise_profile[0].scale,
+    raw.meta.hints.noise_profile[0].scale,
+  )
+  let checks = @dng.verify_digests(encoded)
+  assert_true(!checks.is_empty() && checks.all(d => d.matches))
+  assert_eq(prepare([base]).dng(input, base.samples), input)
+}
+
+///|
+test "local motion at a partial bottom edge is independent of band origin" {
+  let base = photo(0, 0, 0, h=193)
+  let other = photo(1, 0, 0, h=193)
+  let moved = photo(1, 6, -8, h=193)
+  for i in (128 * 256)..<(193 * 256) {
+    other.samples[i] = moved.samples[i]
+  }
+  let full = prepare([base, other], reference=0)
+  let last = prepare([base, other], reference=0, y=192, height=1)
+  let expected = full.rows(y=192, height=1)
+  let actual = last.rows(y=192, height=1)
+  let m = full.alignments[1].at(80, 192)
+  assert_true((m.dx - 6.0).abs() < 0.5 && (m.dy + 8.0).abs() < 0.5)
+  assert_eq(last.alignments[1].at(80, 192), m)
+  for i in 0..<256 {
+    assert_eq(expected[i], actual[i])
+  }
+}
