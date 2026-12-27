@@ -120,7 +120,7 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
     file_size(frame.file.num("size")),
   ]
   panel.add(item("p", subtitle.join(" · ")))
-  let inspect = item("button", say("检查 RAW", "Inspect RAW"))
+  let inspect = item("button", say("显影过程", "Development steps"))
   inspect.attr("id", "inspect")
   inspect.on("click", _ => open_inspector(frame, meta))
   panel.add(inspect)
@@ -174,22 +174,39 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
   let specs = create("dl", "")
   panel.add(specs)
   detail_row(specs, say("原始尺寸", "Sensor"), dimensions(meta))
+  let active = field_of(meta, "active")
   detail_row(
     specs,
     say("有效区域", "Active area"),
-    dimensions(field_of(meta, "active")),
+    "\{dimensions(active)} (\{value_of(active, "x")}, \{value_of(active, "y")})",
   )
   let pattern = match text_of(meta, "bayer") {
     "NoCFA" if info.planes == 1 => say("黑白", "Monochrome")
-    "NoCFA" => "LinearRaw"
-    p => p
+    "NoCFA" => "LinearRaw · \{info.planes}" + say(" 通道", " channels")
+    "XTrans" => "X-Trans"
+    p if p is ("RGGB" | "BGGR" | "GBRG" | "GRBG") => p
+    p =>
+      match entries(meta, "cfa_repeat_dim") {
+        [Number(h, ..), Number(w, ..)] => "\{h} × \{w} CFA"
+        _ => p
+      }
+  }
+  let cfa = if number_of(meta, "cfa_layout") > 1 {
+    say(" · 布局 ", " · Layout ") + value_of(meta, "cfa_layout")
+  } else {
+    ""
   }
   detail_row(
     specs,
     say("采样", "Samples"),
-    "\{pattern} · \{value_of(meta, "bits")} bit × \{info.channels}",
+    "\{pattern}\{cfa} · \{value_of(meta, "bits")} bit × \{info.channels}",
   )
   detail_row(specs, say("压缩", "Codec"), compression(meta))
+  detail_row(
+    specs,
+    say("解码耗时", "Decode time"),
+    "\{view.decode_ms.round().to_int()} ms",
+  )
   let layout = if number_of(meta, "tile_count") > 0.0 {
     [
       value_of(meta, "tile_count") + say(" 块", " tiles"),
@@ -280,7 +297,6 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
       value_of(meta, "linearization_entries"),
     )
   }
-  let active = field_of(meta, "active")
   if entries(meta, "default_crop_origin") is [Number(x, ..), Number(y, ..)] {
     detail_row(
       specs,
@@ -312,6 +328,25 @@ fn show_details(panel : Js, frame : Frame, meta : Json) -> Unit {
     },
   )
   detail_row(specs, say("方向", "Orientation"), value_of(meta, "orientation"))
+  let icc = []
+  for
+    (key, name) in [
+      ("as_shot_icc", say("拍摄时", "As shot")),
+      ("current_icc", say("当前", "Current")),
+    ] {
+    let p = field_of(meta, key)
+    if p is Object(_) {
+      icc.push(
+        "\{name} \{text_of(p, "input_space")} → \{text_of(p, "pcs")} · \{text_of(p, "transform")}",
+      )
+    }
+  }
+  detail_row(specs, "ICC", icc.join(" / "))
+  for warning in entries(meta, "icc_warnings") {
+    if warning is String(text) {
+      panel.add(item("p", text, css="warning"))
+    }
+  }
   let masked = entries(meta, "masked_areas").length()
   let noise = entries(field_of(meta, "hints"), "noise_profile").length()
   if masked > 0 {

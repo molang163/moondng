@@ -17,15 +17,13 @@ priv struct Inspection {
   histories : Map[Int32, RawHistory]
   mut index : Int32
   mut info : Json
+  mut decode_ms : Int32
   mut settings : Map[String, Double]
   mut revision : Int32
   mut loading : Bool
   mut saving : Bool
   mut rendering : Bool
-  mut pending : Bool?
   mut ready : Bool
-  mut draft : Bool
-  mut picker : Bool
   mut closed : Bool
 }
 
@@ -33,11 +31,8 @@ priv struct Inspection {
 let inspection : Ref[Inspection?] = Ref(None)
 
 ///|
-extern "js" fn inspection_canvas(
-  probe : (Int32, Int32, Js) -> Unit,
-  white : (Int32, Int32) -> Unit,
-) -> Js =
-  #|(probe, white) => inspectionCanvas(probe, white)
+extern "js" fn inspection_canvas(probe : (Int32, Int32, Js) -> Unit) -> Js =
+  #|probe => inspectionCanvas(probe)
 
 ///|
 extern "js" fn Js::show_raw(self : Js, data : Js, settings : String) -> Unit =
@@ -62,11 +57,12 @@ fn inspect_status(message : String, error~ : Bool = false) -> Unit {
 ///|
 fn Inspection::lock(self : Inspection) -> Unit {
   let busy = self.loading || self.saving
-  let pending = busy || self.rendering || self.pending is Some(_)
+  let pending = busy || self.rendering
   let history = self.histories.get(self.index)
   let ready = self.ready && !pending
   by_id("raw-layer").set_flag("disabled", pending)
   by_id("raw-tools").set_flag("disabled", busy)
+  by_id("raw-stage").set_flag("disabled", busy)
   by_id("raw-reset").set_flag("disabled", busy || history is None)
   by_id("raw-undo").set_flag(
     "disabled",
@@ -80,12 +76,6 @@ fn Inspection::lock(self : Inspection) -> Unit {
   by_id("raw-compare").set_flag("disabled", !ready)
   if history is Some(_) && !self.loading && !self.settings.is_empty() {
     by_id("raw-samples").set_flag("disabled", pending)
-    if !self.plain() && number_of(self.info, "color_planes") > 1 {
-      by_id("raw-picker").set_flag("disabled", !ready || !self.picker)
-    }
-  }
-  if !ready {
-    self.pick(false)
   }
 }
 
@@ -122,20 +112,15 @@ fn Inspection::default_look(self : Inspection) -> Unit {
 fn Inspection::defaults(self : Inspection) -> Unit {
   self.settings = {
     "stage": 3.0,
-    "exposure": 0.0,
     "orientation": 0.0,
     "tone": 0.0,
     "algorithm": 0.0,
-    "temperature": 0.0,
-    "tint": 0.0,
     "single": 0.0,
     "lens": if field_of(self.info, "lens_optional") is True {
       1.0
     } else {
       0.0
     },
-    "brightness": 0.0,
-    "saturation": 1.0,
     "bits": 8.0,
     "hueSat": 1.0,
     "highlights": 0.0,
@@ -160,17 +145,10 @@ fn Inspection::request(self : Inspection) -> String {
   if self.value("mask") < 0.0 {
     fields["background"] = int(0)
   }
-  fields["previewEdge"] = int(
-    if self.plain() || self.value("mask") >= 0.0 {
-      0
-    } else {
-      900
-    },
-  )
   // ICC takes over the camera profile. Leave the inactive DNG settings
   // in the undo history for switching back.
   if self.value("stage") == 3.0 && self.value("icc") != 0.0 {
-    for key in ["temperature", "tint", "single", "highlights", "look"] {
+    for key in ["single", "highlights", "look"] {
       fields[key] = int(0)
     }
     fields["cameraProfile"] = int(-1)
@@ -186,10 +164,8 @@ fn Inspection::request(self : Inspection) -> String {
 
 ///|
 /// A long render cannot be interrupted. Retain just the latest request.
-/// A draft can replace a previous draft but never a newer full frame.
 fn Inspection::pump(self : Inspection) -> Unit {
-  guard !self.rendering && self.pending is Some(draft) else { return }
-  self.pending = None
+  guard !self.rendering else { return }
   self.rendering = true
   let revision = self.revision
   let settings = self.request()
@@ -197,19 +173,12 @@ fn Inspection::pump(self : Inspection) -> Unit {
   pool.ask(
     pool.hands[0],
     "inspectRender",
-    { "request": Json::string(settings), "draft": Json::boolean(draft) },
+    { "request": Json::string(settings) },
     reply => {
       guard self.active() else { return }
       self.rendering = false
-      if self.pending is Some(quick) {
-        if draft && quick && reply.str("error").is_empty() {
-          self.canvas.show_raw(reply, settings)
-        }
+      if revision != self.revision {
         self.pump()
-        return
-      }
-      guard revision == self.revision else {
-        self.lock()
         return
       }
       let reason = reply.str("error")
@@ -217,16 +186,8 @@ fn Inspection::pump(self : Inspection) -> Unit {
         inspect_status(reason, error=true)
       } else {
         self.canvas.show_raw(reply, settings)
-        if !draft {
-          self.ready = true
-          self.draft = reply.num("draftWidth") > 0.0
-          self.picker = reply.flag("profile") &&
-            !self.plain() &&
-            self.settings["stage"] >= 2.0 &&
-            (self.settings["stage"] != 3.0 || self.settings["icc"] == 0.0) &&
-            self.settings["mask"] < 0.0
-          self.calibration(reply)
-        }
+        self.ready = true
+        self.calibration(reply)
         inspect_status("")
       }
       self.lock()
@@ -235,27 +196,19 @@ fn Inspection::pump(self : Inspection) -> Unit {
 }
 
 ///|
-fn Inspection::change(self : Inspection, quick~ : Bool = false) -> Unit {
+fn Inspection::change(self : Inspection) -> Unit {
   self.revision += 1
   self.ready = false
-  if !quick {
-    let h = self.histories[self.index]
-    if h.cursor < 0 || h.steps[h.cursor] != self.settings {
-      while h.steps.length() > h.cursor + 1 {
-        ignore(h.steps.pop())
-      }
-      h.steps.push(self.settings.copy())
-      h.cursor += 1
+  let h = self.histories[self.index]
+  if h.cursor < 0 || h.steps[h.cursor] != self.settings {
+    while h.steps.length() > h.cursor + 1 {
+      ignore(h.steps.pop())
     }
-    self.draft = false
-    inspect_status(say("正在显影…", "Rendering…"))
-    by_id("raw-point").say(say("指向照片查看原值", "Point at a pixel"))
-  } else if !self.draft {
-    // A mask or a plain auxiliary image has no editable draft.
-    self.lock()
-    return
+    h.steps.push(self.settings.copy())
+    h.cursor += 1
   }
-  self.pending = Some(quick)
+  inspect_status(say("正在显影…", "Rendering…"))
+  by_id("raw-point").say(say("指向照片查看原值", "Point at a pixel"))
   self.pump()
 }
 
@@ -289,7 +242,7 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
   self.ready = false
   self.revision += 1
   self.settings = {}
-  self.pick(false)
+  by_id("raw-process").show(false)
   self.canvas.call("reset")
   by_id("raw-tools").clear()
   self.lock()
@@ -297,6 +250,7 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
   let masks = entries(self.meta, "auxiliary").any(a => {
     text_of(a, "role") is ("semantic" | "transparency")
   })
+  let started = now()
   pool.ask(
     pool.hands[0],
     "inspectOpen",
@@ -320,6 +274,7 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
         return
       }
       self.info = info
+      self.decode_ms = (now() - started).round().to_int()
       if self.histories.get(index) is Some(h) {
         self.settings = h.steps[h.cursor].copy()
       } else {
@@ -331,63 +286,6 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
     },
     key="file",
     value=if index >= 0 || masks { self.frame.file } else { nothing() },
-  )
-}
-
-///|
-fn Inspection::pick(self : Inspection, on : Bool) -> Unit {
-  let guide = by_id("raw-pickGuide")
-  guide.show(on)
-  if on {
-    guide.say(
-      say("点选一块光照均匀的中灰区域", "Tap a neutral gray area"),
-    )
-  }
-  by_id("raw-surface").mark("picking", on)
-  if !self.settings.is_empty() &&
-    !self.plain() &&
-    number_of(self.info, "color_planes") > 1 {
-    by_id("raw-picker").attr("aria-pressed", on.to_string())
-  }
-}
-
-///|
-fn Inspection::white(self : Inspection, x : Int32, y : Int32) -> Unit {
-  guard self.ready && self.picker && !self.saving else { return }
-  let revision = self.revision
-  pool.ask(
-    pool.hands[0],
-    "inspectWhite",
-    {
-      "x": int(x),
-      "y": int(y),
-      "single": Json::boolean(self.value("single") != 0.0),
-    },
-    reply => {
-      guard self.active() && self.revision == revision && !self.saving else {
-        return
-      }
-      let result = @json.parse(reply.str("info")) catch { _ => Json::null() }
-      let temperature = number_of(result, "temperature")
-      if temperature <= 0.0 {
-        self.pick(false)
-        inspect_status(
-          say(
-            "这块区域过暗、过亮或偏色太强。请重新取灰。", "This area is too dark, too bright or strongly colored. Pick another gray.",
-          ),
-          error=true,
-        )
-        return
-      }
-      self.settings["temperature"] = temperature
-        .round()
-        .clamp(min=1667.0, max=15000.0)
-      self.settings["tint"] = number_of(result, "tint")
-        .round()
-        .clamp(min=-150.0, max=150.0)
-      self.tools()
-      self.change()
-    },
   )
 }
 
@@ -539,7 +437,19 @@ fn Inspection::download(self : Inspection, raw : Bool) -> Unit {
 
 ///|
 fn Inspection::key(self : Inspection, e : Js) -> Unit {
+  if e.flag("altKey") || e.flag("repeat") || by_id("guide").flag("open") {
+    return
+  }
   let key = e.str("key").to_lower()
+  if key == "o" && !self.saving {
+    stop(e)
+    by_id("file").call("click")
+    return
+  }
+  if key == "?" {
+    by_id("guide").call("showModal")
+    return
+  }
   if e.flag("ctrlKey") || e.flag("metaKey") {
     if key == "z" || key == "y" {
       stop(e)
@@ -554,10 +464,7 @@ fn Inspection::key(self : Inspection, e : Js) -> Unit {
     return
   }
   if key == "escape" {
-    if !by_id("raw-pickGuide").flag("hidden") {
-      stop(e)
-      self.pick(false)
-    } else if !by_id("raw-divider").flag("hidden") {
+    if !by_id("raw-divider").flag("hidden") {
       stop(e)
       self.canvas.call("clearComparison")
     }
@@ -571,26 +478,15 @@ fn Inspection::key(self : Inspection, e : Js) -> Unit {
     "z" => by_id("raw-zoom").call("click")
     "c" => by_id("raw-compare").call("click")
     "j" => if self.ready { self.canvas.call("warnings") }
-    "w" =>
-      if self.picker && self.ready {
-        self.pick(by_id("raw-pickGuide").flag("hidden"))
-      }
     "1" | "2" | "3" | "4" if !self.plain() => {
-      let stage = parse_number(key).unwrap_or(4.0) - 1.0
-      let target = if stage == 0.0 &&
-        text_of(self.info, "bayer") == "NoCFA" &&
-        number_of(self.info, "color_planes") != 1.0 {
-        1.0
+      let stage = parse_number(key).unwrap_or(4.0).to_int() - 1
+      let button = by_id("raw-stage-\{stage}")
+      if stage == 0 && button.flag("disabled") {
+        // LinearRaw starts with the camera channels already present.
+        by_id("raw-stage-1").call("click")
       } else {
-        stage
+        button.call("click")
       }
-      if (target == 1.0 || target == 2.0) &&
-        number_of(self.info, "color_planes") == 1.0 {
-        return
-      }
-      self.settings["stage"] = target
-      self.tools()
-      self.change()
     }
     _ => ()
   }
@@ -598,20 +494,30 @@ fn Inspection::key(self : Inspection, e : Js) -> Unit {
 
 ///|
 fn start_inspector() -> Unit {
-  label("raw-title", "检查 RAW", "Inspect RAW")
-  label("raw-close", "返回", "Back")
-  label("raw-png", "导出 PNG", "Save PNG")
-  label("raw-undo", "撤销", "Undo")
-  label("raw-redo", "重做", "Redo")
-  label("raw-reset", "还原", "Reset")
+  label("raw-title", "显影过程", "Development steps")
+  hint("raw-close", "返回", "Back")
+  hint("raw-png", "保存 PNG", "Save PNG")
+  label("raw-png-label", "保存 PNG", "Save PNG")
+  hint("raw-undo", "撤销", "Undo")
+  hint("raw-redo", "重做", "Redo")
+  hint("raw-reset", "还原", "Reset")
+  hint("raw-stage", "显影阶段", "Development stage")
+  for i in 0..<4 {
+    by_id("raw-stage-\{i}").on("click", _ => {
+      if inspection.val is Some(v) && v.value("stage") != i.to_double() {
+        v.set("stage", i.to_double())
+      }
+    })
+  }
   hint("raw-layer", "图层", "Layer")
   hint("raw-handle", "对比分界", "Split position")
   hint("raw-in", "放大", "Zoom in")
   hint("raw-out", "缩小", "Zoom out")
-  raw_canvas.val = inspection_canvas(
-    (x, y, geometry) => if inspection.val is Some(v) { v.probe(x, y, geometry) },
-    (x, y) => if inspection.val is Some(v) { v.white(x, y) },
-  )
+  raw_canvas.val = inspection_canvas((x, y, geometry) => {
+    if inspection.val is Some(v) {
+      v.probe(x, y, geometry)
+    }
+  })
   let box = by_id("inspector")
   let selector = by_id("raw-layer")
   selector.on("change", _ => {
@@ -675,15 +581,13 @@ fn open_inspector(frame : Frame, meta : Json) -> Unit {
     histories: {},
     index: -1,
     info: meta,
+    decode_ms: 0,
     settings: {},
     revision: 0,
     loading: false,
     saving: false,
     rendering: false,
-    pending: None,
     ready: false,
-    draft: false,
-    picker: false,
     closed: false,
   }
   inspection.val = Some(v)

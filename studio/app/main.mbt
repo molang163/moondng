@@ -280,6 +280,10 @@ fn start_keys() -> Unit {
     "touch-guide", "双指或滚轮缩放，拖动画面平移。双击滑杆还原单项，点数字可直接输入。按住对比按钮查看原片。",
     "Pinch or scroll to zoom, then drag to pan. Double-click a slider to reset it, or tap its number to type. Hold Compare to see the original.",
   )
+  label(
+    "process-guide", "在「信息 → 显影过程」里，按 1–4 切换阶段，C 分屏对比，Z 缩放，R 还原。左边保留对比前的画面，直方图和 PNG 对应右边的当前阶段。主界面的调整不影响这里的照片。",
+    "In Info → Development steps, use 1–4 to switch stages, C to compare, Z to zoom and R to reset. The left side stays fixed. The histogram and PNG use the current stage on the right. Editor adjustments stay separate.",
+  )
   let keys = by_id("keys")
   for
     entry in [
@@ -287,6 +291,7 @@ fn start_keys() -> Unit {
       ("0 / 1", "适合窗口 / 实际像素", "Fit / Actual pixels"),
       ("\\", "按住看原片", "Hold for original"),
       ("J", "标出过曝和死黑", "Show clipping"),
+      ("W", "吸管取灰", "Pick gray"),
       (
         "C / M / I", "裁剪 / 局部调整 / 照片信息", "Crop / Local adjustments / Photo info",
       ),
@@ -357,6 +362,11 @@ fn start_keys() -> Unit {
       (false, "m") => use_tool(if app.tool == Mask { Look } else { Mask })
       (false, "i") => use_tool(if app.tool == Details { Look } else { Details })
       (false, "j") => mark_clipping()
+      (false, "w") if !e.flag("repeat") && white_available() => {
+        use_tool(Look)
+        app.picking = !app.picking
+        refresh()
+      }
       (false, "[") => {
         mask_view.radius = (mask_view.radius / 1.15).max(0.004)
         refresh()

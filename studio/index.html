@@ -84,25 +84,37 @@
       </filter>
     </svg>
     <div class="raw-bar">
-      <button id="raw-close" autofocus></button>
+      <button id="raw-close" class="icon" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
       <h2 id="raw-title"></h2>
       <select id="raw-layer"></select>
-      <button id="raw-compare" aria-pressed="false" disabled></button>
-      <button id="raw-png" class="primary" disabled></button>
+      <button id="raw-compare" class="raw-action" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM12 5v14"/><path fill="currentColor" d="M12 5h8v14h-8z"/></svg>
+        <span id="raw-compare-label"></span>
+      </button>
+      <button id="raw-png" class="raw-action primary" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        <span id="raw-png-label"></span>
+      </button>
     </div>
     <div class="raw-view">
+      <div id="raw-process" hidden>
+        <fieldset id="raw-stage" class="choice" aria-describedby="raw-step">
+          <button id="raw-stage-0"></button>
+          <button id="raw-stage-1"></button>
+          <button id="raw-stage-2"></button>
+          <button id="raw-stage-3"></button>
+        </fieldset>
+        <p id="raw-step" aria-live="polite"></p>
+      </div>
       <div id="raw-viewport">
         <div id="raw-surface" hidden>
           <canvas id="raw-photo"></canvas>
-          <canvas id="raw-draft" hidden></canvas>
           <canvas id="raw-reference" hidden></canvas>
         </div>
         <div id="raw-divider" hidden>
           <span id="raw-aLabel"></span><span id="raw-bLabel"></span>
           <div id="raw-handle" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><b>‹ ›</b></div>
         </div>
-        <div id="raw-pickGuide" hidden></div>
-        <div id="raw-frameLabel" hidden></div>
       </div>
       <div class="raw-readout">
         <span id="raw-size"></span>
@@ -116,9 +128,9 @@
     </div>
     <div class="raw-settings">
       <div class="raw-actions">
-        <button id="raw-undo"></button>
-        <button id="raw-redo"></button>
-        <button id="raw-reset"></button>
+        <button id="raw-undo" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 3 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button id="raw-redo" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 5 5-5 5m4-5H10a6 6 0 0 0 0 12h3"/></svg></button>
+        <button id="raw-reset" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 1.6 6"/></svg></button>
       </div>
       <div class="raw-graph">
         <canvas id="raw-histogram" width="576" height="146"></canvas>
@@ -143,6 +155,7 @@
   <dialog id="guide" aria-labelledby="guide-title">
     <h2 class="title" id="guide-title"></h2>
     <p id="touch-guide"></p>
+    <p id="process-guide"></p>
     <dl id="keys"></dl>
     <details class="licenses"><summary id="licenses-title"></summary><pre><!--NOTICES--></pre></details>
     <form method="dialog" class="buttons done"><button class="primary" id="guide-close"></button></form>

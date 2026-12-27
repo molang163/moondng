@@ -16,9 +16,9 @@ photo=~/.cache/moondng/2649.dng
 "$cli" verify "$photo"
 ```
 
-Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The offline darkroom offers these file operations under **原片信息**. It checks the main file even while a preview or mask is selected. The download name for a recovered original ends in `-original.raw`, regardless of the stored filename or actual format.
+Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The offline darkroom offers these file operations under **Info**. It checks the main file even while a preview or mask is selected. The download name for a recovered original ends in `-original.raw`, regardless of the stored filename or actual format.
 
-这份样片的感光度是 ISO 100，曝光时间是 1/53 秒，XMP 共 6,303 字节，有一项摘要可校验。离线暗房在**原片信息**中提供附件提取和校验。切到预览图或蒙版后，校验对象仍是整份文件中的原片。浏览器把内嵌原件保存为以 `-original.raw` 结尾的文件，不执行文件标签里的路径。
+这份样片的感光度是 ISO 100，曝光时间是 1/53 秒，XMP 共 6,303 字节，有一项摘要可校验。离线暗房在**信息**中提供附件提取和校验。切到预览图或蒙版后，校验对象仍是整份文件中的原片。浏览器把内嵌原件保存为以 `-original.raw` 结尾的文件，不执行文件标签里的路径。
 
 **Privacy · 隐私**　Review JSON and extracted files before sharing them. They may contain GPS coordinates, serial numbers, authorship or a complete source photograph. The page works locally and omits location and serial numbers from its display. 分享前请检查 JSON 和附件。它们可能含有地点、序列号、署名或完整的原始照片。网页在本机处理，界面不展示坐标和序列号。
 
@@ -34,9 +34,9 @@ Look for ISO 100, 1/53 s, a 6,303-byte XMP packet and one matching digest. The o
 | Readable main image header with discrepancies · 能读取主图头，但有提示 | Exit 1, JSON plus a diagnostic on stderr · 返回 1，输出 JSON，错误流给出提示 |
 | Invalid or unsupported structure · 结构损坏或不支持 | Exit 1, diagnostic on stderr without a report · 返回 1，错误流给出原因，无 JSON |
 
-Read the same report from `info` under `compatibility`, from `@dng.inspect_dng(bytes).compatibility` or in the darkroom under **原片信息 → 读取兼容性**. `file_version` identifies the declared format. `backward_version` is the declared minimum, or the first two version bytes followed by zeros if `backward_version_explicit` is false. The largest value in `requirements` gives `minimum_reader`, starting at 1.0.0.0. See [Appendix A](dng-coverage.md#appendix-a--backward-compatibility--向后兼容) for the 20 rules and [verification](verification.md#读取兼容性) for the real files.
+Read the same report from `info` under `compatibility`, from `@dng.inspect_dng(bytes).compatibility` or in the darkroom under **Info → Compatibility**. `file_version` identifies the declared format. `backward_version` is the declared minimum, or the first two version bytes followed by zeros if `backward_version_explicit` is false. The largest value in `requirements` gives `minimum_reader`, starting at 1.0.0.0. See [Appendix A](dng-coverage.md#appendix-a--backward-compatibility--向后兼容) for the 20 rules and [verification](verification.md#读取兼容性) for the real files.
 
-`info` 的 `compatibility`、库的 `@dng.inspect_dng(bytes).compatibility` 和暗房的**原片信息 → 读取兼容性**使用相同的结果。`file_version` 是文件版本，`backward_version` 是声明的最低读取版本。若 `backward_version_explicit` 为假，后者按文件版本前两位补两个零。`minimum_reader` 从 1.0.0.0 起算，取 `requirements` 中各项要求的最大值。参见[附录 A 的 20 条规则](dng-coverage.md#appendix-a--backward-compatibility--向后兼容)和[实拍核对](verification.md#读取兼容性)。
+`info` 的 `compatibility`、库的 `@dng.inspect_dng(bytes).compatibility` 和暗房的**信息 → 兼容性**使用相同的结果。`file_version` 是文件版本，`backward_version` 是声明的最低读取版本。若 `backward_version_explicit` 为假，后者按文件版本前两位补两个零。`minimum_reader` 从 1.0.0.0 起算，取 `requirements` 中各项要求的最大值。参见[附录 A 的 20 条规则](dng-coverage.md#appendix-a--backward-compatibility--向后兼容)和[实拍核对](verification.md#读取兼容性)。
 
 `issues` identifies version conflicts and missing or malformed fields. Checks cover orientation, the camera identifier, multichannel color matrices, stored black estimates with masked areas, auxiliary photometric types, enhancement descriptions and semantic names. Structural requirements for layouts, CFA tags and transforms are enforced while reading. The check does not decode every image or certify the entire file. Use `raw` to test the main samples, `extract` to read a particular layer and [`verify`](#originals-and-checks--原件和摘要) to compare stored digests.
 

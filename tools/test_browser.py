@@ -91,6 +91,9 @@ def details(page):
 def inspect_photo(page):
     details(page)
     page.locator("#inspect").click()
+    expect(page.locator("#raw-title")).to_have_text("显影过程")
+    expect(page.locator("#raw-stage button")).to_have_count(4)
+    expect(page.locator("#raw-exposure, #raw-brightness, #raw-saturation, #raw-temperature, #raw-tint")).to_have_count(0)
     expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
     expect(page.locator("#raw-photo")).to_be_visible()
     expect(page.locator("#raw-status")).to_be_hidden()
@@ -137,7 +140,7 @@ def failed_load(page, error):
 
 
 def touch_zoom(page):
-    """Pinch off center with the gray picker armed, then pan and fit again."""
+    """Pinch off center, then pan and fit again."""
     photo = page.locator("#raw-photo")
     start = photo.bounding_box()
     cx, cy = start["x"] + start["width"] * .43, start["y"] + start["height"] * .5
@@ -147,8 +150,6 @@ def touch_zoom(page):
         session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
             {"x": x, "y": cy, "id": i + 1} for i, x in enumerate(xs)]})
 
-    page.keyboard.press("w")
-    expect(page.locator("#raw-pickGuide")).to_be_visible()
     send("touchStart", cx - 45, cx + 45)
     send("touchMove", cx - 90, cx + 90)
     send("touchEnd")
@@ -156,8 +157,6 @@ def touch_zoom(page):
     if (abs(enlarged["width"] - 2 * start["width"]) > 2 or
             abs(enlarged["x"] + enlarged["width"] * .43 - cx) > 2):
         raise ValueError(f"pinch lost its focus or scale: {start} -> {enlarged}")
-    expect(page.locator("#raw-pickGuide")).to_be_visible()
-    page.keyboard.press("Escape")
     send("touchStart", cx)
     send("touchMove", cx + 40)
     send("touchEnd")
@@ -247,7 +246,7 @@ def check_layers(page, cli, folder, source):
     expect(control("mask")).to_be_visible()
     control("mask").select_option("1")
     ready()
-    expect(control("picker")).to_be_disabled()
+    expect(control("process")).to_be_visible()
     expect(control("tools")).to_contain_text("透明度")
     export("png", source, None, "--mask", "1", "--bits", "16")
     control("layer").select_option("1")
@@ -255,7 +254,7 @@ def check_layers(page, cli, folder, source):
     expect(control("size")).to_have_text("1512 × 2016")
     expect(page.locator("#details .warning").first).to_be_visible()
     version(page, "1.4.0.0", 2)
-    expect(control("exposure")).to_be_hidden()
+    expect(control("process")).to_be_hidden()
     expect(control("undo")).to_be_disabled()
     control("align").check()
     ready()
@@ -272,7 +271,7 @@ def check_layers(page, cli, folder, source):
     control("undo").click()
     ready()
     expect(control("mask")).to_have_value("-1")
-    expect(control("picker")).to_be_enabled()
+    expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
 
     path = folder / "planes.dng"
     images = write_auxiliary(path, big=True)
@@ -312,7 +311,7 @@ def check_layers(page, cli, folder, source):
     control("layer").select_option("-1")
     ready()
     expect(control("mask")).to_have_value("-1")
-    expect(control("exposure")).to_be_visible()
+    expect(control("process")).to_be_visible()
     page.set_viewport_size({"width": 1366, "height": 836})
     print("Sky PNG16, aligned sky, layer samples, preview, enhanced, depth, per-layer history and recovery matched")
 
@@ -502,13 +501,13 @@ def exercise(page, cli, files, folder, *, full=True):
         for key, size in (("2649", "1904 × 1064"), ("4264", "3024 × 4032")):
             open_photo(page, files[key])
             expect(control("size")).to_have_text(size)
-            expect(control("stage")).to_be_enabled()
             control("compare").click()
-            control("exposure").fill("0.5")
-            control("exposure").dispatch_event("change")
+            control("stage-2").click()
             ready()
-            export("png", files[key], "--exposure", "0.5")
-        # Reopen after comparison so the mask export starts at the original exposure.
+            expect(control("reference")).to_be_visible()
+            expect(control("step")).to_contain_text("偏色")
+            export("png", files[key], "--stage", "balanced")
+        # Reopen after comparison so the mask export starts at the final stage.
         page.reload()
         open_photo(page, files["4264"])
         control("bits").select_option("16")
@@ -528,6 +527,11 @@ def exercise(page, cli, files, folder, *, full=True):
     export("png", files["7280"])
     home(page)
     open_photo(page, files["5098"])
+    expect(detail(page, "解码耗时")).to_contain_text(" ms")
+    page.keyboard.press("?")
+    expect(page.locator("#process-guide")).to_contain_text("分屏对比")
+    page.keyboard.press("Escape")
+    expect(page.locator("#guide")).to_be_hidden()
     expect(control("size")).to_have_text("2816 × 2112")
     control("photo").hover()
     expect(control("point")).to_contain_text(" · 原值 ")
@@ -550,43 +554,35 @@ def exercise(page, cli, files, folder, *, full=True):
     export("raw", files["5098"])
     export("png", files["5098"])
 
-    # A release at the starting value may not dispatch change in Chromium.
-    control("exposure").scroll_into_view_if_needed()
-    box = control("exposure").bounding_box()
+    # Exposure is edited on the main photo. Dragging back to the starting
+    # value must not create history. A double click must be one undo step.
+    control("close").click()
+    page.locator("#tabs button").first.click()
+    exposure = page.locator("#adjust").get_by_role("slider", name="曝光", exact=True)
+    exposure.scroll_into_view_if_needed()
+    box = exposure.bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 60, y, steps=5)
-    expect(control("draft")).to_be_visible()
-    expect(control("png")).to_be_disabled()
-    expect(control("compare")).to_be_disabled()
-    if control("draft").evaluate("c => Math.max(c.width, c.height)") > 900:
-        raise ValueError("drag did not switch to a reduced preview")
     page.mouse.move(x, y, steps=5)
     page.mouse.up()
-    ready()
-    expect(control("exposure")).to_have_value("0")
-    expect(control("draft")).to_be_hidden()
-    expect(control("undo")).to_be_disabled()
-    page.mouse.move(x, y)
+    expect(exposure).to_have_attribute("aria-valuenow", "0")
+    expect(page.locator("#undo")).to_be_disabled()
     page.mouse.down()
     page.mouse.move(x + 50, y, steps=10)
     page.mouse.up()
-    ready()
-    expect(control("exposure")).not_to_have_value("0")
-    # A reset must not put the first click's position in undo history.
-    dragged = control("exposure").input_value()
+    expect(exposure).not_to_have_attribute("aria-valuenow", "0")
+    dragged = exposure.get_attribute("aria-valuenow")
     page.mouse.dblclick(box["x"] + box["width"] * .82, y)
-    ready()
-    expect(control("exposure")).to_have_value("0")
+    expect(exposure).to_have_attribute("aria-valuenow", "0")
     page.keyboard.press("Control+z")
-    ready()
-    expect(control("exposure")).to_have_value(dragged)
-    control("undo").click()
-    ready()
-    expect(control("exposure")).to_have_value("0")
-    expect(control("undo")).to_be_disabled()
-    expect(control("redo")).to_be_enabled()
+    expect(exposure).to_have_attribute("aria-valuenow", dragged)
+    page.locator("#undo").click()
+    expect(exposure).to_have_attribute("aria-valuenow", "0")
+    expect(page.locator("#undo")).to_be_disabled()
+    expect(page.locator("#redo")).to_be_enabled()
+    inspect_photo(page)
 
     control("tone").select_option("2")
     ready()
@@ -597,12 +593,8 @@ def exercise(page, cli, files, folder, *, full=True):
     reference = display_samples(control("reference"))
     expect(control("aLabel")).to_contain_text("双线性")
     control("algorithm").select_option("1")
-    for name, value in [("exposure", "-0.5"), ("brightness", "0.25"), ("saturation", "1.2"),
-                        ("temperature", "4500"), ("tint", "17")]:
-        control(name).fill(value)
     control("bits").select_option("16")
     ready()
-    expect(control("temperature-value")).not_to_have_text("拍摄时")
     expect(control("bLabel")).to_contain_text("Malvar")
     if reference != display_samples(control("reference")) or reference == display_samples(control("photo")):
         raise ValueError("A did not stay pinned while B changed")
@@ -615,36 +607,31 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("handle")).to_have_attribute("aria-valuenow", "70")
     control("handle").press("ArrowLeft")
     expect(control("handle")).to_have_attribute("aria-valuenow", "67")
-    export("png", files["5098"], "--tone", "linear", "--algorithm", "malvar",
-           "--temperature", "4500", "--tint", "17", "--exposure", "-0.5",
-           "--brightness", "0.25", "--saturation", "1.2", "--bits", "16")
+    export("png", files["5098"], "--tone", "linear", "--algorithm", "malvar", "--bits", "16")
 
     control("orientation").select_option("6")
     expect(control("reference")).to_be_hidden()
     # Burst changes while a full render is still in flight.
     for stage in ("0", "1", "2"):
-        control("stage").select_option(stage)
-    for ev in ("-1.0", "1.5", "0.5"):
-        control("exposure").fill(ev)
+        control("stage-" + stage).click()
     control("tone").select_option("1")
     ready()
     expect(control("size")).to_have_text("2112 × 2816")
     export("png", files["5098"], "--stage", "balanced", "--tone", "clip", "--algorithm", "malvar",
-           "--temperature", "4500", "--tint", "17", "--exposure", "0.5", "--brightness", "0.25",
-           "--saturation", "1.2", "--orientation", "6", "--bits", "16")
+           "--orientation", "6", "--bits", "16")
     control("reset").click()
     ready()
-    expect(control("exposure")).to_have_value("0")
+    expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.keyboard.press("Control+z")
     ready()
-    expect(control("exposure")).to_have_value("0.5")
+    expect(control("stage-2")).to_have_attribute("aria-pressed", "true")
     expect(control("bits")).to_have_value("16")
     expect(control("size")).to_have_text("2112 × 2816")
     page.keyboard.press("Control+Shift+z")
     ready()
-    expect(control("exposure")).to_have_value("0")
+    expect(control("stage-3")).to_have_attribute("aria-pressed", "true")
     expect(control("size")).to_have_text("2816 × 2112")
 
     page.set_viewport_size({"width": 390, "height": 844})
@@ -686,26 +673,9 @@ def exercise(page, cli, files, folder, *, full=True):
     open_photo(page, files["1110"], drop=True)
     expect(control("orientation")).to_have_value("0")
     export("png", files["1110"])
-    # A bright edge on this photograph used to turn pink while dragging.
-    # At -2 EV without the final tone curve, this 5x5 footprint stays in
-    # gamut. The draft should equal the full render averaged in linear light.
     control("tone").select_option("1")
     ready()
-    control("exposure").evaluate("s => { s.value = -2; s.dispatchEvent(new Event('input')); }")
-    expect(control("draft")).to_be_visible()
-    draft = control("draft").evaluate(
-        "c => Array.from(c.getContext('2d').getImageData(467, 338, 1, 1).data).slice(0, 3)")
-    control("exposure").dispatch_event("change")
-    ready()
-    region = control("photo").evaluate(
-        "c => Array.from(c.getContext('2d').getImageData(2335, 1690, 5, 5).data)")
-    rgb = np.asarray(region).reshape(-1, 4)[:, :3]
-    if rgb.min() <= 10 or rgb.max() == 255:
-        raise ValueError("expected an unclipped highlight patch in the power-law part of sRGB")
-    mean = np.mean(((rgb / 255 + .055) / 1.055) ** 2.4, axis=0)
-    expected = np.rint(255 * (1.055 * mean ** (1 / 2.4) - .055))
-    np.testing.assert_allclose(draft, expected, rtol=0, atol=1, err_msg="Nexus 5X draft")
-    print(f"Nexus 5X draft {draft} vs linear-light average {expected.astype(int).tolist()}")
+    export("png", files["1110"], "--tone", "clip")
     control("reset").click()
     ready()
     expect(page.locator("#details")).to_contain_text("unknown value 9")
@@ -750,7 +720,7 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     export("png", files["7280"], "--hue-sat", "off", "--profile", "single")
     # The Lumia's three embedded calibrations share matrices but have
-    # different hue/saturation tables. A draft must not reuse a stale table.
+    # different hue/saturation tables. A render must not reuse a stale table.
     open_photo(page, files["2916"], drop=True)
     expect(control("cameraProfile")).to_have_value("0")
     expect(control("cameraProfile").locator("option")).to_have_text(["Generic", "Flash", "Indoor fluorescent"])
@@ -798,20 +768,21 @@ def exercise(page, cli, files, folder, *, full=True):
     samples = np.random.default_rng(50833).integers(0, 65536, (32, 48, 3), dtype=np.uint16)
     write_icc(fixture_path, samples, (shot, current))
     open_photo(page, fixture_path, drop=True)
+    expect(detail(page, "ICC")).to_contain_text("拍摄时")
+    expect(detail(page, "ICC")).to_contain_text("当前")
     expect(control("cameraProfile")).to_be_hidden()
-    control("temperature").fill("5100")
+    control("single").select_option("1")
     ready()
     for index, tag in (("1", "as-shot"), ("2", "current")):
         control("icc").select_option(index)
         ready()
-        for name in ("tint", "temperature", "single", "picker"):
-            expect(control(name)).to_be_disabled()
+        expect(control("single")).to_be_disabled()
         export("png", fixture_path, "--icc", tag)
     page.keyboard.press("3")
     ready()
     expect(control("icc")).to_be_disabled()
-    expect(control("temperature")).to_have_value("5100")
-    expect(control("temperature")).to_be_enabled()
+    expect(control("single")).to_have_value("1")
+    expect(control("single")).to_be_enabled()
     page.keyboard.press("4")
     ready()
     expect(control("icc")).to_have_value("2")
@@ -820,7 +791,7 @@ def exercise(page, cli, files, folder, *, full=True):
     expect(control("size")).to_have_text("3024 × 4032")
     expect(control("icc")).to_be_hidden()
     expect(control("look")).to_be_checked()
-    expect(control("stage")).to_be_enabled()
+    expect(control("stage-0")).to_be_disabled()
     expect(control("algorithm")).to_be_hidden()
     expect(control("highlights")).to_be_hidden()
     expect(control("profileGain")).to_be_checked()
@@ -830,7 +801,7 @@ def exercise(page, cli, files, folder, *, full=True):
     page.keyboard.press("1")
     ready()
     expect(control("profileGain")).to_be_disabled()
-    expect(control("tools")).to_contain_text("相机 RGB")
+    expect(control("step")).to_contain_text("相机已补齐")
     page.keyboard.press("4")
     ready()
     expect(control("profileGain")).to_be_enabled()
@@ -868,15 +839,15 @@ def exercise(page, cli, files, folder, *, full=True):
     check_layers(page, cli, folder, files["4264"])
     # Switching among sensor types must clear stale controls and readings.
     open_photo(page, files["974"])
-    expect(control("temperature")).to_be_hidden()
-    expect(control("saturation")).to_be_hidden()
+    expect(control("stage-1")).to_be_disabled()
+    expect(control("stage-2")).to_be_disabled()
     expect(control("algorithm")).to_be_hidden()
     expect(control("size")).to_have_text("5212 × 3468")
     pick("(2, 2) · 单色 · 原值 4298")
     page.keyboard.press("1")
     ready()
     page.keyboard.press("3")
-    expect(control("stage")).to_have_value("0")
+    expect(control("stage-0")).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("4")
     ready()
     export("png", files["974"])
@@ -884,7 +855,7 @@ def exercise(page, cli, files, folder, *, full=True):
     open_photo(page, files["2644"], drop=True)
     expect(control("algorithm")).to_be_hidden()
     expect(control("tools")).to_contain_text("绿色引导")
-    expect(control("temperature")).to_be_enabled()
+    expect(control("single")).to_be_enabled()
     expect(control("size")).to_have_text("4896 × 3264")
     pick("(20, 16) · G · 原值 1327")
     expect(control("tools")).to_contain_text("线性数据 · 暗角补偿 / 重建图像 · 直线畸变校正")
@@ -927,7 +898,7 @@ def exercise(page, cli, files, folder, *, full=True):
     samples, tags, _ = four_plane()
     write(wide, samples, tags)
     open_photo(page, wide)
-    expect(control("tools")).to_contain_text("全部 4 个通道")
+    expect(control("step")).to_contain_text("合并全部 4 个相机通道")
     pick("通道 0 / 0 / 0 / 0")
     export("png", wide)
     dual = folder / "two-readings.dng"
@@ -1065,54 +1036,60 @@ def exercise(page, cli, files, folder, *, full=True):
     page.set_viewport_size({"width": 1366, "height": 836})
     open_photo(page, files["4169"], drop=True)
 
-    def gray(x, touch=False):
-        control("picker").click()
-        expect(control("pickGuide")).to_be_visible()
-        box = control("photo").bounding_box()
-        click = page.touchscreen.tap if touch else page.mouse.click
-        click(box["x"] + x / 4056 * box["width"], box["y"] + 2284 / 3040 * box["height"])
-
-    def spreads():
-        return control("photo").evaluate("""canvas => [1832, 2732].map(x => {
-            const p = canvas.getContext("2d").getImageData(x-32, 2284-32, 64, 64).data;
-            const medians = [0,1,2].map(c => p.filter((_, i) => i % 4 === c).sort()[2048]);
-            return Math.max(...medians) - Math.min(...medians);
-        })""")
-
-    before = spreads()
-    control("compare").click()
-    gray(932)
-    expect(control("pickGuide")).to_contain_text("右侧")
-    control("compare").click()
-    expect(control("pickGuide")).to_have_text("点选一块光照均匀的中灰区域")
-    control("picker").click()
-    gray(932)
-    expect(control("status")).to_contain_text("重新取灰")
-    expect(control("temperature-value")).to_have_text("拍摄时")
-    gray(2282, touch=True)
-    expect(control("temperature-value")).not_to_have_text("拍摄时")
-    ready()
-    temperature, tint = [control(i).input_value() for i in ("temperature", "tint")]
-    after = spreads()
-    if not all(a < b for a, b in zip(after, before)):
-        raise ValueError(f"gray patches 21/23 did not improve after a neutral pick: {before} -> {after}")
-    print(f"#4169 picked {temperature} K tint {tint}, RGB8 spread on grays 21/23: {before} -> {after}")
-    control("undo").click()
-    ready()
-    expect(control("temperature-value")).to_have_text("拍摄时")
-    if spreads() != before:
-        raise ValueError("undo did not restore the original gray patches")
-    control("redo").click()
-    ready()
-    expect(control("temperature-value")).not_to_have_text("拍摄时")
-    export("png", files["4169"], "--temperature", temperature, "--tint", tint)
     expect(control("highlights")).not_to_be_checked()
     control("highlights").check()
     ready()
-    export("png", files["4169"], "--temperature", temperature, "--tint", tint, "--highlights", "on")
+    export("png", files["4169"], "--highlights", "on")
     control("undo").click()
     ready()
     expect(control("highlights")).not_to_be_checked()
+    control("close").click()
+    page.locator("#tabs button").first.click()
+    panel = page.locator("#section-white")
+    temperature = panel.get_by_role("slider", name="色温", exact=True)
+    tint = panel.get_by_role("slider", name="色调", exact=True)
+    original = temperature.get_attribute("aria-valuenow")
+    page.keyboard.press("w")
+    expect(panel.get_by_role("button", name="吸管取灰")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
+    expect(panel.get_by_role("button", name="吸管取灰")).to_have_attribute("aria-pressed", "false")
+
+    def gray(x, touch=False):
+        picker = panel.get_by_role("button", name="吸管取灰")
+        picker.click()
+        expect(picker).to_have_attribute("aria-pressed", "true")
+        box = page.locator("#base").bounding_box()
+        click = page.touchscreen.tap if touch else page.mouse.click
+        click(box["x"] + x / 4056 * box["width"], box["y"] + 2284 / 3040 * box["height"])
+
+    # The main preview is scaled to the viewport. Measure the same two
+    # patches in photo coordinates, waiting for each painted edit.
+    spreads = """() => {
+        const canvas = document.querySelector("#base");
+        return [1832, 2732].map(x => {
+            const u = Math.round(x * canvas.width / 4056);
+            const v = Math.round(2284 * canvas.height / 3040);
+            const p = canvas.getContext("2d").getImageData(u-8, v-8, 16, 16).data;
+            const medians = [0,1,2].map(c => p.filter((_, i) => i % 4 === c).sort()[128]);
+            return Math.max(...medians) - Math.min(...medians);
+        });
+    }"""
+    before = page.evaluate(spreads)
+    gray(932)
+    expect(page.locator("#notice")).to_contain_text("这里没法当作灰色")
+    expect(temperature).to_have_attribute("aria-valuenow", original)
+    expect(page.locator("#undo")).to_be_disabled()
+    gray(2282, touch=True)
+    expect(temperature).not_to_have_attribute("aria-valuenow", original)
+    picked = temperature.get_attribute("aria-valuenow")
+    page.wait_for_function(f"b => ({spreads})().every((v,i) => v < b[i])", arg=before)
+    print(f"#4169 picked {picked} K tint {tint.get_attribute('aria-valuenow')}, "
+          f"RGB8 spread on grays 21/23: {before} -> {page.evaluate(spreads)}")
+    page.locator("#undo").click()
+    expect(temperature).to_have_attribute("aria-valuenow", original)
+    page.wait_for_function(f"b => ({spreads})().every((v,i) => v === b[i])", arg=before)
+    page.locator("#redo").click()
+    expect(temperature).to_have_attribute("aria-valuenow", picked)
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((folder / "moondng-example.html").as_uri())

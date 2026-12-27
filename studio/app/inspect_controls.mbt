@@ -1,47 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-fn Inspection::stages(self : Inspection) -> Array[(Int32, String)] {
+fn Inspection::stage_names(self : Inspection) -> Array[String] {
+  [
+    say("感光点", "Sensor"),
+    if text_of(self.info, "bayer") == "NoCFA" &&
+      number_of(self.info, "color_planes") != 1 {
+      say("相机通道", "Channels")
+    } else {
+      say("去马赛克", "Demosaic")
+    },
+    say("白平衡", "Balance"),
+    if number_of(self.info, "color_planes") == 1 {
+      say("单色成片", "Mono")
+    } else {
+      say("成片", "sRGB")
+    },
+  ]
+}
+
+///|
+fn Inspection::show_stage(self : Inspection, stage : Int32, icc : Bool) -> Unit {
+  let planes = number_of(self.info, "color_planes").to_int()
+  let mono = planes == 1
   let linear = text_of(self.info, "bayer") == "NoCFA"
-  let mono = number_of(self.info, "color_planes") == 1.0
-  let choices = []
-  if !linear || mono {
-    choices.push((0, say("感光点灰度", "Sensor")))
-  }
-  if !mono {
-    choices.push(
-      (
-        1,
-        if linear {
-          say("相机通道", "Camera channels")
+  let names = self.stage_names()
+  for i in 0..<4 {
+    let button = by_id("raw-stage-\{i}")
+    let skip = (i == 0 && linear && !mono) || ((i == 1 || i == 2) && mono)
+    button.say(names[i])
+    button.set_flag("disabled", skip)
+    button.attr("aria-pressed", (i == stage).to_string())
+    button.attr("aria-keyshortcuts", (i + 1).to_string())
+    button.mark("on", i == stage)
+    button.attr(
+      "title",
+      if skip {
+        if mono {
+          say("单色照片无需这一步", "Skipped for monochrome photos")
         } else {
-          say("去马赛克", "Demosaic")
-        },
-      ),
-    )
-    choices.push((2, say("白平衡", "White balance")))
-  }
-  choices.push(
-    (
-      3,
-      if mono {
-        say("单色成片", "Monochrome")
+          say(
+            "这张照片已在相机里去马赛克", "Already demosaiced in the camera",
+          )
+        }
       } else {
-        say("sRGB 成片", "sRGB")
+        "\{i+1} · \{names[i]}"
       },
-    ),
-  )
-  choices
+    )
+  }
+  let desc = match stage {
+    0 =>
+      say(
+        "每个感光点只记录一个亮度值，越亮的地方越白。", "Each sensor site records one value. Brighter sites look whiter.",
+      )
+    1 if planes == 2 =>
+      say(
+        "用红色和绿色分别显示两个相机通道。", "The two camera channels are shown in red and green.",
+      )
+    1 if planes > 3 =>
+      say(
+        "先显示相机的前三个通道，成片时再用全部 \{planes} 个。",
+        "The first three of \{planes} channels are shown. The final photo uses them all.",
+      )
+    1 if linear =>
+      say(
+        "相机已补齐每个像素的颜色，还没校正光源偏色。", "The camera supplied all color channels. The light still tints the image.",
+      )
+    1 =>
+      say(
+        "借用相邻感光点的读数，补齐每个像素缺少的颜色。",
+        "Nearby sensor readings fill in each pixel’s missing colors.",
+      )
+    2 =>
+      say(
+        "按拍摄时的光线校正偏色，让灰色回到中性。", "Compensate for the light source so gray looks neutral.",
+      )
+    _ if icc =>
+      say(
+        "用内嵌 ICC 配置校正偏色，转换为屏幕上的颜色。", "The embedded ICC profile corrects the color cast and maps colors for display.",
+      )
+    _ if mono =>
+      say(
+        "按相机的基准曝光还原明暗，得到黑白照片。", "Apply the camera’s baseline exposure for a monochrome photo.",
+      )
+    _ if planes > 3 =>
+      say(
+        "合并全部 \{planes} 个相机通道，转换为屏幕上的 sRGB 颜色。",
+        "Combine all \{planes} camera channels into sRGB for display.",
+      )
+    _ =>
+      say(
+        "用相机配置把颜色转换成 sRGB，得到屏幕上看到的照片。",
+        "The camera profile converts colors to sRGB for display.",
+      )
+  }
+  by_id("raw-step").say(desc)
+  by_id("raw-process").show(true)
 }
 
 ///|
 fn Inspection::caption(self : Inspection) -> Json {
   let v = self.settings
-  let choices = self.stages()
-  let stage = choices
-    .search_by(o => o.0 == v["stage"].to_int())
-    .map(i => choices[i].1)
-    .unwrap_or("")
+  let stage = self.stage_names()[v["stage"].to_int()]
   let layer = if self.index < 0 {
     ""
   } else {
@@ -88,34 +148,7 @@ fn Inspection::caption(self : Inspection) -> Json {
     if self.plain() {
       ""
     } else {
-      "\{to_fixed(v["exposure"], 2)} EV"
-    },
-    if self.plain() {
-      ""
-    } else {
       tone
-    },
-    if v["temperature"] > 0.0 {
-      "\{v["temperature"]} K"
-    } else {
-      ""
-    },
-    if v["tint"] != 0.0 {
-      say("色调 ", "Tint ") + v["tint"].to_string()
-    } else {
-      ""
-    },
-    if v["brightness"] != 0.0 {
-      say("亮度 ", "Brightness ") + v["brightness"].to_string()
-    } else {
-      ""
-    },
-    if v["saturation"] != 1.0 {
-      say("饱和度 ", "Saturation ") +
-      to_fixed(v["saturation"] * 100.0, 0) +
-      "%"
-    } else {
-      ""
     },
     if text_of(self.info, "bayer") is ("RGGB" | "GRBG" | "GBRG" | "BGGR") &&
       v["stage"] > 0.0 {
@@ -273,98 +306,25 @@ fn Inspection::tools(self : Inspection) -> Unit {
     })
     ignore(input(key, title, box, enabled))
   }
-  fn slider(
-    key : String,
-    title : String,
-    lo : String,
-    hi : String,
-    step : String,
-    enabled : Bool,
-  ) {
-    let track = create("input", "")
-    track.attr("type", "range")
-    track.attr("min", lo)
-    track.attr("max", hi)
-    track.attr("step", step)
-    track.set_str(
-      "value",
-      if key == "temperature" && v[key] == 0.0 {
-        "5500"
-      } else {
-        v[key].to_string()
-      },
-    )
-    let value = create("output", "")
-    let sync = () => {
-      value.say(
-        match key {
-          "temperature" =>
-            if v[key] == 0.0 {
-              say("拍摄时", "As shot")
-            } else {
-              "\{v[key]} K"
-            }
-          "exposure" => "\{to_fixed(v[key], 2)} EV"
-          "brightness" | "saturation" => "\{to_fixed(v[key] * 100.0, 0)}%"
-          _ => v[key].to_string()
-        },
-      )
-    }
-    sync()
-    let row = input(key, title, value, enabled)
-    track.attr("id", "raw-" + key)
-    value.attr("id", "raw-" + key + "-value")
-    track.attr("aria-label", title)
-    track.set_flag("disabled", !enabled)
-    row.add(track)
-    let mut dragging = false
-    let mut before_click : RawHistory? = None
-    track.on("mousedown", e => {
-      // A range commits the first click before recognizing a double click.
-      if e.num("detail") == 1.0 {
-        let h = self.histories[self.index]
-        before_click = Some({ steps: h.steps.copy(), cursor: h.cursor, })
-      }
-    })
-    track.on("input", _ => {
-      dragging = true
-      v[key] = parse_number(track.str("value")).unwrap_or(v[key])
-      sync()
-      self.change(quick=true)
-    })
-    // A drag back to the starting value may end without firing change.
-    for event in ["change", "lostpointercapture", "blur"] {
-      track.on(event, _ => {
-        if dragging && self.active() {
-          dragging = false
-          self.change()
-        }
-      })
-    }
-    track.on("dblclick", _ => {
-      if before_click is Some(h) {
-        self.histories[self.index] = h
-        before_click = None
-      }
-      v[key] = if key == "saturation" { 1.0 } else { 0.0 }
-      track.set_str(
-        "value",
-        if key == "temperature" {
-          "5500"
-        } else {
-          v[key].to_string()
-        },
-      )
-      sync()
-      self.change()
-    })
-  }
-
   if plain {
+    let sample = if number_of(info, "sample_format") == 3 {
+      say("浮点", "float")
+    } else {
+      say("整数", "integer")
+    }
     body.add(
       item(
         "p",
-        "\{layer_name(info)} · \{dimensions(info)} · \{value_of(info, "bits")} bit · \{compression(info)}",
+        "\{layer_name(info)} · \{dimensions(info)} · \{value_of(info, "bits")} bit \{sample} × \{value_of(info, "samples_per_pixel")} · \{compression(info)}",
+      ),
+    )
+    body.add(
+      item(
+        "p",
+        say("方向 ", "Orientation ") +
+        value_of(info, "orientation") +
+        say(" · 解码 ", " · Decoded in ") +
+        "\{self.decode_ms} ms",
       ),
     )
     body.add(item("p", layer_origin(self.meta, info)))
@@ -402,7 +362,7 @@ fn Inspection::tools(self : Inspection) -> Unit {
       )
     }
   } else {
-    menu("stage", say("显影阶段", "Stage"), self.stages(), true)
+    self.show_stage(stage, icc)
     if bayer {
       menu(
         "algorithm",
@@ -449,60 +409,16 @@ fn Inspection::tools(self : Inspection) -> Unit {
       ],
       true,
     )
-    let planes = number_of(info, "color_planes").to_int()
-    let camera = match planes {
-      1 => say("单色数据", "monochrome values")
-      2 =>
-        say(
-          "两个相机通道（分别以红、绿显示）", "the two camera channels in red and green",
-        )
-      3 => say("相机 RGB", "camera RGB")
-      _ => say("前三个相机通道", "the first three camera channels")
+    if v["tone"] == 2.0 {
+      body.add(
+        item(
+          "p",
+          say(
+            "预览加 sRGB 曲线，PNG 保留线性值。", "Preview uses sRGB. PNG stays linear.",
+          ),
+        ),
+      )
     }
-    let desc = [
-        say(
-          "按黑白电平归一化，显示每个感光点的亮度。", "Sensor levels normalized between black and white.",
-        ),
-        say(
-          "显示未经白平衡的\{camera}。",
-          "Shows \{camera} before white balance.",
-        ),
-        say(
-          "已白平衡的\{camera}，尚未转换到 sRGB。",
-          "Shows \{camera} after white balance, before conversion to sRGB.",
-        ),
-        if icc {
-          say(
-            "内嵌 ICC 接管相机颜色与白平衡。", "Embedded ICC handles color and white balance.",
-          )
-        } else if mono {
-          say(
-            "保留单色亮度，应用基准曝光与色调曲线。", "Monochrome with baseline exposure and tone.",
-          )
-        } else if planes > 3 {
-          say(
-            "使用全部 \{planes} 个通道转换到 sRGB，并应用相机基准曝光。",
-            "All \{planes} channels contribute to sRGB with camera baseline exposure.",
-          )
-        } else {
-          say(
-            "应用相机标定和基准曝光，转换到 sRGB。", "Camera calibration and baseline exposure in sRGB.",
-          )
-        },
-      ][stage]
-    body.add(
-      item(
-        "p",
-        desc +
-        (if v["tone"] == 2.0 {
-          say(
-            " 预览加 sRGB 曲线，PNG 保留线性值。", " Preview uses sRGB. PNG stays linear.",
-          )
-        } else {
-          ""
-        }),
-      ),
-    )
     if !bayer && !mono && text_of(info, "bayer") != "NoCFA" && stage > 0 {
       body.add(
         item(
@@ -519,46 +435,7 @@ fn Inspection::tools(self : Inspection) -> Unit {
         ),
       )
     }
-    slider("exposure", say("曝光", "Exposure"), "-5", "5", "0.05", true)
-    slider("brightness", say("亮度", "Brightness"), "-1", "1", "0.01", true)
     if !mono {
-      slider(
-        "saturation",
-        say("饱和度", "Saturation"),
-        "0",
-        "2",
-        "0.01",
-        stage != 0,
-      )
-      heading("白平衡", "White balance")
-      let white = stage >= 2 && !icc
-      let picker = item(
-        "button",
-        say("在照片上取灰", "Pick gray from photo"),
-      )
-      picker.attr("id", "raw-picker")
-      picker.attr("aria-pressed", "false")
-      picker.on("click", _ => self.pick(by_id("raw-pickGuide").flag("hidden")))
-      body.add(picker)
-      slider(
-        "temperature",
-        say("色温", "Temperature"),
-        "1667",
-        "15000",
-        "1",
-        white,
-      )
-      slider("tint", say("色调", "Tint"), "-150", "150", "1", white)
-      let shot = item(
-        "button",
-        say("使用拍摄时白平衡", "Use as-shot white balance"),
-      )
-      shot.set_flag("disabled", !white)
-      shot.on("click", _ => {
-        v["tint"] = 0.0
-        self.set("temperature", 0.0)
-      })
-      body.add(shot)
       menu(
         "single",
         say("光源", "Illuminant"),
@@ -566,7 +443,7 @@ fn Inspection::tools(self : Inspection) -> Unit {
           (0, say("自动插值", "Interpolate")),
           (1, say("单光源", "Single")),
         ],
-        white,
+        stage >= 2 && !icc,
       )
     }
     let calibration = item("p", "")
@@ -741,7 +618,7 @@ fn Inspection::tools(self : Inspection) -> Unit {
       )
     }
     if field_of(info, "lens_optional") is True {
-      check("lens", say("可选校正指令", "Optional corrections"), true)
+      check("lens", say("镜头校正", "Lens corrections"), true)
     }
     let applied = corrections(info, v["lens"] == 1.0, stage == 0)
     if !applied.is_empty() {

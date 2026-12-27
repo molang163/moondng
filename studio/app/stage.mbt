@@ -22,6 +22,7 @@ priv struct Stage {
   mut session : Int32
   /// The hands hold the overview of the current photograph.
   mut ready : Bool
+  mut decode_ms : Double
   mut sampled : Bool
   /// Hands that can demosaic and render a strip in the same worker.
   mut replicas : Int32
@@ -58,6 +59,7 @@ let view : Stage = {
   detail: by_id("detail"),
   session: 0,
   ready: false,
+  decode_ms: 0.0,
   sampled: false,
   replicas: 1,
   idle: None,
@@ -806,6 +808,7 @@ fn Stage::open(
   by_id("original").show(false)
   self.box.style("cursor", "")
   app.current = Some(frame)
+  first_click.val = None
   app.tool = Look
   app.mask = -1
   app.comparing = false
@@ -861,6 +864,7 @@ fn Stage::open(
     }
   }
 
+  let started = now()
   gather(
     pool.hands.length(),
     (i, receive) => {
@@ -913,7 +917,10 @@ fn Stage::open(
               0
             },
             session,
-            () => self.fetch_overview(info, session, fail),
+            () => {
+              self.decode_ms = now() - started
+              self.fetch_overview(info, session, fail)
+            },
             fail,
           )
         }

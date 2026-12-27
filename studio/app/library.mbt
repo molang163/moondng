@@ -137,6 +137,7 @@ fn close_photos() -> Unit {
   app.current = None
   app.copied = None
   app.grabbed = None
+  first_click.val = None
   app.trying = None
   app.picking = false
   app.comparing = false

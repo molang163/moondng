@@ -135,19 +135,16 @@ const actions = {
     if (file) await load(file);
     return {info: takeText(need(api.inspect_open(index)))};
   },
-  inspectRender({request, draft}) {
+  inspectRender({request}) {
     const start = performance.now();
-    const info = JSON.parse(takeText(need(api.inspect_render(putText(request), draft))));
+    const info = JSON.parse(takeText(need(api.inspect_render(putText(request)))));
     if (info.error) throw new Error(info.error);
-    const buffer = take(need(api.inspect_pixels(draft)));
+    const buffer = take(need(api.inspect_pixels()));
     const alpha = info.hasAlpha ? take(need(api.inspect_alpha())) : null;
-    return {...info, buffer, alpha, draft, time: performance.now() - start};
+    return {...info, buffer, alpha, time: performance.now() - start};
   },
   inspectProbe({x, y, stage, lens, sample}) {
     return {info: takeText(need(api.inspect_probe(x, y, stage, lens, sample)))};
-  },
-  inspectWhite({x, y, single}) {
-    return {info: takeText(need(api.inspect_white(x, y, single)))};
   },
   inspectSave({raw}) {
     return {buffer: take(need(api.inspect_save(raw)))};

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Display-only code. The worker owns the sensor data and all exportable pixels.
-function inspectionCanvas(probe, sampleWhite) {
+function inspectionCanvas(probe) {
   const el = id => document.getElementById("raw-" + id);
   const say = (zh, en) => document.documentElement.lang === "en" ? en : zh;
   const timeText = ms => ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " s";
@@ -74,12 +74,12 @@ function inspectionCanvas(probe, sampleWhite) {
   }
 
   const viewport = el("viewport"), surface = el("surface"), photo = el("photo");
-  const reference = el("reference"), draft = el("draft"), divider = el("divider");
+  const reference = el("reference"), divider = el("divider");
   const handle = el("handle");
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   let fit = true, scale = 1, x = 0, y = 0, split = 0.5, caption, pinned;
   const pointers = new Map();
-  let pinch, grayTap, currentGeometry, frozenGeometry;
+  let pinch, currentGeometry, frozenGeometry;
   const fitScale = () => Math.min(1, viewport.clientWidth / photo.width, viewport.clientHeight / photo.height);
   const canPan = () => photo.width * scale > viewport.clientWidth || photo.height * scale > viewport.clientHeight;
 
@@ -158,14 +158,14 @@ function inspectionCanvas(probe, sampleWhite) {
     } else {
       frozenGeometry = pinned = null;
       reference.width = reference.height = 0;
-      if (!el("pickGuide").hidden) {
-        el("pickGuide").textContent = say("点选一块光照均匀的中灰区域", "Tap a neutral gray area");
-      }
     }
     reference.hidden = divider.hidden = el("histogramSide").hidden = !on;
 
     el("compare").setAttribute("aria-pressed", String(on));
-    el("compare").textContent = on ? say("退出对比", "End split") : say("对比", "Compare");
+    const action = on ? say("退出分屏", "End split") : say("分屏对比", "Split view");
+    el("compare-label").textContent = action;
+    el("compare").title = action;
+    el("compare").setAttribute("aria-label", action);
     divide(0.5);
   }
 
@@ -173,11 +173,11 @@ function inspectionCanvas(probe, sampleWhite) {
     compare(false);
     warnings(false);
     pointers.clear();
-    pinch = grayTap = null;
+    pinch = null;
     surface.classList.remove("dragging");
     fit = true;
-    surface.hidden = draft.hidden = el("frameLabel").hidden = true;
-    photo.width = photo.height = draft.width = draft.height = 0;
+    surface.hidden = true;
+    photo.width = photo.height = 0;
     el("size").textContent = "";
     el("scale").textContent = el("duration").textContent = "—";
     el("point").textContent = say("指向照片查看原值", "Point at a pixel");
@@ -192,34 +192,25 @@ function inspectionCanvas(probe, sampleWhite) {
 
   function show(data, settings) {
     const options = JSON.parse(settings);
-    const quick = data.draft;
     data.pixels = new Uint8Array(data.buffer);
     if (data.alpha) data.alpha = new Uint8Array(data.alpha);
-    if (quick) {
-      paint(draft, data);
-      el("frameLabel").textContent = say("快速预览 · ", "Draft · ") + timeText(data.time);
-    } else {
-      if (photo.width !== data.width || photo.height !== data.height) {
-        fit = true;
-        compare(false);
-      }
-      paint(photo, data);
-      currentGeometry = {stage: options.stage, lens: options.lens, sample: options.sample};
-      el("size").textContent = data.width + " × " + data.height;
-      el("duration").textContent = say("显影 ", "Rendered in ") + timeText(data.time);
-      caption = options.caption;
-      if (pinned) {
-        const diff = caption.findIndex((v, i) => v !== pinned[i]);
-        label("aLabel", "A", pinned.filter(Boolean).join(" · "), pinned[diff] || say("参照", "Reference"));
-        label("bLabel", "B", caption.filter(Boolean).join(" · "), caption[diff] || say("当前", "Current"));
-      }
-      el("lights").disabled = el("shadows").disabled = false;
-      el("zoom").disabled = false;
-      surface.hidden = false;
+    if (photo.width !== data.width || photo.height !== data.height) {
+      fit = true;
+      compare(false);
     }
-    draft.hidden = !quick;
-    el("frameLabel").hidden = !quick || !divider.hidden;
-    if (quick && !divider.hidden) label("bLabel", "B", el("frameLabel").textContent, say("预览", "Draft"));
+    paint(photo, data);
+    currentGeometry = {stage: options.stage, lens: options.lens, sample: options.sample};
+    el("size").textContent = data.width + " × " + data.height;
+    el("duration").textContent = say("显影 ", "Rendered in ") + timeText(data.time);
+    caption = options.caption;
+    if (pinned) {
+      const diff = caption.findIndex((v, i) => v !== pinned[i]);
+      label("aLabel", "A", pinned.filter(Boolean).join(" · "), pinned[diff] || say("参照", "Reference"));
+      label("bLabel", "B", caption.filter(Boolean).join(" · "), caption[diff] || say("当前", "Current"));
+    }
+    el("lights").disabled = el("shadows").disabled = false;
+    el("zoom").disabled = false;
+    surface.hidden = false;
     place();
   }
 
@@ -237,7 +228,7 @@ function inspectionCanvas(probe, sampleWhite) {
     const rect = viewport.getBoundingClientRect();
     zoom(!fit && scale === 1 ? 0 : 1, e.clientX - rect.left, e.clientY - rect.top);
   };
-  function pick(e, sample = false) {
+  function pick(e) {
     const r = photo.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const px = Math.floor((e.clientX - r.left) * photo.width / r.width);
@@ -246,15 +237,10 @@ function inspectionCanvas(probe, sampleWhite) {
     if (frozenGeometry) {
       const d = divider.getBoundingClientRect();
       if (e.clientX < d.left + split * d.width) {
-        if (sample) {
-          el("pickGuide").textContent = say("请在右侧调整图上取灰", "Pick gray on the right");
-          return;
-        }
         return probe(px, py, frozenGeometry);
       }
     }
-    if (sample) sampleWhite(px, py);
-    else probe(px, py, currentGeometry);
+    probe(px, py, currentGeometry);
   }
   function fingers() {
     const [a, b] = pointers.values(), box = viewport.getBoundingClientRect();
@@ -263,17 +249,13 @@ function inspectionCanvas(probe, sampleWhite) {
   }
   surface.onpointerdown = e => {
     if (e.button !== 0 || pointers.size >= 2) return;
-    const picking = !el("pickGuide").hidden;
-    if (picking && e.pointerType !== "touch") return pick(e, true);
     pointers.set(e.pointerId, e);
     surface.setPointerCapture(e.pointerId);
-    // Wait for touch-up to distinguish a gray sample from the start of a pinch.
-    grayTap = picking && pointers.size === 1 ? e : null;
     if (pointers.size === 2) {
       const {cx, cy, span} = fingers();
       pinch = {px: (cx - x) / scale, py: (cy - y) / scale, ratio: scale / span};
-    } else if (!picking) pick(e);
-    surface.classList.toggle("dragging", canPan() && !picking);
+    } else pick(e);
+    surface.classList.toggle("dragging", canPan());
   };
   surface.onpointermove = e => {
     const last = pointers.get(e.pointerId);
@@ -289,10 +271,7 @@ function inspectionCanvas(probe, sampleWhite) {
       x = cx - pinch.px * scale;
       y = cy - pinch.py * scale;
     } else {
-      if (grayTap && Math.hypot(e.clientX - grayTap.clientX, e.clientY - grayTap.clientY) > 6) {
-        grayTap = null;
-      }
-      if (grayTap || !canPan()) return;
+      if (!canPan()) return;
       x += e.clientX - last.clientX;
       y += e.clientY - last.clientY;
     }
@@ -301,8 +280,7 @@ function inspectionCanvas(probe, sampleWhite) {
   surface.onpointerup = surface.onpointercancel = surface.onlostpointercapture = e => {
     if (e.type === "lostpointercapture" && e.target !== surface) return;
     if (!pointers.delete(e.pointerId)) return;
-    if (grayTap && e.type === "pointerup" && !el("pickGuide").hidden) pick(e, true);
-    pinch = grayTap = null;
+    pinch = null;
     if (!pointers.size) surface.classList.remove("dragging");
   };
   handle.onpointerdown = e => handle.setPointerCapture(e.pointerId);

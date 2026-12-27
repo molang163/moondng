@@ -86,7 +86,14 @@ def desktop(page):
     page.locator("#crop").get_by_role("button", name="Done", exact=True).click()
     before = jpeg(page)
     expose(page, "#adjust", 0.8)
+    exposed = jpeg(page)
+    brightness = page.locator("#adjust").get_by_role("slider", name="Brightness", exact=True)
+    brightness.press("Shift+ArrowRight")
+    brightness.press("Shift+ArrowRight")
+    expect(brightness).to_have_attribute("aria-valuenow", "20")
     brighter = jpeg(page)
+    if (brighter - exposed).mean() < 1:
+        raise ValueError("brightness had no effect on the JPEG")
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).click()
     page.locator(".add").get_by_role("button", name="Radial", exact=True).click()
     area = page.locator("#base").bounding_box()
@@ -94,7 +101,7 @@ def desktop(page):
     drag(page, middle, (middle[0] + area["width"] * .25, middle[1] + area["height"] * .25))
     expose(page, "#masks", -1.7)
     masked = jpeg(page)
-    gain = (brighter - before).mean()
+    gain = (exposed - before).mean()
     center = (brighter - masked)[510:570, 510:570].mean()
     edge = np.abs(brighter[:100] - masked[:100]).max()
     if gain < 4 or center < 10 or edge > 1:
@@ -108,6 +115,7 @@ def desktop(page):
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
+    expect(brightness).to_have_attribute("aria-valuenow", "20")
     if not np.array_equal(jpeg(page), masked):
         raise ValueError("edits changed when reopening the file")
     page.locator("#shortcuts").click()
@@ -217,6 +225,22 @@ def phone_export(page):
     notice.get_by_role("button", name="Share").tap()
     if page.evaluate("window.shared") != {"active": True, "name": name, "size": size, "type": "image/jpeg"}:
         raise ValueError("Share did not pass the exported file on a user tap")
+    page.locator("#tabs button").last.tap()
+    page.locator("#inspect").tap()
+    expect(page.locator("#raw-title")).to_have_text("Development steps")
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+    descriptions = set()
+    for i in range(4):
+        button = page.locator(f"#raw-stage-{i}")
+        expect(button).to_be_in_viewport(ratio=1)
+        button.tap()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+        descriptions.add(page.locator("#raw-step").inner_text())
+    if "" in descriptions or len(descriptions) != 4:
+        raise ValueError("each development stage should have its own explanation")
+    page.locator("#raw-close").tap()
+    expect(page.locator("#details")).to_be_visible()
     page.context.close()
 
 

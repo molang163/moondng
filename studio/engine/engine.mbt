@@ -443,7 +443,9 @@ pub fn neutral(x : Double, y : Double) -> Int32 {
   let color = scene.average(x, y, 2)
   let neutral = Array::makei(3, i => color[i] / shot.gains[i])
   let top = neutral[0].max(neutral[1]).max(neutral[2])
-  if !neutral.all(v => v > 0.0) {
+  // As in EditPreview::sample_white, a black or clipped channel cannot give a
+  // reliable illuminant. Do not silently clamp it to a different white.
+  if !neutral.all(v => v > 0.002 && v < 0.98) {
     return 0
   }
   let found = @dng.color_transform({
@@ -452,6 +454,11 @@ pub fn neutral(x : Double, y : Double) -> Int32 {
     white_xy: [],
   }) catch {
     _ => return 0
+  }
+  if found.temperature < 2000.0 ||
+    found.temperature >= 14999.9999 ||
+    found.tint.abs() > 150.0 {
+    return 0
   }
   write_json({
     "temperature": Json::number(found.temperature),

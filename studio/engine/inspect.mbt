@@ -15,44 +15,34 @@ pub fn inspect_open(index : Int32) -> Int32 {
 
 ///|
 #export_name("inspect_render")
-pub fn inspect_render(size : Int32, draft : Bool) -> Int32 {
+pub fn inspect_render(size : Int32) -> Int32 {
   let settings = read_json(size)
-  fn n(key : String) -> Double {
-    number(settings, key)
-  }
-
   fn i(key : String) -> Int32 {
-    n(key).to_int()
+    number(settings, key).to_int()
   }
 
-  let result = if draft {
-    @inspect.draft(
-      n("exposure"),
-      i("tone"),
-      n("temperature"),
-      n("tint"),
-      i("single"),
-      n("brightness"),
-      n("saturation"),
-      i("hueSat"),
-      i("profileGain"),
-      i("look"),
-    )
+  // Calibration weights are recorded on the preview. We only need the
+  // transform, so keep one pixel for color stages with a DNG profile.
+  let edge = if i("stage") >= 2 && i("mask") < 0 && i("icc") == 0 {
+    1
   } else {
+    0
+  }
+  write_bytes(
     @inspect.render(
       i("stage"),
-      n("exposure"),
+      0.0, // exposure
       i("orientation"),
       i("tone"),
       i("algorithm"),
-      n("temperature"),
-      n("tint"),
+      0.0, // as-shot temperature
+      0.0, // tint
       i("single"),
       i("lens"),
-      n("brightness"),
-      n("saturation"),
+      0.0, // brightness
+      1.0, // saturation
       i("bits"),
-      i("previewEdge"),
+      edge,
       i("hueSat"),
       i("highlights"),
       i("profileGain"),
@@ -64,15 +54,14 @@ pub fn inspect_render(size : Int32, draft : Bool) -> Int32 {
       i("align"),
       i("mask"),
       i("background"),
-    )
-  }
-  write_bytes(result)
+    ),
+  )
 }
 
 ///|
 #export_name("inspect_pixels")
-pub fn inspect_pixels(draft : Bool) -> Int32 {
-  write_bytes(if draft { @inspect.draft_pixels() } else { @inspect.pixels() })
+pub fn inspect_pixels() -> Int32 {
+  write_bytes(@inspect.pixels())
 }
 
 ///|
@@ -97,12 +86,6 @@ pub fn inspect_probe(
   sample : Int32,
 ) -> Int32 {
   write_bytes(@inspect.probe(x, y, stage, lens, sample))
-}
-
-///|
-#export_name("inspect_white")
-pub fn inspect_white(x : Int32, y : Int32, single : Bool) -> Int32 {
-  write_bytes(@inspect.sample_white(x, y, if single { 1 } else { 0 }))
 }
 
 ///|
