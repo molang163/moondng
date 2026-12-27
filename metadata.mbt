@@ -711,10 +711,7 @@ fn parse_ifds(
     sample_format,
   )
   let directory = if root.entries.contains(274) { root } else { raw }
-  let orientation = directory.display_orientation(1)
-  guard orientation >= 1 && orientation <= 8 else {
-    raise Invalid("invalid Orientation")
-  }
+  let orientation = directory.display_orientation(versions.issues)
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {

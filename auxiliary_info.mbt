@@ -345,24 +345,19 @@ fn auxiliary_info(
     )
     // A secondary IFD can override the main orientation. Leave invalid
     // overrides unselectable, without affecting the main image.
-    let rotation = annotation(issues, "Orientation", 0, () => {
-      let value = dir.scalar(274, default=orientation)
-      guard value >= 1 && value <= 9 else {
-        raise Invalid("invalid Orientation in \{label}")
-      }
-      if value == 9 {
-        // IFD 0 is already checked as the source of the main orientation.
-        if versions is Some(check) && dir.position != check.root_position {
-          issues.push({
-            field: "Orientation",
-            message: "unknown value 9 in \{label}, assuming 1",
-          })
-        }
-        1
-      } else {
-        value
-      }
-    })
+    let rotation = if versions is Some(check) &&
+      dir.position == check.root_position {
+      // IFD 0 already supplied the main orientation and its diagnostics.
+      orientation
+    } else {
+      annotation(issues, "Orientation", 0, () => {
+        dir.display_orientation(
+          issues,
+          fallback=orientation,
+          location=" in \{label}",
+        )
+      })
+    }
     let image = AuxiliaryInfo::{
       index: items.length(),
       role,
