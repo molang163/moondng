@@ -19,6 +19,7 @@ import mmap
 import os
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,60 @@ def example_settings(args, source, output, folder):
     return {"adobe_properties": len(required), "recipe_fields": len(expected)}
 
 
+def directory(data, pos, fmt, base=0):
+    """Read an IFD without decoding text or discarding unknown tag types."""
+    count, = struct.unpack_from(fmt.tagnoformat, data, pos)
+    if count > 65535:
+        raise ValueError("invalid linked directory size")
+    start = pos + fmt.tagnosize
+    entries = {}
+    end = start + count * fmt.tagsize + fmt.offsetsize
+    for i in range(count):
+        at = start + i * fmt.tagsize
+        tag, dtype, n, inline = struct.unpack_from(fmt.tagheaderformat, data, at)
+        length = n * struct.calcsize(fmt.byteorder + tifffile.TIFF.DATA_FORMATS[dtype])
+        if length <= fmt.offsetsize:
+            value = inline[:length]
+        else:
+            offset = base + struct.unpack(fmt.offsetformat, inline)[0]
+            end = max(end, offset + length)
+            value = data[offset:offset+length]
+        if tag in entries or len(value) != length:
+            raise ValueError(f"invalid linked tag {tag}")
+        entries[tag] = (dtype, n, value)
+    if end > len(data):
+        raise ValueError("linked directory outside file")
+    return entries, end
+
+
+def linked_metadata(page, data, fmt):
+    """Compare the targets of offsets that legitimately move during conversion."""
+    tags = page.tags
+    result = {}
+    exif = tags.valueof(34665, {})
+    interop = exif.get("InteroperabilityTag", exif.get("InteroperabilityIFD"))
+    if interop:
+        result["Exif interoperability"] = directory(data, interop, fmt)[0]
+
+    def offsets(code):
+        value = tags.valueof(code, ())
+        return (value,) if isinstance(value, int) else value
+
+    for i, base in enumerate(offsets(50933)):
+        # Each CR profile is a separate classic TIFF with relative offsets.
+        order = {b"II": tifffile.TIFF.CLASSIC_LE, b"MM": tifffile.TIFF.CLASSIC_BE}[data[base:base+2]]
+        magic, pos = struct.unpack_from(order.byteorder + "HI", data, base+2)
+        if magic != 0x4352 or pos < 8:
+            raise ValueError("invalid additional camera profile")
+        _, end = directory(data, base+pos, order, base)
+        result[f"camera profile {i}"] = data[base:end]
+    for i, (offset, n) in enumerate(zip(offsets(52541), offsets(52542), strict=True)):
+        if offset + n > len(data):
+            raise ValueError("big table outside file")
+        result[f"big table {i}"] = data[offset:offset+n]
+    return result
+
+
 def metadata(source, output, before, after, edits=False):
     # Compare the bytes of non-storage TIFF fields, even for types that
     # tifffile would otherwise render as strings or Python numbers.
@@ -134,6 +189,11 @@ def metadata(source, output, before, after, edits=False):
         images = lambda t: [*t.pages, *(t.pages[0].pages or [])]
         for i, (p, q) in enumerate(zip(images(a), images(b), strict=True)):
             skip = set(pointers)
+            left, right = linked_metadata(p, x, a.tiff), linked_metadata(q, y, b.tiff)
+            for key in left.keys() | right.keys():
+                if left.get(key) != right.get(key):
+                    raise ValueError(f"page {i} changed {key}")
+            count += len(left)
 
             def allow_default(code, dtype, value):
                 if code not in p.tags and code in q.tags:
@@ -288,7 +348,7 @@ def verify(args, source, folder, row):
     def attempt(key, fn, *a, **kwargs):
         try:
             return fn(*a, **kwargs)
-        except (OSError, ValueError, KeyError, BufferError, ET.ParseError, subprocess.TimeoutExpired) as exc:
+        except (OSError, ValueError, KeyError, BufferError, struct.error, ET.ParseError, subprocess.TimeoutExpired) as exc:
             errors[key] = str(exc)
 
     row["source"] = attempt("source_info", describe, args.cli, source)
