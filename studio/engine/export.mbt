@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-priv enum Output {
-  JPEG(@edit.JpegWriter)
-  PNG(@png.Writer, Int32)
-  PPM(Int32)
-}
-
-///|
 /// A valid PNG part may be empty while zlib buffers its input. Report
 /// length + 1 to keep zero reserved for failure at the worker boundary.
 fn output_part(part : Bytes) -> Int32 {
@@ -33,39 +26,17 @@ pub fn output_start(size : Int32) -> Int32 {
   // full-resolution strips. A bad white point must fail the whole export.
   state.export_plan = None
   let source = photo(edits) catch { e => return -failure(Show::to_string(e)) }
-  guard source is Some(_) else { return 0 }
-  let width = number(request, "width").to_int()
-  let height = number(request, "height").to_int()
-  let bits = number(request, "bits").to_int()
-  let (writer, header) : (Output, Bytes) = match field(request, "format") {
-    String("png") => (PNG(@png.Writer::new(width, height, bits), bits), b"")
-    String("ppm") => {
-      let max = if bits == 16 { 65535 } else { 255 }
-      (PPM(bits), @utf8.encode("P6\n\{width} \{height}\n\{max}\n"))
-    }
-    _ => {
-      let quality = number(request, "quality").to_int()
-      let jpeg = @edit.JpegWriter::new(
-        width,
-        height,
-        quality~,
-        subsampled=quality < 90,
-        strip=number(request, "strip").to_int(),
-      )
-      let exif = match state.raw {
-        Some(raw) => {
-          let c = raw.meta.capture
-          let sensitivity = match (c.iso_tag, c.iso) {
-            (Some(tag), Some(value)) => Some((tag, value))
-            _ => None
-          }
-          caption(raw.meta).exif(width, height, sensitivity?)
-        }
-        None => b""
-      }
-      (JPEG(jpeg), jpeg.header(exif~))
-    }
-  }
+  guard source is Some(_) && state.raw is Some(raw) else { return 0 }
+  guard field(request, "format") is String(format) else { return 0 }
+  let (writer, header) = @output.Writer::new(
+    raw.meta,
+    format,
+    number(request, "width").to_int(),
+    number(request, "height").to_int(),
+    bits=number(request, "bits").to_int(),
+    quality=number(request, "quality").to_int(),
+    strip=number(request, "strip").to_int(),
+  )
   state.export_plan = Some((writer, edits))
   output_part(header)
 }
@@ -82,36 +53,16 @@ pub fn output_strip(size : Int32, index : Int32) -> Int32 {
     let y = number(request, "raw_y").to_int()
     let height = number(request, "raw_height").to_int()
     let step = number(request, "raw_step").to_int()
-    let algorithm : @dng.Demosaicer = if step == 1 && raw.meta.bayer.is_bayer() {
-      AHD
-    } else {
-      Bilinear
-    }
-    let tile = raw.scene(
-      x~,
-      y~,
-      width~,
-      height~,
-      step~,
-      algorithm~,
-      reuse=state.scratch,
+    let (scene, scratch) = @output.detail(
+      raw,
+      (x, y, width, height),
+      step,
+      state.scratch,
     ) catch {
       e => return -failure(Show::to_string(e))
     }
-    if step == 1 {
-      state.scratch = tile.data
-    }
-    state.scenes[1] = Some(
-      @edit.Scene::new(
-        tile.width,
-        tile.height,
-        tile.data,
-        x=x.to_double(),
-        y=y.to_double(),
-        step=step.to_double(),
-        pyramid=false,
-      ),
-    )
+    state.scratch = scratch
+    state.scenes[1] = Some(scene)
     state.renderers[1] = None
   }
   let result = render(request, edits, once=true) catch {
@@ -121,13 +72,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int32 {
   // A finished export strip is never rendered again.
   state.renderers[1] = None
   state.scenes[1] = None
-  output_part(
-    match writer {
-      JPEG(jpeg) => jpeg.encode(raster, index)
-      PNG(png, bits) => png.push(raster.bytes(bits~))
-      PPM(bits) => raster.bytes(bits~)
-    },
-  )
+  output_part(writer.push(raster, index))
 }
 
 ///|

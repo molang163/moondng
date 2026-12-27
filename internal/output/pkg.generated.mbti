@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/output"
+
+import {
+  "molang163/moondng",
+  "molang163/moondng/edit",
+}
+
+// Values
+pub fn detail(@moondng.RawImage, (Int32, Int32, Int32, Int32), Int32, FixedArray[Float]) -> (@edit.Scene, FixedArray[Float]) raise @moondng.DngError
+
+pub fn photo(@moondng.RawImage, @edit.Edits, noise? : @edit.NoiseSample) -> @edit.Photo raise @moondng.DngError
+
+// Errors
+
+// Types and methods
+type Writer
+pub fn Writer::new(@moondng.Metadata, String, Int32, Int32, bits~ : Int32, quality~ : Int32, strip~ : Int32) -> (Self, Bytes)
+pub fn Writer::push(Self, @edit.Raster, Int32) -> Bytes
+
+// Type aliases
+
+// Traits
