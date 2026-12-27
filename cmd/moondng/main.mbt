@@ -3,11 +3,13 @@
 
 ///|
 let help =
-  #|moondng — read CFA and LinearRaw DNG files
+  #|moondng — read and write CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|deflate|none]
+  #|    Reopen and verify every sample and the new digest before keeping the file.
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
@@ -512,6 +514,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       save(output, data)
     }
     ["burst", output, .. args] => burst(output, args)
+    ["convert", path, output, .. opts] => convert(path, output, opts)
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
