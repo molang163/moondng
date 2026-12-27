@@ -19,6 +19,25 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    def test_first_edit_and_conflicting_recipes(self):
+        rdf = b'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"'
+        desc = b'<r:Description xmlns:m="https://github.com/molang163/moondng/ns/1.0/" m:Edits="e30="/>'
+        with tempfile.TemporaryDirectory() as work:
+            d = Path(work)
+            empty, repeated = d / "empty.dng", d / "repeated.dng"
+            empty.write_bytes(fixture(digests=[(700, rdf + b"/>")]))
+            repeated.write_bytes(fixture(digests=[(700, rdf + b">" + desc * 2 + b"</r:RDF>")]))
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = d / (name + ".dng")
+                    subprocess.run([*cmd, "convert", empty, out, "--edits", EDITS],
+                                   check=True, capture_output=True)
+                    self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+                    self.assertEqual(out.read_bytes(), (d / "native.dng").read_bytes())
+                    bad = subprocess.run([*cmd, "edits", repeated], capture_output=True)
+                    self.assertNotEqual(bad.returncode, 0)
+                    self.assertIn(b"duplicate moondng XMP recipe", bad.stderr)
+
     def test_large_private_data(self):
         # Span two complete readback blocks and a short final block.
         private = b"Camera\0" + bytes(range(251)) * 8500 + b"end"

@@ -88,6 +88,44 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
 }
 
 ///|
+test "write the first description into an empty RDF packet and update it in place" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  for
+    body in [
+      "<r:RDF xmlns:r=\"\{rdf_ns}\"/>",
+      "<RDF xmlns=\"\{rdf_ns}\"> \n</RDF>",
+    ] {
+    let old = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\{body}</x:xmpmeta>"
+    let (next, _) = xmp_settings(@utf8.encode(old), Some(edits))
+    assert_true(next.contains("crs:Exposure2012=\"0.75\""))
+    let (again, _) = xmp_settings(@utf8.encode(next), Some(edits))
+    assert_eq(again, next)
+    ignore(xmp_settings(@utf8.encode(next), None, expected=edits))
+  }
+}
+
+///|
+test "reject ambiguous recipes, repeated sliders and stale automatic settings on readback" {
+  let edits = @edit.Edits::new()
+  let (packet, _) = xmp_settings(b"", Some(edits))
+  for
+    field in [
+      "crs:AutoTone=\"True\"", "crs:Temperature=\"4100\"", "crs:Tint=\"9\"", "crs:Exposure2012=\"-2\"",
+      "moondng:Edits=\"e30=\"",
+    ] {
+    let extra = "<rdf:Description xmlns:crs=\"\{camera_ns}\" xmlns:moondng=\"\{recipe_ns}\" \{field}/>"
+    let bad = packet.replace(old="</rdf:RDF>", new="\{extra}</rdf:RDF>")
+    let input = @utf8.encode(bad)
+    let result = Ok(xmp_settings(input, None, expected=edits)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@dng.Invalid(_)))
+    let (fixed, _) = xmp_settings(input, Some(edits))
+    ignore(xmp_settings(@utf8.encode(fixed), None, expected=edits))
+  }
+}
+
+///|
 test "readback rejects a missing or changed Camera Raw value with an intact recipe" {
   let edits = parse_edits(b"{\"exposure\":0.75}")
   let source = encode(

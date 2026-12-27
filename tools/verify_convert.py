@@ -104,12 +104,15 @@ def example_settings(args, source, output, folder):
     if "AutoTone" in settings:
         raise ValueError("unexpected Camera Raw AutoTone override")
 
-    def unedited(packet):
+    def unedited(packet, original=False):
         root = ET.fromstring(packet)
         # Ignore only global settings we write. Nested Looks, camera profiles,
         # snapshots, other namespaces and free-form text are part of the test.
         omit = {CRS + k for k in required} | {CRS + "AutoTone", RECIPE}
         for desc in root.iter(RDF + "RDF"):
+            # An originally empty RDF container gets one new description.
+            if original and not len(desc) and not (desc.text or "").strip():
+                ET.SubElement(desc, RDF + "Description", {RDF + "about": ""})
             for obj in desc.findall(RDF + "Description"):
                 for key in omit:
                     obj.attrib.pop(key, None)
@@ -121,7 +124,7 @@ def example_settings(args, source, output, folder):
     with tifffile.TiffFile(source) as tif:
         if 700 in tif.pages[0].tags:
             old = tif.pages[0].tags[700].value
-            if unedited(old) != unedited(path.read_bytes()):
+            if unedited(old, original=True) != unedited(path.read_bytes()):
                 raise ValueError("unrelated XMP properties changed")
     return {"adobe_properties": len(required), "recipe_fields": len(expected)}
 

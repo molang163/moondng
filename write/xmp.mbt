@@ -190,13 +190,21 @@ fn xmp_settings(
   let mut cursor = 0
   let mut inserted = false
   let mut found = None
-  let settings = match edits {
-    Some(e) => camera_raw(e)
-    None => Map([])
+  let settings = match (edits, expected) {
+    (Some(e), _) | (_, Some(e)) => camera_raw(e)
+    _ => Map([])
   }
-  let required = match expected {
-    Some(e) => camera_raw(e)
-    None => Map([])
+  let required = if expected is Some(_) { settings.copy() } else { Map([]) }
+  let recipe = match edits {
+    Some(e) => @base64.encode(@utf8.encode(e.to_json().stringify()))
+    None => ""
+  }
+  fn managed(uri : String, key : String) -> Bool {
+    (uri == recipe_ns && key == "Edits") ||
+    (
+      uri == camera_ns &&
+      (settings.contains(key) || key is ("Temperature" | "Tint" | "AutoTone"))
+    )
   }
   // The private recipe and the Camera Raw fields can be changed separately.
   // Check the public values at their actual RDF paths during readback.
@@ -206,21 +214,17 @@ fn xmp_settings(
     value : StringView,
   ) -> Unit raise @dng.DngError {
     if uri == recipe_ns && key == "Edits" {
+      if found is Some(_) && edits is None {
+        raise @dng.Invalid("duplicate moondng XMP recipe")
+      }
       found = Some(value.to_owned())
     }
-    if uri == camera_ns && required.get(key) is Some(want) {
-      guard value == want[:] else {
+    if expected is Some(_) && uri == camera_ns && managed(uri, key) {
+      guard required.get(key) is Some(want) && value == want[:] else {
         raise @dng.Invalid("mismatched Camera Raw setting: \{key}")
       }
       required.remove(key)
     }
-  }
-  fn managed(uri : String, key : String) -> Bool {
-    (uri == recipe_ns && key == "Edits") ||
-    (
-      uri == camera_ns &&
-      (settings.contains(key) || key is ("Temperature" | "Tint" | "AutoTone"))
-    )
   }
   fn replace(start : Int32, end : Int32, value : String) -> Unit {
     out.write_stringview(text[cursor:start])
@@ -228,6 +232,21 @@ fn xmp_settings(
     cursor = end
   }
   fn finish(el : XmlElement, end : Int32) -> Unit raise @dng.DngError {
+    // An empty RDF container is a valid packet. Only add a description if
+    // it is genuinely empty, keeping the wrapper and its namespace bindings.
+    if el.rdf &&
+      !inserted &&
+      edits is Some(_) &&
+      text[el.content:end].trim().is_empty() {
+      let attrs = settings_attributes(Map([]), settings, recipe)
+      let desc = "<rdf:Description xmlns:rdf=\"\{rdf_ns}\" rdf:about=\"\"\{attrs}/>"
+      if end == reader.pos {
+        replace(end - 2, end, ">\{desc}</\{el.name}>")
+      } else {
+        replace(end, end, desc)
+      }
+      inserted = true
+    }
     if el.property {
       let (uri, key) = qualified(el.name, el.ns)
       read_property(uri, key, text[el.content:end].trim())
@@ -307,8 +326,7 @@ fn xmp_settings(
           replace(attr.start, attr.end, "")
         }
       }
-      if !inserted && edits is Some(e) {
-        let recipe = @base64.encode(@utf8.encode(e.to_json().stringify()))
+      if !inserted && edits is Some(_) {
         replace(tag.close, tag.close, settings_attributes(ns, settings, recipe))
         inserted = true
       }
