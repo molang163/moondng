@@ -31,27 +31,42 @@ fn replacement(
 ) -> Container {
   let fields = root.fields
   if root.id != raw.id {
-    for tag in [254, 256, 257, 258, 259, 262, 266, 273, 277, 278, 279, 284, 301, 317, 318, 319, 320, 322, 323, 324, 325, 338, 339, 347, 513, 514, 529, 530, 531, 532, 34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112] {
+    for
+      tag in [
+        254, 256, 257, 258, 259, 262, 266, 273, 277, 278, 279, 284, 301, 317, 318,
+        319, 320, 322, 323, 324, 325, 338, 339, 347, 513, 514, 529, 530, 531, 532,
+        34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112,
+      ] {
       fields.remove(tag)
     }
     for tag, value in raw.fields {
-      if tag != 274 || !fields.contains(274) { fields[tag] = value }
+      if tag != 274 || !fields.contains(274) {
+        fields[tag] = value
+      }
     }
   }
-  for tag in [330, 50712, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51041, 51111, 52545, 52548, 52550] {
+  for
+    tag in [
+      330, 50712, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51041,
+      51111, 52545, 52548, 52550,
+    ] {
     fields.remove(tag)
   }
-  let main = Directory::{ id: root.id, next: 0, fields }
+  let main = Directory::{ id: root.id, next: 0, fields, }
   let dirs = [main]
   let seen = Map([])
   seen[root.id] = true
   for i = 0; i < dirs.length(); i = i + 1 {
     let ptrs = [dirs[i].next]
     for _, entry in dirs[i].fields {
-      if entry is Directories(_, ids) { ptrs.append(ids) }
+      if entry is Directories(_, ids) {
+        ptrs.append(ids)
+      }
     }
     for ptr in ptrs {
-      if ptr == 0 || seen.contains(ptr) { continue }
+      if ptr == 0 || seen.contains(ptr) {
+        continue
+      }
       for dir in source {
         if dir.id == ptr {
           seen[ptr] = true
@@ -61,7 +76,7 @@ fn replacement(
       }
     }
   }
-  { dirs, raw: main, le, mask: None, movable_notes }
+  { dirs, raw: main, le, mask: None, movable_notes, }
 }
 
 ///|
@@ -81,7 +96,13 @@ fn from_source(
       continue
     }
     if replace {
-      return replacement(dirs[0], dir, dirs, m.little_endian, m.capture.maker_note_safe)
+      return replacement(
+        dirs[0],
+        dir,
+        dirs,
+        m.little_endian,
+        m.capture.maker_note_safe,
+      )
     }
     return {
       dirs,

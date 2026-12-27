@@ -109,7 +109,9 @@ fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
   let mut start = self.length
   for note in self.notes {
     let pos = note.start_offset()
-    if len <= pos - start { break }
+    if len <= pos - start {
+      break
+    }
     if start < pos + note.length() {
       guard pos + note.length() <= 0x7fffffff - align + 1 else {
         raise @dng.Unsupported("MakerNote exceeds metadata buffer")
@@ -125,7 +127,10 @@ fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
 }
 
 ///|
-fn Prefix::append(self : Prefix, value : BytesView) -> Int32 raise @dng.DngError {
+fn Prefix::append(
+  self : Prefix,
+  value : BytesView,
+) -> Int32 raise @dng.DngError {
   let start = self.reserve(value.length())
   self.spans.push((start, value))
   start
@@ -136,11 +141,17 @@ fn Prefix::flatten(self : Prefix) -> Bytes raise @dng.DngError {
   let out = @buffer.Buffer(capacity=self.length)
   self.spans.sort_by_key(pair => pair.0)
   for (start, span) in self.spans {
-    guard start >= out.length() else { raise @dng.Invalid("overlapping TIFF metadata") }
-    while out.length() < start { out.write_byte(0) }
+    guard start >= out.length() else {
+      raise @dng.Invalid("overlapping TIFF metadata")
+    }
+    while out.length() < start {
+      out.write_byte(0)
+    }
     out.write_bytesview(span)
   }
-  while out.length() < self.length { out.write_byte(0) }
+  while out.length() < self.length {
+    out.write_byte(0)
+  }
   out.to_bytes()
 }
 
@@ -179,7 +190,9 @@ fn Container::prefix(
     guard dir.fields.length() <= 4096 else {
       raise @dng.Unsupported("too many TIFF fields")
     }
-    addresses[dir.id] = prefix.reserve(head + dir.fields.length() * stride + word)
+    addresses[dir.id] = prefix.reserve(
+      head + dir.fields.length() * stride + word,
+    )
   }
   let header = @buffer.Buffer()
   header.write_bytesview(if le { b"II" } else { b"MM" })
@@ -252,7 +265,15 @@ fn Container::prefix(
               }
               num(buf, le, 4, pos.to_int64())
             }
-            (if original is (13 | 18) { 13 } else { 4 }, links.length(), buf.to_bytes()[:])
+            (
+              if original is (13 | 18) {
+                13
+              } else {
+                4
+              },
+              links.length(),
+              buf.to_bytes()[:],
+            )
           }
           Payloads(parts) => {
             let buf = @buffer.Buffer()

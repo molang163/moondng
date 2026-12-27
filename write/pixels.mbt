@@ -82,7 +82,9 @@ fn layout(
     Auto => if wide { 8 } else if planes <= 4 { 7 } else { 1 }
     LosslessJPEG if !wide && planes <= 4 => 7
     LosslessJPEG =>
-      raise @dng.InvalidOption("lossless JPEG needs 1–4 uint8–16 samples per pixel")
+      raise @dng.InvalidOption(
+        "lossless JPEG needs 1–4 uint8–16 samples per pixel",
+      )
     Uncompressed => 1
     Deflate if wide => 8
     Deflate =>

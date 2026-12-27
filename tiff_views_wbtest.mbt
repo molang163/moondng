@@ -9,7 +9,9 @@ test "TIFF views distinguish fields, links and borrowed physical ranges" {
     })
     let list = tiff_directories(source)
     assert_eq(list[0].offset, 8)
-    guard list[0].fields[330] is Directories(_, offsets) else { fail("SubIFDs") }
+    guard list[0].fields[330] is Directories(_, offsets) else {
+      fail("SubIFDs")
+    }
     assert_eq(offsets, [0, 192])
     guard list[0].fields[50740] is Field(7, 5, bytes) else {
       fail("DNGPrivateData")
