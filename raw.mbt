@@ -323,13 +323,13 @@ fn field_order(length : Int32, factor : Int32) -> FixedArray[Int32] {
 // A non-finite code is invalid only inside the raster. TIFF 6.0 p. 66
 // permits arbitrary padding. Invert the sub-tile order of place_block
 // only on this exceptional path, including truncated groups on both axes.
+#inline
 fn RawImage::block_float(
   self : RawImage,
   index : Int32,
   pos : Int32,
-  code : Int32,
+  v : Float,
 ) -> Float raise DngError {
-  let v = expand_float(code, self.meta.bits)
   if v.is_finite() {
     return v
   }
@@ -382,7 +382,11 @@ fn RawImage::read_rows(
         let step = bits / 8
         for x in 0..<samples {
           let code = file.float_code(pos + x * step, bits)
-          a[dest + x] = self.block_float(index, dest + x, code)
+          a[dest + x] = self.block_float(
+            index,
+            dest + x,
+            expand_float(code, bits),
+          )
         }
       }
     }
