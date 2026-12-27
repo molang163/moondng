@@ -74,6 +74,20 @@ test "only identical radial curves share a filter, preserving the declared plane
 }
 
 ///|
+#cfg(target="wasm-gc")
+fn check_rgb_ring(cache : WarpRows, width : Int32) -> Unit raise {
+  guard cache.rows is Components(values) else { fail("expected flat f64 ring") }
+  assert_eq(values.length(), cache.capacity * width * 3)
+}
+
+///|
+#cfg(not(target="wasm-gc"))
+fn check_rgb_ring(cache : WarpRows, width : Int32) -> Unit raise {
+  guard cache.rows is Triplets(pixels) else { fail("expected packed ring") }
+  assert_eq(pixels.length(), cache.capacity * width)
+}
+
+///|
 test "cubic warp cache tracks a curved scan across recycled rows and saturated edges" {
   let width = 31
   let height = 83
@@ -92,8 +106,7 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
   }
   let cache = WarpRows::new(op, width, height)
   assert_true(cache.capacity < height)
-  guard cache.rows is Triplets(pixels) else { fail("expected packed ring") }
-  assert_eq(pixels.length(), cache.capacity * width)
+  check_rgb_ring(cache, width)
   for y in 0..<height {
     cache.prepare(source, y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
