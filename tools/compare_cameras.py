@@ -149,9 +149,14 @@ def photo(source, cli, sdk, libraw, work, original=None):
     samples = np.memmap(raw, dtype=dtype, mode="r", shape=(h, w) if c == 1 else shape)
 
     def compare(path):
-        if path == source and info["compression"] == 34892:
+        # A rewritten DNG can have different tags (and IFD offsets) from
+        # its input. Use the map of the file that LibRaw is unpacking.
+        ref = info if path == source else {}
+        if path != source and path.suffix.lower() == ".dng":
+            ref = json.loads(run(cli, "info", path))
+        if ref.get("compression") == 34892:
             mapped = work / "mapped.raw"
-            jpeg_unpacked(path, info, samples, mapped)
+            jpeg_unpacked(path, ref, samples, mapped)
             return dict(domain="MapPolynomial", **libraw_compare(libraw, path, mapped, shape))
         if floating and c == 1:
             helper = build_libraw(work)
@@ -159,8 +164,7 @@ def photo(source, cli, sdk, libraw, work, original=None):
             with other.open("wb") as f:
                 run(helper, path, stdout=f)
             return difference(samples, np.fromfile(other, "=f4").reshape(h, w))
-        return libraw_compare(libraw, path, raw, shape,
-                              stored=path == source and info["linearization_entries"] > 0)
+        return libraw_compare(libraw, path, raw, shape, stored=ref.get("linearization_entries", 0) > 0)
 
     def record(name, action):
         try:
@@ -189,6 +193,8 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--cli", type=Path, default="_build/native/release/build/cmd/moondng/moondng.exe")
     parser.add_argument("--sdk", default=os.environ.get("DNG_VALIDATE", "dng_validate"))
+    parser.add_argument("--libraw-compare", type=Path,
+                        help="prebuilt tools/libraw_compare.cpp, e.g. linked with the DNG SDK for JPEG XL")
     parser.add_argument("--originals", type=Path, help="same relative paths and stems, e.g. 42.NEF for 42.dng")
     args = parser.parse_args()
     files = sorted(p for p in args.directory.rglob("*") if p.is_file() and p.suffix.lower() == ".dng")
@@ -196,9 +202,11 @@ def main():
         parser.error("no DNG files found")
     if not shutil.which(args.cli.resolve()) or not shutil.which(args.sdk):
         parser.error("supply a built --cli and Adobe dng_validate via --sdk or DNG_VALIDATE")
+    if args.libraw_compare and not shutil.which(args.libraw_compare.resolve()):
+        parser.error("--libraw-compare must point to an executable")
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
-        binary = build_reference(Path(tmp))
+        binary = args.libraw_compare.resolve() if args.libraw_compare else build_reference(Path(tmp))
         for path in files:
             rel = path.relative_to(args.directory)
             row = {"file": str(rel)}
