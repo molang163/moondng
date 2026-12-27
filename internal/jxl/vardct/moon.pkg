@@ -1,0 +1,20 @@
+#cfg(target="native")
+import {
+  "moonbitlang/core/simd",
+}
+
+import {
+  "molang163/moondng/internal/jxl/bitstream",
+  "molang163/moondng/internal/jxl/color",
+  "molang163/moondng/internal/jxl/grid",
+  "molang163/moondng/internal/jxl/coding",
+  "molang163/moondng/internal/jxl/modular",
+}
+
+import {
+  "moonbitlang/core/math",
+} for "wbtest"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
+)

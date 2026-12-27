@@ -78,6 +78,15 @@ test "floating predictors undo byte-plane differences across a plane boundary" {
 }
 
 ///|
+test "a padded zlib stream crosses the incremental input boundary" {
+  let data = Bytes::make(70000, 0x9e)
+  let stored = @zlib.compress(data, strategy=Standard(level=0))
+  assert_true(stored.length() > 65536)
+  let block = stored + b"\x00\x00"
+  assert_eq(padded_deflate(block[:], data.length()), data)
+}
+
+///|
 test "Deflate rejects invalid combinations, bad checksums and the wrong decoded length" {
   let data = @zlib.compress(Bytes::make(60, 0))
   for
@@ -99,17 +108,27 @@ test "Deflate rejects invalid combinations, bad checksums and the wrong decoded 
   )
   let damaged = data.to_array()
   damaged[damaged.length() - 1] = 0xff
-  let appended = data.to_array()
-  appended.push(0)
+  let padded = zip_fixture(16, 3, 1, data + b"\x00\x00\xff")
+  let decoded = decode(padded)
+  assert_eq(
+    decoded.to_le_bytes(),
+    reassemble(zip_fixture(16, 3, 1, data)).to_le_bytes(),
+  )
+  assert_true(
+    decoded.meta.compatibility.issues.any(i => i.field == "StripByteCounts"),
+  )
+  assert_eq(reassemble(padded).to_le_bytes(), decoded.to_le_bytes())
   for
     bad in [
       b"\x78\x9c",
       b"broken",
       Bytes::from_array(damaged),
       data[:data.length() - 1].to_owned(),
-      Bytes::from_array(appended),
+      Bytes::from_array(damaged) + b"\x00\x00",
+      data[:data.length() - 1].to_owned() + b"\x00\x00",
       @zlib.compress(Bytes::make(59, 0)),
       @zlib.compress(Bytes::make(61, 0)),
+      @zlib.compress(Bytes::make(61, 0)) + b"\x00",
     ] {
     let result = Ok(decode(zip_fixture(16, 3, 1, bad))) catch { e => Err(e) }
     assert_true(result is Err(Invalid(_)))

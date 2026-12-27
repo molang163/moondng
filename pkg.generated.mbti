@@ -7,6 +7,10 @@ import {
 }
 
 // Values
+pub fn check_dng(Bytes) -> (DngCompatibility, Array[DigestCheck]) raise DngError
+
+pub async fn check_dng_at(Int64, async (Int64, Int32) -> Bytes) -> (DngCompatibility, Array[DigestCheck])
+
 pub fn color_transform(Camera, single? : Bool, temperature? : Double, tint? : Double) -> ColorTransform raise DngError
 
 pub fn decode(Bytes) -> RawImage raise DngError
