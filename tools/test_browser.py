@@ -1170,6 +1170,25 @@ def check_recovery(page, cli, files, folder, site):
     page.locator("#redo").click()
     expect(temperature).to_have_attribute("aria-valuenow", picked)
 
+    # This identity-matrix Bayer ramp has a 1800 K neutral, below the
+    # temperature slider's 2000 K minimum. Adjusting tint must keep it.
+    import tifffile
+    warm = folder / "warm.dng"
+    warm.write_bytes(fixture(width=32, height=32, samples=b"\x00\x08" * 1024, camera=True))
+    with tifffile.TiffFile(warm, mode="r+") as tif:
+        tif.pages[0].tags[50728].overwrite((1, 1, 743086, 1000000, 77989, 1000000))
+    open_photo(page, warm)
+    control("close").click()
+    page.locator("#tabs button").first.click()
+    shot = temperature.get_attribute("aria-valuenow")
+    if abs(float(shot) - 1800) > 1:
+        raise ValueError(f"wrong as-shot white balance: {shot} K")
+    tint.press("ArrowRight")
+    expect(tint).to_have_attribute("aria-valuenow", "1")
+    expect(temperature).to_have_attribute("aria-valuenow", shot)
+    page.locator("#undo").click()
+    expect(panel.locator(".back")).to_be_hidden()
+
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng-example.html").as_uri())
     fit()
