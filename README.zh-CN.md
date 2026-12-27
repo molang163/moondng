@@ -87,7 +87,7 @@ python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
 
 ## 命令行和库
 
-`check` 输出[读取兼容性报告](docs/metadata.md#compatibility--读取兼容性)，有问题时返回 1。暗房里可展开**原片信息 → 读取兼容性**，MoonBit 中可读 `@dng.inspect_dng(data).compatibility`。例如相机标识缺失时会给出提示，仍可导出原始采样。核对内嵌摘要请用 `verify`。
+`check` 输出[读取兼容性和图像摘要报告](docs/metadata.md#compatibility--读取兼容性)。发现兼容问题或摘要不符时返回 1，文件没带图像摘要也能通过。需要同时核对内嵌原件、缺少摘要时也要报错，可用 `verify`。文件头诊断见暗房的**原片信息 → 读取兼容性**，也可在 MoonBit 中读 `@dng.inspect_dng(data).compatibility`。
 
 `info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、相机配置、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 

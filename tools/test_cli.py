@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the built CLI on a small, original Bayer ramp, without downloads."""
+from hashlib import md5
 import json
 from pathlib import Path
 from struct import pack, unpack
@@ -18,7 +19,7 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
             compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
-            camera=False, backward=None):
+            camera=False, backward=None, digests=()):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -41,6 +42,9 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         entries.append((317, 3, 1, predictor))
     if sample_format != 1:
         entries.append((339, 3, 1, sample_format))
+    for tag, value in digests:
+        entries.append((tag, 1, len(value), 8 + len(payload)))
+        payload += value
     if profile_gain:
         # Two knots per corner. Different horizontal, vertical and intensity gradients.
         curves = pack("<2I4dI5f8f", 2, 2, 1, 1, 0, 0, 2, 0, 1, 0, 0, 0,
@@ -82,6 +86,7 @@ class CliTest(unittest.TestCase):
         # The ramp has no UniqueCameraModel. info can still describe it.
         report = json.loads(self.cli("check", self.source, status=1))
         self.assertEqual([i["field"] for i in report["issues"]], ["UniqueCameraModel"])
+        self.assertEqual(report.pop("image_digest"), {"status": "absent", "checks": []})
         self.assertEqual(report, json.loads(self.cli("info", self.source))["compatibility"])
         samples = pack("<12I", *range(12))
         compressed = fixture(camera=True, bits=32, compression=8, samples=zlib.compress(samples),
@@ -100,6 +105,43 @@ class CliTest(unittest.TestCase):
         self.assertEqual(report["issues"], [])
         self.assertEqual(report["minimum_reader"], "1.0.0.0")
         self.assertFalse(report["backward_version_explicit"])
+
+    def test_check_detects_cleared_pixels_without_blocking_exports(self):
+        # One logical tile. The legacy tag hashes rows, the new one hashes
+        # the list of tile digests. The stored bytes stay fixed in both files.
+        def digests(data):
+            rows = md5(data, usedforsecurity=False).digest()
+            return [(50972, rows), (51111, md5(rows, usedforsecurity=False).digest())]
+
+        original = fixture(camera=True, digests=digests(RAMP))
+        cleared = RAMP[:8] + bytes(8) + RAMP[16:]
+        for pixels, status in [(RAMP, "match"), (cleared, "mismatch")]:
+            data = original[:8] + pixels + original[8+len(pixels):]
+            self.source.write_bytes(data)
+            result = json.loads(self.cli("check", self.source, status=int(status == "mismatch")))
+            self.assertEqual(result["issues"], [])
+            checks = [dict(tag=tag, expected=expected.hex(), actual=actual.hex(), matches=actual == expected)
+                      for (tag, expected), (_, actual) in zip(digests(RAMP), digests(pixels))]
+            self.assertEqual(result["image_digest"], dict(status=status, checks=checks))
+        self.cli("raw", self.source, "cleared.raw")
+        self.assertEqual((self.folder / "cleared.raw").read_bytes(), cleared)
+        self.cli("develop", self.source, "cleared.ppm")
+        self.assertTrue((self.folder / "cleared.ppm").read_bytes().startswith(b"P6"))
+        self.assertEqual(self.source.read_bytes(), data)
+
+    def test_check_collects_later_sof3_diagnostics_during_digest_verification(self):
+        # Two components, one scan each. Each zero difference consumes one bit.
+        header = bytes.fromhex("ffd8 ffc3 000e 0c 0002 0002 02 001100 011100 ffc4 0014 0001") + bytes(16)
+        rows = md5(pack("<8H", *([2048] * 8)), usedforsecurity=False).digest()
+        for se, ah in [(0, 0), (63, 0), (0, 1)]:
+            jpeg = (header + bytes.fromhex("ffda 0008 010000010000 0f ffda 0008 01010001")
+                    + bytes([se, ah << 4, 15, 255, 217]))
+            self.source.write_bytes(fixture(camera=True, height=2, bits=12, compression=7,
+                                            samples=jpeg, digests=[(50972, rows)]))
+            self.assertEqual(json.loads(self.cli("info", self.source))["compatibility"]["issues"], [])
+            result = json.loads(self.cli("check", self.source, status=int(bool(se or ah))))
+            self.assertEqual([i["field"] for i in result["issues"]], ["SOF3"] if se or ah else [])
+            self.assertEqual(result["image_digest"]["status"], "match")
 
     def test_info_raw_and_no_overwrite(self):
         meta = json.loads(self.cli("info", self.source))
@@ -160,10 +202,13 @@ class CliTest(unittest.TestCase):
             block = raw if compression == 1 else zlib.compress(raw)
             for length in (1, 2, 3, 16):
                 with self.subTest(compression=compression, length=length):
-                    data = fixture(camera=True, compression=compression, bits=bits, samples=block + bytes(length))
+                    digests = [(50972, md5(raw, usedforsecurity=False).digest())] if length == 16 else []
+                    data = fixture(camera=True, compression=compression, bits=bits,
+                                   samples=block + bytes(length), digests=digests)
                     self.source.write_bytes(data)
                     report = json.loads(self.cli("check", self.source, status=1))
                     self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+                    self.assertEqual(report["image_digest"]["status"], "match" if digests else "absent")
                     name = f"padded-{compression}-{length}.raw"
                     self.cli("raw", self.source, name)
                     self.assertEqual((self.folder / name).read_bytes(), raw)
@@ -210,10 +255,14 @@ class CliTest(unittest.TestCase):
                                         bits=13, samples=stream))
         self.cli("raw", self.source, out)
         self.assertEqual(out.read_bytes(), pack("<30H", *(17 + 251*i for i in range(30))))
+        padded = boxed + bytes(3)
+        block_digest = md5(padded, usedforsecurity=False).digest()
+        stored = md5(block_digest, usedforsecurity=False).digest()
         self.source.write_bytes(fixture(camera=True, width=6, height=5, compression=52546,
-                                        bits=13, samples=boxed + bytes(3)))
+                                        bits=13, samples=padded, digests=[(51111, stored)]))
         report = json.loads(self.cli("check", self.source, status=1))
         self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+        self.assertEqual(report["image_digest"]["status"], "match")
         self.cli("raw", self.source, "padded.raw")
         self.assertEqual((self.folder / "padded.raw").read_bytes(), out.read_bytes())
 

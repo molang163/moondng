@@ -6,7 +6,7 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
-  #|  moondng check INPUT.dng   (version and required-tag diagnostics, exit 1 on issues)
+  #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
@@ -433,16 +433,30 @@ async fn run(args : ArrayView[String]) -> Unit {
       println(info.info_json().stringify(indent=2))
     }
     ["check", path] => {
-      let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
-      // Only a complete inflate can locate the verified zlib trailer.
-      let report = if info.compression == 8 {
-        read_input(path, @dng.decode, @dng.decode_at).meta.compatibility
+      let (report, checks) = read_input(path, @dng.check_dng, @dng.check_dng_at)
+      let mismatch = checks.any(c => !c.matches)
+      let status = if checks.is_empty() {
+        "absent"
+      } else if mismatch {
+        "mismatch"
       } else {
-        info.compatibility
+        "match"
       }
-      println(ToJson::to_json(report).stringify(indent=2))
+      let json = ToJson::to_json(report)
+      if json is Object(fields) {
+        fields["image_digest"] = {
+          "status": status,
+          "checks": ToJson::to_json(checks),
+        }
+      }
+      println(json.stringify(indent=2))
+      if mismatch {
+        @stdio.stderr.text.write("moondng: image digest mismatch\n")
+      }
       if !report.issues.is_empty() {
         @stdio.stderr.text.write("moondng: DNG compatibility issues found\n")
+      }
+      if mismatch || !report.issues.is_empty() {
         @env.exit(1)
       }
     }
