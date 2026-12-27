@@ -19,6 +19,8 @@ moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp
 
 Open `_build/fp.png` to see a bicycle and color chart under red light. The [bundled Sigma fp file](docs/sources.md) is CC0. moondng reads the 1936 × 1090 Bayer image and applies the camera crop to produce a 1920 × 1080 PNG. Pick a fresh output name to run it again.
 
+[Read camera settings, make a thumbnail or process a scene one row at a time](examples/README.md). Each example takes one command.
+
 ## Install the library
 
 In your own MoonBit project, install [moondng 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) and follow the [complete example](#library-example).
@@ -34,7 +36,9 @@ LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0, with the Clear look. The 
 
 ## Inspect a compressed DNG with the native CLI
 
-Run from the moondng repository root. Native builds require a C compiler. The first build can take a minute or two. This example uses Python 3.9+ to download and verify a Canon file.
+Run from the moondng repository root. Native builds require a C compiler. This example uses Python 3.9+ to download and verify a Canon file.
+
+**macOS and Linux (zsh or Bash)**
 
 ```sh
 moon build --release --target native
@@ -48,6 +52,23 @@ photo=~/.cache/moondng/2649.dng
 "$cli" develop "$photo" _build/photo.png --algorithm malvar
 "$cli" develop "$photo" _build/linear.ppm --algorithm ahd --bits 16 --tone linear
 moon run examples/probe --target native --release -- "$photo"
+```
+
+**Windows (PowerShell)**
+
+```powershell
+moon build --release --target native
+$cache = Join-Path $HOME '.cache/moondng'
+python tools/verify_raw.py --fetch-only --sample 2649 --cache $cache
+$cli = './_build/native/release/build/cmd/moondng/moondng.exe'
+$photo = Join-Path $cache '2649.dng'
+& $cli info $photo
+& $cli check $photo
+& $cli extract $photo preview _build/preview.png
+& $cli raw $photo _build/sensor.raw
+& $cli develop $photo _build/photo.png --algorithm malvar
+& $cli develop $photo _build/linear.ppm --algorithm ahd --bits 16 --tone linear
+moon run examples/probe --target native --release -- $photo
 ```
 
 The Canon EOS 5D Mark III file contains a 256 × 143 uncompressed thumbnail, a 1904 × 1064 JPEG preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. `extract … preview` chooses the larger preview. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
@@ -125,7 +146,16 @@ The extension selects PNG, binary PPM or floating-point PFM. Use `--tone linear 
 
 ### Library example
 
-In a new project (`moon new myproject`, then `cd myproject`), [install the library](#install-the-library). Replace `cmd/main/moon.pkg` with
+Start in the parent directory of the `moondng` checkout. This places the new project beside the checkout so it can use the Sigma sample. The Mooncakes package omits the DNG.
+
+```sh
+moon new myproject
+cd myproject
+moon update
+moon add molang163/moondng@0.4.0
+```
+
+Replace `cmd/main/moon.pkg` with
 
 ```moonbit
 import {
@@ -155,7 +185,7 @@ async fn main {
 }
 ```
 
-With the source checkout beside `myproject`, develop the Sigma file at −0.5 EV. The program writes a 16-bit PNG and refuses to overwrite an existing file.
+Run this in `myproject` to develop the Sigma file at −0.5 EV. You can substitute your own DNG path. The program writes a 16-bit PNG and refuses to overwrite an existing file.
 
 ```sh
 moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.png
@@ -166,10 +196,10 @@ Only the file I/O example is limited to Wasm and Native. The [library](pkg.gener
 - `inspect_dng` reads metadata and validates the layout and initial scan headers. `decode` reads all samples. For large BigTIFFs, `inspect_dng_at` and `decode_at` accept a 64-bit size and an asynchronous range reader.
 - `raw.value_at(x, y, plane=0)` returns an uncropped value or `None` outside the image. `raw.data[i]` returns a `Double` from `U16`, `U32` or `F32` storage. The legacy `raw.samples` and `raw.sample_at` only expose `U16`. For wider or floating data they return an empty array and `None`.
 - Use `raw.sensor_plane(sample=0)` for CFA data. `meta.black_at` uses active-area coordinates. Map stored coordinates through `raw.mosaic_site` before calling `meta.color_at`. A trimmed site or early warp can leave no exact match.
-- `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. `develop(preview_edge=900)` can retain an interactive `EditPreview`.
-- On the development branch, `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
+- `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. For a [thumbnail](examples/develop/main.mbt), call `develop(preview_edge=320)`, then `adjust()` on the view in `image.preview`. `image.preview_rgb8()` returns the full image.
+- In the checkout (unavailable in Mooncakes 0.4.0), `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
-For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). If a parent workspace interferes with a standalone checkout, set `MOON_WORK=off`.
+For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Run `moon tree` in `myproject` to see which copy it uses. To try the installed package again, open a new terminal in `myproject` and run `export MOON_WORK=off` in zsh or Bash, or `$env:MOON_WORK = "off"` in PowerShell.
 
 ### Edit a scene from this checkout
 
@@ -193,7 +223,7 @@ The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photog
 
 ## Verification
 
-Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](docs/verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
+Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](docs/verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
 
 | What was compared | Result |
 | --- | --- |
