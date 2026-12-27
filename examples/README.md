@@ -24,6 +24,10 @@ moon run examples/develop --target wasm --release -- --thumb examples/7280.dng _
 
 第一次仍会显影整张照片。`preview_edge=320` 让库同时保留一张小图。示例把曝光降低半档，给红绿蓝字节加上 PPM 文件头，得到 320 × 180 的缩略图。换个曝光值再次调用 `view.adjust` 就能调亮调暗。重复运行请换输出文件名。
 
+To try the same adjustment in the [online darkroom](https://molang163.github.io/moondng/), open `examples/7280.dng` from your checkout and set **Exposure** to `-0.50`. The Sigma fp photo in the online gallery is a different shot.
+
+想看看降低半档的效果，可以[打开在线暗房](https://molang163.github.io/moondng/)，选择仓库中的 `examples/7280.dng`，把**曝光**调到 `-0.50`。在线画廊里的适马 fp 样片是另一张照片。
+
 ## 3. Render a viewport · 单独显影一个窗口
 
 ```sh

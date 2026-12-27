@@ -167,7 +167,9 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 ## 在浏览器里使用暗房
 
-[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html)。保存后用支持 Wasm-GC 的浏览器打开 `moondng-example.html`，点样片或选择自己的 DNG 就能试，断网也能用。
+用支持 Wasm-GC 的浏览器[打开在线暗房](https://molang163.github.io/moondng/)，从五张样片里选一张，或打开自己的 DNG。照片在本机处理，无需上传。
+
+要在断网时使用，先[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html)，再用浏览器打开 `moondng-example.html`。
 
 要从源码构建 0.5.0 暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
 

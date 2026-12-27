@@ -30,7 +30,7 @@ jobs:
       - name: Check installation, sample downloads and offline use
         run: |
           python3 -m venv "$RUNNER_TEMP/studio"
-          "$RUNNER_TEMP/studio/bin/python" -m pip install numpy Pillow playwright==1.66.1
+          "$RUNNER_TEMP/studio/bin/python" -m pip install -r .github/requirements-studio.txt
           "$RUNNER_TEMP/studio/bin/python" tools/test_studio_site.py _build/site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
