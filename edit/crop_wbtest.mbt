@@ -72,6 +72,12 @@ test "straightening crops as little as possible and can be undone" {
   // A smaller crop that still fits keeps its size.
   let small = cropped().straighten(-3.0, 600, 400)
   assert_eq(small.width, 0.5)
+  // The largest centered rectangle can still have room to slide sideways.
+  let moved = { ..whole.straighten(10.0, 600, 400), center_x: 0.54, }
+  assert_true(moved.covers(moved.frame(600, 400), 600, 400))
+  let adjusted = moved.straighten(9.0, 600, 400)
+  assert_eq(adjusted, { ..moved, angle: 9.0, })
+  assert_true(adjusted.covers(adjusted.frame(600, 400), 600, 400))
 }
 
 ///|
@@ -97,7 +103,18 @@ test "a fixed ratio gives the largest crop near the old one" {
 ///|
 test "rotating and mirroring move every pixel to its new place" {
   let g = cropped()
-  for start in [g, g.rotate(1), g.flip(), g.flip().rotate(3)] {
+  // An odd number of rows and columns puts the edges between two choices.
+  let odd = { ..g, angle: 0.0, width: 299.0 / 600.0, height: 101.0 / 400.0, }
+  for
+    start in [
+      g,
+      g.rotate(1),
+      g.flip(),
+      g.flip().rotate(3),
+      odd,
+      odd.rotate(1),
+      odd.flip(),
+    ] {
     for p in [(0.1, 0.2), (0.7, 0.3), (0.5, 0.9)] {
       let (x, y) = p
       let place = spot(start, x, y)

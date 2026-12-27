@@ -21,6 +21,7 @@ fn gain_grid(
   spacing~ : Double = 0.5,
   rows~ : Int32 = 2,
   pitch~ : Int32 = 2,
+  first~ : Float = 1.0F,
 ) -> Bytes {
   let buf = @buffer.Buffer()
   // The region extends past the bottom and right sensor bounds.
@@ -31,7 +32,7 @@ fn gain_grid(
     buf.write_double_be(value)
   }
   buf.write_int_be(1)
-  for v in [1.0F, 2.0F, 3.0F, 4.0F] {
+  for v in [first, 2.0F, 3.0F, 4.0F] {
     buf.write_float_be(v)
   }
   buf.to_bytes()
@@ -71,7 +72,7 @@ test "GainMap in active coordinates uses centers, edge replication, pitch and pr
 
 ///|
 test "gain map crops retain the full sensor grid and pitch" {
-  for pitch in [1, 2, 3, 100000] {
+  for pitch in [1, 2, 3, 100000, 100001, 0x7fffffff, -1] {
     let raw = decode(
       container_fixture(extra={
         50714: (3, [0, 0]),
@@ -102,6 +103,61 @@ test "gain map crops retain the full sensor grid and pitch" {
       }
     }
   }
+}
+
+///|
+test "GainMap indexes absolute planes in buffered and streamed operations" {
+  let buf = @buffer.Buffer()
+  for w in [0, 0, 4, 5, 1, 2, 1, 1, 1, 1] {
+    buf.write_int_be(w)
+  }
+  for value in [1.0, 1.0, 0.0, 0.0] {
+    buf.write_double_be(value)
+  }
+  buf.write_int_be(3)
+  for value in [0.5F, 0.75F, 1.5F] {
+    buf.write_float_be(value)
+  }
+  let map = one_opcode(9, buf.to_bytes())
+  let raw = decode(container_fixture(extra={ 51022: (7, map) }))
+  guard raw.lens.full.rgb is [Multiply(m)] else { fail("missing map") }
+  let expected = [0.25, 0.1875, 0.375]
+  for c in 0..<3 {
+    let values = FixedArray::make(20, 0.25)
+    m.apply(values, 5, 4, sample=c)
+    assert_eq(values[8], expected[c])
+    assert_eq(0.25 * m.factor(3, 1, 5, 4, c), expected[c])
+  }
+  assert_eq(
+    m.apply_rgb(3, 1, 5, 4, 0.25, 0.25, 0.25, [1.0, 1.0, 1.0]).tuple(),
+    (0.25, 0.1875, 0.375),
+  )
+}
+
+///|
+test "signed map gains interpolate before clipping the result" {
+  let buf = @buffer.Buffer()
+  for w in [0, 0, 4, 5, 0, 1, 1, 1, 1, 2] {
+    buf.write_int_be(w)
+  }
+  for value in [1.0, 0.5, 0.0, 0.25] {
+    buf.write_double_be(value)
+  }
+  buf.write_int_be(1)
+  buf.write_float_be(-0.5F)
+  buf.write_float_be(1.5F)
+  let raw = decode(
+    container_fixture(extra={
+      50714: (3, [0, 0]),
+      50717: (3, [100]),
+      51009: (7, one_opcode(9, buf.to_bytes())),
+    }),
+  )
+  raw.samples.fill(50)
+  let values = raw.linearize().values
+  assert_eq(values[0], 0.0)
+  assert_eq(values[2], 0.25)
+  assert_eq(values[4], 0.75)
 }
 
 ///|
@@ -149,12 +205,40 @@ test "FixVignetteRadial normalizes around an off-center axis in the full active 
 }
 
 ///|
+test "a singleton GainMap axis ignores its spacing and origin" {
+  let nan = 0x7ff8000000000000UL.reinterpret_as_double()
+  for (rows, cols) in [(1, 2), (2, 1), (1, 1)] {
+    let buf = @buffer.Buffer()
+    for word in [0, 0, 4, 4, 0, 1, 1, 1, rows, cols] {
+      buf.write_int_be(word)
+    }
+    buf.write_double_be(if rows == 1 { -1.0 } else { 0.5 })
+    buf.write_double_be(if cols == 1 { 0.0 } else { 0.5 })
+    buf.write_double_be(if rows == 1 { nan } else { 0.125 })
+    buf.write_double_be(if cols == 1 { nan } else { 0.125 })
+    buf.write_int_be(1)
+    buf.write_float_be(1.0F)
+    if rows * cols > 1 {
+      buf.write_float_be(2.0F)
+    }
+    let raw = decode(
+      container_fixture(extra={ 51009: (7, one_opcode(9, buf.to_bytes())) }),
+    )
+    guard raw.lens.full.linear[0] is Multiply(m) else { fail("missing map") }
+    assert_eq(m.factor(1, 0, 4, 4, 0), if cols == 1 { 1.0 } else { 1.5 })
+    assert_eq(m.factor(0, 1, 4, 4, 0), if rows == 1 { 1.0 } else { 1.5 })
+  }
+}
+
+///|
 test "malformed grids, stored gain, unknown versions and corrupt vignette fail" {
   for
     data in [
       gain_grid(spacing=0.0),
+      gain_grid(spacing=-1.0),
       gain_grid(rows=0x7fffffff),
       gain_grid(pitch=0),
+      gain_grid(first=Float::reinterpret_from_int(0x7f800000)),
       b"",
     ] {
     assert_true(
@@ -278,7 +362,7 @@ test "RGB GainMap respects plane range, repeated last gain, and the selected rec
       if start == 0 {
         (0.125, 1.0, 1.0)
       } else {
-        (0.25, 0.25, 1.0)
+        (0.25, 1.0, 1.0)
       },
     )
   }

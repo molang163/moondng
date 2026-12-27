@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -150,6 +154,7 @@ jobs:
         run: |
           out=$(mktemp -d)
           python3 tools/verify_progressive.py --cli "$CLI"
+          python3 tools/verify_compression.py
           python3 tools/verify_dct_modes.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           python3 tools/verify_hierarchical.py --cli "$CLI" --cache ~/.cache/moondng --output "$out"
           node tools/verify_backends.mjs "$out"/*.dng
@@ -177,7 +182,7 @@ jobs:
         if: matrix.group == 'backends'
         run: |
           node tools/verify_backends.mjs ~/.cache/moondng/{3864,2206,2919,7104}.dng
-          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023}.dng
+          node tools/verify_backends.mjs --advanced ~/.cache/moondng/{5098,2649,2599,7280,4169,4264,1033,1023,1110}.dng
       - name: Compare monochrome, X-Trans and Bayer edits on four backends
         if: matrix.group == 'linear'
         run: |
@@ -187,11 +192,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/fp
           key: browser-fp24-${{ hashFiles('tools/verify_storage.py') }}
-      - name: Exercise all three local HTML builds and downloads in offline Chrome
+      - name: Edit, crop, mask and reopen a DNG in the offline studio
+        if: matrix.group == 'browser'
+        run: python3 tools/test_studio.py --jobs 3
+      - name: Install the site and reopen a local DNG with the server stopped
+        if: matrix.group == 'browser'
+        run: |
+          python3 studio/build.py "$RUNNER_TEMP/studio-site"
+          python3 tools/test_studio_site.py "$RUNNER_TEMP/studio-site"
+      - name: Check the development steps, attachments and downloads in offline Chrome
         if: matrix.group == 'browser'
         run: |
           python3 tools/verify_storage.py --cache "$RUNNER_TEMP/fp" --fetch-only --sample fp24-deflate
-          python3 tools/test_browser.py --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
+          python3 tools/test_browser.py --jobs 4 --cache ~/.cache/moondng --storage-cache "$RUNNER_TEMP/fp" --cli "$CLI"
       - name: Measure neutral patches, clipped highlights and remosaicing quality
         if: matrix.group == 'decode'
         run: |
@@ -334,10 +347,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/reference"
           "$RUNNER_TEMP/reference/bin/python" -m pip install numpy Pillow tifffile imagecodecs
           echo "$RUNNER_TEMP/reference/bin" >> "$GITHUB_PATH"
-      - name: Check the MoonBit decoder version and build all targets
-        run: |
-          moon tree | grep -F 'suica/jxl@0.1.1'
-          moon build --release --target all
+      - name: Build all targets including the vendored JPEG XL decoder
+        run: moon build --release --target all
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/moondng-jxl

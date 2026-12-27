@@ -7,6 +7,14 @@
 /// triple before color rendering. The last block can be smaller than step.
 /// Recovered highlights may exceed 1. Pass recovery_row to to_linear
 /// when developing such a tile.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let tile = raw.scene(width=2, height=1)
+///   assert_eq(tile.data.length(), tile.width * tile.height * 3)
+/// }
+/// ```
 pub struct SceneTile {
   width : Int32
   height : Int32
@@ -22,6 +30,17 @@ pub struct SceneTile {
 /// resampling, a recovered highlight mixed with shadows can fall below
 /// white in all three channels. Pass this view alongside the RGB row
 /// to SceneColor::to_linear. It is empty when no recovery was needed.
+/// The zero-based row index must be less than the tile height or the call aborts.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let tile = raw.scene(height=1, highlights=true)
+///   let recovery = tile.recovery_row(0)
+///   let color = raw.scene_color()
+///   color.to_linear(tile.data, tile.width, 0.5, 0.5, 1.0, 0.0, recovery~)
+/// }
+/// ```
 pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] {
   guard y >= 0 && y < self.height else { abort("row outside scene tile") }
   if self.recovery.is_empty() {
@@ -34,6 +53,14 @@ pub fn SceneTile::recovery_row(self : SceneTile, y : Int32) -> ArrayView[Float] 
 ///|
 /// Size of the default crop after scaling and orientation. Use the same
 /// lens setting as scene and scene_color. This does not read pixels.
+/// Returns (0, 0) if the display geometry is invalid.
+///
+/// ```mbt check
+/// test {
+///   let header = @moondng.decode_header(example_dng())
+///   assert_eq(header.scene_size(), (4, 4))
+/// }
+/// ```
 pub fn RawImage::scene_size(
   self : RawImage,
   lens~ : Bool = true,
@@ -124,13 +151,30 @@ fn RenderGeometry::mosaic_region(
 ///|
 /// Reconstruct a tile, with dimensions and offset in full-size display
 /// pixels. Omit width or height to extend to the corresponding image edge.
+/// Raises InvalidOption for missing pixels, invalid bounds, a nonpositive
+/// step or incompatible options, Invalid for malformed image data, and
+/// Unsupported for unavailable calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let top = raw.scene(height=2)
+///   let bottom = raw.scene(y=2, height=2, reuse=top.data)
+///   assert_true(physical_equal(bottom.data, top.data))
+/// }
+/// ```
+///
 /// At step 1, demosaicing can use measured neighbors outside the requested
 /// area. Larger steps reduce the image for interactive previews. When the
 /// crop aligns with a Bayer grid and the corrections are pointwise, each
 /// block averages the measured sites of each color directly, independent
 /// of the demosaicer. The final partial block can borrow missing colors
 /// from adjacent sites. Other geometries reduce the reconstructed scene.
-/// Apply scene_color().to_linear before making linear-light edits.
+/// Apply `scene_color().to_linear` before making linear-light edits.
+///
+/// At step 1, `reuse` lets the tile overwrite a buffer of exactly
+/// width × height × 3 floats. The call allocates a new buffer if the step
+/// is larger, the length differs or the buffer holds the source samples.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
@@ -141,6 +185,7 @@ pub fn RawImage::scene(
   algorithm~ : Demosaicer = Bilinear,
   lens~ : Bool = true,
   highlights~ : Bool = false,
+  reuse? : FixedArray[Float],
 ) -> SceneTile raise DngError {
   guard self.data.length() > 0 else {
     raise InvalidOption("image has no decoded pixels")
@@ -177,7 +222,13 @@ pub fn RawImage::scene(
   let output = self.scene_output(plan, look=false)
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
-  let data = FixedArray::make(across * down * 3, 0.0F)
+  let size = across * down * 3
+  let data = match reuse {
+    Some(buffer) if step == 1 &&
+      buffer.length() == size &&
+      !(self.data is F32(src) && physical_equal(buffer, src)) => buffer
+    _ => FixedArray::make(size, 0.0F)
+  }
   let tile = SceneTile::{
     width: across,
     height: down,

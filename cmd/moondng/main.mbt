@@ -6,7 +6,7 @@ let help =
   #|moondng — read CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
-  #|  moondng check INPUT.dng   (version and required-tag diagnostics, exit 1 on issues)
+  #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
@@ -64,17 +64,32 @@ async fn[A] read_input(
   small : (Bytes) -> A raise @dng.DngError,
   large : async (Int64, async (Int64, Int32) -> Bytes) -> A,
 ) -> A {
-  let file = @fs.open(path, mode=ReadOnly)
+  let file = @fs.open(path, mode=ReadOnly) catch {
+    err => raise FileError("cannot open input '\{path}': \{err}")
+  }
   defer file.close()
-  let size = file.size()
-  if size <= 536870912L {
-    return small(file.read_exactly(size.to_int()))
+  if file.kind() is Directory {
+    raise FileError("cannot read '\{path}': input is a directory")
   }
-  let magic = file.at(0).read_exactly(4)
-  guard magic == b"II\x2b\x00" || magic == b"MM\x00\x2b" else {
-    raise Usage("input exceeds the 512 MiB CLI limit")
+  let size = file.size() catch {
+    err => raise FileError("cannot get size of input '\{path}': \{err}")
   }
-  large(size, (pos, n) => file.at(pos).read_exactly(n))
+  try {
+    if size <= 536870912L {
+      return small(file.read_exactly(size.to_int()))
+    }
+    let magic = file.at(0).read_exactly(4)
+    guard magic == b"II\x2b\x00" || magic == b"MM\x00\x2b" else {
+      raise Usage("input exceeds the 512 MiB CLI limit")
+    }
+    large(size, (pos, n) => file.at(pos).read_exactly(n))
+  } catch {
+    @io.ReaderError::TransportError(inner, ..) =>
+      raise FileError("cannot read '\{path}': \{inner}")
+    @io.ReaderError::UnexpectedEof =>
+      raise FileError("cannot read '\{path}': unexpected end of file")
+    err => raise err
+  }
 }
 
 ///|
@@ -89,11 +104,55 @@ async fn read_photo(path : String) -> @dng.RawImage {
 }
 
 ///|
+priv suberror FileError {
+  FileError(String)
+}
+
+///|
+fn write_cause(err : Error) -> Error {
+  match err {
+    @io.WriterError::TransportError(inner, ..) => inner
+    other => other
+  }
+}
+
+///|
+async fn write_line(line : String) -> Unit {
+  @stdio.stdout.text.write("\{line}\n") catch {
+    err => raise FileError("cannot write standard output: \{write_cause(err)}")
+  }
+}
+
+///|
 async fn save(path : String, data : Bytes) -> Unit {
-  // Request exclusive creation from the OS, even when paths differ by symlink.
-  let file = @fs.open(path, mode=WriteOnly, create_mode=CreateNew)
-  defer file.close()
-  file.write(data)
+  // Only publish a complete file. Don't unlink the destination on failure:
+  // it might belong to another process that won the race to write it.
+  guard @env.rand(12) is Some(id) else {
+    raise FileError("cannot create a temporary file for '\{path}'")
+  }
+  let dir = @path.Path(path).dirname()
+  let tmp = "\{dir}\{@path.sep}.moondng-\{@hex.encode(id)}.tmp"
+  let file = @fs.open(tmp, mode=WriteOnly, create_mode=CreateNew) catch {
+    err => raise FileError("cannot open output for '\{path}': \{err}")
+  }
+  try {
+    {
+      defer file.close()
+      file.write(data)
+    }
+    @fs.rename(tmp, path, replace=false)
+  } catch {
+    err => {
+      let cause = write_cause(err)
+      @fs.remove(tmp, allow_missing=true) catch {
+        cleanup =>
+          raise FileError(
+            "cannot write '\{path}': \{cause}, cleanup failed: \{cleanup}",
+          )
+      }
+      raise FileError("cannot write '\{path}': \{cause}")
+    }
+  }
 }
 
 ///|
@@ -427,23 +486,42 @@ async fn develop(
 ///|
 async fn run(args : ArrayView[String]) -> Unit {
   match args {
-    ["--help"] | ["-h"] => println(help)
+    ["--help"] | ["-h"] => write_line(help)
     ["info", path] => {
       let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
-      println(info.info_json().stringify(indent=2))
+      write_line(info.info_json().stringify(indent=2))
     }
     ["check", path] => {
-      let info = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
-      let report = info.compatibility
-      println(ToJson::to_json(report).stringify(indent=2))
+      let (report, checks) = read_input(path, @dng.check_dng, @dng.check_dng_at)
+      let mismatch = checks.any(c => !c.matches)
+      let status = if checks.is_empty() {
+        "absent"
+      } else if mismatch {
+        "mismatch"
+      } else {
+        "match"
+      }
+      let json = ToJson::to_json(report)
+      if json is Object(fields) {
+        fields["image_digest"] = {
+          "status": status,
+          "checks": ToJson::to_json(checks),
+        }
+      }
+      write_line(json.stringify(indent=2))
+      if mismatch {
+        @stdio.stderr.text.write("moondng: image digest mismatch\n")
+      }
       if !report.issues.is_empty() {
         @stdio.stderr.text.write("moondng: DNG compatibility issues found\n")
+      }
+      if mismatch || !report.issues.is_empty() {
         @env.exit(1)
       }
     }
     ["verify", path] => {
       let checks = read_input(path, @dng.verify_digests, @dng.verify_digests_at)
-      println(ToJson::to_json(checks).stringify(indent=2))
+      write_line(ToJson::to_json(checks).stringify(indent=2))
       if checks.is_empty() || checks.any(c => !c.matches) {
         let reason = if checks.is_empty() {
           "no stored digests"
@@ -474,7 +552,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["tags", path] => {
       let tags = read_input(path, @dng.list_tags, @dng.list_tags_at)
-      println(ToJson::to_json(tags).stringify(indent=2))
+      write_line(ToJson::to_json(tags).stringify(indent=2))
     }
     ["tag", path, dir, number, output] => {
       let tag = @string.parse_int(number) catch {
@@ -492,6 +570,9 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
+      guard output != "--linearized" else {
+        raise Usage("raw expects an output path before --linearized")
+      }
       let raw = read_photo(path)
       save(output, raw.to_le_bytes(linearized=!opts.is_empty()))
     }
@@ -508,6 +589,10 @@ async fn main {
     Usage(message) => {
       @stdio.stderr.text.write("moondng: \{message}\n")
       @env.exit(2)
+    }
+    FileError(message) => {
+      @stdio.stderr.text.write("moondng: \{message}\n")
+      @env.exit(1)
     }
     e => {
       @stdio.stderr.text.write("moondng: \{e}\n")

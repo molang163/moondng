@@ -1,8 +1,11 @@
 import {
   "molang163/moondng" @dng,
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/io",
   "moonbitlang/core/async/stdio",
+  "moonbitlang/core/encoding/hex",
   "moonbitlang/core/env",
+  "moonbitlang/core/path",
   "moonbitlang/core/string",
 }
 

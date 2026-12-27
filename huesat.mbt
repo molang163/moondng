@@ -29,9 +29,20 @@ fn Ifd::hue_sat_maps(
   }
   let tags = data_tags.filter(tag => self.entries.contains(tag))
   if tags.is_empty() {
-    guard !self.entries.contains(dim) else {
-      raise Invalid("table dimensions without map data")
+    return None
+  }
+  // Neither grid has default dimensions. Preserve the original tags for
+  // inspection, but do not guess an interpolation layout from the values.
+  if !self.entries.contains(dim) {
+    let field = if look {
+      "ProfileLookTableDims"
+    } else {
+      "ProfileHueSatMapDims"
     }
+    issues.push({
+      field: profile_field(profile, field),
+      message: "ignored table data without dimensions",
+    })
     return None
   }
   guard look || !self.entries.contains(52537) || tags.length() == 3 else {

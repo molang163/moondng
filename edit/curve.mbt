@@ -1,16 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// A smooth curve through control points that never overshoots between two of
-/// them (monotone cubic interpolation, Fritsch and Carlson 1980). Flat before
-/// the first and after the last point. Fewer than two points mean no change.
+/// A smooth curve that never overshoots between adjacent control points, using
+/// Fritsch and Carlson's monotone cubic interpolation (1980). It stays flat
+/// beyond the endpoints and leaves inputs unchanged with fewer than two
+/// points.
+///
+/// ```mbt check
+/// test {
+///   let identity : @edit.Spline = @edit.Spline::new([])
+///   assert_eq(identity.at(0.4), 0.4)
+/// }
+/// ```
 struct Spline {
   points : Array[Point]
   slopes : Array[Double]
 }
 
 ///|
-/// Points must be sorted by input without repetition.
+/// Build a curve from control points in strictly increasing order of `x`. The
+/// curve keeps a copy of the points.
+///
+/// ```mbt check
+/// test {
+///   let fade = @edit.Spline::new([{ x: 0.0, y: 0.25, }, { x: 1.0, y: 1.0, }])
+///   assert_eq(fade.at(0.5), 0.625)
+/// }
+/// ```
 pub fn Spline::new(points : Array[Point]) -> Spline {
   let n = points.length()
   if n < 2 {
@@ -48,7 +64,15 @@ pub fn Spline::new(points : Array[Point]) -> Spline {
 }
 
 ///|
-/// Evaluate the curve.
+/// Evaluate the curve at `x`, using the nearest endpoint value outside the
+/// control points' range.
+///
+/// ```mbt check
+/// test {
+///   let curve = @edit.Spline::new([{ x: 0.25, y: 0.0, }, { x: 0.75, y: 1.0, }])
+///   assert_eq(curve.at(0.9), 1.0)
+/// }
+/// ```
 pub fn Spline::at(self : Spline, x : Double) -> Double {
   let points = self.points
   let n = points.length()

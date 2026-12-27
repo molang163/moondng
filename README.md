@@ -1,6 +1,6 @@
 # moondng
 
-[简体中文](README.zh-CN.md) · [Library](#library-example) · [CLI](#cli-and-library) · [Offline darkroom](#offline-darkroom) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Download 0.4.0](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html) · [Library](#library-example) · [CLI](#cli-and-library) · [Offline darkroom](#offline-darkroom) · [Camera list](docs/cameras.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
@@ -19,6 +19,8 @@ moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp
 
 Open `_build/fp.png` to see a bicycle and color chart under red light. The [bundled Sigma fp file](docs/sources.md) is CC0. moondng reads the 1936 × 1090 Bayer image and applies the camera crop to produce a 1920 × 1080 PNG. Pick a fresh output name to run it again.
 
+[Read camera settings, make a thumbnail or process a scene one row at a time](examples/README.md). Each example takes one command.
+
 ## Install the library
 
 In your own MoonBit project, install [moondng 0.4.0](https://mooncakes.io/docs/molang163/moondng@0.4.0) and follow the [complete example](#library-example).
@@ -28,13 +30,15 @@ moon update
 moon add molang163/moondng@0.4.0
 ```
 
-![Offline darkroom comparing two edits of an LG H815 DNG](docs/darkroom.jpg)
+![The offline darkroom on a desktop, and on a phone showing what the sensor recorded](docs/darkroom-en.jpg)
 
-LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0. The split pins the original edit on the left and shows Malvar at −0.65 EV on the right. See a [same-exposure comparison of all three methods](docs/verification.md#去马赛克).
+LG H815, [raw.pixls.us #1043](tools/samples.tsv), CC0, with the Clear look. The phone shows the first development step. Its magnifier gives every photosite the color of its filter. See a [same-exposure comparison of the three demosaicing methods](docs/verification.md#去马赛克).
 
 ## Inspect a compressed DNG with the native CLI
 
-Run from the moondng repository root. Native builds require a C compiler. The first build can take a minute or two. This example uses Python 3.9+ to download and verify a Canon file.
+Run from the moondng repository root. Native builds require a C compiler. This example uses Python 3.9+ to download and verify a Canon file.
+
+**macOS and Linux (zsh or Bash)**
 
 ```sh
 moon build --release --target native
@@ -50,6 +54,23 @@ photo=~/.cache/moondng/2649.dng
 moon run examples/probe --target native --release -- "$photo"
 ```
 
+**Windows (PowerShell)**
+
+```powershell
+moon build --release --target native
+$cache = Join-Path $HOME '.cache/moondng'
+python tools/verify_raw.py --fetch-only --sample 2649 --cache $cache
+$cli = './_build/native/release/build/cmd/moondng/moondng.exe'
+$photo = Join-Path $cache '2649.dng'
+& $cli info $photo
+& $cli check $photo
+& $cli extract $photo preview _build/preview.png
+& $cli raw $photo _build/sensor.raw
+& $cli develop $photo _build/photo.png --algorithm malvar
+& $cli develop $photo _build/linear.ppm --algorithm ahd --bits 16 --tone linear
+moon run examples/probe --target native --release -- $photo
+```
+
 The Canon EOS 5D Mark III file contains a 256 × 143 uncompressed thumbnail, a 1904 × 1064 JPEG preview and a 1920 × 1080 CFA image in 32 lossless JPEG tiles. `extract … preview` chooses the larger preview. Expect 4,147,200 bytes of uncropped RAW and a 1904 × 1064 color image after the default crop. Existing files are protected. Use a new output path for each run.
 
 ### What the TIFF readers return
@@ -60,32 +81,32 @@ On LG #1043 and Sigma #7280, `t-ujiie-g/tiff` recovered every sensor value that 
 
 ## Offline darkroom
 
-```sh
-python3 tools/build_demo.py
-```
+[Download the offline 0.4.0 release with a Canon DNG](https://github.com/molang163/moondng/releases/download/v0.4.0/moondng-example.html). Save `moondng-example.html` and open it in a browser with Wasm-GC. Try the included photo or choose your own DNG, even offline.
 
-Open `_build/moondng.html` directly in a Wasm-GC browser. Drop a DNG or use the file picker. The engine runs inside a local worker. There is no server, network request or photo upload. To embed four complete CC0 camera files for an offline demonstration, run
+The screenshot and editing tools described here are from the development version. To build it from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
 
 ```sh
-python3 tools/verify_raw.py --fetch-only --cache ~/.cache/moondng \
-  --sample 1043 --sample 5098 --sample 2671 --sample 5961
-python3 tools/build_demo.py --sample-cache ~/.cache/moondng --gallery
+python3 studio/build.py _build/moondng.html
 ```
 
-Open `_build/moondng-gallery.html` and choose the mountain, lake, clouds or valley. Omit `--gallery` for `_build/moondng-example.html` with just #5098. The welcome thumbnails are only navigation. Opening a sample decodes its embedded DNG.
+Open `_build/moondng.html` directly in a browser with Wasm-GC. The single file includes the Sigma fp DNG from the quick start. Click the thumbnail, select files or drop your own DNGs. You can disconnect before opening the page. Add `--no-samples` for a smaller file.
 
-- Use **1–4** for the mosaic, demosaiced camera RGB, balanced camera RGB and final color. **Z** toggles 100%, use the wheel or pinch to zoom and drag to pan. Point at a pixel to inspect the nearest sample before corrections.
-- **C** pins edit A. Change the method on B and drag the divider to compare edges. The histogram and elapsed times describe the current render. Select **取灰** and click a mid-gray area of B for white balance.
-- Dragging uses an approximate linear-light preview up to 900 px on the long edge. Release to recompute the full image. Only the full render can be exported. Double-click a slider to reset it. Undo/redo up to 64 edits with Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z. Opening another photo clears that history.
-- Press **J** to mark pure black and pure white in the displayed image, or toggle each warning below the histogram. In split view the histogram follows B. These display aids do not change the export or measure sensor saturation.
-- Monochrome files offer **1** for sensor brightness and **4** for the final image. X-Trans uses green-guided color differences. For sites with multiple readings the selector switches between them, including in a pinned comparison. Best-quality size appears when the camera specifies an extra scale.
-- For RGB LinearRaw, **1** and **2** show unbalanced camera RGB. The probe reads three codes, reconstructed from JPEG when the source is lossy. Toggle local brightness compensation at the final stage on images with a profile gain table.
-- The Chinese UI saves 8/16-bit PNG and uncropped RAW. Linear PNG keeps linear codes with `gAMA = 1`. The canvas displays these with the sRGB curve. Some viewers lose precision in dark areas of a linear 16-bit file.
-- On the final image, select a camera profile and toggle its look, tone curve and local color tables. SDR looks with a table or curve start enabled. A file with an embedded ICC transform offers that as a separate rendering choice. Profile edits participate in undo, comparison and full-size PNG export.
+- **Adjust** exposure, brightness and white balance, or start from a preset. Press **W** and click a neutral area to set white balance. Pinch or scroll to zoom and drag to pan. Hold Compare to see the original, or press and hold the photo on a phone. Double-click a slider to reset it. The arrow next to a group heading resets the whole group. On a phone, tap the number to type a value.
+- **Crop** or add a **Local** adjustment with a brush, linear gradient or radial mask. The browser remembers edits locally when storage is available. The DNG stays unchanged. Use the filmstrip to copy global adjustments to another photo.
+- **Export** a full-size or reduced JPEG, an 8/16-bit PNG or PPM, or the uncropped RAW samples. Choose one photo, all edited photos or the whole strip. JPEG carries selected camera and exposure tags. Location and camera serial numbers are omitted. On supported phones, tap **Share** in the download notice for a single photo.
+- **Info → Development steps** opens a separate view for checking the decoder. Press **1–4** to follow a Bayer image from the mosaic to the finished color. **Z** switches to 100%, **C** pins a comparison and **J** marks clipped pixels on screen. Inspect individual samples, choose a demosaicing method, camera profile or auxiliary image, and save its PNG or samples. These controls are independent of the main edits.
+
+To host the installable version with five [CC0 examples](studio/photos/gallery.tsv), build a directory and serve it over HTTPS or localhost.
+
+```sh
+python3 studio/build.py _build/site --gallery
+```
+
+The build downloads missing examples and verifies their checksums. To embed all five in one offline file, replace `_build/site` with `_build/gallery.html` (about 210 MB). On the hosted site, a visitor downloads each DNG only when selecting it. After the first visit the service worker can reopen the app offline. Your own photos are processed locally. See [how the studio works](docs/studio.md) for the preview and export pipelines.
 
 ## CLI and library
 
-`check` prints [a compatibility report](docs/metadata.md#compatibility--读取兼容性) and exits with status 1 on a discrepancy. Open **原片信息 → 读取兼容性** in the darkroom or use `@dng.inspect_dng(data).compatibility` in MoonBit. A missing camera identifier, for example, can be reported while still allowing sample export. Use `verify` for embedded digests.
+`check` reports [compatibility and image digests](docs/metadata.md#compatibility--读取兼容性). A compatibility issue or a digest mismatch sets exit status 1. A missing image digest is allowed. Use `verify` to require a digest and include any embedded original. Header diagnostics are available under **Info → Compatibility** in the darkroom and through `@dng.inspect_dng(data).compatibility` in MoonBit.
 
 `info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Each pixel contributes `samples_per_pixel` interleaved values even for separate planes. Typical Bayer, X-Trans and monochrome images have one value per site, RGB LinearRaw has three. The camera may already have interpolated or combined frames.
 
@@ -125,7 +146,16 @@ The extension selects PNG, binary PPM or floating-point PFM. Use `--tone linear 
 
 ### Library example
 
-In a new project (`moon new myproject`, then `cd myproject`), [install the library](#install-the-library). Replace `cmd/main/moon.pkg` with
+Start in the parent directory of the `moondng` checkout. This places the new project beside the checkout so it can use the Sigma sample. The Mooncakes package omits the DNG.
+
+```sh
+moon new myproject
+cd myproject
+moon update
+moon add molang163/moondng@0.4.0
+```
+
+Replace `cmd/main/moon.pkg` with
 
 ```moonbit
 import {
@@ -155,21 +185,21 @@ async fn main {
 }
 ```
 
-With the source checkout beside `myproject`, develop the Sigma file at −0.5 EV. The program writes a 16-bit PNG and refuses to overwrite an existing file.
+Run this in `myproject` to develop the Sigma file at −0.5 EV. You can substitute your own DNG path. The program writes a 16-bit PNG and refuses to overwrite an existing file.
 
 ```sh
 moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.png
 ```
 
-Only the file I/O example is limited to Wasm and Native. The [library](pkg.generated.mbti) also runs on Wasm-GC and JS. For an in-memory input use `@dng.decode(bytes).develop().png()` and handle `@dng.DngError`. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](web/engine.mjs).
+Only the file I/O example is limited to Wasm and Native. The [library](pkg.generated.mbti) also runs on Wasm-GC and JS. For an in-memory input use `@dng.decode(bytes).develop().png()` and handle `@dng.DngError`. See the [sensor probe](examples/probe/main.mbt) and [JS/Wasm adapter](studio/inspect/engine.mjs).
 
 - `inspect_dng` reads metadata and validates the layout and initial scan headers. `decode` reads all samples. For large BigTIFFs, `inspect_dng_at` and `decode_at` accept a 64-bit size and an asynchronous range reader.
 - `raw.value_at(x, y, plane=0)` returns an uncropped value or `None` outside the image. `raw.data[i]` returns a `Double` from `U16`, `U32` or `F32` storage. The legacy `raw.samples` and `raw.sample_at` only expose `U16`. For wider or floating data they return an empty array and `None`.
 - Use `raw.sensor_plane(sample=0)` for CFA data. `meta.black_at` uses active-area coordinates. Map stored coordinates through `raw.mosaic_site` before calling `meta.color_at`. A trimmed site or early warp can leave no exact match.
-- `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. `develop(preview_edge=900)` can retain an interactive `EditPreview`.
-- On the development branch, `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
+- `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. For a [thumbnail](examples/develop/main.mbt), call `develop(preview_edge=320)`, then `adjust()` on the view in `image.preview`. `image.preview_rgb8()` returns the full image.
+- In the checkout (unavailable in Mooncakes 0.4.0), `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
-For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). If a parent workspace interferes with a standalone checkout, set `MOON_WORK=off`.
+For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Run `moon tree` in `myproject` to see which copy it uses. To try the installed package again, open a new terminal in `myproject` and run `export MOON_WORK=off` in zsh or Bash, or `$env:MOON_WORK = "off"` in PowerShell.
 
 ### Edit a scene from this checkout
 
@@ -186,14 +216,14 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photographs, synthetic tests and unsupported combinations. Native CR3, NEF and ARW files are outside this project's scope.
 
 - **Storage.** Classic TIFF and BigTIFF, both byte orders, SubIFDs, strips, tiles, separate planes and interleaving. Uncompressed 8–32-bit unsigned integers or 16/24/32-bit floats. Deflate with DNG predictors for 32-bit unsigned or floating samples.
-- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and selected integer and binary16 JPEG XL images via [suica/jxl 0.1.1](docs/sources.md#jpeg-xl). See [JPEG XL restrictions](docs/jpeg-xl-limits.md), including a truncated stream that can go undetected.
+- **Compression.** Lossless JPEG SOF3, 8-bit lossy JPEG LinearRaw and [JPEG XL stills with 8–16 bit unsigned or binary16 samples](docs/jpeg-xl-limits.md).
 - **Development.** Four Bayer orders, X-Trans, monochrome and up to 16 LinearRaw channels subject to the codec. Linearization, black and white levels, [14 opcode types](docs/dng-coverage.md#7--opcode-processing--校正指令), white balance, [camera profiles](docs/camera-profiles.md), fractional crops and all eight orientations. Unsupported required operations fail.
 - **Other data.** [Read metadata and recover originals](docs/metadata.md) with `tags`, `tag`, `original` and `verify`. Use [`extract`](docs/auxiliary-images.md) for previews, enhanced and reduced RAW, depth and masks. Check attachments and JSON for location and camera identifiers before sharing.
 - **Memory.** The browser accepts files up to 256 MiB. The CLI reads large BigTIFFs by range with a cumulative 512 MiB budget. Full-size sample and output buffers can still exhaust memory on smaller devices.
 
 ## Verification
 
-[90 of 91 distinct CC0 files](docs/cameras.md) produced a full-size image, covering 25 brands and 69 model names. This includes converted files. Blackmagic #7317 stores DCT data where a 12-bit CFA image requires lossless Huffman JPEG. Both `info` and `develop` reject it.
+Version 0.4.0 produced a full-size image for [90 of 91 distinct CC0 files](https://github.com/molang163/moondng/blob/v0.4.0/docs/cameras.md), covering 25 brands and 69 model names including converted files. The current source also reads [Blackmagic #7317, #4439 and #4440](docs/verification.md#blackmagic-12-位有损-jpeg). Their 12-bit CFA tiles use lossy SOF1 under compression 7, so `check` flags a nonstandard encoding.
 
 | What was compared | Result |
 | --- | --- |
@@ -208,5 +238,12 @@ The [DNG 1.7.1.0 coverage table](docs/dng-coverage.md) distinguishes real photog
 ## License
 
 [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [Technical references and fixture licenses](docs/sources.md)
+
+The [JPEG XL decoder](internal/jxl/README.md) includes [suica/jxl 0.1.1](docs/sources.md#jpeg-xl)
+by suica and the jxl.mbt contributors, a MoonBit port of jxl-oxide 0.12.6
+by Wonwoo Choi and contributors. We use the [MIT license](internal/jxl/LICENSE-MIT).
+moondng adds [DNG block and sample handling](jpeg_xl.mbt), fixes truncated
+streams, one-row filtering, floating-point and color decoding, and speeds up
+entropy decoding and inverse transforms.
 
 **This product includes DNG technology under license by Adobe.**

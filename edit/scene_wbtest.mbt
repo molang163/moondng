@@ -92,3 +92,20 @@ test "reduced views preserve the average brightness" {
     assert_true((mean - 0.5).abs() < 0.03)
   }
 }
+
+///|
+test "pyramid reduction averages all four pixels and repeats the last column" {
+  let level = Level::{
+    width: 3,
+    height: 2,
+    data: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+  }.halve()
+  assert_eq((level.width, level.height), (2, 1))
+  assert_eq(level.data, [0, 0.25, 0, 0.5, 0, 0.5])
+}
+
+///|
+test "probe coordinates include the tile origin and the sampling step" {
+  let scene = Scene::new(3, 1, [1, 0, 0, 0, 1, 0, 0, 0, 1], x=10, y=4, step=2)
+  assert_eq(scene.average(13, 5, 0), [0, 1, 0])
+}

@@ -7,14 +7,35 @@
 // flat parts of the photograph, after the same steps as the picture itself.
 
 ///|
-/// Side of a flat part in photograph pixels.
+/// Side length in full-resolution photograph pixels of each square RGB patch
+/// used to measure noise.
+///
+/// ```mbt check
+/// test {
+///   let side = @edit.NOISE_TILE
+///   let patch = FixedArray::make(side * side * 3, 0.0F)
+///   assert_true(@edit.NoiseSample::new(patch) is None)
+/// }
+/// ```
 pub const NOISE_TILE : Int32 = 128
 
 ///|
 const NOISE_TILES : Int32 = 32
 
 ///|
-/// Flat parts of one photograph.
+/// Noise measurements from flat regions of a single photograph. Pass the
+/// sample to `Photo::new` to enable noise reduction at different zoom levels.
+///
+/// ```mbt check
+/// test {
+///   let side = @edit.NOISE_TILE
+///   let patch = FixedArray::make(side * side * 3, 0.2F)
+///   patch[1] = 0.21F
+///   let sample = @edit.NoiseSample::new(patch)
+///   let photo = @edit.Photo::new(side, side, noise?=sample)
+///   assert_true(photo.noise is Some(_))
+/// }
+/// ```
 struct NoiseSample {
   /// The parts below each other.
   tiles : Scene
@@ -41,8 +62,18 @@ priv struct NoiseLimits {
 }
 
 ///|
-/// Choose flat parts of a reduced photograph that covers `width` × `height`
-/// pixels. Returns the upper left corners for `NoiseSample::new`.
+/// Find up to 32 flat patches at different brightness levels in an overview of
+/// the whole photograph. Pass the full pixel dimensions and use the returned
+/// upper left corners to read full-resolution `NOISE_TILE` squares for
+/// `NoiseSample::new`.
+///
+/// ```mbt check
+/// test {
+///   let pixels = FixedArray::make(8 * 8 * 3, 0.25F)
+///   let overview = @edit.Scene::new(8, 8, pixels, step=16.0)
+///   assert_eq(overview.flat_parts(128, 128), [(0, 0)])
+/// }
+/// ```
 pub fn Scene::flat_parts(
   self : Scene,
   width : Int32,
@@ -129,8 +160,24 @@ fn Level::structure(
 }
 
 ///|
-/// `data` holds square parts of the photograph with `NOISE_TILE` pixels on
-/// each side, one after the other, like `Scene`.
+/// Estimate noise from consecutive full-resolution squares of interleaved
+/// linear RGB, each `NOISE_TILE` pixels per side. Returns `None` without a
+/// complete tile or measurable noise, and trailing partial tiles can cause an
+/// abort.
+///
+/// ```mbt check
+/// test {
+///   let side = @edit.NOISE_TILE
+///   let tile = FixedArray::makei(side * side * 3, i => {
+///     if i % 2 == 0 {
+///       0.249F
+///     } else {
+///       0.251F
+///     }
+///   })
+///   assert_true(@edit.NoiseSample::new(tile) is Some(_))
+/// }
+/// ```
 pub fn NoiseSample::new(data : FixedArray[Float]) -> NoiseSample? {
   let count = data.length() / (NOISE_TILE * NOISE_TILE * 3)
   if count == 0 {

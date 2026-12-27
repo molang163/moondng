@@ -83,6 +83,7 @@ priv struct Ifd {
   shadowed : Array[Int32]
   next : Int32
   mut next_in_value : Bool
+  mut auxiliary_issue : String?
 }
 
 ///|
@@ -93,6 +94,7 @@ fn Tiff::directory(
   offset : Int32,
   big : Bool,
   base~ : Int32 = 0,
+  image~ : Bool = false,
 ) -> Ifd raise DngError {
   let (prefix, stride, tail) = if big { (8, 20, 8) } else { (2, 12, 4) }
   guard offset >= base &&
@@ -106,15 +108,21 @@ fn Tiff::directory(
     self.short(offset).to_uint64()
   }
   guard count <= 4096 else { raise Unsupported("too many TIFF tags") }
-  let n = count.to_int()
   let first = offset + prefix
-  guard n * stride <= self.data.length() - first - tail else {
-    raise Invalid("truncated TIFF directory")
-  }
   let entries = Map([])
   let shadowed = []
-  for i in 0..<n {
-    let at = first + stride * i
+  let mut n = 0
+  while n < count.to_int() {
+    let at = first + stride * n
+    // Some cameras count the zero NextIFD as an entry. Never read
+    // following image bytes as more tags (DNG SDK, ParseIFD).
+    if image && !big && self.word(at) == 0 {
+      break
+    }
+    guard at <= self.data.length() - tail - stride else {
+      raise Invalid("truncated TIFF directory")
+    }
+    n += 1
     let tag = self.short(at)
     if entries.get(tag) is Some(previous) {
       shadowed.push(previous)
@@ -134,6 +142,13 @@ fn Tiff::directory(
     shadowed,
     next: self.index(link, big),
     next_in_value: false,
+    auxiliary_issue: None,
+  }
+  if n < count.to_int() {
+    guard image_role(dir.scalar(254, default=0)) is Some(_) else {
+      raise Invalid("truncated TIFF directory")
+    }
+    dir.auxiliary_issue = Some("overstated IFD count, stopped at zero next-IFD")
   }
   // Filter after resolving duplicates so an empty last entry never
   // resurrects an earlier value. Required reads still fail when absent.
@@ -411,23 +426,40 @@ fn Ifd::reserve_metadata(
 // row margins. This needs only their byte ranges, never a preview decoder.
 fn Ifd::reserve_preview(
   self : Ifd,
-  ranges : Array[(Int32, Int32)],
+  size : UInt64,
+  available : Int32,
+  reserve : (UInt64, UInt64) -> Unit,
 ) -> Unit raise DngError {
-  let header = if self.big { 16 } else { 8 }
+  let header = if self.big { 16UL } else { 8UL }
+  let mut limit = available
   for (a, b) in [(273, 279), (324, 325), (513, 514)] {
     if !self.entries.contains(a) || !self.entries.contains(b) {
       continue
     }
-    let (_, n, _) = self.field(a, self.int_types(a))
-    guard n <= 1_000_000 - ranges.length() else {
-      raise Unsupported("too many preview blocks")
+    let (offsets, counts) = (self.addresses(a, limit), self.addresses(b, limit)) catch {
+      Invalid(message) => {
+        guard image_role(self.scalar(254, default=0)) is Some(_) else {
+          raise Invalid(message)
+        }
+        self.auxiliary_issue = Some(message)
+        continue
+      }
+      e => raise e
     }
-    let offsets = self.ints(a, n)
-    let counts = self.ints(b, n)
+    guard offsets.length() == counts.length() else {
+      raise Invalid("mismatched preview offsets and counts")
+    }
+    limit -= offsets.length()
     for i, pos in offsets {
-      let size = counts[i]
-      if pos >= header && size > 0 && pos <= self.file.data.length() - size {
-        ranges.push((pos, pos + size))
+      let length = counts[i]
+      // Both public APIs use signed Int64 file positions.
+      guard pos <= 0x7fff_ffff_ffff_ffffUL && length <= 0x7fff_ffff_ffff_ffffUL else {
+        raise Invalid("preview block out of range")
+      }
+      if pos >= header && pos <= size && length > 0 && length <= size - pos {
+        reserve(pos, pos + length)
+      } else {
+        self.auxiliary_issue = Some("block \{i} outside file or empty")
       }
     }
   }
@@ -459,8 +491,23 @@ fn tiff_header(data : Bytes) -> (Tiff, Bool) raise DngError {
 }
 
 ///|
+// A malformed role on an explicitly non-camera image must not prevent
+// reading the sensor. Never guess the role of a CFA or LinearRaw image.
+fn Ifd::subfile_type(self : Ifd) -> Int32 raise DngError {
+  self.scalar(254, default=0) catch {
+    Invalid(message) => {
+      guard self.scalar(262) is (0 | 1 | 2 | 4 | 6 | 51177 | 52527) else {
+        raise Invalid(message)
+      }
+      -1
+    }
+    e => raise e
+  }
+}
+
+///|
 fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
-  let photo = if self.scalar(254, default=0) == 0 {
+  let photo = if self.subfile_type() == 0 {
     self.scalar(262, default=0)
   } else {
     0
@@ -486,7 +533,7 @@ fn raw_ifds(
 ) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let (file, big) = tiff_header(data)
   let first = file.index(if big { 8 } else { 4 }, big)
-  let root = file.directory(first, big)
+  let root = file.directory(first, big, image=true)
   guard root.entries.contains(50706) else {
     raise Invalid("missing DNGVersion")
   }
@@ -495,7 +542,11 @@ fn raw_ifds(
   let mut best = root
   let mut area = 0
   for i = 0; i < queue.length(); i = i + 1 {
-    let dir = if i == 0 { root } else { file.directory(queue[i], big) }
+    let dir = if i == 0 {
+      root
+    } else {
+      file.directory(queue[i], big, image=true)
+    }
     let children = [dir.next]
     if dir.entries.get(330) is Some(at) {
       let n = dir.entry_count(at)
@@ -524,7 +575,11 @@ fn raw_ifds(
       area = candidate
     } else if candidate == 0 {
       other.push(dir)
-      dir.reserve_preview(tables)
+      dir.reserve_preview(
+        data.length().to_uint64(),
+        1_000_000 - tables.length(),
+        (a, b) => tables.push((a.to_int(), b.to_int())),
+      )
     }
     for ptr in children {
       if ptr == 0 {

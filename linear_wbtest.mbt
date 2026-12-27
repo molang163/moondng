@@ -69,6 +69,28 @@ test "LinearRaw channels, black repeats, white levels, crop and rotation" {
 }
 
 ///|
+test "check reports an unreachable integer WhiteLevel only without linearization" {
+  let planes = Array::make(3, Bytes::make(30, 255))
+  for
+    (white, table, warn) in [
+      (255, false, false),
+      (256, false, true),
+      (65535, true, false),
+    ] {
+    let tags = { 50717: (4, [255, white, 255]) }
+    if table {
+      tags[50712] = (3, [0, 65535])
+    }
+    let file = linear_blocks(planes, 8, 1, extra=tags)
+    let (report, _) = check_dng(file)
+    assert_eq(report.issues.any(i => i.field == "WhiteLevel"), warn)
+    let image = decode(file)
+    assert_eq(image.meta.white_levels[1], white.to_double())
+    assert_eq(image.samples[1], 255)
+  }
+}
+
+///|
 test "LinearRaw preserves the sensor codes when applying a short LUT and rejects CFA-only controls" {
   let raw = decode(linear_fixture(extra={ 50712: (3, [0, 25, 50]) }))
   assert_eq(raw.to_le_bytes(linearized=true)[30], 50)
@@ -196,7 +218,7 @@ test "MapPolynomial rejects invalid degree, size, planes, pitch and non-finite c
       b"",
       polynomial_payload(Array::make(10, 1.0)),
       polynomial_payload([1.0]) + b"\x00",
-      polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 3, 1, 1]),
+      polynomial_payload([1.0], region=[0, 0, 2, 3, 3, 1, 1, 1]),
       polynomial_payload([1.0], region=[0, 0, 2, 3, 1, 1, 0, 1]),
       polynomial_payload([0.0 / 0.0]),
     ] {

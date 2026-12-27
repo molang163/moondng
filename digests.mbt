@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// A DNG checksum comparison. Both strings contain 16 bytes in hex.
-/// These checks detect file damage. They do not authenticate the file.
+/// Compare a stored checksum with the computed value, each a hexadecimal
+/// string representing 16 bytes. A match checks integrity, not authorship.
+///
+/// ```mbt check
+/// test {
+///   let checks = @moondng.verify_digests(example_dng())
+///   assert_eq(checks[0].tag, 50973)
+///   assert_true(checks[0].matches)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct DigestCheck {
   tag : Int32
@@ -186,19 +194,114 @@ fn Ifd::has_image_digest(root : Ifd) -> Bool {
 }
 
 ///|
+fn DngFile::verify_image(file : DngFile) -> Array[DigestCheck] raise DngError {
+  let mask = match file.digest_mask() {
+    None => None
+    Some((dir, info)) =>
+      Some(file.decode_layer(dir, info, [], []).mask_digest())
+  }
+  file.image_checks(mask)
+}
+
+///|
+async fn BigSource::verify_image(
+  source : BigSource,
+  file : DngFile,
+) -> Array[DigestCheck] {
+  let mask = match file.digest_mask() {
+    None => None
+    Some((dir, info)) => {
+      let (layer, offsets) = source.load(dir, auxiliary=true)
+      Some(file.decode_layer(layer, info, offsets, []).mask_digest())
+    }
+  }
+  file.image_checks(mask)
+}
+
+///|
+fn DngFile::check_report(
+  file : DngFile,
+  checks : Array[DigestCheck],
+) -> (DngCompatibility, Array[DigestCheck]) raise DngError {
+  // Only a complete inflate locates the verified zlib trailer. An image
+  // digest already did that work and collected any decoding diagnostics.
+  if checks.is_empty() && file.main.meta.compression == 8 {
+    ignore(file.main.unpack(file.raw.file.data))
+  }
+  (file.main.meta.compatibility, checks)
+}
+
+///|
+/// Report reader compatibility and any stored main-image digests,
+/// returning mismatches as data and raising DngError for malformed or
+/// unsupported input. Use `verify_digests` to include embedded originals.
+///
+/// ```mbt check
+/// test {
+///   let (report, checks) = @moondng.check_dng(example_dng())
+///   assert_eq(report.file_version, "1.7.0.0")
+///   assert_true(checks.is_empty())
+/// }
+/// ```
+pub fn check_dng(
+  data : Bytes,
+) -> (DngCompatibility, Array[DigestCheck]) raise DngError {
+  let file = DngFile::open(data)
+  file.check_report(
+    if file.root.has_image_digest() {
+      file.verify_image()
+    } else {
+      []
+    },
+  )
+}
+
+///|
+/// Check compatibility and main-image digests using the BigTIFF size
+/// and exact ranges in bytes. Mismatches are reported in the result.
+/// Reader errors propagate and invalid or unsupported input raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let (report, checks) = @moondng.check_dng_at(file.length().to_int64(), (
+///     pos,
+///     n,
+///   ) => file[pos.to_int():pos.to_int() + n].to_owned())
+///   assert_true(report.issues.is_empty())
+///   assert_true(checks.is_empty())
+/// }
+/// ```
+pub async fn check_dng_at(
+  size : Int64,
+  read_at : async (Int64, Int32) -> Bytes,
+) -> (DngCompatibility, Array[DigestCheck]) {
+  let (source, file) = open_big(size, read_at)
+  file.check_report(
+    if file.root.has_image_digest() {
+      source.verify_image(file)
+    } else {
+      []
+    },
+  )
+}
+
+///|
 /// Check each stored RawImageDigest, NewRawImageDigest and
-/// OriginalRawFileDigest. An empty array means the file carries none.
-/// Mismatches are returned as data, malformed inputs raise DngError.
+/// OriginalRawFileDigest, returning an empty array if none are present.
+/// Mismatches are returned as data. Malformed or unsupported input raises
+/// DngError.
+///
+/// ```mbt check
+/// test {
+///   let checks = @moondng.verify_digests(example_dng())
+///   assert_eq(checks.map(c => c.matches), [true])
+/// }
+/// ```
 pub fn verify_digests(data : Bytes) -> Array[DigestCheck] raise DngError {
   let (index, reserved) = TagIndex::open(data)
   let checks = if index.root.has_image_digest() {
-    let file = index.parse_image(reserved)
-    let mask = match file.digest_mask() {
-      None => None
-      Some((dir, info)) =>
-        Some(file.decode_layer(dir, info, [], []).mask_digest())
-    }
-    file.image_checks(mask)
+    index.parse_image(reserved).verify_image()
   } else {
     []
   }
@@ -211,8 +314,20 @@ pub fn verify_digests(data : Bytes) -> Array[DigestCheck] raise DngError {
 }
 
 ///|
-/// Check a BigTIFF using range reads. An archive-only check skips the
-/// primary image and does not inflate or export the original file.
+/// Check all stored digests using the BigTIFF size and exact byte ranges.
+/// An archive-only check skips sensor data and avoids inflating the
+/// original. Mismatches are results, reader errors propagate and invalid
+/// or unsupported input raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let checks = @moondng.verify_digests_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq(checks.map(c => c.tag), [50973])
+/// }
+/// ```
 pub async fn verify_digests_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -220,15 +335,7 @@ pub async fn verify_digests_at(
   let source = BigSource::new(size, read_at)
   let index = source.tag_index()
   let checks = if index.root.has_image_digest() {
-    let file = source.parse_image(index)
-    let mask = match file.digest_mask() {
-      None => None
-      Some((dir, info)) => {
-        let (layer, offsets) = source.load(dir, auxiliary=true)
-        Some(file.decode_layer(layer, info, offsets, []).mask_digest())
-      }
-    }
-    file.image_checks(mask)
+    source.verify_image(source.parse_image(index))
   } else {
     []
   }

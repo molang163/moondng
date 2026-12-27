@@ -11,7 +11,14 @@ priv struct Cfa {
 }
 
 ///|
-/// Whether this layout admits the parity-based Bayer filters.
+/// Return true for the four rectangular 2×2 Bayer patterns.
+///
+/// ```mbt check
+/// test {
+///   assert_true(@moondng.RGGB.is_bayer())
+///   assert_false(@moondng.XTrans.is_bayer())
+/// }
+/// ```
 pub fn Bayer::is_bayer(self : Bayer) -> Bool {
   self is (RGGB | GRBG | GBRG | BGGR)
 }
@@ -20,6 +27,14 @@ pub fn Bayer::is_bayer(self : Bayer) -> Bool {
 /// Filter color at a mosaic site, relative to the origin after list 2.
 /// Use RawImage::mosaic_site to translate stored coordinates. The codes
 /// 0..6 mean red, green, blue, cyan, magenta, yellow and white respectively.
+/// Returns None for LinearRaw or a site outside the active area.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.color_at(1, 1), Some(2))
+/// }
+/// ```
 pub fn Metadata::color_at(self : Metadata, x : Int32, y : Int32) -> Int32? {
   guard self.bayer != NoCFA &&
     x >= 0 &&
@@ -65,7 +80,7 @@ fn rgb_filters(colors : Array[Int32]) -> Bool {
 }
 
 ///|
-fn Ifd::cfa(self : Ifd, version : UInt32) -> Cfa raise DngError {
+fn Ifd::cfa(self : Ifd) -> Cfa raise DngError {
   let dim = self.ints(33421, 2, types=[3])
   guard dim[0] > 0 && dim[1] > 0 else {
     raise Invalid("zero CFARepeatPatternDim")
@@ -95,9 +110,6 @@ fn Ifd::cfa(self : Ifd, version : UInt32) -> Cfa raise DngError {
     1
   }
   guard layout >= 1 && layout <= 9 else { raise Invalid("invalid CFALayout") }
-  if layout >= 6 && version < 0x01030000U {
-    raise Invalid("CFALayout 6 to 9 requires DNGVersion >= 1.3")
-  }
   let kind : Bayer = if layout == 1 && dim == [2, 2] {
     match pattern {
       [0, 1, 1, 2] => RGGB

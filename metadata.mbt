@@ -40,17 +40,11 @@ fn Ifd::geometry(
     active.height > 0 else {
     raise Invalid("invalid ActiveArea")
   }
-  // Enhanced data may already have lost the optically masked borders.
-  // Apply the original crop once, relative to its own active image.
-  let (origin, size) = if enhanced is Some(m) &&
-    !self.entries.contains(50719) &&
-    !self.entries.contains(50720) {
-    let x = active.width.to_double() / m.active.width.to_double()
-    let y = active.height.to_double() / m.active.height.to_double()
-    (
-      [m.default_crop_origin[0] * x, m.default_crop_origin[1] * y],
-      [m.default_crop_size[0] * x, m.default_crop_size[1] * y],
-    )
+  // The SDK's ReadEnhancedImage inherits the crop as a pair in pixels.
+  // Only an explicit size starts a new crop, with a default origin of zero.
+  let inherited = enhanced is Some(_) && !self.entries.contains(50720)
+  let (origin, size) = if inherited && enhanced is Some(m) {
+    (m.default_crop_origin.copy(), m.default_crop_size.copy())
   } else {
     (
       self.crop_origin(),
@@ -62,18 +56,22 @@ fn Ifd::geometry(
   }
   // DNG stores horizontal/vertical offsets relative to ActiveArea. Check the
   // original coordinates before snapping both edges to whole pixels.
-  let right = origin[0] + size[0]
-  let bottom = origin[1] + size[1]
-  guard right <= active.width.to_double() && bottom <= active.height.to_double() else {
+  guard inherited ||
+    (
+      origin[0] + size[0] <= active.width.to_double() &&
+      origin[1] + size[1] <= active.height.to_double()
+    ) else {
     raise Invalid("DefaultCrop outside ActiveArea")
   }
-  let x = origin[0].round().to_int()
-  let y = origin[1].round().to_int()
+  let (left, w) = crop_source(origin[0], size[0], active.width)
+  let (top, h) = crop_source(origin[1], size[1], active.height)
+  let x = left.round().to_int()
+  let y = top.round().to_int()
   let crop = Rect::{
     x: active.x + x,
     y: active.y + y,
-    width: right.round().to_int() - x,
-    height: bottom.round().to_int() - y,
+    width: (left + w).round().to_int() - x,
+    height: (top + h).round().to_int() - y,
   }
   guard crop.width > 0 && crop.height > 0 else {
     raise Invalid("empty DefaultCrop")
@@ -94,7 +92,7 @@ fn Ifd::profile(
   } else {
     (50778 + index, 50721 + index, 50723 + index, 50964 + index, 50725 + index)
   }
-  if channels <= 3 && self.entries.contains(rm) {
+  if channels < 3 && self.entries.contains(rm) {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
   let identity = Array::makei(channels * channels, i => {
@@ -120,7 +118,12 @@ fn Ifd::profile(
     color: self.numbers(cm, channels * 3, [10]),
     calibration,
     forward: self.numbers(fm, channels * 3, [10]),
-    reduction: self.numbers(rm, channels * 3, [10]),
+    // Three-color cameras need no reduction, including for secondary lights.
+    reduction: if channels == 3 {
+      []
+    } else {
+      self.numbers(rm, channels * 3, [10])
+    },
   }
 }
 
@@ -174,9 +177,8 @@ fn Ifd::camera(
   }
   let matched = self.text(50931) == dir.text(50932)
   let profile1 = dir.profile(self, 0, matched, channels)
-  let profile2 = if [50722, 50726, 50779, 50965].any(tag => {
-      dir.entries.contains(tag)
-    }) ||
+  let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
+    (channels != 3 && dir.entries.contains(50726)) ||
     (dir.offset == self.offset && self.entries.contains(50724)) {
     let second = dir.profile(self, 1, matched, channels)
     if dir.entries.contains(50778) &&
@@ -203,6 +205,9 @@ fn Ifd::camera(
         [50725, 50726, 52538],
         [50938, 50939, 52537],
       ] {
+      if tags[0] == 50725 && channels == 3 {
+        continue
+      }
       let count = tags.filter(tag => dir.entries.contains(tag)).length()
       guard count == 0 || count == 3 else {
         raise Invalid(
@@ -214,7 +219,8 @@ fn Ifd::camera(
     ignore(calibration_points(profile1, second, third))
     Some(third)
   } else {
-    guard ![52531, 52532, 52537, 52538].any(tag => dir.entries.contains(tag)) else {
+    guard ![52531, 52532, 52537].any(tag => dir.entries.contains(tag)) &&
+      (channels == 3 || !dir.entries.contains(52538)) else {
       raise Invalid("third calibration without CalibrationIlluminant3")
     }
     None
@@ -301,6 +307,7 @@ fn Ifd::layout(
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
   chroma? : Chroma,
+  issues? : Array[CompatibilityIssue],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
   let planes = if planar { 1 } else { samples_per_pixel }
   // DNG 1.7.1 p. 21 restricts the image, not just each JPEG XL stream.
@@ -361,13 +368,25 @@ fn Ifd::layout(
   if recovered_strip_size {
     counts[0] = 2 * width * height
   }
+  // Some Blackmagic tiles store two CFA rows per 12-bit SOF1 scanline.
+  // Require the same frame type and geometry for every tile.
+  let cfa_dct = compression == 7 &&
+    bits == 12 &&
+    tiled &&
+    samples_per_pixel == 1 &&
+    self.scalar(262) == 32803 &&
+    jpeg_has_sof1(self.file.data, offsets[0], counts[0])
   let layout = Storage::{
     jpeg_tables: if compression is (7 | 34892) {
-      self.jpeg_tables(compression == 7 && !baseline_preview)
+      self.jpeg_tables(
+        compression == 7 && !baseline_preview && !cfa_dct,
+        cfa_dct~,
+      )
     } else {
       None
     },
     baseline_preview,
+    cfa_dct,
     chroma,
     tiled,
     width: w,
@@ -393,6 +412,7 @@ fn Ifd::layout(
   let mut index = 0
   let mut first = None
   let mut jxl_bits = None
+  let padded = Ref(false)
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -420,11 +440,18 @@ fn Ifd::layout(
     if compression == 1 {
       let rows = layout.stored_rows(i, height)
       let extra = count - stride * rows
-      // Some cameras count trailing bytes in a single packed strip.
-      // Never infer an extra row or a longer per-row stride from them.
-      guard extra == 0 ||
-        (!tiled && n == 1 && bits < 16 && extra > 0 && extra < rows.min(stride)) else {
+      // Counts include any trailer. Only the stored dimensions determine
+      // the row stride. The overlap and bounds checks cover the full count.
+      guard extra >= 0 else {
         raise Invalid("invalid byte count for \{kind} \{i}")
+      }
+      // Preserve the established single packed strip convention.
+      let packed_trailer = !tiled &&
+        n == 1 &&
+        bits < 16 &&
+        extra < rows.min(stride)
+      if extra > 0 && !packed_trailer {
+        padded.val = true
       }
     } else if compression == 8 {
       check_deflate(self.file.data[offset:offset + count])
@@ -436,6 +463,7 @@ fn Ifd::layout(
         bits,
         planes,
         sample_format~,
+        padded~,
       ) catch {
         Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
         Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
@@ -445,7 +473,7 @@ fn Ifd::layout(
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
       jxl_bits = Some(depth)
-    } else if compression == 34892 || baseline_preview {
+    } else if compression == 34892 || baseline_preview || cfa_dct {
       let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
@@ -457,6 +485,7 @@ fn Ifd::layout(
           planes~,
           sector=layout.sector(i),
           preview=baseline_preview,
+          cfa_dct~,
           baseline_only~,
           shared?=layout.jpeg_tables,
         ),
@@ -476,11 +505,15 @@ fn Ifd::layout(
         sector=layout.sector(i),
         shared?=layout.jpeg_tables,
         chroma?=layout.chroma,
+        issues?,
       )
       if i == 0 {
         first = Some(header)
       }
     }
+  }
+  if padded.val && issues is Some(notes) {
+    layout.note_padding(notes)
   }
   (layout, first, jxl_bits)
 }
@@ -508,8 +541,18 @@ fn TagIndex::parse_image(
   reserved : Array[(Int32, Int32)],
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
-  let extra = root.extra_profiles(reserved)
   let issues = []
+  let extra = []
+  for base in root.profile_offsets(issues) {
+    let dir = extra_profile(root.file.data, base, reserved) catch {
+      Invalid(_) => {
+        ignored_profile(issues, base)
+        continue
+      }
+      e => raise e
+    }
+    extra.push(dir)
+  }
   let main = parse_ifds(
     root,
     raw,
@@ -672,7 +715,7 @@ fn parse_ifds(
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {
-    raw.cfa(versions.file)
+    raw.cfa()
   }
   let color_planes = if linear { planes } else { cfa.colors.length() }
   let bayer = cfa.kind
@@ -699,7 +742,7 @@ fn parse_ifds(
   guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
-  let levels = raw.levels(bits, planes, sample_format, active)
+  let levels = raw.levels(bits, planes, sample_format, active, versions.issues)
   let (linearization_entries, table_offset) = raw.linearization()
   guard sample_format != 3 || linearization_entries == 0 else {
     raise Unsupported("LinearizationTable requires integer indices")
@@ -710,6 +753,7 @@ fn parse_ifds(
     height,
     planes~,
     bayer=bayer.is_bayer(),
+    linear_u16=sample_format == 1 && bits <= 16,
     color_planes~,
   )
   let colorimetric_reference = if root.entries.contains(50879) {
@@ -720,7 +764,7 @@ fn parse_ifds(
   guard colorimetric_reference <= 2 else {
     raise Invalid("invalid ColorimetricReference")
   }
-  let (profiles, selected_profile) = root.camera_profiles(
+  let (profiles, selected_profile, profile_dirs) = root.camera_profiles(
     profile_source.unwrap_or(raw),
     extra,
     color_planes,
@@ -743,17 +787,35 @@ fn parse_ifds(
     sample_format,
     source_offsets,
     registered_preview~,
+    issues=versions.issues,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
     raise Invalid("SubTileBlockSize exceeds block dimensions")
   }
+  if layout.cfa_dct {
+    versions.issues.push({
+      field: "Compression",
+      message: "nonstandard 12-bit CFA JPEG SOF1, expected lossless SOF3",
+    })
+  }
+  if layout.jpeg_tables is Some(jpeg) && jpeg.has_dri {
+    versions.issues.push({
+      field: "JPEGTables",
+      message: "ignored DRI because each JPEG block resets its restart interval",
+    })
+  }
   // WhiteLevel is measured *after* linearization (DNG 1.7.1 p. 99).
   // A table may expand narrow codes to the entire 16-bit range.
-  if linearization_entries == 0 &&
-    jxl_bits is Some(depth) &&
-    depth != bits &&
-    levels.white.any(v => v > ((1 << bits) - 1).to_double()) {
-    raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
+  if sample_format == 1 &&
+    linearization_entries == 0 &&
+    levels.white.any(v => v > (0xffff_ffffU >> (32 - bits)).to_double()) {
+    if jxl_bits is Some(depth) && depth != bits {
+      raise Invalid("JPEG XL WhiteLevel exceeds BitsPerSample")
+    }
+    versions.issues.push({
+      field: "WhiteLevel",
+      message: "exceeds BitsPerSample range without a LinearizationTable",
+    })
   }
   let (jxl_distance, jxl_effort, jxl_decode_speed) = raw.jxl_parameters(
     compression,
@@ -800,6 +862,9 @@ fn parse_ifds(
     }
   }
   if active.width != width || active.height != height {
+    guard versions.reader >= 0x01010000U else {
+      raise Invalid("non-default ActiveArea requires DNGBackwardVersion >= 1.1")
+    }
     versions.uses("masked pixels", 0x01010000U)
   }
   if cfa.layout >= 6 {
@@ -809,7 +874,7 @@ fn parse_ifds(
     versions.uses("ProfileGainTableMap", 0x01060000U, required=false)
   }
   versions.opcodes(lens.lists)
-  versions.profiles([root] + extra, color_planes)
+  versions.profiles(profile_dirs, color_planes)
   let auxiliary = auxiliary_info(other, orientation, versions~)
   let compatibility = versions.report(root, raw)
   // Before 1.1, category 16 in lossless JPEG included extra bits.
@@ -945,9 +1010,16 @@ fn parse_ifds(
 }
 
 ///|
-/// Read metadata and validate the layout of a supported DNG without
-/// allocating a pixel buffer. Unsupported main images raise DngError,
-/// even when an uncompressed preview is available.
+/// Read metadata and validate the main image layout without allocating a
+/// pixel buffer. Malformed input raises `Invalid`, and unsupported features
+/// of the main image raise `Unsupported` even if a preview is available.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq((meta.width, meta.height), (4, 4))
+/// }
+/// ```
 pub fn inspect_dng(data : Bytes) -> Metadata raise DngError {
   parse_dng(data).meta
 }

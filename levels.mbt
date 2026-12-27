@@ -33,6 +33,7 @@ fn Ifd::levels(
   planes : Int32,
   sample_format : Int32,
   active : Rect,
+  issues : Array[CompatibilityIssue],
 ) -> Levels raise DngError {
   let repeat = if self.entries.contains(50713) {
     let (_, n, _) = self.field(50713, [3])
@@ -55,7 +56,19 @@ fn Ifd::levels(
   }
   let count = rows * cols * planes
   let base = if self.entries.contains(50714) {
-    self.numbers(50714, count, [3, 4, 5])
+    // DNG pp. 27–28. Without repeat dimensions the default is one cell.
+    // Like the SDK, ignore an extra pattern rather than guessing its shape.
+    if !self.entries.contains(50713) &&
+      self.entry_count(self.entries[50714]) > count.to_uint64() {
+      ignore(self.field(50714, [3, 4, 5]))
+      issues.push({
+        field: "BlackLevel",
+        message: "extra entries without BlackLevelRepeatDim, assuming zero",
+      })
+      Array::make(count, 0.0)
+    } else {
+      self.numbers(50714, count, [3, 4, 5])
+    }
   } else {
     Array::make(count, 0.0)
   }
@@ -140,7 +153,16 @@ fn Metadata::black_level(
 }
 
 ///|
-/// Effective black level at an ActiveArea-relative site and storage plane.
+/// Return the black level in sample units, including horizontal and vertical
+/// deltas. Returns None if the active-area coordinates or zero-based sample
+/// index are out of range.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.black_at(1, 0, sample=0), Some(0.0))
+/// }
+/// ```
 pub fn Metadata::black_at(
   self : Metadata,
   x : Int32,

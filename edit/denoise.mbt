@@ -252,6 +252,7 @@ fn Plane::clean_scales(
 /// What noise reduction takes away from the steady values of a view: one
 /// plane of brightness or two of color.
 priv struct Removed {
+  sample : NoiseSample
   strength : Float
   planes : Array[FixedArray[Float]]
 }
@@ -336,7 +337,9 @@ fn View::light_noise(
   sample : NoiseSample,
   strength : Float,
 ) -> FixedArray[Float] {
-  if self.light_removed is Some(r) && r.strength == strength {
+  if self.light_removed is Some(r) &&
+    r.strength == strength &&
+    physical_equal(r.sample, sample) {
     return r.planes[0]
   }
   let scales = noise_scales(self.scale)
@@ -353,7 +356,7 @@ fn View::light_noise(
   for (i, delta) in points {
     removed[i] += delta
   }
-  self.light_removed = Some({ strength, planes: [removed], })
+  self.light_removed = Some({ sample, strength, planes: [removed], })
   removed
 }
 
@@ -366,7 +369,9 @@ fn View::color_noise(
   sample : NoiseSample,
   strength : Float,
 ) -> Array[FixedArray[Float]] {
-  if self.color_removed is Some(r) && r.strength == strength {
+  if self.color_removed is Some(r) &&
+    r.strength == strength &&
+    physical_equal(r.sample, sample) {
     return r.planes
   }
   let scales = noise_scales(self.scale, color=true)
@@ -397,7 +402,7 @@ fn View::color_noise(
     }
     removed
   })
-  self.color_removed = Some({ strength, planes, })
+  self.color_removed = Some({ sample, strength, planes, })
   planes
 }
 

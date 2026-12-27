@@ -111,8 +111,24 @@ test "declared DNG versions and the main image reader floor are independent" {
       ).compatibility
     assert_true(interleaved.backward_version_explicit)
     assert_eq(interleaved.minimum_reader, "1.7.1.0")
+    let early = decode(
+        container_fixture(
+          be~,
+          root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 0, 0]) },
+          extra={ 52547: (4, [2]) },
+        ),
+      ).meta.compatibility
+    assert_eq(early.minimum_reader, "1.7.1.0")
+    assert_true(early.issues.any(i => i.field == "DNGBackwardVersion"))
+    let legacy = { 50707: (1, [1, 0, 0, 0]) }
+    assert_true(
+      container_error(container_fixture(be~, root_extra=legacy)) is Invalid(msg) &&
+      msg.contains("ActiveArea"),
+    )
     let full = inspect_dng(
-        container_fixture(be~, extra={ 50829: (4, [0, 0, 5, 6]) }),
+        container_fixture(be~, root_extra=legacy, extra={
+          50829: (4, [0, 0, 5, 6]),
+        }),
       ).compatibility
     assert_eq(full.minimum_reader, "1.0.0.0")
     assert_true(full.requirements.is_empty())
@@ -378,4 +394,87 @@ test "unknown orientation on a preview SubIFD is reported at the preview" {
       i.message.contains("image 1")
     }),
   )
+}
+
+///|
+test "an explicit readable minimum controls forward compatibility, including a newer major version" {
+  for be in [true, false] {
+    let tags = { 50706: (1, [2, 0, 0, 0]), 50707: (1, [1, 7, 1, 0]) }
+    let raw = decode(container_fixture(be~, root_extra=tags))
+    assert_eq(raw.to_le_bytes(), decode(container_fixture(be~)).to_le_bytes())
+    let c = raw.meta.compatibility
+    assert_eq(c.file_version, "2.0.0.0")
+    assert_eq(c.backward_version, "1.7.1.0")
+    assert_true(c.issues.any(i => i.field == "DNGVersion"))
+    tags[50707] = (1, [1, 7, 1, 1])
+    assert_true(
+      container_error(container_fixture(be~, root_extra=tags)) is Unsupported(_),
+    )
+    tags.remove(50707)
+    assert_true(
+      container_error(container_fixture(be~, root_extra=tags)) is Unsupported(_),
+    )
+  }
+}
+
+///|
+test "warn on inconsistent declarations without weakening the storage version floor" {
+  for be in [true, false] {
+    let tags = { 50706: (1, [1, 1, 0, 0]), 50707: (1, [1, 7, 1, 0]) }
+    let original = decode(container_fixture(be~)).to_le_bytes()
+    let raw = decode(container_fixture(be~, root_extra=tags))
+    assert_eq(raw.to_le_bytes(), original)
+    assert_eq(raw.meta.compatibility.backward_version, "1.7.1.0")
+    assert_true(
+      raw.meta.compatibility.issues.any(i => i.field == "DNGBackwardVersion"),
+    )
+    assert_true(
+      container_error(
+        container_fixture(be~, root_extra=tags, extra={ 50975: (4, [2]) }),
+      )
+      is Invalid(_),
+    )
+    tags[50706] = (1, [1, 0, 0, 0])
+    assert_true(
+      container_error(container_fixture(be~, root_extra=tags)) is Invalid(_),
+    )
+    tags[50706] = (1, [1, 4, 0, 0])
+    tags[50707] = (1, [0, 0, 0, 0])
+    let zero = decode(container_fixture(be~, root_extra=tags))
+    assert_eq(zero.to_le_bytes(), original)
+    assert_eq(zero.meta.compatibility.backward_version, "0.0.0.0")
+    assert_true(
+      zero.meta.compatibility.issues.any(i => i.field == "DNGBackwardVersion"),
+    )
+    tags[50707] = (1, [1, 8, 0, 0])
+    assert_true(
+      container_error(container_fixture(be~, root_extra=tags)) is Unsupported(_),
+    )
+  }
+}
+
+///|
+test "BlackLevel without its repeat dimensions must describe a single cell" {
+  for be in [true, false] {
+    let missing = container_fixture(be~, omit=[50713])
+    let raw = decode(missing)
+    let zero = decode(container_fixture(be~, omit=[50713, 50714]))
+    assert_eq(raw.to_le_bytes(), zero.to_le_bytes())
+    assert_eq(raw.meta.black, zero.meta.black)
+    assert_eq(raw.linearize().values, zero.linearize().values)
+    assert_true(
+      raw.meta.compatibility.issues.any(i => {
+        i.field == "BlackLevel" && i.message.contains("BlackLevelRepeatDim")
+      }),
+    )
+    let single = inspect_dng(
+      container_fixture(be~, omit=[50713], extra={ 50714: (3, [31]) }),
+    )
+    assert_eq(single.black, [31.0, 31.0, 31.0, 31.0])
+    assert_false(single.compatibility.issues.any(i => i.field == "BlackLevel"))
+    assert_true(
+      container_error(container_fixture(be~, extra={ 50713: (3, [2, 2]) }))
+      is Invalid(_),
+    )
+  }
 }

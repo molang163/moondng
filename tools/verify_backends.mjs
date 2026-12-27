@@ -2,22 +2,24 @@
 // Run from the project root after building the release targets. No npm packages.
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
-import {mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
+import {hash} from "node:crypto";
+import {existsSync, mkdtempSync, readFileSync as read, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {createEngine} from "../web/engine.mjs";
-import * as js from "../_build/js/release/build/web/web.js";
+import {createEngine} from "../studio/inspect/engine.mjs";
+import * as js from "../_build/js/release/build/studio/inspect/inspect.js";
 
 const advanced = process.argv[2] === "--advanced";
 const profiles = process.argv[2] === "--profiles";
 const auxiliary = process.argv[2] === "--auxiliary";
 const metadata = process.argv[2] === "--metadata";
 const reject = process.argv[2] === "--reject";
-const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject ? 3 : 2);
-if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject] INPUT.dng ...");
+const samples = process.argv[2] === "--samples";
+const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject || samples ? 3 : 2);
+if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject|--samples] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
-const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/web/web.wasm"));
+const module = await WebAssembly.compile(read("_build/wasm-gc/release/build/studio/inspect/inspect.wasm"));
 assert.deepEqual(WebAssembly.Module.imports(module), []);
 const engines = {
   "wasm-gc": createEngine((await WebAssembly.instantiate(module)).exports),
@@ -41,6 +43,27 @@ function run([command, ...args], input, dir) {
     raw: output("raw", "sensor.raw"),
     color: output("develop", "default.ppm"),
   };
+}
+
+// #1110 used to develop a pink fringe in the draft. At -2 EV, this bright
+// 5×5 patch stays in gamut and uses only the power-law section of sRGB.
+function checkDraftEdge(engine) {
+  const options = {tone: 1, exposure: -2};
+  const full = engine.render({...options, previewEdge: 900});
+  const draft = engine.draft(options);
+  for (let c = 0; c < 3; ++c) {
+    let sum = 0;
+    for (let y = 1690; y < 1695; ++y) {
+      for (let x = 2335; x < 2340; ++x) {
+        const v = full.pixels[(y * full.width + x) * 3 + c];
+        assert.ok(v > 10 && v < 255, "expected a bright, unclipped patch");
+        sum += ((v / 255 + .055) / 1.055) ** 2.4;
+      }
+    }
+    const mean = Math.round(255 * (1.055 * (sum / 25) ** (1 / 2.4) - .055));
+    const value = draft.pixels[(338 * draft.width + 467) * 3 + c];
+    assert.ok(Math.abs(value - mean) <= 1, `Nexus 5X draft channel ${c}: ${value} vs ${mean}`);
+  }
 }
 
 // The 16-bit download must be the full render even after editing a draft.
@@ -290,9 +313,39 @@ function checkAuxiliary(path, folder) {
 }
 
 
+// verify_compression.py checks native RAW and sensor PNG against independent
+// references first. Full decoding can report padding that header-only info
+// cannot see, so only compare the decoded results here.
+function checkSamples(path, folder) {
+  const input = read(path);
+  const base = path.slice(0, -4);
+  const expected = read(base + ".raw");
+  const png = existsSync(base + ".png") ? read(base + ".png") : null;
+  const [cmd, ...args] = wasm;
+  const out = join(folder, "sensor");
+  execFileSync(cmd, [...args, "raw", path, out + ".raw"]);
+  compare(read(out + ".raw"), expected, path + " wasm RAW");
+  if (png) {
+    execFileSync(cmd, [...args, "develop", path, out + ".png", "--stage", "sensor", "--tone", "linear", "--bits", "16"]);
+    compare(read(out + ".png"), png, path + " wasm sensor");
+  }
+  for (const [name, engine] of Object.entries(engines)) {
+    engine.load(input);
+    compare(engine.raw(), expected, path + " " + name + " RAW");
+    if (png) {
+      engine.render({stage: 0, tone: 2, bits: 16});
+      compare(engine.png(), png, path + " " + name + " sensor");
+    }
+  }
+}
+
 for (const path of files) {
   const folder = mkdtempSync(join(tmpdir(), "moondng-"));
   try {
+    if (samples) {
+      checkSamples(path, folder);
+      continue;
+    }
     if (reject) {
       const dng = read(path);
       const reason = dng.readUInt16BE(0) === 0xffd8 ? /invalid TIFF byte order/ : /SOF3/;
@@ -365,7 +418,13 @@ for (const path of files) {
       const ppm = Buffer.concat([Buffer.from(`P6\n${width} ${height}\n255\n`), pixels]);
       compare(ppm, expected.color, name + " RGB");
     }
-    if (advanced) edited(path, folder, engines, info, bayer);
+    if (advanced) {
+      if (hash("sha256", dng) === "006bb472cf71157b1c2562263d9306714acb284a7adaab9e9fda6b231c0077c9") {
+        for (const engine of Object.values(engines)) checkDraftEdge(engine);
+        console.log(path + ": Nexus 5X draft matches the linear-light average");
+      }
+      edited(path, folder, engines, info, bayer);
+    }
     if (profiles) checkProfiles(path, folder, info);
     for (const engine of Object.values(engines)) {
       // Reopening a bad input must not leave stale data in the worker.

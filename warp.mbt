@@ -148,6 +148,15 @@ fn Warp::position_at(
 /// Resolve a display pixel to a stored sensor site. For a warped RGB image
 /// this is the nearest site to the green channel's sampling position.
 /// The other channels can be at different, fractional source positions.
+/// Use the same options as develop. Returns None for an out-of-bounds
+/// pixel, invalid sample or unavailable geometry or lens correction.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_eq(raw.source_position(0, 0, orientation=6), Some((0, 3)))
+/// }
+/// ```
 pub fn RawImage::source_position(
   self : RawImage,
   x : Int32,

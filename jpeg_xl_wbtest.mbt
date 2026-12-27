@@ -168,16 +168,33 @@ test "JPEG XL boxes, fragments, duplicates and incomplete streams" {
     let dng = decode(jxl_fixture(signature + stream))
     assert_eq(dng.samples[29], 7296)
   }
+  let expected = decode(jxl_fixture(jxl_mono)).to_le_bytes()
+  for stream in [boxed, first + last] {
+    for n in [1, 2, 3, 16] {
+      let raw = reassemble(jxl_fixture(signature + stream + Bytes::make(n, 0)))
+      assert_eq(raw.to_le_bytes(), expected)
+      assert_eq(
+        raw.meta.compatibility.issues
+        .filter(i => i.field == "StripByteCounts")
+        .length(),
+        1,
+      )
+    }
+  }
   for
     stream in [
       first,
+      first + b"\x00\x00",
       last,
       first + first + last,
       first + last + first,
       first + complete,
       boxed + boxed,
       boxed + last,
-      boxed + b"\x00",
+      boxed + b"\x00\x00\x01",
+      boxed + b"\x00\x00\x00\x08xml",
+      boxed[:boxed.length() - 1].to_owned(),
+      complete + b"\x00",
       b"\x00\x00\x00\x01jxlc",
       b"\xff\xff\xff\xffjxlc",
       b"\x00\x00\x00\x01jxlc\xff\xff\xff\xff\xff\xff\xff\xff",
@@ -238,6 +255,65 @@ test "JPEG XL original curves handle monochrome HLG, black and saturated sRGB" {
       41460, 49968, 42954, 44342, 42398, 51970, 52539, 53767, 51771, 52892,
     ],
   )
+}
+
+///|
+// Top-left 16x16 of verify_jxl_depth.pattern(16, True), cjxl 0.13
+// -d 0.5 -e 7, default sRGB. Adobe stage 1 and djxl agree here.
+test "JPEG XL 16-bit sRGB preserves inverse-transform precision" {
+  let stream = b"\xff\x0a\x43\xf0\x93\x50\x5c\x08\x00\x25\x08\x00\x7c\x06\x77\x3f\xc8\x5d\xc2\xd8\x6c\x2f\x0c\x12" +
+    b"\x12\x0e\x89\x6e\x5e\xd8\x4b\xad\xf9\x6c\x78\x7c\x10\xb7\xb4\xf0\xae\xb3\xb0\xa0\x3a\xcf\x78\xa4" +
+    b"\x43\x4b\x19\xa0\x42\x0a\x64\x01\xb0\xed\xb6\x95\x44\x96\xe4\x0d\x33\x5c\x1e\x11\x60\x28\x6d\xc3" +
+    b"\x5a\xfe\x48\xf1\x38\xf4\xef\x4d\x8c\xef\x65\xb4\xa0\x9c\x85\xad\x9c\xbd\xc7\x5e\x20\x78\xa3\xe6" +
+    b"\x2f\x94\x89\x8e\x3e\xbf\xe6\x03\xbe\x87\x04\x0f\x41\xb8\x39\xec\x83\x75\x84\x39\x0e\xbe\x6d\x1b" +
+    b"\x61\x87\xef\x4a\x73\xd2\x1d\x9a\xd4\xe2\xcc\xe9\x50\x84\xf0\xaa\x14\x63\xe0\x71\xbf\x68\xc7\x0e" +
+    b"\x52\xf4\x86\xff\x44\x8d\x5c\x6d\x9e\x02\x0b\xa4\xd8\x05\x36\x5a\x66\xb9\xdf\xa6\x7e\xc6\x24\x53" +
+    b"\x98\x12\x0e\x09\x23\xc2\xe7\x47\x48\xfe\x0a\x58\x2f\xe7\x8d\xba\xb4\x72\x73\x4d\xc1\x20\xd4\xd9" +
+    b"\x33\xd3\x2f\xc0\xcd\x95\x96\xa3\x59\xcd\xa9\xd3\x31\xf7\x91\x65\xcf\xb6\x90\x9d\x2c\x19\x9a\x87" +
+    b"\x5b\xcf\x7a\x1e\x71\xfb\xed\x1a\x2b\x73\x0b\x7d\x42\xe5\x2c\x3d\x58\xc3\x4c\xd3\x18\xba\x40\x6b" +
+    b"\x02\x28\xda\xda\xd5\x22\x9a\xe7\x84\x3c\xf1\x6a\x8b\x19\xfe\xd8\x4d\xee\x5d\x57\xec\x36\x0e\x24" +
+    b"\xd4\x92\x7a\x3a\x7b\x8c\x9f\x0b\xcd\x73\x3f\xd3\x6b\xeb\x84\x09\xba\x0a\x47\x5c\x0a\x21\x80\x11" +
+    b"\x38\xf1\x8c\xfa\x35\x21\x95\x22\x1d\x95\x2c\xe2\xbb\x17\x14\xb4\x1c\x20\xad\xc7\xe0\x8d\x8a\x2d" +
+    b"\x19\x10\x24\x73\x3c\xe9\xf4\x83\xc9\x0e\x20\xc3\x2c\x89\x54\x68\x4b\x8e\x7a\x5f\xd6\x4e\x3c\x93" +
+    b"\x1f\x88\xf2\xef\x21\x41\x57\x96\x63\x84\xff\x37\x91\xc6\x24\xe5\xe7\x62\xdc\xc0\x1b\x79\xd1\x1e" +
+    b"\x1c\xc0\x2f\xd4\x7d\xd4\x7e\xd1\xcb\x2d\xde\xeb\xb4\x5f\x62\x04\x06\x11\x00\x9d\x98\x74\xb7\xde" +
+    b"\x00\xd4\x7f\x76\x75\xc9\xc2\xa8\xb1\x4b\x5c\xa9\xa1\x5d\xac\xeb\x2a\xf0\x6e\xbd\xad\xa9\xfa\xd8" +
+    b"\x66\x23\xa1\x69\xd2\xbe\x98\x46\x4d\x3b\xaa\xb3\xb5\xd9\x2d\x03\x36\x88\x3d\x84\x2a"
+  let samples = decode_jxl(stream, 16, 16, 16, 3)
+  assert_true((samples[753].to_int() - 398).abs() <= 1)
+}
+
+///|
+// Top-left 16x16 of verify_jxl_depth.pattern(16, True), cjxl 0.13
+// -d 0.5 -e 7, RGB_D65_202_Rel_HLG at 1000 nits. Adobe stage 1 and djxl agree here.
+test "JPEG XL 16-bit HLG preserves inverse-transform precision" {
+  let stream = b"\xff\x0a\x43\x04\xfc\x24\xe4\x19\x08\xf4\x18\x00\x00\x00\x00\x02\x00\x2d\x08\x00\xb4\x08\x77\x3f" +
+    b"\xc8\x5d\xc2\xd8\x6c\x2f\x0c\x12\x12\x0e\x41\x6f\x73\x1c\xa5\x79\x10\xf9\x1d\xf6\x8d\x2d\x67\x8f" +
+    b"\x06\x43\x35\xf4\x79\xf9\x3d\x90\xa0\x24\x84\x14\x80\x0a\x29\x90\x08\xdb\xae\xdd\xe0\x90\xdd\x56" +
+    b"\x12\x6f\xd0\x3f\x19\x00\xc0\xdd\xa8\xdd\x49\x0c\x05\x53\xea\x7d\x7f\xfa\x16\x61\x5b\x66\x23\xf7" +
+    b"\xeb\x62\xec\xdf\xe1\xa7\xc4\x8f\xc5\x03\x43\xf6\x7b\x9f\xae\x34\xe6\x42\x82\xeb\x6f\x27\xf6\x5e" +
+    b"\x22\x3e\xff\x01\xe3\x53\xf2\xa7\xaf\x94\x9a\xcc\xdc\xd9\x12\x85\xc2\x40\xd6\x6d\xf9\xcd\x7a\x49" +
+    b"\xf9\x5f\x25\xce\x1d\x2d\x50\x1e\x7b\x4f\x5e\xcf\x2f\xb1\x1c\xd5\x1a\xd0\x65\x01\x55\xd4\x9a\x8a" +
+    b"\x17\x88\x21\x79\x49\xea\xa3\xfd\x1e\x49\x3b\x38\x02\x4e\x11\x0a\xe2\x56\x18\xe7\xb2\xa1\x92\x3e" +
+    b"\x70\x83\x2f\x74\x78\xf9\x20\x8a\xf5\x41\xbb\x0b\x38\x6d\xa5\x3b\xb6\xc5\x0d\x84\xe5\x57\x0e\x73" +
+    b"\xe9\xf3\xfd\x82\xe6\x16\xef\xac\x1c\x66\xf5\x7e\x34\x94\x5f\xc2\x32\xc8\x9e\x20\xe3\x71\xf8\xb3" +
+    b"\xcc\xda\xdf\x2a\x11\x80\x13\x17\x2e\xbf\x3e\x1f\x86\x07\xb4\xb4\x38\x9b\x70\xb9\xa8\xd2\x2d\xa6" +
+    b"\xff\xa0\x17\x97\x0f\xcc\xa9\xab\x7f\x68\xe1\x6c\x69\x47\xe3\xec\x70\xde\x20\xd8\x2b\xfb\x98\x4b" +
+    b"\x58\x2f\x41\xe2\x4b\xf2\xd0\x75\x29\x1f\x33\x19\x0f\x90\xf1\x44\xcb\x30\x45\x6d\x47\x2e\x84\xa1" +
+    b"\x02\x80\x0c\x3e\x23\xa6\xd5\x91\x90\x19\x22\x93\x32\x8f\x91\x45\x97\x50\x4a\x79\xa9\x9f\x33\x6f" +
+    b"\x15\xc0\x1b\x43\x43\xb8\x0e\x03\xd4\x05\xd1\xe5\xc6\xff\xd4\xbb\x6e\x54\xb2\xe6\x27\xdd\x31\x7b" +
+    b"\x36\xc1\xd9\xdc\xeb\x47\x92\xdb\x55\xa9\x94\x18\x3a\x7e\xe3\x78\x82\x9b\x74\x44\x51\x58\x6a\x76" +
+    b"\xbd\xa3\x8f\xa1\x90\x75\x86\x27\x95\xfd\x16\x82\x17\x8c\x49\x8e\x8b\x63\x59\x27\x98\xf7\x5d\x62" +
+    b"\x18\x8e\xd2\x31\x3e\x91\x01\x48\xb7\x5f\x54\xbd\x53\x48\x60\x05\xbe\x23\xb5\x6d\x69\xe2\xac\xf6" +
+    b"\x2d\x6b\xfe\x04\x11\x4a\x56\x1d\x58\xf5\x02\x46\xf6\xf4\x74\xf0\x18\x21\xed\x0a\xa9\x68\xcd\xea" +
+    b"\xb6\xea\x5e\x1e\xc5\x0a\xb6\x1f\x79\x51\x28\xf7\x1f\x57\x5c\xbc\x44\x95\x7d\xd0\x00\xd3\xcf\x36" +
+    b"\x1e\x7b\x5f\x1e\x20\x82\x88\xe2\x78\x00\xbd\x0b\x74\xae\xa0\x75\x84\xd5\xa0\xa6\xb0\x74\x29\xde" +
+    b"\x84\x4b\xd1\xae\xea\x7a\x4d\xdd\xa6\xf6\x6d\x45\xb6\x17\x62\xe5\x50\x74\xab\xe3\x94\xec\x71\x93" +
+    b"\xc4\x6f\x4b\x10\x43\x38\x35\x1b\x74\x8d\x5c\x83\xda\x7e\x70\xcf\x46\x01\xc4\x38\xa0\x8b\x72\xb5" +
+    b"\x99\xa3\x61\x38\xc1\x03\x53\x40\x1d\x5a\x50\x8a\x2c\x34\x43\x13\x00\x6e\xdd\xe7\xf7\x08\xe1\x0d" +
+    b"\x29\x00\x00"
+  let samples = decode_jxl(stream, 16, 16, 16, 3)
+  assert_true((samples[488].to_int() - 12578).abs() <= 1)
 }
 
 ///|
@@ -313,6 +389,33 @@ test "JPEG XL Modular preserves IEEE half values, signs and precision" {
 }
 
 ///|
+// Constant 6x5 RGB16 images in BT.2100 primaries, cjxl -e 4.
+// DCI 600 and g0.4545455 300 at distance 0.03 lie below the black
+// threshold. PQ 4200 at distance 0.5 and 1000 nits lies near the
+// switch between libjxl's two rational polynomials.
+test "JPEG XL near-black DCI, gamma and PQ match djxl" {
+  fn check(hex : String, expected : Int32) -> Unit raise {
+    let block = @hex.decode(hex)
+    assert_eq(check_jxl(block, 6, 5, 16, 3), 16)
+    let samples = decode_jxl(block, 6, 5, 16, 3)
+    for i in 0..<90 {
+      assert_true((samples[i].to_int() - expected).abs() <= 1)
+    }
+  }
+  check(
+    "ff0a2020fc24e4f123001308005400ffff72e512c6667b619090506c8cde0483fba19204", 0,
+  )
+  check(
+    "ff0a2020fc24e47ddd2a8a001308005400ffff72e512c6667b619090506c8cde0483fba19204",
+    0,
+  )
+  check(
+    "ff0a2020013f0979f4408f010000002000130800500097e9285dc2d86c2f0c12124a09b69919c4504902",
+    4264,
+  )
+}
+
+///|
 // libjxl 0.13.0 JXL_TYPE_FLOAT in the original profile, without tone mapping.
 test "JPEG XL float reconstruction retains highlights and negative residuals" {
   fn check(
@@ -377,25 +480,131 @@ test "JPEG XL Modular expands zero and subnormals before filtering" {
 }
 
 ///|
-// Synthetic frame headers. A Modular LF or reference frame can feed
-// another frame before a rendered output stream becomes available.
-test "JPEG XL rejects unsupported Modular half frame features in preflight" {
-  let frames : Array[Bytes] = [
-    b"\x0a\x00\x00\x00", // LF frame
-     b"\x0c\x00\x00\x00", // reference-only
-     b"\x08\x40\x04\x00", // add blend
-     b"\x48\x00\x40\x00\x00", // YCbCr
-     b"\x88\x00\x01\x00", // upsampling
-     b"\x18\x00\x10\x00", // noise
-     b"\x58\x00\x10\x00", // patches
-     b"\xd8\x03\x10\x00", // splines
-  ]
-  for frame in frames {
-    let block = b"\xff\x0a\x28\x10\x46\x40\xd1\x22" + frame
-    assert_true(
-      (Ok(check_jxl(block, 6, 6, 16, 1, sample_format=3)) catch { e => Err(e) })
-      is Err(Unsupported(_)),
+// Float32 values from djxl 0.13.0. See tools/verify_jxl_half.py for
+// whole-image comparisons, including patches, splines and YCbCr.
+test "JPEG XL Modular half features use expanded samples and output coordinates" {
+  let body = @hex.decode(
+    "4b3846dced15848a34288b9b019ce4c0490ebcc911000351ee02006906090028d206fb1f10f95fd5110224c00a",
+  )
+  let blend = @hex.decode("ff0a28104600458b0c000000b400") +
+    body +
+    @hex.decode("08400400b400") +
+    body
+  assert_eq(check_jxl(blend, 6, 6, 16, 3, sample_format=3), 16)
+  assert_eq(decode_jxl_float(blend, 6, 6, 3)[107], 0.02520751953125F)
+  let noise = @hex.decode(
+    "ff0a28104640d122180010007c00082080000208208000024b38499044c6150a8d890700c03011416626c7715d",
+  )
+  let gray = decode_jxl_float(noise, 6, 6, 1)
+  assert_true((gray[0] + 1.03993807e-6F).abs() < 1.0e-8F)
+  let up = @hex.decode("ff0a58104600458b18081000dc0008208000020820800002") +
+    body
+  assert_eq(check_jxl(up, 12, 12, 16, 3, sample_format=3), 16)
+  let rgb = decode_jxl_float(up, 12, 12, 3)
+  assert_true((rgb[1] + 0.00458041532F).abs() < 1.0e-7F)
+  assert_true((rgb[431] - 0.0153909177F).abs() < 1.0e-7F)
+}
+
+///|
+// A one-channel Modular LF frame supplies the DC coefficient for
+// a VarDCT frame whose internal transform expects three channels.
+test "JPEG XL VarDCT can use a grayscale Modular half helper" {
+  let block = @hex.decode(
+    "ff0a28104640d1220a00000024004b188b15c279fc00c0e00310020018016713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a49110",
+  )
+  assert_eq(check_jxl(block, 6, 6, 16, 1, sample_format=3), 16)
+  let samples = decode_jxl_float(block, 6, 6, 1)
+  assert_true((samples[0] - 0.499019056558609F).abs() < 1.0e-6F)
+  assert_true((samples[35] - 0.5007222294807434F).abs() < 1.0e-6F)
+}
+
+///|
+// Lossless 6x5, palette [1,1], index 1. With two deltas the stored value
+// is a residual from West, which uses North on the first column.
+test "JPEG XL adds the predictor to in-range palette deltas" {
+  let delta = @hex.decode("ff0a2020fc00458b080001002800cb0258c0105e00040a08")
+  let plain = @hex.decode("ff0a2020fc00458b080001002400cb0258c0105e000408")
+  let image = decode(jxl_fixture(delta))
+  let control = decode(jxl_fixture(plain))
+  for i in 0..<30 {
+    assert_eq(image.samples[i].to_int(), i % 6 + i / 6 + 1)
+    assert_eq(control.samples[i].to_int(), 1)
+  }
+}
+
+///|
+// MA property 17 is the previous channel's sample. Four leaves trigger
+// table lookup, three use the general tree. Both give RGB(1,2,3) in djxl.
+test "JPEG XL MA lookup tables keep previous channels" {
+  let table = @hex.decode(
+    "ff0a2020fc00141702080001006c00cb0292341044da1b0000000000255f4001051470502c0c81e16038",
+  )
+  let tree = @hex.decode(
+    "ff0a2020fc00141702080001005800cb02923410449a05000000945c4001050cc542180e0e",
+  )
+  for block in [table, tree] {
+    let raw = decode(
+      jxl_fixture(block, extra={
+        258: (3, [16, 16, 16]),
+        262: (3, [34892]),
+        277: (3, [3]),
+        50714: (3, [0, 0, 0, 0, 0, 0]),
+      }),
     )
+    for i in 0..<90 {
+      assert_eq(raw.samples[i].to_int(), i % 3 + 1)
+    }
+  }
+}
+
+///|
+// Two 6x5 layers (Replace, Add) with no animation. Encode constants 8192
+// and 16384 with libjxl 0.13 at distance 1. The last two codestreams use
+// 1000 nits. Adobe Stage 1 and djxl agree on all four output rasters.
+test "JPEG XL blended layers are already in the signalled color space" {
+  let gray = @hex.decode(
+    "ff0a2020fc24c58d00130014005400b59fe0258ccdf6c22021e1a46128372761885125090013220a005800b59fe0258ccdf6c22021e1a861483707c310a34a1200",
+  )
+  let rgb = @hex.decode(
+    "ff0a2020fc640200130014005400b59fe0258ccdf6c22021e1a46128372761885125090013220a005800b59fe0258ccdf6c22021e1a861483707c310a34a1200",
+  )
+  let linear = @hex.decode(
+    "ff0a2020013f09450bf418000000000200130014005800b59fe0258ccdf6c22021e1ac616837e79521469524000013220a005800b59fe0258ccdf6c22021e1b06188372707434c2a4900",
+  )
+  let hlg = @hex.decode(
+    "ff0a2020013f491908f418000000000200130014005400b59fe0258ccdf6c22021e1a0610837a731c4a892040013220a005800b59fe0258ccdf6c22021e1a861483727c010a34a1200",
+  )
+  for
+    (block, planes, expected) in [
+      (gray, 1, 24652),
+      (rgb, 3, 24652),
+      (linear, 3, 24563),
+      (hlg, 1, 24591),
+    ] {
+    assert_eq(check_jxl(block, 6, 5, 16, planes), 16)
+    for sample in decode_jxl(block, 6, 5, 16, planes) {
+      assert_true((sample.to_int() - expected).abs() <= 1)
+    }
+  }
+}
+
+///|
+// libjxl 0.13.0, 16x257 PGM, all uint16 samples 32768.
+// cjxl gray.pgm gray.jxl -m 0 -d 1 --photon_noise_iso=100 --num_threads=0
+test "JPEG XL noise mirrors the last row when the last group is one row high" {
+  let block = @hex.decode(
+    "ff0a00081ee027292e0410308128006cc0040c0000000000083000010518704002b59fe0258ccdf6c22021002ee05dbc18740d607900c024102f00fd88097519252580e002294900",
+  )
+  let raw = decode(
+    jxl_fixture(block, extra={
+      256: (4, [16]),
+      257: (4, [257]),
+      278: (4, [257]),
+    }),
+  )
+  // djxl gray.jxl ref.pgm --num_threads=0
+  for (i, expected) in [(0, 32780), (4080, 32791), (4096, 32794), (4111, 32778)] {
+    assert_true((raw.samples[i].to_int() - expected).abs() <= 1)
   }
 }
 
@@ -414,35 +623,85 @@ test "JPEG XL checks Gabor on the short final strip" {
       279: (4, [first.length(), last.length()]),
     })
   }
-  guard container_error(strips(b"\x11")) is Unsupported(msg) else {
-    fail("accepted Gabor on the short strip")
+  for flags in [b"\x01", b"\x11"] {
+    let raw = decode(strips(flags))
+    assert_eq(raw.samples[23], 17)
+    assert_eq(raw.samples[24], 73)
+    assert_eq(raw.samples[26], 73)
+    assert_eq(raw.samples[29], 73)
   }
-  assert_true(msg.contains("Gabor") && msg.contains("strip 1"))
-  let raw = decode(strips(b"\x01"))
-  assert_eq(raw.samples[23], 17)
-  assert_eq(raw.samples[24], 73)
-  assert_eq(raw.samples[29], 73)
 }
 
 ///|
-test "JPEG XL Gabor checks the sampled height of each frame" {
-  fn reject(block : Bytes, w : Int32, h : Int32, format : Int32) -> Unit raise {
-    guard (Ok(check_jxl(block, w, h, 16, 1, sample_format=format)) catch {
-        e => Err(e)
-      })
-      is Err(Unsupported(msg)) else {
-      fail("accepted Gabor on a single encoded row")
+test "JPEG XL Modular float decoding preserves signed zero, subnormals and specials" {
+  let half : @image.BitDepth = FloatSample(bits_per_sample=16, exp_bits=5)
+  for code in [0, 1, 0x3ff, 0x400, 0x3c00, 0x7bff] {
+    for sign in [0, 0x8000] {
+      let bits = code | sign
+      assert_eq(
+        half.parse_integer_sample(bits).reinterpret_as_int(),
+        expand_float(bits, 16).reinterpret_as_int(),
+      )
     }
-    assert_true(msg.contains("Gabor"))
   }
-  // Frame headers only. Direct binary16, 6x1.
-  reject(b"\xff\x0a\x00\x00\x0a\x30\x02\x8a\x16\x01\x08\x00\x11\x00", 6, 1, 3)
-  // cjxl 0.13.0 -e 3 -d 1 --resampling=2 --gaborish=1, 6x2 -> 3x1.
-  reject(
-    b"\xff\x0a\x08\x00\x0a\xe0\x27\x29\x2e\x04\x40\x13\x88\x02\x00", 6, 2, 1,
+  assert_true(half.parse_integer_sample(0x7c00).is_inf())
+  assert_true(half.parse_integer_sample(0xfc00) < -1.0e30F)
+  assert_true(half.parse_integer_sample(0x7e00).is_nan())
+  let single : @image.BitDepth = FloatSample(bits_per_sample=32, exp_bits=8)
+  assert_eq(single.parse_integer_sample(1).reinterpret_as_int(), 1)
+}
+
+///|
+test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
+  // The last sample is 7296. Decoding a missing payload bit as zero gives 7288.
+  let short = jxl_mono[:12].to_owned() +
+    b"\xc8" +
+    jxl_mono[13:jxl_mono.length() - 1].to_owned()
+  assert_eq(check_jxl(short, 6, 5, 16, 1), 16)
+  assert_true(
+    (Ok(decode(jxl_fixture(short))) catch { e => Err(e) }) is Err(Invalid(_)),
   )
-  // A 36x5 image's level-1 LF helper has 5x1 samples.
-  reject(b"\xff\x0a\x20\x00\x46\xe0\x07\x28\x5a\x04\x0a\x00\x04\x00", 36, 5, 1)
+  assert_eq(decode(jxl_fixture(jxl_mono)).samples[29], 7296)
+}
+
+///|
+// cjxl --progressive_dc=1 -m 0 -d 1 -e 3, 6x6 RGB16. The second
+// frame has a single 70-byte group. djxl rejects the 69-byte version.
+test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {
+  let prefix = @hex.decode(
+    "ff0a2810fc241417020a00000070000030005000504a1207a85e3adcd3408701f092c4520965eac9068501e0c3044200",
+  )
+  let group = @hex.decode(
+    "6713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a491",
+  )
+  let complete = prefix + b"\x18\x01" + group + b"\x10"
+  let short = prefix + b"\x14\x01" + group
+  assert_eq(check_jxl(short, 6, 6, 16, 3), 16)
+  assert_true(
+    (Ok(decode_jxl(short, 6, 6, 16, 3)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+  let samples = decode_jxl(complete, 6, 6, 16, 3)
+  assert_true(samples[105] > 60000)
+  assert_true(samples[0] < 10000)
+}
+
+///|
+// cjxl -d 1, 6x5 constant 32768 with the custom gray curve from
+// verify_jxl_depth.py. djxl --bits_per_sample=0 gives 10966 throughout.
+test "JPEG XL XYB with an ICC profile yields linear gray" {
+  let gray = @hex.decode(
+    "ff0a2020fca4718920e100f1d8843ccc67af0b34b43a2fc4509e6117c7a28d3a6ca59ad1562d00c47f006dead14b7d96ffcfd047ad14000000000000000000000000682eb9e1060000000000000000000037dcf021628f5541a6bfa1e50d6116dc291f077358fef90300138802005800b59fe0258ccdf6c22021e1ac616837e7812146952400",
+  )
+  let raw = decode(jxl_fixture(gray))
+  for i in 0..<30 {
+    assert_eq(raw.samples[i], 10966)
+  }
+  // Declare RGB while retaining a monochrome ICC.
+  let rgb = gray[:6].to_owned() + b"\x70" + gray[7:].to_owned()
+  assert_true(
+    (Ok(decode_jxl(rgb, 6, 5, 16, 3)) catch { e => Err(e) }) is Err(Invalid(_)),
+  )
 }
 
 ///|
@@ -466,6 +725,33 @@ test "JPEG XL plane count applies to the IFD, including separately stored planes
       assert_true(
         (Ok(decode(data)) catch { e => Err(e) }) is Err(Unsupported(_)),
       )
+    }
+  }
+}
+
+///|
+test "JPEG XL code packing distinguishes nonfinite values from finite clipping" {
+  let scale = 65535.0
+  for bits in [0x7f800000U, 0xff800000U, 0x7fc12345U, 0xffc12345U] {
+    assert_eq(jxl_code(Float::reinterpret_from_uint(bits), scale), -1)
+  }
+  for v in [-2.0F, -0.0F, 0.0F, 0.5F, 1.0F, 1.5F] {
+    let expected = (v.to_double().clamp(min=0.0, max=1.0) * scale + 0.5).to_int()
+    assert_eq(jxl_code(v, scale), expected)
+  }
+}
+
+///|
+test "JPEG XL integer rounding on both sides of half codes" {
+  for depth in 8..<=16 {
+    let n = (1 << depth) - 1
+    let scale = n.to_double()
+    for i in [0, 1, n / 2 - 1, n / 2, n / 2 + 1, n - 2, n - 1] {
+      let halfway = Float::from_double((i.to_double() + 0.5) / scale).reinterpret_as_int()
+      for d in -1..<=1 {
+        let v = Float::reinterpret_from_int(halfway + d)
+        assert_eq(jxl_code(v, scale), (v.to_double() * scale + 0.5).to_int())
+      }
     }
   }
 }

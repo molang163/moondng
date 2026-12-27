@@ -19,6 +19,9 @@ test "check both image digests in sensor order, including inactive margins" {
       let checks = verify_digests(Bytes::from_array(a))
       assert_eq(checks.map(c => c.tag), [50972, 51111])
       assert_true(checks.all(c => c.matches))
+      let (_, image) = check_dng(Bytes::from_array(a))
+      assert_eq(image.map(c => c.tag), [50972, 51111])
+      assert_true(image.all(c => c.matches))
       let info = inspect_dng(Bytes::from_array(a))
       assert_eq(info.capture.raw_image_digest, Some(@hex.encode(old)))
       assert_eq(
@@ -32,6 +35,8 @@ test "check both image digests in sensor order, including inactive margins" {
       a[664] = 1
       let bad = verify_digests(Bytes::from_array(a))
       assert_true(bad.all(c => !c.matches))
+      let (_, damaged) = check_dng(Bytes::from_array(a))
+      assert_eq(damaged.map(c => c.matches), [false, false])
     }
   }
 }
@@ -70,6 +75,8 @@ test "bad digest metadata is advisory during decode and fatal during verificatio
   }
   let result = Ok(verify_digests(data)) catch { e => Err(e) }
   assert_true(result is Err(DngError::Invalid(_)))
+  let check = Ok(check_dng(data)) catch { e => Err(e) }
+  assert_true(check is Err(DngError::Invalid(_)))
 }
 
 ///|
@@ -88,6 +95,8 @@ test "OriginalRawFileDigest covers the exact archived bytes, including offsets" 
     mutated[pos + 7] = 11
     let broken = Bytes::from_array(mutated)
     assert_false(verify_digests(broken)[0].matches)
+    let (_, image) = check_dng(broken)
+    assert_true(image.is_empty())
     let bad = Ok(embedded_original(broken)) catch { e => Err(e) }
     assert_true(bad is Err(Invalid("OriginalRawFileDigest mismatch")))
   }
@@ -115,5 +124,8 @@ async test "BigTIFF checksum fields beyond 4 GiB use the original directory slot
     let checks = verify_digests_at(4294967312L, read)
     assert_eq(checks.length(), 1)
     assert_true(checks[0].matches)
+    let (_, image) = check_dng_at(4294967312L, read)
+    assert_eq(image.map(c => c.tag), [51111])
+    assert_true(image[0].matches)
   }
 }
