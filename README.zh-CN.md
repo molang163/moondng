@@ -2,9 +2,11 @@
 
 用纯 MoonBit 把相机和手机拍的 DNG 原片显影成照片，也能查看拍摄信息、导出传感器原值。
 
-[English](README.md) · <!-- ONLINE -->[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [使用指南](docs/guide.zh-CN.md)
+[打开在线暗房](https://molang163.github.io/moondng/) · [下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [English](README.md) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [使用指南](docs/guide.zh-CN.md)
 
-编译需要 [MoonBit](https://www.moonbitlang.com/download/) 的 `moonc` **1.0.0-rc3 或更新版本**。用 `moon version --all` 查看，版本过低时运行 `moon upgrade`。打开离线版只需支持 Wasm-GC 的浏览器。
+在线版和离线版都只需支持 Wasm-GC 的浏览器。照片在本机处理，无需上传。
+
+编译需要 [MoonBit](https://www.moonbitlang.com/download/) 的 `moonc` **1.0.0-rc3 或更新版本**。用 `moon version --all` 查看，版本过低时运行 `moon upgrade`。
 
 ![暗房，电脑上调整照片，手机上查看感光点的读数](docs/darkroom.jpg)
 
