@@ -79,6 +79,8 @@ Pillow 13 和 Chromium 156 的 SDR 画布逐像素核对了默认设置和 3.5 �
 
 窗外远景 #7104 的 49,939,200 个像素中仅 70 个超过普通白，亮区误差最高，达到 0.23061。对点光源可调高增益图分辨率。另测暗场 #2649，以及恢复原曝光的雪地 #2190 和窗户 #1988，三个文件的增益码都全为零。
 
+给 libultrahdr 分别设定 1、2、4 倍的显示上限，Sigma fp 的线性 RGB 峰值依次为 1.000、1.800、3.238，日落 #3108 为 1.000、1.536、2.361。暗场 #2649 的 2,025,856 个像素在三个上限下都相同。这些是解码器的输出值，实际亮度还取决于看图软件和屏幕。
+
 复测需要带开发头文件的 libultrahdr、C++17 编译器、Python、NumPy 和 Pillow。只在这个独立测试工具中链接 Google 库。运行时用空目录保存输出，原片若有成对配置，导出 PFM 时需显式指定对应 HDR 配置和 `--look on`。
 
 ```sh
@@ -90,4 +92,13 @@ done
 moondng develop examples/7280.dng out/hdr.jpg --exposure 1 --ultra-hdr
 python3 tools/verify_ultra_hdr.py ./uhdr_ref out/base.jpg out/hdr.jpg \
   out/display.ppm out/scene.pfm --check-both
+for boost in 1 2 4; do
+  ./uhdr_ref out/hdr.jpg "out/boost$boost" "$boost" > /dev/null
+done
+python3 - <<'PY'
+import numpy as np
+for boost in (1, 2, 4):
+    rgba = np.fromfile(f"out/boost{boost}.rgba16f", "<f2").reshape(-1, 4)
+    print(boost, float(rgba[:, :3].max()))
+PY
 ```
