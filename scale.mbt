@@ -51,37 +51,54 @@ fn crop_axis(
 }
 
 ///|
+// A smaller enhanced layer or an opcode trim can leave less source data
+// than the requested crop. Slide the window back before reducing its extent.
+// Keep the original requested size for the output raster.
+fn crop_source(
+  origin : Double,
+  size : Double,
+  limit : Int32,
+) -> (Double, Double) {
+  let end = limit.to_double()
+  if origin + size <= end {
+    (origin, size)
+  } else {
+    let extent = size.min(end)
+    (end - extent, extent)
+  }
+}
+
+///|
 fn Metadata::render_geometry(
   self : Metadata,
   best : Bool,
   lens~ : Bool = true,
 ) -> RenderGeometry? {
   let factor = if best { self.best_quality_scale } else { 1.0 }
-  let mut x = self.default_crop_origin[0]
-  let mut y = self.default_crop_origin[1]
-  let mut width = self.default_crop_size[0]
-  let mut height = self.default_crop_size[1]
   let trim = if lens { self.opcode_bounds } else { self.required_bounds }
-  if trim is Some(b) {
-    width = width.min(b.width.to_double())
-    height = height.min(b.height.to_double())
-    x = x.min(b.width.to_double() - width)
-    y = y.min(b.height.to_double() - height)
-  }
-  x += self.active.x.to_double()
-  y += self.active.y.to_double()
+  let bounds = trim.unwrap_or(self.active)
+  let (x, width) = crop_source(
+    self.default_crop_origin[0],
+    self.default_crop_size[0],
+    bounds.width,
+  )
+  let (y, height) = crop_source(
+    self.default_crop_origin[1],
+    self.default_crop_size[1],
+    bounds.height,
+  )
   // Apply relative edges before orientation. Keep fractional sensor positions
   // until the resampler computes its footprints.
   let edges = self.default_user_crop
   let (x, width, w) = crop_axis(
-    x,
+    x + self.active.x.to_double(),
     width,
     self.default_crop_size[0] * self.default_scale[0] * factor,
     edges[1],
     edges[3],
   )
   let (y, height, h) = crop_axis(
-    y,
+    y + self.active.y.to_double(),
     height,
     self.default_crop_size[1] * self.default_scale[1] * factor,
     edges[0],

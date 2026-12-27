@@ -317,3 +317,55 @@ test "the short last strip of a preview may end exactly at the last row" {
     }
   }
 }
+
+///|
+test "an enhanced layer inherits the main crop in pixels until it specifies its own size" {
+  let parent = inspect_dng(
+    container_fixture(omit=[50829], extra={
+      257: (4, [6]),
+      273: (4, [640, 676]),
+      279: (3, [36, 36]),
+      50720: (3, [5, 5]),
+    }) +
+    Bytes::make(12, 0),
+  )
+  for side in [7, 8, 5, 4] {
+    for extra in [{}, { 50719: (3, [2, 2]) }] {
+      let (layer, _, _) = raw_ifds(container_fixture(root_extra=extra))
+      let (active, crop, origin, size) = layer.geometry(
+        side,
+        side,
+        enhanced=parent,
+      )
+      assert_eq(origin, [1.0, 1.0])
+      assert_eq(size, [5.0, 5.0])
+      let edge = if side >= 6 { 1 } else { 0 }
+      assert_eq(crop, Rect::{
+        x: edge,
+        y: edge,
+        width: side.min(5),
+        height: side.min(5),
+      })
+      let image = {
+        ..parent,
+        active,
+        crop,
+        default_crop_origin: origin,
+        default_crop_size: size,
+      }
+      let window = image.render_geometry(false).unwrap()
+      assert_eq(window.x, edge.to_double())
+      assert_eq(window.width, side.min(5).to_double())
+      assert_eq(window.bounds.width, 5)
+    }
+  }
+  for x in [0, 2] {
+    let extra = { 50720: (3, [4, 4]) }
+    if x > 0 {
+      extra[50719] = (3, [x, x])
+    }
+    let (layer, _, _) = raw_ifds(container_fixture(root_extra=extra))
+    let (_, crop, _, _) = layer.geometry(8, 8, enhanced=parent)
+    assert_eq(crop, Rect::{ x, y: x, width: 4, height: 4, })
+  }
+}
