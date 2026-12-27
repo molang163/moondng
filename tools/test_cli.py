@@ -101,6 +101,31 @@ class CliTest(unittest.TestCase):
         self.assertEqual(report["minimum_reader"], "1.0.0.0")
         self.assertFalse(report["backward_version_explicit"])
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
+                         "needs the Linux always-full device")
+    def test_standard_output_failure(self):
+        self.source.write_bytes(fixture(camera=True))
+        with open("/dev/full", "wb", buffering=0) as full:
+            for action in ("info", "tags", "check", "verify"):
+                with self.subTest(action=action):
+                    self.assertTrue(self.cli(action, self.source, status=1 if action == "verify" else 0))
+                    result = subprocess.run([CLI, action, self.source], cwd=self.folder,
+                                            stdout=full, stderr=subprocess.PIPE)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"standard output", result.stderr)
+
+    def test_directory_read_error_names_input(self):
+        result = subprocess.run([CLI, "info", self.folder], capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(self.folder).encode(), result.stderr)
+
+    def test_raw_requires_output_before_linearized_flag(self):
+        self.cli("raw", self.source, "--linearized", status=2)
+        path = self.folder / "--linearized"
+        self.assertFalse(path.exists())
+        self.cli("raw", self.source, "./--linearized")
+        self.assertEqual(path.read_bytes(), RAMP)
+
     def test_info_raw_and_no_overwrite(self):
         meta = json.loads(self.cli("info", self.source))
         self.assertEqual((meta["width"], meta["height"], meta["bayer"]), (4, 3, "BGGR"))
