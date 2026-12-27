@@ -427,6 +427,20 @@ test "8-bit RGB strips round trip and grayscale blocks pad their last sample" {
 }
 
 ///|
+test "three-component gray keeps the same luma across strip boundaries" {
+  let pixels = Bytes::makei(9 * 259, i => (i * 37 % 256).to_byte())
+  let (_, _, gray) = decode_jpeg(jpeg_gray(9, 259, pixels))
+  let file = jpeg_gray(9, 259, pixels, rgb=true)
+  let frame = file.find(b"\xff\xc0").unwrap()
+  assert_eq(file[frame + 9], b'\x03')
+  let (w, h, rgb) = decode_jpeg(file)
+  assert_eq((w, h), (9, 259))
+  for i, v in rgb {
+    assert_eq(v, gray[i])
+  }
+}
+
+///|
 test "an exact strip boundary does not add an empty JPEG strip" {
   for (height, count) in [(31, 2), (32, 2), (33, 3)] {
     assert_eq(JpegWriter::new(16, height, strip=16).strips(), count)

@@ -44,14 +44,16 @@ fn read_float(data : Bytes, at : Int32) -> Double {
 
 ///|
 /// Encode an opaque sRGB8 development as a standard JPEG. Supply a
-/// matching develop_float result to include a single-channel Ultra HDR
-/// gain map. The primary image uses the same encoder and strip boundaries.
+/// matching develop_float result to include a luminance gain map. Set
+/// `rgb_gain_map=true` to repeat the same gain in all three channels.
+/// The primary image uses the same encoder and strip boundaries.
 pub fn jpeg(
   image : @dng.Image,
   linear? : @dng.FloatImage,
   quality~ : Int32 = 92,
   headroom~ : Double = 4.0,
   scale~ : Int32 = 4,
+  rgb_gain_map~ : Bool = false,
   exif~ : Bytes = b"",
 ) -> Bytes raise JpegError {
   guard image.bits == 8 &&
@@ -73,7 +75,7 @@ pub fn jpeg(
     guard scene.width == w && scene.height == h && scene.stage == SRGB else {
       raise InvalidOption("expected a matching linear sRGB development")
     }
-    Some(GainMap::new(writer, headroom~, scale~))
+    Some(GainMap::new(writer, headroom~, scale~, rgb_gain_map~))
   } else {
     None
   }

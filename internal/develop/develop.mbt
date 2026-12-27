@@ -64,6 +64,7 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
     raise Usage("output filename must end in .ppm, .png, .pfm, .jpg or .jpeg")
   }
   let mut ultra = false
+  let mut rgb_gain_map = false
   let mut quality = 92
   let mut headroom : Double? = None
   let mut scale : Int32? = None
@@ -95,6 +96,10 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
       [] => break
       ["--ultra-hdr", .. rest] => {
         ultra = true
+        continue rest
+      }
+      ["--rgb-gain-map", .. rest] => {
+        rgb_gain_map = true
         continue rest
       }
       ["--best-quality", .. rest] => {
@@ -244,8 +249,10 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
     }
   }
   guard !ultra || jpeg else { raise Usage("--ultra-hdr requires JPEG output") }
-  guard ultra || (headroom is None && scale is None) else {
-    raise Usage("--headroom and --gain-map-scale require --ultra-hdr")
+  guard ultra || (headroom is None && scale is None && !rgb_gain_map) else {
+    raise Usage(
+      "--headroom, --gain-map-scale and --rgb-gain-map require --ultra-hdr",
+    )
   }
   guard !jpeg || (stage == SRGB && bits == 8 && tone != Linear) else {
     raise Usage("JPEG requires 8-bit sRGB with natural or clip tone")
@@ -332,7 +339,7 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
       bits~,
     )
     if jpeg {
-      @hdr.jpeg(image, linear?, quality~, headroom?, scale?)
+      @hdr.jpeg(image, linear?, quality~, headroom?, scale?, rgb_gain_map~)
     } else if png {
       image.png()
     } else {

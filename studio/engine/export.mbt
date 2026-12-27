@@ -105,7 +105,13 @@ pub fn output_start(size : Int32) -> Int32 {
           Number(v, ..) if v.to_int().to_double() == v => v.to_int()
           _ => return -failure("expected integer gain map scale")
         }
-        let map = @hdr.GainMap::new(jpeg, headroom~, scale~) catch {
+        let rgb_gain_map = match field(request, "rgb_gain_map") {
+          Null => false
+          True => true
+          False => false
+          _ => return -failure("expected boolean rgb_gain_map")
+        }
+        let map = @hdr.GainMap::new(jpeg, headroom~, scale~, rgb_gain_map~) catch {
           @hdr.InvalidOption(reason) => return -failure(reason)
         }
         guard state.raw is Some(raw) else { return 0 }

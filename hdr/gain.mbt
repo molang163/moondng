@@ -10,16 +10,20 @@ pub struct GainMap {
   scale : Int32
   headroom : Double
   priv stops : Double
+  priv rgb_gain_map : Bool
   priv writer : @edit.JpegWriter
 }
 
 ///|
 /// Headroom is a linear multiple of SDR white. Four means two extra stops.
 /// The JPEG restart interval is always aligned to a whole number of blocks.
+/// `rgb_gain_map=true` repeats each gain in all three channels for viewers
+/// that cannot keep a single-channel texture in a hardware bitmap.
 pub fn GainMap::new(
   writer : @edit.JpegWriter,
   headroom~ : Double = 4.0,
   scale~ : Int32 = 4,
+  rgb_gain_map~ : Bool = false,
 ) -> GainMap raise JpegError {
   guard headroom >= 1.01 && headroom <= 32.0 else {
     raise InvalidOption("headroom must be between 1.01 and 32")
@@ -32,7 +36,15 @@ pub fn GainMap::new(
   guard width <= 0x7fffffff / height else {
     raise InvalidOption("gain map too large")
   }
-  { writer, width, height, scale, headroom, stops: @math.log2(headroom), }
+  {
+    writer,
+    width,
+    height,
+    scale,
+    headroom,
+    rgb_gain_map,
+    stops: @math.log2(headroom),
+  }
 }
 
 ///|
@@ -175,6 +187,11 @@ pub fn GainMap::finish(
     exif.length() <= 65000 else {
     raise InvalidOption("invalid scan size, gain map size or Exif length")
   }
-  let gray = @edit.jpeg_gray(self.width, self.height, map)
+  let gray = @edit.jpeg_gray(
+    self.width,
+    self.height,
+    map,
+    rgb=self.rgb_gain_map,
+  )
   wrap(self.writer.header(exif~), scan_size, gray, self.stops)
 }

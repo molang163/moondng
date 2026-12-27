@@ -21,6 +21,7 @@ let help =
   #|  --ultra-hdr     Include a gain map in an sRGB JPEG (.jpg or .jpeg)
   #|  --headroom N    HDR peak as a multiple of SDR white, 1.01 to 32 (default 4)
   #|  --gain-map-scale N   Divide both dimensions by 1, 2, 4 (default) or 8
+  #|  --rgb-gain-map  Repeat the gain in RGB for viewers without grayscale texture support
   #|
   #|  --image INDEX   Develop an enhanced image or reduced RAW instead of the main sensor
   #|  --mask INDEX    Use a transparency or semantic mask as alpha

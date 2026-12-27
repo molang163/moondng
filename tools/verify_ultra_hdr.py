@@ -73,6 +73,17 @@ def measure(scene, display, decoded, peak):
                 over_white_pixels=bright, over_white_mae=bright_error/(3*bright) if bright else None)
 
 
+def gain_range(gain, rgb):
+    if gain.mode != ('RGB' if rgb else 'L'):
+        raise ValueError('unexpected gain map channels')
+    if rgb:
+        red, green, blue = gain.split()
+        if ImageChops.difference(red, green).getbbox() or ImageChops.difference(red, blue).getbbox():
+            raise ValueError('RGB channels must repeat the same gain')
+        return red.getextrema()
+    return gain.getextrema()
+
+
 def verify(args, root):
     meta = decode(args.decoder, args.hdr, root / 'full')
     w, h = meta['width'], meta['height']
@@ -93,9 +104,9 @@ def verify(args, root):
             raise ValueError('SDR fallback pixels differ')
     with Image.open(root / 'full.gain.jpg') as gain:
         scale = args.gain_map_scale
-        if gain.mode != 'L' or gain.size != ((w+scale-1)//scale, (h+scale-1)//scale):
-            raise ValueError('unexpected gain map dimensions or channels')
-        codes = gain.getextrema()
+        if gain.size != ((w+scale-1)//scale, (h+scale-1)//scale):
+            raise ValueError('unexpected gain map dimensions')
+        codes = gain_range(gain, args.rgb_gain_map)
     scene = read_scene(args.scene, w, h)
     decoded = np.memmap(root / 'full.rgba16f', '<f2', mode='r', shape=(h, w, 4))
     with Image.open(args.display) as display:
@@ -117,6 +128,7 @@ if __name__ == '__main__':
     parser.add_argument('scene', type=Path, help='scene-linear PFM with matching edits and profile')
     parser.add_argument('--headroom', type=float, default=4.)
     parser.add_argument('--gain-map-scale', type=int, choices=[1, 2, 4, 8], default=4)
+    parser.add_argument('--rgb-gain-map', action='store_true', help='expect three identical gain channels')
     parser.add_argument('--check-both', action='store_true', help='also decode XMP and ISO separately')
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:

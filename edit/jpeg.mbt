@@ -260,7 +260,7 @@ fn BitSink::finish(self : BitSink, marker? : Int32) -> Bytes {
 /// ```
 pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
   let out = BitSink::new(1024 + exif.length())
-  self.write_header(out, exif, 3)
+  self.write_header(out, exif, 3, restart=true)
   out.finish()
 }
 
@@ -270,6 +270,7 @@ fn JpegWriter::write_header(
   out : BitSink,
   exif : Bytes,
   components : Int32,
+  restart~ : Bool,
 ) -> Unit {
   out.word(0xffd8)
   if exif.is_empty() {
@@ -323,29 +324,33 @@ fn JpegWriter::write_header(
     out.bytes(b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00")
     return
   }
-  let side = if self.subsampled { 16 } else { 8 }
-  out.word(0xffdd)
-  out.word(4)
-  out.word((self.width + side - 1) / side * (self.strip / side))
+  if restart {
+    let side = if self.subsampled { 16 } else { 8 }
+    out.word(0xffdd)
+    out.word(4)
+    out.word((self.width + side - 1) / side * (self.strip / side))
+  }
   out.word(0xffda)
   out.bytes(b"\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00")
 }
 
 ///|
-/// Encode one 8-bit plane without a transfer curve or chroma components.
-/// Supply exactly width × height samples in row order.
+/// Encode one 8-bit plane without a transfer curve. Supply exactly width
+/// × height samples in row order. Set `rgb=true` to store the same gray
+/// samples in a three-component JPEG with neutral chroma.
 pub fn jpeg_gray(
   width : Int32,
   height : Int32,
   pixels : BytesView,
   quality~ : Int32 = 90,
+  rgb~ : Bool = false,
 ) -> Bytes {
   let writer = JpegWriter::new(width, height, quality~)
   guard width <= 0x7fffffff / height && pixels.length() == width * height else {
     abort("a grayscale JPEG needs one byte per pixel")
   }
   let out = BitSink::new(512 + pixels.length() / 8)
-  writer.write_header(out, b"", 1)
+  writer.write_header(out, b"", if rgb { 3 } else { 1 }, restart=false)
   let block = FixedArray::make(64, 0.0F)
   let mut last = 0
   for y = 0; y < height; y = y + 8 {
@@ -365,6 +370,14 @@ pub fn jpeg_gray(
         dc_luma_codes,
         ac_luma_codes,
       )
+      if rgb {
+        // Both chroma blocks are constant 128. After centering, their
+        // only symbols are a zero DC difference and an end of block.
+        for _ in 0..<2 {
+          out.coefficient(dc_chroma_codes[0], 0, 0)
+          out.coefficient(ac_chroma_codes[0], 0, 0)
+        }
+      }
     }
   }
   out.finish(marker=0xd9)

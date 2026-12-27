@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
-from verify_ultra_hdr import decode, independent_metadata
+from verify_ultra_hdr import decode, gain_range, independent_metadata
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = """
@@ -53,6 +53,7 @@ async input => {
   })});
   await expectError(start(source, {gain_map_scale: 3}), "gain map scale");
   await expectError(start(source, {headroom: 1}), "headroom");
+  await expectError(start(source, {rgb_gain_map: 1}), "rgb_gain_map");
   await start(replica, {});
   const detail = {slot: 1, ...await tile(0, strip, 1)};
   await expectError(replica("scene", {...detail, buffer: detail.buffer.slice(0),
@@ -99,10 +100,11 @@ async input => {
     return new Promise(resolve => reader.onload = () => resolve(reader.result.split(",")[1]));
   }
   const hdr = await photo({}, 4);
+  const rgb = await photo({rgb_gain_map: true}, 4);
   const plain = await photo({format: "jpg"});
   const dark = await photo({headroom: 3.5, gain_map_scale: 2, quality: 85,
                                      edits: {exposure: -5}}, 2);
-  return {hdr, plain, dark};
+  return {hdr, rgb, plain, dark};
 }
 """
 
@@ -112,7 +114,8 @@ CANVAS = """
 async photos => {
   const peaks = {};
   let fallback;
-  for (const name of ["plain", "hdr", "dark"]) {
+  for (const name of ["plain", "hdr", "rgb", "dark"]) {
+    const bright = name === "hdr" || name === "rgb";
     const img = new Image();
     img.src = "data:image/jpeg;base64," + photos[name];
     await img.decode();
@@ -133,9 +136,9 @@ async photos => {
       let peak = 0;
       for (let i = 0; i < rgb.length; i++) {
         if (i % 4 === 3) continue;
-        if (name === "hdr" && stops === 0 && rgb[i] !== fallback[i])
+        if (bright && stops === 0 && rgb[i] !== fallback[i])
           throw Error("canvas SDR fallback pixels differ");
-        if (name !== "hdr" && Math.abs(rgb[i] - base[i]) > 0.001)
+        if (!bright && Math.abs(rgb[i] - base[i]) > 0.001)
           throw Error("unexpected canvas gain on " + name);
         peak = Math.max(peak, rgb[i]);
       }
@@ -143,8 +146,8 @@ async photos => {
       peaks[name].push(peak <= 0.04045 ? peak/12.92 : ((peak + 0.055)/1.055)**2.4);
     }
   }
-  const [low, mid, high] = peaks.hdr;
-  if (!(low <= 1 && mid > 1 && high > mid)) throw Error("missing canvas highlights");
+  for (const [low, mid, high] of [peaks.hdr, peaks.rgb])
+    if (!(low <= 1 && mid > 1 && high > mid)) throw Error("missing canvas highlights");
   return peaks;
 }
 """
@@ -184,22 +187,26 @@ def main():
                 raise ValueError('missing or changed Exif')
             if ImageChops.difference(plain, hdr).getbbox():
                 raise ValueError('SDR fallback pixels differ')
-        for name, scale, headroom in [('hdr', 4, 4.), ('dark', 2, 3.5)]:
+        for name, scale, headroom in [('hdr', 4, 4.), ('rgb', 4, 4.), ('dark', 2, 3.5)]:
             jpeg = root / f'{name}.jpg'
             meta = decode(args.decoder, jpeg, root / 'full')
             independent_metadata(args.decoder, jpeg.read_bytes(), root)
             if not np.isclose(meta['hdr_capacity_max'], headroom):
                 raise ValueError('incorrect display boost')
             with Image.open(root / 'full.gain.jpg') as gain:
-                if gain.size != (1920//scale, 1080//scale) or gain.mode != 'L':
+                if gain.size != (1920//scale, 1080//scale):
                     raise ValueError('incorrect gain map')
-                codes = gain.getextrema()
+                codes = gain_range(gain, name == 'rgb')
+            if name == 'hdr':
+                gray_result = (root / 'full.rgba16f').read_bytes()
+            if name == 'rgb' and (root / 'full.rgba16f').read_bytes() != gray_result:
+                raise ValueError('RGB encoding changed the decoded linear image')
             peak = np.fromfile(root / 'full.rgba16f', '<f2').reshape(-1, 4)[:, :3].max()
             if (name == 'dark' and codes != (0, 0)) or (name == 'hdr' and (codes[1] == 0 or peak <= 1)):
                 raise ValueError(f'unexpected highlights for {name}')
             # Compare the bright peak across decoders. For a dark scene the
             # control is the same decoder at zero stops, checked per pixel.
-            if (args.check_canvas and name == 'hdr' and
+            if (args.check_canvas and name != 'dark' and
                     not np.isclose(peaks[name][-1], float(peak), rtol=0.03)):
                 raise ValueError('canvas highlight peak differs from libultrahdr by more than 3%')
             if name == 'hdr' and args.cli:

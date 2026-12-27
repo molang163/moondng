@@ -9,7 +9,7 @@ import {
 // Values
 pub const NOISE_TILE : Int32 = 128
 
-pub fn jpeg_gray(Int32, Int32, BytesView, quality? : Int32) -> Bytes
+pub fn jpeg_gray(Int32, Int32, BytesView, quality? : Int32, rgb? : Bool) -> Bytes
 
 pub fn natural(FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
 

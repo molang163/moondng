@@ -8,9 +8,12 @@
 moondng develop photo.dng plain.jpg
 moondng develop photo.dng light.jpg --ultra-hdr
 moondng develop photo.dng lamps.jpg --ultra-hdr --headroom 6 --gain-map-scale 2 --quality 95
+moondng develop photo.dng compatible.jpg --ultra-hdr --rgb-gain-map
 ```
 
 `--headroom` 指 HDR 上限相对普通白的倍数，默认 4，可选 1.01 到 32。`--gain-map-scale` 取 1、2、4 或 8，默认宽高各缩为 1/4，边缘不足一格时向上取整。细灯丝、点状反光可试 1 或 2。主图质量默认 92，增益图质量 90。两种 JPEG 都用不透明的 8 位 sRGB，Ultra HDR 需要 DNG 颜色处理，不支持蒙版合成。
+
+默认使用灰度增益图。如果看图软件支持 HDR 却丢了灰度增益图，可加 `--rgb-gain-map`。它把同一份增益存进 RGB 三个通道，解码时需要更多内存。在下方的 Sigma fp 样张上，文件从 576537 增至 578872 字节，libultrahdr 还原的线性像素逐字节相同。
 
 仓库根目录下可以用四个后端导出同一张样片。每次运行请给出新的输出文件名。
 
@@ -56,7 +59,7 @@ let jpeg = @hdr.jpeg(raw.develop(), linear~)
 
 按编号拼接各增益图带，把所有主图图带的总字节数和合并的增益码传给 `gain.finish(scan_size, codes, exif~)`。把返回的文件头、按编号排列的原主图图带和返回的附图顺序连接。图带长度包括重启标记和 EOI，不计旧 JPEG 头。Exif 为可选 TIFF 负载。
 
-网页可复用暗房 JPEG 的尺寸、质量、图带高度、编辑参数和分工。给每个 Worker 的 `output` 请求设置 `format: "ultra-hdr"`，可选 `headroom` 和 `gain_map_scale`，默认均为 4。此时先返回空头。
+网页可复用暗房 JPEG 的尺寸、质量、图带高度、编辑参数和分工。给每个 Worker 的 `output` 请求设置 `format: "ultra-hdr"`，可选 `headroom` 和 `gain_map_scale`，默认均为 4。此时先返回空头。若需要兼容模式，设置 `rgb_gain_map: true`。库里的 `@hdr.jpeg` 和 `@hdr.GainMap::new` 都接受 `rgb_gain_map=true`。每个图带仍只传一份增益码，封装时才写入两个中性色度分量。
 
 - Worker 持有原片时，照常在 `strip` 请求中给出 `raw_x` 等取图参数。
 - 跨 Worker 传输细节图块时，给 `tile` 增加 `ultraHdr: true`。每个 `part` 包含 `buffer` 和 `linear` 两份 Float32 RGB 数据，连同坐标一起发到接收方的 `scene`，指定 `slot: 1`。两份缓冲区都可转移。概览图仍只发普通图块。
@@ -108,6 +111,9 @@ done
 moondng develop examples/7280.dng out/hdr.jpg --exposure 1 --ultra-hdr
 python3 tools/verify_ultra_hdr.py ./uhdr_ref out/base.jpg out/hdr.jpg \
   out/display.ppm out/scene.pfm --check-both
+moondng develop examples/7280.dng out/rgb.jpg --exposure 1 --ultra-hdr --rgb-gain-map
+python3 tools/verify_ultra_hdr.py ./uhdr_ref out/base.jpg out/rgb.jpg \
+  out/display.ppm out/scene.pfm --check-both --rgb-gain-map
 for boost in 1 2 4; do
   ./uhdr_ref out/hdr.jpg "out/boost$boost" "$boost" > /dev/null
 done
@@ -125,9 +131,13 @@ PY
 
 样本包括 CLI 和离线 Worker 导出、日落原图和三联图、暗场、两份全尺寸 iPhone 导出，以及上限为 3.5 倍和 6 倍的自定义文件。暗场增益全零。1919×1077 的裁切图按 1/8 缩放，系统读到 240×135 的增益图和 6.0000024 倍上限。另将 Sigma fp 文件中的两套元数据分别屏蔽一套，仅留 XMP 或 ISO 时都能正确解码。
 
-Android 14 的 AOSP ATD x86_64 镜像（UE1A.230829.036.A1）上，两种软件解码器都通过了上述 9 份文件的逐点核对。单留 XMP 时能识别增益图，单留 ISO 时读不到。该镜像报告不支持单通道 `R_8` 纹理，默认 `ImageDecoder` 返回的硬件位图丢了灰度增益图。用 Android 自带的 `Bitmap.compress` 生成两份对照 JPEG，硬件位图同样丢了灰度增益图，保留了 RGB 增益图。以上结果只代表受测镜像，没有测量手机屏幕亮度。
+Android 14 的 AOSP ATD x86_64 镜像（UE1A.230829.036.A1）上，两种软件解码器都通过了上述 9 份文件的逐点核对。单留 XMP 时能识别增益图，单留 ISO 时读不到。该镜像报告不支持单通道 `R_8` 纹理，默认 `ImageDecoder` 返回的硬件位图丢了灰度增益图。用 Android 自带的 `Bitmap.compress` 生成两份对照 JPEG，硬件位图同样丢了灰度增益图，保留了 RGB 增益图。
+
+在这台 Android 14 模拟器上，命令行和 Worker 以 RGB 方式导出的 Sigma fp 照片均通过默认硬件和两种软件解码检查。Chromium 的三档峰值与灰度版本一致。以上结果只代表受测环境，没有测量手机屏幕亮度。
 
 用上一节生成的三份 JPEG，在 Android 14 或更新的模拟器上运行[验证程序](../tools/CheckUltraHdr.java)。主机使用 JDK 21、Android SDK Platform 37.0 和 Build Tools 36.0.0。将 `serial` 改成 `adb devices` 列出的目标模拟器。程序先核对两种软件解码的像素，再检查默认解码器。任一步失败都返回 1。若只测软件解码，在最后的 `4` 后加 `--software-only`。
+
+复测兼容模式时，把下面命令中的 `hdr.jpg` 全部换成 `rgb.jpg`，继续用原来的 `boost4.gain.jpg` 对照三个通道。
 
 ```sh
 (

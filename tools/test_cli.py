@@ -389,14 +389,20 @@ class CliTest(unittest.TestCase):
                  "--headroom", "8", "--gain-map-scale", "2")
         base = (self.folder / "base.jpg").read_bytes()
         pair = (self.folder / "pair.JPEG").read_bytes()
-        self.assertEqual(base[base.index(b"\xff\xda"):],
-                         pair[pair.index(b"\xff\xda"):pair.index(b"\xff\xd9\xff\xd8")+2])
         self.assertIn(b'Item:Semantic="GainMap"', pair)
         self.assertIn(b'hdrgm:GainMapMax="3', pair)
         self.assertEqual(pair.count(b"urn:iso:std:iso:ts:21496:-1\0"), 2)
         self.assertEqual(pair.count(b"ICC_PROFILE\0"), 1)
         self.assertEqual(pair.count(b"MPF\0"), 1)
         self.assertTrue(pair.endswith(b"\xff\xd9"))
+        self.cli("develop", self.source, "rgb.jpg", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2", "--rgb-gain-map")
+        rgb = (self.folder / "rgb.jpg").read_bytes()
+        for data, channels in [(pair, 1), (rgb, 3)]:
+            primary, gain = data.split(b"\xff\xd9\xff\xd8")
+            self.assertEqual(primary[primary.index(b"\xff\xda"):],
+                             base[base.index(b"\xff\xda"):-2])
+            self.assertEqual(gain[gain.index(b"\xff\xc0") + 9], channels)
         self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
         self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
 
@@ -405,6 +411,7 @@ class CliTest(unittest.TestCase):
                 ("bad.png", ["--ultra-hdr"]), ("bad.pfm", ["--quality", "92"]),
                 ("bad.jpg", ["--bits", "16"]), ("bad.jpg", ["--tone", "linear"]),
                 ("bad.jpg", ["--quality", "101"]), ("bad.jpg", ["--headroom", "4"]),
+                ("bad.jpg", ["--rgb-gain-map"]),
                 ("bad.jpg", ["--ultra-hdr", "--headroom", "1"]),
                 ("bad.jpg", ["--ultra-hdr", "--gain-map-scale", "3"])]:
             with self.subTest(options=options):

@@ -66,7 +66,7 @@ let iso_version = b"urn:iso:std:iso:ts:21496:-1\x00\x00\x00\x00\x00"
 fn gain_iso(microstops : Int32) -> Bytes {
   let out = @buffer.Buffer()
   out.write_bytesview(iso_version)
-  out.write_byte(0x40) // one channel, calculations in the base colour space
+  out.write_byte(0x40) // one set of parameters for all channels, base colour space
   fn fraction(n : Int32, d : Int32) -> Unit {
     out.write_int_be(n)
     out.write_int_be(d)

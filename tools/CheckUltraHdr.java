@@ -62,8 +62,8 @@ public final class CheckUltraHdr {
         check("transition", 1, map.getMinDisplayRatioForHdrTransition());
         check("full HDR", limit, map.getDisplayRatioForFullHdr());
 
-        // Compare with the grayscale JPEG extracted independently by libultrahdr.
-        // Android can store its single channel in the alpha plane.
+        // Android can store monochrome samples in alpha. The RGB variant
+        // must repeat the same code across all three channels.
         Bitmap codes = map.getGainmapContents();
         Bitmap extracted = read(args[2], imageDecoder);
         sameSize(codes, extracted);
@@ -75,7 +75,10 @@ public final class CheckUltraHdr {
             extracted.getPixels(reference, 0, w, 0, y, w, 1);
             for (int x = 0; x < w; x++) {
                 int code = (row[x] >>> shift) & 255;
-                if (code != (reference[x] & 255)) {
+                if (shift == 0 && (row[x] & 0xffffff) != code * 0x010101) {
+                    throw new AssertionError("Unequal gain channels at " + x + "," + y);
+                }
+                if ((reference[x] & 0xffffff) != code * 0x010101) {
                     throw new AssertionError("Gain sample differs at " + x + "," + y
                             + " (" + codes.getConfig() + "): expected " + (reference[x] & 255)
                             + ", got " + code);
