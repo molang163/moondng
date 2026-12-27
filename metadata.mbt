@@ -1010,9 +1010,16 @@ fn parse_ifds(
 }
 
 ///|
-/// Read metadata and validate the layout of a supported DNG without
-/// allocating a pixel buffer. Unsupported main images raise DngError,
-/// even when an uncompressed preview is available.
+/// Read metadata and validate the main image layout without allocating a
+/// pixel buffer. Malformed input raises `Invalid`, and unsupported features
+/// of the main image raise `Unsupported` even if a preview is available.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq((meta.width, meta.height), (4, 4))
+/// }
+/// ```
 pub fn inspect_dng(data : Bytes) -> Metadata raise DngError {
   parse_dng(data).meta
 }

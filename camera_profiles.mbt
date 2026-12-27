@@ -2,8 +2,18 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// The primary camera profile has index zero. Empty strings or lists
-/// indicate missing tags. Unnamed profiles in a set use "Embedded".
+/// Summarizes an embedded camera profile, including its calibration
+/// illuminants and baseline exposure in stops. The primary profile is at
+/// index zero. Empty strings or lists indicate missing tags, and unnamed
+/// profiles in a set use "Embedded".
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let primary = meta.camera_profiles[0]
+///   assert_eq(primary.illuminants, [21])
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct CameraProfileInfo {
   name : String
@@ -286,6 +296,15 @@ fn Ifd::camera_profiles(
 /// Select another embedded profile without re-reading or copying samples.
 /// Indices correspond to meta.camera_profiles. The original stays usable.
 /// An incomplete image gives a fresh header with no blocks received.
+/// Raises InvalidOption if the profile index is out of range.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let primary = raw.with_profile(0)
+///   assert_eq(primary.meta.selected_profile, 0)
+/// }
+/// ```
 pub fn RawImage::with_profile(
   self : RawImage,
   index : Int32,

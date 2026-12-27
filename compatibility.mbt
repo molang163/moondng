@@ -3,7 +3,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// A feature that raises the Appendix A reader floor above DNG 1.0.
+/// A feature that requires a reader newer than DNG 1.0 under Appendix A.
+/// `version` gives the minimum reader version for that feature.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   let features = report.requirements.map(r => r.feature)
+///   assert_false(features.contains("JPEG XL"))
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct VersionRequirement {
   feature : String
@@ -11,8 +20,17 @@ pub struct VersionRequirement {
 }
 
 ///|
-/// A declaration or required field that needs attention. Structural errors
-/// which prevent safe decoding still raise DngError before a report exists.
+/// A field and diagnostic for a problem the reader could tolerate.
+/// Structural errors that prevent safe decoding raise `DngError` before
+/// a report is available.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   let warnings = report.issues.filter(i => i.field == "Orientation")
+///   assert_true(warnings.is_empty())
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct CompatibilityIssue {
   field : String
@@ -20,9 +38,17 @@ pub struct CompatibilityIssue {
 }
 
 ///|
-/// Reader compatibility inferred from the main image, profiles and auxiliary
-/// directory headers. The minimum is independent of the writer's declaration.
-/// This is a metadata check, not a certification of the file or its pixels.
+/// The writer's version declarations and the minimum reader version inferred
+/// from the main image, profiles and auxiliary directory headers. The report
+/// covers metadata alone and cannot certify the file or its pixels.
+///
+/// ```mbt check
+/// test {
+///   let report = @moondng.inspect_dng(example_dng()).compatibility
+///   assert_eq(report.file_version, "1.7.0.0")
+///   assert_eq(report.minimum_reader, "1.0.0.0")
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct DngCompatibility {
   file_version : String

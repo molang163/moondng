@@ -12,6 +12,15 @@
 /// and profile3_weight refer to tag order, including when only one
 /// calibration is used. dual and triple distinguish two- and three-light
 /// interpolation from single mode.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let transform = @moondng.color_transform(meta.camera)
+///   assert_eq(transform.gains, [1.0, 1.0, 1.0])
+///   assert_eq(transform.matrix.length(), 9)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct ColorTransform {
   gains : Array[Double]
@@ -210,12 +219,25 @@ fn rimm_to_srgb() -> Array[Double] raise DngError {
 /// the isotherm. Positive tint adds magenta to the image.
 /// A temperature/tint pair must yield a physical white for this camera.
 ///
+/// Compute camera gains and a matrix for linear sRGB.
 /// By default, interpolate two complete calibrations in reciprocal kelvins
 /// or three in reciprocal temperature and tint (DNG 1.7.1 pp. 100–101).
-/// With single=true, unknown or identical color
-/// temperatures, or incomplete pairs, select one calibration, preferring D65.
-/// The largest neutral component sets the white point. Its channel has
-/// unit gain, so neutral light reaches display white at first saturation.
+/// With single=true, unknown or identical color temperatures, or incomplete
+/// pairs, select one calibration, preferring D65. The largest neutral
+/// component sets the white point. Its channel has unit gain, so neutral
+/// light reaches display white at first saturation.
+///
+/// Raises InvalidOption for white settings outside the camera's range,
+/// Invalid for malformed calibration or white data, and Unsupported for
+/// a missing ColorMatrix.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   let daylight = @moondng.color_transform(meta.camera, temperature=5500.0)
+///   assert_eq(daylight.temperature, 5500.0)
+/// }
+/// ```
 pub fn color_transform(
   camera : Camera,
   single~ : Bool = false,

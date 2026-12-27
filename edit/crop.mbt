@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// The rectangle that is kept, in pixels of the straightened photograph. The
-/// rectangle is upright and the photograph around it is turned, so its
-/// corners may stick out of the plane from (0, 0) to `plane_size`.
+/// The upright crop rectangle in pixels of the straightened photograph. Its
+/// upper left corner is `(x, y)`, and rotation can place its corners outside
+/// the original bounds.
+///
+/// ```mbt check
+/// test {
+///   let frame : @edit.Frame = { x: 2.0, y: 0.0, width: 4.0, height: 4.0, }
+///   assert_true(@edit.Geometry::whole().covers(frame, 8, 4))
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Frame {
   x : Double
@@ -13,7 +20,15 @@ pub(all) struct Frame {
 }
 
 ///|
-/// The same orientation and angle without any crop.
+/// Remove the crop while keeping the mirror setting, quarter turns and
+/// straightening angle.
+///
+/// ```mbt check
+/// test {
+///   let square = @edit.Geometry::whole().rotate(1).with_ratio(1.0, 8, 4)
+///   assert_eq(square.uncropped().output_size(8, 4), (4, 8))
+/// }
+/// ```
 pub fn Geometry::uncropped(self : Geometry) -> Geometry {
   { ..self, center_x: 0.5, center_y: 0.5, width: 1.0, height: 1.0, }
 }
@@ -41,7 +56,15 @@ fn turn(x : Double, y : Double, degrees : Double) -> (Double, Double) {
 }
 
 ///|
-/// Where the crop lies on the straightened photograph.
+/// Return the crop in pixels of the straightened photograph, given the
+/// original width and height in pixels.
+///
+/// ```mbt check
+/// test {
+///   let square = @edit.Geometry::whole().with_ratio(1.0, 8, 4)
+///   assert_eq(square.frame(8, 4).x, 2.0)
+/// }
+/// ```
 pub fn Geometry::frame(self : Geometry, width : Int32, height : Int32) -> Frame {
   let (w, h) = self.plane_size(width, height)
   let (x, y) = turn(
@@ -60,7 +83,16 @@ pub fn Geometry::frame(self : Geometry, width : Int32, height : Int32) -> Frame 
 }
 
 ///|
-/// Crop to a frame. The caller keeps it inside the photograph.
+/// Set the crop from a frame in straightened pixels and the original
+/// photograph dimensions. Use `covers` first to check that the frame fits.
+///
+/// ```mbt check
+/// test {
+///   let frame : @edit.Frame = { x: 2.0, y: 1.0, width: 4.0, height: 2.0, }
+///   let crop = @edit.Geometry::whole().with_frame(frame, 8, 4)
+///   assert_eq(crop.output_size(8, 4), (4, 2))
+/// }
+/// ```
 pub fn Geometry::with_frame(
   self : Geometry,
   frame : Frame,
@@ -83,7 +115,15 @@ pub fn Geometry::with_frame(
 }
 
 ///|
-/// Whether every corner of a frame shows a part of the photograph.
+/// Check that all four corners of a frame lie inside the straightened
+/// photograph, given its original dimensions in pixels.
+///
+/// ```mbt check
+/// test {
+///   let frame : @edit.Frame = { x: 5.0, y: 0.0, width: 4.0, height: 4.0, }
+///   assert_false(@edit.Geometry::whole().covers(frame, 8, 4))
+/// }
+/// ```
 pub fn Geometry::covers(
   self : Geometry,
   frame : Frame,
@@ -105,8 +145,17 @@ pub fn Geometry::covers(
 }
 
 ///|
-/// Follow a pointer from a frame that is inside the photograph to a wanted
-/// one, as far as the photograph reaches.
+/// Move or resize a crop from a valid frame toward a target, stopping at the
+/// photograph's edge. Pass the original width and height in pixels.
+///
+/// ```mbt check
+/// test {
+///   let g = @edit.Geometry::whole()
+///   let start = g.with_ratio(1.0, 8, 4).frame(8, 4)
+///   let end = g.reach(start, { ..start, x: 6.0, }, 8, 4)
+///   assert_true((end.x - 4.0).abs() < 0.01)
+/// }
+/// ```
 pub fn Geometry::reach(
   self : Geometry,
   from : Frame,
@@ -141,9 +190,17 @@ pub fn Geometry::reach(
 }
 
 ///|
-/// Straighten to an angle in degrees. The crop keeps its center and shape and
-/// shrinks only if it would leave the photograph. A centered crop that was
-/// already as large as possible stays so, which lets it grow again.
+/// Set the crop angle in clockwise degrees, keeping the center and aspect
+/// ratio and shrinking the crop only as needed to fit. A centered crop that
+/// was as large as possible at the old angle can grow to fit the new one.
+///
+/// ```mbt check
+/// test {
+///   let tilted = @edit.Geometry::whole().straighten(10.0, 800, 600)
+///   assert_true(tilted.width < 1.0)
+///   assert_eq(tilted.straighten(0.0, 800, 600).output_size(800, 600), (800, 600))
+/// }
+/// ```
 pub fn Geometry::straighten(
   self : Geometry,
   angle : Double,
@@ -190,7 +247,16 @@ fn Geometry::shrink(
 }
 
 ///|
-/// The largest crop with a ratio of width to height, near the current one.
+/// Return the largest crop with the given width-to-height ratio that fits the
+/// photograph, keeping it near the current center. Pass the original
+/// dimensions in pixels.
+///
+/// ```mbt check
+/// test {
+///   let wide = @edit.Geometry::whole().with_ratio(16.0 / 9.0, 800, 600)
+///   assert_eq(wide.output_size(800, 600), (800, 450))
+/// }
+/// ```
 pub fn Geometry::with_ratio(
   self : Geometry,
   ratio : Double,
@@ -213,7 +279,15 @@ pub fn Geometry::with_ratio(
 }
 
 ///|
-/// Turn the finished picture by quarters, clockwise.
+/// Rotate the finished picture clockwise by the given number of quarter turns.
+/// Negative values turn it counterclockwise.
+///
+/// ```mbt check
+/// test {
+///   let portrait = @edit.Geometry::whole().rotate(-1)
+///   assert_eq(portrait.output_size(800, 600), (600, 800))
+/// }
+/// ```
 pub fn Geometry::rotate(self : Geometry, quarters : Int32) -> Geometry {
   let mut g = self
   for _ in 0..<((quarters % 4 + 4) % 4) {
@@ -230,7 +304,15 @@ pub fn Geometry::rotate(self : Geometry, quarters : Int32) -> Geometry {
 }
 
 ///|
-/// Mirror the finished picture from left to right.
+/// Mirror the finished picture from left to right, reflecting the crop center
+/// and reversing the direction of rotation.
+///
+/// ```mbt check
+/// test {
+///   let left = { ..@edit.Geometry::whole(), center_x: 0.25, width: 0.5, }
+///   assert_eq(left.flip().center_x, 0.75)
+/// }
+/// ```
 pub fn Geometry::flip(self : Geometry) -> Geometry {
   {
     ..self,

@@ -153,7 +153,16 @@ fn Metadata::black_level(
 }
 
 ///|
-/// Effective black level at an ActiveArea-relative site and storage plane.
+/// Return the black level in sample units, including horizontal and vertical
+/// deltas. Returns None if the active-area coordinates or zero-based sample
+/// index are out of range.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.black_at(1, 0, sample=0), Some(0.0))
+/// }
+/// ```
 pub fn Metadata::black_at(
   self : Metadata,
   x : Int32,

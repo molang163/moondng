@@ -125,8 +125,16 @@ fn Metadata::render_geometry(
 }
 
 ///|
-/// Output dimensions after default crop, scale and orientation. Set
-/// best_quality=true to include BestQualityScale. Invalid overrides give None.
+/// Return the width and height in pixels after crop, scaling and orientation.
+/// Set best_quality=true to include BestQualityScale. Invalid geometry or a
+/// TIFF orientation outside 1–8 gives None.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.display_size(), Some((4, 4)))
+/// }
+/// ```
 pub fn Metadata::display_size(
   self : Metadata,
   best_quality~ : Bool = false,
