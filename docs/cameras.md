@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 255 份，dnglab 生成 226 份，另有 29 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 260 份，dnglab 生成 231 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、199 款机型、215 份 DNG**。三方读取的 **2,572,574,782 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，136 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、203 款机型、219 份 DNG**。三方读取的 **2,627,550,190 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，140 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 128 份、BGGR 24 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 132 份、BGGR 24 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -126,6 +126,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS 1000D`<br>`EOS Kiss F` | #1616 CR2<br>#6457 CR2 | 2 | RGGB 16b<br>RGGB 16b | 0 / 10,351,656<br>0 / 10,351,656 | 相同<br>相同 | 0.0088 / 0.0140<br>0.0165 / 0.0591 |
 | Canon | `EOS 10D` | #2027 CRW | 1 | RGGB 16b | 0 / 6,518,336 | 相同 | 0.0034 / 0.0090 |
 | Canon | `EOS 20D` | #1018 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0162 / 0.0204 |
+| Canon | `EOS 250D` | #3382 CR3 | 1 | RGGB 16b | 0 / 25,504,128 | 相同 | 0.0049 / 0.0107 |
 | Canon | `EOS 300D`<br>`EOS Digital Rebel` | #3162 CRW<br>#1308 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,518,336<br>0 / 6,518,336 | 相同<br>相同 | 0.0043 / 0.0088<br>0.0078 / 0.0197 |
 | Canon | `EOS 30D` | #1791 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0054 / 0.0340 |
 | Canon | `EOS 350D`<br>`EOS Digital Rebel XT`<br>`EOS Kiss Digital N` | #758 CR2<br>#1230 CR2<br>#1185 CR2 | 3 | RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 8,185,248<br>0 / 8,185,248<br>0 / 8,185,248 | 相同<br>相同<br>相同 | 0.0089 / 0.0166<br>0.0127 / 0.0235<br>0.0037 / 0.0067 |
@@ -251,17 +252,20 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-1` | #1800 ORF 16b | 1 | GRBG 16b | 0 / 5,158,784 | 相同 | 0.0038 / 0.0138 |
 | Olympus | `E-10` | #5424 ORF 16b | 1 | RGGB 16b | 0 / 3,799,104 | 3,799,104 / 2481 | 0.0041 / 0.0092 |
 | Olympus | `E-3` | #1803 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0052 / 0.0127 |
+| Olympus | `E-300` | #2878 ORF 16b | 1 | RGGB 16b | 0 / 8,413,440 | 相同 | 0.0017 / 0.0055 |
 | Olympus | `E-330` | #3624 ORF 16b | 1 | RGGB 16b | 0 / 8,036,000 | 相同 | 0.0040 / 0.0085 |
 | Olympus | `E-410` | #1173 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0034 / 0.0078 |
 | Olympus | `E-420` | #2150 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0036 / 0.0079 |
 | Olympus | `E-450` | #5782 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0096 / 0.0221 |
 | Olympus | `E-5` | #2152 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
+| Olympus | `E-500` | #3540 ORF 16b | 1 | RGGB 16b | 0 / 8,413,440 | 相同 | 0.0033 / 0.0064 |
 | Olympus | `E-510` | #5449 ORF 16b | 1 | RGGB 16b | 0 / 10,416,000 | 相同 | 0.0045 / 0.0079 |
 | Olympus | `E-620` | #1805 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0061 / 0.0142 |
 | Olympus | `E-M5 Mark II` | #2857 ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | Olympus | `E-P1` | #5099 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
 | Olympus | `E-P5` | #1090 ORF 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0048 / 0.0161 |
+| Olympus | `E-PL1` | #1754 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0191 / 0.0492 |
 | Olympus | `E-PL2` | #1788 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0045 / 0.0079 |
 | Olympus | `E-PL3` | #1330 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0053 / 0.0367 |
 | Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
@@ -334,6 +338,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | GoPro `HERO9 Black` | #4483 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 23,251,968 | LibRaw 无法解包 | 0.0047 / 0.0107 |
 | Canon `Canon PowerShot A610` | #4811 CRW 10b | 1.3.0.0 | RGGB 10b | 0 / 5,258,496 | 相同 | 0.0026 / 0.2866 |
 | GoPro `HERO10 Black` | #4883 GPR 16b | 1.3.0.0 | GBRG 16b | 0 / 23,251,968 | LibRaw 无法解包 | 0.0070 / 0.0189 |
+| GoPro `HERO11 Black` | #7319 GPR 16b | 1.3.0.0 | GBRG 16b | 0 / 27,127,296 | LibRaw 无法解包 | 0.0052 / 0.0206 |
 | GoPro `FUSION` | #7371 GPR 16b | 1.3.0.0 | RGGB 16b | 0 / 9,312,000 | LibRaw 无法解包 | 0.0324 / 0.1829 |
 
 **保留 Super CCD 交错排列。** 对上表中用 Super CCD 拍摄的 RAF 另加 `--staggered keep`，保留单通道滤阵。6 份共 34,269,824 个采样与原片及两套 DNG 参照逐值相同，单列结果，不重复计入相机和样片数。Adobe SDK 对错位感光点作双线性插值，moondng [按物理位置拟合邻域](../pattern.mbt)，成片误差与默认输出的三通道图分别报告。
