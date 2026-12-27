@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
+from test_cli import fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/7280.dng"
 
@@ -55,16 +57,52 @@ def expose(page, panel, amount):
         raise ValueError(f"exposure did not follow the pointer: {value} vs {amount}")
 
 
-def jpeg(page):
+def download(page, format_name=None):
     page.locator("#export").click()
+    box = page.locator("#saver")
+    if format_name:
+        box.get_by_role("button", name=format_name, exact=True).click()
     with page.expect_download(timeout=60000) as dl:
-        page.locator("#saver").get_by_role("button", name="Export", exact=True).click()
+        box.get_by_role("button", name="Export", exact=True).click()
     expect(page.locator("#notice")).to_contain_text(dl.value.suggested_filename)
     expect(page.locator("#notice button")).to_have_count(0)
-    with Image.open(dl.value.path()) as image:
+    return dl.value.path()
+
+
+def jpeg(page):
+    with Image.open(download(page)) as image:
         if image.format != "JPEG" or image.size != (1080, 1080):
             raise ValueError(f"wrong format or crop: {image.format} {image.size}")
         return np.array(image.convert("RGB"), dtype=np.int16)
+
+
+def mirror_and_exif(page):
+    # A centered square in a 129 × 64 photograph starts halfway between
+    # two columns. Mirroring must reverse the same 64 columns.
+    y, x = np.indices((129, 64))
+    samples = ((y**2 + 3*x) % 227 * 173 + 1000).astype("<u2")
+    data = fixture(width=64, height=129, camera=True, samples=samples.tobytes(),
+                   extra_tags=[(34855, 3, 1, 65535), (34864, 3, 1, 2), (34866, 4, 1, 102400)])
+    page.locator("#file").set_input_files({"name": "odd.dng", "mimeType": "image/x-adobe-dng", "buffer": data})
+    ready(page)
+
+    def crop(action):
+        page.get_by_role("button", name="Crop", exact=True).click()
+        panel = page.locator("#crop")
+        panel.get_by_role("button", name=action, exact=True).click()
+        panel.get_by_role("button", name="Done", exact=True).click()
+        with Image.open(download(page, "PNG")) as image:
+            if image.format != "PNG" or image.size != (64, 64):
+                raise ValueError(f"wrong crop: {image.format} {image.size}")
+            return np.array(image)
+
+    square = crop("1:1")
+    if np.array_equal(square, square[:, ::-1]) or not np.array_equal(crop("Mirror"), square[:, ::-1]):
+        raise ValueError("mirroring changed the columns selected by the crop")
+    with Image.open(download(page, "JPEG")) as image:
+        exif = image.getexif().get_ifd(0x8769)
+        if (exif.get(34855), exif.get(34864), exif.get(34866)) != (65535, 2, 102400):
+            raise ValueError("JPEG lost the original recommended exposure index")
 
 
 def crop_history(page):
@@ -227,6 +265,8 @@ def desktop(page):
     white.locator(".back").click()
     if not np.array_equal(jpeg(page), masked):
         raise ValueError("resetting the invalid white balance changed the other edits")
+    page.locator("#home").click()
+    mirror_and_exif(page)
     page.context.close()
 
 
