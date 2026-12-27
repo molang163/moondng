@@ -85,9 +85,9 @@ pub fn HuffmanCode::parse(
 }
 
 ///|
-pub struct BuiltHuffmanTable {
-  priv lengths : FixedArray[Int32]
-  priv bits : FixedArray[UInt64]
+struct BuiltHuffmanTable {
+  lengths : FixedArray[Int32]
+  bits : FixedArray[UInt64]
 }
 
 ///|

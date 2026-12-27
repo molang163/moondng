@@ -2,10 +2,10 @@
 
 ///|
 /// Color encoding represented by either enum values or an ICC profile.
-pub struct ColorEncodingWithProfile {
-  priv encoding : ColourEncoding
-  priv icc_profile : Bytes
-  priv is_cmyk : Bool
+struct ColorEncodingWithProfile {
+  encoding : ColourEncoding
+  icc_profile : Bytes
+  is_cmyk : Bool
 }
 
 ///|
@@ -108,10 +108,10 @@ fn ColorEncodingWithProfile::is_equivalent(
 }
 
 ///|
-pub struct ColorTransformBuilder {
-  priv mut detect_peak : Bool
-  priv mut srgb_icc : Bool
-  priv mut from_pq : Bool
+struct ColorTransformBuilder {
+  mut detect_peak : Bool
+  mut srgb_icc : Bool
+  mut from_pq : Bool
 }
 
 ///|
@@ -166,9 +166,9 @@ pub fn ColorTransformBuilder::build(
 
 ///|
 /// Color transformation from a color encoding to another.
-pub struct ColorTransform {
-  priv begin_channels : Int32
-  priv ops : Array[ColorTransformOp]
+struct ColorTransform {
+  begin_channels : Int32
+  ops : Array[ColorTransformOp]
 }
 
 ///|
@@ -588,7 +588,7 @@ priv struct HdrParams {
 }
 
 ///|
-enum ColorTransformOp {
+priv enum ColorTransformOp {
   XybToMixedLms(opsin_bias~ : FixedArray[Float], intensity_target~ : Float)
   LumaToXyz(illuminant~ : FixedArray[Float])
   XyzToLuma

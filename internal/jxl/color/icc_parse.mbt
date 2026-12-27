@@ -2,14 +2,14 @@
 
 ///|
 #derive(Debug)
-pub struct IccProfileInfo {
-  priv color_space : Bytes
-  priv rendering_intent : RenderingIntent
-  priv chad : FixedArray[Int32]
-  priv wtpt : FixedArray[Int32]
-  priv trc_k : KnownIccTrc?
-  priv trc_rgb : FixedArray[KnownIccTrc]?
-  priv xyz_rgb : FixedArray[FixedArray[Int32]]?
+struct IccProfileInfo {
+  color_space : Bytes
+  rendering_intent : RenderingIntent
+  chad : FixedArray[Int32]
+  wtpt : FixedArray[Int32]
+  trc_k : KnownIccTrc?
+  trc_rgb : FixedArray[KnownIccTrc]?
+  xyz_rgb : FixedArray[FixedArray[Int32]]?
 }
 
 ///|

@@ -2,13 +2,13 @@
 
 ///|
 /// Per-image constants for the inverse XYB nonlinearity.
-pub struct XybBias {
-  priv ob0 : Float
-  priv ob1 : Float
-  priv ob2 : Float
-  priv cbrt0 : Float
-  priv cbrt1 : Float
-  priv cbrt2 : Float
+struct XybBias {
+  ob0 : Float
+  ob1 : Float
+  ob2 : Float
+  cbrt0 : Float
+  cbrt1 : Float
+  cbrt2 : Float
 }
 
 ///|

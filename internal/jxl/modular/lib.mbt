@@ -8,8 +8,8 @@
 /// 2. Decode pixels.
 ///
 /// Samples are always `Int` (upstream's `Sample = i32`).
-pub struct Modular {
-  priv inner : ModularImageDestination?
+struct Modular {
+  inner : ModularImageDestination?
 }
 
 ///|

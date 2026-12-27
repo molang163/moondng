@@ -3,38 +3,38 @@
 
 ///|
 /// JPEG bitstream reconstruction context.
-pub struct JpegBitstreamReconstructor {
-  priv parsed : ParsedFrameData
-  priv info : JpegFrameInfo
-  priv mut is_progressive : Bool
-  priv mut restart_interval : Int32?
-  priv dc_tables : FixedArray[BuiltHuffmanTable?]
-  priv ac_tables : FixedArray[BuiltHuffmanTable?]
-  priv header : JpegBitstreamHeader
-  priv data : Bytes
-  priv mut marker_ptr : Int32
-  priv mut app_marker_ptr : Int32
-  priv mut next_icc_marker : Int32
-  priv mut icc_marker_offset : Int32
-  priv num_icc_markers : Int32
+struct JpegBitstreamReconstructor {
+  parsed : ParsedFrameData
+  info : JpegFrameInfo
+  mut is_progressive : Bool
+  mut restart_interval : Int32?
+  dc_tables : FixedArray[BuiltHuffmanTable?]
+  ac_tables : FixedArray[BuiltHuffmanTable?]
+  header : JpegBitstreamHeader
+  data : Bytes
+  mut marker_ptr : Int32
+  mut app_marker_ptr : Int32
+  mut next_icc_marker : Int32
+  mut icc_marker_offset : Int32
+  num_icc_markers : Int32
   /// Current position / end of the APP data section in `data`.
-  priv mut app_data : Int32
-  priv app_data_end : Int32
-  priv mut com_length : Int32
-  priv mut com_data : Int32
-  priv com_data_end : Int32
-  priv mut intermarker_length : Int32
-  priv mut intermarker_data : Int32
-  priv intermarker_data_end : Int32
-  priv mut huffman_code_ptr : Int32
-  priv mut quant_ptr : Int32
-  priv mut last_quant_val : FixedArray[Int32]?
-  priv padding_bitstream : @bitstream.Bitstream?
-  priv mut scan_info_ptr : Int32
-  priv tail_data : Int32
-  priv icc_profile : Bytes
-  priv exif : Bytes
-  priv xmp : Bytes
+  mut app_data : Int32
+  app_data_end : Int32
+  mut com_length : Int32
+  mut com_data : Int32
+  com_data_end : Int32
+  mut intermarker_length : Int32
+  mut intermarker_data : Int32
+  intermarker_data_end : Int32
+  mut huffman_code_ptr : Int32
+  mut quant_ptr : Int32
+  mut last_quant_val : FixedArray[Int32]?
+  padding_bitstream : @bitstream.Bitstream?
+  mut scan_info_ptr : Int32
+  tail_data : Int32
+  icc_profile : Bytes
+  exif : Bytes
+  xmp : Bytes
 }
 
 ///|

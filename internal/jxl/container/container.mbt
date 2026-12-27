@@ -42,10 +42,10 @@ priv enum JxlpIndexState {
 
 ///|
 /// Parser that detects the kind of bitstream and emits parser events.
-pub struct ContainerParser {
-  priv mut state : DetectState
-  priv mut jxlp_index_state : JxlpIndexState
-  priv mut previous_consumed_bytes : Int32
+struct ContainerParser {
+  mut state : DetectState
+  mut jxlp_index_state : JxlpIndexState
+  mut previous_consumed_bytes : Int32
 }
 
 ///|

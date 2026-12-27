@@ -26,17 +26,13 @@ pub fn ChannelShift::hshift(Self) -> Int32
 pub fn ChannelShift::shift_size(Self, (Int32, Int32)) -> (Int32, Int32)
 pub fn ChannelShift::vshift(Self) -> Int32
 
-pub struct FlatMaTree {
-  // private fields
-}
+type FlatMaTree
 pub fn FlatMaTree::decode_sample(Self, @bitstream.Bitstream, @coding.Decoder, PredictorState, Int32) -> (Int32, Predictor) raise @bitstream.JxlError
 pub fn FlatMaTree::get_leaf(Self, PredictorState) -> MaTreeLeafClustered
 pub fn FlatMaTree::max_prev_channel_depth(Self) -> Int32
 pub fn FlatMaTree::need_self_correcting(Self) -> Bool
 
-pub struct MaConfig {
-  // private fields
-}
+type MaConfig
 pub fn MaConfig::decoder(Self) -> @coding.Decoder
 pub fn MaConfig::make_flat_tree(Self, Int32, Int32, Int32) -> FlatMaTree
 pub fn MaConfig::num_tree_nodes(Self) -> Int32
@@ -57,9 +53,7 @@ pub(all) struct MaTreeLeafClustered {
   multiplier : Int32
 }
 
-pub struct Modular {
-  // private fields
-}
+type Modular
 pub fn Modular::empty() -> Self
 pub fn Modular::has_palette(Self) -> Bool
 pub fn Modular::has_squeeze(Self) -> Bool
@@ -101,9 +95,7 @@ pub(all) struct ModularHeader {
 }
 pub fn ModularHeader::parse(@bitstream.Bitstream) -> Self raise @bitstream.JxlError
 
-pub struct ModularImageDestination {
-  // private fields
-}
+type ModularImageDestination
 pub fn ModularImageDestination::has_palette(Self) -> Bool
 pub fn ModularImageDestination::has_squeeze(Self) -> Bool
 pub fn ModularImageDestination::image_channels(Self) -> Array[@grid.Grid[Int32]]
@@ -156,9 +148,7 @@ pub(all) enum Predictor {
 pub fn Predictor::predict(Self, PredictorState) -> Int32
 pub fn Predictor::try_from(UInt32) -> Self raise @bitstream.JxlError
 
-pub struct PredictorState {
-  // private fields
-}
+type PredictorState
 pub fn PredictorState::get_property(Self, Int32) -> Int32
 pub fn PredictorState::new() -> Self
 pub fn PredictorState::properties(Self) -> Unit
@@ -172,9 +162,7 @@ pub(all) struct Rct {
 }
 pub fn Rct::parse(@bitstream.Bitstream) -> Self raise @bitstream.JxlError
 
-pub struct RecursiveModularImage {
-  // private fields
-}
+type RecursiveModularImage
 pub fn RecursiveModularImage::prepare_subimage(Self) -> TransformedModularSubimage raise @bitstream.JxlError
 
 #derive(@debug.Debug)
@@ -208,15 +196,11 @@ pub(all) struct TransformedGlobalModular {
   pass_groups : Array[Array[TransformedModularSubimage]]
 }
 
-pub struct TransformedGrid {
-  // private fields
-}
+type TransformedGrid
 pub fn TransformedGrid::from(@grid.SubGrid[Int32]) -> Self
 pub fn TransformedGrid::grid(Self) -> @grid.SubGrid[Int32]
 
-pub struct TransformedModularSubimage {
-  // private fields
-}
+type TransformedModularSubimage
 pub fn TransformedModularSubimage::channel_indices(Self) -> Array[Int32]
 pub fn TransformedModularSubimage::decode(Self, @bitstream.Bitstream, Int32, Bool) -> Unit raise @bitstream.JxlError
 pub fn TransformedModularSubimage::finish(Self) -> Bool

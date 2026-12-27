@@ -41,9 +41,9 @@ pub(all) enum DecodedSamples {
 ///
 /// It does no colour management by itself otherwise (consumers apply the
 /// returned ICC profile). Animations: only the first keyframe is returned.
-pub struct JxlDecoder {
-  priv image : JxlImage
-  priv mut current_crop : CropInfo
+struct JxlDecoder {
+  image : JxlImage
+  mut current_crop : CropInfo
 }
 
 ///|

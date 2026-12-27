@@ -51,9 +51,7 @@ pub fn ContainerBoxType::partial_codestream() -> Self
 pub fn ContainerBoxType::xml() -> Self
 pub impl Show for ContainerBoxType
 
-pub struct ContainerParser {
-  // private fields
-}
+type ContainerParser
 pub fn ContainerParser::feed_bytes(Self, BytesView) -> ParseEvents
 pub fn ContainerParser::kind(Self) -> BitstreamKind
 pub fn ContainerParser::new() -> Self
@@ -75,9 +73,7 @@ pub(all) enum ParseEvent {
 }
 pub impl Show for ParseEvent
 
-pub struct ParseEvents {
-  // private fields
-}
+type ParseEvents
 pub fn ParseEvents::next(Self) -> ParseEvent? raise @bitstream.JxlError
 
 // Type aliases

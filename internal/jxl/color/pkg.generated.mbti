@@ -83,9 +83,7 @@ pub fn ycbcr_to_rgb(FixedArray[Float], FixedArray[Float], FixedArray[Float], sta
 // Errors
 
 // Types and methods
-pub struct ColorEncodingWithProfile {
-  // private fields
-}
+type ColorEncodingWithProfile
 pub fn ColorEncodingWithProfile::encoding(Self) -> @image.ColourEncoding
 pub fn ColorEncodingWithProfile::icc_profile(Self) -> Bytes
 pub fn ColorEncodingWithProfile::is_cmyk(Self) -> Bool
@@ -93,9 +91,7 @@ pub fn ColorEncodingWithProfile::is_grayscale(Self) -> Bool
 pub fn ColorEncodingWithProfile::new(@image.EnumColourEncoding) -> Self
 pub fn ColorEncodingWithProfile::with_icc(Bytes) -> Self raise @bitstream.JxlError
 
-pub struct ColorTransform {
-  // private fields
-}
+type ColorTransform
 pub fn ColorTransform::builder() -> ColorTransformBuilder
 pub fn ColorTransform::input_channels(Self) -> Int32
 pub fn ColorTransform::is_noop(Self) -> Bool
@@ -105,9 +101,7 @@ pub fn ColorTransform::run(Self, Array[FixedArray[Float]], start? : Int32, len? 
 pub fn ColorTransform::run_with_threads(Self, Array[FixedArray[Float]]) -> Int32 raise @bitstream.JxlError
 pub fn ColorTransform::xyb_to_enum(@image.RenderingIntent, @image.EnumColourEncoding, @image.OpsinInverseMatrix, @image.ToneMapping) -> Self raise @bitstream.JxlError
 
-pub struct ColorTransformBuilder {
-  // private fields
-}
+type ColorTransformBuilder
 pub fn ColorTransformBuilder::build(Self, ColorEncodingWithProfile, ColorEncodingWithProfile, @image.OpsinInverseMatrix, @image.ToneMapping, &ColorManagementSystem) -> ColorTransform raise @bitstream.JxlError
 pub fn ColorTransformBuilder::default() -> Self
 pub fn ColorTransformBuilder::from_pq(Self, Bool) -> Self
@@ -115,17 +109,13 @@ pub fn ColorTransformBuilder::new() -> Self
 pub fn ColorTransformBuilder::set_detect_peak(Self, Bool) -> Self
 pub fn ColorTransformBuilder::set_srgb_icc(Self, Bool) -> Self
 
-type ColorTransformOp
-
 pub(all) struct IccHeader {
   color_space : Bytes
   rendering_intent : @image.RenderingIntent
 }
 
 #derive(@debug.Debug)
-pub struct IccProfileInfo {
-  // private fields
-}
+type IccProfileInfo
 pub fn IccProfileInfo::is_cmyk(Self) -> Bool
 pub fn IccProfileInfo::is_grayscale(Self) -> Bool
 pub fn IccProfileInfo::is_rgb(Self) -> Bool
@@ -142,9 +132,7 @@ pub(all) struct NullCms {
 }
 pub impl ColorManagementSystem for NullCms
 
-pub struct XybBias {
-  // private fields
-}
+type XybBias
 pub fn XybBias::mixed_lms(Self, Float, Float, Float) -> MixedLms
 pub fn XybBias::new(FixedArray[Float]) -> Self
 

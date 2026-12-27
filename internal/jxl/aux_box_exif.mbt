@@ -2,9 +2,9 @@
 
 ///|
 /// Raw Exif metadata.
-pub struct RawExif {
-  priv tiff_header_offset : UInt32
-  priv payload : BytesView
+struct RawExif {
+  tiff_header_offset : UInt32
+  payload : BytesView
 }
 
 ///|

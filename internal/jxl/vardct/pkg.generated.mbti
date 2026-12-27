@@ -53,9 +53,7 @@ pub fn DequantMatrixSet::get_transposed(Self, Int32, TransformType) -> FixedArra
 pub fn DequantMatrixSet::jpeg_quant_values(Self, Int32) -> FixedArray[Int32]?
 pub fn DequantMatrixSet::parse(@bitstream.Bitstream, DequantMatrixSetParams, fused? : Bool) -> Self raise @bitstream.JxlError
 
-pub struct DequantMatrixSetParams {
-  // private fields
-}
+type DequantMatrixSetParams
 pub fn DequantMatrixSetParams::new(Int32, Int32, @modular.MaConfig?, @grid.AllocTracker?) -> Self
 
 #derive(@debug.Debug)
@@ -116,14 +114,10 @@ pub(all) struct HfMetadataParams {
   tracker : @grid.AllocTracker?
 }
 
-pub struct HfPass {
-  // private fields
-}
+type HfPass
 pub fn HfPass::parse(@bitstream.Bitstream, HfPassParams) -> Self raise @bitstream.JxlError
 
-pub struct HfPassParams {
-  // private fields
-}
+type HfPassParams
 pub fn HfPassParams::new(HfBlockContext, Int32) -> Self
 
 #derive(@debug.Debug)

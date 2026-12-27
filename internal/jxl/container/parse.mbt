@@ -1,9 +1,9 @@
 ///|
 /// Iterator that reads over a buffer and emits parser events.
-pub struct ParseEvents {
-  priv inner : ContainerParser
-  priv mut remaining_input : BytesView
-  priv mut finished : Bool
+struct ParseEvents {
+  inner : ContainerParser
+  mut remaining_input : BytesView
+  mut finished : Bool
 }
 
 ///|

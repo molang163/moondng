@@ -10,15 +10,15 @@
 /// Without multithreading support this struct has no multithreading
 /// capability, and every spawn operation runs the given closure in place.
 #derive(Debug)
-pub struct JxlThreadPool {
-  priv _private : Unit
+struct JxlThreadPool {
+  _private : Unit
 }
 
 ///|
 /// Fork-join scope created by a thread pool.
 #derive(Debug)
-pub struct JxlScope {
-  priv _private : Unit
+struct JxlScope {
+  _private : Unit
 }
 
 ///|

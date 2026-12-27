@@ -2,12 +2,12 @@
 
 ///|
 /// Parameters for decoding `DequantMatrixSet`.
-pub struct DequantMatrixSetParams {
-  priv dct_select : TransformType
-  priv bit_depth : Int32
-  priv stream_index : Int32
-  priv global_ma_config : @modular.MaConfig?
-  priv tracker : @grid.AllocTracker?
+struct DequantMatrixSetParams {
+  dct_select : TransformType
+  bit_depth : Int32
+  stream_index : Int32
+  global_ma_config : @modular.MaConfig?
+  tracker : @grid.AllocTracker?
 }
 
 ///|

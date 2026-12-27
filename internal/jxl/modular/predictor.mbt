@@ -177,28 +177,28 @@ let div_lookup : FixedArray[UInt32] = {
 /// (property cache and the self-correcting prediction) lives here:
 /// `properties()` computes it, `get_property()` reads it (`Properties::get`)
 /// and `record()` consumes it (`Properties::record`).
-pub struct PredictorState {
-  priv mut width : Int32
-  priv mut prev_row : FixedArray[Int32]
-  priv mut curr_row : FixedArray[Int32]
-  priv mut prev_channels_rev : Array[@grid.SubGrid[Int32]]
-  priv mut self_correcting : SelfCorrectingPredictor?
-  priv sc_cache : SelfCorrectingPredictor
-  priv mut y : Int32
-  priv mut x : Int32
-  priv mut w : Int32
-  priv mut n : Int32
-  priv mut nw : Int32
-  priv mut prev_grad : Int32
+struct PredictorState {
+  mut width : Int32
+  mut prev_row : FixedArray[Int32]
+  mut curr_row : FixedArray[Int32]
+  mut prev_channels_rev : Array[@grid.SubGrid[Int32]]
+  mut self_correcting : SelfCorrectingPredictor?
+  sc_cache : SelfCorrectingPredictor
+  mut y : Int32
+  mut x : Int32
+  mut w : Int32
+  mut n : Int32
+  mut nw : Int32
+  mut prev_grad : Int32
   // Properties
-  priv prop_cache : FixedArray[Int32]
-  priv mut sc_valid : Bool
-  priv mut sc_prediction : Int64
-  priv mut sc_max_error : Int32
-  priv mut sc_subpred0 : Int64
-  priv mut sc_subpred1 : Int64
-  priv mut sc_subpred2 : Int64
-  priv mut sc_subpred3 : Int64
+  prop_cache : FixedArray[Int32]
+  mut sc_valid : Bool
+  mut sc_prediction : Int64
+  mut sc_max_error : Int32
+  mut sc_subpred0 : Int64
+  mut sc_subpred1 : Int64
+  mut sc_subpred2 : Int64
+  mut sc_subpred3 : Int64
 }
 
 ///|
