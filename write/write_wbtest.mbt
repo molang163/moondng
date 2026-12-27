@@ -260,3 +260,76 @@ test "select TIFF width at the actual 4 GiB boundary without allocating gigabyte
   enc.sizes[127] += 2
   assert_eq(enc.seal()[:4].to_owned(), b"II\x2b\x00")
 }
+
+///|
+test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocation" {
+  let l = layout(9, 7, 1, 0, 0, Unsigned(16), Uncompressed)
+  let base = test_camera(Monochrome).container(l)
+  let note = Bytes::makei(179, i => i.to_byte())[128:179]
+  let fields = base.raw.fields
+  fields[34665] = Directories(4, [200])
+  fields[34853] = Directories(4, [301])
+  fields[330] = Directories(4, [400])
+  fields[700] = bytes(b"<x:xmpmeta/>")
+  fields[50740] = bytes(b"vendor\x00test\x00")
+  fields[65000] = Directories(13, [501])
+  let alpha = Bytes::makei(63, i => (i * 31).to_byte())
+  base.dirs.push({
+    id: 200,
+    next: 0,
+    fields: { 37500: @dng.TiffValue::Field(7, 51, note) },
+  })
+  base.dirs.push({
+    id: 301,
+    next: 0,
+    fields: { 0: bytes(b"\x02\x03\x00\x00") },
+  })
+  base.dirs.push({
+    id: 400,
+    next: 0,
+    fields: {
+      254: longs(true, [4]),
+      256: longs(true, [9]),
+      257: longs(true, [7]),
+      258: shorts(true, [8]),
+      259: shorts(true, [1]),
+      262: shorts(true, [4]),
+      273: @dng.TiffValue::Payloads([alpha[:]]),
+      277: shorts(true, [1]),
+      278: longs(true, [7]),
+      279: longs(true, [63]),
+    },
+  })
+  base.dirs.push({
+    id: 501,
+    next: 0,
+    fields: { 65001: bytes(b"private data") },
+  })
+  let mask = @dng.RawDigest::new()
+  mask.rows(
+    small(63, i => alpha[i].to_int()),
+    width=9,
+    planes=1,
+    byte_codes=true,
+  )
+  let file = { ..base, movable_notes: false, mask: Some(mask.finish()), }
+  let enc = start(file, l, None)
+  let pixels = small(63, i => i * 256)
+  let original = enc.assemble(enc.push(pixels))
+  let result = convert(original, compression=Uncompressed)
+  verify(original, result)
+  for data in [original, result] {
+    check_dng(pixels, data)
+    assert_eq(data[128:179].to_owned(), note.to_owned())
+    assert_eq(@dng.tag_bytes(data, "exif", 37500), note.to_owned())
+    assert_eq(@dng.tag_bytes(data, "gps", 0), b"\x02\x03\x00\x00")
+    assert_eq(@dng.tag_bytes(data, "ifd0.65000.0", 65001), b"private data")
+    assert_eq(@dng.tag_bytes(data, "ifd0", 700), b"<x:xmpmeta/>")
+    assert_eq(@dng.tag_bytes(data, "ifd0", 50740), b"vendor\x00test\x00")
+    let layer = @dng.decode_auxiliary(data, index=0)
+    assert_eq(layer.data[62], alpha[62].to_int().to_double())
+  }
+  let merged = replace(result, pixels, compression=Uncompressed)
+  check_dng(pixels, merged)
+  assert_true(@dng.inspect_dng(merged).auxiliary.is_empty())
+}

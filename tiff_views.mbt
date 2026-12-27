@@ -4,11 +4,11 @@
 ///|
 /// A TIFF value, or the objects referenced by an offset field. Field
 /// contains the TIFF type, element count and unmodified file-order bytes.
-/// Directory offsets identify other members of the same directory list.
+/// Directories retain their TIFF type and identify members of the same list.
 /// Payloads are views into the source, including any stored tile padding.
 pub(all) enum TiffValue {
   Field(Int32, Int32, BytesView)
-  Directories(Array[Int32])
+  Directories(Int32, Array[Int32])
   Payloads(Array[BytesView])
 }
 
@@ -82,7 +82,7 @@ fn Ifd::view_fields(self : Ifd) -> Map[Int32, TiffValue] raise DngError {
       }
       _ if tag == 330 || directory_pointer(tag, kind) => {
         guard n <= 64 else { raise Unsupported("too many IFD pointers") }
-        Directories(self.ints(tag, n, types=[4, 13, 16, 18]))
+        Directories(kind, self.ints(tag, n, types=[4, 13, 16, 18]))
       }
       _ => Field(kind, n, data[pos:pos + len])
     }

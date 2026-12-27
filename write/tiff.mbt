@@ -14,6 +14,7 @@ priv struct Container {
   raw : Directory
   le : Bool
   mask : Bytes?
+  movable_notes : Bool
 }
 
 ///|
@@ -94,37 +95,52 @@ fn rationals(
 // A TIFF header consists of short directories and borrowed tag/preview
 // ranges. Defer copying the latter until a consumer requests a flat header.
 priv struct Prefix {
-  body : @buffer.Buffer
-  spans : Array[BytesView]
+  spans : Array[(Int32, BytesView)]
+  notes : Array[BytesView]
   mut length : Int32
   align : Int32
 }
 
 ///|
-fn Prefix::append(
-  self : Prefix,
-  value : BytesView,
-) -> Int32 raise @dng.DngError {
-  let start = self.length
-  let pad = (0 - value.length()) & (self.align - 1)
-  guard value.length() <= 0x7fffffff - start - pad else {
+// Without MakerNoteSafety=1, offsets inside an opaque MakerNote can be
+// absolute. Allocate directories and other values around its source range.
+fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
+  let align = self.align
+  let mut start = self.length
+  for note in self.notes {
+    let pos = note.start_offset()
+    if len <= pos - start { break }
+    if start < pos + note.length() {
+      guard pos + note.length() <= 0x7fffffff - align + 1 else {
+        raise @dng.Unsupported("MakerNote exceeds metadata buffer")
+      }
+      start = (pos + note.length() + align - 1) & (0 - align)
+    }
+  }
+  guard len <= 0x7fffffff - start - (align - 1) else {
     raise @dng.Unsupported("TIFF metadata exceeds the byte buffer limit")
   }
-  self.spans.push(value)
-  self.length += value.length() + pad
-  if pad > 0 {
-    self.spans.push(Bytes::make(pad, 0)[:])
-  }
+  self.length = (start + len + align - 1) & (0 - align)
   start
 }
 
 ///|
-fn Prefix::flatten(self : Prefix) -> Bytes {
+fn Prefix::append(self : Prefix, value : BytesView) -> Int32 raise @dng.DngError {
+  let start = self.reserve(value.length())
+  self.spans.push((start, value))
+  start
+}
+
+///|
+fn Prefix::flatten(self : Prefix) -> Bytes raise @dng.DngError {
   let out = @buffer.Buffer(capacity=self.length)
-  out.write_bytesview(self.body.to_bytes())
-  for span in self.spans {
+  self.spans.sort_by_key(pair => pair.0)
+  for (start, span) in self.spans {
+    guard start >= out.length() else { raise @dng.Invalid("overlapping TIFF metadata") }
+    while out.length() < start { out.write_byte(0) }
     out.write_bytesview(span)
   }
+  while out.length() < self.length { out.write_byte(0) }
   out.to_bytes()
 }
 
@@ -140,26 +156,42 @@ fn Container::prefix(
   let le = self.le
   let (word, head, stride) = if big { (8, 8, 20) } else { (4, 2, 12) }
   let align = if big { 8 } else { 2 }
-  let mut end = 2 * word
+  let notes : Array[BytesView] = []
+  if !self.movable_notes {
+    for dir in self.dirs {
+      if dir.fields.get(37500) is Some(Field(_, _, v)) && v.length() > word {
+        notes.push(v)
+      }
+    }
+    notes.sort_by_key(v => v.start_offset())
+  }
+  let prefix = Prefix::{
+    spans: notes.map(v => (v.start_offset(), v)),
+    notes,
+    length: 0,
+    align,
+  }
+  guard prefix.reserve(2 * word) == 0 else {
+    raise @dng.Invalid("MakerNote overlaps TIFF header")
+  }
   let addresses = { 0: 0 }
   for dir in self.dirs {
     guard dir.fields.length() <= 4096 else {
       raise @dng.Unsupported("too many TIFF fields")
     }
-    addresses[dir.id] = end
-    end += head + dir.fields.length() * stride + word
-    end = (end + align - 1) & (0 - align)
+    addresses[dir.id] = prefix.reserve(head + dir.fields.length() * stride + word)
   }
-  let out = @buffer.Buffer(capacity=end)
-  let prefix = Prefix::{ body: out, spans: [], length: end, align, }
-  out.write_bytesview(if le { b"II" } else { b"MM" })
-  num(out, le, 2, if big { 43L } else { 42L })
+  let header = @buffer.Buffer()
+  header.write_bytesview(if le { b"II" } else { b"MM" })
+  num(header, le, 2, if big { 43L } else { 42L })
   if big {
-    num(out, le, 2, 8)
-    num(out, le, 2, 0)
+    num(header, le, 2, 8)
+    num(header, le, 2, 0)
   }
-  num(out, le, word, (2 * word).to_int64())
+  num(header, le, word, addresses[self.dirs[0].id].to_int64())
+  prefix.spans.push((0, header.to_bytes()[:]))
   for dir in self.dirs {
+    let out = @buffer.Buffer()
     num(out, le, head, dir.fields.length().to_int64())
     let tags = dir.fields.keys().collect()
     tags.sort()
@@ -212,7 +244,7 @@ fn Container::prefix(
             } else {
               (kind, count, v)
             }
-          Directories(links) => {
+          Directories(original, links) => {
             let buf = @buffer.Buffer()
             for id in links {
               guard addresses.get(id) is Some(pos) else {
@@ -220,7 +252,7 @@ fn Container::prefix(
               }
               num(buf, le, 4, pos.to_int64())
             }
-            (4, links.length(), buf.to_bytes()[:])
+            (if original is (13 | 18) { 13 } else { 4 }, links.length(), buf.to_bytes()[:])
           }
           Payloads(parts) => {
             let buf = @buffer.Buffer()
@@ -240,6 +272,8 @@ fn Container::prefix(
         for _ in value.length()..<word {
           out.write_byte(0)
         }
+      } else if tag == 37500 && !self.movable_notes {
+        num(out, le, word, value.start_offset().to_int64())
       } else {
         num(out, le, word, prefix.append(value).to_int64())
       }
@@ -248,9 +282,14 @@ fn Container::prefix(
       raise @dng.Invalid("unresolved next IFD")
     }
     num(out, le, word, next.to_int64())
-    while (out.length() & (align - 1)) != 0 {
-      out.write_byte(0)
+    prefix.spans.push((addresses[dir.id], out.to_bytes()[:]))
+  }
+  if notes.last() is Some(note) {
+    let end = note.start_offset() + note.length()
+    guard end <= 0x7fffffff - align + 1 else {
+      raise @dng.Unsupported("MakerNote exceeds metadata buffer")
     }
+    prefix.length = prefix.length.max((end + align - 1) & (0 - align))
   }
   prefix
 }
