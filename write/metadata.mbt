@@ -48,7 +48,7 @@ fn replacement(
   for
     tag in [
       330, 50712, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51041,
-      51111, 52545, 52548, 52550,
+      51111, 51177, 51178, 51179, 51180, 51181, 52545, 52548, 52550,
     ] {
     fields.remove(tag)
   }
@@ -151,8 +151,17 @@ fn Container::storage(
   }
   let mut version = 0x01040000
   if meta is Some(m) {
+    if !root.contains(274) && !raw.contains(274) {
+      root[274] = shorts(le, [m.orientation])
+    }
+    if !raw.contains(254) {
+      raw[254] = longs(le, [0])
+    }
     version = version.max(version_number(m.version))
     for r in m.compatibility.requirements {
+      if r.feature.has_prefix("transparency (") && self.mask is None {
+        continue
+      }
       match r.feature {
         "JPEG XL"
         | "lossy JPEG"
@@ -164,12 +173,23 @@ fn Container::storage(
         _ => backward = backward.max(version_number(r.version))
       }
     }
-    if m.profile_gain_version > 0 {
-      version = version.max(0x01060000)
+    for profile in m.camera_profiles {
+      if profile.profile_gain_version == 2 {
+        version = version.max(0x01070000)
+      } else if profile.profile_gain_version == 1 ||
+        profile.illuminants.length() == 3 {
+        version = version.max(0x01060000)
+      }
     }
     for aux in m.auxiliary {
+      if !root.contains(330) && self.dirs[0].next == 0 {
+        break
+      }
       if aux.compression == 52546 {
         version = version.max(0x01070000)
+        if aux.role is Transparency {
+          backward = backward.max(0x01070000)
+        }
       }
       match aux.role {
         Semantic => version = version.max(0x01060000)

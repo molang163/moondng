@@ -48,9 +48,10 @@ pub fn Metadata::color_at(self : Metadata, x : Int32, y : Int32) -> Int32? {
 }
 
 ///|
-// The 6x6 family has two complementary 3x3 cells. Recognize translations
-// and a swap of red/blue. All sampling still follows the actual TIFF tags.
-fn is_xtrans(pattern : Array[Int32]) -> Bool {
+/// Recognize a 6×6 row-major X-Trans pattern, including translations and a
+/// swap of red and blue. TIFF codes are 0 for red, 1 for green and 2 for blue.
+pub fn is_xtrans(pattern : Array[Int32]) -> Bool {
+  guard pattern.length() == 36 else { return false }
   let cell = [0, 1, 0, 1, 2, 1, 1, 0, 1]
   for oy in 0..<3 {
     for ox in 0..<3 {

@@ -31,6 +31,8 @@ pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
 
+pub fn is_xtrans(Array[Int32]) -> Bool
+
 pub fn list_tags(Bytes) -> Array[TagInfo] raise DngError
 
 pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo]

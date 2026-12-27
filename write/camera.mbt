@@ -83,9 +83,7 @@ fn Sensor::pattern(self : Sensor) -> Bytes raise @dng.DngError {
       Bytes::from_array(
         Array::makei(4, i => order.channel(i % 2, i / 2).to_byte()),
       )
-    XTrans(codes) if codes.length() == 36 &&
-      codes.all(c => c >= 0 && c <= 2) &&
-      [0, 1, 2].all(c => codes.contains(c)) =>
+    XTrans(codes) if @dng.is_xtrans(codes) =>
       Bytes::from_array(codes.map(c => c.to_byte()))
     _ => raise @dng.InvalidOption("invalid Bayer or X-Trans layout")
   }
@@ -120,7 +118,10 @@ fn Container::levels(
   raw[50717] = longs(le, levels.map(v => v.to_uint().reinterpret_as_int()))
   let base = black.unwrap_or(Array::make(l.planes, 0.0))
   let dim = if base.length() == l.planes { [1, 1] } else { repeat }
-  guard base.length() == dim[0] * dim[1] * l.planes else {
+  guard dim.length() == 2 &&
+    dim[0] > 0 &&
+    dim[1] > 0 &&
+    base.length() == dim[0] * dim[1] * l.planes else {
     raise @dng.InvalidOption(
       "black level count does not match the repeat pattern",
     )
@@ -196,8 +197,10 @@ fn Camera::container(
     guard self.color_matrix.length() == 9 &&
       self.neutral.length() == 3 &&
       self.neutral.all(x => x >= 0.000001) &&
-      self.illuminant >= 0 &&
-      self.illuminant < 255 else {
+      (
+        (self.illuminant >= 0 && self.illuminant <= 4) ||
+        (self.illuminant >= 9 && self.illuminant <= 24)
+      ) else {
       raise @dng.InvalidOption(
         "color cameras need a 3×3 ColorMatrix1, three AsShotNeutral values and a standard illuminant",
       )

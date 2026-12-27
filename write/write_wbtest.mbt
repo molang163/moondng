@@ -332,6 +332,7 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   let merged = replace(result, pixels, compression=Uncompressed)
   check_dng(pixels, merged)
   assert_true(@dng.inspect_dng(merged).auxiliary.is_empty())
+  assert_eq(@dng.inspect_dng(merged).compatibility.backward_version, "1.1.0.0")
 }
 
 ///|
@@ -405,4 +406,59 @@ test "reject lossless JPEG when the sample type exceeds its precision" {
     }
     assert_true(file is Err(@dng.InvalidOption(_)))
   }
+}
+
+///|
+test "only complete X-Trans cells and standard illuminants can be written" {
+  guard xtrans() is XTrans(codes) else { fail("invalid test pattern") }
+  assert_true(@dng.is_xtrans(codes))
+  let too_long = codes.copy()
+  too_long.push(0)
+  let short = codes.copy()
+  ignore(short.pop())
+  for pattern in [[], short, too_long, Array::makei(36, i => i % 3)] {
+    assert_false(@dng.is_xtrans(pattern))
+    let camera = test_camera(XTrans(pattern))
+    let out = Ok(encode(small(9, i => i), width=3, height=3, camera~)) catch {
+      e => Err(e)
+    }
+    assert_true(out is Err(@dng.InvalidOption(_)))
+  }
+  for illuminant in [-1, 5, 8, 25, 254, 255] {
+    let camera = Camera::new(
+      "Camera",
+      Bayer(RGGB),
+      color_matrix=[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+      neutral=[1.0, 1.0, 1.0],
+      illuminant~,
+    )
+    let out = Ok(encode(small(9, i => i), width=3, height=3, camera~)) catch {
+      e => Err(e)
+    }
+    assert_true(out is Err(@dng.InvalidOption(_)))
+  }
+  let mono = encode(
+    small(9, i => i),
+    width=3,
+    height=3,
+    camera=test_camera(Monochrome),
+  )
+  let result = Ok(replace(mono, small(9, i => i), black=[])) catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(@dng.InvalidOption(_)))
+}
+
+///|
+test "a missing orientation and subfile type get TIFF defaults on transcode" {
+  let l = layout(7, 5, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.raw.fields.remove(274)
+  file.raw.fields.remove(254)
+  let enc = start(file, l, None)
+  let src = enc.assemble(enc.push(small(35, i => i)))
+  let dst = convert(src)
+  verify(src, dst)
+  assert_eq(@dng.tag_bytes(dst, "ifd0", 274), b"\x01\x00")
+  assert_eq(@dng.tag_bytes(dst, "ifd0", 254), b"\x00\x00\x00\x00")
 }
