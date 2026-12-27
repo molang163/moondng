@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 204 份，dnglab 生成 176 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 215 份，dnglab 生成 187 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、151 款机型、165 份 DNG**。三方读取的 **1,833,139,686 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，106 份逐值相同，50 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、162 款机型、176 份 DNG**。三方读取的 **1,949,800,694 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，115 份逐值相同，52 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 98 份、GBRG 18 份、BGGR 16 份、GRBG 16 份、RGB 12 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 103 份、BGGR 21 份、GBRG 18 份、GRBG 16 份、RGB 13 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -151,15 +151,18 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS-1D` | #1958 TIF | 1 | GRBG 16b | 0 / 4,148,352 | 相同 | 0.0029 / 0.0079 |
 | Canon | `EOS-1D Mark II N` | #1781 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0049 / 0.0130 |
 | Canon | `EOS-1D Mark IV` | #4260 CR2 | 1 | RGB 16b | 0 / 11,985,408 | 11,985,407 / 29567 | 0.0014 / 0.0057 |
+| Canon | `EOS-1D X Mark II` | #1060 CR2 | 1 | RGB 16b | 0 / 14,971,392 | 14,971,304 / 36038 | 0.0042 / 0.0247 |
 | Canon | `EOS-1D X Mark III` | #4654 CR3 | 1 | RGGB 16b | 0 / 20,646,144 | 相同 | 0.0055 / 0.0193 |
 | Canon | `EOS-1Ds` | #3194 TIF | 1 | GRBG 16b | 0 / 11,094,876 | 相同 | 0.0052 / 0.0172 |
 | Canon | `PowerShot A620` | #2012 CRW<br>#2390 CRW<br>#4729 CRW<br>#5674 CRW | 4 | RGGB 16b<br>RGGB 16b<br>RGGB 16b<br>RGGB 16b | 0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680<br>0 / 7,375,680 | 相同<br>相同<br>相同<br>相同 | 0.0116 / 0.0285<br>0.0118 / 0.0290<br>0.0203 / 0.0263<br>0.0100 / 0.0307 |
 | Canon | `PowerShot A640` | #1981 CRW 10b | 1 | RGGB 16b | 0 / 10,356,192 | 相同 | 0.0110 / 0.0170 |
 | Canon | `PowerShot A720 IS` | #2881 CRW | 1 | RGGB 16b | 0 / 8,273,280 | 相同 | 0.0128 / 0.0224 |
 | Canon | `PowerShot G1` | #2073 CRW | 1 | CYGM 16b | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
+| Canon | `PowerShot G11` | #2755 CR2 | 1 | RGGB 16b | 0 / 10,423,296 | 相同 | 0.0026 / 0.0070 |
 | Canon | `PowerShot G12` | #1767 CR2 | 1 | RGGB 16b | 0 / 10,423,296 | 相同 | 0.0062 / 0.0186 |
 | Canon | `PowerShot G5` | #1746 CRW | 1 | RGGB 16b | 0 / 5,258,496 | 相同 | 0.0187 / 0.0231 |
 | Canon | `PowerShot G6` | #4226 CRW | 1 | RGGB 16b | 0 / 7,407,040 | 相同 | 0.0075 / 0.0160 |
+| Canon | `PowerShot G9` | #760 CR2 | 1 | RGGB 16b | 0 / 12,508,992 | 相同 | 0.0041 / 0.0080 |
 | Canon | `PowerShot S3 IS` | #1271 CRW<br>#1765 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,168,768<br>0 / 6,168,768 | 相同<br>相同 | 0.0045 / 0.0103<br>0.0045 / 0.0063 |
 | Canon | `PowerShot S95` | #1742 CR2 | 1 | GBRG 16b | 0 / 10,423,296 | 相同 | 0.0025 / 0.0131 |
 | Canon | `PowerShot V1` | #8500 CR3 | 1 | RGGB 16b | 0 / 23,380,032 | 相同 | 0.0016 / 0.0108 |
@@ -177,8 +180,10 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Kodak | `DCS520C` | #2573 TIF 12b | 1 | GRBG 16b | 0 / 2,013,760 | 1,435,042 / 15 | 0.0048 / 0.0097 |
 | Kodak | `DCS760C` | #1347 DCR 12b | 1 | GRBG 16b | 0 / 6,128,640 | 6,128,640 / 1 | 0.0045 / 0.0103 |
 | Kodak | `EOS DCS 3` | #2465 TIF 8b | 1 | GRBG 16b | 0 / 1,310,720 | 1,217,430 / 23 | 0.0108 / 0.0176 |
+| Kodak | `P712` | #2345 KDC | 1 | BGGR 16b | 0 / 7,133,280 | 相同 | 0.0048 / 0.0241 |
 | Leaf | `Aptus 22` | #3196 MOS 16b | 1 | RGGB 16b | 0 / 21,418,752 | 相同 | 0.0019 / 0.0204 |
 | Leaf | `Credo 40` | #2014 IIQ | 1 | RGGB 16b | 0 / 40,811,392 | 40,811,389 / 1170 | 0.0126 / 0.0206 |
+| Leica | `D-LUX (Typ 109)` | #807 RWL | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0043 / 0.0107 |
 | Leica | `D-LUX 4` | #2646 RWL | 1 | BGGR 16b | 0 / 9,735,768 | 相同 | 0.0080 / 0.0315 |
 | Leica | `D-LUX 5` | #2811 RWL | 1 | GRBG 16b | 0 / 8,173,872 | 相同 | 0.0039 / 0.0149 |
 | Leica | `D-LUX 6` | #6011 RWL | 1 | GRBG 16b | 0 / 9,315,712 | 相同 | 0.0040 / 0.0116 |
@@ -190,6 +195,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `1 J2` | #923 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 7,738,375 / 4 抖动 | 0.0021 / 0.0158 |
 | Nikon | `1 S1` | #5661 NEF 12b | 1 | RGGB 16b | 0 / 10,280,592 | 6,353,518 / 822 末行 | 0.0081 / 0.0191 |
 | Nikon | `1 V1` | #2210 NEF 12b | 1 | RGGB 16b | 0 / 10,173,824 | 6,484,154 / 6 抖动 | 0.0110 / 0.0234 |
+| Nikon | `Coolpix E8800` | #2769 NEF 12b | 1 | BGGR 16b | 0 / 8,049,120 | 相同 | 0.0071 / 0.0161 |
 | Nikon | `Coolpix P1000` | #3381 NRW 12b | 1 | RGGB 16b | 0 / 16,045,280 | 相同 | 0.0043 / 0.0069 |
 | Nikon | `D100` | #2996 NEF 12b | 1 | GRBG 16b | 0 / 6,152,960 | 相同 | 0.0047 / 0.0121 |
 | Nikon | `D1H` | #5364 NEF 12b | 1 | BGGR 16b | 0 / 2,663,888 | 相同 | 0.0049 / 0.0103 |
@@ -197,6 +203,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `D200` | #8079 NEF 12b | 1 | GRBG 16b | 0 / 10,212,864 | 8,151,697 / 8 抖动 | 0.0035 / 0.0050 |
 | Nikon | `D2H` | #5227 NEF 12b | 1 | GBRG 16b | 0 / 4,113,408 | 3,418,982 / 8 | 0.0027 / 0.0153 |
 | Nikon | `D2Hs` | #2852 NEF 12b | 1 | GBRG 16b | 0 / 4,113,408 | 相同 | 0.0058 / 0.0090 |
+| Nikon | `D2X` | #9065 NEF 12b | 1 | RGGB 16b | 0 / 12,389,760 | 9,451,919 / 7 抖动 | 0.0037 / 0.0084 |
 | Nikon | `D2Xs` | #9066 NEF 12b | 1 | RGGB 16b | 0 / 12,389,760 | 9,704,643 / 8 抖动 | 0.0140 / 0.1078 |
 | Nikon | `D3` | #3516 NEF 12b | 1 | RGGB 16b | 0 / 12,195,072 | 9,614,284 / 7 抖动 | 0.0032 / 0.0098 |
 | Nikon | `D300` | #928 NEF 12b | 1 | RGGB 16b | 0 / 12,481,536 | 10,403,672 / 5 抖动 | 0.0017 / 0.0145 |
@@ -217,6 +224,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `D80` | #2104 NEF 12b | 1 | GBRG 16b | 0 / 10,212,864 | 8,024,436 / 112 末行 | 0.0057 / 0.0083 |
 | Nikon | `D90` | #1325 NEF 12b | 1 | GBRG 16b | 0 / 12,481,536 | 8,181,952 / 3 抖动 | 0.0052 / 0.0101 |
 | Nikon | `E5700` | #4456 NEF 12b | 1 | CYGM 16b | 0 / 4,956,224 | 相同 | 0.0445 / 0.1817 |
+| Nikon | `E8400` | #2082 NEF 12b | 1 | BGGR 16b | 0 / 8,049,120 | 相同 | 0.0066 / 0.0125 |
 | Nikon | `Z 5 II` | #7745 NEF 14b | 1 | RGGB 16b | 0 / 24,498,560 | 18,375,539 / 1 抖动 | 0.0176 / 0.0428 |
 | Nikon | `Z 50 II` | #7765 NEF 14b | 1 | RGGB 16b | 0 / 13,897,984 | 10,427,299 / 1 抖动 | 0.0034 / 0.0120 |
 | Nikon | `Z 6 3` | #7818 NEF 14b | 1 | RGGB 16b | 0 / 10,688,000 | 8,010,977 / 1 抖动 | 0.0044 / 0.0101 |
@@ -233,6 +241,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-620` | #1805 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0061 / 0.0142 |
 | Olympus | `E-M5 Mark II` | #2857 ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
+| Olympus | `E-PL2` | #1788 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0045 / 0.0079 |
 | Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
 | Olympus | `SP510UZ` | #2420 ORF 12b | 1 | GBRG 16b | 0 / 7,130,192 | 尺寸不同 | 0.0058 / 0.0140 |
 | Olympus | `SP550UZ` | #8609 ORF 12b | 1 | BGGR 16b | 0 / 7,130,192 | 尺寸不同 | 0.0034 / 0.0074 |
@@ -249,6 +258,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Panasonic | `DMC-GF1` | #1478 RW2 | 1 | GBRG 16b | 0 / 9,191,840 | 相同 | 0.0211 / 0.0412 |
 | Panasonic | `DMC-GF2` | #6264 RW2 | 1 | GBRG 16b | 0 / 9,255,232 | 相同 | 0.0083 / 0.0154 |
 | Panasonic | `DMC-GH1` | #1320 RW2 | 1 | GBRG 16b | 0 / 9,180,416 | 相同 | 0.0104 / 0.0303 |
+| Panasonic | `DMC-LX100` | #1139 RW2 | 1 | BGGR 16b | 0 / 10,081,792 | 相同 | 0.0054 / 0.0142 |
 | Panasonic | `DMC-LX3` | #1395 RW2 | 1 | BGGR 16b | 0 / 7,788,312 | 相同 | 0.0049 / 0.0142 |
 | Panasonic | `DMC-LX7` | #7008 RW2 | 1 | GRBG 16b | 0 / 2,015,104 | 相同 | 0.0064 / 0.0122 |
 | Panasonic | `DMC-TZ70` | #935 RW2 | 1 | RGGB 16b | 0 / 9,382,016 | 相同 | 0.0040 / 0.0078 |
@@ -259,6 +269,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `K100D Super` | #5804 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0047 / 0.0103 |
 | Pentax | `K10D` | #2239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0069 / 0.0126 |
 | Pentax | `K110D` | #1309 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0027 / 0.0140 |
+| Pentax | `K2000` | #5239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0041 / 0.0092 |
 | Pentax | `K200D` | #5247 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0029 / 0.0107 |
 | Phase One | `IQ140` | #2023 TIF | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,099 / 1178 | 0.0021 / 0.0084 |
 | Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
@@ -346,6 +357,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
   - #129 EOS 7D sRAW2。(86, 87, 40) → (293, 315, 137)。
   - #1066 EOS 7D Mark II sRAW2。(1273, 2687, 1723) → (3912, 8240, 5277)。
   - #4260 EOS-1D Mark IV sRAW2。(1665, 3638, 2277) → (5839, 12737, 7987)。
+  - #1060 EOS-1D X Mark II sRAW2。(264, 765, 761) → (811, 2344, 2340)。
 - **#2338**。Kodak DC120 的原片是 8 位 KDC，DNG 用 16 位存放，白电平仍为 255。DNG 没写拍摄白平衡，SDK 给出警告并使用 D55，原生版 `42b9030` 读对了全部采样，默认显影却报错。从 `99781e5` 起回退到 D55，本次原生版输出 1280 × 960。另用一对 32 × 32 的测试图对照缺省白平衡和显式白点 (0.3324, 0.3474)，SDK 的两幅成片相同，修复版的两幅也逐字节相同。
 - **#2346**。Sony DSLR-A100 的 ARW 从右向左逐列解码。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L335-L342) 写出 3880 × 2608，[LibRaw 额外解出左侧一列并减去一行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L3182-L3194)。跳过原片的第一列，前 2607 行共 10,115,160 个值全部一致。[LibRaw 只写入调整后高度内的行](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1371-L1383)，缓冲区末行是 0，DNG 末行范围为 70–2631。
 - **#2465**。Kodak EOS DCS 3 的 TIFF 含有 [256 项灰度表](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcs.rs#L57-L68)。以每行前 4 个字节为种子，按 [dnglab 的解包步骤](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decompressors/packed.rs#L308-L337)重放抖动，1,310,720 个值和 DNG 完全相同。直接查表可重现 1,217,430 处差异和最大差 23。这份 DNG 也缺拍摄白平衡。
@@ -370,7 +382,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
   - #2104 末 3 行取值 96–112，其余 10,201,152 个值重放前最大差 7，种子 15384243。
 - 原片列带“抖动”的 NEF 也按 #5227 的方法逐份重算，每份都重现了 DNG 的全部采样。按曲线分组，括号内是每份原片的种子。
   - 257 点，#923（9234830）、#928（2862521）、#1325（12841467）、#1341（16315361）、#2210（16318436）、#2255（16376807）、#2956（13275386）、#3055（16579576）、#3516（16377831）、#4229（16366567）、#5207（16333797）。
-  - 683 点，#1117（5679575）、#1282（13956975）、#2060（16605949）、#3618（16424940）、#8079（16285504）、#9066（922324）。
+  - 683 点，#1117（5679575）、#1282（13956975）、#2060（16605949）、#3618（16424940）、#8079（16285504）、#9065（16568060）、#9066（922324）。
   - 恒等表，#2518（15361967）、#4723（13994659）、#7745（13902500）、#7765（15532531）、#7818（13963906）。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1461-L1489)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
