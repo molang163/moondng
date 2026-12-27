@@ -17,14 +17,19 @@ def decode(decoder, path, prefix):
     return json.loads(result.stdout)
 
 
-def independent_metadata(decoder, data, root):
+def metadata_variants(data):
     # Keep the APP payload lengths, GContainer and MPF offsets unchanged.
     for keep, hide in [('xmp', b'urn:iso:std:iso:ts:21496:-1\0'),
                        ('iso', b'http://ns.adobe.com/xap/1.0/\0')]:
         if data.count(hide) != 2:
             raise ValueError(f'expected both {hide!r} markers')
+        yield keep, data.replace(hide, b'!' + hide[1:])
+
+
+def independent_metadata(decoder, data, root):
+    for keep, jpeg in metadata_variants(data):
         path = root / f'{keep}.jpg'
-        path.write_bytes(data.replace(hide, b'!' + hide[1:]))
+        path.write_bytes(jpeg)
         decode(decoder, path, root / keep)
         if not filecmp.cmp(root / f'{keep}.rgba16f', root / 'full.rgba16f', shallow=False):
             raise ValueError(f'{keep} alone produced different linear pixels')

@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
-from verify_ultra_hdr import decode, gain_range, independent_metadata
+from verify_ultra_hdr import decode, gain_range, independent_metadata, metadata_variants
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = """
@@ -177,6 +177,15 @@ def main():
         if args.check_canvas:
             peaks = page.evaluate(CANVAS, result)
             print(f'Chromium {browser.version} linear RGB peaks at 0/1/2 stops: {peaks}')
+            variants = {name: dict(metadata_variants(base64.b64decode(result[name])))
+                        for name in ('hdr', 'rgb')}
+            for keep in ('xmp', 'iso'):
+                photos = result.copy()
+                for name, files in variants.items():
+                    photos[name] = base64.b64encode(files[keep]).decode('ascii')
+                if page.evaluate(CANVAS, photos) != peaks:
+                    raise ValueError(f'{keep} alone changed the canvas peaks')
+                print(f'{keep} alone reproduced the same peaks on both gain map formats')
         browser.close()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
