@@ -727,6 +727,31 @@ test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
 }
 
 ///|
+test "progressive JPEG XL preserves AC coefficients in both pass groups" {
+  // cjxl 0.13.0 --qprogressive_ac -m 0 -d 0.8 -e 5 --gaborish=0 --epf=0.
+  // Only the first and last eight pixels of this 264x1 gray strip vary.
+  let block = @hex.decode(
+    "ff0a00000e82a4b810005315080048c00654000334c0011400a5c7e0258ccdf6c22021002e88647931c63b8d61c19401022d929fd04660a299a73c1380bd48ed100181931f0029a44022628c8a246370908a8d51315249a2d4881ad9c080579337ab5a2e309700f8906d1098f21550ed79807a0011000000000000d7c0006800",
+  )
+  let image = @jxl.JxlImage::builder().read(block)
+  let frame = image.frame_by_keyframe(0).unwrap().header()
+  assert_eq(frame.num_groups(), 2)
+  assert_true(frame.passes.num_passes > 1)
+  let samples = decode_jxl(block, 264, 1, 8, 1)
+  // Preserve the pass-major decoder's exact output. djxl 0.13 differs
+  // by one code at x = 7, 257, 262 and 263.
+  let left : FixedArray[UInt16] = [12, 199, 41, 146, 19, 215, 19, 64]
+  let right : FixedArray[UInt16] = [220, 49, 2, 36, 221, 251, 127, 193]
+  for x in 0..<8 {
+    assert_eq(samples[x], left[x])
+    assert_eq(samples[256 + x], right[x])
+  }
+  for x in 8..<256 {
+    assert_eq(samples[x], 81)
+  }
+}
+
+///|
 // cjxl --progressive_dc=1 -m 0 -d 1 -e 3, 6x6 RGB16. The second
 // frame has a single 70-byte group. djxl rejects the 69-byte version.
 test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {

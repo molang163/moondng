@@ -85,7 +85,9 @@ for comparisons against `djxl`.
   VarDCT without chroma subsampling, nonzero coefficients can be dequantized
   directly into the output planes.
   Each luma value also seeds the two chroma predictors before their residuals
-  arrive. Progressive scans retain integer accumulation.
+  arrive. A group is transformed as soon as its passes have been read.
+  Progressive scans keep integer coefficient buffers for only one group
+  at a time.
 - The two-dimensional DCT processes strided columns in place. The common
   inverse sizes (8, 16 and 32) use unboxed intermediate values. Native builds
   use four lanes from MoonBit core's experimental `simd` package. The JS,
