@@ -128,6 +128,75 @@ fn polynomial_payload(
 }
 
 ///|
+test "8-bit LinearRaw reuses only identical position-independent colors in sensor order" {
+  for partial in [false, true] {
+    let curve = polynomial_payload([0.2, 0.7], region=[
+      0,
+      0,
+      2,
+      4,
+      0,
+      3,
+      1,
+      if partial {
+        2
+      } else {
+        1
+      },
+    ])
+    let file = container_fixture(omit=[33421, 33422], extra={
+      256: (4, [5]),
+      257: (4, [3]),
+      258: (3, [8, 8, 8]),
+      262: (3, [34892]),
+      273: (4, [640]),
+      277: (3, [3]),
+      279: (4, [45]),
+      50713: (3, [1, 1]),
+      50714: (3, [0, 0, 0]),
+      50717: (3, [255, 255, 255]),
+      50719: (3, [0, 0]),
+      50720: (3, [4, 2]),
+      50829: (3, [1, 1, 3, 5]),
+      51009: (7, one_opcode(8, curve)),
+    }).to_array()
+    // 0x000000 and 0x006ff1 collide in the 15-bit index. The top row
+    // and left column are outside ActiveArea and contain only zeros.
+    for y in 0..<2 {
+      for x, code in [0, 0, 0x006ff1, 0xff4020] {
+        let i = 640 + 3 * ((1 + y) * 5 + 1 + x)
+        file[i] = (code >> 16).to_byte()
+        file[i + 1] = (code >> 8).to_byte()
+        file[i + 2] = code.to_byte()
+      }
+    }
+    let src = decode(Bytes::from_array(file))
+    let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
+    let out = raw.scene_color().out
+    let frame = raw.render_source(
+      raw.lens.full,
+      out,
+      SRGB,
+      Bilinear,
+      true,
+      false,
+      true,
+      0,
+    )
+    assert_eq(frame.repeated_colors(out, 4) is None, partial)
+    // Widen only the storage declaration to force the ordinary path,
+    // keeping white levels, corrections and camera samples unchanged.
+    let wide = { ..raw, meta: { ..raw.meta, bits: 16, }, }
+    for orientation in 1..<=8 {
+      for tone in [Natural, Linear] {
+        let image = raw.develop(orientation~, tone~)
+        assert_eq(image.pixels, wide.develop(orientation~, tone~).pixels)
+      }
+    }
+  }
+}
+
+///|
 test "MapPolynomial uses active coordinates and normalized values before white balance" {
   let payload = polynomial_payload([0.125, 0.0, 0.5], region=[
     0, 1, 2, 3, 0, 2, 1, 2,

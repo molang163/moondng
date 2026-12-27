@@ -121,51 +121,16 @@ fn RawImage::mosaic(
   // With no intervening opcodes we can load, normalize and white-balance
   // a Bayer site in one pass. Use sensor parity, including in subwindows.
   if bayer.is_bayer() &&
-    meta.samples_per_pixel == 1 &&
-    plan.stored.is_empty() &&
     plan.linear.is_empty() &&
-    opacity is None &&
-    self.cell_levels() &&
+    self.simple_cells(plan, opacity) &&
     self.data is U16(samples) {
-    let scale = 1.0 / (meta.white_levels[0] - meta.black_max[0])
-    let black = meta.black
-    let factors = meta.plane_pattern().map(c => gains[c])
     let values = FixedArray::make(width * height, 0.0)
-    let first = meta.active.x + area.x
-    for j in 0..<height {
-      let y = area.y + j
-      let src = (meta.active.y + y) * meta.width + first
-      let dst = j * width
-      let phase = (y & 1) * 2
-      let a = phase + (area.x & 1)
-      let b = a ^ 1
-      let black0 = black[a]
-      let black1 = black[b]
-      let gain0 = factors[a]
-      let gain1 = factors[b]
-      for i = 0; i < width - 1; i = i + 2 {
-        values[dst + i] = normalize_site(
-            samples[src + i].to_double(),
-            black0,
-            scale,
-          ) *
-          gain0
-        values[dst + i + 1] = normalize_site(
-            samples[src + i + 1].to_double(),
-            black1,
-            scale,
-          ) *
-          gain1
-      }
-      if (width & 1) != 0 {
-        values[dst + width - 1] = normalize_site(
-            samples[src + width - 1].to_double(),
-            black0,
-            scale,
-          ) *
-          gain0
-      }
-    }
+    meta.load_cells(
+      samples,
+      area,
+      values,
+      meta.plane_pattern().map(c => gains[c]),
+    )
     return { width, height, bayer, values, }
   }
   let values = self.normalized(plan, sample, opacity?, region?)
@@ -176,14 +141,129 @@ fn RawImage::mosaic(
     let factors = meta.plane_pattern().map(c => gains[c])
     let rows = meta.cfa_repeat_dim[0]
     let cols = meta.cfa_repeat_dim[1]
-    for y in 0..<height {
-      let row = y % rows * cols
-      for x in 0..<width {
-        values[y * width + x] *= factors[row + x % cols]
+    if rows == 2 && cols == 2 {
+      balance_cells(values, width, height, factors)
+    } else {
+      for y in 0..<height {
+        let row = y % rows * cols
+        for x in 0..<width {
+          values[y * width + x] *= factors[row + x % cols]
+        }
       }
     }
   }
   { width, height, bayer, values, }
+}
+
+///|
+fn RawImage::simple_cells(
+  self : RawImage,
+  plan : OpcodePlan,
+  opacity : Opacity?,
+) -> Bool {
+  self.meta.samples_per_pixel == 1 &&
+  plan.stored.is_empty() &&
+  opacity is None &&
+  self.cell_levels()
+}
+
+///|
+fn balance_cells(
+  values : FixedArray[Double],
+  width : Int32,
+  height : Int32,
+  factors : Array[Double],
+) -> Unit {
+  for y in 0..<height {
+    let phase = (y & 1) * 2
+    let a = factors[phase]
+    let b = factors[phase + 1]
+    let base = y * width
+    for x = 0; x < width - 1; x = x + 2 {
+      values[base + x] *= a
+      values[base + x + 1] *= b
+    }
+    if (width & 1) != 0 {
+      values[base + width - 1] *= a
+    }
+  }
+}
+
+///|
+// Bilinear interpolation needs just one neighbor on either side of a row.
+// Keep a small, reusable band of the normalized sensor. Its top is always
+// even, including at the bottom edge, so CFA and black-level phases match.
+priv struct BayerBand {
+  meta : Metadata
+  area : Rect
+  samples : Samples
+  factors : Array[Double]
+  maps : Array[Correction]
+  mut top : Int32
+}
+
+///|
+fn RawImage::bilinear_band(
+  self : RawImage,
+  plan : OpcodePlan,
+  gains : Array[Double],
+  opacity : Opacity?,
+  region : Rect?,
+) -> Reconstruction? {
+  let m = self.meta
+  let area = region.unwrap_or(plan.sensor)
+  let height = 66 + (area.height & 1)
+  guard area.height > height &&
+    area.width >= 2 &&
+    self.simple_cells(plan, opacity) &&
+    plan.linear.all(op => op is Multiply(_)) &&
+    gains.length() == 3 &&
+    gains.all(v => v.is_finite() && v > 0.0) &&
+    self.data is U16(samples) else {
+    return None
+  }
+  let b = BayerBand::{
+    meta: m,
+    area,
+    samples,
+    factors: m.plane_pattern().map(c => gains[c]),
+    maps: plan.linear,
+    top: -height,
+  }
+  let plane : Mosaic = {
+    width: area.width,
+    height,
+    bayer: m.bayer,
+    values: FixedArray::make(area.width * height, 0.0),
+  }
+  Some(Average(plane, Some(b)))
+}
+
+///|
+fn BayerBand::prepare(self : BayerBand, plane : Mosaic, row : Int32) -> Unit {
+  let n = plane.height
+  let last = self.area.height - n
+  if (row > self.top || self.top == 0) &&
+    (row + 1 < self.top + n || self.top == last) {
+    return
+  }
+  self.top = ((row - 1).max(0) / 2 * 2).min(last)
+  let region = { ..self.area, y: self.area.y + self.top, height: n, }
+  if self.maps.is_empty() {
+    self.meta.load_cells(self.samples, region, plane.values, self.factors)
+  } else {
+    // Lens shading uses unbalanced sensor values and global coordinates.
+    self.meta.load_cells(self.samples, region, plane.values, [
+      1.0, 1.0, 1.0, 1.0,
+    ])
+    let active = self.meta.active
+    for op in self.maps {
+      if op is Multiply(map) {
+        map.apply(plane.values, active.width, active.height, region~)
+      }
+    }
+    balance_cells(plane.values, plane.width, n, self.factors)
+  }
 }
 
 ///|
@@ -244,23 +324,28 @@ fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
   if x == 0 || x == w - 1 || y == 0 || y == self.height - 1 {
     return self.edge(x, y)
   }
+  self.interior(y * w + x, self.bayer.phase(x, y))
+}
+
+///|
+// Parity relative to red distinguishes the two kinds of green without
+// re-reading the CFA or the column to the left.
+#inline
+fn Mosaic::interior(self : Mosaic, i : Int32, site : Int32) -> RGB {
+  let w = self.width
   let p = self.values
-  let i = y * w + x
   let center = p[i]
   let horizontal = p[i - 1] + p[i + 1]
   let vertical = p[i - w] + p[i + w]
-  let color = self.bayer.channel(x, y)
-  if color == 1 {
-    if self.bayer.channel(x - 1, y) == 0 {
-      RGB(horizontal * 0.5, center, vertical * 0.5)
-    } else {
-      RGB(vertical * 0.5, center, horizontal * 0.5)
-    }
+  if site == 1 {
+    RGB(horizontal * 0.5, center, vertical * 0.5)
+  } else if site == 2 {
+    RGB(vertical * 0.5, center, horizontal * 0.5)
   } else {
     let green = (horizontal + vertical) * 0.25
     let opposite = (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) *
       0.25
-    if color == 0 {
+    if site == 0 {
       RGB(center, green, opposite)
     } else {
       RGB(opposite, green, center)

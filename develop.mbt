@@ -15,7 +15,7 @@ pub(all) enum Demosaicer {
 ///|
 priv enum Reconstruction {
   Gray(Mosaic)
-  Average(Mosaic)
+  Average(Mosaic, BayerBand?)
   Filter(Mosaic)
   Adaptive(Ahd)
   FullColor(LinearSource)
@@ -33,7 +33,7 @@ fn Reconstruction::new(
     return Gray(plane)
   }
   match algorithm {
-    Bilinear => Average(plane)
+    Bilinear => Average(plane, None)
     Malvar => Filter(plane)
     AHD => Adaptive(Ahd::new(plane))
   }
@@ -43,6 +43,18 @@ fn Reconstruction::new(
 fn Reconstruction::prepare(self : Reconstruction, y : Int32) -> Unit {
   if self is Adaptive(a) {
     a.prepare(y)
+  } else if self is Average(plane, Some(band)) {
+    band.prepare(plane, y)
+  }
+}
+
+///|
+#inline
+fn Reconstruction::local_y(self : Reconstruction, y : Int32) -> Int32 {
+  if self is Average(_, Some(band)) {
+    y - band.top
+  } else {
+    y
   }
 }
 
@@ -53,7 +65,7 @@ fn Reconstruction::pixel(self : Reconstruction, x : Int32, y : Int32) -> RGB {
       let v = p.values[y * p.width + x]
       RGB(v, v, v)
     }
-    Average(p) => p.interpolate(x, y)
+    Average(p, _) => p.interpolate(x, self.local_y(y))
     Filter(p) => p.mhc(x, y)
     Adaptive(a) => a.pixel(x, y)
     FullColor(p) => p.pixel(x, y)
@@ -159,16 +171,32 @@ let srgb_bins : FixedArray[Int32] = {
 }
 
 ///|
+#inline
+fn srgb8(x : Double) -> Int32 {
+  if x <= 0.0 {
+    return 0
+  }
+  if x >= 1.0 {
+    return 255
+  }
+  let code = srgb_bins[(x * 4096.0).to_int()]
+  if x >= srgb_thresholds[code] {
+    code + 1
+  } else {
+    code
+  }
+}
+
+///|
 fn quantize(x : Double, linear : Bool, max_code : Int32) -> Int32 {
+  if !linear && max_code == 255 {
+    return srgb8(x)
+  }
   if x <= 0.0 {
     return 0
   }
   if x >= 1.0 {
     return max_code
-  }
-  if !linear && max_code == 255 {
-    let code = srgb_bins[(x * 4096.0).to_int()]
-    return if x >= srgb_thresholds[code] { code + 1 } else { code }
   }
   let value = if linear { x } else { srgb_transfer(x) }
   (value * max_code.to_double() + 0.5).to_int()
@@ -579,6 +607,11 @@ fn RawImage::render_source(
         )
       }
     }
+  } else if stage != Sensor &&
+    algorithm == Bilinear &&
+    !recover &&
+    self.bilinear_band(plan, gains, opacity, region) is Some(rows) {
+    (rows, None)
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
@@ -1161,6 +1194,11 @@ fn RawImage::render(
     mask is None &&
     preview is None &&
     frame.direct_rgb(output)
+  let repeat = if direct && bits == 8 {
+    frame.repeated_colors(output, crop.width)
+  } else {
+    None
+  }
   for y in 0..<crop.height {
     if scale is Some(s) {
       s.prepare(frame, y, opacity)
@@ -1168,7 +1206,18 @@ fn RawImage::render(
       frame.prepare(start_y + y)
     }
     let row = layout.origin + y * layout.step_y
-    if direct {
+    let mut count = crop.width
+    if repeat is Some(cache) {
+      count = cache.gather(
+        frame,
+        output,
+        start_x,
+        start_y + y,
+        row,
+        layout.step_x,
+        colors,
+      )
+    } else if direct {
       frame.camera_row(colors, 0, 1, start_x, start_y + y, crop.width, output)
     } else {
       for x in 0..<crop.width {
@@ -1246,13 +1295,28 @@ fn RawImage::render(
     let line : PixelLine = { x: 0.5, y: y.to_double() + 0.5, dx: 1.0, dy: 0.0, }
     output.linear_row(
       colors,
-      crop.width,
+      count,
       profile_geometry,
       line,
       balance,
       recovered[:],
     )
-    output.display_row(colors, crop.width, profile_geometry, line)
+    output.display_row(colors, count, profile_geometry, line)
+    if repeat is Some(cache) {
+      cache.scatter(colors, pixels, row, layout.step_x, linear)
+      continue
+    }
+    // Keep the common transfer loop independent of compositing and the
+    // higher precision encoders. The destination step still handles EXIF.
+    if bits == 8 && !linear && background == Transparent {
+      for x in 0..<crop.width {
+        let i = (row + x * layout.step_x) * 3
+        pixels[i] = srgb8(colors[3 * x]).to_byte()
+        pixels[i + 1] = srgb8(colors[3 * x + 1]).to_byte()
+        pixels[i + 2] = srgb8(colors[3 * x + 2]).to_byte()
+      }
+      continue
+    }
     for x in 0..<crop.width {
       let r = colors[3 * x]
       let g = colors[3 * x + 1]

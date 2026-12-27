@@ -40,6 +40,15 @@ pub impl ToJson for Bayer with fn to_json(self) {
 /// Use Metadata::color_at for an arbitrary CFA, including X-Trans.
 /// x and y are relative to the active area, before cropping or rotation.
 pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
+  let site = self.phase(x, y)
+  if site < 0 {
+    return -1
+  }
+  (site & 1) + (site >> 1)
+}
+
+///|
+fn Bayer::phase(self : Bayer, x : Int32, y : Int32) -> Int32 {
   // The red site has parity (0,0), (1,0), (0,1) or (1,1) respectively.
   // The number of axes on which a site differs gives its channel.
   let red = match self {
@@ -49,7 +58,7 @@ pub fn Bayer::channel(self : Bayer, x : Int32, y : Int32) -> Int32 {
     BGGR => 3
     NoCFA | XTrans | OtherCFA => return -1
   }
-  ((x ^ red) & 1) + ((y ^ (red >> 1)) & 1)
+  (((y & 1) << 1) | (x & 1)) ^ red
 }
 
 ///|
