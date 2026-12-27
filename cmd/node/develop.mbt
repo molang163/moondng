@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// The host passes an output name and the same options as "moondng develop".
+fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
+  let plan = @develop.plan(args[0], args[1:])
+  let raw = if plan.image is Some(index) {
+    @develop.camera_image(@dng.decode_auxiliary(data, index~))
+  } else {
+    @dng.decode(data)
+  }
+  let mask = if plan.mask is Some(index) {
+    Some(@dng.decode_auxiliary(data, index~))
+  } else {
+    None
+  }
+  (plan.encode)(raw, mask)
+}
+
+///|
+let code : Ref[Int32] = Ref(0)
+
+///|
+#export_name("status")
+pub fn status() -> Int32 {
+  code.val
+}
+
+///|
+fn encode(args : ArrayView[String], data : Bytes) -> Bytes {
+  code.val = 0
+  render(args, data) catch {
+    @develop.Usage(message) | @hdr.InvalidOption(message) => {
+      code.val = 2
+      @utf8.encode(message)
+    }
+    e => {
+      code.val = 1
+      @utf8.encode(Show::to_string(e))
+    }
+  }
+}
+
+///|
+#cfg(target="js")
+#export_name("develop")
+pub fn develop(args : FixedArray[String], data : Bytes) -> Bytes {
+  encode(args[:], data)
+}

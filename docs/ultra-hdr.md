@@ -12,6 +12,18 @@ moondng develop photo.dng lamps.jpg --ultra-hdr --headroom 6 --gain-map-scale 2 
 
 `--headroom` 指 HDR 上限相对普通白的倍数，默认 4，可选 1.01 到 32。`--gain-map-scale` 取 1、2、4 或 8，默认宽高各缩为 1/4，边缘不足一格时向上取整。细灯丝、点状反光可试 1 或 2。主图质量默认 92，增益图质量 90。两种 JPEG 都用不透明的 8 位 sRGB，Ultra HDR 需要 DNG 颜色处理，不支持蒙版合成。
 
+仓库根目录下可以用四个后端导出同一张样片。每次运行请给出新的输出文件名。
+
+```sh
+moon run cmd/moondng --release --target native -- develop examples/7280.dng native.jpg --exposure 1 --ultra-hdr
+moon run cmd/moondng --release --target wasm -- develop examples/7280.dng wasm.jpg --exposure 1 --ultra-hdr
+moon build --release --target js,wasm-gc cmd/node
+node cmd/node/develop.cjs js examples/7280.dng js.jpg --exposure 1 --ultra-hdr
+node cmd/node/develop.cjs wasm-gc examples/7280.dng gc.jpg --exposure 1 --ultra-hdr
+```
+
+Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影的 MoonBit 代码。实测 Node 26，输入上限 512 MiB，输出目录需支持硬链接，写完临时文件才创建最终文件名。四个后端的上述 JPEG 逐字节相同。构建后可用 `python3 tools/test_node_develop.py _build/native/release/build/cmd/moondng/moondng.exe` 复测。
+
 ## 高光从哪里来
 
 先用原有显影流程生成普通成片。另用同样的白平衡、曝光、裁切和方向得到未裁白的线性 sRGB。若当前 DNG 配置有唯一同组 HDR 配置，只在线性一侧选用它。`--camera-profile` 指定时两侧都用指定配置。HDR 配置默认启用自己的外观，`--look` 可以覆盖。沿用 DNG 的局部增益表和 HDR 颜色变换，`--profile-gain off` 可关闭局部增益。相机的最大输出提示不改变用户设置的上限。
