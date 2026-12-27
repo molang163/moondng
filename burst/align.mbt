@@ -168,12 +168,16 @@ fn Patch::cost(
   }
   let s = self.step
   let offset = dy * a.w + dx
+  // Both pyramids have the same geometry. The patch lies inside a and
+  // the clipped limits above keep every shifted sample inside b.
+  let left = a.pixels
+  let right = b.pixels
   let mut sum = 0.0
   for y = y0; y < y1; y = y + s {
     let row = y * a.w
     let mut line = 0
     for x = row + x0; x < row + x1; x = x + s {
-      line += (a.pixels[x] - b.pixels[x + offset]).abs()
+      line += (left.unsafe_get(x) - right.unsafe_get(x + offset)).abs()
     }
     sum += line.to_double()
   }

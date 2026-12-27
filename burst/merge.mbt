@@ -51,6 +51,8 @@ fn Tile::add(
   let mut variance = 0.0
   let mut n = 0
   let mut clipped = 0
+  // Each caller clips its 8x8 tile to the active area. The five private
+  // buffers all have 64 entries. A clipped site also consumes one entry.
   for j in 0..<height {
     let row = start + pitch * j
     let vertical = sy * pitch
@@ -76,8 +78,8 @@ fn Tile::add(
       if longer {
         let high = (peak - other.black[phase]) * other.scale
         if high >= 0.98 {
-          self.reliability[n] = 0.0
-          self.values[n] = 0.0
+          self.reliability.unsafe_set(n, 0.0)
+          self.values.unsafe_set(n, 0.0)
           clipped += 1
           n += 1
           continue
@@ -85,7 +87,7 @@ fn Tile::add(
         headroom = ((0.98 - high) / 0.12).min(1.0)
       }
       let signal = (code - other.black[phase]) * unit
-      let r = self.base[n]
+      let r = self.base.unsafe_get(n)
       let mean = (signal + r) * 0.5
       let ref_noise = base.noise[phase].variance(mean)
       let alt_noise = other.noise[phase].variance(mean)
@@ -95,15 +97,16 @@ fn Tile::add(
       energy += diff
       drift += delta
       variance += pair_variance
-      self.values[n] = signal
+      self.values.unsafe_set(n, signal)
       let weight = ((25.0 - diff) / 12.0).clamp(min=0.0, max=1.0)
-      self.reliability[n] = if longer {
+      let reliability = if longer {
         // Inverse variance in short-frame units. Interpolation smooths
         // fine detail, so don't reward it for reducing noise.
         weight * headroom * ref_noise.max(1.0e-12) / alt_noise.max(1.0e-12)
       } else {
         weight
       }
+      self.reliability.unsafe_set(n, reliability)
       n += 1
     }
   }
@@ -123,9 +126,10 @@ fn Tile::add(
     self.used_long = true
   }
   for i in 0..<n {
-    let weight = trust * self.reliability[i]
-    self.sum[i] += self.values[i] * weight
-    self.weights[i] += weight
+    let weight = trust * self.reliability.unsafe_get(i)
+    let sum = self.sum.unsafe_get(i) + self.values.unsafe_get(i) * weight
+    self.sum.unsafe_set(i, sum)
+    self.weights.unsafe_set(i, self.weights.unsafe_get(i) + weight)
   }
 }
 

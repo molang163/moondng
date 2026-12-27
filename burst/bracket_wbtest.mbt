@@ -118,3 +118,25 @@ test "an entirely saturated longer exposure adds no information" {
     (Ok(bracket([a, b])) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
   )
 }
+
+///|
+test "clipped sites keep their own positions in full and partial 8x8 tiles" {
+  let short = photo(0, 0, 0, w=13, h=11)
+  let long = photo(1, 0, 0, w=13, h=11, shutter=2)
+  for i in 0..<short.samples.length() {
+    // Alternate saturated and usable sites, including the last pixel.
+    let value = if i % 2 == 0 { 2153 } else { 400 + i * 5 }
+    short.samples[i] = (64 + value).to_uint16()
+    long.samples[i] = (64 + 2 * (value + 1)).min(4369).to_uint16()
+  }
+  let result = bracket([short, long])
+  for i in 0..<short.samples.length() {
+    let original = short.samples[i].to_double() - 64.0
+    let change = result.raw.data[i] * 4305.0 - original
+    if i % 2 == 0 {
+      assert_true(change.abs() < 0.001)
+    } else {
+      assert_true(change > 0.7 && change < 0.9)
+    }
+  }
+}

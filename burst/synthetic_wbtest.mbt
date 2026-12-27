@@ -129,6 +129,26 @@ test "bright texture cannot turn clean shadows into high shot noise" {
 }
 
 ///|
+test "alignment accepts half of a patch at every image edge" {
+  let image = Gray::{ w: 8, h: 7, pixels: FixedArray::makei(56, i => i), }
+  for step in [1, 2, 3] {
+    let patch = Patch::{ x0: 1, y0: 2, x1: 7, y1: 6, step, }
+    // Linear values make the absolute error constant at every valid site.
+    for dx in [-4, -1, 0, 1, 4] {
+      for dy in [-4, -1, 0, 1, 3] {
+        assert_eq(
+          patch.cost(image, image, dx, dy),
+          (dx + dy * image.w).abs().to_double(),
+        )
+      }
+    }
+    for (dx, dy) in [(-5, 0), (5, 0), (0, -5), (0, 4)] {
+      assert_eq(patch.cost(image, image, dx, dy), 1.0e12)
+    }
+  }
+}
+
+///|
 test "handheld 8-shot truth: motion, static detail, noise and moving subject" {
   let shifts = [
     (0, 0),
