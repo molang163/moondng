@@ -22,15 +22,25 @@ fn white(e : @edit.Edits) -> (Double, Double) {
 }
 
 ///|
-/// Going back to the camera's values removes the adjustment.
+/// At the camera's own temperature only the shift in tint is kept, because that
+/// temperature may lie outside the slider. Without a shift nothing is adjusted.
 fn with_white(
   e : @edit.Edits,
   temperature : Double,
   tint : Double,
 ) -> @edit.Edits {
   let (t, g) = shot_white()
-  if (t - temperature).abs() < 0.5 && (g - tint).abs() < 0.05 {
-    { ..e, temperature: None, tint: 0.0, }
+  if (t - temperature).abs() < 0.5 {
+    let shift = (tint - g).clamp(min=-150.0, max=150.0)
+    {
+      ..e,
+      temperature: None,
+      tint: if shift.abs() < 0.05 {
+        0.0
+      } else {
+        shift
+      },
+    }
   } else {
     {
       ..e,
