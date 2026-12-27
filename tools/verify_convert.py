@@ -134,6 +134,11 @@ def directory(data, pos, fmt, base=0):
     return entries, end
 
 
+def numbers(tags, code):
+    value = tags.valueof(code, ())
+    return (value,) if isinstance(value, int) else value
+
+
 def linked_metadata(page, data, fmt):
     """Compare the targets of offsets that legitimately move during conversion."""
     tags = page.tags
@@ -143,11 +148,7 @@ def linked_metadata(page, data, fmt):
     if interop:
         result["Exif interoperability"] = directory(data, interop, fmt)[0]
 
-    def offsets(code):
-        value = tags.valueof(code, ())
-        return (value,) if isinstance(value, int) else value
-
-    for i, base in enumerate(offsets(50933)):
+    for i, base in enumerate(numbers(tags, 50933)):
         # Each CR profile is a separate classic TIFF with relative offsets.
         order = {b"II": tifffile.TIFF.CLASSIC_LE, b"MM": tifffile.TIFF.CLASSIC_BE}[data[base:base+2]]
         magic, pos = struct.unpack_from(order.byteorder + "HI", data, base+2)
@@ -155,7 +156,7 @@ def linked_metadata(page, data, fmt):
             raise ValueError("invalid additional camera profile")
         _, end = directory(data, base+pos, order, base)
         result[f"camera profile {i}"] = data[base:end]
-    for i, (offset, n) in enumerate(zip(offsets(52541), offsets(52542), strict=True)):
+    for i, (offset, n) in enumerate(zip(numbers(tags, 52541), numbers(tags, 52542), strict=True)):
         if offset + n > len(data):
             raise ValueError("big table outside file")
         result[f"big table {i}"] = data[offset:offset+n]
@@ -178,8 +179,23 @@ def metadata(source, output, before, after, edits=False):
         return memoryview(file)[start:start + tag.valuebytecount]
 
     def payloads(page, file):
-        for pos, n in zip(page.dataoffsets, page.databytecounts, strict=True):
-            yield memoryview(file)[pos:pos+n]
+        # A following IFD may only contain Exif fields (#4354). tifffile
+        # synthesizes a byte count of zero even when there is no image.
+        tags = page.tags
+        found = False
+        for offsets, counts in ((273, 279), (324, 325), (513, 514)):
+            if offsets not in tags and counts not in tags:
+                continue
+            positions, sizes = numbers(tags, offsets), numbers(tags, counts)
+            if not positions or len(positions) != len(sizes):
+                raise ValueError(f"incomplete auxiliary storage tags {offsets}/{counts}")
+            found = True
+            for pos, n in zip(positions, sizes, strict=True):
+                if pos <= 0 or n <= 0 or pos + n > len(file):
+                    raise ValueError("invalid auxiliary image extent")
+                yield memoryview(file)[pos:pos+n]
+        if not found and any(code in tags for code in (256, 257, 278, 322, 323)):
+            raise ValueError("missing auxiliary image storage tags")
 
     count = aux_bytes = 0
     with (tifffile.TiffFile(source) as a, tifffile.TiffFile(output) as b,
