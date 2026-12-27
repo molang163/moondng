@@ -193,7 +193,7 @@ jobs:
           key: browser-fp24-${{ hashFiles('tools/verify_storage.py') }}
       - name: Edit, crop, mask and reopen a DNG in the offline studio
         if: matrix.group == 'browser'
-        run: python3 tools/test_studio.py --jobs 3
+        run: python3 tools/test_studio.py --jobs 3 --cli "$CLI"
       - name: Install the site and reopen a local DNG with the server stopped
         if: matrix.group == 'browser'
         run: |
