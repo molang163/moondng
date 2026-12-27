@@ -1,0 +1,81 @@
+# 保存原始感光值和调整
+
+**This product includes DNG technology under license by Adobe.**
+
+这里的命令用 `next/write` 分支的源码运行。在仓库根目录执行，输出请选择新文件名。
+
+```sh
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --edits examples/edits.json
+moon run cmd/moondng --target wasm --release -- edits _build/adjusted.dng
+moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
+```
+
+第一条会压缩主图，再从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--edits`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+
+Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码和核对仍在 MoonBit 中完成。
+
+```sh
+moon build cmd/convert --target js,wasm-gc --release
+node cmd/convert/main.mjs --target js convert examples/7280.dng _build/node.dng --edits examples/edits.json
+node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
+```
+
+## 调整存在哪里
+
+主目录的 XMP（标签 700）里有两份信息。
+
+- `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
+- `moondng:Edits` 是暗房配方的 UTF-8 JSON，经 Base64 编码。`edits` 命令只读这份配方，缺失时输出 `null`。笔刷、局部蒙版和色调映射在不同软件里没有一一对应的表现。内嵌预览和默认显影沿用原片，编辑参数不会烘焙进感光值。
+
+在仓库样片、带原有 XMP 的 #2649 和红米 #3974 上，Adobe XMP Toolkit 都读到了示例的 15 个 Camera Raw 属性。Adobe `dng_validate` 重写仓库样片后，仍能取出这两份设置。未用 Lightroom 或 Camera Raw 桌面界面做视觉对照。
+
+## 从零写一张
+
+[可运行示例](../examples/create/main.mbt) 构造一块 640 × 480 的 RGGB 传感器，生成 12 位色阶，再解码对照 307,200 个感光值。
+
+```sh
+moon run examples/create --target wasm --release -- _build/ramp.dng
+```
+
+在 `moon.pkg` 中导入 `"molang163/moondng" @dng`、`"molang163/moondng/write"`。[完整接口](../write/pkg.generated.mbti) 支持三种来源。
+
+| 手里有的材料 | 调用方式 |
+|---|---|
+| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.parse_edits(json_bytes)` 接受部分顶层字段 |
+| 全幅像素与相机信息 | `@write.encode(data, width~, height~, bits~, camera~)`，彩色相机提供行优先的 XYZ 到相机 3×3 矩阵、标定光源和三项 AsShotNeutral |
+| 合成像素与参考 DNG | `@write.replace(source, data, bits~, black~, white~, noise_profile~)`，沿用相机配置和裁剪，清掉旧预览、遮罩、线性化表和摘要，再为新像素生成摘要 |
+
+像素按未旋转、未裁剪的传感器坐标逐行排列。Bayer、X-Trans 和单色每点一个值，LinearRGB 每点依次 R、G、B。滤色阵列从有效区域左上角开始。`U16` 可写 8–16 位，`U32` 写 32 位，`F32` 可写 16、24 或 32 位。窄格式装不下原值时会报错。实拍若像 Galaxy S23 #6734 那样有超出 SOF3 标称精度的原值，转存会扩到 16 位并保留原白电平。
+
+## 分块与兼容性
+
+`--compression auto` 对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+
+经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。当前命令行最多读入 512 MiB 的源文件，核对时还会读入完整输出文件。单条带压缩图或全局交错图可能需要一幅解码缓冲。超 4 GiB 的目录切换已用模拟偏移测试。
+
+## 实测与复现
+
+Ryzen 7 6800H 单核、Native release（`1451d4c`）转存 4208 × 3120 的 10 位红米 #3974，包含读写、示例配方与逐值核对，交替运行七轮取中位数。原图 16,412,202 字节。
+
+| 方式 | 输出字节 | 用时 | 峰值内存 |
+|---|---:|---:|---:|
+| 无损 JPEG | 8,251,002 | 0.566 秒 | 44,604 KiB |
+| 未压缩 | 16,415,158 | 0.266 秒 | 54,860 KiB |
+
+[对照脚本](../tools/verify_convert.py) 需要 NumPy、tifffile、LibRaw 开发包、pkg-config、C++ 编译器和单独安装的 `dng_validate`。每套解码器分别比较转存前后，另查辅助图字节、标签、摘要、默认成片和新增诊断。与 Adobe 的体积比较只计双方写出的主图 SOF3 数据。
+
+```sh
+moon build cmd/moondng --target native --release
+python3 tools/verify_convert.py examples/7280.dng > _build/convert.jsonl
+python3 tools/verify_convert.py --summary _build/convert.jsonl
+```
+
+要核对 Adobe 参数，另用 Adobe XMP Toolkit 的头文件、XMPCore 静态库与 nlohmann/json.hpp 编译 [read_crs.cpp](../tools/read_crs.cpp)。在 Linux 上将 `XMP` 指向 SDK 的 `xmp/toolkit`，`XMPCORE` 指向编好的静态库。工具只用于测试，依据见[资料和许可](sources.md)。
+
+```sh
+c++ -std=c++17 -DUNIX_ENV=1 -DNDEBUG -DXMP_StaticBuild=1 -DAdobePrivate=1 -DENABLE_CPP_DOM_MODEL=0 \
+  -isystem "$XMP/public/include" -isystem "$XMP" tools/read_crs.cpp "$XMPCORE" -lexpat -pthread -o _build/read-crs
+python3 tools/verify_convert.py --example-edits _build/read-crs examples/7280.dng
+```
