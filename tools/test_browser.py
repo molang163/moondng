@@ -600,9 +600,18 @@ def exercise(page, cli, files, folder, *, full=True):
     ready()
     export("png", files["2649"], "--algorithm", "ahd")
     fit()
+    control("viewport").drop({"files": files["7317"]})
+    ready()
+    control("infoTab").click()
+    expect(control("codec")).to_contain_text("有损 JPEG SOF1 · 12 位 CFA")
+    expect(control("rawHint")).to_contain_text("0–4095")
+    export("raw", files["7317"])
+    export("png", files["7317"])
+    invalid = folder / "invalid.dng"
+    invalid.write_bytes(b"invalid header")
     truncated = folder / "short.dng"
     truncated.write_bytes(files["2649"].read_bytes()[:7])
-    for target, path, error in [("viewport", files["7317"], "SOF3"), ("welcome", truncated, "不完整")]:
+    for target, path, error in [("viewport", invalid, "无法识别"), ("welcome", truncated, "不完整")]:
         control(target).drop({"files": path})
         expect(control("status")).to_contain_text(error, timeout=20000)
         expect(control("photo")).to_be_hidden()
