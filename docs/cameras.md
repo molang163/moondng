@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 260 份，dnglab 生成 231 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 265 份，dnglab 生成 236 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、203 款机型、219 份 DNG**。三方读取的 **2,627,550,190 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，140 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、208 款机型、224 份 DNG**。三方读取的 **2,695,753,310 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，145 份逐值相同，66 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 132 份、BGGR 24 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 136 份、BGGR 25 份、GBRG 21 份、GRBG 20 份、RGB 17 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -163,6 +163,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `PowerShot G1` | #2073 CRW | 1 | CYGM 16b | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
 | Canon | `PowerShot G11` | #2755 CR2 | 1 | RGGB 16b | 0 / 10,423,296 | 相同 | 0.0026 / 0.0070 |
 | Canon | `PowerShot G12` | #1767 CR2 | 1 | RGGB 16b | 0 / 10,423,296 | 相同 | 0.0062 / 0.0186 |
+| Canon | `PowerShot G16` | #1114 CR2 | 1 | RGGB 16b | 0 / 12,835,904 | 相同 | 0.0038 / 0.0114 |
 | Canon | `PowerShot G5` | #1746 CRW | 1 | RGGB 16b | 0 / 5,258,496 | 相同 | 0.0187 / 0.0231 |
 | Canon | `PowerShot G6` | #4226 CRW | 1 | RGGB 16b | 0 / 7,407,040 | 相同 | 0.0075 / 0.0160 |
 | Canon | `PowerShot G9` | #760 CR2 | 1 | RGGB 16b | 0 / 12,508,992 | 相同 | 0.0041 / 0.0080 |
@@ -263,11 +264,13 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Olympus | `E-620` | #1805 ORF 16b | 1 | BGGR 16b | 0 / 12,644,400 | 相同 | 0.0061 / 0.0142 |
 | Olympus | `E-M5 Mark II` | #2857 ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | Olympus | `E-P1` | #5099 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0049 / 0.0132 |
+| Olympus | `E-P2` | #2430 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0015 / 0.0073 |
 | Olympus | `E-P3` | #241 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0082 / 0.0157 |
 | Olympus | `E-P5` | #1090 ORF 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0048 / 0.0161 |
 | Olympus | `E-PL1` | #1754 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0191 / 0.0492 |
 | Olympus | `E-PL2` | #1788 ORF 16b | 1 | RGGB 16b | 0 / 12,644,400 | 相同 | 0.0045 / 0.0079 |
 | Olympus | `E-PL3` | #1330 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0053 / 0.0367 |
+| Olympus | `E-PL8` | #1752 ORF 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0061 / 0.0099 |
 | Olympus | `E-PM1` | #1079 ORF 16b | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0079 / 0.0189 |
 | Olympus | `SP510UZ` | #2420 ORF 12b | 1 | GBRG 16b | 0 / 7,130,192 | 尺寸不同 | 0.0058 / 0.0140 |
 | Olympus | `SP550UZ` | #8609 ORF 12b | 1 | BGGR 16b | 0 / 7,130,192 | 尺寸不同 | 0.0034 / 0.0074 |
@@ -299,6 +302,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `*ist DS` | #4392 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0040 / 0.0158 |
 | Pentax | `K-3 Mark III Monochrome` | #7082 PEF 14b | 1 | Mono 16b | 0 / 26,628,096 | 相同 | 28.6497 / 46.1689 |
 | Pentax | `K-r` | #8171 PEF 12b | 1 | BGGR 16b | 0 / 12,481,536 | 相同 | 0.0031 / 0.0066 |
+| Pentax | `K-x` | #831 PEF 12b | 1 | BGGR 16b | 0 / 12,481,536 | 相同 | 0.0158 / 0.0175 |
 | Pentax | `K100D` | #2262 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0037 / 0.0070 |
 | Pentax | `K100D Super` | #5804 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0047 / 0.0103 |
 | Pentax | `K10D` | #2239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0069 / 0.0126 |
@@ -317,6 +321,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Sony | `DSLR-A100` | #2346 ARW | 1 | RGGB 16b | 0 / 10,119,040 | 尺寸不同 | 0.0068 / 0.0350 |
 | Sony | `DSLR-A200` | #2271 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0165 / 0.0365 |
 | Sony | `DSLR-A230` | #2448 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0063 / 0.0107 |
+| Sony | `DSLR-A290` | #2730 ARW 12b | 1 | RGGB 16b | 0 / 14,131,200 | 相同 | 0.0056 / 0.0162 |
 | Sony | `DSLR-A390` | #2497 ARW 12b | 1 | RGGB 16b | 0 / 14,131,200 | 相同 | 0.0071 / 0.0119 |
 | Sony | `DSLR-A500` | #2088 ARW 12b | 1 | RGGB 16b | 0 / 12,255,104 | 8,415,573 / 8 抖动 | 0.0034 / 0.0149 |
 | Sony | `DSLR-A700` | #2521 ARW 8b | 1 | RGGB 16b | 0 / 12,246,528 | 9,019,464 / 8 抖动 | 0.0096 / 0.0278 |
