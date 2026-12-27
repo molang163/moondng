@@ -173,6 +173,42 @@ class CliTest(unittest.TestCase):
                     self.assertFalse((self.folder / file).exists())
                 self.assertEqual(self.source.read_bytes(), original)
 
+    @unittest.skipIf(sys.platform == "win32", "symlinks may require elevated privileges")
+    def test_output_does_not_replace_dangling_symlink(self):
+        link = self.folder / "original.raw"
+        target = self.folder / "missing.raw"
+        link.symlink_to(target)
+        before = set(self.folder.iterdir())
+        self.cli("raw", self.source, link, status=1)
+        self.assertEqual(set(self.folder.iterdir()), before)
+        self.assertEqual(link.readlink(), target)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
+    def test_short_write_leaves_no_partial_output_and_can_retry(self):
+        import resource
+        import signal
+
+        def limit_output():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+
+        for action, name in [("raw", "sensor.raw"), ("develop", "color.png")]:
+            with self.subTest(action=action):
+                before = set(self.folder.iterdir())
+                output = self.folder / name
+                result = subprocess.run([CLI, action, self.source, output],
+                                        capture_output=True, preexec_fn=limit_output)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(set(self.folder.iterdir()), before)
+                self.assertIn(name.encode(), result.stderr)
+                self.assertNotIn(b"WriterError.TransportError", result.stderr)
+                self.cli(action, self.source, output)
+                complete = output.read_bytes()
+                self.assertGreater(len(complete), 8)
+                self.cli(action, self.source, output, status=1)
+                self.assertEqual(output.read_bytes(), complete)
+                self.assertEqual(set(self.folder.iterdir()), before | {output})
+
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
         out = self.folder / "sensor.raw"

@@ -89,11 +89,43 @@ async fn read_photo(path : String) -> @dng.RawImage {
 }
 
 ///|
+priv suberror OutputError {
+  OutputError(String)
+}
+
+///|
 async fn save(path : String, data : Bytes) -> Unit {
-  // Request exclusive creation from the OS, even when paths differ by symlink.
-  let file = @fs.open(path, mode=WriteOnly, create_mode=CreateNew)
-  defer file.close()
-  file.write(data)
+  // Only publish a complete file. Don't unlink the destination on failure:
+  // it might belong to another process that won the race to write it.
+  guard @env.rand(12) is Some(id) else {
+    raise OutputError("cannot create a temporary file for '\{path}'")
+  }
+  let dir = @path.Path(path).dirname()
+  let tmp = "\{dir}\{@path.sep}.moondng-\{@hex.encode(id)}.tmp"
+  let file = @fs.open(tmp, mode=WriteOnly, create_mode=CreateNew) catch {
+    err => raise OutputError("cannot open output for '\{path}': \{err}")
+  }
+  try {
+    {
+      defer file.close()
+      file.write(data)
+    }
+    @fs.rename(tmp, path, replace=false)
+  } catch {
+    err => {
+      let cause = match err {
+        @io.WriterError::TransportError(inner, ..) => inner
+        other => other
+      }
+      @fs.remove(tmp, allow_missing=true) catch {
+        cleanup =>
+          raise OutputError(
+            "cannot write '\{path}': \{cause}, cleanup failed: \{cleanup}",
+          )
+      }
+      raise OutputError("cannot write '\{path}': \{cause}")
+    }
+  }
 }
 
 ///|
@@ -508,6 +540,10 @@ async fn main {
     Usage(message) => {
       @stdio.stderr.text.write("moondng: \{message}\n")
       @env.exit(2)
+    }
+    OutputError(message) => {
+      @stdio.stderr.text.write("moondng: \{message}\n")
+      @env.exit(1)
     }
     e => {
       @stdio.stderr.text.write("moondng: \{e}\n")
