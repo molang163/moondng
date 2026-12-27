@@ -165,14 +165,14 @@ fn Ifd::masked_areas(
   active : Rect,
 ) -> Array[Rect] raise DngError {
   guard self.entries.contains(50830) else { return [] }
-  guard self.entries.contains(50829) else {
-    raise Invalid("MaskedAreas requires ActiveArea")
-  }
   let (_, n, _) = self.field(50830, [3, 4])
-  guard n % 4 == 0 else { raise Invalid("incomplete MaskedAreas rectangle") }
   guard n <= 4 * 1024 else {
     raise Unsupported("too many MaskedAreas rectangles")
   }
+  guard self.entries.contains(50829) else {
+    raise Invalid("MaskedAreas requires ActiveArea")
+  }
+  guard n % 4 == 0 else { raise Invalid("incomplete MaskedAreas rectangle") }
   let v = self.ints(50830, n)
   let areas : Array[Rect] = []
   for start = 0; start < n; start = start + 4 {

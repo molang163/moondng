@@ -149,7 +149,7 @@ pub struct OpcodeInfo {
 ///
 /// `sample_format` is TIFF SampleFormat (1 unsigned, 3 floating point).
 /// Only lossless JPEG supplies `first_sof3`. JPEG XL codestream precision
-/// (`jxl_bits`) can exceed `bits`. The optional encoder hints are `jxl_distance`,
+/// (`jxl_bits`) can differ from `bits`. The optional encoder hints are `jxl_distance`,
 /// `jxl_effort` and `jxl_decode_speed`. Missing distance leaves losslessness
 /// unknown.
 ///

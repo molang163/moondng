@@ -102,6 +102,43 @@ fn bitstream_of(view : BytesView) -> @bitstream.Bitstream {
 }
 
 ///|
+/// Offset of the first non-preview frame. The preview has its own canvas
+/// and group count. Its payload is skipped without allocating pixel grids.
+pub fn first_frame_offset(
+  bs : @bitstream.Bitstream,
+  header : @image.ImageHeader,
+  length : Int32,
+) -> Int32 raise @bitstream.JxlError {
+  bs.zero_pad_to_byte()
+  guard header.metadata.preview is Some(p) else {
+    return bs.num_read_bits() / 8
+  }
+  let size : @image.SizeHeader = {
+    div8: p.div8,
+    h_div8: p.h_div8,
+    height: p.height,
+    ratio: p.ratio,
+    w_div8: p.w_div8,
+    width: p.width,
+  }
+  let frame = FrameHeader::parse(bs, { ..header, size, })
+  guard frame.frame_type is RegularFrame &&
+    !frame.have_crop &&
+    !frame.flags.use_lf_frame() &&
+    frame.blending_info.mode is Replace &&
+    frame.ec_blending_info.all(info => info.mode is Replace) else {
+    raise ValidationFailed("invalid JPEG XL preview frame")
+  }
+  let toc = Toc::parse(bs, frame)
+  let mut offset = bs.num_read_bits() / 8
+  for group in toc.iter_bitstream_order() {
+    guard group.size >= 0 && group.size <= length - offset else { raise Eof }
+    offset += group.size
+  }
+  offset
+}
+
+///|
 /// `FrameContext`: the image header and an optional allocation tracker.
 /// (The thread pool of upstream is dropped; everything runs sequentially.)
 pub fn Frame::parse(

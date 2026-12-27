@@ -72,13 +72,46 @@ test "rational NoiseProfile uses scale-offset pairs and reports a nonstandard ty
 }
 
 ///|
-test "malformed sensor advice is reported separately from crop and mask errors" {
-  assert_true(
-    container_error(
+test "invalid MaskedAreas are discarded together without changing stored samples" {
+  let reference = decode(container_fixture())
+  for
+    data in [
       container_fixture(omit=[50829], extra={ 50830: (3, [0, 0, 1, 6]) }),
+      container_fixture(extra={ 50830: (3, [0, 0, 1, 1, 0, 0, 1, 2]) }),
+      container_fixture(extra={ 50830: (3, [0, 0, 2, 2]) }),
+      container_fixture(extra={ 50830: (4, [0, 0, 1, 7]) }),
+      container_fixture(extra={ 50830: (3, [0, 1, 2]) }),
+      container_fixture(extra={ 50830: (1, [0, 0, 1, 6]) }),
+    ] {
+    let image = decode(data)
+    assert_eq(image.to_le_bytes(), reference.to_le_bytes())
+    assert_eq(image.meta.black, reference.meta.black)
+    assert_true(image.meta.masked_areas.is_empty())
+    assert_eq(
+      image.meta.compatibility.issues
+      .filter(i => i.field == "MaskedAreas")
+      .length(),
+      1,
     )
-    is Invalid("MaskedAreas requires ActiveArea"),
+  }
+}
+
+///|
+test "the MaskedAreas count limit still applies without ActiveArea" {
+  let data = container_fixture(omit=[50829], extra={ 50830: (3, [0, 0, 1, 6]) })
+  let (_, raw, _) = raw_ifds(data)
+  let fields = data.to_array()
+  let at = raw.entries[50830]
+  store_tiff_uint(fields, at + 4, 4 * 1025, 4, true)
+  store_tiff_uint(fields, at + 8, data.length(), 4, true)
+  assert_true(
+    container_error(Bytes::from_array(fields) + Bytes::make(8 * 1025, 0))
+    is Unsupported("too many MaskedAreas rectangles"),
   )
+}
+
+///|
+test "malformed sensor advice is reported separately from crop errors" {
   for
     extra in [
       { 51041: (12, [0, 0, 0, 0]) },
@@ -120,10 +153,6 @@ test "malformed sensor advice is reported separately from crop and mask errors" 
   )
   for
     extra in [
-      { 50830: (3, [0, 0, 1, 1, 0, 0, 1, 2]) },
-      { 50830: (3, [0, 0, 2, 2]) },
-      { 50830: (4, [0, 0, 1, 7]) },
-      { 50830: (3, [0, 1, 2]) },
       { 51125: (5, [0, 1, 1, 2, 1, 1, 1, 2]) },
       { 51125: (5, [0, 1, 0, 1, 3, 2, 1, 1]) },
     ] {

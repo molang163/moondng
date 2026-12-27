@@ -134,8 +134,11 @@ fn check_jxl(
   guard header.size.width == width && header.size.height == height else {
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
-  guard !m.have_animation && !m.have_preview && m.num_extra == 0 else {
-    raise Unsupported("JPEG XL animation, preview or extra channel")
+  for ec in m.ec_info {
+    // In XYB the spot colors need compositing after conversion to linear RGB.
+    if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
+      raise Unsupported("unsupported JPEG XL extra channel")
+    }
   }
   guard (planes == 1 && m.grayscale()) ||
     (planes == 3 && m.colour_encoding.colour_space() == Rgb) else {
@@ -146,9 +149,11 @@ fn check_jxl(
       guard sample_format == 1 else {
         raise Invalid("JPEG XL sample type disagrees with SampleFormat")
       }
-      // Some cameras put right-aligned N-bit integers in a 16-bit codestream.
-      // Do not rescale: check the actual values before returning the image.
-      guard depth == bits || (depth == 16 && bits >= 9 && bits < 16) else {
+      // A 16-bit stream can hold right-aligned TIFF codes. In the reverse
+      // direction the SDK requests full-range uint16 samples from libjxl.
+      guard depth == bits ||
+        (depth == 16 && bits >= 9 && bits < 16) ||
+        (bits == 16 && depth >= 9 && depth < 16) else {
         raise Invalid("JPEG XL precision disagrees with BitsPerSample")
       }
       depth
@@ -179,9 +184,22 @@ fn check_jxl(
   // Only one frame is displayed. Check every helper's geometry and TOC,
   // and don't let the decoder follow a missing low-frequency reference.
   let mut lf_levels = 0
-  let mut reader = bs
   let mut remaining = stream.length()
+  if m.have_preview {
+    remaining -= @frame.first_frame_offset(bs, header, remaining) catch {
+      _ => raise Invalid("invalid JPEG XL preview frame")
+    }
+  }
   while true {
+    let reader = if remaining == stream.length() {
+      bs
+    } else {
+      @bitstream.Bitstream::new_range(
+        stream.data(),
+        stream.start_offset() + stream.length() - remaining,
+        remaining,
+      )
+    }
     let frame = try {
       reader.zero_pad_to_byte()
       @frame.FrameHeader::parse(reader, header)
@@ -190,6 +208,11 @@ fn check_jxl(
     }
     guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")
+    }
+    // A single still can carry timing metadata. Do not choose between
+    // multiple animation frames, even if one has zero duration.
+    guard !m.have_animation || frame.is_last else {
+      raise Unsupported("JPEG XL animation")
     }
     guard frame.is_keyframe() == frame.is_last &&
       (
@@ -222,11 +245,6 @@ fn check_jxl(
     if frame.is_last {
       break
     }
-    reader = @bitstream.Bitstream::new_range(
-      stream.data(),
-      stream.start_offset() + stream.length() - remaining,
-      remaining,
-    )
   }
   guard remaining == 0 else { raise Invalid("trailing JPEG XL frame data") }
   depth
@@ -261,6 +279,20 @@ fn jxl_clipped_code(v : Float, scale : Double) -> Int32 {
     0
   } else {
     scale.to_int()
+  }
+}
+
+///|
+// When widening, match libjxl's binary32 scaling and round ties to even.
+fn jxl_expand_u16(v : Float) -> Int32 {
+  guard v >= 0.0F && v < 1.0F else { return jxl_clipped_code(v, 65535.0) }
+  let scaled = v * 65535.0F
+  let lower = scaled.to_int()
+  let fraction = scaled - Float::from_int(lower)
+  if fraction > 0.5F || (fraction == 0.5F && (lower & 1) != 0) {
+    lower + 1
+  } else {
+    lower
   }
 }
 
@@ -371,7 +403,9 @@ fn decode_jxl_into(
   // Blending happens in the signalled color space. Its result has already
   // left XYB, even though we requested the unconverted planes above.
   let transforms = if render.color_transform_done() { None } else { source }
-  let stream = render.stream()
+  // Like DNG SDK stage 1, request just the gray or RGB color planes.
+  // Alpha still participates in frame blending. Keep premultiplied codes.
+  let stream = render.stream_no_alpha()
   let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
@@ -383,6 +417,7 @@ fn decode_jxl_into(
   }
   let pixels = width * height
   let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
+  let widen = output is Integer(_, 65536) && max_code < 65535
   let grids = stream.dense_grids()
   if grids is Some(ch) &&
     transforms is None &&
@@ -395,6 +430,14 @@ fn decode_jxl_into(
     for c in 0..<planes {
       guard ch[c] is I32(grid) else { abort("expected integer channel") }
       let src = grid.buf()
+      if widen {
+        let inv = 1.0F / Float::from_int(max_code)
+        for i in 0..<pixels {
+          let v = Float::from_int(src[i]) * inv
+          out[i * planes + c] = jxl_expand_u16(v).to_uint16()
+        }
+        continue
+      }
       for i in 0..<pixels {
         let code = src[i].clamp(min=0, max=max_code)
         guard code < limit else {
@@ -442,7 +485,8 @@ fn decode_jxl_into(
     if transforms is Some(transform) {
       // For linear RGB, round directly into the block instead of writing
       // and reading another three full planes of floating-point samples.
-      if transform.encoding.tf == Linear &&
+      if !widen &&
+        transform.encoding.tf == Linear &&
         planes == 3 &&
         output is Integer(out, limit) {
         let bias = transform.bias
@@ -504,7 +548,11 @@ fn decode_jxl_into(
         Integer(out, limit) => {
           let scale = max_code.to_double()
           for i in 0..<count {
-            let code = jxl_code(src[i], scale)
+            let code = if widen {
+              jxl_expand_u16(src[i])
+            } else {
+              jxl_code(src[i], scale)
+            }
             guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
             guard code < limit else {
               raise Invalid("JPEG XL sample exceeds BitsPerSample range")
