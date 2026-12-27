@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Linear samples after the first two opcode lists, prior to DefaultCrop.
-/// Values above 1 after white balance are intentional.
+/// Linear Bayer samples in row-major order after the first two opcode
+/// lists and before DefaultCrop. White balance can raise values above 1.
+///
+/// ```mbt check
+/// test {
+///   let mosaic = @moondng.decode(example_dng()).linearize()
+///   let sample = mosaic.values[1 * mosaic.width + 2]
+///   assert_eq(sample, 128.0 / 255.0)
+/// }
+/// ```
 pub struct Mosaic {
   width : Int32
   height : Int32
@@ -12,13 +20,26 @@ pub struct Mosaic {
 }
 
 ///|
-/// Run OpcodeList1, then apply any LinearizationTable.
-/// These operations leave stored samples untouched.
-/// Subtract the site-specific black level and normalize in double precision.
-/// DNG 1.7.1, chapter 5 uses one scale per *sample plane*. A Bayer image
-/// has one plane, so all four sites use WhiteLevel minus the maximum black.
+/// Linearize sample zero of a decoded Bayer mosaic with one gain per RGB
+/// channel. Run OpcodeList1, then apply any LinearizationTable without
+/// changing stored samples. Subtract each site's black level and normalize
+/// in double precision. DNG 1.7.1 chapter 5 uses one scale per sample plane,
+/// so all four Bayer sites share WhiteLevel minus the maximum black.
 /// Run OpcodeList2 after clipping and before white balance.
 /// Setting lens=false skips only optional opcodes.
+///
+/// Raises InvalidOption for missing pixels, a non-Bayer layout or anything
+/// other than three positive finite gains. A Bayer area smaller than
+/// 2×2 raises Unsupported. Bad corrections can raise Invalid or Unsupported.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let mosaic = raw.linearize(gains=[2.0, 1.0, 1.0])
+///   assert_true(mosaic.values[0] > 1.0)
+///   assert_eq(mosaic.values[1], 128.0 / 255.0)
+/// }
+/// ```
 pub fn RawImage::linearize(
   self : RawImage,
   lens~ : Bool = true,
@@ -34,6 +55,15 @@ pub fn RawImage::linearize(
 /// Dimensions and origin of sensor_plane after OpcodeList2. The origin
 /// includes all list 1 and 2 trims. For warps use source_position to
 /// resolve the original stored site of a displayed pixel.
+/// With lens=false, a required correction can raise Invalid or Unsupported.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let area = raw.sensor_bounds()
+///   assert_eq(raw.sensor_plane().length(), area.width * area.height)
+/// }
+/// ```
 pub fn RawImage::sensor_bounds(
   self : RawImage,
   lens~ : Bool = true,
@@ -52,9 +82,18 @@ fn OpcodePlan::sensor_bounds(plan : OpcodePlan, active : Rect) -> Rect {
 }
 
 ///|
-/// Translate a stored CFA site to coordinates in sensor_plane and linearize.
-/// A trimmed site or an early warp has no one-to-one mapping. In particular,
-/// the nearest stored code under a warp need not carry the output CFA color.
+/// Translate a stored CFA site to local coordinates for sensor_plane or
+/// linearize. Returns None for LinearRaw, sites outside the trimmed area
+/// or early warps, where the nearest stored site can have a different CFA
+/// color. With lens=false, a required correction can raise Invalid or Unsupported.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let (x, y) = raw.mosaic_site(1, 0).unwrap()
+///   assert_eq(raw.meta.color_at(x, y), Some(1))
+/// }
+/// ```
 pub fn RawImage::mosaic_site(
   self : RawImage,
   x : Int32,
@@ -78,8 +117,20 @@ pub fn RawImage::mosaic_site(
 }
 
 ///|
-/// A normalized single-channel raster after OpcodeList2, before white
-/// balance and interpolation. Applies to every CFA, including X-Trans.
+/// Return the selected zero-based CFA sample as a normalized row-major
+/// raster after OpcodeList2, before white balance and interpolation.
+/// Use sensor_bounds for its dimensions. This also works with X-Trans.
+/// Raises InvalidOption for missing pixels, LinearRaw or a bad sample index,
+/// Unsupported for a Bayer area smaller than 2×2, and Invalid or Unsupported
+/// for unusable corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let samples = raw.sensor_plane(sample=0)
+///   assert_eq(samples[0], 128.0 / 255.0)
+/// }
+/// ```
 pub fn RawImage::sensor_plane(
   self : RawImage,
   lens~ : Bool = true,
@@ -187,8 +238,18 @@ fn RawImage::mosaic(
 }
 
 ///|
-/// Reconstruct one pixel in the active area. Coordinates outside it return None.
-/// The neighbors of a crop-edge pixel may lie outside the default crop.
+/// Estimate camera RGB at a mosaic pixel from neighboring sites, including
+/// those outside the default crop. Returns None outside the mosaic.
+///
+/// ```mbt check
+/// test {
+///   let mosaic = @moondng.decode(example_dng()).linearize()
+///   let (r, g, b) = mosaic.bilinear(0, 0).unwrap()
+///   assert_eq(r, mosaic.values[0])
+///   assert_eq(g, (mosaic.values[1] + mosaic.values[mosaic.width]) / 2.0)
+///   assert_eq(b, mosaic.values[mosaic.width + 1])
+/// }
+/// ```
 pub fn Mosaic::bilinear(
   self : Mosaic,
   x : Int32,

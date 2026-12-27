@@ -5,6 +5,14 @@
 ///|
 /// Original RAW and .THM file data, macOS resource forks and four-byte
 /// type and creator codes. Missing forks are empty and unknown codes are zero.
+///
+/// ```mbt check
+/// test {
+///   let archive = @moondng.embedded_original(example_dng())
+///   assert_eq(archive.raw, b"RAW")
+///   assert_eq(archive.thm.length(), 0)
+/// }
+/// ```
 #derive(Debug)
 pub struct OriginalArchive {
   raw : Bytes
@@ -18,10 +26,19 @@ pub struct OriginalArchive {
 }
 
 ///|
-/// Unpack the big-endian OriginalRawFileData tag payload (50828, DNG 1.7.1
-/// pp. 42–43). The four forks together may expand to at most 512 MiB.
-/// Omitted trailing blocks take their defaults. Extensions after block 8
-/// are ignored. This function does not read TIFF or check a separate digest.
+/// Unpack a big-endian OriginalRawFileData packet (tag 50828) without
+/// checking a separate digest. Invalid blocks raise Invalid and expansion
+/// beyond 512 MiB across the four forks raises Unsupported.
+/// Omitted trailing blocks take their defaults. Extensions after the
+/// eighth block are ignored.
+///
+/// ```mbt check
+/// test {
+///   let packet = @moondng.tag_bytes(example_dng(), "ifd0", 50828)
+///   let archive = @moondng.unpack_original(packet[:])
+///   assert_eq(archive.raw, b"RAW")
+/// }
+/// ```
 pub fn unpack_original(data : BytesView) -> OriginalArchive raise DngError {
   let mut rest = data
   let mut budget = 536_870_912U
@@ -121,16 +138,36 @@ fn Ifd::recover_original(
 }
 
 ///|
-/// Extract the embedded original and companion data. Check any stored
-/// OriginalRawFileDigest against the complete compressed packet first.
-/// No filesystem paths are inferred from camera-provided metadata.
+/// Extract the original RAW and companion data after checking any
+/// OriginalRawFileDigest against the complete compressed packet.
+/// A missing, damaged or oversized archive or a digest mismatch raises
+/// DngError. No filesystem path is inferred from camera metadata.
+///
+/// ```mbt check
+/// test {
+///   let archive = @moondng.embedded_original(example_dng())
+///   assert_eq(archive.raw.length(), 3)
+/// }
+/// ```
 pub fn embedded_original(data : Bytes) -> OriginalArchive raise DngError {
   let (index, _) = TagIndex::open(data)
   index.root.recover_original(index.root.original_payload())
 }
 
 ///|
-/// Recover an embedded original from BigTIFF without loading sensor blocks.
+/// Recover the original from BigTIFF without reading the sensor blocks.
+/// The file size and ranges are in bytes. Read errors propagate and a
+/// missing, invalid or oversized archive or digest mismatch raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let archive = @moondng.embedded_original_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq(archive.raw, b"RAW")
+/// }
+/// ```
 pub async fn embedded_original_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,

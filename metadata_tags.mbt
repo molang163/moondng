@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// One directory's TIFF field. count is the element count, not byte size.
-/// Values returned by tag_bytes retain the file's original byte order.
+/// A TIFF field identified by directory and tag number. `count` gives the
+/// number of elements of `field_type`, and `tag_bytes` preserves file byte order.
+///
+/// ```mbt check
+/// test {
+///   let tags = @moondng.list_tags(example_dng())
+///   let version = tags.filter(t => t.directory == "ifd0" && t.tag == 50706)
+///   assert_eq(version[0].count, 4UL)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct TagInfo {
   directory : String
@@ -200,16 +208,35 @@ fn TagIndex::lookup(
 }
 
 ///|
-/// List TIFF fields by directory, including nested Exif, GPS, interoperability
-/// and private IFDs. A directory serving multiple purposes is listed once.
+/// List TIFF fields once per directory, including nested Exif, GPS,
+/// interoperability and private directories. Malformed directory links raise
+/// `Invalid`, and unsupported layouts or excessive nesting raise `Unsupported`.
+///
+/// ```mbt check
+/// test {
+///   let tags = @moondng.list_tags(example_dng())
+///   let widths = tags.filter(t => t.tag == 256) // ImageWidth
+///   assert_eq(widths.length(), 2) // Main image and preview
+/// }
+/// ```
 pub fn list_tags(data : Bytes) -> Array[TagInfo] raise DngError {
   let (index, _) = TagIndex::open(data)
   index.list()
 }
 
 ///|
-/// Extract a TIFF value, excluding the TIFF entry and any alignment padding.
-/// The raw alias also works when the main image is in ifd0.
+/// Read a TIFF value in file byte order without the entry or alignment padding.
+/// Use a directory from `list_tags` or `"raw"` for the main image, even in IFD0.
+///
+/// A missing tag or directory raises `InvalidOption`, malformed data raises
+/// `Invalid`, and unsupported layouts or field types raise `Unsupported`.
+///
+/// ```mbt check
+/// test {
+///   let version = @moondng.tag_bytes(example_dng(), "ifd0", 50706)
+///   assert_eq(version[0], b'\x01')
+/// }
+/// ```
 pub fn tag_bytes(
   data : Bytes,
   directory : String,

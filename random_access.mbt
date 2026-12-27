@@ -510,7 +510,19 @@ async fn BigSource::tag_index(self : BigSource) -> TagIndex {
 }
 
 ///|
-/// Read the BigTIFF tag inventory without fetching image blocks or archives.
+/// List the BigTIFF fields without fetching image blocks or archives.
+/// Supply the file size in bytes and an exact reader taking a byte offset
+/// and length. Read errors propagate and invalid input raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let tags = @moondng.list_tags_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_true(tags.any(t => t.directory == "ifd0" && t.tag == 50706))
+/// }
+/// ```
 pub async fn list_tags_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -544,7 +556,22 @@ async fn BigSource::tag_value(
 }
 
 ///|
-/// Random-access counterpart to tag_bytes for a BigTIFF file.
+/// Fetch one BigTIFF field in file byte order. The size, callback offset
+/// and requested length are in bytes. Raises DngError for a missing or
+/// invalid field and propagates reader errors.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let version = @moondng.tag_bytes_at(
+///     file.length().to_int64(),
+///     (pos, n) => file[pos.to_int():pos.to_int() + n].to_owned(),
+///     "ifd0",
+///     50706,
+///   )
+///   assert_eq(version, b"\x01\x07\x00\x00")
+/// }
+/// ```
 pub async fn tag_bytes_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -636,8 +663,19 @@ async fn BigSource::masks(
 }
 
 ///|
-/// Inspect a BigTIFF DNG via exact random reads at file-relative positions.
-/// At most 512 MiB of directory data and main-image blocks may be read.
+/// Read BigTIFF metadata with a file size and exact ranges in bytes.
+/// Read errors propagate. Invalid or unsupported input, including reads
+/// over the 512 MiB input budget, raises DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let meta = @moondng.inspect_dng_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq((meta.width, meta.height), (4, 4))
+/// }
+/// ```
 pub async fn inspect_dng_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,
@@ -647,8 +685,20 @@ pub async fn inspect_dng_at(
 }
 
 ///|
-/// Decode a BigTIFF DNG without reading previews or sparse gaps.
-/// The callback must return exactly the requested number of bytes.
+/// Decode the main BigTIFF image without reading previews or sparse
+/// gaps. Supply the file size in bytes and return exactly the requested
+/// bytes at each offset. Read errors propagate and short reads or
+/// unsupported data raise DngError.
+///
+/// ```mbt check
+/// async test {
+///   let file = example_dng()
+///   let raw = @moondng.decode_at(file.length().to_int64(), (pos, n) => {
+///     file[pos.to_int():pos.to_int() + n].to_owned()
+///   })
+///   assert_eq(raw.value_at(3, 0), Some(128.0))
+/// }
+/// ```
 pub async fn decode_at(
   size : Int64,
   read_at : async (Int64, Int32) -> Bytes,

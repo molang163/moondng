@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Color settings for editing a scene. Temperature and tint are zero when
-/// no camera white is available. This object does not retain RAW samples.
+/// Reusable color settings for scene rows, independent of the RAW samples.
+/// Temperature in kelvins and tint are zero when no camera white is available.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let color = raw.scene_color(temperature=5000.0, tint=10.0)
+///   assert_eq((color.temperature, color.tint), (5000.0, 10.0))
+/// }
+/// ```
 pub struct SceneColor {
   temperature : Double
   tint : Double
@@ -51,6 +59,17 @@ fn RawImage::scene_output(
 /// Use the same lens setting as scene to align spatial profiles and masks.
 /// A camera with more or fewer than three planes has already been projected
 /// to RGB, so its original planes cannot be rebalanced here.
+/// Raises InvalidOption for invalid white settings, profile indices or
+/// changes requiring three camera planes, Invalid for malformed metadata,
+/// and Unsupported for missing calibration or unsupported corrections.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let daylight = raw.scene_color(profile=0, temperature=5500.0)
+///   assert_eq(daylight.temperature, 5500.0)
+/// }
+/// ```
 pub fn RawImage::scene_color(
   self : RawImage,
   temperature? : Double,
@@ -119,6 +138,13 @@ pub fn RawImage::scene_color(
 
 ///|
 /// True when the display pass is just the built-in Natural tone curve.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   assert_true(raw.scene_color(look=false).plain())
+/// }
+/// ```
 pub fn SceneColor::plain(self : SceneColor) -> Bool {
   self.out.look is None && self.out.tone == Natural
 }
@@ -130,6 +156,17 @@ pub fn SceneColor::plain(self : SceneColor) -> Bool {
 /// The row must have room for at least count triples. If highlights
 /// were recovered, pass the corresponding SceneTile::recovery_row.
 /// Without that information only values still above white are visible.
+/// The call aborts for a negative count, a short row or a nonempty
+/// recovery view with fewer than count entries.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let row = raw.scene(height=1)
+///   raw.scene_color().to_linear(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row.data[0] > 0.0F)
+/// }
+/// ```
 pub fn SceneColor::to_linear(
   self : SceneColor,
   row : FixedArray[Float],
@@ -159,6 +196,18 @@ pub fn SceneColor::to_linear(
 /// Apply the display look and tone curve after linear edits, in place.
 /// The position and count have the same meaning as for to_linear. The
 /// result still needs the sRGB transfer function before byte encoding.
+/// The call aborts for a negative count or fewer than count RGB triples.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let color = raw.scene_color()
+///   let row = raw.scene(height=1)
+///   color.to_linear(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   color.to_display(row.data, row.width, 0.5, 0.5, 1.0, 0.0)
+///   assert_true(row.data[0] > 0.0F && row.data[0] <= 1.0F)
+/// }
+/// ```
 pub fn SceneColor::to_display(
   self : SceneColor,
   row : FixedArray[Float],

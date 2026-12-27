@@ -2,7 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Noise variance at normalized signal x is scale * x + offset.
+/// A linear model of noise variance at normalized signal `x`.
+/// Compute the variance as `scale * x + offset`.
+///
+/// ```mbt check
+/// test {
+///   let models = @moondng.inspect_dng(example_dng()).hints.noise_profile
+///   let variance = models.map(m => m.scale * 0.5 + m.offset)
+///   assert_true(variance.all(v => v >= 0.0))
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct NoiseModel {
   scale : Double
@@ -10,8 +19,16 @@ pub struct NoiseModel {
 }
 
 ///|
-/// Advisory values, with DNG defaults. A single noise model covers every
-/// color plane. Otherwise the models follow CFAPlaneColor order.
+/// Advisory noise and processing values with DNG defaults. A single noise
+/// model covers every plane, multiple models follow CFAPlaneColor order,
+/// and an empty array means no usable profile.
+///
+/// ```mbt check
+/// test {
+///   let hints = @moondng.inspect_dng(example_dng()).hints
+///   assert_eq(hints.linear_response_limit, 1.0)
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct SensorHints {
   baseline_noise : Double

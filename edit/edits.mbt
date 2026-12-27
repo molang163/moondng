@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Everything a user can change about a photograph. Amounts are in the units
-/// shown next to the sliders, usually -100..100 with 0 for no change.
-/// Edits describe the picture and never contain pixels, so the same record
-/// drives the preview, the export and a saved preset.
+/// Settings shared by previews, exports and saved presets without storing any
+/// pixels. Most slider values range from -100 to 100, with zero for no change.
+///
+/// ```mbt check
+/// test {
+///   let brighter : @edit.Edits = { ..@edit.Edits::new(), exposure: 1.0, }
+///   assert_eq(@edit.Edits::parse(brighter.to_json()).exposure, 1.0)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Edits {
   /// Kelvin. None keeps the white balance of the camera.
@@ -49,6 +54,16 @@ pub(all) struct Edits {
 }
 
 ///|
+/// A curve point pairs an input value with its output. For a mask, `x` and `y`
+/// are fractions of the uncropped photograph's width and height.
+///
+/// ```mbt check
+/// test {
+///   let black : @edit.Point = { x: 0.0, y: 0.1, }
+///   let curve = @edit.Spline::new([black, { x: 1.0, y: 1.0, }])
+///   assert_eq(curve.at(0.0), 0.1)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Point {
   x : Double
@@ -56,7 +71,17 @@ pub(all) struct Point {
 }
 
 ///|
-/// One color of the mixer, each amount -100..100.
+/// Hue, saturation and luminance adjustments for one of the eight color mixer
+/// bands. Each slider ranges from -100 to 100.
+///
+/// ```mbt check
+/// test {
+///   let blue : @edit.Band = { hue: 0.0, saturation: 20.0, luminance: -5.0, }
+///   let edits = @edit.Edits::new()
+///   edits.mixer[5] = blue
+///   assert_eq(edits.mixer[5].saturation, 20.0)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Band {
   hue : Double
@@ -65,8 +90,16 @@ pub(all) struct Band {
 }
 
 ///|
-/// A color cast for one tonal range: hue in degrees, strength 0..100,
-/// luminance -100..100.
+/// A color cast for shadows, midtones or highlights. Hue is in degrees,
+/// strength runs from 0 to 100 and luminance from -100 to 100.
+///
+/// ```mbt check
+/// test {
+///   let cool : @edit.Tint = { hue: 210.0, strength: 15.0, luminance: 0.0, }
+///   let edits = { ..@edit.Edits::new(), shadow_tint: cool, }
+///   assert_eq(@edit.Edits::parse(edits.to_json()).shadow_tint, cool)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Tint {
   hue : Double
@@ -75,7 +108,16 @@ pub(all) struct Tint {
 }
 
 ///|
-/// An adjustment limited to a part of the photograph.
+/// An adjustment limited to a mask, or to its complement when `invert` is
+/// true. Exposure is in stops and the other amounts range from -100 to 100.
+///
+/// ```mbt check
+/// test {
+///   let sky = @edit.Local::new(Stored("sky"))
+///   let edits = { ..@edit.Edits::new(), locals: [{ ..sky, exposure: -1.0, }], }
+///   assert_eq(edits.locals[0].exposure, -1.0)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Local {
   shape : Shape
@@ -93,7 +135,16 @@ pub(all) struct Local {
 }
 
 ///|
-/// Positions are fractions of the uncropped photograph.
+/// The area affected by a local edit, defined by a gradient, brush strokes or
+/// a named mask. Positions are fractions of the uncropped photograph.
+///
+/// ```mbt check
+/// test {
+///   let top : @edit.Shape = Linear({ x: 0.5, y: 0.0, }, { x: 0.5, y: 0.5, })
+///   let mask = @edit.Local::new(top)
+///   assert_eq(mask.shape, top)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) enum Shape {
   /// Full effect up to the first point, none beyond the second.
@@ -108,8 +159,22 @@ pub(all) enum Shape {
 }
 
 ///|
-/// Radius is a fraction of the longer side. Softness 0..1 is the feathered
-/// part of the radius.
+/// A path that adds to or erases a brush mask. Radius is a fraction of the
+/// longer side and softness is the fraction of that radius to feather, from 0
+/// to 1.
+///
+/// ```mbt check
+/// test {
+///   let dot : @edit.Stroke = {
+///     points: [{ x: 0.5, y: 0.5, }],
+///     radius: 0.05,
+///     softness: 0.5,
+///     erase: false,
+///   }
+///   let brush = @edit.Local::new(Brush([dot]))
+///   assert_true(brush.enabled)
+/// }
+/// ```
 #derive(Eq, Debug)
 pub(all) struct Stroke {
   points : Array[Point]
@@ -124,7 +189,16 @@ fn Tint::none() -> Tint {
 }
 
 ///|
-/// The untouched photograph.
+/// Start with the camera's white balance, the whole photograph and all
+/// adjustments neutral.
+///
+/// ```mbt check
+/// test {
+///   let edits = @edit.Edits::new()
+///   assert_true(edits.temperature is None)
+///   assert_eq(edits.geometry, @edit.Geometry::whole())
+/// }
+/// ```
 pub fn Edits::new() -> Edits {
   {
     temperature: None,
@@ -161,7 +235,16 @@ pub fn Edits::new() -> Edits {
 }
 
 ///|
-/// A local adjustment without any effect yet.
+/// Create an enabled adjustment for a mask with all amounts at zero. Set an
+/// amount such as `exposure` to make it visible.
+///
+/// ```mbt check
+/// test {
+///   let sky = @edit.Local::new(Stored("sky"))
+///   assert_true(sky.enabled)
+///   assert_eq(sky.exposure, 0.0)
+/// }
+/// ```
 pub fn Local::new(shape : Shape) -> Local {
   {
     shape,
@@ -409,7 +492,16 @@ fn Geometry::parse(json : Json) -> Geometry {
 }
 
 ///|
-/// The record accepted as `geometry` by `Edits::parse`.
+/// Serialize orientation and crop as the `geometry` field accepted by
+/// `Edits::parse`.
+///
+/// ```mbt check
+/// test {
+///   let crop = @edit.Geometry::whole().rotate(1)
+///   let edits = @edit.Edits::parse({ "geometry": crop.to_json() })
+///   assert_eq(edits.geometry, crop)
+/// }
+/// ```
 pub fn Geometry::to_json(self : Geometry) -> Json {
   {
     "mirror": Json::boolean(self.mirror),
@@ -423,9 +515,16 @@ pub fn Geometry::to_json(self : Geometry) -> Json {
 }
 
 ///|
-/// Read edits from JSON. Unknown keys are ignored, missing keys mean no
-/// change and numbers outside their range are clamped, so presets from
-/// another version still load.
+/// Load a preset from a JSON value. Unknown keys are ignored, missing settings
+/// take their defaults and out-of-range numbers are clamped.
+///
+/// ```mbt check
+/// test {
+///   let edits = @edit.Edits::parse({ "exposure": 9, "contrast": 25 })
+///   assert_eq(edits.exposure, 5.0)
+///   assert_eq(edits.contrast, 25.0)
+/// }
+/// ```
 pub fn Edits::parse(json : Json) -> Edits {
   fn amount(key : String) -> Double {
     number(json, key, -100.0, 100.0)
@@ -477,7 +576,15 @@ pub fn Edits::parse(json : Json) -> Edits {
 }
 
 ///|
-/// The record accepted by `Edits::parse`.
+/// Serialize all settings, including the crop and local adjustments, as a JSON
+/// value for `Edits::parse`.
+///
+/// ```mbt check
+/// test {
+///   let preset = { ..@edit.Edits::new(), monochrome: true, }
+///   assert_eq(@edit.Edits::parse(preset.to_json()), preset)
+/// }
+/// ```
 pub fn Edits::to_json(self : Edits) -> Json {
   fn curve(points : Array[Point]) -> Json {
     Json::array(points.map(p => p.to_json()))

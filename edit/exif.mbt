@@ -1,8 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// What an exported file says about the photograph. Empty texts and zero
-/// numbers are left out.
+/// Camera, exposure and credit information for an exported photograph. Empty
+/// strings and zero numeric values are omitted from the Exif block.
+///
+/// ```mbt check
+/// test {
+///   let shot : @edit.Caption = {
+///     make: "",
+///     model: "",
+///     lens_make: "",
+///     lens_model: "",
+///     date: "",
+///     offset: "",
+///     artist: "A. Lee",
+///     copyright: "",
+///     exposure_time: 1.0 / 250.0,
+///     f_number: 4.0,
+///     iso: 100,
+///     focal_length: 35.0,
+///     focal_length_35mm: 50,
+///   }
+///   assert_true(shot.exif(800, 600).has_prefix(b"II"))
+/// }
+/// ```
 pub(all) struct Caption {
   make : String
   model : String
@@ -124,8 +145,31 @@ fn directory(fields : Array[(Int32, ExifValue)], offset : Int32) -> Array[Byte] 
 }
 
 ///|
-/// The Exif block of a finished sRGB picture of the given size, for
-/// `JpegWriter::header`. It holds no location.
+/// Build the TIFF block for `JpegWriter::header` using the finished sRGB
+/// picture's width and height in pixels. The block contains no location data.
+///
+/// ```mbt check
+/// test {
+///   let shot : @edit.Caption = {
+///     make: "",
+///     model: "",
+///     lens_make: "",
+///     lens_model: "",
+///     date: "",
+///     offset: "",
+///     artist: "A. Lee",
+///     copyright: "",
+///     exposure_time: 1.0 / 250.0,
+///     f_number: 4.0,
+///     iso: 100,
+///     focal_length: 35.0,
+///     focal_length_35mm: 50,
+///   }
+///   let writer = @edit.JpegWriter::new(800, 600)
+///   let header = writer.header(exif=shot.exif(writer.width, writer.height))
+///   assert_eq(header[3], b'\xe1')
+/// }
+/// ```
 pub fn Caption::exif(self : Caption, width : Int32, height : Int32) -> Bytes {
   let main : Array[(Int32, ExifValue)] = []
   let shot : Array[(Int32, ExifValue)] = []

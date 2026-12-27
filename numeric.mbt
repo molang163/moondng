@@ -3,9 +3,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Main-image values in uncropped raster order. Only one buffer is allocated.
-/// Floating samples are widened exactly to binary32, including signed zero
-/// and subnormal values. JPEG XL may reconstruct intermediate values.
+/// One interleaved raster of uint16, uint32 or binary32 codes.
+/// Floating-point inputs are widened exactly to binary32, including
+/// signed zero and subnormals. JPEG XL can reconstruct intermediate values.
+///
+/// ```mbt check
+/// test {
+///   let values = @moondng.SampleData::F32([0.5F, 1.25F])
+///   assert_eq(values[1], 1.25)
+/// }
+/// ```
 pub(all) enum SampleData {
   U16(Samples)
   U32(FixedArray[UInt32])
@@ -25,6 +32,13 @@ fn SampleData::make(meta : Metadata, n : Int32) -> SampleData {
 
 ///|
 /// Number of samples, including all channels and masked margins.
+///
+/// ```mbt check
+/// test {
+///   let data = @moondng.SampleData::U32([100U, 200U, 300U])
+///   assert_eq(data.length(), 3)
+/// }
+/// ```
 pub fn SampleData::length(self : SampleData) -> Int32 {
   match self {
     U16(a) => a.length()
@@ -34,8 +48,15 @@ pub fn SampleData::length(self : SampleData) -> Int32 {
 }
 
 ///|
-/// Read a sample without rounding or rescaling. Double represents all
-/// unsigned 32-bit integers and all finite binary32 values exactly.
+/// Read the zero-based sample at `i` as a Double without rounding or
+/// rescaling any finite code. The index must be less than `length()`.
+///
+/// ```mbt check
+/// test {
+///   let data = @moondng.SampleData::U32([4294967295U])
+///   assert_eq(data[0], 4294967295.0)
+/// }
+/// ```
 #alias("_[_]")
 pub fn SampleData::at(self : SampleData, i : Int32) -> Double {
   match self {
