@@ -110,7 +110,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 204 份，dnglab 生成 176 份，另有 28 份转换失败。生成的文件中有 9 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 9 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、151 款机型、165 份 DNG**。三方读取的 **1,833,139,686 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，106 份逐值相同，50 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 6 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、151 款机型、165 份 DNG**。三方读取的 **1,833,139,686 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，106 份逐值相同，50 份有数值差异，7 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
 这批主图包括 RGGB 98 份、GBRG 18 份、BGGR 16 份、GRBG 16 份、RGB 12 份、CYGM 2 份、X-Trans 1 份、Mono 1 份、RGBC 1 份。
 
@@ -169,7 +169,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Fujifilm | `FinePix S5000` | #2726 RAF | 1 | RGB 16b | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `FinePix S5200` | #1970 RAF | 1 | RGB 16b | 0 / 31,713,024 | 通道不同 | 0.0012 / 0.0027 |
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
-| Fujifilm | `X-S10` | #4190† RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
+| Fujifilm | `X-S10` | #4190 RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Hasselblad | `H4D-H3D` | #2851† 3FR 16b | 1 | RGGB 16b | 0 / 39,621,472 | 相同 | 0.0024 / 0.0095 |
 | Hasselblad | `H5D-40` | #1640 FFF 16b | 1 | RGGB 16b | 0 / 41,392,260 | 相同 | 0.0030 / 0.0108 |
 | Hasselblad | `Lunar` | #4051† ARW 12b | 1 | RGGB 16b | 0 / 24,337,152 | 17,640,577 / 2 | 0.0091 / 0.0241 |
@@ -264,10 +264,10 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
 | Phase One | `P65+` | #2767 IIQ | 1 | RGGB 16b | 0 / 15,522,304 | 15,521,809 / 65532 | 0.0065 / 0.0178 |
 | Samsung | `GX-1L` | #8115 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0046 / 0.0082 |
-| Samsung | `NX500` | #3668† SRW 12b | 1 | GRBG 16b | 0 / 28,166,656 | 相同 | 0.0040 / 0.0072 |
+| Samsung | `NX500` | #3668 SRW 12b | 1 | GRBG 16b | 0 / 28,166,656 | 相同 | 0.0040 / 0.0072 |
 | Sinar | `eVolution 75` | #6942† STI 16b | 1 | GRBG 16b | 0 / 33,286,656 | 相同 | 0.0113 / 0.0289 |
 | Sony | `DSC-F828` | #1351 SRF | 1 | RGBC 16b | 0 / 8,265,600 | 相同 | 0.0452 / 0.6635 |
-| Sony | `DSC-R1` | #3221† SR2 14b | 1 | GRBG 16b | 0 / 10,390,272 | 相同 | 0.0056 / 0.0311 |
+| Sony | `DSC-R1` | #3221 SR2 14b | 1 | GRBG 16b | 0 / 10,390,272 | 相同 | 0.0056 / 0.0311 |
 | Sony | `DSLR-A100` | #2346 ARW | 1 | RGGB 16b | 0 / 10,119,040 | 尺寸不同 | 0.0068 / 0.0350 |
 | Sony | `DSLR-A200` | #2271 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0165 / 0.0365 |
 | Sony | `ILCE-7M5` | #8849 ARW 14b | 1 | RGGB 16b | 0 / 14,328,320 | LibRaw 无法解包 | 0.0044 / 0.0129 |
@@ -517,5 +517,7 @@ python3 tools/compare_cameras.py rewritten --libraw-compare /path/to/libraw_comp
 | Nexus 6 | `33TJ_20150607_135208_428` | 000<br>009<br>merged | 0 / 13,128,960<br>0 / 13,128,960<br>0 / 13,128,960 | 0.5242 / 0.6438<br>0.5219 / 0.6404<br>0.0247 / 0.0293 | 0, 0 | 13,128,960<br>13,053,426<br>3.0000 / 9.6250 |
 
 Nexus 6 的 `33TJ_20150607_135208_428` 两帧成片误差最大。两边去马赛克后的 16 位值最多相差 1 级。随后 SDK 会对两个光源各自的 ColorMatrix 做归一化并保留四位小数，moondng 直接插值文件中的矩阵。对照实验只在临时副本中按 SDK 处理两张矩阵，D50 白点映射后的最大分量分别从 0.9620、1.0684 调到约 1。两张 Adobe 成片各 37,992,192 个值均未变化，moondng 对 Adobe 的 p95 从 0.6438、0.6404 降到 0.0376、0.0374。
+
+另三组输入帧也有相同现象。仅处理颜色矩阵，六张 Adobe 成片均逐值不变。按表中帧序，Nexus 6 的 `33TJ_20150612` 两帧 p95 降为 0.0221、0.0180，Nexus 5X 的 `4742` 两帧降为 0.0374、0.0541，Nexus 6P 的 `0030_20151121` 两帧降为 0.0225、0.0177。后两组没有裁去传感器边缘，去马赛克阶段超过 1 个 16 位码值的差异都在最外一圈像素内。
 
 样片由 Samuel W. Hasinoff、Dillon Sharlet、Ryan Geiss、Andrew Adams、Jonathan T. Barron、Florian Kainz、Jiawen Chen 和 Marc Levoy 提供，见[论文与数据集](https://www.hdrplusdata.org/)，许可为 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。这里仅列测量结果。
