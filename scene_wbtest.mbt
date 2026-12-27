@@ -619,6 +619,16 @@ test "reusable Bayer bands agree with a full plane across seams, gain grid and s
       meta: { ..m, black_delta_v: Array::make(height, 0.0), },
     }
     for lens in [true, false] {
+      for orientation in 1..<=8 {
+        let fast = { ..raw, meta: { ..raw.meta, orientation, }, }
+        let slow = { ..reference, meta: { ..reference.meta, orientation, }, }
+        for step in [2, 3, 5, 7, 64, 65] {
+          assert_eq(
+            fast.scene(x=1, y=2, step~, lens~).data,
+            slow.scene(x=1, y=2, step~, lens~).data,
+          )
+        }
+      }
       let chosen = raw.lens.select(lens)
       let gains = [0.75, 1.0, 1.8]
       guard raw.bilinear_band(chosen, gains, None, None) is Some(rows) else {
