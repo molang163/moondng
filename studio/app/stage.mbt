@@ -916,8 +916,12 @@ fn Stage::open(
           if session == self.session &&
             !self.ready &&
             frame.edits.geometry == @edit.Geometry::whole() {
-            self.base.paint_turned(picture, turn, 1600)
-            self.base_area = Some(extent())
+            // A camera JPEG can be as large as the RAW. Only paint the
+            // pixels visible at the current zoom while the RAW loads.
+            let area = extent()
+            let height = (area.height * self.zoom).ceil().to_int()
+            self.base.paint_turned(picture, turn, height.clamp(min=1, max=1600))
+            self.base_area = Some(area)
             self.place()
           }
         })
