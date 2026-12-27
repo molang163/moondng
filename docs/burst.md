@@ -101,7 +101,7 @@ let file = plan.dng(original_files[plan.reference], pixels)
 
 ### 耗时与内存
 
-用 4032×3024 的向日葵 8 张，自动选中第 7 张。Linux、Ryzen 7 6800H、MoonBit rc3，命令行各预热一次再交替跑五轮，启动、读入、对齐、合成、写 RAW 合计中位数为原生 2.379 秒、Wasm 6.371 秒。原生、Wasm、JS、Wasm-GC 选帧和 RAW 逐字节一致。
+用 4032×3024 的向日葵 8 张，自动选中第 7 张。Linux、Ryzen 7 6800H、MoonBit rc3，命令行各预热一次再交替跑五轮，启动、读入、对齐、合成、写 RAW 合计中位数为原生 1.993 秒、Wasm 5.175 秒。原生、Wasm、JS、Wasm-GC 选帧和 RAW 逐字节一致。
 
 Chrome 159 断网禁用 GPU，合成并生成 DNG 和 PNG 时，Linux 渲染进程峰值 RSS 在桌面双 Worker 为 964 MiB，在 360×780 触屏模拟单 Worker 为 786 MiB。两种模式下载的文件都与原生一致。另将两组包围曝光的浮点 DNG 拖到离线暗房，调亮 0.8 EV 后均能导出 4144×3056 的 PNG。这里测的是桌面 Chrome 的渲染进程，未在实体手机上测量。
 
