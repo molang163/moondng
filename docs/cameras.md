@@ -108,7 +108,9 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、47 款机型、47 份 DNG**。三方读取的 **513,946,288 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，27 份逐值相同，18 份有数值差异，1 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）和前次调查的 `42b9030`（下列三组中标 † 的 45 份沿用前次结果）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、55 款机型、57 份 DNG**。三方读取的 **616,409,184 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，36 份逐值相同，18 份有数值差异，2 份尺寸或通道数不同，1 份原片无法用本机 LibRaw 解包。
+
+按转换后 DNG 的品牌和机型计数，同品牌的地区别名按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
 “原片编号”列的位深取自样片库的拍摄模式，能核实 NEF 主图位深的用文件内的值，未注明的留空。“排列”列显示 DNG 主图的滤阵或通道和存储位深。转换可能改变位深，例如 8 位 KDC 转成白电平 255 的 16 位 DNG。
 
@@ -117,15 +119,22 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Brand / 品牌 | Model / 机型 | 原片编号 | 份数 | 排列 | DNG | 原片 | RGB |
 | --- | --- | --- | ---: | --- | ---: | ---: | ---: |
 | ARRI | `ALEXA Mini` | #3497† ARI | 1 | BGGR 16b | 0 / 7,539,648 | LibRaw 无法解包 | 0.0030 / 0.0046 |
+| Canon | `EOS 10D` | #2027 CRW | 1 | RGGB 16b | 0 / 6,518,336 | 相同 | 0.0034 / 0.0090 |
+| Canon | `EOS 20D` | #1018 CR2 | 1 | RGGB 16b | 0 / 8,486,560 | 相同 | 0.0162 / 0.0204 |
 | Canon | `EOS 40D` | #2102† CR2 | 1 | RGB 16b | 0 / 7,558,272 | 7,558,272 / 25100 | 0.0078 / 0.0106 |
 | Canon | `EOS D30` | #1307 CRW | 1 | RGGB 16b | 0 / 3,238,144 | 相同 | 0.0078 / 0.0241 |
-| Canon | `EOS Digital Rebel XT` | #1230† CR2 | 1 | RGGB 16b | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
+| Canon | `EOS Digital Rebel XT`<br>`EOS Kiss Digital N` | #1230† CR2<br>#1185 CR2 | 2 | RGGB 16b<br>RGGB 16b | 0 / 8,185,248<br>0 / 8,185,248 | 相同<br>相同 | 0.0127 / 0.0235<br>0.0037 / 0.0067 |
+| Canon | `EOS R5` | #4696 CR3 | 1 | RGGB 16b | 0 / 18,420,480 | 相同 | 0.0091 / 0.0349 |
+| Canon | `EOS R5 Mark II` | #7884 CR3 | 1 | RGGB 16b | 0 / 19,213,824 | 相同 | 0.0095 / 0.0208 |
 | Canon | `EOS R6` | #4659 CR3 | 1 | RGGB 16b | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
+| Canon | `EOS R6 Mark III` | #8964 CR3 | 1 | RGGB 16b | 0 / 13,508,928 | 相同 | 0.0097 / 0.0193 |
+| Canon | `EOS RP` | #4671 CR3 | 1 | RGGB 16b | 0 / 10,708,992 | 相同 | 0.0073 / 0.0346 |
 | Canon | `EOS-1D` | #1958† TIF | 1 | GRBG 16b | 0 / 4,148,352 | 相同 | 0.0029 / 0.0079 |
 | Canon | `PowerShot A620` | #4729 CRW | 1 | RGGB 16b | 0 / 7,375,680 | 相同 | 0.0203 / 0.0263 |
 | Canon | `PowerShot A640` | #1981 CRW 10b | 1 | RGGB 16b | 0 / 10,356,192 | 相同 | 0.0110 / 0.0170 |
 | Canon | `PowerShot G1` | #2073† CRW | 1 | CYGM 16b | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
 | Canon | `PowerShot G5` | #1746 CRW | 1 | RGGB 16b | 0 / 5,258,496 | 相同 | 0.0187 / 0.0231 |
+| Canon | `PowerShot S3 IS`<br>`PowerShot S3 IS` | #1271 CRW<br>#1765 CRW | 2 | RGGB 16b<br>RGGB 16b | 0 / 6,168,768<br>0 / 6,168,768 | 相同<br>相同 | 0.0045 / 0.0103<br>0.0045 / 0.0063 |
 | Epson | `R-D1` | #2680† ERF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0064 / 0.0125 |
 | Fujifilm | `FinePix S5000` | #2726† RAF | 1 | RGB 16b | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `X-S10` | #4190† RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
@@ -150,6 +159,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `D70s` | #1117† NEF 12b | 1 | BGGR 16b | 0 / 6,122,560 | 4,995,730 / 7 抖动 | 0.0064 / 0.0149 |
 | Nikon | `Z 5 II` | #7745 NEF 14b | 1 | RGGB 16b | 0 / 24,498,560 | 18,375,539 / 1 抖动 | 0.0176 / 0.0428 |
 | Nikon | `Z 6 3` | #7818 NEF 14b | 1 | RGGB 16b | 0 / 10,688,000 | 8,010,977 / 1 抖动 | 0.0044 / 0.0101 |
+| Olympus | `C5060WZ` | #1799 ORF 12b | 1 | RGGB 16b | 0 / 5,082,992 | 尺寸不同 | 0.0026 / 0.0069 |
 | Olympus | `E-10` | #5424† ORF 16b | 1 | RGGB 16b | 0 / 3,799,104 | 3,799,104 / 2481 | 0.0041 / 0.0092 |
 | Olympus | `E-M5 Mark II` | #2857† ORI 16b | 1 | RGGB 16b | 0 / 16,110,080 | 相同 | 0.0051 / 0.0158 |
 | OM Digital Solutions | `TG-7` | #6946† ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
@@ -204,10 +214,12 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 ### 逐份说明
 
 - **#941、#4811**。Canon PowerShot S2 IS 的 CR2 和 PowerShot A610 的 CRW 实际是 CHDK 写出的 DNG 1.1 和 1.3。两份原片各有 5,258,496 个 10 位采样，重写后都逐个相同。
+- **#1271、#1765**。两份 CHDK 原始数据都是 7,710,960 字节。样片库分别写作 PowerShot A540 和 S3 IS，[dnglab 按文件大小匹配无文件头的原始数据](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/mod.rs#L1061-L1069)，两份都写成 S3 IS。每份的 6,168,768 个值都和原片一致，只计 S3 IS 一款，不能据此确认 A540 的相机配置。
 - **#1307、#1746、#1981**。Canon EOS D30、PowerShot G5 和 PowerShot A640 也缺少拍摄白平衡。采用 D55 回退后，三份都能按默认白平衡显影。#1981 是 CHDK 的 10 位原始数据，转成 16 位 DNG 后白电平为 1023，10,356,192 个采样和原片相同。
 - **#1347**。Kodak DCS760C 的 DCR 由 [LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/kodak_decoders.cpp#L420-L440)。[dnglab 的 DCR 解码](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/dcr.rs#L181-L198)以 0 初始化[抖动函数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/bits.rs#L209-L249)，状态一直为 0，取每个表项的下界。本片 6,128,640 个值全部比直接查表低 1。
 - **#1351**。Sony DSC-F828 的四色滤阵由红、青、绿、蓝组成。与 #2338 相同，转换后缺少拍摄白平衡。修复版输出 3264 × 2448，原片、DNG 和两套参照的 8,265,600 个值都相同。
 - **#1785**。Nikon D1X 的旧式 MakerNote 存有 567 点线性化曲线。用种子 3473259 按 #5227 的方法重放抖动，5,333,072 个值全部吻合。
+- **#1799**。Olympus C5060WZ 的 ORF 转成 2608 × 1949 的 DNG。[dnglab 按图像高度解包](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/orf.rs#L228-L246)，[LibRaw 对 Olympus 高度向上取偶数](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/identify.cpp#L2239-L2262)，直读原片得到 2608 × 1950。两者重叠的 5,082,992 个值全部相同。
 - **#2014、#2023**。Leaf Credo 40 的 IIQ Sv2 和 Phase One IQ140 的 IIQ Sv2 Sensor+ 都与 #8010 一样，在不同阶段做传感器校正。两份 DNG 的黑电平均为 0。与解包原片相比，最常见的差分别是 −1022（2,832,442 处）和 −1026（64,176 处）。
 - **#2073**。Canon PowerShot G1 的 2 × 2 滤色阵列有绿、品红、黄、青四种颜色，白电平为 1023。CRW 与 DNG 的 3,344,640 个采样值逐个相同。
 - **#2102**。Canon EOS 40D 的 sRAW2 存的是降采样的 YCbCr，两个解码器都先还原成 RGB。[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/cr2.rs#L786-L860) 与 [LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L723-L753) 的白平衡系数处理和定标不同，乘积分别右移 8 位和 10 位。实测第一个像素分别为 (3080, 3866, 1631) 和 (878, 1103, 465)，转换后的三方读数一致。
