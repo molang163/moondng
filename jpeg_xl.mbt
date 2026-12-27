@@ -134,13 +134,8 @@ fn check_jxl(
   guard header.size.width == width && header.size.height == height else {
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
-  guard !m.have_animation &&
-    !m.have_preview &&
-    m.num_extra == 0 &&
-    m.orientation == 1 else {
-    raise Unsupported(
-      "JPEG XL animation, preview, extra channel or orientation",
-    )
+  guard !m.have_animation && !m.have_preview && m.num_extra == 0 else {
+    raise Unsupported("JPEG XL animation, preview or extra channel")
   }
   guard (planes == 1 && m.grayscale()) ||
     (planes == 3 && m.colour_encoding.colour_space() == Rgb) else {
@@ -325,7 +320,7 @@ fn decode_jxl_into(
   let input = jxl_codestream(block)
   let image = @jxl.JxlImage::builder()
     .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L))
-    .read(input.to_owned()) catch {
+    .read(input.to_owned(), apply_orientation=false) catch {
       e => raise jxl_error(e)
     }
   guard image.is_loading_done() &&
