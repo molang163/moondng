@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
 <title>连拍合成 · moondng</title>
 <style>
   * { box-sizing: border-box }
@@ -61,6 +61,12 @@
 <details><summary>开源许可</summary><pre><!--NOTICES--></pre></details>
 
 <script id="worker" type="text/plain">
+// Keep engine and handler in one blob. A local file may have an opaque
+// origin and cannot reliably import a second blob from a module worker.
+const api = {};
+((exports) => {
+/*ENGINE*/
+})(api);
 self.onmessage = async ({data: {files, reference, part, parts}}) => {
   // The second worker can finish before the first has read the last frame.
   const bottom = new Promise(resolve => { self.onmessage = event => resolve(event.data); });
@@ -99,15 +105,7 @@ self.onmessage = async ({data: {files, reference, part, parts}}) => {
 const $ = id => document.getElementById(id);
 const pick = $("pick"), input = $("files"), reference = $("reference"), go = $("go");
 const save = $("save"), raw = $("raw"), preview = $("preview"), status = $("status");
-const scriptURL = parts => URL.createObjectURL(new Blob(parts, {type: "text/javascript"}));
-function engineBytes(encoded) {
-  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded);
-  const raw = atob(encoded), bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-}
-const engine = scriptURL([engineBytes("/*ENGINE*/")]);
-const source = scriptURL([`import * as api from "${engine}";\n`, $("worker").textContent]);
+const source = URL.createObjectURL(new Blob([$("worker").textContent], {type: "text/javascript"}));
 let files = [], workers = [];
 
 function clearResult() {
@@ -167,7 +165,7 @@ go.onclick = () => {
     navigator.hardwareConcurrency <= 2 || navigator.deviceMemory <= 4 || matchMedia("(pointer: coarse)").matches ? 1 : 2;
   try {
     for (let part = 0; part < parts; part++) {
-      const worker = new Worker(source, {type: "module"});
+      const worker = new Worker(source);
       workers.push(worker);
       worker.onerror = event => {
         if (workers.includes(worker)) stop(event.message || "合成中断，请减少照片数量后重试。", true);
