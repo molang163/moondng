@@ -72,11 +72,8 @@ fn apply_plane(
         }
         let dst = FixedArray::make(src.length(), 0.0)
         for i, v in src {
-          let defective = match bad.marker {
-            Some(marker) => v == marker.to_double()
-            None => bad.sites.contains(i)
-          }
-          let value = if defective && valid.map_or(true, defined => defined(i)) {
+          let value = if bad.defective(i, v, normalized) &&
+            valid.map_or(true, defined => defined(i)) {
             bad.repair(
               i % width,
               i / width,
@@ -84,6 +81,7 @@ fn apply_plane(
               width,
               integer,
               j => src[j],
+              normalized~,
               valid?,
             )
           } else {

@@ -80,7 +80,7 @@ def cases():
     for tag in (51008, 51009, 51022):
         stored = tag == 51008
         unit = 65535 if stored else 1
-        step = 4096 if stored else 1/16
+        step = 4096
         expected = rgb.astype(float) if stored else rgb / 65535
         records = []
         for kind, values in ((10, row * step), (13, 1 + col/4),
@@ -89,7 +89,8 @@ def cases():
             window = expected[roi]
             v = (values[:window.shape[0], None, None] if kind in (10, 12)
                  else values[None, :window.shape[1], None])
-            result = np.clip(window * v if kind >= 12 else window + v, 0, unit)
+            # The integer stage uses 16-bit delta units even after normalization.
+            result = np.clip(window * v if kind >= 12 else window + v * (unit / 65535), 0, unit)
             window[:] = np.floor(result + .5) if stored else result
         # Table extension, normalized indexing and the following polynomial
         # are deliberately noncommutative. Keep unselected pixels untouched.
@@ -104,6 +105,16 @@ def cases():
 
     mono = rgb[..., 0]
     full = pack(">8I", 0, 0, 17, 23, 0, 1, 1, 1)
+    # Stage two is uint16 for integer codes up to 16 bits, float otherwise.
+    for dtype, white, delta, change in (("u1", 255, 1024., 1024 / 65535),
+                                        ("u2", 65535, .125, .125 / 65535),
+                                        ("u4", 1 << 20, .125, .125),
+                                        ("f4", 1, .125, .125)):
+        codes = np.full(mono.shape, white / 4, dtype=dtype)
+        tags = [(50717, "I", 1, white, False)]
+        ops = {51009: [vector(10, full, [delta]*17)]}
+        expected = codes.astype(float) / white + change
+        yield f"linear-delta-{dtype}", codes, ops, tags, {"on": expected}
     # A list-1 result from 8 bits may exceed 255 before a later scale.
     codes = (mono % 256).astype("u1")
     ops = [vector(10, full, [300]*17), vector(13, full, [.375]*23)]
@@ -133,12 +144,12 @@ def cases():
             (50719, "I", 2, (4, 3), False), (50720, "I", 2, (11, 9), False)]
     area = pack(">8I", 1, 0, 10, 12, 0, 1, 1, 1)
     ops = {51008: [trim(2, 1, 17, 22)], 51009: [trim(1, 2, 13, 17, True)],
-           51022: [trim(2, 1, 12, 13), vector(10, area, [1/16]*9)]}
+           51022: [trim(2, 1, 12, 13), vector(10, area, [4096]*9)]}
     active = mono[2:, 1:22][1:15, 2:20] / 65535
     expected = {}
     for flag, first in (("on", active[1:13, 2:17]), ("off", active)):
         result = first[2:12, 1:13].copy()
-        result[1:] += 1/16
+        result[1:] += 4096 / 65535
         expected[flag] = result[1:, 1:]
     yield "trim", mono, ops, tags, expected
 

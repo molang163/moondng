@@ -66,22 +66,33 @@ fn Tiff::op_area(
   let bottom = self.word(pos + 8)
   let right = self.word(pos + 12)
   let plane = self.word(pos + 16)
-  let planes = self.word(pos + 20)
-  let row_pitch = self.word(pos + 24)
-  let col_pitch = self.word(pos + 28)
-  guard plane >= 0 && planes > 0 && plane <= image_planes - planes else {
+  let count = self.word(pos + 20).reinterpret_as_uint()
+  let row = self.word(pos + 24).reinterpret_as_uint()
+  let col = self.word(pos + 28).reinterpret_as_uint()
+  guard plane >= 0 && plane < image_planes && count != 0U else {
     raise Invalid("invalid opcode planes")
   }
+  // As with the spatial bounds, intersect the requested range with
+  // the actual image before computing its end.
+  let planes = count
+    .min((image_planes - plane).reinterpret_as_uint())
+    .reinterpret_as_int()
   guard left >= 0 &&
     top >= 0 &&
     right > left &&
     bottom > top &&
-    row_pitch > 0 &&
-    row_pitch <= 100000 &&
-    col_pitch > 0 &&
-    col_pitch <= 100000 else {
+    row != 0U &&
+    col != 0U else {
     raise Invalid("invalid opcode area or pitch")
   }
+  // Pitches are unsigned LONGs. A step spanning the entire area
+  // selects only its first site, even if the field exceeds Int32.
+  let row_pitch = row
+    .min((bottom - top).reinterpret_as_uint())
+    .reinterpret_as_int()
+  let col_pitch = col
+    .min((right - left).reinterpret_as_uint())
+    .reinterpret_as_int()
   { top, left, bottom, right, plane, planes, row_pitch, col_pitch, }
 }
 
@@ -149,9 +160,7 @@ fn Tiff::gain_map(
   let gains = FixedArray::make(rows * cols * channels, 0.0)
   for i in 0..<gains.length() {
     let v = Float::reinterpret_from_int(self.word(pos + 76 + 4 * i)).to_double()
-    guard v.is_finite() && v >= 0.0 else {
-      raise Invalid("invalid GainMap gain")
-    }
+    guard v.is_finite() else { raise Invalid("invalid GainMap gain") }
     gains[i] = v
   }
   {
@@ -243,22 +252,26 @@ fn GainMap::apply(
       edge + (pitch - (edge - start) % pitch) % pitch
     }
   }
-  let left = first(self.area.left, dst.x, self.area.col_pitch)
-  let top_y = first(self.area.top, dst.y, self.area.row_pitch)
+  // The declared area can extend beyond the raster. Limit increments
+  // to one raster span so the final loop step cannot overflow.
+  let dx = self.area.col_pitch.min(w)
+  let dy = self.area.row_pitch.min(h)
+  let left = first(self.area.left, dst.x, dx)
+  let top_y = first(self.area.top, dst.y, dy)
   if left >= right || top_y >= bottom {
     return
   }
   let cols = self.cols
   let ix = FixedArray::make(right - left, 0)
   let fx = FixedArray::make(right - left, 0.0)
-  for x = left; x < right; x = x + self.area.col_pitch {
+  for x = left; x < right; x = x + dx {
     let u = ((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
       self.spacing_x
     let a = u.clamp(min=0.0, max=(cols - 1).to_double())
     ix[x - left] = a.to_int()
     fx[x - left] = a - ix[x - left].to_double()
   }
-  for y = top_y; y < bottom; y = y + self.area.row_pitch {
+  for y = top_y; y < bottom; y = y + dy {
     let v = ((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
       self.spacing_y
     let b = v.clamp(min=0.0, max=(self.rows - 1).to_double())
@@ -267,13 +280,13 @@ fn GainMap::apply(
     let top = row * cols
     let low = (row + 1).min(self.rows - 1) * cols
     let offset = (y - dst.y) * dst.width - dst.x
-    for x = left; x < right; x = x + self.area.col_pitch {
+    for x = left; x < right; x = x + dx {
       let x0 = ix[x - left]
       let x1 = (x0 + 1).min(cols - 1)
       let f = fx[x - left]
-      let gain = self.interpolate(top, low, x0, x1, f, fy, channel)
+      let gain = self.interpolate(top, low, x0, x1, f, fy, sample)
       let i = offset + x
-      values[i] = (values[i] * gain).min(1.0)
+      values[i] = (values[i] * gain).clamp(min=0.0, max=1.0)
     }
   }
 }
@@ -289,8 +302,9 @@ fn Vignette::gain(self : Vignette, x : Int32, y : Int32) -> Double {
 }
 
 ///|
-// DNG 1.7.1 pp. 115-116. If the map has fewer channels than the
-// affected region, reuse its last channel for the remaining planes.
+// DNG 1.7.1 pp. 115-116. The area selects the affected planes. As in
+// dng_validate, address the map by absolute image plane and repeat its
+// last channel for any higher plane.
 fn GainMap::interpolate(
   self : GainMap,
   top : Int32,
@@ -418,7 +432,7 @@ fn GainMap::cell_gain(self : GainMap, p : GainCell, c : Int32) -> Double {
   if i < 0 || i >= self.area.planes {
     return 1.0
   }
-  self.interpolate(p.top, p.low, p.x0, p.x1, p.fx, p.fy, i)
+  self.interpolate(p.top, p.low, p.x0, p.x1, p.fx, p.fy, c)
 }
 
 ///|
