@@ -108,7 +108,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-用 moondng 原生 CLI（`42b9030`，#2338 成片复测版本见下）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **7 个品牌、9 款机型、9 份 DNG**。三方读取的 **78,538,496 个采样值全部一致**。其中 5 份与 LibRaw 直接解包相机原片也完全相同。
+用 moondng 原生 CLI（`42b9030`，#2338 成片复测版本见下）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **7 个品牌、10 款机型、10 份 DNG**。三方读取的 **81,883,136 个采样值全部一致**。其中 6 份与 LibRaw 直接解包相机原片也完全相同。
 
 “DNG”列是三方逐值对照的差异数 / 总数，“原片”列是直接读原片时的差异数 / 最大绝对差。最后一列是成片对 Adobe 的块误差中位数 / p95（0–255），方法见下。
 
@@ -116,6 +116,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | Canon | `EOS Digital Rebel XT` | #1230 CR2 | 1 | 0 / 8,185,248 | 相同 | 0.0127 / 0.0235 |
 | Canon | `EOS R6` | #4659 CR3 | 1 | 0 / 8,551,424 | 相同 | 0.0056 / 0.0126 |
+| Canon | `PowerShot G1` | #2073 CRW | 1 | 0 / 3,344,640 | 相同 | 0.0163 / 0.0446 |
 | Fujifilm | `FinePix S5000` | #2726 RAF | 1 | 0 / 19,077,120 | 通道不同 | 0.0018 / 0.0091 |
 | Fujifilm | `X-S10` | #4190 RAF | 1 | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Kodak | `DC120` | #2338 KDC | 1 | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
@@ -126,6 +127,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 ### 逐份说明
 
+- **#2073**。Canon PowerShot G1 的 2 × 2 滤色阵列有绿、品红、黄、青四种颜色，白电平为 1023。CRW 与 DNG 的 3,344,640 个采样值逐个相同。
 - **#2338**。Kodak DC120 的原片是 8 位 KDC，DNG 用 16 位存放，白电平仍为 255。DNG 没写拍摄白平衡，SDK 给出警告并使用 D55，原生版 `42b9030` 读对了全部采样，默认显影却报错。表中的成片数据来自 D55 回退修复版 `95e22a3` 的 Wasm CLI，输出 1280 × 960。另用一对 32 × 32 的测试图对照缺省白平衡和显式白点 (0.3324, 0.3474)，SDK 的两幅成片相同，修复版的两幅也逐字节相同。
 
 - **#2726**。Fujifilm FinePix S5000 的 RAF 经 LibRaw 解包是 1472 × 2160 单通道，dnglab 已转成 2944 × 2160 三通道 LinearRaw，两边没有一一对应的采样位置。
@@ -147,6 +149,6 @@ python3 tools/compare_cameras.py converted --originals originals > results.jsonl
 
 [脚本](../tools/compare_cameras.py)递归找 `.dng` 和 `.DNG`，每份输出一行 JSON。原片可省略，给了 `--originals` 就按相对子目录和不含扩展名的文件名配对。可用 `--cli` 指定 moondng，用 `--sdk` 或环境变量 `DNG_VALIDATE` 指定 Adobe 程序。退出码 0 表示各项完成且请求的原值比较都相同，1 表示有原值差异、缺少参照或某份失败，2 表示参数或输入目录有误。遇到一个坏文件会继续检查后面的文件。
 
-- `libraw` 和 `adobe.stage1` 检查 DNG 主图裁剪、旋转前的每个分量。带线性化表的整数图先让 LibRaw 用恒等表。对带三条全图多项式的有损 RGB8 JPEG，LibRaw 解包时已应用映射，所以先验证映射能区分所有 8 位码，再在映射后比较，另用 SDK 核对原码。某个参照不支持时显示错误。
+- `libraw` 和 `adobe.stage1` 检查 DNG 主图裁剪、旋转前的每个分量。另报 DNG 位深、白电平和行列交错因子，`OtherCFA` 还会列出阵列大小、颜色排列和颜色平面。带线性化表的整数图先让 LibRaw 用恒等表。对带三条全图多项式的有损 RGB8 JPEG，LibRaw 解包时已应用映射，所以先验证映射能区分所有 8 位码，再在映射后比较，另用 SDK 核对原码。某个参照不支持时显示错误。
 - `original` 直接和 LibRaw 解包原片的值比较，要求行列数和通道数相同。转换器若裁切、缩放或改过数值，不能把差异归到 DNG 解码器。
 - 成片用 [项目的 Adobe 对照设置](../tools/verify_display.py)，忽略增强附图、关闭 SDK 自动黑场，缺少曲线时在临时副本里给双方加恒等曲线。比较 16 位 sRGB 成片中完整 16 × 16 块的平均 RGB，按块取三个通道中最大的绝对差，以 0–255 为单位报告中位数和第 95 百分位。边缘不满一块的区域只参加原值对照。统计值没有设合格线。不同的去马赛克、色彩处理和量化都会影响成片数值。

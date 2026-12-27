@@ -134,7 +134,10 @@ def render(cli, source, work):
 def photo(source, cli, sdk, libraw, work, original=None):
     info = json.loads(run(cli, "info", source))
     result = {k: info[k] for k in ("make", "model", "width", "height", "bits", "sample_format",
-                                   "compression", "bayer", "cfa_layout", "samples_per_pixel")}
+                                   "compression", "bayer", "cfa_layout", "samples_per_pixel",
+                                   "white_levels", "row_interleave_factor", "column_interleave_factor")}
+    if info["bayer"] == "OtherCFA":
+        result.update({k: info[k] for k in ("cfa_repeat_dim", "cfa_pattern", "cfa_plane_color")})
     h, w, c = info["height"], info["width"], info["samples_per_pixel"]
     shape = (h, w, c)
     floating = info["sample_format"] == 3
