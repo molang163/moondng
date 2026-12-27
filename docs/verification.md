@@ -6,6 +6,8 @@
 
 2026-12-22 至 26 日（UTC），在 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3 上验证。下文的编号来自 [raw.pixls.us 的 CC0 样片](https://raw.pixls.us/json/getrepository.php)。这些文件是为了覆盖不同存储方式和相机标定而挑选的，不能用来推算市面上所有 DNG 的通过率。
 
+当前实现尚未覆盖 [DNG 1.7.1.0 的全部组合](dng-coverage.md)。例如，[JPEG XL 主图](jpeg-xl-limits.md)只支持一个或三个平面，浮点数据只支持 16 位。
+
 想看验证怎么发现问题，可以从[四个真实错误](caught-bugs.md)读起。[与 LibRaw 的显影速度对照](libraw-speed.md)列出了同机实测的耗时、输出尺寸和复测命令。
 
 ## 传感器原值
@@ -595,7 +597,7 @@ SDK 与 moondng 在单色显示曲线、自动黑场、RGB 插值、单层 HDR �
 
 2026-12-22 UTC，从[发布提交 a04b5ee](https://github.com/molang163/moondng/tree/a04b5ee0f2f6f2003720fa557fc6037504510158)打包。发布后在工作区外新建项目，运行 `moon add molang163/moondng@0.3.0`，从 [Mooncakes](https://mooncakes.io/docs/molang163/moondng@0.3.0) 下载并逐项比对。安装的 87 个文件都与发布提交中的对应文件相同。注册表 ZIP 的 SHA-256 为 `ed18bc6d624ce43d33fce0606fb813210083dfa049f8465ab4f61b7613ef1979`。
 
-[README 示例](../README.zh-CN.md#库调用示例)在 Native、Wasm、Wasm-GC 和 JS 上编译通过。在 Native 和 Wasm 上分别调用示例的 `to_png`，与发布提交的 CLI 运行 `develop 输入.dng 输出.png --bits 16 --exposure -0.5` 的结果逐字节相同。
+[0.3.0 的 README 示例](https://github.com/molang163/moondng/blob/a04b5ee0f2f6f2003720fa557fc6037504510158/README.zh-CN.md#库调用示例)在 Native、Wasm、Wasm-GC 和 JS 上编译通过。在 Native 和 Wasm 上分别调用示例的 `to_png`，与发布提交的 CLI 运行 `develop 输入.dng 输出.png --bits 16 --exposure -0.5` 的结果逐字节相同。
 
 | 原片 | 主图 | PNG 尺寸 |
 | --- | --- | --- |
