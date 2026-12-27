@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from time import perf_counter
 
 import numpy as np
@@ -53,7 +54,58 @@ def describe(cli, path):
                                        "linearization_entries")})
 
 
-def metadata(source, output, before, after):
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples/edits.json"
+CRS = "{http://ns.adobe.com/camera-raw-settings/1.0/}"
+RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+RECIPE = "{https://github.com/molang163/moondng/ns/1.0/}Edits"
+
+
+def example_settings(args, source, output, folder):
+    """Use the Adobe SDK as an independent reader for the included recipe."""
+    expected = json.loads(EXAMPLE.read_text())
+    recipe = json.loads(run(args.cli, "edits", output))
+    if not recipe or any(recipe.get(k) != v for k, v in expected.items()):
+        raise ValueError("changed or missing moondng settings")
+    path = folder / "out.xmp"
+    run(args.cli, "tag", output, "ifd0", "700", path)
+    settings = json.loads(run(args.example_edits, path))
+    required = dict(HasSettings="True", ProcessVersion="11.0", WhiteBalance="Custom",
+                    Temperature="5100", Tint="-6", Exposure2012="0.75", Contrast2012="13",
+                    Highlights2012="-33", Shadows2012="18", Whites2012="7", Blacks2012="-4",
+                    Clarity2012="12", Dehaze="4", Vibrance="14", Saturation="-5")
+    for key, value in required.items():
+        if settings.get(key) != value:
+            raise ValueError(f"changed or missing Camera Raw property {key}")
+
+    def unedited(packet):
+        root = ET.fromstring(packet)
+        # Ignore only global settings we write. Nested Looks, camera profiles,
+        # snapshots, other namespaces and free-form text are part of the test.
+        managed = set(required) | {
+            "ConvertToGrayscale", "Sharpness", "SharpenRadius", "SharpenEdgeMasking",
+            "LuminanceSmoothing", "ColorNoiseReduction", "PostCropVignetteAmount",
+            "GrainAmount", "AutoTone",
+        } | {kind + "Adjustment" + color for kind in ("Hue", "Saturation", "Luminance")
+             for color in ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")}
+        omit = {CRS + k for k in managed} | {RECIPE}
+        for desc in root.iter(RDF + "RDF"):
+            for obj in desc.findall(RDF + "Description"):
+                for key in omit:
+                    obj.attrib.pop(key, None)
+                for child in list(obj):
+                    if child.tag in omit:
+                        obj.remove(child)
+        return ET.tostring(root)
+
+    with tifffile.TiffFile(source) as tif:
+        if 700 in tif.pages[0].tags:
+            old = tif.pages[0].tags[700].value
+            if unedited(old) != unedited(path.read_bytes()):
+                raise ValueError("unrelated XMP properties changed")
+    return {"adobe_properties": len(required), "recipe_fields": len(expected)}
+
+
+def metadata(source, output, before, after, edits=False):
     # Compare the bytes of non-storage TIFF fields, even for types that
     # tifffile would otherwise render as strings or Python numbers.
     pointers = {273, 324, 330, 513, 34665, 34853, 40965, 50933, 52541}
@@ -91,6 +143,8 @@ def metadata(source, output, before, after):
                     skip.add(code)
 
             if i == 0:
+                if edits:
+                    skip.add(700)
                 allow_default(274, 3, before["orientation"])
                 skip.update((50706, 50707, 50972, 51111))
                 for code in (34665, 34853):
@@ -234,14 +288,15 @@ def verify(args, source, folder, row):
     def attempt(key, fn, *a, **kwargs):
         try:
             return fn(*a, **kwargs)
-        except (OSError, ValueError, KeyError, BufferError, subprocess.TimeoutExpired) as exc:
+        except (OSError, ValueError, KeyError, BufferError, ET.ParseError, subprocess.TimeoutExpired) as exc:
             errors[key] = str(exc)
 
     row["source"] = attempt("source_info", describe, args.cli, source)
     out = args.compare or folder / "out.dng"
     if not args.compare:
         start = perf_counter()
-        attempt("convert", run, args.cli, "convert", source, out)
+        edits = ["--edits", EXAMPLE] if args.example_edits else []
+        attempt("convert", run, args.cli, "convert", source, out, *edits)
         row["convert_s"] = round(perf_counter() - start, 4)
         if "convert" in errors:
             if out.exists():
@@ -264,7 +319,9 @@ def verify(args, source, folder, row):
         return
 
     before, after = row["source"], row["output"]
-    row["metadata"] = attempt("metadata", metadata, source, out, before, after)
+    if args.example_edits:
+        row["edits"] = attempt("edits", example_settings, args, source, out, folder)
+    row["metadata"] = attempt("metadata", metadata, source, out, before, after, bool(args.example_edits))
     warnings = {"source": set(), "output": set()}
     sides = [("source", source, before), ("output", out, after)]
     for side, path, info in sides:
@@ -460,7 +517,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cli", default="_build/native/release/build/cmd/moondng/moondng.exe")
     p.add_argument("--sdk", default=os.getenv("DNG_VALIDATE", "dng_validate"))
-    p.add_argument("--libraw", help="prebuilt libraw_dump or lrall")
+    p.add_argument("--libraw", help="prebuilt libraw_dump")
+    p.add_argument("--example-edits", metavar="READ_CRS", type=Path,
+                   help="also save examples/edits.json and verify using the compiled Adobe XMP reader")
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--full", action="store_true", help="require all 257 unique regression IDs")
     mode = p.add_mutually_exclusive_group()
@@ -468,6 +527,8 @@ def main():
     mode.add_argument("--summary", type=Path, help="print a camera table from JSONL")
     p.add_argument("sources", nargs="*", type=Path)
     args = p.parse_args()
+    if args.example_edits and (args.summary or args.full):
+        p.error("--example-edits checks individual images, not a plain conversion report")
     if args.summary:
         return summary(args.summary, args.full)
     if args.jobs < 1 or not args.sources or args.compare and len(args.sources) != 1:

@@ -3,7 +3,7 @@
 **This product includes DNG technology under license by Adobe.**
 
 moondng source is licensed under [Apache-2.0](../LICENSE). See [NOTICE](../NOTICE).
-The DNG decoder and image processing code were implemented in MoonBit from the
+The DNG decoder, writer and image processing code were implemented in MoonBit from the
 public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer.
 
 ## Specifications and runtime
@@ -53,6 +53,26 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for PNG and Deflate DNG blocks. The HTML builder includes both projects' notices and the Apache
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
+
+## DNG writing
+
+- The [MoonBit writer](../write/) uses the TIFF, BigTIFF and DNG specifications above.
+  [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes H and K,
+  describe lossless prediction and length-limited Huffman coding.
+  [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) describes DEFLATE.
+  We checked tile dimensions and component grouping against Adobe DNG SDK 1.7.1
+  (`dng_ifd::FindTileSize` and `dng_image_writer::WriteDNG`) and compared
+  the encoded payload sizes with files produced by its validator.
+- The [XMP specifications](https://developer.adobe.com/xmp/docs/xmp-specifications/)
+  and [Camera Raw namespace](https://developer.adobe.com/xmp/docs/xmp-namespaces/crs/)
+  describe the metadata format. We checked the later basic panel property names
+  against a [Camera Raw preset example](https://community.adobe.com/questions-563/camera-raw-presets-saving-incorrectly-in-15-0-180961).
+  The additional `moondng:Edits` property is specific to this project.
+- [read_crs.cpp](../tools/read_crs.cpp) is a test-only client of the separately
+  installed Adobe XMP Toolkit and [JSON for Modern C++](https://github.com/nlohmann/json)
+  (MIT). [libraw_dump.cpp](../tools/libraw_dump.cpp) uses the public LibRaw API
+  for independent sample checks. Neither helper is part of the MoonBit packages,
+  CLI or offline editor. No SDK or LibRaw source is included.
 
 ## JPEG XL
 
