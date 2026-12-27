@@ -69,8 +69,8 @@ def download(page, format_name=None):
     return dl.value.path()
 
 
-def jpeg(page):
-    with Image.open(download(page)) as image:
+def jpeg(page, format_name=None):
+    with Image.open(download(page, format_name)) as image:
         if image.format != "JPEG" or image.size != (1080, 1080):
             raise ValueError(f"wrong format or crop: {image.format} {image.size}")
         return np.array(image.convert("RGB"), dtype=np.int16)
@@ -238,6 +238,10 @@ def desktop(page):
     expect(page.locator("#about")).to_contain_text("1920 × 1080")
     page.locator("#undo").click()
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
+    # With two workers a failed preview can replace the export error before
+    # the next animation frame. Exercise that path even on large CI runners.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 2})
     page.reload()
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
@@ -284,12 +288,28 @@ def desktop(page):
         field.press("Enter")
     notice = page.locator("#notice")
     expect(notice).to_contain_text("white")
+    downloads = []
+    page.on("download", lambda file: downloads.append(file.suggested_filename))
     page.locator("#export").click()
     page.locator("#saver .primary").click()
+    expect(page.locator("#saver")).to_be_hidden()
+    # Don't accept a message that appeared and vanished within a single frame.
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     expect(notice).to_contain_text("20240229_191021.dng")
     expect(notice).to_contain_text("white")
+    raw = download(page, "RAW data").read_bytes()
+    if downloads != ["20240229_191021.u16le"]:
+        raise ValueError(f"unexpected downloads with invalid white balance: {downloads}")
+    page.keyboard.press("Control+z")
+    tint = white.get_by_role("slider", name="Tint", exact=True)
+    expect(tint).not_to_have_attribute("aria-valuenow", "150")
+    if download(page).read_bytes() != raw:
+        raise ValueError("white balance changed the decoded sensor samples")
+    page.locator("#redo").click()
+    expect(tint).to_have_attribute("aria-valuenow", "150")
+    expect(notice).to_contain_text("white")
     white.locator(".back").click()
-    if not np.array_equal(jpeg(page), masked):
+    if not np.array_equal(jpeg(page, "JPEG"), masked):
         raise ValueError("resetting the invalid white balance changed the other edits")
     page.locator("#home").click()
     mirror_and_exif(page)
