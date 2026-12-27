@@ -325,7 +325,7 @@ fn Ifd::layout(
     let h = self.scalar(323)
     guard w > 0 && h > 0 else { raise Invalid("zero tile dimension") }
     // A single padded tile can be larger than the whole sensor.
-    guard w <= 100_000 && h <= 100_000 && w <= 100_000_000 / h else {
+    guard fits_image_size(w, h) else {
       raise Unsupported("tile too large: \{w}x\{h}")
     }
     (w, h)
@@ -336,7 +336,7 @@ fn Ifd::layout(
     guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
     (width, rows)
   }
-  guard w <= 300_000_000 / h / planes else {
+  guard w <= MAX_IMAGE_SAMPLES / h / planes else {
     raise Unsupported("too many samples in padded tile")
   }
   // The number of blocks cannot exceed the validated sensor sample count.
@@ -454,7 +454,10 @@ fn Ifd::layout(
         padded.val = true
       }
     } else if compression == 8 {
-      check_deflate(self.file.data[offset:offset + count])
+      check_deflate(
+        self.file.data[offset:end],
+        stride * layout.stored_rows(i, height),
+      )
     } else if compression == 52546 {
       let depth = check_jxl(
         self.file.data[offset:end],
@@ -621,7 +624,7 @@ fn parse_ifds(
   guard planes > 0 && planes <= 16 else {
     raise Unsupported("unexpected SamplesPerPixel")
   }
-  guard width <= 300_000_000 / height / planes else {
+  guard width <= MAX_IMAGE_SAMPLES / height / planes else {
     raise Unsupported("too many stored samples")
   }
   let depths = raw.ints(258, planes)
