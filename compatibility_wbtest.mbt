@@ -111,8 +111,24 @@ test "declared DNG versions and the main image reader floor are independent" {
       ).compatibility
     assert_true(interleaved.backward_version_explicit)
     assert_eq(interleaved.minimum_reader, "1.7.1.0")
+    let early = decode(
+        container_fixture(
+          be~,
+          root_extra={ 50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 0, 0]) },
+          extra={ 52547: (4, [2]) },
+        ),
+      ).meta.compatibility
+    assert_eq(early.minimum_reader, "1.7.1.0")
+    assert_true(early.issues.any(i => i.field == "DNGBackwardVersion"))
+    let legacy = { 50707: (1, [1, 0, 0, 0]) }
+    assert_true(
+      container_error(container_fixture(be~, root_extra=legacy)) is Invalid(msg) &&
+      msg.contains("ActiveArea"),
+    )
     let full = inspect_dng(
-        container_fixture(be~, extra={ 50829: (4, [0, 0, 5, 6]) }),
+        container_fixture(be~, root_extra=legacy, extra={
+          50829: (4, [0, 0, 5, 6]),
+        }),
       ).compatibility
     assert_eq(full.minimum_reader, "1.0.0.0")
     assert_true(full.requirements.is_empty())
