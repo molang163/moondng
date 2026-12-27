@@ -425,6 +425,7 @@ function metadata(info, time) {
   const dims = r => r.width + " × " + r.height;
   const area = r => dims(r) + "　(" + r.x + ", " + r.y + ")";
   const j = info.first_sof3;
+  const cfaDct = info.compression === 7 && !j && info.bits === 12;
   const lossy = info.compression === 34892;
   const xl = info.compression === 52546;
   const floating = info.sample_format === 3;
@@ -458,6 +459,7 @@ function metadata(info, time) {
   const codes = rgb ? " R、G、B" : info.samples_per_pixel === 1 ? "单通道码值" : "全部通道的码值";
   text("rawHint", xl ? " 写入 JPEG XL 解码后的" + codes + "。" +
     (info.jxl_distance === 0 ? "" : "有损压缩丢失的细节无法恢复。") :
+    cfaDct ? " 每个感光点写入 JPEG 解码后的 12 位原值，范围 0–4095，尚未应用线性化表。" :
     lossy ? " 每个像素写入 JPEG 解码后的" + codes + "，范围 0–255，尚未应用校正曲线。" :
     rgb ? " 每个像素按 R、G、B 顺序写入三个数值。" :
     info.samples_per_pixel > 1 ? " 每个像素按文件内的顺序交错写入全部 " + info.samples_per_pixel + " 路读数。" : "");
@@ -472,7 +474,8 @@ function metadata(info, time) {
   text("storage", layout.join(" · "));
   text("depth", info.bits + (floating ? " 位浮点" : " 位无符号整数") + " · " + (info.little_endian ? "小端" : "大端"));
   text("codec", info.compression === 8 ? "Deflate · 预测器 " + info.predictor :
-    xl ? jpegXLDescription(info) : lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
+    xl ? jpegXLDescription(info) : cfaDct ? "有损 JPEG SOF1 · 12 位 CFA" :
+    lossy ? "有损 JPEG · 8 位" : j ? "无损 JPEG SOF3 · 首块 " + j.precision + " 位 / " + j.components +
     " 分量 / 预测器 " + j.predictor + " / Pt " + j.point_transform +
     (info.sof3_overrange ? " · 已保留 " + info.sof3_overrange + " 个超出标称位深的值" : "") : "未压缩");
   const black = info.black.length <= 16 ? [...new Set(info.black)].map(x => +x.toFixed(3)).join(", ") :

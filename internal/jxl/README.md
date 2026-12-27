@@ -1,7 +1,9 @@
 # JPEG XL for moondng
 
-This is a local copy of [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1),
-a MoonBit port of jxl-oxide 0.12.6. We use the [MIT license](LICENSE-MIT).
+This directory contains a modified copy of [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1).
+suica and the jxl.mbt contributors ported [jxl-oxide 0.12.6](https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4)
+by Wonwoo Choi and the jxl-oxide contributors to MoonBit.
+moondng uses the [MIT license](LICENSE-MIT) for this copy.
 See [NOTICE](../../NOTICE) for the original and third-party notices.
 
 - [Upstream source](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241)
@@ -12,9 +14,10 @@ DCT unit tests. It changes the package paths to `molang163/moondng/internal/jxl`
 and drops unused test imports. The upstream tools, corpora and workspaces
 are omitted. The DNG entry point is [jpeg_xl.mbt](../../jpeg_xl.mbt).
 
-The initial import also updates deprecated buffer and set calls, removes
-unused imports and unused error declarations, runs `moon fmt` and regenerates
-the internal package interfaces with `moon info`.
+The integration also updates deprecated buffer and set calls, removes
+unused imports and unused error declarations, and uses opaque types for
+structs whose fields are all private. We format the files with `moon fmt`
+and regenerate the internal package interfaces with `moon info`.
 
 ## Local changes
 
@@ -38,7 +41,7 @@ the internal package interfaces with `moon info`.
   weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
   rounding. Emulate single-precision fused multiply-add on all four targets
   and apply the piecewise PQ approximation and near-black cutoff.
-  See the [comparison across builds](../../docs/jpeg-xl-limits.md).
+  See the [comparison across builds](../../docs/verification.md#jpeg-xl-近黑复测).
 
 Run `moon test --target all` for the component tests and the [DNG
 regressions](../../jpeg_xl_wbtest.mbt). See [the verification commands](../../tools/README.md#jpeg-xl)

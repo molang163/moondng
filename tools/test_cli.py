@@ -155,6 +155,23 @@ class CliTest(unittest.TestCase):
         self.cli("raw", self.source, "wide.raw")
         self.assertEqual((self.folder / "wide.raw").read_bytes(), codes)
 
+    def test_block_trailers_are_reported_after_complete_data_only(self):
+        for compression, bits, raw in [(1, 16, RAMP), (8, 32, pack("<12I", *range(12)))]:
+            block = raw if compression == 1 else zlib.compress(raw)
+            for length in (1, 2, 3, 16):
+                with self.subTest(compression=compression, length=length):
+                    data = fixture(camera=True, compression=compression, bits=bits, samples=block + bytes(length))
+                    self.source.write_bytes(data)
+                    report = json.loads(self.cli("check", self.source, status=1))
+                    self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+                    name = f"padded-{compression}-{length}.raw"
+                    self.cli("raw", self.source, name)
+                    self.assertEqual((self.folder / name).read_bytes(), raw)
+            self.source.write_bytes(fixture(camera=True, compression=compression, bits=bits, samples=block[:-1]))
+            self.assertEqual(self.cli("check", self.source, status=1), b"")
+            self.cli("raw", self.source, "short.raw", status=1)
+            self.assertFalse((self.folder / "short.raw").exists())
+
     def test_bad_float_and_deflate_leave_no_output(self):
         block = zlib.compress(bytes(48))
         for name, data, predictor in [
@@ -176,8 +193,11 @@ class CliTest(unittest.TestCase):
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
         out = self.folder / "sensor.raw"
+        signature = bytes.fromhex("0000000c4a584c200d0a870a00000014667479706a786c20000000006a786c20")
+        boxed = signature + pack(">I4s", len(stream) + 8, b"jxlc") + stream
         for block, bits, width in [
                 (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),
+                (boxed[:-1], 13, 6), (boxed + b"\0\0\1", 13, 6),
                 (stream, 8, 6), (stream, 12, 6),
                 # TOC adjusted to hide a missing hybrid integer payload or a longer truncation.
                 (stream[:12] + b"\xc8" + stream[13:-1], 13, 6),
@@ -190,6 +210,12 @@ class CliTest(unittest.TestCase):
                                         bits=13, samples=stream))
         self.cli("raw", self.source, out)
         self.assertEqual(out.read_bytes(), pack("<30H", *(17 + 251*i for i in range(30))))
+        self.source.write_bytes(fixture(camera=True, width=6, height=5, compression=52546,
+                                        bits=13, samples=boxed + bytes(3)))
+        report = json.loads(self.cli("check", self.source, status=1))
+        self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
+        self.cli("raw", self.source, "padded.raw")
+        self.assertEqual((self.folder / "padded.raw").read_bytes(), out.read_bytes())
 
     def test_strip_cannot_alias_external_metadata(self):
         # The 24-byte sensor strip is immediately followed by ColorMatrix1.
@@ -245,14 +271,29 @@ class CliTest(unittest.TestCase):
             self.cli("develop", self.source, "bad.png", *options, status=status)
             self.assertFalse((self.folder / "bad.png").exists())
         base = photo.index(b"MMCR")
-        for pos, replacement in [(0, b"IM"), (2, b"xx"), (4, pack(">I", 4)),
-                                 (4, pack(">I", 0xffffffff)), (26, pack(">I", 3)),
-                                 (50, pack(">I", len(photo))), (78, pack(">I", 16))]:
+        unnamed = bytearray(photo)
+        unnamed[base+42:base+44] = pack(">H", 50942)  # remove ProfileName
+        self.source.write_bytes(unnamed)
+        self.assertEqual(default, pixels("embedded.ppm", "--camera-profile", "Embedded"))
+        for i, (pos, replacement) in enumerate([
+                (0, b"IM"), (2, b"xx"), (4, pack(">I", 4)),
+                (4, pack(">I", 0xffffffff)), (26, pack(">I", 3)),
+                (50, pack(">I", len(photo))), (78, pack(">I", 16)),
+                (92, bytes(4))]):  # zero denominator in the extra ColorMatrix1
             damaged = bytearray(photo)
             damaged[base+pos:base+pos+len(replacement)] = replacement
             self.source.write_bytes(damaged)
-            self.cli("develop", self.source, "bad.png", status=1)
+            info = json.loads(self.cli("info", self.source))
+            self.assertEqual([p["name"] for p in info["camera_profiles"]], ["Day"])
+            self.assertIn("ExtraCameraProfiles", [e["field"] for e in info["compatibility"]["issues"]])
+            self.assertEqual(pixels(f"fallback-{i}.ppm"), (self.folder / "base.ppm").read_bytes())
+            self.cli("develop", self.source, "bad.png", "--camera-profile", "Studio", status=2)
             self.assertFalse((self.folder / "bad.png").exists())
+        damaged = bytearray(photo)
+        damaged[12+len(RAMP):16+len(RAMP)] = bytes(4)  # primary ColorMatrix1
+        self.source.write_bytes(damaged)
+        self.cli("develop", self.source, "bad.png", status=1)
+        self.assertFalse((self.folder / "bad.png").exists())
 
     def test_float_export(self):
         self.cli("develop", self.source, "sensor.pfm", "--stage", "sensor")

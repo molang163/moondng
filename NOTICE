@@ -33,9 +33,16 @@ suica/jxl 0.1.1 (jxl.mbt) and jxl-oxide 0.12.6
 https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241
 https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4
 
-The modified MoonBit decoder is in internal/jxl. See internal/jxl/README.md
-for its source archive, local changes and tests.
-Both projects offer MIT or Apache-2.0. The MIT option is used here.
+internal/jxl contains the MoonBit decoder from suica/jxl 0.1.1, ported
+by suica and the jxl.mbt contributors from jxl-oxide 0.12.6 by Wonwoo
+Choi and the jxl-oxide contributors. Both projects offer MIT or Apache-2.0.
+The MIT option is used here.
+
+moondng contributors adapted the decoder for DNG, corrected end-of-input
+handling, Gabor filtering, floating-point frames and color conversion,
+and optimized entropy decoding and inverse transforms. The DNG block
+reader in jpeg_xl.mbt is part of moondng. See internal/jxl/README.md
+for the source archive, local changes and tests.
 The following sections also cover components ported into the decoder.
 
 MIT License

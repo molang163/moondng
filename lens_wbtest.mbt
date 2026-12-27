@@ -114,10 +114,37 @@ test "FixVignetteRadial normalizes around an off-center axis in the full active 
 }
 
 ///|
+test "a singleton GainMap axis ignores its spacing and origin" {
+  let nan = 0x7ff8000000000000UL.reinterpret_as_double()
+  for (rows, cols) in [(1, 2), (2, 1), (1, 1)] {
+    let buf = @buffer.Buffer()
+    for word in [0, 0, 4, 4, 0, 1, 1, 1, rows, cols] {
+      buf.write_int_be(word)
+    }
+    buf.write_double_be(if rows == 1 { -1.0 } else { 0.5 })
+    buf.write_double_be(if cols == 1 { 0.0 } else { 0.5 })
+    buf.write_double_be(if rows == 1 { nan } else { 0.125 })
+    buf.write_double_be(if cols == 1 { nan } else { 0.125 })
+    buf.write_int_be(1)
+    buf.write_float_be(1.0F)
+    if rows * cols > 1 {
+      buf.write_float_be(2.0F)
+    }
+    let raw = decode(
+      container_fixture(extra={ 51009: (7, one_opcode(9, buf.to_bytes())) }),
+    )
+    guard raw.lens.full.linear[0] is Multiply(m) else { fail("missing map") }
+    assert_eq(m.factor(1, 0, 4, 4, 0), if cols == 1 { 1.0 } else { 1.5 })
+    assert_eq(m.factor(0, 1, 4, 4, 0), if rows == 1 { 1.0 } else { 1.5 })
+  }
+}
+
+///|
 test "malformed grids, stored gain, unknown versions and corrupt vignette fail" {
   for
     data in [
       gain_grid(spacing=0.0),
+      gain_grid(spacing=-1.0),
       gain_grid(rows=0x7fffffff),
       gain_grid(pitch=0),
       b"",

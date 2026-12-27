@@ -325,12 +325,18 @@ test "redundant camera readings can share calibration and use a distinct reducti
   let t = color_transform(redundant_camera())
   let values = [0.95, 1.0, 1.0, 0.95].mapi((i, v) => v * t.gains[i])
   check_rgb(multiply(t.matrix, values, 4), [1.0, 1.0, 1.0])
-  assert_true(
-    container_error(
-      container_fixture(root_extra={ 50725: (10, Array::make(18, 1)) }),
+}
+
+///|
+test "three-channel profiles ignore ReductionMatrix without creating another light" {
+  let reference = inspect_dng(container_fixture()).camera
+  for tag in [50725, 50726, 52538] {
+    // Include zero denominators so this also checks that the tag is not read.
+    let raw = decode(
+      container_fixture(root_extra=Map([(tag, (10, Array::make(18, 0)))])),
     )
-    is Invalid(_),
-  )
+    assert_eq(ToJson::to_json(raw.meta.camera), ToJson::to_json(reference))
+  }
 }
 
 ///|

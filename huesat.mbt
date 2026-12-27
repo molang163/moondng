@@ -29,7 +29,7 @@ fn Ifd::hue_sat_maps(
   }
   let tags = data_tags.filter(tag => self.entries.contains(tag))
   if tags.is_empty() {
-    guard !self.entries.contains(dim) else {
+    guard !look || !self.entries.contains(dim) else {
       raise Invalid("table dimensions without map data")
     }
     return None
