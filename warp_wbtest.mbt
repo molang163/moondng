@@ -74,6 +74,20 @@ test "only identical radial curves share a filter, preserving the declared plane
 }
 
 ///|
+#cfg(target="wasm-gc")
+fn check_rgb_ring(cache : WarpRows, width : Int32) -> Unit raise {
+  guard cache.rows is Components(values) else { fail("expected flat f64 ring") }
+  assert_eq(values.length(), cache.capacity * width * 3)
+}
+
+///|
+#cfg(not(target="wasm-gc"))
+fn check_rgb_ring(cache : WarpRows, width : Int32) -> Unit raise {
+  guard cache.rows is Triplets(pixels) else { fail("expected packed ring") }
+  assert_eq(pixels.length(), cache.capacity * width)
+}
+
+///|
 test "cubic warp cache tracks a curved scan across recycled rows and saturated edges" {
   let width = 31
   let height = 83
@@ -91,7 +105,8 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
     high: 1.2,
   }
   let cache = WarpRows::new(op, width, height)
-  assert_true(cache.rows.length() < height)
+  assert_true(cache.capacity < height)
+  check_rgb_ring(cache, width)
   for y in 0..<height {
     cache.prepare(source, y, [], [1.0, 1.0, 1.0])
     for x in 0..<width {
@@ -106,6 +121,66 @@ test "cubic warp cache tracks a curved scan across recycled rows and saturated e
       if (x, y) == (30, 82) {
         assert_eq(value, 850.0)
       }
+    }
+  }
+}
+
+///|
+test "the cubic ring wraps at each row and clamps tiny and offset rectangles" {
+  for top in [0, 3] {
+    for h in 1..<=9 {
+      let b : Rect = { x: 0, y: top, width: 5, height: h, }
+      let last = top + h - 1
+      for n in 1..<=h {
+        for y in (top - 1)..<=(last + 1) {
+          let p : WarpPoint = { u: 2.5, v: y.to_double() + 0.25, }
+          let f = p.filter(b, 3, n)
+          let j = y.clamp(min=top, max=last)
+          assert_eq(
+            (f.y0, f.y1, f.y2, f.y3),
+            (
+              (j - 1).max(top) % n,
+              j % n,
+              (j + 1).min(last) % n,
+              (j + 2).min(last) % n,
+            ),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "packed RGB warps match three full planes including recycled bilinear borders" {
+  let width = 13
+  let height = 31
+  let a : Rect = { x: 0, y: 0, width, height, }
+  let code = one_opcode(1, warp_payload([0.94], radial=0.085, center_x=0.45))
+  let data = decode(container_fixture(extra={ 51022: (7, code) }))
+  guard data.lens.full.rgb[0] is Deform(op, _) else { fail("missing warp") }
+  let op = { ..op, center: { cx: 5.0, cy: 13.0, scale: 1.0 / 338.0, }, }
+  let values = FixedArray::makei(width * height, i => {
+    (i * i % 101).to_double() / 112.0
+  })
+  let plane = Mosaic::{ width, height, bayer: GBRG, values, }
+  let rows = WarpRows::new(op, width, height)
+  assert_true(rows.capacity < height)
+  let all = Array::makei(3, _ => FixedArray::make(width * height, 0.0))
+  for i in 0..<(width * height) {
+    let RGB(r, g, b) = plane.interpolate(i % width, i / width)
+    all[0][i] = r
+    all[1][i] = g
+    all[2][i] = b
+  }
+  for y in 0..<height {
+    rows.prepare(Average(plane, None), y, [], [1.0, 1.0, 1.0])
+    for x in 0..<width {
+      let f = op.position(x, y, 0).filter(a, 1, height)
+      let RGB(r, g, b) = rows.pixel(x, y)
+      assert_eq(r, f.plane(all[0], width))
+      assert_eq(g, f.plane(all[1], width))
+      assert_eq(b, f.plane(all[2], width))
     }
   }
 }

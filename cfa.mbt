@@ -11,7 +11,14 @@ priv struct Cfa {
 }
 
 ///|
-/// Whether this layout admits the parity-based Bayer filters.
+/// Return true for the four rectangular 2×2 Bayer patterns.
+///
+/// ```mbt check
+/// test {
+///   assert_true(@moondng.RGGB.is_bayer())
+///   assert_false(@moondng.XTrans.is_bayer())
+/// }
+/// ```
 pub fn Bayer::is_bayer(self : Bayer) -> Bool {
   self is (RGGB | GRBG | GBRG | BGGR)
 }
@@ -20,6 +27,14 @@ pub fn Bayer::is_bayer(self : Bayer) -> Bool {
 /// Filter color at a mosaic site, relative to the origin after list 2.
 /// Use RawImage::mosaic_site to translate stored coordinates. The codes
 /// 0..6 mean red, green, blue, cyan, magenta, yellow and white respectively.
+/// Returns None for LinearRaw or a site outside the active area.
+///
+/// ```mbt check
+/// test {
+///   let meta = @moondng.inspect_dng(example_dng())
+///   assert_eq(meta.color_at(1, 1), Some(2))
+/// }
+/// ```
 pub fn Metadata::color_at(self : Metadata, x : Int32, y : Int32) -> Int32? {
   guard self.bayer != NoCFA &&
     x >= 0 &&

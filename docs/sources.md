@@ -115,14 +115,20 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
 8.19.0 was used for thumbnail sizing and arranging the crops.
 
 - [Lake preview](canon-5098.png) uses #5098, default output resized to 864 px.
-- [Darkroom](darkroom.jpg) is an offline browser capture of #1043 at 1440 × 900,
-  bilinear at 0 EV on A and Malvar at −0.65 EV on B.
+- [Darkroom](darkroom.jpg) and its [English version](darkroom-en.jpg) put two
+  offline browser captures of #1043 together, 1440 × 900 with the Clear look
+  and 390 × 844 at the first development step. The filmstrip includes #7023,
+  #7273, #2130 and #4264.
 - [Branches](branches.png) compares three renders of #1297 at identical settings.
   Crop each at (2414, 846), size 64 × 64, place bilinear, Malvar and AHD
   side by side with one-pixel gaps, then enlarge 5× with nearest neighbors.
-- [Welcome photographs](../web/photos/) are reduced Malvar renders of #1043,
-  #5098, #2671 and #5961. An optional local HTML build embeds the complete
-  #5098 DNG or all four originals so the browser can decode them offline.
+- [Studio thumbnails](../studio/photos/) show #7280 and the five
+  [gallery photographs](../studio/photos/gallery.tsv) developed with moondng.
+  The default offline HTML embeds #7280. A gallery build uses the five
+  complete CC0 originals from raw.pixls.us, either embedded for offline use
+  or downloaded on demand when serving a site directory.
+- [Start page picture](../studio/photos/hero.jpg) is #7751 at +0.25 EV and
+  saturation 1.2, cropped to its middle and resized to 1200 × 545.
 
 ## Development tools
 

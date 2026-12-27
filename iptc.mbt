@@ -2,8 +2,16 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// One IPTC IIM DataSet in file order. Repeatable values retain separate
-/// entries. Binary or unrecognized encodings remain available through tag_bytes.
+/// One IPTC IIM DataSet with its payload size in bytes. Repeated values
+/// keep their file order, and `tag_bytes` gives access to the original packet
+/// when `text` is absent.
+///
+/// ```mbt check
+/// test {
+///   let item = @moondng.parse_iptc(b"\x1c\x02\x19\x00\x03sky")[0]
+///   assert_eq((item.record, item.dataset, item.size), (2, 25, 3))
+/// }
+/// ```
 #derive(Debug, ToJson)
 pub struct IptcDataset {
   record : Int32
@@ -13,9 +21,18 @@ pub struct IptcDataset {
 }
 
 ///|
-/// Decode the record stream of TIFF tag 33723. IIM length words are always
-/// big-endian, independent of TIFF byte order. Text is exposed for ASCII
-/// and explicitly declared UTF-8 application records.
+/// Read the IIM stream from TIFF tag 33723 using big-endian lengths.
+/// Application records expose ASCII and explicitly declared UTF-8 text.
+///
+/// Malformed records raise `Invalid`. Packets over 16 MiB or streams with
+/// more than 65,536 DataSets raise `Unsupported`.
+///
+/// ```mbt check
+/// test {
+///   let items = @moondng.parse_iptc(b"\x1c\x02\x19\x00\x03sky")
+///   assert_eq(items[0].text, Some("sky"))
+/// }
+/// ```
 pub fn parse_iptc(packet : BytesView) -> Array[IptcDataset] raise DngError {
   guard packet.length() <= 16_777_216 else {
     raise Unsupported("IPTC exceeds 16 MiB")

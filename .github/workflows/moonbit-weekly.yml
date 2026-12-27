@@ -1,0 +1,48 @@
+name: Weekly MoonBit compatibility
+
+on:
+  schedule:
+    - cron: '17 1 * * 1' # Mondays at 09:17 Beijing time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: MoonBit ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Test the minimum supported toolchain alongside the latest one.
+        version: [latest, '1.0.0-rc3+59b6157b9']
+    env:
+      VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the selected toolchain and matching core
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "$VERSION"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Record the exact versions for this commit
+        shell: bash
+        run: |
+          {
+            echo "### MoonBit $VERSION"
+            echo "Commit \`$GITHUB_SHA\`"
+            echo '```'
+            moon version --all
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$VERSION" != latest ]]; then
+            grep -Fq "moonc v$VERSION " "$GITHUB_STEP_SUMMARY"
+          fi
+      - run: moon update
+      - run: moon check --target all --deny-warn
+      - run: moon test --target all
+      - run: moon test --target all --release

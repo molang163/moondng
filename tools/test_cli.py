@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the built CLI on a small, original Bayer ramp, without downloads."""
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import md5
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ from struct import pack, unpack
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 import zlib
 
@@ -19,7 +21,7 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
             compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
-            camera=False, backward=None, digests=()):
+            camera=False, backward=None, digests=(), extra_tags=()):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -34,6 +36,7 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
+    entries.extend(extra_tags)
     if camera:
         entries.append((50708, 2, 4, int.from_bytes(b"Cam\0", "little")))
     if backward is not None:
@@ -99,6 +102,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual((self.folder / "out.raw").read_bytes(), samples)
         self.assertEqual(self.source.read_bytes(), compressed)
         self.source.write_bytes(fixture(camera=True, backward=(1, 5, 0, 0)))
+        report = json.loads(self.cli("check", self.source, status=1))
+        self.assertEqual([i["field"] for i in report["issues"]], ["DNGBackwardVersion"])
+        self.assertEqual(report["file_version"], "1.4.0.0")
+        self.assertEqual(report["backward_version"], "1.5.0.0")
+        self.assertTrue(report["backward_version_explicit"])
+        report.pop("image_digest")
+        self.assertEqual(report, json.loads(self.cli("info", self.source))["compatibility"])
+        self.source.write_bytes(fixture(camera=True, backward=(1, 7, 1, 1)))
         self.assertEqual(self.cli("check", self.source, status=1), b"")
         self.source.write_bytes(fixture(camera=True))
         report = json.loads(self.cli("check", self.source))
@@ -143,6 +154,33 @@ class CliTest(unittest.TestCase):
             self.assertEqual([i["field"] for i in result["issues"]], ["SOF3"] if se or ah else [])
             self.assertEqual(result["image_digest"]["status"], "match")
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
+                         "needs the Linux always-full device")
+    def test_standard_output_failure(self):
+        self.source.write_bytes(fixture(camera=True))
+        with open("/dev/full", "wb", buffering=0) as full:
+            for action in ("info", "tags", "check", "verify"):
+                with self.subTest(action=action):
+                    self.assertTrue(self.cli(action, self.source, status=1 if action == "verify" else 0))
+                    result = subprocess.run([CLI, action, self.source], cwd=self.folder,
+                                            stdout=full, stderr=subprocess.PIPE)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"standard output", result.stderr)
+
+    def test_directory_read_error_names_input(self):
+        result = subprocess.run([CLI, "info", self.folder], capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(self.folder).encode(), result.stderr)
+        self.assertNotIn(b"invalid DNG", result.stderr)
+        self.assertNotIn(b"File::size()", result.stderr)
+
+    def test_raw_requires_output_before_linearized_flag(self):
+        self.cli("raw", self.source, "--linearized", status=2)
+        path = self.folder / "--linearized"
+        self.assertFalse(path.exists())
+        self.cli("raw", self.source, "./--linearized")
+        self.assertEqual(path.read_bytes(), RAMP)
+
     def test_info_raw_and_no_overwrite(self):
         meta = json.loads(self.cli("info", self.source))
         self.assertEqual((meta["width"], meta["height"], meta["bayer"]), (4, 3, "BGGR"))
@@ -150,6 +188,27 @@ class CliTest(unittest.TestCase):
         self.assertEqual((self.folder / "original.raw").read_bytes(), RAMP)
         self.cli("raw", self.source, self.source, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_eight_writers_create_one_intact_output(self):
+        sources = [self.folder / f"{i}.dng" for i in range(8)]
+        pixels = [pack("<H", i + 1) * (256 * 256) for i in range(8)]
+        for source, data in zip(sources, pixels):
+            source.write_bytes(fixture(width=256, height=256, samples=data))
+        output = self.folder / "shared.raw"
+        before = set(self.folder.iterdir())
+        start = Barrier(len(sources))
+
+        def write(source):
+            start.wait(timeout=10)
+            return subprocess.run([CLI, "raw", source, output], cwd=self.folder,
+                                  capture_output=True, timeout=30)
+
+        with ThreadPoolExecutor(len(sources)) as pool:
+            results = list(pool.map(write, sources))
+        codes = [r.returncode for r in results]
+        self.assertEqual(sorted(codes), [0] + [1] * 7)
+        self.assertEqual(output.read_bytes(), pixels[codes.index(0)])
+        self.assertEqual(set(self.folder.iterdir()), before | {output})
 
     def test_overlapping_numeric_field_cannot_hide_larger_sensor(self):
         dng = fixture(camera=True)
@@ -234,6 +293,42 @@ class CliTest(unittest.TestCase):
                     self.cli(command, self.source, file, status=1)
                     self.assertFalse((self.folder / file).exists())
                 self.assertEqual(self.source.read_bytes(), original)
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks may require elevated privileges")
+    def test_output_does_not_replace_dangling_symlink(self):
+        link = self.folder / "original.raw"
+        target = self.folder / "missing.raw"
+        link.symlink_to(target)
+        before = set(self.folder.iterdir())
+        self.cli("raw", self.source, link, status=1)
+        self.assertEqual(set(self.folder.iterdir()), before)
+        self.assertEqual(link.readlink(), target)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
+    def test_short_write_leaves_no_partial_output_and_can_retry(self):
+        import resource
+        import signal
+
+        def limit_output():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+
+        for action, name in [("raw", "sensor.raw"), ("develop", "color.png")]:
+            with self.subTest(action=action):
+                before = set(self.folder.iterdir())
+                output = self.folder / name
+                result = subprocess.run([CLI, action, self.source, output],
+                                        capture_output=True, preexec_fn=limit_output)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(set(self.folder.iterdir()), before)
+                self.assertIn(name.encode(), result.stderr)
+                self.assertNotIn(b"WriterError.TransportError", result.stderr)
+                self.cli(action, self.source, output)
+                complete = output.read_bytes()
+                self.assertGreater(len(complete), 8)
+                self.cli(action, self.source, output, status=1)
+                self.assertEqual(output.read_bytes(), complete)
+                self.assertEqual(set(self.folder.iterdir()), before | {output})
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP

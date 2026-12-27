@@ -239,6 +239,32 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "full resolution tiles reuse only matching scratch space, never RAW samples" {
+  let src = decode(
+    linear_fixture(extra={ 50719: (3, [0, 0]), 50720: (3, [3, 2]) }),
+  )
+  let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
+  let expected = raw.scene()
+  let n = expected.data.length()
+  let buffer = FixedArray::make(n, -1.0F)
+  let tile = raw.scene(reuse=buffer)
+  assert_true(physical_equal(tile.data, buffer))
+  assert_eq(tile.data, expected.data)
+  let small = raw.scene(step=2)
+  let other = FixedArray::make(small.data.length(), -1.0F)
+  assert_eq(raw.scene(reuse=other).data, expected.data)
+  assert_eq(raw.scene(step=2, reuse=other).data, small.data)
+  assert_eq(other, FixedArray::make(other.length(), -1.0F))
+  let input = FixedArray::makei(n, i => Float::from_int(raw.samples[i].to_int()))
+  let original = input.copy()
+  let floats = { ..raw, data: F32(input), }
+  let result = floats.scene(reuse=input)
+  assert_false(physical_equal(result.data, input))
+  assert_eq(input, original)
+  assert_eq(result.data, floats.scene().data)
+}
+
+///|
 test "LinearRaw scene covers partial blocks and rejects invalid requests before allocation" {
   let src = decode(linear_fixture())
   let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
@@ -355,6 +381,17 @@ test "cell normalization matches per-site black correction and channel gains" {
     assert_true(raw.cell_levels())
     assert_false(reference.cell_levels())
     assert_eq(raw.linearize(gains~).values, reference.linearize(gains~).values)
+    // A preview stripe can begin on the second site of either axis.
+    // Its calibration stays in absolute active-area coordinates.
+    for left in [0, 1] {
+      for top in [0, 1] {
+        let region : Rect = { x: left, y: top, width: 3, height: 3, }
+        assert_eq(
+          raw.normalized(raw.lens.full, 0, region~),
+          reference.normalized(reference.lens.full, 0, region~),
+        )
+      }
+    }
   }
   let raw = decode(linear_fixture())
   let n = raw.samples.length()
@@ -443,6 +480,152 @@ test "preview averages only measured sites after phase-specific black levels in 
           }
         }
       }
+    }
+  }
+}
+
+///|
+test "the editor overview averages corrected pixels after a radial warp" {
+  // Shadows and dehaze use this overview even for a full-size export.
+  // Filtering a smaller sensor grid changes the analysis at contrast edges.
+  let src = decode(
+    container_fixture(extra={
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+      50717: (3, [1032]),
+      51022: (7, one_opcode(1, warp_payload([0.94], radial=0.085))),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (i * 79 % 1250).to_uint16()
+  }
+  let raw = {
+    ..src,
+    meta: { ..src.meta, orientation: 1, camera: color_fixture(), },
+  }
+  let full = raw.scene()
+  for step in [2, 3] {
+    let small = raw.scene(step~)
+    for y in 0..<small.height {
+      for x in 0..<small.width {
+        let h = step.min(full.height - y * step)
+        let w = step.min(full.width - x * step)
+        for c in 0..<3 {
+          let mut sum = 0.0F
+          for j in 0..<h {
+            for i in 0..<w {
+              let p = (y * step + j) * full.width + x * step + i
+              sum += full.data[3 * p + c]
+            }
+          }
+          assert_eq(
+            small.data[3 * (y * small.width + x) + c],
+            sum / Float::from_int(h * w),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "negative EV rows preserve the scalar display transform at neutral and clipped endpoints" {
+  let raw = decode(container_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -0.5, }
+  let color = { ..raw, meta: { ..raw.meta, camera, }, }.scene_color()
+  let out = color.out
+  assert_true(out.look is Some({ shadow_gain, .. }) && shadow_gain < 1.0)
+  let n = 1001
+  let data = FixedArray::makei(n * 3 + 1, i => {
+    if i < 15 {
+      [-0.5, 0.0, 0.25, 1.0, 1.5][i / 3]
+    } else {
+      (i * 1597 % 1801).to_double() / 1024.0 - 0.375
+    }
+  })
+  let row = data.copy()
+  out.display_row(row, n, color.geometry, { x: 0.5, y: 0.5, dx: 1.0, dy: 0.0, })
+  for i in 0..<n {
+    let k = i * 3
+    let rgb = out.display_rgb(0.0, 0.0, data[k], data[k + 1], data[k + 2])
+    assert_eq((row[k], row[k + 1], row[k + 2]), rgb.tuple())
+  }
+  assert_eq(row[3 * n], data[3 * n])
+}
+
+///|
+test "reusable Bayer bands agree with a full plane across seams, gain grid and sensor edges" {
+  let src = decode(
+    container_fixture(extra={
+      50713: (3, [2, 2]),
+      50714: (3, [11, 20, 38, 52]),
+      50717: (3, [4095]),
+      51009: (7, one_opcode(9, gain_grid(pitch=3))),
+    }),
+  )
+  guard src.lens.full.linear is [Multiply(map)] else {
+    fail("expected sensor grid")
+  }
+  for height in [198, 199] {
+    let active : Rect = { x: 1, y: 1, width: 13, height, }
+    let m = {
+      ..src.meta,
+      width: 15,
+      orientation: 6,
+      height: height + 2,
+      active,
+      camera: color_fixture(),
+      default_crop_origin: [0.0, 0.0],
+      default_crop_size: [13.0, height.to_double()],
+    }
+    let samples = make_samples(m.width * m.height)
+    for i in 0..<samples.length() {
+      samples[i] = (i * (i + 47) % 4103).to_uint16()
+    }
+    let plan = OpcodePlan::new(active.raster())
+    plan.raw = { x: 0, y: 0, width: m.width, height: m.height, }
+    let shaded = {
+      ..plan,
+      linear: [
+        Multiply({
+          ..map,
+          area: { ..map.area, bottom: height - 2, right: 10, },
+        }),
+      ],
+    }
+    let raw = {
+      ..src,
+      meta: m,
+      samples,
+      data: U16(samples),
+      lens: { ..src.lens, full: shaded, required: plan, },
+    }
+    // Explicit zero deltas force the general, full-plane normalization.
+    let reference = {
+      ..raw,
+      meta: { ..m, black_delta_v: Array::make(height, 0.0), },
+    }
+    for lens in [true, false] {
+      let chosen = raw.lens.select(lens)
+      let gains = [0.75, 1.0, 1.8]
+      guard raw.bilinear_band(chosen, gains, None, None) is Some(rows) else {
+        fail("expected a bounded mosaic")
+      }
+      let whole = raw.linearize(lens~, gains~)
+      for y in [0, 1, 64, 65, 66, 127, 128, 129, height - 2, height - 1, 83, 2] {
+        rows.prepare(y)
+        for x in 0..<active.width {
+          assert_eq(rows.pixel(x, y).tuple(), whole.interpolate(x, y).tuple())
+        }
+      }
+      assert_eq(
+        raw.develop_float(lens~).pixels,
+        reference.develop_float(lens~).pixels,
+      )
+      assert_eq(
+        raw.scene(x=8, y=3, width=138, height=7, lens~).data,
+        reference.scene(x=8, y=3, width=138, height=7, lens~).data,
+      )
     }
   }
 }

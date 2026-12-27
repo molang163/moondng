@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Baseline JPEG (ITU-T T.81) with restart markers between strips. Strips
-/// only depend on the shared settings, so several workers can encode one
-/// picture and the file is their output in order.
+/// A baseline JPEG encoder (ITU-T T.81) with restart markers between
+/// independent strips. Workers can encode strips in parallel using the same
+/// settings, then append them to the header in index order.
+///
+/// ```mbt check
+/// test {
+///   let writer = @edit.JpegWriter::new(800, 600, strip=128)
+///   assert_eq(writer.strips(), 5)
+/// }
+/// ```
 pub struct JpegWriter {
   width : Int32
   height : Int32
@@ -104,9 +111,18 @@ let ac_chroma_codes : FixedArray[Int32] = huffman_codes(
 )
 
 ///|
-/// Quality 1..100 as in libjpeg. Colors keep full resolution unless
-/// `subsampled` is set. Read `writer.strip` for the actual number of rows:
-/// panoramas may need shorter strips to fit the 16-bit restart interval.
+/// Create a writer with libjpeg quality clamped to 1–100 and full color
+/// resolution unless `subsampled=true` selects 4:2:0. Aborts if either
+/// dimension is outside 1–65,535 pixels or `strip` is not a positive multiple
+/// of 16 rows.
+///
+/// ```mbt check
+/// test {
+///   let writer = @edit.JpegWriter::new(800, 600, quality=85, subsampled=true)
+///   assert_eq(writer.quality, 85)
+///   assert_true(writer.subsampled)
+/// }
+/// ```
 pub fn JpegWriter::new(
   width : Int32,
   height : Int32,
@@ -232,7 +248,16 @@ fn BitSink::finish(self : BitSink, marker? : Int32) -> Bytes {
 }
 
 ///|
-/// Everything before the first strip. `exif` is a complete TIFF block.
+/// Return all JPEG bytes before the first strip, using JFIF by default. Pass a
+/// complete TIFF block from `Caption::exif` to include Exif metadata, which is
+/// omitted if the block exceeds 65,000 bytes.
+///
+/// ```mbt check
+/// test {
+///   let header = @edit.JpegWriter::new(800, 600).header()
+///   assert_true(header.has_prefix(b"\xff\xd8\xff\xe0"))
+/// }
+/// ```
 pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
   let out = BitSink::new(1024 + exif.length())
   self.write_header(out, exif, 3)
@@ -369,15 +394,37 @@ pub fn Raster::from_rgb8(
 }
 
 ///|
-/// Number of strips in the file.
+/// Count the strips, including any shorter final strip. Read `writer.strip`
+/// for the actual rows per strip, which can be reduced for wide images to fit
+/// the 16-bit restart interval.
+///
+/// ```mbt check
+/// test {
+///   let writer = @edit.JpegWriter::new(640, 257, strip=256)
+///   assert_eq(writer.strips(), 2)
+/// }
+/// ```
 pub fn JpegWriter::strips(self : JpegWriter) -> Int32 {
   (self.height + self.strip - 1) / self.strip
 }
 
 ///|
-/// Encode strip `index` from a raster that contains it. `x` and `y` are the
-/// position of the strip's first pixel in the raster. The result includes
-/// the marker that separates it from the next strip or ends the file.
+/// Encode zero-based strip `index` from a raster containing the full strip at
+/// pixel position `(x, y)`. The result includes a restart marker or, for the
+/// last strip, the end-of-image marker.
+///
+/// ```mbt check
+/// test {
+///   let scene = @edit.Scene::new(1, 1, [0.0, 0.0, 0.0])
+///   let photo = @edit.Photo::new(1, 1)
+///   let maps = @edit.Analysis::new(scene, photo)
+///   let renderer = @edit.Renderer::new(photo, maps, scene, 1, 1)
+///   let raster = renderer.render(@edit.Edits::new())
+///   let writer = @edit.JpegWriter::new(1, 1)
+///   let strip = writer.encode(raster, 0)
+///   assert_true(strip.has_suffix(b"\xff\xd9"))
+/// }
+/// ```
 pub fn JpegWriter::encode(
   self : JpegWriter,
   raster : Raster,

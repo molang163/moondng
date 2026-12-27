@@ -216,3 +216,242 @@ test "8/0/8 thumbnail requires exactly one complete RGB8 strip" {
     assert_true((Ok(decode_auxiliary(bad)) catch { e => Err(e) }) is Err(_))
   }
 }
+
+///|
+test "damaged auxiliary fields warn without replacing or blocking the sensor" {
+  for be in [true, false] {
+    let expected = decode(container_fixture(be~)).to_le_bytes()
+    for (role, photo) in [(1, 1), (4, 4), (8, 51177), (65540, 52527)] {
+      let tags = {
+        254: (4, [role]),
+        256: (4, [2]),
+        257: (4, [2]),
+        258: (3, [8]),
+        262: (3, [photo]),
+        273: (4, [700]),
+        279: (4, [4]),
+      }
+      fn image() -> Bytes {
+        container_fixture(be~, root_extra=tags) + b"\x01\x02\x03\x04"
+      }
+      for
+        (tag, bad) in [
+          (256, (2, [65, 0])),
+          (258, (2, [65, 0])),
+          (262, (2, [65, 0])),
+          (273, (2, [65, 0])),
+          (273, (4, [704])),
+          (279, (4, [3])),
+        ] {
+        let saved = tags[tag]
+        tags[tag] = bad
+        let data = image()
+        let raw = decode(data)
+        assert_eq(raw.to_le_bytes(), expected)
+        assert_eq(raw.meta.auxiliary[0].subfile_type, role)
+        assert_true(
+          raw.meta.compatibility.issues.any(i => i.field == "image 0"),
+        )
+        assert_true(
+          (Ok(decode_auxiliary(data, index=0)) catch { e => Err(e) }) is Err(_),
+        )
+        tags[tag] = saved
+      }
+      assert_false(
+        decode(image()).meta.compatibility.issues.any(i => i.field == "image 0"),
+      )
+      tags[254] = (2, [65, 0])
+      let unknown = decode(image())
+      assert_eq(unknown.to_le_bytes(), expected)
+      assert_true(unknown.meta.auxiliary.is_empty())
+      assert_true(
+        unknown.meta.compatibility.issues.any(i => i.field == "NewSubfileType"),
+      )
+      tags[254] = (4, [role])
+      tags[273] = (4, [640])
+      assert_true(container_error(image()) is Invalid(_))
+    }
+  }
+}
+
+///|
+test "only a recognized auxiliary IFD can end early at a zero next link" {
+  for be in [true, false] {
+    let original = container_fixture(be~)
+    for count in [10, 256] {
+      let bytes = original.to_array()
+      store_tiff_uint(bytes, 8, count, 2, !be)
+      let raw = decode(Bytes::from_array(bytes))
+      assert_eq(raw.to_le_bytes(), decode(original).to_le_bytes())
+      assert_true(raw.meta.compatibility.issues.any(i => i.field == "image 0"))
+    }
+    let bad = original.to_array()
+    store_tiff_uint(bad, 192, 256, 2, !be)
+    assert_true(container_error(Bytes::from_array(bad)) is Invalid(_))
+  }
+}
+
+///|
+test "the short last strip of a preview may end exactly at the last row" {
+  for be in [true, false] {
+    let tags = {
+      256: (4, [2]),
+      257: (4, [3]),
+      258: (3, [8]),
+      262: (3, [1]),
+      273: (4, [700, 704]),
+      278: (3, [2]),
+      279: (3, [4, 2]),
+    }
+    for n in [2, 1] {
+      tags[279] = (3, [4, n])
+      let data = container_fixture(be~, root_extra=tags, root_omit=[
+          50931, 50932,
+        ]) +
+        b"123456"
+      let meta = decode(data).meta
+      assert_eq(
+        meta.compatibility.issues.any(i => i.field == "image 0"),
+        n == 1,
+      )
+    }
+  }
+}
+
+///|
+test "an enhanced layer inherits the main crop in pixels until it specifies its own size" {
+  let parent = inspect_dng(
+    container_fixture(omit=[50829], extra={
+      257: (4, [6]),
+      273: (4, [640, 676]),
+      279: (3, [36, 36]),
+      50720: (3, [5, 5]),
+    }) +
+    Bytes::make(12, 0),
+  )
+  for side in [7, 8, 5, 4] {
+    for extra in [{}, { 50719: (3, [2, 2]) }] {
+      let (layer, _, _) = raw_ifds(container_fixture(root_extra=extra))
+      let (active, crop, origin, size) = layer.geometry(
+        side,
+        side,
+        enhanced=parent,
+      )
+      assert_eq(origin, [1.0, 1.0])
+      assert_eq(size, [5.0, 5.0])
+      let edge = if side >= 6 { 1 } else { 0 }
+      assert_eq(crop, Rect::{
+        x: edge,
+        y: edge,
+        width: side.min(5),
+        height: side.min(5),
+      })
+      let image = {
+        ..parent,
+        active,
+        crop,
+        default_crop_origin: origin,
+        default_crop_size: size,
+      }
+      let window = image.render_geometry(false).unwrap()
+      assert_eq(window.x, edge.to_double())
+      assert_eq(window.width, side.min(5).to_double())
+      assert_eq(window.bounds.width, 5)
+    }
+  }
+  for x in [0, 2] {
+    let extra = { 50720: (3, [4, 4]) }
+    if x > 0 {
+      extra[50719] = (3, [x, x])
+    }
+    let (layer, _, _) = raw_ifds(container_fixture(root_extra=extra))
+    let (_, crop, _, _) = layer.geometry(8, 8, enhanced=parent)
+    assert_eq(crop, Rect::{ x, y: x, width: 4, height: 4, })
+  }
+}
+
+///|
+test "a secondary orientation cannot block or rotate the main image" {
+  for be in [true, false] {
+    for
+      (tag, expected) in [
+        ((2, [65, 0]), 0),
+        ((3, [11]), 0),
+        ((3, [9]), 1),
+        ((3, [2]), 2),
+      ] {
+      let (file, big) = tiff_header(
+        container_fixture(be~, extra={ 254: (4, [1]), 274: tag }),
+      )
+      let versions = file.directory(8, big).version(1, 1, false, 1, 1)
+      let layer = auxiliary_info([file.directory(192, big)], 6, versions~)[0]
+      assert_eq(layer.orientation, expected)
+      assert_eq(
+        versions.issues.any(i => i.field == "Orientation"),
+        expected != 2,
+      )
+    }
+  }
+}
+
+///|
+test "a malformed mask rectangle does not block the main image" {
+  let data = container_fixture(root_extra={
+    254: (4, [65540]),
+    262: (3, [52527]),
+    52526: (2, [65, 0]),
+    52536: (3, [1]),
+  })
+  let raw = decode(data)
+  assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
+  assert_true(raw.meta.compatibility.issues.any(i => i.field == "MaskSubArea"))
+}
+
+///|
+test "incomplete strip and color fields make a preview unusable, not the sensor" {
+  let expected = decode(container_fixture()).to_le_bytes()
+  for tag in [256, 257, 258, 262, 273, 279, 50970, 51112] {
+    let tags = {
+      256: (4, [2]),
+      257: (4, [2]),
+      258: (3, [8]),
+      262: (3, [1]),
+      273: (4, [700]),
+      279: (4, [4]),
+    }
+    if tag > 50000 {
+      tags[tag] = (2, [65, 0])
+    } else {
+      tags.remove(tag)
+    }
+    let data = container_fixture(root_extra=tags, root_omit=[262, 50931]) +
+      b"1234"
+    let raw = decode(data)
+    assert_eq(raw.to_le_bytes(), expected)
+    assert_true(raw.meta.compatibility.issues.any(i => i.field == "image 0"))
+    assert_true(
+      (Ok(decode_auxiliary(data, index=0)) catch { e => Err(e) }) is Err(_),
+    )
+  }
+}
+
+///|
+test "stored depth coordinates use the row width before calibration" {
+  let data = container_fixture(root_omit=[50730, 50931, 50932], root_extra={
+      254: (4, [8]),
+      256: (3, [3]),
+      257: (3, [2]),
+      258: (3, [8]),
+      262: (3, [51177]),
+      273: (4, [700]),
+      279: (4, [6]),
+      51177: (3, [1]),
+      51178: (5, [1, 1]),
+      51179: (5, [4, 1]),
+    }) +
+    b"\x00\x00\x00\x55\xaa\xff"
+  let map = decode_auxiliary(data, index=0)
+  assert_eq(map.distance_at(0, 1), Some(2.0))
+  assert_eq(map.distance_at(2, 1), Some(4.0))
+  assert_eq(map.distance_at(3, 0), None)
+}

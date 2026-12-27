@@ -147,6 +147,28 @@ test "noise goes, light and edges stay" {
 }
 
 ///|
+test "changing the noise measurement invalidates removed light and color" {
+  let data = with_noise(fields(), 5.0e-4, 4.0e-6)
+  let scene = Scene::new(256, 256, data)
+  let first = Photo::new(
+    256,
+    256,
+    noise=measure_fields(with_noise(fields(), 1.0e-4, 1.0e-6)),
+  )
+  let next = Photo::new(256, 256, noise=measure_fields(data))
+  let edits = { ..Edits::new(), noise: 50.0, color_noise: 50.0, }
+  let r = Renderer::new(first, Analysis::new(scene, first), scene, 64, 64)
+  let original = r.render(edits).bytes(bits=16)
+  let analysis = Analysis::new(scene, next)
+  r.update(next, analysis)
+  let expected = Renderer::new(next, analysis, scene, 64, 64)
+    .render(edits)
+    .bytes(bits=16)
+  assert_true(expected != original)
+  assert_true(r.render(edits).bytes(bits=16) == expected)
+}
+
+///|
 test "parts cleaned separately fit together" {
   let noisy = with_noise(fields(), 5.0e-4, 4.0e-6)
   let photo = Photo::new(256, 256, noise=measure_fields(noisy))
@@ -156,7 +178,18 @@ test "parts cleaned separately fit together" {
   for scale in [1.0, 0.5] {
     let side = (256.0 * scale).to_int()
     let whole = part(scene, photo, analysis, edits, scale, 0, 0, side, side)
-    let tile = part(scene, photo, analysis, edits, scale, 61, 43, 40, 30)
+    let renderer = Renderer::new(
+      photo,
+      analysis,
+      scene,
+      40,
+      30,
+      x=61.0 / scale,
+      y=43.0 / scale,
+      scale~,
+    )
+    let tile = renderer.render_once(edits).pixels()
+    assert_eq(tile, renderer.render(edits).pixels())
     for i in 0..<3600 {
       let a = whole[((43 + i / 120) * side + 61) * 3 + i % 120]
       assert_true((a - tile[i]).abs() < 1.0F / 255.0F)

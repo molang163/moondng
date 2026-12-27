@@ -6,22 +6,23 @@ import shutil
 import subprocess
 import tempfile
 
+import imagecodecs
 import numpy as np
 from PIL import ImageCms
 import tifffile
 
 from verify_auxiliary import output
 from verify_icc import curve, fixed, profile
-from verify_jxl_depth import pnm
+from verify_jxl_depth import icc_stream, pnm
 
 
-def preview(path, streams, shape, pcs=None, outer=None):
+def preview(path, streams, shape, pcs=None, outer=None, *, dtype="u1"):
     tags = [(274, "H", 1, 1, False), (50706, "B", 4, (1, 7, 1, 0), False),
             (50707, "B", 4, (1, 7, 0, 0), False), (50708, "s", 0, "JXL preview", False)]
     if pcs is not None:
         tags.append((50970, "I", 1, pcs, False))
     with tifffile.TiffWriter(path) as tif:
-        tif.write(iter(streams), shape=(shape[0]*len(streams), *shape[1:]), dtype="u1",
+        tif.write(iter(streams), shape=(shape[0]*len(streams), *shape[1:]), dtype=dtype,
                   compression=52546, rowsperstrip=shape[0], metadata=None, subfiletype=1,
                   subifds=1, photometric="rgb" if len(shape) == 3 else "minisblack",
                   iccprofile=outer, extratags=tags)
@@ -44,6 +45,30 @@ def stream(folder, pixels, encoding, *, lossy=False, container=False):
         raise AssertionError(header)
     ref = np.frombuffer(data, "u1").reshape(pixels.shape)
     return jxl.read_bytes(), np.repeat(ref[..., None], 3, axis=-1) if gray else ref
+
+
+def check_xyb_icc(cli, folder, pixels, dest=None):
+    """Decode to sRGB directly with djxl, independent of the embedded input ICC."""
+    block = icc_stream(folder, pixels, 1)
+    if not imagecodecs.jpegxl_info(block)["xyb"]:
+        raise AssertionError("expected XYB with a custom input ICC")
+    gray = pixels.ndim == 2
+    color = "Gra_D65_Rel_SRG" if gray else "RGB_D65_SRG_Rel_SRG"
+    name = "xyb-icc-gray" if gray else "xyb-icc-rgb"
+    jxl, dst, src = (folder / f"{name}.{ext}" for ext in ("jxl", "png", "dng"))
+    jxl.write_bytes(block)
+    subprocess.run(["djxl", jxl, dst, f"--color_space={color}", "--bits_per_sample=8",
+                    "--num_threads=0", "--quiet"], check=True)
+    expected = imagecodecs.png_decode(dst.read_bytes())
+    if gray:
+        expected = np.repeat(expected[..., None], 3, axis=-1)
+    dst.unlink()
+    preview(src, [block], pixels.shape, dtype="u2")
+    got = output(cli, src, "extract", "preview")
+    np.testing.assert_allclose(got, expected, atol=1, rtol=0)
+    print(name, "max error vs djxl", np.abs(got.astype(int) - expected).max())
+    if dest:
+        shutil.copyfile(src, dest / f"preview-jxl-{name}.dng")
 
 
 def check(cli, folder, dest):
@@ -90,6 +115,8 @@ def check(cli, folder, dest):
     output(cli, src, "extract", 0, reject=True)
     assert output(cli, src, "extract", 0, suffix="raw") == rgb.astype("<u2").tobytes()*2
     print("ICC precedence, explicit PreviewColorSpace and mismatched strips passed")
+    for pixels in (gray, rgb):
+        check_xyb_icc(cli, folder, pixels.astype("u2") * 257, dest)
 
 
 if __name__ == "__main__":

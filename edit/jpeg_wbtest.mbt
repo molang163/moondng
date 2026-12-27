@@ -325,7 +325,7 @@ test "the Exif block points to its values" {
     focal_length: 35.0,
     focal_length_35mm: 0,
   }
-  let data = caption.exif(6000, 4000)
+  let mut data = caption.exif(6000, 4000)
   fn word(at : Int32) -> Int32 {
     data[at].to_int() | (data[at + 1].to_int() << 8)
   }
@@ -352,6 +352,10 @@ test "the Exif block points to its values" {
     @utf8.decode_lossy(data[at:at + entry.1 - 1])
   }
 
+  fn scalar(entry : (Int32, Int32, Int32)) -> (Int32, Int32, Int32) {
+    (entry.0, entry.1, long(entry.2))
+  }
+
   assert_eq(data[:8], b"II*\x00\x08\x00\x00\x00"[:])
   let main = entries(8)
   assert_eq(text(main[0x0110]), "M11")
@@ -363,6 +367,31 @@ test "the Exif block points to its values" {
   assert_eq((long(stop), long(stop + 4)), (18, 10))
   assert_eq(long(shot[0xa002].2), 6000)
   assert_false(shot.contains(0xa433))
+  assert_eq(scalar(shot[0x8827]), (3, 1, 200))
+  assert_false(shot.contains(0x8830))
+  assert_false(shot.contains(0x8833))
+  for iso in [65536, 102400, 204800] {
+    data = { ..caption, iso, }.exif(6000, 4000)
+    let high = entries(long(entries(8)[0x8769].2))
+    assert_eq(scalar(high[0x8827]), (3, 1, 65535))
+    assert_eq(scalar(high[0x8830]), (3, 1, 3))
+    assert_eq(scalar(high[0x8833]), (4, 1, iso))
+    assert_false(high.contains(0x8831))
+    assert_false(high.contains(0x8832))
+  }
+  for
+    (tag, kind, value) in [
+      (0x8831, 1, 102400U),
+      (0x8832, 2, 204800U),
+      (0x8833, 3, 65535U),
+      (0x8833, 3, 3000000000U),
+    ] {
+    data = caption.exif(6000, 4000, sensitivity=(tag, value))
+    let high = entries(long(entries(8)[0x8769].2))
+    assert_eq(scalar(high[0x8827]), (3, 1, 65535))
+    assert_eq(scalar(high[0x8830]), (3, 1, kind))
+    assert_eq(scalar(high[tag]), (4, 1, value.reinterpret_as_int()))
+  }
 }
 
 ///|
@@ -395,4 +424,11 @@ test "8-bit RGB strips round trip and grayscale blocks pad their last sample" {
   }
   let (_, _, black) = decode_jpeg(jpeg_gray(1, 1, b"\x00"))
   assert_true(black[0].abs() < 0.5)
+}
+
+///|
+test "an exact strip boundary does not add an empty JPEG strip" {
+  for (height, count) in [(31, 2), (32, 2), (33, 3)] {
+    assert_eq(JpegWriter::new(16, height, strip=16).strips(), count)
+  }
 }
