@@ -7,6 +7,9 @@ test "linear, sRGB and shoulder use a single final quantization" {
   assert_eq(quantize(0.5, false, 65535), 48192)
   assert_true((srgb_transfer(0.003) - 0.03876).abs() < 1.0e-12)
   assert_true((srgb_transfer(0.5) - 0.7353569830524495).abs() < 1.0e-12)
+  // A half-strength green has linear sRGB luminance 0.3576.
+  let RGB(_, green, _) = natural(0.0, 0.5, 0.0)
+  assert_true((green - 0.6872667910447762).abs() < 1.0e-12)
   let RGB(r, g, b) = natural(2.0, 0.25, 0.1)
   assert_true((r - 1.0).abs() < 1.0e-12 && r > g && g > b && b > 0.0)
   assert_eq(natural(1.5, 1.5, 1.5).tuple(), (1.0, 1.0, 1.0))

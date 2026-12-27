@@ -91,6 +91,31 @@ test "8- and 16-bit mask Deflate predictors wrap at sample precision in either b
 }
 
 ///|
+test "Deflate masks predict from two or four samples back" {
+  let raw = parse_dng(container_fixture())
+  // Each row decodes to 250, 10, 2, 8, 6, 12, wrapping at 256.
+  for
+    (predictor, deltas) in [
+      (34892, b"\xfa\x0a\x08\xfe\x04\x04"),
+      (34893, b"\xfa\x0a\x02\x08\x0c\x02"),
+    ] {
+    let plain = @buffer.Buffer()
+    for _ in 0..<5 {
+      plain.write_bytesview(deltas[:])
+    }
+    let dir = semantic_fixture(@zlib.compress(plain.to_bytes()), extra={
+      259: (3, [8]),
+      317: (3, [predictor]),
+    })
+    let mask = semantic_masks([dir], ["Sky"], raw)[0]
+    let expected = [250.0, 10.0, 2.0, 8.0, 6.0, 12.0]
+    for i in 0..<30 {
+      assert_eq(mask.data[i], expected[i % 6])
+    }
+  }
+}
+
+///|
 test "semantic masks share the one-channel JPEG and JPEG XL decoders" {
   let raw = parse_dng(
     container_fixture(root_extra={ 50706: (1, [1, 7, 0, 0]) }),
