@@ -130,7 +130,7 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 /// description and color data are kept. Returns the length of a JSON report
 /// written to memory.
 #export_name("open")
-pub fn open_file(pixels : Bool) -> Int32 {
+pub fn open_file(pixels : Bool, workers : Int32) -> Int32 {
   state.raw = None
   state.blocks = []
   state.incoming = []
@@ -147,7 +147,17 @@ pub fn open_file(pixels : Bool) -> Int32 {
   let raw = try {
     let header = @dng.decode_header(data)
     let meta = header.meta
-    if meta.tile_count.max(meta.strip_count) > 1 {
+    // With one or two hands, decode a single Bayer plane from the bytes
+    // already here. Splitting it would reread the blocks and, with two
+    // hands, exchange a second copy of the sensor. Keep both hands for
+    // expensive lens resampling. Multi-plane files still shed the input
+    // before decoding their blocks.
+    let direct = workers is (1 | 2) &&
+      meta.samples_per_pixel == 1 &&
+      meta.bayer.is_bayer() &&
+      header.data is U16(_) &&
+      (workers == 1 || !header.scene_needs_warp())
+    if !direct && meta.tile_count.max(meta.strip_count) > 1 {
       state.blocks = block_batches(header)
     }
     if pixels && state.blocks.is_empty() {

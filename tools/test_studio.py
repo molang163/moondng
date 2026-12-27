@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from test_cli import fixture
+from verify_multicolor import bayer, write as write_cfa
 from verify_opcodes import write as write_linear
 from verify_render import read_ppm16
 
@@ -665,6 +666,32 @@ def phone(page, rgb, raw):
     page.context.close()
 
 
+def bayer_strips(page):
+    # With at most two workers the first one can decode the strips from
+    # the file it already read to look for an embedded preview.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: 2});
+        const post = Worker.prototype.postMessage;
+        window.rereads = 0;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind === "decode") window.rereads++;
+            return post.apply(this, args);
+        };
+    }""")
+    page.reload()
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "RAW data").read_bytes() != samples.astype("<u2").tobytes():
+            raise ValueError("Bayer strips changed during import")
+        if page.evaluate("window.rereads"):
+            raise ValueError("small worker pool reread Bayer strips from the file")
+    page.context.close()
+
+
 def panorama(page):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
@@ -767,7 +794,7 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
                     pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
-                    pool.submit(run_section, panorama)]
+                    pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips)]
             for job in jobs:
                 job.result()
 

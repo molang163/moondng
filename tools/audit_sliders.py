@@ -67,7 +67,7 @@ function put(bytes) {
 const file = fs.readFileSync(0);
 api.file(file.length);
 api.file_part(0, put(file));
-const n = api.open(1);
+const n = api.open(1, 1);
 const {width, height, error} = JSON.parse(Buffer.from(api.memory.buffer, 0, n));
 if (error) throw Error(error);
 if (!api.tile(0, 0, width, height, 1, 0) || !api.tile_part(0, 0, width, height))

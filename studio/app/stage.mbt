@@ -959,7 +959,7 @@ fn Stage::open(
       pool.ask(
         pool.hands[i],
         "open",
-        { "pixels": Json::boolean(i == 0) },
+        { "pixels": Json::boolean(i == 0), "workers": int(pool.hands.length()) },
         receive,
         key="file",
         value=file,
