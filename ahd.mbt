@@ -248,7 +248,7 @@ fn ahd_median(
 ///|
 // Anchor the filtered differences at the measured component. The outer
 // six pixels lack a complete stencil and use MHC with its bilinear border.
-fn Ahd::pixel(self : Ahd, x : Int32, y : Int32) -> (Double, Double, Double) {
+fn Ahd::pixel(self : Ahd, x : Int32, y : Int32) -> RGB {
   let plane = self.plane
   if x < 6 || x >= plane.width - 6 || y < 6 || y >= plane.height - 6 {
     return plane.mhc(x, y)
@@ -257,8 +257,8 @@ fn Ahd::pixel(self : Ahd, x : Int32, y : Int32) -> (Double, Double, Double) {
   let db = ahd_median(self.blue, x, y)
   let c = plane.values[y * plane.width + x]
   match plane.bayer.channel(x, y) {
-    0 => (c, c - dr, c - dr + db)
-    1 => (c + dr, c, c + db)
-    _ => (c - db + dr, c - db, c)
+    0 => RGB(c, c - dr, c - dr + db)
+    1 => RGB(c + dr, c, c + db)
+    _ => RGB(c - db + dr, c - db, c)
   }
 }

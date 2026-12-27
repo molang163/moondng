@@ -291,7 +291,7 @@ pub fn AuxiliaryImage::develop(
             values[2],
           )
         } else {
-          let (r, g, b) = c.apply(values)
+          let RGB(r, g, b) = c.apply(values)
           store_rgb(pixels, dest, bits, false, max_code, r, g, b)
         }
       } else {
