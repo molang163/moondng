@@ -11,10 +11,15 @@ async fn burst(output : String, args : ArrayView[String]) -> Unit {
   }
   let mut reference = None
   let mut exposure = 0.0
+  let mut bracket = false
   let paths = []
   for rest = args {
     match rest {
       [] => break
+      ["--bracket", .. tail] => {
+        bracket = true
+        continue tail
+      }
       ["--reference", n, .. tail] => {
         reference = Some(
           @string.parse_int(n) catch {
@@ -52,20 +57,38 @@ async fn burst(output : String, args : ArrayView[String]) -> Unit {
   for path in paths {
     frames.push(read_photo(path))
   }
-  let plan = @burst.prepare(frames, reference?)
-  let raw = plan.finish(plan.rows(y=0, height=plan.height))
-  save(
-    output,
+  fn render(raw : @dng.RawImage) -> Bytes raise @dng.DngError {
     if png {
       raw.develop(exposure~).png()
-    } else if dng {
-      let source = read_input(paths[plan.reference], bytes => bytes, (_, _) => {
-        raise Usage("burst DNG output requires a reference file up to 512 MiB")
-      })
-      plan.dng(source, raw.samples)
     } else {
       raw.to_le_bytes()
-    },
-  )
-  println(plan.report(raw).stringify())
+    }
+  }
+  let (bytes, info) = if bracket {
+    let result = @burst.bracket(frames, reference?)
+    let bytes = if dng {
+      result.dng(burst_source(paths[result.reference]))
+    } else {
+      render(result.raw)
+    }
+    (bytes, result.report())
+  } else {
+    let plan = @burst.prepare(frames, reference?)
+    let raw = plan.finish(plan.rows(y=0, height=plan.height))
+    let bytes = if dng {
+      plan.dng(burst_source(paths[plan.reference]), raw.samples)
+    } else {
+      render(raw)
+    }
+    (bytes, plan.report(raw))
+  }
+  save(output, bytes)
+  println(info.stringify())
+}
+
+///|
+async fn burst_source(path : String) -> Bytes {
+  read_input(path, bytes => bytes, (_, _) => {
+    raise Usage("burst DNG output requires a reference file up to 512 MiB")
+  })
 }

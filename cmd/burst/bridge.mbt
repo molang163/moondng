@@ -37,7 +37,13 @@ pub fn get32(bytes : Bytes, pos : Int32) -> Int32 {
 let frames : Array[@dng.RawImage] = []
 
 ///|
-let prepared : Ref[@stack.Plan?] = Ref(None)
+priv enum Job {
+  Burst(@stack.Plan)
+  Bracket(@stack.Bracket)
+}
+
+///|
+let prepared : Ref[Job?] = Ref(None)
 
 ///|
 let message : Ref[Bytes] = Ref(b"")
@@ -63,31 +69,55 @@ pub fn add_frame(data : FixedArray[Byte]) -> Bool {
 
 ///|
 #export_name("prepare")
-pub fn prepare(index : Int32) -> Int32 {
+pub fn prepare(index : Int32, bracket : Bool) -> Int32 {
   let reference = if index < 0 { None } else { Some(index) }
-  let plan = @stack.prepare(frames, reference?) catch {
+  try {
+    let job = if bracket {
+      Bracket(@stack.bracket(frames, reference?))
+    } else {
+      Burst(@stack.prepare(frames, reference?))
+    }
+    prepared.val = Some(job)
+    frames.clear()
+    match job {
+      Burst(plan) => plan.reference
+      Bracket(result) => result.reference
+    }
+  } catch {
     e => {
       message.val = @utf8.encode(Show::to_string(e))
-      return -1
+      -1
     }
   }
-  prepared.val = Some(plan)
-  frames.clear()
-  plan.reference
 }
 
 ///|
 #export_name("render")
 pub fn render(format : Int32, source : FixedArray[Byte], ev : Double) -> Bytes {
-  guard prepared.val is Some(plan) else { return b"" }
+  guard prepared.val is Some(job) else { return b"" }
   try {
-    let rows = plan.rows(y=0, height=plan.height)
-    let raw = plan.finish(rows)
-    message.val = @utf8.encode(plan.report(raw).stringify())
-    match format {
-      1 => raw.develop(exposure=ev).png()
-      2 => plan.dng(Bytes::from_array(source[:]), rows)
-      _ => raw.to_le_bytes()
+    let raw = match job {
+      Burst(plan) => {
+        let rows = plan.rows(y=0, height=plan.height)
+        let raw = plan.finish(rows)
+        message.val = @utf8.encode(plan.report(raw).stringify())
+        if format == 2 {
+          return plan.dng(Bytes::from_array(source[:]), rows)
+        }
+        raw
+      }
+      Bracket(result) => {
+        message.val = @utf8.encode(result.report().stringify())
+        if format == 2 {
+          return result.dng(Bytes::from_array(source[:]))
+        }
+        result.raw
+      }
+    }
+    if format == 1 {
+      raw.develop(exposure=ev).png()
+    } else {
+      raw.to_le_bytes()
     }
   } catch {
     e => {

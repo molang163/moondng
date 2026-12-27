@@ -14,8 +14,9 @@ let help =
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
-  #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--reference N] [--exposure EV] INPUT.dng ...
+  #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...
   #|    Merge up to 15 equal-exposure Bayer frames. Reference is zero-based (default auto).
+  #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
   #|    --exposure affects PNG development only. RAW levels and shifts are printed as JSON.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
