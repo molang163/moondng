@@ -84,6 +84,26 @@ test "a linear four-plane preview clips at the projected display white before mi
 }
 
 ///|
+test "scaled output checks RGB float byte size before reconstruction" {
+  let src = decode(linear_fixture())
+  let meta = {
+    ..src.meta,
+    default_scale: [8000.0, 8000.0],
+    camera: color_fixture(),
+  }
+  let raw = { ..src, meta, }
+  assert_eq(meta.display_size(), Some((16000, 16000)))
+  let large = { ..meta, default_scale: [8000.5, 8000.0], }
+  assert_eq(large.display_size(), None)
+  let image = Ok(raw.develop_float(stage=Sensor)) catch { e => Err(e) }
+  assert_true(image is Err(Unsupported("floating-point RGB output too large")))
+  let scene = Ok(raw.scene()) catch { e => Err(e) }
+  assert_true(scene is Err(Unsupported("floating-point RGB output too large")))
+  // A smaller tile of the same display remains usable.
+  assert_eq(raw.scene(width=2, height=1).data.length(), 6)
+}
+
+///|
 test "square pixels, best-quality dimensions, preview and inverse positions agree" {
   let raw = decode(
     linear_fixture(extra={ 50718: (5, [2, 1, 1, 2]), 50780: (5, [2, 1]) }),

@@ -8,7 +8,7 @@
 
 2026-12-27（UTC）用 MoonBit 0.1.20261218、moonc v1.0.0-rc3 复测了 [Mooncakes 安装示例](#mooncakes-040)和[显影耗时](libraw-speed.md)。12 月 22 至 26 日的历史数据使用 Arch Linux x86_64、MoonBit 0.1.20261207、moonc v1.0.0-rc2 和 LibRaw 0.22.3。
 
-当前实现尚未覆盖 [DNG 1.7.1.0 的全部组合](dng-coverage.md)。例如，每个 [JPEG XL 分块](jpeg-xl-limits.md#图像和分块)最多解码 1 亿像素。若双精度计算仍无法判断畸变校正会不会使图像折叠，显影时会跳过可选校正，遇到必选校正则报错。
+当前实现尚未覆盖 [DNG 1.7.1.0 的全部组合](dng-coverage.md)。[图像和分块](guide.zh-CN.md#支持边界)各限 2.56 亿像素、5.12 亿个原始样本，[JPEG XL 分块](jpeg-xl-limits.md#图像和分块)另有 1 GiB 的网格缓冲区预算。若双精度计算仍无法判断畸变校正会不会使图像折叠，显影时会跳过可选校正，遇到必选校正则报错。
 
 想看验证怎么发现问题，可以从[四个真实错误](caught-bugs.md)读起。[与 LibRaw 的显影速度对照](libraw-speed.md)列出了同机实测的耗时、输出尺寸和复测命令。
 
