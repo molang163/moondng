@@ -455,10 +455,12 @@ test "a missing orientation and subfile type get TIFF defaults on transcode" {
   let file = test_camera(Monochrome).container(l)
   file.raw.fields.remove(274)
   file.raw.fields.remove(254)
+  file.raw.fields[330] = Directories(4, [0])
   let enc = start(file, l, None)
   let src = enc.assemble(enc.push(small(35, i => i)))
   let dst = convert(src)
   verify(src, dst)
+  assert_false(@dng.list_tags(dst).any(t => t.tag == 330))
   assert_eq(@dng.tag_bytes(dst, "ifd0", 274), b"\x01\x00")
   assert_eq(@dng.tag_bytes(dst, "ifd0", 254), b"\x00\x00\x00\x00")
 }

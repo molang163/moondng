@@ -49,7 +49,9 @@ def describe(cli, path):
         offset = int(meta.get("ifd_offset64", meta["ifd_offset"]))
         page, = [p for p in [*tif.pages, *(tif.pages[0].pages or [])] if p.offset == offset]
         payload = sum(page.databytecounts)
-    return dict(bytes=path.stat().st_size, ifd_offset=offset, payload=payload, sof3=bool(meta.get("first_sof3")),
+        main_ifd0 = offset == tif.pages[0].offset
+    return dict(bytes=path.stat().st_size, ifd_offset=offset, main_ifd0=main_ifd0,
+                payload=payload, sof3=bool(meta.get("first_sof3")),
                 **{k: meta[k] for k in ("make", "model", "width", "height", "samples_per_pixel",
                                        "bits", "sample_format", "compression", "orientation",
                                        "linearization_entries")})
@@ -487,6 +489,21 @@ def full_set(ids):
 def check_coverage(row, full):
     """A partial report or a missing comparison must not count as a verified row."""
     errors = row["errors"]
+    # A malformed preview can produce an SDK diagnostic on the original
+    # even when stage 1 was read successfully. Keep the source diagnostic
+    # visible. Require a valid new digest, unchanged metadata and no new
+    # messages before accepting an inherited preview diagnostic.
+    if (row.get("adobe") and not row["adobe"]["different"] and row.get("metadata")
+            and row.get("added") == [] and row.get("output", {}).get("digest", {}).get("status") == "match"):
+        old = [m for m in row["warnings"] if m.startswith("*** Error:")]
+        kept = [m for m in old if m not in row["removed"]]
+        if old and errors.get("source_adobe") == "SDK reported errors":
+            del errors["source_adobe"]
+        if (kept and errors.get("output_adobe") == "SDK reported errors"
+                and row["source"].get("main_ifd0") and row["output"].get("main_ifd0")
+                and all("BitsPerSample (SubIFD " in m for m in kept)):
+            row["inherited_adobe"] = kept
+            del errors["output_adobe"]
     if row.get("source"):
         for key, message in list(errors.items()):
             if known_gap(row, key, message):
@@ -566,6 +583,8 @@ def summary(path, full=False):
               f"{ratio:.2%} |" if ratio else "— |")
     print("\nRAW equality, differences, gaps and failures are independent counts.")
     for row in all_rows:
+        if row.get("inherited_adobe"):
+            print(f"- {row['id']} retained SDK diagnostic:", *row["inherited_adobe"])
         if row["gaps"] or row.get("lossy") or row["errors"]:
             print(f"- {row['id']}:", (row.get("lossy") or {}).get("reason", ""),
                   "gaps", sorted(row["gaps"]), "failed", sorted(row["errors"]))

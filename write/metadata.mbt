@@ -91,6 +91,19 @@ fn from_source(
     next: d.next,
     fields: d.fields,
   })
+  // Some cameras leave a null SubIFD placeholder (FIMI X8SE). Readers
+  // that follow it interpret the TIFF header as a second directory.
+  for dir in dirs {
+    if dir.fields.get(330) is Some(Directories(kind, links)) &&
+      links.contains(0) {
+      let present = links.filter(id => id != 0)
+      if present.is_empty() {
+        dir.fields.remove(330)
+      } else {
+        dir.fields[330] = Directories(kind, present)
+      }
+    }
+  }
   for dir in dirs {
     if dir.id != m.ifd_offset {
       continue
