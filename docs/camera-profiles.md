@@ -25,6 +25,10 @@ Lumia 930 #2916 contains three named profiles. Each has two illuminants. Pixel 8
 
 Lumia 930 #2916 带有三套命名配置，每套有两种标定光源。Pixel 8 Pro #7751 则在一套配置里提供三种标定光源。前者用 `--camera-profile` 切换配置，后者用 `--profile auto` 综合光源，或用 `--profile single` 选单组标定。命令行先查完整名称，再查从 0 开始的序号。重名时请用序号。默认匹配拍摄时名称，找不到就用第 0 套。
 
+When several profiles are present, an unnamed profile appears as `Embedded`. A damaged extra profile is skipped with an `ExtraCameraProfiles` diagnostic. Indices follow the remaining list in `info`. An invalid primary profile, a failed read or an exceeded input budget still stops decoding. Three-channel cameras ignore reduction matrices. Hue/saturation map dimensions alone do not activate a table.
+
+有多套配置时，缺少名称的配置显示为 `Embedded`。损坏的附加配置会被跳过，`info` 的兼容性报告会给出 `ExtraCameraProfiles` 提示。选择时按剩余列表的序号。主配置解析失败、文件读取失败或超出读取上限时仍会报错。三通道相机忽略降维矩阵。只有色相饱和度表的尺寸时，不启用映射。
+
 Use [the library import](../README.md#library-example) and decode once. The returned views share sensor samples. A PFM stores RGB float32, little-endian, last row first. `FloatImage.pixels` has the first row first.
 
 按[示例导入库](../README.zh-CN.md#库调用示例)后，只需解码一次，切换配置会复用传感器数据。`FloatImage.pixels` 从上到下存小端 RGB float32，`pfm()` 按 PFM 约定从底行写起。

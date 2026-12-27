@@ -227,6 +227,8 @@ def verify_preview_gain(cli, src, gray):
 def verify_file(cli, src, images):
     meta = json.loads(subprocess.check_output([*cli, "info", src]))
     report = json.loads(subprocess.check_output([*cli, "check", src]))
+    if report.pop("image_digest") != {"status": "absent", "checks": []}:
+        raise AssertionError("unexpected image digest on a file with no digest tags")
     if report != meta["compatibility"] or report["issues"] or report["minimum_reader"] != "1.4.0.0":
         raise AssertionError("auxiliary-only features changed the transparency reader floor")
     layers = meta["auxiliary"]
