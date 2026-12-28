@@ -519,10 +519,26 @@ python3 studio/build.py _build/site --gallery --sample-cache "$cache"
 "$py" tools/test_studio_site.py _build/site
 ```
 
+Both scripts default to Chromium. Use `--engine webkit` or `--engine firefox` with the
+matching Playwright browser, or pass its executable with `--browser`. To run a subset
+of the offline editor tests, repeat `--section`, for example
+`--section brush_recipe --section unmatched_preview`. Run `--help` for the full list.
+
 On desktop and in a touch viewport, the editor test downloads the full-size Sigma #7280 exports.
 It compares every 8- and 16-bit PPM and PNG channel with the native AHD result, checks 360 RGB
 patches in the decoded JPEG and compares the RAW bytes with `moondng raw`. Omit `--cli` to build the native executable.
-A separate Chromium process limits each Wasm memory to 2 MiB. The test checks the memory error in
-both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
+It also paints a mask, saves the recipe, drops it on a desktop copy and checks the pixels before and after undo.
+The share test stands in for the system share sheet and compares the file passed to it with the download.
+
+Playwright taps work in all three engines. WebKit and Firefox use synthetic touch pointer events
+for dragging, holding and pinching. Native swipe scrolling needs Chromium's DevTools protocol.
+On Firefox, Playwright uses a narrow touch viewport without mobile viewport emulation.
+All three engines test recovery after an interrupted load. Only Chromium can use the V8 flag
+that limits each Wasm memory to 2 MiB to trigger a real allocation failure. This section checks
+the error in both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
+
+The site test installs the service worker in a fresh disk-backed profile for each layout.
+It checks that the browser downloads the selected example on demand, stops the server,
+opens the site in a new offline tab, reopens the cached sample and exports a local DNG to JPEG.
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).
