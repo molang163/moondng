@@ -17,7 +17,7 @@ import imagecodecs
 import numpy as np
 import tifffile
 
-from verify_convert import describe, images, raster, run
+from verify_convert import describe, images, raster, rendered_preview, run
 
 
 def render(sdk, source, dest, warnings):
@@ -76,7 +76,12 @@ def check_tiles(output, info, distance, stage1):
             peak = max(peak, errors(ref, values)["peak"])
         if tif.pages[0].tags.valueof(51111) != digest.digest():
             raise ValueError("NewRawImageDigest mismatch")
-        return dict(tiles=len(page.dataoffsets), libjxl_peak=peak, digest=digest.hexdigest())
+        previews = [p for path, p in images(tif.pages)
+                    if path[0] == 0 and len(path) <= 2 and rendered_preview(p)]
+        if not previews or any(max(p.imagewidth, p.imagelength) > 1600 for p in previews):
+            raise ValueError("missing or oversized preview")
+        return dict(tiles=len(page.dataoffsets), libjxl_peak=peak, digest=digest.hexdigest(),
+                    preview_bytes=sum(sum(p.databytecounts) for p in previews))
 
 
 def readback(args, output, info, distance, folder):
