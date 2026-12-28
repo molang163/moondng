@@ -88,6 +88,31 @@ test "verified copies only change samples when explicitly requested" {
 }
 
 ///|
+test "detect VarDCT without a distance hint in both grayscale and RGB" {
+  for sensor in [Monochrome, LinearRGB] {
+    let (planes, _) = sensor.shape()
+    let input = encode(
+      small(16 * 16 * planes, i => i * 79 % 4096),
+      width=16,
+      height=16,
+      bits=12,
+      camera=test_camera(sensor),
+    )
+    assert_false(@dng.read_rows(input).is_lossy())
+    for compression in [LosslessJPEGXL, LossyJPEGXL(0.5)] {
+      let (enc, reader) = transcode(input, compression~)
+      // Use a private tag in place of JXLDistance to keep the same prefix.
+      let fields = enc.file.raw.fields
+      fields[65101] = fields[52553]
+      fields.remove(52553)
+      let rows = @dng.read_rows(enc.collect(reader))
+      assert_eq(rows.meta.jxl_distance, None)
+      assert_eq(rows.is_lossy(), compression is LossyJPEGXL(_))
+    }
+  }
+}
+
+///|
 test "explicit lossy distance works for one tile, short edges and linear color" {
   for
     (sensor, distance, w, h) in [

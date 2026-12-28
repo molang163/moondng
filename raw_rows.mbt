@@ -55,6 +55,21 @@ pub fn read_rows(
 }
 
 ///|
+/// Does the main image use a known lossy representation? With a complete
+/// source this also inspects JPEG XL frames when JXLDistance is absent.
+/// A false result cannot rule out quantization before Modular encoding.
+pub fn RawRows::is_lossy(self : RawRows) -> Bool {
+  let m = self.meta
+  let layout = self.image.layout
+  m.compression == 34892 ||
+  layout.cfa_dct ||
+  (
+    m.compression == 52546 &&
+    (layout.lossy_jxl || (m.jxl_distance is Some(d) && d > 0.0))
+  )
+}
+
+///|
 /// Visit the original rows once before reading them, for example to
 /// measure the range of each plane. Treat each band as read-only.
 /// A single compressed strip has to be decoded in full, so reuse it.

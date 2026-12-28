@@ -615,6 +615,7 @@ pub struct RawRows {
   // private fields
 }
 pub fn RawRows::has_overrange(Self) -> Bool raise DngError
+pub fn RawRows::is_lossy(Self) -> Bool
 pub fn RawRows::mask_digest(Self) -> Bytes? raise DngError
 pub fn RawRows::next_range(Self, Int32) -> (Int32, Int32) raise DngError
 pub fn RawRows::read(Self, Int32, chunk? : Bytes, block_digest? : RawDigest) -> SampleData raise DngError

@@ -406,6 +406,7 @@ fn Ifd::layout(
     jpeg_has_sof1(self.file.data, offsets[0], counts[0])
   let layout = Storage::{
     wider_sof3: false,
+    lossy_jxl: false,
     jpeg_tables: if compression is (7 | 34892) {
       self.jpeg_tables(
         compression == 7 && !baseline_preview && !cfa_dct,
@@ -454,6 +455,7 @@ fn Ifd::layout(
     None
   }
   let padded = Ref(false)
+  let lossy_jxl = Ref(false)
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
@@ -511,6 +513,7 @@ fn Ifd::layout(
         planes,
         sample_format~,
         padded~,
+        lossy=lossy_jxl,
       ) catch {
         Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
         Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
@@ -563,7 +566,7 @@ fn Ifd::layout(
   if padded.val && issues is Some(notes) {
     layout.note_padding(notes)
   }
-  ({ ..layout, wider_sof3, }, first, jxl_bits)
+  ({ ..layout, wider_sof3, lossy_jxl: lossy_jxl.val, }, first, jxl_bits)
 }
 
 ///|
