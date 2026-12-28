@@ -33,9 +33,14 @@ pub fn SourceTransform::apply(
   self : SourceTransform,
   buf : Array[FixedArray[Float]],
   count : Int32,
+  blend? : (Array[FixedArray[Float]], Int32, Int32) -> Unit,
+  offset~ : Int32 = 0,
 ) -> Int32 raise @bitstream.JxlError {
   self.to_linear(buf, count)
   let planes = if self.encoding.colour_space == Grey { 1 } else { 3 }
+  if blend is Some(composite) {
+    composite(buf, offset, count)
+  }
   source_transfer(buf, count, self.encoding, self.target, planes)
   planes
 }

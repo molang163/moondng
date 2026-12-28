@@ -136,8 +136,7 @@ fn check_jxl(
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
   for ec in m.ec_info {
-    // In XYB the spot colors need compositing after conversion to linear RGB.
-    if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
+    if ec.ty is NonOptional {
       raise Unsupported("unsupported JPEG XL extra channel")
     }
   }
@@ -181,9 +180,8 @@ fn check_jxl(
       _ => ()
     }
   }
-  // A still may have low-frequency helpers or reference-only patches.
-  // Only one frame is displayed. Check every helper's geometry and TOC,
-  // and don't let the decoder follow a missing low-frequency reference.
+  // TIFF describes the canvas. Individual frames can cover just a part of it
+  // or extend past its edges. Check every frame and its TOC before rendering.
   let mut lf_levels = 0
   let mut remaining = stream.length()
   if m.have_preview {
@@ -215,22 +213,8 @@ fn check_jxl(
     guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")
     }
-    // A single still can carry timing metadata. Do not choose between
-    // multiple animation frames, even if one has zero duration.
-    guard !m.have_animation || frame.is_last else {
-      raise Unsupported("JPEG XL animation")
-    }
-    guard frame.is_keyframe() == frame.is_last &&
-      (
-        !frame.is_last ||
-        (
-          frame.x0 == 0 &&
-          frame.y0 == 0 &&
-          frame.width == width &&
-          frame.height == height
-        )
-      ) else {
-      raise Unsupported("expected one complete JPEG XL frame per block")
+    guard !frame.is_last || frame.is_keyframe() else {
+      raise Invalid("missing final JPEG XL display frame")
     }
     if frame.flags.use_lf_frame() && (lf_levels & (1 << frame.lf_level)) == 0 {
       raise Invalid("missing JPEG XL low-frequency frame")
@@ -378,6 +362,7 @@ fn decode_jxl(
   height : Int32,
   bits : Int32,
   planes : Int32,
+  dither8~ : Bool = false,
   scratch? : JxlScratch,
 ) -> Samples raise DngError {
   let n = width * height * planes
@@ -385,7 +370,15 @@ fn decode_jxl(
     Some(work) if work.pixels is Some(buf) && buf.length() == n => buf
     _ => make_samples(n)
   }
-  decode_jxl_into(block, width, height, planes, Integer(out, bits), scratch?)
+  decode_jxl_into(
+    block,
+    width,
+    height,
+    planes,
+    Integer(out, bits),
+    dither8~,
+    scratch?,
+  )
   out
 }
 
@@ -446,6 +439,7 @@ fn decode_jxl_into(
   height : Int32,
   planes : Int32,
   output : JxlOutput,
+  dither8~ : Bool = false,
   scratch? : JxlScratch,
 ) -> Unit raise DngError {
   let input = jxl_codestream(block)
@@ -455,9 +449,10 @@ fn decode_jxl_into(
     .read_codestream(input, apply_orientation=false) catch {
       e => raise jxl_error(e)
     }
+  let last = image.num_loaded_keyframes() - 1
   guard image.is_loading_done() &&
-    image.num_loaded_keyframes() == 1 &&
-    image.frame_by_keyframe(0) is Some(indexed) else {
+    last >= 0 &&
+    image.frame_by_keyframe(last) is Some(indexed) else {
     raise Invalid("incomplete JPEG XL image")
   }
   let m = image.image_header().metadata
@@ -526,13 +521,28 @@ fn decode_jxl_into(
       return
     }
   }
-  let render = image.render_frame(0) catch { e => raise jxl_error(e) }
+  // DNG SDK writes each displayed frame into the same output buffer. Decode
+  // in order so even an unreferenced earlier frame must be valid. The renderer
+  // applies clipping, blend modes and saved references to the final canvas.
+  for i in 0..<last {
+    ignore(image.render_frame(i)) catch {
+      e => raise jxl_error(e)
+    }
+  }
+  let render = image.render_frame(last) catch { e => raise jxl_error(e) }
   // Blending happens in the signalled color space. Its result has already
   // left XYB, even though we requested the unconverted planes above.
   let transforms = if render.color_transform_done() { None } else { source }
   // Like DNG SDK stage 1, request just the gray or RGB color planes.
   // Alpha still participates in frame blending. Keep premultiplied codes.
   let stream = render.stream_no_alpha()
+  // A blended frame has already left XYB. For unconverted frames apply
+  // spots after the inverse XYB matrix, before the transfer function.
+  let blend = if transforms is Some(_) {
+    stream.defer_spot_colors()
+  } else {
+    None
+  }
   let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
@@ -594,6 +604,8 @@ fn decode_jxl_into(
       // For linear RGB, round directly into the block instead of writing
       // and reading another three full planes of floating-point samples.
       if !widen &&
+        !dither8 &&
+        blend is None &&
         transform.encoding.tf == Linear &&
         planes == 3 &&
         output is Integer(out, _) {
@@ -646,7 +658,11 @@ fn decode_jxl_into(
       }
       // The sRGB table rounds at the codestream depth. Widening instead
       // needs the transformed float before the single 16-bit rounding.
-      if !widen && transform.encoding.tf == Srgb && output is Integer(out, _) {
+      if !widen &&
+        !dither8 &&
+        blend is None &&
+        transform.encoding.tf == Srgb &&
+        output is Integer(out, _) {
         transform.to_linear(buf, count)
         let scale = max_code.to_double()
         let table = jxl_srgb_table()
@@ -662,7 +678,7 @@ fn decode_jxl_into(
         pos += count
         continue
       }
-      ignore(transform.apply(buf, count)) catch {
+      ignore(transform.apply(buf, count, blend?, offset=pos)) catch {
         e => raise jxl_error(e)
       }
     }
@@ -684,6 +700,8 @@ fn decode_jxl_into(
           for i in 0..<count {
             let code = if widen {
               jxl_expand_u16(src[i])
+            } else if dither8 {
+              jxl_code8(src[i], pos + i, width, c)
             } else {
               jxl_code(src[i], scale)
             }

@@ -58,7 +58,15 @@ fn masked_png(bytes : Bytes, index : Int32) -> Bytes raise @dng.DngError {
 - A numeric layer renders as linear grayscale. `layer.develop(align=true)` projects its values onto the relevant RAW crop. `layer.distance_at(x,y)` uses stored depth coordinates and the reported distance units. An unknown calibration can yield `None`. An infinite far endpoint can yield positive infinity.
 - `Image.alpha` holds straight alpha separately from `pixels`, in the image's bit depth and big-endian order for 16 bits. `png()` preserves alpha. `ppm()` carries only RGB. Select `background=Black` or `background=White` during development to flatten. The CLI requires opaque output for PPM and rejects masks on PFM. Masked development uses the full image.
 
+If an enhanced LinearRaw image omits `EnhanceParams`, `check` warns and the image can still be developed. An explicitly empty value fails extraction. A reduced transparency mask can be exported at its stored size without a matching reduced RAW. Alignment and compositing require the matching image.
+
+RGB previews with Compression 7 use the frame header to distinguish lossless SOF3 from 8-bit DCT. `check` looks for a DCT marker in the first 64 KiB of the first block. Other nonstandard previews that produce a warning include 8-bit lossy JPEG (34892), 8/16-bit integer Deflate and uncompressed 8/16-bit WhiteIsZero. WhiteIsZero inverts only the displayed intensity. A nonpositive `RawToPreviewGain` is ignored with a warning on rendered gray, RGB and YCbCr previews.
+
+Uncompressed 8/16-bit YCbCr previews follow TIFF sampling and positioning rules. The default for missing tag 530 is 2×2. A single interleaved strip with exactly three samples per pixel is read as 4:4:4. Both image and block dimensions must fit whole sampling cells. Interpolation uses adjacent samples across block boundaries. The raw export interleaves full-resolution Y, Cb and Cr values by pixel.
+
 For a full-frame JPEG stored in one strip, `check` reports contradictory strip heights or a single sample paired with three 8-bit YCbCr depths. Extraction checks the JPEG dimensions and component count against the expected image. A lone LONG value of 1 for `ReferenceBlackWhite` in such a preview selects the full JPEG range and raises a warning.
+
+The DJI Osmo Action preview in sample #3214 reports 4:2:0 but stores NV16. For a DJI single strip with co-sited 2×2 tags, the reader checks that its byte count fits two 8-bit planes padded separately to a multiple of 16 rows. It reads Y followed by interleaved Cb, Cr at half the horizontal resolution. `check` reports the mismatch.
 
 Some Samsung previews use one uncompressed YCbCr strip marked `BitsPerSample=12` or `(4,2,0)`. moondng reports this as NV21 and reads 8-bit Y followed by interleaved Cr, Cb pairs, one per 2×2 cell. The strip occupies 3 × width × height / 2 bytes. A count twice that size is accepted only when the actual strip ends exactly at EOF. Converted files use the actual byte count. `extract … .raw` exports RGB8 values in 16-bit words.
 
@@ -66,7 +74,15 @@ Some Samsung previews use one uncompressed YCbCr strip marked `BitsPerSample=12`
 
 同一个 DNG 可以包含多张用途不同的图。上方命令从源码构建，下载并校验三份公开样片，输出写到新建的临时目录。`info` 里的 `auxiliary` 按文件列出每张附图的编号、尺寸、用途和编码。编号从 0 开始，只对这份文件有意义。列出目录时不会预先解码每一张图。
 
+增强图缺少 `EnhanceParams` 时，`check` 会提示，仍可显影。标签存在却写了空字符串时，提取会报错。缩略透明蒙版缺少同尺寸的缩略 RAW 时可按原尺寸导出，不能对齐或合成。
+
+压缩编号 7 的 RGB 预览按帧头区分无损 SOF3 和 8 位 DCT。`check` 会在首块的前 64 KiB 内检查 DCT 标记。8 位有损 JPEG（34892）、8/16 位整数 Deflate 和未压缩的 8/16 位白零灰度预览也会提示。白零灰度只在显示时反相。已显影的灰度、RGB 或 YCbCr 预览若把 `RawToPreviewGain` 写成零或负数，会忽略该增益并提示。
+
+未压缩的 8/16 位 YCbCr 预览按 TIFF 采样和定位规则读取。缺少标签 530 时默认按 2×2 采样。单条带交错存储且长度恰好是每像素三个样本时按 4:4:4 读取。图像和块的宽高都要容纳整数个采样单元。色度跨块插值后，原值按像素交错导出全分辨率的 Y、Cb 和 Cr。
+
 单条带存放整幅 JPEG 时，条带行数偏小，或三项 8 位 YCbCr 位深却只标一个通道，`check` 都会提示。提取时仍会核对 JPEG 帧的尺寸和通道数。这类预览的 `ReferenceBlackWhite` 若仅有一个 LONG 值 1，会提示并按 JPEG 全范围解码。
+
+大疆 Osmo Action 样片 #3214 的预览标为 4:2:0，实际是 NV16。遇到大疆单条带、同位采样且标为 2×2 的预览，会先核对字节数是否恰好容纳两个分别补齐到 16 行整数倍的 8 位平面。第一平面是亮度 Y，第二平面每行按水平方向每两个像素存一对 Cb、Cr。`check` 会提示布局与标签不符。
 
 部分三星预览把未压缩的 YCbCr 单条带标成 `BitsPerSample=12` 或 `(4,2,0)`。moondng 会提示按 NV21 读取，先读整幅 8 位亮度，再为每个 2×2 区域读一对交错的 Cr、Cb。条带实际占 3 × 宽 × 高 / 2 字节。只有条带按实际长度恰好读到文件末尾时，才接受写成两倍的字节数。转存后按实际长度记录。`extract … .raw` 导出 RGB8，每个值占两字节。
 

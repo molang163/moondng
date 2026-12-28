@@ -322,7 +322,33 @@ fn DngFile::check_report(
   if checks.is_empty() && file.main.meta.compression == 8 {
     ignore(file.main.unpack(file.raw.file.data))
   }
-  (file.main.meta.compatibility, checks)
+  let meta = file.main.meta
+  for image in meta.auxiliary {
+    guard image.role is (Preview | Alternative) &&
+      image.compression == 1 &&
+      image.photometric == 6 &&
+      image.sample_format == 1 &&
+      image.samples_per_pixel == 3 &&
+      image.bits is (8 | 16) else {
+      continue
+    }
+    let (dir, _) = file.select_image(Some(image.index)) catch { _ => continue }
+    if dir.nv21_bytes > 0 {
+      continue
+    }
+    let uv = dir.nv16_offset(image, meta.make) catch { _ => 0 }
+    meta.compatibility.issues.push({
+      field: "image \{image.index}",
+      message: if uv > 0 {
+        "DJI preview reports 4:2:0, using padded NV16"
+      } else if dir.implied_444(image.width, image.height, image.bits) {
+        "uncompressed YCbCr without subsampling tag, using full-size 4:4:4 strip"
+      } else {
+        "uncompressed YCbCr preview, expecting TIFF sample arrangement"
+      },
+    })
+  }
+  (meta.compatibility, checks)
 }
 
 ///|
@@ -341,13 +367,17 @@ pub fn check_dng(
   data : Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) raise DngError {
   let file = DngFile::open(data)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       file.verify_image()
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(data.length().to_uint64()) {
+    file.check_rgb_preview(index, data[pos.to_int():(pos + n).to_int()])
+  }
+  result
 }
 
 ///|
@@ -371,13 +401,19 @@ pub async fn check_dng_at(
   read_at : async (Int64, Int32) -> Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) {
   let (source, file) = open_big(size, read_at)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       source.verify_image(file)
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(source.size) {
+    if n <= source.remaining.to_uint64() {
+      file.check_rgb_preview(index, source.read(pos, n)[:])
+    }
+  }
+  result
 }
 
 ///|

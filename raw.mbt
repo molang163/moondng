@@ -563,7 +563,17 @@ fn RawImage::read_block(
       if meta.sample_format == 3 {
         F32(decode_jxl_float(bytes, w, rows, planes))
       } else {
-        U16(decode_jxl(bytes, w, rows, meta.bits, planes, scratch?))
+        U16(
+          decode_jxl(
+            bytes,
+            w,
+            rows,
+            meta.bits,
+            planes,
+            dither8=layout.dither_jxl8,
+            scratch?,
+          ),
+        )
       }
     7 | 34892 if layout.baseline_preview ||
       layout.cfa_dct ||
@@ -611,7 +621,9 @@ fn RawImage::read_block(
   let data = if (w != layout.width || lines != rows) &&
     layout.chroma is Some(k) &&
     block is U16(samples) {
-    U16(k.expand(samples, w, lines, layout.width, rows))
+    let expanded = make_samples(layout.width * rows)
+    k.expand_into(samples, w, lines, layout.width, rows, expanded)
+    U16(expanded)
   } else {
     block
   }

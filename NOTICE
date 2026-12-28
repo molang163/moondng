@@ -89,6 +89,10 @@ https://github.com/libjxl/libjxl-tiny/blob/8eae18172059d54f5c734ca814f23b96eebff
 Parts of the entropy decoder, color routines, JPEG reconstruction and
 bit reader derive from these projects through jxl-oxide.
 
+jpeg_xl_dither.mbt adapts the kDither pattern and output rounding from
+libjxl v0.13.0, lib/jxl/render_pipeline/stage_write.cc. The original blue
+noise pattern is available at https://momentsingraphics.de/BlueNoise.html#Downloads.
+
 The MoonBit VarDCT encoder adapts parts of libjxl-tiny's encoder/enc_xyb.cc,
 enc_frame.cc, enc_group.cc, enc_adaptive_quantization.cc, ac_context.h
 and quant_weights.{h,cc}. It uses one group, fixed DCT8 blocks, lookup

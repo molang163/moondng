@@ -45,6 +45,13 @@ and regenerate the internal package interfaces with `moon info`.
 - Convert XYB layers into the source encoding before blending. Reuse the
   same matrices and transfer curves as the single-frame DNG path, without
   display tone mapping or a second inverse XYB transform after blending.
+- Expose spot colors separately for an unconverted XYB stream. The DNG
+  reader mixes them into linear RGB before applying the transfer function.
+  When converting floating-point samples to 8-bit CFA or LinearRaw it
+  uses the [libjxl 0.13 dither pattern](../../jpeg_xl_dither.mbt) in
+  canvas coordinates. Rendered previews keep nearest rounding to avoid
+  amplifying dither noise during subsequent color conversion. See
+  [NOTICE](../../NOTICE) for the source and license.
 - Correct the mirrored centre weight of a one-row Gabor filter
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats

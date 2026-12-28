@@ -188,6 +188,44 @@ priv struct ImageStreamSpotColor {
 }
 
 ///|
+fn ImageStreamSpotColor::opacity(
+  self : ImageStreamSpotColor,
+  x : Int32,
+  y : Int32,
+) -> Float {
+  let (dx, dy) = self.start_offset_xy
+  guard x + dx >= 0 && y + dy >= 0 else { return 0.0 }
+  sample_f32(self.grid, x + dx, y + dy, self.bit_depth) * self.solidity
+}
+
+///|
+/// Defer spot compositing when the stream still holds XYB. The returned
+/// function works on a chunk of linear RGB at the given canvas offset.
+pub fn ImageStream::defer_spot_colors(
+  self : ImageStream,
+) -> ((Array[FixedArray[Float]], Int32, Int32) -> Unit)? {
+  guard !self.spot_colors.is_empty() else { return None }
+  let spots = self.spot_colors.copy()
+  self.spot_colors.clear()
+  Some(fn(buf, offset, count) {
+    for spot in spots {
+      let (r, g, b) = spot.rgb
+      for i in 0..<count {
+        let pixel = offset + i
+        let (x, y) = self.to_original_coord(
+          pixel % self.width,
+          pixel / self.width,
+        )
+        let mix = spot.opacity(x, y)
+        buf[0][i] = r * mix + buf[0][i] * (1.0 - mix)
+        buf[1][i] = g * mix + buf[1][i] * (1.0 - mix)
+        buf[2][i] = b * mix + buf[2][i] * (1.0 - mix)
+      }
+    }
+  })
+}
+
+///|
 fn ImageStream::from_render(render : Render, skip_alpha : Bool) -> ImageStream {
   let orientation = render.orientation
   guard orientation >= 1 && orientation <= 8 else {
@@ -503,20 +541,13 @@ fn ImageStream::write_samples(
         } else {
           let mut tmp_sample = sample_f32(grid, x, y, bit_depth)
           for spot in self.spot_colors {
-            let (start_x, start_y) = spot.start_offset_xy
             let (r, g, b) = spot.rgb
             let color = match self.c {
               0 => r
               1 => g
               _ => b
             }
-            let sx = orig_x + start_x
-            let sy = orig_y + start_y
-            let mix = if sx >= 0 && sy >= 0 {
-              sample_f32(spot.grid, sx, sy, spot.bit_depth) * spot.solidity
-            } else {
-              0.0
-            }
+            let mix = spot.opacity(orig_x, orig_y)
             tmp_sample = color * mix + tmp_sample * (1.0 - mix)
           }
           from_f32(count, tmp_sample)
