@@ -754,7 +754,8 @@ fn parse_ifds(
     width,
     height,
     planes~,
-    bayer=bayer.is_bayer(),
+    bayer~,
+    bits~,
     linear_u16=sample_format == 1 && bits <= 16,
     color_planes~,
   )
@@ -841,7 +842,7 @@ fn parse_ifds(
   let mut marker = None
   let mut points = 0
   let mut rectangles = 0
-  for ops in [lens.full.stored, lens.full.linear] {
+  for ops in [lens.full.stored, lens.full.linear, lens.full.rgb] {
     for op in ops {
       if op is Repair(b, _) {
         if marker is None {

@@ -202,3 +202,130 @@ test "an optional list cannot hide required constant repair" {
     assert_eq(raw.samples[9], 0)
   }
 }
+
+///|
+fn mono_defects(tag : Int32, code : Array[Int32]) -> RawImage raise DngError {
+  let extra = { 262: (3, [34892]) }
+  extra[tag] = (7, code)
+  let raw = decode(
+    container_fixture(
+      omit=[33421, 33422, 50713, 50714, 50719, 50720, 50829],
+      root_omit=[50723, 50730],
+      extra~,
+    ),
+  )
+  for i in 0..<30 {
+    raw.samples[i] = (i * i + 1).to_uint16()
+  }
+  raw
+}
+
+///|
+fn mono_codes(
+  raw : RawImage,
+  stage : Stage,
+  lens~ : Bool = true,
+) -> Array[Int32] raise DngError {
+  let image = raw.develop(stage~, tone=Linear, orientation=1, bits=16, lens~)
+  Array::makei(30, i => {
+    (image.pixels[6 * i].to_int() << 8) + image.pixels[6 * i + 1].to_int()
+  })
+}
+
+///|
+// dng_validate 1.7.1, 6 x 5 quadratic ramp. The top left marker has
+// no usable diagonal donor and must remain unchanged.
+test "monochrome marker uses the opcode phase and the original neighbors" {
+  for phase in 0..<4 {
+    let expected = if phase == 0 || phase == 3 {
+      [0, 75, 295, 510]
+    } else {
+      [75, 222, 271, 485]
+    }
+    for tag in [51008, 51009, 51022] {
+      let raw = mono_defects(tag, one_opcode(4, opcode_words([0, phase])))
+      let points = [0, 7, 14, 29]
+      for i in points {
+        raw.samples[i] = 0
+      }
+      let before = raw.to_le_bytes()
+      let sensor = mono_codes(raw, Sensor)
+      assert_eq(sensor[14], if tag == 51022 { 0 } else { expected[2] })
+      let codes = mono_codes(raw, Demosaic, lens=false)
+      assert_eq(points.map(i => codes[i]), expected)
+      assert_eq(raw.to_le_bytes(), before)
+    }
+  }
+}
+
+///|
+test "a monochrome marker is a 16-bit code and an optional repair can be disabled" {
+  let op = one_opcode(4, opcode_words([65536, 2]), optional=true)
+  let raw = mono_defects(51008, op)
+  raw.samples[14] = 0
+  assert_eq(raw.meta.bad_pixel_marker, Some(65536U))
+  assert_eq(mono_codes(raw, Sensor, lens=false)[14], 0)
+  assert_eq(mono_codes(raw, Sensor)[14], 271)
+  assert_true(
+    container_error(linear_fixture(extra={ 51008: (7, op) })) is Unsupported(_),
+  )
+}
+
+///|
+test "monochrome list points use gradients or the first available ring" {
+  let op = bad_list([0, 1, 0, 2, 2], optional=true)
+  let single = mono_defects(51008, op)
+  single.samples[14] = 0
+  assert_eq(mono_codes(single, Sensor, lens=false)[14], 0)
+  assert_eq(mono_codes(single, Sensor)[14], 201)
+  assert_true(
+    container_error(linear_fixture(extra={ 51008: (7, op) })) is Unsupported(_),
+  )
+  for tag in [51008, 51009, 51022] {
+    for phase in 0..<4 {
+      let raw = mono_defects(
+        tag,
+        bad_list([phase, 4, 0, 0, 0, 1, 1, 2, 2, 4, 5]),
+      )
+      let points = [0, 7, 14, 29]
+      for i in points {
+        raw.samples[i] = 0
+      }
+      assert_eq(raw.meta.bad_point_count, 4)
+      let codes = mono_codes(raw, Demosaic, lens=false)
+      let expected = if phase == 0 || phase == 3 {
+        [75, 75, 295, 510]
+      } else {
+        [75, 222, 271, 485]
+      }
+      assert_eq(points.map(i => codes[i]), expected)
+    }
+  }
+}
+
+///|
+test "monochrome list rectangles use repaired points and write only the specified sites" {
+  // SDK 1.7.1. For the row, transpose the image and the column result:
+  // the SDK's direct row path writes four rows up and four columns right.
+  for
+    (list, indices, values) in [
+      (
+        [0, 1, 1, 2, 2, 1, 3, 4, 5],
+        [9, 10, 14, 15, 16, 21, 22],
+        [76, 65, 206, 300, 326, 556, 401],
+      ),
+      ([0, 0, 1, 0, 2, 5, 3], [2, 8, 14, 20, 26], [9, 69, 201, 405, 623]),
+      (
+        [0, 0, 1, 2, 0, 3, 6],
+        [12, 13, 14, 15, 16, 17],
+        [311, 347, 343, 354, 341, 399],
+      ),
+    ] {
+    let raw = mono_defects(51008, bad_list(list))
+    let expected = Array::makei(30, i => i * i + 1)
+    for k, i in indices {
+      expected[i] = values[k]
+    }
+    assert_eq(mono_codes(raw, Sensor), expected)
+  }
+}
