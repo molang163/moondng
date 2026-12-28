@@ -72,25 +72,31 @@ fn DctFrame::arithmetic(self : DctFrame) -> Bool {
 }
 
 ///|
-// SOF1 and SOF3 can have different DHT and DQT constraints before the
-// frame itself. Look past tables and application data in just the first tile.
-fn jpeg_has_sof1(
+// Decide how to parse shared tables before decoding the first block.
+// Both RGB previews and packed CFA tiles can use Compression 7 for DCT.
+fn jpeg_frame_marker(
   data : Bytes,
   offset : Int32,
   count : Int32,
-) -> Bool raise DngError {
+) -> Int32 raise DngError {
   guard count >= 4 && offset >= 8 && offset <= data.length() - count else {
-    return false
+    return 0
   }
-  let reader = JpegReader::new(data[offset:offset + count], 1, 0, 12, None)
-  while reader.pos < count {
+  jpeg_sof(data[offset:offset + count])
+}
+
+///|
+fn jpeg_sof(block : BytesView) -> Int32 raise DngError {
+  guard block.has_prefix(b"\xff\xd8") else { return 0 }
+  let reader = JpegReader::new(block, 1, 0, 12, None)
+  while reader.pos < block.length() {
     match reader.marker() {
-      0xc1 => return true
-      0xc4 | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe => ignore(reader.segment())
-      _ => return false
+      0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe =>
+        ignore(reader.segment())
+      marker => return marker
     }
   }
-  false
+  0
 }
 
 ///|

@@ -541,20 +541,24 @@ fn Ifd::layout(
     (if file_size is Some(_) {
       copied is Some(src) && src.layout.cfa_dct
     } else {
-      jpeg_has_sof1(self.file.data, offsets[0], counts[0])
+      jpeg_frame_marker(self.file.data, offsets[0], counts[0]) == 0xc1
     })
+  // Compression 7 also carries lossless RGB previews. Read the marker
+  // before choosing DCT tables and validate every block with that codec.
+  let dct_preview = baseline_preview &&
+    (
+      self.scalar(262) != 2 ||
+      jpeg_frame_marker(self.file.data, offsets[0], counts[0]) != 0xc3
+    )
   let layout = Storage::{
     wider_sof3: false,
     lossy_jxl: false,
     jpeg_tables: if compression is (7 | 34892) {
-      self.jpeg_tables(
-        compression == 7 && !baseline_preview && !cfa_dct,
-        cfa_dct~,
-      )
+      self.jpeg_tables(compression == 7 && !dct_preview && !cfa_dct, cfa_dct~)
     } else {
       None
     },
-    baseline_preview,
+    baseline_preview: dct_preview,
     cfa_dct,
     chroma,
     tiled,
@@ -569,6 +573,11 @@ fn Ifd::layout(
     recovered_strip_size,
   }
   let kind = if tiled { "tile" } else { "strip" }
+  if compression == 1 &&
+    chroma is Some(k) &&
+    (width % k.sx != 0 || height % k.sy != 0 || w % k.sx != 0 || h % k.sy != 0) {
+    raise Invalid("unaligned YCbCr image or block dimensions")
+  }
   // NV21 stores a full luma plane followed by half as many chroma bytes.
   let stride = if self.nv21_bytes > 0 {
     w / 2 * 3
@@ -627,11 +636,35 @@ fn Ifd::layout(
     }
     if compression == 1 {
       let rows = layout.stored_rows(i, height)
-      let extra = count - stride * rows
+      let expected = if chroma is Some(k) && k.sx > 1 {
+        let cells = w / k.sx * (rows / k.sy)
+        let samples = if planar {
+          if i < blocks_per_plane {
+            w * rows
+          } else {
+            cells
+          }
+        } else {
+          w * rows + 2 * cells
+        }
+        samples * (bits / 8)
+      } else {
+        stride * rows
+      }
+      let extra = count - expected
       // Counts include any trailer. Only the stored dimensions determine
       // the row stride. The overlap and bounds checks cover the full count.
       guard extra >= 0 else {
         raise Invalid("invalid byte count for \{kind} \{i}")
+      }
+      // Without tag 530 a shortened 4:4:4 strip can resemble a padded
+      // 4:2:0 strip. Only infer either layout from an exact byte count.
+      if extra > 0 &&
+        chroma is Some(_) &&
+        !tiled &&
+        n == 1 &&
+        !self.entries.contains(530) {
+        raise Invalid("ambiguous uncompressed YCbCr strip size")
       }
       // Preserve the established single packed strip convention.
       let packed_trailer = !tiled &&
@@ -668,7 +701,7 @@ fn Ifd::layout(
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
       jxl_bits = Some(depth)
-    } else if compression == 34892 || baseline_preview || cfa_dct {
+    } else if compression == 34892 || dct_preview || cfa_dct {
       let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
@@ -679,7 +712,7 @@ fn Ifd::layout(
           rows,
           planes~,
           sector=layout.sector(i),
-          preview=baseline_preview,
+          preview=dct_preview,
           cfa_dct~,
           baseline_only~,
           shared?=layout.jpeg_tables,

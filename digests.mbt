@@ -341,13 +341,17 @@ pub fn check_dng(
   data : Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) raise DngError {
   let file = DngFile::open(data)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       file.verify_image()
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(data.length().to_uint64()) {
+    file.check_rgb_preview(index, data[pos.to_int():(pos + n).to_int()])
+  }
+  result
 }
 
 ///|
@@ -371,13 +375,19 @@ pub async fn check_dng_at(
   read_at : async (Int64, Int32) -> Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) {
   let (source, file) = open_big(size, read_at)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       source.verify_image(file)
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(source.size) {
+    if n <= source.remaining.to_uint64() {
+      file.check_rgb_preview(index, source.read(pos, n)[:])
+    }
+  }
+  result
 }
 
 ///|

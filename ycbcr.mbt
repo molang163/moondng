@@ -17,11 +17,24 @@ priv struct Chroma {
 }
 
 ///|
+// Some preview writers omit 530 but store one Y, Cb and Cr per pixel.
+// Limit this inference to one complete full-size strip. Otherwise TIFF
+// 6.0 p. 92 specifies 2x2 when the tag is absent.
+fn Ifd::implied_444(self : Ifd, w : Int32, h : Int32, bits : Int32) -> Bool {
+  !self.entries.contains(530) &&
+  self.single_preview_strip() &&
+  fits_image_size(w, h) &&
+  (self.scalar(284, default=1) catch { _ => 0 }) == 1 &&
+  (self.scalar(279) catch { _ => 0 }) == w * h * 3 * (bits / 8)
+}
+
+///|
 fn Ifd::chroma(
   self : Ifd,
-  bits : Int32,
+  info : AuxiliaryInfo,
   planar : Bool,
 ) -> Chroma raise DngError {
+  let bits = info.bits
   let standard = [0.299, 0.587, 0.114]
   let k = self.numbers(529, 3, [5], default=standard)
   guard k[0] >= 0.0 &&
@@ -55,16 +68,18 @@ fn Ifd::chroma(
   let pos = self.scalar(531, default=1)
   // Some cameras use zero for unspecified (e.g. #7023).
   guard pos is (0 | 1 | 2) else { raise Invalid("invalid YCbCrPositioning") }
-  // Only separate planes lack a JPEG luma component against which to
-  // measure subsampling. For packed blocks use the actual SOF ratios.
-  let factors = if !planar {
+  // Packed JPEG gives the actual subsampling in its SOF marker.
+  let plain = info.compression == 1 && self.nv21_bytes == 0
+  let factors = if !planar &&
+    (!plain || self.implied_444(info.width, info.height, bits)) {
     [1, 1]
   } else if self.entries.contains(530) {
     self.ints(530, 2, types=[3])
   } else {
     [2, 2]
   }
-  guard factors.all(s => s is (1 | 2 | 4)) else {
+  guard factors.all(s => s is (1 | 2 | 4)) &&
+    (!plain || factors[1] <= factors[0]) else {
     raise Invalid("invalid YCbCrSubSampling")
   }
   {
@@ -192,23 +207,100 @@ fn chroma_sample(
 }
 
 ///|
-fn Chroma::expand(
+fn Chroma::expand_into(
   self : Chroma,
   samples : Samples,
   w : Int32,
   h : Int32,
   width : Int32,
   height : Int32,
-) -> Samples {
-  let dst = make_samples(width * height)
+  dst : Samples,
+  step~ : Int32 = 1,
+  channel~ : Int32 = 0,
+) -> Unit {
   let d = if self.cosited { 0.0 } else { 0.5 }
   let read = i => samples[i].to_int()
   for y in 0..<height {
     let v = (y.to_double() + d) / self.sy.to_double() - d
     for x in 0..<width {
       let u = (x.to_double() + d) / self.sx.to_double() - d
-      dst[y * width + x] = chroma_sample(u, v, w, h, read).to_uint16()
+      dst[(y * width + x) * step + channel] = chroma_sample(u, v, w, h, read).to_uint16()
     }
   }
+}
+
+///|
+// TIFF 6.0 pp. 91–93. Chunky cells contain sx*sy luma samples followed
+// by Cb and Cr. In planar files only the two chroma planes are smaller.
+// Collect chroma across the entire image before interpolating at seams.
+fn Chroma::unpack_cells(
+  self : Chroma,
+  file : Tiff,
+  layout : Storage,
+  info : AuxiliaryInfo,
+) -> Samples {
+  let (w, h) = (info.width, info.height)
+  let (sx, sy) = (self.sx, self.sy)
+  let (cw, ch) = (w / sx, h / sy)
+  let step = info.bits / 8
+  let dst = make_samples(3 * w * h)
+  let cb = make_samples(cw * ch)
+  let cr = make_samples(cw * ch)
+  fn read(pos : Int32) -> UInt16 {
+    if step == 1 {
+      file.data[pos].to_uint16()
+    } else {
+      file.short(pos).to_uint16()
+    }
+  }
+  for i, start in layout.offsets {
+    let index = i % layout.blocks_per_plane
+    let x = index % layout.across * layout.width
+    let y = index / layout.across * layout.height
+    let width = layout.width.min(w - x)
+    let rows = layout.height.min(h - y)
+    if layout.block_planes == 1 {
+      let plane = i / layout.blocks_per_plane
+      if plane == 0 {
+        for r in 0..<rows {
+          let pos = start + r * layout.width * step
+          for c in 0..<width {
+            dst[((y + r) * w + x + c) * 3] = read(pos + c * step)
+          }
+        }
+      } else {
+        let samples = if plane == 1 { cb } else { cr }
+        for r in 0..<(rows / sy) {
+          file.unpack_row(
+            start + r * (layout.width / sx) * step,
+            info.bits,
+            samples,
+            (y / sy + r) * cw + x / sx,
+            width / sx,
+          )
+        }
+      }
+    } else {
+      let cell = (sx * sy + 2) * step
+      for r in 0..<(rows / sy) {
+        let row = start + r * (layout.width / sx) * cell
+        for c in 0..<(width / sx) {
+          let mut pos = row + c * cell
+          for dy in 0..<sy {
+            let base = (y + r * sy + dy) * w + x + c * sx
+            for dx in 0..<sx {
+              dst[(base + dx) * 3] = read(pos)
+              pos += step
+            }
+          }
+          let j = (y / sy + r) * cw + x / sx + c
+          cb[j] = read(pos)
+          cr[j] = read(pos + step)
+        }
+      }
+    }
+  }
+  self.expand_into(cb, cw, ch, w, h, dst, step=3, channel=1)
+  self.expand_into(cr, cw, ch, w, h, dst, step=3, channel=2)
   dst
 }

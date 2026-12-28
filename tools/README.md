@@ -253,6 +253,8 @@ node tools/verify_backends.mjs --advanced "$out/two"/*.dng
 
 The synthetic checks cover cropped masks, repeated instance names, RGBA output, black and white backgrounds, depth interpretation, preview color and shared tables. The JPEG tests change scan structure on public coefficients and add original small bitstreams. The two-channel check uses independent NumPy projection. The resulting DNGs can be reused in the offline darkroom.
 
+`verify_preview_color.py` compares uncompressed YCbCr with NumPy interpolation across strip and tile boundaries. It checks RGB SOF3 and DCT, lossy JPEG, integer Deflate, white-zero gray, and shortened payloads. `verify_auxiliary.py` checks extraction without `EnhanceParams` and rejects alignment or compositing of a reduced mask without a matching RAW.
+
 ## Camera profiles
 
 Use the same Python environment, the system Little CMS 2 shared library (`liblcms2-2` on Ubuntu), a release build of all targets and Node 24. Only the test harness loads Little CMS. For a smaller real-data run, add `--sample 7280` to `verify_profiles.py` and pass just that file to Node.
