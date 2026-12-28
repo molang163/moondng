@@ -250,7 +250,7 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     info: None,
     error: "",
     edits: starting(),
-    has_recipe: false,
+    recipe_geometry: None,
     recalled: false,
     sampling: None,
     undo: [],

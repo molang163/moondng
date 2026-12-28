@@ -203,6 +203,9 @@ pub fn peek(edge : Int32) -> Int32 {
 
   if stream is Some((at, length, info)) &&
     (plain < 0 || better(streamed, plain_size, edge)) {
+    if info.preview is Some({ application: "moondng", settings: "Recipe", .. }) {
+      note["rendered"] = Json::boolean(true)
+    }
     // A full-size bitmap can cost more memory than the RAW itself. Decode
     // only the block means for large camera previews on small displays.
     if edge <= 1000 &&
