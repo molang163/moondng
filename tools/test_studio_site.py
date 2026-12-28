@@ -4,7 +4,9 @@
 import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from threading import Event, Thread
@@ -74,6 +76,56 @@ def slow_start(browser, site):
     if errors or asked.count("app.js") < 2 or asked.count("engine.wasm") < 2:
         raise ValueError(f"unexpected recovery: {errors} {asked}")
     print("A photo chosen before the program arrived opened after two lost connections.")
+
+
+def update(browser, site):
+    """Publish another version. An idle page moves to it, an open photo stays."""
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copytree(site, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("samples"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=root)) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            url = f"http://127.0.0.1:{server.server_port}/"
+            idle, busy = (browser.new_context(locale="zh-CN").new_page() for _ in range(2))
+            try:
+                for page in (idle, busy):
+                    page.goto(url)
+                    page.locator("html.started").wait_for()
+                    page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
+                                       ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
+                    path = Path(root) / name
+                    text, count = re.subn(old, new, path.read_text(encoding="utf-8"))
+                    if count != 1:
+                        raise ValueError(f"no version in {name}")
+                    path.write_text(text, encoding="utf-8")
+                    later = path.stat().st_mtime + 60
+                    os.utime(path, (later, later))
+                for page in (busy, idle):
+                    page.reload()
+                    page.locator("html.started").wait_for()
+                    if page is busy:
+                        page.locator("#file").set_input_files(SAMPLE)
+                        ready(page)
+                expect(idle.locator("footer")).to_contain_text("v99.0.0", timeout=15000)
+                busy.evaluate("""async () => {
+                    while (!(await caches.keys()).every(key => key.includes("-ffff"))) await new Promise(r => setTimeout(r, 50));
+                }""")
+                expect(busy.locator("html")).to_have_class(re.compile("open"))
+                busy.locator("#home").click()
+                busy.locator("html.started").wait_for()
+                busy.reload()
+                expect(busy.locator("footer")).to_contain_text("v99.0.0")
+            finally:
+                idle.context.close()
+                busy.context.close()
+                server.shutdown()
+                thread.join()
+    print("A new version replaced an idle page and left an open photo alone.")
 
 
 def check(browser, site, shots, *, mobile):
@@ -203,6 +255,7 @@ def main():
                                      args=["--disable-gpu", "--disable-background-networking"])
         try:
             slow_start(browser, args.site)
+            update(browser, args.site)
             check(browser, args.site, args.shots, mobile=True)
             check(browser, args.site, None, mobile=False)
         finally:

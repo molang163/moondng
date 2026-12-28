@@ -546,8 +546,15 @@ extern "js" fn load_engine(
 /// runs, so that it does not compete with the first download.
 extern "js" fn keep_offline(mobile : Bool) -> Unit =
   #|(mobile) => {
-  #|  if (document.getElementById("engine-wasm") || !("serviceWorker" in navigator) || !isSecureContext) return;
-  #|  navigator.serviceWorker.register("./sw.js?" + (mobile ? "mobile" : "engine"))
+  #|  const worker = navigator.serviceWorker;
+  #|  if (document.getElementById("engine-wasm") || !worker || !isSecureContext) return;
+  #|  const known = worker.controller;
+  #|  worker.oncontrollerchange = () => {
+  #|    // A newer version is ready. Show it unless somebody is busy here.
+  #|    const busy = document.querySelector("html:is(.open, .waiting, .held), dialog[open], .loading");
+  #|    if (known && !busy && document.hasFocus()) location.reload();
+  #|  };
+  #|  worker.register("./sw.js?" + (mobile ? "mobile" : "engine"))
   #|    .catch(e => console.warn("Offline cache", e));
   #|}
 
