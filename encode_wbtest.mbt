@@ -10,6 +10,7 @@ test "binary PPM and truecolor PNG carry big-endian 16-bit samples" {
     preview: None,
     pixels: b"\x00\xff\x01\x00\xff\xff\x01\x03\xff\xff\x00\x00",
   }
+  assert_eq(img.ppm_header(), b"P6\n2 1\n65535\n")
   assert_eq(
     img.ppm(),
     b"P6\n2 1\n65535\n\x00\xff\x01\x00\xff\xff\x01\x03\xff\xff\x00\x00",
@@ -43,6 +44,7 @@ test "8-bit sRGB PNG names its color space" {
     preview: None,
     pixels: b"\xf0\xab\x05",
   }
+  assert_eq(img.ppm_header(), b"P6\n1 1\n255\n")
   assert_eq(img.ppm(), b"P6\n1 1\n255\n\xf0\xab\x05")
   assert_eq(img.png()[37:46].to_owned(), b"sRGB\x00\xae\xce\x1c\xe9")
 }

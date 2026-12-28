@@ -438,12 +438,11 @@ fn[T : RowChannel] OutputTransform::linear_row(
     self.stage == SRGB &&
     self.gains.length() == 3 &&
     self.profile is Some(profile) {
-    let matrix = profile.matrix
+    let matrix = RgbMatrix::new(profile.matrix)
     let gain = self.gain
     for p in 0..<count {
       let i = p * 3
-      let RGB(r, g, b) = matrix_rgb(
-        matrix,
+      let RGB(r, g, b) = matrix.apply(
         T::read(row[i]),
         T::read(row[i + 1]),
         T::read(row[i + 2]),
@@ -525,19 +524,18 @@ fn[T : RowChannel] OutputTransform::display_row(
     look.table is None &&
     look.curve is None &&
     look.rgb is None {
-    let to_rimm = look.to_rimm
-    let to_srgb = look.to_srgb
+    let to_rimm = RgbMatrix::new(look.to_rimm)
+    let to_srgb = RgbMatrix::new(look.to_srgb)
     let gain = look.shadow_gain
     for p in 0..<count {
       let i = p * 3
-      let RGB(r, g, b) = matrix_rgb(
-        to_rimm,
+      let RGB(r, g, b) = to_rimm.apply(
         T::read(row[i]),
         T::read(row[i + 1]),
         T::read(row[i + 2]),
       )
       let RGB(r, g, b) = tone_channels(false, gain, None, r, g, b)
-      let RGB(r, g, b) = matrix_rgb(to_srgb, r, g, b)
+      let RGB(r, g, b) = to_srgb.apply(r, g, b)
       let RGB(r, g, b) = natural(r, g, b)
       row[i] = T::write(r)
       row[i + 1] = T::write(g)

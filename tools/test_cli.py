@@ -309,12 +309,14 @@ class CliTest(unittest.TestCase):
         import resource
         import signal
 
-        def limit_output():
-            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+        # The PPM header fits in 16 bytes, so the second write must fail.
+        for action, name, limit in [("raw", "sensor.raw", 8), ("develop", "color.png", 8),
+                                    ("develop", "color.ppm", 16)]:
+            def limit_output(size=limit):
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
 
-        for action, name in [("raw", "sensor.raw"), ("develop", "color.png")]:
-            with self.subTest(action=action):
+            with self.subTest(action=action, name=name):
                 before = set(self.folder.iterdir())
                 output = self.folder / name
                 result = subprocess.run([CLI, action, self.source, output],
@@ -325,7 +327,7 @@ class CliTest(unittest.TestCase):
                 self.assertNotIn(b"WriterError.TransportError", result.stderr)
                 self.cli(action, self.source, output)
                 complete = output.read_bytes()
-                self.assertGreater(len(complete), 8)
+                self.assertGreater(len(complete), limit)
                 self.cli(action, self.source, output, status=1)
                 self.assertEqual(output.read_bytes(), complete)
                 self.assertEqual(set(self.folder.iterdir()), before | {output})
