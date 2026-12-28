@@ -124,7 +124,7 @@ class CliTest(unittest.TestCase):
         existing = output / "Bayer ramp.jpg"
         existing.write_bytes(b"keep")
         result = subprocess.run([CLI, "batch", ".", output, "--recipe", RECIPE],
-                                cwd=self.folder, capture_output=True, text=True)
+                                cwd=self.folder, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("broken.dng", result.stderr)
         self.assertIn("Bayer ramp.jpg", result.stderr)
@@ -154,7 +154,7 @@ class CliTest(unittest.TestCase):
         except (OSError, NotImplementedError):
             self.skipTest("symlinks unavailable")
         result = subprocess.run([CLI, "batch", ".", "out", "--recipe", RECIPE],
-                                cwd=self.folder, capture_output=True, text=True)
+                                cwd=self.folder, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("cannot open input", result.stderr)
         self.assertIn("0.DNG", result.stderr)
