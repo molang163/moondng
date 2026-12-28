@@ -332,13 +332,17 @@ class CliTest(unittest.TestCase):
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
+        # 6x5 lossless 12-bit ramp from jpeg_xl_wbtest.mbt.
+        narrow = bytes.fromhex(
+            "ff0a202018142d0208000100b8004b12a54285249642e61d0000003090de1c89"
+            "442291c646229148a4b191482412696c24128944fab3c8222b4b8950")
         out = self.folder / "sensor.raw"
         signature = bytes.fromhex("0000000c4a584c200d0a870a00000014667479706a786c20000000006a786c20")
         boxed = signature + pack(">I4s", len(stream) + 8, b"jxlc") + stream
         for block, bits, width in [
                 (stream[:-1], 13, 6), (stream + b"\0", 13, 6), (stream, 13, 5),
                 (boxed[:-1], 13, 6), (boxed + b"\0\0\1", 13, 6),
-                (stream, 8, 6), (stream, 12, 6),
+                (stream, 8, 6), (narrow, 10, 6),
                 # TOC adjusted to hide a missing hybrid integer payload or a longer truncation.
                 (stream[:12] + b"\xc8" + stream[13:-1], 13, 6),
                 (stream[:12] + b"\x9c" + stream[13:-12], 13, 6)]:
@@ -346,10 +350,14 @@ class CliTest(unittest.TestCase):
                                             bits=bits, samples=block))
             self.cli("raw", self.source, out, status=1)
             self.assertFalse(out.exists())
-        self.source.write_bytes(fixture(width=6, height=5, compression=52546,
-                                        bits=13, samples=stream))
-        self.cli("raw", self.source, out)
-        self.assertEqual(out.read_bytes(), pack("<30H", *(17 + 251*i for i in range(30))))
+        # A 16-bit codestream can store highlights beyond the TIFF white level.
+        expected = pack("<30H", *(17 + 251*i for i in range(30)))
+        for bits in (12, 13):
+            self.source.write_bytes(fixture(width=6, height=5, compression=52546,
+                                            bits=bits, samples=stream))
+            self.cli("raw", self.source, out)
+            self.assertEqual(out.read_bytes(), expected)
+            out.unlink()
         padded = boxed + bytes(3)
         block_digest = md5(padded, usedforsecurity=False).digest()
         stored = md5(block_digest, usedforsecurity=False).digest()
@@ -359,7 +367,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual([i["field"] for i in report["issues"]], ["StripByteCounts"])
         self.assertEqual(report["image_digest"]["status"], "match")
         self.cli("raw", self.source, "padded.raw")
-        self.assertEqual((self.folder / "padded.raw").read_bytes(), out.read_bytes())
+        self.assertEqual((self.folder / "padded.raw").read_bytes(), expected)
 
     def test_strip_cannot_alias_external_metadata(self):
         # The 24-byte sensor strip is immediately followed by ColorMatrix1.
