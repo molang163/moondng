@@ -6,6 +6,8 @@
 
 [页面](../studio/app/)由 MoonBit 编译成 JavaScript。[显影引擎](../studio/engine/)在浏览器的 Worker 中运行。触屏设备用普通 Wasm 控制内存，桌面用 Wasm-GC。网站只下载和缓存当前设备需要的引擎。[桥接脚本](../studio/worker.js)读本机文件、交接缓冲区。单文件版把脚本、样式、两种引擎和可选样片放在同一个 HTML 里，打开时无需联网。
 
+[网站](../studio/site-head.html)先显示首页，同时请求界面脚本和引擎。脚本到达之前，选好或拖入的照片会先留在页面里，引擎就绪后自动打开。连接中断时，页面会重新下载缺少的脚本或引擎。引擎运行后才安装 Service Worker，避免和首次下载抢带宽。[构建脚本](../studio/build.py)缩短编译器生成的长名字，让不会同时使用的局部变量共用位置，计算过程不变。
+
 1. 如果 DNG 里有内嵌预览，暗房先用它占位。触屏设备优先选长边达到 1000 像素的最小预览。对于长边超过 2048 像素的三通道基线 JPEG，暗房只用每个 8×8 块的直流系数生成小图。读到 RAW 并生成预览后才能开始调整。
 2. 解码器用完整文件校验目录、块位置和压缩头。对于有多个图块或条带的主图，Worker 按原偏移读取各自的文件切片。[块调度](../studio/engine/blocks.mbt)把相邻的小条带合并到一次读取，保留各自的索引、样本类型和 SOF3 超范围计数。按索引拼好所有块后才发布主图。
 3. 缩小的拜耳预览合并相邻感光点。看实际像素时，暗房按可见区域取全分辨率数据。拜耳照片在 1:1 和超过原尺寸一半的导出中使用 AHD。CLI 和暗房共用相机颜色变换。
@@ -34,7 +36,7 @@
 
 ## From file to preview
 
-MoonBit builds the interface as JavaScript. Touch devices run the rendering engine as Wasm to limit memory use. Desktops use Wasm-GC. The website downloads and caches only the selected engine. The offline HTML includes both. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
+MoonBit builds the interface as JavaScript. Touch devices run the rendering engine as Wasm to limit memory use. Desktops use Wasm-GC. The website downloads and caches only the selected engine. The offline HTML includes both. On the website, the start page appears first and requests the interface and the engine together. A photo chosen or dropped before they arrive opens once the engine is ready. The page retries either file after a lost connection. It installs the service worker only after the engine runs. The build shortens generated names and lets local variables that are never in use together share a place, without changing any calculation. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
 
 On touch devices the studio prefers the smallest embedded preview whose longer side reaches 1,000 pixels. For three-component baseline JPEGs over 2,048 pixels on the longer side, it uses the DC coefficient of each 8×8 block to produce a small placeholder.
 

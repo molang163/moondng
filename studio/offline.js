@@ -9,7 +9,9 @@ assets.push(engine);
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(version).then(cache =>
-    cache.addAll(assets.map(path => new Request(root + path, {cache: "reload"})))));
+    // Ask the server whether each file is current. The page has just
+    // loaded most of them, and an unchanged file is not sent again.
+    cache.addAll(assets.map(path => new Request(root + path, {cache: "no-cache"})))));
 });
 
 self.addEventListener("activate", event => {

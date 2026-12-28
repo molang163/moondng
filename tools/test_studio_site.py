@@ -14,8 +14,70 @@ from playwright.sync_api import expect, sync_playwright
 from test_studio import SAMPLE, ready
 
 
+def slow_start(browser, site):
+    """Choose a photo before the program arrives, over a line that breaks twice."""
+    asked, program = [], Event()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            name = self.path.split("?")[0].rsplit("/", 1)[1]
+            asked.append(name)
+            first = asked.count(name) == 1
+            if name == "app.js" and first:
+                self.close_connection = True
+                return
+            if name == "app.js":
+                program.wait(20)
+            self.broken = name == "engine.wasm" and first
+            try:
+                super().do_GET()
+            except (ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
+
+        def copyfile(self, source, output):
+            if self.broken:
+                output.write(source.read(128 * 1024))
+                self.close_connection = True
+            else:
+                super().copyfile(source, output)
+
+    handler = partial(Handler, directory=site)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = browser.new_page(locale="zh-CN")
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        words = "[...document.querySelectorAll('#welcome, footer')].map(e => e.innerText).join()"
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="commit")
+            expect(page.locator("#choose-label")).to_have_text("选择照片")
+            before = page.evaluate(words)
+            with page.expect_file_chooser() as chooser:
+                page.locator("#choose").click()
+            chooser.value.set_files(SAMPLE)
+            expect(page.locator("#choose-wait")).to_be_visible()
+            program.set()
+            ready(page)
+            expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+            page.locator("#home").click()
+            if page.evaluate(words) != before:
+                raise ValueError("the start page changed its words when the program arrived")
+        finally:
+            program.set()
+            page.close()
+            server.shutdown()
+            thread.join()
+    if errors or asked.count("app.js") < 2 or asked.count("engine.wasm") < 2:
+        raise ValueError(f"unexpected recovery: {errors} {asked}")
+    print("A photo chosen before the program arrived opened after two lost connections.")
+
+
 def check(browser, site, shots, *, mobile):
-    requests = []
+    requests, answers = [], []
     started, resume, disconnected = Event(), Event(), Event()
 
     class Handler(SimpleHTTPRequestHandler):
@@ -25,6 +87,10 @@ def check(browser, site, shots, *, mobile):
         def do_GET(self):
             requests.append(self.path)
             super().do_GET()
+
+        def send_response(self, code, message=None):
+            answers.append((self.path, int(code)))
+            super().send_response(code, message)
 
         def copyfile(self, source, output):
             if self.path.endswith(".dng") and not started.is_set():
@@ -72,6 +138,8 @@ def check(browser, site, shots, *, mobile):
                 fetched = {path for path in requests if path.endswith(".wasm")}
                 if fetched != {"/moondng/" + expected}:
                     raise ValueError(f"expected only {expected}, got {fetched}")
+                if answers.count(("/moondng/" + expected, 200)) != 1:
+                    raise ValueError("the engine was sent twice on the first visit")
                 if shots:
                     shots.mkdir(parents=True, exist_ok=True)
                     for width, height in [(320, 568), (363, 690), (1366, 836)]:
@@ -134,6 +202,7 @@ def main():
         browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
                                      args=["--disable-gpu", "--disable-background-networking"])
         try:
+            slow_start(browser, args.site)
             check(browser, args.site, args.shots, mobile=True)
             check(browser, args.site, None, mobile=False)
         finally:

@@ -2,3 +2,4 @@
 *.png binary
 *.wasm binary
 *.dng binary
+*.avif binary

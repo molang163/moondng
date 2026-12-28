@@ -172,7 +172,7 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
   The default offline HTML embeds #7280. A gallery build uses the five
   complete CC0 originals from raw.pixls.us, either embedded for offline use
   or downloaded on demand when serving a site directory.
-- [Start page picture](../studio/photos/hero.jpg) is #7751 at +0.25 EV and
+- [Start page picture](../studio/photos/hero.avif) is #7751 at +0.25 EV and
   saturation 1.2, cropped to its middle and resized to 1200 × 545.
 
 ## Development tools

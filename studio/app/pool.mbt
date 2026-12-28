@@ -35,6 +35,7 @@ fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
     act()
   } else if !self.failure.is_empty() {
     page().mark("waiting", false)
+    page().mark("held", false)
     notice(self.failure)
   } else {
     self.pending.push(act)
@@ -50,6 +51,7 @@ fn Pool::start(self : Pool) -> Unit {
     )
     self.pending.clear()
     page().mark("waiting", false)
+    page().mark("held", false)
     notice(self.failure)
   }
   fn launch(engine : Js) {
@@ -70,6 +72,8 @@ fn Pool::start(self : Pool) -> Unit {
           self.ready.push(hand)
           if self.ready.length() == 1 {
             page().mark("started", true)
+            page().mark("held", false)
+            keep_offline(touch_screen())
             for act in self.pending {
               act()
             }
@@ -106,7 +110,17 @@ fn Pool::start(self : Pool) -> Unit {
     self.hands = []
     launch(self.engine)
   } else {
-    load_engine(touch_screen(), launch, fail)
+    load_engine(
+      touch_screen(),
+      share => {
+        by_id("choose-wait").say(
+          say("正在准备 ", "Getting ready ") +
+          "\{(share * 100.0).to_int()}%",
+        )
+      },
+      launch,
+      fail,
+    )
   }
 }
 
