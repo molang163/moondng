@@ -836,7 +836,7 @@ fn Frame::processing_size(self : Frame) -> String {
 fn finish_open() -> Unit {
   if page().matches(".waiting") {
     page().mark("waiting", false)
-    if !exporter.running && view.joining == 0 {
+    if !exporter.running && !merge.running && view.joining == 0 {
       processing("")
     }
   }
@@ -1021,7 +1021,7 @@ fn Stage::open(
             session,
             () => {
               self.decode_ms = now() - started
-              self.fetch_overview(info, session, fail)
+              self.fetch_overview(info, frame.sampling, session, fail)
             },
             fail,
           )
@@ -1133,6 +1133,20 @@ fn Frame::show_picture(
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
   self.use_note(note)
+  // Read recipes with the filmstrip, before a batch export selects the
+  // edited photos. A local change, even a reset, takes precedence.
+  let text = reply.str("recipe")
+  if !self.has_recipe && !text.is_empty() {
+    let recipe = @json.parse(text) catch { _ => Json::null() }
+    self.has_recipe = true
+    self.sampling = @json.from_json(field_of(recipe, "sampling")) catch {
+      _ => None
+    }
+    if !self.recalled {
+      self.edits = @edit.Edits::parse(field_of(recipe, "edits"))
+      refresh()
+    }
+  }
   if number_of(note, "length") > 0.0 {
     decode_picture(
       reply.get("buffer"),
@@ -1147,18 +1161,19 @@ fn Frame::show_picture(
 fn Stage::fetch_overview(
   self : Stage,
   info : Info,
+  saved : @edit.Sampling?,
   session : Int32,
   fail : (String) -> Unit,
 ) -> Unit {
-  // A crop may already have been recalled. Express the fitted bounds in
-  // terms of the whole photograph for a recipe, before any further edits.
+  // A different window or a recalled crop can change the overview step.
+  // Preserve the sampling used for the saved DNG's tone and noise analysis.
   let area = extent()
   let (across, down) = self.fit_pixels()
-  self.sampling = {
+  self.sampling = saved.unwrap_or({
     width: across * info.width.to_double() / area.width,
     height: down * info.height.to_double() / area.height,
     touch: touch_screen(),
-  }
+  })
   let step = self.sampling.step(info.width, info.height)
   self.step = step
   let rows = (info.height - 1) / step + 1
@@ -1252,7 +1267,7 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
   let mut spare = self.replica_limit - self.replicas.length()
   fn joined() {
     self.joining -= 1
-    if self.joining == 0 && !exporter.running {
+    if self.joining == 0 && !exporter.running && !merge.running {
       processing("")
     }
   }

@@ -370,6 +370,9 @@ fn run_export() -> Unit {
     notice(message, file?=saved)
   }
   exporter.cancel = Some(() => {
+    // A DNG writer can spend seconds in a synchronous Wasm call.
+    // Stop it now so the filmstrip can use the helper slot again.
+    pause_strip()
     finish(
       say("已取消，导出 \{count} 张", "Canceled after \{count} photos"),
     )
@@ -532,6 +535,7 @@ fn export_samples(
 fn export_dng(
   frame : Frame,
   save : (FixedArray[Js], String, String) -> Unit,
+  progress : (Double) -> Unit,
   done : (String) -> Unit,
 ) -> Unit {
   let session = view.session
@@ -554,9 +558,21 @@ fn export_dng(
     pool.ask(
       worker,
       "convert",
-      { "edits": edits, "lossy": Json::boolean(exporter.lossy) },
+      {
+        "edits": edits,
+        "remove_edits": Json::boolean(frame.has_recipe && edits is Null),
+        "lossy": Json::boolean(exporter.lossy),
+        "sampling": ToJson::to_json(view.sampling),
+      },
       reply => {
-        if session == view.session && reply.str("error").is_empty() {
+        if session != view.session {
+          return
+        }
+        if reply.str("kind") == "progress" {
+          progress(reply.num("percent") / 100.0)
+          return
+        }
+        if reply.str("error").is_empty() {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
           if exporter.lossy && reply.flag("kept") {
@@ -593,7 +609,7 @@ fn export_photo(
       return
     }
     Dng => {
-      export_dng(frame, save, done)
+      export_dng(frame, save, progress, done)
       return
     }
     Jpeg | Png | Ppm => ()

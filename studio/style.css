@@ -396,6 +396,7 @@ dialog .running { opacity: .45; pointer-events: none; }
   .film #more { width: 32px; height: 32px; }
   .film { --thumb: 36px; }
   .frame .file { max-width: 74px; padding-inline: 1px; }
+  .frame.edited .edge::before { float: none; display: inline-block; margin: 0 5px 1px 0; }
   .zoom button { min-width: 37px; padding-inline: 5px; }
   .zoom span { min-width: 43px; }
   .toolrow { flex-direction: row-reverse; align-items: center; border-bottom: 1px solid #333; }

@@ -151,6 +151,7 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
+    "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
   }
   let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
@@ -241,4 +242,18 @@ pub fn peek(edge : Int32) -> Int32 {
     }
   }
   write_json(Json::object(note))
+}
+
+///|
+/// The preset uses the whole as-shot RAW. Keep the display overview for
+/// rendering, since its sampling depends on the window and device.
+#export_name("camera_look")
+pub fn camera_look() -> Int32 {
+  let data = take_file()
+  guard state.raw is Some(raw) else { return 0 }
+  let edits = @output.camera_look(raw, data) catch { _ => None }
+  match edits {
+    Some(value) => write_json(value.to_json())
+    None => 0
+  }
 }

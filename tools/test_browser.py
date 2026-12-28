@@ -750,8 +750,105 @@ def check_edits(page, cli, files, folder, site):
     expect(page.locator("#inspector")).to_be_hidden()
 
 
+def check_camera_grid(browser, cli, source, html):
+    # Each click needs a fresh file. Reopening also clears the cached preset.
+    expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
+    if not expected.startswith(b"{"):
+        raise ValueError("expected a camera look for this RAW")
+    for case in ("desktop", "touch", "zoom", "crop", "exposure"):
+        touch = case == "touch"
+        viewport = {"width": 390, "height": 844} if touch else {"width": 1280, "height": 800}
+        page = browser.new_page(viewport=viewport,
+                                has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1,
+                                locale="en-US", offline=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: errors.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+        try:
+            # Compare the unparsed Worker answer. Applying it also preserves
+            # the user's local adjustments and crop in the active recipe.
+            page.add_init_script("""window.Worker = class extends Worker {
+                constructor(...args) {
+                    super(...args);
+                    this.addEventListener("message", ({data}) => {
+                        if (data.kind === "cameraLook") window.look = data.edits;
+                    });
+                }
+            }""")
+            page.goto(html.as_uri())
+            page.locator("html.started").wait_for()
+            page.locator("#file").set_input_files(source)
+            page.locator("html.open:not(.waiting) #base:visible").wait_for()
+            expect(page.locator("#export")).to_be_enabled()
+            if case == "zoom":
+                zoom = page.locator("#zoom")
+                before = zoom.inner_text()
+                page.locator("#stage").hover()
+                page.mouse.wheel(0, -240)
+                expect(zoom).not_to_have_text(before)
+            elif case == "crop":
+                page.get_by_role("button", name="Crop", exact=True).click()
+                panel = page.locator("#crop")
+                panel.get_by_role("button", name="1:1", exact=True).click()
+                panel.get_by_role("button", name="Done", exact=True).click()
+                expect(page.locator("#undo")).to_be_enabled()
+            elif case == "exposure":
+                slider = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+                before = slider.get_attribute("aria-valuenow")
+                slider.press("ArrowRight")
+                expect(slider).not_to_have_attribute("aria-valuenow", before)
+            camera = page.locator(".presets button:has(canvas)")
+            if touch:
+                camera.tap()
+            else:
+                camera.click()
+            expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+            if errors:
+                raise ValueError(f"{case}: {errors}")
+            if page.evaluate("window.look").encode() != expected:
+                raise ValueError(f"{case}: camera preset differs from native CLI")
+        finally:
+            page.close()
+
+
+def check_camera_look(page, files):
+    camera = page.locator(".presets button:has(canvas)")
+    looks = page.locator(".presets button:visible")
+    base = page.locator("#base")
+
+    def select(key):
+        page.locator("#file").set_input_files(files[key])
+        page.locator("html.open:not(.waiting) #base:visible").wait_for()
+        expect(page.locator("#export")).to_be_enabled()
+
+    # Pixel 7 Pro has a matching camera JPEG. Its look must be undoable.
+    select("6168")
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('.presets canvas').width > 1")
+    base.evaluate("c => { window.beforeLook = c.toDataURL() }")
+    camera.tap()
+    expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() !== beforeLook")
+    page.locator("#undo").tap()
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() === beforeLook")
+
+    # No embedded picture. The remaining presets close the gap.
+    select("7280")
+    expect(camera).to_be_hidden()
+    expect(looks).to_have_count(9)
+    select("6168")
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#undo")).to_be_disabled()
+
+
 def check_profiles(page, cli, files, folder, site):
+    check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html")
     control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.goto((site / "moondng.html").as_uri())
+    check_camera_look(page, files)
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng.html").as_uri())
     expect(page.locator("#samples .sample")).to_have_count(0)
@@ -1273,7 +1370,7 @@ def main():
         parser.error("--jobs must be positive")
     ids = ("2649", "4264", "7317")
     if args.engine == "chromium":
-        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
+        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110", "6168")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

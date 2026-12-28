@@ -528,7 +528,7 @@ extern "js" fn spawn() -> Js =
   #|      } catch (e) { worker.postMessage({kind: "bytes", error: String(e.message || e)}) }
   #|      return;
   #|    }
-  #|    pending.delete(data.id);
+  #|    if (data.kind !== "progress") pending.delete(data.id);
   #|    request.act(data);
   #|  };
   #|  worker.onerror = worker.onmessageerror = e => {

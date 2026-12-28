@@ -9,15 +9,45 @@ let low_memory : Bool = interrupted()
 ///|
 /// Give a useful next step for common failures. Keep the decoder's
 /// explanation when a specific feature or tile failed.
-fn engine_message(reason : String) -> String {
+fn engine_message(reason : String, burst~ : Bool = false) -> String {
   let lower = reason.to_lower()
   if lower.contains("out of memory") ||
     lower.contains("memory limit") ||
     lower.contains("allocation failed") ||
     lower.contains("array buffer allocation") {
+    if burst {
+      return say(
+        "这些照片太大，内存放不下。请少选几张再试。", "These photos need more memory. Select fewer photos and try again.",
+      )
+    }
     say(
       "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
       "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
+    )
+  } else if burst && lower.contains("unreachable") {
+    // A failed Wasm allocation may only surface as a trap.
+    say(
+      "合成中断，可能是内存不够。请少选几张再试。", "Merging stopped. There may not be enough memory. Select fewer photos and try again.",
+    )
+  } else if reason.contains("burst requires matching camera") {
+    say(
+      "请选同一台相机拍摄、尺寸和方向相同的照片。", "Choose photos from the same camera with the same size and orientation.",
+    )
+  } else if burst &&
+    (reason.contains("Bayer") || reason.contains("OpcodeList1")) {
+    say(
+      "暂不支持合成这类原片。请选择普通拜耳排列的 8 至 16 位 DNG。",
+      "Merging requires 8- to 16-bit DNG photos with a supported Bayer sensor pattern.",
+    )
+  } else if reason.contains("bracket needs consistent exposure metadata") {
+    say(
+      "这些照片的曝光信息不完整，无法合成。请换一组连拍。",
+      "Exposure details are missing. Choose a different burst.",
+    )
+  } else if reason.contains("no usable signal from a longer exposure") {
+    say(
+      "较亮的照片没有可用细节，无法合成。请换一组连拍。",
+      "The brighter shots have no usable detail. Choose a different burst.",
     )
   } else if reason.contains("truncated TIFF header") {
     say(

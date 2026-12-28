@@ -250,6 +250,9 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     info: None,
     error: "",
     edits: starting(),
+    has_recipe: false,
+    recalled: false,
+    sampling: None,
     undo: [],
     redo: [],
   }
@@ -285,7 +288,7 @@ fn Frame::use_date(self : Frame, date : String) -> Unit {
   let stamp = date.replace_all(old=":", new="").replace_all(old=" ", new="_")
   let suffix = self.name[file_stem(self.name).length():]
   self.name = "\{stamp}\{suffix}"
-  label.say(self.name)
+  label.say("\{date[5:7]}-\{date[8:16]}")
   label.mark("dated", true)
   self.cell.attr("title", self.name)
 }
