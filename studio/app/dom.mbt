@@ -194,14 +194,16 @@ extern "js" fn files_of(event : Js) -> Js =
   #|(event) => Array.from(event.dataTransfer?.files ?? event.target?.files ?? [])
 
 ///|
-/// A photograph packed into the page, or fetched next to it.
+/// A photograph packed into the page, or fetched next to it. A download
+/// reports its share when the server names the size.
 extern "js" fn sample_file(
   id : String,
   name : String,
+  progress : (Double) -> Unit,
   act : (Js) -> Unit,
   fail : () -> Unit,
 ) -> Js =
-  #|(id, name, act, fail) => {
+  #|(id, name, progress, act, fail) => {
   #|  const packed = document.getElementById("sample-" + id);
   #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
   #|  const controller = new AbortController(), {signal} = controller;
@@ -218,7 +220,15 @@ extern "js" fn sample_file(
   #|    }
   #|    const response = await fetch(url, {signal});
   #|    if (!response.ok) throw Error(response.statusText);
-  #|    const blob = await response.blob();
+  #|    const total = Number(response.headers.get("content-length")), parts = [];
+  #|    if (total) {
+  #|      const reader = response.body.getReader();
+  #|      for (let got = 0, next; !(next = await reader.read()).done;) {
+  #|        parts.push(next.value);
+  #|        progress(Math.min((got += next.value.length) / total, 1));
+  #|      }
+  #|    }
+  #|    const blob = total ? new Blob(parts) : await response.blob();
   #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
   #|    return blob;
   #|  }
