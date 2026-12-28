@@ -41,6 +41,9 @@ for (const bits of [8, 16]) {
 }
 for (const recipe of [null, {}, "", "{}", "invalid JSON"])
   fails(() => sigma.develop({ recipe }), "invalid_option");
+const saved = JSON.parse(read("style8.json"));
+for (const partial of [saved.edits, { ...saved, format: undefined }, { ...saved, version: 2 }])
+  fails(() => sigma.develop({ recipe: JSON.stringify(partial) }), "invalid_option");
 
 // Offset input view, mutation after open(), independent files and returned arrays.
 const view = Buffer.concat([Buffer.of(9), read("ramp.dng"), Buffer.of(5)]).subarray(1, -1);
