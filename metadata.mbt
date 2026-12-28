@@ -140,9 +140,70 @@ fn Ifd::geometry(
 }
 
 ///|
+// The SDK reads a complete matrix or vector using its actual numeric
+// type. A short CameraCalibration is not a list of diagonal coefficients.
+// CalibrationIlluminant is a scalar, even if the writer stored a list.
+fn Ifd::color_values(
+  self : Ifd,
+  tag : Int32,
+  count : Int32,
+  types : Array[Int32],
+  field : String,
+  issues : Array[CompatibilityIssue],
+  recover? : (String, Array[CompatibilityIssue]),
+  first~ : Bool = false,
+) -> Array[Double] raise DngError {
+  guard self.entries.get(tag) is Some(at) else { return [] }
+  let n = self.entry_count(at)
+  let kind = self.file.short(at + 2)
+  if !first && n != count.to_uint64() {
+    issues.push({
+      field,
+      message: "expected \{count} values, found \{n}, ignoring tag",
+    })
+    return []
+  }
+  if kind == 2 || kind == 7 || tiff_type_size(kind, self.big) == 0 {
+    issues.push({
+      field,
+      message: "non-numeric TIFF type \{kind}, ignoring tag",
+    })
+    return []
+  }
+  let alternate = !types.contains(kind)
+  let values = self.numbers(tag, count, [kind], recover?, first~) catch {
+    Invalid(reason) if alternate && self.payload(at, kind) is Some(_) => {
+      issues.push({ field, message: "\{reason}, ignoring tag", })
+      return []
+    }
+    e => raise e
+  }
+  if alternate &&
+    !first &&
+    (
+      values.all(x => x == 0.0) ||
+      (tag == 50727 && values.any(x => x <= 0.0)) ||
+      (tag == 50728 && values.any(x => x < 0.0))
+    ) {
+    issues.push({
+      field,
+      message: "invalid values in TIFF type \{kind}, ignoring tag",
+    })
+    return []
+  }
+  if first && n != 1 {
+    issues.push({ field, message: "found \{n} values, using the first", })
+  } else if alternate {
+    issues.push({ field, message: "using nonstandard TIFF type \{kind}", })
+  }
+  values
+}
+
+///|
 fn Ifd::profile(
   self : Ifd,
   root : Ifd,
+  profile_index : Int32,
   index : Int32,
   matched : Bool,
   channels : Int32,
@@ -153,9 +214,6 @@ fn Ifd::profile(
   } else {
     (50778 + index, 50721 + index, 50723 + index, 50964 + index, 50725 + index)
   }
-  if channels < 3 && self.entries.contains(rm) {
-    raise Invalid("ReductionMatrix requires more than three color planes")
-  }
   let slot = index + 1
   let repairs = []
   fn matrix(
@@ -164,14 +222,27 @@ fn Ifd::profile(
     field : String,
     count : Int32,
   ) -> Array[Double] raise DngError {
-    let values = dir.numbers(tag, count, [10], recover=(field, repairs))
+    let field = profile_field(profile_index, field)
+    let values = dir.color_values(
+      tag,
+      count,
+      [10],
+      field,
+      issues,
+      recover=(field, repairs),
+    )
     if !values.is_empty() && values.all(x => x == 0.0) {
       raise Invalid("empty \{field} matrix")
     }
     values
   }
-  let calibration = if matched && root.entries.contains(cc) {
+  let stored = if matched {
     matrix(root, cc, "CameraCalibration\{slot}", channels * channels)
+  } else {
+    []
+  }
+  let calibration = if !stored.is_empty() {
+    stored
   } else {
     Array::makei(channels * channels, i => {
       if i / channels == i % channels {
@@ -181,10 +252,19 @@ fn Ifd::profile(
       }
     })
   }
-  let illuminant = if self.entries.contains(ci) {
-    self.ints(ci, 1, types=[3])[0]
-  } else {
-    0
+  let name = profile_field(profile_index, "CalibrationIlluminant\{slot}")
+  let codes = self.color_values(
+    ci,
+    1,
+    [3],
+    name,
+    issues,
+    first=true,
+    recover=(name, issues),
+  )
+  let illuminant = match codes {
+    [x] if x >= 0.0 && x <= 65535.0 => (x + 0.5).to_int()
+    _ => 0
   }
   let profile = Profile::{
     illuminant,
@@ -192,8 +272,7 @@ fn Ifd::profile(
     color: matrix(self, cm, "ColorMatrix\{slot}", channels * 3),
     calibration,
     forward: matrix(self, fm, "ForwardMatrix\{slot}", channels * 3),
-    // Three-color cameras need no reduction, including for secondary lights.
-    reduction: if channels == 3 {
+    reduction: if channels <= 3 {
       []
     } else {
       matrix(self, rm, "ReductionMatrix\{slot}", channels * 3)
@@ -243,23 +322,26 @@ fn Ifd::baseline_exposure(
 fn Ifd::camera(
   self : Ifd,
   dir : Ifd,
+  profile_index : Int32,
   channels : Int32,
   baseline : Double,
   issues : Array[CompatibilityIssue],
 ) -> Camera raise DngError {
-  let neutral = self.numbers(
+  let neutral = self.color_values(
     50728,
     channels,
     [3, 5],
+    "AsShotNeutral",
+    issues,
     recover=("AsShotNeutral", issues),
   )
   let white_xy = self.numbers(50729, 2, [5], recover=("AsShotWhiteXY", issues))
-  let analog = self.numbers(
-    50727,
-    channels,
-    [5],
-    default=Array::make(channels, 1.0),
-  )
+  let balance = self.color_values(50727, channels, [5], "AnalogBalance", issues)
+  let analog = if balance.is_empty() {
+    Array::make(channels, 1.0)
+  } else {
+    balance
+  }
   guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
   // An empty response supplies no illuminant. Keep partial measurements
   // intact until the color matrix has been selected for this white.
@@ -302,53 +384,113 @@ fn Ifd::camera(
       raise Invalid("invalid AsShotWhiteXY")
     }
   }
+  // Unused reduction matrices must not create a second or third light.
+  if channels <= 3 {
+    for i, tag in [50725, 50726, 52538] {
+      if dir.entries.get(tag) is Some(at) &&
+        (
+          channels < 3 ||
+          dir.entry_count(at) != 9 ||
+          dir.file.short(at + 2) != 10
+        ) {
+        issues.push({
+          field: profile_field(profile_index, "ReductionMatrix\{i + 1}"),
+          message: "unexpected reduction matrix for \{channels} planes, ignoring tag",
+        })
+      }
+    }
+  }
   let matched = self.text(50931) == dir.text(50932)
-  let profile1 = dir.profile(self, 0, matched, channels, issues)
+  let profile1 = dir.profile(self, profile_index, 0, matched, channels, issues)
   let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
-    (channels != 3 && dir.entries.contains(50726)) ||
+    (channels > 3 && dir.entries.contains(50726)) ||
     (dir.offset == self.offset && self.entries.contains(50724)) {
-    let second = dir.profile(self, 1, matched, channels, issues)
+    let second = dir.profile(self, profile_index, 1, matched, channels, issues)
     if dir.entries.contains(50778) &&
       dir.entries.contains(50779) &&
       (profile1.illuminant == 0 || second.illuminant == 0) {
-      raise Invalid("paired CalibrationIlluminant tags cannot be Unknown")
+      let slot = if profile1.illuminant == 0 { 1 } else { 2 }
+      let field = profile_field(profile_index, "CalibrationIlluminant\{slot}")
+      if !issues.any(i => i.field == field) {
+        issues.push({
+          field,
+          message: "unknown illuminant, disabling interpolation",
+        })
+      }
+      // For a broken pair the SDK retains the first color matrix.
+      if profile1.color.is_empty() {
+        Some(second)
+      } else {
+        None
+      }
+    } else {
+      Some(second)
     }
-    Some(second)
   } else {
     None
   }
-  let profile3 = if dir.entries.contains(52529) {
-    guard profile2 is Some(second) &&
+  let profile3 = if dir.entries.contains(52529) || dir.entries.contains(52531) {
+    let third = dir.profile(self, profile_index, 2, matched, channels, issues)
+    if profile2 is Some(second) &&
       !profile1.color.is_empty() &&
       !second.color.is_empty() &&
-      dir.entries.contains(52531) &&
-      dir.entries.contains(50778) &&
-      dir.entries.contains(50779) else {
-      raise Invalid("incomplete triple-illuminant camera profile")
-    }
-    for
-      tags in [
-        [50964, 50965, 52532],
-        [50725, 50726, 52538],
-        [50938, 50939, 52537],
-      ] {
-      if tags[0] == 50725 && channels == 3 {
-        continue
+      !third.color.is_empty() &&
+      profile1.illuminant != 0 &&
+      second.illuminant != 0 &&
+      third.illuminant != 0 {
+      // The color transform checks complete matrix sets. Preserve access
+      // to metadata and samples even when rendering needs a missing matrix.
+      for
+        (family, tags) in [
+          ("ForwardMatrix", [50964, 50965, 52532]),
+          ("ReductionMatrix", [50725, 50726, 52538]),
+        ] {
+        if tags[0] == 50725 && channels <= 3 {
+          continue
+        }
+        let count = tags.filter(tag => dir.entries.contains(tag)).length()
+        if count != 0 && count != 3 {
+          issues.push({
+            field: profile_field(profile_index, family),
+            message: "three calibrations require matching sets of matrices",
+          })
+        }
       }
-      let count = tags.filter(tag => dir.entries.contains(tag)).length()
-      guard count == 0 || count == 3 else {
-        raise Invalid(
-          "three calibrations require matching sets of matrices and maps",
-        )
+      let maps = [50938, 50939, 52537]
+        .filter(tag => dir.entries.contains(tag))
+        .length()
+      guard maps == 0 || maps == 3 else {
+        raise Invalid("three calibrations require matching sets of maps")
       }
+      ignore(calibration_points(profile1, second, third))
+      Some(third)
+    } else {
+      // Missing or unreadable third light/matrix: interpolate the original
+      // pair instead of passing an empty matrix to the three-light solver.
+      let name = if third.color.is_empty() {
+        "ColorMatrix3"
+      } else {
+        "CalibrationIlluminant3"
+      }
+      let field = profile_field(profile_index, name)
+      if !issues.any(i => i.field == field) {
+        issues.push({
+          field,
+          message: "incomplete three-light calibration, ignoring third group",
+        })
+      }
+      None
     }
-    let third = dir.profile(self, 2, matched, channels, issues)
-    ignore(calibration_points(profile1, second, third))
-    Some(third)
   } else {
-    guard ![52531, 52532, 52537].any(tag => dir.entries.contains(tag)) &&
-      (channels == 3 || !dir.entries.contains(52538)) else {
+    if dir.entries.contains(52537) {
       raise Invalid("third calibration without CalibrationIlluminant3")
+    }
+    if dir.entries.contains(52532) ||
+      (channels > 3 && dir.entries.contains(52538)) {
+      issues.push({
+        field: profile_field(profile_index, "CalibrationIlluminant3"),
+        message: "missing third light, ignoring its matrices",
+      })
     }
     None
   }
@@ -1016,7 +1158,7 @@ fn parse_ifds(
     versions.uses("ProfileGainTableMap", 0x01060000U, required=false)
   }
   versions.opcodes(lens.lists)
-  versions.profiles(profile_dirs, color_planes)
+  versions.profiles(profile_dirs, profiles, color_planes)
   let auxiliary = auxiliary_info(other, orientation, versions~)
   // As in the SDK, a bad rectangle invalidates the entire optional list.
   // ActiveArea and the rectangle count limit remain strict.

@@ -390,6 +390,21 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_unreadable_only_color_matrix_falls_back_to_main_profile(self):
+        photo = bytearray(fixture(camera=True, profiles=True))
+        self.source.write_bytes(photo)
+        self.cli("develop", self.source, "day.ppm", "--camera-profile", "Day")
+        # The first CR directory entry is ColorMatrix1, in big-endian order.
+        entry = photo.index(b"MMCR") + 18
+        self.assertEqual(photo[entry:entry+4], pack(">HH", 50721, 10))
+        photo[entry+3] = 138
+        self.source.write_bytes(photo)
+        info = json.loads(self.cli("info", self.source))
+        self.assertEqual(info["selected_profile"], 0)
+        self.assertEqual(info["compatibility"]["issues"][0]["field"], "ExtraCameraProfiles")
+        self.cli("develop", self.source, "auto.ppm")
+        self.assertEqual((self.folder / "auto.ppm").read_bytes(), (self.folder / "day.ppm").read_bytes())
+
     def test_tone_curve_recovery_keeps_the_selected_profile(self):
         photo = fixture(camera=True, profiles=True)
         knot = photo.index(b"MMCR") + 168

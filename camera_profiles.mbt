@@ -199,7 +199,18 @@ fn Ifd::camera_profiles(
         message: "unknown black render hint \{black}",
       })
     }
-    let camera = root.camera(dir, planes, baseline, issues).rgb_order(colors)
+    let camera = root
+      .camera(dir, index, planes, baseline, issues)
+      .rgb_order(colors)
+    // A malformed sole matrix in an extra profile must not hide the main
+    // one. ICC-based profiles can omit ColorMatrix altogether.
+    if index > 0 &&
+      planes > 1 &&
+      (dir.entries.contains(50721) || dir.entries.contains(50722)) &&
+      camera.profile1.color.is_empty() &&
+      !(camera.profile2 is Some(second) && !second.color.is_empty()) {
+      raise Invalid("no usable ColorMatrix")
+    }
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)
