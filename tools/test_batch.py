@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare real offline studio downloads with batch output from a built CLI."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import shutil
@@ -18,12 +19,13 @@ from verify_opcodes import write as write_linear
 def export(page, recipe, kind, bits=8, *, quality=False):
     page.locator("#export").click()
     box = page.locator("#saver")
+    save = box.get_by_role("button", name="Save recipe", exact=True)
     for option in ("Data", "DNG", "JPEG"):
         box.get_by_role("button", name=option, exact=True).click()
         if option == "JPEG":
             box.get_by_role("button", name="HDR", exact=True).click()
-        if page.evaluate("window.moondngSaveRecipe()") is not False:
-            raise ValueError(f"{option} cannot be reproduced by the batch recipe")
+        # The batch command cannot write these formats.
+        expect(save).to_be_hidden()
     box.get_by_role("button", name="Standard", exact=True).click()
     box.get_by_role("button", name=kind, exact=True).click()
     box.get_by_role("button", name="1600", exact=True).click()
@@ -32,8 +34,7 @@ def export(page, recipe, kind, bits=8, *, quality=False):
     if quality:
         box.get_by_role("slider", name="Quality").press("Shift+ArrowLeft")
     with page.expect_download() as saved:
-        if page.evaluate("window.moondngSaveRecipe()") is not True:
-            raise ValueError("no recipe for the selected photograph")
+        save.click()
     if not saved.value.suggested_filename.endswith(".moondng.json"):
         raise ValueError(saved.value.suggested_filename)
     saved.value.save_as(recipe)
@@ -134,6 +135,45 @@ def desktop(page, clis, source, recipe):
         raise ValueError("missing JPEG quality, crop or local edit")
     compare(clis, source, recipe, {"月光.jpg": cropped})
 
+    # A copy of the photograph starts without the edits kept by the browser.
+    # The recipe brings them back.
+    fresh = recipe.with_name("fresh.DNG")
+    shutil.copyfile(photo, fresh)
+    page.reload()
+    page.locator("#file").set_input_files(fresh)
+    ready(page)
+    page.locator("#file").set_input_files(recipe)
+    expect(page.locator("#notice")).to_contain_text("Recipe applied")
+    ready(page)
+    again = recipe.with_name("again.moondng.json")
+    if export(page, again, "JPEG", quality=True) != cropped or json.loads(again.read_bytes()) != values:
+        raise ValueError("a loaded recipe gives another photograph")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+z")
+    ready(page)
+    export(page, again, "JPEG")
+    if json.loads(again.read_bytes())["edits"]["geometry"]["width"] != 1:
+        raise ValueError("undo keeps the crop of a loaded recipe")
+    print("recipe loaded, exported again and undone", flush=True)
+
+
+def check(run, args):
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
+                                     args=["--disable-gpu", "--disable-background-networking"])
+        source, edits = Path(folder) / "photos", Path(folder) / "edits.moondng.json"
+        source.mkdir()
+        shutil.copyfile(SAMPLE, source / "月光.DNG")
+        errors = []
+        page = open_page(browser, args.html, errors, mobile=run is mobile)
+        edits.write_text("{}")
+        page.locator("#file").set_input_files(edits)
+        expect(page.locator("#notice")).to_contain_text("Open a photo first")
+        run(page, [cli.resolve() for cli in args.cli], source, edits)
+        browser.close()
+        if errors:
+            raise ValueError(errors)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -142,22 +182,8 @@ def main():
                         help="built executable or .wasm, repeat to compare both with the same downloads")
     parser.add_argument("--browser")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                     args=["--disable-gpu", "--disable-background-networking"])
-        source = Path(folder) / "photos"
-        source.mkdir()
-        shutil.copyfile(SAMPLE, source / "月光.DNG")
-        for run in (mobile, desktop):
-            errors = []
-            page = open_page(browser, args.html, errors, mobile=run is mobile)
-            if page.evaluate("window.moondngSaveRecipe()") is not False:
-                raise ValueError("saved edits before opening a file")
-            run(page, [cli.resolve() for cli in args.cli], source, Path(folder) / "edits.moondng.json")
-            page.context.close()
-            if errors:
-                raise ValueError(errors)
-        browser.close()
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(check, (mobile, desktop), (args, args)))
 
 
 if __name__ == "__main__":

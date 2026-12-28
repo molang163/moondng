@@ -10,9 +10,11 @@ cli=_build/native/release/build/cmd/moondng/moondng.exe
 
 ## 保存自己的参数
 
-用同一版本的离线暗房打开一张 DNG，调好后打开「导出照片」，选好格式和大小。在这个分支上，保存参数的入口是浏览器控制台里的 `window.moondngSaveRecipe()`。调用成功会下载一个 `.moondng.json` 文件，并返回 `true`。配方支持普通 JPEG、PNG 和 PPM。还没打开照片、正在导出，或选择了原值、DNG 或 HDR JPEG 时，返回 `false`。界面按钮待接入。
+用同一版本的暗房打开一张 DNG，调好后点**导出**，选好格式和大小，再点标题旁的**存配方**，得到一个 `.moondng.json` 文件。配方支持普通 JPEG、PNG 和 PPM。选原值、DNG 或 HDR JPEG 时没有这个按钮。
 
-把下载的文件放在方便找到的位置。比如保存为 `sunset.moondng.json` 后，可以对整个目录应用一次。
+想在暗房里再用一次，先打开照片，再把配方文件拖进页面。色彩、裁剪和局部调整都会套上，一次撤销就能回到原来的样子。格式和大小仍以导出面板为准。
+
+要处理整个目录，把配方交给命令行。比如配方存成了 `sunset.moondng.json`：
 
 ```sh
 "$cli" batch "原片" "成片" --recipe sunset.moondng.json

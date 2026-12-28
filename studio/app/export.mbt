@@ -77,13 +77,15 @@ fn export_line(zh : String, en : String, control : Js) -> Js {
 
 ///|
 fn start_export() -> Unit {
-  register_recipe(save_recipe)
   let box = by_id("saver")
   label("export", "导出", "Export")
   hint("export", "导出 (Ctrl+E)", "Export (Ctrl+E)")
   by_id("export").on("click", _ => open_export())
   let parts = by_id("saver-body")
-  parts.add(caption("导出照片", "Export photos", "title"))
+  let recipe = button("存配方", "Save recipe", "quiet", save_recipe)
+  parts.add(
+    row("heading", [caption("导出照片", "Export photos", "title"), recipe]),
+  )
   let format = export_line(
     "格式",
     "Format",
@@ -195,6 +197,7 @@ fn start_export() -> Unit {
     settings.set_flag("inert", exporter.running)
     settings.mark("running", exporter.running)
     bar.show(exporter.running)
+    recipe.show(can_save_recipe())
     if exporter.running {
       save.set_flag("disabled", true)
       return
@@ -467,23 +470,42 @@ fn export_settings(frame : Frame) -> @recipe.Settings {
 }
 
 ///|
-/// The settings of the export dialog, for the command line.
-fn save_recipe() -> Bool {
-  // A batch recipe can describe only a standard JPEG, PNG or PPM.
-  if exporter.format is (Samples | Dng) ||
-    (exporter.format is Jpeg && exporter.hdr) {
+/// A recipe can describe only a standard JPEG, PNG or PPM.
+fn can_save_recipe() -> Bool {
+  guard view.ready && !exporter.running && app.current is Some(_) else {
     return false
   }
-  guard view.ready && !exporter.running && app.current is Some(frame) else {
-    return false
+  match exporter.format {
+    Jpeg => !exporter.hdr
+    Png | Ppm => true
+    Dng | Samples => false
   }
-  let settings = export_settings(frame)
+}
+
+///|
+/// The settings of the export dialog, for another photograph or for the
+/// command line.
+fn save_recipe() -> Unit {
+  guard app.current is Some(frame) && can_save_recipe() else { return }
+  let name = export_name(frame.name, "moondng.json")
   save_parts(
-    [text_part(ToJson::to_json(settings).stringify())],
-    export_name(frame.name, "moondng.json"),
+    [text_part(ToJson::to_json(export_settings(frame)).stringify())],
+    name,
     "application/json",
   )
-  true
+  // The file picker of a phone offers photographs only.
+  let text = if touch_screen() {
+    say(
+      "已存为 \{name}。在电脑上拖到照片上就能套用，命令行也能批量处理。",
+      "Saved as \{name}. On a computer, drop it on a photo or give it to the batch command.",
+    )
+  } else {
+    say(
+      "已存为 \{name}。打开别的照片后拖进来就能套用，也可以交给命令行批量处理。",
+      "Saved as \{name}. Drop it on another photo, or give it to the batch command for a whole folder.",
+    )
+  }
+  by_id("export-status").say(text)
 }
 
 ///|

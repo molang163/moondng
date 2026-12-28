@@ -311,6 +311,10 @@ dialog .name { color: #b4b4b4; }
 dialog .choice { margin: 4px 0 12px; }
 #saver { --label: 44px; width: min(400px, 94vw); }
 :lang(en) #saver { --label: 74px; }
+#saver .heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+#saver .heading .title { margin: 0; }
+#saver .quiet { margin: -4px -8px -4px 0; padding: 4px 8px; background: none; color: #a8a8a8; font-size: 12.5px; }
+#saver .quiet:hover { color: var(--lamp); }
 #saver .line { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 10px; }
 #saver .choice { margin: 0; }
 #saver .choice button { min-height: 28px; }
@@ -367,6 +371,7 @@ dialog .running { opacity: .45; pointer-events: none; }
   .mini { min-height: 32px; padding-inline: 12px; font-size: 13px; }
   .mini svg { width: 16px; height: 16px; }
   .buttons { margin-top: 6px; }
+  #saver .quiet { margin: -12px -12px -12px 0; padding: 12px; }
   /* A keyboard is rarely at hand here. */
   #keys, #process-title, #process-guide { display: none; }
   #guide { width: min(400px, 94vw); }
@@ -506,7 +511,7 @@ dialog .running { opacity: .45; pointer-events: none; }
   /* Keep the buttons of the export dialog in sight. */
   dialog { max-height: calc(100dvh - 12px); }
   #saver { padding-block: 12px; }
-  #saver .title { margin-bottom: 8px; }
+  #saver .heading { margin-bottom: 8px; }
   #saver .line { margin-bottom: 5px; }
   #saver .choice button { min-height: 30px; }
   #saver .slider { min-height: 32px; margin-bottom: 5px; }

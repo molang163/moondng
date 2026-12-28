@@ -283,8 +283,8 @@ extern "js" fn text_part(text : String) -> Js =
   #|text => text
 
 ///|
-extern "js" fn register_recipe(save : () -> Bool) -> Unit =
-  #|save => { window.moondngSaveRecipe = () => !!save() }
+extern "js" fn read_text(file : Js, done : (String) -> Unit) -> Unit =
+  #|(file, done) => { file.text().then(done, () => done("")) }
 
 ///|
 extern "js" fn can_share(file : Js) -> Bool =
