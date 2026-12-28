@@ -734,7 +734,7 @@ def interrupted_open(page):
     page.locator("#file").set_input_files(SAMPLE)
     page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
     page.reload()
-    expect(page.locator("#notice")).to_contain_text("Low-memory mode")
+    expect(page.locator("#notice")).to_contain_text("This time it uses less memory")
     expect(page.locator("#notice")).to_be_visible()
     with page.expect_file_chooser() as chosen:
         page.locator("#choose").tap()
@@ -750,7 +750,7 @@ def interrupted_open(page):
         raise ValueError("expected 16-row recovery bands and a clean finish")
     page.reload()
     page.locator("html.started").wait_for()
-    expect(page.locator("#notice")).not_to_contain_text("Low-memory mode")
+    expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")
     page.context.close()
 
 

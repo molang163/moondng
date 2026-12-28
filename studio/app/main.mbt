@@ -553,8 +553,8 @@ fn main {
   if low_memory {
     notice(
       say(
-        "上次处理照片时页面中断了。已切换到省内存模式，请重新选择照片。",
-        "The page stopped while processing a photo. Low-memory mode is on. Please choose the photo again.",
+        "上次处理照片时页面中断了，这次改用省内存的方式，会慢一些。请重新选择照片。",
+        "The page stopped while working on a photo. This time it uses less memory and takes a little longer. Please choose the photo again.",
       ),
     )
   }

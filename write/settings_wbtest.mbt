@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+test "a darkroom recipe survives JPEG, strip and Deflate output without changing any codes" {
+  let edits = parse_edits(
+    b"{\"exposure\":0.75,\"temperature\":5100,\"tint\":-6,\"contrast\":13,\"highlights\":-33,\"shadows\":18,\"monochrome\":true}",
+  )
+  let adjustment = @edit.Local::new(Stored("Sky & <trees> \"树\""))
+  let edits = { ..edits, locals: [{ ..adjustment, exposure: -0.5, }], }
+  let camera = test_camera(Bayer(GBRG))
+  let original = encode(
+    small(143, i => i * 17),
+    width=13,
+    height=11,
+    bits=12,
+    camera~,
+  )
+  assert_eq(read_edits(original), None)
+  let edited = convert(original, edits~)
+  verify(original, edited, edits~)
+  let wrong = Ok(verify(original, edited, edits=@edit.Edits::new())) catch {
+    e => Err(e)
+  }
+  assert_true(wrong is Err(@dng.Invalid(_)))
+  assert_eq(read_edits(edited), Some(edits))
+  let packet = @dng.tag_bytes(edited, "ifd0", 700)
+  for
+    field in [
+      "crs:Exposure2012=\"0.75\"", "crs:Temperature=\"5100\"", "crs:Tint=\"-6\"",
+      "crs:Contrast2012=\"13\"", "crs:Highlights2012=\"-33\"", "crs:Shadows2012=\"18\"",
+      "crs:WhiteBalance=\"Custom\"", "crs:ConvertToGrayscale=\"True\"",
+    ] {
+    assert_true(packet[:].find(@utf8.encode(field)) is Some(_))
+  }
+  let strips = convert(edited, compression=Uncompressed)
+  verify(original, strips)
+  assert_eq(@dng.tag_bytes(strips, "ifd0", 700), packet)
+  assert_eq(@dng.tag_bytes(convert(strips, edits~), "ifd0", 700), packet)
+  let reset = convert(edited, edits=@edit.Edits::new())
+  verify(original, reset)
+  let cleared = @dng.tag_bytes(reset, "ifd0", 700)
+  assert_true(cleared[:].find(b":Temperature=") is None)
+  assert_true(cleared[:].find(b":Tint=") is None)
+  let wide = replace(original, F32(FixedArray::make(143, -0.125)), edits~)
+  assert_eq(read_edits(wide), Some(edits))
+  assert_eq(@dng.inspect_dng(wide).compression, 8)
+}
+
+///|
+test "RDF merge preserves other namespaces and nested settings and removes repeated aliases" {
+  let old =
+    #|<?xpacket begin=""?>
+    #|<x:xmpmeta xmlns:x="adobe:ns:meta/">
+    #|<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    #|<r:Description xmlns:c='http://ns.adobe.com/camera-raw-settings/1.0/'
+    #| xmlns:crs='urn:other' crs:Exposure2012='-4' c:Exposure2012='-2.25' c:CameraProfile='My &amp; Your Camera'>
+    #| <!-- <c:Shadows2012>stale</c:Shadows2012> -->
+    #| <c:Contrast2012>44</c:Contrast2012>
+    #| <c:Look><r:Description c:Exposure2012='1.25'/></c:Look>
+    #| <crs:Text><![CDATA[ <雪> ]]></crs:Text>
+    #|</r:Description>
+    #|<r:Description xmlns:b="http://ns.adobe.com/camera-raw-settings/1.0/" b:Temperature="3000" />
+    #|</r:RDF></x:xmpmeta>
+    #|<?xpacket end="w"?>
+  let e = @edit.Edits::parse({ "exposure": 0.75 })
+  let (next, _) = xmp_settings(@utf8.encode(old), Some(e))
+  for
+    kept in [
+      "crs:Exposure2012='-4'", "c:CameraProfile='My &amp; Your Camera'", "c:Exposure2012='1.25'",
+      "c:Exposure2012=\"0.75\"", "<![CDATA[ <雪> ]]>", "<!-- <c:Shadows2012>stale</c:Shadows2012> -->",
+    ] {
+    assert_true(next.contains(kept))
+  }
+  for stale in ["-2.25", "b:Temperature", "<c:Contrast2012>"] {
+    assert_false(next.contains(stale))
+  }
+  let (again, _) = xmp_settings(@utf8.encode(next), Some(e))
+  assert_eq(again, next)
+  ignore(xmp_settings(@utf8.encode(next), None, expected=e))
+  let element = next
+    .replace(old=" c:Exposure2012=\"0.75\"", new="")
+    .replace(
+      old="</r:Description>",
+      new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
+    )
+  ignore(xmp_settings(@utf8.encode(element), None, expected=e))
+}
+
+///|
+test "write the first description into an empty RDF packet and update it in place" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  for
+    body in [
+      "<r:RDF xmlns:r=\"\{rdf_ns}\"/>",
+      "<RDF xmlns=\"\{rdf_ns}\"> \n</RDF>",
+    ] {
+    let old = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\{body}</x:xmpmeta>"
+    let (next, _) = xmp_settings(@utf8.encode(old), Some(edits))
+    assert_true(next.contains("crs:Exposure2012=\"0.75\""))
+    let (again, _) = xmp_settings(@utf8.encode(next), Some(edits))
+    assert_eq(again, next)
+    ignore(xmp_settings(@utf8.encode(next), None, expected=edits))
+  }
+}
+
+///|
+test "reject ambiguous recipes, repeated sliders and stale automatic settings on readback" {
+  let edits = @edit.Edits::new()
+  let (packet, _) = xmp_settings(b"", Some(edits))
+  for
+    field in [
+      "crs:AutoTone=\"True\"", "crs:Temperature=\"4100\"", "crs:Tint=\"9\"", "crs:Exposure2012=\"-2\"",
+      "moondng:Edits=\"e30=\"",
+    ] {
+    let extra = "<rdf:Description xmlns:crs=\"\{camera_ns}\" xmlns:moondng=\"\{recipe_ns}\" \{field}/>"
+    let bad = packet.replace(old="</rdf:RDF>", new="\{extra}</rdf:RDF>")
+    let input = @utf8.encode(bad)
+    let result = Ok(xmp_settings(input, None, expected=edits)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@dng.Invalid(_)))
+    let (fixed, _) = xmp_settings(input, Some(edits))
+    ignore(xmp_settings(@utf8.encode(fixed), None, expected=edits))
+  }
+}
+
+///|
+test "readback rejects a missing or changed Camera Raw value with an intact recipe" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let source = encode(
+    small(143, i => i),
+    width=13,
+    height=11,
+    bits=12,
+    camera=test_camera(Bayer(GBRG)),
+  )
+  let output = convert(source, edits~)
+  guard output[:].find(b"crs:Exposure2012=\"0.75\"") is Some(start) else {
+    fail("missing exposure")
+  }
+  // Rename the property, then change only its value. The private JSON
+  // recipe still says +0.75 in both files.
+  for i in [start + 4, start + 20] {
+    let damaged = output.to_array()
+    damaged[i] = damaged[i] ^ 1
+    let changed = Bytes::from_array(damaged)
+    assert_eq(read_edits(changed), Some(edits))
+    let full = Ok(verify(source, changed, edits~)) catch { e => Err(e) }
+    guard full is Err(@dng.Invalid(message)) else {
+      fail("verified damaged Camera Raw settings")
+    }
+    assert_true(message.contains("Camera Raw"))
+    let bands = Ok(verify_prefix(source, changed, edits~)) catch { e => Err(e) }
+    assert_true(bands is Err(@dng.Invalid(_)))
+  }
+}
+
+///|
+test "do not erase malformed XMP or silently accept misspelled sliders" {
+  for
+    input in [
+      b"{", b"[]", b"{\"exposur\":1}", b"{\"exposure\":6}", b"{\"vibrance\":true}",
+    ] {
+    let result = Ok(parse_edits(input)) catch { e => Err(e) }
+    assert_true(result is Err(@dng.InvalidOption(_)))
+  }
+  for source in [b"<x", b"<!--", b"<x/ >", b"<r>bad</z>", b"broken", b"\xff"] {
+    let result = Ok(xmp_settings(source, Some(@edit.Edits::new()))) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(_))
+  }
+}
+
+///|
+test "partial recipes keep nested settings and colour band defaults" {
+  let text =
+    #|{"geometry":{"width":0.25},"mixer":[{"hue":23.0}],
+    #| "locals":[{"shape":{"kind":"stored","name":"天空"},"exposure":-1.5}],
+    #| "curve":[[0,0],[0.5,0.6],[1,1]]}
+  let e = parse_edits(@utf8.encode(text))
+  assert_eq(e.geometry.width, 0.25)
+  assert_eq(e.geometry.height, 1.0)
+  assert_eq(e.mixer.length(), 8)
+  assert_eq(e.mixer[0].hue, 23.0)
+  assert_eq(e.mixer[1].hue, 0.0)
+  assert_eq(e.locals[0].shape, Stored("天空"))
+  assert_eq(e.locals[0].exposure, -1.5)
+  assert_eq(parse_edits(@utf8.encode(e.to_json().stringify())), e)
+}
+
+///|
+test "studio recipes must contain one complete unambiguous edit" {
+  let edits = { ..@edit.Edits::new(), exposure: 0.8, }
+  let payload = edits.to_json().stringify()
+  let recipe =
+    $|{"version":1,"edits":\{payload},"format":"jpg","quality":92,
+    $| "bits":8,"edge":1600,"sampling":{"width":1006,"height":746,"touch":false}}
+  assert_eq(parse_edits(@utf8.encode(recipe)), edits)
+  for
+    bad in [
+      "{\"version\":2,\"edits\":\{payload}}",
+      "{\"edits\":\{payload}}",
+      "{\"version\":1,\"edits\":\{payload},\"exposure\":3}",
+      "{\"version\":1,\"edits\":{\"exposure\":0.8}}",
+      "{\"exposure\":0.2,\"exposure\":1.5}",
+      "{\"geometry\":{\"width\":0.2,\"width\":0.5}}",
+    ] {
+    let parsed = Ok(parse_edits(@utf8.encode(bad))) catch { e => Err(e) }
+    assert_true(parsed is Err(@dng.InvalidOption(_)))
+  }
+}
+
+///|
+test "reject settings that the interactive parser would silently change" {
+  for
+    (text, path) in [
+      ("{\"geometry\":{\"widht\":0.25}}", "geometry.widht"),
+      ("{\"geometry\":{\"quarter_turns\":1.5}}", "geometry.quarter_turns"),
+      ("{\"mixer\":[{\"hue\":250}]}", "mixer[0].hue"),
+      ("{\"mixer\":[{},{},{},{},{},{},{},{},{}]}", "mixer"),
+      ("{\"red_curve\":[[0,0],[0.001,0.2],[1,1]]}", "red_curve"),
+      ("{\"locals\":[{\"shape\":{\"kind\":\"linear\"}}]}", "locals"),
+      (
+        "{\"locals\":[{\"shape\":{\"kind\":\"stored\",\"name\":\"Sky\"},\"exposur\":2}]}",
+        "locals[0].exposur",
+      ),
+      (
+        "{\"locals\":[{\"shape\":{\"kind\":\"brush\",\"strokes\":[{\"points\":[[1]]}]}}]}",
+        "locals[0].shape.strokes[0].points",
+      ),
+    ] {
+    let result = Ok(parse_edits(@utf8.encode(text))) catch { e => Err(e) }
+    guard result is Err(@dng.InvalidOption(reason)) else {
+      fail("accepted \{text}")
+    }
+    assert_true(reason.contains(path))
+  }
+}

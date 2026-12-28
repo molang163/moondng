@@ -9,7 +9,8 @@ const PICTURE : Int32 = 65536
 /// nor the sensor samples need to live past this request.
 fn small_picture(edge : Int32) -> @edit.Raster raise @dng.DngError {
   let raw = @dng.decode(take_file())
-  let photo = calibrated_photo(raw, raw.scene_color())
+  let edits = @edit.Edits::new()
+  let photo = @output.photo(raw, edits)
   let step = (photo.width.max(photo.height) - 1) / edge + 1
   let tile = raw.scene(step~)
   let scene = @edit.Scene::new(
@@ -27,7 +28,7 @@ fn small_picture(edge : Int32) -> @edit.Raster raise @dng.DngError {
     tile.height,
     scale=1.0 / step.to_double(),
   )
-  renderer.render_once(@edit.Edits::new())
+  renderer.render_once(edits)
 }
 
 ///|

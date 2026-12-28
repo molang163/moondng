@@ -16,8 +16,7 @@ priv struct State {
   mut incoming : FixedArray[UInt16]
   mut detail : FixedArray[Float]
   mut color : (Double?, Double, @edit.Photo)?
-  /// The whole photograph at a reduced size, then the visible part in full
-  /// size if the view needs it.
+  /// Overview, detail and its optional unclipped partner for HDR export.
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
@@ -38,7 +37,7 @@ let state : State = {
   incoming: [],
   detail: [],
   color: None,
-  scenes: [None, None],
+  scenes: [None, None, None],
   analysis: None,
   analysis_exact: false,
   renderers: [None, None, None, None],
@@ -176,6 +175,29 @@ pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
 }
 
 ///|
+/// Use the same profile for the camera samples and their row transforms.
+/// In particular, a display tile may have clipped channels before binning.
+fn camera_tile(
+  raw : @dng.RawImage,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  step : Int32,
+  ahd : Bool,
+  linear : Bool,
+  reuse : FixedArray[Float],
+) -> @dng.SceneTile raise @dng.DngError {
+  let source = if linear { @hdr.hdr_profile(raw) } else { raw }
+  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+    AHD
+  } else {
+    Bilinear
+  }
+  source.scene(x~, y~, width~, height~, step~, algorithm~, linear~, reuse~)
+}
+
+///|
 /// Take a rectangle in photograph pixels out of the decoded file, averaging
 /// `step` × `step` pixels. `tile_part` hands out its pixels. Returns false
 /// after an error.
@@ -187,21 +209,19 @@ pub fn tile(
   height : Int32,
   step : Int32,
   ahd : Bool,
+  linear : Bool,
 ) -> Bool {
   guard state.raw is Some(raw) else { return false }
-  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
-    AHD
-  } else {
-    Bilinear
-  }
-  let part = raw.scene(
-    x~,
-    y~,
-    width~,
-    height~,
-    step~,
-    algorithm~,
-    reuse=state.scratch,
+  let part = camera_tile(
+    raw,
+    x,
+    y,
+    width,
+    height,
+    step,
+    ahd,
+    linear,
+    state.scratch,
   ) catch {
     _ => return false
   }
@@ -299,7 +319,7 @@ fn keep_overview(overview : @edit.Scene) -> Unit {
 
 ///|
 /// Take Float32 pixels from memory as the overview (slot 0) or the detail
-/// (slot 1) of the photograph.
+/// (slot 1) of the photograph. Slot 2 follows slot 1 for Ultra HDR.
 #export_name("scene")
 pub fn scene(
   slot : Int32,
@@ -332,27 +352,14 @@ pub fn scene(
   if slot == 0 {
     keep_overview(scene)
   } else {
-    // Only the detail depends on it.
     state.scenes[slot] = Some(scene)
-    state.detail = data
-    state.renderers[1] = None
+    if slot == 1 {
+      // The linear HDR detail, if any, arrives after the display detail.
+      state.detail = data
+      state.scenes[2] = None
+      state.renderers[1] = None
+    }
   }
-}
-
-///|
-fn calibrated_photo(
-  raw : @dng.RawImage,
-  color : @dng.SceneColor,
-  noise? : @edit.NoiseSample,
-) -> @edit.Photo {
-  let (width, height) = raw.scene_size()
-  @edit.Photo::new(
-    width,
-    height,
-    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
-    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
-    noise?,
-  )
 }
 
 ///|
@@ -363,24 +370,22 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  let color = raw.scene_color(temperature?, tint~)
-  let photo = calibrated_photo(raw, color, noise?=state.noise)
+  let photo = @output.photo(raw, edits, noise?=state.noise)
   state.color = Some((temperature, tint, photo))
   state.analysis_exact = false
   Some(photo)
 }
 
 ///|
-/// Render part of the finished picture. The request holds the edits, the
+/// Prepare part of the finished picture. The request holds the edits, the
 /// position `x`, `y` of the first raster pixel in finished pixels, the
 /// raster size `width` × `height`, the `scale`, the scene `slot` and the
 /// `cache` that keeps the prepared rectangle. With `draft` set, a change of
 /// the white balance keeps the old analysis.
-fn render(
+fn renderer_for(
   request : Json,
   edits : @edit.Edits,
-  once~ : Bool = false,
-) -> (@edit.Renderer, @edit.Raster)? raise @dng.DngError {
+) -> @edit.Renderer? raise @dng.DngError {
   guard photo(edits) is Some(photo) else { return None }
   let slot = number(request, "slot").to_int()
   guard state.scenes[0] is Some(overview) && state.scenes[slot] is Some(scene) else {
@@ -417,12 +422,7 @@ fn render(
     }
   }
   renderer.update(photo, analysis)
-  let raster = if once {
-    renderer.render_once(edits)
-  } else {
-    renderer.render(edits)
-  }
-  Some((renderer, raster))
+  Some(renderer)
 }
 
 ///|
@@ -434,10 +434,11 @@ fn render(
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
-  let result = render(request, edits) catch {
+  let result = renderer_for(request, edits) catch {
     e => return -failure(Show::to_string(e))
   }
-  guard result is Some((renderer, raster)) else { return 0 }
+  guard result is Some(renderer) else { return 0 }
+  let raster = renderer.render(edits)
   let bytes = raster.width * raster.height * 4
   guard reserve(bytes + 4096) else { return 0 }
   if number(request, "histogram") != 0.0 {
@@ -523,29 +524,4 @@ pub fn suggest(size : Int32) -> Int32 {
     scale~,
   )
   write_json(renderer.suggest(edits).to_json())
-}
-
-///|
-/// Camera, lens and exposure for the exported file.
-fn caption(meta : @dng.Metadata) -> @edit.Caption {
-  let c = meta.capture
-  fn text(value : String?) -> String {
-    value.unwrap_or("").trim().to_owned()
-  }
-
-  {
-    make: meta.make.trim().to_owned(),
-    model: meta.model.trim().to_owned(),
-    lens_make: text(c.lens_make),
-    lens_model: text(c.lens_model),
-    date: text(c.date_time_original),
-    offset: text(c.offset_time_original),
-    artist: text(c.artist),
-    copyright: text(c.copyright),
-    exposure_time: c.exposure_time.unwrap_or(0.0),
-    f_number: c.f_number.unwrap_or(0.0),
-    iso: c.iso.unwrap_or(0).reinterpret_as_int(),
-    focal_length: c.focal_length.unwrap_or(0.0),
-    focal_length_35mm: c.focal_length_35mm.unwrap_or(0),
-  }
 }

@@ -1,0 +1,31 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/output"
+
+import {
+  "molang163/moondng",
+  "molang163/moondng/edit",
+  "molang163/moondng/internal/png",
+  "moonbitlang/core/ref",
+}
+
+// Values
+pub fn detail(@moondng.RawImage, (Int32, Int32, Int32, Int32), Int32, FixedArray[Float], linear? : Bool) -> (@edit.Scene, FixedArray[Float]) raise @moondng.DngError
+
+pub fn jpeg_exif(@moondng.Metadata, Int32, Int32) -> Bytes
+
+pub fn photo(@moondng.RawImage, @edit.Edits, noise? : @edit.NoiseSample, linear? : Bool) -> @edit.Photo raise @moondng.DngError
+
+// Errors
+
+// Types and methods
+pub(all) enum Writer {
+  JPEG(@edit.JpegWriter, @ref.Ref[@edit.JpegStrip?])
+  PNG(@png.Writer, Int32)
+  PPM(Int32)
+}
+pub fn Writer::new(@moondng.Metadata, String, Int32, Int32, bits~ : Int32, quality~ : Int32, strip~ : Int32) -> (Self, Bytes)
+pub fn Writer::push(Self, @edit.Raster, Int32) -> Bytes
+
+// Type aliases
+
+// Traits

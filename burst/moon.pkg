@@ -1,0 +1,4 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/write",
+}

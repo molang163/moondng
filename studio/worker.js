@@ -26,6 +26,14 @@ const checked = value => {
   return need(value);
 };
 
+// A strip can also carry gain samples. Only lengths cross the Wasm ABI.
+function outputParts(size) {
+  if (size <= 0n) checked(Number(size));
+  const length = Number(size & 0xffffffffn) - 1, extra = Number(size >> 32n);
+  const buffer = take(length);
+  return extra ? {buffer, gain: take(extra, length)} : {buffer};
+}
+
 // Requests are serialized below. Only one file range can be outstanding.
 let receiveBytes;
 function read(file, start, end) {
@@ -102,16 +110,21 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts, overview}) {
+  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false}) {
     const start = performance.now();
-    need(api.tile(x, y, width, height, step, ahd));
     const up = n => Math.ceil(n / step);
-    const list = parts.map(p => {
-      const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
-      const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
-      return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
-    });
-    api.tile_end(overview);
+    function cut(linear) {
+      need(api.tile(x, y, width, height, step, ahd, linear));
+      const list = parts.map(p => {
+        const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
+        const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
+        return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
+      });
+      api.tile_end(overview && !linear);
+      return list;
+    }
+    const list = cut(false);
+    if (ultraHdr) cut(true).forEach((part, i) => { list[i].linear = part.buffer; });
     return {parts: list, time: performance.now() - start};
   },
   flat() {
@@ -121,9 +134,15 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer}) {
+  scene({slot, width, height, x, y, step, buffer, linear}) {
+    if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
+      throw Error("invalid linear tile for Ultra HDR");
     putBuffer(buffer);
     api.scene(slot, width, height, x, y, step);
+    if (linear) {
+      putBuffer(linear);
+      api.scene(2, width, height, x, y, step);
+    }
     return {};
   },
   render({request, histogram, warm}) {
@@ -142,7 +161,10 @@ const actions = {
     return {buffer: take(checked(api.output_start(putText(request))) - 1)};
   },
   strip({request, index}) {
-    return {buffer: take(checked(api.output_strip(putText(request), index)) - 1)};
+    return outputParts(api.output_strip(putText(request), index));
+  },
+  finish({scanSize, buffer}) {
+    return outputParts(api.output_finish(putBuffer(buffer), scanSize));
   },
   samples({first, count}) {
     return {buffer: take(need(api.samples(first, count)))};
@@ -196,7 +218,8 @@ onmessage = ({data}) => {
   queue = queue.then(async () => {
     try {
       const reply = await actions[data.kind](data);
-      const buffers = [reply.buffer, reply.histogram, reply.alpha, ...(reply.parts ?? []).map(p => p.buffer)];
+      const buffers = [reply.buffer, reply.gain, reply.histogram, reply.alpha];
+      for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear);
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
       postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});

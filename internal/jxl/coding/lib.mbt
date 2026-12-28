@@ -88,13 +88,12 @@ pub fn Decoder::read_varint_with_multiplier_clustered(
   cluster : Int32,
   dist_multiplier : Int32,
 ) -> UInt32 raise @bitstream.JxlError {
-  match self.lz77 {
-    Enabled(min_symbol~, min_length~, state~) =>
-      self.inner.read_varint_with_multiplier_clustered_lz77(
-        bitstream, cluster, dist_multiplier, state, min_symbol, min_length,
-      )
-    Disabled =>
-      self.inner.read_varint_with_multiplier_clustered(bitstream, cluster)
+  if self.lz77 is Enabled(min_symbol~, min_length~, state~) {
+    self.inner.read_varint_with_multiplier_clustered_lz77(
+      bitstream, cluster, dist_multiplier, state, min_symbol, min_length,
+    )
+  } else {
+    self.inner.read_varint_with_multiplier_clustered(bitstream, cluster)
   }
 }
 
@@ -580,7 +579,13 @@ fn DecoderInner::read_varint_with_multiplier_clustered(
   cluster : Int32,
 ) -> UInt32 raise @bitstream.JxlError {
   let token = self.code.read_symbol(bitstream, cluster)
-  self.read_uint(bitstream, self.configs[cluster], token)
+  let config = self.configs[cluster]
+  // Keep literals in the symbol loop. Only larger hybrid integers need
+  // another call to the bit reader.
+  if token < config.split {
+    return token.reinterpret_as_uint()
+  }
+  read_extra_bits(bitstream, config, token)
 }
 
 ///|
@@ -690,6 +695,16 @@ fn DecoderInner::read_uint(
   if token < config.split {
     return token.reinterpret_as_uint()
   }
+  read_extra_bits(bitstream, config, token)
+}
+
+///|
+#inline
+fn read_extra_bits(
+  bitstream : @bitstream.Bitstream,
+  config : IntegerConfig,
+  token : Int32,
+) -> UInt32 raise @bitstream.JxlError {
   let msb_in_token = config.msb_in_token
   let lsb_in_token = config.lsb_in_token
   let ml = msb_in_token + lsb_in_token

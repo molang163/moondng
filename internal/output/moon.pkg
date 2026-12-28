@@ -1,0 +1,6 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/edit",
+  "molang163/moondng/internal/png",
+  "moonbitlang/core/encoding/utf8",
+}

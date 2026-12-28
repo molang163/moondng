@@ -239,6 +239,34 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "linear tiles preserve over-white samples before averaging and apply negative EV once" {
+  let src = decode(linear_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  raw.samples.fill(500)
+  let ordinary = raw.scene()
+  assert_true(ordinary.data.all(v => v <= 1.0F))
+  let expected = raw.develop_float(exposure=1.0)
+  let pixels = Tiff::{ data: expected.pixels, le: true, }
+  let color = raw.scene_linear_color()
+  for step in [1, 2] {
+    let scene = raw.scene(linear=true, step~)
+    assert_true(scene.data.any(v => v > 1.1F))
+    let row = scene.data
+    color.to_linear(row, scene.width, 0.5, 0.5, step.to_double(), 0.0)
+    for i in 0..<(scene.width * 3) {
+      row[i] *= 2.0F
+    }
+    color.to_display(row, scene.width, 0.5, 0.5, step.to_double(), 0.0)
+    for i in 0..<(scene.width * 3) {
+      let target = Float::reinterpret_from_int(pixels.word(i * 4))
+      assert_true((row[i] - target).abs() < 0.00001F)
+    }
+  }
+  assert_eq(raw.scene().data, ordinary.data)
+}
+
+///|
 test "full resolution tiles reuse only matching scratch space, never RAW samples" {
   let src = decode(
     linear_fixture(extra={ 50719: (3, [0, 0]), 50720: (3, [3, 2]) }),

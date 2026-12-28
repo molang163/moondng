@@ -41,6 +41,50 @@ pub fn render_profile(data : Bytes, index : Int32) -> Bytes raise @dng.DngError 
 }
 ```
 
+## Standalone DCP · 外部相机配置
+
+On `next/burst`, `export-profile` copies the selected embedded profile by default. Pass a zero-based `--index` from `info` to choose another one. In `develop`, an exact embedded name still wins. Use `./name.dcp` if a local file has the same name. Use a new output path for each command.
+
+`next/burst` 分支支持导出和使用独立的 DCP。下面从 Lumia 930 导出第 2 套配置，再用它显影。省略 `--index` 时导出 `info` 中的 `selected_profile`。内嵌配置与同目录的文件重名时，写 `./name.dcp` 选文件。输出路径需要尚未使用。
+
+```sh
+"$cli" export-profile "$cache/2916.dng" _build/flash.dcp --index 1
+"$cli" develop "$cache/2916.dng" _build/from-file.ppm --camera-profile _build/flash.dcp --bits 16
+"$cli" develop "$cache/2916.dng" _build/from-name.ppm --camera-profile Flash --bits 16
+cmp _build/from-name.ppm _build/from-file.ppm
+```
+
+`@dng.export_dcp(source, index=1)` returns the DCP bytes. `@dng.decode_with_dcp(source, dcp)` appends the external profile to `meta.camera_profiles` and selects it. Use `with_profile` to switch back. The BigTIFF range APIs are `export_dcp_at` and `decode_with_dcp_at`. The original negative supplies white balance, base exposure and the calibration matrices when signatures match. A DCP may restrict use to an exact `UniqueCameraModel`. Camera profiles and an active `--icc` transform are mutually exclusive.
+
+库接口 `@dng.export_dcp(source, index=1)` 返回 DCP 字节。`@dng.decode_with_dcp(source, dcp)` 把外部配置追加到 `meta.camera_profiles` 并选中它，之后可用 `with_profile` 切回原片配置。按范围读 BigTIFF 时用对应的 `_at` 接口。白平衡和基准曝光取自要显影的照片，签名匹配时才使用该照片的相机标定矩阵。DCP 若指定了 `UniqueCameraModel`，机型须完全相同。启用 ICC 时不能再选相机配置。
+
+Export requires a usable color matrix. It preserves the original profile data, including copyright and model restrictions. It copies only profiles with `ProfileEmbedPolicy` 0 (the default) or 3. Policies 1, 2 and unknown codes stop export. See [DNG 1.7.1, pp. 48, 51–52](sources.md#specifications-and-runtime).
+
+导出需要有效的颜色矩阵，保留配置数据、版权和机型限制。依据 [DNG 1.7.1 第 48、51–52 页](sources.md#specifications-and-runtime)，只有 `ProfileEmbedPolicy` 为 0（默认）或 3 时才允许复制，1、2 和未知值都会停止导出。
+
+
+### SDK comparison · SDK 对照
+
+[The independent SDK helper](../tools/dcp_sdk.cpp) reads both the DNG and the exported file. Adobe DNG SDK 1.7.1 accepted all eight DCPs and matched their rendering data to the corresponding embedded profiles. Native and Wasm exported identical bytes. In moondng, switching from embedded to exported profiles left all full-size 16-bit RGB values unchanged with `--look on`.
+
+[SDK 对照工具](../tools/dcp_sdk.cpp) 分别读取 DNG 和导出的配置。6 款相机共 8 套配置，Adobe DNG SDK 1.7.1 的 `ParseExtended`、`IsValid` 和 `EqualData` 全部通过。原生与 Wasm 导出字节一致。在 moondng 里启用 `--look on`，使用原片配置或我们导出的文件，全分辨率 RGB16 逐值相同。SIGMA fp #7280 的复制策略为 1，命令拒绝导出。
+
+We also rendered files rewritten by the SDK. It normalizes and rounds color matrices. The three Lumia 930 profiles changed by a mean absolute 0.58–0.61 levels out of 65535, with a peak of 70. The other five had no pixel differences. Both renders used moondng. For custom illuminants the SDK helper uses host byte order. It reverses the byte order for the other seven profiles.
+
+另让 SDK 重写配置再交给 moondng 显影。SDK 会归一化并舍入颜色矩阵。Lumia 930 的 Generic、Flash、Indoor fluorescent 三套配置，按单通道计算的平均绝对差分别为 0.608、0.596、0.584，最大差为 41、70、34（满量程 65535）。佳能 5D III、Pixel 8 Pro 和三组 HDR+ 的差均为 0。SDK 1.7.1 写 Pixel 8 Pro 的自定义光源块时使用主机字节序，强制写成相反字节序会使 SDK 自己读回失败。其余七套用相反字节序测试。
+
+To reproduce, build `tools/dcp_sdk.cpp` as a separate C++17 executable using the include paths, defines, object files and link libraries of your local [DNG SDK 1.7.1 validator](../tools/README.md#optional-adobe-comparison). Replace `dng_validate.cpp` and its object file with the helper. Keep XMP enabled. The test needs Python and NumPy. Pass `--hdrplus "$DATA"` with the [burst cache](burst.md#12-组实拍) to include the three HDR+ samples.
+
+复现时，在本机 [DNG SDK 1.7.1 的验证工具构建](../tools/README.md#optional-adobe-comparison) 中用 `tools/dcp_sdk.cpp` 替代 `dng_validate.cpp` 作为入口，保留 XMP，按 C++17 单独编译到 `_build/dcp_sdk`。脚本需要 Python 和 NumPy。另加 `--hdrplus "$DATA"` 时会读取[连拍样片](burst.md#12-组实拍)中的三组。
+
+```sh
+moon build cmd/moondng --target native --release
+moon build cmd/moondng --target wasm --release
+python3 tools/verify_raw.py --fetch-only --cache "$cache" --sample 2916 --sample 1031 --sample 7751 --sample 7280
+python3 tools/test_dcp.py --cache "$cache" --sdk _build/dcp_sdk
+```
+
+
 ## Rendering order · 显影顺序
 
 For `srgb` with `natural` or `clip`, an SDR profile with a look table or tone curve enables the look by default, including any accompanying RGB tables. The library, CLI and darkroom use the selected profile. `--look off` or `look=false` skips these three steps. Calibration, white-point clipping and camera exposure remain active. HDR profile looks, standalone RGB tables and looks on linear or PFM output require explicit opt-in. ICC selects its own path.
@@ -60,6 +104,10 @@ For `srgb` with `natural` or `clip`, an SDR profile with a look table or tone cu
 5. 最后调整亮度、饱和度。相机曲线、ICC 或已有输出色调的图像会跳过额外的自然曲线。浮点导出保留到达输出端的负值和超白值，无法找回传感器已截断的信号。HDR 配置按不同标签进行编码与还原，曲线终点之外按末端斜率延伸。网页仍显示 SDR。
 
 ### White point and table limits · 白点和查表边界
+
+For SDR display with two or three illuminants, moondng first maps D50 (x = 0.3457, y = 0.3585, Y = 1) through each `ColorMatrix`. If the largest response is positive and outside 0.99–1.01, it divides that matrix by the response. This keeps an arbitrary scale factor from changing the mix, including when solving for the white point. The tolerance follows Adobe DNG SDK 1.7.1. moondng keeps double precision instead of rounding the coefficients to four decimals. Single-illuminant selection and linear output use the original coefficients.
+
+双光源和三光源的 SDR 显影先用同一个 D50 白点（x = 0.3457，y = 0.3585，Y = 1）分别计算各组颜色矩阵的响应。如果最大通道为正且不在 0.99–1.01 内，就用它除这组矩阵的每个系数。这样反求白点、插值时，某组矩阵整体偏大不会额外增加它的权重。容差沿用 Adobe DNG SDK 1.7.1 的做法，系数保留双精度，不舍入到四位小数。单光源模式和线性输出仍使用文件中的系数。
 
 When both `AsShotNeutral` and `AsShotWhiteXY` are absent, moondng uses D55 (x = 0.3324, y = 0.3474), following the SDK. On the inverse color-matrix path, it limits each Bradford cone response ratio from D50 to the source white to 0.1–10. This keeps very warm whites usable even when the short-wave response crosses zero.
 
@@ -89,11 +137,11 @@ At zero saturation, a HueSatMap or LookTable must preserve brightness. A finite,
 
 - `--icc as-shot` and `--icc current` select the input transform stored by the camera or an editor. The optional pre-matrix acts on camera samples in file order. The transform produces D50 XYZ or Lab, then linear sRGB. This replaces camera white balance, baseline exposure, local profile gain and look. Use the final stage without a named profile, white balance override, single illuminant or highlight recovery. User exposure remains available.
 - Supported ICC v2/v4 inputs include gray TRC, RGB matrix/TRCs and A2B0 via mft1, mft2 or mAB. A floating-point-only D2B0 transform is unsupported. `info.icc_warnings` reports unsupported or malformed ICC data. The default DNG path and the other valid ICC profile remain available. Selecting a broken profile explicitly fails. An out-of-file TIFF payload is always an error.
-- Up to 64 profiles, 128 MiB of combined table and ICC payload, one million HSV entries per table, 65,536 curve knots and 4,194,304 gains. Decoding checks the semantic masks referenced by any profile, even with the look disabled. `info` does not decompress mask pixels. Use [extract](auxiliary-images.md) to export a standalone or aligned mask.
+- Up to 64 embedded profiles, 128 MiB of combined table and ICC payload, one million HSV entries per table, 65,536 curve knots and 4,194,304 gains. Decoding checks the semantic masks referenced by any profile, even with the look disabled. `info` does not decompress mask pixels. Use [extract](auxiliary-images.md) to export a standalone or aligned mask.
 - `default_black_render` is a rendering hint. moondng reports it and applies no extra automatic flare subtraction. The sensor's black level is still subtracted. Group name, copyright, embedding policy and maximum output hint are metadata. The library does not redistribute profiles separately.
 
 使用 `--icc as-shot` 或 `--icc current` 时，按文件通道顺序应用对应的前置矩阵和 ICC，再从 D50 XYZ 或 Lab 转到线性 sRGB。它接管相机白平衡、基准曝光、局部增益和风格。只用于成片阶段，不能同时指定相机配置、手调白平衡、单光源或高光修复，仍可调整曝光。支持 ICC v2/v4 的灰度、RGB 矩阵加曲线、三种 A2B0 查表路径。仅有浮点 D2B0 或内容损坏的 ICC 配置会在 `info.icc_warnings` 中给出原因，显式选择它会报错。默认 DNG 显影和另一份完好的配置仍可使用。TIFF 字段指向文件范围外仍会直接报错。
 
-最多 64 套配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。用 [extract](auxiliary-images.md) 可导出独立蒙版或对齐后的蒙版。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
+最多 64 套内嵌配置，查表与 ICC 数据合计最多 128 MiB。每张 HSV 表最多 100 万个节点，每条曲线最多 65,536 个点，单张局部增益表最多 4,194,304 个值。解码时会检查所有配置引用的蒙版，关闭风格也一样。`info` 不解压蒙版像素。用 [extract](auxiliary-images.md) 可导出独立蒙版或对齐后的蒙版。黑色渲染策略、分组、版权、嵌入策略和最大输出提示通过元数据提供。引擎仍会扣除传感器黑电平，没有额外的自动杂散光扣除。
 
 [Run the checks · 复现](../tools/README.md#camera-profiles) · [Measured results · 实测](verification.md#相机配置与颜色) · [Sources · 来源](sources.md)

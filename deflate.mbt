@@ -104,23 +104,41 @@ fn RawImage::decode_deflate(
       let row = FixedArray::make(stride, b'\x00')
       for y in 0..<rows {
         let start = y * stride
-        for j in 0..<stride {
-          let delta = data[start + j]
-          row[j] = if j < step {
-            delta
-          } else {
-            (delta.to_int() + row[j - step].to_int()).to_byte()
+        if step == 2 && stride % 2 == 0 {
+          // The two byte histories are independent, even when an odd
+          // sample count shifts their order at the next plane.
+          let mut even = 0
+          let mut odd = 0
+          for j = 0; j < stride; j = j + 2 {
+            even += data[start + j].to_int()
+            odd += data[start + j + 1].to_int()
+            row[j] = even.to_byte()
+            row[j + 1] = odd.to_byte()
+          }
+        } else {
+          for j in 0..<step.min(stride) {
+            row[j] = data[start + j]
+          }
+          for j in step..<stride {
+            row[j] = (data[start + j].to_int() + row[j - step].to_int()).to_byte()
           }
         }
         // The first plane always contains the most significant bytes,
         // independent of the byte order used for other TIFF fields.
         for i in 0..<samples {
-          let mut code = row[i].to_int()
-          for b in 1..<bytes {
-            code = (code << 8) | row[i + b * samples].to_int()
+          let hi = (row[i].to_int() << 8) | row[i + samples].to_int()
+          let v = match bytes {
+            2 => expand_float(hi, 16)
+            3 => expand_float((hi << 8) | row[i + 2 * samples].to_int(), 24)
+            _ =>
+              Float::reinterpret_from_int(
+                (hi << 16) |
+                (row[i + 2 * samples].to_int() << 8) |
+                row[i + 3 * samples].to_int(),
+              )
           }
           let pos = y * samples + i
-          a[pos] = self.block_float(index, pos, code)
+          a[pos] = self.block_float(index, pos, v)
         }
       }
     }

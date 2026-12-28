@@ -1,0 +1,5 @@
+import {
+  "molang163/moondng" @dng,
+}
+
+pkgtype(kind: "executable")

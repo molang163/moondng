@@ -201,6 +201,10 @@ fn RenderGeometry::mosaic_region(
 /// At step 1, `reuse` lets the tile overwrite a buffer of exactly
 /// width × height × 3 floats. The call allocates a new buffer if the step
 /// is larger, the length differs or the buffer holds the source samples.
+///
+/// For a scene-linear export, set `linear=true` to retain values above
+/// camera white before interpolation and binning. Use `scene_linear_color`
+/// on the same image and profile to convert these samples.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
@@ -212,6 +216,7 @@ pub fn RawImage::scene(
   lens~ : Bool = true,
   highlights~ : Bool = false,
   reuse? : FixedArray[Float],
+  linear~ : Bool = false,
 ) -> SceneTile raise DngError {
   guard self.data.length() > 0 else {
     raise InvalidOption("image has no decoded pixels")
@@ -245,7 +250,11 @@ pub fn RawImage::scene(
     raise Invalid("invalid scene layout")
   }
   let plan = self.lens.select(lens)
-  let output = self.scene_output(plan, look=false)
+  let output = self.scene_output(
+    plan,
+    look=false,
+    tone=if linear { Linear } else { Natural },
+  )
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
   check_float_output(across, down)

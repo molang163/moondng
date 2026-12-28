@@ -23,13 +23,25 @@ pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : 
 
 pub fn decode_header(Bytes) -> RawImage raise DngError
 
+pub fn decode_lossless_jpeg(Bytes, samples~ : Int32, legacy? : Bool) -> FixedArray[UInt16] raise DngError
+
+pub fn decode_with_dcp(Bytes, Bytes, image? : Int32) -> RawImage raise DngError
+
+pub async fn decode_with_dcp_at(Int64, async (Int64, Int32) -> Bytes, Bytes, image? : Int32) -> RawImage
+
 pub fn embedded_original(Bytes) -> OriginalArchive raise DngError
 
 pub async fn embedded_original_at(Int64, async (Int64, Int32) -> Bytes) -> OriginalArchive
 
+pub fn export_dcp(Bytes, index? : Int32) -> Bytes raise DngError
+
+pub async fn export_dcp_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> Bytes
+
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
 pub async fn inspect_dng_at(Int64, async (Int64, Int32) -> Bytes) -> Metadata
+
+pub fn is_xtrans(Array[Int32]) -> Bool
 
 pub fn jpeg_thumbnail(Bytes, offset~ : Int32, length~ : Int32, width~ : Int32, height~ : Int32, ycbcr? : Bool) -> Image raise DngError
 
@@ -39,9 +51,15 @@ pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo
 
 pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
 
+pub fn read_rows(Bytes, file_size? : Int32) -> RawRows raise DngError
+
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
 pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
+
+pub fn tiff_directories(Bytes) -> Array[TiffDirectory] raise DngError
+
+pub fn tiff_fields(Bytes) -> Array[TagInfo] raise DngError
 
 pub fn unpack_original(BytesView) -> OriginalArchive raise DngError
 
@@ -51,7 +69,7 @@ pub async fn verify_digests_at(Int64, async (Int64, Int32) -> Bytes) -> Array[Di
 
 // Errors
 #derive(@debug.Debug)
-pub suberror DngError {
+pub(all) suberror DngError {
   Invalid(String)
   Unsupported(String)
   InvalidOption(String)
@@ -530,6 +548,12 @@ pub struct RawBlock {
   length : Int32
 }
 
+type RawDigest
+pub fn RawDigest::block(Self, BytesView) -> Unit raise DngError
+pub fn RawDigest::finish(Self, mask? : Bytes) -> Bytes raise DngError
+pub fn RawDigest::new(compressed? : Bool) -> Self
+pub fn RawDigest::rows(Self, SampleData, width~ : Int32, planes~ : Int32, byte_codes? : Bool) -> Unit raise DngError
+
 pub struct RawImage {
   meta : Metadata
   mut data : SampleData
@@ -537,6 +561,7 @@ pub struct RawImage {
   mut sof3_overrange : Int32
   // private fields
 }
+pub fn RawImage::bayer_codes(Self) -> FixedArray[UInt16] raise DngError
 pub fn RawImage::blocks(Self) -> Array[RawBlock]
 pub fn RawImage::decode_block(Self, Int32, Bytes) -> DecodedBlock raise DngError
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
@@ -545,8 +570,9 @@ pub fn RawImage::linearize(Self, lens? : Bool, gains? : Array[Double]) -> Mosaic
 pub fn RawImage::mosaic_site(Self, Int32, Int32, lens? : Bool) -> (Int32, Int32)? raise DngError
 pub fn RawImage::put_block(Self, Int32, DecodedBlock) -> Unit raise DngError
 pub fn RawImage::sample_at(Self, Int32, Int32, plane? : Int32) -> UInt16?
-pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool, reuse? : FixedArray[Float]) -> SceneTile raise DngError
+pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : Int32, step? : Int32, algorithm? : Demosaicer, lens? : Bool, highlights? : Bool, reuse? : FixedArray[Float], linear? : Bool) -> SceneTile raise DngError
 pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool, lens? : Bool) -> SceneColor raise DngError
+pub fn RawImage::scene_linear_color(Self, temperature? : Double, tint? : Double, look? : Bool, lens? : Bool) -> SceneColor raise DngError
 pub fn RawImage::scene_needs_warp(Self) -> Bool
 pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
@@ -554,7 +580,17 @@ pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
+pub fn RawImage::with_mosaic(Self, SampleData, black? : Array[Double], white~ : Double, noise_profile? : Array[Double]) -> Self raise DngError
 pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
+
+pub struct RawRows {
+  meta : Metadata
+  // private fields
+}
+pub fn RawRows::has_sof3_overrange(Self) -> Bool raise DngError
+pub fn RawRows::mask_digest(Self) -> Bytes? raise DngError
+pub fn RawRows::next_range(Self, Int32) -> (Int32, Int32) raise DngError
+pub fn RawRows::read(Self, Int32, chunk? : Bytes, block_digest? : RawDigest) -> SampleData raise DngError
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Rect {
@@ -631,6 +667,19 @@ pub struct TagInfo {
   tag : Int32
   field_type : Int32
   count : UInt64
+}
+
+pub struct TiffDirectory {
+  name : String
+  offset : Int32
+  next : Int32
+  fields : Map[Int32, TiffValue]
+}
+
+pub(all) enum TiffValue {
+  Field(Int32, Int32, BytesView)
+  Directories(Int32, Array[Int32])
+  Payloads(Array[BytesView])
 }
 
 #derive(Eq, @debug.Debug)

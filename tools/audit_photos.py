@@ -199,6 +199,11 @@ def check(cli, adobe, source, folder):
     original, controlled = delta(a, b), delta(c, d)
     print(f"chart {original:.5f}, {label} {controlled:.5f}, change within SDK "
           f"{delta(a, c):.5f}, within CLI {delta(b, d):.5f}", flush=True)
+    if label == "D50 matrix normalization":
+        # Both inputs now get the same scale correction. The control also
+        # rounds to four decimals. Bound RGB16 errors even in a tie.
+        return (max(original, controlled) <= 3 / 257 and
+                delta(a, c) == 0 and delta(b, d) <= 2 / 257)
     return controlled < original
 
 
@@ -223,7 +228,7 @@ def main(argv=None):
             if not check(args.cli.resolve(), args.adobe.resolve(), source, Path(folder)):
                 failed.append(key)
     if failed:
-        raise SystemExit("control did not reduce the median: " + ", ".join(failed))
+        raise SystemExit("camera profile control failed: " + ", ".join(failed))
 
 
 if __name__ == "__main__":

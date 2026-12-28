@@ -13,6 +13,7 @@ import unittest
 import zlib
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
+RECIPE = Path(__file__).resolve().parents[1] / "examples/light.moondng.json"
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
 # The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
 JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
@@ -84,6 +85,66 @@ class CliTest(unittest.TestCase):
         if status:
             self.assertIn(b"moondng:", result.stderr)
         return result.stdout
+
+    def test_batch_validates_the_recipe_before_writing(self):
+        recipe = self.folder / "edits.json"
+        for text in ["{", "{}", '{"version":1,"edits":{}}',
+                     json.dumps({**json.loads(RECIPE.read_text()), "format": "../../foo"})]:
+            recipe.write_text(text)
+            self.cli("batch", ".", "out", "--recipe", recipe, status=2)
+            self.assertFalse((self.folder / "out").exists())
+        self.cli("batch", ".", "out", "--recipe", "absent", status=1)
+        self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_batch_reports_each_failure_and_preserves_completed_files(self):
+        output = self.folder / "out"
+        output.mkdir()
+        self.cli("batch", output, "empty", "--recipe", RECIPE, status=1)
+        (self.folder / "nested.dng").mkdir()
+        (self.folder / "nested.dng/inner.dng").write_bytes(fixture())
+        (self.folder / "untouched.txt").write_bytes(b"not a photo")
+        (self.folder / "broken.dng").write_bytes(b"truncated")
+        (self.folder / "月光.DnG").write_bytes(fixture(camera=True))
+        existing = output / "Bayer ramp.jpg"
+        existing.write_bytes(b"keep")
+        result = subprocess.run([CLI, "batch", ".", output, "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("broken.dng", result.stderr)
+        self.assertIn("Bayer ramp.jpg", result.stderr)
+        self.assertIn("2 of 3", result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [str(output / "月光.jpg")])
+        self.assertEqual(existing.read_bytes(), b"keep")
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["Bayer ramp.jpg", "月光.jpg"])
+        self.assertTrue((output / "月光.jpg").read_bytes().endswith(b"\xff\xd9"))
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_batch_applies_saved_edits_in_name_order(self):
+        (self.folder / "2.DNG").write_bytes(fixture())
+        out = self.folder / "new" / "photos"
+        paths = self.cli("batch", ".", out, "--recipe", RECIPE)
+        first, second = out / "2.jpg", out / "Bayer ramp.jpg"
+        self.assertEqual(paths.decode().splitlines(), [str(first), str(second)])
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        values = json.loads(RECIPE.read_text())
+        values["edits"]["exposure"] = -2
+        (self.folder / "dim.json").write_text(json.dumps(values))
+        self.cli("batch", ".", "dim", "--recipe", "dim.json")
+        self.assertNotEqual((self.folder / "dim/2.jpg").read_bytes(), first.read_bytes())
+
+    def test_batch_continues_after_a_missing_link_target(self):
+        try:
+            (self.folder / "0.DNG").symlink_to("missing")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        result = subprocess.run([CLI, "batch", ".", "out", "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot open input", result.stderr)
+        self.assertIn("0.DNG", result.stderr)
+        self.assertIn("1 of 2", result.stderr)
+        self.assertTrue((self.folder / "out/Bayer ramp.jpg").is_file())
 
     def test_check_distinguishes_diagnostics_from_decode_errors(self):
         # The ramp has no UniqueCameraModel. info can still describe it.
@@ -383,6 +444,61 @@ class CliTest(unittest.TestCase):
         self.cli("develop", self.source, "color.PNG")
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
+
+    def test_export_and_select_dcp(self):
+        # A file may have the same name as a profile in the DNG.
+        self.source.write_bytes(fixture(profiles=True).replace(b"Studio", b"My.dcp"))
+        self.cli("export-profile", self.source, "My.dcp", "--index", "0")
+        self.cli("export-profile", self.source, "as shot.DCP")
+
+        def pixels(name, profile):
+            self.cli("develop", self.source, name, "--camera-profile", profile)
+            return (self.folder / name).read_bytes()
+
+        day = pixels("day.ppm", "0")
+        studio = pixels("studio.ppm", "1")
+        self.assertNotEqual(day, studio)
+        self.assertEqual(studio, pixels("selected.ppm", "as shot.DCP"))
+        self.assertEqual(studio, pixels("named.ppm", "My.dcp"))
+        self.assertEqual(day, pixels("file.ppm", "./My.dcp"))
+        self.cli("export-profile", self.source, "bad.dcp", "--index", "2", status=1)
+        self.assertFalse((self.folder / "bad.dcp").exists())
+
+    def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
+        common = ["--quality", "88", "--exposure", "1.25"]
+        self.cli("develop", self.source, "base.jpg", *common)
+        self.cli("develop", self.source, "pair.JPEG", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2")
+        base = (self.folder / "base.jpg").read_bytes()
+        pair = (self.folder / "pair.JPEG").read_bytes()
+        self.assertIn(b'Item:Semantic="GainMap"', pair)
+        self.assertIn(b'hdrgm:GainMapMax="3', pair)
+        self.assertEqual(pair.count(b"urn:iso:std:iso:ts:21496:-1\0"), 2)
+        self.assertEqual(pair.count(b"ICC_PROFILE\0"), 1)
+        self.assertEqual(pair.count(b"MPF\0"), 1)
+        self.assertTrue(pair.endswith(b"\xff\xd9"))
+        self.cli("develop", self.source, "rgb.jpg", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2", "--rgb-gain-map")
+        rgb = (self.folder / "rgb.jpg").read_bytes()
+        for data, channels in [(pair, 1), (rgb, 3)]:
+            primary, gain = data.split(b"\xff\xd9\xff\xd8")
+            self.assertEqual(primary[primary.index(b"\xff\xda"):],
+                             base[base.index(b"\xff\xda"):-2])
+            self.assertEqual(gain[gain.index(b"\xff\xc0") + 9], channels)
+        self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
+        self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
+
+    def test_jpeg_option_errors_leave_no_output(self):
+        for output, options in [
+                ("bad.png", ["--ultra-hdr"]), ("bad.pfm", ["--quality", "92"]),
+                ("bad.jpg", ["--bits", "16"]), ("bad.jpg", ["--tone", "linear"]),
+                ("bad.jpg", ["--quality", "101"]), ("bad.jpg", ["--headroom", "4"]),
+                ("bad.jpg", ["--rgb-gain-map"]),
+                ("bad.jpg", ["--ultra-hdr", "--headroom", "1"]),
+                ("bad.jpg", ["--ultra-hdr", "--gain-map-scale", "3"])]:
+            with self.subTest(options=options):
+                self.cli("develop", self.source, output, *options, status=2)
+                self.assertFalse((self.folder / output).exists())
 
     def test_profiles_and_look(self):
         photo = fixture(profiles=True)

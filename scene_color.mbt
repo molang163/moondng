@@ -28,9 +28,10 @@ fn RawImage::scene_output(
   temperature? : Double,
   tint~ : Double = 0.0,
   look? : Bool,
+  tone~ : Tone = Natural,
 ) -> OutputTransform raise DngError {
   let selected = self.chosen()
-  let enabled = look.unwrap_or(selected.default_look(SRGB, Natural))
+  let enabled = look.unwrap_or(selected.default_look(SRGB, tone))
   let masks = if enabled {
     self.masks.map(m => m.for_output(self.meta, plan, false, 0))
   } else {
@@ -39,7 +40,7 @@ fn RawImage::scene_output(
   OutputTransform::new(
     self.meta.camera,
     SRGB,
-    Natural,
+    tone,
     0.0,
     0.0,
     1.0,
@@ -78,6 +79,41 @@ pub fn RawImage::scene_color(
   look? : Bool,
   lens~ : Bool = true,
 ) -> SceneColor raise DngError {
+  self.prepare_scene_color(Natural, temperature?, tint~, profile?, look?, lens~)
+}
+
+///|
+/// Color passes for `scene(linear=true)` from the same profile. Call
+/// `to_linear` before edits and `to_display` after them. The latter applies
+/// the optional camera look without a display tone curve. The default
+/// enables the look for HDR camera profiles only. White balance follows
+/// the same rules as `scene_color`.
+pub fn RawImage::scene_linear_color(
+  self : RawImage,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  look? : Bool,
+  lens~ : Bool = true,
+) -> SceneColor raise DngError {
+  self.prepare_scene_color(
+    Linear,
+    temperature?,
+    tint~,
+    look=look.unwrap_or(self.chosen().info.hdr),
+    lens~,
+  )
+}
+
+///|
+fn RawImage::prepare_scene_color(
+  self : RawImage,
+  tone : Tone,
+  temperature? : Double,
+  tint~ : Double,
+  profile? : Int32,
+  look? : Bool,
+  lens~ : Bool,
+) -> SceneColor raise DngError {
   let selected = match profile {
     Some(p) => self.with_profile(p)
     None => self
@@ -92,9 +128,9 @@ pub fn RawImage::scene_color(
     )
   }
   let plan = self.lens.select(lens)
-  let out = selected.scene_output(plan, temperature?, tint~, look?)
+  let out = selected.scene_output(plan, temperature?, tint~, look?, tone~)
   let balance = if change {
-    let shot = self.scene_output(plan, look=false)
+    let shot = self.scene_output(plan, look=false, tone~)
     out.gains.mapi((i, gain) => gain / shot.gains[i])
   } else {
     []

@@ -474,7 +474,13 @@ fn RgbMatrix::apply(
 ///|
 #inline
 fn matrix_rgb(m : Array[Double], r : Double, g : Double, b : Double) -> RGB {
-  RgbMatrix::new(m).apply(r, g, b)
+  // This runs per pixel. On Wasm-GC a temporary RgbMatrix allocates
+  // four objects. Only prepare matrices that can be reused across a row.
+  RGB(
+    m[0] * r + m[1] * g + m[2] * b,
+    m[3] * r + m[4] * g + m[5] * b,
+    m[6] * r + m[7] * g + m[8] * b,
+  )
 }
 
 ///|
@@ -1229,9 +1235,10 @@ fn RawImage::render(
     output.icc is Some(_) ||
     self.chosen().info.hdr {
     []
-  } else if channels > 3 && !output.clip_camera {
-    // A measured neutral may lie outside the range of XYZtoCamera.
-    // Express the SDR saturation point in this linear render's units.
+  } else if !output.clip_camera {
+    // Matrix normalization and projecting a measured neutral onto the
+    // camera gamut can both change the SDR gains. Clip before averaging,
+    // expressing the SDR saturation point in this linear render's units.
     try {
       let sdr = meta.camera.transform(single, temperature, tint, display=true)
       gains.mapi((c, gain) => gain / sdr.gains[c])

@@ -294,8 +294,11 @@ the required rejection and optional skip policies.
   The ranking uses the 0.4.0 survey median of the largest absolute RGB8 channel
   difference per 16 × 16 block. The five monochrome and one X-Trans tests
   use 384 × 384 sensor crops without lens opcodes. The other 14 reuse calibration
-  tags on identical 32 × 32 color charts. Each control must reduce the median
-  on that crop or chart. The script checks all 257 hashes in the [survey extract](audit_display.tsv)
+  tags on identical 32 × 32 color charts. For the four D50-only controls,
+  both charts must match the SDK within a median of three RGB16 codes. Rewriting
+  the matrices must leave the SDK median change at zero and the CLI within two
+  codes. Each of the other controls must reduce the median on its crop or chart.
+  The script checks all 257 hashes in the [survey extract](audit_display.tsv)
   against the sample manifests and ranks the 252 paired renders. Five rows lack
   paired renders. To use the original survey file, add `--ledger /path/to/survey.tsv`.
 - Add `--html /path/to/studio.html` for the [slider checks](audit_sliders.py)
@@ -308,8 +311,11 @@ the required rejection and optional skip policies.
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
 [auxiliary survey](#auxiliary-images) download with `--all` supplies the
 85 camera inputs. The SDK cannot read #7317, so this comparison processes
-the other 84. Repeat `--sample` for a subset or
-omit both sample options for the entire set.
+the other 84 by default. Repeat `--sample` for individual files. This option
+also accepts IDs in [compat_samples.tsv](compat_samples.tsv) and
+[regression_samples.tsv](regression_samples.tsv) when those DNGs are in the
+cache. The additional files include cases where the SDK fails or applies a
+different crop. Such comparisons exit with an error.
 
 ```sh
 "$py" tools/verify_display.py --cache "$cache" --cli "$cli" \
@@ -475,7 +481,7 @@ Use the environment above. The commands below were also tested with Python 3.12.
 - `verify_render.py` reads the TIFF tags directly. tifffile and imagecodecs recover the mosaic except for legacy DNG 1.0, where the reference uses LibRaw stored codes. [NumPy](render_reference.py) calculates the expected unrounded values. The test reads the real CLI's four linear RGB16 PPM stages and default RGB8 PNG, reverses orientation and checks **every channel**, including crop edges. The tolerance is half a code plus 0.000001 for floating-point roundoff. It also damages a tiled SOF3 header and scan in separate temporary copies of files with uncompressed previews.
 - `--advanced` adds a 16-bit linear Malvar render at 4500 K, tint +17, −0.5 EV, brightness +0.25 and saturation 1.2. `--ahd` independently checks the adaptive demosaic in unbalanced linear RGB16. Use `--advanced --ahd` together to check all seven outputs for every Bayer file. A full run can take tens of minutes.
 - `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays at normal exposure and −1 EV, unchanged color patches, the spatial extent of green highlight estimation after required vignetting correction on #915, and neutral whites in eight real photos with default and explicit looks.
-- `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
+- `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. The optional [Bayer and X-Trans comparison](benchmark_demosaic/README.md) adds RCD, LMMSE, three-pass Markesteijn and single-core timings.
 - To compare **different** renderers, install `dcraw_emu` and add `--libraw` to `verify_render.py`. It uses `dcraw_emu -w +M -4 -q 0 -o 1 -t 0` and requires matching active-area dimensions before aligning the default crop. It reports Pearson correlation of linear luminance, mean luminance for each renderer and mean absolute RGB error on a 0–1 scale. Each renderer retains its own exposure, color and lens choices. See the [comparison](../docs/verification.md#与-libraw-成片的差异).
 
 ## Exercise real backends and the offline page

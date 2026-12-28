@@ -136,7 +136,9 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--dng-validate", type=Path, required=True)
-    available = {**photos, **{s["id"]: s for s in read_samples("compat_samples.tsv")}}
+    available = photos.copy()
+    for manifest in ("compat_samples.tsv", "regression_samples.tsv"):
+        available.update((s["id"], s) for s in read_samples(manifest))
     parser.add_argument("--sample", choices=available, action="append")
     parser.add_argument("--pixels", action="store_true",
                         help="also report per-pixel RGB error on the 0–255 scale")

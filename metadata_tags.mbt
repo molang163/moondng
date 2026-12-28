@@ -161,9 +161,10 @@ fn TagIndex::add(
 ///|
 fn TagIndex::open(
   data : Bytes,
+  keep_other_raw~ : Bool = false,
 ) -> (TagIndex, Array[(Int32, Int32)]) raise DngError {
   let other = []
-  let (root, raw, reserved) = raw_ifds(data, other~)
+  let (root, raw, reserved) = raw_ifds(data, other~, keep_other_raw~)
   let index = TagIndex::new(root, raw, other)
   let queue = index.start()
   for i = 0; i < queue.length(); i = i + 1 {

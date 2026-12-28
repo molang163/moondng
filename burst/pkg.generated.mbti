@@ -1,0 +1,62 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/burst"
+
+import {
+  "molang163/moondng",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn bracket(Array[@moondng.RawImage], reference? : Int32) -> Bracket raise @moondng.DngError
+
+pub fn denoise(@moondng.RawImage, strength? : Double) -> @moondng.RawImage raise @moondng.DngError
+
+pub fn denoise_dng(Bytes, strength? : Double) -> Bytes raise @moondng.DngError
+
+pub fn merge(Array[@moondng.RawImage], reference? : Int32) -> @moondng.RawImage raise @moondng.DngError
+
+pub fn prepare(Array[@moondng.RawImage], reference? : Int32, y? : Int32, height? : Int32) -> Plan raise @moondng.DngError
+
+// Errors
+
+// Types and methods
+pub struct Alignment {
+  usable : Bool
+  global : Motion
+  // private fields
+}
+pub fn Alignment::at(Self, Int32, Int32) -> Motion
+
+pub struct Bracket {
+  raw : @moondng.RawImage
+  reference : Int32
+  aligned : Int32
+  alignments : Array[Alignment]
+  ratios : Array[Double]
+}
+pub fn Bracket::dng(Self, Bytes) -> Bytes raise @moondng.DngError
+pub fn Bracket::report(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Motion {
+  dx : Double
+  dy : Double
+}
+
+pub struct Plan {
+  reference : Int32
+  aligned : Int32
+  alignments : Array[Alignment]
+  y : Int32
+  height : Int32
+  // private fields
+}
+pub fn Plan::dng(Self, Bytes, FixedArray[UInt16]) -> Bytes raise @moondng.DngError
+pub fn Plan::finish(Self, FixedArray[UInt16]) -> @moondng.RawImage raise @moondng.DngError
+pub fn Plan::report(Self, @moondng.RawImage) -> @json.Json
+pub fn Plan::rows(Self, y~ : Int32, height~ : Int32) -> FixedArray[UInt16] raise @moondng.DngError
+
+// Type aliases
+
+// Traits

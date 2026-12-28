@@ -5,9 +5,8 @@
 // spot_colors}.rs.
 
 ///|
-/// Apply restoration to three floating-point channels. Gabor treats them
-/// independently, so a full-size input plane can become the next output.
-/// EPF needs all three scratch planes at once.
+/// Gabor alone only needs two scratch rows when it can update complete
+/// planes in place. Cropping or a subsequent EPF needs full-size planes.
 pub fn apply_restoration(
   fb : ImageWithRegion,
   padded : Region,
@@ -17,12 +16,13 @@ pub fn apply_restoration(
   let filter = frame.restoration_filter
   let planes = fb.as_color_floats_mut()
   let tracker = fb.alloc_tracker()
-  fn scratch_plane() -> @grid.Grid[Float] raise @bitstream.JxlError {
-    @grid.Grid::with_alloc_tracker(padded.width, padded.height, 0.0F, tracker)
-  }
-  let reuse = !(filter.epf is Enabled(_)) &&
+  let in_place = !(filter.epf is Enabled(_)) &&
     planes.iter().all(g => g.width == padded.width && g.height == padded.height)
-  let scratch : FixedArray[@grid.Grid[Float]] = if reuse {
+  fn scratch_plane() -> @grid.Grid[Float] raise @bitstream.JxlError {
+    let rows = if in_place { padded.height.min(2) } else { padded.height }
+    @grid.Grid::with_alloc_tracker(padded.width, rows, 0.0F, tracker)
+  }
+  let scratch : FixedArray[@grid.Grid[Float]] = if in_place {
     [scratch_plane()]
   } else {
     [scratch_plane(), scratch_plane(), scratch_plane()]
@@ -38,10 +38,13 @@ pub fn apply_restoration(
       let view = planes[c]
         .as_subgrid()
         .subgrid(left, top, padded.width, padded.height)
-      let i = if reuse { 0 } else { c }
-      let dest = scratch[i]
-      run_gabor_rows(view, dest, weights[c][0], weights[c][1])
-      scratch[i] = fb.swap_channel_f32(c, dest, padded)
+      let dest = scratch[if in_place { 0 } else { c }]
+      run_gabor_rows(view, dest, weights[c][0], weights[c][1], in_place~)
+      if in_place {
+        ignore(fb.swap_channel_f32(c, planes[c], padded))
+      } else {
+        scratch[c] = fb.swap_channel_f32(c, dest, padded)
+      }
     }
   }
   if filter.epf is Enabled(epf) {

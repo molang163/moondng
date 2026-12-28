@@ -1,0 +1,65 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/recipe"
+
+import {
+  "molang163/moondng/edit",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn for_photo(@edit.Edits, Int32) -> @edit.Edits
+
+pub fn output_size(@edit.Geometry, (Int32, Int32), Int32) -> (Int32, Int32)
+
+pub fn tile_for((Int32, Int32), @edit.Mapping, Area, Int32) -> (Int32, Int32, Int32, Int32)
+
+pub fn to_photo(@edit.Mapping, Double, Double) -> (Double, Double)
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub(all) struct Area {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+pub struct Plan {
+  width : Int32
+  height : Int32
+  step : Int32
+  scale : Double
+  strip : Int32
+  band : Int32
+  count : Int32
+  edits : @edit.Edits
+  // private fields
+}
+pub fn Plan::part(Self, Int32) -> (Double, Int32, (Int32, Int32, Int32, Int32))
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Sampling {
+  width : Double
+  height : Double
+  touch : Bool
+}
+pub fn Sampling::step(Self, Int32, Int32) -> Int32
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Settings {
+  version : Int32
+  edits : @json.Json
+  format : String
+  edge : Int32
+  quality : Int32
+  bits : Int32
+  sampling : Sampling
+}
+pub fn Settings::parse(String) -> Result[Self, String]
+pub fn Settings::plan(Self, (Int32, Int32), planes? : Int32, small_bands? : Bool) -> Plan?
+
+// Type aliases
+
+// Traits

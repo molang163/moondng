@@ -3,12 +3,14 @@
 // ported; it is what upstream runs on targets without SIMD.
 
 ///|
-/// `run_gabor_rows` with the generic row handler.
+/// When filtering in place, alternate between two output rows. After row
+/// y has been computed, no later convolution reads the original row y-1.
 fn run_gabor_rows(
   input : @grid.SubGrid[Float],
   output : @grid.Grid[Float],
   w0 : Float,
   w1 : Float,
+  in_place~ : Bool,
 ) -> Unit {
   let width = input.width
   let height = input.height
@@ -18,43 +20,53 @@ fn run_gabor_rows(
   let base = input.offset
   // The interior row loop reads x-1..x+1 from three adjacent source
   // rows. Verify both views before entering that loop.
+  let rows = if in_place { height.min(2) } else { height }
   guard width > 0 &&
     height > 0 &&
     base >= 0 &&
     stride >= width &&
     base <= inb.length() - width &&
     height - 1 <= (inb.length() - width - base) / stride &&
-    height <= out.length() / width else {
+    rows <= out.length() / width else {
     abort("gabor: invalid buffer dimensions")
   }
   if height == 1 {
     gabor_row_edge(inb, base, None, out, 0, width, w0, w1)
-    return
+  } else {
+    gabor_row_edge(inb, base, Some(base + stride), out, 0, width, w0, w1)
   }
-  gabor_row_edge(inb, base, Some(base + stride), out, 0, width, w0, w1)
-  for y in 1..<(height - 1) {
-    run_gabor_row_generic(
+  for y in 1..<height {
+    let row = base + y * stride
+    let dst = (if in_place { y & 1 } else { y }) * width
+    if y == height - 1 {
+      gabor_row_edge(inb, row, Some(row - stride), out, dst, width, w0, w1)
+    } else {
+      run_gabor_row_generic(
+        inb,
+        row - stride,
+        row,
+        row + stride,
+        out,
+        dst,
+        width,
+        w0,
+        w1,
+      )
+    }
+    if in_place {
+      FixedArray::unsafe_blit(inb, row - stride, out, width - dst, width)
+    }
+  }
+  if in_place {
+    let last = height - 1
+    FixedArray::unsafe_blit(
       inb,
-      base + (y - 1) * stride,
-      base + y * stride,
-      base + (y + 1) * stride,
+      base + last * stride,
       out,
-      y * width,
+      (last & 1) * width,
       width,
-      w0,
-      w1,
     )
   }
-  gabor_row_edge(
-    inb,
-    base + (height - 1) * stride,
-    Some(base + (height - 2) * stride),
-    out,
-    (height - 1) * width,
-    width,
-    w0,
-    w1,
-  )
 }
 
 ///|
