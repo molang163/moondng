@@ -1003,6 +1003,25 @@ fn decode_dct(
     frame.reader.finish(count)
     return out
   }
+  frame.read_planes(first, count)
+  if planes == 1 {
+    // A planar LinearRaw block carries one channel, with no YCbCr conversion.
+    let p = frame.planes[0].pixels
+    let out = make_samples(p.length())
+    for i in 0..<p.length() {
+      out[i] = p[i].to_uint16()
+    }
+    return out
+  }
+  frame.interleave(cosited)
+}
+
+///|
+fn DctFrame::read_planes(
+  frame : DctFrame,
+  first : DctScan,
+  count : Int32,
+) -> Unit raise DngError {
   let mut scan = first
   while true {
     if frame.hierarchy is Some(grid) {
@@ -1019,17 +1038,7 @@ fn decode_dct(
     }
     scan = frame.scan()
   }
-  frame.reader.finish(count, allow_zero=preview, preview~)
-  if planes == 1 {
-    // A planar LinearRaw block carries one channel, with no YCbCr conversion.
-    let p = frame.planes[0].pixels
-    let out = make_samples(p.length())
-    for i in 0..<p.length() {
-      out[i] = p[i].to_uint16()
-    }
-    return out
-  }
-  frame.interleave(cosited)
+  frame.reader.finish(count, allow_zero=frame.preview, preview=frame.preview)
 }
 
 ///|

@@ -606,3 +606,16 @@ fn Ifd::proxy_info(
     default_crop_size: original_crop.unwrap_or(original.unwrap_or(crop)),
   })
 }
+
+///|
+/// DNG PreviewSettingsDigest for the byte representation of the settings
+/// that produced a preview. The application defines that representation.
+///
+/// ```mbt check
+/// test {
+///   assert_eq(@moondng.PreviewInfo::settings_digest(b"{}"[:]).length(), 16)
+/// }
+/// ```
+pub fn PreviewInfo::settings_digest(settings : BytesView) -> Bytes {
+  dng_md5(settings)
+}

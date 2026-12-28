@@ -60,10 +60,15 @@ let b_weights : FixedArray[Float] = weights(512.0, [3.0, 2.0, 1.0, 2.0, 3.0])
 
 ///|
 /// The threshold for suppressing small AC coefficients varies by quadrant.
-fn thresholds(low : Float, high : Float, both : Float) -> FixedArray[Float] {
+fn thresholds(
+  low : Float,
+  high : Float,
+  both : Float,
+  base~ : Float = 0.58,
+) -> FixedArray[Float] {
   FixedArray::makei(64, i => {
     match i & 36 {
-      0 => 0.58F
+      0 => base
       4 => low
       32 => high
       _ => both
@@ -72,7 +77,7 @@ fn thresholds(low : Float, high : Float, both : Float) -> FixedArray[Float] {
 }
 
 ///|
-let x_thresholds : FixedArray[Float] = thresholds(0.715, 0.74, 0.78)
+let x_thresholds : FixedArray[Float] = thresholds(0.8, 0.8, 0.8, base=0.7)
 
 ///|
 let y_thresholds : FixedArray[Float] = thresholds(0.635, 0.66, 0.70)
@@ -101,14 +106,17 @@ pub fn quantize(
   height : Int32,
   planes : Int32,
   distance : Double,
+  span~ : Double = 1.0,
 ) -> Quantized {
   let gray = planes == 1
   // Calibrated on the SDK's companded 16-bit inputs. These fixed DCT8
   // groups do not have the adaptive transform or restoration filters
   // of the full encoder. Gray also has no chroma masking.
-  let step = distance * (if gray { 0.31 } else { 0.55 })
+  // When the linear signal occupies only a small part of the range,
+  // lifting the exposure makes noise in those shadows much more visible.
+  let step = distance * (if gray { 0.325 } else { 0.50 + 0.28 * span })
   let effective = step.min(2.9 * @math.pow(step / 2.9, 0.57))
-  let dc = (if gray { 1.12 } else { 1.22 }) / effective
+  let dc = (if gray { 1.12 } else { 1.92 }) / effective
   let global_scale = (65536.0 * 0.8 / (step * 5.0))
     .min(dc * 4096.0 * 1.6)
     .min(32768.0)
@@ -118,8 +126,8 @@ pub fn quantize(
   let dc_scale = Float::from_double(scale * quant_dc.to_double() / 64.0)
   // Camera colour matrices amplify errors in chroma much more than
   // those shared by all three planes. JPEG XL scales X and B separately.
-  let x_qm_scale = if gray { 3 } else { 5 }
-  let b_qm_scale = if gray { 2 } else { 4 }
+  let x_qm_scale = if gray { 3 } else { 7 }
+  let b_qm_scale = if gray { 2 } else { 6 }
   let x_mul = Float::from_double(@math.pow(1.25, (x_qm_scale - 2).to_double()))
   let b_mul = Float::from_double(@math.pow(1.25, (b_qm_scale - 2).to_double()))
   let target = 0.8294 / (step * scale)
@@ -147,7 +155,11 @@ pub fn quantize(
       for i in 1..<64 {
         coeffs[at + 64 + i] = quantize_value(
           freq[i] * y_weights[i] * ac,
-          y_thresholds[i],
+          if gray {
+            y_thresholds[i]
+          } else {
+            0.8F
+          },
         )
       }
       if !gray {

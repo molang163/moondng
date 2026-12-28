@@ -2,6 +2,18 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+fn Directory::clear_preview(dir : Directory) -> Unit {
+  for
+    tag in [
+      254, 256, 257, 258, 259, 262, 266, 273, 277, 278, 279, 284, 301, 317, 318,
+      319, 320, 322, 323, 324, 325, 338, 339, 347, 513, 514, 529, 530, 531, 532,
+      34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112, 52553, 52554, 52555,
+    ] {
+    dir.fields.remove(tag)
+  }
+}
+
+///|
 // A replacement has no valid rendered preview. Put the main sensor in
 // IFD0 and keep only metadata directories reachable from that new root.
 fn replacement(
@@ -10,18 +22,10 @@ fn replacement(
   source : Array[Directory],
   le : Bool,
   movable_notes : Bool,
-  sensor_unchanged~ : Bool,
 ) -> Container {
   let fields = root.fields
   if root.id != raw.id {
-    for
-      tag in [
-        254, 256, 257, 258, 259, 262, 266, 273, 277, 278, 279, 284, 301, 317, 318,
-        319, 320, 322, 323, 324, 325, 338, 339, 347, 513, 514, 529, 530, 531, 532,
-        34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112,
-      ] {
-      fields.remove(tag)
-    }
+    root.clear_preview()
     for tag, value in raw.fields {
       if tag != 274 || !fields.contains(274) {
         fields[tag] = value
@@ -35,12 +39,10 @@ fn replacement(
     ] {
     fields.remove(tag)
   }
-  if !sensor_unchanged {
-    fields.remove(50712)
-    fields.remove(50935)
-    fields.remove(51041)
-    fields.remove(52548)
-  }
+  fields.remove(50712)
+  fields.remove(50935)
+  fields.remove(51041)
+  fields.remove(52548)
   let main = Directory::{ id: root.id, next: 0, fields, }
   let dirs = [main]
   let seen = Map([])
@@ -73,8 +75,6 @@ fn from_source(
   source : Bytes,
   m : @dng.Metadata,
   replace~ : Bool,
-  omit_previews~ : Bool = false,
-  mask? : Bytes,
 ) -> Container raise @dng.DngError {
   let views = @dng.tiff_directories(source)
   let dirs = views.map(d => Directory::{
@@ -105,22 +105,20 @@ fn from_source(
     if dir.id != m.ifd_offset {
       continue
     }
-    if replace ||
-      (omit_previews && m.auxiliary.iter().all(a => a.role is Preview)) {
+    if replace {
       return replacement(
         dirs[0],
         dir,
         dirs,
         m.little_endian,
         m.capture.maker_note_safe,
-        sensor_unchanged=omit_previews,
       )
     }
     return {
       dirs,
       raw: dir,
       le: m.little_endian,
-      mask,
+      mask: None,
       movable_notes: m.capture.maker_note_safe,
     }
   }

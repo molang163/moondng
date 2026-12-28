@@ -72,7 +72,9 @@ fn scene_weight(ranges : Array[(Int32, Int32)]) -> Double {
     let w = 15.0 * t * t
     t -= (t * (1.0 + w) - 16.0 * span) / (1.0 + 3.0 * w)
   }
-  15.0 * t * t
+  // Keep at least one eighth of the linear slope on RGB. This limits
+  // amplification of colour errors by the inverse curve near white.
+  (15.0 * t * t).min(7.0)
 }
 
 ///|

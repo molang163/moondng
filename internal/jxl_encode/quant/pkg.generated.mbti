@@ -2,7 +2,7 @@
 package "molang163/moondng/internal/jxl_encode/quant"
 
 // Values
-pub fn quantize(FixedArray[UInt16], Int32, Int32, Int32, Double) -> Quantized
+pub fn quantize(FixedArray[UInt16], Int32, Int32, Int32, Double, span? : Double) -> Quantized
 
 // Errors
 

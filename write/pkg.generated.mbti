@@ -8,9 +8,9 @@ import {
 }
 
 // Values
-pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
+pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
 
-pub fn convert_verified(Bytes, edits? : @edit.Edits, lossy? : Bool, progress? : (Int32) -> Unit) -> Bytes raise @moondng.DngError
+pub fn convert_verified(Bytes, edits? : @edit.Edits, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit) -> Bytes raise @moondng.DngError
 
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
@@ -20,7 +20,7 @@ pub fn read_edits(Bytes) -> @edit.Edits? raise @moondng.DngError
 
 pub fn replace(Bytes, @moondng.SampleData, bits? : Int32, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
-pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
+pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
 
 pub fn verify(Bytes, Bytes, edits? : @edit.Edits, lossy_jxl? : Double) -> Unit raise @moondng.DngError
 

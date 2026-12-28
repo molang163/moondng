@@ -129,34 +129,36 @@ test "RGB residuals reconstruct each coefficient to within one quantization step
     lf.m_y_lf_unscaled(),
     lf.m_b_lf_unscaled(),
   ]
-  for distance in [0.2, 0.5, 1.0, 3.0] {
-    let tile = quantize(samples, 8, 8, 3, distance)
-    let hf : @vardct.HfDequant = {
-      matrices: tables,
-      global_scale: Float::from_int(tile.global_scale),
-      qm_scale: [
-        Float::from_double(@math.pow(0.8, (tile.x_qm_scale - 2).to_double())),
-        1.0F,
-        Float::from_double(@math.pow(0.8, (tile.b_qm_scale - 2).to_double())),
-      ],
-      bias: oim.quant_bias,
-      bias_numerator: oim.quant_bias_numerator,
-    }
-    for c in 0..<3 {
-      let weights = hf.weights(c, Dct8)
-      let scale = hf.scale(c, tile.quant[0])
-      for i in 0..<64 {
-        let code = tile.coeffs[c * 64 + i % 8 * 8 + i / 8]
-        let (step, residual) = if i == 0 {
-          let step = dc_weights[c] *
-            65536.0F /
-            Float::from_int(tile.global_scale * tile.quant_dc)
-          (step, Float::from_int(code) * step)
-        } else {
-          (weights[i] * scale, hf.coefficient(c, code, weights[i], scale))
+  for span in [0.0, 0.5, 1.0] {
+    for distance in [0.2, 0.5, 1.0, 3.0] {
+      let tile = quantize(samples, 8, 8, 3, distance, span~)
+      let hf : @vardct.HfDequant = {
+        matrices: tables,
+        global_scale: Float::from_int(tile.global_scale),
+        qm_scale: [
+          Float::from_double(@math.pow(0.8, (tile.x_qm_scale - 2).to_double())),
+          1.0F,
+          Float::from_double(@math.pow(0.8, (tile.b_qm_scale - 2).to_double())),
+        ],
+        bias: oim.quant_bias,
+        bias_numerator: oim.quant_bias_numerator,
+      }
+      for c in 0..<3 {
+        let weights = hf.weights(c, Dct8)
+        let scale = hf.scale(c, tile.quant[0])
+        for i in 0..<64 {
+          let code = tile.coeffs[c * 64 + i % 8 * 8 + i / 8]
+          let (step, residual) = if i == 0 {
+            let step = dc_weights[c] *
+              65536.0F /
+              Float::from_int(tile.global_scale * tile.quant_dc)
+            (step, Float::from_int(code) * step)
+          } else {
+            (weights[i] * scale, hf.coefficient(c, code, weights[i], scale))
+          }
+          let target = if c == 2 { xyb[2][i] - xyb[1][i] } else { xyb[c][i] }
+          assert_true((residual - target).abs() < 0.8F * step)
         }
-        let target = if c == 2 { xyb[2][i] - xyb[1][i] } else { xyb[c][i] }
-        assert_true((residual - target).abs() < 0.8F * step)
       }
     }
   }
