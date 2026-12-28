@@ -625,6 +625,12 @@ test "the editor overview averages corrected pixels after a radial warp" {
         expected[k] /= Float::from_int(counts[k / 3])
       }
       assert_eq(small.data, expected)
+      let (one, two) = raw.scene_pair(step~, other_step=3)
+      assert_eq(one.data, expected)
+      assert_eq(two.data, raw.scene(step=3).data)
+      let (top, bottom) = raw.scene_pair(step~, other_step=2, y=1, height=3)
+      assert_eq(top.data, raw.scene(step~, y=1, height=3).data)
+      assert_eq(bottom.data, raw.scene(step=2, y=1, height=3).data)
     }
   }
 }

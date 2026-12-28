@@ -603,6 +603,7 @@ pub fn RawImage::scene(Self, x? : Int32, y? : Int32, width? : Int32, height? : I
 pub fn RawImage::scene_color(Self, temperature? : Double, tint? : Double, profile? : Int32, look? : Bool, lens? : Bool) -> SceneColor raise DngError
 pub fn RawImage::scene_linear_color(Self, temperature? : Double, tint? : Double, look? : Bool, lens? : Bool) -> SceneColor raise DngError
 pub fn RawImage::scene_needs_warp(Self) -> Bool
+pub fn RawImage::scene_pair(Self, step~ : Int32, other_step~ : Int32, y? : Int32, height? : Int32) -> (SceneTile, SceneTile) raise DngError
 pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
