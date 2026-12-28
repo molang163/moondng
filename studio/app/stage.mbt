@@ -743,6 +743,7 @@ fn fetch_tiles(
   fail : (String) -> Unit,
   ahd~ : Bool = false,
   overview~ : Bool = false,
+  hdr~ : Bool = false,
   worker~ : Int32 = 0,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
@@ -770,6 +771,8 @@ fn fetch_tiles(
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
   fields["overview"] = Json::boolean(overview)
+  // Each part then also holds a `linear` copy with the highlights above white.
+  fields["ultraHdr"] = Json::boolean(hdr)
   let transfers = if overview && pool.starting == 0 && pool.ready.length() == 1 {
     []
   } else {
@@ -815,6 +818,7 @@ fn give_scene(
     act,
     key="buffer",
     value=tile.get("buffer"),
+    linear=tile.get("linear"),
     give=!copy,
   )
 }
@@ -880,6 +884,7 @@ fn Stage::open(
   by_id("original").show(false)
   self.box.style("cursor", "")
   app.current = Some(frame)
+  camera.leave()
   first_click.val = None
   app.tool = Look
   app.mask = -1
@@ -907,7 +912,7 @@ fn Stage::open(
       ),
     },
     reply => {
-      if session != self.session || self.ready {
+      if session != self.session {
         return
       }
       if Info::parse(reply.str("note")) is Ok(info) {
@@ -915,10 +920,14 @@ fn Stage::open(
           frame.info = Some(info)
         }
         processing(frame.processing_size())
+        let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
+        camera.offered = field_of(note, "camera_look") is True
         frame.show_picture(reply, (picture, turn) => {
-          if session == self.session &&
-            !self.ready &&
-            frame.edits.geometry == @edit.Geometry::whole() {
+          guard session == self.session else { return }
+          if camera.offered {
+            camera.picture.paint_turned(picture, turn, 240)
+          }
+          if !self.ready && frame.edits.geometry == @edit.Geometry::whole() {
             // A camera JPEG can be as large as the RAW. Only paint the
             // pixels visible at the current zoom while the RAW loads.
             let area = extent()
@@ -1123,7 +1132,7 @@ fn Frame::show_picture(
   act : (Js, Int32) -> Unit,
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
-  self.use_date(text_of(note, "date"))
+  self.use_note(note)
   if number_of(note, "length") > 0.0 {
     decode_picture(
       reply.get("buffer"),

@@ -209,14 +209,16 @@ extern "js" fn files_of(event : Js) -> Js =
   #|(event) => Array.from(event.dataTransfer?.files ?? event.target?.files ?? [])
 
 ///|
-/// A photograph packed into the page, or fetched next to it.
+/// A photograph packed into the page, or fetched next to it. A download
+/// reports its share when the server names the size.
 extern "js" fn sample_file(
   id : String,
   name : String,
+  progress : (Double) -> Unit,
   act : (Js) -> Unit,
   fail : () -> Unit,
 ) -> Js =
-  #|(id, name, act, fail) => {
+  #|(id, name, progress, act, fail) => {
   #|  const packed = document.getElementById("sample-" + id);
   #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
   #|  const controller = new AbortController(), {signal} = controller;
@@ -233,7 +235,15 @@ extern "js" fn sample_file(
   #|    }
   #|    const response = await fetch(url, {signal});
   #|    if (!response.ok) throw Error(response.statusText);
-  #|    const blob = await response.blob();
+  #|    const total = Number(response.headers.get("content-length")), parts = [];
+  #|    if (total) {
+  #|      const reader = response.body.getReader();
+  #|      for (let got = 0, next; !(next = await reader.read()).done;) {
+  #|        parts.push(next.value);
+  #|        progress(Math.min((got += next.value.length) / total, 1));
+  #|      }
+  #|    }
+  #|    const blob = total ? new Blob(parts) : await response.blob();
   #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
   #|    return blob;
   #|  }
@@ -258,6 +268,10 @@ extern "js" fn download_file(
   #|  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   #|  return file;
   #|}
+
+///|
+extern "js" fn make_file(bytes : Js, name : String, kind : String) -> Js =
+  #|(bytes, name, kind) => new File([bytes], name, {type: kind})
 
 ///|
 fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
@@ -536,22 +550,38 @@ extern "js" fn post(
   fields : String,
   key : String,
   value : Js,
+  linear : Js,
   give : Bool,
   act : (Js) -> Unit,
 ) -> Unit =
-  #|(worker, kind, id, fields, key, value, give, act) => {
+  #|(worker, kind, id, fields, key, value, linear, give, act) => {
   #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
   #|  const m = { kind, id, ...JSON.parse(fields) };
   #|  if (key) m[key] = value;
+  #|  if (linear) m.linear = linear;
   #|  // A WebKit blob worker on file: cannot read a cloned File. Let the
   #|  // page transfer only the requested range, keeping the same memory cap.
   #|  const file = location.protocol === "file:" && navigator.vendor.startsWith("Apple") && m.file;
   #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
-  #|    worker.postMessage(m, give ? [value] : []);
+  #|    worker.postMessage(m, give ? [value, linear].filter(Boolean) : []);
   #|    worker.pending.set(id, {act, file});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
+
+///|
+extern "js" fn join_buffers(parts : FixedArray[Js]) -> Js =
+  #|parts => {
+  #|  const all = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  #|  let at = 0;
+  #|  for (const p of parts) { all.set(new Uint8Array(p), at); at += p.byteLength; }
+  #|  return all.buffer;
+  #|}
+
+///|
+/// A gain map that is zero everywhere leaves the photograph as it is.
+extern "js" fn any_gain(gain : Js) -> Bool =
+  #|gain => new Uint8Array(gain).some(v => v > 0)
 
 ///|
 extern "js" fn Js::end(self : Js) -> Unit =

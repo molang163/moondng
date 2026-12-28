@@ -60,7 +60,7 @@ fn add_files(files : Js) -> Unit {
   if first is Some(frame) {
     cancel_sample()
     // A drop can land on a modal that still refers to the previous photo.
-    for id in ["inspector", "layer", "guide", "howto", "saver"] {
+    for id in ["inspector", "layer", "guide", "howto", "saver", "merge"] {
       let dialog = by_id(id)
       if dialog.flag("open") {
         dialog.call("close")
@@ -143,6 +143,9 @@ fn fill_strip() -> Unit {
           if !frame.has_thumb {
             frame.thumb.paint_turned(picture, turn, 128)
             frame.has_thumb = true
+            if !merge.picks.is_empty() {
+              merge.sync()
+            }
           }
         })
         if !develop && !reply.flag("buffer") && reply.str("error").is_empty() {
@@ -242,6 +245,8 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     cell,
     thumb,
     has_thumb: false,
+    kind: "",
+    taken: 0.0,
     info: None,
     error: "",
     edits: starting(),
@@ -396,20 +401,40 @@ fn start_library() -> Unit {
     let card = cards.at(i)
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
-    app.sync.push(() => {
-      card.attr("data-cancel", say("下载中 · 取消", "Cancel download"))
-    })
+    let percent = Ref(0)
+    fn caption() {
+      let done = percent.val
+      card.attr(
+        "data-cancel",
+        if done == 0 {
+          say("下载中 · 取消", "Cancel download")
+        } else {
+          say("下载中 \{done}% · 取消", "\{done}% · Cancel")
+        },
+      )
+    }
+
+    app.sync.push(caption)
     card.on("click", _ => {
       let loading = card.matches(".loading")
       cancel_sample()
       if loading {
         return
       }
+      percent.val = 0
+      caption()
       card.mark("loading", true)
       let session = view.session
       let request = sample_file(
         id,
         name,
+        share => {
+          let now = (share * 100.0).to_int()
+          if now != percent.val {
+            percent.val = now
+            caption()
+          }
+        },
         file => {
           downloading.val = None
           card.mark("loading", false)

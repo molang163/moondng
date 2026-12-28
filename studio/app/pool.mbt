@@ -121,6 +121,7 @@ fn Pool::ask(
   act : (Js) -> Unit,
   key~ : String = "",
   value~ : Js = nothing(),
+  linear~ : Js = nothing(),
   give~ : Bool = false,
 ) -> Unit {
   self.last += 1
@@ -131,8 +132,30 @@ fn Pool::ask(
     Json::object(fields).stringify(),
     key,
     value,
+    linear,
     give,
     act,
+  )
+}
+
+///|
+/// A worker of its own for a job beside the open photograph. It takes the
+/// place of the thumbnails, because phones have no memory for both.
+fn start_helper(act : (Js, String) -> Unit) -> Unit {
+  pause_strip()
+  let worker = spawn()
+  thumbnail_worker.val = Some(worker)
+  pool.ask(
+    worker,
+    "start",
+    {},
+    reply => {
+      if thumbnail_worker.val is Some(now) && physical_equal(now, worker) {
+        act(worker, reply.str("error"))
+      }
+    },
+    key="module",
+    value=pool.engine,
   )
 }
 

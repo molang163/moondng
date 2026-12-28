@@ -147,7 +147,8 @@ fn slider(control : Control) -> Js {
     fill.style("width", "\{(place - from).abs()}%")
     row.mark("changed", (value - zero).abs() > control.step * 0.5)
     input.set_str("value", control.format(value))
-    track.attr("aria-valuenow", value.to_string())
+    // Steps of 0.05 do not add up exactly.
+    track.attr("aria-valuenow", ((value * 100.0).round() / 100.0).to_string())
   }
 
   fn write(value : Double, moving : Bool) {

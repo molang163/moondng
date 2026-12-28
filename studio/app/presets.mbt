@@ -47,13 +47,6 @@ let presets : Array[(String, String, String)] = [
     ),
   ),
   (
-    "褪色",
-    "Faded",
-    (
-      #|{"contrast":-10,"blacks":46,"highlights":-24,"saturation":-24,"curve":[[0,0.08],[0.5,0.52],[1,0.94]],"grain":14}
-    ),
-  ),
-  (
     "黑白",
     "B&W",
     (
@@ -70,14 +63,10 @@ let presets : Array[(String, String, String)] = [
 ]
 
 ///|
-/// Put a look on top of the current white balance, crop, detail and local
-/// adjustments.
-fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
+/// Put a look on top of the current crop, detail and local adjustments.
+fn with_look(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
   for_photo({
     ..look,
-    temperature: now.temperature,
-    tint: now.tint,
-    exposure: now.exposure,
     sharpen: now.sharpen,
     sharpen_radius: now.sharpen_radius,
     sharpen_masking: now.sharpen_masking,
@@ -86,6 +75,181 @@ fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
     geometry: now.geometry,
     locals: now.locals,
   })
+}
+
+///|
+/// A preset also keeps the white balance and exposure, unless they came
+/// with the camera's look and leave together with it.
+fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
+  let light = if camera.answer is Found(e) &&
+    now.temperature == e.temperature &&
+    now.tint == e.tint &&
+    now.exposure == e.exposure {
+    starting()
+  } else {
+    now
+  }
+  with_look(now, {
+    ..look,
+    temperature: light.temperature,
+    tint: light.tint,
+    exposure: light.exposure,
+  })
+}
+
+///|
+/// The adjustments that come closest to the camera's own picture.
+priv enum Match {
+  Unasked
+  Asking
+  Found(@edit.Edits)
+  Missing
+}
+
+///|
+/// The camera's rendering among the looks. Its small picture is the preview
+/// in the file. The adjustments are looked for on the first request.
+priv struct Camera {
+  mut cell : Js
+  mut picture : Js
+  /// The file has a preview that can be compared with the sensor data.
+  mut offered : Bool
+  mut answer : Match
+  /// The latest request decides what happens with the answer.
+  mut wish : (Match) -> Unit
+}
+
+///|
+let camera : Camera = {
+  cell: nothing(),
+  picture: nothing(),
+  offered: false,
+  answer: Unasked,
+  wish: _ => (),
+}
+
+///|
+fn Camera::ask(self : Camera, wish : (Match) -> Unit) -> Unit {
+  self.wish = wish
+  match self.answer {
+    Asking => ()
+    Found(_) | Missing => wish(self.answer)
+    Unasked => {
+      guard app.current is Some(frame) else { return }
+      let session = view.session
+      self.answer = Asking
+      self.cell.mark("busy", true)
+      pool.ask(
+        pool.hands[0],
+        "cameraLook",
+        {},
+        reply => {
+          guard session == view.session else { return }
+          let text = reply.str("edits")
+          self.answer = if text.is_empty() {
+            Missing
+          } else {
+            Found(parse_edits(text))
+          }
+          self.cell.mark("busy", false)
+          (self.wish)(self.answer)
+          refresh()
+        },
+        // No hand keeps the file once its picture is decoded.
+        key="file",
+        value=frame.file,
+      )
+    }
+  }
+}
+
+///|
+/// Exporting starts a new session, which drops an answer on its way.
+fn Camera::forget_request(self : Camera) -> Unit {
+  if self.answer is Asking {
+    self.answer = Unasked
+    self.wish = _ => ()
+    self.cell.mark("busy", false)
+  }
+}
+
+///|
+/// A new photograph has no preview until its file has been read.
+fn Camera::leave(self : Camera) -> Unit {
+  self.offered = false
+  self.answer = Unasked
+  self.wish = _ => ()
+  self.cell.mark("busy", false)
+}
+
+///|
+fn camera_cell() -> Js {
+  let b = create("button", "")
+  b.attr("type", "button")
+  camera.cell = b
+  camera.picture = canvas(1, 1)
+  b.add(camera.picture)
+  b.add(caption("相机", "Camera", ""))
+  fn chosen() -> Bool {
+    view.ready &&
+    camera.answer is Found(look) &&
+    with_look(edits(), look) == edits()
+  }
+
+  b.on("click", _ => {
+    guard view.ready else { return }
+    app.trying = None
+    app.revision += 1
+    let revision = app.revision
+    camera.ask(answer => {
+      if answer is Found(look) {
+        if revision == app.revision {
+          change(with_look(edits(), look))
+          b.reveal()
+        }
+      } else {
+        notice(
+          say(
+            "相机预览和这张 RAW 差得太远，没法照着调。", "The camera's picture is too different from this RAW photo to match it.",
+          ),
+        )
+      }
+    })
+  })
+  let resting = Ref(false)
+  b.on("pointerenter", e => {
+    resting.val = true
+    // A click that still waits for its answer comes first.
+    if e.str("pointerType") == "mouse" &&
+      view.ready &&
+      !(camera.answer is Asking) &&
+      !chosen() {
+      camera.ask(answer => {
+        if resting.val && answer is Found(look) {
+          app.trying = Some(with_look(edits(), look))
+          view.redraw(draft=true)
+        }
+      })
+    }
+  })
+  b.on("pointerleave", _ => {
+    resting.val = false
+    if app.trying is Some(_) {
+      app.trying = None
+      view.redraw()
+    }
+  })
+  app.sync.push(() => {
+    b.show(camera.offered && !grayscale())
+    b.attr(
+      "title",
+      say("照着相机直出的样子调", "Match the picture the camera made"),
+    )
+    let on = chosen()
+    b.mark("on", on)
+    b.attr("aria-pressed", on.to_string())
+  })
+  b
 }
 
 ///|
@@ -110,7 +274,10 @@ let looks_timer : Ref[Int32] = Ref(0)
 /// glance. Resting the pointer on one also shows it in full size.
 fn preset_shelf() -> Js {
   let box = create("div", "presets")
-  for preset in presets {
+  for i, preset in presets {
+    if i == 1 {
+      box.add(camera_cell())
+    }
     let (zh, en, text) = preset
     let look = parse_edits(text)
     let picture = create("i", "")
