@@ -550,6 +550,7 @@ fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
 fn raw_ifds(
   data : Bytes,
   other~ : Array[Ifd] = [],
+  keep_other_raw~ : Bool = false,
 ) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let (file, big) = tiff_header(data)
   let first = file.index(if big { 8 } else { 4 }, big)
@@ -591,6 +592,9 @@ fn raw_ifds(
     }
     let candidate = dir.raw_area()
     if candidate > area {
+      if keep_other_raw && area > 0 {
+        other.push(best)
+      }
       best = dir
       area = candidate
     } else if candidate == 0 {
@@ -600,6 +604,10 @@ fn raw_ifds(
         1_000_000 - tables.length(),
         (a, b) => tables.push((a.to_int(), b.to_int())),
       )
+    } else if keep_other_raw {
+      // A multi-shot DNG can have a full sensor SubIFD on every frame.
+      // A rewrite needs those directories even when decoding only one.
+      other.push(dir)
     }
     for ptr in children {
       if ptr == 0 {

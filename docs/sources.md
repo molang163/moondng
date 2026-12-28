@@ -2,8 +2,10 @@
 
 **This product includes DNG technology under license by Adobe.**
 
+**This product includes Gain Map technology under license by Adobe.**
+
 moondng source is licensed under [Apache-2.0](../LICENSE). See [NOTICE](../NOTICE).
-The DNG decoder and image processing code were implemented in MoonBit from the
+The DNG decoder, writer and image processing code were implemented in MoonBit from the
 public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer.
 
 ## Specifications and runtime
@@ -21,6 +23,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
   uses the PDF under Adobe's specification download heading. Page 21
   explicitly includes CFA (32803) for JPEG XL in this copy.
+- DNG 1.7.1.0 pp. 48 and 51–52 describe the standalone profile directory and copying policies. The [DCP comparison](camera-profiles.md#sdk-comparison--sdk-对照) uses a [separate test executable](../tools/dcp_sdk.cpp) built locally against Adobe DNG SDK 1.7.1 to parse, match and rewrite profiles.
 - DNG 1.7.1.0 pp. 58–59 and 105–122 define the three opcode lists and their numeric domains. We used a local build of Adobe DNG SDK 1.7.1 `dng_validate` under the SDK license as an independent test tool for stage images and trim coordinates. Neither SDK sources nor binaries are distributed here. See [measurements](verification.md#校正指令与坐标).
 - [TIFF 6.0 and BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html), [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) and DNG 1.7.1.0 pp. 16–22, 56 and 97 cover directory layouts, numeric samples, predictors and block order. For 24-bit floating-point byte order only, we also checked the Adobe DNG SDK reader (`dng_read_image.cpp`) against HDRMerge, LibRaw and tifffile. No SDK code is included.
 - [TIFF 6.0](https://download.osgeo.org/libtiff/doc/TIFF6.pdf), sections 20–21, and [TIFF Technical Note 2](https://libtiff.gitlab.io/libtiff/specification/technote2.html) cover YCbCr coding ranges, sample positions, separate planes and JPEGTables. DNG pp. 16–22, 53–55 and 65–70 specify auxiliary image roles, preview settings and depth.
@@ -54,7 +57,53 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
 
+## DNG writing
+
+- The [MoonBit writer](../write/) uses the TIFF, BigTIFF and DNG specifications above.
+  [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes H and K,
+  describe lossless prediction and length-limited Huffman coding.
+  [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) describes DEFLATE.
+  We checked tile dimensions and component grouping against Adobe DNG SDK 1.7.1
+  (`dng_ifd::FindTileSize` and `dng_image_writer::WriteDNG`) and compared
+  the encoded payload sizes with files produced by its validator.
+- The [XMP specifications](https://developer.adobe.com/xmp/docs/xmp-specifications/)
+  and [Camera Raw namespace](https://developer.adobe.com/xmp/docs/xmp-namespaces/crs/)
+  describe the metadata format. We checked the later basic panel property names
+  against a [Camera Raw preset example](https://community.adobe.com/questions-563/camera-raw-presets-saving-incorrectly-in-15-0-180961).
+  The additional `moondng:Edits` property is specific to this project.
+- [read_crs.cpp](../tools/read_crs.cpp) is a test-only client of the separately
+  installed Adobe XMP Toolkit and [JSON for Modern C++](https://github.com/nlohmann/json)
+  (MIT). [libraw_dump.cpp](../tools/libraw_dump.cpp) uses the public LibRaw API
+  for independent sample checks. Neither helper is part of the MoonBit packages,
+  CLI or offline editor. No SDK or LibRaw source is included.
+
+## Ultra HDR JPEG
+
+- The [Ultra HDR Image Format](https://developer.android.com/media/platform/hdr-image-format)
+  defines the linear luminance ratio, log coding, GContainer directory and
+  XMP fields. See the [Adobe Gain Map specification and patent license](https://helpx.adobe.com/camera-raw/desktop/hdr-and-advanced-output/gain-map.html).
+- [CIPA DC-007](https://www.cipa.jp/std/documents/e/DC-X007_E.pdf) defines
+  the MP Index and offsets in a multi-picture JPEG. The primary image carries
+  a generated sRGB ICC profile from the existing MoonBit JPEG XL color package.
+- For [ISO 21496-1](https://www.iso.org/standard/86775.html) we used the public
+  [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso-21496-1-compatibility)
+  and checked the binary field layout against [Skia's reader](https://skia.googlesource.com/skia/+/refs/heads/main/src/codec/SkGainmapInfo.cpp).
+  See also [Apple's HDR image overview](https://developer.apple.com/videos/play/wwdc2024/10177/).
+- The [Android decoder check](../tools/CheckUltraHdr.java) follows Android's
+  [Ultra HDR display guide](https://developer.android.com/media/grow/ultra-hdr/display)
+  and reads the public [Gainmap](https://developer.android.com/reference/android/graphics/Gainmap)
+  fields. It runs separately from the MoonBit encoder. See Android's
+  [R_8 buffer format](https://developer.android.com/reference/android/hardware/HardwareBuffer#R_8)
+  and [ImageDecoder hardware allocation](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/libs/hwui/jni/ImageDecoder.cpp#437)
+  for the distinction between decoding the JPEG and retaining the gain map
+  in a hardware bitmap.
+- DNG 1.7.1.0 pp. 86–88 and 94–96 describe the spatial profile table,
+  dynamic range and matching profile groups. See [the export notes](ultra-hdr.md)
+  for the choices specific to this renderer and for reproducible comparisons.
+
 ## JPEG XL
+
+- The [lossless encoder](../internal/jxl_encode) writes a single Modular group per DNG tile. Its bitstream layout, predictor edge rules and hybrid integers were checked against the [MoonBit decoder](../internal/jxl) and the ISO/IEC 18181-1 fields it parses. The forward YCoCg-R lifting steps for integer RGB invert [Modular RCT 6](../internal/jxl/modular/rct.mbt). The input is unscaled sensor data. Adobe DNG SDK 1.7.1 (`dng_jxl.cpp`) and libjxl's `djxl` were used to check the integer output type and code alignment. The encoder does not link either library.
 
 - suica and the jxl.mbt contributors ported [jxl-oxide 0.12.6](https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4) by Wonwoo Choi and the jxl-oxide contributors to MoonBit. We imported the decoder and selected tests from [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) under the [MIT option](../internal/jxl/LICENSE-MIT). The [source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241) corresponds to the registry archive with SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. [NOTICE](../NOTICE) includes the copyright and license texts for the decoder and its components. The offline darkroom embeds those notices.
 - moondng supplies the [DNG integration](../jpeg_xl.mbt) that reads TIFF blocks, checks channel counts and precision, and writes the stored samples. [Local changes to the decoder](../internal/jxl/README.md#local-changes) cover truncated input, one-row filtering, Modular floating-point frames, ICC and transfer functions, entropy decoding and inverse transforms. See the [supported combinations](jpeg-xl-limits.md) and [tests against djxl](verification.md#jpeg-xl-主图).
@@ -121,6 +170,7 @@ part of the MoonBit decoder or browser runtime.
 
 | Tool | Use and upstream license |
 | --- | --- |
+| [Google libultrahdr 2.0.2](https://github.com/google/libultrahdr/blob/v2.0.2/LICENSE-APACHE) | External test decoder for JPEG_R, Apache-2.0. Only the optional [comparison tool](../tools/uhdr_ref.cpp) links it. |
 | [LibRaw](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT) | RAW unpack reference and optional `dcraw_emu` comparison, LGPL 2.1 or CDDL 1.0 |
 | [NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) | Independent numerical computation, BSD-3-Clause with bundled notices |
 | [tifffile](https://github.com/cgohlke/tifffile/blob/master/LICENSE) | Independent TIFF tag and strip reading, BSD-3-Clause |
@@ -129,3 +179,24 @@ part of the MoonBit decoder or browser runtime.
 | [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) | PNG, JPEG and ImageCms preview verification, MIT-CMU |
 | [Playwright for Python](https://github.com/microsoft/playwright-python/blob/main/LICENSE) | Local offline Chrome tests, Apache-2.0 |
 | [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](../.github/workflows/ci.yml). |
+
+## Handheld RAW bursts
+
+- Samuel W. Hasinoff, Dillon Sharlet, Ryan Geiss, Andrew Adams, Jonathan T.
+  Barron, Florian Kainz, Jiawen Chen and Marc Levoy,
+  [Burst photography for high dynamic range and low-light imaging on mobile cameras](https://www.hdrplusdata.org/hdrplus.pdf),
+  ACM Transactions on Graphics 35(6), 2016, and the
+  [supplement](https://hdrplusdata.org/hdrplus_supp.pdf). The MoonBit implementation
+  uses Bayer-cell pyramids and local block registration. It estimates subpixel
+  shifts from symmetric gradients and tests residuals in the spatial domain.
+- The same authors' [Google HDR+ Burst Photography Dataset](https://hdrplusdata.org/dataset.html)
+  and [storage notes](https://storage.googleapis.com/hdrplusdata/README.html),
+  licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+  The [burst comparison](burst.md) identifies twelve scenes from
+  `gs://hdrplusdata/20171106_subset/`. Inputs come from `bursts/<scene>/`.
+  Google reference indices and merged RAWs come from `results_20171023/<scene>/`.
+  The originals stay outside the repository. Locally generated comparison sheets
+  crop, white-balance, brighten, scale and label this material and retain
+  attribution and the same license. The [single-image noise comparison](burst.md#单张实测)
+  uses crops and aligned averages from [22 of these frames](../tools/raw_noise/frames.sha256)
+  under the same license.

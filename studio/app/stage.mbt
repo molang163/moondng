@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// A rectangle in finished pixels.
-priv struct Area {
-  x : Double
-  y : Double
-  width : Double
-  height : Double
-}
+using @recipe {type Area, to_photo}
 
 ///|
 /// The picture in the middle of the page. Two canvases lie on top of each
@@ -33,6 +27,7 @@ priv struct Stage {
   mut replica_limit : Int32
   mut idle : PendingExport?
   mut step : Int32
+  mut sampling : @recipe.Sampling
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
   /// the middle.
@@ -71,6 +66,7 @@ let view : Stage = {
   replica_limit: 1,
   idle: None,
   step: 1,
+  sampling: { width: 1.0, height: 1.0, touch: false, },
   fit: true,
   zoom: 1.0,
   center_x: 0.0,
@@ -134,12 +130,6 @@ fn extent() -> Area {
 }
 
 ///|
-/// Finished position to photograph position.
-fn to_photo(m : @edit.Mapping, x : Double, y : Double) -> (Double, Double) {
-  (m.a * x + m.b * y + m.tx, m.c * x + m.d * y + m.ty)
-}
-
-///|
 /// Photograph position to finished position.
 fn from_photo(m : @edit.Mapping, x : Double, y : Double) -> (Double, Double) {
   let size = m.a * m.d - m.b * m.c
@@ -179,9 +169,8 @@ fn Stage::on_screen(self : Stage, x : Double, y : Double) -> (Double, Double) {
 }
 
 ///|
-/// The zoom that shows everything, leaving some space around the picture.
-fn Stage::fitting(self : Stage) -> Double {
-  let area = extent()
+/// Space in device pixels for the fitted photograph.
+fn Stage::fit_pixels(self : Stage) -> (Double, Double) {
   let space = if app.tool is (Look | Details) {
     if touch_screen() {
       4.0
@@ -194,9 +183,18 @@ fn Stage::fitting(self : Stage) -> Double {
     44.0
   }
   let k = pixel_ratio()
-  let across = (self.box.box_width() - 2.0 * space).max(40.0) * k / area.width
-  let down = (self.box.box_height() - 2.0 * space).max(40.0) * k / area.height
-  across.min(down).min(2.0)
+  (
+    (self.box.box_width() - 2.0 * space).max(40.0) * k,
+    (self.box.box_height() - 2.0 * space).max(40.0) * k,
+  )
+}
+
+///|
+/// The zoom that shows everything, leaving some space around the picture.
+fn Stage::fitting(self : Stage) -> Double {
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  (across / area.width).min(down / area.height).min(2.0)
 }
 
 ///|
@@ -526,35 +524,6 @@ fn Stage::render_base(self : Stage) -> Unit {
 }
 
 ///|
-/// The pixels of the photograph needed for a rectangle of the raster, as
-/// position and size aligned to `step`.
-fn tile_for(
-  m : @edit.Mapping,
-  area : Area,
-  step : Int32,
-) -> (Int32, Int32, Int32, Int32) {
-  let (width, height) = photo_size()
-  let corners = [
-    to_photo(m, area.x, area.y),
-    to_photo(m, area.x + area.width, area.y),
-    to_photo(m, area.x, area.y + area.height),
-    to_photo(m, area.x + area.width, area.y + area.height),
-  ]
-  fn range(values : Array[Double], size : Int32) -> (Int32, Int32) {
-    let low = values.fold(init=values[0], (a, b) => a.min(b))
-    let high = values.fold(init=values[0], (a, b) => a.max(b))
-    let low = (low.floor().to_int() / step - 2) * step
-    let high = (high.ceil().to_int() / step + 3) * step
-    let low = low.clamp(min=0, max=(size - 1) / step * step)
-    (low, high.clamp(min=low + 1, max=size) - low)
-  }
-
-  let (x, w) = range(corners.map(p => p.0), width)
-  let (y, h) = range(corners.map(p => p.1), height)
-  (x, y, w, h)
-}
-
-///|
 /// Render what the stage shows from full-size pixels.
 fn Stage::render_detail(self : Stage) -> Unit {
   let session = self.session
@@ -649,7 +618,8 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let around = margin.to_double() / scale
   let parts = list.map(p => {
     let (x, y, columns, rows) = p
-    tile_for(
+    @recipe.tile_for(
+      photo_size(),
       m,
       {
         x: left + x.to_double() / scale - around,
@@ -776,16 +746,6 @@ fn give_scene(
     value=tile.get("buffer"),
     give=!copy,
   )
-}
-
-///|
-/// Longer side of the reduced copy held by every hand.
-fn overview_edge() -> Double {
-  if touch_screen() {
-    1280.0
-  } else {
-    2048.0
-  }
 }
 
 ///|
@@ -1071,12 +1031,16 @@ fn Stage::fetch_overview(
   session : Int32,
   fail : (String) -> Unit,
 ) -> Unit {
-  let edge = info.width.max(info.height).to_double()
-  // Keep enough samples for the fitted canvas and an ordinary window
-  // resize. Avoid copying a 2K image to eight hands on a laptop.
-  let screen = (1.0 / self.fitting()).floor().to_int()
-  let step = screen.min((edge / 1280.0).to_int())
-  self.step = (edge / overview_edge()).ceil().to_int().max(step).max(1)
+  // A crop may already have been recalled. Express the fitted bounds in
+  // terms of the whole photograph for a recipe, before any further edits.
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  self.sampling = {
+    width: across * info.width.to_double() / area.width,
+    height: down * info.height.to_double() / area.height,
+    touch: touch_screen(),
+  }
+  self.step = self.sampling.step(info.width, info.height)
   fetch_tiles(
     [(0, 0, info.width, info.height)],
     self.step,

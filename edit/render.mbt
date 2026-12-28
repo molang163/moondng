@@ -543,7 +543,44 @@ pub fn Renderer::render_once(self : Renderer, edits : Edits) -> Raster {
 }
 
 ///|
-fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
+/// Like render_once, also return the signed linear sRGB luminance just
+/// before the display transform, after exposure and local adjustments.
+/// The packed plane excludes the extra margin used by sharpening.
+///
+/// Supply a separate `linear` photo and scene if the ordinary rendition
+/// clipped camera values or uses a different profile. Its final row
+/// transform must return linear RGB, including any HDR camera look.
+pub fn Renderer::render_with_luma(
+  self : Renderer,
+  edits : Edits,
+  linear? : (Photo, Scene),
+) -> (Raster, FixedArray[Float]) {
+  let light = FixedArray::make(self.width * self.height, 0.0F)
+  if linear is Some((photo, scene)) {
+    let other = Renderer::new(
+      photo,
+      self.analysis,
+      scene,
+      self.width,
+      self.height,
+      x=self.x,
+      y=self.y,
+      scale=self.scale,
+    )
+    ignore(other.draw(edits, cache=false, light~, light_only=true))
+    return (self.render_once(edits), light)
+  }
+  (self.draw(edits, cache=false, light~), light)
+}
+
+///|
+fn Renderer::draw(
+  self : Renderer,
+  edits : Edits,
+  cache~ : Bool,
+  light? : FixedArray[Float],
+  light_only~ : Bool = false,
+) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
   let source = view.data
@@ -600,6 +637,20 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
         row[i + 2] *= scale
       }
     }
+    if light is Some(plane) {
+      if light_only {
+        (photo.to_display)(row, width, px, py, dx, dy)
+      }
+      let j = y - output.margin
+      if j >= 0 && j < self.height {
+        for x in 0..<self.width {
+          plane[j * self.width + x] = luminance(row, (x + output.margin) * 3)
+        }
+      }
+      if light_only {
+        continue
+      }
+    }
     (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {
       table.map_rgb(row, width)
@@ -618,6 +669,9 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
     for i in 0..<(width * 3) {
       out[at + i] = table.at(row[i])
     }
+  }
+  if light_only {
+    return output
   }
   let sigma = edits.sharpen_radius * view.scale
   if edits.sharpen > 0.0 && sigma > 0.2 {

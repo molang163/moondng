@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// JS and Wasm-GC do not have core/async/fs. The host only moves bytes.
+// As in the web worker, Wasm-GC arrays stay opaque to the host.
+#export_name("allocate")
+pub fn allocate(size : Int32) -> FixedArray[Byte] {
+  FixedArray::make(size, 0)
+}
+
+///|
+#export_name("put32")
+pub fn put32(data : FixedArray[Byte], pos : Int32, word : Int32) -> Unit {
+  for i in 0..<(data.length() - pos).min(4) {
+    data[pos + i] = (word >> (8 * i)).to_byte()
+  }
+}
+
+///|
+#export_name("length")
+pub fn length(bytes : Bytes) -> Int32 {
+  bytes.length()
+}
+
+///|
+#export_name("get32")
+pub fn get32(bytes : Bytes, pos : Int32) -> Int32 {
+  let mut word = 0
+  for i in 0..<(bytes.length() - pos).min(4) {
+    word = word | (bytes[pos + i].to_int() << (8 * i))
+  }
+  word
+}
+
+///|
+priv struct Job {
+  source : Bytes
+  encoder : @write.Encoder
+  input : @dng.RawRows
+  edits : @edit.Edits?
+  mut chunks : Array[Bytes]
+}
+
+///|
+let current : Ref[Job?] = Ref(None)
+
+///|
+let failure : Ref[Bytes] = Ref(b"")
+
+///|
+#export_name("error")
+pub fn error() -> Bytes {
+  failure.val
+}
+
+///|
+#export_name("begin")
+pub fn begin(
+  data : FixedArray[Byte],
+  code : Int32,
+  recipe : FixedArray[Byte],
+) -> Int32 {
+  let compression : @write.Compression = match code {
+    0 => Auto
+    1 => Uncompressed
+    7 => LosslessJPEG
+    52546 => LosslessJPEGXL
+    8 => Deflate
+    _ => {
+      failure.val = b"unknown compression"
+      return -1
+    }
+  }
+  // The host hands over a fresh buffer and never writes to it again.
+  let source = data.unsafe_reinterpret_as_bytes()
+  let edits = if recipe.length() == 0 {
+    None
+  } else {
+    Some(
+      @write.parse_edits(Bytes::from_array(recipe[:])) catch {
+        e => {
+          failure.val = @utf8.encode(Show::to_string(e))
+          return -1
+        }
+      },
+    )
+  }
+  let (encoder, input) = @write.transcode(source, compression~, edits?) catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      return -1
+    }
+  }
+  current.val = Some({ source, encoder, input, edits, chunks: [], })
+  encoder.header_size
+}
+
+///|
+// Return the number of available chunks, -1 for failure, -2 for EOF.
+#export_name("step")
+pub fn step() -> Int32 {
+  guard current.val is Some(job) else { return -1 }
+  let count = job.encoder.rows_needed()
+  if count == 0 {
+    return -2
+  }
+  job.chunks = job.encoder.push(job.input.read(count)) catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      return -1
+    }
+  }
+  job.chunks.length()
+}
+
+///|
+#export_name("chunk")
+pub fn chunk(index : Int32) -> Bytes {
+  guard current.val is Some(job) else { return b"" }
+  job.chunks[index]
+}
+
+///|
+#export_name("finish")
+pub fn finish() -> Bytes {
+  guard current.val is Some(job) else { return b"" }
+  job.encoder.finish() catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      b""
+    }
+  }
+}
+
+///|
+let checking : Ref[@write.Verifier?] = Ref(None)
+
+///|
+let offset : Ref[Int32] = Ref(0)
+
+///|
+#export_name("readOffset")
+pub fn read_offset() -> Int32 {
+  offset.val
+}
+
+///|
+// Reuse the result of finish() after the host has compared it with the file.
+#export_name("startVerify")
+pub fn start_verify(header : Bytes, size : Int32) -> Int32 {
+  verify_range(header, size)
+}
+
+///|
+#export_name("verify")
+pub fn verify(data : FixedArray[Byte]) -> Int32 {
+  verify_range(data.unsafe_reinterpret_as_bytes(), 0)
+}
+
+///|
+// As with step(), -1 is an error and -2 means EOF.
+fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
+  try {
+    let check = if size > 0 {
+      guard current.val is Some(job) else { return -1 }
+      current.val = None
+      @write.Verifier::new(job.source, bytes, size, edits?=job.edits)
+    } else {
+      guard checking.val is Some(check) else { return -1 }
+      check.push(bytes)
+      check
+    }
+    match check.next_range() {
+      Some((pos, n)) => {
+        checking.val = Some(check)
+        offset.val = pos
+        n
+      }
+      None => {
+        checking.val = None
+        check.finish()
+        -2
+      }
+    }
+  } catch {
+    e => {
+      checking.val = None
+      failure.val = @utf8.encode(Show::to_string(e))
+      -1
+    }
+  }
+}
+
+///|
+#export_name("readEdits")
+pub fn read_edits(data : FixedArray[Byte]) -> Bytes {
+  let edits = @write.read_edits(Bytes::from_array(data[:])) catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      return b""
+    }
+  }
+  @utf8.encode(
+    match edits {
+      Some(e) => e.to_json().stringify()
+      None => "null"
+    },
+  )
+}

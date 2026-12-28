@@ -1,0 +1,9 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/edit",
+  "molang163/moondng/internal/jxl/color",
+  "molang163/moondng/internal/jxl/image",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/math",
+}

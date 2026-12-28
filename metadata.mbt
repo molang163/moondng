@@ -154,6 +154,7 @@ fn Ifd::camera(
   dir : Ifd,
   channels : Int32,
   baseline : Double,
+  primary~ : Bool,
 ) -> Camera raise DngError {
   let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
@@ -179,7 +180,7 @@ fn Ifd::camera(
   let profile1 = dir.profile(self, 0, matched, channels)
   let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
     (channels != 3 && dir.entries.contains(50726)) ||
-    (dir.offset == self.offset && self.entries.contains(50724)) {
+    (primary && self.entries.contains(50724)) {
     let second = dir.profile(self, 1, matched, channels)
     if dir.entries.contains(50778) &&
       dir.entries.contains(50779) &&
@@ -306,6 +307,7 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
+  file_size? : Int32,
   chroma? : Chroma,
   issues? : Array[CompatibilityIssue],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
@@ -350,10 +352,24 @@ fn Ifd::layout(
   guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
   let offsets = self.ints(if tiled { 324 } else { 273 }, n)
   let counts = self.ints(if tiled { 325 } else { 279 }, n)
+  let length = file_size.unwrap_or(self.file.data.length())
+  if file_size is Some(_) {
+    // A writer can read back the prefix separately from the main image.
+    // All directories, other images and tables must fit in the prefix.
+    guard !planar &&
+      compression is (1 | 7 | 8 | 34892 | 52546) &&
+      offsets.is_sorted() &&
+      offsets[0] == self.file.data.length() else {
+      raise Unsupported(
+        "expected ordered image blocks immediately after the header",
+      )
+    }
+  }
   // Some cameras count only active columns despite storing the complete
   // sensor. Accept this exact mismatch only when the offset and EOF also
   // prove the full stride. Check the *entire* span against all IFDs below.
-  let recovered_strip_size = planes == 1 &&
+  let recovered_strip_size = file_size is None &&
+    planes == 1 &&
     !tiled &&
     n == 1 &&
     compression == 1 &&
@@ -370,7 +386,8 @@ fn Ifd::layout(
   }
   // Some Blackmagic tiles store two CFA rows per 12-bit SOF1 scanline.
   // Require the same frame type and geometry for every tile.
-  let cfa_dct = compression == 7 &&
+  let cfa_dct = file_size is None &&
+    compression == 7 &&
     bits == 12 &&
     tiled &&
     samples_per_pixel == 1 &&
@@ -411,13 +428,19 @@ fn Ifd::layout(
   }
   let mut index = 0
   let mut first = None
-  let mut jxl_bits = None
+  // The writer stores narrow codes right-aligned in a full byte or word.
+  // Each arriving JPEG XL block must match this declared output layout.
+  let mut jxl_bits = if file_size is Some(_) && compression == 52546 {
+    Some(if bits == 8 { 8 } else { 16 })
+  } else {
+    None
+  }
   let padded = Ref(false)
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
     let count = counts[i]
-    guard count > 0 && offset >= 8 && offset <= self.file.data.length() - count else {
+    guard count > 0 && offset >= 8 && offset <= length - count else {
       raise Invalid("\{kind} \{i} outside file or empty")
     }
     guard offset >= end else { raise Invalid("overlapping \{kind}s") }
@@ -453,6 +476,9 @@ fn Ifd::layout(
       if extra > 0 && !packed_trailer {
         padded.val = true
       }
+    } else if file_size is Some(_) {
+      // The compressed data is checked by the decoder as each band arrives.
+      continue
     } else if compression == 8 {
       check_deflate(
         self.file.data[offset:end],
@@ -542,6 +568,7 @@ fn DngFile::open(data : Bytes) -> DngFile raise DngError {
 fn TagIndex::parse_image(
   index : TagIndex,
   reserved : Array[(Int32, Int32)],
+  file_size? : Int32,
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let issues = []
@@ -562,6 +589,7 @@ fn TagIndex::parse_image(
     reserved,
     extra~,
     other~,
+    file_size?,
     capture=index.capture(issues),
   )
   main.meta.compatibility.issues.append(issues)
@@ -603,6 +631,7 @@ fn parse_ifds(
   other~ : Array[Ifd] = [],
   extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
+  file_size? : Int32,
 ) -> Parsed raise DngError {
   let position = raw.position
   let fits = position <= 0x7fffffffL
@@ -789,6 +818,7 @@ fn parse_ifds(
     sample_format,
     source_offsets,
     registered_preview~,
+    file_size?,
     issues=versions.issues,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {

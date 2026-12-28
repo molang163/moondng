@@ -1,0 +1,4 @@
+import {
+  "molang163/moondng/edit",
+  "moonbitlang/core/json",
+}

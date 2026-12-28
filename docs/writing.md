@@ -1,0 +1,152 @@
+# 保存原始感光值和调整
+
+**This product includes DNG technology under license by Adobe.**
+
+这里的命令用 `next/write` 分支的源码运行。在仓库根目录执行，输出请选择新文件名。
+
+```sh
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --edits examples/edits.json
+moon run cmd/moondng --target wasm --release -- edits _build/adjusted.dng
+moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
+```
+
+第一条会压缩主图，再从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--edits`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+
+Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码、解码和像素核对都在 MoonBit 中完成。
+
+```sh
+moon build cmd/convert --target js,wasm-gc --release
+node cmd/convert/main.mjs --target js convert examples/7280.dng _build/node.dng --edits examples/edits.json
+node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
+```
+
+## 调整存在哪里
+
+`--edits` 和 `@write.parse_edits` 接受两种输入。
+
+- 调整本身。只调一个色带和裁剪宽度，可以写 `{"mixer":[{"hue":23}],"geometry":{"width":0.75}}`。色带从红色开始，省略的后续色带取中性值。曲线上的点用 0 到 1 表示，横坐标递增，相邻点至少隔 1/256。要把一张照片的调整用于下一张，把 `edits` 命令的输出存为 JSON，再交给 `--edits`。
+- 暗房保存的第 1 版 `.moondng.json`。直接把文件传给 `--edits`，程序取出完整的 `edits` 对象。里面的 JPEG、PNG 或 PPM 导出选项只用于成片，长边、质量、输出位深和屏幕尺寸不参与 DNG 转存。`edits` 命令也只返回照片调整。
+
+重复键、拼错的调整名、超出范围的值或保存时会丢失的点都会报错。比如局部曝光少写了最后一个字母，错误信息会指出 `locals[0].exposur`。
+
+主目录的 XMP（标签 700）里有两份信息。
+
+- `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。若原片的 RDF 容器为空，首次保存会补上描述节点。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
+- `moondng:Edits` 是暗房配方的 UTF-8 JSON，经 Base64 编码。`edits` 命令只读这份配方，缺失时输出 `null`。笔刷、局部蒙版和色调映射在不同软件里没有一一对应的表现。内嵌预览和默认显影沿用原片，编辑参数不会烘焙进感光值。
+
+指定配方后，命令行和 `@write.verify` 会分别核对暗房配方与写入的全局 Camera Raw 属性。读回时若配方或同一项全局调整重复，或含有多余的自动色调设置，核对会失败。在仓库样片、带原有 XMP 的 #2649 和红米 #3974 上，Adobe XMP Toolkit 读回的 47 个 Camera Raw 属性都符合示例，包括八个色带的默认值。另在前两张里把红色色相改成 +23、橙色饱和度改成 −21、橙色明亮度改成 +31，三项都能单独读回。Adobe `dng_validate` 重写仓库样片后，仍能取出这两份设置。未用 Lightroom 或 Camera Raw 桌面界面做视觉对照。
+
+## 从零写一张
+
+[可运行示例](../examples/create/main.mbt) 构造一块 640 × 480 的 RGGB 传感器，生成 12 位色阶，再解码对照 307,200 个感光值。
+
+```sh
+moon run examples/create --target wasm --release -- _build/ramp.dng
+```
+
+在 `moon.pkg` 中导入 `"molang163/moondng" @dng`、`"molang163/moondng/write"`。[完整接口](../write/pkg.generated.mbti) 支持三种来源。
+
+| 手里有的材料 | 调用方式 |
+|---|---|
+| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.read_edits(result)` 取回完整配方 |
+| 全幅像素与相机信息 | `@write.encode(data, width~, height~, bits~, camera~)`，彩色相机提供行优先的 XYZ 到相机 3×3 矩阵、标定光源和三项 AsShotNeutral |
+| 合成像素与参考 DNG | `@write.replace(source, data, bits~, black~, white~, noise_profile~)`，沿用相机配置和裁剪，清掉旧预览、遮罩、线性化表和摘要，再为新像素生成摘要 |
+
+像素按未旋转、未裁剪的传感器坐标逐行排列。Bayer、X-Trans 和单色每点一个值，LinearRGB 每点依次 R、G、B。滤色阵列从有效区域左上角开始。`U16` 可写 8–16 位，`U32` 写 32 位，`F32` 可写 16、24 或 32 位。窄格式装不下原值时会报错。实拍若像 Galaxy S23 #6734 那样有超出 SOF3 标称精度的原值，转存会扩到 16 位并保留原白电平。
+
+## 分块与兼容性
+
+`--compression auto` 通常对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+
+原片已用有损 JPEG（`Compression=34892`）时，若通道按像素交错、按普通行序存放且没有子块重排，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
+
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。复用 JPEG 时会核对传入的行，改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+
+经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
+
+分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~)` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
+
+四端命令行每次从磁盘读回最多 1 MiB 的文件头，和 `enc.finish()` 的结果逐字节对照，覆盖目录、相机信息、预览和其他帧。全部相同后复用这份文件头，按行分段核对主图。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
+
+少数三星手机把末尾的 YCbCr 预览长度写成实际字节数的两倍。只有单条带、偶数宽高、特定的位深标法和文件结尾都与每像素 1.5 字节吻合时，才按实际长度保存预览。预览的原始内容和位深标签沿用原片，Adobe 仍会指出原有的位深问题。
+
+## 可选的无损 JPEG XL
+
+用 `--compression jxl` 或给写出函数传 `compression=LosslessJPEGXL`。要求读者支持 DNG 1.7 和 JPEG XL。普通版 LibRaw 0.22.3 拒绝这种文件，接入 Adobe DNG SDK 的版本可以读取。若要兼顾旧软件，保留默认的 `auto`。
+
+```sh
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/jxl.dng --compression jxl --edits examples/edits.json
+```
+
+支持一或三通道的 8–16 位整数和 16 位浮点。每块最大 256 × 256，用纯 MoonBit 写独立的 Modular 码流，`JXLDistance` 为零。整数放在 16 位码流的低位，不做缩放。8 位输入的 TIFF 位深也扩到 16 位，保留原白电平和线性化表，避免带 SDK 的 LibRaw 把两个相邻的字节当成一个感光值。半精度浮点按原始位模式编码。
+
+三通道整数图像通常有不少细节在红、绿、蓝三个通道里重复。编码器逐块比较直接写 RGB 和可逆地拆成亮度、两个色差（YCoCg-R）各需多少字节，连同码表和补齐位一起算，只写较小的一种。色差可以为负，计算时用 32 位有符号整数，只需额外保留上一行。
+
+JPEG XL 和原样保留的有损 JPEG 先对每个压缩块的有效字节求 MD5，若有共享 JPEG 表则在末尾追加表的 MD5。按目录顺序拼接这些摘要求一次 MD5 就得到标签 51111。块间对齐字节和独立透明蒙版不计入。换压缩方式后这个摘要会变，命令行仍会逐值比较解码前后的感光数据。
+
+下表只计主图压缩数据，单位为字节。用 `cjxl` 0.13.0 对同一批带边缘填充的块逐块做无损编码，`-d 0 -e 7`，扣除容器开销。Adobe DNG SDK 1.7.1 按自己的方式对完整图像分组和重排。#7280 上 SDK 选择了普通无损 JPEG，因此该格留空。
+
+| 实拍 | moondng | cjxl | Adobe JPEG XL |
+|---|---:|---:|---:|
+| #7280 | 788,820 | 841,861 | — |
+| #2671 | 456,119 | 463,847 | 395,519 |
+| #2649 | 1,367,660 | 1,264,253 | 1,230,925 |
+| #3974 | 8,100,279 | 7,797,607 | 7,441,193 |
+| #1031 | 16,995,278 | 14,498,771 | 14,325,579 |
+| #6734 | 20,504,954 | 18,783,697 | 18,765,721 |
+
+在三通道的 #1031 上，逐块选择色差编码把主图从 19,677,266 字节减到 16,995,278 字节，省了 13.63%。同一张照片的另一份压缩原片 #1032 得到相同的主图摘要。#6734 从 21,264,212 字节减到 20,504,954 字节，超出 4095 的 7,489 个值也全部保留。这两种照片上，`cjxl` 和 Adobe 都能压得更小。
+
+用 Ryzen 7 6800H 单核 Native release 对 #1031 转存，含示例配方和读回核对。直接写 RGB（`a3277c1`）与逐块选择交替跑七轮，耗时中位数分别为 1.859 和 2.275 秒，峰值内存中位数为 107,648 和 107,788 KiB。
+
+另一次在 #3974 上用同一版本（`f443946`）交替跑七轮，无损 JPEG 用 0.948 秒、峰值 35,400 KiB，JPEG XL 用 1.000 秒、峰值 37,964 KiB。其他任务的负载随时间变化，速度只在同一批里比较。
+
+[对照脚本](../tools/verify_jxl_write.py) 用 imagecodecs 调用 libjxl 逐块读回，用 Python 复算摘要，并对照 moondng 的原值和默认成片、Adobe 的第一阶段原值与诊断、原始标签和附图。`--sizes` 额外运行 `cjxl` 和 `dng_validate -losslessJXL`，只适用于整数输入。可加 `--example-edits` 指向下文的 Adobe XMP 读取器，或加 `--libraw-jxl` 指向用 `MOONDNG_USE_DNGSDK` 编译的 [libraw_compare](../tools/libraw_compare.cpp) 做整数对照。后者与 Adobe 共用 JPEG XL 解码路径。
+
+```sh
+moon build cmd/moondng --target native --release
+python3 tools/verify_jxl_write.py --sizes examples/7280.dng
+```
+
+## 实测与复现
+
+[257 份实拍对照与 212 个机型的体积表](writing-sizes.md)列出了各解码器的逐值结果和无法对照的样本。165 份原本未压缩的 DNG 合计节省 46.49%。已有压缩或必须固定厂商数据位置的文件可能变大。
+
+用 `Encoder` 分 257 次写入一幅 32,768 × 65,538 的 16 位单色图，输出 4,295,101,984 字节的 BigTIFF，最后一条带从偏移 4,294,970,912 开始。tifffile 读取目录后，按生成公式逐行核了 2,147,549,184 个值，并用 Python 独立复算了标签 51111，两项均一致。Native 写入进程峰值为 97,400 KiB。
+
+另用 67 × 53 的合成图覆盖四种传感器、13 种精度及自动压缩和未压缩两种模式。moondng 与 Adobe 各自读回的 104 张都和生成公式一致。LibRaw 对照程序能输出其中 96 张，也都一致，另外 8 张是 32 位整数。
+
+Ryzen 7 6800H 单核、Native release 转存 4208 × 3120 的 10 位红米 #3974，包含读写、示例配方与逐值核对。将完整读回（`4606513`）和分段读回交替运行七轮取中位数。原图 16,412,202 字节，两版相同模式的输出逐字节一致。
+
+| 方式 | 输出字节 | 用时 | 峰值内存 |
+|---|---:|---:|---:|
+| 无损 JPEG，完整读回 | 8,251,002 | 0.540 秒 | 44,492 KiB |
+| 无损 JPEG，分段读回 | 8,251,002 | 0.539 秒 | 36,168 KiB |
+| 未压缩，完整读回 | 16,415,158 | 0.254 秒 | 54,492 KiB |
+| 未压缩，分段读回 | 16,415,158 | 0.252 秒 | 45,504 KiB |
+
+多帧 PENTAX K-70 #1753 的文件头中有 88,015,634 字节附图。用同一台机器和示例配方，整份复制文件头的版本（`bff553e`）与一次分配、分块核对的版本交替跑五轮。峰值内存中位数从 363,580 降到 275,664 KiB，用时中位数分别为 1.853 秒和 1.888 秒。两版输出的 114,786,744 字节完全相同。
+
+读完一行图块就释放缓存。调用方刚好要这一整行时，直接交出解码后的像素。和仍保留上一行的版本（`04f3562`）在同一台机器上交替跑五轮，均用自动压缩、示例配方和读回核对。三份输出分别与旧版逐字节相同。下面是各自的中位数，红米这张未压缩原片的峰值略有上升。
+
+| 样片 | 旧版峰值 | 新版峰值 | 旧版用时 | 新版用时 |
+|---|---:|---:|---:|---:|
+| Canon EOS 5D Mark III #1033 | 95,648 KiB | 56,856 KiB | 0.901 秒 | 0.888 秒 |
+| 红米 #3974 | 36,024 KiB | 37,452 KiB | 0.552 秒 | 0.552 秒 |
+| Galaxy S23 #6734 | 121,268 KiB | 116,036 KiB | 1.542 秒 | 1.521 秒 |
+
+[对照脚本](../tools/verify_convert.py) 需要 NumPy、tifffile、LibRaw 开发包、pkg-config、C++ 编译器和单独安装的 `dng_validate`。每套解码器分别比较转存前后，另查辅助图字节、标签、摘要、默认成片和新增诊断。与 Adobe 的体积比较只计双方写出的主图 SOF3 数据。
+
+```sh
+moon build cmd/moondng --target native --release
+python3 tools/verify_convert.py examples/7280.dng > _build/convert.jsonl
+python3 tools/verify_convert.py --summary _build/convert.jsonl
+```
+
+要核对 Adobe 参数，另用 Adobe XMP Toolkit 的头文件、XMPCore 静态库与 nlohmann/json.hpp 编译 [read_crs.cpp](../tools/read_crs.cpp)。在 Linux 上将 `XMP` 指向 SDK 的 `xmp/toolkit`，`XMPCORE` 指向编好的静态库。工具只用于测试，依据见[资料和许可](sources.md)。
+
+```sh
+c++ -std=c++17 -DUNIX_ENV=1 -DNDEBUG -DXMP_StaticBuild=1 -DAdobePrivate=1 -DENABLE_CPP_DOM_MODEL=0 \
+  -isystem "$XMP/public/include" -isystem "$XMP" tools/read_crs.cpp "$XMPCORE" -lexpat -pthread -o _build/read-crs
+python3 tools/verify_convert.py --example-edits _build/read-crs examples/7280.dng
+```

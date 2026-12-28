@@ -250,6 +250,14 @@ fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
 }
 
 ///|
+extern "js" fn text_part(text : String) -> Js =
+  #|text => text
+
+///|
+extern "js" fn register_recipe(save : () -> Bool) -> Unit =
+  #|save => { window.moondngSaveRecipe = () => !!save() }
+
+///|
 extern "js" fn can_share(file : Js) -> Bool =
   #|file => typeof navigator.share === "function" && navigator.canShare?.({files: [file]}) === true
 

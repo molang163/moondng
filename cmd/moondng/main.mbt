@@ -3,20 +3,37 @@
 
 ///|
 let help =
-  #|moondng — read CFA and LinearRaw DNG files
+  #|moondng — read and write CFA and LinearRaw DNG files
   #|
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none] [--edits FILE.json]
+  #|    Verify samples, the new digest and any supplied recipe before keeping the file.
+  #|  moondng edits INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
+  #|  moondng export-profile INPUT.dng OUTPUT.dcp [--index N]
+  #|  moondng denoise INPUT.dng OUTPUT.dng [--strength 0..1]
+  #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...
+  #|    Merge up to 15 equal-exposure Bayer frames. Reference is zero-based (default auto).
+  #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
+  #|    --exposure affects PNG development only. RAW levels and shifts are printed as JSON.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
+  #|  moondng batch INPUT_DIR OUTPUT_DIR --recipe SETTINGS.moondng.json
+  #|    Apply the studio edits to each DNG in INPUT_DIR, without descending into subfolders.
+  #|    The recipe selects JPEG, PNG or PPM, size, quality and bit depth.
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
-  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm [options]
+  #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm|OUTPUT.jpg [options]
+  #|  --quality N     JPEG quality, 1 to 100 (default 92)
+  #|  --ultra-hdr     Include a gain map in an sRGB JPEG (.jpg or .jpeg)
+  #|  --headroom N    HDR peak as a multiple of SDR white, 1.01 to 32 (default 4)
+  #|  --gain-map-scale N   Divide both dimensions by 1, 2, 4 (default) or 8
+  #|  --rgb-gain-map  Repeat the gain in RGB for viewers without grayscale texture support
   #|
   #|  --image INDEX   Develop an enhanced image or reduced RAW instead of the main sensor
   #|  --mask INDEX    Use a transparency or semantic mask as alpha
@@ -27,7 +44,7 @@ let help =
   #|  --saturation N  Chroma scale, 0 to 2 (default 1)
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
-  #|  --camera-profile NAME  Select an embedded profile by name or zero-based index
+  #|  --camera-profile NAME  Embedded name, zero-based index or external FILE.dcp
   #|  --look on|off   Camera look, curve and RGB tables (auto for SDR display looks and curves)
   #|  --icc NAME      off (default), as-shot or current instead of DNG color
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
@@ -94,7 +111,11 @@ async fn[A] read_input(
 
 ///|
 async fn read_photo(path : String) -> @dng.RawImage {
-  let raw = read_input(path, @dng.decode, @dng.decode_at)
+  warn_precision(read_input(path, @dng.decode, @dng.decode_at))
+}
+
+///|
+async fn warn_precision(raw : @dng.RawImage) -> @dng.RawImage {
   if raw.sof3_overrange > 0 {
     @stdio.stderr.text.write(
       "moondng: warning: preserved \{raw.sof3_overrange} LinearRaw codes above SOF3 precision\n",
@@ -125,6 +146,16 @@ async fn write_line(line : String) -> Unit {
 
 ///|
 async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
+  save_with(path, file => {
+    if header is Some(prefix) {
+      file.write(prefix)
+    }
+    file.write(data)
+  })
+}
+
+///|
+async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -138,10 +169,7 @@ async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
   try {
     {
       defer file.close()
-      if header is Some(prefix) {
-        file.write(prefix)
-      }
-      file.write(data)
+      write(file)
     }
     @fs.rename(tmp, path, replace=false)
   } catch {
@@ -168,36 +196,6 @@ async fn save_image(path : String, image : @dng.Image, png : Bool) -> Unit {
 }
 
 ///|
-fn select_profile(raw : @dng.RawImage, value : String) -> @dng.RawImage raise {
-  let mut found = -1
-  for i, profile in raw.meta.camera_profiles {
-    if !value.is_empty() && profile.name == value {
-      guard found == -1 else {
-        raise Usage("duplicate camera profile name, use an index")
-      }
-      found = i
-    }
-  }
-  let index = if found >= 0 {
-    found
-  } else {
-    @string.parse_int(value) catch {
-      _ => raise Usage("unknown camera profile '\{value}'")
-    }
-  }
-  raw.with_profile(index)
-}
-
-///|
-fn image_index(text : String) -> Int32 raise Usage {
-  let i = @string.parse_int(text) catch {
-    _ => raise Usage("expected a zero-based auxiliary image index")
-  }
-  guard i >= 0 else { raise Usage("auxiliary image index must be nonnegative") }
-  i
-}
-
-///|
 async fn read_layer(path : String, index : Int32?) -> @dng.AuxiliaryImage {
   read_input(path, bytes => @dng.decode_auxiliary(bytes, index?), (size, read) => {
     @dng.decode_auxiliary_at(size, read, index?)
@@ -211,7 +209,11 @@ async fn extract(
   output : String,
   options : ArrayView[String],
 ) -> Unit {
-  let index = if id == "preview" { None } else { Some(image_index(id)) }
+  let index = if id == "preview" {
+    None
+  } else {
+    Some(@develop.image_index(id))
+  }
   let suffix = output.to_lower()
   if suffix.has_suffix(".raw") {
     guard options.is_empty() else {
@@ -266,233 +268,15 @@ async fn develop(
   output : String,
   options : ArrayView[String],
 ) -> Unit {
-  let suffix = output.to_lower()
-  let png = suffix.has_suffix(".png")
-  let pfm = suffix.has_suffix(".pfm")
-  guard png || pfm || suffix.has_suffix(".ppm") else {
-    raise Usage("output filename must end in .ppm, .png or .pfm")
-  }
-  let mut exposure = 0.0
-  let mut brightness = 0.0
-  let mut saturation = 1.0
-  let mut temperature : Double? = None
-  let mut tint = 0.0
-  let mut single = false
-  let mut selected : String? = None
-  let mut layer_index : Int32? = None
-  let mut mask_index : Int32? = None
-  let mut backdrop : @dng.MaskBackground? = None
-  let mut look : Bool? = None
-  let mut icc : @dng.IccMode = Off
-  let mut lens = true
-  let mut hue_sat = true
-  let mut profile_gain = true
-  let mut highlights = false
-  let mut stage : @dng.Stage = SRGB
-  let mut tone : @dng.Tone = if pfm { Linear } else { Natural }
-  let mut algorithm : @dng.Demosaicer = Bilinear
-  let mut bits = 8
-  let mut sample = 0
-  let mut best_quality = false
-  let mut orientation : Int32? = None
-  for args = options {
-    match args {
-      [] => break
-      ["--best-quality", .. rest] => {
-        best_quality = true
-        continue rest
-      }
-      [option, value, .. rest] => {
-        match option {
-          "--exposure"
-          | "--brightness"
-          | "--saturation"
-          | "--temperature"
-          | "--tint" => {
-            let number = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after \{option}")
-            }
-            match option {
-              "--exposure" => exposure = number
-              "--brightness" => brightness = number
-              "--saturation" => saturation = number
-              "--temperature" => temperature = Some(number)
-              _ => tint = number
-            }
-          }
-          "--camera-profile" => selected = Some(value)
-          "--image" => layer_index = Some(image_index(value))
-          "--mask" => mask_index = Some(image_index(value))
-          "--background" =>
-            backdrop = Some(
-              match value {
-                "transparent" => Transparent
-                "black" => Black
-                "white" => White
-                _ =>
-                  raise Usage(
-                    "expected transparent, black or white after --background",
-                  )
-              },
-            )
-          "--icc" =>
-            icc = match value {
-              "off" => Off
-              "as-shot" => AsShot
-              "current" => Current
-              _ => raise Usage("expected off, as-shot or current after --icc")
-            }
-          "--profile" =>
-            single = match value {
-              "auto" => false
-              "single" => true
-              _ => raise Usage("expected auto or single after --profile")
-            }
-          "--look"
-          | "--lens"
-          | "--hue-sat"
-          | "--highlights"
-          | "--profile-gain" => {
-            let enabled = match value {
-              "on" => true
-              "off" => false
-              _ => raise Usage("expected on or off after \{option}")
-            }
-            match option {
-              "--look" => look = Some(enabled)
-              "--lens" => lens = enabled
-              "--highlights" => highlights = enabled
-              "--profile-gain" => profile_gain = enabled
-              _ => hue_sat = enabled
-            }
-          }
-          "--sample" =>
-            sample = @string.parse_int(value) catch {
-              _ => raise Usage("expected a sample index after --sample")
-            }
-          "--bits" if pfm =>
-            raise Usage("PFM always stores 32-bit floats, omit --bits")
-          "--bits" =>
-            bits = match value {
-              "8" => 8
-              "16" => 16
-              _ => raise Usage("expected 8 or 16 after --bits")
-            }
-          "--orientation" => {
-            let n = @string.parse_int(value) catch {
-              _ => raise Usage("expected 1 to 8 after --orientation")
-            }
-            guard 1 <= n && n <= 8 else {
-              raise Usage("expected 1 to 8 after --orientation")
-            }
-            orientation = Some(n)
-          }
-          "--stage" =>
-            stage = match value {
-              "sensor" => Sensor
-              "demosaic" => Demosaic
-              "balanced" => Balanced
-              "srgb" => SRGB
-              _ => raise Usage("unknown stage '\{value}'")
-            }
-          "--algorithm" =>
-            algorithm = match value {
-              "bilinear" => Bilinear
-              "malvar" => Malvar
-              "ahd" => AHD
-              _ => raise Usage("unknown demosaicing algorithm '\{value}'")
-            }
-          "--tone" =>
-            tone = match value {
-              "natural" => Natural
-              "clip" => Clip
-              "linear" => Linear
-              _ => raise Usage("unknown tone '\{value}'")
-            }
-          _ => raise Usage("unknown option '\{option}'")
-        }
-        continue rest
-      }
-      [option] => raise Usage("missing value for '\{option}'")
-    }
-  }
-  guard !pfm || tone == Linear else { raise Usage("PFM requires linear tone") }
-  guard icc == Off || selected is None else {
-    raise Usage("choose either --icc or --camera-profile")
-  }
-  guard mask_index is Some(_) || backdrop is None else {
-    raise Usage("--background requires --mask")
-  }
-  let background = backdrop.unwrap_or(Transparent)
-  guard mask_index is None || !pfm else {
-    raise Usage("PFM does not support masks")
-  }
-  guard mask_index is None || png || background != Transparent else {
-    raise Usage(
-      "transparent output requires PNG, or set --background black or white",
-    )
-  }
-  let raw = if layer_index is Some(i) {
-    guard read_layer(path, Some(i)).camera_image is Some(raw) else {
-      raise Usage("--image requires a reduced RAW or enhanced image")
-    }
-    raw
-  } else {
-    read_photo(path)
-  }
-  let raw = if selected is Some(name) { select_profile(raw, name) } else { raw }
-  if pfm {
-    let image = raw.develop_float(
-      sample~,
-      best_quality~,
-      exposure~,
-      brightness~,
-      saturation~,
-      temperature?,
-      tint~,
-      single~,
-      lens~,
-      hue_sat~,
-      profile_gain~,
-      highlights~,
-      stage~,
-      algorithm~,
-      look=look.unwrap_or(false),
-      icc~,
-      orientation?,
-    )
-    save(output, image.pfm())
-    return
-  }
-  let mask = if mask_index is Some(i) {
+  let plan = @develop.plan(output, options)
+  let raw = read_for_develop(path, plan.image, plan.selected)
+  let mask = if plan.mask is Some(i) {
     Some(read_layer(path, Some(i)))
   } else {
     None
   }
-  let image = raw.develop(
-    mask?,
-    background~,
-    sample~,
-    best_quality~,
-    exposure~,
-    brightness~,
-    saturation~,
-    temperature?,
-    tint~,
-    single~,
-    lens~,
-    hue_sat~,
-    profile_gain~,
-    highlights~,
-    stage~,
-    algorithm~,
-    look?,
-    icc~,
-    orientation?,
-    tone~,
-    bits~,
-  )
-  save_image(output, image, png)
+  let (data, header) = (plan.encode)(raw, mask)
+  save(output, data, header?)
 }
 
 ///|
@@ -579,6 +363,24 @@ async fn run(args : ArrayView[String]) -> Unit {
       ) => @dng.tag_bytes_at(size, read, dir, tag))
       save(output, data)
     }
+    ["edits", path] => {
+      let edits = read_input(path, @write.read_edits, (_, _) => {
+        raise Usage("edits input exceeds the 512 MiB CLI limit")
+      })
+      println(
+        match edits {
+          Some(e) => e.to_json().stringify()
+          None => "null"
+        },
+      )
+    }
+    ["export-profile", path, output, .. args] =>
+      export_profile(path, output, args)
+    ["denoise", path, output, .. args] => denoise(path, output, args)
+    ["burst", output, .. args] => burst(output, args)
+    ["convert", path, output, .. opts] => convert(path, output, opts)
+    ["batch", source, output, "--recipe", recipe] =>
+      batch(source, output, recipe)
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {
@@ -598,7 +400,7 @@ async fn run(args : ArrayView[String]) -> Unit {
 ///|
 async fn main {
   run(@env.args()[1:]) catch {
-    Usage(message) => {
+    Usage(message) | @develop.Usage(message) | @hdr.InvalidOption(message) => {
       @stdio.stderr.text.write("moondng: \{message}\n")
       @env.exit(2)
     }

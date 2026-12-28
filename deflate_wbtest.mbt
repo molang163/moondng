@@ -123,6 +123,36 @@ test "floating predictors undo byte-plane differences across a plane boundary" {
 }
 
 ///|
+test "two-step prediction crosses odd-width FP24 and FP32 byte planes" {
+  // Each plane has five samples, so the two histories swap places at
+  // every plane boundary. The final sample is negative zero.
+  for
+    (bits, deltas) in [
+      (24, b"\x3f\xbe\x02\x01\x3f\x53\x80\xee\x40\x00\xf4\x00\xce\x00\xfe"),
+      (
+        32, b"\x3f\xbf\x01\x00\x40\xca\x80\xf7\xa0\x80\x7a\x00\xe7\x00\xff\x01\x00\xff\x00\x00",
+      ),
+    ] {
+    let p = @buffer.Buffer()
+    let expected = @buffer.Buffer()
+    for _ in 0..<5 {
+      p.write_bytesview(deltas)
+      expected.write_uint_le(if bits == 24 { 0x3f891a00U } else { 0x3f891a01U })
+      for code in [0xbf000000U, 0x40800100U, 0xbfa00000U, 0x80000000U] {
+        expected.write_uint_le(code)
+      }
+    }
+    let dng = numeric_fixture(bits, 3, @zlib.compress(p.to_bytes()), extra={
+      256: (4, [5]),
+      259: (3, [8]),
+      317: (3, [34894]),
+      50829: (3, [0, 0, 5, 5]),
+    })
+    assert_eq(decode(dng).to_le_bytes(), expected.to_bytes())
+  }
+}
+
+///|
 test "a padded zlib stream crosses the incremental input boundary" {
   let data = Bytes::make(70000, 0x9e)
   let stored = @zlib.compress(data, strategy=Standard(level=0))
