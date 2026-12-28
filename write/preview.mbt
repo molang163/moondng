@@ -171,15 +171,10 @@ fn Container::with_previews(
 ) -> Container raise @dng.DngError {
   let m = reader.meta
   if edits is Some(_) || remove_edits {
-    guard sampling.width > 0.0 &&
-      sampling.height > 0.0 &&
-      sampling.width.is_finite() &&
-      sampling.height.is_finite() else {
-      raise @dng.InvalidOption("invalid overview bounds")
-    }
+    check_sampling(sampling)
   }
   if edits is Some(settings) {
-    file.set_edits(settings)
+    file.set_edits(settings, sampling~)
   } else if remove_edits {
     file.clear_edits()
   }
@@ -240,11 +235,7 @@ fn Container::with_previews(
     "Camera"
   }
   let digest = if render {
-    Some(
-      @dng.PreviewInfo::settings_digest(
-        @utf8.encode(settings.to_json().stringify())[:],
-      ),
-    )
+    Some(@dng.PreviewInfo::settings_digest(recipe_bytes(settings, sampling)[:]))
   } else {
     None
   }

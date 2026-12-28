@@ -3,9 +3,16 @@
 
 ///|
 /// Read a partial edit object or a version 1 studio export recipe.
-/// Only the edits apply to a DNG. Size, quality and other rendered image
-/// options never change its sensor data.
+/// Returns the adjustments alone. Size, quality and other rendered image
+/// options never change sensor data.
 pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
+  decode_recipe(data).0
+}
+
+///|
+fn decode_recipe(
+  data : Bytes,
+) -> (@edit.Edits, @edit.Sampling?) raise @dng.DngError {
   let json = @json.parse(@utf8.decode(data), reject_duplicate_keys=true) catch {
     e => raise @dng.InvalidOption("invalid UTF-8 JSON edit recipe: \{e}")
   }
@@ -34,11 +41,41 @@ pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
     guard edits.to_json() == controls else {
       raise @dng.InvalidOption("invalid or incomplete studio edit settings")
     }
-    return edits
+    guard fields.get("sampling") is Some(value) else { return (edits, None) }
+    let sampling : @edit.Sampling = @json.from_json(value) catch {
+      _ => raise @dng.InvalidOption("invalid overview sampling")
+    }
+    guard ToJson::to_json(sampling) == value else {
+      raise @dng.InvalidOption("invalid overview sampling")
+    }
+    check_sampling(sampling)
+    return (edits, Some(sampling))
   }
   let edits = @edit.Edits::parse(json)
   check_setting(json, edits.to_json(), "")
-  edits
+  (edits, None)
+}
+
+///|
+fn check_sampling(sampling : @edit.Sampling) -> Unit raise @dng.DngError {
+  guard sampling.width > 0.0 &&
+    sampling.height > 0.0 &&
+    sampling.width.is_finite() &&
+    sampling.height.is_finite() else {
+    raise @dng.InvalidOption("invalid overview bounds")
+  }
+}
+
+///|
+// The same payload identifies the rendered preview and the XMP recipe.
+// The opening view affects tone and noise estimates even after a crop.
+fn recipe_bytes(edits : @edit.Edits, sampling : @edit.Sampling) -> Bytes {
+  let value : Json = {
+    "version": 1,
+    "edits": edits.to_json(),
+    "sampling": ToJson::to_json(sampling),
+  }
+  @utf8.encode(value.stringify())
 }
 
 ///|
@@ -80,7 +117,16 @@ fn check_setting(
 /// only third-party metadata is present. Camera Raw sliders alone cannot
 /// reproduce the darkroom's tone mapping, brushes or mask references.
 pub fn read_edits(source : Bytes) -> @edit.Edits? raise @dng.DngError {
-  saved_edits(source, None)
+  read_recipe(source).map(recipe => recipe.0)
+}
+
+///|
+/// Read the edits and the overview bounds used to render them. Older
+/// moondng recipes have no saved sampling. Return None for an unedited DNG.
+pub fn read_recipe(
+  source : Bytes,
+) -> (@edit.Edits, @edit.Sampling?)? raise @dng.DngError {
+  saved_recipe(source, None)
 }
 
 ///|
@@ -94,11 +140,11 @@ fn check_edits(
 }
 
 ///|
-fn saved_edits(
+fn saved_recipe(
   source : Bytes,
   expected : @edit.Edits?,
   remove_edits~ : Bool = false,
-) -> @edit.Edits? raise @dng.DngError {
+) -> (@edit.Edits, @edit.Sampling?)? raise @dng.DngError {
   if !@dng.list_tags(source).any(t => t.directory == "ifd0" && t.tag == 700) {
     return None
   }
@@ -120,7 +166,7 @@ fn saved_edits(
   let data = @base64.decode(text, ignore_whitespace=true) catch {
     _ => raise @dng.Invalid("invalid moondng XMP recipe")
   }
-  Some(parse_edits(data))
+  Some(decode_recipe(data))
 }
 
 ///|
@@ -178,6 +224,7 @@ fn camera_raw(e : @edit.Edits) -> Map[String, String] {
 fn Container::set_edits(
   self : Container,
   edits : @edit.Edits,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> Unit raise @dng.DngError {
   let root = self.dirs[0].fields
   let original = match root.get(700) {
@@ -188,7 +235,7 @@ fn Container::set_edits(
   guard @edit.Edits::parse(edits.to_json()) == edits else {
     raise @dng.InvalidOption("settings outside darkroom ranges")
   }
-  let (packet, _) = xmp_settings(original, Some(edits))
+  let (packet, _) = xmp_settings(original, Some(edits), sampling~)
   root[700] = bytes(@utf8.encode(packet))
 }
 

@@ -18,11 +18,13 @@ pub fn parse_edits(Bytes) -> @edit.Edits raise @moondng.DngError
 
 pub fn read_edits(Bytes) -> @edit.Edits? raise @moondng.DngError
 
+pub fn read_recipe(Bytes) -> (@edit.Edits, @edit.Sampling?)? raise @moondng.DngError
+
 pub fn replace(Bytes, @moondng.SampleData, bits? : Int32, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
 pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
 
-pub fn verify(Bytes, Bytes, edits? : @edit.Edits, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Unit raise @moondng.DngError
+pub fn verify(Bytes, Bytes, edits? : @edit.Edits, sampling? : @edit.Sampling, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Unit raise @moondng.DngError
 
 // Errors
 
@@ -83,7 +85,7 @@ pub(all) enum Sensor {
 
 type Verifier
 pub fn Verifier::finish(Self) -> Unit raise @moondng.DngError
-pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Self raise @moondng.DngError
+pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, sampling? : @edit.Sampling, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Self raise @moondng.DngError
 pub fn Verifier::next_range(Self) -> (Int32, Int32)? raise @moondng.DngError
 pub fn Verifier::push(Self, Bytes) -> Unit raise @moondng.DngError
 

@@ -249,18 +249,46 @@ test "studio recipes must contain one complete unambiguous edit" {
     $|{"version":1,"edits":\{payload},"format":"jpg","quality":92,
     $| "bits":8,"edge":1600,"sampling":{"width":1006,"height":746,"touch":false}}
   assert_eq(parse_edits(@utf8.encode(recipe)), edits)
+  let view = @edit.Sampling::{ width: 1006.0, height: 746.0, touch: false, }
+  assert_true(decode_recipe(@utf8.encode(recipe)) == (edits, Some(view)))
   for
     bad in [
       "{\"version\":2,\"edits\":\{payload}}",
       "{\"edits\":\{payload}}",
       "{\"version\":1,\"edits\":\{payload},\"exposure\":3}",
       "{\"version\":1,\"edits\":{\"exposure\":0.8}}",
+      recipe.replace(old="1006", new="0"),
+      recipe.replace(old="746", new="-1"),
+      recipe.replace(old="\"touch\":false", new="\"other\":false"),
+      recipe.replace(old="\"touch\":false", new="\"touch\":0"),
       "{\"exposure\":0.2,\"exposure\":1.5}",
       "{\"geometry\":{\"width\":0.2,\"width\":0.5}}",
     ] {
     let parsed = Ok(parse_edits(@utf8.encode(bad))) catch { e => Err(e) }
     assert_true(parsed is Err(@dng.InvalidOption(_)))
   }
+}
+
+///|
+test "legacy DNG recipes remain readable and distinguish missing sampling from desktop defaults" {
+  let edits = parse_edits(b"{\"exposure\":0.8}")
+  let legacy = @base64.encode(@utf8.encode(edits.to_json().stringify()))
+  let old = "<rdf:RDF xmlns:rdf=\"\{rdf_ns}\"><rdf:Description xmlns:m=\"\{recipe_ns}\" m:Edits=\"\{legacy}\"/></rdf:RDF>"
+  let l = layout(16, 16, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0].fields[700] = bytes(@utf8.encode(old))
+  let enc = start(file, l, None)
+  let source = enc.assemble(enc.push(small(256, i => i * 80)))
+  assert_true(read_recipe(source) == Some((edits, None)))
+  let copy = convert_verified(source)
+  assert_true(read_recipe(copy) == Some((edits, None)))
+  assert_eq(@dng.tag_bytes(copy, "ifd0", 700), @utf8.encode(old))
+  let next = convert_verified(copy, edits~)
+  assert_true(
+    read_recipe(next) == Some((edits, Some(@edit.Sampling::default()))),
+  )
+  assert_eq(read_edits(next), Some(edits))
+  assert_true(read_recipe(convert_verified(next, remove_edits=true)) is None)
 }
 
 ///|

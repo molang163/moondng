@@ -93,8 +93,11 @@ def compare(cli, source, output, recipe, folder):
         xmp = ET.fromstring(bytes(root.tags[700].value).rstrip(b"\0"))
         value, = [node.attrib[RECIPE] for node in xmp.iter() if RECIPE in node.attrib]
         canonical = b64decode(value, validate=True)
-        if json.loads(canonical) != edited:
+        saved = json.loads(canonical)
+        if saved.get("version") != 1 or saved.get("edits") != edited:
             raise ValueError("XMP and CLI disagree on the recipe")
+        if saved.get("sampling") != sampling:
+            raise ValueError("changed or missing overview sampling")
         digest = md5(canonical, usedforsecurity=False).digest()
         previews = [p for path, p in images(t.pages) if path[0] == 0 and len(path) <= 2
                     and rendered_preview(p)]

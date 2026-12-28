@@ -175,6 +175,7 @@ priv struct XmlElement {
 fn xmp_settings(
   packet : BytesView,
   edits : @edit.Edits?,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
   expected? : @edit.Edits,
   remove_edits~ : Bool = false,
 ) -> (String, String?) raise @dng.DngError {
@@ -198,7 +199,7 @@ fn xmp_settings(
   }
   let required = if expected is Some(_) { settings.copy() } else { Map([]) }
   let recipe = match edits {
-    Some(e) => @base64.encode(@utf8.encode(e.to_json().stringify()))
+    Some(e) => @base64.encode(recipe_bytes(e, sampling))
     None => ""
   }
   fn managed(uri : String, key : String) -> Bool {

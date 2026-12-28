@@ -461,6 +461,7 @@ pub fn convert_verified(
     source,
     result,
     edits,
+    sampling~,
     remove_edits~,
     lossy_jxl?=distance,
     kept_original=enc.kept_original(),

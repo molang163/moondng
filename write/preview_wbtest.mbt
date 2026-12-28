@@ -88,7 +88,7 @@ test "regenerate only the first frame's edited preview and replace its old diges
     geometry: @edit.Geometry::whole().rotate(1),
   }
   let digest = @dng.PreviewInfo::settings_digest(
-    @utf8.encode(edits.to_json().stringify())[:],
+    recipe_bytes(edits, @edit.Sampling::default())[:],
   )
   for lossy in [false, true] {
     let result = convert_verified(source, edits~, lossy~)
@@ -173,6 +173,42 @@ test "reset removes edits and re-renders only the first frame, ordinary copies p
     e => Err(e)
   }
   assert_true(invalid is Err(@dng.InvalidOption(_)))
+}
+
+///|
+test "view sampling travels with the edits and identifies the rendered preview" {
+  let source = preview_source(500)
+  let edits = parse_edits(b"{\"exposure\":0.8,\"shadows\":30}")
+  let desktop = @edit.Sampling::{ width: 1006.0, height: 746.0, touch: false, }
+  let touch = { ..desktop, touch: true, }
+  let mut previous = []
+  for sampling in [desktop, touch] {
+    let result = convert_verified(source, edits~, sampling~)
+    let copy = convert_verified(result)
+    assert_true(read_recipe(copy) == Some((edits, Some(sampling))))
+    assert_eq(read_edits(copy), Some(edits))
+    verify_prefix(result, copy, edits~, sampling~, kept_original=true)
+    let m = @dng.inspect_dng(copy)
+    let digest = m.auxiliary[m.preferred_preview().unwrap()].preview.unwrap().digest
+    assert_true(digest.length() == 16 && digest != previous)
+    previous = digest
+    let wrong = Ok(
+      verify(source, copy, edits~, sampling=@edit.Sampling::default()),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      wrong is Err(@dng.Invalid("missing or mismatched overview sampling")),
+    )
+    let wrong = Ok(
+      verify_prefix(source, copy, edits~, sampling=@edit.Sampling::default()),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      wrong is Err(@dng.Invalid("missing or mismatched overview sampling")),
+    )
+  }
 }
 
 ///|
