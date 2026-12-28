@@ -84,14 +84,34 @@ pub fn read_edits(source : Bytes) -> @edit.Edits? raise @dng.DngError {
 }
 
 ///|
+fn check_edits(
+  edits : @edit.Edits?,
+  remove_edits : Bool,
+) -> Unit raise @dng.DngError {
+  if remove_edits && edits is Some(_) {
+    raise @dng.InvalidOption("cannot both set and remove DNG edits")
+  }
+}
+
+///|
 fn saved_edits(
   source : Bytes,
   expected : @edit.Edits?,
+  remove_edits~ : Bool = false,
 ) -> @edit.Edits? raise @dng.DngError {
   if !@dng.list_tags(source).any(t => t.directory == "ifd0" && t.tag == 700) {
     return None
   }
   let packet = @dng.tag_bytes(source, "ifd0", 700)
+  if remove_edits {
+    if !packet.is_empty() {
+      let (clean, _) = xmp_settings(packet[:], None, remove_edits=true)
+      guard @utf8.encode(clean) == packet else {
+        raise @dng.Invalid("stale darkroom or Camera Raw settings")
+      }
+    }
+    return None
+  }
   if packet[:].find(@utf8.encode(recipe_ns)) is None {
     return None
   }
@@ -170,4 +190,17 @@ fn Container::set_edits(
   }
   let (packet, _) = xmp_settings(original, Some(edits))
   root[700] = bytes(@utf8.encode(packet))
+}
+
+///|
+fn Container::clear_edits(self : Container) -> Unit raise @dng.DngError {
+  let root = self.dirs[0].fields
+  guard root.get(700) is Some(Field(_, _, original)) && !original.is_empty() else {
+    return
+  }
+  let (packet, _) = xmp_settings(original, None, remove_edits=true)
+  let clean = @utf8.encode(packet)
+  if clean[:] != original {
+    root[700] = bytes(clean)
+  }
 }

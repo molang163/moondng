@@ -127,33 +127,43 @@ pub fn Encoder::replace(
 /// Pass kept_original() and lossy_distance() to the verifier.
 /// Edits replace rendered previews. Pass the saved overview sampling to
 /// reproduce a studio recipe. Plain edits use the desktop default.
+/// With remove_edits, clear the recipe and Camera Raw adjustments and
+/// render the default preview. Do not also supply edits.
 /// Use replace to supply different samples.
 pub fn transcode(
   source : Bytes,
   compression~ : Compression = Auto,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
+  check_edits(edits, remove_edits)
   let reader = @dng.read_rows(source)
   let m = reader.meta
-  if (compression == Auto && m.compression != 1) ||
-    (compression == AutoLossyJPEGXL && reader.is_lossy()) {
-    let file = from_source(source, m, replace=false)
-    let file = if edits is Some(_) || compression == AutoLossyJPEGXL {
-      file.with_previews(source, m, edits, sampling)
-    } else {
-      file
-    }
+  let keep = (compression == Auto && m.compression != 1) ||
+    (compression == AutoLossyJPEGXL && reader.is_lossy())
+  let distance = match compression {
+    AutoLossyJPEGXL if !keep =>
+      Some(if m.samples_per_pixel == 3 { 0.5 } else { 0.2 })
+    LossyJPEGXL(d) => Some(d)
+    _ => None
+  }
+  if distance is Some(d) {
+    validate_lossy(m, d)
+  }
+  let file = from_source(source, m, replace=false)
+  let file = if edits is Some(_) ||
+    remove_edits ||
+    compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
+    file.with_previews(source, m, edits, sampling, remove_edits~)
+  } else {
+    file
+  }
+  if keep {
     return (start_copy(file, source, reader), reader)
   }
-  match compression {
-    AutoLossyJPEGXL => {
-      let distance = if m.samples_per_pixel == 3 { 0.5 } else { 0.2 }
-      return (start_lossy(source, reader, distance, edits, sampling), reader)
-    }
-    LossyJPEGXL(distance) =>
-      return (start_lossy(source, reader, distance, edits, sampling), reader)
-    _ => ()
+  if distance is Some(d) {
+    return (start_lossy(file, reader, d), reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -174,12 +184,6 @@ pub fn transcode(
     Unsigned(m.bits.max(8))
   }
   let l = sensor_layout(m, format, compression, true)
-  let file = from_source(source, m, replace=false)
-  let file = if edits is Some(_) {
-    file.with_previews(source, m, edits, sampling)
-  } else {
-    file
-  }
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
   (start({ ..file, mask, }, l, Some(m)), reader)
@@ -377,16 +381,24 @@ pub fn replace(
 
 ///|
 /// Change the main image storage, optionally embedding a darkroom recipe
-/// and Camera Raw settings. Without edits, preserve the original XMP bytes.
+/// and Camera Raw settings. Preserve the original XMP by default.
+/// Supply remove_edits=true to clear adjustments and refresh the preview.
 /// For a studio recipe pass both edits and sampling to render its preview.
 /// For large files use transcode to consume each chunk as it is produced.
 pub fn convert(
   source : Bytes,
   compression~ : Compression = Auto,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> Bytes raise @dng.DngError {
-  let (enc, reader) = transcode(source, compression~, edits?, sampling~)
+  let (enc, reader) = transcode(
+    source,
+    compression~,
+    edits?,
+    remove_edits~,
+    sampling~,
+  )
   enc.collect(reader)
 }
 
@@ -396,11 +408,14 @@ pub fn convert(
 /// lossy originals and otherwise checks the new JPEG XL distance and digest.
 /// On success, kept reports whether the compressed main image was copied.
 /// With edits the embedded JPEG uses the given overview sampling.
+/// With remove_edits the JPEG uses default settings and readback checks
+/// that no active adjustments remain. These options are mutually exclusive.
 /// Progress counts encoded and verified rows. Percentages increase
 /// from 0 to 100, with 100 reserved for a successful digest check.
 pub fn convert_verified(
   source : Bytes,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   sampling~ : @edit.Sampling = @edit.Sampling::default(),
   lossy~ : Bool = false,
   progress? : (Int32) -> Unit,
@@ -415,7 +430,13 @@ pub fn convert_verified(
   }
   report(0)
   let compression : Compression = if lossy { AutoLossyJPEGXL } else { Auto }
-  let (enc, reader) = transcode(source, compression~, edits?, sampling~)
+  let (enc, reader) = transcode(
+    source,
+    compression~,
+    edits?,
+    remove_edits~,
+    sampling~,
+  )
   let distance = enc.lossy_distance()
   let height = reader.meta.height.to_int64()
   let result = enc.collect(reader, rows=y => {
@@ -425,6 +446,7 @@ pub fn convert_verified(
     source,
     result,
     edits,
+    remove_edits~,
     lossy_jxl?=distance,
     kept_original=enc.kept_original(),
   )

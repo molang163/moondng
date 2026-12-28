@@ -43,11 +43,14 @@ fn open_verifier(
   source : Bytes,
   result : Bytes,
   edits : @edit.Edits?,
+  remove_edits~ : Bool = false,
   file_size? : Int32,
   lossy_jxl? : Double,
   kept_original~ : Bool = false,
 ) -> Verifier raise @dng.DngError {
-  if edits is Some(_) && saved_edits(result, edits) != edits {
+  check_edits(edits, remove_edits)
+  if (edits is Some(_) || remove_edits) &&
+    saved_edits(result, edits, remove_edits~) != edits {
     raise @dng.Invalid("missing or mismatched darkroom recipe")
   }
   let before = @dng.read_rows(source)
@@ -67,10 +70,17 @@ fn open_verifier(
   } else {
     before
   }
+  // A prefix cannot de-interleave the image. Permit opening it first when
+  // the original has a lossy distance. A retained distance below restarts
+  // this check with strict layout and payload comparison.
+  let copied_distance = file_size is Some(_) &&
+    src.compression == 52546 &&
+    src.jxl_distance is Some(d) &&
+    d > 0.0
   let after = @dng.read_rows(
     result,
     file_size?,
-    storage_order=lossy || ordered,
+    storage_order=lossy || ordered || (!kept_original && copied_distance),
     original?=if kept_original { Some(before) } else { None },
   )
   let m = after.meta
@@ -91,6 +101,7 @@ fn open_verifier(
         source,
         result,
         edits,
+        remove_edits~,
         file_size?,
         kept_original=true,
       )
@@ -134,6 +145,7 @@ fn open_verifier(
 /// Open a readback check with the original file, the stored header from
 /// Encoder::finish, and the total length of the written file.
 /// Pass kept_original=encoder.kept_original() to check copied bytes too.
+/// Pass remove_edits=true to check that the adjustments were removed.
 /// Pass lossy_jxl only for an intentional LossyJPEGXL conversion. It
 /// checks distance, geometry, levels, decoding and digest instead of equality.
 pub fn Verifier::new(
@@ -141,10 +153,19 @@ pub fn Verifier::new(
   header : Bytes,
   file_size : Int32,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   lossy_jxl? : Double,
   kept_original~ : Bool = false,
 ) -> Verifier raise @dng.DngError {
-  open_verifier(source, header, edits, file_size~, lossy_jxl?, kept_original~)
+  open_verifier(
+    source,
+    header,
+    edits,
+    remove_edits~,
+    file_size~,
+    lossy_jxl?,
+    kept_original~,
+  )
 }
 
 ///|
@@ -226,6 +247,7 @@ pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
 /// Decode both rasters in bands and compare every stored value, including
 /// masked margins and the sign of zero. Also recompute NewRawImageDigest.
 /// If edits were supplied, check the recipe and the Camera Raw settings.
+/// With remove_edits, require both to have been cleared.
 /// With kept_original also compare the compressed layout and each block.
 /// Explicit lossy_jxl checks the requested distance and storage parameters
 /// in place of exact sample comparison. All blocks must still decode.
@@ -233,10 +255,18 @@ pub fn verify(
   source : Bytes,
   result : Bytes,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   lossy_jxl? : Double,
   kept_original~ : Bool = false,
 ) -> Unit raise @dng.DngError {
-  open_verifier(source, result, edits, lossy_jxl?, kept_original~).read_all()
+  open_verifier(
+    source,
+    result,
+    edits,
+    remove_edits~,
+    lossy_jxl?,
+    kept_original~,
+  ).read_all()
 }
 
 ///|

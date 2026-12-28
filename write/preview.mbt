@@ -158,15 +158,20 @@ fn Container::with_previews(
   m : @dng.Metadata,
   edits : @edit.Edits?,
   sampling : @edit.Sampling,
+  remove_edits~ : Bool,
 ) -> Container raise @dng.DngError {
-  if edits is Some(settings) {
+  if edits is Some(_) || remove_edits {
     guard sampling.width > 0.0 &&
       sampling.height > 0.0 &&
       sampling.width.is_finite() &&
       sampling.height.is_finite() else {
       raise @dng.InvalidOption("invalid overview bounds")
     }
+  }
+  if edits is Some(settings) {
     file.set_edits(settings)
+  } else if remove_edits {
+    file.clear_edits()
   }
   let root = file.dirs[0]
   let (kind, children) = match root.fields.get(330) {
@@ -204,7 +209,9 @@ fn Container::with_previews(
       camera = Some(a)
     }
   }
-  let render = edits is Some(_) || (camera is None && thumbnail is None)
+  let render = remove_edits ||
+    edits is Some(_) ||
+    (camera is None && thumbnail is None)
   let settings = edits.unwrap_or(@edit.Edits::new())
   let raw = if render { Some(@dng.decode(source)) } else { None }
   let name = if edits is Some(_) {

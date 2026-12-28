@@ -741,6 +741,7 @@ fn verify_prefix(
   source : Bytes,
   output : Bytes,
   edits? : @edit.Edits,
+  remove_edits~ : Bool = false,
   header_size? : Int32,
   lossy_jxl? : Double,
   kept_original~ : Bool = false,
@@ -754,6 +755,7 @@ fn verify_prefix(
     output[:start].to_owned(),
     output.length(),
     edits?,
+    remove_edits~,
     lossy_jxl?,
     kept_original~,
   )

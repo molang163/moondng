@@ -35,6 +35,7 @@ test "Auto copies compressed originals and only compact mode changes lossless sa
   }
   let kept = convert_verified(lossy, lossy=true, kept=report)
   verify_prefix(lossy, kept, kept_original=true)
+  verify_prefix(lossy, kept)
   let mismatch = Ok(verify(jpeg, xl, kept_original=true)) catch { e => Err(e) }
   assert_true(mismatch is Err(@dng.Invalid("copied RAW layout changed")))
   let invalid = Ok(verify(lossy, kept, kept_original=true, lossy_jxl=0.2)) catch {

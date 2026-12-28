@@ -8,9 +8,9 @@ import {
 }
 
 // Values
-pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
+pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
 
-pub fn convert_verified(Bytes, edits? : @edit.Edits, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
+pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
 
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
@@ -20,9 +20,9 @@ pub fn read_edits(Bytes) -> @edit.Edits? raise @moondng.DngError
 
 pub fn replace(Bytes, @moondng.SampleData, bits? : Int32, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
-pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
+pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
 
-pub fn verify(Bytes, Bytes, edits? : @edit.Edits, lossy_jxl? : Double, kept_original? : Bool) -> Unit raise @moondng.DngError
+pub fn verify(Bytes, Bytes, edits? : @edit.Edits, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Unit raise @moondng.DngError
 
 // Errors
 
@@ -83,7 +83,7 @@ pub(all) enum Sensor {
 
 type Verifier
 pub fn Verifier::finish(Self) -> Unit raise @moondng.DngError
-pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, lossy_jxl? : Double, kept_original? : Bool) -> Self raise @moondng.DngError
+pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Self raise @moondng.DngError
 pub fn Verifier::next_range(Self) -> (Int32, Int32)? raise @moondng.DngError
 pub fn Verifier::push(Self, Bytes) -> Unit raise @moondng.DngError
 

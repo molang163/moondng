@@ -85,6 +85,57 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
       new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
     )
   ignore(xmp_settings(@utf8.encode(element), None, expected=e))
+  let (clean, _) = xmp_settings(@utf8.encode(next), None, remove_edits=true)
+  for
+    kept in [
+      "crs:Exposure2012='-4'", "c:CameraProfile='My &amp; Your Camera'", "<![CDATA[ <雪> ]]>",
+      "<!-- <c:Shadows2012>stale</c:Shadows2012> -->",
+    ] {
+    assert_true(clean.contains(kept))
+  }
+  for stale in [":Edits=", "c:Exposure2012=", "<c:Look>", "c:HasSettings="] {
+    assert_false(clean.contains(stale))
+  }
+}
+
+///|
+test "reset clears standalone Camera Raw edits while retaining profile, snapshots and other XMP" {
+  let packet =
+    #|<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    #|<r:Description xmlns:a="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:b="urn:other"
+    #| a:CameraProfile="Embedded" a:RawFileName="a.dng" a:Exposure="-1" b:Exposure="-2">
+    #| <a:Snapshots><r:Description a:Exposure="1.5"/></a:Snapshots>
+    #| <a:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li></r:Seq></a:ToneCurvePV2012>
+    #| <a:HasCrop>True</a:HasCrop><a:CropLeft>0.2</a:CropLeft>
+    #|</r:Description></r:RDF>
+  let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0].fields[700] = bytes(@utf8.encode(packet))
+  let enc = start(file, l, None)
+  let input = enc.assemble(enc.push(small(143, i => i * 91)))
+  assert_eq(read_edits(input), None)
+  let plain = convert_verified(input)
+  assert_eq(@dng.tag_bytes(plain, "ifd0", 700), @utf8.encode(packet))
+  let stale = Ok(verify(input, plain, remove_edits=true)) catch { e => Err(e) }
+  assert_true(
+    stale is Err(@dng.Invalid("stale darkroom or Camera Raw settings")),
+  )
+  let reset = convert_verified(input, remove_edits=true)
+  let clean = @utf8.decode(@dng.tag_bytes(reset, "ifd0", 700))
+  for
+    kept in [
+      "a:CameraProfile=\"Embedded\"", "a:RawFileName=\"a.dng\"", "b:Exposure=\"-2\"",
+      "a:Exposure=\"1.5\"",
+    ] {
+    assert_true(clean.contains(kept))
+  }
+  for
+    removed in [
+      "a:Exposure=\"-1\"", "a:ToneCurvePV2012", "a:HasCrop", "a:CropLeft",
+    ] {
+    assert_false(clean.contains(removed))
+  }
+  verify_prefix(input, reset, remove_edits=true)
 }
 
 ///|

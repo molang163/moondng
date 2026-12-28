@@ -108,6 +108,74 @@ test "regenerate only the first frame's edited preview and replace its old diges
 }
 
 ///|
+test "reset removes edits and re-renders only the first frame, ordinary copies preserve them" {
+  let source = preview_source(500)
+  let neutral = @edit.Edits::new()
+  let edits = {
+    ..neutral,
+    geometry: @edit.Geometry::whole().rotate(1),
+    exposure: 0.8,
+  }
+  let edited = convert_verified(source, edits~)
+  let plain = convert_verified(edited)
+  assert_eq(read_edits(plain), Some(edits))
+  assert_eq(
+    @dng.tag_bytes(plain, "ifd0", 700),
+    @dng.tag_bytes(edited, "ifd0", 700),
+  )
+  assert_eq(preview_bytes(plain, 30), preview_bytes(edited, 30))
+  let stale = Ok(verify_prefix(edited, plain, remove_edits=true)) catch {
+    e => Err(e)
+  }
+  assert_true(stale is Err(@dng.Invalid(_)))
+  let default_image = convert(source, edits=neutral)
+  let reset = convert_verified(plain, remove_edits=true)
+  verify_prefix(plain, reset, remove_edits=true, kept_original=true)
+  for
+    result in [
+      reset,
+      convert_verified(reset),
+      convert(edited, remove_edits=true),
+    ] {
+    assert_eq(read_edits(result), None)
+    assert_eq(preview_bytes(result, 48), preview_bytes(default_image, 48))
+    assert_eq(preview_bytes(result, 9), preview_bytes(source, 9))
+    let m = @dng.inspect_dng(result)
+    assert_eq(
+      m.auxiliary[m.preferred_preview().unwrap()].preview.unwrap().settings,
+      "Default",
+    )
+  }
+  let clean = convert_verified(source, remove_edits=true)
+  assert_false(@dng.list_tags(clean).any(t => t.tag == 700))
+  let compact = convert_verified(edited, lossy=true, remove_edits=true)
+  assert_eq(read_edits(compact), None)
+  assert_eq(preview_bytes(compact, 48), preview_bytes(default_image, 48))
+  let progress = []
+  let kept = []
+  let bad = Ok(
+    convert_verified(
+      source,
+      edits~,
+      remove_edits=true,
+      progress=p => progress.push(p),
+      kept=k => kept.push(k),
+    ),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(
+    bad is Err(@dng.InvalidOption("cannot both set and remove DNG edits")),
+  )
+  assert_eq(progress, [0])
+  assert_true(kept.is_empty())
+  let invalid = Ok(verify(source, edited, edits~, remove_edits=true)) catch {
+    e => Err(e)
+  }
+  assert_true(invalid is Err(@dng.InvalidOption(_)))
+}
+
+///|
 test "convert and convert_verified pass the recipe's sampling to the preview" {
   let source = preview_source(500)
   let edits = @edit.Edits::new()
