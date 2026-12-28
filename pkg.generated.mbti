@@ -551,6 +551,7 @@ pub fn RawImage::scene_size(Self, lens? : Bool) -> (Int32, Int32)
 pub fn RawImage::sensor_bounds(Self, lens? : Bool) -> Rect raise DngError
 pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray[Double] raise DngError
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
+pub fn RawImage::thumbnail(Self, Int32, exposure? : Double, temperature? : Double, tint? : Double, saturation? : Double, bits? : Int32) -> Image raise DngError
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
 pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
