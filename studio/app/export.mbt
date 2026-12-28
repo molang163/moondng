@@ -466,6 +466,11 @@ fn export_settings(frame : Frame) -> @recipe.Settings {
 ///|
 /// The settings of the export dialog, for the command line.
 fn save_recipe() -> Bool {
+  // A batch recipe can describe only a standard JPEG, PNG or PPM.
+  if exporter.format is (Samples | Dng) ||
+    (exporter.format is Jpeg && exporter.hdr) {
+    return false
+  }
   guard view.ready && !exporter.running && app.current is Some(frame) else {
     return false
   }

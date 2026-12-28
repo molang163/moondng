@@ -18,9 +18,13 @@ from verify_opcodes import write as write_linear
 def export(page, recipe, kind, bits=8, *, quality=False):
     page.locator("#export").click()
     box = page.locator("#saver")
-    box.get_by_role("button", name="RAW data", exact=True).click()
-    if page.evaluate("window.moondngSaveRecipe()") is not False:
-        raise ValueError("RAW exports should not save edits")
+    for option in ("Data", "DNG", "JPEG"):
+        box.get_by_role("button", name=option, exact=True).click()
+        if option == "JPEG":
+            box.get_by_role("button", name="HDR", exact=True).click()
+        if page.evaluate("window.moondngSaveRecipe()") is not False:
+            raise ValueError(f"{option} cannot be reproduced by the batch recipe")
+    box.get_by_role("button", name="Standard", exact=True).click()
     box.get_by_role("button", name=kind, exact=True).click()
     box.get_by_role("button", name="1600", exact=True).click()
     if kind != "JPEG":
