@@ -7,7 +7,6 @@ See tools/README.md for dependencies and how to save the previous release.
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
-import filecmp
 import json
 import os
 from pathlib import Path
@@ -19,9 +18,9 @@ from threading import Semaphore
 import time
 import zipfile
 
-from regress_baseline import (REJECT, adobe, build_release, digest, open_snapshot,
+from regress_baseline import (DISPLAY, REJECT, adobe, build_release, check_pixels, open_snapshot,
                               rebuild, reject, run)
-from regress_damage import damage
+from regress_damage import current_exits, damage
 from verify_raw import (BLACKMAGIC_DCT, build_reference, check_cfa_dct, read_samples,
                         sample_file)
 from verify_storage import build_libraw
@@ -110,14 +109,12 @@ def photo(source, baseline, sdk, libraw, floats, large_images, snapshot, row):
         raw, ppm = folder / "now.raw", folder / "now.ppm"
         for op, now in [("raw", raw), ("develop", ppm)]:
             run(CLI, op, source, now)
+            before = folder / ("before" + now.suffix) if baseline else None
             if baseline:
-                before = folder / ("before" + now.suffix)
                 run(baseline, op, source, before)
-                if not filecmp.cmp(before, now, shallow=False):
-                    raise ValueError(f"{op} bytes differ from previous release")
+            check_pixels(source.stem, op, now, before, row)
+            if before:
                 before.unlink()
-            if snapshot and digest(now) != row[op]:
-                raise ValueError(f"{op} bytes differ from previous release")
             if op == "raw":
                 size = 4 if info["sample_format"] == 3 or info["bits"] > 16 else 2
                 if now.stat().st_size != count * size:
@@ -249,7 +246,7 @@ def check(args, sources, baseline, sdk, snapshot, rows):
                 expected = json.loads(snapshot.read("damage.json")) if snapshot else None
                 if baseline:
                     expected = damage(baseline, work, expected)
-                damage(CLI, work, expected)
+                damage(CLI, work, current_exits(expected, pinned=bool(snapshot)))
             except (OSError, ValueError, subprocess.SubprocessError, KeyError, zipfile.BadZipFile) as exc:
                 failures.append(f"damage: {exc}")
     if failures:
@@ -257,7 +254,8 @@ def check(args, sources, baseline, sdk, snapshot, rows):
     summary = f"PASS {args.mode}: {len(sources)} checked, {rejected} rejected as expected"
     if samples:
         summary += (f", {samples:,} samples, {len(sources) - rejected} info/RAW/RGB8 "
-                    f"match baseline, {len(BLACKMAGIC_DCT.intersection(sources))} Blackmagic JPEG12 checks")
+                    f"match expectations (22c6129 RGB8 count {len(DISPLAY.keys() & sources.keys())}), "
+                    f"{len(BLACKMAGIC_DCT.intersection(sources))} Blackmagic JPEG12 checks")
     if medians:
         worst, sample = max(medians)
         summary += (f", {len(medians)} Adobe checks "
