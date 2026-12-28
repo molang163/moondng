@@ -3,17 +3,61 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-fn Ifd::crop_origin(self : Ifd) -> Array[Double] raise DngError {
+fn Ifd::crop_origin(
+  self : Ifd,
+  issues : Array[CompatibilityIssue],
+) -> Array[Double] raise DngError {
   if !self.entries.contains(50719) {
     return [0.0, 0.0]
   }
   // Some cameras write a zero-filled RATIONAL pair for the default origin.
-  // Only this whole-field sentinel is accepted, not individual zero denominators.
+  // Keep this established sentinel quiet. Report other undefined entries.
   let (kind, _, pos) = self.field(50719, [3, 4, 5], count=2)
   if kind == 5 && self.file.data[pos:pos + 16].iter().all(b => b == 0) {
     return [0.0, 0.0]
   }
-  self.numbers(50719, 2, [3, 4, 5])
+  self.numbers(50719, 2, [3, 4, 5], recover=("DefaultCropOrigin", issues))
+}
+
+///|
+// Enhanced IFDs inherit dimensions from the main image. An incomplete
+// scale inherits both axes. An explicit crop requires two defined axes.
+fn Ifd::inherits(
+  self : Ifd,
+  tag : Int32,
+  field : String,
+  issues : Array[CompatibilityIssue],
+) -> Bool raise DngError {
+  guard self.entries.contains(tag) else { return true }
+  let n = if tag == 50780 { 1 } else { 2 }
+  let (kind, _, at) = self.field(
+    tag,
+    if tag == 50720 {
+      [3, 4, 5]
+    } else {
+      [5]
+    },
+    count=n,
+  )
+  guard kind == 5 else { return false }
+  let mut undefined = 0
+  for i in 0..<n {
+    let pos = at + 8 * i
+    if self.file.word(pos + 4) == 0 {
+      undefined += 1
+    } else if self.file.word(pos) == 0 {
+      raise Invalid("\{field} must be positive")
+    }
+  }
+  guard undefined > 0 else { return false }
+  if tag == 50720 && undefined != 2 {
+    raise Invalid("incomplete enhanced DefaultCropSize")
+  }
+  issues.push({
+    field,
+    message: "zero denominator, inheriting the main image setting",
+  })
+  true
 }
 
 ///|
@@ -21,10 +65,22 @@ fn Ifd::geometry(
   self : Ifd,
   width : Int32,
   height : Int32,
+  issues~ : Array[CompatibilityIssue] = [],
   enhanced? : Metadata,
 ) -> (Rect, Rect, Array[Double], Array[Double]) raise DngError {
   let bounds = if self.entries.contains(50829) {
-    self.ints(50829, 4)
+    let area = self.ints(50829, 4)
+    // dng_ifd::PostParse recognizes the exact zero rectangle, not
+    // arbitrary empty or inverted bounds.
+    if area is [0, 0, 0, 0] {
+      issues.push({
+        field: "ActiveArea",
+        message: "all-zero rectangle, using the full image",
+      })
+      [0, 0, height, width]
+    } else {
+      area
+    }
   } else {
     [0, 0, height, width]
   }
@@ -42,16 +98,20 @@ fn Ifd::geometry(
   }
   // The SDK's ReadEnhancedImage inherits the crop as a pair in pixels.
   // Only an explicit size starts a new crop, with a default origin of zero.
-  let inherited = enhanced is Some(_) && !self.entries.contains(50720)
+  let inherited = enhanced is Some(_) &&
+    self.inherits(50720, "DefaultCropSize", issues)
   let (origin, size) = if inherited && enhanced is Some(m) {
     (m.default_crop_origin.copy(), m.default_crop_size.copy())
   } else {
     (
-      self.crop_origin(),
-      self.numbers(50720, 2, [3, 4, 5], default=[
-        active.width.to_double(),
-        active.height.to_double(),
-      ]),
+      self.crop_origin(issues),
+      self.numbers(
+        50720,
+        2,
+        [3, 4, 5],
+        default=[active.width.to_double(), active.height.to_double()],
+        recover=("DefaultCropSize", issues),
+      ),
     )
   }
   // DNG stores horizontal/vertical offsets relative to ActiveArea. Check the
@@ -86,6 +146,7 @@ fn Ifd::profile(
   index : Int32,
   matched : Bool,
   channels : Int32,
+  issues : Array[CompatibilityIssue],
 ) -> Profile raise DngError {
   let (ci, cm, cc, fm, rm) = if index == 2 {
     (52529, 52531, 52530, 52532, 52538)
@@ -95,41 +156,71 @@ fn Ifd::profile(
   if channels < 3 && self.entries.contains(rm) {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
-  let identity = Array::makei(channels * channels, i => {
-    if i / channels == i % channels {
-      1.0
-    } else {
-      0.0
+  let slot = index + 1
+  let repairs = []
+  fn matrix(
+    dir : Ifd,
+    tag : Int32,
+    field : String,
+    count : Int32,
+  ) -> Array[Double] raise DngError {
+    let values = dir.numbers(tag, count, [10], recover=(field, repairs))
+    if !values.is_empty() && values.all(x => x == 0.0) {
+      raise Invalid("empty \{field} matrix")
     }
-  })
-  let calibration = if matched {
-    root.numbers(cc, channels * channels, [10], default=identity)
+    values
+  }
+  let calibration = if matched && root.entries.contains(cc) {
+    matrix(root, cc, "CameraCalibration\{slot}", channels * channels)
   } else {
-    identity
+    Array::makei(channels * channels, i => {
+      if i / channels == i % channels {
+        1.0
+      } else {
+        0.0
+      }
+    })
   }
   let illuminant = if self.entries.contains(ci) {
     self.ints(ci, 1, types=[3])[0]
   } else {
     0
   }
-  {
+  let profile = Profile::{
     illuminant,
-    illuminant_xy: self.illuminant_xy(index + 1, illuminant),
-    color: self.numbers(cm, channels * 3, [10]),
+    illuminant_xy: self.illuminant_xy(slot, illuminant),
+    color: matrix(self, cm, "ColorMatrix\{slot}", channels * 3),
     calibration,
-    forward: self.numbers(fm, channels * 3, [10]),
+    forward: matrix(self, fm, "ForwardMatrix\{slot}", channels * 3),
     // Three-color cameras need no reduction, including for secondary lights.
     reduction: if channels == 3 {
       []
     } else {
-      self.numbers(rm, channels * 3, [10])
+      matrix(self, rm, "ReductionMatrix\{slot}", channels * 3)
     },
   }
+  // Validate recovered coefficients before selecting the profile. A
+  // singular extra profile must still fall back to the main one.
+  if !repairs.is_empty() {
+    if channels >= 2 && !profile.color.is_empty() {
+      check_profile(profile, channels)
+      if !profile.reduction.is_empty() {
+        ignore(
+          inverse3(
+            multiply(profile.reduction, profile.color, channels),
+            "ReductionMatrix * ColorMatrix",
+          ),
+        )
+      }
+    }
+    issues.append(repairs)
+  }
+  profile
 }
 
 ///|
 // DNG 1.7.1 p. 36. The YI M1 writes 0/0 for the default exposure.
-// Keep invalid denominators in other fields (including profile offsets) fatal.
+// Keep the original diagnostic for that common sentinel.
 fn Ifd::baseline_exposure(
   self : Ifd,
   issues : Array[CompatibilityIssue],
@@ -145,7 +236,7 @@ fn Ifd::baseline_exposure(
     })
     return 0.0
   }
-  self.numbers(50730, 1, [5, 10])[0]
+  self.numbers(50730, 1, [5, 10], recover=("BaselineExposure", issues))[0]
 }
 
 ///|
@@ -154,10 +245,16 @@ fn Ifd::camera(
   dir : Ifd,
   channels : Int32,
   baseline : Double,
+  issues : Array[CompatibilityIssue],
   primary~ : Bool,
 ) -> Camera raise DngError {
-  let neutral = self.numbers(50728, channels, [3, 5])
-  let white_xy = self.numbers(50729, 2, [5])
+  let neutral = self.numbers(
+    50728,
+    channels,
+    [3, 5],
+    recover=("AsShotNeutral", issues),
+  )
+  let white_xy = self.numbers(50729, 2, [5], recover=("AsShotWhiteXY", issues))
   let analog = self.numbers(
     50727,
     channels,
@@ -165,8 +262,38 @@ fn Ifd::camera(
     default=Array::make(channels, 1.0),
   )
   guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
-  guard neutral.all(v => v > 0.0) else {
-    raise Invalid("invalid AsShotNeutral")
+  // An empty response supplies no illuminant. Keep partial measurements
+  // intact until the color matrix has been selected for this white.
+  let neutral = if neutral.contains(0.0) {
+    let peak = neutral.fold(init=0.0, (a, b) => a.max(b))
+    if !issues.any(i => i.field == "AsShotNeutral") {
+      issues.push({
+        field: "AsShotNeutral",
+        message: if peak == 0.0 {
+          "ignoring an all-zero neutral"
+        } else {
+          "zero response, limiting gain to 1000"
+        },
+      })
+    }
+    if peak == 0.0 {
+      []
+    } else {
+      neutral
+    }
+  } else {
+    neutral
+  }
+  let white_xy = if white_xy.contains(0.0) {
+    if !issues.any(i => i.field == "AsShotWhiteXY") {
+      issues.push({
+        field: "AsShotWhiteXY",
+        message: "ignoring a white point with a zero coordinate",
+      })
+    }
+    []
+  } else {
+    white_xy
   }
   if white_xy is [x, y] {
     guard neutral.is_empty() else {
@@ -177,11 +304,11 @@ fn Ifd::camera(
     }
   }
   let matched = self.text(50931) == dir.text(50932)
-  let profile1 = dir.profile(self, 0, matched, channels)
+  let profile1 = dir.profile(self, 0, matched, channels, issues)
   let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
     (channels != 3 && dir.entries.contains(50726)) ||
     (primary && self.entries.contains(50724)) {
-    let second = dir.profile(self, 1, matched, channels)
+    let second = dir.profile(self, 1, matched, channels, issues)
     if dir.entries.contains(50778) &&
       dir.entries.contains(50779) &&
       (profile1.illuminant == 0 || second.illuminant == 0) {
@@ -216,7 +343,7 @@ fn Ifd::camera(
         )
       }
     }
-    let third = dir.profile(self, 2, matched, channels)
+    let third = dir.profile(self, 2, matched, channels, issues)
     ignore(calibration_points(profile1, second, third))
     Some(third)
   } else {
@@ -234,7 +361,14 @@ fn Ifd::camera(
     profile2,
     profile3,
     // The selected embedded profile shifts the camera exposure in stops.
-    baseline_ev: baseline + dir.numbers(51109, 1, [5, 10], default=[0.0])[0],
+    baseline_ev: baseline +
+    dir.numbers(
+      51109,
+      1,
+      [5, 10],
+      default=[0.0],
+      recover=("BaselineExposureOffset", issues),
+    )[0],
   }
 }
 
@@ -756,23 +890,21 @@ fn parse_ifds(
   let (active, crop, default_crop_origin, default_crop_size) = raw.geometry(
     width,
     height,
+    issues=versions.issues,
     enhanced?=parent,
   )
-  let default_scale = raw.numbers(
-    50718,
-    2,
-    [5],
-    default=match parent {
-      None => [1.0, 1.0]
-      Some(m) => m.default_scale
-    },
-  )
-  let best_quality_scale = raw.numbers(50780, 1, [5], default=[
-      match parent {
-        None => 1.0
-        Some(m) => m.best_quality_scale
-      },
-    ])[0]
+  let default_scale = if parent is Some(m) &&
+    raw.inherits(50718, "DefaultScale", versions.issues) {
+    m.default_scale
+  } else {
+    raw.numbers(50718, 2, [5], default=[1.0, 1.0])
+  }
+  let best_quality_scale = if parent is Some(m) &&
+    raw.inherits(50780, "BestQualityScale", versions.issues) {
+    m.best_quality_scale
+  } else {
+    raw.numbers(50780, 1, [5], default=[1.0])[0]
+  }
   guard default_scale.all(v => v > 0.0) && best_quality_scale > 0.0 else {
     raise Invalid("DefaultScale and BestQualityScale must be positive")
   }
@@ -786,7 +918,8 @@ fn parse_ifds(
     width,
     height,
     planes~,
-    bayer=bayer.is_bayer(),
+    bayer~,
+    bits~,
     linear_u16=sample_format == 1 && bits <= 16,
     color_planes~,
   )
@@ -874,7 +1007,7 @@ fn parse_ifds(
   let mut marker = None
   let mut points = 0
   let mut rectangles = 0
-  for ops in [lens.full.stored, lens.full.linear] {
+  for ops in [lens.full.stored, lens.full.linear, lens.full.rgb] {
     for op in ops {
       if op is Repair(b, _) {
         if marker is None {
@@ -1017,7 +1150,7 @@ fn parse_ifds(
     crop,
     default_crop_origin,
     default_crop_size,
-    default_user_crop: raw.user_crop(parent),
+    default_user_crop: raw.user_crop(parent, versions.issues),
     masked_areas,
     hints: raw.sensor_hints(
       root,

@@ -207,7 +207,7 @@ fn ProfileReader::read(
     })
   }
   let camera = root
-    .camera(dir, planes, baseline, primary=index == 0)
+    .camera(dir, planes, baseline, issues, primary=index == 0)
     .rgb_order(colors)
   let lights = [camera.profile1.illuminant]
   if camera.profile2 is Some(b) {

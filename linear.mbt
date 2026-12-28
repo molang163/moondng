@@ -29,7 +29,7 @@ fn LinearSource::new(
   // Keep the direct path for LinearRaw files with only point corrections.
   // Repeated geometries require neighborhoods from the preceding operation.
   let ops = if !plan.stored.is_empty() ||
-    plan.linear.any(op => op is (Deform(_, _) | Trim(_))) {
+    plan.linear.any(op => op is (Deform(_, _) | Trim(_) | Repair(_, _))) {
     for c in 0..<raw.meta.samples_per_pixel {
       planes.push(raw.normalized(plan, c, opacity?))
     }

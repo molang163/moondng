@@ -330,7 +330,7 @@ test "an enhanced layer inherits the main crop in pixels until it specifies its 
     Bytes::make(12, 0),
   )
   for side in [7, 8, 5, 4] {
-    for extra in [{}, { 50719: (3, [2, 2]) }] {
+    for extra in [{}, { 50719: (3, [2, 2]) }, { 50720: (5, [0, 0, 1, 0]) }] {
       let (layer, _, _) = raw_ifds(container_fixture(root_extra=extra))
       let (active, crop, origin, size) = layer.geometry(
         side,

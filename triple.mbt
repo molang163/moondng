@@ -152,7 +152,7 @@ fn triple_balance(
     guard camera.white_xy.is_empty() else {
       raise Invalid("conflicting as-shot white balance tags")
     }
-    check_channels(camera.neutral, n, "AsShotNeutral")
+    camera.check_neutral()
     // DNG p. 102: use the inverse of AB * CC * CM, not a forward
     // or reduction matrix. Damping prevents alternating estimates.
     let mut u = 0.2092
@@ -164,11 +164,7 @@ fn triple_balance(
     for _ in 0..<160 {
       let (k, t) = white_coordinates(u, v)
       let (w2, w3) = three_weights(points, k, t)
-      let xyz = multiply(
-        camera_inverse(matrix(w2, w3), "XYZ to camera"),
-        camera.neutral,
-        n,
-      )
+      let xyz = camera.neutral_xyz(matrix(w2, w3))
       let d = xyz[0] + 15.0 * xyz[1] + 3.0 * xyz[2]
       guard d > 0.0 && d.is_finite() else {
         raise Invalid("invalid camera white projection")

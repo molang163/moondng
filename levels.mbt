@@ -67,13 +67,23 @@ fn Ifd::levels(
       })
       Array::make(count, 0.0)
     } else {
-      self.numbers(50714, count, [3, 4, 5])
+      self.numbers(50714, count, [3, 4, 5], recover=("BlackLevel", issues))
     }
   } else {
     Array::make(count, 0.0)
   }
-  let horizontal = self.numbers(50715, active.width, [10])
-  let vertical = self.numbers(50716, active.height, [10])
+  let horizontal = self.numbers(
+    50715,
+    active.width,
+    [10],
+    recover=("BlackLevelDeltaH", issues),
+  )
+  let vertical = self.numbers(
+    50716,
+    active.height,
+    [10],
+    recover=("BlackLevelDeltaV", issues),
+  )
   let h = phase_maxima(horizontal, cols)
   let v = phase_maxima(vertical, rows)
   let peak = Array::makei(planes, c => base[c] + h[0] + v[0])

@@ -695,7 +695,9 @@ fn Metadata::buffers_rgb(self : Metadata, ops : Array[Correction]) -> Bool {
   let permuted = rgb_filters(self.cfa_plane_color) &&
     self.cfa_plane_color != [0, 1, 2]
   (permuted && !ops.is_empty()) ||
-  ops.any(op => op is Trim(_) || (op is Deform(w, _) && !w.streaming)) ||
+  ops.any(op => {
+    op is (Trim(_) | Repair(_, _)) || (op is Deform(w, _) && !w.streaming)
+  }) ||
   ops.filter(op => op is Deform(_, _)).length() > 1
 }
 
