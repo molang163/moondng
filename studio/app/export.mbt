@@ -347,6 +347,7 @@ fn run_export() -> Unit {
       view.ready {
       view.session += 1
       view.tiles = ""
+      camera.forget_request()
       refresh()
       // Canceling while the export waits for a preview invalidates that
       // preview. Otherwise the canvas is still current. Do not retry failed

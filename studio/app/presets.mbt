@@ -164,6 +164,16 @@ fn Camera::ask(self : Camera, wish : (Match) -> Unit) -> Unit {
 }
 
 ///|
+/// Exporting starts a new session, which drops an answer on its way.
+fn Camera::forget_request(self : Camera) -> Unit {
+  if self.answer is Asking {
+    self.answer = Unasked
+    self.wish = _ => ()
+    self.cell.mark("busy", false)
+  }
+}
+
+///|
 /// A new photograph has no preview until its file has been read.
 fn Camera::leave(self : Camera) -> Unit {
   self.offered = false
