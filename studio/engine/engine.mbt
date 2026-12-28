@@ -64,8 +64,15 @@ fn write_json(json : Json) -> Int32 {
 }
 
 ///|
-fn failure(reason : String) -> Int32 {
-  write_json({ "error": Json::string(reason) })
+fn failure(reason : String, code~ : String = "") -> Int32 {
+  write_json({ "error": Json::string(reason), "errorCode": Json::string(code) })
+}
+
+///|
+/// A failed linear-memory growth still leaves the first page available
+/// for the short error response.
+fn memory_failure() -> Int32 {
+  failure("out of memory", code="memory")
 }
 
 ///|
@@ -162,9 +169,11 @@ pub fn open_file(
       header
     }
   } catch {
-    e => return failure(Show::to_string(e))
+    e => return write_json(@inspect.diagnostic(e, input=data))
   }
-  let shot = raw.scene_color() catch { e => return failure(Show::to_string(e)) }
+  let shot = raw.scene_color() catch {
+    e => return write_json(@inspect.diagnostic(e))
+  }
   state.raw = Some(raw)
   let meta = raw.meta
   let c = meta.capture
@@ -225,8 +234,8 @@ fn camera_tile(
 
 ///|
 /// Take a rectangle in photograph pixels out of the decoded file, averaging
-/// `step` × `step` pixels. `tile_part` hands out its pixels. Returns false
-/// after an error.
+/// `step` × `step` pixels. `tile_part` hands out its pixels. Returns 1 on success
+/// or a negative JSON length for a rejected tile.
 #export_name("tile")
 pub fn tile(
   x : Int32,
@@ -237,8 +246,8 @@ pub fn tile(
   ahd : Bool,
   linear : Bool,
   camera_step : Int32,
-) -> Bool {
-  guard state.raw is Some(raw) else { return false }
+) -> Int32 {
+  guard state.raw is Some(raw) else { return 0 }
   if camera_step > 0 {
     let (display, camera) = raw.scene_pair(
       step~,
@@ -246,11 +255,11 @@ pub fn tile(
       y~,
       height~,
     ) catch {
-      _ => return false
+      e => return -write_json(@inspect.diagnostic(e))
     }
     state.tile = Some(display)
     state.camera_band = Some(camera)
-    return true
+    return 1
   }
   let part = camera_tile(
     raw,
@@ -263,10 +272,10 @@ pub fn tile(
     linear,
     state.scratch,
   ) catch {
-    _ => return false
+    e => return -write_json(@inspect.diagnostic(e))
   }
   state.tile = Some(part)
-  true
+  1
 }
 
 ///|
@@ -286,7 +295,9 @@ pub fn tile_part(
   let width = width.min(tile.width - x)
   let height = height.min(tile.height - y)
   guard x >= 0 && y >= 0 && width > 0 && height > 0 else { return 0 }
-  guard reserve(width * height * 12) else { return 0 }
+  guard reserve(width * height * 12) else {
+    return -memory_failure().to_int64()
+  }
   let line = width * 3
   let data = tile.data
   for j in 0..<height {
@@ -478,12 +489,12 @@ pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
   let result = renderer_for(request, edits) catch {
-    e => return -failure(Show::to_string(e))
+    e => return -write_json(@inspect.diagnostic(e, white_balance=true))
   }
   guard result is Some(renderer) else { return 0 }
   let raster = renderer.render(edits)
   let bytes = raster.width * raster.height * 4
-  guard reserve(bytes + 4096) else { return 0 }
+  guard reserve(bytes + 4096) else { return -memory_failure() }
   if number(request, "histogram") != 0.0 {
     for i, n in raster.histogram() {
       store_word(bytes + i * 4, n)
@@ -550,7 +561,9 @@ fn field(json : Json, key : String) -> Json {
 #export_name("suggest")
 pub fn suggest(size : Int32) -> Int32 {
   let edits = @edit.Edits::parse(field(read_json(size), "edits"))
-  let image = photo(edits) catch { e => return -failure(Show::to_string(e)) }
+  let image = photo(edits) catch {
+    e => return -write_json(@inspect.diagnostic(e, white_balance=true))
+  }
   guard image is Some(photo) && state.scenes[0] is Some(overview) else {
     return 0
   }

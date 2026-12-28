@@ -540,11 +540,10 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
         return
       }
       self.busy = false
-      let error = failed(replies)
-      if !error.is_empty() {
+      if failed(replies) is Some(error) {
         finish_open()
         fill_strip()
-        notice(engine_message(error))
+        notice(error.message())
         self.pump()
         return
       }
@@ -643,10 +642,9 @@ fn Stage::render_detail(self : Stage) -> Unit {
           return
         }
         self.busy = false
-        let error = failed(replies)
-        if !error.is_empty() {
+        if failed(replies) is Some(error) {
           self.tiles = ""
-          notice(engine_message(error))
+          notice(error.message())
           self.pump()
           return
         }
@@ -710,14 +708,13 @@ fn Stage::render_detail(self : Stage) -> Unit {
           if session != self.session {
             return
           }
-          let error = failed(replies)
-          if error.is_empty() {
-            render()
-          } else {
+          if failed(replies) is Some(error) {
             self.busy = false
             self.tiles = ""
-            notice(engine_message(error))
+            notice(error.message())
             self.pump()
+          } else {
+            render()
           }
         },
       )
@@ -726,7 +723,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
       if session == self.session {
         self.busy = false
         self.tiles = ""
-        notice(engine_message(error))
+        notice(error.message())
         self.pump()
       }
     },
@@ -740,7 +737,7 @@ fn fetch_tiles(
   parts : Array[(Int32, Int32, Int32, Int32)],
   step : Int32,
   act : (Array[Js]) -> Unit,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
   ahd~ : Bool = false,
   overview~ : Bool = false,
   camera_step~ : Int32 = 0,
@@ -786,11 +783,10 @@ fn fetch_tiles(
     transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
   pool.ask(pool.hands[worker], "tile", fields, reply => {
-    let error = reply.str("error")
-    if error.is_empty() {
-      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
-    } else {
+    if reply.problem() is Some(error) {
       fail(error)
+    } else {
+      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
     }
   })
 }
@@ -868,7 +864,7 @@ fn Stage::open(
   self.last_reduction = 1
   self.sampled = 0
   self.idle = act
-  frame.error = ""
+  frame.error = None
   self.want_base = false
   self.want_detail = false
   self.base_area = None
@@ -953,7 +949,7 @@ fn Stage::open(
     key="file",
     value=frame.file,
   )
-  fn fail(reason : String) {
+  fn fail(reason : EngineError) {
     if session != self.session {
       return
     }
@@ -962,12 +958,12 @@ fn Stage::open(
     self.idle = None
     self.base_area = None
     self.place()
-    frame.error = reason
+    frame.error = Some(reason)
     finish_open()
     fill_strip()
     refresh()
     if on_error is Some(send) {
-      send(engine_message(reason))
+      send(reason.message())
     }
   }
 
@@ -995,8 +991,7 @@ fn Stage::open(
       if session != self.session {
         return
       }
-      let error = failed(replies)
-      if !error.is_empty() {
+      if failed(replies) is Some(error) {
         fail(error)
         return
       }
@@ -1049,7 +1044,7 @@ fn Stage::decode_blocks(
   first : Int32,
   session : Int32,
   done : () -> Unit,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
 ) -> Unit {
   if count == 0 {
     done()
@@ -1071,8 +1066,7 @@ fn Stage::decode_blocks(
       if self.session != session {
         return
       }
-      let reason = failed(replies)
-      if !reason.is_empty() {
+      if failed(replies) is Some(reason) {
         fail(reason)
         return
       }
@@ -1096,8 +1090,8 @@ fn Stage::decode_blocks(
         if self.session != session {
           return
         }
-        if !reply.str("error").is_empty() {
-          fail(reply.str("error"))
+        if reply.problem() is Some(error) {
+          fail(error)
           return
         }
         if copies == 0 {
@@ -1171,7 +1165,7 @@ fn Stage::fetch_overview(
   info : Info,
   saved : @edit.Sampling?,
   session : Int32,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
 ) -> Unit {
   // A different window or a recalled crop can change the overview step.
   // Preserve the sampling used for the saved DNG's tone and noise analysis.
@@ -1237,8 +1231,7 @@ fn Stage::fetch_overview(
         if session != self.session {
           return
         }
-        let error = failed(replies)
-        if !error.is_empty() {
+        if failed(replies) is Some(error) {
           fail(error)
           return
         }
@@ -1353,14 +1346,14 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
 fn Stage::measure_noise(self : Stage) -> Unit {
   let session = self.session
   let count = pool.hands.length()
-  fn finish(error : String) {
+  fn finish(error : EngineError?) {
     if self.session != session {
       return
     }
     self.busy = false
     self.sampled = count
-    if !error.is_empty() {
-      notice(engine_message(error))
+    if error is Some(error) {
+      notice(error.message())
     }
     self.pump()
   }
@@ -1368,8 +1361,8 @@ fn Stage::measure_noise(self : Stage) -> Unit {
     if session != self.session {
       return
     }
-    if !parts.str("error").is_empty() {
-      finish(parts.str("error"))
+    if parts.problem() is Some(problem) {
+      finish(Some(problem))
       return
     }
     gather(

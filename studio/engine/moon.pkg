@@ -1,4 +1,5 @@
 import {
+  "molang163/moondng/internal/burst" @shots,
   "molang163/moondng/write",
   "molang163/moondng/burst",
   "molang163/moondng" @dng,

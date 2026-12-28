@@ -17,7 +17,7 @@ fn output_part(part : Bytes) -> Int32 {
   if n > 0 {
     n + 1
   } else {
-    0
+    -memory_failure()
   }
 }
 
@@ -26,7 +26,7 @@ fn output_part(part : Bytes) -> Int32 {
 /// bytes that immediately follow, so each strip can leave its worker once.
 fn output_pair(primary : Bytes, gain : Bytes) -> Int64 {
   let n = primary.length()
-  guard reserve(n + gain.length()) else { return 0 }
+  guard reserve(n + gain.length()) else { return -memory_failure().to_int64() }
   for i, b in primary {
     store_byte(i, b.to_int())
   }
@@ -48,7 +48,9 @@ pub fn output_start(size : Int32) -> Int32 {
   // full-resolution strips. A bad white point must fail the whole export.
   state.export_plan = None
   state.scenes[2] = None
-  let source = photo(edits) catch { e => return -failure(Show::to_string(e)) }
+  let source = photo(edits) catch {
+    e => return -write_json(@inspect.diagnostic(e, white_balance=true))
+  }
   guard source is Some(_) else { return 0 }
   let width = number(request, "width").to_int()
   let height = number(request, "height").to_int()
@@ -105,7 +107,7 @@ pub fn output_start(size : Int32) -> Int32 {
       noise?=state.noise,
       linear=true,
     ) catch {
-      e => return -failure(Show::to_string(e))
+      e => return -write_json(@inspect.diagnostic(e, white_balance=true))
     }
     (Ultra(map, exif, linear), b"")
   } else {
@@ -154,7 +156,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
         reuse,
         linear~,
       ) catch {
-        e => return -failure(Show::to_string(e)).to_int64()
+        e => return -write_json(@inspect.diagnostic(e)).to_int64()
       }
       if linear {
         state.detail = scratch
@@ -166,7 +168,8 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
     state.renderers[1] = None
   }
   let result = renderer_for(request, edits) catch {
-    e => return -failure(Show::to_string(e)).to_int64()
+    e =>
+      return -write_json(@inspect.diagnostic(e, white_balance=true)).to_int64()
   }
   guard result is Some(renderer) else { return 0 }
   // A finished export strip is never rendered again.

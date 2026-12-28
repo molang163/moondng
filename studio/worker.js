@@ -2,8 +2,11 @@
 // Moves blocks of memory between the page and the MoonBit engine.
 let api;
 
+function failure({error, errorCode}) {
+  return Object.assign(new Error(error), {errorCode});
+}
 function put(bytes) {
-  if (!api.reserve(bytes.byteLength)) throw new Error("out of memory");
+  if (!api.reserve(bytes.byteLength)) throw failure({error: "out of memory", errorCode: "memory"});
   new Uint8Array(api.memory.buffer, api.address() >>> 0, bytes.byteLength).set(bytes);
   return bytes.byteLength;
 }
@@ -16,13 +19,22 @@ function putBuffer(buffer) {
 }
 const putText = text => put(new TextEncoder().encode(text));
 function take(length, offset = 0) {
-  const start = (api.address() >>> 0) + offset;
-  return api.memory.buffer.slice(start, start + length);
+  return copy((api.address() >>> 0) + offset, length);
+}
+function copy(start, length) {
+  try {
+    return api.memory.buffer.slice(start, start + length);
+  } catch (error) {
+    // Only classify a range error from this allocation, not unrelated
+    // programming errors such as an invalid index elsewhere in the worker.
+    if (error instanceof RangeError) error.errorCode = "memory";
+    throw error;
+  }
 }
 const takeText = length => new TextDecoder().decode(new Uint8Array(api.memory.buffer, api.address() >>> 0, length));
 const need = value => { if (!value) throw new Error("the engine gave no result"); return value };
 const checked = value => {
-  if (value < 0) throw new Error(JSON.parse(takeText(-value)).error);
+  if (value < 0) throw failure(JSON.parse(takeText(-Number(value))));
   return need(value);
 };
 
@@ -68,8 +80,8 @@ async function load(file) {
 }
 
 function picture(size) {
-  const note = takeText(size), {at, length, error} = JSON.parse(note);
-  return {note, error, buffer: length ? take(length, at) : null};
+  const note = takeText(size), {at, length, error, errorCode} = JSON.parse(note);
+  return {note, error, errorCode, buffer: length ? take(length, at) : null};
 }
 
 // The first worker receives the file only with peek. Share the result of
@@ -100,9 +112,9 @@ const actions = {
     const start = performance.now();
     await (file ? load(file) : previewLoad);
     const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra, !file && pixels)));
-    const {error, camera_cached} = JSON.parse(info);
+    const {error, errorCode, camera_cached} = JSON.parse(info);
     cameraCached = camera_cached;
-    return {info, error, blocks: api.block_count(), time: performance.now() - start};
+    return {info, error, errorCode, blocks: api.block_count(), time: performance.now() - start};
   },
   async convert({id, file, edits, lossy, remove_edits, sampling}) {
     await load(file);
@@ -146,17 +158,17 @@ const actions = {
     const start = performance.now();
     const up = n => Math.ceil(n / step);
     function cut(linear) {
-      need(api.tile(x, y, width, height, step, ahd, linear, cameraStep));
+      checked(api.tile(x, y, width, height, step, ahd, linear, cameraStep));
       const list = parts.map(p => {
         if (api.tile_address && p.x === x && p.y === y) {
           const width = up(p.width), height = up(p.height);
           const at = api.tile_address(width, height) >>> 0;
           if (at) {
-            const buffer = api.memory.buffer.slice(at, at + width * height * 12);
+            const buffer = copy(at, width * height * 12);
             return {x, y, step, width, height, buffer};
           }
         }
-        const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
+        const size = checked(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
         const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
         return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
       });
@@ -223,7 +235,7 @@ const actions = {
     return outputParts(api.output_finish(putBuffer(buffer), scanSize));
   },
   samples({first, count}) {
-    return {buffer: take(need(api.sample_range(first, count)))};
+    return {buffer: take(checked(api.sample_range(first, count)))};
   },
   details() {
     return {info: takeText(need(api.details()))};
@@ -247,7 +259,7 @@ const actions = {
   inspectRender({request}) {
     const start = performance.now();
     const info = JSON.parse(takeText(need(api.inspect_render(putText(request)))));
-    if (info.error) throw new Error(info.error);
+    if (info.error) throw failure(info);
     const buffer = take(need(api.inspect_pixels()));
     const alpha = info.hasAlpha ? take(need(api.inspect_alpha())) : null;
     return {...info, buffer, alpha, time: performance.now() - start};
@@ -278,7 +290,7 @@ onmessage = ({data}) => {
       for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear, part.camera?.buffer);
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
-      postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});
+      postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e), errorCode: e instanceof WebAssembly.RuntimeError ? "trap" : e?.errorCode});
     }
   });
 };

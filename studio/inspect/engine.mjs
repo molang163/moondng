@@ -31,7 +31,7 @@ export function createEngine(api) {
 
   function json(data) {
     const value = JSON.parse(new TextDecoder().decode(output(data)));
-    if (value.error) throw new Error(value.error);
+    if (value.error) throw Object.assign(new Error(value.error), {errorCode: value.errorCode});
     return value;
   }
 

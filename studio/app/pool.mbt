@@ -185,13 +185,13 @@ fn gather(
 }
 
 ///|
-fn failed(replies : Array[Js]) -> String {
+fn failed(replies : Array[Js]) -> EngineError? {
   for reply in replies {
-    if !reply.str("error").is_empty() {
-      return reply.str("error")
+    if reply.problem() is Some(problem) {
+      return Some(problem)
     }
   }
-  ""
+  None
 }
 
 ///|
