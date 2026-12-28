@@ -333,14 +333,7 @@ fn decode_jxl(
     Some(work) if work.pixels is Some(buf) && buf.length() == n => buf
     _ => make_samples(n)
   }
-  decode_jxl_into(
-    block,
-    width,
-    height,
-    planes,
-    Integer(out, 1 << bits),
-    scratch?,
-  )
+  decode_jxl_into(block, width, height, planes, Integer(out, bits), scratch?)
   out
 }
 
@@ -444,16 +437,17 @@ fn decode_jxl_into(
   }
   let pixels = width * height
   let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
-  let widen = output is Integer(_, 65536) && max_code < 65535
+  // Only a 16-bit TIFF requests expansion of a narrower codestream.
+  // In the other direction keep every code, even above nominal white.
+  let widen = output is Integer(_, 16) && max_code < 65535
   let grids = stream.dense_grids()
   if grids is Some(ch) &&
     transforms is None &&
-    output is Integer(out, limit) &&
+    output is Integer(out, _) &&
     m.bit_depth is IntegerSample(bits_per_sample=depth) &&
     depth <= 16 &&
     ch.iter().all(g => g is I32(_)) {
     // Normalising a <=16-bit code to binary32 and rounding back is exact.
-    // Preserve clipping to the codestream range and the separate TIFF check.
     for c in 0..<planes {
       guard ch[c] is I32(grid) else { abort("expected integer channel") }
       let src = grid.buf()
@@ -467,9 +461,6 @@ fn decode_jxl_into(
       }
       for i in 0..<pixels {
         let code = src[i].clamp(min=0, max=max_code)
-        guard code < limit else {
-          raise Invalid("JPEG XL sample exceeds BitsPerSample range")
-        }
         out[i * planes + c] = code.to_uint16()
       }
     }
@@ -515,7 +506,7 @@ fn decode_jxl_into(
       if !widen &&
         transform.encoding.tf == Linear &&
         planes == 3 &&
-        output is Integer(out, limit) {
+        output is Integer(out, _) {
         let bias = transform.bias
         let matrix = transform.matrix
         let x = buf[0]
@@ -558,11 +549,8 @@ fn decode_jxl_into(
           out[j + 2] = blue_code.to_uint16()
         }
         // The block stays private until validation. A negative sentinel
-        // flags a non-finite sample. The code limit is a power of two.
+        // flags a non-finite sample.
         guard seen >= 0 else { raise Invalid("non-finite JPEG XL sample") }
-        guard seen < limit else {
-          raise Invalid("JPEG XL sample exceeds BitsPerSample range")
-        }
         pos += count
         continue
       }
@@ -583,7 +571,7 @@ fn decode_jxl_into(
             }
             out[base + i * planes] = v
           }
-        Integer(out, limit) => {
+        Integer(out, _) => {
           let scale = max_code.to_double()
           for i in 0..<count {
             let code = if widen {
@@ -592,9 +580,6 @@ fn decode_jxl_into(
               jxl_code(src[i], scale)
             }
             guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
-            guard code < limit else {
-              raise Invalid("JPEG XL sample exceeds BitsPerSample range")
-            }
             out[base + i * planes] = code.to_uint16()
           }
         }

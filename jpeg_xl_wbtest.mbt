@@ -179,10 +179,7 @@ test "JPEG XL precision and optional tag validation" {
   assert_true(container_error(jxl_fixture(jxl_mono, bits=8)) is Invalid(_))
   let above = jxl_fixture(jxl_mono, bits=12)
   assert_eq(inspect_dng(above).jxl_bits, Some(16))
-  guard (Ok(decode(above)) catch { e => Err(e) }) is Err(Invalid(msg)) else {
-    fail("accepted a code larger than the DNG depth allows")
-  }
-  assert_true(msg.contains("BitsPerSample"))
+  assert_eq(decode(above).to_le_bytes(), empty.to_le_bytes())
 }
 
 ///|
@@ -198,6 +195,7 @@ test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
   assert_eq(wide.samples[0].to_int(), 0)
   assert_eq(wide.samples[1].to_int(), 2193)
   assert_eq(native.samples[1].to_int(), 137)
+  assert_true(container_error(jxl_fixture(block, bits=10)) is Invalid(_))
   let tail = [1774, 2320, 2866, 3411, 3957, 4095]
   let expanded = [28390, 37128, 45866, 54588, 63326, 65535]
   for i in 0..<6 {
@@ -215,6 +213,125 @@ fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
     277: (3, [3]),
     50714: (3, [0, 0, 0, 0, 0, 0]),
   })
+}
+
+///|
+// A synthetic 6x5 RGB Modular stream encoded losslessly at 12 bits.
+// The stored samples index a 4096-entry curve. Expanding 256 to 4097
+// before lookup would incorrectly select the last entry.
+test "JPEG XL uses the original 12-bit code for a full 12-bit linearization table" {
+  let block = @hex.decode(
+    "ff0a20201850b4080800010070004b188b15c229e26ec525ea022100c432cb3ed3a1fd6d070068050000",
+  )
+  let curve = Array::makei(4096, i => (i * i * 16 + 2047) / 4095)
+  curve[4095] = 65535
+  let indexed = decode(
+    jxl_fixture(block, extra={
+      258: (3, [12, 12, 12]),
+      262: (3, [34892]),
+      273: (4, [700 + 2 * 4096]),
+      277: (3, [3]),
+      50714: (3, [0, 0, 0, 0, 0, 0]),
+      50717: (4, [65535, 65535, 65535]),
+      50712: (3, curve),
+    }),
+  )
+  let wide = decode(jxl_rgb_fixture(block, bits=16))
+  assert_eq(indexed.meta.jxl_bits, Some(12))
+  assert_eq(indexed.meta.linearization_entries, 4096)
+  assert_eq(wide.meta.linearization_entries, 0)
+  let expected = @buffer.Buffer()
+  for i in 0..<30 {
+    let (codes, expanded) = if i == 14 {
+      ([1, 137, 4095], [16, 2193, 65535])
+    } else {
+      ([11, 256, 2228], [176, 4097, 35656])
+    }
+    for c in 0..<3 {
+      assert_eq(indexed.samples[3 * i + c].to_int(), codes[c])
+      assert_eq(wide.samples[3 * i + c].to_int(), expanded[c])
+      expected.write_uint16_le(curve[codes[c]].to_uint16())
+    }
+  }
+  assert_eq(indexed.to_le_bytes(linearized=true), expected.to_bytes())
+}
+
+///|
+// libjxl 0.13, 6x5 RGB, 16-bit Modular. Only the red sample at (2, 2)
+// exceeds the TIFF depth. Adobe stage 1 keeps it. Stage 2 uses the last
+// lookup entry for 1024 or clips at white when there is no table.
+test "JPEG XL keeps highlight headroom until linearization" {
+  let block = @hex.decode(
+    "ff0a2020fc00142d020800010078004b12a5428524d642e6ad0e001c0000a00bc400f0ccbc561e0080f6900000",
+  )
+  let file = jxl_fixture(block, extra={
+    258: (3, [10, 10, 10]),
+    262: (3, [34892]),
+    277: (3, [3]),
+    50714: (3, [0, 0, 0, 0, 0, 0]),
+    50717: (4, [65535, 65535, 65535]),
+    50712: (3, Array::makei(1024, i => i * 65535 / 1023)),
+    273: (4, [700 + 2 * 1024]),
+  })
+  let raw = decode(file)
+  assert_eq(raw.samples[39].to_int(), 1023)
+  assert_eq(raw.samples[42].to_int(), 1024)
+  assert_eq(raw.to_le_bytes()[84:86], b"\x00\x04"[:])
+  assert_eq(raw.to_le_bytes(linearized=true)[84:86], b"\xff\xff"[:])
+  let partial = decode_header(file)
+  partial.put_block(0, partial.decode_block(0, block))
+  assert_eq(partial.to_le_bytes(), raw.to_le_bytes())
+  let plain = @hex.decode(
+    "ff0a2020fc00142d020800010074004b12a5428524d6463cd87e42d2aa0bc40070bcf9af2fff010068070900",
+  )
+  let rgb = decode(jxl_rgb_fixture(plain, bits=14))
+  assert_eq(rgb.samples[42].to_int(), 16385)
+  let source = LinearSource::new(rgb, [1.0, 1.0, 1.0], false)
+  assert_eq(source.sample(42, 1, 1, 0), 1.0)
+}
+
+///|
+// libjxl 0.13, 16-bit Modular RGB. Both highlights exceed even a 14-bit
+// white level by more than 1/32. SDK stage 1 keeps every code unchanged.
+test "JPEG XL preserves the full 16-bit range above nominal white" {
+  let block = @hex.decode(
+    "ff0a2020fc00142d020800010090004b12a54285241627aadbde130aa1982bdd056200b89cbe5f92f1ac0904d8d5db63350700",
+  )
+  for bits in [10, 12, 14] {
+    let rgb = decode(jxl_rgb_fixture(block, bits~))
+    let light = LinearSource::new(rgb, [1.0, 1.0, 1.0], false)
+    for i in 0..<90 {
+      let code = match i / 3 {
+        0 => [1, 0, 123][i]
+        13 => 17600
+        14 => 65535
+        _ => 12
+      }
+      assert_eq(rgb.samples[i].to_int(), code)
+      if code > 16383 {
+        assert_eq(light.sample(i / 3 * 3, i / 3 % 6, i / 18, i % 3), 1.0)
+      }
+    }
+  }
+}
+
+///|
+// cjxl -d 0.5 -e 4, RGB(16800, 8100, 5228), BT.2100 primaries. Exercise
+// both the direct linear XYB path and the separate transfer-function path.
+test "JPEG XL checks XYB highlights per channel" {
+  let linear = @hex.decode(
+    "ff0a2020fc24e4d12200130800680097e9285dc2d86c2f0c1212ce60e3426237477d64ed01a4a82401",
+  )
+  let srgb = @hex.decode(
+    "ff0a2020fc24e4712300130800680097e9285dc2d86c2f0c12128e60e342e19b331c513b8014952400",
+  )
+  for
+    (block, rgb) in [(linear, [16848, 8101, 5225]), (srgb, [16773, 8091, 5101])] {
+    let raw = decode(jxl_rgb_fixture(block, bits=14))
+    for i in 0..<90 {
+      assert_true((raw.samples[i].to_int() - rgb[i % 3]).abs() <= 1)
+    }
+  }
 }
 
 ///|
@@ -991,7 +1108,7 @@ test "JPEG XL plane count applies to the IFD, including separately stored planes
 }
 
 ///|
-test "linear XYB checks the last channel of the last pixel against TIFF depth" {
+test "linear XYB keeps a 16-bit highlight in the last channel of a 12-bit TIFF" {
   // cjxl 0.13.0, linear RGB16, distance 0.1. Only the last blue sample
   // exceeds 12 bits. djxl decodes it to 58919.
   let block = @hex.decode(
@@ -1002,10 +1119,10 @@ test "linear XYB checks the last channel of the last pixel against TIFF depth" {
     assert_true(values[i] < 4096)
   }
   assert_true((values[89].to_int() - 58919).abs() <= 1)
-  let narrow = Ok(decode_jxl(block, 6, 5, 12, 3)) catch { e => Err(e) }
-  assert_true(
-    narrow is Err(Invalid("JPEG XL sample exceeds BitsPerSample range")),
-  )
+  let narrow = decode(jxl_rgb_fixture(block, bits=12))
+  for i in 0..<90 {
+    assert_eq(narrow.samples[i], values[i])
+  }
 }
 
 ///|

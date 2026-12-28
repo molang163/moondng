@@ -83,26 +83,47 @@ fn RawRows::block(
 }
 
 ///|
-/// Detect over-precision JPEG codes before choosing an output bit depth.
-/// Only three-channel LinearRaw permits such codes. This can decode every
-/// tile, including padding. A single strip is reused by subsequent reads.
-pub fn RawRows::has_sof3_overrange(self : RawRows) -> Bool raise DngError {
+/// Check whether lossless output needs more bits than the TIFF declares.
+/// This can decode every tile, including padding. Subsequent reads reuse a
+/// single decoded strip. Requires the full source.
+pub fn RawRows::has_overrange(self : RawRows) -> Bool raise DngError {
   guard !self.external else {
     raise InvalidOption("overrange check requires the full source")
   }
   let m = self.meta
-  if m.first_sof3 is None || m.bayer != NoCFA || m.samples_per_pixel != 3 {
+  guard m.sample_format == 1 && m.bits < 16 else { return false }
+  let wider = self.image.layout.wider_sof3 ||
+    (m.jxl_bits is Some(depth) && depth > m.bits)
+  // Same-depth LinearRaw SOF3 can retain highlights beyond the frame's
+  // own precision. Its decoder already counted those codes.
+  if !wider &&
+    (m.first_sof3 is None || m.bayer != NoCFA || m.samples_per_pixel != 3) {
     return false
+  }
+  let limit = 1 << m.bits
+  fn exceeds(data : SampleData, count : Int32) -> Bool {
+    if count > 0 {
+      return true
+    }
+    if wider && data is U16(codes) {
+      for i in 0..<codes.length() {
+        if codes[i].to_int() >= limit {
+          return true
+        }
+      }
+    }
+    false
   }
   let blocks = self.image.layout.offsets.length()
   if blocks == 1 {
     if self.image.data.length() == 0 {
       self.band = self.image.decode_all(self.source).data
     }
-    return self.image.sof3_overrange > 0
+    return exceeds(self.image.data, self.image.sof3_overrange)
   }
   for i in 0..<blocks {
-    if self.block(i, self.source, 0).sof3_overrange > 0 {
+    let block = self.block(i, self.source, 0)
+    if exceeds(block.data, block.sof3_overrange) {
       return true
     }
   }
@@ -164,7 +185,7 @@ fn RawRows::load_band(
 
 ///|
 fn RawRows::release_band(self : RawRows) -> Unit {
-  // A full decode for interleaved fields or the SOF3 precision check
+  // A full decode for interleaved fields or the precision check
   // also left the completed raster on the private image header.
   if self.image.data.length() > 0 {
     self.image.data = SampleData::make(self.meta, 0)

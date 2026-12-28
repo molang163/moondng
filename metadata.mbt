@@ -393,6 +393,7 @@ fn Ifd::layout(
     self.scalar(262) == 32803 &&
     jpeg_has_sof1(self.file.data, offsets[0], counts[0])
   let layout = Storage::{
+    wider_sof3: false,
     jpeg_tables: if compression is (7 | 34892) {
       self.jpeg_tables(
         compression == 7 && !baseline_preview && !cfa_dct,
@@ -427,6 +428,7 @@ fn Ifd::layout(
   }
   let mut index = 0
   let mut first = None
+  let mut wider_sof3 = false
   // The writer stores narrow codes right-aligned in a full byte or word.
   // Each arriving JPEG XL block must match this declared output layout.
   let mut jxl_bits = if file_size is Some(_) && compression == 52546 {
@@ -535,6 +537,7 @@ fn Ifd::layout(
         chroma?=layout.chroma,
         issues?,
       )
+      wider_sof3 = wider_sof3 || header.precision > bits
       if i == 0 {
         first = Some(header)
       }
@@ -543,7 +546,7 @@ fn Ifd::layout(
   if padded.val && issues is Some(notes) {
     layout.note_padding(notes)
   }
-  (layout, first, jxl_bits)
+  ({ ..layout, wider_sof3, }, first, jxl_bits)
 }
 
 ///|
