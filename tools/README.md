@@ -61,13 +61,13 @@ py=~/.cache/moondng-env/bin/python
 "$py" tools/regress.py 全量
 ```
 
-- **快速** checks 11 files. Nine must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM, with one required change to `info`
-  for #3229 (also #2061 and #2599 in the full run). These three files
-  use Tq = 1 in lossless JPEG frames. The script inserts the SOF3
-  warning once if the baseline predates it. It compares stored values
+- **快速** checks 11 files. It compares `info`, `raw` and default RGB8 PPM
+  byte for byte on all photos the baseline reads (nine with 0.4.0, ten
+  with 0.5.1). File #3229 and two more in the full run (#2061 and #2599)
+  use Tq = 1 in lossless JPEG frames. The script adds the required SOF3
+  warning to older `info` output before comparison. It compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
-  #2649, #7280, the newly supported #7317 and the invalid file #3839.
+  #2649, #7280, #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
   [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
@@ -84,10 +84,12 @@ py=~/.cache/moondng-env/bin/python
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  Blackmagic #4439, #4440 and #7317 must fail on 0.4.0 and decode on
-  all four current targets. The JPEG12 and linearization checks below
-  cover their raw codes. The Adobe SDK rejects these files, so there is
-  no Adobe render for them. Both versions must reject #3839 and #3978.
+  Blackmagic #4439, #4440 and #7317 must decode on all four current targets.
+  With 0.4.0 the script checks that all three commands reject them with an
+  SOF3 error. With 0.5.0 and later it compares all three outputs byte for
+  byte. The JPEG12 and linearization checks below run in both cases.
+  The Adobe SDK rejects these files, so there is no Adobe render for them.
+  Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
   each of 200 deterministic mutations (seed 42).

@@ -41,10 +41,12 @@ def run(*command, stdout=subprocess.PIPE, timeout=300):
     return result.stdout
 
 
-def reject(cli, source, folder, reason):
+def reject(cli, source, folder, reason, *, allow_read=False):
     for op, suffix in [("info", ""), ("raw", ".raw"), ("develop", ".ppm")]:
         output = [folder / ("reject" + suffix)] if suffix else []
         r = subprocess.run([cli, op, source, *output], capture_output=True, timeout=30)
+        if allow_read and op == "info" and r.returncode == 0:
+            return r.stdout
         if r.returncode != 1 or reason.encode() not in r.stderr or r.stdout:
             raise ValueError(f"{cli} {op}: expected clean rejection ({reason}), "
                              f"exit {r.returncode}, {r.stderr[-200:]!r}")
@@ -173,17 +175,18 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
             for cli in (baseline, CLI):
                 reject(cli, source, folder, REJECT[source.stem])
             run("node", "tools/verify_backends.mjs", "--reject", source)
-            return 0, None
+            return 0, None, False
 
-        # The 0.4.0 CLI and dng_validate cannot read paired-row SOF1.
-        # Require a successful current decode and independent JPEG12 checks.
-        added = source.stem in BLACKMAGIC_DCT
-        if added:
-            reject(baseline, source, folder, "SOF3")
+        # Only 0.4.0 rejects paired-row SOF1. Compare all bytes on newer baselines.
+        blackmagic = source.stem in BLACKMAGIC_DCT
+        if blackmagic:
+            old = reject(baseline, source, folder, "SOF3", allow_read=True)
+        else:
+            old = run(baseline, "info", source)
         new = run(CLI, "info", source)
         info = json.loads(new)
-        if not added:
-            check_info(source.stem, run(baseline, "info", source), new)
+        if old is not None:
+            check_info(source.stem, old, new)
         pixels = info["width"] * info["height"]
         if pixels >= 40_000_000:
             limits.enter_context(large_images)
@@ -191,7 +194,7 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
         for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
             before, now = folder / ("before" + suffix), folder / ("now" + suffix)
             run(CLI, op, source, now)
-            if not added:
+            if old is not None:
                 run(baseline, op, source, before)
                 if not filecmp.cmp(before, now, shallow=False):
                     raise ValueError(f"{op} bytes differ from previous release")
@@ -214,7 +217,9 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
             # can exceed five minutes when eight files share the machine.
             run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source,
                 timeout=600)
-        return count, adobe(source, sdk, baseline, folder) if sdk and not added else None
+        # dng_validate still cannot render these three files.
+        median = adobe(source, sdk, baseline, folder) if sdk and not blackmagic else None
+        return count, median, old is None
 
 
 def damage(folder):
@@ -312,7 +317,7 @@ def main():
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     run("moon", "build", "--release", "--target", "all", "-j", str(args.jobs), "cmd/moondng", "studio/inspect")
     failures = []
-    samples = rejected = 0
+    samples = rejected = added = 0
     medians = []
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -323,9 +328,10 @@ def main():
                      for i, src in sources.items()}
             for task in as_completed(tasks):
                 try:
-                    count, median = task.result()
+                    count, median, newly_readable = task.result()
                     samples += count
                     rejected += count == 0
+                    added += newly_readable
                     if median is not None:
                         medians.append((median, tasks[task]))
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -346,9 +352,10 @@ def main():
         raise ValueError("\n".join(sorted(failures)))
     summary = f"PASS {args.mode}: {len(sources)} checked, {rejected} rejected as expected"
     if samples:
-        added = len(BLACKMAGIC_DCT.intersection(sources))
         summary += (f", {samples:,} samples, {len(sources) - rejected - added} info/RAW/RGB8 "
-                    f"match baseline, {added} new Blackmagic JPEG12 checks")
+                    "match baseline")
+        if added:
+            summary += f", {added} new Blackmagic JPEG12 checks"
     if medians:
         worst, sample = max(medians)
         summary += (f", {len(medians)} Adobe checks "
