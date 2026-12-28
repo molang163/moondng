@@ -1,0 +1,21 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/jxl_encode/quant"
+
+// Values
+pub fn quantize(FixedArray[UInt16], Int32, Int32, Int32, Double) -> Quantized
+
+// Errors
+
+// Types and methods
+pub struct Quantized {
+  global_scale : Int32
+  quant_dc : Int32
+  x_qm_scale : Int32
+  b_qm_scale : Int32
+  quant : FixedArray[Int32]
+  coeffs : FixedArray[Int32]
+}
+
+// Type aliases
+
+// Traits

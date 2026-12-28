@@ -4,6 +4,8 @@ package "molang163/moondng/internal/jxl_encode"
 // Values
 pub fn encode(FixedArray[UInt16], Int32, Int32, Int32, Int32, bayer? : Bool, floating? : Bool) -> Bytes
 
+pub fn encode_lossy(FixedArray[UInt16], Int32, Int32, Int32, Double) -> Bytes
+
 // Errors
 
 // Types and methods

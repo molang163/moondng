@@ -52,6 +52,45 @@ class ConvertTest(unittest.TestCase):
                     self.assertEqual(data.count(private), 1)
                     self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
 
+    def test_lossy_is_explicit_and_requires_a_new_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            d = Path(work)
+            source = d / "my original.dng"
+            original = fixture()
+            source.write_bytes(original)
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = d / (name + " lossy.dng")
+                    for opts in [["--distance"], ["--distance", "0"], ["--distance", "-1"],
+                                 ["--distance", "NaN"], ["--distance", "3.01"],
+                                 ["--distance", "bad"], ["--lossy", "0.2"],
+                                 ["--distance", "0.2", "--compression", "jxl"],
+                                 ["--compression", "jpeg", "--lossy"], ["--lossy", "--lossy"],
+                                 ["--distance", "0.2", "--distance", "1"]]:
+                        result = subprocess.run([*cmd, "convert", source, out, *opts],
+                                                capture_output=True)
+                        self.assertNotEqual(result.returncode, 0, opts)
+                        self.assertFalse(out.exists())
+                    for path in [source, out]:
+                        result = subprocess.run([*cmd, "convert", source, path, "--lossy",
+                                                 "--edits", EDITS], capture_output=True)
+                        if path == source:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertEqual(source.read_bytes(), original)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn(b"lossy JPEG XL distance 0.2", result.stdout)
+                    self.assertEqual(out.read_bytes(), (d / "native lossy.dng").read_bytes())
+                    self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+                    for n, opts in enumerate([["--distance", "0.3"],
+                                              ["--lossy", "--distance", "0.3"],
+                                              ["--distance", "0.3", "--lossy"]]):
+                        other = d / f"{name}-{n}.dng"
+                        result = subprocess.run([*cmd, "convert", source, other, *opts],
+                                                capture_output=True, check=True)
+                        self.assertIn(b"lossy JPEG XL distance 0.3", result.stdout)
+                        self.assertEqual(other.read_bytes(), (d / "native-0.dng").read_bytes())
+
     def test_convert(self):
         with tempfile.TemporaryDirectory() as work:
             d = Path(work)

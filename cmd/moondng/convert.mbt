@@ -9,23 +9,49 @@ async fn convert(
 ) -> Unit {
   let mut mode = None
   let mut recipe = None
-  for i = 0; i < opts.length(); i = i + 2 {
+  let mut lossy = false
+  let mut distance = None
+  for i = 0; i < opts.length(); {
+    if opts[i] == "--lossy" && !lossy {
+      lossy = true
+      continue i + 1
+    }
     guard i + 1 < opts.length() else {
       raise Usage("missing convert option value")
     }
     match opts[i] {
       "--compression" if mode is None => mode = Some(opts[i + 1])
+      "--distance" if distance is None => {
+        let d = @string.parse_double(opts[i + 1]) catch {
+          _ => raise Usage("--distance needs a value in [0.1, 3]")
+        }
+        guard d >= 0.1 && d <= 3.0 else {
+          raise Usage("--distance needs a value in [0.1, 3]")
+        }
+        distance = Some(d)
+      }
       "--edits" if recipe is None => recipe = Some(opts[i + 1])
       _ => raise Usage("unknown or repeated convert option: \{opts[i]}")
     }
+    continue i + 2
   }
-  let compression : @write.Compression = match mode {
-    None | Some("auto") => Auto
-    Some("none") => Uncompressed
-    Some("jpeg") => LosslessJPEG
-    Some("jxl") => LosslessJPEGXL
-    Some("deflate") => Deflate
-    _ => raise Usage("convert expects --compression auto|jpeg|jxl|deflate|none")
+  if mode is Some(_) && (lossy || distance is Some(_)) {
+    raise Usage("cannot combine --compression with --lossy or --distance")
+  }
+  let compression : @write.Compression = if distance is Some(d) {
+    LossyJPEGXL(d)
+  } else if lossy {
+    AutoLossyJPEGXL
+  } else {
+    match mode {
+      None | Some("auto") => Auto
+      Some("none") => Uncompressed
+      Some("jpeg") => LosslessJPEG
+      Some("jxl") => LosslessJPEGXL
+      Some("deflate") => Deflate
+      _ =>
+        raise Usage("convert expects --compression auto|jpeg|jxl|deflate|none")
+    }
   }
   let edits = match recipe {
     None => None
@@ -40,6 +66,7 @@ async fn convert(
     raise Usage("convert input exceeds the 512 MiB CLI limit")
   })
   let (enc, reader) = @write.transcode(source, compression~, edits?)
+  let lossy_jxl = enc.lossy_distance()
   let file = @fs.open(output, mode=ReadWrite, create_mode=CreateNew)
   errdefer @fs.remove(output, allow_missing=true)
   defer file.close()
@@ -65,7 +92,13 @@ async fn convert(
     }
     continue pos + n
   }
-  let check = @write.Verifier::new(source, header, size.to_int(), edits?)
+  let check = @write.Verifier::new(
+    source,
+    header,
+    size.to_int(),
+    edits?,
+    lossy_jxl?,
+  )
   while check.next_range() is Some((offset, count)) {
     check.push(
       if count == 0 {
@@ -76,5 +109,8 @@ async fn convert(
     )
   }
   check.finish()
+  if lossy_jxl is Some(distance) {
+    println("lossy JPEG XL distance \{distance}, verified decoding and digest")
+  }
   println("verified \{source.length()} -> \{size} bytes")
 }

@@ -13,6 +13,7 @@ pub struct Encoder {
   priv l : Layout
   priv digest : @dng.RawDigest
   priv original : (@dng.RawRows, Array[BytesView])?
+  priv lossy : Lossy?
   priv sizes : Array[Int32]
   priv mut y : Int32
   priv mut tiles : Array[Tile]
@@ -26,11 +27,15 @@ fn start(
   meta : @dng.Metadata?,
   edits? : @edit.Edits,
   original? : (@dng.RawRows, Array[BytesView]),
+  lossy? : Lossy,
 ) -> Encoder raise @dng.DngError {
   if edits is Some(settings) {
     file.set_edits(settings)
   }
-  file.storage(l, meta)
+  file.storage(l, meta, interleave=lossy is Some({ bayer: true, .. }))
+  if lossy is Some(plan) {
+    plan.configure(file)
+  }
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
     header_size,
@@ -38,6 +43,7 @@ fn start(
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
     original,
+    lossy,
     sizes: [],
     y: 0,
     tiles: [],
@@ -110,9 +116,11 @@ pub fn Encoder::replace(
 }
 
 ///|
-/// Open a lossless transcode. Read rows_needed() rows from the returned
+/// Open a transcode. Read rows_needed() rows from the returned
 /// reader and pass each band to push until rows_needed() returns zero.
 /// Auto can reuse existing lossy JPEG blocks and requires unchanged rows.
+/// AutoLossyJPEGXL and LossyJPEGXL(distance) are opt-in and change
+/// stored samples. Use encoder.lossy_distance() for verification.
 /// Use replace to supply different samples.
 pub fn transcode(
   source : Bytes,
@@ -121,6 +129,15 @@ pub fn transcode(
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   let reader = @dng.read_rows(source)
   let m = reader.meta
+  match compression {
+    AutoLossyJPEGXL => {
+      let distance = if m.samples_per_pixel == 3 { 0.5 } else { 0.2 }
+      return (start_lossy(source, reader, distance, edits), reader)
+    }
+    LossyJPEGXL(distance) =>
+      return (start_lossy(source, reader, distance, edits), reader)
+    _ => ()
+  }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
     Floating(
@@ -212,6 +229,14 @@ pub fn Encoder::push(
   }
   self.closed = true
   let chunks = []
+  if self.lossy is Some(plan) {
+    guard data is U16(samples) else {
+      raise @dng.InvalidOption("lossy JPEG XL needs integer samples")
+    }
+    plan.push(self, samples, rows, chunks)
+    self.closed = false
+    return chunks
+  }
   if self.original is Some((original, parts)) {
     let expected = original.read(rows, block_digest=self.digest)
     guard difference(data, expected) is None else {
@@ -379,9 +404,54 @@ pub fn convert(
   edits? : @edit.Edits,
 ) -> Bytes raise @dng.DngError {
   let (enc, reader) = transcode(source, compression~, edits?)
-  let chunks = []
-  while enc.rows_needed() > 0 {
-    chunks.append(enc.push(reader.read(enc.rows_needed())))
+  enc.collect(reader)
+}
+
+///|
+/// Convert an in-memory DNG and check the copy before returning it.
+/// The default compares every sample. Explicit lossy mode uses the
+/// sensor-specific JPEG XL distance and checks decoding and the digest.
+/// Progress counts encoded and verified rows. Percentages increase
+/// from 0 to 100, with 100 reserved for a successful digest check.
+pub fn convert_verified(
+  source : Bytes,
+  edits? : @edit.Edits,
+  lossy~ : Bool = false,
+  progress? : (Int32) -> Unit,
+) -> Bytes raise @dng.DngError {
+  let mut last = -1
+  fn report(percent : Int32) {
+    if progress is Some(send) && percent > last {
+      last = percent
+      send(percent)
+    }
   }
-  enc.assemble(chunks)
+  report(0)
+  let compression : Compression = if lossy { AutoLossyJPEGXL } else { Auto }
+  let (enc, reader) = transcode(source, compression~, edits?)
+  let distance = enc.lossy_distance()
+  let height = reader.meta.height.to_int64()
+  let result = enc.collect(reader, rows=y => {
+    report((y.to_int64() * 50L / height).to_int())
+  })
+  let check = open_verifier(source, result, edits, lossy_jxl?=distance)
+  check.read_all(rows=y => report(50 + (y.to_int64() * 49L / height).to_int()))
+  report(100)
+  result
+}
+
+///|
+fn Encoder::collect(
+  self : Encoder,
+  reader : @dng.RawRows,
+  rows? : (Int32) -> Unit,
+) -> Bytes raise @dng.DngError {
+  let chunks = []
+  while self.rows_needed() > 0 {
+    chunks.append(self.push(reader.read(self.rows_needed())))
+    if rows is Some(done) {
+      done(self.y)
+    }
+  }
+  self.assemble(chunks)
 }

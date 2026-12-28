@@ -80,13 +80,19 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-libjxl and jxl-rs (BSD-3-Clause)
---------------------------------
+libjxl, jxl-rs and libjxl-tiny (BSD-3-Clause)
+---------------------------------------------
 https://github.com/libjxl/libjxl/blob/main/LICENSE
 https://github.com/libjxl/jxl-rs/blob/main/LICENSE
+https://github.com/libjxl/libjxl-tiny/blob/8eae18172059d54f5c734ca814f23b96eebff859/LICENSE
 
 Parts of the entropy decoder, color routines, JPEG reconstruction and
 bit reader derive from these projects through jxl-oxide.
+
+The MoonBit VarDCT encoder adapts parts of libjxl-tiny's encoder/enc_xyb.cc,
+enc_frame.cc, enc_group.cc, enc_adaptive_quantization.cc, ac_context.h
+and quant_weights.{h,cc}. It uses one group, fixed DCT8 blocks, lookup
+tables for the color transform and a block-local quantization estimate.
 
 Copyright (c) the JPEG XL Project Authors.
 All rights reserved.

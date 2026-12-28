@@ -218,6 +218,24 @@ fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
 }
 
 ///|
+// libjxl 0.13, 6x5 ramp of RGB samples 45*i, distance 1. The last two
+// pixels are from Adobe SDK 1.7.1 stage 1 and djxl's 16-bit PNG.
+test "JPEG XL widens 12-bit sRGB VarDCT to the TIFF sample depth" {
+  let block = @hex.decode(
+    "ff0a202098090013080100c4006713285d9228328e4dd2091c92c432b07169d80000009839230eb05692484eb4f3be900cc030d8f9eb6ef36a106400d005",
+  )
+  let native = decode(jxl_rgb_fixture(block, bits=12))
+  let wide = decode(jxl_rgb_fixture(block, bits=16))
+  assert_eq(wide.meta.jxl_bits, Some(12))
+  let codes = [3768, 3824, 3854, 3883, 3939, 3969]
+  let expanded = [60309, 61201, 61682, 62146, 63042, 63526]
+  for i in 0..<6 {
+    assert_eq(native.samples[84 + i].to_int(), codes[i])
+    assert_eq(wide.samples[84 + i].to_int(), expanded[i])
+  }
+}
+
+///|
 test "JPEG XL auxiliary channels do not add TIFF planes or unpremultiply colors" {
   // libjxl 0.13 lossless, 6x5. The depth plane cycles through 1,2,3.
   // In the second image alpha is 127 and the RGB codes are premultiplied.
@@ -1030,6 +1048,56 @@ test "JPEG XL integer rounding on both sides of half codes" {
       for d in -1..<=1 {
         let v = Float::reinterpret_from_int(halfway + d)
         assert_eq(jxl_code(v, scale), (v.to_double() * scale + 0.5).to_int())
+      }
+    }
+  }
+}
+
+///|
+test "JPEG XL sRGB integer output matches transfer then round at every 16-bit boundary" {
+  let table = jxl_srgb_table()
+  fn check(v : Float, scale : Double) -> Unit raise {
+    let x = v.to_double()
+    let reference = if x <= 0.0031308 {
+      12.92 * x
+    } else {
+      1.055 * @math.pow(x, 1.0 / 2.4) - 0.055
+    }
+    assert_eq(
+      jxl_srgb_code(v, scale, table),
+      jxl_code(Float::from_double(reference), scale),
+    )
+  }
+  for bits in [0x7f800000U, 0xff800000U, 0x7fc12345U, 0xffc12345U] {
+    assert_eq(
+      jxl_srgb_code(Float::reinterpret_from_uint(bits), 65535.0, table),
+      -1,
+    )
+  }
+  for v in [-2.0F, -0.0F, 0.0F, 0.0031308F, 0.5F, 1.0F, 1.5F] {
+    check(v, 65535.0)
+  }
+  for i in 0..<(table.length() - 1) {
+    for offset in [0, 4096, 8191] {
+      check(
+        Float::reinterpret_from_int(0x3b000000 + (i << 13) + offset),
+        65535.0,
+      )
+    }
+  }
+  for depth in [8, 12, 16] {
+    let n = (1 << depth) - 1
+    let scale = n.to_double()
+    for i in 0..<n {
+      let x = (i.to_double() + 0.5) / scale
+      let linear = if x <= 0.04045 {
+        x / 12.92
+      } else {
+        @math.pow((x + 0.055) / 1.055, 2.4)
+      }
+      let bits = Float::from_double(linear).reinterpret_as_int()
+      for k in -1..<=1 {
+        check(Float::reinterpret_from_int(bits + k), scale)
       }
     }
   }

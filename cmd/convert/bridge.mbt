@@ -60,8 +60,11 @@ pub fn begin(
   data : FixedArray[Byte],
   code : Int32,
   recipe : FixedArray[Byte],
+  distance : Double,
 ) -> Int32 {
   let compression : @write.Compression = match code {
+    -2 => AutoLossyJPEGXL
+    -1 => LossyJPEGXL(distance)
     0 => Auto
     1 => Uncompressed
     7 => LosslessJPEG
@@ -94,6 +97,13 @@ pub fn begin(
   }
   current.val = Some({ source, encoder, input, edits, chunks: [], })
   encoder.header_size
+}
+
+///|
+#export_name("lossyDistance")
+pub fn lossy_distance() -> Double {
+  guard current.val is Some(job) else { return 0.0 }
+  job.encoder.lossy_distance().unwrap_or(0.0)
 }
 
 ///|
@@ -165,7 +175,13 @@ fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
     let check = if size > 0 {
       guard current.val is Some(job) else { return -1 }
       current.val = None
-      @write.Verifier::new(job.source, bytes, size, edits?=job.edits)
+      @write.Verifier::new(
+        job.source,
+        bytes,
+        size,
+        edits?=job.edits,
+        lossy_jxl?=job.encoder.lossy_distance(),
+      )
     } else {
       guard checking.val is Some(check) else { return -1 }
       check.push(bytes)

@@ -38,18 +38,17 @@ fn Bits::align(self : Bits) -> Unit {
 }
 
 ///|
-// One bare, full-size, last Modular frame. A tile fits in one 256x256
-// group, so its table of contents has a single entry. No colour conversion,
-// downsampling, restoration filters, extra channels or frame metadata.
-fn codestream(
+// The lossless Modular tiles carry the original linear samples. VarDCT
+// tiles are XYB-encoded with an sRGB transfer function on output.
+fn Bits::image_header(
+  b : Bits,
   width : Int32,
   height : Int32,
   planes : Int32,
   bits : Int32,
   floating : Bool,
-  group : Bytes,
-) -> Bytes {
-  let b = Bits::new()
+  xyb~ : Bool,
+) -> Unit {
   b.put(16, 0x0aff)
   b.put(3, 0) // non-div8 size, 9-bit height
   b.put(9, height - 1)
@@ -67,7 +66,8 @@ fn codestream(
     b.put(3, 6) // integer, explicit depth
     b.put(6, 15)
   }
-  b.put(4, 0) // 32-bit working buffers, no extra channels, no XYB
+  b.put(3, 0) // 32-bit working buffers, no extra channels
+  b.put(1, if xyb { 1 } else { 0 })
   b.put(2, 0) // explicit colour description without ICC
   b.put(2, if planes == 1 { 1 } else { 0 })
   b.put(2, 1) // D65
@@ -76,16 +76,16 @@ fn codestream(
   }
   b.put(1, 0)
   b.put(2, 2)
-  b.put(4, 6) // linear transfer, CICP 8
+  b.put(4, if xyb { 11 } else { 6 }) // sRGB (CICP 13) or linear (CICP 8)
   b.put(2, 1) // relative intent
   b.put(2, 0) // extensions
   b.put(1, 1) // default transform data
   b.align()
+}
 
-  b.put(3, 0) // regular frame with explicit parameters
-  b.put(1, 1) // Modular
-  b.put(5, 0) // no flags, no YCbCr, upsampling 1
-  b.put(2, 1) // group size shift
+///|
+// The tile fits into one 256x256 group, with a single TOC entry.
+fn Bits::finish_frame(b : Bits, group : Bytes) -> Bytes {
   b.put(5, 0) // one pass, no crop, replace
   b.put(1, 1) // last frame
   b.put(2, 0) // empty frame name
@@ -106,4 +106,23 @@ fn codestream(
   b.align()
   b.out.write_bytesview(group)
   b.out.to_bytes()
+}
+
+///|
+// One bare, full-size, last Modular frame.
+fn codestream(
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+  bits : Int32,
+  floating : Bool,
+  group : Bytes,
+) -> Bytes {
+  let b = Bits::new()
+  b.image_header(width, height, planes, bits, floating, xyb=false)
+  b.put(3, 0) // regular frame with explicit parameters
+  b.put(1, 1) // Modular
+  b.put(5, 0) // no flags, no YCbCr, upsampling 1
+  b.put(2, 1) // group size shift
+  b.finish_frame(group)
 }

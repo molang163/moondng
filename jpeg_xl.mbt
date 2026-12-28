@@ -297,6 +297,52 @@ fn jxl_expand_u16(v : Float) -> Int32 {
 }
 
 ///|
+// The nonlinear part starts between 2^-9 and 2^-8. Use 1024 equal
+// intervals within each octave and evaluate pow only near a half code.
+let jxl_srgb_cache : Ref[FixedArray[Double]?] = { val: None, }
+
+///|
+fn jxl_srgb_table() -> FixedArray[Double] {
+  if jxl_srgb_cache.val is Some(table) {
+    return table
+  }
+  let table = FixedArray::makei(9 * 1024 + 1, i => {
+    let x = Float::reinterpret_from_int(0x3b000000 + (i << 13))
+    1.055 * @math.pow(x.to_double(), 1.0 / 2.4) - 0.055
+  })
+  jxl_srgb_cache.val = Some(table)
+  table
+}
+
+///|
+fn jxl_srgb_code(
+  v : Float,
+  scale : Double,
+  table : FixedArray[Double],
+) -> Int32 {
+  if v.reinterpret_as_uint() >= 0x3f800000U {
+    return jxl_clipped_code(v, scale)
+  }
+  let x = v.to_double()
+  if x <= 0.0031308 {
+    return jxl_code(Float::from_double(12.92 * x), scale)
+  }
+  let bits = v.reinterpret_as_int() - 0x3b000000
+  let i = bits >> 13
+  let t = (bits & 8191).to_double() / 8192.0
+  let y = table[i] + t * (table[i + 1] - table[i])
+  // For f(x) = 1.055*x^(5/12)-0.055 and interval width h <= x/1024,
+  // max |f''| h² / 8 <= 1.055*(5/12)*(7/12)/(8*1024²) < 3.1e-8.
+  // Allow another 3e-8 for the original Float rounding before scaling.
+  let code = y * scale
+  let rounded = jxl_truncate_code(code + 0.5)
+  if (code - rounded.to_double()).abs() < 0.5 - 6.5e-8 * scale {
+    return rounded
+  }
+  jxl_code(Float::from_double(1.055 * @math.pow(x, 1.0 / 2.4) - 0.055), scale)
+}
+
+///|
 fn jxl_error(err : @bitstream.JxlError) -> DngError {
   match err {
     OutOfMemory(_) => Unsupported("JPEG XL decoder memory limit exceeded")
@@ -562,6 +608,29 @@ fn decode_jxl_into(
         guard seen >= 0 else { raise Invalid("non-finite JPEG XL sample") }
         guard seen < limit else {
           raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+        }
+        pos += count
+        continue
+      }
+      // The sRGB table rounds at the codestream depth. Widening instead
+      // needs the transformed float before the single 16-bit rounding.
+      if !widen &&
+        transform.encoding.tf == Srgb &&
+        output is Integer(out, limit) {
+        transform.to_linear(buf, count)
+        let scale = max_code.to_double()
+        let table = jxl_srgb_table()
+        for c in 0..<planes {
+          let src = buf[c]
+          let base = pos * planes + c
+          for i in 0..<count {
+            let code = jxl_srgb_code(src[i], scale, table)
+            guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
+            guard code < limit else {
+              raise Invalid("JPEG XL sample exceeds BitsPerSample range")
+            }
+            out[base + i * planes] = code.to_uint16()
+          }
         }
         pos += count
         continue
