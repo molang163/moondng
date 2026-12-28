@@ -142,6 +142,35 @@ test "explicit lossy distance works for one tile, short edges and linear color" 
 }
 
 ///|
+test "linear RGB uses an empty ProRAW table as identity and applies a populated table once" {
+  let l = layout(17, 13, 3, 0, 0, Unsigned(16), Uncompressed)
+  let camera = test_camera(LinearRGB)
+  let codes = small(17 * 13 * 3, i => i % 256)
+  for table in [[], Array::makei(256, i => i * 257)] {
+    let file = camera.container(l)
+    file.raw.fields[50712] = shorts(true, table)
+    let enc = start(file, l, None)
+    let source = enc.assemble(enc.push(codes))
+    let mapped = small(17 * 13 * 3, i => {
+      if table.is_empty() {
+        i % 256
+      } else {
+        table[i % 256]
+      }
+    })
+    let reference = encode(mapped, width=17, height=13, camera~)
+    let result = convert(source, compression=LossyJPEGXL(0.5))
+    verify(source, result, lossy_jxl=0.5)
+    assert_eq(@dng.inspect_dng(result).linearization_entries, 0)
+    let expected = convert(reference, compression=LossyJPEGXL(0.5))
+    assert_eq(
+      difference(@dng.decode(result).data, @dng.decode(expected).data),
+      None,
+    )
+  }
+}
+
+///|
 test "underexposed linear RGB restores separate channel ranges" {
   let data = small(64 * 32 * 3, i => {
     let x = i / 3 % 64

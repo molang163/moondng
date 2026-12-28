@@ -9,7 +9,8 @@ fn linear_tables(
   file : Container,
 ) -> Array[FixedArray[UInt16]] raise @dng.DngError {
   let linear = match file.raw.fields.get(50712) {
-    Some(Field(3, n, v)) if n > 0 =>
+    // Some ProRAW files have a zero-count SHORT instead of omitting 50712.
+    Some(Field(3, n, v)) =>
       FixedArray::makei(n, i => {
         let p = 2 * i
         let lo = if file.le { p } else { p + 1 }
