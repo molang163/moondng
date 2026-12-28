@@ -4,6 +4,7 @@
 ///|
 priv struct BadPixels {
   marker : UInt32?
+  mono_phase : Int32?
   sites : Map[Int32, Unit]
   point_count : Int32
   rect_count : Int32
@@ -11,15 +12,24 @@ priv struct BadPixels {
 }
 
 ///|
-// List 2 markers identify 16-bit linear codes. Quantize only the
-// comparison, never the neighbor values used to estimate a repair.
+// Keep the original LONG for metadata and Bayer. The SDK compares
+// the low word on monochrome images, whose repair buffer is uint16.
+fn BadPixels::marker_code(self : BadPixels) -> UInt32? {
+  if self.mono_phase is Some(_) {
+    self.marker.map(m => m & 65535U)
+  } else {
+    self.marker
+  }
+}
+
+///|
 fn BadPixels::defective(
   self : BadPixels,
   i : Int32,
   value : Double,
   normalized : Bool,
 ) -> Bool {
-  match self.marker {
+  match self.marker_code() {
     Some(marker) => {
       let code = if normalized { (value * 65535.0).round() } else { value }
       code == marker.to_double()
@@ -62,6 +72,37 @@ fn BadPixels::repair(
   normalized~ : Bool = false,
   valid? : (Int32) -> Bool,
 ) -> Double raise DngError {
+  if self.mono_phase is Some(phase) {
+    let diagonal = (((x + y) & 1) == 0) == (phase == 0 || phase == 3)
+    let scale = if normalized { 65535.0 } else { 1.0 }
+    fn code(i : Int32) -> Int32 {
+      (read(i) * scale).round().clamp(min=0.0, max=65535.0).to_int()
+    }
+    let marker = code(y * w + x)
+    let mut sum = 0
+    let mut count = 0
+    fn add(dx : Int32, dy : Int32) -> Unit {
+      let i = mono_edge(y + dy, bounds.height) * w + mono_edge(x + dx, w)
+      let v = code(i)
+      if v != marker && valid.map_or(true, defined => defined(i)) {
+        sum += v
+        count += 1
+      }
+    }
+    if diagonal {
+      add(-1, -1)
+      add(-1, 1)
+      add(1, -1)
+      add(1, 1)
+    } else {
+      add(-2, 0)
+      add(2, 0)
+      add(0, -2)
+      add(0, 2)
+    }
+    let value = if count == 0 { marker } else { (sum + count / 2) / count }
+    return value.to_double() / scale
+  }
   for radius = 2; radius <= 8; radius = radius + 2 {
     let mut sum = 0.0
     let mut count = 0
@@ -98,11 +139,26 @@ fn BadPixels::repair(
 }
 
 ///|
+// Extend the outermost two rows/columns periodically, preserving phase.
+fn mono_edge(i : Int32, size : Int32) -> Int32 {
+  if size == 1 {
+    0
+  } else if i < 0 {
+    i & 1
+  } else if i >= size {
+    size - 2 + ((i - size) & 1)
+  } else {
+    i
+  }
+}
+
+///|
 fn Tiff::bad_pixels_constant(
   self : Tiff,
   pos : Int32,
   n : Int32,
   required : Bool,
+  mono~ : Bool,
 ) -> BadPixels raise DngError {
   guard n == 8 else { raise Invalid("invalid FixBadPixelsConstant size") }
   // DNG 1.7.1 p. 111 specifies an unsigned LONG, even for the
@@ -114,6 +170,11 @@ fn Tiff::bad_pixels_constant(
   }
   {
     marker: Some(marker),
+    mono_phase: if mono {
+      Some(phase)
+    } else {
+      None
+    },
     required,
     sites: Map([]),
     point_count: 0,
@@ -186,5 +247,5 @@ fn Tiff::bad_pixels_list(
     at += 16
   }
   site_budget.val = remaining
-  { marker: None, sites, point_count, rect_count, required, }
+  { marker: None, mono_phase: None, sites, point_count, rect_count, required, }
 }

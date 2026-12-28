@@ -70,6 +70,8 @@ fn apply_plane(
         } else {
           None
         }
+        // List 3, like list 2, uses linear codes for monochrome repairs.
+        let normalized = !stored
         let dst = FixedArray::make(src.length(), 0.0)
         for i, v in src {
           let value = if bad.defective(i, v, normalized) &&
@@ -155,7 +157,7 @@ fn RawImage::normalized(
       ),
     )
   }
-  let marker = bad.bind(b => b.marker)
+  let marker = bad.bind(b => b.marker_code())
   let area = region.unwrap_or(active.raster())
   let values = FixedArray::make(area.width * area.height, 0.0)
   if step == 1 &&
