@@ -26,6 +26,8 @@ priv struct Export {
   mut hdr : Bool
   /// Write the adjustments into a DNG.
   mut keep : Bool
+  /// Compress a DNG with JPEG XL at a distance that the eye cannot see.
+  mut lossy : Bool
   mut bits : Int32
   mut scope : Int32
   /// Shown next to the finished file.
@@ -48,6 +50,7 @@ let exporter : Export = {
   format: Jpeg,
   hdr: false,
   keep: true,
+  lossy: false,
   bits: 8,
   scope: 0,
   remark: "",
@@ -139,6 +142,15 @@ fn start_export() -> Unit {
       i => exporter.keep = i == 0,
     ),
   )
+  let pack = export_line(
+    "体积",
+    "Size",
+    choice(
+      [("无损", "Lossless"), ("瘦身", "Smaller")],
+      () => if exporter.lossy { 1 } else { 0 },
+      i => exporter.lossy = i == 1,
+    ),
+  )
   let depth = export_line(
     "位深",
     "Bit depth",
@@ -158,7 +170,7 @@ fn start_export() -> Unit {
     ),
   )
   let settings = row("settings", [
-    format, size, quality, hdr, depth, keep, scope,
+    format, size, quality, hdr, depth, pack, keep, scope,
   ])
   parts.add(settings)
   let about = create("p", "help")
@@ -192,6 +204,7 @@ fn start_export() -> Unit {
     hdr.show(kind is Jpeg)
     depth.show(kind is (Png | Ppm))
     size.show(kind is (Jpeg | Png | Ppm))
+    pack.show(kind is Dng)
     guard app.current is Some({ info: Some(info), .. } as frame) else {
       keep.show(false)
       return
@@ -233,21 +246,29 @@ fn export_detail(frame : Frame, info : Info) -> String {
         "\{size}, little-endian \{kind}. Headerless, in sensor order, without edits.",
       )
     }
-    Dng =>
-      if frame.edits == starting() {
+    Dng => {
+      let pack = if exporter.lossy {
         say(
-          "原始数据不变，无损压缩。", "Untouched sensor data, compressed without loss.",
-        )
-      } else if exporter.keep {
-        say(
-          "原始数据不变。Lightroom 能读到曝光、白平衡这些基本调整，在这里打开能接着改全部。",
-          "Sensor data stays untouched. Lightroom reads the basic edits such as exposure and white balance. Open it here to continue with all of them.",
+          "体积小很多，画质有极细微的损失，请留着原片。旧软件可能打不开。",
+          "Much smaller with a tiny loss of quality, so keep the original. Older software may not open it.",
         )
       } else {
         say(
-          "原始数据不变，无损压缩。不写入调整。", "Untouched sensor data, compressed without loss. Your edits are left out.",
+          "原始数据不变，无损压缩。", "Untouched sensor data, compressed without loss.",
         )
       }
+      let rest = if frame.edits == starting() {
+        ""
+      } else if exporter.keep {
+        say(
+          "Lightroom 能读到曝光、白平衡这些基本调整，在这里打开能接着改全部。",
+          " Lightroom reads the basic edits such as exposure and white balance. Open it here to continue with all of them.",
+        )
+      } else {
+        say("不写入调整。", " Your edits are left out.")
+      }
+      "\{pack}\{rest}"
+    }
     Jpeg | Png | Ppm => {
       let (w, h) = @recipe.output_size(
         frame.edits.geometry,
@@ -513,7 +534,7 @@ fn export_dng(
     pool.ask(
       worker,
       "convert",
-      { "edits": edits },
+      { "edits": edits, "lossy": Json::boolean(exporter.lossy) },
       reply => {
         if session == view.session && reply.str("error").is_empty() {
           // The original usually lies in the same folder.
