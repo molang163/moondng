@@ -268,6 +268,8 @@ pub fn Frame::decode_modular_groups(
   let m = self.image_header.metadata
   guard self.is_loading_done() &&
     h.is_last &&
+    h.x0 == 0 &&
+    h.y0 == 0 &&
     h.encoding == Modular &&
     h.num_groups() > 1 &&
     h.passes.num_passes == 1 &&

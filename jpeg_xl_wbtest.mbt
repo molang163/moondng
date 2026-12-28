@@ -56,6 +56,52 @@ test "JPEG XL independent Modular groups pack partial right and bottom edges" {
 }
 
 ///|
+// libjxl 0.13, lossless gray12, effort 7, 128px groups, palette disabled.
+test "JPEG XL group reuse clears a zero group and widens the final column" {
+  let data = @hex.decode(
+    "ff0a200000c2a0b811080001008400000000051480024b2835c63eac121b0585007303e086cccb189c832f47843146c7e06f31000013005302bde540ee11ecfa1f592382d700196020910283c0c5aa04230d99001000e8ffb4a2",
+  )
+  // Enough for one 128×5 Int32 group and its trees, below a whole plane.
+  let image = @jxl.JxlImage::builder()
+    .alloc_tracker(@grid.AllocTracker::with_limit(4096L))
+    .read_codestream(data[:])
+  let frame = image.frame_by_keyframe(0).unwrap().frame()
+  let starts = []
+  assert_true(frame.decode_modular_groups((x, _, _) => starts.push(x)))
+  assert_eq(starts, [0, 128, 256])
+  let pixels = decode_jxl(data[:], 257, 5, 16, 1)
+  for y in 0..<5 {
+    for x in 0..<257 {
+      let code = if x < 128 {
+        16 * x + y + 1
+      } else if x < 256 {
+        0
+      } else {
+        4095 - y
+      }
+      assert_eq(pixels[y * 257 + x].to_int(), (code * 65535 + 2047) / 4095)
+    }
+  }
+}
+
+///|
+// Same dimensions, but a global two-entry palette spans all three groups.
+test "JPEG XL global palette falls back before emitting any groups" {
+  let data = @hex.decode(
+    "ff0a200000c2a0b811080001009c00000040022440014b2831dd3cabe34e5378680505053340845bc4c5609538dc2106475e000400800226004083f078c300b100802b0d8411c300b100802b0d84110300b33901",
+  )
+  let image = @jxl.JxlImage::builder().read_codestream(data[:])
+  let frame = image.frame_by_keyframe(0).unwrap().frame()
+  let mut emitted = 0
+  assert_false(frame.decode_modular_groups((_, _, _) => emitted += 1))
+  assert_eq(emitted, 0)
+  let pixels = decode_jxl(data[:], 257, 5, 12, 1)
+  for i in 0..<pixels.length() {
+    assert_eq(pixels[i].to_int(), if i % 2 == 0 { 17 } else { 4000 })
+  }
+}
+
+///|
 test "JPEG XL extracts right-aligned codes, preserves empty SHORT LUT and exposes only present encoder hints" {
   for be in [false, true] {
     let raw = decode(
