@@ -3,8 +3,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// At most 36 hybrid integer tokens. Repeatedly join the lightest two
-// subtrees, then walk the parent links from the root back to the leaves.
+// Repeatedly join the lightest two subtrees, then walk the parent links
+// from the root back to the leaves.
 // Rescale the counts if a highly skewed tile needs more than 15 bits.
 fn lengths(count : FixedArray[Int32]) -> FixedArray[Int32] {
   let n = count.length()
@@ -111,14 +111,34 @@ priv struct Code {
 fn Bits::prefix(self : Bits, count : FixedArray[Int32]) -> Code {
   self.put(1, 0) // no LZ77 or context map (one leaf)
   self.put(1, 1) // prefix code
+  self.hybrid_config()
+  let size = alphabet_size(count)
+  self.alphabet(size)
+  self.write_code(count, size)
+}
+
+///|
+fn Bits::hybrid_config(self : Bits) -> Unit {
   self.put(4, 2) // direct tokens below 4
   self.put(2, 1) // one leading bit in larger tokens
   self.put(1, 0) // no trailing bits in tokens
+}
+
+///|
+fn alphabet_size(count : FixedArray[Int32]) -> Int32 {
   let mut size = count.length()
   while count[size - 1] == 0 {
     size -= 1
   }
-  self.alphabet(size)
+  size
+}
+
+///|
+fn Bits::write_code(
+  self : Bits,
+  count : FixedArray[Int32],
+  size : Int32,
+) -> Code {
   let depth = lengths(count)
   let bits = FixedArray::make(count.length(), 0)
   if size > 1 {
