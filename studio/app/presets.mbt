@@ -212,6 +212,7 @@ fn camera_cell() -> Js {
           say(
             "相机预览和这张 RAW 差得太远，没法照着调。", "The camera's picture is too different from this RAW photo to match it.",
           ),
+          photo_only=true,
         )
       }
     })

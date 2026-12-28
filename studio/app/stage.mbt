@@ -543,7 +543,7 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
       if failed(replies) is Some(error) {
         finish_open()
         fill_strip()
-        notice(error.message())
+        notice(error.message(), photo_only=true)
         self.pump()
         return
       }
@@ -640,7 +640,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.busy = false
         if failed(replies) is Some(error) {
           self.tiles = ""
-          notice(error.message())
+          notice(error.message(), photo_only=true)
           self.pump()
           return
         }
@@ -707,7 +707,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
           if failed(replies) is Some(error) {
             self.busy = false
             self.tiles = ""
-            notice(error.message())
+            notice(error.message(), photo_only=true)
             self.pump()
           } else {
             render()
@@ -719,7 +719,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
       if session == self.session {
         self.busy = false
         self.tiles = ""
-        notice(error.message())
+        notice(error.message(), photo_only=true)
         self.pump()
       }
     },
@@ -842,6 +842,13 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  // A warning about the previous picture no longer applies. Import
+  // summaries and the button for sharing a saved file stay available.
+  let message = by_id("notice")
+  if message.matches(".photo-only") {
+    message.show(false)
+    message.clear()
+  }
   processing(frame.processing_size())
   pause_strip()
   pool.join = None
@@ -1433,7 +1440,7 @@ fn Stage::measure_noise(self : Stage) -> Unit {
     self.busy = false
     self.sampled = count
     if error is Some(error) {
-      notice(error.message())
+      notice(error.message(), photo_only=true)
     }
     self.pump()
   }
