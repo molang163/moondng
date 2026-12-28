@@ -291,6 +291,9 @@ fn BigSource::blocks(
   guard counts.length() == offsets.length() else {
     raise Invalid("mismatched BigTIFF offsets and counts")
   }
+  if a == 273 && dir.nv21_bytes > 0 {
+    counts[0] = dir.nv21_bytes.to_uint64()
+  }
   for i, pos in offsets {
     guard pos >= 16 && pos <= self.size && counts[i] <= self.size - pos else {
       raise Invalid("BigTIFF block outside file")

@@ -104,6 +104,7 @@ priv struct Ifd {
   next : Int32
   mut next_in_value : Bool
   mut auxiliary_issue : String?
+  mut nv21_bytes : Int32
 }
 
 ///|
@@ -163,6 +164,7 @@ fn Tiff::directory(
     next: self.index(link, big),
     next_in_value: false,
     auxiliary_issue: None,
+    nv21_bytes: 0,
   }
   if n < count.to_int() {
     guard image_role(dir.scalar(254, default=0)) is Some(_) else {
@@ -476,6 +478,51 @@ fn Ifd::reserve_metadata(
 }
 
 ///|
+// Samsung stores one NV21 strip. The original reports the size of RGB
+// triples, so require the exact half-size payload at EOF. A repacked DNG
+// can store the same strip elsewhere with its correct byte count.
+fn Ifd::packed_preview(
+  self : Ifd,
+  available : UInt64,
+  reported : UInt64,
+) -> Int32 raise DngError {
+  guard reported > 0 &&
+    self.scalar(254, default=0) == 1 &&
+    self.scalar(262) == 6 &&
+    self.scalar(259) == 1 &&
+    self.scalar(277) == 3 &&
+    self.scalar(284, default=1) == 1 &&
+    (!self.entries.contains(530) || self.ints(530, 2) == [2, 2]) else {
+    return 0
+  }
+  let width = self.scalar(256)
+  let height = self.scalar(257)
+  guard width > 0 &&
+    height > 0 &&
+    width % 2 == 0 &&
+    height % 2 == 0 &&
+    self.scalar(278) == height else {
+    return 0
+  }
+  let actual = width.to_uint64() * height.to_uint64() / 2 * 3
+  guard actual <= 0x7fff_ffffUL &&
+    (
+      (reported == actual && available >= actual) ||
+      (reported == actual * 2 && available == actual)
+    ) else {
+    return 0
+  }
+  let types = if self.big { [4, 16] } else { [4] }
+  ignore(self.field(273, types, count=1))
+  ignore(self.field(279, types, count=1))
+  let (_, n, _) = self.field(258, [3])
+  guard n is (1 | 3) && self.ints(258, n) is ([4, 2, 0] | [12]) else {
+    return 0
+  }
+  actual.to_int()
+}
+
+///|
 // Keep reduced images out of the sensor span, including any undeclared
 // row margins. This needs only their byte ranges, never a preview decoder.
 fn Ifd::reserve_preview(
@@ -509,6 +556,17 @@ fn Ifd::reserve_preview(
       // Both public APIs use signed Int64 file positions.
       guard pos <= 0x7fff_ffff_ffff_ffffUL && length <= 0x7fff_ffff_ffff_ffffUL else {
         raise Invalid("preview block out of range")
+      }
+      if a == 273 && offsets.length() == 1 && pos >= header && pos <= size {
+        let packed = self.packed_preview(size - pos, length) catch { _ => 0 }
+        if packed > 0 {
+          self.nv21_bytes = packed
+          self.auxiliary_issue = Some(
+            "nonstandard YCbCr strip, reading \{packed} bytes as NV21",
+          )
+          reserve(pos, pos + packed.to_uint64())
+          continue
+        }
       }
       if pos >= header && pos <= size && length > 0 && length <= size - pos {
         reserve(pos, pos + length)
