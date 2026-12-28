@@ -168,7 +168,15 @@ fn begin_transcode(
   let file = if edits is Some(_) ||
     remove_edits ||
     compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
-    file.with_previews(source, reader, edits, sampling, remove_edits~, report~)
+    file.with_previews(
+      source,
+      reader,
+      edits,
+      sampling,
+      remove_edits~,
+      share_single=!keep,
+      report~,
+    )
   } else {
     file
   }

@@ -167,6 +167,7 @@ fn Container::with_previews(
   edits : @edit.Edits?,
   sampling : @edit.Sampling,
   remove_edits~ : Bool,
+  share_single~ : Bool,
   report~ : (Int32) -> Unit,
 ) -> Container raise @dng.DngError {
   let m = reader.meta
@@ -220,7 +221,7 @@ fn Container::with_previews(
   let settings = edits.unwrap_or(@edit.Edits::new())
   let raw = if render {
     Some(
-      reader.decode_image(progress=(done, total) => {
+      reader.decode_image(share_single~, progress=(done, total) => {
         report(1 + (done.to_int64() * 8L / total.to_int64()).to_int())
       }),
     )
