@@ -553,6 +553,11 @@ fn Ifd::layout(
   let layout = Storage::{
     wider_sof3: false,
     lossy_jxl: false,
+    // Match the SDK's 8-bit stage 1 output for camera pixels. A rendered
+    // preview still needs its color conversion, which can amplify noise.
+    dither_jxl8: compression == 52546 &&
+    bits == 8 &&
+    self.scalar(262) is (32803 | 34892),
     jpeg_tables: if compression is (7 | 34892) {
       self.jpeg_tables(compression == 7 && !dct_preview && !cfa_dct, cfa_dct~)
     } else {

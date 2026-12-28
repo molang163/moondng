@@ -139,7 +139,7 @@ pub struct SourceTransform {
   fused : Bool
   target : Double
 }
-pub fn SourceTransform::apply(Self, Array[FixedArray[Float]], Int32) -> Int32 raise @bitstream.JxlError
+pub fn SourceTransform::apply(Self, Array[FixedArray[Float]], Int32, blend? : (Array[FixedArray[Float]], Int32, Int32) -> Unit, offset? : Int32) -> Int32 raise @bitstream.JxlError
 pub fn SourceTransform::new(@image.ImageMetadata, @image.EnumColourEncoding) -> Self
 pub fn SourceTransform::to_linear(Self, Array[FixedArray[Float]], Int32) -> Unit
 

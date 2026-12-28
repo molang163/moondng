@@ -104,6 +104,7 @@ pub(all) enum HdrType {
 
 type ImageStream
 pub fn ImageStream::channels(Self) -> Int32
+pub fn ImageStream::defer_spot_colors(Self) -> ((Array[FixedArray[Float]], Int32, Int32) -> Unit)?
 pub fn ImageStream::dense_grids(Self) -> Array[@render.ImageBuffer]?
 pub fn ImageStream::height(Self) -> Int32
 pub fn ImageStream::width(Self) -> Int32

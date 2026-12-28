@@ -62,9 +62,9 @@ DNG 以 TIFF 6.0 和 TIFF/EP 为基础。引言说明传感器数据和交换格
 
 **0.4.0** 在解码前检查 JPEG XL 画布、块长度和唯一的完整显示帧。9–15 位原码放进 16 位码流时逐值检查，查表后白电平可以更高。非 XYB 的 ICC 码流直接取值。XYB 加 ICC、动画、附加通道、流内预览和旋转会报错。第 125 页对写入方建议的最低向后兼容版本为 1.7，读取时允许实拍原片保留较早的版本声明。
 
-**After 0.4.0** the decoder accepts XYB with embedded ICC and returns linear sRGB or linear gray, matching libjxl and Adobe DNG SDK stage 1. It also decodes one-row Gabor filters and finite Modular half-float frames, and rejects incomplete entropy data. The current reader uses TIFF orientation, skips embedded previews and accepts extra channels with some restrictions. An animation header is allowed only for a single frame. It scales 9–15 bit streams to the full 16-bit range for 16-bit TIFF output. See the [current JPEG XL limits](jpeg-xl-limits.md).
+**After 0.4.0** the decoder accepts XYB with embedded ICC and returns linear sRGB or linear gray, matching libjxl and Adobe DNG SDK stage 1. It also decodes one-row Gabor filters and finite Modular half-float frames, and rejects incomplete entropy data. The current reader uses TIFF orientation, skips embedded previews and handles extra channels including spot colors. It composites partial and multiple frames onto the canvas and returns the last displayed frame. It scales 9–15 bit streams to the full 16-bit range for 16-bit TIFF output. See the [current JPEG XL limits](jpeg-xl-limits.md).
 
-**0.4.0 之后**支持带内嵌 ICC 的 XYB，按 libjxl 默认输出和 Adobe DNG SDK 第一阶段取线性 sRGB 或线性灰度。也能读取单行 Gabor 和有限的 Modular 半精度帧，熵数据截断时会报错。当前版本按 TIFF 方向显示，跳过内嵌预览，支持部分附加通道。带动画标记时限单帧。16 位 TIFF 中的 9–15 位码流映射到 16 位满量程。详见[当前 JPEG XL 限制](jpeg-xl-limits.md)。
+**0.4.0 之后**支持带内嵌 ICC 的 XYB，按 libjxl 默认输出和 Adobe DNG SDK 第一阶段取线性 sRGB 或线性灰度。也能读取单行 Gabor 和有限的 Modular 半精度帧，熵数据截断时会报错。当前版本按 TIFF 方向显示，跳过内嵌预览，支持专色等附加通道。局部帧和多帧按画布合成，取最后一个显示帧。16 位 TIFF 中的 9–15 位码流映射到 16 位满量程。详见[当前 JPEG XL 限制](jpeg-xl-limits.md)。
 
 **0.4.0** also requires TIFF `Predictor=1` for compression 34892 and 52546. It decodes [#1033](../tools/samples.tsv#L62) and [#1023](../tools/samples.tsv#L66), which **0.3.0** rejects. It still rejects [#7317](../tools/samples.tsv#L13). Its 12-bit CFA uses DCT under compression 7, where lossless JPEG is required.
 

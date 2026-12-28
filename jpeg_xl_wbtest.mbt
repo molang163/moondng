@@ -441,10 +441,38 @@ test "JPEG XL auxiliary channels do not add TIFF planes or unpremultiply colors"
     assert_eq(a.samples[i].to_int(), i % 3 + 1)
     assert_eq(b.samples[i].to_int(), ((i + i / 3) % 3 + 1) / 2)
   }
+}
+
+///|
+// The same half-strength red spot over RGB and XYB. The SDK composites
+// the latter in linear light, before the sRGB curve and 8-bit dithering.
+test "JPEG XL spot colors follow the source transform and output quantization" {
+  let rgb_spot = @hex.decode(
+    "ff0a20203002008007000000000047020800100050004b12a54285240a8d882f2003c01843bd5e000000",
+  )
   let xyb_spot = @hex.decode(
     "ff0a2020300200800700000000006702004c80100084006713285d92282237cf54750e020f49e20865b71ea4a9b6000000989f067f952400",
   )
-  assert_true(container_error(jxl_rgb_fixture(xyb_spot)) is Unsupported(_))
+  for
+    (block, expected) in [
+      (
+        rgb_spot,
+        @hex.decode(
+          "010203020203030203010203020203030203020203020203020203020203020203020203010203020203030203010203020203030203010203020203020203010203020203030203010203020203030203020203020203020203",
+        ),
+      ),
+      (
+        xyb_spot,
+        @hex.decode(
+          "0702030e02031202030702040d02031202040702030d02041202040802040d02041202030703040d02041302030702030d03041302040702040e02031202040702030d02041202030702030d02041302040702040d0204120204",
+        ),
+      ),
+    ] {
+    let raw = decode(jxl_rgb_fixture(block))
+    for i in 0..<90 {
+      assert_eq(raw.samples[i].to_int(), expected[i].to_int())
+    }
+  }
 }
 
 ///|
@@ -488,6 +516,79 @@ test "JPEG XL skips exactly one preview with its own dimensions and TOC" {
 }
 
 ///|
+// libjxl 0.13 Modular. Adobe SDK stage 1 returns the final 6x5 canvas.
+// The first crop starts at (2, 1). The second starts outside at (-1, -1).
+test "JPEG XL clips a frame to its canvas and clears uncovered pixels" {
+  let part = decode(
+    jxl_rgb_fixture(
+      @hex.decode(
+        "ff0a2020100908200408308000040034004b12a54285240a89f1000c0200",
+      ),
+    ),
+  )
+  let neg = decode(
+    jxl_rgb_fixture(
+      @hex.decode(
+        "ff0a2020100908200104400001040060004b12a54285240e52002f101080ffffff1f000000208c3100",
+      ),
+    ),
+  )
+  for y in 0..<5 {
+    for x in 0..<6 {
+      for c in 0..<3 {
+        let i = (y * 6 + x) * 3 + c
+        let inside = 2 <= x && x < 5 && 1 <= y && y < 3
+        assert_eq(part.samples[i].to_int(), if inside { 1 + c } else { 0 })
+        let code = if x < 3 && y < 3 {
+          1 + c + 4 * ((y + 1) * 4 + x + 1)
+        } else {
+          0
+        }
+        assert_eq(neg.samples[i].to_int(), code)
+      }
+    }
+  }
+}
+
+///|
+// Replace or add a 3x2 rectangle over the first displayed frame (slot 1).
+test "JPEG XL composites the last frame with its references" {
+  let replace = @hex.decode(
+    "ff0a20204131008809080009000058004b12a54285240a89f1000c00000002000000000000000820040830800015003c004b12a5428524922518f6002c100000",
+  )
+  let add = @hex.decode(
+    "ff0a20204131008809080009000058004b12a54285240a89f1000c00000002000000000000000820040830804015003c004b12a5428524922518f6002c100000",
+  )
+  for (block, sum) in [(replace, false), (add, true)] {
+    let raw = decode(jxl_rgb_fixture(block))
+    for i in 0..<90 {
+      let x = i / 3 % 6
+      let y = i / 18
+      let old = 1 + i % 3
+      let value = if 2 <= x && x < 5 && 1 <= y && y < 3 {
+        24 + i % 3 + (if sum { old } else { 0 })
+      } else {
+        old
+      }
+      assert_eq(raw.samples[i].to_int(), value)
+    }
+  }
+  // A half-transparent foreground gives fractional 8-bit values.
+  let alpha = @hex.decode(
+    "ff0a20204131005813080090000058004b12a542055260036224633093074010dac304fcd40708801020c000022251010048004b12a5428524166860b0c007600201e00000",
+  )
+  let mixed = decode(jxl_rgb_fixture(alpha))
+  let expected = @hex.decode(
+    "0102030102030102030102030102030102030102030102030c0e0f0d0e0f0c0d0f0102030102030102030d0e0e0c0d0e0d0e0f010203010203010203010203010203010203010203010203010203010203010203010203010203",
+  )
+  for i in 0..<90 {
+    assert_eq(mixed.samples[i].to_int(), expected[i].to_int())
+  }
+  let short = replace[:replace.length() - 1].to_owned()
+  assert_true(container_error(jxl_rgb_fixture(short)) is Invalid(_))
+}
+
+///|
 test "JPEG XL checks frame, channels and precision before sample allocation" {
   // libjxl 0.13, animation header and exactly one 6x5 RGB frame.
   let still = @hex.decode(
@@ -502,7 +603,16 @@ test "JPEG XL checks frame, channels and precision before sample allocation" {
   let floating = b"\xff\x0a\x20\x20\x46\x40\xd1\x22\x08\x00\x01\x00\x38\x00\x4b\x18\x8b\x15\xc2\x79\xc1\x4f\x00\x1c\x00\x00\x00\x00"
   let alpha = b"\xff\x0a\x20\x20\xfc\x08\x7e\x00\x28\x5a\x04\x08\x00\x10\x00\xf8\x00\x4b\x38\x68\x98\xc2\x83\xf7\x25\x14\x02\x24\xbc\x32\xa8\x53\x65\x35\x14\xcc\xae\xe7\xea\x20\x17\x10\x0f\xe0\x8a\x0f\xfb\xcd\xd4\x7e\x35\x85\xae\x7d\xed\x6b\xcf\x52\x6a\xff\x0b\x3b\xa9\x7d\xed\x6b\x8f\x5e\x86\x87\x83\xa4\x11\x42\x8c\xf4\x32\x42\x08"
   assert_true(container_error(jxl_fixture(mono8)) is Invalid(_))
-  assert_true(container_error(jxl_fixture(animated, bits=8)) is Unsupported(_))
+  let last = decode(jxl_fixture(animated, bits=8))
+  for i in 0..<30 {
+    assert_eq(last.samples[i].to_int(), i + 30)
+  }
+  // The second frame replaces the first. Its intact samples must not mask
+  // a corrupt first group whose header and length are still valid.
+  let bad = animated[:17].to_owned() + b"\xff" + animated[18:].to_owned()
+  let corrupt = jxl_fixture(bad, bits=8)
+  ignore(inspect_dng(corrupt))
+  assert_true((Ok(decode(corrupt)) catch { e => Err(e) }) is Err(Invalid(_)))
   assert_true(container_error(jxl_fixture(floating)) is Invalid(_))
   // The RGB planes of RGBA do not fit a single-channel CFA. They do fit
   // LinearRaw. Adobe stage 1 keeps every color sample and skips the alpha.
@@ -1097,11 +1207,16 @@ test "progressive JPEG XL preserves AC coefficients in both pass groups" {
   let frame = image.frame_by_keyframe(0).unwrap().header()
   assert_eq(frame.num_groups(), 2)
   assert_true(frame.passes.num_passes > 1)
-  let samples = decode_jxl(block, 264, 1, 8, 1)
-  // Preserve the pass-major decoder's exact output. djxl 0.13 differs
-  // by one code at x = 7, 257, 262 and 263.
-  let left : FixedArray[UInt16] = [12, 199, 41, 146, 19, 215, 19, 64]
-  let right : FixedArray[UInt16] = [220, 49, 2, 36, 221, 251, 127, 193]
+  // Rendered previews keep nearest rounding before color conversion.
+  let preview = decode_jxl(block, 264, 1, 8, 1)
+  assert_eq(preview[7].to_int(), 64)
+  assert_eq(preview[257].to_int(), 49)
+  assert_eq(preview[262].to_int(), 127)
+  assert_eq(preview[263].to_int(), 193)
+  let samples = decode_jxl(block, 264, 1, 8, 1, dither8=true)
+  // Adobe SDK 1.7.1 and djxl 0.13 agree after 8-bit dithering.
+  let left : FixedArray[UInt16] = [12, 199, 41, 146, 19, 215, 19, 63]
+  let right : FixedArray[UInt16] = [220, 50, 2, 36, 221, 251, 128, 192]
   for x in 0..<8 {
     assert_eq(samples[x], left[x])
     assert_eq(samples[256 + x], right[x])
