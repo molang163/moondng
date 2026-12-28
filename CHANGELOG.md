@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 · More phone and camera DNGs, faster first previews
+
+- Open iPhone 17 Pro Max and Samsung Galaxy S24 Ultra (50 MP) photos that previously failed on bright highlights. RAW export preserves the full values from a 16-bit JPEG XL stream even when the DNG declares 9–15 bits. When developing the photo, an index beyond the linearization table uses its last entry. [Details and limits](docs/jpeg-xl-limits.md)
+- Open files from Adobe Project Indigo and the DJI Mavic 2 Pro when the camera leaves the crop size undefined. Recover only the missing dimensions. An explicit zero-sized crop still fails.
+- Repair marked bad pixels in monochrome images such as Leica Q2 Monochrom DNGs. This also covers rows, columns and rectangular defects. [Reproduce the comparison](tools/verify_mono_bad_pixels.py)
+- Show the first preview sooner in the browser. The darkroom starts with one worker, then brings the others online. It reuses corrected sensor rows while keeping the same order of operations for Bayer previews.
+- Read single-frame JPEG XL images with animation timing, embedded previews or supported extra channels. Accept unsigned 8-bit and 16-bit Deflate strips and tiles with a compatibility warning. Handle missing optional fractions, BYTE orientation tags and small highlight overshoots in lossless JPEG (SOF3).
+
 ## 0.5.0 · Offline photo editor and reusable RAW tiles
 
 [Open the darkroom](README.md#offline-darkroom) · [Try a scene tile](examples/scene/main.mbt) · [实测与复现](docs/verification.md)
