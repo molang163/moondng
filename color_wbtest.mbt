@@ -98,6 +98,69 @@ test "ForwardMatrix uses the selected calibration and reference neutral" {
 }
 
 ///|
+test "a monochrome ForwardMatrix maps balanced camera white to D50 without an inverse" {
+  // Sigma sd Quattro, embedded Monochrome profile, both illuminants.
+  let mono = Array::makei(9, i => {
+    [0.321380615234375, 0.33331298828125, 0.275054931640625][i / 3]
+  })
+  let camera = color_fixture()
+  let daylight = { ..camera.profile1, forward: mono, }
+  let warm = { ..tungsten_profile(), forward: mono, }
+  let dual = { ..camera, profile1: daylight, profile2: Some(warm), }
+  for
+    transform in [
+      color_transform(dual),
+      color_transform(dual, temperature=5000.0, tint=12.0),
+      color_transform({ ..dual, profile2: None, }),
+    ] {
+    let rgb = transformed_rgb(transform, [0.12, 0.28, 0.43])
+    assert_true(rgb[0] > 0.0)
+    check_rgb(rgb, [rgb[0], rgb[0], rgb[0]])
+  }
+}
+
+///|
+test "a singular ForwardMatrix must reproduce D50 within 0.01 in every XYZ component" {
+  let camera = color_fixture()
+  let white = [0.3457 / 0.3585, 1.0, 0.2958 / 0.3585]
+  for axis in 0..<3 {
+    for delta in [-0.0101, -0.0099, 0.0099, 0.0101] {
+      let forward = Array::makei(9, i => white[i / 3] / 3.0)
+      forward[axis * 3] += delta
+      let info = { ..camera, profile1: { ..camera.profile1, forward, }, }
+      if delta.abs() < 0.01 {
+        ignore(color_transform(info))
+      } else {
+        assert_true(
+          (Ok(color_transform(info)) catch { e => Err(e) }) is Err(Invalid(_)),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "full-rank ForwardMatrices can give a singular blend away from D50" {
+  let camera = color_fixture()
+  let day = {
+    ..camera.profile1,
+    forward: [0.9642, 0.0, 0.0, 0.0, 1.05, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let warm = {
+    ..tungsten_profile(),
+    forward: [0.0, 0.9642, 0.0, 1.05, 0.0, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let pair = { ..camera, profile1: day, profile2: Some(warm), }
+  ignore(color_transform(pair, temperature=6500.0))
+  ignore(color_transform(pair, temperature=2856.0))
+  let k = 2.0 / (1.0 / 2856.0 + 1.0 / 6500.0)
+  assert_true(
+    (Ok(color_transform(pair, temperature=k)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+}
+
+///|
 test "invalid white balance and malformed matrices are reported" {
   let camera = color_fixture()
   let p = camera.profile1

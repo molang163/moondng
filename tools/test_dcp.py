@@ -76,7 +76,7 @@ def check_rejections(folder, sdk, cache):
 
 def check_profiles(args, folder):
     cases = [(args.cache / f"{n}.dng", i) for n, i in
-             [(2916, 0), (2916, 1), (2916, 2), (1031, 0), (7751, 0)]]
+             [(6757, 6), (2916, 0), (2916, 1), (2916, 2), (1031, 0), (7751, 0)]]
     if args.hdrplus:
         cases.extend((args.hdrplus / scene / "payload_N000.dng", 0) for scene in
                      ("0030_20151214_101221_477", "0047_20160609_133132_746",
@@ -103,6 +103,13 @@ def check_profiles(args, folder):
         external = folder / "external.ppm"
         rewritten = folder / "rewritten.ppm"
         embedded = render(original, source, str(index))
+        if name == "6757":
+            if embedded.min() == embedded.max() or not np.array_equal(
+                    embedded[..., :2], embedded[..., 1:]):
+                raise ValueError("Sigma Monochrome did not produce a grayscale photo")
+            if not np.array_equal(embedded, render(external, source, "Monochrome", "wasm")):
+                raise ValueError("Sigma Monochrome changed between index and name or backends")
+            external.unlink()
         if not np.array_equal(embedded, render(external, source, ours)):
             raise ValueError(f"{name} profile {index}: exported DCP changed the pixels")
         external.unlink()

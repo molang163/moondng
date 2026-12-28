@@ -94,6 +94,28 @@ fn check_positive3(v : Array[Double], tag : String) -> Unit raise DngError {
 }
 
 ///|
+fn profile_d50() -> Array[Double] {
+  let x = 0.3457
+  let y = 0.3585
+  [x / y, 1.0, (1.0 - x - y) / y]
+}
+
+///|
+// A monochrome profile can deliberately project every color onto one
+// axis. Accept that projection if it preserves D50 (DNG SDK
+// ValidForwardMatrix). Otherwise keep the old full-rank check.
+fn check_forward(forward : Array[Double], n : Int32) -> Unit raise DngError {
+  let white = multiply(forward, Array::make(n, 1.0), n)
+  for i, target in profile_d50() {
+    if !white[i].is_finite() || (white[i] - target).abs() > 0.01 {
+      let transpose = Array::makei(3 * n, i => forward[i % 3 * n + i / 3])
+      ignore(camera_inverse(transpose, "ForwardMatrix"))
+      return
+    }
+  }
+}
+
+///|
 fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
   if p.color.is_empty() {
     raise Unsupported("missing ColorMatrix")
@@ -116,8 +138,7 @@ fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
   if !p.forward.is_empty() {
-    let transpose = Array::makei(3 * n, i => p.forward[i % 3 * n + i / 3])
-    ignore(camera_inverse(transpose, "ForwardMatrix"))
+    check_forward(p.forward, n)
   }
 }
 
@@ -298,10 +319,7 @@ fn Camera::transform(
     if !display || (!dual && !triple) {
       return p
     }
-    let x = 0.3457
-    let y = 0.3585
-    let xyz = [x / y, 1.0, (1.0 - x - y) / y]
-    let peak = mul3(p.color, xyz).fold(init=0.0, (m, v) => m.max(v))
+    let peak = mul3(p.color, profile_d50()).fold(init=0.0, (m, v) => m.max(v))
     if peak > 0.0 && (peak < 0.99 || peak > 1.01) {
       { ..p, color: p.color.map(v => v / peak), }
     } else {
@@ -470,8 +488,7 @@ fn Camera::transform(
     if forward.is_empty() {
       mul3(inverse3(color, "ColorMatrix"), reference)
     } else {
-      let transpose = Array::makei(3 * n, i => forward[i % 3 * n + i / 3])
-      ignore(camera_inverse(transpose, "ForwardMatrix"))
+      check_forward(forward, n)
       let ref_white = multiply(reference, Array::make(n, 1.0), n)
       check_channels(ref_white, n, "reference camera neutral")
       let balanced = reference.mapi((i, x) => x / ref_white[i / n])
