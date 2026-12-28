@@ -23,7 +23,6 @@ from render_reference import opcodes, polynomial
 from verify_display import blocks, controls
 from verify_raw import build_reference
 from verify_render import read_ppm16
-from verify_storage import build_libraw
 
 ERRORS = (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError)
 
@@ -160,12 +159,16 @@ def photo(source, cli, sdk, libraw, work, original=None):
             mapped = work / "mapped.raw"
             jpeg_unpacked(path, ref, samples, mapped)
             return dict(domain="MapPolynomial", **libraw_compare(libraw, path, mapped, shape))
-        if floating and c == 1:
-            helper = build_libraw(work)
+        if floating:
             other = work / "libraw.f32"
-            with other.open("wb") as f:
-                run(helper, path, stdout=f)
-            return difference(samples, np.fromfile(other, "=f4").reshape(h, w))
+            with other.open("w+b") as f:
+                run(libraw, path, "-", "--float", stdout=f)
+                f.seek(0)
+                geometry = tuple(map(int, f.readline().split()))
+                if geometry != shape:
+                    raise ValueError(f"LibRaw geometry {geometry} differs from moondng {shape}")
+                values = np.memmap(other, dtype="=f4", mode="r", offset=f.tell())
+                return difference(samples, values.reshape(samples.shape))
         stored = ref.get("linearization_entries", 0) > 0
         if c == 2 and info["bayer"] != "NoCFA" and dtype == np.dtype("<u2"):
             # LibRaw exposes each CFA reading as a separate shot.
