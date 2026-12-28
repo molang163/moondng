@@ -408,6 +408,38 @@ priv enum JxlOutput {
 }
 
 ///|
+// Normalising a <=16-bit code to binary32 and rounding back is exact.
+// Only a 16-bit TIFF requests expansion of a narrower codestream.
+fn jxl_pack_plane(
+  grid : @grid.Grid[Int32],
+  out : Samples,
+  base : Int32,
+  width : Int32,
+  planes : Int32,
+  max_code : Int32,
+  widen : Bool,
+) -> Unit {
+  let src = grid.buf()
+  let inv = 1.0F / Float::from_int(max_code)
+  for y in 0..<grid.height {
+    let start = base + y * width * planes
+    let row = y * grid.width
+    if widen {
+      for i in 0..<grid.width {
+        let v = Float::from_int(src[row + i]) * inv
+        out[start + i * planes] = jxl_expand_u16(v).to_uint16()
+      }
+    } else {
+      for i in 0..<grid.width {
+        out[start + i * planes] = src[row + i]
+          .clamp(min=0, max=max_code)
+          .to_uint16()
+      }
+    }
+  }
+}
+
+///|
 fn decode_jxl_into(
   block : BytesView,
   width : Int32,
@@ -420,7 +452,7 @@ fn decode_jxl_into(
   let reuse = scratch.map(work => work.planes)
   let image = @jxl.JxlImage::builder()
     .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L, reuse?))
-    .read(input.to_owned(), apply_orientation=false) catch {
+    .read_codestream(input, apply_orientation=false) catch {
       e => raise jxl_error(e)
     }
   guard image.is_loading_done() &&
@@ -471,6 +503,29 @@ fn decode_jxl_into(
     }
     None
   }
+  let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
+  let widen = output is Integer(_, 16) && max_code < 65535
+  if indexed.index() == 0 &&
+    frame.width == width &&
+    frame.height == height &&
+    frame.encoded_color_channels() == planes &&
+    output is Integer(out, _) &&
+    m.bit_depth is IntegerSample(bits_per_sample=depth) &&
+    depth <= 16 {
+    let done = indexed
+      .frame()
+      .decode_modular_groups((x, y, grids) => {
+        let base = (y * width + x) * planes
+        for c, grid in grids {
+          jxl_pack_plane(grid, out, base + c, width, planes, max_code, widen)
+        }
+      }) catch {
+        e => raise jxl_error(e)
+      }
+    if done {
+      return
+    }
+  }
   let render = image.render_frame(0) catch { e => raise jxl_error(e) }
   // Blending happens in the signalled color space. Its result has already
   // left XYB, even though we requested the unconverted planes above.
@@ -488,10 +543,6 @@ fn decode_jxl_into(
     raise Invalid("unexpected JPEG XL output layout")
   }
   let pixels = width * height
-  let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
-  // Only a 16-bit TIFF requests expansion of a narrower codestream.
-  // In the other direction keep every code, even above nominal white.
-  let widen = output is Integer(_, 16) && max_code < 65535
   let grids = stream.dense_grids()
   if grids is Some(ch) &&
     transforms is None &&
@@ -499,22 +550,9 @@ fn decode_jxl_into(
     m.bit_depth is IntegerSample(bits_per_sample=depth) &&
     depth <= 16 &&
     ch.iter().all(g => g is I32(_)) {
-    // Normalising a <=16-bit code to binary32 and rounding back is exact.
     for c in 0..<planes {
       guard ch[c] is I32(grid) else { abort("expected integer channel") }
-      let src = grid.buf()
-      if widen {
-        let inv = 1.0F / Float::from_int(max_code)
-        for i in 0..<pixels {
-          let v = Float::from_int(src[i]) * inv
-          out[i * planes + c] = jxl_expand_u16(v).to_uint16()
-        }
-        continue
-      }
-      for i in 0..<pixels {
-        let code = src[i].clamp(min=0, max=max_code)
-        out[i * planes + c] = code.to_uint16()
-      }
+      jxl_pack_plane(grid, out, c, width, planes, max_code, widen)
     }
     return
   }

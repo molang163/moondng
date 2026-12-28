@@ -118,6 +118,22 @@ pub fn JxlImageBuilder::read(
 }
 
 ///|
+/// Read a complete codestream already extracted from its container. Keep
+/// group views into the caller's bytes instead of staging the stream again.
+pub fn JxlImageBuilder::read_codestream(
+  self : JxlImageBuilder,
+  data : BytesView,
+  apply_orientation~ : Bool = true,
+) -> JxlImage raise @bitstream.JxlError {
+  guard self.build_uninit().init_codestream(data, apply_orientation)
+    is Initialized(image) else {
+    raise @bitstream.Io("UnexpectedEof: incomplete JPEG XL header")
+  }
+  image.finalize()
+  image
+}
+
+///|
 /// Empty, uninitialized JPEG XL image.
 ///
 /// ```text
@@ -187,8 +203,20 @@ pub fn UninitializedJxlImage::try_init(
   self : UninitializedJxlImage,
   apply_orientation~ : Bool = true,
 ) -> InitializeResult raise @bitstream.JxlError {
-  let buffer = self.buffer.to_bytes()
-  let bitstream = @bitstream.Bitstream::new(buffer)
+  self.init_codestream(self.buffer.to_bytes()[:], apply_orientation)
+}
+
+///|
+fn UninitializedJxlImage::init_codestream(
+  self : UninitializedJxlImage,
+  buffer : BytesView,
+  apply_orientation : Bool,
+) -> InitializeResult raise @bitstream.JxlError {
+  let bitstream = @bitstream.Bitstream::new_range(
+    buffer.data(),
+    buffer.start_offset(),
+    buffer.length(),
+  )
   let header = @image.ImageHeader::parse(bitstream) catch {
     e if e.unexpected_eof() => return NeedMoreData(self)
     e => raise e
@@ -776,10 +804,16 @@ fn JxlImageInner::feed_bytes_inner(
       return
     }
   }
-  self.buffer = concat_bytes(self.buffer, buf)
-  let mut buf = self.buffer[:]
+  if self.buffer.length() != 0 {
+    buf = concat_bytes(self.buffer, buf)[:]
+    self.buffer = b""
+  }
   while buf.length() > 0 {
-    let bitstream = @bitstream.Bitstream::new(buf.to_owned())
+    let bitstream = @bitstream.Bitstream::new_range(
+      buf.data(),
+      buf.start_offset(),
+      buf.length(),
+    )
     let frame = ctx.load_frame_header(bitstream) catch {
       e if e.unexpected_eof() => {
         self.buffer = buf.to_owned()

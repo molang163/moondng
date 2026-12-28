@@ -388,6 +388,53 @@ pub fn TransformedModularSubimage::is_empty(
 }
 
 ///|
+/// When every channel occupies the full canvas and spans multiple groups,
+/// only pointwise transforms can be inverted independently in each group.
+/// The global stream still has an entropy state, even with no pixels.
+pub fn ModularParams::read_independent_groups(
+  self : ModularParams,
+  bs : @bitstream.Bitstream,
+) -> TransformedModularSubimage? raise @bitstream.JxlError {
+  let header = ModularHeader::parse(bs)
+  // Leave the local MA tree and transform setup to the full renderer on fallback.
+  guard header.transform.iter().all(tr => tr is Rct(_)) else { return None }
+  let ma_ctx = header.validate_and_read_ma(
+    bs,
+    ModularChannels::from_params(self),
+    self.ma_config,
+    self.tracker,
+  )
+  let global = TransformedModularSubimage::empty(header, ma_ctx, self.bit_depth)
+  global.decode(bs, 0, false)
+  Some(global)
+}
+
+///|
+/// Bind one unshifted pass group to the caller's reusable channel buffers.
+pub fn TransformedModularSubimage::with_planes(
+  self : TransformedModularSubimage,
+  planes : Array[@grid.Grid[Int32]],
+) -> TransformedModularSubimage {
+  let group = TransformedModularSubimage::empty(
+    self.header,
+    self.ma_ctx,
+    self.bit_depth,
+  )
+  for c, plane in planes {
+    group.channel_info.push(
+      ModularChannelInfo::new(
+        plane.width,
+        plane.height,
+        ChannelShift::from_shift(0),
+      ),
+    )
+    group.channel_indices.push(c)
+    group.grid.push(TransformedGrid::from(plane.as_subgrid()))
+  }
+  group
+}
+
+///|
 pub fn TransformedModularSubimage::is_partial(
   self : TransformedModularSubimage,
 ) -> Bool {
@@ -414,7 +461,8 @@ pub fn TransformedModularSubimage::recursive(
     info: self.channel_info,
     nb_meta_channels: 0,
   }
-  let (header, ma_ctx) = read_and_validate_local_modular_header(
+  let header = ModularHeader::parse(bs)
+  let ma_ctx = header.validate_and_read_ma(
     bs, channels, global_ma_config, tracker,
   )
   let meta_channels = []

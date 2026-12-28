@@ -115,6 +115,7 @@ pub(all) struct ModularParams {
   mut narrow_buffer : Bool
 }
 pub fn ModularParams::new(Int32, Int32, Int32, Int32, Array[ChannelShift], MaConfig?, @grid.AllocTracker?) -> Self
+pub fn ModularParams::read_independent_groups(Self, @bitstream.Bitstream) -> TransformedModularSubimage? raise @bitstream.JxlError
 pub fn ModularParams::with_channels(Int32, Int32, Array[ModularChannelParams], MaConfig?, @grid.AllocTracker?) -> Self
 
 #derive(@debug.Debug)
@@ -207,6 +208,7 @@ pub fn TransformedModularSubimage::finish(Self) -> Bool
 pub fn TransformedModularSubimage::is_empty(Self) -> Bool
 pub fn TransformedModularSubimage::is_partial(Self) -> Bool
 pub fn TransformedModularSubimage::recursive(Self, @bitstream.Bitstream, MaConfig?, @grid.AllocTracker?) -> RecursiveModularImage raise @bitstream.JxlError
+pub fn TransformedModularSubimage::with_planes(Self, Array[@grid.Grid[Int32]]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct WpHeader {
