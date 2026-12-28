@@ -72,6 +72,7 @@ test "wrong-type and empty tone tags each have a single diagnostic" {
   for
     (field, name) in [
       ((4, [0, 0, 1, 1]), "ProfileToneCurve"),
+      ((138, [0, 0, 1, 1]), "ProfileToneCurve"),
       ((11, []), "ifd0.50940"),
     ] {
     let raw = decode(container_fixture(root_extra={ 50940: field }))

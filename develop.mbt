@@ -345,6 +345,11 @@ fn OutputTransform::new(
   guard saturation >= 0.0 && saturation <= 2.0 else {
     raise InvalidOption("saturation must be between 0 and 2")
   }
+  if icc is None &&
+    stage is (Balanced | SRGB) &&
+    selected.color_error is Some(e) {
+    raise e
+  }
   let display = stage == SRGB &&
     tone != Linear &&
     icc is None &&

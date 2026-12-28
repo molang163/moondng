@@ -456,7 +456,10 @@ fn DctFrame::scan_header(
       raise Invalid("invalid progressive JPEG successive approximation")
     }
   } else {
-    guard ss == 0 && se == 63 && ah == 0 && al == 0 else {
+    // Galaxy S23 previews can leave Se at zero. A baseline sequential
+    // scan always codes all 64 coefficients, including in this case.
+    let phone_preview = self.preview && self.sof == 0xc0 && se == 0
+    guard ss == 0 && (se == 63 || phone_preview) && ah == 0 && al == 0 else {
       raise Invalid("invalid sequential JPEG scan")
     }
   }

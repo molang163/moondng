@@ -74,6 +74,10 @@ A main image with an undefined `DefaultCropSize` fraction uses the active width 
 
 主图的 `DefaultCropSize` 分母为零时，按轴补入有效区的宽或高。例如有效区为 32 × 24、裁切起点为零时，`[0/0, 18/1]` 得到 32 × 18。四项全零的 `ActiveArea` 按整图处理。这两种修复在 `check` 中都有提示。明确写成 0/1 的零尺寸、颠倒的矩形和越界裁切仍报错。增强图的两个尺寸都未定义时，沿用主图裁切。
 
+A color matrix or balance vector with the wrong number of entries is ignored independently. For example, three entries in a three-channel `CameraCalibration` give the default identity matrix for that light. Other lights keep their own matrices. A full set of numbers is read in the stored TIFF type. For a list of light codes, only the first code applies. `info` and `check` report these repairs. A missing third light or third color matrix leaves the first pair available. You can still export raw samples if the remaining matrices cannot support color rendering.
+
+颜色矩阵或平衡向量的项数不对时，只忽略该项。例如三通道相机的 `CameraCalibration` 只写了三个数，该光源就用默认单位矩阵，其他光源的矩阵照用。数量正确的数值按实际 TIFF 类型读取，光源编号写了多个时取第一个。`info` 和 `check` 都会报告这些修复。第三组缺光源或颜色矩阵时仍可使用前两组。即使剩余矩阵不足以显影，也能导出原值。
+
 Undefined elements of black levels, their row and column deltas and camera matrices count as zero. The remaining calibration must still be usable. `BaselineExposure` and `BaselineExposureOffset` each default independently to 0 EV. An all-zero `AsShotNeutral` or a zero coordinate in `AsShotWhiteXY` leaves the white balance unspecified. A partially zero neutral limits gains to 1,000. The 0/0 markers for unknown lens parameters and `NoiseReductionApplied` are valid.
 
 黑电平、行列修正和相机矩阵中分母为零的项按零处理，恢复后的标定仍须可用。`BaselineExposure` 和 `BaselineExposureOffset` 分别默认取 0 EV。`AsShotNeutral` 全零或 `AsShotWhiteXY` 任一坐标为零时按未指定白平衡处理。中性向量部分为零时，增益最高为 1,000。镜头参数和 `NoiseReductionApplied` 中表示未知的 0/0 是合法值。

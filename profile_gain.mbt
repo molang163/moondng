@@ -23,12 +23,11 @@ priv struct ProfileGainTable {
 fn Ifd::profile_gain_table(
   self : Ifd,
   area : Rect,
-) -> ProfileGainTable? raise DngError {
-  let v2 = self.entries.contains(52544)
-  if !v2 && !self.entries.contains(52525) {
-    return None
-  }
-  let (_, n, p) = self.field(if v2 { 52544 } else { 52525 }, [7])
+  tag : Int32,
+  report : (String) -> Unit,
+) -> ProfileGainTable raise DngError {
+  let v2 = tag == 52544
+  let (_, n, p) = self.field(tag, [7])
   let header = if v2 { 80 } else { 64 }
   guard n >= header else { raise Invalid("truncated ProfileGainTableMap") }
   let f = self.file
@@ -64,8 +63,7 @@ fn Ifd::profile_gain_table(
   guard rows > 0 &&
     cols > 0 &&
     levels > 0 &&
-    rows <= (n - header) / width / cols / levels &&
-    rows * cols * levels * width == n - header else {
+    rows <= (n - header) / width / cols / levels else {
     raise Invalid("invalid ProfileGainTableMap dimensions")
   }
   guard rows * cols * levels <= 4_194_304 else {
@@ -100,7 +98,11 @@ fn Ifd::profile_gain_table(
     }
     gains[i] = v
   }
-  Some({
+  let tail = n - header - gains.length() * width
+  if tail > 0 {
+    report("ignored \{tail} trailing bytes after the gain table")
+  }
+  {
     area,
     version: if v2 {
       2
@@ -117,7 +119,7 @@ fn Ifd::profile_gain_table(
     origin_x,
     weights,
     gains,
-  })
+  }
 }
 
 ///|

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2 · Phone DNGs and embedded previews · 手机原片与内嵌预览
+
+- Open and develop OnePlus 10 Pro 5G photos that used to fail because the camera wrote too few values in its calibration matrices. Run `check` to see which matrices moondng skipped.
+- Extract [embedded previews](docs/auxiliary-images.md) from more phones. This includes JPEG previews from Xiaomi 14 Ultra, 15 Ultra and 17 Ultra, POCO X8 Pro, OPPO Find X8 Pro, OnePlus 13, Samsung Galaxy S23 and S24+, and NV21 previews from Galaxy S9, S9+, S10, S21 and S22 Ultra.
+- Keep using a [camera profile](docs/camera-profiles.md) when an optional color table is damaged. moondng warns and skips only the affected table or the set that must be used together. If the calibration itself is unusable, you can still extract the sensor values with `raw` and develop with another valid profile when available.
+
+- 一加 10 Pro 5G 的部分照片以前因为标定矩阵缺少数值而打不开。现在可以正常打开和显影，用 `check` 能看到跳过了哪些矩阵。
+- 恢复更多手机的[内嵌预览](docs/auxiliary-images.md)。小米 14 Ultra、15 Ultra、17 Ultra、POCO X8 Pro、OPPO Find X8 Pro、一加 13、三星 Galaxy S23 和 S24+ 可以提取此前读不出的 JPEG 预览。三星 Galaxy S9、S9+、S10、S21 和 S22 Ultra 可以提取 NV21 预览。
+- [相机配置](docs/camera-profiles.md)中的可选颜色表损坏时，moondng 会给出提示，只跳过损坏的表或必须配套使用的那组表。即使标定本身无法使用，仍能用 `raw` 提取传感器原值。有其他有效配置时，也可以换一套显影。
+
 ## 0.5.1 · More phone and camera DNGs, faster first previews
 
 - Open Xiaomi 14 Ultra and OPPO Find X8 Pro files with nonstandard camera tone curves. Keep ordered points within range even when the endpoints differ from the specification. If points are out of order, ignore just the curve. Run `check` to see which point caused the warning.

@@ -124,6 +124,12 @@ test "three hue maps share exactly the matrix weights" {
   }
   let expected = 10.0 * t.profile2_weight + 30.0 * t.profile3_weight
   assert_eq(maps.prepare(t).lookup(0.0, 1.0, 1.0).0, expected)
+  let dual = color_transform({ ..triple_fixture(), profile3: None, })
+  let pair = { ..maps, tables: [maps.tables[0], maps.tables[1]], }
+  assert_eq(
+    pair.prepare(dual).lookup(0.0, 1.0, 1.0).0,
+    10.0 * dual.profile2_weight,
+  )
 }
 
 ///|

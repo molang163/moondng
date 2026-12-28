@@ -51,12 +51,25 @@ test "ProfileGainTableMap interpolates location, min/max and N-scaled curves in 
     assert_eq(m.gain(5.5, 1.5, 0.5, 0.5, 0.5), 4.0)
     let root = inspect_dng(container_fixture(be~, root_extra={ 52525: curves }))
     assert_eq(root.profile_gain_dims, [2, 2, 2])
-    let truncated = container_error(
+    let fallback = decode(
       container_fixture(be~, root_extra={ 52544: (7, [1]) }, extra={
         52525: curves,
       }),
     )
-    assert_true(truncated is Invalid(_))
+    assert_eq(fallback.meta.profile_gain_version, 1)
+    assert_eq(fallback.chosen().gain.unwrap().gains, m.gains)
+    let sub = decode(
+      container_fixture(be~, root_extra={ 52525: curves }, extra={
+        52525: (7, [1]),
+      }),
+    )
+    assert_eq(sub.chosen().gain.unwrap().gains, m.gains)
+    assert_eq(
+      sub.meta.compatibility.issues
+      .filter(i => i.field == "ProfileGainTableMap")
+      .length(),
+      1,
+    )
   }
 }
 
@@ -113,7 +126,7 @@ test "ProfileGainTableMap uses baseline EV before user EV, active centers before
 }
 
 ///|
-test "invalid ProfileGainTableMap geometry, weight, count and gain fail inspection" {
+test "invalid ProfileGainTableMap geometry, weight, count and gain leave the sensor readable" {
   for
     (at, value) in [
       (0, 0),
@@ -129,17 +142,19 @@ test "invalid ProfileGainTableMap geometry, weight, count and gain fail inspecti
     for i in 0..<4 {
       bytes[at + i] = (value >> (8 * i)) & 255
     }
+    let raw = decode(container_fixture(extra={ 52525: (7, bytes) }))
+    assert_true(raw.chosen().gain is None)
     assert_true(
-      container_error(container_fixture(extra={ 52525: (7, bytes) }))
-      is Invalid(_),
+      raw.meta.compatibility.issues.any(i => i.field == "ProfileGainTableMap"),
     )
   }
-  for bytes in [[1], gain_curves().1 + [0]] {
-    assert_true(
-      container_error(container_fixture(extra={ 52525: (7, bytes) }))
-      is Invalid(_),
-    )
-  }
+  assert_true(
+    decode(container_fixture(extra={ 52525: (7, [1]) })).chosen().gain is None,
+  )
+  let tail = decode(
+    container_fixture(extra={ 52525: (7, gain_curves().1 + [0]) }),
+  )
+  assert_eq(tail.chosen().gain.unwrap().version, 1)
 }
 
 ///|
@@ -202,11 +217,14 @@ test "ProfileGainTableMap2 takes precedence, all encodings use gamma before N-sc
     }
   }
   for (kind, gamma) in [(4, 1.0F), (0, 0.24F), (1, 4.01F)] {
+    let raw = decode(
+      container_fixture(root_extra={ 52544: gain_map2(kind, gamma) }, extra={
+        52525: gain_curves(),
+      }),
+    )
+    assert_eq(raw.chosen().gain.unwrap().version, 1)
     assert_true(
-      container_error(
-        container_fixture(root_extra={ 52544: gain_map2(kind, gamma) }),
-      )
-      is Invalid(_),
+      raw.meta.compatibility.issues.any(i => i.field == "ProfileGainTableMap2"),
     )
   }
 }

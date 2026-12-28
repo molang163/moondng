@@ -47,7 +47,13 @@ fn JpegReader::preview_icc(self : JpegReader) -> BytesView? raise DngError {
     raise Invalid("incomplete JPEG ICC APP2 sequence")
   }
   if total == 1 {
-    return Some(parts[1])
+    let profile = parts[1]
+    // A Galaxy S24+ APP2 includes two zero bytes past the ICC payload.
+    let end = profile.length() - 2
+    if end >= 132 && icc_word(profile, 0) == end && profile[end:] == b"\x00\x00" {
+      return Some(profile[:end])
+    }
+    return Some(profile)
   }
   // At most 255 segments of 65519 profile bytes each.
   let out = @buffer.Buffer()

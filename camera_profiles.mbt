@@ -39,6 +39,7 @@ pub struct CameraProfileInfo {
 priv struct CameraProfile {
   info : CameraProfileInfo
   camera : Camera
+  color_error : DngError?
   preview_gain : Double
   hue_sat : HueSatMaps?
   gain : ProfileGainTable?
@@ -137,6 +138,35 @@ let profile_table_tags : Array[Int32] = [
 ]
 
 ///|
+// A file can point many profiles at the same payload. Charge every table
+// before expanding any of them, including the v1 map in a separate raw IFD.
+fn Ifd::check_profile_budget(
+  root : Ifd,
+  raw : Ifd,
+  extra : Array[Ifd],
+  limit : Int32,
+) -> Unit raise DngError {
+  let mut remaining = limit
+  fn charge(dir : Ifd, tag : Int32) -> Unit raise DngError {
+    if dir.entries.get(tag) is Some(at) &&
+      dir.payload(at, dir.file.short(at + 2)) is Some((_, _, n)) {
+      guard n <= remaining else {
+        raise Unsupported("camera profile tables exceed 128 MiB")
+      }
+      remaining -= n
+    }
+  }
+  if raw.position != root.position {
+    charge(raw, 52525)
+  }
+  for dir in [root] + extra {
+    for tag in profile_table_tags {
+      charge(dir, tag)
+    }
+  }
+}
+
+///|
 fn profile_field(index : Int32, field : String) -> String {
   if index == 0 {
     field
@@ -146,18 +176,103 @@ fn profile_field(index : Int32, field : String) -> String {
 }
 
 ///|
+// Directory parsing has already checked each payload against the file.
+// Recover locally from a malformed table inside that span, including in
+// extra profiles. Keep the other calibration data.
+fn[T] optional_profile_table(
+  issues : Array[CompatibilityIssue],
+  field : String,
+  read : ((String) -> Unit) -> T raise DngError,
+) -> T? {
+  fn report(message : String) -> Unit {
+    issues.push({ field, message, })
+  }
+  Some(read(report)) catch {
+    Invalid(reason) | Unsupported(reason) | InvalidOption(reason) => {
+      report("\{reason}, ignored table")
+      None
+    }
+  }
+}
+
+///|
+// A damaged primary calibration still describes an image with a known
+// number of planes. Do not invent a color transform for it.
+fn Camera::uncalibrated(planes : Int32) -> Camera {
+  {
+    analog: Array::make(planes, 1.0),
+    neutral: [],
+    white_xy: [],
+    baseline_ev: 0.0,
+    profile1: {
+      illuminant: 0,
+      illuminant_xy: [],
+      color: [],
+      calibration: [],
+      forward: [],
+      reduction: [],
+    },
+    profile2: None,
+    profile3: None,
+  }
+}
+
+///|
+fn Ifd::profile_code(
+  self : Ifd,
+  tag : Int32,
+  field : String,
+  issues : Array[CompatibilityIssue],
+) -> Int32 raise DngError {
+  guard self.entries.get(tag) is Some(at) else { return 0 }
+  let value = self.ints(tag, 1, types=[3, 4])[0]
+  if self.file.short(at + 2) == 3 {
+    issues.push({ field, message: "using SHORT in place of LONG", })
+  }
+  value
+}
+
+///|
 fn Ifd::camera_profiles(
   root : Ifd,
   raw : Ifd,
   extra : Array[Ifd],
+  signature : String?,
+  shot : String,
   planes : Int32,
   colors : Array[Int32],
   active : Rect,
   issues : Array[CompatibilityIssue],
   preview_gain~ : Double = 1.0,
-) -> (Array[CameraProfile], Int32, Array[Ifd]) raise DngError {
-  let shot = root.text(50934)
-  let baseline = root.baseline_exposure(issues)
+) -> (Array[CameraProfile], Int32, Array[Ifd], Int32) raise DngError {
+  root.check_profile_budget(raw, extra, 134217728)
+  let empty = Camera::uncalibrated(planes)
+  let mut common_error = None
+  let common = root.as_shot(empty, issues) catch {
+    e => {
+      issues.push({ field: "Camera", message: Show::to_string(e), })
+      common_error = Some(e)
+      empty
+    }
+  }
+  let reference = try {
+    let code = if root.entries.contains(50879) {
+      root.ints(50879, 1, types=[3])[0]
+    } else {
+      0
+    }
+    guard code <= 2 else { raise Invalid("invalid ColorimetricReference") }
+    code
+  } catch {
+    e => {
+      issues.push({
+        field: "ColorimetricReference",
+        message: Show::to_string(e),
+      })
+      common_error = Some(e)
+      0
+    }
+  }
   let mut selected = 0
   let profiles : Array[CameraProfile] = []
   fn read(
@@ -165,26 +280,30 @@ fn Ifd::camera_profiles(
     issues : Array[CompatibilityIssue],
   ) -> CameraProfile raise DngError {
     let index = profiles.length()
-    let label = dir.text(50936)
+    let label = annotation(issues, profile_field(index, "ProfileName"), "", () => {
+      dir.text(50936)
+    })
     let name = if label.is_empty() && !extra.is_empty() {
-      issues.push({
-        field: profile_field(index, "ProfileName"),
-        message: "missing name in multi-profile DNG, using Embedded",
-      })
+      if !dir.entries.contains(50936) ||
+        !issues.any(i => i.field == profile_field(index, "ProfileName")) {
+        issues.push({
+          field: profile_field(index, "ProfileName"),
+          message: "missing name in multi-profile DNG, using Embedded",
+        })
+      }
       "Embedded"
     } else {
       label
     }
-    let policy = if dir.entries.contains(50941) {
-      dir.ints(50941, 1, types=[4])[0]
-    } else {
-      0
-    }
-    let black = if dir.entries.contains(51110) {
-      dir.ints(51110, 1, types=[4])[0]
-    } else {
-      0
-    }
+    let policy_field = profile_field(index, "ProfileEmbedPolicy")
+    let black_field = profile_field(index, "DefaultBlackRender")
+    // A malformed policy must never confer permission to copy a profile.
+    let policy = annotation(issues, policy_field, 2, () => {
+      dir.profile_code(50941, policy_field, issues)
+    })
+    let black = annotation(issues, black_field, 0, () => {
+      dir.profile_code(51110, black_field, issues)
+    })
     // Report the actual code. In particular, an unknown embed policy
     // cannot be interpreted as permission to copy the profile.
     if policy > 3 {
@@ -199,7 +318,53 @@ fn Ifd::camera_profiles(
         message: "unknown black render hint \{black}",
       })
     }
-    let camera = root.camera(dir, planes, baseline, issues).rgb_order(colors)
+    let profile_signature = annotation(
+      issues,
+      profile_field(index, "ProfileCalibrationSignature"),
+      None,
+      () => Some(dir.text(50932)),
+    )
+    let matched = signature is Some(_) && signature == profile_signature
+    // Only color conversion depends on these fields. Directory and payload
+    // bounds have already been checked. A broken CR is skipped by the caller.
+    let mut color_error = common_error
+    let (camera, hdr, hint) = try {
+      let camera = root
+        .camera(dir, index, common, matched, issues)
+        .rgb_order(colors)
+      if index > 0 &&
+        planes > 1 &&
+        [50721, 50722, 52531].any(tag => dir.entries.contains(tag)) &&
+        camera.profile1.color.is_empty() &&
+        !(camera.profile2 is Some(second) && !second.color.is_empty()) {
+        raise Invalid("no usable ColorMatrix")
+      }
+      let (hdr, hint) = dir.dynamic_range(index, issues)
+      (camera, hdr, hint)
+    } catch {
+      e if index == 0 => {
+        issues.push({ field: "CameraProfile", message: Show::to_string(e), })
+        color_error = Some(e)
+        (common.rgb_order(colors), false, None)
+      }
+      e => raise e
+    }
+    // Validate the default choice up front. Other named styles (including
+    // monochrome projections) are checked only when explicitly requested.
+    if planes >= 2 && (index == 0 || (!shot.is_empty() && name == shot)) {
+      for light in [Some(camera.profile1), camera.profile2, camera.profile3] {
+        if light is Some(p) && !p.color.is_empty() {
+          check_profile(p, planes) catch {
+            e if index == 0 =>
+              issues.push({
+                field: "CameraProfile",
+                message: Show::to_string(e),
+              })
+            e => raise e
+          }
+        }
+      }
+    }
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)
@@ -207,25 +372,55 @@ fn Ifd::camera_profiles(
     if camera.profile3 is Some(c) {
       lights.push(c.illuminant)
     }
-    let (hdr, hint) = dir.dynamic_range(index, issues)
-    let hue_sat = dir.hue_sat_maps(hdr, index, issues)
+    let hue_sat = dir.hue_sat_maps(
+      hdr,
+      index,
+      issues,
+      triple=camera.profile3 is Some(_),
+    )
     let look = dir.hue_sat_maps(hdr, index, issues, look=true)
     let curve = dir.profile_curve(hdr, index, issues)
     // DNG p. 88: the selected profile overrides IFD 0, which overrides
     // Raw IFD v1. Share the default tables when an override is absent.
-    let gain = if dir.entries.contains(52544) {
-      dir.profile_gain_table(active)
-    } else if index > 0 {
-      profiles[0].gain
-    } else if raw.entries.contains(52525) {
-      raw.profile_gain_table(active)
+    let mut gain = if dir.entries.contains(52544) {
+      optional_profile_table(
+        issues,
+        profile_field(index, "ProfileGainTableMap2"),
+        report => dir.profile_gain_table(active, 52544, report),
+      )
     } else {
-      root.profile_gain_table(active)
+      None
     }
-    let rgb = if index > 0 && !dir.entries.contains(52543) {
-      profiles[0].rgb
+    if gain is None {
+      if index > 0 {
+        gain = profiles[0].gain
+      } else {
+        let sources = if raw.position == root.position {
+          [raw]
+        } else {
+          [raw, root]
+        }
+        for source in sources {
+          if source.entries.contains(52525) {
+            gain = optional_profile_table(issues, "ProfileGainTableMap", report => {
+              source.profile_gain_table(active, 52525, report)
+            })
+            if gain is Some(_) {
+              break
+            }
+          }
+        }
+      }
+    }
+    let mut rgb = if dir.entries.contains(52543) {
+      optional_profile_table(issues, profile_field(index, "RGBTables"), report => {
+        dir.rgb_tables(report)
+      })
     } else {
-      dir.rgb_tables()
+      None
+    }
+    if rgb is None && index > 0 {
+      rgb = profiles[0].rgb
     }
     let info : CameraProfileInfo = {
       name,
@@ -239,7 +434,7 @@ fn Ifd::camera_profiles(
         () => dir.text(50942),
       ),
       embed_policy: policy,
-      calibration_signature: dir.text(50932),
+      calibration_signature: profile_signature.unwrap_or(""),
       default_black_render: black,
       baseline_ev: camera.baseline_ev,
       hdr,
@@ -253,22 +448,20 @@ fn Ifd::camera_profiles(
       rgb_tables: rgb.map(m => m.names.copy()).unwrap_or([]),
       sequential: rgb.map(m => m.sequential).unwrap_or(false),
     }
-    { info, camera, preview_gain, hue_sat, gain, look, curve, rgb, }
+    {
+      info,
+      camera,
+      color_error,
+      preview_gain,
+      hue_sat,
+      gain,
+      look,
+      curve,
+      rgb,
+    }
   }
-  // A small file can point many profiles at the same tables. Count even
-  // discarded profiles toward the budget before expanding HSV values.
-  let mut budget = 134217728
   let dirs = []
   for slot, dir in [root] + extra {
-    for tag in profile_table_tags {
-      if dir.entries.get(tag) is Some(at) &&
-        dir.payload(at, dir.file.short(at + 2)) is Some((_, _, n)) {
-        guard n <= budget else {
-          raise Unsupported("camera profile tables exceed 128 MiB")
-        }
-        budget -= n
-      }
-    }
     let warnings = []
     let profile = read(dir, warnings) catch {
       Invalid(reason) | Unsupported(reason) if slot > 0 => {
@@ -289,7 +482,7 @@ fn Ifd::camera_profiles(
     dirs.push(dir)
     profiles.push(profile)
   }
-  (profiles, selected, dirs)
+  (profiles, selected, dirs, reference)
 }
 
 ///|
