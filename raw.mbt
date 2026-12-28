@@ -371,6 +371,7 @@ fn RawImage::read_external_block(
 fn RawImage::decode_all(
   self : RawImage,
   data : Bytes,
+  progress? : (Int32, Int32) -> Unit,
 ) -> RawImage raise DngError {
   let padded = Ref(false)
   let scratch : JxlScratch? = if self.meta.compression == 52546 &&
@@ -389,6 +390,9 @@ fn RawImage::decode_all(
       issues=self.meta.compatibility.issues,
     )
     self.put_block(i, block)
+    if progress is Some(send) {
+      send(i + 1, self.layout.offsets.length())
+    }
     // Only this loop knows the caller cannot keep the decoded tile.
     if scratch is Some(work) && block.data is U16(buf) {
       work.pixels = Some(buf)

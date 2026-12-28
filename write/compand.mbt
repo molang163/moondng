@@ -100,6 +100,7 @@ fn scene_curve(lo : Int32, hi : Int32, weight : Double) -> FixedArray[UInt16] {
 fn compand(
   reader : @dng.RawRows,
   tables : Array[FixedArray[UInt16]],
+  rows~ : (Int32) -> Unit,
 ) -> Array[(Int32, Int32)] raise @dng.DngError {
   let m = reader.meta
   let area = m.active
@@ -123,6 +124,7 @@ fn compand(
         }
       }
     }
+    rows(top + src.length() / pitch)
   })
   let pixels = area.width.to_int64() * area.height.to_int64()
   let limit = ((pixels + 50000L) / 100000L).to_int()

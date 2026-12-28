@@ -124,6 +124,20 @@ pub fn RawRows::is_lossy(self : RawRows) -> Bool {
 }
 
 ///|
+/// Decode a full image for rendering, including any selected semantic
+/// masks. Reuse the open directories without advancing the row reader.
+/// Reports completed and total main-image blocks. Requires the full source.
+pub fn RawRows::decode_image(
+  self : RawRows,
+  progress? : (Int32, Int32) -> Unit,
+) -> RawImage raise DngError {
+  guard !self.external else {
+    raise InvalidOption("image decoding requires the full source")
+  }
+  self.file.with_masks().header(self.source).decode_all(self.source, progress?)
+}
+
+///|
 /// Visit the original rows once before reading them, for example to
 /// measure the range of each plane. Treat each band as read-only.
 /// A single compressed strip has to be decoded in full, so reuse it.

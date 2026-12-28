@@ -26,7 +26,10 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
     result,
   )
   assert_eq(progress[0], 0)
-  assert_true(progress.contains(50))
+  for step in [1, 9, 10, 12, 15, 25, 50, 99] {
+    assert_true(progress.contains(step))
+  }
+  assert_true(progress.any(p => p > 15 && p < 25))
   assert_eq(progress[progress.length() - 1], 100)
   for i in 1..<progress.length() {
     assert_true(progress[i] > progress[i - 1])

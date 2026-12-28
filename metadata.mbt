@@ -636,19 +636,24 @@ fn parse_dng(
   decode_masks~ : Bool = false,
 ) -> Parsed raise DngError {
   let file = DngFile::open(data)
-  let parsed = file.main
   if decode_masks {
-    {
-      ..parsed,
-      masks: semantic_masks(
-        file.other,
-        parsed.mask_names(),
-        parsed,
-        reserved=file.reserved,
-      ),
-    }
+    file.with_masks()
   } else {
-    parsed
+    file.main
+  }
+}
+
+///|
+fn DngFile::with_masks(file : DngFile) -> Parsed raise DngError {
+  let parsed = file.main
+  {
+    ..parsed,
+    masks: semantic_masks(
+      file.other,
+      parsed.mask_names(),
+      parsed,
+      reserved=file.reserved,
+    ),
   }
 }
 

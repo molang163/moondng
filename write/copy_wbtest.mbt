@@ -21,7 +21,19 @@ test "Auto copies compressed originals and only compact mode changes lossless sa
   assert_eq(results, [false, false])
   let edits = parse_edits(b"{\"exposure\":0.8}")
   for src in [jpeg, xl, lossy] {
-    let dst = convert_verified(src, edits~, kept=report)
+    let progress = []
+    let dst = convert_verified(src, edits~, progress=p => progress.push(p), kept=kept => {
+      progress.push(-1)
+      report(kept)
+    })
+    assert_eq(progress[0], 0)
+    assert_true(progress.contains(9) && progress.contains(15))
+    assert_true(progress.contains(50))
+    let n = progress.length()
+    assert_eq(progress[n - 3:], [99, -1, 100][:])
+    for i in 1..<(n - 2) {
+      assert_true(progress[i] > progress[i - 1])
+    }
     verify(src, dst, edits~, kept_original=true)
     verify_prefix(src, dst, edits~, kept_original=true)
     assert_eq(

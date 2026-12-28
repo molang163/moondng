@@ -137,8 +137,21 @@ pub fn transcode(
   remove_edits~ : Bool = false,
   sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
+  begin_transcode(source, compression, edits, remove_edits, sampling, _ => ())
+}
+
+///|
+fn begin_transcode(
+  source : Bytes,
+  compression : Compression,
+  edits : @edit.Edits?,
+  remove_edits : Bool,
+  sampling : @edit.Sampling,
+  report : (Int32) -> Unit,
+) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   check_edits(edits, remove_edits)
   let reader = @dng.read_rows(source)
+  report(1)
   let m = reader.meta
   let keep = (compression == Auto && m.compression != 1) ||
     (compression == AutoLossyJPEGXL && reader.is_lossy())
@@ -155,15 +168,19 @@ pub fn transcode(
   let file = if edits is Some(_) ||
     remove_edits ||
     compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
-    file.with_previews(source, m, edits, sampling, remove_edits~)
+    file.with_previews(source, reader, edits, sampling, remove_edits~, report~)
   } else {
     file
   }
+  report(15)
   if keep {
     return (start_copy(file, source, reader), reader)
   }
   if distance is Some(d) {
-    return (start_lossy(file, reader, d), reader)
+    let enc = start_lossy(file, reader, d, rows=y => {
+      report(15 + (y.to_int64() * 10L / m.height.to_int64()).to_int())
+    })
+    return (enc, reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -410,8 +427,9 @@ pub fn convert(
 /// With edits the embedded JPEG uses the given overview sampling.
 /// With remove_edits the JPEG uses default settings and readback checks
 /// that no active adjustments remain. These options are mutually exclusive.
-/// Progress counts encoded and verified rows. Percentages increase
-/// from 0 to 100, with 100 reserved for a successful digest check.
+/// Progress counts preview work (0–15), writing (15–50) and readback
+/// (50–100). Each percentage is reported at most once, in increasing order.
+/// Only a successful result reaches 100.
 pub fn convert_verified(
   source : Bytes,
   edits? : @edit.Edits,
@@ -430,17 +448,14 @@ pub fn convert_verified(
   }
   report(0)
   let compression : Compression = if lossy { AutoLossyJPEGXL } else { Auto }
-  let (enc, reader) = transcode(
-    source,
-    compression~,
-    edits?,
-    remove_edits~,
-    sampling~,
+  let (enc, reader) = begin_transcode(
+    source, compression, edits, remove_edits, sampling, report,
   )
   let distance = enc.lossy_distance()
   let height = reader.meta.height.to_int64()
+  let start = if distance is Some(_) { 25 } else { 15 }
   let result = enc.collect(reader, rows=y => {
-    report((y.to_int64() * 50L / height).to_int())
+    report(start + (y.to_int64() * (50 - start).to_int64() / height).to_int())
   })
   let check = open_verifier(
     source,

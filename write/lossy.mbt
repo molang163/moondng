@@ -59,6 +59,7 @@ fn start_lossy(
   file : Container,
   reader : @dng.RawRows,
   distance : Double,
+  rows~ : (Int32) -> Unit,
 ) -> Encoder raise @dng.DngError {
   let m = reader.meta
   let layout = sensor_layout(m, Unsigned(16), LosslessJPEGXL, false)
@@ -69,7 +70,7 @@ fn start_lossy(
     th: ceil_div(layout.th, 16) * 16,
   }
   let tables = linear_tables(m, file)
-  let ranges = compand(reader, tables)
+  let ranges = compand(reader, tables, rows~)
   let mut total = 0
   for range in ranges {
     total += range.1 - range.0
