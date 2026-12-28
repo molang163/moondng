@@ -245,6 +245,10 @@ extern "js" fn download_file(
   #|}
 
 ///|
+extern "js" fn make_file(bytes : Js, name : String, kind : String) -> Js =
+  #|(bytes, name, kind) => new File([bytes], name, {type: kind})
+
+///|
 fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
   ignore(download_file(parts, name, kind))
 }

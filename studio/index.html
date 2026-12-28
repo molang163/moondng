@@ -54,6 +54,7 @@
         <button id="full" type="button">1:1</button>
         <span id="zoom"></span>
       </div>
+      <button id="merge-open" type="button"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span id="merge-name"></span></button>
       <button id="copy" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>
       <button id="paste" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM12 11v6m-3-3 3 3 3-3"/></svg></button>
     </div>
@@ -179,7 +180,14 @@
   </dialog>
   <dialog id="saver">
     <div id="saver-body"></div>
-    <div id="saver-bar" hidden><i id="saver-done"></i></div>
+    <div id="saver-bar" class="progress" hidden><i id="saver-done"></i></div>
+  </dialog>
+  <dialog id="merge" aria-labelledby="merge-title">
+    <h2 class="title" id="merge-title"></h2>
+    <div id="merge-photos"></div>
+    <p id="merge-status" class="help" aria-live="polite"></p>
+    <div id="merge-bar" class="progress" hidden><i id="merge-done"></i></div>
+    <div class="buttons done"><button id="merge-cancel" type="button"></button><button id="merge-start" type="button" class="primary"></button></div>
   </dialog>
   <input id="file" type="file" accept=".dng,.tif,.tiff,image/x-adobe-dng" multiple hidden>
   <!--SCRIPT-->

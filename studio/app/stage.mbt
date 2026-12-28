@@ -1080,7 +1080,7 @@ fn Frame::show_picture(
   act : (Js, Int32) -> Unit,
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
-  self.use_date(text_of(note, "date"))
+  self.use_note(note)
   if number_of(note, "length") > 0.0 {
     decode_picture(
       reply.get("buffer"),

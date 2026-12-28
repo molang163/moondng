@@ -157,7 +157,9 @@ footer a:hover { color: var(--lamp); }
 .open:not(.many) .film > :not(.zoom) { display: none; }
 :where(#strip) { display: flex; gap: 6px; overflow-x: auto; min-width: 0; padding: 3px 6px; scrollbar-width: none; }
 .film .icon { align-self: center; flex: none; }
-.film #copy { margin-left: 8px; }
+.film #merge-open { flex: none; display: flex; align-items: center; gap: 6px; height: 32px; margin-left: 8px; padding: 0 9px; background: none; color: #aaa; white-space: nowrap; }
+.film #merge-open:hover { color: var(--text); }
+.film #merge-open svg { width: 19px; height: 19px; }
 .film #more { color: #aaa; border: 1px dashed #454545; }
 .frame { position: relative; flex: none; display: grid; grid-template-rows: 17px var(--thumb) 18px; padding: 0; border-radius: 0; background: none; font-size: 10px; color: #999; text-align: left; }
 .frame:hover { background: #1a1a1a; }
@@ -314,8 +316,19 @@ dialog .choice { margin: 4px 0 12px; }
 dialog .done { padding: 0; margin-top: 16px; }
 #export-status { overflow-wrap: anywhere; }
 dialog .running { opacity: .45; pointer-events: none; }
-#saver-bar { height: 4px; margin-top: 16px; border-radius: 2px; background: #111; overflow: hidden; }
-#saver-bar i { display: block; height: 100%; width: 0; background: var(--lamp); }
+.progress { height: 4px; margin-top: 16px; border-radius: 2px; background: #111; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: var(--lamp); }
+
+#merge { width: min(520px, 94vw); }
+#merge-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; max-height: min(46vh, 340px); overflow-y: auto; margin: 0 -4px; padding: 4px; scrollbar-width: thin; }
+.pick { position: relative; padding: 0; border-radius: 5px; background: #171717; overflow: hidden; aspect-ratio: 3 / 2; }
+.pick canvas { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .4; transition: opacity .12s; }
+.pick:hover canvas { opacity: .7; }
+.pick span { position: absolute; left: 6px; top: 3px; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; }
+.pick::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #fffa; background: #0006; }
+.pick.on { box-shadow: 0 0 0 2px var(--lamp); }
+.pick.on canvas { opacity: 1; }
+.pick.on::after { box-shadow: none; background: var(--lamp) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%231b1206' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 9.3 2.7 2.7L13 6.5'/%3E%3C/svg%3E"); }
 
 #howto { width: min(430px, 94vw); }
 #howto dt { font-weight: 600; }
@@ -374,6 +387,8 @@ dialog .running { opacity: .45; pointer-events: none; }
   #reset { margin: 0; }
   .film { padding: 0 6px; gap: 2px; align-items: center; }
   .film #copy { margin-left: 0; }
+  .film #merge-open { justify-content: center; width: 36px; height: 38px; margin-left: 0; padding: 0; }
+  .film #merge-open span, .film #paste:disabled { display: none; }
   .film .icon { width: 36px; height: 38px; }
   .film #more { width: 32px; height: 32px; }
   .film { --thumb: 36px; }
@@ -425,8 +440,8 @@ dialog .running { opacity: .45; pointer-events: none; }
   #tabs svg { display: block; width: 23px; height: 23px; stroke-width: 1.6; }
   .chart { position: fixed; z-index: 1; top: calc(env(safe-area-inset-top) + 8px); left: calc(env(safe-area-inset-left) + 90px); width: 66px; margin: 0; }
   .chart canvas { height: 32px; }
-  #saver { width: 100%; max-width: 100%; margin-bottom: 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; }
-  #saver .done button { flex: 1; min-height: 46px; font-size: 15px; }
+  :is(#saver, #merge) { width: 100%; max-width: 100%; margin-bottom: 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; }
+  :is(#saver, #merge) .done button { flex: 1; min-height: 46px; font-size: 15px; }
   #crop .done button { min-height: 42px; padding-inline: 20px; }
 }
 /* One finger on the picture and two for zooming leave less for buttons. */

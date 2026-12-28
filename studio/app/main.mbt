@@ -536,6 +536,7 @@ fn main {
   start_bar()
   start_panel()
   start_export()
+  start_merge()
   start_library()
   start_gestures()
   start_keys()
