@@ -483,7 +483,13 @@ class CliTest(unittest.TestCase):
         damaged = bytearray(photo)
         damaged[12+len(RAMP):16+len(RAMP)] = bytes(4)  # primary ColorMatrix1
         self.source.write_bytes(damaged)
-        self.cli("develop", self.source, "bad.png", status=1)
+        info = json.loads(self.cli("info", self.source))
+        self.assertEqual(info["selected_profile"], 1)
+        self.assertIn("CameraProfile", [e["field"] for e in info["compatibility"]["issues"]])
+        self.cli("raw", self.source, "damaged.raw")
+        self.assertEqual((self.folder / "damaged.raw").read_bytes(), RAMP)
+        self.assertEqual(default, pixels("good-extra.ppm"))
+        self.cli("develop", self.source, "bad.png", "--camera-profile", "Day", status=1)
         self.assertFalse((self.folder / "bad.png").exists())
 
     def test_float_export(self):

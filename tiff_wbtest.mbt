@@ -724,12 +724,12 @@ test "unknown white point and empty neutral use the no-tag white balance" {
     ] {
     assert_true(container_error(container_fixture(extra~)) is Invalid(_))
   }
-  assert_true(
-    container_error(
-      container_fixture(root_extra={ 50727: (5, [1, 1, 0, 0, 1, 1]) }),
-    )
-    is Invalid(_),
+  let bad = decode(
+    container_fixture(root_extra={ 50727: (5, [1, 1, 0, 0, 1, 1]) }),
   )
+  assert_eq(bad.to_le_bytes(), decode(container_fixture()).to_le_bytes())
+  assert_true(bad.meta.compatibility.issues.any(i => i.field == "Camera"))
+  assert_true((Ok(bad.develop()) catch { e => Err(e) }) is Err(Invalid(_)))
 }
 
 ///|
@@ -737,8 +737,11 @@ test "an entire undefined matrix cannot stand in for a camera calibration" {
   for tag in [50721, 50723, 50964] {
     let entry : Map[Int32, (Int32, Array[Int32])] = Map([])
     entry[tag] = (10, Array::make(18, 0))
+    let bad = decode(container_fixture(root_extra=entry))
+    assert_eq(bad.to_le_bytes(), decode(container_fixture()).to_le_bytes())
     assert_true(
-      container_error(container_fixture(root_extra=entry)) is Invalid(_),
+      bad.meta.compatibility.issues.any(i => i.field == "CameraProfile"),
     )
+    assert_true((Ok(bad.develop()) catch { e => Err(e) }) is Err(Invalid(_)))
   }
 }

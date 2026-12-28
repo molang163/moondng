@@ -11,7 +11,6 @@ priv struct HueSatMaps {
   values : Int32
   encoding : Int32
   hdr : Bool
-  lights : Array[Int32]
   tables : Array[Array[Double]]
 }
 
@@ -67,6 +66,7 @@ fn Ifd::hue_sat_maps(
   profile : Int32,
   issues : Array[CompatibilityIssue],
   look~ : Bool = false,
+  triple~ : Bool = false,
 ) -> HueSatMaps? {
   let (dim, params, data_tags, name) = if look {
     (50981, 51108, [50982], "ProfileLookTable")
@@ -105,7 +105,6 @@ fn Ifd::hue_sat_maps(
   guard dims is Some((hues, sats, values)) else { return None }
   let count = 3 * hues * sats * values
   let tables = []
-  let lights = []
   for i, tag in data_tags {
     guard self.entries.contains(tag) else { continue }
     let field = if look {
@@ -114,17 +113,23 @@ fn Ifd::hue_sat_maps(
       "ProfileHueSatMapData\{i + 1}"
     }
     let data = optional_profile_table(issues, profile_field(profile, field), report => {
-      guard tag != 52537 || self.entries.contains(52529) else {
-        raise Invalid("missing CalibrationIlluminant3")
+      guard tag != 52537 || triple else {
+        raise Invalid("no usable third calibration")
       }
       self.hue_sat_data(tag, count, sats, report)
     })
     if data is Some(table) {
       tables.push(table)
-      lights.push(i)
     }
   }
   guard !tables.is_empty() else { return None }
+  if triple && tables.length() != 3 {
+    issues.push({
+      field: profile_field(profile, name),
+      message: "three illuminants require three usable maps, ignoring all maps",
+    })
+    return None
+  }
   let encoding = if self.entries.contains(params) {
     let field = profile_field(profile, name + "Encoding")
     annotation(issues, field, 0, () => {
@@ -144,7 +149,7 @@ fn Ifd::hue_sat_maps(
   } else {
     0
   }
-  Some({ hues, sats, values, encoding, hdr, lights, tables, })
+  Some({ hues, sats, values, encoding, hdr, tables, })
 }
 
 ///|
@@ -173,23 +178,7 @@ fn HueSatMaps::prepare(
       profile.profile3_weight,
     )
   } else {
-    // Keep the original two-light arithmetic. When one of three tables is
-    // missing, renormalize the weights of the two surviving light indices.
-    let w2 = profile.profile2_weight
-    let w3 = profile.profile3_weight
-    let weight = if w3 == 0.0 && self.lights[1] == 1 {
-      w2
-    } else {
-      let weights = [(1.0 - w2 - w3).max(0.0), w2, w3]
-      let a = weights[self.lights[0]]
-      let b = weights[self.lights[1]]
-      if b > 0.0 {
-        b / (a + b)
-      } else {
-        0.0
-      }
-    }
-    blend_matrix(self.tables[0], self.tables[1], weight)
+    blend_matrix(self.tables[0], self.tables[1], profile.profile2_weight)
   }
   let to_srgb = rimm_to_srgb()
   let inverse = inverse3(to_srgb, "ProPhoto RGB")

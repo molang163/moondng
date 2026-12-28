@@ -29,9 +29,13 @@ When several profiles are present, an unnamed profile appears as `Embedded`. If 
 
 有多套配置时，缺少名称的配置显示为 `Embedded`。附加配置本身无法读取时，`ExtraCameraProfiles` 会说明跳过它的原因。选择时按 `info` 剩余列表的序号。三通道相机忽略降维矩阵。
 
-A malformed optional table in the main or an extra profile leaves the other tables and the profile selection intact. `info` and `check` name the field and explain the repair. An unusable hue/saturation map, look table, tone curve, gain map or RGB table behaves like an absent one. For example, an unusable gain map in an extra profile allows the main profile’s gain map to apply. Out-of-file offsets, truncated image data and the shared 128 MiB profile table limit still apply.
+If the main calibration is invalid, `info` and `check` report the problem and `raw` can still extract samples. Rendering fails when it needs the invalid calibration. A valid alternative profile can still be used. A truncated extra profile (CR) is skipped with a warning. A truncated main image or an out-of-file field in the main profile still causes an error. The shared 128 MiB limit on profile tables includes the v1 gain map in the raw SubIFD.
 
-主配置和附加配置都按表处理错误。`info` 和 `check` 会指出具体字段和处理原因。色相饱和度表、风格表、影调曲线、增益图或 RGB 表无法使用时，效果与缺少该表相同，仍可选用这套配置和其他表。例如附加配置自己的增益图损坏时，可以沿用主配置的增益图。数据偏移越界、主图截断或配置表总量超过 128 MiB 仍会报错。
+主配置的颜色标定有误时，`info` 和 `check` 会提示原因，`raw` 仍可提取原值。显影用到错误的标定才会报错，也可选用其他有效配置。附加配置（CR）越界或截断时只跳过这一套，并给出提示。主图截断、主配置字段越界仍会报错。配置表总量上限为 128 MiB，包含 RAW 子目录中的第一版增益图。
+
+An unusable optional table behaves like an absent one. For example, an extra profile with a damaged gain map can inherit the main profile’s gain map. The third hue/saturation map requires a usable third calibration. With three calibrations, moondng applies all three maps together or warns and omits the incomplete set. Adobe DNG SDK 1.7.1 rejects some incomplete sets that moondng can render without the maps.
+
+可选表损坏时按缺少该表处理。例如附加配置的增益图损坏时，可沿用主配置的增益图。第三组标定可用时才读取第三张色相饱和度表。三光源配置需要三张表配套使用，缺失或损坏其中一部分时，会给出提示并忽略整组表。部分缺表样例会被 Adobe DNG SDK 1.7.1 拒绝，moondng 可以跳过这组表继续显影。
 
 On 32 × 24 test images with a 96-byte `ProfileGainTableMap`, Adobe DNG SDK 1.7.1 ignored an unknown TIFF type. It rejected three other cases with exit code 106 (zero spacing, invalid grid dimensions and a non-finite DOUBLE). moondng recovers these three images too. In all four cases it warns and omits only the gain map.
 

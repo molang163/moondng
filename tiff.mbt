@@ -512,9 +512,8 @@ fn Ifd::packed_preview(
     ) else {
     return 0
   }
-  let types = if self.big { [4, 16] } else { [4] }
-  ignore(self.field(273, types, count=1))
-  ignore(self.field(279, types, count=1))
+  ignore(self.field(273, self.int_types(273), count=1))
+  ignore(self.field(279, self.int_types(279), count=1))
   let (_, n, _) = self.field(258, [3])
   guard n is (1 | 3) && self.ints(258, n) is ([4, 2, 0] | [12]) else {
     return 0

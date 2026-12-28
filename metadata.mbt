@@ -304,29 +304,46 @@ fn Ifd::baseline_exposure(
   self : Ifd,
   issues : Array[CompatibilityIssue],
 ) -> Double raise DngError {
-  if !self.entries.contains(50730) {
-    return 0.0
+  guard self.entries.get(50730) is Some(at) else { return 0.0 }
+  if self.file.short(at + 2) is (5 | 10) && self.entry_count(at) == 1 {
+    let (_, _, pos) = self.field(50730, [5, 10], count=1)
+    if self.file.uint64(pos) == 0 {
+      issues.push({
+        field: "BaselineExposure",
+        message: "zero over zero, using the default 0 EV",
+      })
+      return 0.0
+    }
   }
-  let (_, _, pos) = self.field(50730, [5, 10], count=1)
-  if self.file.uint64(pos) == 0 {
-    issues.push({
-      field: "BaselineExposure",
-      message: "zero over zero, using the default 0 EV",
-    })
-    return 0.0
-  }
-  self.numbers(50730, 1, [5, 10], recover=("BaselineExposure", issues))[0]
+  self.exposure_value(50730, "BaselineExposure", issues)
 }
 
 ///|
-fn Ifd::camera(
+fn Ifd::exposure_value(
   self : Ifd,
-  dir : Ifd,
-  profile_index : Int32,
-  channels : Int32,
-  baseline : Double,
+  tag : Int32,
+  field : String,
+  issues : Array[CompatibilityIssue],
+) -> Double raise DngError {
+  let values = self.color_values(
+    tag,
+    1,
+    [5, 10],
+    field,
+    issues,
+    recover=(field, issues),
+  )
+  values.get(0).unwrap_or(0.0)
+}
+
+///|
+// These tags belong to IFD 0 and apply to every embedded profile.
+fn Ifd::as_shot(
+  self : Ifd,
+  camera : Camera,
   issues : Array[CompatibilityIssue],
 ) -> Camera raise DngError {
+  let channels = camera.analog.length()
   let neutral = self.color_values(
     50728,
     channels,
@@ -337,11 +354,7 @@ fn Ifd::camera(
   )
   let white_xy = self.numbers(50729, 2, [5], recover=("AsShotWhiteXY", issues))
   let balance = self.color_values(50727, channels, [5], "AnalogBalance", issues)
-  let analog = if balance.is_empty() {
-    Array::make(channels, 1.0)
-  } else {
-    balance
-  }
+  let analog = if balance.is_empty() { camera.analog } else { balance }
   guard analog.all(v => v > 0.0) else { raise Invalid("invalid AnalogBalance") }
   // An empty response supplies no illuminant. Keep partial measurements
   // intact until the color matrix has been selected for this white.
@@ -384,6 +397,25 @@ fn Ifd::camera(
       raise Invalid("invalid AsShotWhiteXY")
     }
   }
+  {
+    ..camera,
+    neutral,
+    white_xy,
+    analog,
+    baseline_ev: self.baseline_exposure(issues),
+  }
+}
+
+///|
+fn Ifd::camera(
+  self : Ifd,
+  dir : Ifd,
+  profile_index : Int32,
+  common : Camera,
+  matched : Bool,
+  issues : Array[CompatibilityIssue],
+) -> Camera raise DngError {
+  let channels = common.analog.length()
   // Unused reduction matrices must not create a second or third light.
   if channels <= 3 {
     for i, tag in [50725, 50726, 52538] {
@@ -400,16 +432,17 @@ fn Ifd::camera(
       }
     }
   }
-  let matched = self.text(50931) == dir.text(50932)
   let profile1 = dir.profile(self, profile_index, 0, matched, channels, issues)
   let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
     (channels > 3 && dir.entries.contains(50726)) ||
-    (dir.offset == self.offset && self.entries.contains(50724)) {
+    (profile_index == 0 && self.entries.contains(50724)) {
     let second = dir.profile(self, profile_index, 1, matched, channels, issues)
-    if dir.entries.contains(50778) &&
-      dir.entries.contains(50779) &&
-      (profile1.illuminant == 0 || second.illuminant == 0) {
-      let slot = if profile1.illuminant == 0 { 1 } else { 2 }
+    if (
+        !second.color.is_empty() ||
+        (dir.entries.contains(50778) && dir.entries.contains(50779))
+      ) &&
+      (profile1.kelvin() == 0.0 || second.kelvin() == 0.0) {
+      let slot = if profile1.kelvin() == 0.0 { 1 } else { 2 }
       let field = profile_field(profile_index, "CalibrationIlluminant\{slot}")
       if !issues.any(i => i.field == field) {
         issues.push({
@@ -438,18 +471,22 @@ fn Ifd::camera(
       profile1.illuminant != 0 &&
       second.illuminant != 0 &&
       third.illuminant != 0 {
-      // The color transform checks complete matrix sets. Preserve access
-      // to metadata and samples even when rendering needs a missing matrix.
+      // Count usable matrices. A short third matrix can have a directory
+      // entry even though the transform cannot use it.
       for
-        (family, tags) in [
-          ("ForwardMatrix", [50964, 50965, 52532]),
-          ("ReductionMatrix", [50725, 50726, 52538]),
+        (family, a, b, c) in [
+          ("ForwardMatrix", profile1.forward, second.forward, third.forward),
+          (
+            "ReductionMatrix",
+            profile1.reduction,
+            second.reduction,
+            third.reduction,
+          ),
         ] {
-        if tags[0] == 50725 && channels <= 3 {
-          continue
-        }
-        let count = tags.filter(tag => dir.entries.contains(tag)).length()
-        if count != 0 && count != 3 {
+        if a.length() != b.length() || a.length() != c.length() {
+          if profile_index > 0 {
+            raise Invalid("incomplete triple-illuminant calibration")
+          }
           issues.push({
             field: profile_field(profile_index, family),
             message: "three calibrations require matching sets of matrices",
@@ -486,21 +523,17 @@ fn Ifd::camera(
     None
   }
   {
-    neutral,
-    white_xy,
-    analog,
+    ..common,
     profile1,
     profile2,
     profile3,
     // The selected embedded profile shifts the camera exposure in stops.
-    baseline_ev: baseline +
-    dir.numbers(
+    baseline_ev: common.baseline_ev +
+    dir.exposure_value(
       51109,
-      1,
-      [5, 10],
-      default=[0.0],
-      recover=("BaselineExposureOffset", issues),
-    )[0],
+      profile_field(profile_index, "BaselineExposureOffset"),
+      issues,
+    ),
   }
 }
 
@@ -1040,17 +1073,20 @@ fn parse_ifds(
     linear_u16=sample_format == 1 && bits <= 16,
     color_planes~,
   )
-  let colorimetric_reference = if root.entries.contains(50879) {
-    root.ints(50879, 1, types=[3])[0]
-  } else {
-    0
-  }
-  guard colorimetric_reference <= 2 else {
-    raise Invalid("invalid ColorimetricReference")
-  }
-  let (profiles, selected_profile, profile_dirs) = root.camera_profiles(
+  let signature = annotation(
+    versions.issues,
+    "CameraCalibrationSignature",
+    None,
+    () => Some(root.text(50931)),
+  )
+  let shot = annotation(versions.issues, "AsShotProfileName", "", () => {
+    root.text(50934)
+  })
+  let (profiles, selected_profile, profile_dirs, colorimetric_reference) = root.camera_profiles(
     profile_source.unwrap_or(raw),
     extra,
+    signature,
+    shot,
     color_planes,
     cfa.colors,
     active,
@@ -1285,9 +1321,9 @@ fn parse_ifds(
     best_quality_scale,
     orientation,
     camera: selected.camera,
-    camera_calibration_signature: root.text(50931),
+    camera_calibration_signature: signature.unwrap_or(""),
     colorimetric_reference,
-    as_shot_profile_name: root.text(50934),
+    as_shot_profile_name: shot,
     camera_profiles: profiles.map(p => p.info),
     selected_profile,
     as_shot_icc: icc.shot.map(p => p.info),

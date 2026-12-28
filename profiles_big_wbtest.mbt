@@ -225,6 +225,18 @@ async test "BigTIFF validates profile and mask ranges before copying blocks" {
     store_tiff_uint(data, at, value, 4, at == 644)
     assert_true(reject(data, 1073741824L) is Unsupported(_))
   }
+  // IFD 0 has already spent part of the budget on ICC profiles. A 128 MiB
+  // v1 gain map in the raw SubIFD must fail before reading its first byte.
+  let data = original.to_array()
+  store_tiff_uint(data, 176, 10, 8, true)
+  store_tiff_uint(data, 364, 52525, 2, true)
+  store_tiff_uint(data, 366, 7, 2, true)
+  store_tiff_uint(data, 368, 134217728, 8, true)
+  store_tiff_uint(data, 376, 8192, 8, true)
+  assert_true(
+    reject(data, 1073741824L)
+    is Unsupported("camera profile tables exceed 128 MiB"),
+  )
 }
 
 ///|
@@ -355,4 +367,22 @@ async test "profile I/O failures propagate even for an optional directory" {
       msg == (if short { "short BigTIFF read" } else { "source failed" }),
     )
   }
+}
+
+///|
+test "the profile table budget counts a raw SubIFD gain map exactly once" {
+  let gain = (7, Array::make(96, 0))
+  let (file, big) = tiff_header(
+    container_fixture(root_extra={ 52525: gain }, extra={ 52525: gain }),
+  )
+  let root = file.directory(8, big)
+  let raw = file.directory(192, big)
+  root.check_profile_budget(root, [], 96)
+  root.check_profile_budget(raw, [], 192)
+  // A compact BigTIFF copy can give both directories the same local offset.
+  let compact = { ..raw, offset: root.offset, }
+  let result = Ok(root.check_profile_budget(compact, [], 191)) catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(Unsupported(_)))
 }

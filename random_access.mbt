@@ -232,7 +232,8 @@ async fn BigSource::directory(
         !metadata &&
         big_field_needed(tag, !big || root || area > best, root, auxiliary)
       ) {
-      if (root || !big) && profile_table_tags.contains(tag) {
+      if ((root || !big) && profile_table_tags.contains(tag)) ||
+        (tag == 52525 && area > best) {
         guard length <= self.profile_budget else {
           raise Unsupported("camera profile tables exceed 128 MiB")
         }

@@ -29,7 +29,8 @@ CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
 CACHE = Path.home() / ".cache" / "moondng"
 QUICK = "2649 7280 1033 884 7783 7317 3839 3215 2644 3229 3973".split()
 REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
-BAD_PREVIEW = {"2738", "3024", "3025", "3552", "3563", "4709"}
+BAD_PREVIEW = {"3024", "3025", "4709"}
+NV21_PREVIEW = {"2738": 4, "3552": 12, "3563": 12}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300):
@@ -125,18 +126,39 @@ def check_info(key, old, new):
     # Require the known new diagnostic, preserving every other byte.
     if key in SOF3_TQ:
         start = b'    "issues": [\n'
-        old = old.replace(start, start + b'''      {
+        warning = b'''      {
         "field": "SOF3",
         "message": "ignored nonzero Tq, Se or Ah in lossless JPEG"
       },
-''', 1)
-    elif key in BAD_PREVIEW:
+'''
+        if warning not in old:
+            old = old.replace(start, start + warning, 1)
+    elif key in BAD_PREVIEW or key in NV21_PREVIEW:
+        # 0.4 had no diagnostic. 0.5.1 already reported the oversized strip.
         old = old.replace(b'    "issues": []', b'''    "issues": [
       {
         "field": "image 0",
         "message": "block 0 outside file or empty"
       }
     ]''', 1)
+    if key in NV21_PREVIEW:
+        # Only these single-strip Samsung thumbnails use the 504x378 NV21 layout.
+        # Keep the original formatting and every unrelated byte in the comparison.
+        meta = json.loads(old)
+        preview, = meta["auxiliary"]
+        issue, = meta["compatibility"]["issues"]
+        bits = NV21_PREVIEW[key]
+        before = "block 0 outside file or empty"
+        after = "nonstandard YCbCr strip, reading 285768 bytes as NV21"
+        if (preview["width"], preview["height"], preview["photometric"], preview["compression"]) != (504, 378, 6, 1):
+            raise ValueError("unexpected NV21 preview layout")
+        if preview["bits"] == bits and issue == {"field": "image 0", "message": before}:
+            head, sep, tail = old.partition(b'"auxiliary": [')
+            old = head + sep + tail.replace(f'"bits": {bits},'.encode(), b'"bits": 8,', 1)
+            old = old.replace(before.encode(), after.encode(), 1)
+            preview["bits"], issue["message"] = 8, after
+        if preview["bits"] != 8 or issue != {"field": "image 0", "message": after} or json.loads(old) != meta:
+            raise ValueError("unexpected NV21 preview depth or diagnostic")
     if old != new:
         prev, info = json.loads(old), json.loads(new)
         keys = [k for k in sorted(prev.keys() | info.keys())

@@ -110,16 +110,15 @@ def write(path, pixels, tags):
     tifffile.imwrite(path, pixels, photometric=32803, byteorder="<", metadata=None, extratags=extra)
 
 
-def embedded_profile(fields):
+def directory(tags, magic=0x4352):
     # A CR directory uses Classic TIFF offsets relative to the CR header.
-    tags = {50721: (10, rational(np.eye(3), 1)), 50778: (3, [21]), **fields}
-    directory = pack("<2sHIH", b"II", 0x4352, 8, len(tags))
+    directory = pack("<2sHIH", b"II", magic, 8, len(tags))
     payload = bytearray()
     start = 14 + 12*len(tags)
     for tag, (kind, data) in sorted(tags.items()):
-        fmt = {2: "B", 3: "H", 4: "I", 7: "B", 10: "i", 11: "f"}[kind]
+        fmt = {1: "B", 5: "I", 2: "B", 3: "H", 4: "I", 7: "B", 10: "i", 11: "f"}[kind]
         value = pack(f"<{len(data)}{fmt}", *data)
-        count = len(data)//2 if kind == 10 else len(data)
+        count = len(data)//2 if kind in (5, 10) else len(data)
         directory += pack("<HHI", tag, kind, count)
         if len(value) > 4:
             directory += pack("<I", start + len(payload))
@@ -129,6 +128,107 @@ def embedded_profile(fields):
         else:
             directory += value.ljust(4, b"\0")
     return directory + bytes(4) + payload
+
+
+def matrix(r=10, g=10, b=10):
+    return 10, [r, 10, 0, 1, 0, 1, 0, 1, g, 10, 0, 1, 0, 1, 0, 1, b, 10]
+
+
+def calibration_file(pixels, fields, embedded, common):
+    root = {254: (4, [0]), 256: (3, [8]), 257: (3, [8]), 258: (3, [16]), 259: (3, [1]),
+            262: (3, [32803]), 273: (4, [0]), 274: (3, [1]), 277: (3, [1]), 278: (3, [8]),
+            279: (4, [len(pixels)]), 284: (3, [1]), 33421: (3, [2, 2]), 33422: (1, [0, 1, 1, 2]),
+            50706: (1, [1, 7, 1, 0]), 50707: (1, [1, 7, 1, 0]), 50708: (2, b"camera\0"),
+            50936: (2, b"Base\0"), **common}
+    extra = b""
+    if embedded:
+        root.update({50778: (3, [21]), 50721: matrix(8, 11, 12), 50933: (4, [0]), 50934: (2, b"Alt\0")})
+        extra = directory({50936: (2, b"Alt\0"), **fields})
+    else:
+        root.update(fields)
+    n = len(directory(root, 42))
+    root[273] = 4, [n]
+    if embedded:
+        root[50933] = 4, [n + len(pixels)]
+    return directory(root, 42) + pixels + extra
+
+
+def calibrations(embedded):
+    # A named reference compares the full RGB16 render. An "error" affects
+    # only this profile, a "shared-error" the settings in IFD 0 for all profiles.
+    first = {50778: (3, [17]), 50721: matrix()}
+    pair = {**first, 50779: (3, [21]), 50722: matrix(9, 10, 12)}
+    triple = {**pair, 52529: (3, [23]), 52531: matrix(12, 10, 9)}
+    look = {**first, 50981: (4, [1, 2, 1]), 50982: (11, [45, .8, 1, 45, .8, .4])}
+    dims = {50937: (4, [1, 2, 1])}
+    table = 11, [55, 1, 1, 55, 1, .3]
+    h3 = {**dims, 52537: table}
+    forward = {50964: matrix(9), 50965: matrix(12)}
+    zero_denominator = 10, [1, 0, *matrix()[1][2:]]
+    short = 3, [1]
+    yield "base", {50778: (3, [21]), 50721: matrix(8, 11, 12)}, None
+    yield "plain", first, None
+    yield "look", look, None
+    yield "black-long", {**look, 51110: (4, [1])}, None
+    yield "offset-rational", {**look, 51109: (10, [1, 1])}, None
+    yield "policy", {**look, 50941: short}, "look"
+    yield "black", {**look, 51110: short}, "black-long"
+    yield "offset", {**look, 51109: short}, "offset-rational"
+    yield "signature", {**look, 50932: short}, "look"
+    yield "name", {**look, 50936: short}, "look"
+    yield "range", {**look, 52551: (7, pack("<HHf", 2, 0, 1))}, "error"
+    yield "HSVlimit", {**look, 50937: (4, [1, 1000001, 1]), 50938: look[50982]}, "look"
+    yield "curve", {**look, 50940: (11, [0., 0., 1.])}, "look"
+    yield "gain", {**look, 52544: (7, gain(2)[:-1])}, "look"
+    yield "rgb", {**look, 52543: (7, rgb()[:-1])}, "look"
+    yield "neutral", look, "look", {50728: (5, [1, 1, 1, 1])}
+    yield "white", look, "shared-error", {50729: (5, [1, 1, 2, 1])}
+    yield "white-conflict", look, "shared-error", {50729: (5, [1, 3, 1, 3]), 50728: (5, [1, 1]*3)}
+    yield "baseline", look, "offset-rational", {50730: short}
+    yield "camera-sig", look, "look", {50931: short}
+    if not embedded:
+        yield "profile-hint", look, "look", {50934: short}
+    yield "pair", pair, None
+    yield "triple", triple, None
+    yield "pair-F", {**pair, **forward}, None
+    yield "triple-F", {**triple, **forward, 52532: matrix()}, None
+    yield "CI3-no-CM3", {**pair, 52529: (3, [23])}, "pair"
+    yield "CI3-no-CM3-H3", {**pair, 52529: (3, [23]), **h3}, "pair"
+    yield "CI3-bad-H3", {**triple, **h3, 52529: (7, [23])}, "pair"
+    yield "CM3-short-H3", {**triple, 52531: (10, [1, 1]), **h3}, "pair"
+    yield "CM3-short", {**triple, 52531: (10, [1, 1])}, "pair"
+    yield "CM3-only", {52529: (3, [23]), 52531: matrix()}, "error"
+    yield "CM3-zero", {**triple, 52531: matrix(0, 0, 0)}, "error"
+    yield "CM3-denominator", {**triple, 52531: zero_denominator}, "error"
+    yield "H3", {**triple, **h3}, "triple"
+    yield "H1", {**triple, **dims, 50938: table}, "triple"
+    yield "H13", {**triple, **h3, 50938: table}, "triple"
+    yield "H123-bad", {**triple, **h3, 50938: table, 50939: (11, [1])}, "triple"
+    yield "H123", {**triple, **h3, 50938: table, 50939: table}, None
+    yield "H2", {**pair, **dims, 50939: table}, None
+    yield "CI1-missing", {k: v for k, v in pair.items() if k != 50778}, "plain"
+    yield "CI1-type", {**pair, 50778: (7, [17])}, "plain"
+    yield "CI2-missing", {**first, 50722: pair[50722]}, "plain"
+    yield "CI2-type", {**pair, 50779: (7, [21])}, "plain"
+    yield "CI2-dup", {**pair, 50779: first[50778]}, None
+    for code in (0, 99):
+        yield f"CI2-{code}", {**pair, 50779: (3, [code])}, "plain"
+    yield "CI3-dup", {**triple, 52529: (3, [21])}, "error"
+    yield "CI3-custom", {**triple, 52529: (3, [255])}, "error"
+    yield "CI3-unknown", {**triple, 52529: (3, [99])}, "error"
+    yield "Triple-partialF", {**triple, **forward}, "error"
+    yield "Triple-shortF3", {**triple, **forward, 52532: (10, [1, 1])}, "error"
+    yield "pair-F2zero", {**pair, 50965: matrix(0, 0, 0)}, "error"
+    yield "pair-F2denominator", {**pair, 50965: zero_denominator}, "error"
+    yield "pair-F1", {**pair, 50964: matrix(9)}, None
+    yield "pair-F1F2zero", {**pair, 50964: matrix(9), 50965: matrix(0, 0, 0)}, "error"
+    yield "pair-singularF2", {**pair, 50965: matrix(0)}, "error"
+    yield "triple-CM3singular", {**triple, 52531: matrix(0)}, "error"
+    yield "CCzero", first, "shared-error", {50723: matrix(0, 0, 0)}
+    yield "CCdenominator", first, "shared-error", {50723: zero_denominator}
+    yield "ABzero", first, "shared-error", {50727: (5, [1, 1, 0, 1, 1, 1])}
+    yield "ABdenominator", first, "shared-error", {50727: (5, [1, 1, 1, 0, 1, 1])}
+    yield "XYshort", first, "shared-error", {50729: (5, [1, 1])}
 
 
 def verify(cli, work):
@@ -190,7 +290,7 @@ def verify(cli, work):
         with tifffile.TiffFile(src, mode="r+") as tif:
             tif.pages[0].tags[50933].overwrite(src.stat().st_size)
         with src.open("ab") as out:
-            out.write(embedded_profile(fields))
+            out.write(directory({50721: matrix(), 50778: (3, [21]), **fields}))
         meta = json.loads(run("info"))
         assert [p["name"] for p in meta["camera_profiles"]] == ["Base", "Extra"]
         profile = meta["camera_profiles"][1]
@@ -211,6 +311,82 @@ def verify(cli, work):
     assert images["good-extra"] != images["good-base"]
     assert images["bad-extra"] == images["good-extra"]
     assert images["bad-base"] == images["good-base"]
+    sensor = pack("<64H", *((i*1731) % 35947 + 133 for i in range(64)))
+    count = 0
+    for embedded in (False, True):
+        results = {}
+        prefix = "profile-1." if embedded else ""
+        for name, fields, reference, *common in calibrations(embedded):
+            count += 1
+            src = work/(("extra-" if embedded else "main-") + name + ".dng")
+            src.write_bytes(calibration_file(sensor, fields, embedded, common[0] if common else {}))
+            meta = json.loads(run("info"))
+            issues = meta["compatibility"]["issues"]
+            assert bool(issues) == bool(reference), (src.name, issues)
+            assert json.loads(run("check", code=int(bool(issues))))["issues"] == issues, src.name
+            run("raw", raw)
+            assert raw.read_bytes() == sensor, src.name
+            raw.unlink()
+            warnings = [i["field"] for i in issues]
+            if name in ("CI3-no-CM3-H3", "CM3-short-H3", "CI3-bad-H3"):
+                light = "CalibrationIlluminant3" if name == "CI3-bad-H3" else "ColorMatrix3"
+                assert warnings == [prefix + light, prefix + "ProfileHueSatMapData3"], src.name
+            if name in ("H1", "H3", "H13"):
+                assert warnings == [prefix + "ProfileHueSatMap"], src.name
+            if name == "neutral":
+                assert warnings == ["AsShotNeutral"], src.name
+            dropped = embedded and (reference == "error" or name in ("CCzero", "CCdenominator"))
+            selected = int(embedded and not dropped and name != "name")
+            profiles = meta["camera_profiles"]
+            assert meta["selected_profile"] == selected, (src.name, meta["selected_profile"])
+            assert len(profiles) == 1 + int(embedded and not dropped), src.name
+            if dropped:
+                assert "ExtraCameraProfiles" in warnings, src.name
+                run("develop", ppm, "--camera-profile", "Alt", code=2)
+                assert not ppm.exists(), src.name
+            if name in ("policy", "black", "offset"):
+                key = {"policy": "embed_policy", "black": "default_black_render", "offset": "baseline_ev"}[name]
+                assert profiles[selected][key] == 1, src.name
+            if embedded and name == "name":
+                assert warnings == [prefix + "ProfileName"], src.name
+                run("develop", ppm, "--bits", "16", "--camera-profile", "Embedded")
+                assert ppm.read_bytes() == results["look"], src.name
+                ppm.unlink()
+            if embedded and (reference == "error" or name == "name"):
+                reference = "base"
+            if reference in ("error", "shared-error"):
+                run("develop", ppm, code=1)
+                assert not ppm.exists(), src.name
+                run("develop", ppm, "--stage", "sensor", "--tone", "linear")
+                assert ppm.read_bytes() == linear, src.name
+                ppm.unlink()
+                continue
+            if name == "plain":
+                run("develop", ppm, "--stage", "sensor", "--tone", "linear")
+                linear = ppm.read_bytes()
+                ppm.unlink()
+            assert meta["hue_sat_maps"] == {"H2": 1, "H123": 3}.get(name, 0), src.name
+            run("develop", ppm, "--bits", "16")
+            results[name] = ppm.read_bytes()
+            ppm.unlink()
+            if reference:
+                assert results[name] == results[reference], (src.name, reference)
+        assert results["H123"] != results["triple"] != results["pair"] != results["plain"]
+        assert results["H2"] != results["pair"]
+        assert results["CI2-dup"] == results["plain"]
+    # A broken CR payload discards only that profile. The main image is complete.
+    src = work/"extra-truncated.dng"
+    src.write_bytes(calibration_file(sensor, {50721: matrix()}, True, {})[:-1])
+    meta = json.loads(run("info"))
+    assert len(meta["camera_profiles"]) == 1 and meta["compatibility"]["issues"]
+    run("raw", raw)
+    assert raw.read_bytes() == sensor
+    raw.unlink()
+    run("develop", ppm, "--bits", "16")
+    assert ppm.read_bytes() == results["base"]
+    ppm.unlink()
+    print(f"{count} main/extra profile cases and CR truncation passed")
+
     # An internally short table can be ignored. A tag pointing outside
     # the file must still fail before any pixels are written.
     for name, tag in [("h-valid", 50938), ("l-valid", 50982), ("g1-valid", 52525),

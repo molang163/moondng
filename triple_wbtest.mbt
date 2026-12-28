@@ -120,26 +120,16 @@ test "three hue maps share exactly the matrix weights" {
     values: 1,
     encoding: 0,
     hdr: false,
-    lights: [0, 1, 2],
     tables: [0.0, 10.0, 30.0].map(shift => [0.0, 1.0, 1.0, shift, 1.0, 1.0]),
   }
   let expected = 10.0 * t.profile2_weight + 30.0 * t.profile3_weight
   assert_eq(maps.prepare(t).lookup(0.0, 1.0, 1.0).0, expected)
-  // Each surviving pair keeps the corresponding two light weights.
-  let weights = [
-    1.0 - t.profile2_weight - t.profile3_weight,
-    t.profile2_weight,
-    t.profile3_weight,
-  ]
-  for lights in [[0, 1], [0, 2], [1, 2]] {
-    let tables = lights.map(i => maps.tables[i])
-    let pair = { ..maps, lights, tables, }
-    let w = weights[lights[1]] / (weights[lights[0]] + weights[lights[1]])
-    let shift = tables[0][3] + (tables[1][3] - tables[0][3]) * w
-    assert_true(
-      (pair.prepare(t).lookup(0.0, 1.0, 1.0).0 - shift).abs() < 1.0e-10,
-    )
-  }
+  let dual = color_transform({ ..triple_fixture(), profile3: None, })
+  let pair = { ..maps, tables: [maps.tables[0], maps.tables[1]], }
+  assert_eq(
+    pair.prepare(dual).lookup(0.0, 1.0, 1.0).0,
+    10.0 * dual.profile2_weight,
+  )
 }
 
 ///|

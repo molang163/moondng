@@ -307,10 +307,13 @@ test "output-referred XYZ bypasses a second scene curve in full and draft render
     assert_eq(raw.develop(stage=Sensor).tone, Natural)
   }
   for field in [(3, [3]), (4, [1]), (3, [1, 2])] {
-    let result = Ok(inspect_dng(container_fixture(root_extra={ 50879: field }))) catch {
-      e => Err(e)
-    }
-    assert_true(result is Err(Invalid(_)))
+    let raw = decode(container_fixture(root_extra={ 50879: field }))
+    assert_true(
+      raw.meta.compatibility.issues.any(i => i.field == "ColorimetricReference"),
+    )
+    assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
+    ignore(raw.develop(stage=Sensor))
+    assert_true((Ok(raw.develop()) catch { e => Err(e) }) is Err(Invalid(_)))
   }
 }
 

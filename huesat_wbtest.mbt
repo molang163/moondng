@@ -298,9 +298,16 @@ test "profile hints never change the declared dynamic range" {
   assert_eq(m.camera_profiles[0].max_output_hint, None)
   assert_true(m.compatibility.issues.any(i => i.field == "ProfileDynamicRange"))
   let unknown = (7, [1, 0, 2, 0, 0, 0, 0, 0])
+  let raw = decode(container_fixture(root_extra={ 52551: unknown }))
+  assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
   assert_true(
-    container_error(container_fixture(root_extra={ 52551: unknown }))
-    is Unsupported(_),
+    raw.meta.compatibility.issues.any(i => {
+      i.message.contains("ProfileDynamicRange")
+    }),
+  )
+  assert_true(
+    (Ok(raw.develop()) catch { e => Err(e) })
+    is Err(Unsupported("unknown ProfileDynamicRange")),
   )
 }
 
