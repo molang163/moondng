@@ -148,6 +148,7 @@ fn Container::storage(
   l : Layout,
   meta : @dng.Metadata?,
   interleave~ : Bool,
+  kept_original~ : Bool,
 ) -> Unit {
   let le = self.le
   let root = self.dirs[0].fields
@@ -173,7 +174,14 @@ fn Container::storage(
       raw[254] = longs(le, [0])
     }
     version = version.max(version_number(m.version))
+    if kept_original {
+      backward = backward.max(version_number(m.compatibility.backward_version))
+    }
     for r in m.compatibility.requirements {
+      if kept_original {
+        backward = backward.max(version_number(r.version))
+        continue
+      }
       if r.feature.has_prefix("transparency (") && self.mask is None {
         continue
       }
@@ -212,7 +220,7 @@ fn Container::storage(
         _ => ()
       }
     }
-    if l.storage_bits() != m.bits && !raw.contains(50717) {
+    if !kept_original && l.storage_bits() != m.bits && !raw.contains(50717) {
       raw[50717] = longs(
         le,
         m.white_levels.map(x => x.to_uint().reinterpret_as_int()),
@@ -223,8 +231,8 @@ fn Container::storage(
   root[50707] = version_bytes(backward)
   root.remove(50972)
   root[51111] = bytes(Bytes::make(16, 0))
-  if l.compression == 34892 {
-    // Reuse the original JPEG geometry and shared tables. prefix() will
+  if kept_original {
+    // Reuse the original geometry, precision and shared tables. prefix() will
     // replace the offsets and counts in either strip or tile form.
     return
   }

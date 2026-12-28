@@ -105,9 +105,20 @@ test "detect VarDCT without a distance hint in both grayscale and RGB" {
       let fields = enc.file.raw.fields
       fields[65101] = fields[52553]
       fields.remove(52553)
-      let rows = @dng.read_rows(enc.collect(reader))
+      let source = enc.collect(reader)
+      let rows = @dng.read_rows(source)
       assert_eq(rows.meta.jxl_distance, None)
       assert_eq(rows.is_lossy(), compression is LossyJPEGXL(_))
+      let (writer, input) = transcode(source, compression=AutoLossyJPEGXL)
+      assert_eq(writer.kept_original(), rows.is_lossy())
+      let output = writer.collect(input)
+      if rows.is_lossy() {
+        assert_eq(writer.lossy_distance(), None)
+        verify_prefix(source, output, kept_original=true)
+      } else {
+        assert_true(writer.lossy_distance() is Some(_))
+        verify_prefix(source, output, lossy_jxl?=writer.lossy_distance())
+      }
     }
   }
 }

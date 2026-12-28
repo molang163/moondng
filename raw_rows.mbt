@@ -12,6 +12,7 @@ pub struct RawRows {
   priv external : Bool
   priv storage_order : Bool
   priv source : Bytes
+  priv original : (Bytes, Storage)?
   priv mut band : SampleData
   priv mut top : Int32
   priv mut y : Int32
@@ -24,19 +25,30 @@ pub struct RawRows {
 /// next_range and supply them to read, which validates the compressed data.
 /// With storage_order, keep the row and column fields in their on-disk
 /// order. This lets a streaming verifier process interleaved JPEG XL tiles.
+/// With original, require an identical compressed layout, JPEG tables and
+/// payload bytes. Read to the end to check every strip or tile.
 pub fn read_rows(
   data : Bytes,
   file_size? : Int32,
   storage_order~ : Bool = false,
+  original? : RawRows,
 ) -> RawRows raise DngError {
   if file_size is Some(n) && n <= data.length() {
     raise Invalid("missing main image after DNG prefix")
   }
   let (index, reserved) = TagIndex::open(data)
-  let file = index.parse_image(reserved, file_size?)
+  let copied = original.map(r => r.file.main)
+  let file = index.parse_image(reserved, file_size?, copied?)
   let image = file.main.header(data)
   let meta = image.meta
+  if original is Some(src) {
+    guard !src.external && src.meta.compression != 1 else {
+      raise InvalidOption("expected a complete compressed original")
+    }
+    check_copy_layout(src.file, file)
+  }
   if file_size is Some(_) &&
+    original is None &&
     !storage_order &&
     (meta.row_interleave_factor != 1 || meta.column_interleave_factor != 1) {
     raise Unsupported("interleaved fields require the full image")
@@ -48,9 +60,51 @@ pub fn read_rows(
     external: file_size is Some(_),
     storage_order,
     source: data,
+    original: original.map(r => (r.source, r.image.layout)),
     band: image.data,
     top: 0,
     y: 0,
+  }
+}
+
+///|
+fn check_copy_layout(
+  original : DngFile,
+  result : DngFile,
+) -> Unit raise DngError {
+  let a = original.main.meta
+  let b = result.main.meta
+  let x = original.main.layout
+  let y = result.main.layout
+  guard a.compression == b.compression &&
+    a.bits == b.bits &&
+    a.sample_format == b.sample_format &&
+    a.samples_per_pixel == b.samples_per_pixel &&
+    a.width == b.width &&
+    a.height == b.height &&
+    a.little_endian == b.little_endian &&
+    a.predictor == b.predictor &&
+    a.planar_configuration == b.planar_configuration &&
+    a.row_interleave_factor == b.row_interleave_factor &&
+    a.column_interleave_factor == b.column_interleave_factor &&
+    a.sub_tile_rows == b.sub_tile_rows &&
+    a.sub_tile_cols == b.sub_tile_cols &&
+    a.jxl_distance == b.jxl_distance &&
+    x.tiled == y.tiled &&
+    x.width == y.width &&
+    x.height == y.height &&
+    x.counts == y.counts else {
+    raise Invalid("copied RAW layout changed")
+  }
+  if a.compression is (7 | 34892) {
+    fn tables(dir : Ifd) -> BytesView? raise DngError {
+      guard dir.entries.contains(347) else { return None }
+      let (_, size, start) = dir.field(347, [7])
+      Some(dir.file.data[start:start + size])
+    }
+    guard tables(original.raw) == tables(result.raw) else {
+      raise Invalid("copied JPEGTables changed")
+    }
   }
 }
 
@@ -125,6 +179,12 @@ fn RawRows::block(
   let layout = self.image.layout
   let off = layout.offsets[i] - base
   let bytes = data[off:off + layout.counts[i]]
+  if self.original is Some((source, before)) {
+    let start = before.offsets[i]
+    guard bytes == source[start:start + before.counts[i]] else {
+      raise Invalid("copied RAW block \{i} changed")
+    }
+  }
   if self.external {
     self.image.read_external_block(i, bytes)
   } else {
@@ -181,6 +241,18 @@ pub fn RawRows::has_overrange(self : RawRows) -> Bool raise DngError {
 }
 
 ///|
+// A single sequential range cannot get at later planes without spanning
+// the earlier ones. Global fields also need the entire raster to reorder.
+fn RawRows::whole_image(self : RawRows) -> Bool {
+  let m = self.meta
+  (self.external && self.image.layout.block_planes != m.samples_per_pixel) ||
+  (
+    !self.storage_order &&
+    (m.row_interleave_factor != 1 || m.column_interleave_factor != 1)
+  )
+}
+
+///|
 fn RawRows::load_band(
   self : RawRows,
   data : Bytes,
@@ -189,9 +261,15 @@ fn RawRows::load_band(
   let image = self.image
   let m = self.meta
   let layout = image.layout
-  if !self.storage_order &&
-    (m.row_interleave_factor != 1 || m.column_interleave_factor != 1) {
-    self.band = image.decode_all(self.source).data
+  if self.whole_image() {
+    if self.original is Some(_) {
+      for i in 0..<layout.counts.length() {
+        image.put_block(i, self.block(i, data, base))
+      }
+      self.band = image.data
+    } else {
+      self.band = image.decode_all(self.source).data
+    }
     return
   }
   let y = self.y
@@ -264,6 +342,13 @@ pub fn RawRows::next_range(
   if top >= self.y + n {
     return (0, 0)
   }
+  if self.whole_image() {
+    let last = layout.counts.length() - 1
+    return (
+      layout.offsets[0],
+      layout.offsets[last] + layout.counts[last] - layout.offsets[0],
+    )
+  }
   let start = layout.offsets[top / layout.height * layout.across]
   let last = ((self.y + n - 1) / layout.height + 1) * layout.across - 1
   (start, layout.offsets[last] + layout.counts[last] - start)
@@ -301,17 +386,19 @@ pub fn RawRows::read(
   let pitch = m.width * m.samples_per_pixel
   let layout = self.image.layout
   if block_digest is Some(digest) {
-    guard m.compression is (34892 | 52546) &&
-      (
-        self.storage_order ||
-        (m.row_interleave_factor == 1 && m.column_interleave_factor == 1)
-      ) &&
-      layout.block_planes == m.samples_per_pixel else {
-      raise InvalidOption("expected lossy JPEG or JPEG XL blocks in row order")
+    guard m.compression is (34892 | 52546) else {
+      raise InvalidOption("expected lossy JPEG or JPEG XL blocks")
     }
     // A handoff inside a decoded tile row must not hash its blocks twice.
-    let first = (self.y + layout.height - 1) / layout.height * layout.across
-    let limit = (self.y + n + layout.height - 1) / layout.height * layout.across
+    let (first, limit) = if self.whole_image() ||
+      layout.block_planes != m.samples_per_pixel {
+      (0, if self.y == 0 { layout.counts.length() } else { 0 })
+    } else {
+      (
+        (self.y + layout.height - 1) / layout.height * layout.across,
+        (self.y + n + layout.height - 1) / layout.height * layout.across,
+      )
+    }
     for i in first..<limit {
       let offset = layout.offsets[i] - base
       digest.block(data[offset:offset + layout.counts[i]])

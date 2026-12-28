@@ -308,6 +308,7 @@ fn Ifd::layout(
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
   file_size? : Int32,
+  copied? : Parsed,
   chroma? : Chroma,
   issues? : Array[CompatibilityIssue],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
@@ -365,7 +366,7 @@ fn Ifd::layout(
   if file_size is Some(_) {
     // A writer can read back the prefix separately from the main image.
     // All directories, other images and tables must fit in the prefix.
-    guard !planar &&
+    guard (!planar || copied is Some(_)) &&
       compression is (1 | 7 | 8 | 34892 | 52546) &&
       offsets.is_sorted() &&
       offsets[0] == self.file.data.length() else {
@@ -397,13 +398,16 @@ fn Ifd::layout(
   }
   // Some Blackmagic tiles store two CFA rows per 12-bit SOF1 scanline.
   // Require the same frame type and geometry for every tile.
-  let cfa_dct = file_size is None &&
-    compression == 7 &&
+  let cfa_dct = compression == 7 &&
     bits == 12 &&
     tiled &&
     samples_per_pixel == 1 &&
     self.scalar(262) == 32803 &&
-    jpeg_has_sof1(self.file.data, offsets[0], counts[0])
+    (if file_size is Some(_) {
+      copied is Some(src) && src.layout.cfa_dct
+    } else {
+      jpeg_has_sof1(self.file.data, offsets[0], counts[0])
+    })
   let layout = Storage::{
     wider_sof3: false,
     lossy_jxl: false,
@@ -450,7 +454,13 @@ fn Ifd::layout(
   // The writer stores narrow codes right-aligned in a full byte or word.
   // Each arriving JPEG XL block must match this declared output layout.
   let mut jxl_bits = if file_size is Some(_) && compression == 52546 {
-    Some(if bits == 8 { 8 } else { 16 })
+    // Only a prefix is available. The caller will compare each block and
+    // re-check its frame precision before decoding it.
+    if copied is Some(src) {
+      src.meta.jxl_bits
+    } else {
+      Some(if bits == 8 { 8 } else { 16 })
+    }
   } else {
     None
   }
@@ -591,6 +601,7 @@ fn TagIndex::parse_image(
   index : TagIndex,
   reserved : Array[(Int32, Int32)],
   file_size? : Int32,
+  copied? : Parsed,
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let issues = []
@@ -612,6 +623,7 @@ fn TagIndex::parse_image(
     extra~,
     other~,
     file_size?,
+    copied?,
     capture=index.capture(issues),
   )
   main.meta.compatibility.issues.append(issues)
@@ -654,6 +666,7 @@ fn parse_ifds(
   extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
   file_size? : Int32,
+  copied? : Parsed,
 ) -> Parsed raise DngError {
   let position = raw.position
   let fits = position <= 0x7fffffffL
@@ -841,6 +854,7 @@ fn parse_ifds(
     source_offsets,
     registered_preview~,
     file_size?,
+    copied?,
     issues=versions.issues,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {
