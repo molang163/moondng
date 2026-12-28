@@ -16,6 +16,8 @@ pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Ca
 
 pub fn parse_edits(Bytes) -> @edit.Edits raise @moondng.DngError
 
+pub fn parse_recipe(Bytes) -> (@edit.Edits, @edit.Sampling) raise @moondng.DngError
+
 pub fn read_edits(Bytes) -> @edit.Edits? raise @moondng.DngError
 
 pub fn read_recipe(Bytes) -> (@edit.Edits, @edit.Sampling?)? raise @moondng.DngError

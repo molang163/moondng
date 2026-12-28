@@ -294,6 +294,11 @@ fn Frame::use_date(self : Frame, date : String) -> Unit {
 }
 
 ///|
+fn thumb_width(area : Area) -> Double {
+  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0)
+}
+
+///|
 /// Keep a small copy of the finished picture in the film strip.
 fn keep_thumb() -> Unit {
   guard app.current is Some(frame) && view.base_area is Some(area) else {
@@ -303,10 +308,9 @@ fn keep_thumb() -> Unit {
   if app.tool != Look || app.comparing || app.clipping || app.trying is Some(_) {
     return
   }
-  let height = 128.0
-  let width = (height * area.width / area.height).clamp(min=64.0, max=256.0)
+  let width = thumb_width(area)
   frame.thumb.resize(width.round().to_int(), 128)
-  frame.thumb.paint(view.base, 0.0, 0.0, width, height, true)
+  frame.thumb.paint(view.base, 0.0, 0.0, width, 128.0, true)
   frame.has_thumb = true
 }
 

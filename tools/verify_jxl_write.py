@@ -83,7 +83,7 @@ def check(args, source, folder):
     if args.sizes and before["sample_format"] == 3:
         raise ValueError("--sizes needs integer samples for an exact 16-bit PNM reference")
     if not args.compare:
-        edits = ["--edits", EXAMPLE] if args.example_edits else []
+        edits = ["--recipe", EXAMPLE] if args.example_edits else []
         run(args.cli, "convert", source, out, "--compression", "jxl", *edits)
     after = describe(args.cli, out)
     row = dict(source=source.name, input_bytes=before["bytes"], output_bytes=after["bytes"],

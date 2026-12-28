@@ -4,6 +4,21 @@
 ///|
 /// The host passes an output name and the same options as "moondng develop".
 fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
+  if args is [output, "--recipe", text] {
+    let settings = match @recipe.Settings::parse(text, output~) {
+      Err(message) => raise @develop.Usage("invalid recipe: \{message}")
+      Ok(value) => value
+    }
+    let (header, count, encode) = @output.encoded_strips(
+      @dng.decode(data),
+      settings,
+    )
+    let result = @buffer.from_bytes(header)
+    for index in 0..<count {
+      result.write_bytesview(encode(index))
+    }
+    return result.to_bytes()
+  }
   let plan = @develop.plan(args[0], args[1:])
   let raw = if plan.image is Some(index) {
     @develop.camera_image(@dng.decode_auxiliary(data, index~))

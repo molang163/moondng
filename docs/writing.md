@@ -5,34 +5,37 @@
 在仓库根目录执行，输出请选择新文件名。默认转存会保留原始感光值。需要缩小文件时，可以明确选择[有损 JPEG XL](#用有损-jpeg-xl-另存一份较小的-dng)。
 
 ```sh
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --edits examples/edits.json
-moon run cmd/moondng --target wasm --release -- edits _build/adjusted.dng
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --recipe examples/edits.json
+moon run cmd/moondng --target wasm --release -- recipe _build/adjusted.dng
 moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
 ```
 
-第一条会压缩主图，再从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--edits`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+第一条默认保留已有压缩块，只压缩未压缩的主图。写完从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--recipe`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
 
 Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码、解码和像素核对都在 MoonBit 中完成。
 
 ```sh
 moon build cmd/convert --target js,wasm-gc --release
-node cmd/convert/main.mjs --target js convert examples/7280.dng _build/node.dng --edits examples/edits.json
-node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
+node cmd/convert/main.mjs --target js convert examples/7280.dng _build/node.dng --recipe examples/edits.json
+node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 ```
 
 ## 调整存在哪里
 
-`--edits` 和 `@write.parse_edits` 接受两种输入。
+`--recipe` 和 `@write.parse_recipe` 都接受以下输入。后者返回调整参数和预览采样设置。只需调整参数可用 `@write.parse_edits`。
 
-- 调整本身。只调一个色带和裁剪宽度，可以写 `{"mixer":[{"hue":23}],"geometry":{"width":0.75}}`。色带从红色开始，省略的后续色带取中性值。曲线上的点用 0 到 1 表示，横坐标递增，相邻点至少隔 1/256。要把一张照片的调整用于下一张，把 `edits` 命令的输出存为 JSON，再交给 `--edits`。
-- 暗房保存的第 1 版 `.moondng.json`。文件里有完整的 `edits` 对象和预览采样设置 `sampling`。长边、质量和输出位深只用于单独导出的成片。`edits` 命令只返回照片调整。
+- 调整本身。只调一个色带和裁剪宽度，可以写 `{"mixer":[{"hue":23}],"geometry":{"width":0.75}}`。色带从红色开始，省略的后续色带取中性值。曲线上的点用 0 到 1 表示，横坐标递增，相邻点至少隔 1/256。要把一张照片的调整用于下一张，把 `recipe` 命令的输出存为 JSON，再交给 `--recipe`。
+- 暗房保存的第 1 版 `.moondng.json`。文件里有完整的 `edits` 对象和预览采样设置 `sampling`。长边、质量和输出位深只用于单独导出的成片。
+- 从 DNG 读出的配方。`recipe` 命令输出含 `version`、`edits` 和 `sampling` 的 JSON。旧文件没有采样设置时只返回调整参数。两种结果都能直接交给 `convert` 或 `develop` 的 `--recipe`。`batch` 需要带导出格式的完整配方。
+
+在暗房里同时打开多张照片时，胶片条会占用一部分预览区，配方里保存的采样高度（`sampling.height`）可能比单独打开时小。
 
 重复键、拼错的调整名、超出范围的值或保存时会丢失的点都会报错。比如局部曝光少写了最后一个字母，错误信息会指出 `locals[0].exposur`。
 
 主目录的 XMP（标签 700）里有两份信息。
 
 - `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。若原片的 RDF 容器为空，首次保存会补上描述节点。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
-- `moondng:Edits` 是暗房配方的 UTF-8 JSON，经 Base64 编码。`edits` 命令只读这份配方，缺失时输出 `null`。笔刷、局部蒙版和色调映射在不同软件里没有一一对应的表现。内嵌预览显示调整后的效果。默认显影仍从感光值开始，调整不会写进这些值。
+- `moondng:Edits` 是暗房配方的 UTF-8 JSON，经 Base64 编码。`recipe` 命令只读这份配方，缺失时输出 `null`。笔刷、局部蒙版和色调映射在不同软件里没有一一对应的表现。内嵌预览显示调整后的效果。默认显影仍从感光值开始，调整不会写进这些值。
 
 指定配方后，命令行和 `@write.verify` 会分别核对暗房配方与写入的全局 Camera Raw 属性。读回时若配方或同一项全局调整重复，或含有多余的自动色调设置，核对会失败。在仓库样片、带原有 XMP 的 #2649 和红米 #3974 上，Adobe XMP Toolkit 读回的 47 个 Camera Raw 属性都符合示例，包括八个色带的默认值。另在前两张里把红色色相改成 +23、橙色饱和度改成 −21、橙色明亮度改成 +31，三项都能单独读回。Adobe `dng_validate` 重写仓库样片后，仍能取出这两份设置。未用 Lightroom 或 Camera Raw 桌面界面做视觉对照。
 
@@ -42,9 +45,9 @@ node cmd/convert/main.mjs --target wasm-gc edits _build/node.dng
 
 | 操作 | 副本里的预览 |
 | --- | --- |
-| 无损转存，省略 `--edits` | 原来的预览和缩略图逐字节保留 |
-| 有损转存，省略 `--edits` | 把相机的大预览缩到长边 1600，保留相机的显色。长边已在 1600 以内的预览原样保留。没有预览时用默认设置显影 |
-| 指定 `--edits`，无损或有损 | 按原片和这份调整重新显影，替换首帧的大预览，长边最多 1600 |
+| 无损转存，省略 `--recipe` | 原来的预览和缩略图逐字节保留 |
+| 有损转存，省略 `--recipe` | 把相机的大预览缩到长边 1600，保留相机的显色。长边已在 1600 以内的预览原样保留。没有预览时用默认设置显影 |
+| 指定 `--recipe`，无损或有损 | 按原片和这份调整重新显影，替换首帧的大预览，长边最多 1600 |
 
 后两种操作也会更新 IFD0 里长边不超过 256 的小缩略图。新图都是质量 80、4:2:0 的 sRGB JPEG，不放大小图。只更新首帧的普通预览，保留缩小的 RAW、遮罩、深度图和后续帧。相机的单条带 YCbCr JPEG 可以先按各分量的采样率缩小，再转成 RGB，避免为五千万像素的预览另建全尺寸 RGB 图。需要重新显影时会先解码一份原始图像，再逐条带输出 JPEG。
 
@@ -73,7 +76,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 | 手里有的材料 | 调用方式 |
 |---|---|
-| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.read_edits(result)` 取回完整配方 |
+| 原 DNG 与可选配方 | `@write.convert(source, edits~)`，用 `@write.verify(source, result, edits~)` 复核。`@write.read_edits(result)` 取回调整参数 |
 | 全幅像素与相机信息 | `@write.encode(data, width~, height~, bits~, camera~)`，彩色相机提供行优先的 XYZ 到相机 3×3 矩阵、标定光源和三项 AsShotNeutral |
 | 合成像素与参考 DNG | `@write.replace(source, data, bits~, black~, white~, noise_profile~)`，沿用相机配置和裁剪，清掉旧预览、遮罩、线性化表和摘要，再为新像素生成摘要 |
 
@@ -81,17 +84,17 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ## 分块与兼容性
 
-`--compression auto` 通常对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+默认的 `--compression auto` 会原样复制已压缩的主图块。若主图未压缩，1–4 通道的 8–16 位整数通常用无损 JPEG（`jpeg`），32 位整数和浮点用带预测器的 Deflate（`deflate`）。明确指定 `jpeg`、`jxl`、`deflate` 或 `none` 会重新编码，`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
 
-原片已用有损 JPEG（`Compression=34892`）时，若通道按像素交错、按普通行序存放且没有子块重排，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
+原片已用有损 JPEG（`Compression=34892`）时，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
 
-无损转存会检查较宽的 JPEG XL 和无损 JPEG 码流。只有原码超出 TIFF 标称位深时，才把这些 9–15 位图的输出改为 16 位。原码、线性化表和白电平均沿用原图。例如，10 位图中的 1024 仍写成 1024，缺省白电平 1023 会明确写入文件。多块图可能需要多解码一遍来确定位深。
+重新编码为无损格式时会检查较宽的 JPEG XL 和无损 JPEG 码流。只有原码超出 TIFF 标称位深时，才把这些 9–15 位图的输出改为 16 位。原码、线性化表和白电平均沿用原图。例如，10 位图中的 1024 仍写成 1024，缺省白电平 1023 会明确写入文件。多块图可能需要多解码一遍来确定位深。
 
-`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。复用 JPEG 时会核对传入的行，改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，把 `enc.pull(rows)` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
 
 经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
 
-分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~)` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
+分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~, sampling~, kept_original=enc.kept_original(), lossy_jxl?=enc.lossy_distance())` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
 
 四端命令行每次从磁盘读回最多 1 MiB 的文件头，和 `enc.finish()` 的结果逐字节对照，覆盖目录、相机信息、预览和其他帧。全部相同后复用这份文件头，按行分段核对主图。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
 
@@ -103,12 +106,12 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ```sh
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --edits examples/edits.json
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --recipe examples/edits.json
 ```
 
-`--lossy` 会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。数值越小通常越接近原图。两者均可搭配 `--edits`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
+`--lossy` 原样复制已识别为有损的主图，避免再次损失。对其他原片，它会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。指定距离会按该值重新编码，即使原片已有损。数值越小通常越接近原图。两者均可搭配 `--recipe`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
 
-网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
+网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。`enc.kept_original()` 只在原样复制时为真，`enc.lossy_distance()` 只在本次有损编码时返回距离。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
 
 `convert_verified` 可传入 `progress=p => report(p)` 接收整数百分比。进度按编码和读回的行数各算一半，只会递增，摘要校验通过后才报告 100。开始编码前的预览生成和亮度统计期间显示 0。
 
@@ -155,7 +158,7 @@ python3 tools/benchmark_convert.py --distance 0.2 input.dng
 用 `--compression jxl` 或给写出函数传 `compression=LosslessJPEGXL`。要求读者支持 DNG 1.7 和 JPEG XL。普通版 LibRaw 0.22.3 拒绝这种文件，接入 Adobe DNG SDK 的版本可以读取。若要兼顾旧软件，保留默认的 `auto`。
 
 ```sh
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/jxl.dng --compression jxl --edits examples/edits.json
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/jxl.dng --compression jxl --recipe examples/edits.json
 ```
 
 支持一或三通道的 8–16 位整数和 16 位浮点。每块最大 256 × 256，用纯 MoonBit 写独立的 Modular 码流，`JXLDistance` 为零。整数放在 16 位码流的低位，不做缩放。8 位输入的 TIFF 位深也扩到 16 位，保留原白电平和线性化表，避免带 SDK 的 LibRaw 把两个相邻的字节当成一个感光值。半精度浮点按原始位模式编码。
@@ -190,7 +193,9 @@ python3 tools/verify_jxl_write.py --sizes examples/7280.dng
 
 ## 实测与复现
 
-[257 份实拍对照与 212 个机型的体积表](writing-sizes.md)列出了各解码器的逐值结果和无法对照的样本。165 份原本未压缩的 DNG 合计节省 46.49%。已有压缩或必须固定厂商数据位置的文件可能变大。
+[三款手机的 DNG 另存实测](writing-phones.md)对比了自动和瘦身两种模式的体积、耗时与原值。以 Galaxy S24 Ultra 的一张照片为例，自动模式保留已压缩的主图，整份文件为 59.8 MB。瘦身模式重新编码，文件缩到 2.6 MB，原值随之改变。
+
+[257 份实拍的历史对照](writing-sizes.md)列出了 212 个机型的体积、各解码器的逐值结果和无法对照的样本。165 份原本未压缩的 DNG 合计节省 46.49%。这轮测试使用旧版自动模式，当时多数已压缩的主图会重新编码。
 
 用 `Encoder` 分 257 次写入一幅 32,768 × 65,538 的 16 位单色图，输出 4,295,101,984 字节的 BigTIFF，最后一条带从偏移 4,294,970,912 开始。tifffile 读取目录后，按生成公式逐行核了 2,147,549,184 个值，并用 Python 独立复算了标签 51111，两项均一致。Native 写入进程峰值为 97,400 KiB。
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // This product includes DNG technology under license by Adobe.
 
-import {readFileSync, statSync, writeFileSync} from "node:fs";
-import {extname} from "node:path";
+import {existsSync, readFileSync, statSync, writeFileSync} from "node:fs";
+import {basename, extname} from "node:path";
 import {fromModule, loadModule, toModule} from "../bridge.mjs";
 
 function usage() {
-  console.error("node cmd/burst/main.mjs --target js|wasm-gc burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...");
+  console.error("node cmd/burst/main.mjs --target js|wasm-gc burst INPUT.dng ... OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference FILE] [--exposure EV]");
   console.error("node cmd/burst/main.mjs --target js|wasm-gc denoise INPUT.dng OUTPUT.dng [--strength 0..1]");
   process.exit(2);
 }
@@ -15,34 +15,49 @@ const [flag, target, op, ...argv] = process.argv.slice(2);
 if (flag !== "--target" || !["js", "wasm-gc"].includes(target)) usage();
 
 function burst(api, read, report) {
-  const [out, ...args] = argv;
-  if (!out) usage();
-  const format = [".raw", ".png", ".dng"].indexOf(extname(out).toLowerCase());
-  let reference = -1, exposure = 0, bracket = false;
+  let selected, exposure, bracket = false;
   const files = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--bracket") {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--bracket") {
+      if (bracket) usage();
       bracket = true;
-    } else if (args[i] === "--reference") {
-      reference = Number(args[++i]);
-      if (!Number.isInteger(reference) || reference < 0) usage();
-    } else if (args[i] === "--exposure") {
-      exposure = Number(args[++i]);
-      if (format !== 1 || !Number.isFinite(exposure)) usage();
-    } else if (args[i].startsWith("--")) usage();
-    else files.push(args[i]);
+    } else if (arg === "--reference") {
+      if (selected !== undefined) usage();
+      selected = argv[++i];
+      if (!selected || selected.startsWith("--")) usage();
+    } else if (arg === "--exposure") {
+      if (exposure !== undefined || !argv[i + 1]?.trim()) usage();
+      exposure = Number(argv[++i]);
+      if (!Number.isFinite(exposure) || exposure < -16 || exposure > 16) usage();
+    } else if (arg.startsWith("--")) usage();
+    else files.push(arg);
   }
-  if (format < 0 || !files.length || files.length > 15 || reference >= files.length) usage();
+  const out = files.pop();
+  if (!out || !files.length || files.length > 15) usage();
+  const format = [".raw", ".png", ".dng"].indexOf(extname(out).toLowerCase());
+  if (format < 0 || (format !== 1 && exposure !== undefined)) usage();
+  let reference = -1;
+  if (selected !== undefined) {
+    const matches = path => path === selected || basename(path) === selected;
+    reference = files.findIndex(matches);
+    if (reference < 0 || reference !== files.findLastIndex(matches)) usage();
+  }
+  if (existsSync(out)) {
+    throw new Error("output '" + out + "' already exists, put a new output path after the input files");
+  }
   for (const path of files) {
     if (!api.add_frame(read(path))) throw new Error(report());
   }
   const index = api.prepare(reference, bracket);
   if (index < 0) throw new Error(report());
   const source = format === 2 ? read(files[index]) : api.allocate(0);
-  const result = fromModule(api, api.render(format, source, exposure));
+  const result = fromModule(api, api.render(format, source, exposure ?? 0));
   if (!result.length) throw new Error(report());
   writeFileSync(out, result, {flag: "wx"});
-  console.log(report());
+  const info = JSON.parse(report());
+  info.reference = basename(files[index]);
+  console.log(JSON.stringify(info));
 }
 
 function denoise(api, read, report) {

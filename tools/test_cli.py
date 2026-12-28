@@ -102,6 +102,16 @@ class CliTest(unittest.TestCase):
         self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
 
+    def test_explicit_recipe_errors(self):
+        recipe = self.folder / "bad.json"
+        recipe.write_bytes(b"\xff")
+        for command, source, target in [("batch", ".", "out"), ("develop", self.source, "one.png"),
+                                         ("convert", self.source, "copy.dng")]:
+            for path, status in [(recipe, 2), ("", 2), ("--recipe", 2), ("missing", 1)]:
+                with self.subTest(command=command, path=path):
+                    self.cli(command, source, target, "--recipe", path, status=status)
+                    self.assertFalse((self.folder / target).exists())
+
     def test_batch_reports_each_failure_and_preserves_completed_files(self):
         output = self.folder / "out"
         output.mkdir()
@@ -458,11 +468,41 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_burst_never_uses_the_last_input_as_output(self):
+        last = self.folder / "last frame.dng"
+        last.write_bytes(fixture())
+        before = last.read_bytes()
+        answer = subprocess.run([CLI, "burst", self.source, last], capture_output=True)
+        self.assertEqual(answer.returncode, 1, answer.stderr)
+        self.assertIn(b"output", answer.stderr)
+        self.assertIn(b"after", answer.stderr)
+        self.assertEqual(last.read_bytes(), before)
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_burst_argument_errors(self):
+        for flags in [("--reference",), ("--reference", "0"), ("--reference", "missing"),
+                      ("--reference", self.source.name, "--reference", self.source.name),
+                      ("--bracket", "--bracket"), ("--exposure",),
+                      ("--exposure", "nan"), ("--exposure", "17"),
+                      ("--exposure", "0", "--exposure", "1")]:
+            self.cli("burst", self.source, "output.png", *flags, status=2)
+        self.cli("burst", self.source, "output.raw", "--exposure", "0", status=2)
+        self.cli("burst", self.source, "other/" + self.source.name, "output.png",
+                 "--reference", self.source.name, status=2)
+        self.assertFalse((self.folder / "output.png").exists())
+
     def test_export_and_select_dcp(self):
         # A file may have the same name as a profile in the DNG.
         self.source.write_bytes(fixture(profiles=True).replace(b"Studio", b"My.dcp"))
-        self.cli("export-profile", self.source, "My.dcp", "--index", "0")
+        self.cli("export-profile", self.source, "My.dcp", "--camera-profile", "0")
         self.cli("export-profile", self.source, "as shot.DCP")
+        self.cli("export-profile", self.source, "by-name.dcp", "--camera-profile", "My.dcp")
+        self.assertEqual((self.folder / "as shot.DCP").read_bytes(),
+                         (self.folder / "by-name.dcp").read_bytes())
+        for flags in [("--index", "1"), ("--camera-profile",), ("--camera-profile", "unknown"),
+                      ("--camera-profile", "Day", "--camera-profile", "1")]:
+            self.cli("export-profile", self.source, "invalid.dcp", *flags, status=2)
+            self.assertFalse((self.folder / "invalid.dcp").exists())
 
         def pixels(name, profile):
             self.cli("develop", self.source, name, "--camera-profile", profile)
@@ -474,7 +514,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(studio, pixels("selected.ppm", "as shot.DCP"))
         self.assertEqual(studio, pixels("named.ppm", "My.dcp"))
         self.assertEqual(day, pixels("file.ppm", "./My.dcp"))
-        self.cli("export-profile", self.source, "bad.dcp", "--index", "2", status=1)
+        self.cli("export-profile", self.source, "bad.dcp", "--camera-profile", "2", status=1)
         self.assertFalse((self.folder / "bad.dcp").exists())
 
     def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):

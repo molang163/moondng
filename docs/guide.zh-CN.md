@@ -71,10 +71,26 @@ moon run examples/probe --target native --release -- $photo
 
 遇到有损 JPEG（`Compression=34892`）时，`raw` 导出 JPEG 解码后各通道的码值（0–255），尚未应用相机曲线。压缩时丢掉的信息无法找回。`develop` 在归一化之后、白平衡之前执行 `OpcodeList2` 的必选曲线，即使指定 `--lens off` 也会执行。
 
+### 配方和连拍
+
+- `develop IN.dng OUT.jpg --recipe FILE` 单独使用配方，不能再加曝光等选项。完整的暗房配方保留导出大小、格式和预览采样设置。文件扩展名要与配方的 JPEG、PNG 或 PPM 一致。只给[调整参数](../examples/edits.json)时，按扩展名导出原尺寸 8 位成片，JPEG 质量为 92。
+- `batch IN_DIR OUT_DIR --recipe FILE` 按文件名处理当前目录下的 DNG。目录本身没有扩展名，需给[含输出格式的完整配方](../examples/light.moondng.json)。单张和批量使用同一条显影路径。遇到坏片或目标已存在会报错并继续处理[其余照片](batch.md)。
+- `convert IN.dng OUT.dng --recipe FILE` 在副本中写入调整和新预览。省略配方可直接[转存 DNG](writing.md)。默认原样复制已压缩的主图块。`--compression jpeg` 和 `--compression jxl` 均会无损重编码。`--lossy` 保留已识别的有损主图，对其余原片有损压缩。`--distance 0.3` 强制有损重编码。两者均不能与 `--compression` 同用。用 `recipe IN.dng` 读回调整和已保存的采样设置，找不到内嵌调整时输出 `null`。
+- `burst a.dng b.dng c.dng out.dng --reference b.dng` 将[同曝光 Bayer 连拍](burst.md)合成一张。输出路径放在所有输入之后。参考帧可省略，或给唯一文件名或输入时使用的路径。包围曝光用 `--bracket`，参考帧须是最短曝光之一。
+- `export-profile IN.dng OUT.dcp --camera-profile 1` 导出第二套内嵌配置。和 `develop` 一样，配置可按完整名称或从 0 开始的编号选择。省略时导出当前配置。用 `develop IN.dng OUT.png --camera-profile ./OUT.dcp` 读取外部配置。
+
+请给新的输出路径。命令用法或配方内容有误返回 2，读写或处理失败返回 1。
+
 ### 显影选项
 
 | `develop` 选项 | 作用 |
 | --- | --- |
+| `--recipe FILE` | 单独套用[暗房配方](#配方和连拍)，也可传只含调整的 JSON |
+| `--quality N` | JPEG 质量 1–100，默认 92 |
+| `--ultra-hdr` | 在 sRGB JPEG 里加入[高光增益图](ultra-hdr.md)。以下三项只在加此开关时可用 |
+| `--headroom N` | HDR 峰值亮度与 SDR 白色亮度的比值，1.01–32，默认 4 |
+| `--gain-map-scale N` | 增益图宽高各除以 1、2、4 或 8，默认 4 |
+| `--rgb-gain-map` | 把同一增益写入 RGB 三个通道，供无法读取灰度增益图的软件使用 |
 | `--image N` | 按 [`info` 的编号](auxiliary-images.md)选择增强图或缩小 RAW，省略时显影主图 |
 | `--mask N`、`--background` | 选匹配的透明度图或语义蒙版。默认输出透明 PNG（`transparent`），选 `black` 或 `white` 可输出黑底或白底的 PNG、PPM |
 | `--stage` | `sensor`、`demosaic`、`balanced`、`srgb`，默认成片 |
@@ -93,7 +109,7 @@ moon run examples/probe --target native --release -- $photo
 | `--best-quality` | 两个方向的默认缩放系数再乘 BestQualityScale，然后旋转 |
 | `--orientation` | 用 TIFF 方向 1–8 覆盖文件标记。未知方向 9 和 1 一样按存储顺序显示。例如 Nexus 5X 样本 #1110 的倒置画面，可用 3 旋转 180° |
 
-扩展名可选 PNG、二进制 PPM 或浮点 PFM。观察线性整数值用 `--tone linear --bits 16`。要保留变换后的负值和超白值，直接输出 `.pfm`，它使用线性 float32，不能加 `--bits`。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪和方向。
+扩展名可选 JPEG、PNG、二进制 PPM 或浮点 PFM。JPEG 使用 8 位 sRGB 和 natural 或 clip 色调。观察线性整数值用 `--tone linear --bits 16`。要保留变换后的负值和超白值，直接输出 `.pfm`，它使用线性 float32，不能加 `--bits`。三通道 LinearRaw 在 `sensor` 和 `demosaic` 阶段都输出校正电平后的相机 RGB，不能选 Malvar、AHD 或绿色高光修复。四个阶段都应用裁剪和方向。
 
 ## 库调用示例
 

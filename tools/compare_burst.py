@@ -208,9 +208,9 @@ def compare(cli, group, out):
     masks["change"] = change >= np.quantile(change, 0.9)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         path = Path(scratch) / "burst.raw"
-        result = subprocess.check_output([cli, "burst", path, "--reference", str(ref), *files])
+        result = subprocess.check_output([cli, "burst", *files, path, "--reference", files[ref].name])
         info = json.loads(result)
-        if info["reference"] != ref or path.stat().st_size != 2 * math.prod(full):
+        if info["reference"] != files[ref].name or path.stat().st_size != 2 * math.prod(full):
             raise ValueError(f"{group}: CLI reference or output size mismatch")
         merged = normalize(np.fromfile(path, "<u2").reshape(full), active, info["black"], info["white"])
     merged = match(merged, full, active, cfa)

@@ -249,6 +249,16 @@ test "studio recipes must contain one complete unambiguous edit" {
     $|{"version":1,"edits":\{payload},"format":"jpg","quality":92,
     $| "bits":8,"edge":1600,"sampling":{"width":1006,"height":746,"touch":false}}
   assert_eq(parse_edits(@utf8.encode(recipe)), edits)
+  let (controls, sampling) = parse_recipe(@utf8.encode(recipe))
+  assert_eq(controls, edits)
+  assert_eq(sampling.width, 1006.0)
+  assert_eq(sampling.height, 746.0)
+  assert_false(sampling.touch)
+  let fallback = parse_recipe(@utf8.encode(payload)).1
+  let expected = @edit.Sampling::default()
+  assert_eq(fallback.width, expected.width)
+  assert_eq(fallback.height, expected.height)
+  assert_eq(fallback.touch, expected.touch)
   let view = @edit.Sampling::{ width: 1006.0, height: 746.0, touch: false, }
   assert_true(decode_recipe(@utf8.encode(recipe)) == (edits, Some(view)))
   for

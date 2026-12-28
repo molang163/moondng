@@ -19,6 +19,26 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    def test_invalid_recipe_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            recipe, out = root / "settings.json", root / "out.dng"
+            for name, command in COMMANDS.items():
+                for data, expected in [(None, 1), (b"", 2), (b"\xff", 2),
+                                       (b'{"version": 1}', 2)]:
+                    with self.subTest(target=name, data=data):
+                        if data is None:
+                            recipe.unlink(missing_ok=True)
+                        else:
+                            recipe.write_bytes(data)
+                        result = subprocess.run(
+                            [*command, "convert", SAMPLE, out, "--recipe", recipe],
+                            capture_output=True,
+                        )
+                        self.assertEqual(result.returncode, expected, result.stderr)
+                        self.assertIn(b"recipe" if data is not None else b"settings.json", result.stderr)
+                        self.assertFalse(out.exists())
+
     def test_first_edit_and_conflicting_recipes(self):
         rdf = b'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"'
         desc = b'<r:Description xmlns:m="https://github.com/molang163/moondng/ns/1.0/" m:Edits="e30="/>'
@@ -30,11 +50,11 @@ class ConvertTest(unittest.TestCase):
             for name, cmd in COMMANDS.items():
                 with self.subTest(target=name):
                     out = d / (name + ".dng")
-                    subprocess.run([*cmd, "convert", empty, out, "--edits", EDITS],
+                    subprocess.run([*cmd, "convert", empty, out, "--recipe", EDITS],
                                    check=True, capture_output=True)
                     self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
                     self.assertEqual(out.read_bytes(), (d / "native.dng").read_bytes())
-                    bad = subprocess.run([*cmd, "edits", repeated], capture_output=True)
+                    bad = subprocess.run([*cmd, "recipe", repeated], capture_output=True)
                     self.assertNotEqual(bad.returncode, 0)
                     self.assertIn(b"duplicate moondng XMP recipe", bad.stderr)
 
@@ -73,7 +93,7 @@ class ConvertTest(unittest.TestCase):
                         self.assertFalse(out.exists())
                     for path in [source, out]:
                         result = subprocess.run([*cmd, "convert", source, path, "--lossy",
-                                                 "--edits", EDITS], capture_output=True)
+                                                 "--recipe", EDITS], capture_output=True)
                         if path == source:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertEqual(source.read_bytes(), original)
@@ -82,6 +102,15 @@ class ConvertTest(unittest.TestCase):
                             self.assertIn(b"lossy JPEG XL distance 0.2", result.stdout)
                     self.assertEqual(out.read_bytes(), (d / "native lossy.dng").read_bytes())
                     self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+                    for mode, options in [("auto", []), ("lossy", ["--lossy"]),
+                                          ("explicit", ["--distance", "0.3"])]:
+                        another = d / f"{name} {mode} copy.dng"
+                        result = subprocess.run([*cmd, "convert", out, another, *options],
+                                                capture_output=True, check=True)
+                        self.assertEqual(b"kept original" in result.stdout, mode != "explicit")
+                        self.assertEqual(b"lossy JPEG XL distance" in result.stdout, mode == "explicit")
+                        self.assertEqual(b"5% larger" in result.stderr,
+                                         another.stat().st_size * 20 > out.stat().st_size * 21)
                     for n, opts in enumerate([["--distance", "0.3"],
                                               ["--lossy", "--distance", "0.3"],
                                               ["--distance", "0.3", "--lossy"]]):
@@ -121,29 +150,32 @@ class ConvertTest(unittest.TestCase):
                         return p.stdout
 
                     out = d / (name + ".dng")
-                    self.assertIsNone(json.loads(run("edits", SAMPLE)))
-                    run("convert", SAMPLE, out, "--edits", EDITS, "--compression", "jpeg")
+                    self.assertIsNone(json.loads(run("recipe", SAMPLE)))
+                    run("convert", SAMPLE, out, "--recipe", EDITS, "--compression", "jpeg")
                     data = out.read_bytes()
                     self.assertEqual(data, (d / "native.dng").read_bytes())
-                    actual = json.loads(run("edits", out))
-                    self.assertEqual({k: actual[k] for k in expected}, expected)
+                    actual = json.loads(run("recipe", out))
+                    self.assertEqual(actual["version"], 1)
+                    self.assertEqual(actual["sampling"], {"width": 2048, "height": 2048, "touch": False})
+                    self.assertEqual({k: actual["edits"][k] for k in expected}, expected)
                     run("convert", SAMPLE, out, fail=True)
                     self.assertEqual(out.read_bytes(), data)
                     copy = d / (name + " copy.dng")
                     run("convert", out, copy, "--compression", "none")
-                    self.assertEqual(json.loads(run("edits", copy)), actual)
+                    self.assertEqual(json.loads(run("recipe", copy)), actual)
                     xl = d / (name + " xl.dng")
-                    run("convert", SAMPLE, xl, "--compression", "jxl", "--edits", EDITS)
+                    run("convert", SAMPLE, xl, "--compression", "jxl", "--recipe", EDITS)
                     self.assertEqual(xl.read_bytes(), (d / "native xl.dng").read_bytes())
-                    self.assertEqual(json.loads(run("edits", xl)), actual)
+                    self.assertEqual(json.loads(run("recipe", xl)), actual)
                     jpeg = d / (name + " from xl.dng")
                     run("convert", xl, jpeg, "--compression", "jpeg")
                     self.assertEqual(jpeg.read_bytes(), (d / "native from xl.dng").read_bytes())
                     local = d / (name + " local.dng")
-                    run("convert", out, local, "--edits", recipe)
+                    kept = run("convert", out, local, "--recipe", recipe)
+                    self.assertIn("kept original", kept)
                     saved = d / "saved.json"
-                    saved.write_text(run("edits", local))
-                    updated = json.loads(saved.read_text())
+                    saved.write_text(run("recipe", local))
+                    updated = json.loads(saved.read_text())["edits"]
                     self.assertEqual(updated["geometry"]["width"], 0.75)
                     self.assertEqual(updated["curve"], changes["curve"])
                     self.assertEqual(updated["mixer"][0]["hue"], 23)
@@ -152,7 +184,7 @@ class ConvertTest(unittest.TestCase):
                     stroke = updated["locals"][1]["shape"]["strokes"][0]
                     self.assertEqual(stroke["points"], [[0.2, 0.3]])
                     again = d / (name + " again.dng")
-                    run("convert", out, again, "--edits", saved)
+                    run("convert", out, again, "--recipe", saved)
                     self.assertEqual(local.read_bytes(), again.read_bytes())
                     studio = d / "studio.moondng.json"
                     studio.write_text(json.dumps({
@@ -161,14 +193,20 @@ class ConvertTest(unittest.TestCase):
                         "sampling": {"width": 1006, "height": 746, "touch": False},
                     }))
                     imported = d / (name + " from studio.dng")
-                    run("convert", out, imported, "--edits", studio)
-                    self.assertEqual(local.read_bytes(), imported.read_bytes())
+                    run("convert", out, imported, "--recipe", studio)
+                    embedded = json.loads(run("recipe", imported))
+                    self.assertEqual(embedded["edits"], updated)
+                    self.assertEqual(embedded["sampling"], json.loads(studio.read_text())["sampling"])
+                    saved.write_text(json.dumps(embedded))
+                    restored = d / (name + " restored.dng")
+                    run("convert", out, restored, "--recipe", saved)
+                    self.assertEqual(restored.read_bytes(), imported.read_bytes())
                     studio.write_text('{"version": 1, "edits": {"exposure": 0.5}}')
                     for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
-                                            (SAMPLE, ["--edits", invalid]),
-                                            (SAMPLE, ["--edits", bad_mask]),
-                                            (SAMPLE, ["--edits", studio]),
-                                            (SAMPLE, ["--edits", EDITS, "--edits", EDITS])]:
+                                            (SAMPLE, ["--recipe", invalid]),
+                                            (SAMPLE, ["--recipe", bad_mask]),
+                                            (SAMPLE, ["--recipe", studio]),
+                                            (SAMPLE, ["--recipe", EDITS, "--recipe", EDITS])]:
                         bad = d / "unexpected.dng"
                         run("convert", source, bad, *options, fail=True)
                         self.assertFalse(bad.exists())

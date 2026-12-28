@@ -2,6 +2,8 @@
 
 [写出用法](writing.md) · [样本与解码对照](verification.md) · [验收脚本](../tools/verify_convert.py)
 
+这张表记录旧版分批转存的结果。当时多数已压缩主图会重新编码。从 `2cbc749` 起，自动模式逐块保留已压缩主图，只对未压缩主图选择无损编码。表中 165 份未压缩原片的结果仍可参考。新版未重跑全部 257 份，已压缩照片的体积和耗时见[三款手机的 DNG 另存实测](writing-phones.md)。
+
 255 份可以读取的 DNG 全部转存成功。165 份未压缩原片合计从 4,800,958,007 字节降至 2,569,054,790 字节，节省 46.49%。其中 162 份变小。#2318、#3045、#4177 的 MakerNote 靠近文件尾，写出时为保住厂商私有偏移保留原位置，整个文件反而变大。已经压缩过的原片也可能变大。
 
 ## 核对结果
@@ -32,7 +34,7 @@ moon build cmd/moondng --target native --release
 CLI=_build/native/release/build/cmd/moondng/moondng.exe
 "$CLI" raw "$DNG" _build/7783.raw
 "$CLI" convert "$DNG" _build/7783-auto.dng
-"$CLI" convert "$DNG" _build/7783-edits.dng --edits examples/edits.json
+"$CLI" convert "$DNG" _build/7783-edits.dng --recipe examples/edits.json
 for file in "$DNG" _build/7783-auto.dng _build/7783-edits.dng; do
   "$LIBRAW_JXL" "$file" _build/7783.raw
 done

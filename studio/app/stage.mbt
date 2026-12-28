@@ -1008,6 +1008,10 @@ fn Stage::open(
           self.arrange()
           refresh()
           if act is None && app.frames.length() > 1 {
+            // Reserve the final width before scrolling past the 3:2 placeholder.
+            if !frame.has_thumb {
+              frame.thumb.resize(thumb_width(extent()).round().to_int(), 128)
+            }
             frame.cell.call("scrollIntoView")
           }
           let blocks = replies[0].num("blocks").to_int()

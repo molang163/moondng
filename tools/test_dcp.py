@@ -54,7 +54,7 @@ def check_rejections(folder, sdk, cache):
     saved = existing.read_bytes()
     new = folder / "new.dcp"
     run([*cli, "export-profile", lumia, existing], "cannot write")
-    run([*cli, "export-profile", lumia, new, "--index", "3"], "index out of range")
+    run([*cli, "export-profile", lumia, new, "--camera-profile", "3"], "index out of range")
     run([*cli, "export-profile", cache / "7280.dng", new], "ProfileEmbedPolicy")
     run([sdk, lumia, existing, existing], "output already exists")
     run([sdk, cache / "1031.dng", existing, new], "external model mismatch")
@@ -86,7 +86,7 @@ def check_profiles(args, folder):
         name = source.stem if source.stem.isdigit() else source.parent.name
         ours = folder / f"{name}-{index}.dcp"
         adobe = ours.with_suffix(".sdk.DCP")
-        args_out = ["--index", str(index)]
+        args_out = ["--camera-profile", str(index)]
         run([*TARGETS["native"], "export-profile", source, ours, *args_out])
         other = ours.with_suffix(".wasm.dcp")
         run([*TARGETS["wasm"], "export-profile", source, other, *args_out])

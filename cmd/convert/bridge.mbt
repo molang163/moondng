@@ -39,6 +39,7 @@ priv struct Job {
   encoder : @write.Encoder
   input : @dng.RawRows
   edits : @edit.Edits?
+  sampling : @edit.Sampling
   mut chunks : Array[Bytes]
 }
 
@@ -77,26 +78,37 @@ pub fn begin(
   }
   // The host hands over a fresh buffer and never writes to it again.
   let source = data.unsafe_reinterpret_as_bytes()
-  let edits = if recipe.length() == 0 {
-    None
+  let (edits, sampling) = if recipe.length() == 0 {
+    (None, @edit.Sampling::default())
   } else {
-    Some(
-      @write.parse_edits(Bytes::from_array(recipe[:])) catch {
-        e => {
-          failure.val = @utf8.encode(Show::to_string(e))
-          return -1
-        }
-      },
-    )
+    let (controls, view) = @write.parse_recipe(Bytes::from_array(recipe[:])) catch {
+      e => {
+        failure.val = @utf8.encode(Show::to_string(e))
+        return -2
+      }
+    }
+    (Some(controls), view)
   }
-  let (encoder, input) = @write.transcode(source, compression~, edits?) catch {
+  let (encoder, input) = @write.transcode(
+    source,
+    compression~,
+    edits?,
+    sampling~,
+  ) catch {
     e => {
       failure.val = @utf8.encode(Show::to_string(e))
       return -1
     }
   }
-  current.val = Some({ source, encoder, input, edits, chunks: [], })
+  current.val = Some({ source, encoder, input, edits, sampling, chunks: [], })
   encoder.header_size
+}
+
+///|
+#export_name("keptOriginal")
+pub fn kept_original() -> Bool {
+  guard current.val is Some(job) else { return false }
+  job.encoder.kept_original()
 }
 
 ///|
@@ -115,7 +127,7 @@ pub fn step() -> Int32 {
   if count == 0 {
     return -2
   }
-  job.chunks = job.encoder.push(job.input.read(count)) catch {
+  job.chunks = job.encoder.pull(job.input) catch {
     e => {
       failure.val = @utf8.encode(Show::to_string(e))
       return -1
@@ -180,6 +192,8 @@ fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
         bytes,
         size,
         edits?=job.edits,
+        sampling=job.sampling,
+        kept_original=job.encoder.kept_original(),
         lossy_jxl?=job.encoder.lossy_distance(),
       )
     } else {
@@ -209,9 +223,9 @@ fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
 }
 
 ///|
-#export_name("readEdits")
-pub fn read_edits(data : FixedArray[Byte]) -> Bytes {
-  let edits = @write.read_edits(Bytes::from_array(data[:])) catch {
+#export_name("readRecipe")
+pub fn read_recipe(data : FixedArray[Byte]) -> Bytes {
+  let edits = @write.read_recipe(Bytes::from_array(data[:])) catch {
     e => {
       failure.val = @utf8.encode(Show::to_string(e))
       return b""
@@ -219,7 +233,7 @@ pub fn read_edits(data : FixedArray[Byte]) -> Bytes {
   }
   @utf8.encode(
     match edits {
-      Some(e) => e.to_json().stringify()
+      Some((e, sampling)) => @recipe.stored(e, sampling).stringify()
       None => "null"
     },
   )

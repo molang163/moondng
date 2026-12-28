@@ -9,19 +9,19 @@ let help =
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng camera-look INPUT.dng  (print edits matching the camera preview or null)
-  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--edits FILE.json]
-  #|    Create a new file and verify the digest and any supplied recipe.
-  #|    Default: verify every sample. --lossy changes samples (Bayer/gray 0.2, RGB 0.5).
-  #|    --distance 0.1..3 implies --lossy. Lossy copies check decoding and digest.
-  #|  moondng edits INPUT.dng   (print the embedded moondng JSON recipe or null)
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
+  #|    auto keeps compressed images. jpeg and jxl re-encode losslessly.
+  #|    --lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5.
+  #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.
+  #|  moondng recipe INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
-  #|  moondng export-profile INPUT.dng OUTPUT.dcp [--index N]
+  #|  moondng export-profile INPUT.dng OUTPUT.dcp [--camera-profile NAME|INDEX]
   #|  moondng denoise INPUT.dng OUTPUT.dng [--strength 0..1]
-  #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...
-  #|    Merge up to 15 equal-exposure Bayer frames. Reference is zero-based (default auto).
+  #|  moondng burst INPUT.dng ... OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference FILE] [--exposure EV]
+  #|    Merge up to 15 equal-exposure Bayer frames. Use an input path or unique filename as the reference (default auto).
   #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
   #|    --exposure affects PNG development only. RAW levels and shifts are printed as JSON.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
@@ -32,6 +32,7 @@ let help =
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm|OUTPUT.jpg [options]
+  #|  --recipe FILE   Apply a studio recipe or edit JSON, without other options
   #|  --quality N     JPEG quality, 1 to 100 (default 92)
   #|  --ultra-hdr     Include a gain map in an sRGB JPEG (.jpg or .jpeg)
   #|  --headroom N    HDR peak as a multiple of SDR white, 1.01 to 32 (default 4)
@@ -79,9 +80,9 @@ priv suberror Usage {
 }
 
 ///|
-async fn[A] read_input(
+async fn[A, E : Error] read_input(
   path : String,
-  small : (Bytes) -> A raise @dng.DngError,
+  small : (Bytes) -> A raise E,
   large : async (Int64, async (Int64, Int32) -> Bytes) -> A,
 ) -> A {
   let file = @fs.open(path, mode=ReadOnly) catch {
@@ -271,6 +272,12 @@ async fn develop(
   output : String,
   options : ArrayView[String],
 ) -> Unit {
+  if options is ["--recipe", file] && !file.has_prefix("--") && !file.is_empty() {
+    return apply_recipe(read_recipe(file, output~), path, output)
+  }
+  if options.contains("--recipe") {
+    raise Usage("develop expects --recipe FILE without other options")
+  }
   let plan = @develop.plan(output, options)
   let raw = read_for_develop(path, plan.image, plan.selected)
   let mask = if plan.mask is Some(i) {
@@ -376,13 +383,13 @@ async fn run(args : ArrayView[String]) -> Unit {
         None => write_line("null")
       }
     }
-    ["edits", path] => {
-      let edits = read_input(path, @write.read_edits, (_, _) => {
-        raise Usage("edits input exceeds the 512 MiB CLI limit")
+    ["recipe", path] => {
+      let edits = read_input(path, @write.read_recipe, (_, _) => {
+        raise Usage("recipe input exceeds the 512 MiB CLI limit")
       })
       println(
         match edits {
-          Some(e) => e.to_json().stringify()
+          Some((e, sampling)) => @recipe.stored(e, sampling).stringify()
           None => "null"
         },
       )
@@ -390,10 +397,12 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["export-profile", path, output, .. args] =>
       export_profile(path, output, args)
     ["denoise", path, output, .. args] => denoise(path, output, args)
-    ["burst", output, .. args] => burst(output, args)
+    ["burst", .. args] => burst(args)
     ["convert", path, output, .. opts] => convert(path, output, opts)
-    ["batch", source, output, "--recipe", recipe] =>
-      batch(source, output, recipe)
+    ["batch", source, output, "--recipe", recipe] if !recipe.has_prefix("--") &&
+      !recipe.is_empty() => batch(source, output, recipe)
+    ["batch", ..] =>
+      raise Usage("batch expects INPUT_DIR OUTPUT_DIR --recipe FILE")
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {

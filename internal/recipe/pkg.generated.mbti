@@ -7,9 +7,13 @@ import {
 }
 
 // Values
+pub fn adjustments(@json.Json) -> (@edit.Edits, @edit.Sampling?) raise Failure
+
 pub fn for_photo(@edit.Edits, Int32) -> @edit.Edits
 
 pub fn output_size(@edit.Geometry, (Int32, Int32), Int32) -> (Int32, Int32)
+
+pub fn stored(@edit.Edits, @edit.Sampling?) -> @json.Json
 
 pub fn tile_for((Int32, Int32), @edit.Mapping, Area, Int32) -> (Int32, Int32, Int32, Int32)
 
@@ -49,7 +53,7 @@ pub(all) struct Settings {
   bits : Int32
   sampling : @edit.Sampling
 }
-pub fn Settings::parse(String) -> Result[Self, String]
+pub fn Settings::parse(String, output? : String) -> Result[Self, String]
 pub fn Settings::plan(Self, (Int32, Int32), planes? : Int32, small_bands? : Bool) -> Plan?
 
 // Type aliases

@@ -2,7 +2,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-pub suberror Usage {
+pub(all) suberror Usage {
   Usage(String)
 }
 
@@ -11,8 +11,14 @@ pub fn select_profile(
   raw : @dng.RawImage,
   value : String,
 ) -> @dng.RawImage raise {
+  raw.with_profile(profile_index(raw.meta, value))
+}
+
+///|
+/// Prefer an exact embedded name, including all-digit names, to an index.
+pub fn profile_index(meta : @dng.Metadata, value : String) -> Int32 raise Usage {
   let mut found = -1
-  for i, profile in raw.meta.camera_profiles {
+  for i, profile in meta.camera_profiles {
     if !value.is_empty() && profile.name == value {
       guard found == -1 else {
         raise Usage("duplicate camera profile name, use an index")
@@ -20,14 +26,13 @@ pub fn select_profile(
       found = i
     }
   }
-  let index = if found >= 0 {
+  if found >= 0 {
     found
   } else {
     @string.parse_int(value) catch {
       _ => raise Usage("unknown camera profile '\{value}'")
     }
   }
-  raw.with_profile(index)
 }
 
 ///|

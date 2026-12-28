@@ -79,7 +79,10 @@ def compare(cli, source, output, recipe, folder):
     orientation = before["orientation"]
     if orientation != after["orientation"]:
         raise ValueError("changed original orientation")
-    edited = json.loads(run(cli, "edits", output))
+    result = json.loads(run(cli, "recipe", output))
+    if not isinstance(result, dict):
+        raise ValueError("missing embedded recipe")
+    edited = result.get("edits", result)
     if not edited or not matches(control.get("edits", control), edited):
         raise ValueError("changed recipe")
     src = folder / "in"
@@ -94,7 +97,7 @@ def compare(cli, source, output, recipe, folder):
         value, = [node.attrib[RECIPE] for node in xmp.iter() if RECIPE in node.attrib]
         canonical = b64decode(value, validate=True)
         saved = json.loads(canonical)
-        if saved.get("version") != 1 or saved.get("edits") != edited:
+        if saved.get("version") != 1 or saved != result:
             raise ValueError("XMP and CLI disagree on the recipe")
         if saved.get("sampling") != sampling:
             raise ValueError("changed or missing overview sampling")
@@ -136,7 +139,7 @@ def main():
         folder = Path(work)
         out = args.compare or folder / "converted.dng"
         if args.compare is None:
-            run(args.cli, "convert", args.source, out, "--edits", args.recipe, *(["--lossy"] if args.lossy else []))
+            run(args.cli, "convert", args.source, out, "--recipe", args.recipe, *(["--lossy"] if args.lossy else []))
         sizes = compare(args.cli, args.source, out, args.recipe, folder)
         original, copy = set(), set()
         run(args.sdk, args.source, warnings=original)
