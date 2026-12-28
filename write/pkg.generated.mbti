@@ -8,9 +8,9 @@ import {
 }
 
 // Values
-pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
+pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
 
-pub fn convert_verified(Bytes, edits? : @edit.Edits, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit) -> Bytes raise @moondng.DngError
+pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
 
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
@@ -18,11 +18,13 @@ pub fn parse_edits(Bytes) -> @edit.Edits raise @moondng.DngError
 
 pub fn read_edits(Bytes) -> @edit.Edits? raise @moondng.DngError
 
+pub fn read_recipe(Bytes) -> (@edit.Edits, @edit.Sampling?)? raise @moondng.DngError
+
 pub fn replace(Bytes, @moondng.SampleData, bits? : Int32, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
-pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
+pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
 
-pub fn verify(Bytes, Bytes, edits? : @edit.Edits, lossy_jxl? : Double) -> Unit raise @moondng.DngError
+pub fn verify(Bytes, Bytes, edits? : @edit.Edits, sampling? : @edit.Sampling, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Unit raise @moondng.DngError
 
 // Errors
 
@@ -59,8 +61,10 @@ pub struct Encoder {
   // private fields
 }
 pub fn Encoder::finish(Self) -> Bytes raise @moondng.DngError
+pub fn Encoder::kept_original(Self) -> Bool
 pub fn Encoder::lossy_distance(Self) -> Double?
 pub fn Encoder::new(width~ : Int32, height~ : Int32, format~ : SampleFormat, camera~ : Camera, compression? : Compression, edits? : @edit.Edits) -> Self raise @moondng.DngError
+pub fn Encoder::pull(Self, @moondng.RawRows) -> Array[Bytes] raise @moondng.DngError
 pub fn Encoder::push(Self, @moondng.SampleData) -> Array[Bytes] raise @moondng.DngError
 pub fn Encoder::replace(Bytes, format~ : SampleFormat, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Self raise @moondng.DngError
 pub fn Encoder::rows_needed(Self) -> Int32
@@ -81,7 +85,7 @@ pub(all) enum Sensor {
 
 type Verifier
 pub fn Verifier::finish(Self) -> Unit raise @moondng.DngError
-pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, lossy_jxl? : Double) -> Self raise @moondng.DngError
+pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, sampling? : @edit.Sampling, remove_edits? : Bool, lossy_jxl? : Double, kept_original? : Bool) -> Self raise @moondng.DngError
 pub fn Verifier::next_range(Self) -> (Int32, Int32)? raise @moondng.DngError
 pub fn Verifier::push(Self, Bytes) -> Unit raise @moondng.DngError
 

@@ -10,8 +10,8 @@ python tools/verify_convert.py --cli ./moondng --compare converted.dng original.
 Each decoder is compared with itself. If Adobe cannot open a Blackmagic
 source or LibRaw cannot open a JPEG XL source, check its output against
 moondng's source codes and still report the missing reference as a gap.
-Two corrupt CC0 inputs must be rejected, as in regress.py. RAW / SDK compares
-the main SOF3 byte counts only.
+Two corrupt CC0 inputs must be rejected, as in regress.py. Auto copies existing
+compressed blocks. RAW / SDK compares only newly encoded SOF3 byte counts.
 """
 import argparse
 from collections import defaultdict
@@ -203,7 +203,17 @@ def linked_metadata(page, data, fmt):
     return result
 
 
-def metadata(source, output, before, after, edits=False):
+def rendered_preview(page):
+    return (page.tags.valueof(254) == 1
+            and page.tags.valueof(262) not in (32803, 34892))
+
+
+def small_thumbnail(root):
+    return (rendered_preview(root) and min(root.imagewidth, root.imagelength) > 0
+            and max(root.imagewidth, root.imagelength) <= 256)
+
+
+def metadata(source, output, before, after, edits=False, *, copy_blocks=False):
     # Compare the bytes of non-storage TIFF fields, even for types that
     # tifffile would otherwise render as strings or Python numbers.
     pointers = {273, 324, 330, 513, 34665, 34853, 40965, 50933, 52541}
@@ -239,6 +249,38 @@ def metadata(source, output, before, after, edits=False):
         if not found and any(code in tags for code in (256, 257, 278, 322, 323)):
             raise ValueError("missing auxiliary image storage tags")
 
+    def comparable(pages, rewritten=None):
+        # An applied recipe replaces the first frame's rendered SubIFDs.
+        # Compare all other children in order, including reduced RAWs, masks,
+        # and the full image graph of every later frame.
+        removed = 0
+        for path, page in images(pages):
+            if edits and path[0] == 0:
+                if len(path) <= 2 and rendered_preview(page):
+                    if rewritten is not None:
+                        tags = page.tags
+                        if (tags.valueof(259) != 7 or tags.valueof(262) != 6 or
+                                tags.valueof(50966) != "moondng" or tags.valueof(50968) != "Recipe" or
+                                50969 not in tags or tags[50969].count != 16):
+                            raise ValueError(f"missing recipe preview on page {path}")
+                        data, = payloads(page, rewritten)
+                        if data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9":
+                            del data
+                            raise ValueError(f"invalid JPEG preview on page {path}")
+                        details["preview_bytes"] = details.get("preview_bytes", 0) + len(data)
+                        del data
+                    if len(path) == 2:
+                        removed += 1
+                        continue
+                if len(path) > 1:
+                    path = (0, path[1] - removed, *path[2:])
+            yield path, page
+        if edits and rewritten is not None:
+            first = a.pages[0]
+            want = int(not rendered_preview(first) or small_thumbnail(first))
+            if removed != want:
+                raise ValueError(f"expected {want} recipe preview SubIFDs, found {removed}")
+
     count = aux_bytes = 0
     details = {}
     with (tifffile.TiffFile(source) as a, tifffile.TiffFile(output) as b,
@@ -247,7 +289,7 @@ def metadata(source, output, before, after, edits=False):
           mmap.mmap(g.fileno(), 0, access=mmap.ACCESS_READ) as y):
         if a.byteorder != b.byteorder:
             raise ValueError("file byte order changed")
-        for (i, p), (j, q) in zip(images(a.pages), images(b.pages), strict=True):
+        for (i, p), (j, q) in zip(comparable(a.pages), comparable(b.pages, y), strict=True):
             if i != j:
                 raise ValueError(f"image directory moved from {i} to {j}")
             skip = set(pointers)
@@ -284,22 +326,28 @@ def metadata(source, output, before, after, edits=False):
                 allow_default(254, 4, 0)
                 if q.offset != after["ifd_offset"]:
                     raise ValueError("different main image selected")
-                if before.get("compression") == after.get("compression") == 34892:
+                if copy_blocks:
                     # The writer can change offsets and the TIFF count type,
                     # but must retain JPEG tables, geometry and every stream.
                     skip.update((279, 325))
                     total = 0
-                    for u, v in zip(payloads(p, x), payloads(q, y), strict=True):
+                    for index, (u, v) in enumerate(zip(payloads(p, x), payloads(q, y), strict=True)):
                         same, n = u == v, len(u)
                         del u, v
                         if not same:
-                            raise ValueError("changed stored JPEG block")
+                            raise ValueError(f"changed stored RAW block {index}")
                         total += n
-                    details["preserved_jpeg_bytes"] = total
+                    details["preserved_raw_bytes"] = total
                 else:
                     skip.update(storage)
                 if before["bits"] != after["bits"] and 50717 not in p.tags:
                     skip.add(50717)
+            elif edits and i == (0,) and rendered_preview(p):
+                if not rendered_preview(q):
+                    raise ValueError("lost IFD0 preview")
+                skip.update(storage)
+                skip.update((254, 256, 257, 262, 301, 318, 319, 320, 338, 514, 529, 530, 531,
+                             532, 34675, 50966, 50967, 50968, 50969, 50970, 50971, 51112))
             else:
                 packed = packed_preview(p.tags, len(x))
                 if packed is not None:
@@ -465,9 +513,12 @@ def verify(args, source, folder, row):
         return
 
     before, after = row["source"], row["output"]
+    copy_blocks = before["compression"] != 1
+    row["copy_blocks"] = copy_blocks
     if args.example_edits:
         row["edits"] = attempt("edits", example_settings, args, source, out, folder)
-    row["metadata"] = attempt("metadata", metadata, source, out, before, after, bool(args.example_edits))
+    row["metadata"] = attempt("metadata", metadata, source, out, before, after,
+                              bool(args.example_edits), copy_blocks=copy_blocks)
     warnings = {"source": set(), "output": set()}
     sides = [("source", source, before), ("output", out, after)]
     for side, path, info in sides:
@@ -535,7 +586,7 @@ def verify(args, source, folder, row):
     sdk = folder / "reference.dng"
     if attempt("sdk_write", run, args.sdk, "-ignoreEnhanced", "-dng", sdk, source) is not None:
         ref = row["sdk"] = attempt("sdk_info", describe, args.cli, sdk)
-        if ref and ref["sof3"] and after["sof3"]:
+        if not copy_blocks and ref and ref["sof3"] and after["sof3"]:
             if shape(after) != shape(ref):
                 errors["sdk_shape"] = "different SDK main image dimensions"
             elif row.get("raw") and not row["raw"]["different"]:
@@ -618,13 +669,22 @@ def check_coverage(row, full):
         errors["verify"] = "missing matching NewRawImageDigest"
     if row.get("added") != []:
         errors["warnings"] = "new or unchecked warnings"
-    preserved = (source["compression"] == out["compression"] == 34892
-                 and row["metadata"].get("preserved_jpeg_bytes") == source["payload"] == out["payload"])
-    if (full or "convert_s" in row) and jpeg_expected(source) and not out["sof3"] and not preserved:
+    # Older reports predate Auto copying all compressed formats.
+    copied = row.get("copy_blocks", False)
+    if "copy_blocks" in row and copied != (source["compression"] != 1):
+        errors["compression"] = "incorrect Auto copy decision"
+    if copied:
+        if (source["compression"] != out["compression"] or
+                row["metadata"].get("preserved_raw_bytes") != source["payload"] or
+                source["payload"] != out["payload"]):
+            errors["compression"] = "missing or incomplete RAW block comparison"
+    elif (full or "convert_s" in row) and jpeg_expected(source) and not out["sof3"] and not (
+            source["compression"] == out["compression"] == 34892 and
+            row["metadata"].get("preserved_jpeg_bytes") == source["payload"] == out["payload"]):
         errors["compression"] = "auto did not write lossless JPEG"
     if not sdk and "sdk_write" not in row["gaps"]:
         errors["sdk"] = "missing reference"
-    if sdk and sdk["sof3"] and out["sof3"]:
+    if not copied and sdk and sdk["sof3"] and out["sof3"]:
         if "jpeg_ratio" not in row:
             errors["jpeg_ratio"] = "missing JPEG comparison"
         elif not 98 * sdk["payload"] <= 100 * out["payload"] <= 102 * sdk["payload"]:

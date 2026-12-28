@@ -24,6 +24,13 @@ test "sequential bands span packed tiles, strips, field order and compressed row
     let source = Bytes::from_array(bytes)
     let expected = decode(source)
     let rows = read_rows(source)
+    let progress = []
+    let full = rows.decode_image(progress=(done, total) => {
+      progress.push((done, total))
+    })
+    assert_eq(full.to_le_bytes(), expected.to_le_bytes())
+    let n = expected.blocks().length()
+    assert_eq(progress, Array::makei(n, i => (i + 1, n)))
     let out = @buffer.Buffer()
     for i in 0..<rows.meta.height {
       ignore(i)
@@ -40,6 +47,17 @@ test "sequential bands span packed tiles, strips, field order and compressed row
     let result = Ok(rows.read(1)) catch { e => Err(e) }
     assert_true(result is Err(InvalidOption(_)))
   }
+}
+
+///|
+test "rendering from a row reader includes the profile's semantic masks" {
+  let data = big_profile_fixture()
+  let reader = read_rows(data)
+  let full = reader.decode_image()
+  assert_eq(full.masks.length(), 1)
+  assert_eq(full.masks[0].name, "Sky region")
+  assert_eq(full.masks[0].weight(0.5, 0.5), 128.0 / 255.0)
+  assert_eq(reader.read(reader.meta.height).to_le_bytes(), full.to_le_bytes())
 }
 
 ///|

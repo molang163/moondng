@@ -9,7 +9,8 @@ fn linear_tables(
   file : Container,
 ) -> Array[FixedArray[UInt16]] raise @dng.DngError {
   let linear = match file.raw.fields.get(50712) {
-    Some(Field(3, n, v)) if n > 0 =>
+    // Some ProRAW files have a zero-count SHORT instead of omitting 50712.
+    Some(Field(3, n, v)) =>
       FixedArray::makei(n, i => {
         let p = 2 * i
         let lo = if file.le { p } else { p + 1 }
@@ -99,6 +100,7 @@ fn scene_curve(lo : Int32, hi : Int32, weight : Double) -> FixedArray[UInt16] {
 fn compand(
   reader : @dng.RawRows,
   tables : Array[FixedArray[UInt16]],
+  rows~ : (Int32) -> Unit,
 ) -> Array[(Int32, Int32)] raise @dng.DngError {
   let m = reader.meta
   let area = m.active
@@ -122,6 +124,7 @@ fn compand(
         }
       }
     }
+    rows(top + src.length() / pitch)
   })
   let pixels = area.width.to_int64() * area.height.to_int64()
   let limit = ((pixels + 50000L) / 100000L).to_int()

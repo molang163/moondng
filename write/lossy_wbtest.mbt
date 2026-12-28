@@ -26,7 +26,10 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
     result,
   )
   assert_eq(progress[0], 0)
-  assert_true(progress.contains(50))
+  for step in [1, 9, 10, 12, 15, 25, 50, 99] {
+    assert_true(progress.contains(step))
+  }
+  assert_true(progress.any(p => p > 15 && p < 25))
   assert_eq(progress[progress.length() - 1], 100)
   for i in 1..<progress.length() {
     assert_true(progress[i] > progress[i - 1])
@@ -88,6 +91,42 @@ test "verified copies only change samples when explicitly requested" {
 }
 
 ///|
+test "detect VarDCT without a distance hint in both grayscale and RGB" {
+  for sensor in [Monochrome, LinearRGB] {
+    let (planes, _) = sensor.shape()
+    let input = encode(
+      small(16 * 16 * planes, i => i * 79 % 4096),
+      width=16,
+      height=16,
+      bits=12,
+      camera=test_camera(sensor),
+    )
+    assert_false(@dng.read_rows(input).is_lossy())
+    for compression in [LosslessJPEGXL, LossyJPEGXL(0.5)] {
+      let (enc, reader) = transcode(input, compression~)
+      // Use a private tag in place of JXLDistance to keep the same prefix.
+      let fields = enc.file.raw.fields
+      fields[65101] = fields[52553]
+      fields.remove(52553)
+      let source = enc.collect(reader)
+      let rows = @dng.read_rows(source)
+      assert_eq(rows.meta.jxl_distance, None)
+      assert_eq(rows.is_lossy(), compression is LossyJPEGXL(_))
+      let (writer, input) = transcode(source, compression=AutoLossyJPEGXL)
+      assert_eq(writer.kept_original(), rows.is_lossy())
+      let output = writer.collect(input)
+      if rows.is_lossy() {
+        assert_eq(writer.lossy_distance(), None)
+        verify_prefix(source, output, kept_original=true)
+      } else {
+        assert_true(writer.lossy_distance() is Some(_))
+        verify_prefix(source, output, lossy_jxl?=writer.lossy_distance())
+      }
+    }
+  }
+}
+
+///|
 test "explicit lossy distance works for one tile, short edges and linear color" {
   for
     (sensor, distance, w, h) in [
@@ -137,6 +176,35 @@ test "explicit lossy distance works for one tile, short edges and linear color" 
     assert_true(
       error < after.length() * 8,
       msg="width=\{w}, error=\{error}, length=\{after.length()}",
+    )
+  }
+}
+
+///|
+test "linear RGB uses an empty ProRAW table as identity and applies a populated table once" {
+  let l = layout(17, 13, 3, 0, 0, Unsigned(16), Uncompressed)
+  let camera = test_camera(LinearRGB)
+  let codes = small(17 * 13 * 3, i => i % 256)
+  for table in [[], Array::makei(256, i => i * 257)] {
+    let file = camera.container(l)
+    file.raw.fields[50712] = shorts(true, table)
+    let enc = start(file, l, None)
+    let source = enc.assemble(enc.push(codes))
+    let mapped = small(17 * 13 * 3, i => {
+      if table.is_empty() {
+        i % 256
+      } else {
+        table[i % 256]
+      }
+    })
+    let reference = encode(mapped, width=17, height=13, camera~)
+    let result = convert(source, compression=LossyJPEGXL(0.5))
+    verify(source, result, lossy_jxl=0.5)
+    assert_eq(@dng.inspect_dng(result).linearization_entries, 0)
+    let expected = convert(reference, compression=LossyJPEGXL(0.5))
+    assert_eq(
+      difference(@dng.decode(result).data, @dng.decode(expected).data),
+      None,
     )
   }
 }

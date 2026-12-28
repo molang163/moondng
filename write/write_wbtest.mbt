@@ -538,8 +538,25 @@ test "Auto preserves lossy RGB JPEG strips and tiles, including shared tables" {
     let header_size = base.prefix(false, [0], 0L).length
     let source = { ..enc, header_size, sizes: [block.length()], }.seal([block])
     let copied = convert(source)
-    verify(source, copied)
-    verify_prefix(source, copied)
+    verify(source, copied, kept_original=true)
+    verify_prefix(source, copied, kept_original=true)
+    let compact = convert_verified(source, lossy=true)
+    verify(source, compact, kept_original=true)
+    if shared {
+      let bad = copied.to_array()
+      guard copied[:].find(tables) is Some(pos) else { fail("no tables") }
+      // The all-zero coefficients are unaffected by the quantizer.
+      bad[pos + 5] = 2
+      let changed = Bytes::from_array(bad)
+      assert_eq(
+        @dng.decode(changed).to_le_bytes(),
+        @dng.decode(source).to_le_bytes(),
+      )
+      let mismatch = Ok(verify_prefix(source, changed, kept_original=true)) catch {
+        e => Err(e)
+      }
+      assert_true(mismatch is Err(@dng.Invalid("copied JPEGTables changed")))
+    }
     check_dng(small(8 * 8 * 3, _ => 128), copied)
     assert_eq(@dng.inspect_dng(copied).compression, 34892)
     let tags = @dng.tiff_directories(copied)[0].fields
@@ -724,8 +741,11 @@ fn verify_prefix(
   source : Bytes,
   output : Bytes,
   edits? : @edit.Edits,
+  sampling? : @edit.Sampling,
+  remove_edits~ : Bool = false,
   header_size? : Int32,
   lossy_jxl? : Double,
+  kept_original~ : Bool = false,
 ) -> Unit raise {
   let start = match header_size {
     Some(n) => n
@@ -736,7 +756,10 @@ fn verify_prefix(
     output[:start].to_owned(),
     output.length(),
     edits?,
+    sampling?,
+    remove_edits~,
     lossy_jxl?,
+    kept_original~,
   )
   let mut previous = start
   while check.next_range() is Some((pos, n)) {
@@ -832,7 +855,10 @@ test "JPEG XL preserves sensor codes and binary16 with a compressed digest" {
       assert_eq(m.jxl_bits, Some(16))
       check_dng(data, xl)
       verify_prefix(src, xl)
-      let back = convert(xl)
+      let kept = convert_verified(xl)
+      verify_prefix(xl, kept, kept_original=true)
+      assert_eq(@dng.inspect_dng(kept).jxl_distance, Some(0.0))
+      let back = convert(xl, compression=LosslessJPEG)
       verify(xl, back)
       assert_eq(@dng.inspect_dng(back).jxl_distance, None)
       if bits > 8 {
@@ -943,6 +969,15 @@ test "lossless transcode keeps right-aligned highlights and their white point" {
     assert_eq(
       orig.value_at(width - 1, height - 1, plane=planes - 1),
       Some(high.to_double()),
+    )
+    let kept = convert_verified(src)
+    verify_prefix(src, kept, kept_original=true)
+    let copied = @dng.decode(kept)
+    assert_eq(copied.meta.bits, orig.meta.bits)
+    assert_eq(copied.meta.white_levels, orig.meta.white_levels)
+    assert_eq(
+      copied.to_le_bytes(linearized=true),
+      orig.to_le_bytes(linearized=true),
     )
     for compression in [Uncompressed, LosslessJPEG, LosslessJPEGXL] {
       let dst = convert(src, compression~)

@@ -88,7 +88,7 @@ test "regenerate only the first frame's edited preview and replace its old diges
     geometry: @edit.Geometry::whole().rotate(1),
   }
   let digest = @dng.PreviewInfo::settings_digest(
-    @utf8.encode(edits.to_json().stringify())[:],
+    recipe_bytes(edits, @edit.Sampling::default())[:],
   )
   for lossy in [false, true] {
     let result = convert_verified(source, edits~, lossy~)
@@ -104,6 +104,110 @@ test "regenerate only the first frame's edited preview and replace its old diges
     assert_eq(info.digest, Array::makei(16, i => digest[i].to_int()))
     assert_eq(preview_bytes(result, 9), preview_bytes(source, 9))
     assert_eq(@dng.jpeg_preview(result), Some(preview_bytes(result, 30)))
+  }
+}
+
+///|
+test "reset removes edits and re-renders only the first frame, ordinary copies preserve them" {
+  let source = preview_source(500)
+  let neutral = @edit.Edits::new()
+  let edits = {
+    ..neutral,
+    geometry: @edit.Geometry::whole().rotate(1),
+    exposure: 0.8,
+  }
+  let edited = convert_verified(source, edits~)
+  let plain = convert_verified(edited)
+  assert_eq(read_edits(plain), Some(edits))
+  assert_eq(
+    @dng.tag_bytes(plain, "ifd0", 700),
+    @dng.tag_bytes(edited, "ifd0", 700),
+  )
+  assert_eq(preview_bytes(plain, 30), preview_bytes(edited, 30))
+  let stale = Ok(verify_prefix(edited, plain, remove_edits=true)) catch {
+    e => Err(e)
+  }
+  assert_true(stale is Err(@dng.Invalid(_)))
+  let default_image = convert(source, edits=neutral)
+  let reset = convert_verified(plain, remove_edits=true)
+  verify_prefix(plain, reset, remove_edits=true, kept_original=true)
+  for
+    result in [
+      reset,
+      convert_verified(reset),
+      convert(edited, remove_edits=true),
+    ] {
+    assert_eq(read_edits(result), None)
+    assert_eq(preview_bytes(result, 48), preview_bytes(default_image, 48))
+    assert_eq(preview_bytes(result, 9), preview_bytes(source, 9))
+    let m = @dng.inspect_dng(result)
+    assert_eq(
+      m.auxiliary[m.preferred_preview().unwrap()].preview.unwrap().settings,
+      "Default",
+    )
+  }
+  let clean = convert_verified(source, remove_edits=true)
+  assert_false(@dng.list_tags(clean).any(t => t.tag == 700))
+  let compact = convert_verified(edited, lossy=true, remove_edits=true)
+  assert_eq(read_edits(compact), None)
+  assert_eq(preview_bytes(compact, 48), preview_bytes(default_image, 48))
+  let progress = []
+  let kept = []
+  let bad = Ok(
+    convert_verified(
+      source,
+      edits~,
+      remove_edits=true,
+      progress=p => progress.push(p),
+      kept=k => kept.push(k),
+    ),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(
+    bad is Err(@dng.InvalidOption("cannot both set and remove DNG edits")),
+  )
+  assert_eq(progress, [0])
+  assert_true(kept.is_empty())
+  let invalid = Ok(verify(source, edited, edits~, remove_edits=true)) catch {
+    e => Err(e)
+  }
+  assert_true(invalid is Err(@dng.InvalidOption(_)))
+}
+
+///|
+test "view sampling travels with the edits and identifies the rendered preview" {
+  let source = preview_source(500)
+  let edits = parse_edits(b"{\"exposure\":0.8,\"shadows\":30}")
+  let desktop = @edit.Sampling::{ width: 1006.0, height: 746.0, touch: false, }
+  let touch = { ..desktop, touch: true, }
+  let mut previous = []
+  for sampling in [desktop, touch] {
+    let result = convert_verified(source, edits~, sampling~)
+    let copy = convert_verified(result)
+    assert_true(read_recipe(copy) == Some((edits, Some(sampling))))
+    assert_eq(read_edits(copy), Some(edits))
+    verify_prefix(result, copy, edits~, sampling~, kept_original=true)
+    let m = @dng.inspect_dng(copy)
+    let digest = m.auxiliary[m.preferred_preview().unwrap()].preview.unwrap().digest
+    assert_true(digest.length() == 16 && digest != previous)
+    previous = digest
+    let wrong = Ok(
+      verify(source, copy, edits~, sampling=@edit.Sampling::default()),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      wrong is Err(@dng.Invalid("missing or mismatched overview sampling")),
+    )
+    let wrong = Ok(
+      verify_prefix(source, copy, edits~, sampling=@edit.Sampling::default()),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      wrong is Err(@dng.Invalid("missing or mismatched overview sampling")),
+    )
   }
 }
 

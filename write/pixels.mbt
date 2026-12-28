@@ -2,14 +2,14 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Auto keeps existing chunky lossy JPEG blocks in row order, without
-/// another lossy encode. Otherwise it uses lossless JPEG for
+/// Auto copies existing compressed strips and tiles byte for byte.
+/// For new files and uncompressed inputs it uses lossless JPEG for
 /// 8–16 bit images with up to four samples per pixel, strips for larger
 /// plane counts, and predicted Deflate for uint32 and floating point.
 /// LosslessJPEGXL is opt-in for one or three uint8–16 or float16 planes.
-/// AutoLossyJPEGXL recompresses an integer Bayer or monochrome DNG at
-/// distance 0.2 and LinearRaw RGB at 0.5. LossyJPEGXL(distance) sets
-/// a distance in [0.1, 3] explicitly. Both change stored samples.
+/// AutoLossyJPEGXL keeps known lossy blocks. Otherwise it recompresses
+/// integer Bayer or monochrome at distance 0.2 and LinearRaw RGB at 0.5.
+/// LossyJPEGXL(distance) forces re-encoding at a distance in [0.1, 3].
 #derive(Eq, Debug)
 pub(all) enum Compression {
   Auto
