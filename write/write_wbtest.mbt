@@ -643,7 +643,8 @@ test "a later frame keeps its own full-resolution RAW SubIFD and Exif" {
 
 ///|
 test "preserve a packed YCbCr preview only when its entire strip ends at EOF" {
-  let payload = b"abcdefghijkl"
+  // Two 2x2 cells. The first has Cr=192, Cb=64 and the other is neutral.
+  let payload = b"\x80\x80\x00\xff\x80\x80\x10\xeb\xc0\x40\x80\x80"
   for bits in [[4, 2, 0], [12], [8, 8, 8]] {
     let l = layout(2, 2, 1, 0, 0, Unsigned(16), Uncompressed)
     let file = test_camera(Monochrome).container(l)
@@ -678,14 +679,30 @@ test "preserve a packed YCbCr preview only when its entire strip ends at EOF" {
       ] {
       let bad = Ok(convert(invalid)) catch { e => Err(e) }
       assert_true(bad is Err(@dng.Invalid(_)))
+      assert_true(
+        (Ok(@dng.decode_auxiliary(invalid)) catch { e => Err(e) }) is Err(_),
+      )
     }
     if bits == [8, 8, 8] {
       let bad = Ok(convert(src)) catch { e => Err(e) }
       assert_true(bad is Err(@dng.Invalid(_)))
+      assert_true(
+        (Ok(@dng.decode_auxiliary(src)) catch { e => Err(e) }) is Err(_),
+      )
       continue
     }
     let dst = convert(src)
     verify(src, dst)
+    for data in [src, dst] {
+      let image = @dng.decode_auxiliary(data)
+      assert_eq(image.info.bits, 8)
+      assert_eq(image.info.samples_per_pixel, 3)
+      assert_eq(
+        image.develop(orientation=1).pixels,
+        b"\xda\x68\x0f\xda\x68\x0f\x00\x00\x00\xff\xff\xff" +
+        b"\xda\x68\x0f\xda\x68\x0f\x10\x10\x10\xeb\xeb\xeb",
+      )
+    }
     let old = @dng.tiff_directories(src)[1].fields
     let new = @dng.tiff_directories(dst)[1].fields
     guard old[279] is Field(4, 1, reported) &&

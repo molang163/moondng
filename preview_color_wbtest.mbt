@@ -92,11 +92,13 @@ test "preview ICC uses the IFD first, then numbered JPEG APP2 fragments" {
   let bytes = Bytes::from_array(rgb.map(x => x.to_byte()))
   let a = jpeg_part(0xe2, b"ICC_PROFILE\x00\x01\x02" + bytes[:73].to_owned())
   let b = jpeg_part(0xe2, b"ICC_PROFILE\x00\x02\x02" + bytes[73:].to_owned())
+  let app = b"ICC_PROFILE\x00\x01\x01" + bytes
   let mpf = jpeg_part(0xe2, b"MPF\x00other")
   let k = 32768.0 / 65535.0
   for
     color in [
       preview_color_fixture(space=3, markers=[b + mpf + a, a + b]),
+      preview_color_fixture(markers=[jpeg_part(0xe2, app + b"\x00\x00")]),
       preview_color_fixture(icc=rgb, markers=[a]),
     ] {
     let RGB(r, g, b) = color.apply([0.9642 * k, k, 0.8249 * k])
@@ -110,6 +112,8 @@ test "preview ICC uses the IFD first, then numbered JPEG APP2 fragments" {
       jpeg_part(0xe2, b"ICC_PROFILE\x00\x00\x01x"),
       jpeg_part(0xe2, b"ICC_PROFILE\x00\x01"),
       jpeg_part(0xe2, b"ICC_PROFILE\x00\x01\x01bad"),
+      jpeg_part(0xe2, app + b"\x00\x01"),
+      jpeg_part(0xe2, app[:app.length() - 1].to_owned()),
       b"\xff\xe2\xff\xff",
     ] {
     assert_true(

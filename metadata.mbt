@@ -470,7 +470,16 @@ fn Ifd::layout(
     let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
     let rows = r.min(height.to_double()).to_int()
     guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
-    (width, rows)
+    // A few phones set RowsPerStrip to 1 for one full-frame JPEG.
+    // DctFrame::open still checks its dimensions against the IFD below.
+    if baseline_preview &&
+      !planar &&
+      rows < height &&
+      self.single_preview_strip() {
+      (width, height)
+    } else {
+      (width, rows)
+    }
   }
   guard w <= MAX_IMAGE_SAMPLES / h / planes else {
     raise Unsupported("too many samples in padded tile")
@@ -517,6 +526,8 @@ fn Ifd::layout(
     )
   if recovered_strip_size {
     counts[0] = 2 * width * height
+  } else if self.nv21_bytes > 0 {
+    counts[0] = self.nv21_bytes
   }
   // Some Blackmagic tiles store two CFA rows per 12-bit SOF1 scanline.
   // Require the same frame type and geometry for every tile.
@@ -552,7 +563,12 @@ fn Ifd::layout(
     recovered_strip_size,
   }
   let kind = if tiled { "tile" } else { "strip" }
-  let stride = layout.row_bytes(bits, planes)
+  // NV21 stores a full luma plane followed by half as many chroma bytes.
+  let stride = if self.nv21_bytes > 0 {
+    w / 2 * 3
+  } else {
+    layout.row_bytes(bits, planes)
+  }
   // Preserve scan order for decoding, even when stored out of order.
   let physical = Array::makei(n, i => i)
   if !offsets.is_sorted() {
