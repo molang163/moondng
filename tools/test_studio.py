@@ -376,9 +376,9 @@ def desktop(page, rgb, raw):
     before = undo_auto(page)
     undo_pick(page, before)
     # Every look shows its own version of this photograph.
-    expect(page.locator(".presets i")).to_have_count(10)
+    expect(page.locator(".presets i")).to_have_count(9)
     page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
-        .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 10""")
+        .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 9""")
     expose(page, "#adjust", 0.8)
     light = page.locator("#section-light")
     light.get_by_role("button", name="Reset light", exact=True).click()

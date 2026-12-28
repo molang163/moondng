@@ -854,6 +854,7 @@ fn Stage::open(
   by_id("original").show(false)
   self.box.style("cursor", "")
   app.current = Some(frame)
+  camera.leave()
   first_click.val = None
   app.tool = Look
   app.mask = -1
@@ -871,17 +872,21 @@ fn Stage::open(
     "peek",
     { "edge": 1600 },
     reply => {
-      if session != self.session || self.ready {
+      if session != self.session {
         return
       }
       if Info::parse(reply.str("note")) is Ok(info) {
         if frame.info is None {
           frame.info = Some(info)
         }
+        let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
+        camera.offered = field_of(note, "camera_look") is True
         frame.show_picture(reply, (picture, turn) => {
-          if session == self.session &&
-            !self.ready &&
-            frame.edits.geometry == @edit.Geometry::whole() {
+          guard session == self.session else { return }
+          if camera.offered {
+            camera.picture.paint_turned(picture, turn, 240)
+          }
+          if !self.ready && frame.edits.geometry == @edit.Geometry::whole() {
             // A camera JPEG can be as large as the RAW. Only paint the
             // pixels visible at the current zoom while the RAW loads.
             let area = extent()
