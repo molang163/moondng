@@ -356,9 +356,74 @@ test "camera look protects a small red subject even when blue dominates" {
   assert_eq(hues.counts[0], 30)
   assert_eq(hues.counts[5], 9970)
   let before = hues.errors(base)
-  assert_true(hues.score(before, bad) is None)
-  assert_true(hues.score(before, camera) is Some(_))
+  assert_true(hues.score(before, bad) is Rejected)
+  assert_true(hues.score(before, camera) is Improved(_))
   assert_eq(LookHues::new(photo(29, 224, 162), 0, base).counts[0], 0)
+  // Swap the roles. A blue patch can be retried only below one percent.
+  for n in [99, 100] {
+    let base = photo(10000 - n, 202, 240)
+    let hues = LookHues::new(photo(10000 - n, 224, 162), 0, base)
+    let score = hues.score(hues.errors(base), photo(10000 - n, 224, 240))
+    if n == 99 {
+      assert_true(score is SmallBand(5))
+    } else {
+      assert_true(score is Rejected)
+    }
+  }
+}
+
+///|
+/// A red gradient and a 4 × 4 magenta patch. The wall drives the neighbouring
+/// magenta slider too far. Only the target color of the patch varies.
+test "camera look retries only the small band and keeps the first safe setting" {
+  fn corner(i : Int32) -> Bool {
+    i / 3 % 48 < 4 && i / 3 / 48 < 4
+  }
+  let data = FixedArray::makei(48 * 48 * 3, i => {
+    let light = Float::from_int(i / 3 / 48 + 10) / 60.0F
+    let rgb = if corner(i) {
+      [0.68F, 0.07F, 0.45F]
+    } else {
+      [0.86F, 0.07F, if i / 3 % 48 < 24 { 0.3F } else { 0.035F }]
+    }
+    light * rgb[i % 3]
+  })
+  let renderer = look_renderer(Scene::new(48, 48, data), Photo::new(48, 48))
+  let plain = Edits::new()
+  let base = renderer.render_once(plain)
+  let style = Edits::new()
+  style.mixer[0] = { hue: 40.0, saturation: -15.0, luminance: 10.0, }
+  style.mixer[7] = style.mixer[0]
+  let wall = renderer.render(style).bytes()
+  for (hue, expected) in [(20.0, Some(16.0)), (10.0, Some(8.0)), (0.0, None)] {
+    let patch = Edits::new()
+    patch.mixer[7] = { hue, saturation: 0.0, luminance: 0.0, }
+    let pixels = renderer.render(patch).bytes()
+    let camera = Raster::from_rgb8(
+      48,
+      48,
+      Bytes::makei(wall.length(), i => {
+        if corner(i) {
+          pixels[i]
+        } else {
+          wall[i]
+        }
+      }),
+    )
+    let hues = LookHues::new(camera, 0, base)
+    let before = hues.errors(base)
+    let mixed = hues.mix(base, plain)
+    assert_eq(hues.counts[7], 16)
+    assert_eq(mixed.mixer[7].hue, 32.0)
+    assert_true(hues.score(before, renderer.render(mixed)) is SmallBand(7))
+    let fit = renderer.camera_look(Some(camera))
+    assert_eq(fit.map(e => e.mixer[7].hue), expected)
+    if fit is Some(edits) {
+      assert_true(hues.score(before, renderer.render(edits)) is Improved(_))
+      edits.mixer[7] = mixed.mixer[7]
+      assert_eq(edits, mixed)
+    }
+  }
 }
 
 ///|

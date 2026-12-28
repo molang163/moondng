@@ -327,27 +327,35 @@ pub fn Renderer::camera_look(
   let hues = LookHues::new(camera, mode, original)
   let reference = hues.errors(original)
   check.update(small.photo, small.analysis)
-  fn try_colors(edits : Edits) -> Edits? {
+  fn passes_holdout(edits : Edits) -> Bool {
+    let result = trial(edits).look_patches()
+    let mean = look_error(result, target, holdout=true, weighted=false)
+    mean < before * 0.9 && before - mean > 0.8
+  }
+  fn try_colors(edits : Edits, mixer_only : Bool) -> Edits? {
     let image = proof(edits)
     let plain = hues.score(reference, image)
     let mixed = hues.mix(image, edits)
     let improved = hues.score(reference, proof(mixed))
     let pick = match (plain, improved) {
-      (None, None) => return None
-      (None, Some(_)) => mixed
-      (Some(a), Some(b)) if b < a - 0.16 => mixed
-      _ => edits
+      (Improved(a), Improved(b)) if b < a - 0.16 => mixed
+      (Improved(_), _) => edits
+      (_, Improved(_)) => mixed
+      (_, SmallBand(i)) if mixer_only =>
+        return hues.retry_mixer(reference, mixed, i, proof, passes_holdout)
+      _ => return None
     }
-    let result = trial(pick).look_patches()
-    let mean = look_error(result, target, holdout=true, weighted=false)
-    guard mean < before * 0.9 && before - mean > 0.8 else { return None }
-    Some(pick)
+    if passes_holdout(pick) {
+      Some(pick)
+    } else {
+      None
+    }
   }
-  if try_colors(chosen) is Some(result) {
+  if try_colors(chosen, false) is Some(result) {
     return Some(result)
   }
   if base.saturation != 0.0 || chosen != base {
-    if try_colors({ ..base, saturation: 0.0, }) is Some(result) {
+    if try_colors({ ..base, saturation: 0.0, }, false) is Some(result) {
       return Some(result)
     }
   }
@@ -355,7 +363,7 @@ pub fn Renderer::camera_look(
   // In that case even a slight global change to the tone would hurt.
   small.update(photo, maps)
   check.update(photo, maps)
-  try_colors(Edits::new())
+  try_colors(Edits::new(), true)
 }
 
 ///|
