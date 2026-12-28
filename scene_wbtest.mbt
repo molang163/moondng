@@ -239,6 +239,25 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "balanced matrix rows match explicit recovery before and above white" {
+  let src = decode(linear_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  let color = raw.scene_color(temperature=4200.0, tint=8.0)
+  assert_eq(color.balance.length(), 3)
+  assert_true(color.out.matrix is Some(_) && color.out.profile_gain is None)
+  let row : FixedArray[Float] = [
+    0.11, 0.31, 0.5, 1.0, 0.94, 0.92, 0.2, 1.25, 0.92, 1.75, 0.3, 1.1,
+  ]
+  let expected = row.copy()
+  color.to_linear(expected, 4, 0.5, 0.5, 1.0, 0.0, recovery=[
+    0.0, 0.0, 0.25, 0.75,
+  ])
+  color.to_linear(row, 4, 0.5, 0.5, 1.0, 0.0)
+  assert_eq(row, expected)
+}
+
+///|
 test "linear tiles preserve over-white samples before averaging and apply negative EV once" {
   let src = decode(linear_fixture())
   let camera = { ..color_fixture(), baseline_ev: -1.0, }
