@@ -499,22 +499,38 @@ extern "js" fn post(
   fields : String,
   key : String,
   value : Js,
+  linear : Js,
   give : Bool,
   act : (Js) -> Unit,
 ) -> Unit =
-  #|(worker, kind, id, fields, key, value, give, act) => {
+  #|(worker, kind, id, fields, key, value, linear, give, act) => {
   #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
   #|  const m = { kind, id, ...JSON.parse(fields) };
   #|  if (key) m[key] = value;
+  #|  if (linear) m.linear = linear;
   #|  // A WebKit blob worker on file: cannot read a cloned File. Let the
   #|  // page transfer only the requested range, keeping the same memory cap.
   #|  const file = location.protocol === "file:" && navigator.vendor.startsWith("Apple") && m.file;
   #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
-  #|    worker.postMessage(m, give ? [value] : []);
+  #|    worker.postMessage(m, give ? [value, linear].filter(Boolean) : []);
   #|    worker.pending.set(id, {act, file});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
+
+///|
+extern "js" fn join_buffers(parts : FixedArray[Js]) -> Js =
+  #|parts => {
+  #|  const all = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  #|  let at = 0;
+  #|  for (const p of parts) { all.set(new Uint8Array(p), at); at += p.byteLength; }
+  #|  return all.buffer;
+  #|}
+
+///|
+/// A gain map that is zero everywhere leaves the photograph as it is.
+extern "js" fn any_gain(gain : Js) -> Bool =
+  #|gain => new Uint8Array(gain).some(v => v > 0)
 
 ///|
 extern "js" fn Js::end(self : Js) -> Unit =

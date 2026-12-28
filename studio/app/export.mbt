@@ -1,13 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
+/// What the export dialog can save.
+#derive(Eq)
+priv enum Format {
+  Jpeg
+  Png
+  Dng
+  Ppm
+  /// Bare sensor samples without a header.
+  Samples
+}
+
+///|
+/// The order of the buttons.
+let formats : Array[Format] = [Jpeg, Png, Dng, Ppm, Samples]
+
+///|
 /// Settings survive closing the dialog, including the last export size.
 priv struct Export {
   mut edge : Int32
   mut quality : Double
-  mut format : Int32
+  mut format : Format
+  /// Add a gain map to a JPEG, for highlights brighter than white.
+  mut hdr : Bool
+  /// Write the adjustments into a DNG.
+  mut keep : Bool
   mut bits : Int32
   mut scope : Int32
+  /// Shown next to the finished file.
+  mut remark : String
   mut running : Bool
   mut cancel : (() -> Unit)?
 }
@@ -23,9 +45,12 @@ priv struct PendingExport {
 let exporter : Export = {
   edge: 0,
   quality: 92.0,
-  format: 0,
+  format: Jpeg,
+  hdr: false,
+  keep: true,
   bits: 8,
   scope: 0,
+  remark: "",
   running: false,
   cancel: None,
 }
@@ -63,11 +88,12 @@ fn start_export() -> Unit {
       [
         ("JPEG", "JPEG"),
         ("PNG", "PNG"),
+        ("DNG", "DNG"),
         ("PPM", "PPM"),
-        ("RAW 原值", "RAW data"),
+        ("原值", "Samples"),
       ],
-      () => exporter.format,
-      i => exporter.format = i,
+      () => formats.search(exporter.format).unwrap_or(0),
+      i => exporter.format = formats[i],
     ),
   )
   let sizes = [0, 4096, 2560, 1600]
@@ -95,6 +121,24 @@ fn start_export() -> Unit {
       high=100.0,
     ),
   )
+  let hdr = export_line(
+    "高光",
+    "Highlights",
+    choice(
+      [("普通", "Standard"), ("HDR", "HDR")],
+      () => if exporter.hdr { 1 } else { 0 },
+      i => exporter.hdr = i == 1,
+    ),
+  )
+  let keep = export_line(
+    "调整",
+    "Edits",
+    choice(
+      [("带上", "Include"), ("不带", "Leave out")],
+      () => if exporter.keep { 0 } else { 1 },
+      i => exporter.keep = i == 0,
+    ),
+  )
   let depth = export_line(
     "位深",
     "Bit depth",
@@ -113,7 +157,9 @@ fn start_export() -> Unit {
       i => exporter.scope = i,
     ),
   )
-  let settings = row("settings", [format, size, quality, depth, scope])
+  let settings = row("settings", [
+    format, size, quality, hdr, depth, keep, scope,
+  ])
   parts.add(settings)
   let about = create("p", "help")
   about.attr("id", "export-status")
@@ -141,17 +187,41 @@ fn start_export() -> Unit {
       save.set_flag("disabled", true)
       return
     }
-    quality.show(exporter.format == 0)
-    depth.show(exporter.format == 1 || exporter.format == 2)
-    size.show(exporter.format != 3)
-    guard app.current is Some({ info: Some(info), .. } as frame) else { return }
-    let count = export_frames(frame).length()
+    let kind = exporter.format
+    quality.show(kind is Jpeg)
+    hdr.show(kind is Jpeg)
+    depth.show(kind is (Png | Ppm))
+    size.show(kind is (Jpeg | Png | Ppm))
+    guard app.current is Some({ info: Some(info), .. } as frame) else {
+      keep.show(false)
+      return
+    }
+    let list = export_frames(frame)
+    let count = list.length()
+    keep.show(kind is Dng && list.iter().any(f => f.edits != starting()))
     save.set_flag("disabled", count == 0)
     if count == 0 {
       about.say(say("还没有调整过的照片。", "No edited photos yet."))
       return
     }
-    let detail = if exporter.format == 3 {
+    about.say(
+      if count > 1 {
+        say(
+          "共 \{count} 张。请允许浏览器下载多个文件。",
+          "\{count} photos. Allow multiple downloads in your browser.",
+        )
+      } else {
+        export_detail(frame, info)
+      },
+    )
+  })
+}
+
+///|
+/// What one photograph will be saved as.
+fn export_detail(frame : Frame, info : Info) -> String {
+  match exporter.format {
+    Samples => {
       let size = "\{info.raw_width} × \{info.raw_height} × \{info.channels}"
       let kind = match info.sample_type {
         "f32" => "float32"
@@ -162,25 +232,43 @@ fn start_export() -> Unit {
         "\{size}，小端 \{kind}，无文件头。按原始顺序保存，不应用调整。",
         "\{size}, little-endian \{kind}. Headerless, in sensor order, without edits.",
       )
-    } else {
+    }
+    Dng =>
+      if frame.edits == starting() {
+        say(
+          "原始数据不变，无损压缩。", "Untouched sensor data, compressed without loss.",
+        )
+      } else if exporter.keep {
+        say(
+          "原始数据不变。Lightroom 能读到曝光、白平衡这些基本调整，在这里打开能接着改全部。",
+          "Sensor data stays untouched. Lightroom reads the basic edits such as exposure and white balance. Open it here to continue with all of them.",
+        )
+      } else {
+        say(
+          "原始数据不变，无损压缩。不写入调整。", "Untouched sensor data, compressed without loss. Your edits are left out.",
+        )
+      }
+    Jpeg | Png | Ppm => {
       let (w, h) = @recipe.output_size(
         frame.edits.geometry,
         (info.width, info.height),
         exporter.edge,
       )
-      say("\{w} × \{h} 像素，sRGB。", "\{w} × \{h} pixels, sRGB.")
-    }
-    about.say(
-      if count > 1 {
-        say(
-          "共 \{count} 张。请允许浏览器下载多个文件。",
-          "\{count} photos. Allow multiple downloads in your browser.",
+      let size = say(
+        "\{w} × \{h} 像素，sRGB。",
+        "\{w} × \{h} pixels, sRGB.",
+      )
+      if exporter.format is Jpeg && exporter.hdr {
+        let more = say(
+          "在支持 HDR 的屏幕上高光更亮，别的屏幕照常显示。",
+          " Highlights glow on HDR screens. Other screens show the usual photo.",
         )
+        "\{size}\{more}"
       } else {
-        detail
-      },
-    )
-  })
+        size
+      }
+    }
+  }
 }
 
 ///|
@@ -204,6 +292,7 @@ fn run_export() -> Unit {
   }
   pause_strip()
   exporter.running = true
+  exporter.remark = ""
   by_id("saver-done").style("width", "0%")
   refresh()
   let start = now()
@@ -256,7 +345,7 @@ fn run_export() -> Unit {
         let name = file.str("name")
         let size = file_size(file.num("size"))
         let message = say("已保存到“下载”", "Saved to Downloads")
-        finish("\{message}\n\{name} · \{size}")
+        finish("\{message}\n\{name} · \{size}\{exporter.remark}")
         return
       }
       let seconds = to_fixed((now() - start) / 1000.0, 1)
@@ -319,9 +408,9 @@ fn export_name(name : String, suffix : String) -> String {
 ///|
 fn export_format() -> (String, String) {
   match exporter.format {
-    1 => ("png", "image/png")
-    2 => ("ppm", "image/x-portable-pixmap")
-    _ => ("jpg", "image/jpeg")
+    Png => ("png", "image/png")
+    Ppm => ("ppm", "image/x-portable-pixmap")
+    Jpeg | Dng | Samples => ("jpg", "image/jpeg")
   }
 }
 
@@ -339,12 +428,9 @@ fn export_settings(frame : Frame) -> @recipe.Settings {
 }
 
 ///|
-/// A download action for the export dialog. Raw samples ignore edits.
+/// The settings of the export dialog, for the command line.
 fn save_recipe() -> Bool {
-  guard view.ready &&
-    !exporter.running &&
-    exporter.format != 3 &&
-    app.current is Some(frame) else {
+  guard view.ready && !exporter.running && app.current is Some(frame) else {
     return false
   }
   let settings = export_settings(frame)
@@ -400,6 +486,49 @@ fn export_samples(
 }
 
 ///|
+/// Pack the original again and add the adjustments. The file stays out of
+/// the open photograph's workers, which only hold its decoded samples.
+fn export_dng(
+  frame : Frame,
+  save : (FixedArray[Js], String, String) -> Unit,
+  done : (String) -> Unit,
+) -> Unit {
+  let session = view.session
+  let edits = if exporter.keep && frame.edits != starting() {
+    @edit.Edits::parse(frame.edits.to_json()).to_json()
+  } else {
+    Json::null()
+  }
+  fn finish(error : String) {
+    if session == view.session {
+      pause_strip()
+      done(error)
+    }
+  }
+  start_helper((worker, error) => {
+    if !error.is_empty() {
+      finish(error)
+      return
+    }
+    pool.ask(
+      worker,
+      "convert",
+      { "edits": edits },
+      reply => {
+        if session == view.session && reply.str("error").is_empty() {
+          // The original usually lies in the same folder.
+          let name = "\{file_stem(frame.name)}-moondng.dng"
+          save([reply.get("buffer")], name, "image/x-adobe-dng")
+        }
+        finish(reply.str("error"))
+      },
+      key="file",
+      value=frame.file,
+    )
+  })
+}
+
+///|
 /// JPEG restart markers and uncompressed PPM allow independent strips.
 /// PNG needs one zlib stream, so it uses a single hand in row order.
 fn export_photo(
@@ -412,9 +541,16 @@ fn export_photo(
     done(say("找不到照片信息", "Missing photo details"))
     return
   }
-  if exporter.format == 3 {
-    export_samples(frame, info, save, progress, done)
-    return
+  match exporter.format {
+    Samples => {
+      export_samples(frame, info, save, progress, done)
+      return
+    }
+    Dng => {
+      export_dng(frame, save, done)
+      return
+    }
+    Jpeg | Png | Ppm => ()
   }
   let session = view.session
   let settings = export_settings(frame)
@@ -430,6 +566,7 @@ fn export_photo(
   let text = settings.edits.stringify()
   let quality = settings.quality
   let (format, mime) = export_format()
+  let hdr = exporter.format is Jpeg && exporter.hdr
   // With one large LinearRaw, leave the original on the first worker.
   // It prepares the next strip while the other workers render and encode.
   let has_samples = view.replicas.length() > 1 ||
@@ -442,11 +579,62 @@ fn export_photo(
   } else {
     (workers.length() - first).min(count)
   }
-  let parts = FixedArray::make(count + 1, nothing())
+  // The header comes first, the gain map last.
+  let length = if hdr { count + 2 } else { count + 1 }
+  let parts = FixedArray::make(length, nothing())
+  let gains = FixedArray::make(if hdr { count } else { 0 }, nothing())
   view.tiles = ""
+  // Phones of 2023 and 2024 drop a gain map with a single channel.
+  let kind = if hdr {
+    "\"format\":\"ultra-hdr\",\"rgb_gain_map\":true"
+  } else {
+    "\"format\":\"\{format}\""
+  }
   let plan = Json::string(
-    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{settings.bits},\"quality\":\{quality},\"strip\":\{strip}}",
+    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\{kind},\"bits\":\{settings.bits},\"quality\":\{quality},\"strip\":\{strip}}",
   )
+  fn finish() {
+    let name = export_name(frame.name, format)
+    if !hdr {
+      save(parts, name, mime)
+      done("")
+      return
+    }
+    // The header names the length of the picture before the gain map.
+    let mut size = 0.0
+    for i in 1..<=count {
+      size += parts[i].num("byteLength")
+    }
+    let gain = join_buffers(gains)
+    if !any_gain(gain) {
+      exporter.remark = say(
+        "\n这张照片没有比白色更亮的高光，HDR 看不出区别。",
+        "\nNothing here is brighter than white, so HDR looks the same.",
+      )
+    }
+    pool.ask(
+      workers[first],
+      "finish",
+      { "scanSize": Json::number(size) },
+      reply => {
+        if session != view.session {
+          return
+        }
+        if !reply.str("error").is_empty() {
+          done(reply.str("error"))
+          return
+        }
+        parts[0] = reply.get("buffer")
+        parts[count + 1] = reply.get("gain")
+        save(parts, name, mime)
+        done("")
+      },
+      key="buffer",
+      value=gain,
+      give=true,
+    )
+  }
+
   let mut next = 0
   let mut waiting = count
   fn work(hand : Int32) {
@@ -481,11 +669,13 @@ fn export_photo(
             return
           }
           parts[index + 1] = reply.get("buffer")
+          if hdr {
+            gains[index] = reply.get("gain")
+          }
           waiting -= 1
           progress(1.0 - waiting.to_double() / count.to_double())
           if waiting == 0 {
-            save(parts, export_name(frame.name, format), mime)
-            done("")
+            finish()
           } else {
             work(hand)
           }
@@ -502,6 +692,7 @@ fn export_photo(
         [part],
         step,
         ahd=scale > 0.5,
+        hdr~,
         tiles => {
           if session != view.session {
             return

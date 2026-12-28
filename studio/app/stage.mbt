@@ -734,6 +734,7 @@ fn fetch_tiles(
   fail : (String) -> Unit,
   ahd~ : Bool = false,
   overview~ : Bool = false,
+  hdr~ : Bool = false,
   worker~ : Int32 = 0,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
@@ -761,6 +762,8 @@ fn fetch_tiles(
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
   fields["overview"] = Json::boolean(overview)
+  // Each part then also holds a `linear` copy with the highlights above white.
+  fields["ultraHdr"] = Json::boolean(hdr)
   let transfers = if overview && pool.starting == 0 && pool.ready.length() == 1 {
     []
   } else {
@@ -806,6 +809,7 @@ fn give_scene(
     act,
     key="buffer",
     value=tile.get("buffer"),
+    linear=tile.get("linear"),
     give=!copy,
   )
 }
