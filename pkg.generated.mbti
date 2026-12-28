@@ -488,6 +488,7 @@ pub struct Metadata {
   proxy : ProxyInfo?
 }
 pub fn Metadata::black_at(Self, Int32, Int32, sample? : Int32) -> Double?
+pub fn Metadata::camera_preview(Self, Bytes) -> Int32?
 pub fn Metadata::color_at(Self, Int32, Int32) -> Int32?
 pub fn Metadata::display_size(Self, best_quality? : Bool, lens? : Bool, orientation? : Int32) -> (Int32, Int32)?
 pub fn Metadata::info_json(Self) -> @json.Json

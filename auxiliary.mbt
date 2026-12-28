@@ -149,6 +149,40 @@ fn Ifd::plain_header(
   reserved : Array[(Int32, Int32)],
   source_offsets : Array[UInt64],
 ) -> Parsed raise DngError {
+  let (layout, predictor) = dir.plain_layout(
+    main.meta,
+    info,
+    reserved,
+    source_offsets,
+  )
+  let meta = {
+    ..main.meta,
+    width: info.width,
+    height: info.height,
+    bits: info.bits,
+    sample_format: info.sample_format,
+    compression: info.compression,
+    predictor,
+    little_endian: dir.file.le,
+    samples_per_pixel: info.samples_per_pixel,
+    bayer: NoCFA,
+    row_interleave_factor: 1,
+    column_interleave_factor: 1,
+    sub_tile_rows: 1,
+    sub_tile_cols: 1,
+  }
+  { ..main, meta, layout, }
+}
+
+///|
+fn Ifd::plain_layout(
+  dir : Ifd,
+  main : Metadata,
+  info : AuxiliaryInfo,
+  reserved : Array[(Int32, Int32)],
+  source_offsets : Array[UInt64],
+  header_only~ : Bool = false,
+) -> (Storage, Int32) raise DngError {
   let w = info.width
   let h = info.height
   let bits = info.bits
@@ -163,7 +197,7 @@ fn Ifd::plain_header(
     guard photo == 4 && n == 1 else {
       raise Invalid("expected a single-channel transparency mask")
     }
-    let m = main.meta
+    let m = main
     let matches = if info.role == Transparency {
       m.width == w && m.height == h
     } else {
@@ -242,6 +276,7 @@ fn Ifd::plain_header(
     }
   }
   let active = Rect::{ x: 0, y: 0, width: w, height: h, }
+  // For a preview hint inspect JPEG headers but do not enter other codecs.
   let (layout, _, _) = dir.layout(
     w,
     h,
@@ -255,25 +290,10 @@ fn Ifd::plain_header(
     source_offsets,
     registered_preview=!reserved.is_empty(),
     baseline_preview~,
+    skip_payload=header_only && compression != 7,
     chroma?,
   )
-  let meta = {
-    ..main.meta,
-    width: w,
-    height: h,
-    bits,
-    sample_format: format,
-    compression,
-    predictor,
-    little_endian: dir.file.le,
-    samples_per_pixel: n,
-    bayer: NoCFA,
-    row_interleave_factor: 1,
-    column_interleave_factor: 1,
-    sub_tile_rows: 1,
-    sub_tile_cols: 1,
-  }
-  { ..main, meta, layout, }
+  (layout, predictor)
 }
 
 ///|

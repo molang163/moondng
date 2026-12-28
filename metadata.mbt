@@ -307,6 +307,7 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
+  skip_payload~ : Bool = false,
   file_size? : Int32,
   chroma? : Chroma,
   issues? : Array[CompatibilityIssue],
@@ -478,8 +479,8 @@ fn Ifd::layout(
       if extra > 0 && !packed_trailer {
         padded.val = true
       }
-    } else if file_size is Some(_) {
-      // The compressed data is checked by the decoder as each band arrives.
+    } else if file_size is Some(_) || skip_payload {
+      // Streaming and preview selection leave these blocks for decoding.
       continue
     } else if compression == 8 {
       check_deflate(
