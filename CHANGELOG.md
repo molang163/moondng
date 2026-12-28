@@ -2,6 +2,7 @@
 
 ## 0.5.1 · More phone and camera DNGs, faster first previews
 
+- Open Xiaomi 14 Ultra and OPPO Find X8 Pro files with nonstandard camera tone curves. Keep ordered points within range even when the endpoints differ from the specification. If points are out of order, ignore just the curve. Run `check` to see which point caused the warning.
 - Open iPhone 17 Pro Max and Samsung Galaxy S24 Ultra (50 MP) photos that previously failed on bright highlights. RAW export preserves the full values from a 16-bit JPEG XL stream even when the DNG declares 9–15 bits. When developing the photo, an index beyond the linearization table uses its last entry. [Details and limits](docs/jpeg-xl-limits.md)
 - Open files from Adobe Project Indigo and the DJI Mavic 2 Pro when the camera leaves the crop size undefined. Recover only the missing dimensions. An explicit zero-sized crop still fails.
 - Repair marked bad pixels in monochrome images such as Leica Q2 Monochrom DNGs. This also covers rows, columns and rectangular defects. [Reproduce the comparison](tools/verify_mono_bad_pixels.py)
