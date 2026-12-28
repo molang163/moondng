@@ -3,7 +3,7 @@
 **This product includes DNG technology under license by Adobe.**
 
 moondng source is licensed under [Apache-2.0](../LICENSE). See [NOTICE](../NOTICE).
-The DNG decoder and image processing code were implemented in MoonBit from the
+The DNG decoder, writer and image processing code were implemented in MoonBit from the
 public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer.
 
 ## Specifications and runtime
@@ -54,7 +54,29 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   license in the About dialog. When redistributing compiled programs, include
   applicable notices from the toolchain used for the build.
 
+## DNG writing
+
+- The [MoonBit writer](../write/) uses the TIFF, BigTIFF and DNG specifications above.
+  [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf), Annexes H and K,
+  describe lossless prediction and length-limited Huffman coding.
+  [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) describes DEFLATE.
+  We checked tile dimensions and component grouping against Adobe DNG SDK 1.7.1
+  (`dng_ifd::FindTileSize` and `dng_image_writer::WriteDNG`) and compared
+  the encoded payload sizes with files produced by its validator.
+- The [XMP specifications](https://developer.adobe.com/xmp/docs/xmp-specifications/)
+  and [Camera Raw namespace](https://developer.adobe.com/xmp/docs/xmp-namespaces/crs/)
+  describe the metadata format. We checked the later basic panel property names
+  against a [Camera Raw preset example](https://community.adobe.com/questions-563/camera-raw-presets-saving-incorrectly-in-15-0-180961).
+  The additional `moondng:Edits` property is specific to this project.
+- [read_crs.cpp](../tools/read_crs.cpp) is a test-only client of the separately
+  installed Adobe XMP Toolkit and [JSON for Modern C++](https://github.com/nlohmann/json)
+  (MIT). [libraw_dump.cpp](../tools/libraw_dump.cpp) uses the public LibRaw API
+  for independent sample checks. Neither helper is part of the MoonBit packages,
+  CLI or offline editor. No SDK or LibRaw source is included.
+
 ## JPEG XL
+
+- The [lossless encoder](../internal/jxl_encode) writes a single Modular group per DNG tile. Its bitstream layout, predictor edge rules and hybrid integers were checked against the [MoonBit decoder](../internal/jxl) and the ISO/IEC 18181-1 fields it parses. The forward YCoCg-R lifting steps for integer RGB invert [Modular RCT 6](../internal/jxl/modular/rct.mbt). The input is unscaled sensor data. Adobe DNG SDK 1.7.1 (`dng_jxl.cpp`) and libjxl's `djxl` were used to check the integer output type and code alignment. The encoder does not link either library.
 
 - suica and the jxl.mbt contributors ported [jxl-oxide 0.12.6](https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4) by Wonwoo Choi and the jxl-oxide contributors to MoonBit. We imported the decoder and selected tests from [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) under the [MIT option](../internal/jxl/LICENSE-MIT). The [source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241) corresponds to the registry archive with SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. [NOTICE](../NOTICE) includes the copyright and license texts for the decoder and its components. The offline darkroom embeds those notices.
 - moondng supplies the [DNG integration](../jpeg_xl.mbt) that reads TIFF blocks, checks channel counts and precision, and writes the stored samples. [Local changes to the decoder](../internal/jxl/README.md#local-changes) cover truncated input, one-row filtering, Modular floating-point frames, ICC and transfer functions, entropy decoding and inverse transforms. See the [supported combinations](jpeg-xl-limits.md) and [tests against djxl](verification.md#jpeg-xl-主图).

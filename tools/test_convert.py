@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Run the four release convert CLIs offline with the included SIGMA sample."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from test_cli import fixture
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLE = ROOT / "examples/7280.dng"
+EDITS = ROOT / "examples/edits.json"
+COMMANDS = {
+    "native": [ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"],
+    "wasm": ["moonrun", ROOT / "_build/wasm/release/build/cmd/moondng/moondng.wasm"],
+    **{t: ["node", ROOT / "cmd/convert/main.mjs", "--target", t] for t in ("js", "wasm-gc")},
+}
+
+
+class ConvertTest(unittest.TestCase):
+    def test_first_edit_and_conflicting_recipes(self):
+        rdf = b'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"'
+        desc = b'<r:Description xmlns:m="https://github.com/molang163/moondng/ns/1.0/" m:Edits="e30="/>'
+        with tempfile.TemporaryDirectory() as work:
+            d = Path(work)
+            empty, repeated = d / "empty.dng", d / "repeated.dng"
+            empty.write_bytes(fixture(digests=[(700, rdf + b"/>")]))
+            repeated.write_bytes(fixture(digests=[(700, rdf + b">" + desc * 2 + b"</r:RDF>")]))
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = d / (name + ".dng")
+                    subprocess.run([*cmd, "convert", empty, out, "--edits", EDITS],
+                                   check=True, capture_output=True)
+                    self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+                    self.assertEqual(out.read_bytes(), (d / "native.dng").read_bytes())
+                    bad = subprocess.run([*cmd, "edits", repeated], capture_output=True)
+                    self.assertNotEqual(bad.returncode, 0)
+                    self.assertIn(b"duplicate moondng XMP recipe", bad.stderr)
+
+    def test_large_private_data(self):
+        # Span two complete readback blocks and a short final block.
+        private = b"Camera\0" + bytes(range(251)) * 8500 + b"end"
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "private.dng"
+            source.write_bytes(fixture(digests=[(50740, private)]))
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = Path(work) / (name + ".dng")
+                    subprocess.run([*cmd, "convert", source, out], check=True, capture_output=True)
+                    data = out.read_bytes()
+                    self.assertEqual(data.count(private), 1)
+                    self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
+
+    def test_convert(self):
+        with tempfile.TemporaryDirectory() as work:
+            d = Path(work)
+            broken = d / "corrupt strip.dng"
+            broken.write_bytes(fixture(samples=b"invalid zlib data", compression=8))
+            invalid = d / "bad.json"
+            invalid.write_text('{"exposur": 1}')
+            bad_mask = d / "bad mask.json"
+            bad_mask.write_text('{"locals":[{"shape":{"kind":"stored","name":"Sky"},"exposur":2}]}')
+            recipe = d / "local.json"
+            changes = {
+                "geometry": {"width": 0.75}, "curve": [[0, 0], [0.5, 0.6], [1, 1]],
+                "mixer": [{"hue": 23}],
+                "locals": [
+                    {"shape": {"kind": "stored", "name": "天空"}, "exposure": -1.5},
+                    {"shape": {"kind": "brush", "strokes": [{"points": [[0.2, 0.3]]}]}},
+                ],
+            }
+            recipe.write_text(json.dumps(changes))
+            wide = d / "uint32.dng"
+            wide.write_bytes(fixture(samples=bytes(4 * 3 * 4), bits=32))
+            expected = json.loads(EDITS.read_text())
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    def run(*args, fail=False):
+                        p = subprocess.run([*cmd, *args], capture_output=True, text=True)
+                        self.assertEqual(p.returncode == 0, not fail, (args, p.stderr))
+                        return p.stdout
+
+                    out = d / (name + ".dng")
+                    self.assertIsNone(json.loads(run("edits", SAMPLE)))
+                    run("convert", SAMPLE, out, "--edits", EDITS, "--compression", "jpeg")
+                    data = out.read_bytes()
+                    self.assertEqual(data, (d / "native.dng").read_bytes())
+                    actual = json.loads(run("edits", out))
+                    self.assertEqual({k: actual[k] for k in expected}, expected)
+                    run("convert", SAMPLE, out, fail=True)
+                    self.assertEqual(out.read_bytes(), data)
+                    copy = d / (name + " copy.dng")
+                    run("convert", out, copy, "--compression", "none")
+                    self.assertEqual(json.loads(run("edits", copy)), actual)
+                    xl = d / (name + " xl.dng")
+                    run("convert", SAMPLE, xl, "--compression", "jxl", "--edits", EDITS)
+                    self.assertEqual(xl.read_bytes(), (d / "native xl.dng").read_bytes())
+                    self.assertEqual(json.loads(run("edits", xl)), actual)
+                    jpeg = d / (name + " from xl.dng")
+                    run("convert", xl, jpeg, "--compression", "jpeg")
+                    self.assertEqual(jpeg.read_bytes(), (d / "native from xl.dng").read_bytes())
+                    local = d / (name + " local.dng")
+                    run("convert", out, local, "--edits", recipe)
+                    saved = d / "saved.json"
+                    saved.write_text(run("edits", local))
+                    updated = json.loads(saved.read_text())
+                    self.assertEqual(updated["geometry"]["width"], 0.75)
+                    self.assertEqual(updated["curve"], changes["curve"])
+                    self.assertEqual(updated["mixer"][0]["hue"], 23)
+                    self.assertEqual(updated["locals"][0]["shape"], changes["locals"][0]["shape"])
+                    self.assertEqual(updated["locals"][0]["exposure"], -1.5)
+                    stroke = updated["locals"][1]["shape"]["strokes"][0]
+                    self.assertEqual(stroke["points"], [[0.2, 0.3]])
+                    again = d / (name + " again.dng")
+                    run("convert", out, again, "--edits", saved)
+                    self.assertEqual(local.read_bytes(), again.read_bytes())
+                    studio = d / "studio.moondng.json"
+                    studio.write_text(json.dumps({
+                        "version": 1, "edits": updated, "format": "jpg", "bits": 8,
+                        "edge": 1600, "quality": 92,
+                        "sampling": {"width": 1006, "height": 746, "touch": False},
+                    }))
+                    imported = d / (name + " from studio.dng")
+                    run("convert", out, imported, "--edits", studio)
+                    self.assertEqual(local.read_bytes(), imported.read_bytes())
+                    studio.write_text('{"version": 1, "edits": {"exposure": 0.5}}')
+                    for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
+                                            (SAMPLE, ["--edits", invalid]),
+                                            (SAMPLE, ["--edits", bad_mask]),
+                                            (SAMPLE, ["--edits", studio]),
+                                            (SAMPLE, ["--edits", EDITS, "--edits", EDITS])]:
+                        bad = d / "unexpected.dng"
+                        run("convert", source, bad, *options, fail=True)
+                        self.assertFalse(bad.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

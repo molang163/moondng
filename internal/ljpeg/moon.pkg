@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/buffer",
+}
+
+import {
+  "molang163/moondng",
+} for "test"

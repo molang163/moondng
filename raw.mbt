@@ -325,12 +325,22 @@ pub fn RawImage::decode_block(
   guard bytes.length() == layout.counts[index] else {
     raise Invalid("wrong byte count for block \{index}")
   }
+  self.read_external_block(index, bytes[:])
+}
+
+///|
+fn RawImage::read_external_block(
+  self : RawImage,
+  index : Int32,
+  bytes : BytesView,
+) -> DecodedBlock raise DngError {
+  let layout = self.layout
   // A caller-supplied slice can differ from the bytes checked by header().
   // In particular, check every JPEG XL frame before allocating its grids.
   let m = self.meta
   if m.compression == 52546 {
     let depth = check_jxl(
-      bytes[:],
+      bytes,
       layout.width,
       layout.stored_rows(index, m.height),
       m.bits,
@@ -346,14 +356,14 @@ pub fn RawImage::decode_block(
       if assembly.jxl is None {
         assembly.jxl = Some(JxlScratch::new())
       }
-      return self.read_block(index, bytes[:], scratch?=assembly.jxl)
+      return self.read_block(index, bytes, scratch?=assembly.jxl)
     }
   } else if m.compression == 8 {
     let size = layout.row_bytes(m.bits, layout.block_planes) *
       layout.stored_rows(index, m.height)
-    check_deflate(bytes[:], size)
+    check_deflate(bytes, size)
   }
-  self.read_block(index, bytes[:])
+  self.read_block(index, bytes)
 }
 
 ///|
@@ -464,6 +474,8 @@ fn RawImage::read_rows(
   start : Int32,
   output : SampleData,
   rows : Int32,
+  dest_offset~ : Int32 = 0,
+  dest_pitch? : Int32,
 ) -> Unit raise DngError {
   let bits = self.meta.bits
   let planes = self.layout.block_planes
@@ -474,11 +486,12 @@ fn RawImage::read_rows(
     (pitch, rows)
   } else {
     let used = self.block_rect(index)
-    (used.width * planes, used.height)
+    (used.width * planes, used.height.min(rows))
   }
+  let target_pitch = dest_pitch.unwrap_or(pitch)
   for y in 0..<height {
     let pos = start + y * stride
-    let dest = y * pitch
+    let dest = dest_offset + y * target_pitch
     match output {
       U16(a) => file.unpack_row(pos, bits, a, dest, samples)
       U32(a) => file.unpack_unsigned(pos, bits, a, dest, samples)
@@ -488,7 +501,7 @@ fn RawImage::read_rows(
           let code = file.float_code(pos + x * step, bits)
           a[dest + x] = self.block_float(
             index,
-            dest + x,
+            y * pitch + x,
             expand_float(code, bits),
           )
         }
@@ -706,6 +719,7 @@ fn RawImage::place_block(
   pending : BlockAssembly,
   stored : Int32,
   grouped : Bool,
+  origin~ : Int32 = 0,
 ) -> Unit raise DngError {
   let meta = self.meta
   let layout = self.layout
@@ -730,7 +744,7 @@ fn RawImage::place_block(
       for row in 0..<h.min(height - top) {
         let field_y = y + top + row
         let dest_y = if rows.length() == 0 { field_y } else { rows[field_y] }
-        let dest = dest_y * pitch + channel
+        let dest = (dest_y - origin) * pitch + channel
         let src = (base + row * w) * n
         if packed && columns.length() == 0 {
           block.copy_to(pixels, src, dest + (x + left) * planes, used * n)
