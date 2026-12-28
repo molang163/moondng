@@ -1229,9 +1229,10 @@ fn RawImage::render(
     output.icc is Some(_) ||
     self.chosen().info.hdr {
     []
-  } else if channels > 3 && !output.clip_camera {
-    // A measured neutral may lie outside the range of XYZtoCamera.
-    // Express the SDR saturation point in this linear render's units.
+  } else if !output.clip_camera {
+    // Matrix normalization and projecting a measured neutral onto the
+    // camera gamut can both change the SDR gains. Clip before averaging,
+    // expressing the SDR saturation point in this linear render's units.
     try {
       let sdr = meta.camera.transform(single, temperature, tint, display=true)
       gains.mapi((c, gain) => gain / sdr.gains[c])

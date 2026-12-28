@@ -291,6 +291,26 @@ fn Camera::transform(
   if triple || prefer_third {
     check_profile(c, n)
   }
+  // SDR compatibility with DNG SDK 1.7.1. Match each illuminant's peak
+  // response to D50 before solving the white and interpolating. Otherwise
+  // matrix scale silently changes the mix. Keep the supplied precision.
+  fn match_scale(p : Profile) -> Profile {
+    if !display || (!dual && !triple) {
+      return p
+    }
+    let x = 0.3457
+    let y = 0.3585
+    let xyz = [x / y, 1.0, (1.0 - x - y) / y]
+    let peak = mul3(p.color, xyz).fold(init=0.0, (m, v) => m.max(v))
+    if peak > 0.0 && (peak < 0.99 || peak > 1.01) {
+      { ..p, color: p.color.map(v => v / peak), }
+    } else {
+      p
+    }
+  }
+  let a = match_scale(a)
+  let b = match_scale(b)
+  let c = if triple { match_scale(c) } else { c }
   fn reference_matrix(w2 : Double, w3 : Double) -> Array[Double] {
     mix_calibrations(a.calibration, b.calibration, c.calibration, w2, w3).mapi((
       i,

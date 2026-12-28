@@ -216,17 +216,23 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *,
                19: 6774, 20: 5500, 21: 6500, 22: 7500, 23: 5000, 24: 3200}
     analog = np.diag(numbers(tags, "AnalogBalance", [1, 1, 1]))
     match = tags.valueof("CameraCalibrationSignature") == tags.valueof("ProfileCalibrationSignature")
+    a = tags.valueof("CalibrationIlluminant1")
+    b = tags.valueof("CalibrationIlluminant2") if "ColorMatrix2" in tags else a
+    t1, t2 = kelvins.get(a), kelvins.get(b)
+    interpolate = not single and (52529 in tags or (t1 and t2 and t1 != t2))
 
     def read(i):
-        light = tags.valueof(f"CalibrationIlluminant{i}")
         calibration = numbers(tags, f"CameraCalibration{i}", np.eye(3)) if match else np.eye(3)
         cm = numbers(tags, f"ColorMatrix{i}").reshape(3, 3)
+        if display and interpolate:
+            response = np.max(cm @ xyz(.3457, .3585))
+            if response > 0 and not .99 <= response <= 1.01:
+                cm = cm / response
         fm = numbers(tags, f"ForwardMatrix{i}").reshape(3, -1)
-        return light, (calibration.reshape(3, 3), cm, fm)
+        return calibration.reshape(3, 3), cm, fm
 
-    a, first = read(1)
-    b, second = read(2) if "ColorMatrix2" in tags else (a, first)
-    t1, t2 = kelvins.get(a), kelvins.get(b)
+    first = read(1)
+    second = read(2) if "ColorMatrix2" in tags else first
 
     def rank(light):
         return (light == 21, light in (1, 9, 10, 11, 20, 22, 23), light not in (3, 17))
@@ -268,7 +274,7 @@ def camera(tags, temperature=None, tint=0, single=False, profile_gain=None, *,
         base = locus(k) if temperature is not None else white_uv(k)
         dx, dy = tangent(k)
         weights = triple_weights(tags, base + np.array([dy, -dx]) * tint / (3000 * np.hypot(dx, dy)))
-        _, third = read(3)
+        third = read(3)
         cc, cm, fm = [np.tensordot(weights, parts, axes=1) for parts in zip(first, second, third)]
         cc = analog @ cc
     if temperature is not None or tint:

@@ -35,11 +35,11 @@ def natural(rgb):
 
 
 def default_render(tags, profile_gain=None):
-    _, transform = camera(tags, profile_gain=profile_gain, display=True)
+    gains, transform = camera(tags, profile_gain=profile_gain, display=True)
     has_curve = 50940 in tags
 
-    def render(balanced, x, y):
-        srgb = transform(np.minimum(balanced, 1), x, y)
+    def render(rgb, x, y):
+        srgb = transform(np.minimum(rgb * gains, 1), x, y)
         return srgb_encode(srgb.clip(0, 1)) if has_curve else natural(srgb)
 
     return render
@@ -276,7 +276,7 @@ def verify(cli, path, folder, reference, advanced=False, libraw=False, ahd=False
         balanced = rgb * gains
         stages = {"sensor": signal[start:end, x0:x1, None], "demosaic": rgb,
                   "balanced": balanced, "srgb": to_srgb(balanced, x, y),
-                  "default": display(balanced, x, y)}
+                  "default": display(rgb, x, y)}
         if lookup is not None:
             stages["unmapped"] = unmapped(balanced)
         if advanced:
