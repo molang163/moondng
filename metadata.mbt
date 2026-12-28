@@ -336,7 +336,16 @@ fn Ifd::layout(
     let r = self.numbers(278, 1, [3, 4], default=[height.to_double()])[0]
     let rows = r.min(height.to_double()).to_int()
     guard rows > 0 else { raise Invalid("zero RowsPerStrip") }
-    (width, rows)
+    // A few phones set RowsPerStrip to 1 for one full-frame JPEG.
+    // DctFrame::open still checks its dimensions against the IFD below.
+    if baseline_preview &&
+      !planar &&
+      rows < height &&
+      self.single_preview_strip() {
+      (width, height)
+    } else {
+      (width, rows)
+    }
   }
   guard w <= MAX_IMAGE_SAMPLES / h / planes else {
     raise Unsupported("too many samples in padded tile")

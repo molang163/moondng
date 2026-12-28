@@ -33,7 +33,14 @@ fn Ifd::chroma(
   let mid = (1 << (bits - 1)).to_double()
   let max = 2.0 * mid - 1.0
   let full = [0.0, max, mid, max, mid, max]
-  let range = self.numbers(532, 6, [5, 4], default=full)
+  let range = if bits == 8 &&
+    !planar &&
+    self.single_preview_strip() &&
+    self.preview_range_placeholder() {
+    full
+  } else {
+    self.numbers(532, 6, [5, 4], default=full)
+  }
   let scale = Array::makei(3, c => {
     let lo = range[2 * c]
     let hi = range[2 * c + 1]

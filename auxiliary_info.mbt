@@ -251,6 +251,22 @@ fn Ifd::first_component(
 }
 
 ///|
+fn Ifd::single_preview_strip(self : Ifd) -> Bool {
+  self.entries.get(273) is Some(offsets) &&
+  self.entry_count(offsets) == 1UL &&
+  self.entries.get(279) is Some(counts) &&
+  self.entry_count(counts) == 1UL
+}
+
+///|
+// Some phone JPEG previews store one LONG with value 1 in place of
+// the six ReferenceBlackWhite rationals.
+fn Ifd::preview_range_placeholder(self : Ifd) -> Bool {
+  self.entries.contains(532) &&
+  (self.ints(532, 1, types=[4]) catch { _ => [] }) == [1]
+}
+
+///|
 // Check uncompressed strips without decoding pixels. Each row ends on
 // a byte boundary and the final strip of each plane can have fewer rows.
 fn Ifd::check_auxiliary_strips(
@@ -340,6 +356,39 @@ fn auxiliary_info(
         )
       },
     )
+    // Inspection also works on a metadata-only source. Infer the layout
+    // here, then require the actual JPEG frame to prove it on extraction.
+    let mut planes = samples
+    if role is (Preview | Alternative) &&
+      compression == 7 &&
+      bits == 8 &&
+      format == 1 &&
+      photo is (1 | 6) &&
+      dir.single_preview_strip() &&
+      (dir.scalar(284, default=1) catch { _ => 0 }) == 1 {
+      let rows = dir.scalar(278, default=height) catch { _ => 0 }
+      if rows > 0 && rows < height {
+        issues.push({
+          field: "RowsPerStrip",
+          message: "\{label} reports \{rows} rows for a single JPEG strip, expecting a full-height frame",
+        })
+      }
+      if photo == 6 &&
+        samples == 1 &&
+        (dir.ints(258, 3) catch { _ => [] }) == [8, 8, 8] {
+        planes = 3
+        issues.push({
+          field: "SamplesPerPixel",
+          message: "\{label} reports one sample for three YCbCr depths, expecting a three-component JPEG",
+        })
+      }
+      if photo == 6 && dir.preview_range_placeholder() {
+        issues.push({
+          field: "ReferenceBlackWhite",
+          message: "\{label} has a single value of 1, using full-range JPEG",
+        })
+      }
+    }
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
     )
@@ -365,7 +414,7 @@ fn auxiliary_info(
       ifd_offset: dir.position,
       width,
       height,
-      samples_per_pixel: samples,
+      samples_per_pixel: planes,
       bits,
       sample_format: format,
       compression,

@@ -58,9 +58,13 @@ fn masked_png(bytes : Bytes, index : Int32) -> Bytes raise @dng.DngError {
 - A numeric layer renders as linear grayscale. `layer.develop(align=true)` projects its values onto the relevant RAW crop. `layer.distance_at(x,y)` uses stored depth coordinates and the reported distance units. An unknown calibration can yield `None`. An infinite far endpoint can yield positive infinity.
 - `Image.alpha` holds straight alpha separately from `pixels`, in the image's bit depth and big-endian order for 16 bits. `png()` preserves alpha. `ppm()` carries only RGB. Select `background=Black` or `background=White` during development to flatten. The CLI requires opaque output for PPM and rejects masks on PFM. Masked development uses the full image.
 
+For a full-frame JPEG stored in one strip, `check` reports contradictory strip heights or a single sample paired with three 8-bit YCbCr depths. Extraction checks the JPEG dimensions and component count against the expected image. A lone LONG value of 1 for `ReferenceBlackWhite` in such a preview selects the full JPEG range and raises a warning.
+
 ## 选择和显影附图
 
 同一个 DNG 可以包含多张用途不同的图。上方命令从源码构建，下载并校验三份公开样片，输出写到新建的临时目录。`info` 里的 `auxiliary` 按文件列出每张附图的编号、尺寸、用途和编码。编号从 0 开始，只对这份文件有意义。列出目录时不会预先解码每一张图。
+
+单条带存放整幅 JPEG 时，条带行数偏小，或三项 8 位 YCbCr 位深却只标一个通道，`check` 都会提示。提取时仍会核对 JPEG 帧的尺寸和通道数。这类预览的 `ReferenceBlackWhite` 若仅有一个 LONG 值 1，会提示并按 JPEG 全范围解码。
 
 - **主图和预览**。直接用 `raw` 或 `develop` 始终读主图。`extract … preview` 优先取面积最大的普通成品预览，其次取缩小的 RAW。备选预览和增强图需要明确指定编号。以 #7023 为例，自动选择的是 2 号预览，1 号是降噪后的增强图。#7273 的 2 号是另一种预览效果。
 - **导出原值**。`extract … .raw` 按原图坐标逐行输出小端、交错的解码值。8 位 DCT 预览解成灰度或 RGB，每个值占两字节。无损 YCbCr 导出补齐色度分辨率的 Y、Cb、Cr。要看存储方向的成片用 `--orientation 1`。文件名为 `.png` 或 `.ppm` 时可选 `--bits 8` 或 `--bits 16`。
