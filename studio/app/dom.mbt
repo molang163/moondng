@@ -368,24 +368,28 @@ extern "js" fn decode_picture(
   #|}
 
 ///|
-/// Fill the canvas with a picture stored in one of the eight TIFF
-/// orientations. The canvas gets the shape of the picture and the height.
-extern "js" fn Js::paint_turned(
+/// Draw a TIFF-oriented picture directly into the destination canvas.
+extern "js" fn Js::draw_turned(
   self : Js,
   source : Js,
   orientation : Int32,
+  width : Int32,
   height : Int32,
+  transform : FixedArray[Double],
 ) -> Unit =
-  #|(c, s, o, height) => {
-  #|  const w = s.width, h = s.height, side = o > 4, W = side ? h : w, H = side ? w : h;
-  #|  const k = Math.min(1, height / H), g = c.getContext("2d");
-  #|  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
-  #|  g.imageSmoothingQuality = "high"; g.scale(c.width / W, c.height / H);
+  #|(c, s, o, width, height, transform) => {
+  #|  const w = s.width, h = s.height, g = c.getContext("2d");
+  #|  c.width = width; c.height = height;
+  #|  g.imageSmoothingQuality = "high"; g.setTransform(...transform);
   #|  const m = [, , [-1, 0, 0, 1, w, 0], [-1, 0, 0, -1, w, h], [1, 0, 0, -1, 0, h], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, h, 0], [0, -1, -1, 0, h, w], [0, -1, 1, 0, 0, w]][o];
   #|  if (m) g.transform(...m);
   #|  g.drawImage(s, 0, 0);
   #|  g.setTransform(1, 0, 0, 1, 0, 0);
   #|}
+
+///|
+extern "js" fn Js::read_pixels(self : Js) -> FixedArray[Int32] =
+  #|(c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data
 
 ///|
 extern "js" fn Js::wipe(self : Js) -> Unit =

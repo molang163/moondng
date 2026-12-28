@@ -560,7 +560,9 @@ fn export_dng(
       "convert",
       {
         "edits": edits,
-        "remove_edits": Json::boolean(frame.has_recipe && edits is Null),
+        "remove_edits": Json::boolean(
+          frame.recipe_geometry is Some(_) && edits is Null,
+        ),
         "lossy": Json::boolean(exporter.lossy),
         "sampling": ToJson::to_json(view.sampling),
       },

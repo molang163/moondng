@@ -33,8 +33,8 @@ priv struct Frame {
   mut info : Info?
   mut error : EngineError?
   mut edits : @edit.Edits
-  /// An embedded recipe must also be removed on export after a local reset.
-  mut has_recipe : Bool
+  /// The embedded recipe's crop, even after local changes or a reset.
+  mut recipe_geometry : @edit.Geometry?
   mut recalled : Bool
   mut sampling : @edit.Sampling?
   undo : Array[@edit.Edits]

@@ -559,14 +559,10 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
           add_counts(self.counts, reply.get("histogram"))
         }
       }
-      let bounds : Area = {
-        x: area.x,
-        y: area.y,
-        width: w.to_double() / full,
-        height: h.to_double() / full,
-      }
-      if step == 1 || app.tool != Look || self.base_area != Some(bounds) {
-        self.base_area = Some(bounds)
+      // Rounding the backing bitmap to whole pixels must not resize the
+      // photograph when the last band replaces the embedded preview.
+      if step == 1 || app.tool != Look || self.base_area != Some(area) {
+        self.base_area = Some(area)
         self.place()
       }
       finish_open()
@@ -923,17 +919,30 @@ fn Stage::open(
           if camera.offered {
             camera.picture.paint_turned(picture, turn, 240)
           }
-          if !self.ready && frame.edits.geometry == @edit.Geometry::whole() {
-            // A camera JPEG can be as large as the RAW. Only paint the
-            // pixels visible at the current zoom while the RAW loads.
+          if self.base_area is None &&
+            page().matches(".waiting") &&
+            app.tool == Look {
             let area = extent()
-            let height = (area.height * self.zoom).ceil().to_int()
-            let limit = if low_memory { 720 } else { 1600 }
-            self.base.paint_turned(
-              picture,
-              turn,
-              height.clamp(min=1, max=limit),
-            )
+            let limit = if low_memory { 720.0 } else { 1600.0 }
+            let scale = self.zoom.min(limit / area.width.max(area.height))
+            let height = (area.height * scale).ceil().to_int().max(1)
+            // A preview written with a recipe already shows its crop. If a
+            // local edit needs pixels outside that crop, keep the progress bar.
+            if field_of(note, "rendered") is True &&
+              frame.recipe_geometry != Some(@edit.Geometry::whole()) {
+              guard frame.recipe_geometry == Some(frame.edits.geometry) else {
+                return
+              }
+              self.base.paint_turned(picture, turn, height)
+            } else {
+              let (w, h) = photo_size()
+              self.base.paint_turned(
+                picture,
+                turn,
+                height,
+                photo=(w, h, frame.edits.geometry),
+              )
+            }
             self.base_area = Some(area)
             self.place()
           }
@@ -1122,6 +1131,104 @@ fn Stage::decode_blocks(
 }
 
 ///|
+/// Some cameras pad a 3:2 photograph to 4:3 with black rows at just
+/// one end. Measure a one-pixel-wide strip along the surplus axis. Only
+/// trust the borders if together they explain the aspect ratio mismatch.
+fn preview_span(
+  source : Js,
+  turn : Int32,
+  w : Int32,
+  h : Int32,
+  across~ : Bool,
+  visible : Double,
+) -> (Double, Double) {
+  let size = if across { w } else { h }
+  let spare = size.to_double() - visible
+  if spare >= 2.0 {
+    let (width, height) = if across { (w, 1) } else { (1, h) }
+    let strip = canvas(width, height)
+    strip.draw_turned(source, turn, width, height, [
+      width.to_double() / w.to_double(),
+      0.0,
+      0.0,
+      height.to_double() / h.to_double(),
+      0.0,
+      0.0,
+    ])
+    let pixels = strip.read_pixels()
+    fn black(i : Int32) -> Bool {
+      let at = i * 4
+      pixels[at] + pixels[at + 1] + pixels[at + 2] < 24
+    }
+    let mut first = 0
+    let mut end = size
+    while first < end && black(first) {
+      first += 1
+    }
+    while end > first && black(end - 1) {
+      end -= 1
+    }
+    let span = (end - first).to_double()
+    if span > 0.0 && (span - visible).abs() <= 1.0 {
+      return (first.to_double(), span)
+    }
+  }
+  (spare / 2.0, visible)
+}
+
+///|
+/// Fit the oriented preview to the visible photograph before applying
+/// the saved crop. Filmstrip thumbnails keep their own shape.
+fn Js::paint_turned(
+  self : Js,
+  source : Js,
+  turn : Int32,
+  height : Int32,
+  photo? : (Int32, Int32, @edit.Geometry),
+) -> Unit {
+  let w = source.num("width").to_int()
+  let h = source.num("height").to_int()
+  let (w, h) = if turn > 4 { (h, w) } else { (w, h) }
+  let (pw, ph, crop) = photo.unwrap_or((w, h, @edit.Geometry::whole()))
+  let (width, rows) = crop.output_size(pw, ph)
+  let k = (pw.to_double() / w.to_double()).max(ph.to_double() / h.to_double())
+  let (left, across) = preview_span(
+    source,
+    turn,
+    w,
+    h,
+    across=true,
+    pw.to_double() / k,
+  )
+  let (top, down) = preview_span(
+    source,
+    turn,
+    w,
+    h,
+    across=false,
+    ph.to_double() / k,
+  )
+  let kx = pw.to_double() / across
+  let ky = ph.to_double() / down
+  let scale = (1.0 / k).min(height.to_double() / rows.to_double())
+  let columns = (width.to_double() * scale).round().to_int().max(1)
+  let lines = (rows.to_double() * scale).round().to_int().max(1)
+  let sx = columns.to_double() / width.to_double()
+  let sy = lines.to_double() / rows.to_double()
+  let m = crop.mapping(pw, ph)
+  let (x, y) = from_photo(m, -left * kx, -top * ky)
+  // The inverse of the rotation and mirror is their transpose.
+  self.draw_turned(source, turn, columns, lines, [
+    sx * kx * m.a,
+    sy * kx * m.b,
+    sx * ky * m.c,
+    sy * ky * m.d,
+    sx * x,
+    sy * y,
+  ])
+}
+
+///|
 /// Decode the preview in a reply to `peek` and pass it on with its
 /// orientation. Does nothing without a preview.
 fn Frame::show_picture(
@@ -1134,14 +1241,15 @@ fn Frame::show_picture(
   // Read recipes with the filmstrip, before a batch export selects the
   // edited photos. A local change, even a reset, takes precedence.
   let text = reply.str("recipe")
-  if !self.has_recipe && !text.is_empty() {
+  if self.recipe_geometry is None && !text.is_empty() {
     let recipe = @json.parse(text) catch { _ => Json::null() }
-    self.has_recipe = true
+    let saved = @edit.Edits::parse(field_of(recipe, "edits"))
+    self.recipe_geometry = Some(saved.geometry)
     self.sampling = @json.from_json(field_of(recipe, "sampling")) catch {
       _ => None
     }
     if !self.recalled {
-      self.edits = @edit.Edits::parse(field_of(recipe, "edits"))
+      self.edits = saved
       refresh()
     }
   }
