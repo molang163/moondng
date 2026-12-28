@@ -11,7 +11,53 @@ priv struct HueSatMaps {
   values : Int32
   encoding : Int32
   hdr : Bool
+  lights : Array[Int32]
   tables : Array[Array[Double]]
+}
+
+///|
+fn Ifd::hue_sat_data(
+  self : Ifd,
+  tag : Int32,
+  count : Int32,
+  sats : Int32,
+  report : (String) -> Unit,
+) -> Array[Double] raise DngError {
+  let (_, n, pos) = self.field(tag, [11])
+  let compact = n == count - count / sats
+  guard compact || n == count else {
+    raise Invalid(
+      "expected \{count} HSV values or \{count - count / sats} without zero saturation, got \{n}",
+    )
+  }
+  let row = 3 * sats
+  let mut repaired = false
+  let data = Array::makei(count, i => {
+    // Some profiles omit the zero-saturation entry of every (value, hue)
+    // row. Use the first colored neighbor's shift and scale, with value 1.
+    let column = i % row
+    let source = if compact {
+      i - 3 * (i / row) - (if column < 3 { 0 } else { 3 })
+    } else {
+      i
+    }
+    let x = Float::reinterpret_from_int(self.file.word(pos + 4 * source)).to_double()
+    guard x.is_finite() && (i % 3 == 0 || x >= 0.0) else {
+      raise Invalid("invalid HSV table shift or scale at value \{source + 1}")
+    }
+    if column == 2 && x != 1.0 {
+      repaired = true
+      1.0
+    } else {
+      x
+    }
+  })
+  if compact {
+    report("reconstructed omitted zero-saturation entries")
+  } else if repaired {
+    report("reset value scales at zero saturation to 1")
+  }
+  data
 }
 
 ///|
@@ -21,82 +67,84 @@ fn Ifd::hue_sat_maps(
   profile : Int32,
   issues : Array[CompatibilityIssue],
   look~ : Bool = false,
-) -> HueSatMaps? raise DngError {
-  let (dim, params, data_tags) = if look {
-    (50981, 51108, [50982])
+) -> HueSatMaps? {
+  let (dim, params, data_tags, name) = if look {
+    (50981, 51108, [50982], "ProfileLookTable")
   } else {
-    (50937, 51107, [50938, 50939, 52537])
+    (50937, 51107, [50938, 50939, 52537], "ProfileHueSatMap")
   }
-  let tags = data_tags.filter(tag => self.entries.contains(tag))
-  if tags.is_empty() {
-    return None
-  }
-  // Neither grid has default dimensions. Preserve the original tags for
-  // inspection, but do not guess an interpolation layout from the values.
-  if !self.entries.contains(dim) {
-    let field = if look {
-      "ProfileLookTableDims"
-    } else {
-      "ProfileHueSatMapDims"
-    }
+  guard data_tags.any(tag => self.entries.contains(tag)) else { return None }
+  let dims_field = profile_field(profile, name + "Dims")
+  guard self.entries.contains(dim) else {
     issues.push({
-      field: profile_field(profile, field),
+      field: dims_field,
       message: "ignored table data without dimensions",
     })
     return None
   }
-  guard look || !self.entries.contains(52537) || tags.length() == 3 else {
-    raise Invalid("incomplete triple-illuminant ProfileHueSatMap")
-  }
-  let dims = self.ints(dim, 3, types=[4])
-  let hues = dims[0]
-  let sats = dims[1]
-  let values = dims[2]
-  guard hues >= 1 && sats >= 2 && values >= 1 else {
-    raise Invalid("invalid HSV table dimensions")
-  }
-  // Limit decoded doubles and check by division before multiplying dimensions.
-  guard hues <= 1_000_000 / sats / values else {
-    raise Unsupported("HSV table exceeds one million entries")
-  }
+  let dims = optional_profile_table(issues, dims_field, report => {
+    let (kind, n, _) = self.field(dim, [3, 4])
+    guard n == 2 || n == 3 else {
+      raise Invalid("expected two or three HSV dimensions")
+    }
+    let d = self.ints(dim, n, types=[3, 4])
+    let values = if n == 2 { 1 } else { d[2] }
+    guard d[0] >= 1 && d[1] >= 2 && values >= 1 else {
+      raise Invalid("invalid HSV table dimensions")
+    }
+    guard d[0] <= 1_000_000 / d[1] / values else {
+      raise Unsupported("HSV table exceeds one million entries")
+    }
+    if n == 2 {
+      report("only two dimensions, assuming one value division")
+    } else if kind == 3 {
+      report("using SHORT dimensions in place of LONG")
+    }
+    (d[0], d[1], values)
+  })
+  guard dims is Some((hues, sats, values)) else { return None }
   let count = 3 * hues * sats * values
-  let encoding = if values > 1 && self.entries.contains(params) {
-    self.ints(params, 1, types=[4])[0]
+  let tables = []
+  let lights = []
+  for i, tag in data_tags {
+    guard self.entries.contains(tag) else { continue }
+    let field = if look {
+      "ProfileLookTableData"
+    } else {
+      "ProfileHueSatMapData\{i + 1}"
+    }
+    let data = optional_profile_table(issues, profile_field(profile, field), report => {
+      guard tag != 52537 || self.entries.contains(52529) else {
+        raise Invalid("missing CalibrationIlluminant3")
+      }
+      self.hue_sat_data(tag, count, sats, report)
+    })
+    if data is Some(table) {
+      tables.push(table)
+      lights.push(i)
+    }
+  }
+  guard !tables.is_empty() else { return None }
+  let encoding = if self.entries.contains(params) {
+    let field = profile_field(profile, name + "Encoding")
+    annotation(issues, field, 0, () => {
+      let code = self.ints(params, 1, types=[4])[0]
+      if code > 1 {
+        issues.push({
+          field,
+          message: "unknown encoding \{code}, using linear encoding",
+        })
+        0
+      } else if values == 1 {
+        0
+      } else {
+        code
+      }
+    })
   } else {
     0
   }
-  let tables = tags.map(tag => {
-    let (_, _, pos) = self.field(tag, [11], count~)
-    let mut repaired = false
-    let values = Array::makei(count, i => {
-      let x = Float::reinterpret_from_int(self.file.word(pos + 4 * i)).to_double()
-      guard x.is_finite() && (i % 3 == 0 || x >= 0.0) else {
-        raise Invalid("invalid HSV table shift or scale")
-      }
-      // The zero-saturation column must preserve value, including when
-      // interpolating between this column and its first colored neighbor.
-      if i % (sats * 3) == 2 && x != 1.0 {
-        repaired = true
-        1.0
-      } else {
-        x
-      }
-    })
-    if repaired {
-      let field = match tag {
-        50938 => "ProfileHueSatMapData1"
-        50939 => "ProfileHueSatMapData2"
-        52537 => "ProfileHueSatMapData3"
-        _ => "ProfileLookTableData"
-      }
-      issues.push({
-        field: profile_field(profile, field),
-        message: "reset value scales at zero saturation to 1",
-      })
-    }
-    values
-  })
-  Some({ hues, sats, values, encoding, hdr, tables, })
+  Some({ hues, sats, values, encoding, hdr, lights, tables, })
 }
 
 ///|
@@ -114,9 +162,6 @@ fn HueSatMaps::prepare(
   self : HueSatMaps,
   profile : ColorTransform,
 ) -> HueSatTransform raise DngError {
-  guard self.encoding <= 1 else {
-    raise Unsupported("ProfileHueSatMapEncoding \{self.encoding}")
-  }
   let data = if self.tables.length() == 1 {
     self.tables[0]
   } else if self.tables.length() == 3 {
@@ -128,7 +173,23 @@ fn HueSatMaps::prepare(
       profile.profile3_weight,
     )
   } else {
-    blend_matrix(self.tables[0], self.tables[1], profile.profile2_weight)
+    // Keep the original two-light arithmetic. When one of three tables is
+    // missing, renormalize the weights of the two surviving light indices.
+    let w2 = profile.profile2_weight
+    let w3 = profile.profile3_weight
+    let weight = if w3 == 0.0 && self.lights[1] == 1 {
+      w2
+    } else {
+      let weights = [(1.0 - w2 - w3).max(0.0), w2, w3]
+      let a = weights[self.lights[0]]
+      let b = weights[self.lights[1]]
+      if b > 0.0 {
+        b / (a + b)
+      } else {
+        0.0
+      }
+    }
+    blend_matrix(self.tables[0], self.tables[1], weight)
   }
   let to_srgb = rimm_to_srgb()
   let inverse = inverse3(to_srgb, "ProPhoto RGB")

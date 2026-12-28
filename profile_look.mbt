@@ -44,9 +44,6 @@ fn CameraProfile::prepare_look(
   let to_srgb = rimm_to_srgb()
   let to_rimm = inverse3(to_srgb, "RIMM")
   let table = if enabled && self.look is Some(maps) {
-    guard maps.encoding <= 1 else {
-      raise Unsupported("ProfileLookTableEncoding \{maps.encoding}")
-    }
     Some(HueSatTransform::{
       maps,
       data: maps.tables[0],

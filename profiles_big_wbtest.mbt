@@ -245,7 +245,7 @@ async test "a damaged extra profile does not hide the main image" {
   let original = big_profile_fixture()
   let sensor = decode(original).to_le_bytes()
   // Truncated CR header, IFD and field, pointers into the header, chained
-  // IFD, out-of-range LONG8 offset and bad RGB table inside a valid IFD.
+  // IFD and out-of-range LONG8 offset.
   for
     (at, value) in [
       (652, 8188),
@@ -255,7 +255,6 @@ async test "a damaged extra profile does not hide the main image" {
       (1066, 4),
       (1082, 32),
       (656, 1),
-      (1184, 0),
     ] {
     let data = original.to_array()
     store_tiff_uint(data, at, value, 4, at == 652 || at == 656)
@@ -267,6 +266,27 @@ async test "a damaged extra profile does not hide the main image" {
     assert_true(
       image.meta.compatibility.issues.any(i => i.field == "ExtraCameraProfiles"),
     )
+  }
+}
+
+///|
+async test "a broken RGB table leaves the named extra profile selectable in both readers" {
+  for be in [false, true] {
+    let original = big_profile_fixture(be~)
+    let data = original.to_array()
+    store_tiff_uint(data, 1184, 0, 4, be)
+    let image = check_profiles_at(data)
+    assert_eq(image.to_le_bytes(), decode(original).to_le_bytes())
+    assert_eq(image.meta.camera_profiles.map(p => p.name), ["Base", "Extra"])
+    assert_eq(image.meta.selected_profile, 1)
+    assert_true(image.chosen().rgb is None)
+    assert_eq(
+      image.meta.compatibility.issues
+      .filter(i => i.field == "profile-1.RGBTables")
+      .length(),
+      1,
+    )
+    assert_true(image.masks.is_empty())
   }
 }
 
@@ -283,7 +303,8 @@ async test "keep later profiles and their masks after skipping invalid entries" 
     for i in 0..<220 {
       data[2650 + i] = data[1024 + i]
     }
-    store_tiff_uint(data, 2650 + 160, 0, 4, be)
+    // Corrupt the CR header itself. A bad RGB table no longer discards the profile.
+    store_tiff_uint(data, 2650 + 2, 0, 2, be)
     let image = check_profiles_at(data)
     assert_eq(image.meta.camera_profiles.map(p => p.name), ["Base", "Extra"])
     assert_eq(image.meta.selected_profile, 1)

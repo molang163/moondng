@@ -288,10 +288,14 @@ def main():
         if args.output:
             shutil.copyfile(source, args.output / "tables-warp.dng")
         write(source, order, payload[:-1], masks, hdr)
-        result = subprocess.run([*command, "--look", "on"], text=True, capture_output=True)
-        if not result.returncode or "RGBTables" not in result.stderr or ppm.exists():
-            raise ValueError("expected a truncated RGBTables error and no output")
-        print("Truncated tag rejected")
+        subprocess.run([*command, "--look", "on"], check=True)
+        recovered = ppm.read_bytes()
+        ppm.unlink()
+        subprocess.run([*command, "--look", "off"], check=True)
+        if recovered != ppm.read_bytes():
+            raise ValueError("an incomplete RGB table changed the image")
+        ppm.unlink()
+        print("Incomplete RGB table ignored")
         if args.cache:
             mask, h, w = sky_fixture(args.cache, source)
             subprocess.run([*command, "--look", "on"], check=True)

@@ -146,6 +146,26 @@ fn profile_field(index : Int32, field : String) -> String {
 }
 
 ///|
+// Directory parsing has already checked each payload against the file.
+// Recover locally from a malformed table inside that span, including in
+// extra profiles. Keep the other calibration data.
+fn[T] optional_profile_table(
+  issues : Array[CompatibilityIssue],
+  field : String,
+  read : ((String) -> Unit) -> T raise DngError,
+) -> T? {
+  fn report(message : String) -> Unit {
+    issues.push({ field, message, })
+  }
+  Some(read(report)) catch {
+    Invalid(reason) | Unsupported(reason) | InvalidOption(reason) => {
+      report("\{reason}, ignored table")
+      None
+    }
+  }
+}
+
+///|
 fn Ifd::camera_profiles(
   root : Ifd,
   raw : Ifd,
@@ -224,19 +244,45 @@ fn Ifd::camera_profiles(
     let curve = dir.profile_curve(hdr, index, issues)
     // DNG p. 88: the selected profile overrides IFD 0, which overrides
     // Raw IFD v1. Share the default tables when an override is absent.
-    let gain = if dir.entries.contains(52544) {
-      dir.profile_gain_table(active)
-    } else if index > 0 {
-      profiles[0].gain
-    } else if raw.entries.contains(52525) {
-      raw.profile_gain_table(active)
+    let mut gain = if dir.entries.contains(52544) {
+      optional_profile_table(
+        issues,
+        profile_field(index, "ProfileGainTableMap2"),
+        report => dir.profile_gain_table(active, 52544, report),
+      )
     } else {
-      root.profile_gain_table(active)
+      None
     }
-    let rgb = if index > 0 && !dir.entries.contains(52543) {
-      profiles[0].rgb
+    if gain is None {
+      if index > 0 {
+        gain = profiles[0].gain
+      } else {
+        let sources = if raw.offset == root.offset {
+          [raw]
+        } else {
+          [raw, root]
+        }
+        for source in sources {
+          if source.entries.contains(52525) {
+            gain = optional_profile_table(issues, "ProfileGainTableMap", report => {
+              source.profile_gain_table(active, 52525, report)
+            })
+            if gain is Some(_) {
+              break
+            }
+          }
+        }
+      }
+    }
+    let mut rgb = if dir.entries.contains(52543) {
+      optional_profile_table(issues, profile_field(index, "RGBTables"), report => {
+        dir.rgb_tables(report)
+      })
     } else {
-      dir.rgb_tables()
+      None
+    }
+    if rgb is None && index > 0 {
+      rgb = profiles[0].rgb
     }
     let info : CameraProfileInfo = {
       name,

@@ -25,9 +25,17 @@ Lumia 930 #2916 contains three named profiles. Each has two illuminants. Pixel 8
 
 Lumia 930 #2916 带有三套命名配置，每套有两种标定光源。Pixel 8 Pro #7751 则在一套配置里提供三种标定光源。前者用 `--camera-profile` 切换配置，后者用 `--profile auto` 综合光源，或用 `--profile single` 选单组标定。命令行先查完整名称，再查从 0 开始的序号。重名时请用序号。默认匹配拍摄时名称，找不到就用第 0 套。
 
-When several profiles are present, an unnamed profile appears as `Embedded`. A damaged extra profile is skipped with an `ExtraCameraProfiles` diagnostic. Indices follow the remaining list in `info`. An invalid primary profile, a failed read or an exceeded input budget still stops decoding. Three-channel cameras ignore reduction matrices. Hue/saturation and look tables need both dimensions and data. Missing dimensions leave the data available through `tag` and produce a compatibility diagnostic. A complete table with invalid dimensions or values still fails validation.
+When several profiles are present, an unnamed profile appears as `Embedded`. If the extra profile itself cannot be read, `ExtraCameraProfiles` explains why it was skipped. Use the indices in the remaining `info` list. Three-channel cameras ignore reduction matrices.
 
-有多套配置时，缺少名称的配置显示为 `Embedded`。损坏的附加配置会被跳过，`info` 的兼容性报告会给出 `ExtraCameraProfiles` 提示。选择时按剩余列表的序号。主配置解析失败、文件读取失败或超出读取上限时仍会报错。三通道相机忽略降维矩阵。色相饱和度表和风格表都要有尺寸和数据才启用。缺尺寸时，兼容性报告会提示，仍可用 `tag` 读取原始表数据。尺寸和数据齐全时，非法尺寸或数值仍会报错。
+有多套配置时，缺少名称的配置显示为 `Embedded`。附加配置本身无法读取时，`ExtraCameraProfiles` 会说明跳过它的原因。选择时按 `info` 剩余列表的序号。三通道相机忽略降维矩阵。
+
+A malformed optional table in the main or an extra profile leaves the other tables and the profile selection intact. `info` and `check` name the field and explain the repair. An unusable hue/saturation map, look table, tone curve, gain map or RGB table behaves like an absent one. For example, an unusable gain map in an extra profile allows the main profile’s gain map to apply. Out-of-file offsets, truncated image data and the shared 128 MiB profile table limit still apply.
+
+主配置和附加配置都按表处理错误。`info` 和 `check` 会指出具体字段和处理原因。色相饱和度表、风格表、影调曲线、增益图或 RGB 表无法使用时，效果与缺少该表相同，仍可选用这套配置和其他表。例如附加配置自己的增益图损坏时，可以沿用主配置的增益图。数据偏移越界、主图截断或配置表总量超过 128 MiB 仍会报错。
+
+On 32 × 24 test images with a 96-byte `ProfileGainTableMap`, Adobe DNG SDK 1.7.1 ignored an unknown TIFF type. It rejected three other cases with exit code 106 (zero spacing, invalid grid dimensions and a non-finite DOUBLE). moondng recovers these three images too. In all four cases it warns and omits only the gain map.
+
+用 32 × 24 测试图和 96 字节的 `ProfileGainTableMap` 对照时，Adobe DNG SDK 1.7.1 会忽略 TIFF 类型未知的表。间距为零、网格尺寸错误、DOUBLE 参数非有限这三例，SDK 均以 106 退出。moondng 对这三例也做了容错。四例都会给出提示，只忽略该增益图。
 
 Use [the library import](../README.md#library-example) and decode once. The returned views share sensor samples. A PFM stores RGB float32, little-endian, last row first. `FloatImage.pixels` has the first row first.
 
@@ -80,6 +88,10 @@ y = s × x + (1 − s) × max(0, (x − 0.25) / 0.75)²
 Shadows scale linearly up to 0.25 and white stays at 1. Positive baseline exposure, manual EV and the baseline in linear, PFM and HDR profile paths use linear gain. When reducing an image, limit each source pixel at camera white before averaging. Optional Bayer highlight recovery can retain estimated green above camera white when lowering exposure. It cannot reconstruct a region with all channels saturated.
 
 DNG 1.7.1 规定了 `BaselineExposure` 的含义，显示曲线由显影器决定。上式来自对 Adobe 工具的[实测](verification.md#显影白点与基准曝光)。相机基准曝光加上所选配置的偏移后若为负，SDR 显示在 0.25 以下等比例压暗，往上平滑过渡，白色仍为 1。正基准曝光、用户手动曝光以及线性、PFM、HDR 配置中的基准曝光都用线性增益。缩小时，先按相机白点逐像素限幅，再求平均。可选的 Bayer 高光恢复可在减曝光时保留超过白点的绿色估计值。所有通道都已饱和时无法找回原始亮度。
+
+Hue/saturation and look tables accept two dimensions (one value layer), SHORT dimensions and rows that omit the zero-saturation entry. The omitted entry uses the first colored neighbor’s hue shift and saturation scale. Unknown encoding values such as 9 select linear encoding. Trailing bytes after a complete gain map or RGB table are ignored.
+
+色相饱和度表和风格表若只写两维，明度层数按 1 处理。维数也接受 SHORT。每行省略的零饱和度节点沿用相邻第一个有色节点的色相偏移和饱和度倍率。编码值为 9 等未知值时按线性编码处理。增益图或 RGB 表数据完整时，忽略末尾的多余字节。
 
 At zero saturation, a HueSatMap or LookTable must preserve brightness. A finite, nonnegative value scale other than 1 at these entries is reset to 1. This is reported once per affected table. All other entries retain their stored values. See the [SIGMA sd Quattro comparison](verification.md#额外相机回归).
 

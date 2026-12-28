@@ -456,12 +456,6 @@ fn Ifd::camera(
           })
         }
       }
-      let maps = [50938, 50939, 52537]
-        .filter(tag => dir.entries.contains(tag))
-        .length()
-      guard maps == 0 || maps == 3 else {
-        raise Invalid("three calibrations require matching sets of maps")
-      }
       ignore(calibration_points(profile1, second, third))
       Some(third)
     } else {
@@ -482,9 +476,6 @@ fn Ifd::camera(
       None
     }
   } else {
-    if dir.entries.contains(52537) {
-      raise Invalid("third calibration without CalibrationIlluminant3")
-    }
     if dir.entries.contains(52532) ||
       (channels > 3 && dir.entries.contains(52538)) {
       issues.push({
