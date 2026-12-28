@@ -3,12 +3,14 @@
 This product includes DNG technology under license by Adobe.
 
 `moondng camera-look INPUT.dng` prints one editable preset as JSON or `null`
-when there is no reliable match. An unreadable RAW fails with a nonzero exit
-status. The preset describes this shot, so two photos from one camera can
-produce different settings.
+when there is no reliable match. A photo that already looks like its preview
+gets the default settings. An unreadable RAW fails with a nonzero exit status.
+The preset describes this shot, so two photos from one camera can produce
+different settings.
 
-`moondng camera-look INPUT.dng` 输出这张照片的调整参数。没有可信结果时输出
-`null`，RAW 读不出来时以非零状态退出。同一台相机拍的两张照片也可能得到不同的参数。
+`moondng camera-look INPUT.dng` 输出这张照片的调整参数。默认效果本来就接近预览时，
+输出的就是默认参数。没有可信结果时输出 `null`，RAW 读不出来时以非零状态退出。
+同一台相机拍的两张照片也可能得到不同的参数。
 
 ## 怎样从预览估计参数
 
@@ -23,18 +25,19 @@ produce different settings.
    窗口大小、缩放、裁剪和已有的调整都不影响预设 JSON。
    导出时若用了不同的显影采样，两份 JPEG 的像素仍可能略有差别。
 3. 把默认显影缩到长边 144 像素，和预览各分成 24 × 24 块。用块的明度相关性
-   在八种旋转和镜像中挑方向。画面太平、彩色块少于 2.5%、相关性不超过 0.76，
-   或两张图原本就很接近，都会放弃。
+   在八种旋转和镜像中挑方向。画面太平、彩色块少于 2.5% 或相关性不超过 0.76
+   就放弃。
 4. 用四分之三的块做阻尼最小二乘，减小异常块的权重。先调曝光、亮度、对比度、
    黑色、饱和度和可用的白平衡，再按需试阴影、高光、曲线和混色器。
    余下四分之一检查取整后的参数。误差须减少超过 10% 且超过 0.8 个拟合单位。
-   这里用 D65 Lab 明度加压缩过的色度，初始误差不高于 2 就跳过。
+   这里用 D65 Lab 明度加压缩过的色度。初始误差不高于 2 就不再拟合，直接用默认参数。
 5. 在长边 192 像素上用 CIEDE2000 逐个检查混色器的八个色相段。按预览的 OKLab
    色相分组，色度至少 0.04 且该组占全图至少 0.3% 才计入。每个计入的色相段
    都得改善。可以撤掉全局饱和度调整或只试混色器。
    如果这些尝试都失败，但单用混色器已通过留出检查，且只有一个占全图不到 1% 的
    色相段未改善（红、橙、黄除外），依次将该段的三项调整缩至原值的一半、四分之一、
-   零。取第一个通过全部检查的结果，否则返回空值。
+   零。取第一个通过全部检查的结果。都没通过时，初始误差低于 3.2 就用默认参数，
+   否则返回空值。大多数拟合成功的照片，剩余误差都比 3.2 小。
 
 ## How the fit works
 
@@ -51,32 +54,35 @@ produce different settings.
    sampling during subsequent development can still cause small differences in exported pixels.
 3. Compare a 144-pixel-long default render and the preview on a 24 × 24 grid of mean colors.
    Pick the best of eight orientations by lightness correlation. Skip flat scenes, fewer
-   than 2.5% colored patches, correlation at or below 0.76 and near matches.
+   than 2.5% colored patches and correlation at or below 0.76.
 4. Damped least squares fits three quarters of the patches, downweighting outliers. Start
    with exposure, brightness, contrast, blacks, saturation and, when available, white balance.
    Try shadows, highlights, curves and the mixer as needed. Score rounded settings on the
-   remaining quarter. The error uses weighted D65 Lab with compressed chroma. It must start
-   above 2 and fall by both more than 10% and more than 0.8 in those units.
+   remaining quarter. The error uses weighted D65 Lab with compressed chroma. It must fall
+   by both more than 10% and more than 0.8 in those units. A photo that starts at 2 or below
+   keeps the default settings without a fit.
 5. At a long edge of 192 pixels, check CIEDE2000 for each of the eight mixer hue bands.
    Use preview pixels of OKLab chroma ≥ 0.04 and require each counted band to cover ≥ 0.3%
    of the frame. Every counted band must improve. The fitter can drop the global saturation
    change or try the mixer alone. If all attempts fail but the mixer alone passes the holdout
    and misses just one band covering less than 1% of the frame (excluding red, orange and
    yellow), retry its three adjustments at half, quarter and zero strength, in order.
-   Return the first result that passes all checks or decline the match.
+   Return the first result that passes all checks. If none does, a photo that started below
+   3.2 keeps the default settings and any other match is declined. Most successful fits end
+   up below that error.
 
 ## Measurements · 实拍复测
 
-| Photos / 照片 | Candidates / 有候选 | Improved / 改善 | Null / 放弃 | Median ΔE00 / 中位数 | Median drop / 降幅中位数 | Hue bands better / same / worse · 色相段改善 / 持平 / 变差 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 60 shots (44 phone, 16 camera) / 手机 44 张、相机 16 张 | 59 | 48 | 12 | 5.812 → 2.311 | 58.63% | 155 / 40 / 0 |
-| 15 extra phone shots / 另测手机 15 张 | 15 | 11 | 4 | 7.414 → 2.668 | 60.10% | 45 / 11 / 0 |
+| Photos / 照片 | Candidates / 有候选 | Improved / 改善 | Close already / 本来就接近 | Null / 放弃 | Median ΔE00 / 中位数 | Median drop / 降幅中位数 | Hue bands better / same / worse · 色相段改善 / 持平 / 变差 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 shots (44 phone, 16 camera) / 手机 44 张、相机 16 张 | 59 | 48 | 7 | 5 | 5.812 → 2.311 | 58.63% | 155 / 40 / 0 |
+| 15 extra phone shots / 另测手机 15 张 | 15 | 11 | 2 | 2 | 7.414 → 2.668 | 60.10% | 45 / 11 / 0 |
 
 将命令行输出重新读回，按同一网格渲染默认版和调整版，长边 720。参考图由完整
 机内预览缩到 720。三张图再用 Pillow Lanczos 缩到长边 192，由 Little CMS 2 算
 D50 Lab 下逐像素 ΔE00 的全图均值，越低越接近预览。每张先算 `100 × (1 − 调整后 / 默认)`
-再取中位数。放弃时沿用默认值，降幅计零。主样本中有一张构图不符，目录检查就跳过了，
-参考图仅用于计分。其余 11 张在拟合阶段放弃。另有 6 张无可用预览的对照全部返回空值，
+再取中位数。本来就接近的和放弃的都沿用默认值，降幅计零。主样本中有一张构图不符，
+目录检查就跳过了，参考图仅用于计分。其余 4 张在拟合阶段放弃。另有 6 张无可用预览的对照全部返回空值，
 未计入表中。把空值统一记成 `null` 并去掉行尾换行后，81 份原生命令行输出与暗房的
 Wasm、Wasm GC 两种引擎逐字节相同。
 
@@ -84,8 +90,8 @@ Replay the CLI JSON at the same sampling step for both the default and adjusted 
 renders. Use the full embedded preview reduced to 720 as the reference. Resize all three to
 a long edge of 192 with Pillow Lanczos and average per-pixel ΔE00 in D50 Lab using Little
 CMS 2. Lower means closer to the preview. Take the median of `100 × (1 − adjusted / default)`
-across photos, counting a declined match as zero improvement. One of the 60 failed the framing
-check and its reference was used only for scoring. Another 11 were declined during fitting.
+across photos, counting unchanged settings as zero improvement. One of the 60 failed the framing
+check and its reference was used only for scoring. Another 4 were declined during fitting.
 Six further controls without a usable preview all returned `null` and are excluded from
 the table. On all 81 inputs the native CLI and both studio engines (Wasm and Wasm GC)
 agreed byte for byte after representing empty results as `null` and stripping the CLI newline.

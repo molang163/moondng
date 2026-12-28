@@ -6,6 +6,11 @@
 const LOOK_GRID : Int32 = 24
 
 ///|
+/// Nearly every successful fit ends up closer to the preview than this.
+/// A photo that starts out there may stay as it is.
+const LOOK_CLOSE : Double = 3.2
+
+///|
 priv struct LookPatch {
   l : Double
   a : Double
@@ -150,8 +155,9 @@ fn look_reference(
 /// photo at a requested white balance to include those two sliders.
 /// Apply the returned balance to the photo before rendering as usual.
 ///
-/// Returns None for a missing, monochrome, already similar or poorly
-/// matched preview, or if a global edit does not reliably improve it.
+/// Returns None for a missing, monochrome or poorly matched preview, or
+/// if a global edit does not reliably improve it. When the photo is about
+/// as close as a fit gets to begin with, the answer is the default edits.
 /// The check also compares mean CIEDE2000 in each of the eight mixer
 /// bands covering at least 0.3% of the sampled preview. It cannot match
 /// local retouching or guarantee an improvement at every pixel.
@@ -198,7 +204,7 @@ pub fn Renderer::camera_look(
     return None
   }
   let before = look_error(source, target, holdout=true, weighted=false)
-  guard before > 2.0 else { return None }
+  guard before > 2.0 else { return Some(Edits::new()) }
   let shot = match as_shot {
     Some((k, t)) if k >= 2000.0 &&
       k <= 15000.0 &&
@@ -363,7 +369,10 @@ pub fn Renderer::camera_look(
   // In that case even a slight global change to the tone would hurt.
   small.update(photo, maps)
   check.update(photo, maps)
-  try_colors(Edits::new(), true)
+  match try_colors(Edits::new(), true) {
+    None if before < LOOK_CLOSE => Some(Edits::new())
+    result => result
+  }
 }
 
 ///|

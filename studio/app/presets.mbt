@@ -206,14 +206,21 @@ fn camera_cell() -> Js {
     let revision = app.revision
     camera.ask(answer => {
       if answer is Found(look) {
-        if revision == app.revision {
-          change(with_look(edits(), look))
-          b.reveal()
+        guard revision == app.revision else { return }
+        change(with_look(edits(), look))
+        b.reveal()
+        if look == starting() {
+          notice(
+            say(
+              "默认效果已经接近相机直出。", "The default look is already close to the camera's picture.",
+            ),
+            photo_only=true,
+          )
         }
       } else {
         notice(
           say(
-            "相机预览和这张 RAW 差得太远，没法照着调。", "The camera's picture is too different from this RAW photo to match it.",
+            "没能调得更接近相机直出，照片没有改动。", "Nothing brought the photo closer to the camera's picture. It is unchanged.",
           ),
           photo_only=true,
         )

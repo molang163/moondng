@@ -122,17 +122,12 @@ test "camera look recognizes a turned and reflected preview" {
 }
 
 ///|
-test "camera look ignores missing, neutral, monochrome and cropped previews" {
+test "camera look ignores missing, monochrome and cropped previews" {
   let scene = landscape(96, 72)
   let photo = Photo::new(96, 72)
   let renderer = look_renderer(scene, photo)
   let base = Edits::new()
   assert_true(renderer.camera_look(None) is None)
-  let neutral = renderer.render(base)
-  assert_true(
-    renderer.camera_look(Some(Raster::from_rgb8(96, 72, neutral.bytes())))
-    is None,
-  )
   let gray = renderer.render({ ..base, monochrome: true, exposure: -0.5, })
   assert_true(renderer.camera_look(Some(gray)) is None)
   let crop = Renderer::new(
@@ -183,16 +178,22 @@ test "camera look measures the caller's white balance transform" {
 test "camera look leaves a local relighting alone" {
   let scene = landscape(96, 72)
   let renderer = look_renderer(scene, Photo::new(96, 72))
-  let camera = renderer.render(Edits::new())
-  for y in 49..<70 {
-    for x in 8..<41 {
-      let p = camera.index(x, y)
-      for c in 0..<3 {
-        camera.data[p + c] += 0.4F
+  let base = Edits::new()
+  // No global edit can follow the light. The default is already the best
+  // answer for the faint ones, but not a match for the strong one.
+  for
+    (gain, expected) in [(0.0F, Some(base)), (0.15F, Some(base)), (0.4F, None)] {
+    let camera = renderer.render(base)
+    for y in 49..<70 {
+      for x in 8..<41 {
+        let p = camera.index(x, y)
+        for c in 0..<3 {
+          camera.data[p + c] += gain
+        }
       }
     }
+    assert_eq(renderer.camera_look(Some(camera)), expected)
   }
-  assert_true(renderer.camera_look(Some(camera)) is None)
 }
 
 ///|

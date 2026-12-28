@@ -2,6 +2,7 @@
 """Exercise the local HTML with Playwright and compare downloads with the native CLI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +15,7 @@ import imagecodecs
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from test_cli import fixture
+from test_cli import RECIPE, fixture
 from verify_raw import read_samples, sample_file
 
 
@@ -826,18 +827,19 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
         raise ValueError("no camera grid was collected with the display overview")
 
 
-def check_camera_look(page, files):
+def check_camera_look(page, cli, files, folder):
     camera = page.locator(".presets button:has(canvas)")
     looks = page.locator(".presets button:visible")
     base = page.locator("#base")
+    note = page.locator("#notice")
 
-    def select(key):
-        page.locator("#file").set_input_files(files[key])
+    def select(path):
+        page.locator("#file").set_input_files(path)
         page.locator("html.open:not(.waiting) #base:visible").wait_for()
         expect(page.locator("#export")).to_be_enabled()
 
     # Pixel 7 Pro has a matching camera JPEG. Its look must be undoable.
-    select("6168")
+    select(files["6168"])
     expect(looks).to_have_count(10)
     expect(camera).to_have_attribute("aria-pressed", "false")
     page.wait_for_function("() => document.querySelector('.presets canvas').width > 1")
@@ -849,11 +851,27 @@ def check_camera_look(page, files):
     expect(camera).to_have_attribute("aria-pressed", "false")
     page.wait_for_function("() => document.querySelector('#base').toDataURL() === beforeLook")
 
+    # Our own default rendering as the preview leaves nothing to match.
+    # A black and white one does not tell anything about the colors.
+    recipe = json.loads(RECIPE.read_text())
+    recipe["edits"]["exposure"] = 0
+    for gray, text in [(False, "默认效果已经接近相机直出。"), (True, "没能调得更接近相机直出，照片没有改动。")]:
+        recipe["edits"]["monochrome"] = gray
+        settings = folder / "look.json"
+        settings.write_text(json.dumps(recipe))
+        copy = folder / f"look-{gray}.dng"
+        subprocess.run([cli, "convert", files["6168"], copy, "--recipe", settings], check=True)
+        select(copy)
+        camera.tap()
+        expect(note).to_have_text(text, timeout=15000)
+        expect(camera).to_have_attribute("aria-pressed", "false" if gray else "true")
+        expect(page.locator("#undo")).to_be_disabled()
+
     # No embedded picture. The remaining presets close the gap.
-    select("7280")
+    select(files["7280"])
     expect(camera).to_be_hidden()
     expect(looks).to_have_count(9)
-    select("6168")
+    select(files["6168"])
     expect(looks).to_have_count(10)
     expect(camera).to_have_attribute("aria-pressed", "false")
     expect(page.locator("#undo")).to_be_disabled()
@@ -863,7 +881,7 @@ def check_profiles(page, cli, files, folder, site):
     check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html", paired=True)
     control, ready, export, fit, pick = inspector(page, cli, folder)
     page.goto((site / "moondng.html").as_uri())
-    check_camera_look(page, files)
+    check_camera_look(page, cli, files, folder)
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng.html").as_uri())
     expect(page.locator("#samples .sample")).to_have_count(0)
