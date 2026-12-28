@@ -1184,8 +1184,8 @@ fn Stage::fetch_overview(
   })
   let step = self.sampling.step(info.width, info.height)
   self.step = step
-  // Only a warped overview needs to keep a second grid. Split at a
-  // boundary of both grids so their edge bins never require re-averaging.
+  // A warped or calibrated overview can supply a second grid. Split at
+  // a boundary of both grids so their edge bins never need re-averaging.
   let camera_step = if step > 1 &&
     info.camera_step > 1 &&
     info.camera_step != step {

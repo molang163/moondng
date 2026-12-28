@@ -137,10 +137,8 @@ pub fn open_file(
       (warp || calibrated) &&
       meta.camera_preview(data) is Some(index) {
       state.reference = reduced_reference(meta, data, index)
-      if warp {
-        let (width, height) = header.scene_size()
-        camera_step = @output.camera_step(width, height)
-      }
+      let (width, height) = header.scene_size()
+      camera_step = @output.camera_step(width, height)
     }
     // With one or two hands, decode a single Bayer plane from the bytes
     // already here. Splitting it would reread the blocks and, with two
