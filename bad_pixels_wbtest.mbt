@@ -270,3 +270,62 @@ test "a monochrome marker is a 16-bit code and an optional repair can be disable
     container_error(linear_fixture(extra={ 51008: (7, op) })) is Unsupported(_),
   )
 }
+
+///|
+test "monochrome list points use gradients or the first available ring" {
+  let op = bad_list([0, 1, 0, 2, 2], optional=true)
+  let single = mono_defects(51008, op)
+  single.samples[14] = 0
+  assert_eq(mono_codes(single, Sensor, lens=false)[14], 0)
+  assert_eq(mono_codes(single, Sensor)[14], 201)
+  assert_true(
+    container_error(linear_fixture(extra={ 51008: (7, op) })) is Unsupported(_),
+  )
+  for tag in [51008, 51009, 51022] {
+    for phase in 0..<4 {
+      let raw = mono_defects(
+        tag,
+        bad_list([phase, 4, 0, 0, 0, 1, 1, 2, 2, 4, 5]),
+      )
+      let points = [0, 7, 14, 29]
+      for i in points {
+        raw.samples[i] = 0
+      }
+      assert_eq(raw.meta.bad_point_count, 4)
+      let codes = mono_codes(raw, Demosaic, lens=false)
+      let expected = if phase == 0 || phase == 3 {
+        [75, 75, 295, 510]
+      } else {
+        [75, 222, 271, 485]
+      }
+      assert_eq(points.map(i => codes[i]), expected)
+    }
+  }
+}
+
+///|
+test "monochrome list rectangles use repaired points and write only the specified sites" {
+  // SDK 1.7.1. For the row, transpose the image and the column result:
+  // the SDK's direct row path writes four rows up and four columns right.
+  for
+    (list, indices, values) in [
+      (
+        [0, 1, 1, 2, 2, 1, 3, 4, 5],
+        [9, 10, 14, 15, 16, 21, 22],
+        [76, 65, 206, 300, 326, 556, 401],
+      ),
+      ([0, 0, 1, 0, 2, 5, 3], [2, 8, 14, 20, 26], [9, 69, 201, 405, 623]),
+      (
+        [0, 0, 1, 2, 0, 3, 6],
+        [12, 13, 14, 15, 16, 17],
+        [311, 347, 343, 354, 341, 399],
+      ),
+    ] {
+    let raw = mono_defects(51008, bad_list(list))
+    let expected = Array::makei(30, i => i * i + 1)
+    for k, i in indices {
+      expected[i] = values[k]
+    }
+    assert_eq(mono_codes(raw, Sensor), expected)
+  }
+}

@@ -99,7 +99,7 @@ fn Tiff::opcode(
     3 => Radial(self.vignette(pos, n, frame))
     4 if bayer || mono =>
       Repair(self.bad_pixels_constant(pos, n, required, mono~), frame)
-    5 if bayer =>
+    5 if bayer || mono =>
       Repair(
         self.bad_pixels_list(
           pos,
@@ -108,6 +108,7 @@ fn Tiff::opcode(
           frame.height,
           required,
           site_budget,
+          mono~,
         ),
         frame,
       )
@@ -242,7 +243,7 @@ fn Ifd::lens(
         let op = if version <= 0x01070100U {
           // For LinearRaw the SDK checks the actual stage buffer, even for
           // an optional repair. An 8-bit input becomes 16-bit at list 2.
-          if kind == 4 &&
+          if kind is (4 | 5) &&
             bayer == NoCFA &&
             (channels != 1 || !linear_u16 || (list == 0 && bits <= 8)) {
             raise Unsupported(
