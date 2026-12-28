@@ -49,6 +49,10 @@ and regenerate the internal package interfaces with `moon info`.
   its actual samples across the entire filter footprint.
 - For XYB with an embedded ICC profile, use the default linear sRGB or gray
   output used by libjxl and Adobe DNG SDK stage 1.
+- Specialize the fused 8×8 inverse DCT without changing the rounding of
+  the recursive butterflies. Expose the linear part of the inverse XYB
+  transform so the DNG reader can fuse sRGB transfer and integer packing.
+  Grey output evaluates just the first matrix row.
 - For XYB with PQ, DCI or explicit gamma, and for integer 16-bit XYB
   with sRGB or HLG, align the VarDCT quantization
   weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2

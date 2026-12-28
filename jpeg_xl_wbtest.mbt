@@ -799,3 +799,53 @@ test "JPEG XL integer rounding on both sides of half codes" {
     }
   }
 }
+
+///|
+test "JPEG XL sRGB integer output matches transfer then round at every 16-bit boundary" {
+  let table = jxl_srgb_table()
+  fn check(v : Float, scale : Double) -> Unit raise {
+    let x = v.to_double()
+    let reference = if x <= 0.0031308 {
+      12.92 * x
+    } else {
+      1.055 * @math.pow(x, 1.0 / 2.4) - 0.055
+    }
+    assert_eq(
+      jxl_srgb_code(v, scale, table),
+      jxl_code(Float::from_double(reference), scale),
+    )
+  }
+  for bits in [0x7f800000U, 0xff800000U, 0x7fc12345U, 0xffc12345U] {
+    assert_eq(
+      jxl_srgb_code(Float::reinterpret_from_uint(bits), 65535.0, table),
+      -1,
+    )
+  }
+  for v in [-2.0F, -0.0F, 0.0F, 0.0031308F, 0.5F, 1.0F, 1.5F] {
+    check(v, 65535.0)
+  }
+  for i in 0..<(table.length() - 1) {
+    for offset in [0, 4096, 8191] {
+      check(
+        Float::reinterpret_from_int(0x3b000000 + (i << 13) + offset),
+        65535.0,
+      )
+    }
+  }
+  for depth in [8, 12, 16] {
+    let n = (1 << depth) - 1
+    let scale = n.to_double()
+    for i in 0..<n {
+      let x = (i.to_double() + 0.5) / scale
+      let linear = if x <= 0.04045 {
+        x / 12.92
+      } else {
+        @math.pow((x + 0.055) / 1.055, 2.4)
+      }
+      let bits = Float::from_double(linear).reinterpret_as_int()
+      for k in -1..<=1 {
+        check(Float::reinterpret_from_int(bits + k), scale)
+      }
+    }
+  }
+}
