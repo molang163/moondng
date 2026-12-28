@@ -9,6 +9,8 @@ import {
 // Values
 pub const NOISE_TILE : Int32 = 128
 
+pub fn jpeg_gray(Int32, Int32, BytesView, quality? : Int32, rgb? : Bool) -> Bytes
+
 pub fn natural(FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
 
 // Errors
@@ -190,6 +192,7 @@ pub struct Raster {
   // private fields
 }
 pub fn Raster::bytes(Self, bits? : Int32) -> Bytes
+pub fn Raster::from_rgb8(Int32, Int32, BytesView) -> Self
 pub fn Raster::histogram(Self) -> FixedArray[Int32]
 pub fn Raster::rgba(Self, (Int32, Int32) -> Unit) -> Unit
 pub fn Raster::show_clipping(Self) -> Unit
@@ -205,6 +208,7 @@ pub struct Renderer {
 pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
 pub fn Renderer::render(Self, Edits) -> Raster
 pub fn Renderer::render_once(Self, Edits) -> Raster
+pub fn Renderer::render_with_luma(Self, Edits, linear? : (Photo, Scene)) -> (Raster, FixedArray[Float])
 pub fn Renderer::show_mask(Self, Edits, Int32) -> Unit
 pub fn Renderer::suggest(Self, Edits) -> Edits
 pub fn Renderer::update(Self, Photo, Analysis) -> Unit

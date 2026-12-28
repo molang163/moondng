@@ -50,15 +50,12 @@ async fn read_for_develop(
     }
   }
   let raw = if image is Some(i) {
-    guard read_layer(path, Some(i)).camera_image is Some(raw) else {
-      raise Usage("--image requires a reduced RAW or enhanced image")
-    }
-    raw
+    @develop.camera_image(read_layer(path, Some(i)))
   } else {
     read_photo(path)
   }
   if selected is Some(name) {
-    select_profile(raw, name)
+    @develop.select_profile(raw, name)
   } else {
     raw
   }

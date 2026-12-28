@@ -2,6 +2,8 @@
 
 **This product includes DNG technology under license by Adobe.**
 
+**This product includes Gain Map technology under license by Adobe.**
+
 moondng source is licensed under [Apache-2.0](../LICENSE). See [NOTICE](../NOTICE).
 The DNG decoder, writer and image processing code were implemented in MoonBit from the
 public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer.
@@ -75,6 +77,30 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for independent sample checks. Neither helper is part of the MoonBit packages,
   CLI or offline editor. No SDK or LibRaw source is included.
 
+## Ultra HDR JPEG
+
+- The [Ultra HDR Image Format](https://developer.android.com/media/platform/hdr-image-format)
+  defines the linear luminance ratio, log coding, GContainer directory and
+  XMP fields. See the [Adobe Gain Map specification and patent license](https://helpx.adobe.com/camera-raw/desktop/hdr-and-advanced-output/gain-map.html).
+- [CIPA DC-007](https://www.cipa.jp/std/documents/e/DC-X007_E.pdf) defines
+  the MP Index and offsets in a multi-picture JPEG. The primary image carries
+  a generated sRGB ICC profile from the existing MoonBit JPEG XL color package.
+- For [ISO 21496-1](https://www.iso.org/standard/86775.html) we used the public
+  [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso-21496-1-compatibility)
+  and checked the binary field layout against [Skia's reader](https://skia.googlesource.com/skia/+/refs/heads/main/src/codec/SkGainmapInfo.cpp).
+  See also [Apple's HDR image overview](https://developer.apple.com/videos/play/wwdc2024/10177/).
+- The [Android decoder check](../tools/CheckUltraHdr.java) follows Android's
+  [Ultra HDR display guide](https://developer.android.com/media/grow/ultra-hdr/display)
+  and reads the public [Gainmap](https://developer.android.com/reference/android/graphics/Gainmap)
+  fields. It runs separately from the MoonBit encoder. See Android's
+  [R_8 buffer format](https://developer.android.com/reference/android/hardware/HardwareBuffer#R_8)
+  and [ImageDecoder hardware allocation](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/libs/hwui/jni/ImageDecoder.cpp#437)
+  for the distinction between decoding the JPEG and retaining the gain map
+  in a hardware bitmap.
+- DNG 1.7.1.0 pp. 86–88 and 94–96 describe the spatial profile table,
+  dynamic range and matching profile groups. See [the export notes](ultra-hdr.md)
+  for the choices specific to this renderer and for reproducible comparisons.
+
 ## JPEG XL
 
 - The [lossless encoder](../internal/jxl_encode) writes a single Modular group per DNG tile. Its bitstream layout, predictor edge rules and hybrid integers were checked against the [MoonBit decoder](../internal/jxl) and the ISO/IEC 18181-1 fields it parses. The forward YCoCg-R lifting steps for integer RGB invert [Modular RCT 6](../internal/jxl/modular/rct.mbt). The input is unscaled sensor data. Adobe DNG SDK 1.7.1 (`dng_jxl.cpp`) and libjxl's `djxl` were used to check the integer output type and code alignment. The encoder does not link either library.
@@ -144,6 +170,7 @@ part of the MoonBit decoder or browser runtime.
 
 | Tool | Use and upstream license |
 | --- | --- |
+| [Google libultrahdr 2.0.2](https://github.com/google/libultrahdr/blob/v2.0.2/LICENSE-APACHE) | External test decoder for JPEG_R, Apache-2.0. Only the optional [comparison tool](../tools/uhdr_ref.cpp) links it. |
 | [LibRaw](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT) | RAW unpack reference and optional `dcraw_emu` comparison, LGPL 2.1 or CDDL 1.0 |
 | [NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) | Independent numerical computation, BSD-3-Clause with bundled notices |
 | [tifffile](https://github.com/cgohlke/tifffile/blob/master/LICENSE) | Independent TIFF tag and strip reading, BSD-3-Clause |
