@@ -2,25 +2,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// The studio samples flat regions only when an edit needs noise reduction.
-fn measure_noise(
-  raw : @dng.RawImage,
-  overview : @edit.Scene,
-) -> @edit.NoiseSample? raise @dng.DngError {
-  let (width, height) = raw.scene_size()
-  let parts = overview.flat_parts(width, height)
-  let side = @edit.NOISE_TILE
-  let length = side * side * 3
-  let samples = FixedArray::make(length * parts.length(), 0.0F)
-  for i, point in parts {
-    let (x, y) = point
-    let part = raw.scene(x~, y~, width=side, height=side)
-    part.data.blit_to(samples, dst_offset=i * length, len=length)
-  }
-  @edit.NoiseSample::new(samples)
-}
-
-///|
 /// Render one photograph at a time. The output file receives the same
 /// header and ordered strips as the studio download, without a full raster.
 async fn apply_recipe(
@@ -32,28 +13,7 @@ async fn apply_recipe(
     raise FileError("output already exists: '\{target}'")
   }
   let raw = read_photo(source)
-  let (width, height) = raw.scene_size()
-  guard width > 0 && height > 0 else { raise FileError("invalid picture size") }
-  guard settings.plan((width, height), planes=raw.meta.color_planes)
-    is Some(plan) else {
-    raise FileError("JPEG is limited to 65535 pixels per side")
-  }
-  let edits = plan.edits
-  let step = settings.sampling.step(width, height)
-  let tile = raw.scene(step~)
-  let overview = @edit.Scene::new(
-    tile.width,
-    tile.height,
-    tile.data,
-    step=step.to_double(),
-  )
-  let noise = if edits.noise > 0.0 || edits.color_noise > 0.0 {
-    measure_noise(raw, overview)
-  } else {
-    None
-  }
-  let photo = @output.photo(raw, edits, noise?)
-  let analysis = @edit.Analysis::new(overview, photo)
+  let (plan, render) = @output.prepare(raw, settings)
   let (writer, header) = @output.Writer::new(
     raw.meta,
     settings.format,
@@ -65,21 +25,8 @@ async fn apply_recipe(
   )
   save_with(target, file => {
     file.write(header)
-    let mut scratch : FixedArray[Float] = []
     for index in 0..<plan.count {
-      let (y, rows, bounds) = plan.part(index)
-      let (scene, next) = @output.detail(raw, bounds, plan.step, scratch)
-      scratch = next
-      let renderer = @edit.Renderer::new(
-        photo,
-        analysis,
-        scene,
-        plan.width,
-        rows,
-        y~,
-        scale=plan.scale,
-      )
-      file.write(writer.push(renderer.render_once(edits), index))
+      file.write(writer.push(render(index), index))
     }
   })
 }
@@ -122,7 +69,7 @@ async fn batch(source : String, output : String, recipe : String) -> Unit {
     apply_recipe(settings, path, target) catch {
       err => {
         let reason = match err {
-          FileError(message) | Usage(message) => message
+          FileError(message) | Usage(message) | Failure(message) => message
           other => "\{other}"
         }
         @stdio.stderr.text.write("moondng: \{name}: \{reason}\n")

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>moondng · 离线看图</title>
+<style>body{margin:4vh auto;padding:0 5vw;min-height:92vh;max-width:72rem;color:#eee;background:#191a1c;font:1rem/1.6 system-ui}button{font:inherit;padding:.4em 1em;cursor:pointer}output{display:block;margin:1rem 0;overflow-wrap:anywhere}canvas{max-width:100%;max-height:68vh}</style>
+<body ondragover="event.preventDefault()" ondrop="event.preventDefault();show(event.dataTransfer.files[0])">
+<h1>拖入 DNG 看照片</h1><button onclick="this.nextElementSibling.click()">选择文件</button><input hidden type="file" accept=".dng" onchange="show(this.files[0]);this.value=''"><output>照片只在本机处理。</output><canvas hidden></canvas>
+<script id="worker" type="text/plain">
+// Inline moondng here.
+self.onmessage = async ({ data }) => { try {
+    const image = open(await data.arrayBuffer()).develop(), pixels = image.rgba();
+    self.postMessage({ pixels, width: image.width }, [pixels.buffer]);
+  } catch (e) { self.postMessage({ error: e.message }); } };
+</script><script>
+const url = URL.createObjectURL(new Blob([document.querySelector("#worker").textContent], { type: "text/javascript" }));
+const canvas = document.querySelector("canvas"), status = document.querySelector("output");
+function show(file) {
+  if (!file) return;
+  show.worker?.terminate(); canvas.hidden = true; status.textContent = "正在显影…";
+  const worker = show.worker = new Worker(url);
+  worker.onerror = () => { status.textContent = "无法启动显影线程"; };
+  worker.onmessage = ({ data }) => {
+    worker.terminate();
+    if (data.error) { status.textContent = data.error; return; }
+    const image = new ImageData(data.pixels, data.width);
+    canvas.width = image.width; canvas.height = image.height;
+    canvas.getContext("2d").putImageData(image, 0, 0);
+    canvas.hidden = false; status.textContent = file.name + " · " + image.width + " × " + image.height;
+  };
+  worker.postMessage(file);
+}
+</script>

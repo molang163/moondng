@@ -142,13 +142,13 @@ fn DngFile::camera_layer(
 }
 
 ///|
-fn Ifd::plain_layer(
+fn Ifd::plain_header(
   dir : Ifd,
   main : Parsed,
   info : AuxiliaryInfo,
   reserved : Array[(Int32, Int32)],
   source_offsets : Array[UInt64],
-) -> (SampleData, Storage) raise DngError {
+) -> Parsed raise DngError {
   let w = info.width
   let h = info.height
   let bits = info.bits
@@ -273,18 +273,7 @@ fn Ifd::plain_layer(
     sub_tile_rows: 1,
     sub_tile_cols: 1,
   }
-  let data = { ..main, meta, layout, }.unpack(dir.file.data)
-  if baseline_preview && chroma is Some(k) && data is U16(samples) {
-    k.convert8(samples)
-  }
-  if alpha && data is F32(a) {
-    for v in a {
-      guard v >= 0.0 && v <= 1.0 else {
-        raise Invalid("transparency sample outside [0, 1]")
-      }
-    }
-  }
-  (data, layout)
+  { ..main, meta, layout, }
 }
 
 ///|
@@ -324,12 +313,21 @@ fn DngFile::decode_layer(
     ).data
   } else {
     ignore(self.root.version(1, 1, false, info.compression, info.sample_format))
-    let (data, layout) = dir.plain_layer(
-      self.main,
-      info,
-      self.reserved,
-      source_offsets,
-    )
+    let layer = dir.plain_header(self.main, info, self.reserved, source_offsets)
+    let layout = layer.layout
+    let data = layer.unpack(dir.file.data)
+    if layout.baseline_preview &&
+      layout.chroma is Some(k) &&
+      data is U16(samples) {
+      k.convert8(samples)
+    }
+    if info.role is (Transparency | ReducedTransparency) && data is F32(a) {
+      for v in a {
+        guard v >= 0.0 && v <= 1.0 else {
+          raise Invalid("transparency sample outside [0, 1]")
+        }
+      }
+    }
     if info.preview is Some(_) {
       // A raw-code export is still useful if the embedded profile is unsupported.
       let chroma = if layout.baseline_preview { None } else { layout.chroma }
