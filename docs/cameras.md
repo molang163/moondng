@@ -108,11 +108,11 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 335 份，dnglab 生成 306 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 338 份，dnglab 生成 309 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、275 款机型、294 份 DNG**。三方读取的 **4,238,776,450 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，197 份逐值相同，84 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、278 款机型、297 份 DNG**。三方读取的 **4,548,878,146 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，200 份逐值相同，84 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 176 份、BGGR 37 份、GBRG 25 份、GRBG 23 份、RGB 19 份、X-Trans 10 份、CYGM 2 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 179 份、BGGR 37 份、GBRG 25 份、GRBG 23 份、RGB 19 份、X-Trans 10 份、CYGM 2 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -188,6 +188,9 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
 | Fujifilm | `FinePix S6000fd`<br>`FinePix S6500fd` | #5549 RAF<br>#3122 RAF | 2 | RGB 16b<br>RGB 16b | 0 / 37,945,344<br>0 / 37,945,344 | 通道不同<br>通道不同 | 0.0029 / 0.0152<br>0.0024 / 0.0039 |
 | Fujifilm | `FinePix S7000` | #3495 RAF | 1 | RGB 16b | 0 / 37,847,040 | 通道不同 | 0.0038 / 0.0060 |
+| Fujifilm | `GFX 100 II` | #7176 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0033 / 0.0189 |
+| Fujifilm | `GFX 100RF` | #8094 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0038 / 0.0180 |
+| Fujifilm | `GFX 100S II` | #7777 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0042 / 0.0291 |
 | Fujifilm | `X-E5` | #8509 RAF 14b | 1 | X-Trans 16b | 0 / 40,902,912 | 相同 | 0.7740 / 1.2040 |
 | Fujifilm | `X-H2` | #6001 RAF 14b | 1 | X-Trans 16b | 0 / 40,902,912 | 相同 | 0.7622 / 1.6593 |
 | Fujifilm | `X-H2S` | #6009 RAF 14b | 1 | X-Trans 16b | 0 / 26,535,168 | 相同 | 0.7854 / 1.3798 |
