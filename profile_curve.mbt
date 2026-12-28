@@ -23,18 +23,16 @@ fn Ifd::profile_curve(
   fn report(message : String) -> Unit {
     issues.push({ field: profile_field(profile, "ProfileToneCurve"), message, })
   }
-  // Validate the span even if the optional curve cannot be used.
   let kind = self.file.short(at + 2)
-  guard self.payload(at, kind) is Some((count, pos, _)) else {
-    raise Invalid("tag 50940 outside file or invalid type")
-  }
   guard kind == 11 else {
     report("expected FLOAT, got TIFF type \{kind}, ignored curve")
     return None
   }
+  let (_, count, pos) = self.field(50940, [11])
   let n = count / 2
   guard n <= 65536 else {
-    raise Unsupported("ProfileToneCurve exceeds 65536 knots")
+    report("more than 65536 knots, ignored curve")
+    return None
   }
   guard count % 2 == 0 else {
     report("point \{n + 1} is missing y, ignored curve")

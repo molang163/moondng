@@ -9,7 +9,7 @@ fn rgb_tables_fixture(
 ) -> RgbTables raise DngError {
   let data = container_fixture(be~, root_extra={ 52543: (kind, bytes) })
   let (file, big) = tiff_header(data)
-  file.directory(8, big).rgb_tables().unwrap()
+  file.directory(8, big).rgb_tables(_ => ())
 }
 
 ///|
@@ -151,7 +151,7 @@ test "RGBTables rejects invalid headers, names, flags, lengths and FLOAT samples
   for n in [1, 7, 8, 13, 15, field.length() - 1] {
     invalid(field[:n].to_owned())
   }
-  invalid(field + [0])
+  assert_eq(rgb_tables_fixture(field + [0]).tables.length(), 1)
   invalid([2, 0, 0, 0, 0, 0, 0, 0] + table + table)
   for name in [0, 128] {
     invalid(header + [1, 0, name] + table[2:].to_owned())

@@ -225,6 +225,18 @@ async test "BigTIFF validates profile and mask ranges before copying blocks" {
     store_tiff_uint(data, at, value, 4, at == 644)
     assert_true(reject(data, 1073741824L) is Unsupported(_))
   }
+  // IFD 0 has already spent part of the budget on ICC profiles. A 128 MiB
+  // v1 gain map in the raw SubIFD must fail before reading its first byte.
+  let data = original.to_array()
+  store_tiff_uint(data, 176, 10, 8, true)
+  store_tiff_uint(data, 364, 52525, 2, true)
+  store_tiff_uint(data, 366, 7, 2, true)
+  store_tiff_uint(data, 368, 134217728, 8, true)
+  store_tiff_uint(data, 376, 8192, 8, true)
+  assert_true(
+    reject(data, 1073741824L)
+    is Unsupported("camera profile tables exceed 128 MiB"),
+  )
 }
 
 ///|
@@ -245,7 +257,7 @@ async test "a damaged extra profile does not hide the main image" {
   let original = big_profile_fixture()
   let sensor = decode(original).to_le_bytes()
   // Truncated CR header, IFD and field, pointers into the header, chained
-  // IFD, out-of-range LONG8 offset and bad RGB table inside a valid IFD.
+  // IFD and out-of-range LONG8 offset.
   for
     (at, value) in [
       (652, 8188),
@@ -255,7 +267,6 @@ async test "a damaged extra profile does not hide the main image" {
       (1066, 4),
       (1082, 32),
       (656, 1),
-      (1184, 0),
     ] {
     let data = original.to_array()
     store_tiff_uint(data, at, value, 4, at == 652 || at == 656)
@@ -267,6 +278,27 @@ async test "a damaged extra profile does not hide the main image" {
     assert_true(
       image.meta.compatibility.issues.any(i => i.field == "ExtraCameraProfiles"),
     )
+  }
+}
+
+///|
+async test "a broken RGB table leaves the named extra profile selectable in both readers" {
+  for be in [false, true] {
+    let original = big_profile_fixture(be~)
+    let data = original.to_array()
+    store_tiff_uint(data, 1184, 0, 4, be)
+    let image = check_profiles_at(data)
+    assert_eq(image.to_le_bytes(), decode(original).to_le_bytes())
+    assert_eq(image.meta.camera_profiles.map(p => p.name), ["Base", "Extra"])
+    assert_eq(image.meta.selected_profile, 1)
+    assert_true(image.chosen().rgb is None)
+    assert_eq(
+      image.meta.compatibility.issues
+      .filter(i => i.field == "profile-1.RGBTables")
+      .length(),
+      1,
+    )
+    assert_true(image.masks.is_empty())
   }
 }
 
@@ -283,7 +315,8 @@ async test "keep later profiles and their masks after skipping invalid entries" 
     for i in 0..<220 {
       data[2650 + i] = data[1024 + i]
     }
-    store_tiff_uint(data, 2650 + 160, 0, 4, be)
+    // Corrupt the CR header itself. A bad RGB table no longer discards the profile.
+    store_tiff_uint(data, 2650 + 2, 0, 2, be)
     let image = check_profiles_at(data)
     assert_eq(image.meta.camera_profiles.map(p => p.name), ["Base", "Extra"])
     assert_eq(image.meta.selected_profile, 1)
@@ -334,4 +367,22 @@ async test "profile I/O failures propagate even for an optional directory" {
       msg == (if short { "short BigTIFF read" } else { "source failed" }),
     )
   }
+}
+
+///|
+test "the profile table budget counts a raw SubIFD gain map exactly once" {
+  let gain = (7, Array::make(96, 0))
+  let (file, big) = tiff_header(
+    container_fixture(root_extra={ 52525: gain }, extra={ 52525: gain }),
+  )
+  let root = file.directory(8, big)
+  let raw = file.directory(192, big)
+  root.check_profile_budget(root, [], 96)
+  root.check_profile_budget(raw, [], 192)
+  // A compact BigTIFF copy can give both directories the same local offset.
+  let compact = { ..raw, offset: root.offset, }
+  let result = Ok(root.check_profile_budget(compact, [], 191)) catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(Unsupported(_)))
 }

@@ -262,8 +262,9 @@ fn Ifd::report_entries(
 fn VersionCheck::profiles(
   self : VersionCheck,
   dirs : Array[Ifd],
+  profiles : Array[CameraProfile],
   planes : Int32,
-) -> Unit raise DngError {
+) -> Unit {
   for i, dir in dirs {
     // IFD0 is already checked with the image directories.
     if i > 0 {
@@ -276,8 +277,8 @@ fn VersionCheck::profiles(
       })
     }
     // A third illuminant can be custom without affecting old readers.
-    for j, tag in [50778, 50779] {
-      if dir.entries.contains(tag) && dir.scalar(tag) == 255 {
+    for j in 0..<2 {
+      if profiles[i].info.illuminants.get(j) == Some(255) {
         self.uses("CalibrationIlluminant\{j + 1} (profile \{i})", 0x01060000U)
       }
     }

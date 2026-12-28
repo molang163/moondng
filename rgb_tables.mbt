@@ -40,10 +40,10 @@ fn rgb_table_to_srgb(primaries : Int32) -> Array[Double] raise DngError {
 }
 
 ///|
-fn Ifd::rgb_tables(self : Ifd) -> RgbTables? raise DngError {
-  if !self.entries.contains(52543) {
-    return None
-  }
+fn Ifd::rgb_tables(
+  self : Ifd,
+  report : (String) -> Unit,
+) -> RgbTables raise DngError {
   let (_, length, start) = self.field(52543, [7])
   guard length >= 8 else { raise Invalid("truncated RGBTables header") }
   let f = self.file
@@ -126,8 +126,10 @@ fn Ifd::rgb_tables(self : Ifd) -> RgbTables? raise DngError {
       data,
     })
   }
-  guard pos == end else { raise Invalid("unexpected trailing RGBTables data") }
-  Some({ names, sequential: composite == 1, background, tables, })
+  if pos < end {
+    report("ignored \{end - pos} trailing bytes after the RGB tables")
+  }
+  { names, sequential: composite == 1, background, tables, }
 }
 
 ///|

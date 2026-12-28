@@ -3,7 +3,8 @@
 
 ///|
 /// One auxiliary image decoded independently of the main sensor. `data`
-/// contains unrotated, unscaled samples (grayscale or RGB for DCT JPEG).
+/// contains unrotated, unscaled samples (grayscale or RGB for DCT JPEG,
+/// RGB for NV21 previews).
 /// For reduced RAW and enhanced layers, `camera_image` shares these samples
 /// and supports the usual RAW development controls.
 ///
@@ -186,7 +187,7 @@ fn Ifd::plain_layer(
       ((photo is (0 | 1) && n == 1) || (photo is (2 | 6) && n == 3)) else {
       raise Invalid("invalid preview photometric interpretation or plane count")
     }
-    guard photo != 6 || compression == 7 else {
+    guard photo != 6 || compression == 7 || dir.nv21_bytes > 0 else {
       raise Invalid("YCbCr requires JPEG")
     }
     guard photo != 0 || compression == 52546 else {
@@ -197,7 +198,7 @@ fn Ifd::plain_layer(
   guard planar is (1 | 2) && dir.scalar(266, default=1) == 1 else {
     raise Unsupported("invalid auxiliary layout or FillOrder")
   }
-  let depths = dir.ints(258, n)
+  let depths = if dir.nv21_bytes > 0 { [8, 8, 8] } else { dir.ints(258, n) }
   // A nonconforming 8/0/8 tag occurs on otherwise complete RGB thumbnails.
   // Accept it only when the contiguous uncompressed byte count proves RGB8.
   if !depths.all(x => x == bits) {
@@ -273,8 +274,14 @@ fn Ifd::plain_layer(
     sub_tile_rows: 1,
     sub_tile_cols: 1,
   }
-  let data = { ..main, meta, layout, }.unpack(dir.file.data)
-  if baseline_preview && chroma is Some(k) && data is U16(samples) {
+  let data = if dir.nv21_bytes > 0 {
+    let start = layout.offsets[0]
+    U16(unpack_nv21(dir.file.data[start:start + dir.nv21_bytes], w, h))
+  } else {
+    { ..main, meta, layout, }.unpack(dir.file.data)
+  }
+  let rgb8 = baseline_preview || dir.nv21_bytes > 0
+  if rgb8 && chroma is Some(k) && data is U16(samples) {
     k.convert8(samples)
   }
   if alpha && data is F32(a) {
@@ -332,7 +339,11 @@ fn DngFile::decode_layer(
     )
     if info.preview is Some(_) {
       // A raw-code export is still useful if the embedded profile is unsupported.
-      let chroma = if layout.baseline_preview { None } else { layout.chroma }
+      let chroma = if layout.baseline_preview || dir.nv21_bytes > 0 {
+        None
+      } else {
+        layout.chroma
+      }
       color = Some(
         Ok((dir.preview_color(layout, info), chroma)) catch {
           e => Err(e)

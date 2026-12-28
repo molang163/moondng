@@ -142,6 +142,13 @@ def check(cli, src, case, bits, big, sparse, dest):
     samples, rgb = fixture(src, case, bits, big)
     if big and sparse:
         relocate_big_blocks(src)
+    if case == "phone":
+        # One complete JPEG, including when its offset is above 4 GiB.
+        with tifffile.TiffFile(src, mode="r+") as tif:
+            tags = tif.pages[0].tags
+            tags[278].overwrite(1)
+            tags[277].overwrite(1)
+            tags[532].overwrite(1, dtype=4)
     width = 8 if bits == 8 else 16
     actual = output(cli, src, "extract", "preview", "--bits", width)
     if actual.shape != rgb.shape or np.abs(actual-rgb*((1 << width)-1)).max() > .501:
@@ -164,7 +171,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         src = Path(folder)/"color.dng"
         for big in (False, True):
-            for case, bits in (("limited", 8), ("app14", 8), ("coeff", 8), ("gray", 12),
+            for case, bits in (("limited", 8), ("app14", 8), ("phone", 8), ("coeff", 8), ("gray", 12),
                                ("gray", 16), ("coeff", 16), ("separate", 8), ("separate", 12),
                                ("422", 16), ("420", 16)):
                 check(args.cli, src, case, bits, big, args.sparse, args.output)

@@ -232,7 +232,8 @@ async fn BigSource::directory(
         !metadata &&
         big_field_needed(tag, !big || root || area > best, root, auxiliary)
       ) {
-      if (root || !big) && profile_table_tags.contains(tag) {
+      if ((root || !big) && profile_table_tags.contains(tag)) ||
+        (tag == 52525 && area > best) {
         guard length <= self.profile_budget else {
           raise Unsupported("camera profile tables exceed 128 MiB")
         }
@@ -290,6 +291,9 @@ fn BigSource::blocks(
   let counts = dir.addresses(b, limit)
   guard counts.length() == offsets.length() else {
     raise Invalid("mismatched BigTIFF offsets and counts")
+  }
+  if a == 273 && dir.nv21_bytes > 0 {
+    counts[0] = dir.nv21_bytes.to_uint64()
   }
   for i, pos in offsets {
     guard pos >= 16 && pos <= self.size && counts[i] <= self.size - pos else {

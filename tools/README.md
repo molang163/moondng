@@ -61,20 +61,22 @@ py=~/.cache/moondng-env/bin/python
 "$py" tools/regress.py 全量
 ```
 
-- **快速** checks 11 files. Nine must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM, with one required change to `info`
-  for #3229 (also #2061 and #2599 in the full run). These three files
-  use Tq = 1 in lossless JPEG frames. The script inserts the new SOF3
-  warning in the baseline before comparing bytes. It compares stored values
+- **快速** checks 11 files. It compares `info`, `raw` and default RGB8 PPM
+  byte for byte on all photos the baseline reads (nine with 0.4.0, ten
+  with 0.5.1). File #3229 and two more in the full run (#2061 and #2599)
+  use Tq = 1 in lossless JPEG frames. The script adds the required SOF3
+  warning to older `info` output before comparison. It compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
-  #2649, #7280, the newly supported #7317 and the invalid file #3839.
+  #2649, #7280, #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
   [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
   the script repeats the baseline and raw comparisons above. It also
-  requires an `image 0` warning in `info` for six broken previews.
-  The first strip has zero length in #3024, #3025 and #4709. Its declared
-  size extends past EOF in #2738, #3552 and #3563. No other changes
+  requires an `image 0` warning in `info` for six previews.
+  The first strip has zero length in #3024, #3025 and #4709. The Samsung
+  previews in #2738, #3552 and #3563 declare twice the available bytes.
+  The script expects 8 bits instead of 4, 12 and 12 respectively and the
+  warning about reading 285,768 bytes as NV21. No other changes
   to `info` are allowed. The script checks RAW and RGB8 on four targets,
   then compares with the [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
@@ -82,10 +84,12 @@ py=~/.cache/moondng-env/bin/python
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  Blackmagic #4439, #4440 and #7317 must fail on 0.4.0 and decode on
-  all four current targets. The JPEG12 and linearization checks below
-  cover their raw codes. The Adobe SDK rejects these files, so there is
-  no Adobe render for them. Both versions must reject #3839 and #3978.
+  Blackmagic #4439, #4440 and #7317 must decode on all four current targets.
+  With 0.4.0 the script checks that all three commands reject them with an
+  SOF3 error. With 0.5.0 and later it compares all three outputs byte for
+  byte. The JPEG12 and linearization checks below run in both cases.
+  The Adobe SDK rejects these files, so there is no Adobe render for them.
+  Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
   each of 200 deterministic mutations (seed 42).
@@ -259,6 +263,7 @@ Use the same Python environment, the system Little CMS 2 shared library (`liblcm
 fixtures=$(mktemp -d)
 "$py" tools/verify_icc.py --cli "$cli" --output "$fixtures"
 "$py" tools/verify_profile_math.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_optional_tables.py --cli "$cli"
 "$py" tools/verify_rgb_tables.py --cli "$cli" --cache "$cache" --output "$fixtures"
 node tools/verify_backends.mjs --profiles "$fixtures"/*.dng
 "$py" -u tools/verify_profiles.py --cache "$cache" --cli "$cli"
@@ -266,6 +271,8 @@ for id in 7280 1031 2916 7751; do
   node --max-old-space-size=6144 tools/verify_backends.mjs --profiles "$cache/$id.dng"
 done
 ```
+
+`verify_optional_tables.py` creates 81 table cases, six encoding controls, an oversized curve and paired embedded profiles. It compares diagnostics, raw samples and RGB16 output against valid or omitted tables. Another 123 main and embedded profile cases exercise profile selection, shared white balance, incomplete three-light calibrations and hue maps. A truncated embedded profile must leave the main image usable. Six out-of-file tag offsets in the main profile must fail without writing a file.
 
 `verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. For an independent measurement of the negative baseline exposure response, add `--dng-validate /path/to/dng_validate` to the math test. This optional step uses the Adobe DNG SDK tool on generated ramps. See the [measurement method and limits](../docs/verification.md#显影白点与基准曝光). The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
 

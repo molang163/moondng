@@ -5,6 +5,7 @@ Run: python3 tools/verify_multicolor.py --cli ./moondng
 Uses the verify_render.py environment. No downloads or camera files needed.
 """
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -198,11 +199,23 @@ def main():
             path = Path(folder) / f"sensor-{name}.dng"
             check(cli, path, *case, planar)
             keep.append(path)
+            return path
 
         for layout in range(1, 10):
             run(f"layout-{layout}", bayer(layout, [0, 1, 2]))
         run("planes-GBR", bayer(1, [1, 2, 0]))
-        run("CYGM", four_plane(cfa=True))
+        samples, tags, expected = four_plane(cfa=True)
+        cygm = run("CYGM", (samples, tags, expected))
+        # A 3x3 matrix cannot describe four planes. Ignore just the optional tag.
+        for field, tag, matrix in [("ReductionMatrix1", 50725, RM), ("ForwardMatrix1", 50964, FM)]:
+            short = tags | {tag: ("2i", matrix[:, :3])}
+            path = run(f"short-{field}", (samples, short, expected))
+            report = subprocess.run([cli, "check", path], capture_output=True)
+            issues = json.loads(report.stdout)["issues"]
+            if report.returncode != 1 or [i["field"] for i in issues] != [field]:
+                raise ValueError(f"{path.name}: expected one {field} warning, got {issues}")
+            if path.with_suffix(".ppm").read_bytes() != cygm.with_suffix(".ppm").read_bytes():
+                raise ValueError(f"{path.name}: ignoring {field} changed RGB16")
         run("linear-pinv", four_plane())
         run("linear-wb", four_plane(custom=True))
         run("linear-forward-wb", four_plane(forward=True, custom=True))
@@ -219,14 +232,11 @@ def main():
             if result.returncode != 1 or b"moondng:" not in result.stderr or out.exists():
                 raise ValueError(f"{source.name}: invalid reading {index} was not rejected cleanly")
 
-        samples, tags, _ = four_plane(cfa=True)
         invalid = {
             "layout-10": {50711: ("H", 10)},
             "duplicate-color": {50710: ("B", (3, 4, 4, 1))},
             "undeclared-color": {33422: ("B", (3, 5, 6, 4))},
             "short-color": {50721: ("2i", CM[:3])},
-            "short-reduction": {50725: ("2i", RM[:, :3])},
-            "short-forward": {50964: ("2i", FM[:, :3])},
             "singular-forward": {50964: ("2i", FM[[0, 1, 1]])},
             "singular-color": {50721: ("2i", CM[:, [0, 1, 1]])},
             "singular-reduction": {50725: ("2i", RM[[0, 1, 1]])},
