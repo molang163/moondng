@@ -25,6 +25,10 @@ Lumia 930 #2916 contains three named profiles. Each has two illuminants. Pixel 8
 
 Lumia 930 #2916 带有三套命名配置，每套有两种标定光源。Pixel 8 Pro #7751 则在一套配置里提供三种标定光源。前者用 `--camera-profile` 切换配置，后者用 `--profile auto` 综合光源，或用 `--profile single` 选单组标定。命令行先查完整名称，再查从 0 开始的序号。重名时请用序号。默认匹配拍摄时名称，找不到就用第 0 套。
 
+On the SIGMA sd Quattro [#6757](../tools/compat_samples.tsv), choose `--camera-profile Monochrome` or `--camera-profile 6` for a grayscale rendering. Both forward matrices project the three camera channels onto the gray axis. As in the Adobe DNG SDK, each `ForwardMatrix` must map equal unit inputs to D50 within 0.01 in each XYZ component. The renderer applies it directly, so it can have rank one.
+
+SIGMA sd Quattro [#6757](../tools/compat_samples.tsv) 用 `--camera-profile Monochrome` 或 `--camera-profile 6` 显影成黑白。两个光源下的前向矩阵都把三通道投到灰轴上。与 Adobe DNG SDK 一样，输入各通道均为 1 时，要求每张 `ForwardMatrix` 的输出与 D50 白点在 X、Y、Z 三个分量上各相差不超过 0.01。显影直接乘这张矩阵，因此秩为 1 也可以使用。
+
 When several profiles are present, an unnamed profile appears as `Embedded`. A damaged extra profile is skipped with an `ExtraCameraProfiles` diagnostic. Indices follow the remaining list in `info`. An invalid primary profile, a failed read or an exceeded input budget still stops decoding. Three-channel cameras ignore reduction matrices. Hue/saturation and look tables need both dimensions and data. Missing dimensions leave the data available through `tag` and produce a compatibility diagnostic. A complete table with invalid dimensions or values still fails validation.
 
 有多套配置时，缺少名称的配置显示为 `Embedded`。损坏的附加配置会被跳过，`info` 的兼容性报告会给出 `ExtraCameraProfiles` 提示。选择时按剩余列表的序号。主配置解析失败、文件读取失败或超出读取上限时仍会报错。三通道相机忽略降维矩阵。色相饱和度表和风格表都要有尺寸和数据才启用。缺尺寸时，兼容性报告会提示，仍可用 `tag` 读取原始表数据。尺寸和数据齐全时，非法尺寸或数值仍会报错。
@@ -65,13 +69,17 @@ Export requires a usable color matrix. It preserves the original profile data, i
 
 ### SDK comparison · SDK 对照
 
-[The independent SDK helper](../tools/dcp_sdk.cpp) reads both the DNG and the exported file. Adobe DNG SDK 1.7.1 accepted all eight DCPs and matched their rendering data to the corresponding embedded profiles. Native and Wasm exported identical bytes. In moondng, switching from embedded to exported profiles left all full-size 16-bit RGB values unchanged with `--look on`.
+[The independent SDK helper](../tools/dcp_sdk.cpp) reads both the DNG and the exported file. Adobe DNG SDK 1.7.1 accepted all nine DCPs and matched their rendering data to the corresponding embedded profiles. Native and Wasm exported identical bytes. In moondng, switching from embedded to exported profiles left all full-size 16-bit RGB values unchanged with `--look on`.
 
-[SDK 对照工具](../tools/dcp_sdk.cpp) 分别读取 DNG 和导出的配置。6 款相机共 8 套配置，Adobe DNG SDK 1.7.1 的 `ParseExtended`、`IsValid` 和 `EqualData` 全部通过。原生与 Wasm 导出字节一致。在 moondng 里启用 `--look on`，使用原片配置或我们导出的文件，全分辨率 RGB16 逐值相同。SIGMA fp #7280 的复制策略为 1，命令拒绝导出。
+[SDK 对照工具](../tools/dcp_sdk.cpp) 分别读取 DNG 和导出的配置。7 款相机共 9 套配置，Adobe DNG SDK 1.7.1 的 `ParseExtended`、`IsValid` 和 `EqualData` 全部通过。原生与 Wasm 导出字节一致。在 moondng 里启用 `--look on`，使用原片配置或我们导出的文件，全分辨率 RGB16 逐值相同。SIGMA fp #7280 的复制策略为 1，命令拒绝导出。
 
-We also rendered files rewritten by the SDK. It normalizes and rounds color matrices. The three Lumia 930 profiles changed by a mean absolute 0.58–0.61 levels out of 65535, with a peak of 70. The other five had no pixel differences. Both renders used moondng. For custom illuminants the SDK helper uses host byte order. It reverses the byte order for the other seven profiles.
+We also rendered files rewritten by the SDK. It normalizes and rounds color matrices. The three Lumia 930 profiles changed by a mean absolute 0.58–0.61 levels out of 65535, with a peak of 70. The other six had no pixel differences. Both renders used moondng. For custom illuminants the SDK helper uses host byte order. It reverses the byte order for the other eight profiles.
 
-另让 SDK 重写配置再交给 moondng 显影。SDK 会归一化并舍入颜色矩阵。Lumia 930 的 Generic、Flash、Indoor fluorescent 三套配置，按单通道计算的平均绝对差分别为 0.608、0.596、0.584，最大差为 41、70、34（满量程 65535）。佳能 5D III、Pixel 8 Pro 和三组 HDR+ 的差均为 0。SDK 1.7.1 写 Pixel 8 Pro 的自定义光源块时使用主机字节序，强制写成相反字节序会使 SDK 自己读回失败。其余七套用相反字节序测试。
+另让 SDK 重写配置再交给 moondng 显影。SDK 会归一化并舍入颜色矩阵。Lumia 930 的 Generic、Flash、Indoor fluorescent 三套配置，按单通道计算的平均绝对差分别为 0.608、0.596、0.584，最大差为 41、70、34（满量程 65535）。佳能 5D III、Pixel 8 Pro、sd Quattro 的 Monochrome 和三组 HDR+ 的差均为 0。SDK 1.7.1 写 Pixel 8 Pro 的自定义光源块时使用主机字节序，强制写成相反字节序会使 SDK 自己读回失败。其余八套用相反字节序测试。
+
+For #6757 we also compared the full 5424 × 3616 RGB16 image with `dng_validate -profile Monochrome -cs1 -16 -tif`. Across 58,839,552 channels the 95th percentile absolute difference was 1641 out of 65535, with a peak of 1680. Disabling Adobe's automatic black adjustment by setting only `DefaultBlackRender=1` in a copy of this profile reduced those values to 2 and 3. Each moondng pixel had equal R, G and B.
+
+#6757 还与 `dng_validate -profile Monochrome -cs1 -16 -tif` 的 5424 × 3616 成片逐值比对。58,839,552 个 RGB16 通道值的绝对差，95 分位为 1641，最大 1680，满量程 65535。在副本的这套配置里只加 `DefaultBlackRender=1` 关闭 Adobe 自动黑场后，95 分位降到 2，最大 3。moondng 输出的每个像素均满足 R = G = B。
 
 To reproduce, build `tools/dcp_sdk.cpp` as a separate C++17 executable using the include paths, defines, object files and link libraries of your local [DNG SDK 1.7.1 validator](../tools/README.md#optional-adobe-comparison). Replace `dng_validate.cpp` and its object file with the helper. Keep XMP enabled. The test needs Python and NumPy. Pass `--hdrplus "$DATA"` with the [burst cache](burst.md#12-组实拍) to include the three HDR+ samples.
 
@@ -80,7 +88,7 @@ To reproduce, build `tools/dcp_sdk.cpp` as a separate C++17 executable using the
 ```sh
 moon build cmd/moondng --target native --release
 moon build cmd/moondng --target wasm --release
-python3 tools/verify_raw.py --fetch-only --cache "$cache" --sample 2916 --sample 1031 --sample 7751 --sample 7280
+python3 tools/verify_raw.py --fetch-only --cache "$cache" --sample 2916 --sample 1031 --sample 7751 --sample 7280 --sample 6757
 python3 tools/test_dcp.py --cache "$cache" --sdk _build/dcp_sdk
 ```
 
