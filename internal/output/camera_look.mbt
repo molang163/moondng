@@ -10,7 +10,9 @@ pub fn camera_step(width : Int32, height : Int32) -> Int32 {
 
 ///|
 pub fn camera_reference(data : Bytes, index : Int32) -> @dng.Image? {
-  Some(@dng.decode_preview(data, index~, edge=720)) catch { _ => None }
+  Some(@dng.decode_preview(data, index~, edge=720)) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -27,7 +29,9 @@ pub fn camera_look(
     Some(image) => image
     None => {
       guard raw.meta.camera_preview(data) is Some(index) &&
-        camera_reference(data, index) is Some(image) else { return None }
+        camera_reference(data, index) is Some(image) else {
+        return None
+      }
       image
     }
   }
@@ -41,7 +45,8 @@ pub fn camera_look(
   let step = camera_step(original.width, original.height)
   let scene = match overview {
     Some(full) if full.step == step.to_double() &&
-      full.x == 0.0 && full.y == 0.0 &&
+      full.x == 0.0 &&
+      full.y == 0.0 &&
       full.width == (original.width - 1) / step + 1 &&
       full.height == (original.height - 1) / step + 1 => full
     _ => {

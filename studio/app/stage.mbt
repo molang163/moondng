@@ -1186,7 +1186,9 @@ fn Stage::fetch_overview(
   self.step = step
   // Only a warped overview needs to keep a second grid. Split at a
   // boundary of both grids so their edge bins never require re-averaging.
-  let camera_step = if step > 1 && info.camera_step > 1 && info.camera_step != step {
+  let camera_step = if step > 1 &&
+    info.camera_step > 1 &&
+    info.camera_step != step {
     info.camera_step
   } else {
     0
@@ -1210,10 +1212,16 @@ fn Stage::fetch_overview(
     let paired = count > 1 && camera_step > 0
     let more = pool.starting > 0 || pool.hands.length() < pool.ready.length()
     gather(
-      if paired { n + 1 } else { n },
+      if paired {
+        n + 1
+      } else {
+        n
+      },
       (i, receive) => {
         if i == n {
-          let camera = join_bands(FixedArray::makei(count, j => bands[j].get("camera")))
+          let camera = join_bands(
+            FixedArray::makei(count, j => bands[j].get("camera")),
+          )
           give_scene(pool.hands[0], camera, 3, receive)
           return
         }

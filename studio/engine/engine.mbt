@@ -132,7 +132,9 @@ pub fn open_file(
     let warp = header.scene_needs_warp()
     let calibrated = meta.samples_per_pixel == 3 &&
       (meta.linearization_entries > 0 || meta.black_repeat_dim != [1, 1])
-    if camera && pixels && (warp || calibrated) &&
+    if camera &&
+      pixels &&
+      (warp || calibrated) &&
       meta.camera_preview(data) is Some(index) {
       state.reference = reduced_reference(meta, data, index)
       if warp {
@@ -152,8 +154,7 @@ pub fn open_file(
     if multi && bayer {
       limit += extra / meta.width / meta.height
     }
-    let direct = bayer &&
-      (workers == 1 || (workers == 2 && !warp))
+    let direct = bayer && (workers == 1 || (workers == 2 && !warp))
     if !direct && multi {
       state.blocks = block_batches(header)
     }
@@ -242,8 +243,13 @@ pub fn tile(
   guard state.raw is Some(raw) else { return false }
   if camera_step > 0 {
     let (display, camera) = raw.scene_pair(
-      step~, other_step=camera_step, y~, height~,
-    ) catch { _ => return false }
+      step~,
+      other_step=camera_step,
+      y~,
+      height~,
+    ) catch {
+      _ => return false
+    }
     state.tile = Some(display)
     state.camera_band = Some(camera)
     return true
@@ -271,7 +277,11 @@ pub fn tile(
 /// 32 bits respectively. Either side of a panorama can exceed 65535.
 #export_name("tile_part")
 pub fn tile_part(
-  x : Int32, y : Int32, width : Int32, height : Int32, camera : Bool,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  camera : Bool,
 ) -> Int64 {
   let part = if camera { state.camera_band } else { state.tile }
   guard part is Some(tile) else { return 0 }

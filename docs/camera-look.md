@@ -13,10 +13,13 @@ produce different settings.
 ## 怎样从预览估计参数
 
 1. `Metadata::camera_preview` 只查目录和文件头，挑最大的可用主预览。它需要彩色图像，
-   短边至少 96 像素，允许旋转后宽高比相差至多 10%。实际拟合时才解预览，转成
-   sRGB，长边至多 720 像素。预览损坏或无法转换就放弃。
-2. 命令行和暗房都按拍摄时的白平衡对整张 RAW 重新取样。步长是原图长边除以
-   1280 后向上取整。窗口大小、缩放、裁剪和已有的调整都不影响预设 JSON。
+   短边至少 96 像素，允许旋转后宽高比相差至多 10%。拟合用的 sRGB 参考图长边
+   至多 720 像素。暗房打开部分带镜头校正或线性化处理的 RAW 时，会先解出这张
+   小图。其他情况按需解码。预览损坏或无法转换就放弃。
+2. 命令行和暗房都用拍摄时的白平衡，按原图长边除以 1280 后向上取整的步长
+   对整张 RAW 取样。暗房优先复用步长相同的完整概览。镜头校正开销大时，可以
+   从同一行校正后的像素分别累加显示和拟合所需的两个网格，避免重复校正。
+   窗口大小、缩放、裁剪和已有的调整都不影响预设 JSON。
    导出时若用了不同的显影采样，两份 JPEG 的像素仍可能略有差别。
 3. 把默认显影缩到长边 144 像素，和预览各分成 24 × 24 块。用块的明度相关性
    在八种旋转和镜像中挑方向。画面太平、彩色块少于 2.5%、相关性不超过 0.76，
@@ -33,10 +36,14 @@ produce different settings.
 
 1. `Metadata::camera_preview` checks directories and headers for the largest usable primary
    color preview. Its short edge must be at least 96 pixels and its aspect ratio must agree
-   within 10% after rotation. Only a fit requests the sRGB pixels, capped at 720 on the long
-   edge. Preview decode or color conversion failures leave the shot alone.
+   within 10% after rotation. The sRGB reference has at most 720 pixels on the long edge.
+   For some RAWs with lens correction or linearization the studio decodes this small image
+   at open. Other files use on-demand decoding. A decode or color conversion failure leaves
+   the shot alone.
 2. The CLI and studio sample the entire as-shot RAW with a step of `ceil(long_edge / 1280)`.
-   Window size, zoom, crop and prior edits have no part in the preset JSON. Different
+   The studio can reuse a full-frame overview at that step. For expensive lens corrections
+   it can accumulate the display and fitting grids independently from the same corrected
+   rows. Window size, zoom, crop and prior edits have no part in the preset JSON. Different
    sampling during subsequent development can still cause small differences in exported pixels.
 3. Compare a 144-pixel-long default render and the preview on a 24 × 24 grid of mean colors.
    Pick the best of eight orientations by lightness correlation. Skip flat scenes, fewer
