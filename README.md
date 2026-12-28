@@ -85,6 +85,15 @@ moon run cmd/moondng --target wasm --release -- raw examples/7280.dng _build/fp.
 moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/fp16.png --bits 16 --exposure -0.5
 ```
 
+Use a [darkroom recipe](docs/guide.md#recipes-and-bursts) to develop, convert or batch export photos. The first three commands run on the included file. For the last one, supply an equal-exposure Bayer burst.
+
+```sh
+moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/one.jpg --recipe examples/light.moondng.json
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/copy.dng --recipe examples/edits.json
+moon run cmd/moondng --target wasm --release -- batch examples _build/photos --recipe examples/light.moondng.json
+moon run cmd/moondng --target wasm --release -- burst shots/*.dng _build/night.dng
+```
+
 To check for corrupt pixels, run `check` before exporting and read `image_digest.status`. In two files with stored digests, [flipping one bit in one sample](docs/verification.md#元数据与原件) changed `match` to `mismatch` even though both photos still exported. The bundled Sigma file reports `absent` because it has no image digest.
 
 [RAW sample formats](docs/guide.md#raw-sample-formats) · [All develop options](docs/guide.md#develop-options) · [Native builds and PowerShell](docs/guide.md#inspect-a-compressed-dng-with-the-native-cli) · [TIFF reader comparison](docs/guide.md#what-the-tiff-readers-return)

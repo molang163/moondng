@@ -55,6 +55,26 @@ if (!["js", "wasm-gc"].includes(target) || !input || !output) {
   process.exitCode = target === "--help" ? 0 : 2;
 } else {
   try {
+    if (options.includes("--recipe")) {
+      if (options.length !== 2 || options[0] !== "--recipe" || !options[1] || options[1].startsWith("--")) {
+        process.exitCode = 2;
+        throw Error("develop expects --recipe FILE without other options");
+      }
+      const bytes = fs.readFileSync(options[1]);
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        process.exitCode = 2;
+        throw Error("invalid recipe: expected UTF-8");
+      }
+      // The Wasm-GC bridge separates arguments using NUL.
+      if (text.includes("\0")) {
+        process.exitCode = 2;
+        throw Error("invalid recipe: unexpected NUL");
+      }
+      options[1] = text;
+    }
     if (fs.statSync(input).size > 512 * 1024 * 1024)
       throw Error("input exceeds the 512 MiB Node CLI limit");
     const data = develop(target, fs.readFileSync(input), [output, ...options]);

@@ -43,8 +43,8 @@ def check(group, verify_all):
         output = Path(folder) / "bracket.dng"
         args = ["--bracket", *pair]
         native = TARGETS["native"]
-        info = json.loads(subprocess.check_output([*native, "burst", output, *args]))
-        if (info["reference"] != 0 or info["aligned"] != 2 or info["format"] != "float32"
+        info = json.loads(subprocess.check_output([*native, "burst", *args, output]))
+        if (info["reference"] != pair[0].name or info["aligned"] != 2 or info["format"] != "float32"
                 or not np.allclose(info["exposure_ratios"], [1, ratio], rtol=1e-6)):
             raise ValueError(f"{group}: unexpected bracket metadata {info}")
         fused = read_dng(output)[0]
@@ -59,7 +59,7 @@ def check(group, verify_all):
                 targets[target] = ["node", bridge, "--target", target]
             for name, program in targets.items():
                 path = Path(folder) / f"{name}.raw"
-                report = json.loads(subprocess.check_output([*program, "burst", path, *args]))
+                report = json.loads(subprocess.check_output([*program, "burst", *args, path, "--reference", pair[0].name]))
                 if report != info or sha256(path.read_bytes()).hexdigest() != expected:
                     raise ValueError(f"{group}: {name} disagrees with native DNG")
         short, long, google = [read_dng(p)[0] for p in [*pair, group / "merged.dng"]]

@@ -32,7 +32,7 @@ moon build cmd/moondng --target native --release
 CLI=_build/native/release/build/cmd/moondng/moondng.exe
 "$CLI" raw "$DNG" _build/7783.raw
 "$CLI" convert "$DNG" _build/7783-auto.dng
-"$CLI" convert "$DNG" _build/7783-edits.dng --edits examples/edits.json
+"$CLI" convert "$DNG" _build/7783-edits.dng --recipe examples/edits.json
 for file in "$DNG" _build/7783-auto.dng _build/7783-edits.dng; do
   "$LIBRAW_JXL" "$file" _build/7783.raw
 done

@@ -6,72 +6,21 @@
 /// Only the edits apply to a DNG. Size, quality and other rendered image
 /// options never change its sensor data.
 pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
-  let json = @json.parse(@utf8.decode(data), reject_duplicate_keys=true) catch {
-    e => raise @dng.InvalidOption("invalid UTF-8 JSON edit recipe: \{e}")
-  }
-  guard json is Object(fields) else {
-    raise @dng.InvalidOption("expected a JSON object of darkroom settings")
-  }
-  if fields.get("edits") is Some(controls) {
-    guard fields.get("version") == Some(Json::number(1)) else {
-      raise @dng.InvalidOption("expected studio recipe version 1")
-    }
-    for key, _ in fields {
-      guard key
-        is ("version"
-        | "edits"
-        | "format"
-        | "edge"
-        | "quality"
-        | "bits"
-        | "sampling") else {
-        raise @dng.InvalidOption("unknown studio recipe key: \{key}")
-      }
-    }
-    // The studio always saves a complete edit. A truncated one must not
-    // reset any of its missing controls to neutral values.
-    let edits = @edit.Edits::parse(controls)
-    guard edits.to_json() == controls else {
-      raise @dng.InvalidOption("invalid or incomplete studio edit settings")
-    }
-    return edits
-  }
-  let edits = @edit.Edits::parse(json)
-  check_setting(json, edits.to_json(), "")
-  edits
+  parse_recipe(data).0
 }
 
 ///|
-// The darkroom recovers malformed presets for interactive use. On export
-// every supplied field must survive, including fields in strokes and masks.
-fn check_setting(
-  given : Json,
-  saved : Json,
-  path : String,
-) -> Unit raise @dng.DngError {
-  if given == saved {
-    return
+/// Return both the adjustments and the sampling needed to render previews
+/// with transcode, convert or convert_verified. An edit object without a
+/// saved viewport uses the default desktop sampling.
+pub fn parse_recipe(
+  data : Bytes,
+) -> (@edit.Edits, @edit.Sampling) raise @dng.DngError {
+  let json = @json.parse(@utf8.decode(data), reject_duplicate_keys=true) catch {
+    e => raise @dng.InvalidOption("invalid UTF-8 JSON edit recipe: \{e}")
   }
-  match (given, saved) {
-    (Object(fields), Object(normal)) =>
-      for key, value in fields {
-        let child = if path == "" { key } else { "\{path}.\{key}" }
-        guard normal.get(key) is Some(expected) else {
-          raise @dng.InvalidOption("unknown or invalid edit: \{child}")
-        }
-        check_setting(value, expected, child)
-      }
-    (Array(values), Array(normal)) => {
-      // A partial mixer fills the remaining colour bands with neutral values.
-      guard values.length() == normal.length() ||
-        (path == "mixer" && values.length() < normal.length()) else {
-        raise @dng.InvalidOption("invalid items in edit: \{path}")
-      }
-      for i, value in values {
-        check_setting(value, normal[i], "\{path}[\{i}]")
-      }
-    }
-    _ => raise @dng.InvalidOption("unknown or invalid edit: \{path}")
+  @recipe.adjustments(json) catch {
+    Failure(message) => raise @dng.InvalidOption(message)
   }
 }
 

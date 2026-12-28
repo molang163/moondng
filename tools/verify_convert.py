@@ -84,7 +84,7 @@ RECIPE = "{https://github.com/molang163/moondng/ns/1.0/}Edits"
 def example_settings(args, source, output, folder):
     """Use the Adobe SDK as an independent reader for the included recipe."""
     expected = json.loads(EXAMPLE.read_text())
-    recipe = json.loads(run(args.cli, "edits", output))
+    recipe = json.loads(run(args.cli, "recipe", output))
     if not recipe or any(recipe.get(k) != v for k, v in expected.items()):
         raise ValueError("changed or missing moondng settings")
     path = folder / "out.xmp"
@@ -489,7 +489,7 @@ def verify(args, source, folder, row):
     out = args.compare or folder / "out.dng"
     if not args.compare:
         start = perf_counter()
-        edits = ["--edits", EXAMPLE] if args.example_edits else []
+        edits = ["--recipe", EXAMPLE] if args.example_edits else []
         attempt("convert", run, args.cli, "convert", source, out, *edits)
         row["convert_s"] = round(perf_counter() - start, 4)
         if "convert" in errors:

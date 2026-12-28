@@ -7,9 +7,9 @@
 ```sh
 moon build cmd/moondng --target native --release
 cli=_build/native/release/build/cmd/moondng/moondng.exe
-"$cli" burst night.dng shots/*.dng
+"$cli" burst shots/*.dng night.dng
 "$cli" develop night.dng night.png
-"$cli" burst fixed.png --reference 0 --exposure 1 shots/*.dng
+"$cli" burst shots/*.dng fixed.png --reference frame01.dng --exposure 1
 python3 tools/build_burst.py
 python3 studio/build.py _build/studio.html --no-samples
 ```
@@ -18,7 +18,7 @@ python3 studio/build.py _build/studio.html --no-samples
 
 触屏、低内存设备和较大批次只用一个 Worker，其他设备可用两个 Worker 分担上下两段。两个 Worker 分别解码，主线程只转交文件句柄和可转移缓冲区。每个 Worker 保留紧凑的原始样本，同一时刻只匹配参考帧和一张候选帧的金字塔。8 张 4032×3024 的 16 位样本每份约 186 MiB，浏览器峰值还包括金字塔、合成结果、显影和编码。
 
-命令行的参考下标从 0 起。省略时自动选帧。`.raw` 输出整幅未旋转的小端 16 位样本。标准输出 JSON 给出参考下标、使用标记、各帧整体位移、黑白电平和噪声参数。`--exposure` 只用于 PNG。已有文件不会被覆盖。
+输出文件写在最后一张输入照片之后。省略 `--reference` 时自动选帧。手动选帧时，把示例中的 `frame01.dng` 换成输入照片的文件名。遇到重名时，按输入时的写法给出完整路径。`.raw` 输出整幅未旋转的小端 16 位样本。标准输出 JSON 给出参考文件名、使用标记、各帧整体位移、黑白电平和噪声参数。`--exposure` 只用于 PNG。已有文件不会被覆盖。
 
 ## 库接口与取舍
 
@@ -45,7 +45,7 @@ let file = plan.dng(original_files[plan.reference], pixels)
 拍 2–15 张同一场景的不同曝光，最短的一张应能保住高光。命令行加 `--bracket`，库里用 `let result = @burst.bracket(images)`。用 `result.raw.develop()` 显影，或用 `result.dng(original_files[result.reference])` 保存。离线连拍示例目前只合成等曝光照片，浮点 DNG 可在暗房里继续调。
 
 ```sh
-"$cli" burst sunset.dng --bracket short.dng long.dng
+"$cli" burst short.dng long.dng sunset.dng --bracket
 "$cli" develop sunset.dng sunset.png --exposure 1
 ```
 
@@ -167,8 +167,8 @@ moon build cmd/burst --target js --release
 moon build cmd/burst --target wasm-gc --release
 set -- DATA/0030_20151214_101221_477/payload_N*.dng
 python3 tools/benchmark_burst.py --verify-all "$@"
-"$cli" burst auto.png "$@"
-"$cli" burst auto.dng "$@"
+"$cli" burst "$@" auto.png
+"$cli" burst "$@" auto.dng
 python3 tools/test_burst.py --expected auto.png --expected-dng auto.dng \
     --studio _build/studio.html "$@"
 ```

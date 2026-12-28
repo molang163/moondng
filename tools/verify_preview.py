@@ -79,7 +79,7 @@ def compare(cli, source, output, recipe, folder):
     orientation = before["orientation"]
     if orientation != after["orientation"]:
         raise ValueError("changed original orientation")
-    edited = json.loads(run(cli, "edits", output))
+    edited = json.loads(run(cli, "recipe", output))
     if not edited or not matches(control.get("edits", control), edited):
         raise ValueError("changed recipe")
     src = folder / "in"
@@ -133,7 +133,7 @@ def main():
         folder = Path(work)
         out = args.compare or folder / "converted.dng"
         if args.compare is None:
-            run(args.cli, "convert", args.source, out, "--edits", args.recipe, *(["--lossy"] if args.lossy else []))
+            run(args.cli, "convert", args.source, out, "--recipe", args.recipe, *(["--lossy"] if args.lossy else []))
         sizes = compare(args.cli, args.source, out, args.recipe, folder)
         original, copy = set(), set()
         run(args.sdk, args.source, warnings=original)

@@ -71,10 +71,26 @@ A DNG can hold several full-resolution RAW frames. moondng picks the largest by 
 
 For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0–255) of each channel before the camera curves. Compression has already discarded information. `develop` applies required `OpcodeList2` curves after normalization and before white balance, even with `--lens off`.
 
+### Recipes and bursts
+
+- `develop IN.dng OUT.jpg --recipe FILE` accepts a recipe on its own. Do not add exposure or other flags. A full studio recipe keeps the export size, format and preview sampling. Match the extension to its JPEG, PNG or PPM format. With [edits alone](../examples/edits.json), the extension selects the format for full-size 8-bit output at JPEG quality 92.
+- `batch IN_DIR OUT_DIR --recipe FILE` applies the same rendering to DNG files in one directory in filename order. Supply a [complete recipe with a format](../examples/light.moondng.json) because there is no output extension. The [batch command](batch.md) reports bad inputs and existing outputs, then continues with the remaining files.
+- `convert IN.dng OUT.dng --recipe FILE` saves edits and a fresh preview in a copy. Omit the recipe to [convert the DNG](writing.md) alone. Both `--compression jpeg` and `--compression jxl` are lossless. Use `--lossy` or `--distance 0.3` for lossy compression and omit `--compression`. Run `recipe IN.dng` to print the embedded edit JSON or `null` if absent.
+- `burst a.dng b.dng c.dng out.dng --reference b.dng` merges an [equal-exposure Bayer burst](burst.md). Put the output after all inputs. Omit the reference to choose automatically, or give a unique filename or the exact input path. With `--bracket`, choose one of the shortest exposures.
+- `export-profile IN.dng OUT.dcp --camera-profile 1` exports the second embedded profile. As in `develop`, use the exact name or a zero-based index. Omit the option for the selected profile. To load a file, use `develop IN.dng OUT.png --camera-profile ./OUT.dcp`.
+
+Choose new output paths. Usage or recipe errors return 2. File or processing errors return 1.
+
 ### Develop options
 
 | `develop` option | Effect |
 | --- | --- |
+| `--recipe FILE` | Use a [studio recipe or edit JSON](#recipes-and-bursts) on its own. |
+| `--quality N` | JPEG quality from 1 to 100 (default 92). |
+| `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. The next three options require this flag. |
+| `--headroom N` | HDR peak divided by SDR white, 1.01–32 (default 4). |
+| `--gain-map-scale N` | Divide each gain map dimension by 1, 2, 4 (default) or 8. |
+| `--rgb-gain-map` | Repeat the gain in all three channels for readers without grayscale support. |
 | `--image N` | Develop the enhanced or reduced RAW at index N from [`info`](auxiliary-images.md). Defaults to the main RAW. |
 | `--mask N`, `--background` | Use a matching alpha or semantic mask. The default is `transparent` for PNG. Choose `black` or `white` for PNG or PPM. |
 | `--stage` | `sensor`, `demosaic`, `balanced` or `srgb` (default) |
@@ -93,7 +109,7 @@ For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0�
 | `--best-quality` | Multiply both default scale factors by the file's BestQualityScale before rotation. |
 | `--orientation` | Override the file's orientation with TIFF 1–8. Unknown (9) displays in stored order like 1. For the upside-down Nexus 5X sample #1110, use 3 to rotate 180°. |
 
-The extension selects PNG, binary PPM or floating-point PFM. Use `--tone linear --bits 16` for normalized integer output. PFM uses linear float32 and retains negative and above-white output values. Omit `--bits` for PFM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop and orientation.
+The extension selects JPEG, PNG, binary PPM or floating-point PFM. JPEG requires 8-bit sRGB with natural or clip tone. Use `--tone linear --bits 16` for normalized integer output. PFM uses linear float32 and retains negative and above-white output values. Omit `--bits` for PFM. On RGB LinearRaw, `sensor` and `demosaic` both expose level-corrected camera RGB. Malvar, AHD and green highlight recovery require Bayer input. All stages include crop and orientation.
 
 ## Library example
 

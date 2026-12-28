@@ -67,3 +67,23 @@ pub fn prepare(
   }
   (plan, render)
 }
+
+///|
+/// Write the header first, then consume the strips once in order.
+/// The Node bridge collects them in memory, the file CLI streams them.
+pub fn encoded_strips(
+  raw : @dng.RawImage,
+  settings : @recipe.Settings,
+) -> (Bytes, Int32, (Int32) -> Bytes raise @dng.DngError) raise {
+  let (plan, render) = prepare(raw, settings)
+  let (writer, header) = Writer::new(
+    raw.meta,
+    settings.format,
+    plan.width,
+    plan.height,
+    bits=settings.bits,
+    quality=settings.quality,
+    strip=plan.strip,
+  )
+  (header, plan.count, index => writer.push(render(index), index))
+}

@@ -13,33 +13,31 @@ async fn apply_recipe(
     raise FileError("output already exists: '\{target}'")
   }
   let raw = read_photo(source)
-  let (plan, render) = @output.prepare(raw, settings)
-  let (writer, header) = @output.Writer::new(
-    raw.meta,
-    settings.format,
-    plan.width,
-    plan.height,
-    bits=settings.bits,
-    quality=settings.quality,
-    strip=plan.strip,
-  )
+  let (header, count, encode) = @output.encoded_strips(raw, settings)
   save_with(target, file => {
     file.write(header)
-    for index in 0..<plan.count {
-      file.write(writer.push(render(index), index))
+    for index in 0..<count {
+      file.write(encode(index))
     }
   })
 }
 
 ///|
-async fn batch(source : String, output : String, recipe : String) -> Unit {
+async fn read_recipe(recipe : String, output? : String) -> @recipe.Settings {
   let text = @fs.read_text(recipe) catch {
+    @io.ReaderError::MalformedText =>
+      raise Usage("invalid recipe '\{recipe}': expected UTF-8")
     err => raise FileError("cannot read recipe '\{recipe}': \{err}")
   }
-  let settings = match @recipe.Settings::parse(text) {
+  match @recipe.Settings::parse(text, output?) {
     Ok(value) => value
     Err(message) => raise Usage("invalid recipe '\{recipe}': \{message}")
   }
+}
+
+///|
+async fn batch(source : String, output : String, recipe : String) -> Unit {
+  let settings = read_recipe(recipe)
   let names = @fs.readdir(source, include_hidden=false, sort=true) catch {
     err => raise FileError("cannot list '\{source}': \{err}")
   }

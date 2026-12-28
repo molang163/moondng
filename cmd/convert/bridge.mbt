@@ -77,19 +77,23 @@ pub fn begin(
   }
   // The host hands over a fresh buffer and never writes to it again.
   let source = data.unsafe_reinterpret_as_bytes()
-  let edits = if recipe.length() == 0 {
-    None
+  let (edits, sampling) = if recipe.length() == 0 {
+    (None, @edit.Sampling::default())
   } else {
-    Some(
-      @write.parse_edits(Bytes::from_array(recipe[:])) catch {
-        e => {
-          failure.val = @utf8.encode(Show::to_string(e))
-          return -1
-        }
-      },
-    )
+    let (controls, view) = @write.parse_recipe(Bytes::from_array(recipe[:])) catch {
+      e => {
+        failure.val = @utf8.encode(Show::to_string(e))
+        return -2
+      }
+    }
+    (Some(controls), view)
   }
-  let (encoder, input) = @write.transcode(source, compression~, edits?) catch {
+  let (encoder, input) = @write.transcode(
+    source,
+    compression~,
+    edits?,
+    sampling~,
+  ) catch {
     e => {
       failure.val = @utf8.encode(Show::to_string(e))
       return -1

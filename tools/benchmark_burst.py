@@ -27,7 +27,7 @@ def main():
     expected = None
     with tempfile.TemporaryDirectory() as folder:
         output = Path(folder) / ("filtered.dng" if args.denoise else "burst.raw")
-        command = ["denoise", args.inputs[0], output] if args.denoise else ["burst", output, *args.inputs]
+        command = ["denoise", args.inputs[0], output] if args.denoise else ["burst", *args.inputs, output]
 
         def run(name, program):
             nonlocal expected

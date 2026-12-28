@@ -43,12 +43,12 @@ pub fn render_profile(data : Bytes, index : Int32) -> Bytes raise @dng.DngError 
 
 ## Standalone DCP · 外部相机配置
 
-On `next/burst`, `export-profile` copies the selected embedded profile by default. Pass a zero-based `--index` from `info` to choose another one. In `develop`, an exact embedded name still wins. Use `./name.dcp` if a local file has the same name. Use a new output path for each command.
+`export-profile` copies the selected embedded profile by default. Both `export-profile` and `develop` accept `--camera-profile` with an exact embedded name or a zero-based index from `info`. In `develop`, an exact embedded name wins. Use `./name.dcp` if a local file has the same name. Use a new output path for each command.
 
-`next/burst` 分支支持导出和使用独立的 DCP。下面从 Lumia 930 导出第 2 套配置，再用它显影。省略 `--index` 时导出 `info` 中的 `selected_profile`。内嵌配置与同目录的文件重名时，写 `./name.dcp` 选文件。输出路径需要尚未使用。
+`export-profile` 和 `develop` 的 `--camera-profile` 都接受内嵌配置的完整名称或 `info` 中从 0 开始的编号。下面从 Lumia 930 导出第 2 套配置，再用它显影。省略 `--camera-profile` 时导出 `info` 中的 `selected_profile`。内嵌配置与同目录的文件重名时，写 `./name.dcp` 选文件。输出路径需要尚未使用。
 
 ```sh
-"$cli" export-profile "$cache/2916.dng" _build/flash.dcp --index 1
+"$cli" export-profile "$cache/2916.dng" _build/flash.dcp --camera-profile 1
 "$cli" develop "$cache/2916.dng" _build/from-file.ppm --camera-profile _build/flash.dcp --bits 16
 "$cli" develop "$cache/2916.dng" _build/from-name.ppm --camera-profile Flash --bits 16
 cmp _build/from-name.ppm _build/from-file.ppm

@@ -85,6 +85,15 @@ moon run cmd/moondng --target wasm --release -- raw examples/7280.dng _build/fp.
 moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/fp16.png --bits 16 --exposure -0.5
 ```
 
+用[暗房配方](docs/guide.zh-CN.md#配方和连拍)显影、转存和批量导出。前三行可直接试，最后一行需要自己的同曝光 Bayer 连拍。
+
+```sh
+moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/one.jpg --recipe examples/light.moondng.json
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/copy.dng --recipe examples/edits.json
+moon run cmd/moondng --target wasm --release -- batch examples _build/photos --recipe examples/light.moondng.json
+moon run cmd/moondng --target wasm --release -- burst shots/*.dng _build/night.dng
+```
+
 要检查图像数据是否损坏，导出前先运行 `check`，看 `image_digest.status`。在两份带图像摘要的原片副本中[各翻转一个采样值的最低位](docs/verification.md#元数据与原件)后，照片仍能导出，结果却从 `match` 变成了 `mismatch`。附带的适马样片没有图像摘要，结果为 `absent`。
 
 [原值格式](docs/guide.zh-CN.md#原值格式) · [全部显影选项](docs/guide.zh-CN.md#显影选项) · [原生编译与 PowerShell](docs/guide.zh-CN.md#用原生命令行查看压缩原片) · [与 TIFF 库对照](docs/guide.zh-CN.md#同一张照片tiff-库读到了什么)

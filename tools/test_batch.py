@@ -39,6 +39,7 @@ def export(page, recipe, kind, bits=8, *, quality=False):
 
 
 def compare(clis, source, recipe, photos):
+    inputs = {p.stem: p for p in source.iterdir() if p.suffix.lower() == ".dng"}
     for cli in clis:
         command = ["moonrun", cli] if cli.suffix == ".wasm" else [cli]
         with tempfile.TemporaryDirectory(dir=source.parent) as folder:
@@ -52,7 +53,12 @@ def compare(clis, source, recipe, photos):
                 actual = (Path(folder) / name).read_bytes()
                 if actual != expected:
                     raise ValueError(f"{cli.name} {name}: byte mismatch, CLI {len(actual)}, studio {len(expected)}")
-                print(f"{cli.name} {name}: {len(actual)} bytes identical", flush=True)
+                single = Path(folder) / ("single-" + name)
+                subprocess.run([*command, "develop", inputs[Path(name).stem], single,
+                                "--recipe", recipe], check=True)
+                if single.read_bytes() != actual:
+                    raise ValueError(f"{cli.name} {name}: develop --recipe differs from batch")
+                print(f"{cli.name} {name}: {len(actual)} bytes identical in studio, batch and develop", flush=True)
 
 
 def mobile(page, clis, source, recipe):

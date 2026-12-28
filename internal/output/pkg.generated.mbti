@@ -12,6 +12,8 @@ import {
 // Values
 pub fn detail(@moondng.RawImage, (Int32, Int32, Int32, Int32), Int32, FixedArray[Float], linear? : Bool) -> (@edit.Scene, FixedArray[Float]) raise @moondng.DngError
 
+pub fn encoded_strips(@moondng.RawImage, @recipe.Settings) -> (Bytes, Int32, (Int32) -> Bytes raise @moondng.DngError) raise
+
 pub fn jpeg_exif(@moondng.Metadata, Int32, Int32) -> Bytes
 
 pub fn photo(@moondng.RawImage, @edit.Edits, noise? : @edit.NoiseSample, linear? : Bool) -> @edit.Photo raise @moondng.DngError

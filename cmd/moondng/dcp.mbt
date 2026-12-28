@@ -10,20 +10,34 @@ async fn export_profile(
   guard output.to_lower().has_suffix(".dcp") else {
     raise Usage("export-profile output must end in .dcp")
   }
-  let index = match args {
+  let selected = match args {
     [] => None
-    ["--index", value] => {
-      let index = @string.parse_int(value) catch {
-        _ => raise Usage("expected a zero-based profile index")
-      }
-      Some(index)
-    }
-    _ => raise Usage("export-profile expects INPUT.dng OUTPUT.dcp [--index N]")
+    ["--camera-profile", name] if !name.is_empty() && !name.has_prefix("--") =>
+      Some(name)
+    _ =>
+      raise Usage(
+        "export-profile expects INPUT.dng OUTPUT.dcp [--camera-profile NAME|INDEX]",
+      )
   }
-  let profile = read_input(path, bytes => @dng.export_dcp(bytes, index?), (
-    size,
-    read,
-  ) => @dng.export_dcp_at(size, read, index?))
+  let profile = read_input(
+    path,
+    bytes => {
+      let index = match selected {
+        None => None
+        Some(value) =>
+          Some(@develop.profile_index(@dng.inspect_dng(bytes), value))
+      }
+      @dng.export_dcp(bytes, index?)
+    },
+    (size, read) => {
+      let index = match selected {
+        None => None
+        Some(value) =>
+          Some(@develop.profile_index(@dng.inspect_dng_at(size, read), value))
+      }
+      @dng.export_dcp_at(size, read, index?)
+    },
+  )
   save(output, profile)
 }
 
