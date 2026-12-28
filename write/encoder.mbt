@@ -152,8 +152,8 @@ pub fn transcode(
     )
   } else if m.bits > 16 {
     Unsigned(32)
-  } else if m.bits < 16 && reader.has_sof3_overrange() {
-    // E.g. Galaxy S23 stores 4183 in a nominally 12-bit SOF3 stream.
+  } else if reader.has_overrange() {
+    // A right-aligned JPEG or JPEG XL code can exceed nominal white.
     // Keep its original white level, including an implicit TIFF default.
     Unsigned(16)
   } else {

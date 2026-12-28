@@ -85,6 +85,8 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 原片已用有损 JPEG（`Compression=34892`）时，若通道按像素交错、按普通行序存放且没有子块重排，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
 
+无损转存会检查较宽的 JPEG XL 和无损 JPEG 码流。只有原码超出 TIFF 标称位深时，才把这些 9–15 位图的输出改为 16 位。原码、线性化表和白电平均沿用原图。例如，10 位图中的 1024 仍写成 1024，缺省白电平 1023 会明确写入文件。多块图可能需要多解码一遍来确定位深。
+
 `@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。复用 JPEG 时会核对传入的行，改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
 
 经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
