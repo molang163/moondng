@@ -101,7 +101,7 @@ def full_size(page, rgb, raw):
             raise ValueError(f"PNG{bits}: got {png.dtype} {png.shape}")
         np.testing.assert_array_equal(png, pixels, err_msg=f"PNG{bits} differs from PPM{bits}")
 
-    if download(page, "Samples").read_bytes() != raw:
+    if download(page, "Data").read_bytes() != raw:
         raise ValueError("RAW download differs from native sensor samples")
 
     # JPEG is lossy. Compare the RGB means of 24 x 15 patches across #7280.
@@ -468,7 +468,7 @@ def desktop(page, rgb, raw):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     expect(notice).to_contain_text("20240229_191021.dng")
     expect(notice).to_contain_text("white")
-    if download(page, "Samples").read_bytes() != raw:
+    if download(page, "Data").read_bytes() != raw:
         raise ValueError("invalid white balance changed the native sensor samples")
     if downloads != ["20240229_191021.u16le"]:
         raise ValueError(f"unexpected downloads with invalid white balance: {downloads}")
@@ -722,7 +722,7 @@ def bayer_strips(page):
         write_cfa(photo, samples, tags)
         page.locator("#file").set_input_files(photo)
         ready(page)
-        if download(page, "Samples").read_bytes() != samples.astype("<u2").tobytes():
+        if download(page, "Data").read_bytes() != samples.astype("<u2").tobytes():
             raise ValueError("Bayer strips changed during import")
         if page.evaluate("window.rereads"):
             raise ValueError("small worker pool reread Bayer strips from the file")

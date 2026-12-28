@@ -90,7 +90,7 @@ fn start_export() -> Unit {
         ("PNG", "PNG"),
         ("DNG", "DNG"),
         ("PPM", "PPM"),
-        ("原值", "Samples"),
+        ("原值", "Data"),
       ],
       () => formats.search(exporter.format).unwrap_or(0),
       i => exporter.format = formats[i],

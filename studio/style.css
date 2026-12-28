@@ -499,6 +499,19 @@ dialog .running { opacity: .45; pointer-events: none; }
   .track b { top: 9px; }
   .film { --thumb: 36px; padding: 0 5px; gap: 2px; }
   .film .icon { width: 32px; height: 34px; }
+  /* Keep the buttons of the export dialog in sight. */
+  dialog { max-height: calc(100dvh - 12px); }
+  #saver { padding-block: 12px; }
+  #saver .title { margin-bottom: 8px; }
+  #saver .line { margin-bottom: 5px; }
+  #saver .choice button { min-height: 30px; }
+  #saver .slider { min-height: 32px; margin-bottom: 5px; }
+  #saver .track { height: 32px; }
+  #saver .track::before { inset-block: 14.5px; }
+  #saver .track i { top: 14.5px; }
+  #saver .track b { top: 6px; }
+  #saver .help { margin-top: 6px; }
+  #saver .done { margin-top: 8px; }
   .film #copy { margin: 0; }
   .zoom button { padding-inline: 4px; min-width: 34px; }
   .zoom span { min-width: 38px; font-size: 11px; }
