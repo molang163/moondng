@@ -7,12 +7,15 @@
 /// 8–16 bit images with up to four samples per pixel, strips for larger
 /// plane counts, and predicted Deflate for uint32 and floating point.
 /// LosslessJPEGXL is opt-in for one or three uint8–16 or float16 planes.
+/// LossyJPEGXL(distance) explicitly recompresses an existing integer
+/// Bayer or LinearRaw DNG. The distance must be in [0.1, 3].
 #derive(Eq, Debug)
 pub(all) enum Compression {
   Auto
   Uncompressed
   LosslessJPEG
   LosslessJPEGXL
+  LossyJPEGXL(Double)
   Deflate
 }
 
@@ -105,6 +108,8 @@ fn layout(
       raise @dng.InvalidOption(
         "lossless JPEG XL needs 1 or 3 uint8–16 or float16 samples per pixel",
       )
+    LossyJPEGXL(_) =>
+      raise @dng.InvalidOption("lossy JPEG XL needs an existing DNG")
     Uncompressed => 1
     Deflate if wide => 8
     Deflate =>

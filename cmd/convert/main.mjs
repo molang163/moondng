@@ -6,7 +6,8 @@ import {closeSync, fstatSync, openSync, readFileSync, readSync, statSync, unlink
 import {loadModule, toModule, fromModule} from "../bridge.mjs";
 
 function usage() {
-  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none] [--edits FILE.json]");
+  console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy-jxl DISTANCE] [--edits FILE.json]");
+  console.error("--lossy-jxl takes a distance from 0.1 to 3 and changes samples.");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc edits INPUT.dng");
   process.exit(2);
 }
@@ -34,13 +35,13 @@ function readInto(fd, position, data) {
   return data;
 }
 
-function convert(api, path, output, code, recipe) {
+function convert(api, path, output, code, recipe, distance) {
   const message = bytes => new TextDecoder().decode(fromModule(api, bytes));
   const edits = recipe ? readInput(recipe) : Buffer.alloc(0);
   if (recipe && !edits.length) throw new Error("empty edit recipe");
   const input = readInput(path);
   const size = input.length;
-  const first = api.begin(toModule(api, input), code, toModule(api, edits));
+  const first = api.begin(toModule(api, input), code, toModule(api, edits), distance);
   if (first < 0) throw new Error(message(api.error()));
   const fd = openSync(output, "wx+");
   let verified = false;
@@ -72,6 +73,7 @@ function convert(api, path, output, code, recipe) {
     }
     if (count !== -2) throw new Error(message(api.error()));
     verified = true;
+    if (code === -1) console.log("lossy JPEG XL distance " + distance + ", verified decoding and digest");
     console.log(`verified ${size} -> ${pos} bytes`);
   } finally {
     try { closeSync(fd); } finally { if (!verified) unlinkSync(output); }
@@ -84,10 +86,13 @@ if (command === "edits" ? output !== undefined : command !== "convert" || !outpu
 const options = new Map();
 for (let i = 0; i < args.length; i += 2) {
   const key = args[i];
-  if (!["--edits", "--compression"].includes(key) || options.has(key) || !args[i + 1]) usage();
+  if (!["--edits", "--compression", "--lossy-jxl"].includes(key) || options.has(key) || !args[i + 1]) usage();
   options.set(key, args[i + 1]);
 }
-const code = new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["jxl", 52546], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
+const lossy = options.get("--lossy-jxl");
+const distance = Number(lossy ?? "0");
+if (lossy && (options.has("--compression") || !/^[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(lossy) || !(distance >= 0.1 && distance <= 3))) usage();
+const code = lossy ? -1 : new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["jxl", 52546], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
 if (code === undefined) usage();
 try {
   const api = await loadModule(target, "convert");
@@ -96,7 +101,7 @@ try {
     if (!data.length) throw new Error(new TextDecoder().decode(fromModule(api, api.error())));
     console.log(new TextDecoder().decode(data));
   } else {
-    convert(api, source, output, code, options.get("--edits"));
+    convert(api, source, output, code, options.get("--edits"), distance);
   }
 } catch (error) {
   console.error("moondng: " + error.message);

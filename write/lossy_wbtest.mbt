@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
+  let width = 261
+  let height = 519
+  let black = [100.0, 80.0, 45.0, 31.0]
+  let camera = {
+    ..test_camera(Bayer(GBRG)),
+    black: Some(black),
+    active: Some({ x: 1, y: 3, width: 257, height: 512, }),
+  }
+  let data = small(width * height, i => {
+    let x = i % width
+    let y = i / width
+    let cell = ((y - 3) & 1) * 2 + ((x - 1) & 1)
+    black[cell].to_int() + 700 * cell + (7 * x + 3 * y) % 1536
+  })
+  let source = encode(data, width~, height~, bits=12, camera~)
+  let edits = parse_edits(b"{\"exposure\":0.5}")
+  let result = convert(source, compression=LossyJPEGXL(0.2), edits~)
+  verify(source, result, lossy_jxl=0.2, edits~)
+  verify_prefix(source, result, lossy_jxl=0.2, edits~)
+  let original = @dng.decode(source).linearize().values
+  let raw = @dng.decode(result)
+  let actual = raw.linearize().values
+  assert_eq(raw.meta.version, "1.7.1.0")
+  assert_eq(raw.meta.compatibility.issues.length(), 0)
+  assert_true(@dng.verify_digests(result)[0].matches)
+  assert_eq(original.length(), actual.length())
+  let mut error = 0.0
+  for i in 0..<original.length() {
+    error += (original[i] - actual[i]).abs()
+  }
+  assert_true(error / original.length().to_double() < 0.005)
+  let wrong = Ok(verify(source, result, lossy_jxl=0.25)) catch { e => Err(e) }
+  assert_true(wrong is Err(@dng.Invalid(_)))
+  let exact = Ok(verify(source, result)) catch { e => Err(e) }
+  assert_true(exact is Err(@dng.Invalid(_)))
+  let corrupt = result.to_array()
+  let offset = @dng.decode_header(result).blocks()[2].offset.to_int()
+  corrupt[offset] = 0
+  let broken = Ok(
+    verify_prefix(source, Bytes::from_array(corrupt), lossy_jxl=0.2),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(broken is Err(_))
+}
+
+///|
+test "explicit lossy distance works for one tile, short edges and linear color" {
+  for
+    (sensor, distance, w, h) in [
+      (Monochrome, 3.0, 1, 1),
+      (Bayer(RGGB), 0.1, 13, 7),
+      (LinearRGB, 0.5, 19, 263),
+    ] {
+    let camera = test_camera(sensor)
+    let (planes, _) = sensor.shape()
+    let data = small(w * h * planes, i => (i * 13 + 25) % 256)
+    let input = encode(
+      data,
+      width=w,
+      height=h,
+      bits=8,
+      camera~,
+      compression=Uncompressed,
+    )
+    let output = convert(input, compression=LossyJPEGXL(distance))
+    verify(input, output, lossy_jxl=distance)
+    verify_prefix(input, output, lossy_jxl=distance)
+    let image = @dng.decode(output)
+    // Invert the companding curve independently of the renderer. The
+    // wrap at 255 puts hard red and blue transitions inside 8x8 blocks.
+    if sensor is LinearRGB {
+      let mut linear_error = 0.0
+      for i in 0..<(w * h * planes) {
+        let code = image.value_at(i / 3 % w, i / 3 / w, plane=i % 3).unwrap() /
+          65535.0
+        let actual = 255.0 * code * (1.0 + 15.0 * code * code) / 16.0
+        let expected = ((i * 13 + 25) % 256).to_double()
+        let diff = (actual - expected).abs()
+        linear_error += diff
+      }
+      assert_true(linear_error < (w * h * planes * 8).to_double())
+    }
+    assert_eq(image.meta.opcode_lists[1].length(), planes)
+    assert_eq(image.meta.compatibility.issues.length(), 0)
+    assert_true(@dng.verify_digests(output)[0].matches)
+    let before = @dng.decode(input).develop(bits=8).pixels
+    let after = image.develop(bits=8).pixels
+    assert_eq(before.length(), after.length())
+    let mut error = 0
+    for i in 0..<after.length() {
+      error += (before[i].to_int() - after[i].to_int()).abs()
+    }
+    assert_true(
+      error < after.length() * 8,
+      msg="width=\{w}, error=\{error}, length=\{after.length()}",
+    )
+  }
+}
+
+///|
+test "lossy JPEG XL cannot silently change create or lossless modes" {
+  let camera = test_camera(Monochrome)
+  let data = small(16 * 16, i => i)
+  let src = encode(data, width=16, height=16, camera~)
+  for d in [0.0, -1.0, 0.09, 3.1, 0.0 / 0.0] {
+    let result = Ok(convert(src, compression=LossyJPEGXL(d))) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@dng.InvalidOption(_)))
+  }
+  let lossless = convert(src, compression=LosslessJPEGXL)
+  assert_eq(@dng.inspect_dng(lossless).jxl_distance, Some(0.0))
+  verify(src, lossless)
+  let wrong = Ok(verify(src, lossless, lossy_jxl=0.2)) catch { e => Err(e) }
+  assert_true(wrong is Err(@dng.Invalid(_)))
+  let create = Ok(
+    encode(data, width=16, height=16, camera~, compression=LossyJPEGXL(1.0)),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(create is Err(@dng.InvalidOption(_)))
+  let fuji = encode(data, width=16, height=16, camera=test_camera(xtrans()))
+  let unsupported = Ok(convert(fuji, compression=LossyJPEGXL(1.0))) catch {
+    e => Err(e)
+  }
+  assert_true(unsupported is Err(@dng.Unsupported(_)))
+}

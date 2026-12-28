@@ -76,6 +76,8 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 
 ## JPEG XL
 
+- For lossy DNG writing we compared Adobe DNG SDK 1.7.1 `dng_validate -lossyMosaicJXL` and `-proxy 65535` with `cjxl` on the same pre-encoding samples. We consulted `dng_negative.cpp` for the tone range and inverse polynomial, and `dng_jpeg_image.cpp` and `dng_jxl.cpp` for tile input and compression hints. The [MoonBit implementation](../write/compand.mbt) builds a local table from half-code boundaries and keeps the original linear correction opcodes after the inverse curve. No SDK code is included.
+
 - The [VarDCT encoder](../internal/jxl_encode) uses the transform, default quantization weights, coefficient order and coding contexts in [libjxl-tiny at 8eae181](https://github.com/libjxl/libjxl-tiny/tree/8eae18172059d54f5c734ca814f23b96eebff859/encoder) as references. See [NOTICE](../NOTICE) for the adapted files and BSD-3-Clause terms. The MoonBit code uses a scaled 8×8 DCT, a local activity estimate and one group per tile.
 
 - The [lossless encoder](../internal/jxl_encode) writes a single Modular group per DNG tile. Its bitstream layout, predictor edge rules and hybrid integers were checked against the [MoonBit decoder](../internal/jxl) and the ISO/IEC 18181-1 fields it parses. The forward YCoCg-R lifting steps for integer RGB invert [Modular RCT 6](../internal/jxl/modular/rct.mbt). The input is unscaled sensor data. Adobe DNG SDK 1.7.1 (`dng_jxl.cpp`) and libjxl's `djxl` were used to check the integer output type and code alignment. The encoder does not link either library.

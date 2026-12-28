@@ -13,6 +13,7 @@ pub struct Encoder {
   priv l : Layout
   priv digest : @dng.RawDigest
   priv original : (@dng.RawRows, Array[BytesView])?
+  priv lossy : Lossy?
   priv sizes : Array[Int32]
   priv mut y : Int32
   priv mut tiles : Array[Tile]
@@ -26,11 +27,15 @@ fn start(
   meta : @dng.Metadata?,
   edits? : @edit.Edits,
   original? : (@dng.RawRows, Array[BytesView]),
+  lossy? : Lossy,
 ) -> Encoder raise @dng.DngError {
   if edits is Some(settings) {
     file.set_edits(settings)
   }
-  file.storage(l, meta)
+  file.storage(l, meta, interleave=lossy is Some({ bayer: true, .. }))
+  if lossy is Some(plan) {
+    plan.configure(file)
+  }
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
     header_size,
@@ -38,6 +43,7 @@ fn start(
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
     original,
+    lossy,
     sizes: [],
     y: 0,
     tiles: [],
@@ -110,9 +116,11 @@ pub fn Encoder::replace(
 }
 
 ///|
-/// Open a lossless transcode. Read rows_needed() rows from the returned
+/// Open a transcode. Read rows_needed() rows from the returned
 /// reader and pass each band to push until rows_needed() returns zero.
 /// Auto can reuse existing lossy JPEG blocks and requires unchanged rows.
+/// LossyJPEGXL(distance) is opt-in and changes stored samples. It scans
+/// the original for tone ranges and uses a distance between 0.1 and 3.
 /// Use replace to supply different samples.
 pub fn transcode(
   source : Bytes,
@@ -121,6 +129,9 @@ pub fn transcode(
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   let reader = @dng.read_rows(source)
   let m = reader.meta
+  if compression is LossyJPEGXL(distance) {
+    return (start_lossy(source, reader, distance, edits), reader)
+  }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
     Floating(
@@ -212,6 +223,14 @@ pub fn Encoder::push(
   }
   self.closed = true
   let chunks = []
+  if self.lossy is Some(plan) {
+    guard data is U16(samples) else {
+      raise @dng.InvalidOption("lossy JPEG XL needs integer samples")
+    }
+    plan.push(self, samples, rows, chunks)
+    self.closed = false
+    return chunks
+  }
   if self.original is Some((original, parts)) {
     let expected = original.read(rows, block_digest=self.digest)
     guard difference(data, expected) is None else {

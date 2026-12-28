@@ -9,23 +9,39 @@ async fn convert(
 ) -> Unit {
   let mut mode = None
   let mut recipe = None
+  let mut lossy_jxl = None
   for i = 0; i < opts.length(); i = i + 2 {
     guard i + 1 < opts.length() else {
       raise Usage("missing convert option value")
     }
     match opts[i] {
-      "--compression" if mode is None => mode = Some(opts[i + 1])
+      "--compression" if mode is None && lossy_jxl is None =>
+        mode = Some(opts[i + 1])
+      "--lossy-jxl" if mode is None && lossy_jxl is None => {
+        let distance = @string.parse_double(opts[i + 1]) catch {
+          _ => raise Usage("--lossy-jxl needs a distance in [0.1, 3]")
+        }
+        guard distance >= 0.1 && distance <= 3.0 else {
+          raise Usage("--lossy-jxl needs a distance in [0.1, 3]")
+        }
+        lossy_jxl = Some(distance)
+      }
       "--edits" if recipe is None => recipe = Some(opts[i + 1])
       _ => raise Usage("unknown or repeated convert option: \{opts[i]}")
     }
   }
-  let compression : @write.Compression = match mode {
-    None | Some("auto") => Auto
-    Some("none") => Uncompressed
-    Some("jpeg") => LosslessJPEG
-    Some("jxl") => LosslessJPEGXL
-    Some("deflate") => Deflate
-    _ => raise Usage("convert expects --compression auto|jpeg|jxl|deflate|none")
+  let compression : @write.Compression = if lossy_jxl is Some(d) {
+    LossyJPEGXL(d)
+  } else {
+    match mode {
+      None | Some("auto") => Auto
+      Some("none") => Uncompressed
+      Some("jpeg") => LosslessJPEG
+      Some("jxl") => LosslessJPEGXL
+      Some("deflate") => Deflate
+      _ =>
+        raise Usage("convert expects --compression auto|jpeg|jxl|deflate|none")
+    }
   }
   let edits = match recipe {
     None => None
@@ -65,7 +81,13 @@ async fn convert(
     }
     continue pos + n
   }
-  let check = @write.Verifier::new(source, header, size.to_int(), edits?)
+  let check = @write.Verifier::new(
+    source,
+    header,
+    size.to_int(),
+    edits?,
+    lossy_jxl?,
+  )
   while check.next_range() is Some((offset, count)) {
     check.push(
       if count == 0 {
@@ -76,5 +98,8 @@ async fn convert(
     )
   }
   check.finish()
+  if lossy_jxl is Some(distance) {
+    println("lossy JPEG XL distance \{distance}, verified decoding and digest")
+  }
   println("verified \{source.length()} -> \{size} bytes")
 }

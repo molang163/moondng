@@ -10,6 +10,7 @@ fn replacement(
   source : Array[Directory],
   le : Bool,
   movable_notes : Bool,
+  sensor_unchanged~ : Bool,
 ) -> Container {
   let fields = root.fields
   if root.id != raw.id {
@@ -29,10 +30,14 @@ fn replacement(
   }
   for
     tag in [
-      330, 50712, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51041,
-      51111, 51177, 51178, 51179, 51180, 51181, 52545, 52548, 52550,
+      330, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51111, 51177,
+      51178, 51179, 51180, 51181, 52545, 52548, 52550,
     ] {
     fields.remove(tag)
+  }
+  if !sensor_unchanged {
+    fields.remove(50712)
+    fields.remove(51041)
   }
   let main = Directory::{ id: root.id, next: 0, fields, }
   let dirs = [main]
@@ -66,6 +71,7 @@ fn from_source(
   source : Bytes,
   m : @dng.Metadata,
   replace~ : Bool,
+  omit_previews~ : Bool = false,
   mask? : Bytes,
 ) -> Container raise @dng.DngError {
   let views = @dng.tiff_directories(source)
@@ -97,13 +103,15 @@ fn from_source(
     if dir.id != m.ifd_offset {
       continue
     }
-    if replace {
+    if replace ||
+      (omit_previews && m.auxiliary.iter().all(a => a.role is Preview)) {
       return replacement(
         dirs[0],
         dir,
         dirs,
         m.little_endian,
         m.capture.maker_note_safe,
+        sensor_unchanged=omit_previews,
       )
     }
     return {
@@ -139,6 +147,7 @@ fn Container::storage(
   self : Container,
   l : Layout,
   meta : @dng.Metadata?,
+  interleave~ : Bool,
 ) -> Unit {
   let le = self.le
   let root = self.dirs[0].fields
@@ -146,7 +155,9 @@ fn Container::storage(
   // NewRawImageDigest is optional to older readers. Category 16 in SOF3
   // follows DNG 1.1. Preserve non-storage feature requirements, including
   // required opcodes, but remove floors imposed by the old compression.
-  let mut backward = if l.compression == 52546 {
+  let mut backward = if interleave {
+    0x01070100
+  } else if l.compression == 52546 {
     0x01070000
   } else if l.float || l.compression is (8 | 34892) || self.mask is Some(_) {
     0x01040000

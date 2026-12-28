@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-这里的命令用 `next/write` 分支的源码运行。在仓库根目录执行，输出请选择新文件名。
+在仓库根目录执行，输出请选择新文件名。默认转存会保留原始感光值。下文的有损 JPEG XL 还在 `next/write-lossy` 分支试验。
 
 ```sh
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --edits examples/edits.json
@@ -69,6 +69,20 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 四端命令行每次从磁盘读回最多 1 MiB 的文件头，和 `enc.finish()` 的结果逐字节对照，覆盖目录、相机信息、预览和其他帧。全部相同后复用这份文件头，按行分段核对主图。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
 
 少数三星手机把末尾的 YCbCr 预览长度写成实际字节数的两倍。只有单条带、偶数宽高、特定的位深标法和文件结尾都与每像素 1.5 字节吻合时，才按实际长度保存预览。预览的原始内容和位深标签沿用原片，Adobe 仍会指出原有的位深问题。
+
+## 用有损 JPEG XL 另存一份较小的 DNG
+
+**保留原片。** 这个选项会改变像素，适合制作可继续调整的副本。需要支持 JPEG XL 的 DNG 读者。下面的命令只在输出路径不存在时写入。
+
+```sh
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy-jxl 0.2
+```
+
+`--lossy-jxl` 后面是 0.1 到 3 之间的距离，数值越小通常越接近原图。可加 `--edits`，不能同时指定 `--compression`。库里用 `@write.convert(source, compression=LossyJPEGXL(0.2))`，再用 `@write.verify(source, result, lossy_jxl=0.2)`。命令行会读回每个块，检查能否解码、距离和图像布局是否正确、摘要和所给配方是否匹配。这个检查不能衡量画质。
+
+输入支持 8–16 位整数 Bayer、单色和三通道 LinearRaw。黑电平最多按 2 × 2 重复，暂不支持逐行、逐列偏差和存储域的校正指令。先在线性化和扣黑后统计有效区域各通道的亮度范围，再用三次曲线给暗部多分配一些码值。两端各允许舍去约十万分之一的极端值。文件把反变换写在 `OpcodeList2` 的开头，解码器会在原有镜头校正之前还原亮度。只有普通预览时，副本省去这些预览。有语义遮罩等辅助图时保留原目录关系。
+
+Bayer 把每个 2 × 2 单元的四个位置分开存放，让相邻的同色像素一起参与 8 × 8 变换。写入行列交错系数 2 和 DNG 1.7.1 版本要求。单色和三通道不做交错，要求 DNG 1.7。所有块用 16 位 JPEG XL VarDCT，`JXLDistance` 记录所选距离。纯 MoonBit 编码器没有与 libjxl 一一对应的速度和工作量档位，因此省去这两项可选提示。
 
 ## 可选的无损 JPEG XL
 

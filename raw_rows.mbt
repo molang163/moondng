@@ -10,6 +10,7 @@ pub struct RawRows {
   priv image : RawImage
   priv file : DngFile
   priv external : Bool
+  priv storage_order : Bool
   priv source : Bytes
   priv mut band : SampleData
   priv mut top : Int32
@@ -21,7 +22,13 @@ pub struct RawRows {
 /// With file_size, supply only the prefix emitted by the DNG writer.
 /// Main image blocks must follow in order. Fetch the bytes requested by
 /// next_range and supply them to read, which validates the compressed data.
-pub fn read_rows(data : Bytes, file_size? : Int32) -> RawRows raise DngError {
+/// With storage_order, keep the row and column fields in their on-disk
+/// order. This lets a streaming verifier process interleaved JPEG XL tiles.
+pub fn read_rows(
+  data : Bytes,
+  file_size? : Int32,
+  storage_order~ : Bool = false,
+) -> RawRows raise DngError {
   if file_size is Some(n) && n <= data.length() {
     raise Invalid("missing main image after DNG prefix")
   }
@@ -30,6 +37,7 @@ pub fn read_rows(data : Bytes, file_size? : Int32) -> RawRows raise DngError {
   let image = file.main.header(data)
   let meta = image.meta
   if file_size is Some(_) &&
+    !storage_order &&
     (meta.row_interleave_factor != 1 || meta.column_interleave_factor != 1) {
     raise Unsupported("interleaved fields require the full image")
   }
@@ -38,11 +46,38 @@ pub fn read_rows(data : Bytes, file_size? : Int32) -> RawRows raise DngError {
     image,
     file,
     external: file_size is Some(_),
+    storage_order,
     source: data,
     band: image.data,
     top: 0,
     y: 0,
   }
+}
+
+///|
+/// Visit the original rows once before reading them, for example to
+/// measure the range of each plane. Treat each band as read-only.
+/// A single compressed strip has to be decoded in full, so reuse it.
+pub fn RawRows::scan(
+  self : RawRows,
+  visit : (Int32, SampleData) -> Unit raise DngError,
+) -> Unit raise DngError {
+  guard !self.external && self.y == 0 else {
+    raise InvalidOption("scan requires a complete, unread DNG")
+  }
+  let m = self.meta
+  if m.compression != 1 && self.image.layout.offsets.length() == 1 {
+    let band = self.read(m.height)
+    visit(0, band)
+    self.band = band
+  } else {
+    while self.y < m.height {
+      let row = self.y
+      visit(row, self.read((m.height - row).min(256)))
+    }
+  }
+  self.top = 0
+  self.y = 0
 }
 
 ///|
@@ -118,7 +153,8 @@ fn RawRows::load_band(
   let image = self.image
   let m = self.meta
   let layout = image.layout
-  if m.row_interleave_factor != 1 || m.column_interleave_factor != 1 {
+  if !self.storage_order &&
+    (m.row_interleave_factor != 1 || m.column_interleave_factor != 1) {
     self.band = image.decode_all(self.source).data
     return
   }
@@ -229,8 +265,10 @@ pub fn RawRows::read(
   let layout = self.image.layout
   if block_digest is Some(digest) {
     guard m.compression is (34892 | 52546) &&
-      m.row_interleave_factor == 1 &&
-      m.column_interleave_factor == 1 &&
+      (
+        self.storage_order ||
+        (m.row_interleave_factor == 1 && m.column_interleave_factor == 1)
+      ) &&
       layout.block_planes == m.samples_per_pixel else {
       raise InvalidOption("expected lossy JPEG or JPEG XL blocks in row order")
     }

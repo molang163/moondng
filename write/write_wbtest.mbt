@@ -692,6 +692,7 @@ fn verify_prefix(
   output : Bytes,
   edits? : @edit.Edits,
   header_size? : Int32,
+  lossy_jxl? : Double,
 ) -> Unit raise {
   let start = match header_size {
     Some(n) => n
@@ -702,6 +703,7 @@ fn verify_prefix(
     output[:start].to_owned(),
     output.length(),
     edits?,
+    lossy_jxl?,
   )
   let mut previous = start
   while check.next_range() is Some((pos, n)) {

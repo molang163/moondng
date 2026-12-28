@@ -133,6 +133,9 @@ pub fn quantize(
   let x_qm_scale = if step < 0.299 || step > 1.25 { 3 } else { 2 }
   let x_mul = if x_qm_scale == 3 { 1.25F } else { 1.0F }
   let target = 0.8294 / (step * scale)
+  // Luma masking underestimates the cost of errors across saturated
+  // colour edges, which the inverse scene curve amplifies near white.
+  let floor = if gray { 1 } else { (target * 0.75 + 0.5).to_int() }
   let n = width * height / 64
   let quant = FixedArray::make(n, 0)
   let coeffs = FixedArray::make(192 * n, 0)
@@ -147,7 +150,7 @@ pub fn quantize(
       let base = (by * width + bx) * 8 * planes
       to_xyb(data, base, width * planes, gray, x, y, b)
       dct(y, freq)
-      let q = adaptive_quant(y, freq[0] / 64.0F, target)
+      let q = adaptive_quant(y, freq[0] / 64.0F, target).max(floor)
       quant[block] = q
       let ac = Float::from_double(scale * q.to_double())
       let ydc = quantize_value(freq[0] * (512.0F * dc_scale), 0.5F)

@@ -20,7 +20,7 @@ pub fn replace(Bytes, @moondng.SampleData, bits? : Int32, black? : Array[Double]
 
 pub fn transcode(Bytes, compression? : Compression, edits? : @edit.Edits) -> (Encoder, @moondng.RawRows) raise @moondng.DngError
 
-pub fn verify(Bytes, Bytes, edits? : @edit.Edits) -> Unit raise @moondng.DngError
+pub fn verify(Bytes, Bytes, edits? : @edit.Edits, lossy_jxl? : Double) -> Unit raise @moondng.DngError
 
 // Errors
 
@@ -47,6 +47,7 @@ pub(all) enum Compression {
   Uncompressed
   LosslessJPEG
   LosslessJPEGXL
+  LossyJPEGXL(Double)
   Deflate
 }
 
@@ -76,7 +77,7 @@ pub(all) enum Sensor {
 
 type Verifier
 pub fn Verifier::finish(Self) -> Unit raise @moondng.DngError
-pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits) -> Self raise @moondng.DngError
+pub fn Verifier::new(Bytes, Bytes, Int32, edits? : @edit.Edits, lossy_jxl? : Double) -> Self raise @moondng.DngError
 pub fn Verifier::next_range(Self) -> (Int32, Int32)? raise @moondng.DngError
 pub fn Verifier::push(Self, Bytes) -> Unit raise @moondng.DngError
 

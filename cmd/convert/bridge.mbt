@@ -39,6 +39,7 @@ priv struct Job {
   encoder : @write.Encoder
   input : @dng.RawRows
   edits : @edit.Edits?
+  lossy_jxl : Double?
   mut chunks : Array[Bytes]
 }
 
@@ -60,8 +61,10 @@ pub fn begin(
   data : FixedArray[Byte],
   code : Int32,
   recipe : FixedArray[Byte],
+  distance : Double,
 ) -> Int32 {
   let compression : @write.Compression = match code {
+    -1 => LossyJPEGXL(distance)
     0 => Auto
     1 => Uncompressed
     7 => LosslessJPEG
@@ -92,7 +95,8 @@ pub fn begin(
       return -1
     }
   }
-  current.val = Some({ source, encoder, input, edits, chunks: [], })
+  let lossy_jxl = if code == -1 { Some(distance) } else { None }
+  current.val = Some({ source, encoder, input, edits, lossy_jxl, chunks: [], })
   encoder.header_size
 }
 
@@ -165,7 +169,13 @@ fn verify_range(bytes : Bytes, size : Int32) -> Int32 {
     let check = if size > 0 {
       guard current.val is Some(job) else { return -1 }
       current.val = None
-      @write.Verifier::new(job.source, bytes, size, edits?=job.edits)
+      @write.Verifier::new(
+        job.source,
+        bytes,
+        size,
+        edits?=job.edits,
+        lossy_jxl?=job.lossy_jxl,
+      )
     } else {
       guard checking.val is Some(check) else { return -1 }
       check.push(bytes)

@@ -52,6 +52,34 @@ class ConvertTest(unittest.TestCase):
                     self.assertEqual(data.count(private), 1)
                     self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
 
+    def test_lossy_requires_a_distance_and_new_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            d = Path(work)
+            source = d / "my original.dng"
+            original = fixture()
+            source.write_bytes(original)
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = d / (name + " lossy.dng")
+                    for opts in [[], ["0"], ["-1"], ["NaN"], ["3.01"], ["bad"],
+                                 ["0.2", "--compression", "jxl"],
+                                 ["0.2", "--lossy-jxl", "1"]]:
+                        result = subprocess.run([*cmd, "convert", source, out, "--lossy-jxl", *opts],
+                                                capture_output=True)
+                        self.assertNotEqual(result.returncode, 0, opts)
+                        self.assertFalse(out.exists())
+                    for path in [source, out]:
+                        result = subprocess.run([*cmd, "convert", source, path, "--lossy-jxl", "0.2",
+                                                 "--edits", EDITS], capture_output=True)
+                        if path == source:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertEqual(source.read_bytes(), original)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn(b"lossy JPEG XL distance 0.2", result.stdout)
+                    self.assertEqual(out.read_bytes(), (d / "native lossy.dng").read_bytes())
+                    self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+
     def test_convert(self):
         with tempfile.TemporaryDirectory() as work:
             d = Path(work)

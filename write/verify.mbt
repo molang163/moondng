@@ -34,6 +34,7 @@ struct Verifier {
   before : @dng.RawRows
   after : @dng.RawRows
   sum : @dng.RawDigest
+  lossy : Bool
   mut y : Int32
 }
 
@@ -43,12 +44,14 @@ fn open_verifier(
   result : Bytes,
   edits : @edit.Edits?,
   file_size? : Int32,
+  lossy_jxl? : Double,
 ) -> Verifier raise @dng.DngError {
   if edits is Some(_) && saved_edits(result, edits) != edits {
     raise @dng.Invalid("missing or mismatched darkroom recipe")
   }
   let before = @dng.read_rows(source)
-  let after = @dng.read_rows(result, file_size?)
+  let lossy = lossy_jxl is Some(_)
+  let after = @dng.read_rows(result, file_size?, storage_order=lossy)
   let m = after.meta
   guard m.width == before.meta.width &&
     m.height == before.meta.height &&
@@ -56,7 +59,35 @@ fn open_verifier(
     m.sample_format == before.meta.sample_format else {
     raise @dng.Invalid("converted image geometry or sample format changed")
   }
+  if !lossy && m.compression == 52546 && m.jxl_distance is Some(d) && d > 0.0 {
+    raise @dng.Invalid("lossy JPEG XL requires explicit verification distance")
+  }
+  if lossy_jxl is Some(distance) {
+    let factor = if before.meta.bayer.is_bayer() { 2 } else { 1 }
+    guard distance >= 0.1 &&
+      distance <= 3.0 &&
+      m.compression == 52546 &&
+      m.bits == 16 &&
+      m.sample_format == 1 &&
+      m.jxl_distance == Some(Float::from_double(distance).to_double()) &&
+      m.row_interleave_factor == factor &&
+      m.column_interleave_factor == factor &&
+      m.active == before.meta.active &&
+      m.cfa_pattern == before.meta.cfa_pattern &&
+      m.white_levels.iter().all(x => x == 65535.0) &&
+      m.black_max.iter().all(x => x == 0.0) &&
+      m.opcode_lists[1].length() >= m.samples_per_pixel else {
+      raise @dng.Invalid("mismatched lossy JPEG XL layout or distance")
+    }
+    for c in 0..<m.samples_per_pixel {
+      let op = m.opcode_lists[1][c]
+      guard op.id == 8U && op.flags == 0U else {
+        raise @dng.Invalid("missing lossy JPEG XL tone mapping")
+      }
+    }
+  }
   {
+    lossy,
     before,
     after,
     sum: @dng.RawDigest::new(compressed=m.compression is (34892 | 52546)),
@@ -67,13 +98,16 @@ fn open_verifier(
 ///|
 /// Open a readback check with the original file, the stored header from
 /// Encoder::finish, and the total length of the written file.
+/// Pass lossy_jxl only for an intentional LossyJPEGXL conversion. It
+/// checks distance, geometry, levels, decoding and digest instead of equality.
 pub fn Verifier::new(
   source : Bytes,
   header : Bytes,
   file_size : Int32,
   edits? : @edit.Edits,
+  lossy_jxl? : Double,
 ) -> Verifier raise @dng.DngError {
-  open_verifier(source, header, edits, file_size~)
+  open_verifier(source, header, edits, file_size~, lossy_jxl?)
 }
 
 ///|
@@ -104,13 +138,15 @@ fn Verifier::compare(
     chunk?=data,
     block_digest?=if compressed { Some(self.sum) } else { None },
   )
-  let a = self.before.read(rows)
-  if difference(a, b) is Some(i) {
-    let row = self.y + i / planes / m.width
-    let x = i / planes % m.width
-    raise @dng.Invalid(
-      "sample mismatch at x=\{x}, y=\{row}, plane=\{i % planes}",
-    )
+  if !self.lossy {
+    let a = self.before.read(rows)
+    if difference(a, b) is Some(i) {
+      let row = self.y + i / planes / m.width
+      let x = i / planes % m.width
+      raise @dng.Invalid(
+        "sample mismatch at x=\{x}, y=\{row}, plane=\{i % planes}",
+      )
+    }
   }
   if !compressed {
     let byte_codes = m.bits == 8 ||
@@ -131,7 +167,7 @@ pub fn Verifier::push(
 }
 
 ///|
-/// Require every sample to have been compared, then check NewRawImageDigest.
+/// Require a complete readback, then check NewRawImageDigest.
 pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
   let m = self.after.meta
   guard self.y == m.height else {
@@ -153,12 +189,15 @@ pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
 /// Decode both rasters in bands and compare every stored value, including
 /// masked margins and the sign of zero. Also recompute NewRawImageDigest.
 /// If edits were supplied, check the recipe and the Camera Raw settings.
+/// Explicit lossy_jxl checks the requested distance and storage parameters
+/// in place of exact sample comparison. All blocks must still decode.
 pub fn verify(
   source : Bytes,
   result : Bytes,
   edits? : @edit.Edits,
+  lossy_jxl? : Double,
 ) -> Unit raise @dng.DngError {
-  let check = open_verifier(source, result, edits)
+  let check = open_verifier(source, result, edits, lossy_jxl?)
   while check.y < check.after.meta.height {
     check.compare(None)
   }
