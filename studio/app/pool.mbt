@@ -145,6 +145,10 @@ fn gather(
   act : (Array[Js]) -> Unit,
 ) -> Unit {
   let replies = Array::make(count, nothing())
+  if count == 0 {
+    act(replies)
+    return
+  }
   let mut waiting = count
   for i in 0..<count {
     ask(i, reply => {

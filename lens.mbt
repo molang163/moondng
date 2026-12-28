@@ -270,30 +270,43 @@ fn GainMap::apply(
     return
   }
   let cols = self.cols
-  let ix = FixedArray::make(right - left, 0)
-  let fx = FixedArray::make(right - left, 0.0)
-  for x = left; x < right; x = x + dx {
+  let count = (right - left - 1) / dx + 1
+  let ix = FixedArray::make(count, 0)
+  let fx = FixedArray::make(count, 0.0)
+  for j in 0..<count {
+    let x = left + j * dx
     let u = ((x.to_double() + 0.5) / w.to_double() - self.origin_x) /
       self.spacing_x
     let a = u.clamp(min=0.0, max=(cols - 1).to_double())
-    ix[x - left] = a.to_int()
-    fx[x - left] = a - ix[x - left].to_double()
+    ix[j] = a.to_int()
+    fx[j] = a - ix[j].to_double()
   }
+  // A pair of grid rows usually spans many sensor rows. Expand the
+  // horizontal weights once per pair, preserving the interpolation order.
+  let upper = FixedArray::make(count, 0.0)
+  let lower = FixedArray::make(count, 0.0)
+  let mut previous = -1
   for y = top_y; y < bottom; y = y + dy {
     let v = ((y.to_double() + 0.5) / h.to_double() - self.origin_y) /
       self.spacing_y
     let b = v.clamp(min=0.0, max=(self.rows - 1).to_double())
     let row = b.to_int()
     let fy = b - row.to_double()
-    let top = row * cols
-    let low = (row + 1).min(self.rows - 1) * cols
-    let offset = (y - dst.y) * dst.width - dst.x
-    for x = left; x < right; x = x + dx {
-      let x0 = ix[x - left]
-      let x1 = (x0 + 1).min(cols - 1)
-      let f = fx[x - left]
-      let gain = self.interpolate(top, low, x0, x1, f, fy, sample)
-      let i = offset + x
+    if row != previous {
+      let top = row * cols
+      let low = (row + 1).min(self.rows - 1) * cols
+      for j in 0..<count {
+        let x0 = ix[j]
+        let x1 = (x0 + 1).min(cols - 1)
+        upper[j] = self.horizontal(top, x0, x1, fx[j], sample)
+        lower[j] = self.horizontal(low, x0, x1, fx[j], sample)
+      }
+      previous = row
+    }
+    let offset = (y - dst.y) * dst.width + (left - dst.x)
+    for j in 0..<count {
+      let gain = upper[j] * (1.0 - fy) + lower[j] * fy
+      let i = offset + j * dx
       values[i] = (values[i] * gain).clamp(min=0.0, max=1.0)
     }
   }
@@ -313,22 +326,19 @@ fn Vignette::gain(self : Vignette, x : Int32, y : Int32) -> Double {
 // DNG 1.7.1 pp. 115-116. The area selects the affected planes. As in
 // dng_validate, address the map by absolute image plane and repeat its
 // last channel for any higher plane.
-fn GainMap::interpolate(
+#inline
+fn GainMap::horizontal(
   self : GainMap,
-  top : Int32,
-  low : Int32,
+  row : Int32,
   x0 : Int32,
   x1 : Int32,
   fx : Double,
-  fy : Double,
   channel : Int32,
 ) -> Double {
   let grid = self.gains
   let n = self.channels
   let i = channel.min(n - 1)
-  let a = grid[(top + x0) * n + i] * (1.0 - fx) + grid[(top + x1) * n + i] * fx
-  let b = grid[(low + x0) * n + i] * (1.0 - fx) + grid[(low + x1) * n + i] * fx
-  a * (1.0 - fy) + b * fy
+  grid[(row + x0) * n + i] * (1.0 - fx) + grid[(row + x1) * n + i] * fx
 }
 
 ///|
@@ -440,7 +450,9 @@ fn GainMap::cell_gain(self : GainMap, p : GainCell, c : Int32) -> Double {
   if i < 0 || i >= self.area.planes {
     return 1.0
   }
-  self.interpolate(p.top, p.low, p.x0, p.x1, p.fx, p.fy, c)
+  let a = self.horizontal(p.top, p.x0, p.x1, p.fx, c)
+  let b = self.horizontal(p.low, p.x0, p.x1, p.fx, c)
+  a * (1.0 - p.fy) + b * p.fy
 }
 
 ///|

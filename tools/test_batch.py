@@ -110,6 +110,8 @@ def desktop(page, clis, source, recipe):
         page.locator("#crop").get_by_role("button", name=action, exact=True).click()
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).click()
     page.locator(".add").get_by_role("button", name="Radial", exact=True).click()
+    # A crop hides the previous canvas until the new frame is ready.
+    ready(page)
     area = page.locator("#base").bounding_box()
     center = (area["x"] + area["width"]/2, area["y"] + area["height"]/2)
     drag(page, center, (center[0] + area["width"]/4, center[1] + area["height"]/4))

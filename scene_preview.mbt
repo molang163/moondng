@@ -47,12 +47,45 @@ fn LinearSource::bin(
   let transpose = meta.orientation >= 5
   let sums = FixedArray::make(3, 0.0)
   let counts = FixedArray::make(3, 0)
-  let direct = self.cell_levels &&
-    self.ops.is_empty() &&
-    meta.samples_per_pixel == 1
+  let cells = if self.cell_levels &&
+    meta.samples_per_pixel == 1 &&
+    (
+      self.ops.is_empty() ||
+      (tile.step <= 64 && self.ops.all(op => op is Multiply(_)))
+    ) &&
+    self.raw.data is U16(samples) {
+    Some(samples)
+  } else {
+    None
+  }
+  // Map interpolation needs the original sensor coordinates. Reuse one
+  // band of complete bins, including the short end of a mirrored crop.
+  let batch = (64 / tile.step).max(1)
+  let values = if cells is Some(_) && !self.ops.is_empty() {
+    FixedArray::make(area.width * area.height.min(64), 0.0)
+  } else {
+    []
+  }
+  let mut first = 0
   let pattern = meta.cfa_pattern
   let scale = self.scales[0]
   for j, ys in rows {
+    if !values.is_empty() && j % batch == 0 && cells is Some(samples) {
+      let last = rows[(j + batch - 1).min(rows.length() - 1)]
+      first = ys.start.min(last.start)
+      let region = Rect::{
+        x: left,
+        y: first,
+        width: area.width,
+        height: ys.end.max(last.end) - first,
+      }
+      meta.load_cells(samples, region, values, [1.0, 1.0, 1.0, 1.0])
+      for op in self.ops {
+        if op is Multiply(map) {
+          map.apply(values, meta.active.width, meta.active.height, region~)
+        }
+      }
+    }
     for i, xs in cols {
       let k = 3 *
         (if transpose { i * tile.width + j } else { j * tile.width + i })
@@ -81,20 +114,51 @@ fn LinearSource::bin(
         sums[c] = 0.0
         counts[c] = 0
       }
-      if direct && self.raw.data is U16(samples) {
+      if cells is Some(samples) {
+        // Two adjacent Bayer sites always belong to different channels.
+        // Accumulate pairs in sensor order so that neither green shifts.
+        let width = xs.end - xs.start
+        let pairs = width / 2
+        let extra = width & 1
         for y in ys.start..<ys.end {
-          let pos = (y + meta.active.y) * meta.width + meta.active.x
-          let row = (y & 1) * 2
-          for x in xs.start..<xs.end {
-            let phase = row + (x & 1)
-            let c = pattern[phase]
-            sums[c] += normalize_site(
-              samples[pos + x].to_double(),
-              meta.black[phase],
-              scale,
-            )
-            counts[c] += 1
+          let phase = (y & 1) * 2 + (xs.start & 1)
+          let a = pattern[phase]
+          let b = pattern[phase ^ 1]
+          let mut u = sums[a]
+          let mut v = sums[b]
+          if values.is_empty() {
+            let pos = (y + meta.active.y) * meta.width +
+              meta.active.x +
+              xs.start
+            let black_a = meta.black[phase]
+            let black_b = meta.black[phase ^ 1]
+            for p in 0..<pairs {
+              let k = pos + p * 2
+              u += normalize_site(samples[k].to_double(), black_a, scale)
+              v += normalize_site(samples[k + 1].to_double(), black_b, scale)
+            }
+            if extra != 0 {
+              u += normalize_site(
+                samples[pos + width - 1].to_double(),
+                black_a,
+                scale,
+              )
+            }
+          } else {
+            let pos = (y - first) * area.width + xs.start - left
+            for p in 0..<pairs {
+              let k = pos + p * 2
+              u += values[k]
+              v += values[k + 1]
+            }
+            if extra != 0 {
+              u += values[pos + width - 1]
+            }
           }
+          sums[a] = u
+          sums[b] = v
+          counts[a] += pairs + extra
+          counts[b] += pairs
         }
       } else {
         for y in ys.start..<ys.end {

@@ -451,6 +451,8 @@ test "preview averages only measured sites after phase-specific black levels in 
         33422: (1, pattern),
         50719: (3, [0, 0]),
         50720: (3, [5, 4]),
+        50713: (3, [2, 2]),
+        50714: (5, [1, 2, 3, 2, 5, 2, 7, 2]),
         50717: (3, [1032]),
       }),
     )
@@ -462,12 +464,23 @@ test "preview averages only measured sites after phase-specific black levels in 
         ..src,
         meta: { ..src.meta, orientation, camera: color_fixture(), },
       }
+      // Use the scalar path as a reference for adjacent, differently
+      // calibrated sites and the odd last column of a mirrored crop.
+      let scalar = {
+        ..raw,
+        meta: {
+          ..raw.meta,
+          black_delta_v: Array::make(raw.meta.active.height, 0.0),
+        },
+      }
+      assert_true(raw.cell_levels() && !scalar.cell_levels())
       let photo = raw.scene()
       let output = raw.scene_color().out
       let plane = raw.linearize(gains=output.gains)
       let bounds = Rect::{ x: 0, y: 0, width: 5, height: 4, }
       for step in [2, 3, 0x7fffffff] {
         let tile = raw.scene(step~, algorithm=AHD)
+        assert_eq(tile.data, scalar.scene(step~, algorithm=AHD).data)
         for j in 0..<tile.height {
           for i in 0..<tile.width {
             let sums = FixedArray::make(3, 0.0)
@@ -513,6 +526,62 @@ test "preview averages only measured sites after phase-specific black levels in 
 }
 
 ///|
+test "the header distinguishes lens resampling from a gain or a leading identity warp" {
+  let gain = one_opcode(9, gain_grid())
+  let identity = one_opcode(1, warp_payload([1.0, 1.0, 1.0]))
+  let radial = one_opcode(1, warp_payload([0.94], radial=0.085))
+  let before = gain + identity[4:].to_owned()
+  let after = identity + gain[4:].to_owned()
+  before[3] = 2
+  after[3] = 2
+  for
+    (ops, expected) in [
+      (gain, false),
+      (identity, false),
+      (radial, true),
+      (before, true),
+      (after, false),
+    ] {
+    let header = decode_header(container_fixture(extra={ 51022: (7, ops) }))
+    assert_eq(header.scene_needs_warp(), expected)
+  }
+}
+
+///|
+test "interior identity-warp Bayer rows match the edge-aware full frame" {
+  let src = decode(
+    container_fixture(extra={
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+      50717: (3, [1032]),
+      51022: (7, one_opcode(1, warp_payload([1.0]))),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (i * 79 % 1250).to_uint16()
+  }
+  for orientation in 1..<=8 {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, orientation, camera: color_fixture(), },
+    }
+    // Rows spanning the sensor border take the scalar path. Interior
+    // windows start on different colors and can have a negative stride.
+    let full = raw.scene()
+    for x in [1, 2] {
+      let width = full.width - x - 1
+      let tile = raw.scene(x~, y=1, width~, height=full.height - 2)
+      for j in 0..<tile.height {
+        let start = 3 * ((j + 1) * full.width + x)
+        for i in 0..<(3 * width) {
+          assert_eq(tile.data[3 * j * width + i], full.data[start + i])
+        }
+      }
+    }
+  }
+}
+
+///|
 test "the editor overview averages corrected pixels after a radial warp" {
   // Shadows and dehaze use this overview even for a full-size export.
   // Filtering a smaller sensor grid changes the analysis at contrast edges.
@@ -527,31 +596,35 @@ test "the editor overview averages corrected pixels after a radial warp" {
   for i in 0..<src.samples.length() {
     src.samples[i] = (i * 79 % 1250).to_uint16()
   }
-  let raw = {
-    ..src,
-    meta: { ..src.meta, orientation: 1, camera: color_fixture(), },
-  }
-  let full = raw.scene()
-  for step in [2, 3] {
-    let small = raw.scene(step~)
-    for y in 0..<small.height {
-      for x in 0..<small.width {
-        let h = step.min(full.height - y * step)
-        let w = step.min(full.width - x * step)
-        for c in 0..<3 {
-          let mut sum = 0.0F
-          for j in 0..<h {
-            for i in 0..<w {
-              let p = (y * step + j) * full.width + x * step + i
-              sum += full.data[3 * p + c]
-            }
+  let area : Rect = { x: 0, y: 0, width: 5, height: 4, }
+  for orientation in 1..<=8 {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, orientation, camera: color_fixture(), },
+    }
+    let layout = area.layout(orientation).unwrap()
+    let full = raw.scene()
+    for step in [2, 3, 5] {
+      let small = raw.scene(step~)
+      let expected = FixedArray::make(small.data.length(), 0.0F)
+      let counts = FixedArray::make(small.width * small.height, 0)
+      // Add in sensor order, including reversed and transposed crops.
+      for y in 0..<area.height {
+        for x in 0..<area.width {
+          let p = layout.origin + y * layout.step_y + x * layout.step_x
+          let i = p % full.width / step
+          let j = p / full.width / step
+          let block = j * small.width + i
+          counts[block] += 1
+          for c in 0..<3 {
+            expected[3 * block + c] += full.data[3 * p + c]
           }
-          assert_eq(
-            small.data[3 * (y * small.width + x) + c],
-            sum / Float::from_int(h * w),
-          )
         }
       }
+      for k in 0..<expected.length() {
+        expected[k] /= Float::from_int(counts[k / 3])
+      }
+      assert_eq(small.data, expected)
     }
   }
 }
@@ -634,6 +707,16 @@ test "reusable Bayer bands agree with a full plane across seams, gain grid and s
       meta: { ..m, black_delta_v: Array::make(height, 0.0), },
     }
     for lens in [true, false] {
+      for orientation in 1..<=8 {
+        let fast = { ..raw, meta: { ..raw.meta, orientation, }, }
+        let slow = { ..reference, meta: { ..reference.meta, orientation, }, }
+        for step in [2, 3, 5, 7, 64, 65] {
+          assert_eq(
+            fast.scene(x=1, y=2, step~, lens~).data,
+            slow.scene(x=1, y=2, step~, lens~).data,
+          )
+        }
+      }
       let chosen = raw.lens.select(lens)
       let gains = [0.75, 1.0, 1.8]
       guard raw.bilinear_band(chosen, gains, None, None) is Some(rows) else {

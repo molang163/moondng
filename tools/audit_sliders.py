@@ -67,13 +67,13 @@ function put(bytes) {
 const file = fs.readFileSync(0);
 api.file(file.length);
 api.file_part(0, put(file));
-const n = api.open(1, 0);
+const n = api.open(1, 1, 0);
 const {width, height, error} = JSON.parse(Buffer.from(api.memory.buffer, 0, n));
 if (error) throw Error(error);
 if (!api.tile(0, 0, width, height, 1, 0) || !api.tile_part(0, 0, width, height))
     throw Error('no scene tile');
 api.tile_end();
-api.scene(0, width, height, 0, 0, 1, 0);
+api.scene(0, width, height, 0, 0, 1);
 function render(edits, draft) {
     const request = {edits, x: draft ? (width-1)/2 : 0, y: 0, scale: 1, slot: 0, cache: 0,
                      width: draft ? 1 : width, height: draft ? 1 : height, draft: +draft};

@@ -113,6 +113,28 @@ test "a one-shot strip may consume the linear cache but never the scene" {
 }
 
 ///|
+test "a plain preview skips region maps and the first regional edit measures them once" {
+  let scene = landscape(80, 53)
+  let photo = Photo::new(80, 53)
+  let eager = Analysis::new(scene, photo)
+  let pending = Analysis::deferred(scene, photo)
+  let preview = Renderer::new(photo, pending, scene, 80, 53)
+  assert_true(eager.regions.peek() is Some(_))
+  for edits in [Edits::new(), { ..Edits::new(), exposure: 0.5, }] {
+    ignore(preview.render(edits))
+    assert_true(pending.regions.peek() is None)
+  }
+  let edits = edits_for(strong_edits)
+  let expected = part(scene, photo, eager, edits, 1.0, 0, 0, 80, 53)
+  assert_eq(preview.render(edits).pixels(), expected)
+  guard pending.regions.peek() is Some(first) else {
+    fail("missing region maps")
+  }
+  ignore(preview.render({ ..edits, dehaze: 66.0, }))
+  assert_true(physical_equal(first, pending.regions.force()))
+}
+
+///|
 test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)

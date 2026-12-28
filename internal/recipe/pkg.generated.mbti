@@ -18,6 +18,7 @@ pub fn to_photo(@edit.Mapping, Double, Double) -> (Double, Double)
 // Errors
 
 // Types and methods
+#derive(Eq)
 pub(all) struct Area {
   x : Double
   y : Double

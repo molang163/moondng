@@ -342,6 +342,48 @@ fn RenderSource::camera_pixel(
 }
 
 ///|
+// An identity warp still clips the camera channels. Within the Bayer
+// border write red/blue and green sites in separate passes, so each pass
+// has fixed channel offsets and needs no RGB allocation per pixel.
+fn[T : RowChannel] Mosaic::clipped_row(
+  self : Mosaic,
+  dst : FixedArray[T],
+  start : Int32,
+  stride : Int32,
+  x : Int32,
+  y : Int32,
+  count : Int32,
+  limits : RGB,
+) -> Unit {
+  let RGB(hr, hg, hb) = limits
+  let base = y * self.width + x
+  let phase = self.bayer.phase(x, y)
+  let color = phase & 2 // red row (0) or blue row (2)
+  let other = 2 - color
+  let color_limit = if color == 0 { hr } else { hb }
+  let other_limit = if color == 0 { hb } else { hr }
+  let first = if phase is (1 | 2) { 1 } else { 0 }
+  for p = first; p < count; p = p + 2 {
+    let i = base + p
+    let k = (start + p * stride) * 3
+    dst[k + color] = T::write(self.values[i].clamp(min=0.0, max=color_limit))
+    dst[k + 1] = T::write(self.adjacent_mean(i).clamp(min=0.0, max=hg))
+    dst[k + other] = T::write(
+      self.diagonal_mean(i).clamp(min=0.0, max=other_limit),
+    )
+  }
+  for p = 1 - first; p < count; p = p + 2 {
+    let i = base + p
+    let k = (start + p * stride) * 3
+    let h = self.pair_sum(i, 1) * 0.5
+    let v = self.pair_sum(i, self.width) * 0.5
+    dst[k + color] = T::write(h.clamp(min=0.0, max=color_limit))
+    dst[k + 1] = T::write(self.values[i].clamp(min=0.0, max=hg))
+    dst[k + other] = T::write(v.clamp(min=0.0, max=other_limit))
+  }
+}
+
+///|
 fn[T : RowChannel] RenderSource::camera_row(
   self : RenderSource,
   dst : FixedArray[T],
@@ -354,11 +396,22 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
+  let j = self.source.local_y(y)
   if self.warp is Some(_) {
     // Clamping after a warp precedes camera clipping. With no intervening
     // operations we can combine the two upper bounds once for this row.
     let gains = self.gains
-    let RGB(hr, hg, hb) = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    let limits = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    if self.rows is None &&
+      self.source is Average(m, _) &&
+      x > 0 &&
+      x + count < m.width &&
+      j > 0 &&
+      j + 1 < m.height {
+      m.clipped_row(dst, start, stride, x, j, count, limits)
+      return
+    }
+    let RGB(hr, hg, hb) = limits
     for p in 0..<count {
       let RGB(r, g, b) = if self.rows is Some(cache) {
         cache.pixel(left + p, top)
@@ -374,7 +427,6 @@ fn[T : RowChannel] RenderSource::camera_row(
   }
   // Most default crops leave a full interpolation border. Resolve the
   // reconstruction and the start of the alternating CFA row only once.
-  let j = self.source.local_y(y)
   if self.source is Average(m, _) &&
     self.preview_gain == 1.0 &&
     x > 0 &&

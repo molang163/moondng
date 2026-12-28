@@ -19,11 +19,16 @@ pub struct Analysis {
   /// Map pixels per photograph pixel.
   scale_x : Double
   scale_y : Double
+  priv regions : @lazy.Lazy[RegionMaps]
+}
+
+///|
+priv struct RegionMaps {
   /// Region = slope · log2 luminance + offset, interleaved with the same
   /// pair for the share of light that comes from haze.
-  priv maps : FixedArray[Float]
+  maps : FixedArray[Float]
   /// Linear color of the haze.
-  priv air : FixedArray[Float]
+  air : FixedArray[Float]
 }
 
 ///|
@@ -51,6 +56,16 @@ const TEXTURE_VARIANCE : Float = 0.3F
 /// }
 /// ```
 pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
+  let analysis = Analysis::deferred(scene, photo)
+  ignore(analysis.regions.force())
+  analysis
+}
+
+///|
+/// Measure the same maps as `Analysis::new` on the first regional edit.
+/// Until then the scene and the color transform must remain unchanged.
+/// Plain previews and exposure changes do not need these maps.
+pub fn Analysis::deferred(scene : Scene, photo : Photo) -> Analysis {
   let width = photo.width
   let height = photo.height
   let scale = (ANALYSIS_EDGE.to_double() / width.max(height).to_double()).min(
@@ -58,7 +73,29 @@ pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
   )
   let w = (width.to_double() * scale).round().to_int().max(1)
   let h = (height.to_double() * scale).round().to_int().max(1)
-  let view = scene.view(Geometry::whole().mapping(width, height), w, h, scale~)
+  {
+    width: w,
+    height: h,
+    scale_x: w.to_double() / width.to_double(),
+    scale_y: h.to_double() / height.to_double(),
+    regions: @lazy.Lazy(() => measure_regions(scene, photo, w, h, scale)),
+  }
+}
+
+///|
+fn measure_regions(
+  scene : Scene,
+  photo : Photo,
+  w : Int32,
+  h : Int32,
+  scale : Double,
+) -> RegionMaps {
+  let view = scene.view(
+    Geometry::whole().mapping(photo.width, photo.height),
+    w,
+    h,
+    scale~,
+  )
   let rgb = view.data
   if photo.to_linear is Some(f) {
     let row = FixedArray::make(w * 3, 0.0F)
@@ -101,14 +138,7 @@ pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
       maps[p * 4 + c] = plane[p]
     }
   }
-  {
-    width: w,
-    height: h,
-    scale_x: w.to_double() / width.to_double(),
-    scale_y: h.to_double() / height.to_double(),
-    maps,
-    air,
-  }
+  { maps, air, }
 }
 
 ///|
@@ -371,7 +401,7 @@ fn Region::prepare(
   haze : Bool,
 ) -> Unit {
   let map = self.analysis
-  let maps = map.maps
+  let maps = map.regions.force().maps
   let right = Float::from_int(map.width - 1)
   let bottom = Float::from_int(map.height - 1)
   let x0 = Float::from_double(x * map.scale_x - 0.5)

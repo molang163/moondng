@@ -20,12 +20,11 @@ priv struct State {
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
-  /// Prepared rectangles by the `cache` number of the request.
+  /// Keep the fitted view, detail, preset and reduced draft separate.
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
   mut scratch : FixedArray[Float]
-  /// Flat parts of the photograph and the noise measured there.
-  mut parts : Array[(Int32, Int32)]
+  /// Noise measured in flat parts of the photograph on request.
   mut noise : @edit.NoiseSample?
   mut export_plan : (Output, @edit.Edits)?
 }
@@ -41,10 +40,9 @@ let state : State = {
   scenes: [None, None, None],
   analysis: None,
   analysis_exact: false,
-  renderers: [None, None, None],
+  renderers: [None, None, None, None],
   tile: None,
   scratch: [],
-  parts: [],
   noise: None,
   export_plan: None,
 }
@@ -127,10 +125,11 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 }
 
 ///|
-/// Replace the current file. Late Bayer replicas decode the file already
-/// in memory, since the original block distribution is finished.
+/// Decode the file in place of the previous one. With `pixels=false` only its
+/// description and color data are kept. Returns the length of a JSON report
+/// written to memory.
 #export_name("open")
-pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
+pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
   state.raw = None
   state.blocks = []
   state.incoming = []
@@ -141,24 +140,34 @@ pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
   state.renderers.fill(None)
   state.tile = None
   state.scratch = []
-  state.parts = []
   state.noise = None
   state.export_plan = None
   let data = take_file()
+  let mut limit = 1
   let raw = try {
-    if replica {
+    let header = @dng.decode_header(data)
+    let meta = header.meta
+    // With one or two hands, decode a single Bayer plane from the bytes
+    // already here. Splitting it would reread the blocks and, with two
+    // hands, exchange a second copy of the sensor. Keep both hands for
+    // expensive lens resampling. Multi-plane files still shed the input
+    // before decoding their blocks.
+    let multi = meta.tile_count.max(meta.strip_count) > 1
+    let bayer = meta.samples_per_pixel == 1 &&
+      meta.bayer.is_bayer() &&
+      header.data is U16(_)
+    if multi && bayer {
+      limit += extra / meta.width / meta.height
+    }
+    let direct = bayer &&
+      (workers == 1 || (workers == 2 && !header.scene_needs_warp()))
+    if !direct && multi {
+      state.blocks = block_batches(header)
+    }
+    if (pixels && state.blocks.is_empty()) || (direct && limit > 1) {
       @dng.decode(data)
     } else {
-      let header = @dng.decode_header(data)
-      let meta = header.meta
-      if meta.tile_count.max(meta.strip_count) > 1 {
-        state.blocks = block_batches(header)
-      }
-      if pixels && state.blocks.is_empty() {
-        @dng.decode(data)
-      } else {
-        header
-      }
+      header
     }
   } catch {
     e => return failure(Show::to_string(e))
@@ -186,7 +195,7 @@ pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
     "raw_width": Json::number(meta.width.to_double()),
     "raw_height": Json::number(meta.height.to_double()),
     "channels": Json::number(meta.samples_per_pixel.to_double()),
-    "bayer": Json::boolean(meta.bayer.is_bayer()),
+    "replica_limit": Json::number(limit.to_double()),
     "type": Json::string(
       match raw.data {
         U16(_) => "u16"
@@ -248,16 +257,6 @@ pub fn tile(
   ) catch {
     _ => return false
   }
-  if !linear && raw.scene_size() == (width, height) {
-    // The whole photograph shows where to look at the noise.
-    state.parts = @edit.Scene::new(
-      part.width,
-      part.height,
-      part.data,
-      step=step.to_double(),
-      pyramid=false,
-    ).flat_parts(width, height)
-  }
   state.tile = Some(part)
   true
 }
@@ -285,25 +284,42 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
 }
 
 ///|
-/// Forget the last tile.
+/// Keep the source hand's own overview. Only detail tiles may be recycled
+/// as scratch space for subsequent calls to scene().
 #export_name("tile_end")
-pub fn tile_end() -> Unit {
-  if state.tile is Some(tile) && tile.step == 1 {
-    state.scratch = tile.data
+pub fn tile_end(overview : Bool) -> Unit {
+  if state.tile is Some(tile) {
+    if overview {
+      state.scratch = []
+      keep_overview(
+        @edit.Scene::new(
+          tile.width,
+          tile.height,
+          tile.data,
+          step=tile.step.to_double(),
+        ),
+      )
+    } else if tile.step == 1 {
+      state.scratch = tile.data
+    }
   }
   state.tile = None
 }
 
 ///|
-/// Write the flat parts found by the last `tile` of the whole photograph to
-/// memory as Float32. Returns the number of bytes.
+/// Locate flat parts on the overview when noise reduction is first used.
+/// Write full-resolution samples to memory as Float32 and return the byte count.
 #export_name("flat_parts")
 pub fn flat_parts() -> Int32 {
-  guard state.raw is Some(raw) else { return 0 }
+  guard state.raw is Some(raw) && state.scenes[0] is Some(overview) else {
+    return 0
+  }
+  let (width, height) = raw.scene_size()
+  let parts = overview.flat_parts(width, height)
   let side = @edit.NOISE_TILE
   let size = side * side * 12
-  guard reserve(state.parts.length() * size) else { return 0 }
-  for n, place in state.parts {
+  guard reserve(parts.length() * size) else { return 0 }
+  for n, place in parts {
     let (x, y) = place
     let part = raw.scene(x~, y~, width=side, height=side) catch {
       _ => return 0
@@ -312,7 +328,7 @@ pub fn flat_parts() -> Int32 {
       store_float(n * size + i * 4, v)
     }
   }
-  state.parts.length() * size
+  parts.length() * size
 }
 
 ///|
@@ -327,6 +343,13 @@ pub fn noise(bytes : Int32) -> Unit {
 }
 
 ///|
+fn keep_overview(overview : @edit.Scene) -> Unit {
+  state.scenes[0] = Some(overview)
+  state.analysis = None
+  state.renderers.fill(None)
+}
+
+///|
 /// Take Float32 pixels from memory as the overview (slot 0) or the detail
 /// (slot 1) of the photograph. Slot 2 follows slot 1 for Ultra HDR.
 #export_name("scene")
@@ -337,7 +360,6 @@ pub fn scene(
   x : Double,
   y : Double,
   step : Double,
-  prepare : Bool,
 ) -> Unit {
   // Slot one replaces the previous detail. In particular, consecutive
   // export strips have the same size and their pixels can be overwritten.
@@ -359,23 +381,16 @@ pub fn scene(
     step~,
     pyramid=slot == 0,
   )
-  state.scenes[slot] = Some(scene)
   if slot == 0 {
-    state.analysis = None
-    state.renderers.fill(None)
-    // Late replicas missed the initial preview, which normally computes
-    // the maps for the as-shot white balance before the first export.
-    if prepare {
-      let source = photo(@edit.Edits::new()) catch { _ => None }
-      if source is Some(p) {
-        ignore(analysis_for(scene, p, false))
-      }
+    keep_overview(scene)
+  } else {
+    state.scenes[slot] = Some(scene)
+    if slot == 1 {
+      // The linear HDR detail, if any, arrives after the display detail.
+      state.detail = data
+      state.scenes[2] = None
+      state.renderers[1] = None
     }
-  } else if slot == 1 {
-    // Only the detail depends on it.
-    state.detail = data
-    state.scenes[2] = None
-    state.renderers[1] = None
   }
 }
 
@@ -394,21 +409,6 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
 }
 
 ///|
-fn analysis_for(
-  overview : @edit.Scene,
-  photo : @edit.Photo,
-  draft : Bool,
-) -> @edit.Analysis {
-  if state.analysis is Some(analysis) && (draft || state.analysis_exact) {
-    return analysis
-  }
-  let analysis = @edit.Analysis::new(overview, photo)
-  state.analysis = Some(analysis)
-  state.analysis_exact = true
-  analysis
-}
-
-///|
 /// Prepare part of the finished picture. The request holds the edits, the
 /// position `x`, `y` of the first raster pixel in finished pixels, the
 /// raster size `width` × `height`, the `scale`, the scene `slot` and the
@@ -424,7 +424,11 @@ fn renderer_for(
     return None
   }
   let draft = number(request, "draft") != 0.0
-  let analysis = analysis_for(overview, photo, draft)
+  if state.analysis is None || (!draft && !state.analysis_exact) {
+    state.analysis = Some(@edit.Analysis::deferred(overview, photo))
+    state.analysis_exact = true
+  }
+  guard state.analysis is Some(analysis) else { return None }
   let scale = number(request, "scale")
   let x = number(request, "x")
   let y = number(request, "y")
@@ -539,7 +543,7 @@ pub fn suggest(size : Int32) -> Int32 {
   guard image is Some(photo) && state.scenes[0] is Some(overview) else {
     return 0
   }
-  let analysis = @edit.Analysis::new(overview, photo)
+  let analysis = @edit.Analysis::deferred(overview, photo)
   let g = edits.geometry
   let (w, h) = g.output_size(photo.width, photo.height)
   let scale = (400.0 / w.max(h).to_double()).min(1.0)

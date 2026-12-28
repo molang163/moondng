@@ -2,6 +2,7 @@
 
 ///|
 /// A rectangle in finished pixels.
+#derive(Eq)
 pub(all) struct Area {
   x : Double
   y : Double

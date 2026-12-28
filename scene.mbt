@@ -69,6 +69,32 @@ pub fn RawImage::scene_size(
 }
 
 ///|
+/// Whether the default scene renderer resamples pixels for a lens warp.
+/// This works on a header, so a caller can plan parallel work before
+/// decoding. A leading identity warp can skip resampling, even when
+/// `meta.warp_planes` is nonzero. Gain maps alone do not require it.
+///
+/// ```mbt check
+/// test {
+///   let header = @moondng.decode_header(example_dng())
+///   assert_false(header.scene_needs_warp())
+/// }
+/// ```
+pub fn RawImage::scene_needs_warp(self : RawImage) -> Bool {
+  let plan = self.lens.full
+  if plan.stored.any(op => op is Deform(_, _)) ||
+    plan.linear.any(op => op is Deform(_, _)) {
+    return true
+  }
+  for i, op in plan.rgb {
+    if op is Deform(w, _) {
+      return self.meta.buffers_rgb(plan.rgb) || w.needs_rows(i > 0)
+    }
+  }
+  false
+}
+
+///|
 // Expand in sensor space after locating the first and last resampling
 // footprints. Start on a complete Bayer cell so that the mosaic phase and
 // the original black-level pattern never depend on the tile origin.
@@ -301,7 +327,8 @@ pub fn RawImage::scene(
     [],
     window=area,
   )
-  if step == 1 && scale is None && frame.direct_rgb(output) {
+  let direct = scale is None && frame.direct_rgb(output)
+  if step == 1 && direct {
     for j in 0..<area.height {
       frame.prepare(start_y + j)
       frame.camera_row(
@@ -321,6 +348,14 @@ pub fn RawImage::scene(
   } else {
     []
   }
+  // A corrected overview still needs every full-resolution camera pixel.
+  // Reuse the row conversion and round to Float before summing, as below.
+  let pixels = if direct { FixedArray::make(area.width * 3, 0.0F) } else { [] }
+  let bins = if direct {
+    bin_spans(0, area.width, step, layout.step_x < 0)
+  } else {
+    []
+  }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
@@ -329,6 +364,26 @@ pub fn RawImage::scene(
       frame.prepare(start_y + j)
     }
     let row = layout.origin + j * layout.step_y
+    if direct {
+      frame.camera_row(pixels, 0, 1, start_x, start_y + j, area.width, output)
+      let v = (if layout.step_y < 0 { area.height - 1 - j } else { j }) / step
+      for u, xs in bins {
+        let k = 3 *
+          (if orientation >= 5 { u * across + v } else { v * across + u })
+        let mut r = data[k]
+        let mut g = data[k + 1]
+        let mut b = data[k + 2]
+        for x in xs.start..<xs.end {
+          r += pixels[3 * x]
+          g += pixels[3 * x + 1]
+          b += pixels[3 * x + 2]
+        }
+        data[k] = r
+        data[k + 1] = g
+        data[k + 2] = b
+      }
+      continue
+    }
     for i in 0..<area.width {
       let excess = if scale is Some(s) {
         let base = i * s.channels

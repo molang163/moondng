@@ -323,7 +323,9 @@ extern "js" fn decode_picture(
 ) -> Unit =
   #|(buffer, w, h, act) => {
   #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
-  #|  createImageBitmap(source, { imageOrientation: "none" }).then(act, () => {});
+  #|  createImageBitmap(source, { imageOrientation: "none" }).then(bitmap => {
+  #|    try { act(bitmap); } finally { bitmap.close(); }
+  #|  }, () => {});
   #|}
 
 ///|
@@ -521,3 +523,17 @@ extern "js" fn Js::end(self : Js) -> Unit =
 ///|
 extern "js" fn nothing() -> Js =
   #|() => null
+
+///|
+/// Join complete rows in order, keeping all three Float32 channels intact.
+extern "js" fn join_bands(bands : FixedArray[Js]) -> Js =
+  #|bands => {
+  #|  const height = bands.reduce((n, b) => n + b.height, 0);
+  #|  const data = new Uint8Array(height * bands[0].width * 12);
+  #|  let at = 0;
+  #|  for (const b of bands) {
+  #|    data.set(new Uint8Array(b.buffer), at);
+  #|    at += b.buffer.byteLength;
+  #|  }
+  #|  return {...bands[0], height, buffer: data.buffer};
+  #|}

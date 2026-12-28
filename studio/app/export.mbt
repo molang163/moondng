@@ -202,6 +202,7 @@ fn run_export() -> Unit {
   if list.is_empty() {
     return
   }
+  pause_strip()
   exporter.running = true
   by_id("saver-done").style("width", "0%")
   refresh()
@@ -236,6 +237,7 @@ fn run_export() -> Unit {
         view.pump()
         // Changing sessions also invalidated the preset thumbnails.
         draw_looks()
+        fill_strip()
       }
     } else {
       view.open(current)

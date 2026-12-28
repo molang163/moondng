@@ -42,10 +42,12 @@ def ready(page):
     expect(page.locator("#export")).to_be_enabled()
 
 
-def drag(page, start, end):
+def drag(page, start, end, held=None):
     page.mouse.move(*start)
     page.mouse.down()
     page.mouse.move(*end, steps=9)
+    if held:
+        held()
     page.mouse.up()
 
 
@@ -245,7 +247,8 @@ def hold_worker_starts(page):
             if (m.kind === "strip" && "raw_x" in JSON.parse(m.request)) encoders.add(this);
             if (m.kind === "start") {
                 this.addEventListener("message", ({data}) => {
-                    if (data.kind === "scene" && !data.error) scenes.add(this);
+                    // The first worker keeps its own overview. Others receive a copy.
+                    if (!data.error && (data.kind === "scene" || data.histogram)) scenes.add(this);
                 });
                 if (hold) {
                     bytes &&= m.module instanceof ArrayBuffer;
@@ -365,6 +368,7 @@ def desktop(page, rgb, raw):
     page.locator("#fit").click()
     expect(zoom).to_have_text(fitted)
     full_size(page, rgb, raw)
+    drag_preview(page, None, "#base")
     page.get_by_role("button", name="Crop", exact=True).click()
     crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
@@ -504,20 +508,48 @@ def drag_preview(page, cdp, canvas):
     image = page.locator(canvas)
     expect(image).to_be_visible()
     width, height = image.evaluate("c => [c.width, c.height]")
+    # Keep the pixels in the browser. Check that Undo also restores the
+    # photo along with the slider and canvas dimensions.
+    original = image.evaluate_handle("""c => {
+        const pixels = () => new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer);
+        const before = pixels();
+        return () => {
+            const now = pixels();
+            return now.length === before.length && before.every((p, i) => p === now[i]);
+        };
+    }""")
 
     def draft():
         page.wait_for_function("""([id, w, h]) => {
             const c = document.querySelector(id);
-            return [2, 3].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
+            return [2, 3, 4, 5, 6].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
         }""", arg=[canvas, width, height], timeout=3000)
 
-    swipe(cdp, [(x, y)], [(x + box["width"] * .12, y)], held=draft)
+    end = x + box["width"] * .12, y
+    if cdp:
+        swipe(cdp, [(x, y)], [end], held=draft)
+    else:
+        drag(page, (x, y), end, held=draft)
     expect(image).to_have_js_property("width", width)
     expect(image).to_have_js_property("height", height)
-    if float(track.get_attribute("aria-valuenow")) < 1:
-        raise ValueError("finger moved but exposure did not change")
-    page.locator("#undo").tap()
+    if float(track.get_attribute("aria-valuenow")) < 1 or original.evaluate("matches => matches()"):
+        raise ValueError("dragging did not change exposure")
+    undo = page.locator("#undo")
+    if canvas == "#detail":
+        # Check the instant of undo, before a new worker reply could hide a
+        # flash of the lower-resolution overview at 1:1.
+        image.evaluate("""c => window.addEventListener("click", () => {
+            c.keptDetail = c.getClientRects().length > 0
+        }, {once: true})""")
+    if cdp:
+        undo.tap()
+    else:
+        undo.click()
     expect(track).to_have_attribute("aria-valuenow", "0")
+    if canvas == "#detail":
+        expect(image).to_have_js_property("keptDetail", True)
+    page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+    original.dispose()
 
 
 def phone_export(page):
@@ -530,13 +562,25 @@ def phone_export(page):
                              size: image.size, type: image.type};
         };
     }""")
+    # The second file has no embedded image. Its left-to-right ramp becomes
+    # top-to-bottom with TIFF orientation 6, even before selecting that frame.
+    ramp = np.broadcast_to(np.arange(512, dtype="<u2") * 120, (384, 512))
+    portrait = fixture(width=512, height=384, samples=ramp.tobytes())
     page.locator("#file").set_input_files([
-        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": SAMPLE.read_bytes()}
-        for name in ("17822.dng", "DSC_0024.dng", "17823.DNG")
+        {"name": name, "mimeType": "image/x-adobe-dng", "buffer": data}
+        for name, data in [("17822.dng", SAMPLE.read_bytes()), ("DSC_0024.dng", portrait),
+                           ("17823.DNG", SAMPLE.read_bytes())]
     ])
     ready(page)
     expect(page.locator(".frame .file")).to_have_text(
         ["20240229_191021.dng", "DSC_0024.dng", "20240229_191021.DNG"])
+    page.wait_for_function("""() => {
+        const c = document.querySelectorAll(".frame canvas")[1];
+        const pixel = y => c.getContext("2d").getImageData(c.width / 2, c.height * y, 1, 1).data;
+        const top = pixel(.1), bottom = pixel(.9);
+        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60;
+    }""", timeout=10000)
+    expect(page.locator(".frame.on .file")).to_have_text("20240229_191021.dng")
     page.locator("#export").tap()
     dialog = page.locator("#saver")
     quality = dialog.get_by_role("slider", name="Quality")
@@ -659,6 +703,32 @@ def phone(page, rgb, raw):
     page.context.close()
 
 
+def bayer_strips(page):
+    # With at most two workers the first one can decode the strips from
+    # the file it already read to look for an embedded preview.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: 2});
+        const post = Worker.prototype.postMessage;
+        window.rereads = 0;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind === "decode") window.rereads++;
+            return post.apply(this, args);
+        };
+    }""")
+    page.reload()
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "RAW data").read_bytes() != samples.astype("<u2").tobytes():
+            raise ValueError("Bayer strips changed during import")
+        if page.evaluate("window.rereads"):
+            raise ValueError("small worker pool reread Bayer strips from the file")
+    page.context.close()
+
+
 def panorama(page):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
@@ -761,7 +831,8 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
                     pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
-                    pool.submit(run_section, panorama), pool.submit(run_section, late_bayer_export)]
+                    pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips),
+                    pool.submit(run_section, late_bayer_export)]
             for job in jobs:
                 job.result()
 

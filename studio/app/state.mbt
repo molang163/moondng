@@ -14,7 +14,7 @@ priv struct Info {
   raw_height : Int32
   channels : Int32
   sample_type : String
-  bayer : Bool
+  replica_limit : Int32
 }
 
 ///|
@@ -26,6 +26,7 @@ priv struct Frame {
   file : Js
   cell : Js
   thumb : Js
+  mut has_thumb : Bool
   mut info : Info?
   mut error : String
   mut edits : @edit.Edits
@@ -184,6 +185,9 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     return
   }
   if app.grabbed is None {
+    if moving {
+      pause_strip()
+    }
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry
@@ -192,9 +196,10 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
   if geometry {
     view.moved()
   }
-  refresh()
   if moving {
+    // Let the workers render while the controls catch up.
     view.redraw(draft=true)
+    refresh()
   } else {
     settle()
   }
@@ -241,13 +246,16 @@ fn redo() -> Unit {
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   app.grabbed = None
   app.revision += 1
+  let geometry = self.edits.geometry != edits.geometry
   self.edits = edits
   crop_frame.recall()
   if app.mask >= edits.locals.length() {
     app.mask = -1
   }
   self.save()
-  view.moved()
+  if geometry {
+    view.moved()
+  }
   refresh()
   view.redraw()
 }
@@ -394,6 +402,6 @@ fn Info::parse(text : String) -> Result[Info, String] {
     raw_height: number_of(json, "raw_height").to_int(),
     channels: number_of(json, "channels").to_int(),
     sample_type: text_of(json, "type"),
-    bayer: field_of(json, "bayer") is True,
+    replica_limit: number_of(json, "replica_limit").to_int().max(1),
   })
 }

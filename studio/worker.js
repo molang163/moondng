@@ -55,6 +55,11 @@ async function load(file) {
   }
 }
 
+function picture(size) {
+  const note = takeText(size), {at, length, error} = JSON.parse(note);
+  return {note, error, buffer: length ? take(length, at) : null};
+}
+
 // The first worker receives the file only with peek. Share the result of
 // loading it so open never tries to parse a partial file after a read error.
 let previewLoad;
@@ -69,13 +74,16 @@ const actions = {
   async peek({file, edge}) {
     previewLoad = load(file);
     await previewLoad;
-    const note = takeText(api.peek(edge)), {at, length} = JSON.parse(note);
-    return {note, buffer: length ? take(length, at) : null};
+    return picture(api.peek(edge));
   },
-  async open({file, pixels, replica = false}) {
+  async thumbnail({file, edge}) {
+    if (file) await load(file);
+    return picture(api.thumbnail(edge));
+  },
+  async open({file, pixels, workers, extra = 0, replica = false}) {
     const start = performance.now();
     await (file ? load(file) : previewLoad);
-    const info = takeText(need(api.open(pixels, replica)));
+    const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra)));
     return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
   },
   async decode({file, index, keep, send}) {
@@ -90,7 +98,7 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts, ultraHdr = false}) {
+  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false}) {
     const start = performance.now();
     const up = n => Math.ceil(n / step);
     function cut(linear) {
@@ -100,7 +108,7 @@ const actions = {
         const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
         return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
       });
-      api.tile_end();
+      api.tile_end(overview && !linear);
       return list;
     }
     const list = cut(false);
@@ -114,20 +122,21 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer, prepare, linear}) {
+  scene({slot, width, height, x, y, step, buffer, linear}) {
     if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
       throw Error("invalid linear tile for Ultra HDR");
     putBuffer(buffer);
-    api.scene(slot, width, height, x, y, step, prepare);
+    api.scene(slot, width, height, x, y, step);
     if (linear) {
       putBuffer(linear);
-      api.scene(2, width, height, x, y, step, false);
+      api.scene(2, width, height, x, y, step);
     }
     return {};
   },
-  render({request, histogram}) {
+  render({request, histogram, warm}) {
     const start = performance.now();
     const size = checked(api.render(putText(request)));
+    if (warm) return {};
     return {buffer: take(size), histogram: histogram ? take(4096, size) : null, time: performance.now() - start};
   },
   neutral({x, y}) {
