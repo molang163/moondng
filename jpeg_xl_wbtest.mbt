@@ -186,7 +186,109 @@ test "JPEG XL precision and optional tag validation" {
 }
 
 ///|
+test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
+  // libjxl 0.13 lossless, 6x5. The last row includes five ties in
+  // binary32. Expected 16-bit values are from Adobe SDK 1.7.1 stage 1.
+  let block = @hex.decode(
+    "ff0a202018142d0208000100b8004b12a54285249642e61d0000003090de1c89442291c646229148a4b191482412696c24128944fab3c8222b4b8950",
+  )
+  let wide = decode(jxl_fixture(block))
+  let native = decode(jxl_fixture(block, bits=12))
+  assert_eq(wide.meta.jxl_bits, Some(12))
+  assert_eq(wide.samples[0].to_int(), 0)
+  assert_eq(wide.samples[1].to_int(), 2193)
+  assert_eq(native.samples[1].to_int(), 137)
+  let tail = [1774, 2320, 2866, 3411, 3957, 4095]
+  let expanded = [28390, 37128, 45866, 54588, 63326, 65535]
+  for i in 0..<6 {
+    assert_eq(native.samples[i + 24].to_int(), tail[i])
+    assert_eq(wide.samples[i + 24].to_int(), expanded[i])
+  }
+  assert_true(container_error(jxl_fixture(block, bits=8)) is Invalid(_))
+}
+
+///|
+fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
+  jxl_fixture(block, extra={
+    258: (3, [bits, bits, bits]),
+    262: (3, [34892]),
+    277: (3, [3]),
+    50714: (3, [0, 0, 0, 0, 0, 0]),
+  })
+}
+
+///|
+test "JPEG XL auxiliary channels do not add TIFF planes or unpremultiply colors" {
+  // libjxl 0.13 lossless, 6x5. The depth plane cycles through 1,2,3.
+  // In the second image alpha is 127 and the RGB codes are premultiplied.
+  let depth = @hex.decode(
+    "ff0a20203001240800100050004b12a54285240a8d882f2003c01843bd5e000000",
+  )
+  let premul = @hex.decode(
+    "ff0a202030004a0800100070004b12a5428524d2a37ae91c0000805f40068035abed3debea00000000",
+  )
+  let a = decode(jxl_rgb_fixture(depth))
+  let b = decode(jxl_rgb_fixture(premul))
+  for i in 0..<90 {
+    assert_eq(a.samples[i].to_int(), i % 3 + 1)
+    assert_eq(b.samples[i].to_int(), ((i + i / 3) % 3 + 1) / 2)
+  }
+  let xyb_spot = @hex.decode(
+    "ff0a2020300200800700000000006702004c80100084006713285d92282237cf54750e020f49e20865b71ea4a9b6000000989f067f952400",
+  )
+  assert_true(container_error(jxl_rgb_fixture(xyb_spot)) is Unsupported(_))
+}
+
+///|
+test "JPEG XL skips exactly one preview with its own dimensions and TOC" {
+  // libjxl Modular. An 8x8 preview (all 22) precedes a 16x16 RGB image.
+  let preview = @hex.decode("0800010040004b12a54205522c6bfd0f80aad0aa0901")
+  let frame = @hex.decode(
+    "080001005c004b124709a5130421050e88716230e6000cc56715300900",
+  )
+  for head in ["ff0a438438c0013101", "ff0a438438023101", "ff0a43840510404c"] {
+    let stream = @hex.decode(head) + preview + frame
+    assert_eq(check_jxl(stream, 16, 16, 8, 3), 8)
+    let rgb = decode_jxl(stream, 16, 16, 8, 3)
+    for i in 0..<(16 * 16 * 3) {
+      assert_eq(rgb[i].to_int(), 4 + i % 3)
+    }
+  }
+  // The main image has four groups. The preview still has just one.
+  let big = @hex.decode("ff0af81f61412026") +
+    preview +
+    @hex.decode(
+      "0802010038010000400664400664002b59918282c23d3b817395ccbf04459a83d7c8d737b9b177c543fcc7bbfb346b5caf1eedeaef7b3036f757a07ceed93ff57ab697fa7aff25f25084894db27d3b0b2970408c1b83b10700006002000314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe42180020314b008409e277fae7cf948ee53287fae7cd9b1fbe4218002",
+    )
+  assert_eq(check_jxl(big, 512, 512, 8, 3), 8)
+  assert_eq(decode_jxl(big, 512, 512, 8, 3)[512 * 512 * 3 - 1].to_int(), 6)
+  let head = @hex.decode("ff0a438438c0013101")
+  let good = head + preview + frame
+  for
+    bad in [
+      head + preview,
+      head + preview[:21].to_owned(),
+      head + b"\x0a" + preview[1:].to_owned() + frame,
+      good[:good.length() - 1].to_owned(),
+      good + b"\x00",
+    ] {
+    assert_true(
+      (Ok(check_jxl(bad, 16, 16, 8, 3)) catch { e => Err(e) })
+      is Err(Invalid(_)),
+    )
+  }
+}
+
+///|
 test "JPEG XL checks frame, channels and precision before sample allocation" {
+  // libjxl 0.13, animation header and exactly one 6x5 RGB frame.
+  let still = @hex.decode(
+    "ff0a202041310088090800050058004b12a54285240a89f1000c0000000200000000000000",
+  )
+  let rgb_still = decode(jxl_rgb_fixture(still))
+  for i in 0..<90 {
+    assert_eq(rgb_still.samples[i].to_int(), i % 3 + 1)
+  }
   let mono8 = b"\xff\x0a\x20\x20\x10\x14\x37\x02\x08\x00\x01\x00\x44\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\xe0\xce\xe0\x25\x3d\xf0\x92\x00"
   let animated = b"\xff\x0a\x20\x20\x41\x13\x00\x08\x8a\x5b\x02\x08\x00\x01\x00\x44\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\xe0\xce\xe0\x25\x3d\xf0\x92\x00\x08\x00\x05\x00\x54\x00\x4b\x18\x8b\x15\x0a\x1d\x21\xf3\xb2\x27\x7c\xde\xc1\xba\x2e\x56\x89\xac\x14\x16\x11"
   let floating = b"\xff\x0a\x20\x20\x46\x40\xd1\x22\x08\x00\x01\x00\x38\x00\x4b\x18\x8b\x15\xc2\x79\xc1\x4f\x00\x1c\x00\x00\x00\x00"
@@ -194,7 +296,13 @@ test "JPEG XL checks frame, channels and precision before sample allocation" {
   assert_true(container_error(jxl_fixture(mono8)) is Invalid(_))
   assert_true(container_error(jxl_fixture(animated, bits=8)) is Unsupported(_))
   assert_true(container_error(jxl_fixture(floating)) is Invalid(_))
-  assert_true(container_error(jxl_fixture(alpha)) is Unsupported(_))
+  // The RGB planes of RGBA do not fit a single-channel CFA. They do fit
+  // LinearRaw. Adobe stage 1 keeps every color sample and skips the alpha.
+  let rgb = decode(jxl_rgb_fixture(alpha, bits=16))
+  for i in 0..<90 {
+    assert_eq(rgb.samples[i].to_int(), 17 + (i + i / 3) * 251)
+  }
+  assert_true(container_error(jxl_fixture(alpha)) is Invalid(_))
   assert_true(
     container_error(jxl_fixture(jxl_mono, extra={ 256: (4, [7]) }))
     is Invalid(_),
@@ -656,14 +764,7 @@ test "JPEG XL MA lookup tables keep previous channels" {
     "ff0a2020fc00141702080001005800cb02923410449a05000000945c4001050cc542180e0e",
   )
   for block in [table, tree] {
-    let raw = decode(
-      jxl_fixture(block, extra={
-        258: (3, [16, 16, 16]),
-        262: (3, [34892]),
-        277: (3, [3]),
-        50714: (3, [0, 0, 0, 0, 0, 0]),
-      }),
-    )
+    let raw = decode(jxl_rgb_fixture(block, bits=16))
     for i in 0..<90 {
       assert_eq(raw.samples[i].to_int(), i % 3 + 1)
     }

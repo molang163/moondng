@@ -142,8 +142,8 @@ fn RawImage::decode_deflate(
         }
       }
     }
-    // Masks permit packed and narrow Deflate samples, unlike main
-    // integer RAW images. Unpack in file order before undoing differences.
+    // Packed masks and nonstandard 8/16-bit integer RAW use the same
+    // per-sample differences. Unpack in file order before adding them.
     U16(a) => {
       let mask = (1 << meta.bits) - 1
       for y in 0..<rows {

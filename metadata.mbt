@@ -649,8 +649,10 @@ fn parse_ifds(
       guard bits >= 8 && bits <= 32 else {
         raise Unsupported("BitsPerSample \{bits}, expected 8 to 32")
       }
-      guard compression != 8 || bits == 32 else {
-        raise Unsupported("Deflate integer RAW requires 32-bit samples")
+      guard compression != 8 || bits is (8 | 16 | 32) else {
+        raise Unsupported(
+          "Deflate integer RAW requires 8-, 16- or 32-bit samples",
+        )
       }
       guard bits <= 16 || compression == 1 || compression == 8 else {
         raise Unsupported("JPEG integer samples must fit in 16 bits")
@@ -711,10 +713,7 @@ fn parse_ifds(
     sample_format,
   )
   let directory = if root.entries.contains(274) { root } else { raw }
-  let orientation = directory.display_orientation(1)
-  guard orientation >= 1 && orientation <= 8 else {
-    raise Invalid("invalid Orientation")
-  }
+  let orientation = directory.display_orientation(versions.issues)
   let cfa = if linear {
     Cfa::{ kind: NoCFA, dim: [], pattern: [], colors: [], layout: 1, }
   } else {
@@ -801,6 +800,13 @@ fn parse_ifds(
       message: "nonstandard 12-bit CFA JPEG SOF1, expected lossless SOF3",
     })
   }
+  if compression == 8 && sample_format == 1 && bits != 32 {
+    // Adobe reports a DNG conformance error but decodes these TIFF widths.
+    versions.issues.push({
+      field: "Compression",
+      message: "nonstandard \{bits}-bit integer Deflate RAW, expected 32 bits",
+    })
+  }
   if layout.jpeg_tables is Some(jpeg) && jpeg.has_dri {
     versions.issues.push({
       field: "JPEGTables",
@@ -879,6 +885,18 @@ fn parse_ifds(
   versions.opcodes(lens.lists)
   versions.profiles(profile_dirs, color_planes)
   let auxiliary = auxiliary_info(other, orientation, versions~)
+  // As in the SDK, a bad rectangle invalidates the entire optional list.
+  // ActiveArea and the rectangle count limit remain strict.
+  let masked_areas = raw.masked_areas(width, height, active) catch {
+    Invalid(message) => {
+      versions.issues.push({
+        field: "MaskedAreas",
+        message: "\{message}, ignoring all masked rectangles",
+      })
+      []
+    }
+    e => raise e
+  }
   let compatibility = versions.report(root, raw)
   // Before 1.1, category 16 in lossless JPEG included extra bits.
   let legacy = versions.file < 0x01010000U
@@ -967,7 +985,7 @@ fn parse_ifds(
     default_crop_origin,
     default_crop_size,
     default_user_crop: raw.user_crop(parent),
-    masked_areas: raw.masked_areas(width, height, active),
+    masked_areas,
     hints: raw.sensor_hints(
       root,
       color_planes,

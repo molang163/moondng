@@ -3,7 +3,7 @@
 ///|
 /// Add files to the film strip and open the first new one.
 fn add_files(files : Js) -> Unit {
-  if !pool.available {
+  if pool.ready.is_empty() {
     pool.when_ready(() => add_files(files))
     return
   }
@@ -128,6 +128,8 @@ fn fill_strip(frames : Array[Frame]) -> Unit {
 fn close_photos() -> Unit {
   view.session += 1
   view.ready = false
+  view.late_overview = None
+  view.replicas = []
   view.busy = false
   view.base_area = None
   view.detail_area = None

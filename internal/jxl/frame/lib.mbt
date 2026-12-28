@@ -102,36 +102,40 @@ fn bitstream_of(view : BytesView) -> @bitstream.Bitstream {
 }
 
 ///|
-/// Offset of the first non-preview frame. Call after the image header and ICC.
-/// Preview and main image share metadata but use different canvases, so their
-/// group counts (and therefore table-of-contents lengths) can differ.
+/// Offset of the first non-preview frame. The preview has its own canvas
+/// and group count. Its payload is skipped without allocating pixel grids.
 pub fn first_frame_offset(
   bs : @bitstream.Bitstream,
-  image : @image.ImageHeader,
+  header : @image.ImageHeader,
   length : Int32,
 ) -> Int32 raise @bitstream.JxlError {
   bs.zero_pad_to_byte()
-  guard image.metadata.preview is Some(p) else { return bs.num_read_bits() / 8 }
-  let header = FrameHeader::parse(bs, {
-    ..image,
-    size: { ..image.size, width: p.width, height: p.height, },
-  })
-  guard header.frame_type == RegularFrame &&
-    !header.have_crop &&
-    !header.flags.use_lf_frame() &&
-    header.blending_info.mode == Replace &&
-    header.ec_blending_info.all(i => i.mode == Replace) else {
+  guard header.metadata.preview is Some(p) else {
+    return bs.num_read_bits() / 8
+  }
+  let size : @image.SizeHeader = {
+    div8: p.div8,
+    h_div8: p.h_div8,
+    height: p.height,
+    ratio: p.ratio,
+    w_div8: p.w_div8,
+    width: p.width,
+  }
+  let frame = FrameHeader::parse(bs, { ..header, size, })
+  guard frame.frame_type is RegularFrame &&
+    !frame.have_crop &&
+    !frame.flags.use_lf_frame() &&
+    frame.blending_info.mode is Replace &&
+    frame.ec_blending_info.all(info => info.mode is Replace) else {
     raise ValidationFailed("invalid JPEG XL preview frame")
   }
-  let toc = Toc::parse(bs, header)
-  let mut pos = bs.num_read_bits() / 8
-  for group in toc.groups {
-    guard group.size >= 0 && group.size <= length - pos else {
-      raise @bitstream.Eof
-    }
-    pos += group.size
+  let toc = Toc::parse(bs, frame)
+  let mut offset = bs.num_read_bits() / 8
+  for group in toc.iter_bitstream_order() {
+    guard group.size >= 0 && group.size <= length - offset else { raise Eof }
+    offset += group.size
   }
-  pos
+  offset
 }
 
 ///|

@@ -48,6 +48,51 @@ test "Deflate integer predictors reset each row and wrap modulo 2^32" {
 }
 
 ///|
+test "Deflate reads nonstandard 8- and 16-bit unsigned RAW with a warning" {
+  for bits in [8, 16] {
+    let mask = (1 << bits) - 1
+    let row = [mask, 0, 1, mask - 2, 15, 29]
+    for (predictor, step) in [(1, 0), (2, 1), (34892, 2), (34893, 4)] {
+      for be in [true, false] {
+        let p = @buffer.Buffer()
+        for _ in 0..<5 {
+          for x, v in row {
+            let code = if step == 0 || x < step {
+              v
+            } else {
+              (v - row[x - step]) & mask
+            }
+            if bits == 8 {
+              p.write_byte(code.to_byte())
+            } else if be {
+              p.write_uint16_be(code.to_uint16())
+            } else {
+              p.write_uint16_le(code.to_uint16())
+            }
+          }
+        }
+        let data = zip_fixture(
+          bits,
+          1,
+          predictor,
+          @zlib.compress(p.to_bytes()),
+          be~,
+        )
+        let raw = reassemble(data)
+        for i in 0..<30 {
+          assert_eq(raw.data[i], row[i % 6].to_double())
+        }
+        let (report, _) = check_dng(data)
+        assert_eq(
+          report.issues.filter(i => i.field == "Compression").length(),
+          1,
+        )
+      }
+    }
+  }
+}
+
+///|
 test "floating predictors undo byte-plane differences across a plane boundary" {
   let row = [1.0, -0.5, 2.0, -1.0, 0.0, 0.25]
   for be in [true, false] {
@@ -149,7 +194,9 @@ test "Deflate rejects invalid combinations, bad checksums and the wrong decoded 
   let data = @zlib.compress(Bytes::make(60, 0))
   for
     (bits, format, predictor) in [
-      (16, 1, 2),
+      (12, 1, 2),
+      (24, 1, 1),
+      (16, 1, 3),
       (32, 1, 3),
       (32, 3, 2),
       (16, 3, 34892),

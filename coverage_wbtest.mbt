@@ -110,12 +110,24 @@ test "ProfileGroupName retains UTF-8 independently of ProfileName" {
 }
 
 ///|
-test "a LONG main orientation is usable with a warning but BYTE is invalid" {
-  let meta = inspect_dng(container_fixture(root_extra={ 274: (4, [6]) }))
-  assert_eq(meta.orientation, 6)
-  assert_true(meta.compatibility.issues.any(i => i.field == "Orientation"))
-  assert_true(
-    container_error(container_fixture(root_extra={ 274: (1, [6]) }))
-    is Invalid(_),
-  )
+test "BYTE and LONG orientations apply to both the raw image and IFD 0 preview" {
+  for be in [true, false] {
+    for kind in [1, 4] {
+      let raw = decode(container_fixture(be~, root_extra={ 274: (kind, [6]) }))
+      assert_eq(raw.meta.orientation, 6)
+      assert_eq(raw.meta.auxiliary[0].orientation, 6)
+      let issues = raw.meta.compatibility.issues.filter(i => {
+        i.field == "Orientation"
+      })
+      assert_eq(issues.length(), 1)
+      assert_true(issues[0].message.contains("SHORT"))
+      assert_eq(raw.to_le_bytes(), decode(container_fixture(be~)).to_le_bytes())
+    }
+  }
+  for entry in [(1, [6, 7]), (1, [10]), (1, [255]), (7, [6])] {
+    assert_true(
+      container_error(container_fixture(root_extra={ 274: entry }))
+      is Invalid(_),
+    )
+  }
 }

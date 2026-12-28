@@ -128,11 +128,10 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
 }
 
 ///|
-/// Decode the file in place of the previous one. With `pixels=false` only its
-/// description and color data are kept. Returns the length of a JSON report
-/// written to memory.
+/// Replace the current file. Late Bayer replicas decode the file already
+/// in memory, since the original block distribution is finished.
 #export_name("open")
-pub fn open_file(pixels : Bool) -> Int32 {
+pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
   state.raw = None
   state.blocks = []
   state.incoming = []
@@ -148,15 +147,19 @@ pub fn open_file(pixels : Bool) -> Int32 {
   state.export_plan = None
   let data = take_file()
   let raw = try {
-    let header = @dng.decode_header(data)
-    let meta = header.meta
-    if meta.tile_count.max(meta.strip_count) > 1 {
-      state.blocks = block_batches(header)
-    }
-    if pixels && state.blocks.is_empty() {
+    if replica {
       @dng.decode(data)
     } else {
-      header
+      let header = @dng.decode_header(data)
+      let meta = header.meta
+      if meta.tile_count.max(meta.strip_count) > 1 {
+        state.blocks = block_batches(header)
+      }
+      if pixels && state.blocks.is_empty() {
+        @dng.decode(data)
+      } else {
+        header
+      }
     }
   } catch {
     e => return failure(Show::to_string(e))
@@ -314,6 +317,7 @@ pub fn scene(
   x : Double,
   y : Double,
   step : Double,
+  prepare : Bool,
 ) -> Unit {
   // Slot one replaces the previous detail. In particular, consecutive
   // export strips have the same size and their pixels can be overwritten.
@@ -326,12 +330,27 @@ pub fn scene(
   for i in 0..<size {
     data[i] = load_float(i * 4)
   }
-  state.scenes[slot] = Some(
-    @edit.Scene::new(width, height, data, x~, y~, step~, pyramid=slot == 0),
+  let scene = @edit.Scene::new(
+    width,
+    height,
+    data,
+    x~,
+    y~,
+    step~,
+    pyramid=slot == 0,
   )
+  state.scenes[slot] = Some(scene)
   if slot == 0 {
     state.analysis = None
     state.renderers.fill(None)
+    // Late replicas missed the initial preview, which normally computes
+    // the maps for the as-shot white balance before the first export.
+    if prepare {
+      let source = photo(@edit.Edits::new()) catch { _ => None }
+      if source is Some(p) {
+        ignore(analysis_for(scene, p, false))
+      }
+    }
   } else {
     // Only the detail depends on it.
     state.detail = data
@@ -362,6 +381,21 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
 }
 
 ///|
+fn analysis_for(
+  overview : @edit.Scene,
+  photo : @edit.Photo,
+  draft : Bool,
+) -> @edit.Analysis {
+  if state.analysis is Some(analysis) && (draft || state.analysis_exact) {
+    return analysis
+  }
+  let analysis = @edit.Analysis::new(overview, photo)
+  state.analysis = Some(analysis)
+  state.analysis_exact = true
+  analysis
+}
+
+///|
 /// Render part of the finished picture. The request holds the edits, the
 /// position `x`, `y` of the first raster pixel in finished pixels, the
 /// raster size `width` × `height`, the `scale`, the scene `slot` and the
@@ -378,11 +412,7 @@ fn render(
     return None
   }
   let draft = number(request, "draft") != 0.0
-  if state.analysis is None || (!draft && !state.analysis_exact) {
-    state.analysis = Some(@edit.Analysis::new(overview, photo))
-    state.analysis_exact = true
-  }
-  guard state.analysis is Some(analysis) else { return None }
+  let analysis = analysis_for(overview, photo, draft)
   let scale = number(request, "scale")
   let x = number(request, "x")
   let y = number(request, "y")

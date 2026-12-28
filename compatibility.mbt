@@ -381,16 +381,35 @@ fn VersionCheck::image(self : VersionCheck, image : AuxiliaryInfo) -> Unit {
 }
 
 ///|
-// Some cameras write 9 for an unknown orientation. Keep the stored order,
-// as dng_validate does, without allowing 9 as an explicit rotation request.
+// Only a file tag can signal unknown orientation. Explicit render options
+// still require 1–8. Secondary images inherit the main orientation by default.
 fn Ifd::display_orientation(
   self : Ifd,
-  fallback : Int32,
+  issues : Array[CompatibilityIssue],
+  fallback~ : Int32 = 1,
+  location~ : String = "",
 ) -> Int32 raise DngError {
-  let value = self.scalar(274, default=fallback)
-  if value == 9 {
+  guard self.entries.get(274) is Some(at) else {
+    if location == "" {
+      issues.push({ field: "Orientation", message: "missing, assuming 1", })
+    }
+    return fallback
+  }
+  let value = self.ints(274, 1, types=[1, 3, 4])[0]
+  guard value <= 9 else { raise Invalid("invalid Orientation\{location}") }
+  if value is (0 | 9) {
+    issues.push({
+      field: "Orientation",
+      message: "unknown value \{value}\{location}, assuming 1",
+    })
     1
   } else {
+    if self.file.short(at + 2) != 3 {
+      issues.push({
+        field: "Orientation",
+        message: "expected SHORT\{location}",
+      })
+    }
     value
   }
 }
@@ -401,19 +420,6 @@ fn VersionCheck::report(
   root : Ifd,
   raw : Ifd,
 ) -> DngCompatibility raise DngError {
-  let dir = if root.entries.contains(274) { root } else { raw }
-  if dir.entries.get(274) is Some(at) {
-    if dir.file.short(at + 2) != 3 {
-      self.issues.push({ field: "Orientation", message: "expected SHORT", })
-    } else if dir.scalar(274) == 9 {
-      self.issues.push({
-        field: "Orientation",
-        message: "unknown value 9, assuming 1",
-      })
-    }
-  } else {
-    self.issues.push({ field: "Orientation", message: "missing, assuming 1", })
-  }
   ignore(root.required_ascii(self.issues, 50708, "UniqueCameraModel", "IFD 0"))
   // MaskedAreas can help refine an estimate, but cannot replace it (p. 44).
   if raw.entries.contains(50830) &&
