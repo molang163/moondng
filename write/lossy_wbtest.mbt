@@ -20,6 +20,17 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
   let source = encode(data, width~, height~, bits=12, camera~)
   let edits = parse_edits(b"{\"exposure\":0.5}")
   let result = convert(source, compression=LossyJPEGXL(0.2), edits~)
+  let progress = []
+  assert_eq(
+    convert_verified(source, edits~, lossy=true, progress=p => progress.push(p)),
+    result,
+  )
+  assert_eq(progress[0], 0)
+  assert_true(progress.contains(50))
+  assert_eq(progress[progress.length() - 1], 100)
+  for i in 1..<progress.length() {
+    assert_true(progress[i] > progress[i - 1])
+  }
   verify(source, result, lossy_jxl=0.2, edits~)
   verify_prefix(source, result, lossy_jxl=0.2, edits~)
   let original = @dng.decode(source).linearize().values
@@ -47,6 +58,33 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
     e => Err(e)
   }
   assert_true(broken is Err(_))
+}
+
+///|
+test "verified copies only change samples when explicitly requested" {
+  let progress = []
+  let bad = Ok(convert_verified(b"invalid", progress=p => progress.push(p))) catch {
+    e => Err(e)
+  }
+  assert_true(bad is Err(_))
+  assert_eq(progress, [0])
+  for sensor in [Monochrome, Bayer(RGGB), LinearRGB] {
+    let (planes, _) = sensor.shape()
+    let input = encode(
+      small(9 * 11 * planes, i => i * 79 % 1024),
+      width=9,
+      height=11,
+      bits=10,
+      camera=test_camera(sensor),
+    )
+    let copy = convert_verified(input)
+    verify(input, copy)
+    assert_eq(@dng.inspect_dng(copy).compression, 7)
+    let lossy = convert_verified(input, lossy=true)
+    let expected = if sensor is LinearRGB { 0.5 } else { 0.2 }
+    assert_eq(lossy, convert(input, compression=LossyJPEGXL(expected)))
+    verify(input, lossy, lossy_jxl=expected)
+  }
 }
 
 ///|

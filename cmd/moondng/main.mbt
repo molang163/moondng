@@ -8,9 +8,10 @@ let help =
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
-  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy-jxl DISTANCE] [--edits FILE.json]
+  #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--edits FILE.json]
   #|    Create a new file and verify the digest and any supplied recipe.
-  #|    Default: verify every sample. --lossy-jxl 0.1..3 changes samples and checks decoding.
+  #|    Default: verify every sample. --lossy changes samples (Bayer/gray 0.2, RGB 0.5).
+  #|    --distance 0.1..3 implies --lossy. Lossy copies check decoding and digest.
   #|  moondng edits INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng

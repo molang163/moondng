@@ -10,6 +10,8 @@ import {
 // Values
 pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
+pub fn convert_verified(Bytes, edits? : @edit.Edits, lossy? : Bool, progress? : (Int32) -> Unit) -> Bytes raise @moondng.DngError
+
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
 pub fn parse_edits(Bytes) -> @edit.Edits raise @moondng.DngError
@@ -47,6 +49,7 @@ pub(all) enum Compression {
   Uncompressed
   LosslessJPEG
   LosslessJPEGXL
+  AutoLossyJPEGXL
   LossyJPEGXL(Double)
   Deflate
 }
@@ -56,6 +59,7 @@ pub struct Encoder {
   // private fields
 }
 pub fn Encoder::finish(Self) -> Bytes raise @moondng.DngError
+pub fn Encoder::lossy_distance(Self) -> Double?
 pub fn Encoder::new(width~ : Int32, height~ : Int32, format~ : SampleFormat, camera~ : Camera, compression? : Compression, edits? : @edit.Edits) -> Self raise @moondng.DngError
 pub fn Encoder::push(Self, @moondng.SampleData) -> Array[Bytes] raise @moondng.DngError
 pub fn Encoder::replace(Bytes, format~ : SampleFormat, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Self raise @moondng.DngError

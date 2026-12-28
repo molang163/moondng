@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-在仓库根目录执行，输出请选择新文件名。默认转存会保留原始感光值。下文的有损 JPEG XL 还在 `next/write-lossy` 分支试验。
+在仓库根目录执行，输出请选择新文件名。默认转存会保留原始感光值。需要缩小文件时，可以明确选择[有损 JPEG XL](#用有损-jpeg-xl-另存一份较小的-dng)。
 
 ```sh
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/adjusted.dng --edits examples/edits.json
@@ -75,10 +75,15 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 **保留原片。** 这个选项会改变像素，适合制作可继续调整的副本。需要支持 JPEG XL 的 DNG 读者。下面的命令只在输出路径不存在时写入。
 
 ```sh
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy-jxl 0.2
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy
+moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --edits examples/edits.json
 ```
 
-`--lossy-jxl` 后面是 0.1 到 3 之间的距离，数值越小通常越接近原图。可加 `--edits`，不能同时指定 `--compression`。库里用 `@write.convert(source, compression=LossyJPEGXL(0.2))`，再用 `@write.verify(source, result, lossy_jxl=0.2)`。命令行会读回每个块，检查能否解码、距离和图像布局是否正确、摘要和所给配方是否匹配。这个检查不能衡量画质。
+`--lossy` 会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。数值越小通常越接近原图。两者均可搭配 `--edits`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
+
+网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
+
+`convert_verified` 可传入 `progress=p => report(p)` 接收整数百分比。编码和读回各占一半，进度只会递增，摘要校验通过后才报告 100。
 
 输入支持 8–16 位整数 Bayer、单色和三通道 LinearRaw。黑电平最多按 2 × 2 重复，暂不支持逐行、逐列偏差和存储域的校正指令。先在线性化和扣黑后统计有效区域各通道的亮度范围，再用三次曲线给暗部多分配一些码值。两端各允许舍去约十万分之一的极端值。文件把反变换写在 `OpcodeList2` 的开头，解码器会在原有镜头校正之前还原亮度。只有普通预览时，副本省去这些预览。有语义遮罩等辅助图时保留原目录关系。
 
@@ -94,6 +99,29 @@ python3 tools/verify_lossy_jxl.py --libraw _build/libraw_compare input.dng
 脚本先用 Adobe 的 `-lossyMosaicJXL`（Bayer）或 `-proxy 65535`（三通道）生成参照文件，再把它的距离传给 `convert`。逐块用 libjxl 解码，独立计算摘要，把 libjxl、moondng 和 LibRaw 读出的数据与 Adobe 第一阶段的像素比较。逆颜色变换有浮点舍入，前两者最多允许相差一个 16 位码值。LibRaw 与 Adobe 共用 JPEG XL 解码路径，要求完全一致。
 
 画质用同一套 Adobe 默认显影比较。原片和两份副本都输出 16 位 RGB TIFF，分别对原片计算所有通道的均方根误差，再除以 257 换成 8 位刻度。副本的误差超过 Adobe 的结果、整份文件超过它的 1.25 倍、出现新诊断或读回失败，脚本都会返回非零。输出另列主图压缩块的字节数，便于分辨预览和元数据带来的体积差异。
+
+下表使用 raw.pixls.us 的实拍编号。体积为整份文件的字节数，末列为显影误差，越小越好。每行两份副本使用相同距离。#6584 采用 Adobe 为这张小图选择的 1.0。
+
+| 相机 | 距离 | 原片 | moondng | Adobe | 误差（moondng / Adobe） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Galaxy S23 Ultra #7104 | 0.5 | 79,999,280 | 3,414,148 | 3,915,584 | 0.4907 / 0.5013 |
+| Pixel 8 Pro #7751 | 0.2 | 45,101,750 | 20,253,436 | 17,409,032 | 0.5025 / 0.6462 |
+| Pixel 6 Pro #5961 | 0.2 | 11,932,956 | 5,639,720 | 5,102,682 | 0.5197 / 0.5620 |
+| 小米 HM NOTE 1LTE #3974 | 0.2 | 16,412,202 | 7,309,390 | 6,474,608 | 0.4401 / 0.6783 |
+| EOS 5D Mark III #2649 | 0.2 | 1,831,164 | 1,400,704 | 1,240,510 | 0.2374 / 0.3849 |
+| EOS 5D Mark III #1031 | 0.5 | 63,674,890 | 947,774 | 769,196 | 1.1664 / 1.1994 |
+| EOS-1D X #6584 | 1.0 | 2,689,240 | 71,916 | 80,194 | 2.6166 / 2.8264 |
+
+七份副本共 260,296,368 个 16 位样本，libjxl 和接入 SDK 的 LibRaw 与 Adobe 读数相同，moondng 最多相差 1。这里比较的是副本在不同读者中的读数，原片与副本的画质差异见表中末列。另测 iPhone 12 Pro #4264，四方可以读回，Adobe 的代理写出报分块数量不符，无法做同距离对照。
+
+整份文件还包括附图和相机数据。比如 #7104 原有约 8.32 MB 的预览，#1031 的副本保留了 Adobe 代理文件省去的私有数据。单看 #7104 主图，moondng 用 3,355,855 字节，Adobe 用 3,848,451 字节。把进入 Adobe 编码器的同一批 16 位分块交给 cjxl 0.13.0，以相同距离、工作量 7、解码速度档 4 编码，主图用 4,360,068 字节。这个比较只覆盖表内的拍摄条件。
+
+桌面 Chrome 159、Ryzen 7 6800H 单核、Wasm GC 上，#7104 和 #7751 从读文件到返回字节并校验的五轮中位耗时分别为 8.94 和 9.93 秒。计入主机和模块间的复制，排除模块加载、计时后做的 SHA-256 和保存到磁盘。手机及 Lightroom 尚未实测。用装有 Playwright 和 Chrome 的环境运行[计时脚本](../tools/benchmark_convert.py)，加 `--before 旧版.wasm` 可交替计时。
+
+```sh
+moon build cmd/convert --target wasm-gc --release
+python3 tools/benchmark_convert.py --distance 0.2 input.dng
+```
 
 ## 可选的无损 JPEG XL
 

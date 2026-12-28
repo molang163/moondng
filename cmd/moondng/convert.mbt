@@ -9,29 +9,39 @@ async fn convert(
 ) -> Unit {
   let mut mode = None
   let mut recipe = None
-  let mut lossy_jxl = None
-  for i = 0; i < opts.length(); i = i + 2 {
+  let mut lossy = false
+  let mut distance = None
+  for i = 0; i < opts.length(); {
+    if opts[i] == "--lossy" && !lossy {
+      lossy = true
+      continue i + 1
+    }
     guard i + 1 < opts.length() else {
       raise Usage("missing convert option value")
     }
     match opts[i] {
-      "--compression" if mode is None && lossy_jxl is None =>
-        mode = Some(opts[i + 1])
-      "--lossy-jxl" if mode is None && lossy_jxl is None => {
-        let distance = @string.parse_double(opts[i + 1]) catch {
-          _ => raise Usage("--lossy-jxl needs a distance in [0.1, 3]")
+      "--compression" if mode is None => mode = Some(opts[i + 1])
+      "--distance" if distance is None => {
+        let d = @string.parse_double(opts[i + 1]) catch {
+          _ => raise Usage("--distance needs a value in [0.1, 3]")
         }
-        guard distance >= 0.1 && distance <= 3.0 else {
-          raise Usage("--lossy-jxl needs a distance in [0.1, 3]")
+        guard d >= 0.1 && d <= 3.0 else {
+          raise Usage("--distance needs a value in [0.1, 3]")
         }
-        lossy_jxl = Some(distance)
+        distance = Some(d)
       }
       "--edits" if recipe is None => recipe = Some(opts[i + 1])
       _ => raise Usage("unknown or repeated convert option: \{opts[i]}")
     }
+    continue i + 2
   }
-  let compression : @write.Compression = if lossy_jxl is Some(d) {
+  if mode is Some(_) && (lossy || distance is Some(_)) {
+    raise Usage("cannot combine --compression with --lossy or --distance")
+  }
+  let compression : @write.Compression = if distance is Some(d) {
     LossyJPEGXL(d)
+  } else if lossy {
+    AutoLossyJPEGXL
   } else {
     match mode {
       None | Some("auto") => Auto
@@ -56,6 +66,7 @@ async fn convert(
     raise Usage("convert input exceeds the 512 MiB CLI limit")
   })
   let (enc, reader) = @write.transcode(source, compression~, edits?)
+  let lossy_jxl = enc.lossy_distance()
   let file = @fs.open(output, mode=ReadWrite, create_mode=CreateNew)
   errdefer @fs.remove(output, allow_missing=true)
   defer file.close()

@@ -19,6 +19,12 @@ priv struct Lossy {
 }
 
 ///|
+/// Distance selected for a new lossy JPEG XL encode, if requested.
+pub fn Encoder::lossy_distance(self : Encoder) -> Double? {
+  self.lossy.map(plan => plan.distance)
+}
+
+///|
 fn start_lossy(
   source : Bytes,
   reader : @dng.RawRows,

@@ -197,9 +197,19 @@ pub fn verify(
   edits? : @edit.Edits,
   lossy_jxl? : Double,
 ) -> Unit raise @dng.DngError {
-  let check = open_verifier(source, result, edits, lossy_jxl?)
-  while check.y < check.after.meta.height {
-    check.compare(None)
+  open_verifier(source, result, edits, lossy_jxl?).read_all()
+}
+
+///|
+fn Verifier::read_all(
+  self : Verifier,
+  rows? : (Int32) -> Unit,
+) -> Unit raise @dng.DngError {
+  while self.y < self.after.meta.height {
+    self.compare(None)
+    if rows is Some(done) {
+      done(self.y)
+    }
   }
-  check.finish()
+  self.finish()
 }

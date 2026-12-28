@@ -134,7 +134,7 @@ def check(args, source, folder):
     with tifffile.TiffFile(ref) as tif:
         distance = main_page(tif, describe(args.cli, ref)).tags.valueof(52553)
     start = perf_counter()
-    run(args.cli, "convert", source, output, "--lossy-jxl", str(round(distance, 6)))
+    run(args.cli, "convert", source, output, "--distance", str(round(distance, 6)))
     seconds = perf_counter() - start
     row = compare_output(args, source, output, ref, folder)
     row["seconds"] = seconds
