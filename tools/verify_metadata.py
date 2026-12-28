@@ -384,7 +384,14 @@ def check_info(cli, source, dirs, directory_issues):
         directory_issues = [*directory_issues, "Compression"]
     elif source.stem in SOF3_TQ:
         directory_issues = [*directory_issues, "SOF3"]
-    issues = check_compatibility(info["compatibility"], dirs, directory_issues)
+    expected = info["compatibility"]
+    issues = check_compatibility(expected, dirs, directory_issues)
+    if source.stem == "3214":
+        # Only check inspects the DJI strip layout. The 480x360 preview
+        # declares 2x2 subsampling but holds two padded 480x368 planes.
+        nv16 = dict(field="image 2", message="DJI preview reports 4:2:0, using padded NV16")
+        expected = {**expected, "issues": [*expected["issues"], nv16]}
+        issues += 1
     root = dirs["ifd0"]
     report = json.loads(check.stdout)
     rows = []
@@ -395,7 +402,7 @@ def check_info(cli, source, dirs, directory_issues):
     if report.pop("image_digest") != dict(status="match" if rows else "absent", checks=rows):
         raise ValueError("check: incorrect image digest report")
     if (check.returncode != int(issues > 0) or bool(check.stderr) != bool(issues)
-            or report != info["compatibility"]):
+            or report != expected):
         raise ValueError("check: wrong exit status or inconsistent report")
     cap = info["capture"]
     orientation = root.get(274, dirs.get("raw", {}).get(274))
