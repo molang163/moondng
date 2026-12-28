@@ -267,7 +267,17 @@ fn export_detail(frame : Frame, info : Info) -> String {
       } else {
         say("不写入调整。", " Your edits are left out.")
       }
-      "\{pack}\{rest}"
+      let samples = info.raw_width.to_double() *
+        info.raw_height.to_double() *
+        info.channels.to_double()
+      let wait = if touch_screen() && samples >= 4.0e7 {
+        say(
+          "这张很大，手机上可能要等半分钟。", " This photo is large and may take half a minute on a phone.",
+        )
+      } else {
+        ""
+      }
+      "\{pack}\{rest}\{wait}"
     }
     Jpeg | Png | Ppm => {
       let (w, h) = @recipe.output_size(
@@ -539,6 +549,11 @@ fn export_dng(
         if session == view.session && reply.str("error").is_empty() {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
+          if exporter.lossy && reply.flag("kept") {
+            exporter.remark = say(
+              "\n原片已经是有损压缩，没有再压一遍。", "\nThe original already uses lossy compression, so it was not compressed again.",
+            )
+          }
           save([reply.get("buffer")], name, "image/x-adobe-dng")
         }
         finish(reply.str("error"))
