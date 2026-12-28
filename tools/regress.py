@@ -21,15 +21,14 @@ import tempfile
 from threading import Semaphore
 import zlib
 
-from verify_raw import (BLACKMAGIC_DCT, SOF3_TQ, build_reference, check_cfa_dct,
-                        read_samples, sample_file)
+from verify_raw import (BLACKMAGIC_DCT, build_reference, check_cfa_dct, read_samples,
+                        sample_file)
 from verify_storage import build_libraw
 
 CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
 CACHE = Path.home() / ".cache" / "moondng"
 QUICK = "2649 7280 1033 884 7783 7317 3839 3215 2644 3229 3973".split()
 REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
-BAD_PREVIEW = {"2738", "3024", "3025", "3552", "3563", "4709"}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300):
@@ -121,22 +120,7 @@ def adobe(source, sdk, baseline, folder):
     return now[0]
 
 
-def check_info(key, old, new):
-    # Require the known new diagnostic, preserving every other byte.
-    if key in SOF3_TQ:
-        start = b'    "issues": [\n'
-        old = old.replace(start, start + b'''      {
-        "field": "SOF3",
-        "message": "ignored nonzero Tq, Se or Ah in lossless JPEG"
-      },
-''', 1)
-    elif key in BAD_PREVIEW:
-        old = old.replace(b'    "issues": []', b'''    "issues": [
-      {
-        "field": "image 0",
-        "message": "block 0 outside file or empty"
-      }
-    ]''', 1)
+def check_info(old, new):
     if old != new:
         prev, info = json.loads(old), json.loads(new)
         keys = [k for k in sorted(prev.keys() | info.keys())
@@ -153,27 +137,21 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
             run("node", "tools/verify_backends.mjs", "--reject", source)
             return 0, None
 
-        # The 0.4.0 CLI and dng_validate cannot read paired-row SOF1.
-        # Require a successful current decode and independent JPEG12 checks.
-        added = source.stem in BLACKMAGIC_DCT
-        if added:
-            reject(baseline, source, folder, "SOF3")
         new = run(CLI, "info", source)
         info = json.loads(new)
-        if not added:
-            check_info(source.stem, run(baseline, "info", source), new)
+        check_info(run(baseline, "info", source), new)
         pixels = info["width"] * info["height"]
         if pixels >= 40_000_000:
             limits.enter_context(large_images)
         count = pixels * info["samples_per_pixel"]
-        for op, suffix in [("raw", ".raw"), ("develop", ".ppm")]:
-            before, now = folder / ("before" + suffix), folder / ("now" + suffix)
+        raw, ppm = folder / "now.raw", folder / "now.ppm"
+        for op, now in [("raw", raw), ("develop", ppm)]:
+            before = folder / ("before" + now.suffix)
             run(CLI, op, source, now)
-            if not added:
-                run(baseline, op, source, before)
-                if not filecmp.cmp(before, now, shallow=False):
-                    raise ValueError(f"{op} bytes differ from previous release")
-                before.unlink()
+            run(baseline, op, source, before)
+            if not filecmp.cmp(before, now, shallow=False):
+                raise ValueError(f"{op} bytes differ from previous release")
+            before.unlink()
             if op == "raw":
                 size = 4 if info["sample_format"] == 3 or info["bits"] > 16 else 2
                 if now.stat().st_size != count * size:
@@ -186,13 +164,17 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
                     if (magic != b"P6\n" or peak != b"255\n" or min(w, h) < 1 or
                             now.stat().st_size != f.tell() + w * h * 3):
                         raise ValueError("invalid RGB8 PPM")
-            now.unlink()
         if sdk or source.stem in ("2649", "7280", "7317"):
             # One process checks all four targets in sequence. Large images
             # can exceed five minutes when eight files share the machine.
-            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs", source,
-                timeout=600)
-        return count, adobe(source, sdk, baseline, folder) if sdk and not added else None
+            run("node", "--max-old-space-size=6144", "tools/verify_backends.mjs",
+                "--native-reference", raw, ppm, source, timeout=600)
+        raw.unlink()
+        ppm.unlink()
+        # dng_validate cannot read paired-row SOF1. raw_reference checks JPEG12.
+        if sdk and source.stem not in BLACKMAGIC_DCT:
+            return count, adobe(source, sdk, baseline, folder)
+        return count, None
 
 
 def damage(folder):
@@ -324,9 +306,8 @@ def main():
         raise ValueError("\n".join(sorted(failures)))
     summary = f"PASS {args.mode}: {len(sources)} checked, {rejected} rejected as expected"
     if samples:
-        added = len(BLACKMAGIC_DCT.intersection(sources))
-        summary += (f", {samples:,} samples, {len(sources) - rejected - added} info/RAW/RGB8 "
-                    f"match baseline, {added} new Blackmagic JPEG12 checks")
+        summary += (f", {samples:,} samples, {len(sources) - rejected} info/RAW/RGB8 "
+                    f"match baseline, {len(BLACKMAGIC_DCT.intersection(sources))} Blackmagic JPEG12 checks")
     if medians:
         worst, sample = max(medians)
         summary += (f", {len(medians)} Adobe checks "

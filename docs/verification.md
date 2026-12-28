@@ -20,7 +20,7 @@
 
 ### 全量回归
 
-2026-12-27 在 Arch Linux x86_64 上用 moonc v1.0.0-rc3 编译 [0.5.0 开发版](https://github.com/molang163/moondng/commit/34d43988f3c5f9cac3c256fd77d4e56f01c37532) 和 0.4.0，按[全量回归步骤](../tools/README.md#quick-and-full-regression)运行 `python3 tools/regress.py 全量 --jobs 8`。257 份去重的 CC0 文件中，255 份解码并显影，合计 **4,942,231,410 个通道采样**。这个数字按每份文件的宽 × 高 × 通道数统计，只计一次。不同编码分别使用 LibRaw、libjpeg、djxl 等参考工具。
+2026-12-27 在 Arch Linux x86_64 上用 moonc v1.0.0-rc3 编译 [0.5.0 开发版](https://github.com/molang163/moondng/commit/34d43988f3c5f9cac3c256fd77d4e56f01c37532) 和 0.4.0，按[当时的全量回归步骤](https://github.com/molang163/moondng/blob/34d43988f3c5f9cac3c256fd77d4e56f01c37532/tools/README.md#quick-and-full-regression)运行 `python3 tools/regress.py 全量 --jobs 8`。257 份去重的 CC0 文件中，255 份解码并显影，合计 **4,942,231,410 个通道采样**。这个数字按每份文件的宽 × 高 × 通道数统计，只计一次。不同编码分别使用 LibRaw、libjpeg、djxl 等参考工具。
 
 - 252 份旧版可读的文件，RAW 和默认 RGB8 PPM 均与 0.4.0 逐字节相同。`info` 只新增 3 份无损 JPEG 量化表选择器提示和 6 份预览长度提示。逐张与 Adobe 成片按 16 × 16 像素分块比较，误差中位数和第 95 百分位均未上升。差异仍然存在，#4272 的中位数达到 51.126（0–255）。
 - 新增的[三份 Blackmagic](#blackmagic-12-位有损-jpeg)通过 12 位码值和线性化对照。Adobe SDK 拒绝这三份，未计入成片对照。#3839 和 #3978 的 TIFF 字节序标记非法，两个版本均拒绝。
