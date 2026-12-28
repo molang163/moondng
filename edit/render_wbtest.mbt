@@ -125,6 +125,13 @@ test "a plain preview skips region maps and the first regional edit measures the
     assert_true(pending.regions.peek() is None)
   }
   let edits = edits_for(strong_edits)
+  let brightness = { ..edits, dehaze: 0.0, }
+  assert_eq(
+    preview.render(brightness).pixels(),
+    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+  )
+  assert_true(pending.regions.peek() is None)
+  assert_true(pending.brightness is Some(light) && light.peek() is Some(_))
   let expected = part(scene, photo, eager, edits, 1.0, 0, 0, 80, 53)
   assert_eq(preview.render(edits).pixels(), expected)
   guard pending.regions.peek() is Some(first) else {
@@ -132,6 +139,11 @@ test "a plain preview skips region maps and the first regional edit measures the
   }
   ignore(preview.render({ ..edits, dehaze: 66.0, }))
   assert_true(physical_equal(first, pending.regions.force()))
+  assert_true(pending.brightness is None)
+  assert_eq(
+    preview.render(brightness).pixels(),
+    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+  )
 }
 
 ///|
@@ -348,6 +360,18 @@ test "grays stay gray and color edits leave them alone" {
     assert_true((toned[i] - toned[i + 1]).abs() < 1.0e-4F)
     assert_true((toned[i] - toned[i + 2]).abs() < 1.0e-4F)
   }
+}
+
+///|
+test "saturation and vibrance skip unused mixer and grading tables" {
+  let plan = { ..Edits::new(), saturation: 15.0, vibrance: 20.0, }
+    .color_plan()
+    .unwrap()
+  assert_eq(plan.hues.length(), 0)
+  assert_eq(plan.grading.length(), 0)
+  let row : FixedArray[Float] = [0.4, 0.2, 0.15]
+  plan.apply(row, 1, [1.0], false)
+  assert_true(row[0] - row[2] > 0.25F)
 }
 
 ///|

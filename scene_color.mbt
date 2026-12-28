@@ -461,11 +461,40 @@ fn[T : RowChannel] OutputTransform::linear_row(
 ) -> Unit {
   // Resolve the common matrix-only transform once per row. Preserve the
   // original multiplication order, including the final exposure scalar.
-  if balance.is_empty() &&
-    excess.length() == 0 &&
+  if excess.length() == 0 &&
     self.profile_gain is None &&
     self.matrix is Some(matrix) {
     let gain = self.gain
+    if !balance.is_empty() {
+      let red = balance[0]
+      let green = balance[1]
+      let blue = balance[2]
+      let recover = scene && self.clip_camera
+      for p in 0..<count {
+        let i = p * 3
+        let r = T::read(row[i])
+        let g = T::read(row[i + 1])
+        let b = T::read(row[i + 2])
+        // Recovered highlights use the original white as their limit.
+        let extra = if recover { r.max(g).max(b).max(1.0) - 1.0 } else { 0.0 }
+        let RGB(r, g, b) = self.camera_value(
+          r * red,
+          g * green,
+          b * blue,
+          extra,
+        )
+        let RGB(r, g, b) = if extra > 0.0 {
+          self.linear_rgb(0.0, 0.0, r, g, b, 1.0 + extra)
+        } else {
+          let RGB(r, g, b) = matrix.apply(r, g, b)
+          RGB(r * gain, g * gain, b * gain)
+        }
+        row[i] = T::write(r)
+        row[i + 1] = T::write(g)
+        row[i + 2] = T::write(b)
+      }
+      return
+    }
     for p in 0..<count {
       let i = p * 3
       let RGB(r, g, b) = matrix.apply(

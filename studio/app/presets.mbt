@@ -154,6 +154,9 @@ fn Camera::ask(self : Camera, wish : (Match) -> Unit) -> Unit {
           self.cell.mark("busy", false)
           (self.wish)(self.answer)
           refresh()
+          // A rejected match or a pointer that has already left the
+          // button may not cause a redraw. Resume any paused thumbnails.
+          schedule_looks()
         },
         // No hand keeps the file once its picture is decoded.
         key="file",
@@ -337,11 +340,14 @@ fn preset_shelf() -> Js {
       }
     }
   })
-  view.drawn.push(() => {
-    cancel(looks_timer.val)
-    looks_timer.val = after(120.0, draw_looks)
-  })
+  view.drawn.push(schedule_looks)
   box
+}
+
+///|
+fn schedule_looks() -> Unit {
+  cancel(looks_timer.val)
+  looks_timer.val = after(120.0, draw_looks)
 }
 
 ///|
@@ -350,6 +356,7 @@ fn preset_shelf() -> Js {
 fn draw_looks() -> Unit {
   fn quiet() -> Bool {
     view.ready &&
+    !(camera.answer is Asking) &&
     app.tool == Look &&
     app.grabbed is None &&
     app.trying is None &&
@@ -357,7 +364,7 @@ fn draw_looks() -> Unit {
     !exporter.running
   }
 
-  guard quiet() else { return }
+  guard quiet() && !view.busy else { return }
   let k = pixel_ratio()
   let across = looks[0].picture.box_width() * k
   let down = looks[0].picture.box_height() * k

@@ -8,7 +8,9 @@ fn preview_plane(
   width : Int32,
   height : Int32,
   target : Rect,
-  sample : (Int32) -> Byte,
+  samples : Bytes,
+  stride~ : Int32 = 1,
+  offset~ : Int32 = 0,
   sx~ : Double = 1.0,
   sy~ : Double = 1.0,
   cosited~ : Bool = false,
@@ -28,6 +30,11 @@ fn preview_plane(
     target.height,
     height,
   )
+  // Every scanline has the same horizontal footprint. Preserve the
+  // original order of the double-precision sum, including fractional edges.
+  let weights = across.map(f => {
+    FixedArray::makei(f.end - f.first, i => f.weight(f.first + i))
+  })
   let result = FixedArray::make(target.width * target.height, 0.0F)
   let rows = [
     FixedArray::make(target.width, 0.0),
@@ -38,11 +45,12 @@ fn preview_plane(
     for iy in fy.first..<fy.end {
       let row = rows[iy % 2]
       if iy >= next {
-        let start = iy * width
+        let start = iy * width * stride + offset
         for x, fx in across {
           let mut sum = 0.0
-          for ix in fx.first..<fx.end {
-            sum += sample(start + ix).to_int().to_double() * fx.weight(ix)
+          let first = start + fx.first * stride
+          for i, weight in weights[x] {
+            sum += samples[first + i * stride].to_int().to_double() * weight
           }
           row[x] = sum
         }
@@ -94,7 +102,7 @@ fn DngFile::preview_planes(
           p.width,
           p.height,
           target,
-          i => p.pixels[i],
+          p.pixels.unsafe_reinterpret_as_bytes(),
           source=a,
           sx=p.h.to_double() / frame.max_h.to_double(),
           sy=p.v.to_double() / frame.max_v.to_double(),
@@ -110,7 +118,9 @@ fn DngFile::preview_planes(
       a.width,
       a.height,
       target,
-      i => image.pixels[3 * i + c],
+      image.pixels,
+      stride=3,
+      offset=c,
       source=a,
     )
   })

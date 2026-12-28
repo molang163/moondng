@@ -49,11 +49,11 @@ fn LinearSource::bin(
   // each plane can reuse one calibration per code. Small windows cost
   // less to sample directly than to fill all three tables.
   if meta.bayer == NoCFA &&
-    self.cell_levels &&
     self.ops.is_empty() &&
-    meta.black_repeat_dim == [1, 1] &&
+    self.planes.is_empty() &&
     area.width * area.height >= 65536 &&
-    self.raw.data is U16(samples) {
+    self.raw.data is U16(samples) &&
+    meta.uniform_rgb_black() {
     self.bin_codes(samples, tile, cols, rows, output, preview)
     return
   }
@@ -216,6 +216,21 @@ fn LinearSource::bin(
 }
 
 ///|
+// Some phones declare a 2×2 pattern even when each channel's four
+// entries are identical. Row and column deltas still need site coordinates.
+fn Metadata::uniform_rgb_black(self : Metadata) -> Bool {
+  if !self.black_delta_h.is_empty() || !self.black_delta_v.is_empty() {
+    return false
+  }
+  for i in 3..<self.black.length() {
+    if self.black[i] != self.black[i % 3] {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn LinearSource::bin_codes(
   self : LinearSource,
   samples : Samples,
@@ -230,7 +245,9 @@ fn LinearSource::bin_codes(
   let green = FixedArray::make(65536, 0.0F)
   let blue = FixedArray::make(65536, 0.0F)
   for i in 0..<65536 {
-    let v = i.to_double()
+    // Fold LinearizationTable into the calibration, including its last
+    // entry for codes beyond the end of a short table.
+    let v = self.raw.linear_code(i.to_double())
     let RGB(r, g, b) = output.camera_value(
       normalize_site(v, m.black[0], self.scales[0]) * self.gains[0] / preview,
       normalize_site(v, m.black[1], self.scales[1]) * self.gains[1] / preview,

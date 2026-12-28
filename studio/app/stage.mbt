@@ -736,6 +736,7 @@ fn fetch_tiles(
   fail : (EngineError) -> Unit,
   ahd~ : Bool = false,
   overview~ : Bool = false,
+  camera_step~ : Int32 = 0,
   hdr~ : Bool = false,
   worker~ : Int32 = 0,
 ) -> Unit {
@@ -764,6 +765,9 @@ fn fetch_tiles(
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
   fields["overview"] = Json::boolean(overview)
+  if camera_step > 0 {
+    fields["cameraStep"] = int(camera_step)
+  }
   // Each part then also holds a `linear` copy with the highlights above white.
   fields["ultraHdr"] = Json::boolean(hdr)
   let transfers = if overview && pool.starting == 0 && pool.ready.length() == 1 {
@@ -1282,7 +1286,17 @@ fn Stage::fetch_overview(
   })
   let step = self.sampling.step(info.width, info.height)
   self.step = step
-  let rows = (info.height - 1) / step + 1
+  // A warped or calibrated overview can supply a second grid. Split at
+  // a boundary of both grids so their edge bins never need re-averaging.
+  let camera_step = if step > 1 &&
+    info.camera_step > 1 &&
+    info.camera_step != step {
+    info.camera_step
+  } else {
+    0
+  }
+  let group = step * camera_step.max(1)
+  let rows = (info.height - 1) / group + 1
   let count = if step == 1 { 1 } else { self.replicas.length().min(rows) }
   fn share(bands : Array[Js]) {
     if session != self.session {
@@ -1297,10 +1311,22 @@ fn Stage::fetch_overview(
       bands.get(0).unwrap_or(nothing())
     }
     let n = pool.hands.length() - first
+    let paired = count > 1 && camera_step > 0
     let more = pool.starting > 0 || pool.hands.length() < pool.ready.length()
     gather(
-      n,
+      if paired {
+        n + 1
+      } else {
+        n
+      },
       (i, receive) => {
+        if i == n {
+          let camera = join_bands(
+            FixedArray::makei(count, j => bands[j].get("camera")),
+          )
+          give_scene(pool.hands[0], camera, 3, receive)
+          return
+        }
         give_scene(
           pool.hands[first + i],
           tile,
@@ -1335,6 +1361,7 @@ fn Stage::fetch_overview(
       share,
       fail,
       overview=true,
+      camera_step~,
     )
     return
   }
@@ -1343,11 +1370,11 @@ fn Stage::fetch_overview(
   gather(
     count,
     (i, receive) => {
-      let start = rows * i / count * step
+      let start = rows * i / count * group
       let end = if i + 1 == count {
         info.height
       } else {
-        rows * (i + 1) / count * step
+        rows * (i + 1) / count * group
       }
       fetch_tiles(
         [(0, start, info.width, end - start)],
@@ -1355,6 +1382,7 @@ fn Stage::fetch_overview(
         tiles => receive(tiles[0]),
         fail,
         worker=i,
+        camera_step~,
       )
     },
     share,

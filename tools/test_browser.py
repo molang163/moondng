@@ -750,11 +750,12 @@ def check_edits(page, cli, files, folder, site):
     expect(page.locator("#inspector")).to_be_hidden()
 
 
-def check_camera_grid(browser, cli, source, html):
+def check_camera_grid(browser, cli, source, html, *, paired=False):
     # Each click needs a fresh file. Reopening also clears the cached preset.
     expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
     if not expected.startswith(b"{"):
         raise ValueError("expected a camera look for this RAW")
+    saw_pair = False
     for case in ("desktop", "touch", "zoom", "crop", "exposure"):
         touch = case == "touch"
         viewport = {"width": 390, "height": 844} if touch else {"width": 1280, "height": 800}
@@ -774,12 +775,24 @@ def check_camera_grid(browser, cli, source, html):
                         if (data.kind === "cameraLook") window.look = data.edits;
                     });
                 }
+                postMessage(message, ...rest) {
+                    if (message.kind === "tile" && message.cameraStep)
+                        window.paired = message.cameraStep;
+                    if (message.kind === "cameraLook" && window.withoutFile)
+                        delete message.file;
+                    super.postMessage(message, ...rest);
+                }
             }""")
             page.goto(html.as_uri())
             page.locator("html.started").wait_for()
             page.locator("#file").set_input_files(source)
             page.locator("html.open:not(.waiting) #base:visible").wait_for()
             expect(page.locator("#export")).to_be_enabled()
+            saw_pair |= bool(page.evaluate("window.paired"))
+            if paired and case == "crop":
+                # This warped DNG has a single JPEG strip. The first worker
+                # can still fit it if the file becomes unavailable after open.
+                page.evaluate("window.withoutFile = true")
             if case == "zoom":
                 zoom = page.locator("#zoom")
                 before = zoom.inner_text()
@@ -809,6 +822,8 @@ def check_camera_grid(browser, cli, source, html):
                 raise ValueError(f"{case}: camera preset differs from native CLI")
         finally:
             page.close()
+    if paired and not saw_pair:
+        raise ValueError("no camera grid was collected with the display overview")
 
 
 def check_camera_look(page, files):
@@ -845,7 +860,7 @@ def check_camera_look(page, files):
 
 
 def check_profiles(page, cli, files, folder, site):
-    check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html")
+    check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html", paired=True)
     control, ready, export, fit, pick = inspector(page, cli, folder)
     page.goto((site / "moondng.html").as_uri())
     check_camera_look(page, files)

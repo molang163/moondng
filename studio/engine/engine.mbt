@@ -12,17 +12,19 @@ priv struct State {
   mut file : FixedArray[Byte]
   /// Decoded file, with pixels in the first worker and any replicas.
   mut raw : @dng.RawImage?
+  mut reference : @dng.Image?
   mut blocks : Array[ArrayView[@dng.RawBlock]]
   mut incoming : FixedArray[UInt16]
   mut detail : FixedArray[Float]
   mut color : (Double?, Double, @edit.Photo)?
-  /// Overview, detail and its optional unclipped partner for HDR export.
+  /// Overview, detail, linear HDR detail and the optional camera grid.
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
   /// Keep the fitted view, detail, preset and reduced draft separate.
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
+  mut camera_band : @dng.SceneTile?
   mut scratch : FixedArray[Float]
   /// Noise measured in flat parts of the photograph on request.
   mut noise : @edit.NoiseSample?
@@ -33,15 +35,17 @@ priv struct State {
 let state : State = {
   file: [],
   raw: None,
+  reference: None,
   blocks: [],
   incoming: [],
   detail: [],
   color: None,
-  scenes: [None, None, None],
+  scenes: [None, None, None, None],
   analysis: None,
   analysis_exact: false,
   renderers: [None, None, None, None],
   tile: None,
+  camera_band: None,
   scratch: [],
   noise: None,
   export_plan: None,
@@ -104,8 +108,14 @@ fn optional(value : Double?) -> Json {
 /// description and color data are kept. Returns the length of a JSON report
 /// written to memory.
 #export_name("open")
-pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
+pub fn open_file(
+  pixels : Bool,
+  workers : Int32,
+  extra : Int32,
+  camera : Bool,
+) -> Int32 {
   state.raw = None
+  state.reference = None
   state.blocks = []
   state.incoming = []
   state.detail = []
@@ -114,14 +124,29 @@ pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
   state.analysis = None
   state.renderers.fill(None)
   state.tile = None
+  state.camera_band = None
   state.scratch = []
   state.noise = None
   state.export_plan = None
   let data = take_file()
   let mut limit = 1
+  let mut camera_step = 0
   let raw = try {
     let header = @dng.decode_header(data)
     let meta = header.meta
+    // Limit advance work to the corrected sensor paths. A plain RGB
+    // overview or simple Bayer bin often costs less than its JPEG.
+    let warp = header.scene_needs_warp()
+    let calibrated = meta.samples_per_pixel == 3 &&
+      (meta.linearization_entries > 0 || meta.black_repeat_dim != [1, 1])
+    if camera &&
+      pixels &&
+      (warp || calibrated) &&
+      meta.camera_preview(data) is Some(index) {
+      state.reference = reduced_reference(meta, data, index)
+      let (width, height) = header.scene_size()
+      camera_step = @output.camera_step(width, height)
+    }
     // With one or two hands, decode a single Bayer plane from the bytes
     // already here. Splitting it would reread the blocks and, with two
     // hands, exchange a second copy of the sensor. Keep both hands for
@@ -134,8 +159,7 @@ pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
     if multi && bayer {
       limit += extra / meta.width / meta.height
     }
-    let direct = bayer &&
-      (workers == 1 || (workers == 2 && !header.scene_needs_warp()))
+    let direct = bayer && (workers == 1 || (workers == 2 && !warp))
     if !direct && multi {
       state.blocks = block_batches(header)
     }
@@ -172,6 +196,8 @@ pub fn open_file(pixels : Bool, workers : Int32, extra : Int32) -> Int32 {
     "raw_width": Json::number(meta.width.to_double()),
     "raw_height": Json::number(meta.height.to_double()),
     "channels": Json::number(meta.samples_per_pixel.to_double()),
+    "camera_cached": Json::boolean(state.reference is Some(_)),
+    "camera_step": Json::number(camera_step.to_double()),
     "replica_limit": Json::number(limit.to_double()),
     "type": Json::string(
       match raw.data {
@@ -219,8 +245,22 @@ pub fn tile(
   step : Int32,
   ahd : Bool,
   linear : Bool,
+  camera_step : Int32,
 ) -> Int32 {
   guard state.raw is Some(raw) else { return 0 }
+  if camera_step > 0 {
+    let (display, camera) = raw.scene_pair(
+      step~,
+      other_step=camera_step,
+      y~,
+      height~,
+    ) catch {
+      e => return -write_json(@inspect.diagnostic(e))
+    }
+    state.tile = Some(display)
+    state.camera_band = Some(camera)
+    return 1
+  }
   let part = camera_tile(
     raw,
     x,
@@ -243,8 +283,15 @@ pub fn tile(
 /// the tile. Return the clipped width and height in the high and low
 /// 32 bits respectively. Either side of a panorama can exceed 65535.
 #export_name("tile_part")
-pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
-  guard state.tile is Some(tile) else { return 0 }
+pub fn tile_part(
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  camera : Bool,
+) -> Int64 {
+  let part = if camera { state.camera_band } else { state.tile }
+  guard part is Some(tile) else { return 0 }
   let width = width.min(tile.width - x)
   let height = height.min(tile.height - y)
   guard x >= 0 && y >= 0 && width > 0 && height > 0 else { return 0 }
@@ -267,22 +314,20 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
 /// as scratch space for subsequent calls to scene().
 #export_name("tile_end")
 pub fn tile_end(overview : Bool) -> Unit {
+  fn scene(t : @dng.SceneTile) {
+    @edit.Scene::new(t.width, t.height, t.data, step=t.step.to_double())
+  }
   if state.tile is Some(tile) {
     if overview {
       state.scratch = []
-      keep_overview(
-        @edit.Scene::new(
-          tile.width,
-          tile.height,
-          tile.data,
-          step=tile.step.to_double(),
-        ),
-      )
+      keep_overview(scene(tile))
+      state.scenes[3] = state.camera_band.map(scene)
     } else if tile.step == 1 {
       state.scratch = tile.data
     }
   }
   state.tile = None
+  state.camera_band = None
 }
 
 ///|
@@ -329,8 +374,8 @@ fn keep_overview(overview : @edit.Scene) -> Unit {
 }
 
 ///|
-/// Reserve pixels for the overview (slot 0), detail (slot 1) or linear
-/// HDR detail (slot 2). Scene::new wraps the array without reading it.
+/// Reserve pixels for the overview (slot 0), detail (slot 1), linear HDR
+/// detail (slot 2) or camera grid (slot 3). Scene::new wraps the array.
 /// The caller fills it before the next request.
 fn scene_pixels(
   slot : Int32,
@@ -355,7 +400,7 @@ fn scene_pixels(
     x~,
     y~,
     step~,
-    pyramid=slot == 0,
+    pyramid=slot == 0 || slot == 3,
   )
   if slot == 0 {
     keep_overview(scene)

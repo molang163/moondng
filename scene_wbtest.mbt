@@ -239,6 +239,25 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "balanced matrix rows match explicit recovery before and above white" {
+  let src = decode(linear_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  let color = raw.scene_color(temperature=4200.0, tint=8.0)
+  assert_eq(color.balance.length(), 3)
+  assert_true(color.out.matrix is Some(_) && color.out.profile_gain is None)
+  let row : FixedArray[Float] = [
+    0.11, 0.31, 0.5, 1.0, 0.94, 0.92, 0.2, 1.25, 0.92, 1.75, 0.3, 1.1,
+  ]
+  let expected = row.copy()
+  color.to_linear(expected, 4, 0.5, 0.5, 1.0, 0.0, recovery=[
+    0.0, 0.0, 0.25, 0.75,
+  ])
+  color.to_linear(row, 4, 0.5, 0.5, 1.0, 0.0)
+  assert_eq(row, expected)
+}
+
+///|
 test "linear tiles preserve over-white samples before averaging and apply negative EV once" {
   let src = decode(linear_fixture())
   let camera = { ..color_fixture(), baseline_ev: -1.0, }
@@ -625,6 +644,12 @@ test "the editor overview averages corrected pixels after a radial warp" {
         expected[k] /= Float::from_int(counts[k / 3])
       }
       assert_eq(small.data, expected)
+      let (one, two) = raw.scene_pair(step~, other_step=3)
+      assert_eq(one.data, expected)
+      assert_eq(two.data, raw.scene(step=3).data)
+      let (top, bottom) = raw.scene_pair(step~, other_step=2, y=1, height=3)
+      assert_eq(top.data, raw.scene(step~, y=1, height=3).data)
+      assert_eq(bottom.data, raw.scene(step=2, y=1, height=3).data)
     }
   }
 }
@@ -763,8 +788,21 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
   let plan = OpcodePlan::new(active.raster())
   plan.raw = { x: 0, y: 0, width: m.width, height: m.height, }
   let lens = { ..src.lens, full: plan, required: plan, }
+  let table = make_samples(351)
+  for i in 0..<table.length() {
+    table[i] = (i * i / 351).to_uint16()
+  }
+  let tiled = { ..m, black_repeat_dim: [2, 2], }
+  assert_true(tiled.uniform_rgb_black())
+  let uneven = tiled.black.copy()
+  uneven[8] += 1.0
+  assert_false({ ..tiled, black: uneven, }.uniform_rgb_black())
   for orientation in 1..<=8 {
-    let meta = { ..m, orientation, }
+    let meta = if orientation % 2 == 0 {
+      { ..tiled, orientation, }
+    } else {
+      { ..m, orientation, }
+    }
     let raw = { ..src, meta, samples, data: U16(samples), lens, }
     // Zero deltas force per-pixel evaluation without changing black levels.
     let reference = {
@@ -775,6 +813,12 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
     assert_eq(
       raw.scene(x=1, y=2, step~).data,
       reference.scene(x=1, y=2, step~).data,
+    )
+    let mapped = { ..raw, table, }
+    let scalar = { ..reference, table, }
+    assert_eq(
+      mapped.scene(x=1, y=2, step~, linear=true).data,
+      scalar.scene(x=1, y=2, step~, linear=true).data,
     )
   }
 }
