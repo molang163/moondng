@@ -98,16 +98,9 @@ fn filters(meta : @dng.Metadata) -> Json {
 }
 
 ///|
-// The JS back end stores 16-bit codes in little-endian byte pairs.
-// Reuse the independent copy made by to_le_bytes on little-endian hosts.
-extern "js" fn u16(bytes : Bytes) -> Js =
-  #|bytes => {
-  #|  const codes = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2);
-  #|  if (new Uint8Array(Uint16Array.of(1).buffer)[0] === 0) {
-  #|    for (let i = 0; i < codes.length; i++) codes[i] = (codes[i] >>> 8) | (codes[i] << 8);
-  #|  }
-  #|  return codes;
-  #|}
+// to_le_bytes has already copied the JS backend's little-endian pairs.
+extern "js" fn u16_bytes(bytes : Bytes) -> Js =
+  #|bytes => bytes
 
 ///|
 extern "js" fn u32(samples : FixedArray[UInt32]) -> Js =
@@ -135,7 +128,7 @@ fn samples(raw : @dng.RawImage) -> Js {
     "white": Json(m.white_levels),
   }
   let pixels = match raw.data {
-    U16(_) => u16(raw.data.to_le_bytes())
+    U16(_) => u16_bytes(raw.data.to_le_bytes())
     U32(a) => u32(a)
     F32(a) => f32(a)
   }

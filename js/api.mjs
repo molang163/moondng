@@ -18,22 +18,33 @@ function invalid(message) {
   throw new DngError("invalid_option", message);
 }
 
+const nativeLittleEndian = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1;
+
+// Both the raw copy and the developed raster own their bytes. A 12 MP RGB16
+// result can reuse its 72 MB allocation instead of copying every channel.
+function words(bytes, littleEndian) {
+  const values = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
+  if (littleEndian !== nativeLittleEndian) {
+    for (let i = 0; i < values.length; i++) values[i] = (values[i] >>> 8) | (values[i] << 8);
+  }
+  return values;
+}
+
 function image({ width, height, bits, pixels }) {
   const count = width * height;
   if (bits === 16) {
     // MoonBit's RGB16 raster is in PNG/PPM (big-endian) order.
-    const codes = new Uint16Array(count * 3);
-    for (let i = 0; i < codes.length; i++)
-      codes[i] = pixels[i * 2] * 256 + pixels[i * 2 + 1];
-    return { width, height, bits, pixels: codes, png() {
-      if (!codes.length) invalid("the pixel buffer was transferred");
-      const data = new Uint8Array(codes.byteLength);
-      for (let i = 0; i < codes.length; i++) {
-        data[i * 2] = codes[i] >>> 8;
-        data[i * 2 + 1] = codes[i];
-      }
-      return engine.png(width, height, bits, data);
-    }};
+    const codes = words(pixels, false);
+    return {
+      width, height, bits, pixels: codes,
+      png() {
+        if (!codes.length) invalid("the pixel buffer was transferred");
+        // Swap a copy for the encoder, leaving the caller's native words intact.
+        const data = nativeLittleEndian ? pixels.slice() : pixels;
+        if (nativeLittleEndian) words(data, false);
+        return engine.png(width, height, bits, data);
+      },
+    };
   }
   return {
     width, height, bits, pixels,
@@ -58,8 +69,10 @@ function image({ width, height, bits, pixels }) {
 const keys = ["exposure", "temperature", "tint", "saturation", "maxSize", "bits"];
 
 function open(bytes) {
+  if (!(bytes instanceof ArrayBuffer || bytes instanceof Uint8Array))
+    invalid("expected a Uint8Array or ArrayBuffer");
+  if (bytes.byteLength === 0) throw new DngError("invalid", "empty or transferred DNG");
   if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
-  if (!(bytes instanceof Uint8Array)) invalid("expected a Uint8Array or ArrayBuffer");
   if (bytes.byteLength > 0x7fffffff) throw new DngError("unsupported", "DNG exceeds 2 GiB");
   // Snapshot even a Buffer subarray. Editing or transferring the input later
   // must not change which bytes the lazy decoder sees.
@@ -67,7 +80,11 @@ function open(bytes) {
   return {
     info: file.info,
     preview: () => checked(file.preview()),
-    raw: () => checked(file.raw()),
+    raw() {
+      const raw = checked(file.raw());
+      if (raw.pixels instanceof Uint8Array) raw.pixels = words(raw.pixels, true);
+      return raw;
+    },
     develop(options = {}) {
       if (!options || typeof options !== "object" || Array.isArray(options))
         invalid("expected a develop options object");

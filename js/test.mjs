@@ -80,8 +80,10 @@ for (let i = 0; i < deep.pixels.length; i++) assert.equal(deep.pixels[i], codes.
 for (const image of [rgb, deep]) {
   image.pixels[0] = image.bits === 8 ? 173 : 0xbeef;
   writeFileSync(join(process.argv[2], "modified" + image.bits + ".png"), image.png());
+  assert.equal(image.pixels[0], image.bits === 8 ? 173 : 0xbeef);
   structuredClone(image.pixels, { transfer: [image.pixels.buffer] });
   fails(() => image.png(), "invalid_option");
+  fails(() => open(image.pixels.buffer), "invalid");
 }
 same(ramp.develop().png(), "ramp.png");
 
