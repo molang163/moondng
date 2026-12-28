@@ -107,6 +107,8 @@ Open `_build/moondng.html` and try the Sigma sample. Crop photos, apply local ed
 
 The library, CLI and darkroom share one decoder and require no external codecs. Some DNG 1.7.1.0 combinations remain unsupported. See the [coverage table](docs/dng-coverage.md) and [tested cameras](docs/cameras.md).
 
+[Phone DNG tests](docs/cameras.md#051-实测过的手机) include iPhone 15 Pro and 17 Pro Max, Galaxy S24 Ultra and S25 Ultra, Pixel 9 Pro XL and 10 Pro, Xiaomi 14 Ultra, OPPO Find X8 Pro, vivo X200 Pro, HONOR Magic7 Pro, Huawei Pura 70 Pro and OnePlus 13.
+
 | Area | Supported | Limits |
 | --- | --- | --- |
 | Input | Bayer, X-Trans, monochrome and LinearRaw DNG | No direct CR3, NEF or ARW input. Only one frame is selected |
