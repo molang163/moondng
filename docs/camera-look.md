@@ -31,7 +31,10 @@ produce different settings.
    这里用 D65 Lab 明度加压缩过的色度，初始误差不高于 2 就跳过。
 5. 在长边 192 像素上用 CIEDE2000 逐个检查混色器的八个色相段。按预览的 OKLab
    色相分组，色度至少 0.04 且该组占全图至少 0.3% 才计入。每个计入的色相段
-   都得改善。可以撤掉全局饱和度调整或只试混色器，仍不合格就返回空值。
+   都得改善。可以撤掉全局饱和度调整或只试混色器。
+   如果这些尝试都失败，但单用混色器已通过留出检查，且只有一个占全图不到 1% 的
+   色相段未改善（红、橙、黄除外），依次将该段的三项调整缩至原值的一半、四分之一、
+   零。取第一个通过全部检查的结果，否则返回空值。
 
 ## How the fit works
 
@@ -57,7 +60,10 @@ produce different settings.
 5. At a long edge of 192 pixels, check CIEDE2000 for each of the eight mixer hue bands.
    Use preview pixels of OKLab chroma ≥ 0.04 and require each counted band to cover ≥ 0.3%
    of the frame. Every counted band must improve. The fitter can drop the global saturation
-   change, try the mixer alone or decline the match.
+   change or try the mixer alone. If all attempts fail but the mixer alone passes the holdout
+   and misses just one band covering less than 1% of the frame (excluding red, orange and
+   yellow), retry its three adjustments at half, quarter and zero strength, in order.
+   Return the first result that passes all checks or decline the match.
 
 ## Measurements · 实拍复测
 

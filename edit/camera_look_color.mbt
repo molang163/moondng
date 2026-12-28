@@ -124,27 +124,73 @@ fn LookHues::errors(self : LookHues, image : Raster) -> FixedArray[Double] {
 }
 
 ///|
+priv enum LookScore {
+  Improved(Double)
+  SmallBand(Int32)
+  Rejected
+}
+
+///|
 /// Every supported band must improve, even one much smaller than the sky.
 /// Require some headroom for the change of sampling at export resolution.
 fn LookHues::score(
   self : LookHues,
   before : FixedArray[Double],
   image : Raster,
-) -> Double? {
+) -> LookScore {
   let errors = self.errors(image)
+  let mut failed = None
   let mut total = 0.0
   let mut n = 0
   for i, count in self.counts {
     if count > 0 {
       let margin = if count < 300 { 0.18 } else { 0.08 }
-      guard errors[i] <= before[i] - margin.min(before[i] * 0.1) else {
-        return None
+      if !(errors[i] <= before[i] - margin.min(before[i] * 0.1)) {
+        // Red, orange and yellow may contain skin, even in a tiny area.
+        if i < 3 ||
+          count * 100 >= image.width * image.height ||
+          failed is Some(_) {
+          return Rejected
+        }
+        failed = Some(i)
       }
       total += errors[i]
       n += 1
     }
   }
-  Some(total / n.max(1).to_double())
+  match failed {
+    Some(i) => SmallBand(i)
+    None => Improved(total / n.max(1).to_double())
+  }
+}
+
+///|
+/// Only the final mixer-only fit can be retried. Adjacent sliders overlap,
+/// so check the entire image again even when a slider is set to zero.
+fn LookHues::retry_mixer(
+  self : LookHues,
+  before : FixedArray[Double],
+  mixed : Edits,
+  i : Int32,
+  proof : (Edits) -> Raster,
+  passes_holdout : (Edits) -> Bool,
+) -> Edits? {
+  guard passes_holdout(mixed) else { return None }
+  let band = mixed.mixer[i]
+  for factor in [0.5, 0.25, 0.0] {
+    let mixer = mixed.mixer.copy()
+    mixer[i] = {
+      hue: (band.hue * factor).round(),
+      saturation: (band.saturation * factor).round(),
+      luminance: (band.luminance * factor).round(),
+    }
+    let candidate = { ..mixed, mixer, }
+    if self.score(before, proof(candidate)) is Improved(_) &&
+      passes_holdout(candidate) {
+      return Some(candidate)
+    }
+  }
+  None
 }
 
 ///|
