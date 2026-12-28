@@ -153,6 +153,21 @@ extern "js" fn store(key : String, value : String) -> Unit =
   #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
 
 ///|
+/// The tab can be killed without an error event. Remember only the size,
+/// never the name or contents of a file, and only for this tab.
+extern "js" fn interrupted() -> Bool =
+  #|() => { try { return !!sessionStorage.getItem("moondng-processing"); } catch { return false; } }
+
+///|
+extern "js" fn processing(size : String) -> Unit =
+  #|(size) => {
+  #|  try {
+  #|    if (size) sessionStorage.setItem("moondng-processing", size);
+  #|    else sessionStorage.removeItem("moondng-processing");
+  #|  } catch {}
+  #|}
+
+///|
 extern "js" fn prefers_chinese() -> Bool =
   #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
 

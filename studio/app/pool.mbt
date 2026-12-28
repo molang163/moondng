@@ -54,7 +54,7 @@ fn Pool::start(self : Pool) -> Unit {
   }
   fn launch(engine : Js) {
     self.engine = engine
-    let count = processors()
+    let count = if low_memory { 1 } else { processors() }
     let workers = []
     self.workers = workers
     self.starting = count

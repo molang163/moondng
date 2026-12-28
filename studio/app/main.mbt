@@ -4,6 +4,9 @@
 let notice_timer : Ref[Int32] = Ref(0)
 
 ///|
+let low_memory : Bool = interrupted()
+
+///|
 /// Give a useful next step for common failures. Keep the decoder's
 /// explanation when a specific feature or tile failed.
 fn engine_message(reason : String) -> String {
@@ -547,5 +550,13 @@ fn main {
     }
   })
   refresh()
+  if low_memory {
+    notice(
+      say(
+        "上次处理照片时页面中断了。已切换到省内存模式，请重新选择照片。",
+        "The page stopped while processing a photo. Low-memory mode is on. Please choose the photo again.",
+      ),
+    )
+  }
   pool.start()
 }

@@ -213,6 +213,7 @@ fn run_export() -> Unit {
   }
   pause_strip()
   exporter.running = true
+  processing(current.processing_size())
   by_id("saver-done").style("width", "0%")
   refresh()
   let start = now()
@@ -225,6 +226,9 @@ fn run_export() -> Unit {
     }
   }
   fn finish(message : String) {
+    if view.joining == 0 {
+      processing("")
+    }
     exporter.running = false
     exporter.cancel = None
     let interrupted = view.idle is Some(_)
@@ -335,7 +339,7 @@ fn export_samples(
 ) -> Unit {
   let session = view.session
   let length = info.raw_width * info.raw_height * info.channels
-  let chunk = 1048576
+  let chunk = if low_memory { 262144 } else { 1048576 }
   let parts = FixedArray::make((length + chunk - 1) / chunk, nothing())
   fn read(i : Int32) {
     let first = i * chunk
@@ -415,7 +419,7 @@ fn export_photo(
   } else {
     256
   }
-  let strip = if format == "jpg" {
+  let interval = if format == "jpg" {
     if width.max(height) > 65535 {
       done(
         say(
@@ -434,6 +438,9 @@ fn export_photo(
   } else {
     rows
   }
+  // Use one worker for the smaller bands of a restart interval. Moving
+  // the restart markers themselves would change the exported JPEG.
+  let strip = if low_memory { 16 } else { interval }
   let count = (height + strip - 1) / strip
   // With one large LinearRaw, leave the original on the first worker.
   // It prepares the next strip while the other workers render and encode.
@@ -450,7 +457,7 @@ fn export_photo(
   let parts = FixedArray::make(count + 1, nothing())
   view.tiles = ""
   let plan = Json::string(
-    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{exporter.bits},\"quality\":\{quality},\"strip\":\{strip}}",
+    "{\"edits\":\{text},\"width\":\{width},\"height\":\{height},\"format\":\"\{format}\",\"bits\":\{exporter.bits},\"quality\":\{quality},\"strip\":\{interval}}",
   )
   let mut next = 0
   let mut waiting = count
@@ -486,7 +493,7 @@ fn export_photo(
             scale,
             ",\"slot\":1,\"cache\":1\{region}",
           ),
-          "index": int(index),
+          "index": int(top / interval),
         },
         reply => {
           if session != view.session {

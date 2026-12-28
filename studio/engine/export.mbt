@@ -2,7 +2,7 @@
 
 ///|
 priv enum Output {
-  JPEG(@edit.JpegWriter)
+  JPEG(@edit.JpegWriter, Ref[@edit.JpegStrip?])
   PNG(@png.Writer, Int32)
   PPM(Int32)
 }
@@ -63,7 +63,7 @@ pub fn output_start(size : Int32) -> Int32 {
         }
         None => b""
       }
-      (JPEG(jpeg), jpeg.header(exif~))
+      (JPEG(jpeg, Ref(None)), jpeg.header(exif~))
     }
   }
   state.export_plan = Some((writer, edits))
@@ -123,7 +123,15 @@ pub fn output_strip(size : Int32, index : Int32) -> Int32 {
   state.scenes[1] = None
   output_part(
     match writer {
-      JPEG(jpeg) => jpeg.encode(raster, index)
+      JPEG(jpeg, current) => {
+        let strip = match current.val {
+          Some(part) => part
+          None => jpeg.start_strip(index)
+        }
+        let bytes = strip.push(raster)
+        current.val = if bytes.is_empty() { Some(strip) } else { None }
+        bytes
+      }
       PNG(png, bits) => png.push(raster.bytes(bits~))
       PPM(bits) => raster.bytes(bits~)
     },

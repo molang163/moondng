@@ -6,7 +6,7 @@
 
 [页面](../studio/app/)由 MoonBit 编译成 JavaScript。[显影引擎](../studio/engine/)在浏览器的 Worker 中运行。触屏设备用普通 Wasm 控制内存，桌面用 Wasm-GC。网站只下载和缓存当前设备需要的引擎。[桥接脚本](../studio/worker.js)读本机文件、交接缓冲区。单文件版把脚本、样式、两种引擎和可选样片放在同一个 HTML 里，打开时无需联网。
 
-1. 如果 DNG 里有能直接显示的内嵌 JPEG，暗房先用它占位。读到 RAW 并生成预览后才能开始调整。
+1. 如果 DNG 里有内嵌预览，暗房先用它占位。触屏设备优先选长边达到 1000 像素的最小预览。对于长边超过 2048 像素的三通道基线 JPEG，暗房只用每个 8×8 块的直流系数生成小图。读到 RAW 并生成预览后才能开始调整。
 2. 解码器用完整文件校验目录、块位置和压缩头。对于有多个图块或条带的主图，Worker 按原偏移读取各自的文件切片。[块调度](../studio/engine/blocks.mbt)把相邻的小条带合并到一次读取，保留各自的索引、样本类型和 SOF3 超范围计数。按索引拼好所有块后才发布主图。
 3. 缩小的拜耳预览合并相邻感光点。看实际像素时，暗房按可见区域取全分辨率数据。拜耳照片在 1:1 和超过原尺寸一半的导出中使用 AHD。CLI 和暗房共用相机颜色变换。
 4. 在触屏上拖动滑杆时，暗房先按一半或三分之一的宽高预览，按最近几帧的耗时调整。松手后恢复目标分辨率。导出从原始数据重新渲染，不读取屏幕截图。
@@ -23,6 +23,8 @@
 
 ## 文件与隐私
 
+开图和导出时，暗房会在当前标签页的会话存储中暂记文件大小或照片尺寸，处理结束后清除。如果处理意外中断，重新加载同一标签页时，暗房会提示重新选片，并用一个 Worker、长边最多 720 像素的适屏预览和 16 行的导出图带节省内存。影调分析和 JPEG 重启间隔保持不变。浏览器禁用会话存储时，暗房无法自动识别中断。
+
 - 浏览器允许时，暗房按文件名、大小和最后修改时间在本机保存调整参数。删除网站数据也会清除这些设置。
 - 网页版的 [Service Worker](../studio/offline.js) 缓存应用资源。五张公开原片只在点选时下载，成功下载的样片可留在浏览器缓存里。自己选的照片不上传。
 - 导出的 JPEG 可能带有相机、镜头、拍摄时间、曝光、作者和版权信息。位置和机身序列号不写进 JPEG。下载原始附件、标签或内嵌文件后，分享前仍请检查其内容。
@@ -33,6 +35,8 @@
 ## From file to preview
 
 MoonBit builds the interface as JavaScript. Touch devices run the rendering engine as Wasm to limit memory use. Desktops use Wasm-GC. The website downloads and caches only the selected engine. The offline HTML includes both. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
+
+On touch devices the studio prefers the smallest embedded preview whose longer side reaches 1,000 pixels. For three-component baseline JPEGs over 2,048 pixels on the longer side, it uses the DC coefficient of each 8×8 block to produce a small placeholder.
 
 A reduced Bayer preview combines neighboring sensor samples. Actual-pixel views request the visible region at full resolution. Bayer previews at 1:1 and exports above half size use AHD. The CLI and studio share camera color transforms. During a touch drag the studio can reduce both dimensions to one half or one third. It restores the requested resolution on release. Export renders fresh pixels from the source.
 
@@ -45,6 +49,8 @@ JPEG strips have restart markers, so workers can encode them independently. Qual
 For 1:1 previews and full-size exports, each worker can pass a finished tile’s pixel array to the next call to `scene(reuse=...)`. The array is reused only at `step=1`, with exactly width × height × 3 elements, and only if it is separate from the floating-point RAW samples. Use separate arrays to keep two tiles alive at once.
 
 ## Files and privacy
+
+The studio temporarily records the file size or image dimensions in the tab’s session storage while opening or exporting a photo. It clears this entry when processing finishes. If the page stops midway, reloading the same tab prompts you to select the photo again. Recovery uses one worker, a fitted preview up to 720 pixels on the longer side and 16-row export bands. Tone analysis and JPEG restart intervals stay the same. Automatic recovery requires session storage.
 
 The studio uses local storage for edits keyed by filename, size and modification time. Clearing site data removes those settings. The hosted app caches its assets and can cache public samples after selection. Local photographs stay on your device.
 

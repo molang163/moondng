@@ -31,7 +31,11 @@ fn add_files(files : Js) -> Unit {
     if first is None {
       first = Some(frame)
     }
-    previews.push(frame)
+    // Recovery uses only the main worker. keep_thumb fills this cell
+    // when the photographer opens the picture.
+    if !low_memory {
+      previews.push(frame)
+    }
   }
   let messages = []
   if oversized > 0 {
@@ -172,6 +176,7 @@ fn fill_strip() -> Unit {
 ///|
 /// Close the filmstrip without navigating away from the offline page.
 fn close_photos() -> Unit {
+  processing("")
   view.session += 1
   view.ready = false
   view.late_overview = None
