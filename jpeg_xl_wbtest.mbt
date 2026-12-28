@@ -110,10 +110,7 @@ test "JPEG XL precision and optional tag validation" {
   assert_true(container_error(jxl_fixture(jxl_mono, bits=8)) is Invalid(_))
   let above = jxl_fixture(jxl_mono, bits=12)
   assert_eq(inspect_dng(above).jxl_bits, Some(16))
-  guard (Ok(decode(above)) catch { e => Err(e) }) is Err(Invalid(msg)) else {
-    fail("accepted a code larger than the DNG depth allows")
-  }
-  assert_true(msg.contains("BitsPerSample"))
+  assert_eq(decode(above).to_le_bytes(), empty.to_le_bytes())
 }
 
 ///|
@@ -129,6 +126,7 @@ test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
   assert_eq(wide.samples[0].to_int(), 0)
   assert_eq(wide.samples[1].to_int(), 2193)
   assert_eq(native.samples[1].to_int(), 137)
+  assert_true(container_error(jxl_fixture(block, bits=10)) is Invalid(_))
   let tail = [1774, 2320, 2866, 3411, 3957, 4095]
   let expanded = [28390, 37128, 45866, 54588, 63326, 65535]
   for i in 0..<6 {
@@ -221,20 +219,36 @@ test "JPEG XL keeps highlight headroom until linearization" {
   assert_eq(rgb.samples[42].to_int(), 16385)
   let source = LinearSource::new(rgb, [1.0, 1.0, 1.0], false)
   assert_eq(source.sample(42, 1, 1, 0), 1.0)
-  let bad = @hex.decode(
-    "ff0a2020fc00142d020800010088004b12a54285249a8078b09dd0b42a718118008635ff07006cf9dfff0f0050d5480000",
+}
+
+///|
+// libjxl 0.13, 16-bit Modular RGB. Both highlights exceed even a 14-bit
+// white level by more than 1/32. SDK stage 1 keeps every code unchanged.
+test "JPEG XL preserves the full 16-bit range above nominal white" {
+  let block = @hex.decode(
+    "ff0a2020fc00142d020800010090004b12a54285241627aadbde130aa1982bdd056200b89cbe5f92f1ac0904d8d5db63350700",
   )
-  assert_true(
-    (Ok(decode(jxl_rgb_fixture(bad, bits=14))) catch { e => Err(e) })
-    is Err(Invalid("JPEG XL sample exceeds BitsPerSample range")),
-  )
+  for bits in [10, 12, 14] {
+    let rgb = decode(jxl_rgb_fixture(block, bits~))
+    let light = LinearSource::new(rgb, [1.0, 1.0, 1.0], false)
+    for i in 0..<90 {
+      let code = match i / 3 {
+        0 => [1, 0, 123][i]
+        13 => 17600
+        14 => 65535
+        _ => 12
+      }
+      assert_eq(rgb.samples[i].to_int(), code)
+      if code > 16383 {
+        assert_eq(light.sample(i / 3 * 3, i / 3 % 6, i / 18, i % 3), 1.0)
+      }
+    }
+  }
 }
 
 ///|
 // cjxl -d 0.5 -e 4, RGB(16800, 8100, 5228), BT.2100 primaries. Exercise
 // both the direct linear XYB path and the separate transfer-function path.
-// Combining the three reconstructed codes with bitwise OR exceeds the
-// headroom limit even though each channel individually fits.
 test "JPEG XL checks XYB highlights per channel" {
   let linear = @hex.decode(
     "ff0a2020fc24e4d12200130800680097e9285dc2d86c2f0c1212ce60e3426237477d64ed01a4a82401",
