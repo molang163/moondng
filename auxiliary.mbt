@@ -258,7 +258,7 @@ fn Ifd::plain_layout(
   }
   let baseline_preview = compression == 7 && bits == 8 && photo is (1 | 2 | 6)
   let chroma = if photo == 6 {
-    Some(dir.chroma(info, planar == 2))
+    Some(dir.chroma(info, planar == 2, main.make))
   } else {
     None
   }

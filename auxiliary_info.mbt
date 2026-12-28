@@ -441,22 +441,6 @@ fn auxiliary_info(
         message: "nonstandard compression \{compression} for \{bits}-bit preview in \{label}",
       })
     }
-    if role is (Preview | Alternative) &&
-      compression == 1 &&
-      photo == 6 &&
-      dir.nv21_bytes == 0 &&
-      format == 1 &&
-      samples == 3 &&
-      bits is (8 | 16) {
-      issues.push({
-        field: label,
-        message: if dir.implied_444(width, height, bits) {
-          "uncompressed YCbCr without subsampling tag, using full-size 4:4:4 strip"
-        } else {
-          "uncompressed YCbCr preview, using TIFF sample arrangement"
-        },
-      })
-    }
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
     )

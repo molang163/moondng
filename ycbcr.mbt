@@ -14,6 +14,7 @@ priv struct Chroma {
   cosited : Bool
   sx : Int32
   sy : Int32
+  nv16_offset : Int32
 }
 
 ///|
@@ -25,7 +26,42 @@ fn Ifd::implied_444(self : Ifd, w : Int32, h : Int32, bits : Int32) -> Bool {
   self.single_preview_strip() &&
   fits_image_size(w, h) &&
   (self.scalar(284, default=1) catch { _ => 0 }) == 1 &&
-  (self.scalar(279) catch { _ => 0 }) == w * h * 3 * (bits / 8)
+  (self.addresses(279, 1) catch { _ => [] }) ==
+  [(w * h * 3 * (bits / 8)).to_uint64()]
+}
+
+///|
+// DJI Osmo Action (#3214) tags a padded NV16 strip as TIFF 4:2:0.
+// Each plane occupies an integer number of 16-row groups. The second
+// starts with Cb,Cr pairs at the full vertical resolution.
+fn Ifd::nv16_offset(
+  self : Ifd,
+  info : AuxiliaryInfo,
+  make : String,
+) -> Int32 raise DngError {
+  let (w, h) = (info.width, info.height)
+  guard make == "DJI" &&
+    info.compression == 1 &&
+    info.bits == 8 &&
+    info.sample_format == 1 &&
+    info.samples_per_pixel == 3 &&
+    fits_image_size(w, h) &&
+    w % 2 == 0 &&
+    h % 2 == 0 &&
+    self.single_preview_strip() &&
+    self.scalar(278, default=0) == h &&
+    self.scalar(284, default=1) == 1 &&
+    self.scalar(531, default=1) == 2 &&
+    self.entries.contains(530) &&
+    self.ints(530, 2, types=[3]) == [2, 2] else {
+    return 0
+  }
+  let uv = w * ((h + 15) / 16 * 16)
+  if self.addresses(279, 1) == [(2 * uv).to_uint64()] {
+    uv
+  } else {
+    0
+  }
 }
 
 ///|
@@ -33,6 +69,7 @@ fn Ifd::chroma(
   self : Ifd,
   info : AuxiliaryInfo,
   planar : Bool,
+  make : String,
 ) -> Chroma raise DngError {
   let bits = info.bits
   let standard = [0.299, 0.587, 0.114]
@@ -70,7 +107,10 @@ fn Ifd::chroma(
   guard pos is (0 | 1 | 2) else { raise Invalid("invalid YCbCrPositioning") }
   // Packed JPEG gives the actual subsampling in its SOF marker.
   let plain = info.compression == 1 && self.nv21_bytes == 0
-  let factors = if !planar &&
+  let nv16_offset = if plain { self.nv16_offset(info, make) } else { 0 }
+  let factors = if nv16_offset > 0 {
+    [2, 1]
+  } else if !planar &&
     (!plain || self.implied_444(info.width, info.height, bits)) {
     [1, 1]
   } else if self.entries.contains(530) {
@@ -92,6 +132,7 @@ fn Ifd::chroma(
     cosited: pos == 2,
     sx: factors[0],
     sy: factors[1],
+    nv16_offset,
   }
 }
 
@@ -259,7 +300,16 @@ fn Chroma::unpack_cells(
     let y = index / layout.across * layout.height
     let width = layout.width.min(w - x)
     let rows = layout.height.min(h - y)
-    if layout.block_planes == 1 {
+    if self.nv16_offset > 0 {
+      let uv = start + self.nv16_offset
+      for j in 0..<(w * h) {
+        dst[j * 3] = read(start + j)
+      }
+      for j in 0..<(cw * ch) {
+        cb[j] = read(uv + 2 * j)
+        cr[j] = read(uv + 2 * j + 1)
+      }
+    } else if layout.block_planes == 1 {
       let plane = i / layout.blocks_per_plane
       if plane == 0 {
         for r in 0..<rows {

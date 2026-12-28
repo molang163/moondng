@@ -266,6 +266,41 @@ def plain_chroma(cli, src, sx, sy, planar, cosited, bits, big, sparse, omit=Fals
     output(cli, src, "extract", "preview", suffix="raw", reject=True)
 
 
+def nv16(cli, src, big, sparse):
+    """DJI #3214. The two planes have independent padding to 16 rows."""
+    w, h = 32, 24
+    y = np.arange(h*w, dtype="u1").reshape(h, w)
+    cb = np.arange(h*w//2, dtype="u1").reshape(h, w//2)//4 + 80
+    cr = 198 - cb//3
+    uv = np.stack((cb, cr), axis=-1).reshape(h, w)
+    data = b"".join(np.pad(a, ((0, 8), (0, 0)), constant_values=255).tobytes() for a in (y, uv))
+    tags = [(50706, "B", 4, (1, 7, 1, 0), False), (50707, "B", 4, (1, 4, 0, 0), False),
+            (271, "s", 0, "DJI", False), (530, "H", 2, (2, 2), False), (531, "H", 1, 2, False)]
+    with tifffile.TiffWriter(src, bigtiff=big) as tif:
+        tif.write(iter([data]), shape=(h, w, 3), dtype="u1", compression=8, photometric="rgb",
+                  rowsperstrip=h, metadata=None, subfiletype=1, subifds=1, extratags=tags)
+        tif.write(np.zeros((32, 32, 3), "u2"), photometric="rgb", metadata=None)
+    with tifffile.TiffFile(src, mode="r+") as tif:
+        tif.pages[0].pages[0].tags[262].overwrite(34892)
+        tif.pages[0].tags[259].overwrite(1)
+        tif.pages[0].tags[262].overwrite(6)
+    if big and sparse:
+        relocate_big_blocks(src)
+    chroma = [np.floor(np.array([np.interp(np.arange(w)/2, np.arange(w//2), row)
+                                for row in plane])+.5) for plane in (cb, cr)]
+    expected = np.dstack((y, *chroma)).astype("<u2")
+    if output(cli, src, "extract", "preview", suffix="raw") != expected.tobytes():
+        raise AssertionError("padded NV16 samples")
+    compare(output(cli, src, "extract", "preview"), to_rgb(expected, 8, (0, 255, 128, 255, 128, 255)), 8)
+    report = subprocess.run([*cli, "check", src], capture_output=True)
+    if report.returncode != 1 or b"NV16" not in report.stdout:
+        raise AssertionError(report)
+    for delta in (-1, 1):
+        with tifffile.TiffFile(src, mode="r+") as tif:
+            tif.pages[0].tags[279].overwrite(len(data)+delta)
+        output(cli, src, "extract", "preview", suffix="raw", reject=True)
+
+
 def legacy(src, minor):
     # A category-16 difference followed by +1. Only DNG 1.0 uses 16 explicit bits.
     prefix = bytes.fromhex("ffd8 ffc3 000b 10 0001 0002 01 00 11 00"
@@ -317,6 +352,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         src = Path(folder)/"color.dng"
         for big in (False, True):
+            nv16(args.cli, src, big, args.sparse)
             for bits in (8, 16):
                 plain_gray(args.cli, src, bits, big, args.sparse)
             for sx, sy, planar, cosited, bits in ((1, 1, False, False, 8), (2, 1, False, False, 8),

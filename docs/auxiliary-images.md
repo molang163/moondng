@@ -66,6 +66,8 @@ Uncompressed 8/16-bit YCbCr previews follow TIFF sampling and positioning rules.
 
 For a full-frame JPEG stored in one strip, `check` reports contradictory strip heights or a single sample paired with three 8-bit YCbCr depths. Extraction checks the JPEG dimensions and component count against the expected image. A lone LONG value of 1 for `ReferenceBlackWhite` in such a preview selects the full JPEG range and raises a warning.
 
+The DJI Osmo Action preview in sample #3214 reports 4:2:0 but stores NV16. For a DJI single strip with co-sited 2×2 tags, the reader checks that its byte count fits two 8-bit planes padded separately to a multiple of 16 rows. It reads Y followed by interleaved Cb, Cr at half the horizontal resolution. `check` reports the mismatch.
+
 Some Samsung previews use one uncompressed YCbCr strip marked `BitsPerSample=12` or `(4,2,0)`. moondng reports this as NV21 and reads 8-bit Y followed by interleaved Cr, Cb pairs, one per 2×2 cell. The strip occupies 3 × width × height / 2 bytes. A count twice that size is accepted only when the actual strip ends exactly at EOF. Converted files use the actual byte count. `extract … .raw` exports RGB8 values in 16-bit words.
 
 ## 选择和显影附图
@@ -79,6 +81,8 @@ Some Samsung previews use one uncompressed YCbCr strip marked `BitsPerSample=12`
 未压缩的 8/16 位 YCbCr 预览按 TIFF 采样和定位规则读取。缺少标签 530 时默认按 2×2 采样。单条带交错存储且长度恰好是每像素三个样本时按 4:4:4 读取。图像和块的宽高都要容纳整数个采样单元。色度跨块插值后，原值按像素交错导出全分辨率的 Y、Cb 和 Cr。
 
 单条带存放整幅 JPEG 时，条带行数偏小，或三项 8 位 YCbCr 位深却只标一个通道，`check` 都会提示。提取时仍会核对 JPEG 帧的尺寸和通道数。这类预览的 `ReferenceBlackWhite` 若仅有一个 LONG 值 1，会提示并按 JPEG 全范围解码。
+
+大疆 Osmo Action 样片 #3214 的预览标为 4:2:0，实际是 NV16。遇到大疆单条带、同位采样且标为 2×2 的预览，会先核对字节数是否恰好容纳两个分别补齐到 16 行整数倍的 8 位平面。第一平面是亮度 Y，第二平面每行按水平方向每两个像素存一对 Cb、Cr。`check` 会提示布局与标签不符。
 
 部分三星预览把未压缩的 YCbCr 单条带标成 `BitsPerSample=12` 或 `(4,2,0)`。moondng 会提示按 NV21 读取，先读整幅 8 位亮度，再为每个 2×2 区域读一对交错的 Cr、Cb。条带实际占 3 × 宽 × 高 / 2 字节。只有条带按实际长度恰好读到文件末尾时，才接受写成两倍的字节数。转存后按实际长度记录。`extract … .raw` 导出 RGB8，每个值占两字节。
 

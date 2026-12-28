@@ -647,7 +647,11 @@ fn Ifd::layout(
         } else {
           w * rows + 2 * cells
         }
-        samples * (bits / 8)
+        if k.nv16_offset > 0 {
+          2 * k.nv16_offset
+        } else {
+          samples * (bits / 8)
+        }
       } else {
         stride * rows
       }
@@ -657,13 +661,13 @@ fn Ifd::layout(
       guard extra >= 0 else {
         raise Invalid("invalid byte count for \{kind} \{i}")
       }
-      // Without tag 530 a shortened 4:4:4 strip can resemble a padded
-      // 4:2:0 strip. Only infer either layout from an exact byte count.
+      // A shortened 4:4:4 or a padded semiplanar strip may look like
+      // 4:2:0 with a trailer. Require the exact count for this layout.
       if extra > 0 &&
-        chroma is Some(_) &&
+        chroma is Some(k) &&
         !tiled &&
         n == 1 &&
-        !self.entries.contains(530) {
+        (k.sx > 1 || !self.entries.contains(530)) {
         raise Invalid("ambiguous uncompressed YCbCr strip size")
       }
       // Preserve the established single packed strip convention.
