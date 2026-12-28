@@ -241,9 +241,19 @@ fn camera_cell() -> Js {
   })
   app.sync.push(() => {
     b.show(camera.offered && !grayscale())
+    let missing = camera.answer is Missing
+    b.mark("missing", missing)
     b.attr(
       "title",
-      say("照着相机直出的样子调", "Match the picture the camera made"),
+      if missing {
+        say(
+          "这张照片没法照着相机直出调", "This photo cannot match the picture the camera made",
+        )
+      } else {
+        say(
+          "照着相机直出的样子调", "Match the picture the camera made",
+        )
+      },
     )
     let on = chosen()
     b.mark("on", on)
