@@ -6,6 +6,31 @@ import subprocess
 import zlib
 
 
+def current_exits(rows, *, pinned):
+    """Apply the 0.5.1 and 0.5.2 compatibility changes to 0.5.0's seed-42 cases."""
+    if len(rows) != 200:
+        raise ValueError("expected 200 damage cases in baseline")
+    result = [row.copy() for row in rows]
+    images = ("develop .png", "develop .ppm")
+    readable = ("info", "raw .raw")
+    for indices, commands in (
+        ((8, 98, 110), readable + images),      # 0/0 matrix coefficients
+        ((2, 117, 127, 142), readable + images),  # optional gain table
+        ((16,), readable + images),             # invalid profile name
+        ((51,), images),                        # fallback to Day
+        ((38, 101, 128, 140, 158), readable),   # still cannot render
+        ((104,), ("info",)),                    # broken Deflate payload
+        ((19, 51, 94, 159), ("check",)),        # singular matrix warning
+    ):
+        for i in indices:
+            for command in commands:
+                status = 1 if command == "check" else 0
+                if pinned and rows[i][command] != 1 - status:
+                    raise ValueError(f"damage #{i} {command}: unexpected 0.5.0 baseline")
+                result[i][command] = status
+    return result
+
+
 def damage(cli, folder, expected=None):
     from test_cli import fixture, JXL_RAMP
 
