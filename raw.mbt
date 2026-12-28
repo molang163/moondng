@@ -190,6 +190,7 @@ priv struct BlockAssembly {
   rows : FixedArray[Int32]
   columns : FixedArray[Int32]
   seen : FixedArray[Bool]
+  mut jxl : JxlScratch?
   mut remaining : Int32
   mut sof3_overrange : Int32
 }
@@ -339,6 +340,14 @@ pub fn RawImage::decode_block(
     guard m.jxl_bits == Some(depth) else {
       raise Invalid("inconsistent JPEG XL precision between blocks")
     }
+    // Only the worker assembling an image keeps the private float planes.
+    // A worker sending blocks elsewhere never starts an assembly.
+    if m.sample_format != 3 && self.pending is Some(assembly) {
+      if assembly.jxl is None {
+        assembly.jxl = Some(JxlScratch::new())
+      }
+      return self.read_block(index, bytes[:], scratch?=assembly.jxl)
+    }
   } else if m.compression == 8 {
     let size = layout.row_bytes(m.bits, layout.block_planes) *
       layout.stored_rows(index, m.height)
@@ -354,14 +363,26 @@ fn RawImage::decode_all(
   data : Bytes,
 ) -> RawImage raise DngError {
   let padded = Ref(false)
+  let scratch : JxlScratch? = if self.meta.compression == 52546 &&
+    self.meta.sample_format != 3 &&
+    self.layout.offsets.length() > 1 {
+    Some(JxlScratch::new())
+  } else {
+    None
+  }
   for i, offset in self.layout.offsets {
     let block = self.read_block(
       i,
       data[offset:offset + self.layout.counts[i]],
       padded~,
+      scratch?,
       issues=self.meta.compatibility.issues,
     )
     self.put_block(i, block)
+    // Only this loop knows the caller cannot keep the decoded tile.
+    if scratch is Some(work) && block.data is U16(buf) {
+      work.pixels = Some(buf)
+    }
   }
   if padded.val {
     self.layout.note_padding(self.meta.compatibility.issues)
@@ -406,13 +427,13 @@ fn field_order(length : Int32, factor : Int32) -> FixedArray[Int32] {
 // A non-finite code is invalid only inside the raster. TIFF 6.0 p. 66
 // permits arbitrary padding. Invert the sub-tile order of place_block
 // only on this exceptional path, including truncated groups on both axes.
+#inline
 fn RawImage::block_float(
   self : RawImage,
   index : Int32,
   pos : Int32,
-  code : Int32,
+  v : Float,
 ) -> Float raise DngError {
-  let v = expand_float(code, self.meta.bits)
   if v.is_finite() {
     return v
   }
@@ -465,7 +486,11 @@ fn RawImage::read_rows(
         let step = bits / 8
         for x in 0..<samples {
           let code = file.float_code(pos + x * step, bits)
-          a[dest + x] = self.block_float(index, dest + x, code)
+          a[dest + x] = self.block_float(
+            index,
+            dest + x,
+            expand_float(code, bits),
+          )
         }
       }
     }
@@ -498,6 +523,7 @@ fn RawImage::read_block(
   i : Int32,
   bytes : BytesView,
   padded? : Ref[Bool],
+  scratch? : JxlScratch,
   issues? : Array[CompatibilityIssue],
 ) -> DecodedBlock raise DngError {
   let meta = self.meta
@@ -520,7 +546,7 @@ fn RawImage::read_block(
       if meta.sample_format == 3 {
         F32(decode_jxl_float(bytes, w, rows, planes))
       } else {
-        U16(decode_jxl(bytes, w, rows, meta.bits, planes))
+        U16(decode_jxl(bytes, w, rows, meta.bits, planes, scratch?))
       }
     7 | 34892 if layout.baseline_preview ||
       layout.cfa_dct ||
@@ -646,6 +672,7 @@ pub fn RawImage::put_block(
           rows: field_order(meta.height, meta.row_interleave_factor),
           columns: field_order(meta.width, meta.column_interleave_factor),
           seen: FixedArray::make(count, false),
+          jxl: None,
           remaining: count,
           sof3_overrange: 0,
         }

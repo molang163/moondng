@@ -2,14 +2,6 @@
 // transforms themselves live in package `vardct`.
 
 ///|
-priv struct VardctGroupJob {
-  group_idx : Int32
-  grid_xyb : FixedArray[@grid.SubGrid[Float]]
-  coeff_xyb : @vardct.HfCoeffOutput
-  lf_group : @frame.LfGroup
-}
-
-///|
 fn render_vardct(
   frame : IndexedFrame,
   lf_frame : Reference?,
@@ -163,16 +155,34 @@ fn render_vardct(
     let width = modular_region.width
     let height = modular_region.height
     let fb = ImageWithRegion::new(3, tracker)
-    for shift in shifts_cbycr {
+    let planes = if frame_header.is_keyframe() && tracker is Some(t) {
+      t.take_planes()
+    } else {
+      None
+    }
+    for c, shift in shifts_cbycr {
       let (w8, h8) = shift.shift_size(((width + 7) / 8, (height + 7) / 8))
       let width = w8 * 8
       let height = h8 * 8
-      let buffer = @grid.Grid::with_alloc_tracker(
-        width,
-        height,
-        (0.0 : Float),
-        tracker,
-      )
+      let buffer = if planes is Some(p) &&
+        tracker is Some(t) &&
+        p[c].length().to_int64() == width.to_int64() * height.to_int64() {
+        // Reused grids count against this tile's limit too. Uncoded
+        // coefficients must start at positive zero, even in edge tiles.
+        let buf = p[c]
+        t.alloc(buf.length(), 4)
+        // The native compiler can lower this bounded loop to memset.
+        for i in 0..<buf.length() {
+          buf.unsafe_set(i, 0.0F)
+        }
+        @grid.Grid::from_buf(width, height, buf)
+      } else {
+        let grid = @grid.Grid::with_alloc_tracker(width, height, 0.0F, tracker)
+        if planes is Some(p) {
+          p[c] = grid.buf()
+        }
+        grid
+      }
       fb.append_channel_shifted(F32(buffer), modular_region, shift)
     }
     fb
@@ -226,8 +236,9 @@ fn render_vardct(
       }),
     )
   }
-  // Prepare PassGroup
-  let it : Array[VardctGroupJob] = []
+  // Each group owns its high-frequency coefficients. Consume all of its
+  // passes before moving on, so progressive frames only keep one group's
+  // integer coefficients live and the inverse DCT reads the same rows.
   for item in fb.color_groups_with_group_id(frame_header) {
     let (group_idx, grid_xyb) = item
     let lf_group_idx = frame_header.lf_group_idx_from_group_idx(group_idx)
@@ -244,25 +255,12 @@ fn render_vardct(
         }),
       )
     }
-    it.push({ group_idx, grid_xyb, coeff_xyb, lf_group, })
-  }
-  // Decode PassGroup
-  if hf_global is Some(hf_global) {
-    let mut result : @bitstream.JxlError? = None
-    for pass_idx, pass_image in pass_group_image {
+    if hf_global is Some(hf_global) && lf_group.hf_meta is Some(_) {
       let global_ma_config = gmodular.ma_config
-      for job in it {
-        let group_idx = job.group_idx
-        if job.lf_group.hf_meta is None {
+      for pass_idx, pass_image in pass_group_image {
+        guard frame.pass_group_bitstream(pass_idx, group_idx) is Some(bitstream) else {
           continue
         }
-        let bitstream = frame.pass_group_bitstream(pass_idx, group_idx) catch {
-          e => {
-            result = Some(e)
-            continue
-          }
-        }
-        guard bitstream is Some(bitstream) else { continue }
         let allow_partial = bitstream.partial
         let modular = if group_idx < pass_image.length() {
           Some(pass_image[group_idx])
@@ -271,7 +269,7 @@ fn render_vardct(
         }
         @frame.decode_pass_group(bitstream.bitstream, {
           frame_header,
-          lf_group: job.lf_group,
+          lf_group,
           pass_idx,
           group_idx,
           global_ma_config,
@@ -279,52 +277,34 @@ fn render_vardct(
           vardct: Some({
             lf_vardct: lf_global_vardct,
             hf_global,
-            hf_coeff_output: job.coeff_xyb,
+            hf_coeff_output: coeff_xyb,
           }),
           allow_partial,
           tracker,
         }) catch {
-          e => if !allow_partial { result = Some(e) }
+          e => if !allow_partial { raise e }
         }
       }
     }
-    if result is Some(e) {
-      raise e
-    }
-  }
-  // Dequant and transform
-  for job in it {
-    let group_idx = job.group_idx
-    let grid_xyb = job.grid_xyb
-    let lf_group = job.lf_group
-    let group_x = group_idx % groups_per_row
-    let group_y = group_idx / groups_per_row
-    let transform_hf = {
+    if coeff_xyb is Accumulate(coeff) &&
+      lf_group.hf_meta is Some(hf_meta) &&
+      dequant is Some(dq) {
       let group_region : Region = {
-        left: group_x * group_dim,
-        top: group_y * group_dim,
+        left: group_idx % groups_per_row * group_dim,
+        top: group_idx / groups_per_row * group_dim,
         width: group_dim,
         height: group_dim,
       }
-      !group_region.intersection(aligned_region).is_empty()
-    }
-    guard lf_group.hf_meta is Some(hf_meta) &&
-      dequant is Some(dq) &&
-      transform_hf else {
-      transform_with_lf_grouped(
-        lf_xyb, grid_xyb, group_idx, frame_header, lf_groups, fused,
-      )
-      continue
-    }
-    if job.coeff_xyb is Accumulate(coeff) {
-      dequant_hf_varblock_grouped(
-        grid_xyb, coeff, group_idx, frame_header, lf_groups, dq,
-      )
-      if !subsampled {
-        chroma_from_luma_hf_grouped(
-          grid_xyb,
-          correlations(group_idx, grid_xyb[0], hf_meta),
+      if !group_region.intersection(aligned_region).is_empty() {
+        dequant_hf_varblock_grouped(
+          grid_xyb, coeff, group_idx, frame_header, lf_groups, dq,
         )
+        if !subsampled {
+          chroma_from_luma_hf_grouped(
+            grid_xyb,
+            correlations(group_idx, grid_xyb[0], hf_meta),
+          )
+        }
       }
     }
     transform_with_lf_grouped(

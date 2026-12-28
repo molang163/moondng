@@ -70,6 +70,75 @@ test "JPEG XL extracts right-aligned codes, preserves empty SHORT LUT and expose
 }
 
 ///|
+test "JPEG XL strips stay distinct through sequential and independent decoding" {
+  // 6x5 uint16 samples of 30000, lossless libjxl 0.13.0.
+  let second = @hex.decode(
+    "ff0a2020fc00458b0800010038004b188b154282027082a901000000",
+  )
+  let file = jxl_fixture(jxl_mono + second, extra={
+    257: (4, [10]),
+    273: (4, [700, 700 + jxl_mono.length()]),
+    279: (4, [jxl_mono.length(), second.length()]),
+  })
+  let raw = decode(file)
+  let header = decode_header(file)
+  let a = header.decode_block(0, jxl_mono)
+  let b = header.decode_block(1, second)
+  header.put_block(1, b)
+  header.put_block(0, a)
+  for i in 0..<30 {
+    assert_eq(raw.samples[i].to_int(), 17 + i * 251)
+    assert_eq(raw.samples[i + 30], 30000)
+  }
+  assert_eq(header.to_le_bytes(), raw.to_le_bytes())
+}
+
+///|
+test "JPEG XL clears uncoded VarDCT coefficients and resizes the last strip" {
+  // cjxl 0.13.0 -m 0 -e 3 -d 0.5 --gaborish=0 --epf=0, gray16.
+  // First a 6x9 ramp, then 6x9 and 6x1 constants. djxl decodes the
+  // constants to 11988 and 43015. Neither strip has any AC residual.
+  let ramp = @hex.decode(
+    "ff0a40000ae027292e0400130800cc0197e9285d9228328e4dd2091c92c4428c7101c60000183073d23d70a0a2420a37b8b18000906ff97fd8eade30f72e0a2565132c731e2bdb2df408b59844783f284883f15028d419ac602216de4409992f929398f7131e1140fe50db17f502c8c8d18b0c88325a0feeec042e069607948f9c8fc4",
+  )
+  let flat = @hex.decode(
+    "ff0a40000ae027292e0400130800680097e9285d9228328e4dd2091c92c4120d208c98b9020e4c2a4900",
+  )
+  let last = @hex.decode(
+    "ff0a00000ae027292e0400130800640097e9285d9228328e4dd2091c92c44a0d204c9ab92083554902",
+  )
+  let flat_pos = 700 + ramp.length()
+  let file = jxl_fixture(ramp + flat + last, extra={
+    257: (4, [19]),
+    273: (4, [700, flat_pos, flat_pos + flat.length()]),
+    278: (4, [9]),
+    279: (4, [ramp.length(), flat.length(), last.length()]),
+  })
+  let raw = decode(file)
+  let header = decode_header(file)
+  // Start assembly from the short strip, then keep both full strips
+  // alive until we can place them in reverse order.
+  let tail = header.decode_block(2, last)
+  assert_true(header.pending is None)
+  header.put_block(2, tail)
+  let a = header.decode_block(0, ramp)
+  let plane = header.pending.unwrap().jxl.unwrap().planes[0]
+  assert_true(plane.length() > 0)
+  let b = header.decode_block(1, flat)
+  assert_true(
+    physical_equal(plane, header.pending.unwrap().jxl.unwrap().planes[0]),
+  )
+  header.put_block(1, b)
+  header.put_block(0, a)
+  assert_true(header.pending is None)
+  assert_eq(raw.to_le_bytes(), header.to_le_bytes())
+  for i in 54..<114 {
+    let expected = if i < 108 { 11988 } else { 43015 }
+    assert_true((raw.samples[i].to_int() - expected).abs() <= 1)
+  }
+}
+
+///|
 test "JPEG XL precision and optional tag validation" {
   let empty = decode(jxl_fixture(jxl_mono, bits=13, extra={ 50712: (4, []) }))
   assert_eq(empty.samples[0].to_int(), 17)
@@ -249,6 +318,28 @@ test "JPEG XL checks frame, channels and precision before sample allocation" {
     )
   }
   assert_true(container_error(jxl_fixture(jxl_mono + b"\x00")) is Invalid(_))
+}
+
+///|
+test "JPEG XL skips a separate preview before the first main frame" {
+  // A 4x4 lossless Modular preview with values 0..15. The two headers
+  // encode its width explicitly, then implicitly with a 1:1 ratio.
+  let preview = b"\x08\x00\x01\x00\x34\x00\x4b\x18\x8b\x15\x0a\x15\x5b\xa0\x4f\x38\xd8\x58\x00"
+  for
+    head in [
+      b"\xff\x0a\x20\x20\x21\x06\x30\xf0\x03\x14\xad\x04", b"\xff\x0a\x20\x20\x21\x86\xf0\x03\x14\xad\x04",
+    ] {
+    let frames = head + preview
+    let raw = decode(jxl_fixture(frames + jxl_mono[8:].to_owned()))
+    for i in 0..<30 {
+      assert_eq(raw.samples[i].to_int(), 17 + i * 251)
+    }
+    for n in head.length()..<=frames.length() {
+      assert_true(
+        container_error(jxl_fixture(frames[:n].to_owned())) is Invalid(_),
+      )
+    }
+  }
 }
 
 ///|
@@ -788,6 +879,31 @@ test "JPEG XL rejects a truncated hybrid integer even if the TOC agrees" {
 }
 
 ///|
+test "progressive JPEG XL preserves AC coefficients in both pass groups" {
+  // cjxl 0.13.0 --qprogressive_ac -m 0 -d 0.8 -e 5 --gaborish=0 --epf=0.
+  // Only the first and last eight pixels of this 264x1 gray strip vary.
+  let block = @hex.decode(
+    "ff0a00000e82a4b810005315080048c00654000334c0011400a5c7e0258ccdf6c22021002e88647931c63b8d61c19401022d929fd04660a299a73c1380bd48ed100181931f0029a44022628c8a246370908a8d51315249a2d4881ad9c080579337ab5a2e309700f8906d1098f21550ed79807a0011000000000000d7c0006800",
+  )
+  let image = @jxl.JxlImage::builder().read(block)
+  let frame = image.frame_by_keyframe(0).unwrap().header()
+  assert_eq(frame.num_groups(), 2)
+  assert_true(frame.passes.num_passes > 1)
+  let samples = decode_jxl(block, 264, 1, 8, 1)
+  // Preserve the pass-major decoder's exact output. djxl 0.13 differs
+  // by one code at x = 7, 257, 262 and 263.
+  let left : FixedArray[UInt16] = [12, 199, 41, 146, 19, 215, 19, 64]
+  let right : FixedArray[UInt16] = [220, 49, 2, 36, 221, 251, 127, 193]
+  for x in 0..<8 {
+    assert_eq(samples[x], left[x])
+    assert_eq(samples[256 + x], right[x])
+  }
+  for x in 8..<256 {
+    assert_eq(samples[x], 81)
+  }
+}
+
+///|
 // cjxl --progressive_dc=1 -m 0 -d 1 -e 3, 6x6 RGB16. The second
 // frame has a single 70-byte group. djxl rejects the 69-byte version.
 test "JPEG XL must not substitute a low-frequency preview for a damaged frame" {
@@ -872,6 +988,24 @@ test "JPEG XL plane count applies to the IFD, including separately stored planes
       )
     }
   }
+}
+
+///|
+test "linear XYB checks the last channel of the last pixel against TIFF depth" {
+  // cjxl 0.13.0, linear RGB16, distance 0.1. Only the last blue sample
+  // exceeds 12 bits. djxl decodes it to 58919.
+  let block = @hex.decode(
+    "ff0a2020fc24142d0200130800fc00ffffaa5ec2d86c2f0c12124e61e3e26d737368629c86fa459851496211a29d07020084f0b35497b98c6f02af010000c803204fedb49328601600004017802e",
+  )
+  let values = decode_jxl(block, 6, 5, 16, 3)
+  for i in 0..<89 {
+    assert_true(values[i] < 4096)
+  }
+  assert_true((values[89].to_int() - 58919).abs() <= 1)
+  let narrow = Ok(decode_jxl(block, 6, 5, 12, 3)) catch { e => Err(e) }
+  assert_true(
+    narrow is Err(Invalid("JPEG XL sample exceeds BitsPerSample range")),
+  )
 }
 
 ///|

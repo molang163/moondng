@@ -32,3 +32,30 @@ test "Gabor interior keeps the scalar addition order across row tails" {
     }
   }
 }
+
+///|
+test "Gabor with two scratch rows matches a full plane and leaves padding alone" {
+  for width in [1, 2, 3, 6, 17] {
+    for height in [1, 2, 3, 4, 7, 16] {
+      let stride = width + 2
+      let src = FixedArray::makei(stride * (height + 2), i => {
+        Float::from_int(i * 71 % 101 - 50) * 0.125F
+      })
+      let view = @grid.SubGrid::from_buf(src, stride + 1, width, height, stride)
+      let full = @grid.Grid::new(width, height, 0.0F)
+      let pair = @grid.Grid::new(width, height.min(2), 0.0F)
+      run_gabor_rows(view, full, 0.11516953F, 0.06124859F, in_place=false)
+      run_gabor_rows(view, pair, 0.11516953F, 0.06124859F, in_place=true)
+      for i, value in src {
+        let x = i % stride - 1
+        let y = i / stride - 1
+        let expected = if x >= 0 && x < width && y >= 0 && y < height {
+          full.buf[y * width + x]
+        } else {
+          Float::from_int(i * 71 % 101 - 50) * 0.125F
+        }
+        assert_eq(value.reinterpret_as_int(), expected.reinterpret_as_int())
+      }
+    }
+  }
+}

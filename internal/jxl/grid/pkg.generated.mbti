@@ -12,10 +12,12 @@ import {
 // Types and methods
 pub struct AllocTracker {
   mut bytes_left : Int64
+  mut reuse : FixedArray[FixedArray[Float]]?
 }
 pub fn AllocTracker::alloc(Self, Int32, Int32) -> Unit raise @bitstream.JxlError
 pub fn AllocTracker::free(Self, Int32, Int32) -> Unit
-pub fn AllocTracker::with_limit(Int64) -> Self
+pub fn AllocTracker::take_planes(Self) -> FixedArray[FixedArray[Float]]?
+pub fn AllocTracker::with_limit(Int64, reuse? : FixedArray[FixedArray[Float]]) -> Self
 
 pub struct Grid[T] {
   width : Int32
