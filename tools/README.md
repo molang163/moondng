@@ -27,26 +27,8 @@ The four targets are native, wasm, wasm-gc and js. Native and wasm build the fil
 ## Quick and full regression
 
 Run [regress.py](regress.py) from the repository root. Both modes build the
-CLI and web adapter for all four release targets and compare against the
-0.5.0 native CLI. Build it once from a clone that contains the commit below.
-If you previously saved a 0.4.0 baseline, replace it before running the new checks.
-
-```sh
-export MOON_WORK=off
-cache="$HOME/.cache/moondng"
-mkdir -p "$cache"
-(
-  set -e
-  previous=$(mktemp -d)
-  trap 'rm -rf "$previous"' EXIT
-  git archive 4699356d4259bf24a9a03dd16009be8a9273de70 | tar -x -C "$previous"
-  cd "$previous"
-  moon build --release --target native cmd/moondng
-  cp _build/native/release/build/cmd/moondng/moondng.exe "$cache/baseline"
-)
-```
-
-Follow the [Python and LibRaw setup](#compare-stored-samples-and-lossy-jpeg-codes)
+current CLI and web adapter for all four release targets. Follow the
+[Python and LibRaw setup](#compare-stored-samples-and-lossy-jpeg-codes)
 below. Use LibRaw 0.22.3 with zlib and JPEG support, Node.js 24+ and
 `djxl` 0.13.0.
 For the full run also put your build of the Adobe DNG SDK 1.7.1
@@ -56,13 +38,45 @@ Clang `-O2 -ffp-contract=off`). Use the same binary for both versions
 because floating-point contraction can change rounding.
 The SDK and the photos are external test inputs.
 
+For repeated runs, use a clone containing the
+[0.5.0 release](https://github.com/molang163/moondng/commit/4699356d4259bf24a9a03dd16009be8a9273de70).
+
 ```sh
+export MOON_WORK=off
 py=~/.cache/moondng-env/bin/python
-"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
-"$py" tools/regress.py 快速
-"$py" tools/regress.py 全量 --fetch-only   # extend the same cache to 7.77 GB
-"$py" tools/regress.py 全量
+"$py" tools/regress.py 全量 --fetch-only   # once, 7.77 GB
+"$py" tools/regress.py 全量 --rebuild -j 8
+"$py" tools/regress.py 快速 -j 8
+"$py" tools/regress.py 全量 -j 8
 ```
+
+`--rebuild` compiles the pinned release in a temporary directory and
+replaces `~/.cache/moondng/0.5.0.zip` only after all 257 files finish.
+Its `reference.json` records the commit, MoonBit toolchain, executable and
+SDK hashes, SDK and NumPy versions, input hashes, full `info` text, RAW and
+RGB8 PPM SHA-256 hashes, expected refusals and unrounded Adobe errors.
+The archive also holds the SDK's 16×16 block means as float32 arrays.
+Each run renders the current photos again and measures the new RGB16
+output against those means. All four targets and the independent raw
+comparisons still run locally. The full check requires the same SDK binary.
+
+The first complete run seven days after recording or successfully
+rechecking the archive also rebuilds 0.5.0, compares files directly and
+rerenders the SDK references. Force this with `全量 --paired`. A failed
+check or a selection with `--sample` never resets the seven-day interval.
+Use `--baseline FILE.zip` for a different archive path.
+
+For a quick check without the SDK or the full cache, use a native CLI
+built from 0.5.0. Replace any older CLI saved at the same path.
+
+```sh
+"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
+"$py" tools/regress.py 快速 --baseline /path/to/0.5.0/moondng.exe
+```
+
+Passing an executable with `--baseline` compares both versions live.
+Ordinary checks use `--baseline`, then `MOONDNG_BASELINE`, then the default
+archive if present, otherwise `~/.cache/moondng/baseline`.
 
 - **快速** checks 11 files. Ten must match the baseline byte for byte
   on `info`, `raw` and default RGB8 PPM. The script compares stored values
@@ -87,7 +101,9 @@ py=~/.cache/moondng-env/bin/python
   no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
-  each of 200 deterministic mutations (seed 42).
+  each of 200 deterministic mutations (seed 42). It checks each input hash
+  and all 1,400 command exit codes against 0.5.0 (`damage.json`), including
+  cases where a command starts accepting a previously rejected input.
 
 Both modes process two photos at a time by default. Set `--jobs 1` to run
 serially or `--jobs 8` for up to eight photos in parallel. This also sets
@@ -101,7 +117,7 @@ generate their own native outputs.
 
 Only `--fetch-only` downloads photos. Every run verifies their SHA-256.
 Use `--cache DIR` repeatedly to search multiple directories (downloads go in
-the first), `--baseline FILE` to override the saved CLI, or `--sample 3229`
+the first) or `--sample 3229`
 to rerun one file. Repeat `--sample` for a batch. Selecting files skips
 the layout and mutation suites. Only failures and the final result are printed.
 
