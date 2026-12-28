@@ -536,6 +536,7 @@ python3 tools/compare_cameras.py converted --originals originals > results.jsonl
 
 - `libraw` 和 `adobe.stage1` 检查 DNG 主图裁剪、旋转前的每个分量。另报 DNG 位深、白电平和行列交错因子，`OtherCFA` 还会列出阵列大小、颜色排列和颜色平面。带线性化表的整数图先让 LibRaw 用恒等表。对带三条全图多项式的有损 RGB8 JPEG，LibRaw 解包时已应用映射，所以先验证映射能区分所有 8 位码，再在映射后比较，另用 SDK 核对原码。某个参照不支持时显示错误。
 - 默认编译 [LibRaw 对照程序](../tools/libraw_compare.cpp)。本机常规 LibRaw 0.22.3 不能解包 JPEG XL。若已[用 DNG SDK 构建 LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/README.DNGSDK.txt)，可以在相同的编译和链接设置下加 `-DMOONDNG_USE_DNGSDK` 构建该程序，用 `--libraw-compare /path/to/libraw_compare` 指定。此时 LibRaw 的 JPEG XL 解码也经过 Adobe SDK，两条参照路径并不独立。
+- 浮点马赛克和三通道浮点 LinearRaw 直接比较 LibRaw 解包后的单精度值，关闭自动转整数。若通过 `--libraw-compare` 指定已有的对照程序，请用本版源码重新编译以支持浮点输出。
 - 每个 CFA 感光点有两路整数读数时，LibRaw 通过 `shot_select` 分两次解包。脚本在 `readings` 里分别列出两路结果，外层是合计。
 - `original` 直接和 LibRaw 解包原片的值比较，要求行列数和通道数相同。转换器若裁切、缩放或改过数值，不能把差异归到 DNG 解码器。
 - 成片用 [项目的 Adobe 对照设置](../tools/verify_display.py)，忽略增强附图、关闭 SDK 自动黑场，缺少曲线时在临时副本里给双方加恒等曲线。比较 16 位 sRGB 成片中完整 16 × 16 块的平均 RGB，按块取三个通道中最大的绝对差，以 0–255 为单位报告中位数和第 95 百分位。边缘不满一块的区域只参加原值对照。统计值没有设合格线。不同的去马赛克、色彩处理和量化都会影响成片数值。

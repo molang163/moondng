@@ -19,10 +19,12 @@ struct XmpRuntime {
 int main(int argc, char **argv) {
     bool stored = false, second = false;
     if (argc < 3 || argc > 5) {
-        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored] [--second]\n";
+        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored] [--second]\n"
+                     "       libraw_compare input.dng - --float\n";
         return 2;
     }
-    for (int i = 3; i < argc; ++i) {
+    const bool floating = argc == 4 && !std::strcmp(argv[2], "-") && !std::strcmp(argv[3], "--float");
+    for (int i = 3; !floating && i < argc; ++i) {
         if (!stored && !std::strcmp(argv[i], "--stored")) stored = true;
         else if (!second && !std::strcmp(argv[i], "--second")) second = true;
         else return 2;
@@ -32,6 +34,17 @@ int main(int argc, char **argv) {
     dng_host host;
 #endif
     LibRaw raw;
+    if (floating) {
+#if LIBRAW_VERSION >= LIBRAW_MAKE_VERSION(0, 21, 0)
+        auto &params = raw.imgdata.rawparams;
+        params.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
+        params.use_dngsdk = 0;
+        params.use_rawspeed = 0;
+#else
+        std::cerr << "Float comparisons require LibRaw 0.21 or newer\n";
+        return 2;
+#endif
+    }
     if (second) {
 #if LIBRAW_VERSION >= LIBRAW_MAKE_VERSION(0, 21, 0)
         raw.imgdata.rawparams.shot_select = 1;
@@ -68,6 +81,21 @@ int main(int argc, char **argv) {
     const auto &data = raw.imgdata.rawdata;
     const size_t width = data.sizes.raw_width, height = data.sizes.raw_height;
     const size_t pitch = data.sizes.raw_pitch;
+    if (floating) {
+        const size_t channels = data.float_image ? 1 : data.float3_image ? 3 : 0;
+        const size_t row = width * channels * sizeof(float);
+        if (!row || !height || pitch < row) {
+            std::cerr << "No usable LibRaw float mosaic or RGB raster\n";
+            return 1;
+        }
+        // Preserve the reference geometry even if the sample count matches.
+        std::cout << height << ' ' << width << ' ' << channels << '\n';
+        const char *pixels = channels == 1 ? reinterpret_cast<const char *>(data.float_image)
+                                           : reinterpret_cast<const char *>(data.float3_image);
+        for (size_t y = 0; y < height; ++y)
+            std::cout.write(pixels + y * pitch, row);
+        return std::cout ? 0 : 1;
+    }
     // The integer LinearRaw decoders may pad each RGB pixel to four words.
     const size_t step = data.raw_image ? 1 : data.color3_image ? 3 : data.color4_image ? 4 : 0;
     const size_t channels = step == 1 ? 1 : 3;
