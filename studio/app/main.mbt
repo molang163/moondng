@@ -80,9 +80,10 @@ fn EngineError::message(self : EngineError, burst~ : Bool = false) -> String {
 
 ///|
 /// Show a short message above the picture.
-fn notice(text : String, file? : Js) -> Unit {
+fn notice(text : String, file? : Js, photo_only~ : Bool = false) -> Unit {
   let box = by_id("notice")
   box.clear()
+  box.mark("photo-only", photo_only)
   box.add(item("span", text))
   // A full-size export can outlast activation from the Export tap. Sharing
   // the finished File from a new tap avoids encoding or downloading twice.

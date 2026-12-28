@@ -514,7 +514,7 @@ extern "js" fn load_engine(
   #|    // The head of the page has already asked for this file once.
   #|    const early = engineFiles[name];
   #|    delete engineFiles[name];
-  #|    const response = await (early ?? fetch(name + ".wasm"));
+  #|    const response = await (early ?? fetch(name + ".wasm", {cache: "reload"}));
   #|    if (!response.ok) throw Error(response.status);
   #|    const parts = [], reader = response.body.getReader();
   #|    let got = 0;
@@ -523,6 +523,8 @@ extern "js" fn load_engine(
   #|      got += part.value.length;
   #|      progress(got / engineSizes[name]);
   #|    }
+  #|    // Some browsers accept and cache a file that stops halfway.
+  #|    if (got !== engineSizes[name]) throw Error(got + " bytes");
   #|    return new Blob(parts).arrayBuffer();
   #|  }
   #|  async function bytes() {
