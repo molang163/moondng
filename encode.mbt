@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
+/// Return the binary PPM header. Write it followed by `pixels` to stream
+/// the image without allocating another full-size buffer.
+pub fn Image::ppm_header(self : Image) -> Bytes {
+  let maxval = if self.bits == 8 { 255 } else { 65535 }
+  @utf8.encode("P6\n\{self.width} \{self.height}\n\{maxval}\n")
+}
+
+///|
 /// Encode RGB as binary PPM (P6), using big-endian channels at 16 bits.
 /// PPM omits alpha. Select a solid background when developing to flatten.
 ///
@@ -12,11 +20,7 @@
 /// }
 /// ```
 pub fn Image::ppm(self : Image) -> Bytes {
-  let maxval = if self.bits == 8 { 255 } else { 65535 }
-  let out = @buffer.Buffer(capacity=self.pixels.length() + 32)
-  out.write_string_utf8("P6\n\{self.width} \{self.height}\n\{maxval}\n")
-  out.write_bytesview(self.pixels)
-  out.to_bytes()
+  self.ppm_header() + self.pixels
 }
 
 ///|

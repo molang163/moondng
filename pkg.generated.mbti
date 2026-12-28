@@ -296,6 +296,7 @@ pub struct Image {
 }
 pub fn Image::png(Self) -> Bytes
 pub fn Image::ppm(Self) -> Bytes
+pub fn Image::ppm_header(Self) -> Bytes
 pub fn Image::preview_rgb8(Self) -> Bytes
 
 #derive(Eq, @debug.Debug)
