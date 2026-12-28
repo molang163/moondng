@@ -763,8 +763,21 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
   let plan = OpcodePlan::new(active.raster())
   plan.raw = { x: 0, y: 0, width: m.width, height: m.height, }
   let lens = { ..src.lens, full: plan, required: plan, }
+  let table = make_samples(351)
+  for i in 0..<table.length() {
+    table[i] = (i * i / 351).to_uint16()
+  }
+  let tiled = { ..m, black_repeat_dim: [2, 2], }
+  assert_true(tiled.uniform_rgb_black())
+  let uneven = tiled.black.copy()
+  uneven[8] += 1.0
+  assert_false({ ..tiled, black: uneven, }.uniform_rgb_black())
   for orientation in 1..<=8 {
-    let meta = { ..m, orientation, }
+    let meta = if orientation % 2 == 0 {
+      { ..tiled, orientation, }
+    } else {
+      { ..m, orientation, }
+    }
     let raw = { ..src, meta, samples, data: U16(samples), lens, }
     // Zero deltas force per-pixel evaluation without changing black levels.
     let reference = {
@@ -775,6 +788,12 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
     assert_eq(
       raw.scene(x=1, y=2, step~).data,
       reference.scene(x=1, y=2, step~).data,
+    )
+    let mapped = { ..raw, table, }
+    let scalar = { ..reference, table, }
+    assert_eq(
+      mapped.scene(x=1, y=2, step~, linear=true).data,
+      scalar.scene(x=1, y=2, step~, linear=true).data,
     )
   }
 }
