@@ -69,6 +69,9 @@ pub(all) struct Profile {
 /// baseline exposure in EV, including the profile's BaselineExposureOffset.
 /// Empty arrays mark missing tags. Calibration defaults to the identity
 /// matrix and analog balance to unity.
+/// A partially zero neutral retains its measured values. The transform
+/// derives a physical white point before limiting the gains. If every
+/// component is zero, the reader treats the neutral as absent.
 ///
 /// ```mbt check
 /// test {

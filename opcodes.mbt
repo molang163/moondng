@@ -84,6 +84,7 @@ fn Tiff::opcode(
   frame : Rect,
   channels : Int32,
   bayer : Bool,
+  mono~ : Bool,
   required : Bool,
   site_budget : Ref[Int32],
   linear_u16~ : Bool,
@@ -96,8 +97,9 @@ fn Tiff::opcode(
       Deform(w, frame)
     }
     3 => Radial(self.vignette(pos, n, frame))
-    4 if bayer => Repair(self.bad_pixels_constant(pos, n, required), frame)
-    5 if bayer =>
+    4 if bayer || mono =>
+      Repair(self.bad_pixels_constant(pos, n, required, mono~), frame)
+    5 if bayer || mono =>
       Repair(
         self.bad_pixels_list(
           pos,
@@ -106,6 +108,7 @@ fn Tiff::opcode(
           frame.height,
           required,
           site_budget,
+          mono~,
         ),
         frame,
       )
@@ -178,7 +181,8 @@ fn Ifd::lens(
   width : Int32,
   height : Int32,
   planes~ : Int32,
-  bayer~ : Bool,
+  bayer~ : Bayer,
+  bits~ : Int32,
   linear_u16~ : Bool,
   color_planes~ : Int32,
 ) -> Lens raise DngError {
@@ -237,13 +241,23 @@ fn Ifd::lens(
       let fallback = previous_optional_14 && (kind == 1 || kind == 2)
       fn parse(frame : Rect) -> Correction? raise DngError {
         let op = if version <= 0x01070100U {
+          // For LinearRaw the SDK checks the actual stage buffer, even for
+          // an optional repair. An 8-bit input becomes 16-bit at list 2.
+          if kind is (4 | 5) &&
+            bayer == NoCFA &&
+            (channels != 1 || !linear_u16 || (list == 0 && bits <= 8)) {
+            raise Unsupported(
+              "LinearRaw bad-pixel repair requires one 16-bit plane",
+            )
+          }
           be.opcode(
             kind,
             pos,
             length,
             frame,
             channels,
-            bayer && list != 2,
+            bayer.is_bayer() && list != 2,
+            mono=bayer == NoCFA,
             mandatory,
             site_budget,
             linear_u16=list != 0 && linear_u16,

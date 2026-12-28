@@ -199,7 +199,7 @@ fn Ifd::camera_profiles(
         message: "unknown black render hint \{black}",
       })
     }
-    let camera = root.camera(dir, planes, baseline).rgb_order(colors)
+    let camera = root.camera(dir, planes, baseline, issues).rgb_order(colors)
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)
@@ -210,7 +210,7 @@ fn Ifd::camera_profiles(
     let (hdr, hint) = dir.dynamic_range(index, issues)
     let hue_sat = dir.hue_sat_maps(hdr, index, issues)
     let look = dir.hue_sat_maps(hdr, index, issues, look=true)
-    let curve = dir.profile_curve(hdr)
+    let curve = dir.profile_curve(hdr, index, issues)
     // DNG p. 88: the selected profile overrides IFD 0, which overrides
     // Raw IFD v1. Share the default tables when an override is absent.
     let gain = if dir.entries.contains(52544) {

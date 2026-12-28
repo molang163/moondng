@@ -206,7 +206,7 @@ test "reject malformed directories, strips, levels and geometry" {
       { 259: (3, [7]), 279: (4, [0x7fff_ffff, 24]) },
       { 50717: (3, [32]) },
       { 50720: (4, [5, 3]) },
-      { 50719: (5, [1, 0, 1, 1]) },
+      { 50719: (5, [1, 1]) },
       { 50829: (3, [0, 0, 6, 6]) },
     ] {
     assert_true(container_error(container_fixture(extra~)) is Invalid(_))
@@ -406,48 +406,63 @@ test "a root NextIFD inside a matrix is not an image, and SubIFDs still count" {
 }
 
 ///|
-test "only an all-zero BaselineExposure uses the default and keeps the profile offset" {
+test "undefined exposure components default to zero independently" {
   for be in [false, true] {
     for kind in [5, 10] {
-      for den in [0, 1] {
-        let data = container_fixture(be~, root_extra={
-          50730: (kind, [0, den]),
-          51109: (10, [-1, 4]),
-        })
-        let m = inspect_dng(data)
-        assert_eq(m.camera.baseline_ev, -0.25)
-        assert_eq(
-          m.compatibility.issues
-          .filter(i => i.field == "BaselineExposure")
-          .length(),
-          if den == 0 {
-            1
+      for num in [0, 1] {
+        for tag in [50730, 51109] {
+          let fields = { 50730: (10, [-1, 2]), 51109: (10, [-1, 4]) }
+          fields[tag] = (kind, [num, 0])
+          let m = inspect_dng(container_fixture(be~, root_extra=fields))
+          assert_eq(
+            m.camera.baseline_ev,
+            if tag == 50730 {
+              -0.25
+            } else {
+              -0.5
+            },
+          )
+          let name = if tag == 50730 {
+            "BaselineExposure"
           } else {
-            0
-          },
-        )
+            "BaselineExposureOffset"
+          }
+          assert_eq(
+            m.compatibility.issues.filter(i => i.field == name).length(),
+            1,
+          )
+        }
       }
-      for root_extra in [{ 50730: (kind, [1, 0]) }, { 51109: (kind, [0, 0]) }] {
-        assert_true(
-          container_error(container_fixture(be~, root_extra~)) is Invalid(_),
-        )
-      }
+      let zero = inspect_dng(
+        container_fixture(be~, root_extra={ 50730: (kind, [0, 1]) }),
+      )
+      assert_false(
+        zero.compatibility.issues.any(i => i.field == "BaselineExposure"),
+      )
     }
   }
 }
 
 ///|
-test "all-zero crop origin pair means the active area origin, only as a whole" {
+test "undefined crop origins default to zero per axis" {
+  for num in [0, 1] {
+    for origin in [[num, 0, 1, 1], [1, 1, num, 0]] {
+      let m = inspect_dng(container_fixture(extra={ 50719: (5, origin) }))
+      assert_eq(m.crop.x, if origin[1] == 0 { 1 } else { 2 })
+      assert_eq(m.crop.y, if origin[3] == 0 { 1 } else { 2 })
+      assert_true(
+        m.compatibility.issues.any(i => i.field == "DefaultCropOrigin"),
+      )
+    }
+  }
   let m = inspect_dng(container_fixture(extra={ 50719: (5, [0, 0, 0, 0]) }))
   assert_eq(m.crop, Rect::{ x: 1, y: 1, width: 3, height: 3, })
-  for
-    extra in [
-      { 50719: (5, [0, 0, 0, 1]) },
-      { 50719: (5, [0, 1, 0, 0]) },
-      { 50720: (5, [0, 0, 0, 0]) },
-    ] {
-    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
-  }
+  assert_false(m.compatibility.issues.any(i => i.field == "DefaultCropOrigin"))
+  // A full-size crop no longer fits at a nonzero origin.
+  assert_true(
+    container_error(container_fixture(extra={ 50720: (5, [0, 0, 0, 0]) }))
+    is Invalid(_),
+  )
 }
 
 ///|
@@ -574,4 +589,156 @@ test "image area, stored samples and padded tile limits are independent" {
   assert_true(
     container_error(tile) is Unsupported("too many samples in padded tile"),
   )
+}
+
+///|
+test "undefined crop dimensions default independently to the active extent" {
+  for be in [false, true] {
+    for num in [0, 1] {
+      let full = inspect_dng(
+        container_fixture(be~, omit=[50829], extra={
+          50719: (5, [0, 1, 0, 1]),
+          50720: (5, [num, 0, num, 0]),
+        }),
+      )
+      assert_eq(full.crop, full.active)
+      assert_eq(
+        full.compatibility.issues
+        .filter(i => i.field == "DefaultCropSize")
+        .length(),
+        1,
+      )
+      let width = inspect_dng(
+        container_fixture(be~, extra={
+          50719: (3, [0, 1]),
+          50720: (5, [num, 0, 2, 1]),
+        }),
+      )
+      assert_eq(width.crop, Rect::{ x: 1, y: 2, width: 5, height: 2, })
+      let height = inspect_dng(
+        container_fixture(be~, extra={
+          50719: (3, [1, 0]),
+          50720: (5, [3, 1, num, 0]),
+        }),
+      )
+      assert_eq(height.crop, Rect::{ x: 2, y: 1, width: 3, height: 4, })
+    }
+    for size in [[0, 1, 0, 1], [0, 0, 0, 1], [1, 1, 5, 1]] {
+      assert_true(
+        container_error(
+          container_fixture(be~, extra={ 50719: (3, [0, 0]), 50720: (5, size) }),
+        )
+        is Invalid(_),
+      )
+    }
+  }
+}
+
+///|
+test "only a completely zero ActiveArea stands for the full raster" {
+  for be in [false, true] {
+    let m = inspect_dng(
+      container_fixture(be~, extra={
+        50829: (4, [0, 0, 0, 0]),
+        50719: (5, [0, 0, 0, 0]),
+        50720: (5, [0, 0, 0, 0]),
+      }),
+    )
+    assert_eq(m.active, Rect::{ x: 0, y: 0, width: 6, height: 5, })
+    assert_eq(m.crop, m.active)
+    assert_true(m.compatibility.issues.any(i => i.field == "ActiveArea"))
+    for
+      area in [
+        [0, 0, 0, 6],
+        [0, 0, 5, 0],
+        [2, 2, 2, 2],
+        [0, 2, 5, 1],
+        [0, 0, 6, 6],
+      ] {
+      assert_true(
+        container_error(container_fixture(be~, extra={ 50829: (4, area) }))
+        is Invalid(_),
+      )
+    }
+  }
+}
+
+///|
+test "undefined black corrections, user crop edges and matrix elements take numeric zero" {
+  for num in [0, 1] {
+    let m = inspect_dng(
+      container_fixture(extra={
+        50714: (5, [num, 0, 32, 1]),
+        50716: (10, [0, 0, -1, 2, num, 0, 1, 2]),
+      }),
+    )
+    assert_eq(m.black, [0.0, 32.0, 0.0, 32.0])
+    assert_eq(m.black_delta_v, [0.0, -0.5, 0.0, 0.5])
+    assert_eq(
+      m.compatibility.issues.filter(i => i.field == "BlackLevelDeltaV").length(),
+      1,
+    )
+    let crop = inspect_dng(
+      container_fixture(extra={ 51125: (5, [num, 0, 1, 4, 1, 1, 1, 1]) }),
+    )
+    assert_eq(crop.default_user_crop, [0.0, 0.25, 1.0, 1.0])
+    assert_true(
+      crop.compatibility.issues.any(i => i.field == "DefaultUserCrop"),
+    )
+    let c = inspect_dng(
+      container_fixture(root_extra={
+        50723: (10, [2, 1, num, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
+      }),
+    )
+    assert_eq(c.camera.profile1.calibration[0], 2.0)
+    assert_eq(c.camera.profile1.calibration[1], 0.0)
+    assert_true(
+      c.compatibility.issues.any(i => i.field == "CameraCalibration1"),
+    )
+  }
+}
+
+///|
+test "unknown white point and empty neutral use the no-tag white balance" {
+  for num in [0, 1] {
+    let xy = inspect_dng(
+      container_fixture(root_extra={ 50729: (5, [num, 0, 1, 3]) }),
+    )
+    assert_true(xy.camera.white_xy.is_empty())
+    assert_true(xy.compatibility.issues.any(i => i.field == "AsShotWhiteXY"))
+    let n = inspect_dng(
+      container_fixture(root_extra={ 50728: (5, [0, 1, 0, 1, num, 0]) }),
+    )
+    assert_true(n.camera.neutral.is_empty())
+    assert_true(n.compatibility.issues.any(i => i.field == "AsShotNeutral"))
+    let partial = inspect_dng(
+      container_fixture(root_extra={ 50728: (5, [num, 0, 1, 1, 1, 2]) }),
+    )
+    assert_eq(partial.camera.neutral, [0.0, 1.0, 0.5])
+  }
+  for
+    extra in [
+      { 50718: (5, [0, 0, 1, 1]) },
+      { 50780: (5, [1, 0]) },
+      { 51125: (5, [0, 1, 0, 1, 1, 0, 1, 1]) },
+    ] {
+    assert_true(container_error(container_fixture(extra~)) is Invalid(_))
+  }
+  assert_true(
+    container_error(
+      container_fixture(root_extra={ 50727: (5, [1, 1, 0, 0, 1, 1]) }),
+    )
+    is Invalid(_),
+  )
+}
+
+///|
+test "an entire undefined matrix cannot stand in for a camera calibration" {
+  for tag in [50721, 50723, 50964] {
+    let entry : Map[Int32, (Int32, Array[Int32])] = Map([])
+    entry[tag] = (10, Array::make(18, 0))
+    assert_true(
+      container_error(container_fixture(root_extra=entry)) is Invalid(_),
+    )
+  }
 }

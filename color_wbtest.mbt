@@ -104,7 +104,8 @@ test "invalid white balance and malformed matrices are reported" {
   let singular = Array::make(9, 1.0)
   for
     info in [
-      { ..camera, neutral: [1.0, 0.0, 1.0], },
+      { ..camera, neutral: [1.0, -0.1, 1.0], },
+      { ..camera, neutral: [0.0, 0.0, 0.0], },
       { ..camera, neutral: [], white_xy: [0.7, 0.4], },
       { ..camera, white_xy: [0.3, 0.3], },
       { ..camera, analog: [1.0, 1.0], },
@@ -448,4 +449,24 @@ test "the first channel to saturate sets the white point irrespective of plane o
     check_rgb(profile.gains, neutral.map(v => 1.0 / v))
     check_rgb(transformed_rgb(profile, neutral), [1.0, 1.0, 1.0])
   }
+}
+
+///|
+test "a zero camera response is projected to a physical white before limiting gain" {
+  let camera = color_fixture()
+  let profile = {
+    ..camera.profile1,
+    color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.25, 1.0],
+    calibration: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+  }
+  let partial = {
+    ..camera,
+    profile1: profile,
+    analog: [1.0, 1.0, 1.0],
+    neutral: [0.5, 1.0, 0.0],
+  }
+  // Inverting the matrix gives (0.5, 1, -0.25). The xy sum is
+  // restricted to 0.999999 while keeping X/Y = 0.5.
+  let z = 1.5 * 0.000001 / 0.999999
+  check_rgb(color_transform(partial).gains, [2.0, 1.0, 1.0 / (0.25 + z)])
 }

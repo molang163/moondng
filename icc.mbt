@@ -124,6 +124,7 @@ fn Ifd::icc_profile(
   self : Ifd,
   tag : Int32,
   planes : Int32,
+  issues~ : Array[CompatibilityIssue] = [],
 ) -> IccProfile? raise DngError {
   if !self.entries.contains(tag) {
     guard !self.entries.contains(tag + 1) else {
@@ -134,7 +135,7 @@ fn Ifd::icc_profile(
   let (_, len, at) = self.field(tag, [7])
   // LUT and tone-curve views can outlive the RAW buffer in an EditPreview.
   let data = self.file.data[at:at + len].to_owned()[:]
-  Some(decode_icc(data, planes, camera=(self, tag + 1)))
+  Some(decode_icc(data, planes, camera=(self, tag + 1, issues)))
 }
 
 ///|
@@ -144,7 +145,7 @@ fn Ifd::icc_profile(
 fn decode_icc(
   data : BytesView,
   planes : Int32,
-  camera? : (Ifd, Int32),
+  camera? : (Ifd, Int32, Array[CompatibilityIssue]),
 ) -> IccProfile raise DngError {
   let tags = icc_tags(data)
   let major = data[8].to_int()
@@ -162,8 +163,21 @@ fn decode_icc(
     b"XYZ " => "XYZ"
     _ => raise Unsupported("ICC profile connection space")
   }
-  let pre_matrix = if camera is Some((dir, tag)) {
-    let matrix = dir.numbers(tag, channels * planes, [10])
+  let pre_matrix = if camera is Some((dir, tag, issues)) {
+    let field = if tag == 50832 {
+      "AsShotPreProfileMatrix"
+    } else {
+      "CurrentPreProfileMatrix"
+    }
+    let matrix = dir.numbers(
+      tag,
+      channels * planes,
+      [10],
+      recover=(field, issues),
+    )
+    if !matrix.is_empty() && matrix.all(x => x == 0.0) {
+      raise Invalid("empty \{field} matrix")
+    }
     guard channels == planes || (channels == 3 && !matrix.is_empty()) else {
       raise Invalid("ICC channels do not match ColorPlanes or PreProfileMatrix")
     }
@@ -407,7 +421,7 @@ fn Ifd::embedded_icc(
   fn read(tag : Int32) -> IccProfile? raise DngError {
     // ICC is opt-in. Keep the reason for an explicit request, and do
     // not lose the other profile or the normal camera color path.
-    let decoded = root.icc_profile(tag, planes) catch {
+    let decoded = root.icc_profile(tag, planes, issues~) catch {
       Invalid(message) => {
         let field = if tag == 50831 {
           "AsShotICCProfile"
