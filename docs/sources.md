@@ -66,6 +66,12 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   We checked tile dimensions and component grouping against Adobe DNG SDK 1.7.1
   (`dng_ifd::FindTileSize` and `dng_image_writer::WriteDNG`) and compared
   the encoded payload sizes with files produced by its validator.
+- DNG 1.7.1.0 pp. 13, 21–23 and 53–55 describe preview directories, JPEG
+  storage and preview metadata. We checked the layout and optional fields
+  against Adobe DNG SDK 1.7.1 (`dng_preview.cpp`, `dng_ifd.cpp`,
+  `dng_validate.cpp`) and a file rewritten with `dng_validate -dng`.
+  [verify_preview.py](../tools/verify_preview.py) uses Pillow to decode
+  the embedded and separately exported JPEGs for the pixel comparison.
 - The [XMP specifications](https://developer.adobe.com/xmp/docs/xmp-specifications/)
   and [Camera Raw namespace](https://developer.adobe.com/xmp/docs/xmp-namespaces/crs/)
   describe the metadata format. We checked the later basic panel property names
