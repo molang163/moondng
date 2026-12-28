@@ -30,14 +30,16 @@ fn replacement(
   }
   for
     tag in [
-      330, 50713, 50714, 50715, 50716, 50717, 50781, 50935, 50972, 51111, 51177,
-      51178, 51179, 51180, 51181, 52545, 52548, 52550,
+      330, 50713, 50714, 50715, 50716, 50717, 50781, 50972, 51111, 51177, 51178,
+      51179, 51180, 51181, 52545, 52550,
     ] {
     fields.remove(tag)
   }
   if !sensor_unchanged {
     fields.remove(50712)
+    fields.remove(50935)
     fields.remove(51041)
+    fields.remove(52548)
   }
   let main = Directory::{ id: root.id, next: 0, fields, }
   let dirs = [main]

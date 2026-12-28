@@ -281,6 +281,9 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   fields[330] = Directories(4, [400])
   fields[700] = bytes(b"<x:xmpmeta/>")
   fields[50740] = bytes(b"vendor\x00test\x00")
+  fields[50781] = bytes(Bytes::make(16, 1))
+  fields[52545] = @dng.TiffValue::Field(7, 8, b"manifest"[:])
+  fields[52550] = @dng.TiffValue::Field(7, 4, b"\x00\x00\x00\x00"[:])
   fields[65000] = Directories(13, [501])
   let alpha = Bytes::makei(63, i => (i * 31).to_byte())
   base.dirs.push({
@@ -332,6 +335,19 @@ test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocati
   check_dng(pixels, xl)
   verify_prefix(original, xl)
   verify(xl, convert(xl))
+  let lossy = convert(original, compression=LossyJPEGXL(0.2))
+  verify(original, lossy, lossy_jxl=0.2)
+  let input_fields = @dng.tiff_directories(original)[0].fields
+  let lossy_fields = @dng.tiff_directories(lossy)[0].fields
+  for tag in [50781, 52545, 52550] {
+    assert_true(input_fields.contains(tag))
+    assert_false(lossy_fields.contains(tag))
+  }
+  assert_eq(@dng.tag_bytes(lossy, "ifd0", 50740), b"vendor\x00test\x00")
+  assert_eq(
+    @dng.decode_auxiliary(lossy, index=0).data[62],
+    alpha[62].to_int().to_double(),
+  )
   guard result[:].find(alpha[:]) is Some(pos) else { fail("no alpha channel") }
   let changed = result.to_array()
   changed[pos] = changed[pos] ^ 1

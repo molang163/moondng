@@ -73,8 +73,13 @@ fn start_lossy(
 fn Lossy::configure(self : Lossy, file : Container) -> Unit raise @dng.DngError {
   let root = file.dirs[0].fields
   let raw = file.raw.fields
-  root.remove(50781)
-  for tag in [50712, 50713, 50714, 50715, 50716, 50781] {
+  // Keeping a mask or depth map keeps the original directory graph. The
+  // old raw identifier, signed manifest and image statistics still expire.
+  for tag in [50781, 52545, 52550] {
+    root.remove(tag)
+    raw.remove(tag)
+  }
+  for tag in [50712, 50713, 50714, 50715, 50716] {
     raw.remove(tag)
   }
   raw[50717] = longs(file.le, Array::make(self.ranges.length(), 65535))

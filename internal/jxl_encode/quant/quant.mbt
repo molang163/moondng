@@ -120,7 +120,7 @@ pub fn quantize(
   // Calibrated on the SDK's companded 16-bit inputs. These fixed DCT8
   // groups do not have the adaptive transform or restoration filters
   // of the full encoder. Gray also has no chroma masking.
-  let step = distance * (if gray { 0.4 } else { 0.5 })
+  let step = distance * (if gray { 0.31 } else { 0.5 })
   let effective = step.min(2.9 * @math.pow(step / 2.9, 0.57))
   let dc = 1.12 / effective
   let global_scale = (65536.0 * 0.8 / (step * 5.0))

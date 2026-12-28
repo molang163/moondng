@@ -104,6 +104,26 @@ test "explicit lossy distance works for one tile, short edges and linear color" 
 }
 
 ///|
+test "lossy copies retain frame identity and the camera noise-reduction hint" {
+  let l = layout(9, 7, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  let id = b"sequence\x00Burst\x00\x00\x00\x00\x00\x02\x00\x00\x00\x03\x00"
+  file.raw.fields[52548] = Field(7, id.length(), id[:])
+  file.raw.fields[50935] = rationals(true, [0.25])
+  let enc = start(file, l, None)
+  let data = enc.assemble(enc.push(small(63, i => i * 512)))
+  let copy = convert(data, compression=LossyJPEGXL(0.5))
+  verify(data, copy, lossy_jxl=0.5)
+  let seq = @dng.inspect_dng(copy).sequence.unwrap()
+  assert_eq(seq.id, "sequence")
+  assert_eq(seq.index, 2U)
+  assert_eq(
+    @dng.tag_bytes(copy, "ifd0", 50935),
+    @dng.tag_bytes(data, "ifd0", 50935),
+  )
+}
+
+///|
 test "lossy JPEG XL cannot silently change create or lossless modes" {
   let camera = test_camera(Monochrome)
   let data = small(16 * 16, i => i)
