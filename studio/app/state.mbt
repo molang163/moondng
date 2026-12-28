@@ -15,6 +15,7 @@ priv struct Info {
   channels : Int32
   sample_type : String
   replica_limit : Int32
+  camera_step : Int32
 }
 
 ///|
@@ -412,5 +413,6 @@ fn Info::parse(text : String) -> Result[Info, String] {
     channels: number_of(json, "channels").to_int(),
     sample_type: text_of(json, "type"),
     replica_limit: number_of(json, "replica_limit").to_int().max(1),
+    camera_step: number_of(json, "camera_step").to_int(),
   })
 }

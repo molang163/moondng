@@ -74,7 +74,7 @@ function picture(size) {
 
 // The first worker receives the file only with peek. Share the result of
 // loading it so open never tries to parse a partial file after a read error.
-let previewLoad;
+let previewLoad, cameraCached = false;
 const actions = {
   async start({module}) {
     // Bytes yield a module and an instance. A compiled module yields just the instance.
@@ -99,8 +99,10 @@ const actions = {
   async open({file, pixels, workers, extra = 0, replica = false}) {
     const start = performance.now();
     await (file ? load(file) : previewLoad);
-    const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra)));
-    return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
+    const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra, !file && pixels)));
+    const {error, camera_cached} = JSON.parse(info);
+    cameraCached = camera_cached;
+    return {info, error, blocks: api.block_count(), time: performance.now() - start};
   },
   async convert({id, file, edits, lossy, remove_edits, sampling}) {
     await load(file);
@@ -140,11 +142,11 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false}) {
+  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false, cameraStep = 0}) {
     const start = performance.now();
     const up = n => Math.ceil(n / step);
     function cut(linear) {
-      need(api.tile(x, y, width, height, step, ahd, linear));
+      need(api.tile(x, y, width, height, step, ahd, linear, cameraStep));
       const list = parts.map(p => {
         if (api.tile_address && p.x === x && p.y === y) {
           const width = up(p.width), height = up(p.height);
@@ -158,6 +160,11 @@ const actions = {
         const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
         return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
       });
+      if (cameraStep && !overview) {
+        const w = Math.ceil(width / cameraStep), h = Math.ceil(height / cameraStep);
+        need(api.tile_part(0, 0, w, h, true));
+        list[0].camera = {x, y, step: cameraStep, width: w, height: h, buffer: take(w * h * 12)};
+      }
       api.tile_end(overview && !linear);
       return list;
     }
@@ -203,7 +210,7 @@ const actions = {
     return {edits: takeText(checked(api.suggest(putText(request))))};
   },
   async cameraLook({file}) {
-    await load(file);
+    if (!cameraCached) await load(file);
     return {edits: takeText(api.camera_look())};
   },
   output({request}) {
@@ -268,7 +275,7 @@ onmessage = ({data}) => {
     try {
       const reply = await actions[data.kind](data);
       const buffers = [reply.buffer, reply.gain, reply.histogram, reply.alpha];
-      for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear);
+      for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear, part.camera?.buffer);
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
       postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e)});

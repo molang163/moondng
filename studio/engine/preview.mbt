@@ -245,13 +245,36 @@ pub fn peek(edge : Int32) -> Int32 {
 }
 
 ///|
-/// The preset uses the whole as-shot RAW. Keep the display overview for
-/// rendering, since its sampling depends on the window and device.
+/// Decode single-strip JPEGs while the file is available and
+/// before allocating the sensor. Keep only the reduced RGB reference.
+/// Other layouts may need a full-size intermediate, so defer them.
+fn reduced_reference(meta : @dng.Metadata, data : Bytes, index : Int32) -> @dng.Image? {
+  let info = meta.auxiliary[index]
+  guard !meta.big_tiff && info.compression == 7 && info.bits == 8 &&
+    info.photometric == 6 &&
+    jpeg_part(data, meta.little_endian, info.ifd_offset.to_int()) is Some(_) else {
+    return None
+  }
+  @output.camera_reference(data, index)
+}
+
+///|
+/// Only a full-frame overview at the command's step can be reused.
 #export_name("camera_look")
 pub fn camera_look() -> Int32 {
   let data = take_file()
   guard state.raw is Some(raw) else { return 0 }
-  let edits = @output.camera_look(raw, data) catch { _ => None }
+  let overview = match state.scenes[3] {
+    None => state.scenes[0]
+    other => other
+  }
+  state.scenes[3] = None
+  let edits = @output.camera_look(
+    raw,
+    data,
+    reference?=state.reference,
+    overview?,
+  ) catch { _ => None }
   match edits {
     Some(value) => write_json(value.to_json())
     None => 0
