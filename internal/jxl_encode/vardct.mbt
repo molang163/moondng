@@ -11,35 +11,6 @@
 // See NOTICE for the license terms and disclaimer.
 
 ///|
-// Every context uses the same hybrid integers as Modular, including the
-// nonzero counts. The lengths of *all* alphabets precede the prefix trees.
-fn Bits::vardct_codes(
-  self : Bits,
-  map : FixedArray[Int32],
-  counts : FixedArray[FixedArray[Int32]],
-) -> FixedArray[Code] {
-  self.put(1, 0) // no LZ77
-  self.put(1, 1) // simple context map
-  let width = 32 - (counts.length() - 1).clz()
-  self.put(2, width)
-  if width != 0 {
-    for cluster in map {
-      self.put(width, cluster)
-    }
-  }
-  self.put(1, 1)
-  for _ in counts {
-    self.hybrid_config()
-  }
-  let sizes = counts.map(count => {
-    let size = alphabet_size(count)
-    self.alphabet(size)
-    size
-  })
-  FixedArray::makei(counts.length(), i => self.write_code(counts[i], sizes[i]))
-}
-
-///|
 #inline
 fn hybrid_token(u : Int32) -> Int32 {
   if u < 4 {
@@ -47,17 +18,6 @@ fn hybrid_token(u : Int32) -> Int32 {
   } else {
     let extra = 30 - u.clz()
     2 + (extra << 1) + ((u >> extra) & 1)
-  }
-}
-
-///|
-#inline
-fn Bits::write_uint(self : Bits, code : Code, u : Int32) -> Unit {
-  let token = hybrid_token(u)
-  self.put(code.depth[token], code.bits[token])
-  if token >= 4 {
-    let extra = (token >> 1) - 1
-    self.put(extra, u & ((1 << extra) - 1))
   }
 }
 
@@ -97,18 +57,24 @@ fn Bits::vardct_lf(
   self.put(1, 1) // global MA tree
   let tree_counts = FixedArray::make(6, 0)
   for u in vardct_ma_tree {
-    tree_counts[hybrid_token(u)] += 1
+    tree_counts[u] += 1
   }
-  let tree = self.vardct_codes([], [tree_counts])[0]
+  self.put(1, 0) // no LZ77
+  self.put(3, 1) // all tree contexts share a prefix code
+  self.put(1, 1)
+  self.put(4, 15) // direct symbols
+  self.alphabet(6)
+  let tree = self.write_code(tree_counts, 6)
   for u in vardct_ma_tree {
-    self.write_uint(tree, u)
+    self.put(tree.depth[u], tree.bits[u])
   }
   let n = quant.length()
-  let dc = FixedArray::make(3 * n, 0)
+  let dc = Array(capacity=3 * n)
   let counts = FixedArray::makei(4, _ => FixedArray::make(48, 0))
   counts[0][0] = 1 // all fixed fields use symbol zero
   for c in vardct_order {
-    let count = counts[if c == 1 { 2 } else { 1 }]
+    let cluster = if c == 1 { 2 } else { 1 }
+    let count = counts[cluster]
     for i in 0..<n {
       let j = 192 * i + 64 * c
       let above = j - 192 * cols
@@ -128,30 +94,24 @@ fn Bits::vardct_lf(
       }
       let u = pack_signed(coeffs[j] - prediction)
       count[hybrid_token(u)] += 1
-      dc[c * n + i] = u
+      dc.push((u << 9) | cluster)
     }
   }
   // Strategy 0 is directly above the first quant entry. The remaining
   // entries use the previous multiplier, even across block-row boundaries.
-  let q = FixedArray::makei(n, i => {
+  let field = Array(capacity=n)
+  for i in 0..<n {
     let u = pack_signed(quant[i] - (if i == 0 { 1 } else { quant[i - 1] }))
     counts[3][hybrid_token(u)] += 1
-    u
-  })
-  let codes = self.vardct_codes([0, 1, 2, 0, 3, 0], counts)
+    field.push(u << 9)
+  }
+  let codes = self.ans_codes([0, 1, 2, 0, 3, 0], counts)
   self.put(2, 0) // no extra LF precision
   self.put(4, 3) // global tree, default weighted predictor, no transform
-  for c in vardct_order {
-    let code = codes[if c == 1 { 2 } else { 1 }]
-    for i in 0..<n {
-      self.write_uint(code, dc[c * n + i])
-    }
-  }
+  self.ans_data(codes, [0, 1, 2], dc)
   self.put(32 - (n - 1).clz(), n - 1) // one transform per 8x8 block
   self.put(4, 3)
-  for u in q {
-    self.write_uint(codes[3], u)
-  }
+  self.ans_data(codes, [3], field)
 }
 
 ///|
@@ -232,40 +192,49 @@ fn Bits::vardct_hf(
   self.put(1, 1) // default quant matrices, single preset
   self.put(2, 2) // natural order
   let hist = FixedArray::makei(495, _ => FixedArray::make(48, 0))
-  vardct_ac_tokens(cols, coeffs, (ctx, u) => hist[ctx][hybrid_token(u)] += 1)
+  let events = Array(capacity=coeffs.length() / 8)
+  vardct_ac_tokens(cols, coeffs, (ctx, u) => {
+    hist[ctx][hybrid_token(u)] += 1
+    events.push((u << 9) | ctx)
+  })
   // Split the nonzero predictions by magnitude, and the coefficient
-  // contexts by the observed fractions of zeros and unit values. Compact
-  // the used clusters to consecutive IDs for a 0..3 bit context map.
+  // contexts by their average hybrid token. Only used clusters have IDs.
+  // Empty contexts repeat the previous ID for a zero move-to-front rank.
   let counts : Array[FixedArray[Int32]] = []
-  let remap = FixedArray::make(8, -1)
+  let remap = FixedArray::make(16, -1)
   let map = FixedArray::make(495, 0)
   for ctx, h in hist {
     let mut total = 0
-    for n in h {
+    let mut sum = 0
+    for i, n in h {
       total += n
+      sum += i * n
     }
     if total == 0 {
+      if ctx > 0 {
+        map[ctx] = map[ctx - 1]
+      }
       continue
     }
-    let cluster = if coeffs.length() < 192 * 48 || ctx == 0 || h[0] == total {
+    let cluster = if coeffs.length() < 192 * 48 || h[0] == total {
       // Small tiles cannot repay the cost of transmitting a larger map.
       0
     } else if ctx < 37 {
-      if ctx < 4 {
+      if ctx == 0 {
         1
-      } else if ctx < 10 {
+      } else if ctx < 4 {
         2
-      } else {
+      } else if ctx < 10 {
         3
+      } else {
+        4
       }
-    } else if 4 * h[0] >= 3 * total {
-      4
-    } else if 4 * (h[0] + h[1] + h[2]) >= 3 * total {
+    } else if 2 * sum < total {
       5
-    } else if 4 * (h[0] + h[1] + h[2]) >= total {
+    } else if sum < total {
       6
     } else {
-      7
+      7 + (sum / (2 * total)).min(8)
     }
     if remap[cluster] == -1 {
       remap[cluster] = counts.length()
@@ -278,8 +247,8 @@ fn Bits::vardct_hf(
     }
     map[ctx] = remap[cluster]
   }
-  let codes = self.vardct_codes(map, FixedArray::from_array(counts))
-  vardct_ac_tokens(cols, coeffs, (ctx, u) => self.write_uint(codes[map[ctx]], u))
+  let codes = self.ans_codes(map, FixedArray::from_array(counts))
+  self.ans_data(codes, map, events)
 }
 
 ///|

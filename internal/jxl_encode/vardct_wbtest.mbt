@@ -96,3 +96,28 @@ test "VarDCT context map, varying AC counts and a full 256x256 group" {
   let start = 3 * (248 * 256 + 248)
   assert_true(image[start] != image[start + 21])
 }
+
+///|
+// A sparse tile has a single AC direction and a very skewed nonzero
+// count. The binary ANS alphabet must leave at least one slot for it.
+test "VarDCT retains a single weak AC among 1024 constant blocks" {
+  let coeffs = FixedArray::make(192 * 1024, 0)
+  for i in 0..<1024 {
+    coeffs[192 * i + 64] = 4096
+  }
+  coeffs[192 * 1023 + 64 + 8] = 1
+  let bytes = vardct_stream(
+    256,
+    256,
+    1,
+    32768,
+    32,
+    2,
+    FixedArray::make(1024, 4),
+    coeffs,
+  )
+  let image = render_vardct(bytes, 256, 256, 1)
+  let last = 248 * 256 + 248
+  assert_eq(image[0], image[last - 1])
+  assert_true(image[last] > image[0] && image[0] > image[last + 7])
+}
