@@ -206,6 +206,7 @@ pub struct Renderer {
   scale : Double
   // private fields
 }
+pub fn Renderer::camera_look(Self, Raster?, as_shot? : (Double, Double), balance? : (Double, Double) -> Photo?) -> Edits?
 pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
 pub fn Renderer::render(Self, Edits) -> Raster
 pub fn Renderer::render_once(Self, Edits) -> Raster

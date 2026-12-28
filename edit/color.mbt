@@ -32,13 +32,8 @@ let band_centers : Array[Double] = [
 ]
 
 ///|
-/// Weighted average of the two bands next to a hue. The weights change
-/// smoothly and always add up to one.
-fn band_mix(
-  mixer : Array[Band],
-  degrees : Double,
-  f : (Band) -> Double,
-) -> Double {
+/// Lower band and the weight assigned to the next band, wrapping at red.
+fn band_weights(degrees : Double) -> (Int32, Double) {
   let mut i = 7
   while i > 0 && band_centers[i] > degrees {
     i -= 1
@@ -50,7 +45,18 @@ fn band_mix(
     degrees
   }
   let next = if i == 7 { band_centers[0] + 360.0 } else { band_centers[i + 1] }
-  let t = ramp(degrees, band_centers[i], next)
+  (i, ramp(degrees, band_centers[i], next))
+}
+
+///|
+/// Weighted average of the two bands next to a hue. The weights change
+/// smoothly and always add up to one.
+fn band_mix(
+  mixer : Array[Band],
+  degrees : Double,
+  f : (Band) -> Double,
+) -> Double {
+  let (i, t) = band_weights(degrees)
   f(mixer[i]) * (1.0 - t) + f(mixer[(i + 1) % 8]) * t
 }
 

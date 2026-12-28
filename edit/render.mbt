@@ -580,6 +580,7 @@ fn Renderer::draw(
   cache~ : Bool,
   light? : FixedArray[Float],
   light_only~ : Bool = false,
+  display? : (FixedArray[Float], Bool),
 ) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
@@ -610,48 +611,55 @@ fn Renderer::draw(
   let midtones = Float::from_double(@math.pow(2.0, edits.brightness / 50.0))
   for y in 0..<height {
     let at = y * width * 3
-    source.blit_to(row, len=width * 3, src_offset=at)
-    // Photograph position of the first pixel center.
-    let ox = view.x + 0.5 * unit_step
-    let oy = view.y + (y.to_double() + 0.5) * unit_step
-    let px = m.a * ox + m.b * oy + m.tx
-    let py = m.c * ox + m.d * oy + m.ty
-    if tone.regional || tone.local_active {
-      region.prepare(width, px, py, dx, dy, tone.dehaze != 0.0F)
-    }
-    if tone.local_active {
-      local_row.prepare(masks, scratch, width, px, py, dx, dy)
-    }
-    tone.apply(row, width, region, local_row)
-    if vignette is Some(v) {
-      v.apply(row, width, y)
-    }
-    // Same midtone curve as develop --brightness, in scene-linear RGB.
-    if midtones != 1.0F {
-      for p in 0..<width {
-        let i = p * 3
-        let scale = midtones /
-          (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
-        row[i] *= scale
-        row[i + 1] *= scale
-        row[i + 2] *= scale
+    if display is Some((pixels, true)) {
+      pixels.blit_to(row, len=width * 3, src_offset=at)
+    } else {
+      source.blit_to(row, len=width * 3, src_offset=at)
+      // Photograph position of the first pixel center.
+      let ox = view.x + 0.5 * unit_step
+      let oy = view.y + (y.to_double() + 0.5) * unit_step
+      let px = m.a * ox + m.b * oy + m.tx
+      let py = m.c * ox + m.d * oy + m.ty
+      if tone.regional || tone.local_active {
+        region.prepare(width, px, py, dx, dy, tone.dehaze != 0.0F)
       }
-    }
-    if light is Some(plane) {
-      if light_only {
-        (photo.to_display)(row, width, px, py, dx, dy)
+      if tone.local_active {
+        local_row.prepare(masks, scratch, width, px, py, dx, dy)
       }
-      let j = y - output.margin
-      if j >= 0 && j < self.height {
-        for x in 0..<self.width {
-          plane[j * self.width + x] = luminance(row, (x + output.margin) * 3)
+      tone.apply(row, width, region, local_row)
+      if vignette is Some(v) {
+        v.apply(row, width, y)
+      }
+      // Same midtone curve as develop --brightness, in scene-linear RGB.
+      if midtones != 1.0F {
+        for p in 0..<width {
+          let i = p * 3
+          let scale = midtones /
+            (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
+          row[i] *= scale
+          row[i + 1] *= scale
+          row[i + 2] *= scale
         }
       }
-      if light_only {
-        continue
+      if light is Some(plane) {
+        if light_only {
+          (photo.to_display)(row, width, px, py, dx, dy)
+        }
+        let j = y - output.margin
+        if j >= 0 && j < self.height {
+          for x in 0..<self.width {
+            plane[j * self.width + x] = luminance(row, (x + output.margin) * 3)
+          }
+        }
+        if light_only {
+          continue
+        }
+      }
+      (photo.to_display)(row, width, px, py, dx, dy)
+      if display is Some((pixels, _)) {
+        row.blit_to(pixels, len=width * 3, dst_offset=at)
       }
     }
-    (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {
       table.map_rgb(row, width)
     }

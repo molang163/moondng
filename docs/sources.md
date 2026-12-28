@@ -47,6 +47,10 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   [ICC ROMM RGB](https://registry.color.org/rgb-registry/files/ROMMRGB.pdf)
   documents the D50 RGB space used for profile hue/saturation maps.
 - The [ICC v2 specifications](https://www.color.org/v2spec/) and [ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) define device-to-PCS transforms. The [test tool](../tools/verify_icc.py) calls the system [Little CMS 2](https://github.com/mm2/Little-CMS) library (MIT) for an independent comparison. No Little CMS code or profile is shipped. The custom illuminant and three-light checks also use measurements from a separately installed Adobe DNG SDK tool. See [profile details](camera-profiles.md).
+- [Sharma, Wu and Dalal (2005)](https://doi.org/10.1002/col.20070) describe
+  CIEDE2000, used to check the colors in [camera presets](../edit/camera_look_delta.mbt).
+  The [authors' reference pairs](https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/)
+  provide expected differences for the tests.
 - [W3C PNG specification](https://www.w3.org/TR/png-3/) for chunk framing,
   CRC and scanline filtering. [CSS Color 4](https://www.w3.org/TR/css-color-4/)
   describes sRGB primaries, transfer functions and chromatic adaptation.
