@@ -416,8 +416,8 @@ pub fn PreviewHeader::parse(
   let h_div8 = if div8 { read_preview_div8(bs) } else { 1 }
   let height = if !div8 { read_preview_dim(bs) } else { 8 * h_div8 }
   let ratio = bs.read_bits_int(3)
-  let w_div8 = if div8 { read_preview_div8(bs) } else { 1 }
-  let width = if !div8 {
+  let w_div8 = if div8 && ratio == 0 { read_preview_div8(bs) } else { 0 }
+  let width = if !div8 && ratio == 0 {
     read_preview_dim(bs)
   } else {
     SizeHeader::compute_default_width(ratio, w_div8, height)

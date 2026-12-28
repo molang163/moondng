@@ -296,6 +296,20 @@ test "SOF3 rejects malformed factors, oversized MCUs and subsampled raw planes" 
 }
 
 ///|
+test "SOF3 can store right-aligned TIFF codes at a wider precision" {
+  // The 16-bit predictor starts at 32768. A category-15 difference of
+  // -28673 gives 4095, the largest code that fits a 12-bit TIFF sample.
+  let start = jpeg_frame(1, 1, bits=16) +
+    jpeg_part(0xc4, jpeg_table(b"\x0f")) +
+    jpeg_scan()
+  assert_eq(jpeg_read(start + b"\x0f\xfe", 1, bits=12), [4095])
+  assert_true(
+    jpeg_error(start + b"\x0f\xff\x00", bits=12)
+    is Invalid("JPEG sample exceeds BitsPerSample range"),
+  )
+}
+
+///|
 test "SOF3 short prefixes use the entire signed range of each magnitude" {
   let frame = jpeg_frame(1, 1, bits=16)
   for n in 1..<=15 {

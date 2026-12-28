@@ -197,6 +197,22 @@ def table_issues(tags, prefix=""):
                 yield prefix + name
 
 
+def valid_masked_areas(raw, full):
+    tag = raw[50830]
+    if 50829 not in raw or tag.dtype not in (3, 4) or tag.count % 4:
+        return False
+    # All rectangles, including the active area, must be disjoint.
+    seen = [raw[50829].value]
+    for top, left, bottom, right in np.asarray(tag.value).reshape(-1, 4):
+        if not (0 <= top < bottom <= full[2] and 0 <= left < right <= full[3]):
+            return False
+        if any(max(top, t) < min(bottom, b) and max(left, l) < min(right, r)
+               for t, l, b, r in seen):
+            return False
+        seen.append((top, left, bottom, right))
+    return True
+
+
 def check_compatibility(report, dirs, directory_issues):
     """Reconstruct the reader floor for the CC0 corpus from original TIFF values."""
     issues = list(directory_issues)
@@ -269,6 +285,9 @@ def check_compatibility(report, dirs, directory_issues):
                 minima.extend([tuple(v), (1, 6 if op == 14 else 3, 0, 0)])
             at += 16 + length
     compression = value(raw, 259)
+    if (compression == 8 and np.all(np.asarray(value(raw, 339, 1)) == 1)
+            and np.atleast_1d(value(raw, 258))[0] in (8, 16)):
+        issues.append("Compression")
     # A floating-point Deflate image has two independent requirements.
     for used, since in ((3 in np.atleast_1d(value(raw, 339, 1)), (1, 4, 0, 0)),
                         (compression in (8, 34892), (1, 4, 0, 0)),
@@ -332,12 +351,15 @@ def check_compatibility(report, dirs, directory_issues):
                 issues.append("DNGVersion")
     if (52525 in raw or 52525 in root) and version < bytes((1, 6, 0, 0)):
         issues.append("DNGVersion")
-    if 50830 in raw and not {50714, 50715, 50716}.intersection(raw):
-        issues.append("BlackLevel")
+    if 50830 in raw:
+        if not valid_masked_areas(raw, full):
+            issues.append("MaskedAreas")
+        if not {50714, 50715, 50716}.intersection(raw):
+            issues.append("BlackLevel")
     if 50713 not in raw and 50714 in raw and raw[50714].count > value(raw, 277, 1):
         issues.append("BlackLevel")
     orientation = root.get(274, raw.get(274))
-    if orientation is None or orientation.dtype != 3 or orientation.value == 9:
+    if orientation is None or orientation.dtype != 3 or orientation.value in (0, 9):
         issues.append("Orientation")
     if not valid_ascii(root, 50708):
         issues.append("UniqueCameraModel")
@@ -378,7 +400,9 @@ def check_info(cli, source, dirs, directory_issues):
     cap = info["capture"]
     orientation = root.get(274, dirs.get("raw", {}).get(274))
     stored = orientation.value if orientation else 1
-    if info["orientation"] != (1 if stored == 9 else stored):
+    if isinstance(stored, bytes):
+        stored, = stored
+    if info["orientation"] != (1 if stored in (0, 9) else stored):
         raise ValueError(f"wrong display orientation for {stored}")
     hints = {**root, **dirs.get("raw", {})}
     if 50730 in root and payload(root[50730]) == bytes(8):
