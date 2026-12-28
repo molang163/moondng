@@ -696,14 +696,15 @@ def phone_export(page):
     ])
     ready(page)
     expect(page.locator(".frame .file")).to_have_text(
-        ["20240229_191021.dng", "DSC_0024.dng", "20240229_191021.DNG"])
+        ["02-29 19:10", "DSC_0024.dng", "02-29 19:10"])
+    expect(page.locator(".frame").last).to_have_attribute("title", "20240229_191021.DNG")
     page.wait_for_function("""() => {
         const c = document.querySelectorAll(".frame canvas")[1];
         const pixel = y => c.getContext("2d").getImageData(c.width / 2, c.height * y, 1, 1).data;
         const top = pixel(.1), bottom = pixel(.9);
         return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60;
     }""", timeout=10000)
-    expect(page.locator(".frame.on .file")).to_have_text("20240229_191021.dng")
+    expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
     page.locator("#export").tap()
     dialog = page.locator("#saver")
     quality = dialog.get_by_role("slider", name="Quality")
@@ -748,7 +749,12 @@ def phone_export(page):
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     expect(page.locator(".frame")).to_have_count(4)
-    expect(page.locator(".frame.on canvas")).to_be_in_viewport(ratio=1)
+    selected = page.locator(".frame.on canvas")
+    expect(selected).to_be_in_viewport(ratio=1)
+    thumb = selected.bounding_box()
+    strip = page.locator("#strip").bounding_box()
+    if thumb["x"] + thumb["width"] + 2 > strip["x"] + strip["width"]:
+        raise ValueError("filmstrip clips the selected photo outline")
     page.context.close()
 
 
@@ -976,7 +982,7 @@ def main():
         subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
         subprocess.run([cli, "raw", SAMPLE, samples], check=True)
         pair = Path(folder) / "pair.raw"
-        subprocess.run([cli, "burst", pair, SAMPLE, SAMPLE], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([cli, "burst", SAMPLE, SAMPLE, pair], check=True, stdout=subprocess.DEVNULL)
         rgb, raw = imagecodecs.png_decode(png.read_bytes()), samples.read_bytes()
         if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
             raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
