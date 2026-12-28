@@ -23,7 +23,11 @@ fn read_part(
     reply => {
       guard view.session == session else { return }
       action.set_flag("disabled", false)
-      let reason = reply.str("error")
+      let reason = if reply.problem() is Some(problem) {
+        problem.message()
+      } else {
+        ""
+      }
       result.say(reason)
       result.mark("warning", !reason.is_empty())
       if reason.is_empty() {

@@ -26,7 +26,7 @@ fn take_file() -> Bytes {
 #export_name("verify_digests")
 pub fn verify() -> Int32 {
   let checks = @dng.verify_digests(take_file()) catch {
-    e => return -failure(Show::to_string(e))
+    e => return -write_json(@inspect.diagnostic(e))
   }
   write_json(ToJson::to_json(checks))
 }
@@ -48,7 +48,7 @@ pub fn attachment(index : Int32) -> Int32 {
       @dng.tag_bytes(data, packet.directory, packet.tag)
     }
   } catch {
-    e => return -failure(Show::to_string(e))
+    e => return -write_json(@inspect.diagnostic(e))
   }
   write_bytes(bytes)
 }
@@ -61,7 +61,7 @@ pub fn auxiliary(index : Int32, align : Bool) -> Int32 {
     let aux = @dng.decode_auxiliary(take_file(), index~)
     aux.develop(align~)
   } catch {
-    e => return -failure(Show::to_string(e))
+    e => return -write_json(@inspect.diagnostic(e))
   }
   write_bytes(image.png())
 }

@@ -64,7 +64,7 @@ fn write_samples(
   at : Int32,
 ) -> Int32 {
   let bytes = count * (if data is U16(_) { 2 } else { 4 })
-  guard reserve(at + bytes) else { return 0 }
+  guard reserve(at + bytes) else { return -memory_failure() }
   match data {
     U16(a) =>
       for i in 0..<count {
@@ -105,11 +105,11 @@ pub fn decode_block(
       bytes[start:start + part.length].to_owned()
     }
     let block = raw.decode_block(part.index, input) catch {
-      e => return -failure(Show::to_string(e))
+      e => return -write_json(@inspect.diagnostic(e))
     }
     if keep {
       raw.put_block(part.index, block) catch {
-        e => return -failure(Show::to_string(e))
+        e => return -write_json(@inspect.diagnostic(e))
       }
       if raw.data.length() > 0 {
         state.incoming = []
@@ -119,7 +119,7 @@ pub fn decode_block(
       continue
     }
     let n = write_samples(block.data, 0, block.data.length(), at + 8)
-    guard n > 0 else { return 0 }
+    guard n > 0 else { return n }
     store_word(at, n)
     store_word(at + 4, block.sof3_overrange)
     at += 8 + n
@@ -164,7 +164,7 @@ pub fn put_block(index : Int32, size : Int32) -> Int32 {
       F32(_) => F32(FixedArray::makei(n / 4, i => load_float(at + i * 4)))
     }
     raw.put_block(part.index, { data, sof3_overrange, }) catch {
-      e => return -failure(Show::to_string(e))
+      e => return -write_json(@inspect.diagnostic(e))
     }
     if raw.data.length() > 0 {
       state.incoming = []

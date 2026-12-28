@@ -91,6 +91,46 @@ pub fn get32(data : Bytes, offset : Int32) -> Int32 {
 }
 
 ///|
+/// Keep a machine-readable category beside the original explanation. Only
+/// inspect the prefix of a failed file, never the decoder's wording.
+pub fn diagnostic(
+  error : @dng.DngError,
+  input? : Bytes,
+  white_balance~ : Bool = false,
+) -> Json {
+  let code = match error {
+    Unsupported(_) => "unsupported"
+    InvalidOption(_) => if white_balance { "white-balance" } else { "option" }
+    Invalid(_) =>
+      match input {
+        None => "invalid"
+        Some(data) if data.length() < 8 => "short-header"
+        Some(data) =>
+          match data[:4] {
+            b"II\x2a\x00" | b"MM\x00\x2a" => "invalid"
+            b"II\x2b\x00" | b"MM\x00\x2b" =>
+              if data.length() < 16 {
+                "short-header"
+              } else {
+                "invalid"
+              }
+            _ => "format"
+          }
+      }
+  }
+  { "error": Show::to_string(error), "errorCode": code }
+}
+
+///|
+fn decode_error(
+  error : @dng.DngError,
+  input? : Bytes,
+  white_balance~ : Bool = false,
+) -> Bytes {
+  @utf8.encode(diagnostic(error, input?, white_balance~).stringify())
+}
+
+///|
 fn error_message(reason : String) -> Bytes {
   let error : Json = { "error": reason }
   @utf8.encode(error.stringify())
@@ -127,7 +167,7 @@ pub fn verify() -> Bytes {
     return b"[]"
   }
   let checks = @dng.verify_digests(source.val) catch {
-    e => return error_message(Show::to_string(e))
+    e => return decode_error(e)
   }
   @utf8.encode(ToJson::to_json(checks).stringify())
 }
@@ -161,11 +201,11 @@ pub fn select_layer(index : Int32) -> Bytes {
   let bytes = source.val
   let raw = if index == -1 {
     @dng.decode(bytes) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e, input=bytes)
     }
   } else {
     let decoded = @dng.decode_auxiliary(bytes, index~) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e)
     }
     guard decoded.camera_image is Some(raw) else {
       layer.val = Some(decoded)
@@ -249,7 +289,7 @@ pub fn render(
       best_quality=best_quality != 0,
       lens=lens != 0,
     ) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e)
     }
     let sensor = @dng.Rect::{
       x: 0,
@@ -293,7 +333,7 @@ pub fn render(
     }
     mask.val = None
     let decoded = @dng.decode_auxiliary(source.val, index=mask_index) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e)
     }
     mask.val = Some(decoded)
   }
@@ -301,7 +341,7 @@ pub fn render(
     raw
   } else {
     raw.with_profile(camera_profile) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e)
     }
   }
   let icc : @dng.IccMode = match icc {
@@ -352,11 +392,32 @@ pub fn render(
     mask?=mask.val,
     background~,
   ) catch {
-    e => return error_message(Show::to_string(e))
+    e => {
+      let balance = if e is @dng.DngError::InvalidOption(_) &&
+        (temperature != 0.0 || tint != 0.0) &&
+        icc == Off &&
+        (stage == Balanced || stage == SRGB) {
+        try {
+          ignore(
+            @dng.color_transform(
+              raw.meta.camera,
+              temperature?=kelvin(temperature),
+              tint~,
+              single=single != 0,
+            ),
+          )
+          false
+        } catch {
+          InvalidOption(_) => true
+          _ => false
+        }
+      } else {
+        false
+      }
+      return decode_error(e, white_balance=balance)
+    }
   }
-  let sensor = raw.sensor_bounds(lens~) catch {
-    e => return error_message(Show::to_string(e))
-  }
+  let sensor = raw.sensor_bounds(lens~) catch { e => return decode_error(e) }
   display({
     image,
     sensor,
@@ -420,7 +481,7 @@ pub fn draft(
     saturation~,
     tone=tone_mode(tone),
   ) catch {
-    e => return error_message(Show::to_string(e))
+    e => return decode_error(e)
   }
   let size : Json = { "width": p.width, "height": p.height }
   @utf8.encode(size.stringify())
@@ -553,7 +614,7 @@ pub fn probe(
       return error_message("invalid CFA sample index")
     }
     let pos = raw.mosaic_site(sx, sy, lens=optics) catch {
-      e => return error_message(Show::to_string(e))
+      e => return decode_error(e)
     }
     let channel = match pos {
       Some((mx, my)) => meta.color_at(mx, my).unwrap_or(-1)
@@ -572,7 +633,7 @@ pub fn sample_white(x : Int32, y : Int32, single : Int32) -> Bytes {
     return error_message("render an editable preview first")
   }
   let result = p.sample_white(x, y, single=single != 0) catch {
-    e => return error_message(Show::to_string(e))
+    e => return decode_error(e)
   }
   @utf8.encode(ToJson::to_json(result).stringify())
 }

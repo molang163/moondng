@@ -186,13 +186,21 @@ def studio_files(page, html):
 def merge_pair(page, reference):
     # The native CLI merges the entire raster at once. The darkroom builds
     # a DNG in strips and opens that file as a new photograph.
-    page.locator("#file").set_input_files([SAMPLE, SAMPLE])
-    ready(page)
-    page.locator("#merge-open").tap()
-    for photo in page.locator("#merge-photos .pick").all():
-        if photo.get_attribute("aria-pressed") != "true":
-            photo.tap()
-    page.locator("#merge-start").tap()
+    with tempfile.TemporaryDirectory() as folder:
+        other = Path(folder) / "other-camera.dng"
+        other.write_bytes(fixture(camera=True))
+        page.locator("#file").set_input_files([SAMPLE, SAMPLE, other])
+        ready(page)
+        page.locator("#merge-open").tap()
+        for photo in page.locator("#merge-photos .pick").all():
+            if photo.get_attribute("aria-pressed") != "true":
+                photo.tap()
+        page.locator("#merge-start").tap()
+        expect(page.locator("#merge-status")).to_contain_text("same camera", timeout=30000)
+        # After a failed attempt the picker must stay usable, and a retry
+        # must start with just the two compatible frames.
+        page.locator('#merge-photos .pick[title="other-camera.dng"]').tap()
+        page.locator("#merge-start").tap()
     expect(page.locator("#merge")).to_be_hidden(timeout=30000)
     ready(page)
     expect(page.locator("#name")).to_contain_text("-merged.dng")
@@ -521,6 +529,21 @@ def desktop(page, rgb, raw):
     page.locator("#language").click()
     expect(page.locator("#export")).to_be_disabled()
     expect(page.locator("#base")).to_be_hidden()
+    for name, data, english, chinese in [
+        ("unknown.dng", b"not a raw file", "Unrecognized file format", "无法识别文件格式"),
+        ("big.dng", b"MM\0+\0\x08\0\0", "incomplete", "文件不完整"),
+        ("bad-offset.dng", b"II*\0\xff\xff\xff\x7f", "invalid DNG", "这份 DNG 的数据有误"),
+    ]:
+        with page.expect_file_chooser() as picker:
+            page.locator("#retry").click()
+        picker.value.set_files({"name": name, "mimeType": "image/x-adobe-dng", "buffer": data})
+        expect(problem).to_contain_text(name)
+        expect(problem).to_contain_text(english)
+        page.locator("#language").click()
+        expect(problem).to_contain_text(chinese)
+        page.locator("#language").click()
+        expect(problem).to_contain_text(english)
+        expect(page.locator("#export")).to_be_disabled()
     with page.expect_file_chooser() as picker:
         page.locator("#retry").click()
     picker.value.set_files(SAMPLE)

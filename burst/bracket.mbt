@@ -29,16 +29,9 @@ pub fn bracket(
   guard images.length() >= 2 else {
     raise @dng.InvalidOption("a bracket needs at least two exposures")
   }
-  let aperture = images[0].meta.capture.f_number is Some(_)
-  let levels = images.map(image => {
-    guard exposure(image.meta) is Some(v) &&
-      v.is_finite() &&
-      v > 0.0 &&
-      (image.meta.capture.f_number is Some(_)) == aperture else {
-      raise @dng.InvalidOption("bracket needs consistent exposure metadata")
-    }
-    v
-  })
+  guard @shots.levels(images) is Some(levels) else {
+    raise @dng.InvalidOption("bracket needs consistent exposure metadata")
+  }
   let shortest = levels.fold(init=levels[0], (a, b) => a.min(b))
   let ratios = levels.map(v => v / shortest)
   guard ratios.any(r => r > 1.08) else {

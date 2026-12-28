@@ -31,7 +31,7 @@ priv struct Frame {
   mut kind : String
   mut taken : Double
   mut info : Info?
-  mut error : String
+  mut error : EngineError?
   mut edits : @edit.Edits
   /// An embedded recipe must also be removed on export after a local reset.
   mut has_recipe : Bool
@@ -365,16 +365,19 @@ fn plain_date(date : String) -> String {
 
 ///|
 /// Read the engine's report. A failed file gives the reason instead.
-fn Info::parse(text : String) -> Result[Info, String] {
+fn Info::parse(text : String) -> Result[Info, EngineError] {
   let json = @json.parse(text) catch { _ => Json::null() }
   let error = text_of(json, "error")
   if !error.is_empty() {
-    return Err(error)
+    return Err({ reason: error, code: text_of(json, "errorCode"), })
   }
   if number_of(json, "width") == 0.0 {
-    return Err(
-      say("引擎没有返回照片信息", "The engine returned no picture"),
-    )
+    return Err({
+      reason: say(
+        "引擎没有返回照片信息", "The engine returned no picture",
+      ),
+      code: "",
+    })
   }
   let make = text_of(json, "make")
   let model = text_of(json, "model")

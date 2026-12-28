@@ -197,20 +197,6 @@ fn Frame::estimate(self : Frame) -> Noise {
 }
 
 ///|
-// Compare photons per code including ISO. Missing fields stay unknown.
-fn exposure(m : @dng.Metadata) -> Double? {
-  let c = m.capture
-  guard c.exposure_time is Some(t) &&
-    t > 0.0 &&
-    c.iso is Some(gain) &&
-    gain > 0U else {
-    return None
-  }
-  let f = c.f_number.unwrap_or(1.0).max(0.1)
-  Some(t * gain.to_double() / (f * f))
-}
-
-///|
 fn check_inputs(
   images : Array[@dng.RawImage],
   reference : Int32?,
@@ -223,27 +209,14 @@ fn check_inputs(
     raise @dng.InvalidOption("burst reference index out of range")
   }
   let m = images[0].meta
-  let mut lo = 0.0
-  let mut hi = 0.0
   for image in images {
-    let o = image.meta
-    guard m.width == o.width &&
-      m.height == o.height &&
-      m.active == o.active &&
-      m.orientation == o.orientation &&
-      m.bayer == o.bayer &&
-      m.make == o.make &&
-      m.model == o.model else {
+    guard @shots.matching(m, image.meta) else {
       raise @dng.InvalidOption(
         "burst requires matching camera, orientation and Bayer geometry",
       )
     }
-    if !bracket && exposure(o) is Some(ev) {
-      lo = if lo == 0.0 { ev } else { lo.min(ev) }
-      hi = hi.max(ev)
-      if hi > lo * 1.08 {
-        raise @dng.InvalidOption("burst requires equal exposures")
-      }
-    }
+  }
+  if !bracket && @shots.varied(images) {
+    raise @dng.InvalidOption("burst requires equal exposures")
   }
 }
