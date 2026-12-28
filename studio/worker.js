@@ -4,7 +4,7 @@ let api;
 
 function put(bytes) {
   if (!api.reserve(bytes.byteLength)) throw new Error("out of memory");
-  new Uint8Array(api.memory.buffer).set(bytes);
+  new Uint8Array(api.memory.buffer, api.address() >>> 0, bytes.byteLength).set(bytes);
   return bytes.byteLength;
 }
 // A file range or a transferred tile belongs to this worker. Once copied,
@@ -15,8 +15,11 @@ function putBuffer(buffer) {
   return length;
 }
 const putText = text => put(new TextEncoder().encode(text));
-const take = (length, offset = 0) => api.memory.buffer.slice(offset, offset + length);
-const takeText = length => new TextDecoder().decode(new Uint8Array(api.memory.buffer, 0, length));
+function take(length, offset = 0) {
+  const start = (api.address() >>> 0) + offset;
+  return api.memory.buffer.slice(start, start + length);
+}
+const takeText = length => new TextDecoder().decode(new Uint8Array(api.memory.buffer, api.address() >>> 0, length));
 const need = value => { if (!value) throw new Error("the engine gave no result"); return value };
 const checked = value => {
   if (value < 0) throw new Error(JSON.parse(takeText(-value)).error);
@@ -36,10 +39,19 @@ function read(file, start, end) {
 async function load(file) {
   if (file.size > 0x7fffffff) throw new Error("DNG exceeds the 2 GiB input limit");
   const part = 1 << 22;
-  api.file(file.size);
+  // file() may grow memory. Only the linear engine can hand out a direct
+  // view of the file. Wasm GC arrays are filled through the staging area.
+  const address = api.file(file.size) >>> 0;
+  const target = address ? new Uint8Array(api.memory.buffer, address, file.size) : null;
   try {
     for (let at = 0; at < file.size; at += part) {
-      api.file_part(at, putBuffer(await read(file, at, at + part)));
+      const bytes = await read(file, at, at + part);
+      if (target) {
+        target.set(new Uint8Array(bytes), at);
+        bytes.transfer?.(0);
+      } else {
+        api.file_part(at, putBuffer(bytes));
+      }
     }
   } catch (error) {
     api.file(0);

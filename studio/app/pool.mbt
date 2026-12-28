@@ -106,7 +106,7 @@ fn Pool::start(self : Pool) -> Unit {
     self.hands = []
     launch(self.engine)
   } else {
-    load_engine(launch, fail)
+    load_engine(touch_screen(), launch, fail)
   }
 }
 

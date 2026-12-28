@@ -4,7 +4,7 @@
 
 ## 从文件到首图
 
-[页面](../studio/app/)由 MoonBit 编译成 JavaScript。[显影引擎](../studio/engine/)编译成 Wasm-GC，在浏览器的 Worker 中运行。[桥接脚本](../studio/worker.js)读本机文件、交接缓冲区。单文件版把脚本、样式、引擎和可选样片放在同一个 HTML 里，打开时无需联网。
+[页面](../studio/app/)由 MoonBit 编译成 JavaScript。[显影引擎](../studio/engine/)在浏览器的 Worker 中运行。触屏设备用普通 Wasm 控制内存，桌面用 Wasm-GC。网站只下载和缓存当前设备需要的引擎。[桥接脚本](../studio/worker.js)读本机文件、交接缓冲区。单文件版把脚本、样式、两种引擎和可选样片放在同一个 HTML 里，打开时无需联网。
 
 1. 如果 DNG 里有能直接显示的内嵌 JPEG，暗房先用它占位。读到 RAW 并生成预览后才能开始调整。
 2. 解码器用完整文件校验目录、块位置和压缩头。对于有多个图块或条带的主图，Worker 按原偏移读取各自的文件切片。[块调度](../studio/engine/blocks.mbt)把相邻的小条带合并到一次读取，保留各自的索引、样本类型和 SOF3 超范围计数。按索引拼好所有块后才发布主图。
@@ -32,7 +32,7 @@
 
 ## From file to preview
 
-MoonBit builds the interface as JavaScript and the rendering engine as Wasm-GC. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
+MoonBit builds the interface as JavaScript. Touch devices run the rendering engine as Wasm to limit memory use. Desktops use Wasm-GC. The website downloads and caches only the selected engine. The offline HTML includes both. The page can show an embedded JPEG while workers validate the complete file and decode the RAW image. Adjacent short strips share a read. Each block retains its own index, sample type and SOF3 overrange count. The source publishes a complete raster only after the last block arrives.
 
 A reduced Bayer preview combines neighboring sensor samples. Actual-pixel views request the visible region at full resolution. Bayer previews at 1:1 and exports above half size use AHD. The CLI and studio share camera color transforms. During a touch drag the studio can reduce both dimensions to one half or one third. It restores the requested resolution on release. Export renders fresh pixels from the source.
 

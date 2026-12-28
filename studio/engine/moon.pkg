@@ -7,12 +7,14 @@ import {
   "moonbitlang/core/json",
 }
 
-supported_targets = "wasm-gc"
+supported_targets = "wasm-gc+wasm"
 
 pkgtype(kind: "foreign_library")
 
 options(
+  targets: { "memory_gc.mbt": [ "wasm-gc" ], "memory_wasm.mbt": [ "wasm" ] },
   link: {
+    "wasm": { "export-memory-name": "memory" },
     "wasm-gc": {
       "export-memory-name": "memory",
       "memory-limits": { "min": 1, "max": 65536 },

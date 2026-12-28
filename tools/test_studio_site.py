@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 from test_studio import SAMPLE, ready
 
 
-def check(browser, site, shots):
+def check(browser, site, shots, *, mobile):
     requests = []
     started, resume, disconnected = Event(), Event(), Event()
 
@@ -44,8 +44,9 @@ def check(browser, site, shots):
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            ctx = browser.new_context(viewport={"width": 363, "height": 690},
-                                      locale="zh-CN", has_touch=True, is_mobile=True, device_scale_factor=3.5)
+            viewport = {"width": 363, "height": 690} if mobile else {"width": 1366, "height": 836}
+            ctx = browser.new_context(viewport=viewport, locale="zh-CN", has_touch=mobile,
+                                      is_mobile=mobile, device_scale_factor=3.5 if mobile else 1)
             page = ctx.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -67,13 +68,17 @@ def check(browser, site, shots):
                 page.evaluate("Promise.all([...document.querySelectorAll('.sample img')].map(img => img.decode()))")
                 if any(path.endswith(".dng") for path in requests):
                     raise ValueError("install fetched a full-size DNG")
+                expected = "mobile.wasm" if mobile else "engine.wasm"
+                fetched = {path for path in requests if path.endswith(".wasm")}
+                if fetched != {"/moondng/" + expected}:
+                    raise ValueError(f"expected only {expected}, got {fetched}")
                 if shots:
                     shots.mkdir(parents=True, exist_ok=True)
                     for width, height in [(320, 568), (363, 690), (1366, 836)]:
                         page.set_viewport_size(dict(width=width, height=height))
                         page.screenshot(path=shots / f"home-{width}.png", scale="css")
                     page.set_viewport_size(dict(width=363, height=690))
-                if names:
+                if names and mobile:
                     sample = cards.first.get_attribute("data-sample") + ".dng"
                     # Small examples may fit in the socket buffer even if
                     # the client is gone. Exercise cancellation on the gallery.
@@ -105,7 +110,7 @@ def check(browser, site, shots):
         ctx.set_offline(True)
         page.reload()
         page.locator("html.started").wait_for()
-        if names:
+        if names and mobile:
             cards.first.tap()
             ready(page)
             expect(page.locator("#name")).to_have_text(sample)
@@ -116,7 +121,7 @@ def check(browser, site, shots):
         ctx.close()
         if errors:
             raise ValueError(errors)
-        print(f"Installed with {len(names)} sample cards. Reload and local DNG passed offline.")
+        print(f"{expected} installed with {len(names)} sample cards. Reload and local DNG passed offline.")
 
 
 def main():
@@ -129,7 +134,8 @@ def main():
         browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
                                      args=["--disable-gpu", "--disable-background-networking"])
         try:
-            check(browser, args.site, args.shots)
+            check(browser, args.site, args.shots, mobile=True)
+            check(browser, args.site, None, mobile=False)
         finally:
             browser.close()
 
