@@ -203,6 +203,7 @@ fn Ifd::masked_areas(
 fn Ifd::user_crop(
   self : Ifd,
   parent : Metadata?,
+  issues : Array[CompatibilityIssue],
 ) -> Array[Double] raise DngError {
   guard self.entries.contains(51125) else {
     return match parent {
@@ -210,7 +211,7 @@ fn Ifd::user_crop(
       None => [0.0, 0.0, 1.0, 1.0]
     }
   }
-  let v = self.numbers(51125, 4, [5])
+  let v = self.numbers(51125, 4, [5], recover=("DefaultUserCrop", issues))
   guard v[0] < v[2] && v[1] < v[3] && v[2] <= 1.0 && v[3] <= 1.0 else {
     raise Invalid("invalid DefaultUserCrop")
   }

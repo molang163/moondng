@@ -369,6 +369,18 @@ fn Camera::transform(
   // through XYZ (DNG pp. 101–102) so even a separate ReductionMatrix
   // maps the saturation point back to this white. Keep the measured
   // gains for linear output and for a ForwardMatrix's own adaptation.
+  let partial = white is None && camera.neutral.contains(0.0)
+  let (neutral, white) = if partial {
+    let m = multiply(calibration, color, n)
+    let xyz = camera.neutral_xyz(m)
+    let response = mul3(m, xyz)
+    // Limit the gain only after projecting back to the camera. The
+    // unclipped white still controls Bradford adaptation.
+    let peak = response.fold(init=0.0, (a, b) => a.max(b))
+    (response.map(x => x.max(0.001 * peak)), Some(xyz))
+  } else {
+    (neutral, white)
+  }
   let neutral = if display && n > 3 && forward.is_empty() && white is None {
     let m = multiply(calibration, color, n)
     let xyz = multiply(camera_inverse(m, "XYZ to camera"), neutral, n)
@@ -391,11 +403,12 @@ fn Camera::transform(
   check_channels(gains, n, "white balance gains")
   // DNG 1.7.1 pp. 102-103. Remove per-site white balance from the
   // matrix columns to avoid applying gains a second time.
-  let mut source_white : Array[Double]? = None
+  let mut source_white = if n == 2 || partial {
+    white.map(xyz => xyz.map(x => x / scale))
+  } else {
+    None
+  }
   let xyz = if forward.is_empty() && n != 3 {
-    if n == 2 {
-      source_white = white.map(xyz => xyz.map(x => x / scale))
-    }
     let m = multiply(calibration, color, n)
     let reduction = optional_matrix(a.reduction, b.reduction, c.reduction)
     let to_xyz = if reduction.is_empty() {
@@ -403,13 +416,15 @@ fn Camera::transform(
     } else {
       // DNG p. 102 uses the least-squares inverse to find white xy.
       // RM changes the projection of colors, never that illuminant.
-      source_white = Some(
-        multiply(
-          camera_inverse(m, "XYZ to camera"),
-          neutral.map(v => v / scale),
-          n,
-        ),
-      )
+      if !partial {
+        source_white = Some(
+          multiply(
+            camera_inverse(m, "XYZ to camera"),
+            neutral.map(v => v / scale),
+            n,
+          ),
+        )
+      }
       mul3(
         inverse3(multiply(reduction, m, n), "ReductionMatrix * XYZ to camera"),
         reduction,

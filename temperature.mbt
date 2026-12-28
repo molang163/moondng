@@ -89,6 +89,42 @@ fn Camera::shot_xy(self : Camera) -> (Double, Double) raise DngError {
 }
 
 ///|
+fn Camera::check_neutral(self : Camera) -> Unit raise DngError {
+  guard self.neutral.length() == self.analog.length() &&
+    self.neutral.all(x => x.is_finite() && x >= 0.0) &&
+    self.neutral.any(x => x > 0.0) else {
+    raise Invalid("invalid AsShotNeutral")
+  }
+}
+
+///|
+// A partial neutral may project outside the physical xy triangle. Match
+// the SDK's XYZ to xy round trip before deriving camera gains. Preserve
+// the exact response of a fully measured neutral.
+fn Camera::neutral_xyz(
+  self : Camera,
+  matrix : Array[Double],
+) -> Array[Double] raise DngError {
+  let xyz = multiply(
+    camera_inverse(matrix, "XYZ to camera"),
+    self.neutral,
+    self.analog.length(),
+  )
+  guard self.neutral.contains(0.0) else { return xyz }
+  let sum = xyz[0] + xyz[1] + xyz[2]
+  let (x, y) = if sum > 0.0 {
+    (
+      (xyz[0] / sum).clamp(min=0.000001, max=0.999999),
+      (xyz[1] / sum).clamp(min=0.000001, max=0.999999),
+    )
+  } else {
+    (0.34567, 0.35850)
+  }
+  let scale = (0.999999 / (x + y)).min(1.0)
+  [x / y, 1.0, (1.0 - scale * (x + y)) / (scale * y)]
+}
+
+///|
 /// DNG 1.7.1 pp. 101–102. At each candidate temperature, invert the
 /// interpolated XYZ-to-camera matrix on the measured neutral. Bisect until
 /// the resulting chromaticity lies on that temperature's normal to the
@@ -129,7 +165,7 @@ fn white_balance(
     guard camera.white_xy.is_empty() else {
       raise Invalid("AsShotNeutral and AsShotWhiteXY are mutually exclusive")
     }
-    check_channels(camera.neutral, camera.analog.length(), "AsShotNeutral")
+    camera.check_neutral()
     None
   } else {
     let (x, y) = camera.shot_xy()
@@ -138,12 +174,7 @@ fn white_balance(
   fn xyz_at(k : Double) -> Array[Double] raise DngError {
     match white {
       Some(xyz) => xyz
-      None =>
-        multiply(
-          camera_inverse(xyz_to_camera(k), "XYZ to camera"),
-          camera.neutral,
-          camera.analog.length(),
-        )
+      None => camera.neutral_xyz(xyz_to_camera(k))
     }
   }
 

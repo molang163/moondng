@@ -106,7 +106,7 @@ test "singleton BlackLevelRepeatDim requires a single explicit level" {
       { 50713: (3, [2]), 50714: (4, [64]) },
       { 50713: (3, [0, 1]) },
       { 50715: (10, [1, 1]) },
-      { 50716: (10, [1, 1, 1, 1, 1, 0, 1, 1]) },
+      { 50716: (10, [1, 1, 1, 1, 1, 1]) },
       { 50715: (10, [0, 1, 0, 1, 0, 1, 1, 1, 0, 1]), 50717: (3, [33]) },
     ] {
     assert_true(container_error(container_fixture(extra~)) is Invalid(_))
