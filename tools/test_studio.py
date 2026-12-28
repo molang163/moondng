@@ -127,6 +127,36 @@ def jpeg(page, format_name=None):
         return np.array(image.convert("RGB"), dtype=np.int16)
 
 
+def open_with_preview(page, photo):
+    """Keep the real preview on screen for at least one animation frame."""
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage, pending = [];
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind === "open") pending.push(() => post.apply(this, args));
+            else post.apply(this, args);
+        };
+        window.resumeOpen = () => {
+            Worker.prototype.postMessage = post;
+            pending.forEach(send => send());
+        };
+    }""")
+    page.locator("#file").set_input_files(photo)
+    page.locator("html.waiting #base:visible").evaluate("""canvas => {
+        const frames = window.previewFrames = [];
+        function measure() {
+            const {x, y, width, height} = canvas.getBoundingClientRect();
+            frames.push([x, y, width, height]);
+            if (document.documentElement.classList.contains("waiting")) requestAnimationFrame(measure);
+        }
+        measure();
+        requestAnimationFrame(resumeOpen);
+    }""", timeout=5000)
+    ready(page)
+    frames = page.evaluate("() => new Promise(done => requestAnimationFrame(() => done(previewFrames)))")
+    if len(frames) < 2 or any(box != frames[0] for box in frames):
+        raise ValueError(f"photo moved between preview and render: {set(map(tuple, frames))}")
+
+
 def studio_files(page, html):
     """Exercise the full HDR and editable DNG downloads through the export dialog."""
     picker = page.locator("#file")
@@ -153,8 +183,7 @@ def studio_files(page, html):
     with tempfile.TemporaryDirectory() as folder:
         photo = Path(folder) / "copy.dng"
         shutil.copyfile(download(page, "DNG", option="Include"), photo)
-        picker.set_input_files(photo)
-        ready(page)
+        open_with_preview(page, photo)
         if download(page, "JPEG", option="Standard").read_bytes() != edited:
             raise ValueError("opening the saved DNG changed its edited JPEG")
         clean = Path(folder) / "clean.dng"
@@ -164,10 +193,21 @@ def studio_files(page, html):
         errors = []
         desktop = open_page(page.context.browser, html, errors)
         try:
-            desktop.locator("#file").set_input_files(photo)
-            ready(desktop)
+            # Fit a 16:9 picture to a non-integral height, below the
+            # resolution of the phone's saved overview.
+            desktop.set_viewport_size({"width": 1137, "height": 735})
+            open_with_preview(desktop, photo)
             if download(desktop, "JPEG").read_bytes() != edited or errors:
                 raise ValueError(f"mobile DNG did not reproduce the JPEG on desktop: {errors}")
+            desktop.get_by_role("button", name="Crop", exact=True).click()
+            crop = desktop.locator("#crop")
+            crop.get_by_role("button", name="1:1", exact=True).click()
+            crop.get_by_role("button", name="Done", exact=True).click()
+            desktop.locator("#home").click()
+            open_with_preview(desktop, photo)
+            box = desktop.locator("#base").bounding_box()
+            if box["width"] != box["height"] or errors:
+                raise ValueError(f"reopened preview lost its square crop: {box}, {errors}")
         finally:
             desktop.context.close()
         page.locator("#reset").click()
@@ -186,13 +226,21 @@ def studio_files(page, html):
 def merge_pair(page, reference):
     # The native CLI merges the entire raster at once. The darkroom builds
     # a DNG in strips and opens that file as a new photograph.
-    page.locator("#file").set_input_files([SAMPLE, SAMPLE])
-    ready(page)
-    page.locator("#merge-open").tap()
-    for photo in page.locator("#merge-photos .pick").all():
-        if photo.get_attribute("aria-pressed") != "true":
-            photo.tap()
-    page.locator("#merge-start").tap()
+    with tempfile.TemporaryDirectory() as folder:
+        other = Path(folder) / "other-camera.dng"
+        other.write_bytes(fixture(camera=True))
+        page.locator("#file").set_input_files([SAMPLE, SAMPLE, other])
+        ready(page)
+        page.locator("#merge-open").tap()
+        for photo in page.locator("#merge-photos .pick").all():
+            if photo.get_attribute("aria-pressed") != "true":
+                photo.tap()
+        page.locator("#merge-start").tap()
+        expect(page.locator("#merge-status")).to_contain_text("same camera", timeout=30000)
+        # After a failed attempt the picker must stay usable, and a retry
+        # must start with just the two compatible frames.
+        page.locator('#merge-photos .pick[title="other-camera.dng"]').tap()
+        page.locator("#merge-start").tap()
     expect(page.locator("#merge")).to_be_hidden(timeout=30000)
     ready(page)
     expect(page.locator("#name")).to_contain_text("-merged.dng")
@@ -521,6 +569,21 @@ def desktop(page, rgb, raw):
     page.locator("#language").click()
     expect(page.locator("#export")).to_be_disabled()
     expect(page.locator("#base")).to_be_hidden()
+    for name, data, english, chinese in [
+        ("unknown.dng", b"not a raw file", "Unrecognized file format", "无法识别文件格式"),
+        ("big.dng", b"MM\0+\0\x08\0\0", "incomplete", "文件不完整"),
+        ("bad-offset.dng", b"II*\0\xff\xff\xff\x7f", "invalid DNG", "这份 DNG 的数据有误"),
+    ]:
+        with page.expect_file_chooser() as picker:
+            page.locator("#retry").click()
+        picker.value.set_files({"name": name, "mimeType": "image/x-adobe-dng", "buffer": data})
+        expect(problem).to_contain_text(name)
+        expect(problem).to_contain_text(english)
+        page.locator("#language").click()
+        expect(problem).to_contain_text(chinese)
+        page.locator("#language").click()
+        expect(problem).to_contain_text(english)
+        expect(page.locator("#export")).to_be_disabled()
     with page.expect_file_chooser() as picker:
         page.locator("#retry").click()
     picker.value.set_files(SAMPLE)

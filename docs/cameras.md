@@ -102,17 +102,275 @@ PY
 
 </details>
 
+<a id="phones-tested-with-051"></a>
+
+## 0.5.1 实测过的手机
+
+0.5.1 候选版原生 CLI（[0acecff](https://github.com/molang163/moondng/commit/0acecfff18bf20c41ce639689700c9bdd20624c7)）能读取并按默认设置显影下列 106 款手机的 158 份 DNG，只计相机或拍照应用在拍摄时直接写出的文件。表中分数按文件计，尺寸为主图存储宽高，LJPEG 指无损 JPEG。将 `raw` 与 Adobe DNG SDK 1.7.1 的 `-1` 输出逐值比较，158 份中有 156 份全幅原值完全相同。
+
+With default settings, the native 0.5.1 candidate ([0acecff](https://github.com/molang163/moondng/commit/0acecfff18bf20c41ce639689700c9bdd20624c7)) read and developed all 158 DNGs written at capture time by 106 phones, including files from camera apps. Fractions count files per model, dimensions give the stored width and height, and LJPEG means lossless JPEG. In 156 of 158 files, moondng matched Adobe DNG SDK 1.7.1 (`-1`) at every raw sample.
+
+<details>
+<summary>Apple · 16 款 / 16 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Apple iPhone 6s Plus | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #915](https://raw.pixls.us/) |
+| Apple iPhone 7 Plus | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #939](https://raw.pixls.us/) |
+| Apple iPhone 8 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2835](https://raw.pixls.us/) |
+| Apple iPhone 11 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [LibRaw](https://www.libraw.org/node/2679) |
+| Apple iPhone 12 mini | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [Adobe #908031](https://community.adobe.com/questions-680/adaptative-color-profile-not-working-908031) |
+| Apple iPhone 12 Pro | Bayer · 16-bit · LJPEG · 4032×3024<br>LinearRaw · 12-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #4264](https://raw.pixls.us/)<br>[PIXLS #45186/1](https://discuss.pixls.us/t/45186/1) |
+| Apple iPhone 12 Pro Max | LinearRaw · 12-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [darktable #9725](https://github.com/darktable-org/darktable/issues/9725)<br>[ImageMagick #5326](https://github.com/ImageMagick/ImageMagick/issues/5326) |
+| Apple iPhone 13 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [darktable #19464](https://github.com/darktable-org/darktable/issues/19464) |
+| Apple iPhone 13 Pro Max | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [PIXLS #50470/6](https://discuss.pixls.us/t/50470/6) |
+| Apple iPhone 15 Pro | LinearRaw · 10-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [ImageMagick #5183](https://github.com/ImageMagick/ImageMagick/issues/5183#issuecomment-1895959739)<br>[immich #12600](https://github.com/immich-app/immich/issues/12600) |
+| Apple iPhone 15 Pro Max | LinearRaw · 10-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [JuzaPhoto](https://www.juzaphoto.com/topic2.php?l=en&show=10&t=5104019) |
+| Apple iPhone 16 Pro | LinearRaw · 10-bit · LJPEG · 8064×6048 | 1/1 | 1/1 | [Adobe #931669](https://community.adobe.com/questions-680/color-temp-adjustments-broken-on-proraw-files-931669) |
+| Apple iPhone 16 Pro Max | LinearRaw · 10-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [darktable #18791](https://github.com/darktable-org/darktable/issues/18791)<br>[chromaforge #1391](https://github.com/emmertex/chromaforge/issues/1391) |
+| Apple iPhone 17 Pro Max | Bayer · 16-bit · LJPEG · 4224×3024<br>LinearRaw · 10-bit · LJPEG · 4032×3024<br>LinearRaw · 10-bit · JPEG XL · 4032×3024 | 4/4 | 4/4 | [LibRaw #723](https://github.com/LibRaw/LibRaw/issues/723)<br>[Adobe #907947](https://community.adobe.com/announcements-678/p-introducing-the-project-indigo-camera-app-907947/index7.html)<br>[PIXLS #57830/1](https://discuss.pixls.us/t/57830/1) |
+| Apple iPhone SE | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #1207](https://raw.pixls.us/) |
+| Apple iPhone XS | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3372](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>ASUS · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| ASUS ZenFone 4 | Bayer · 16-bit · Uncompressed · 3916×2936 | 1/1 | 1/1 | [raw.pixls.us #2915](https://raw.pixls.us/) |
+| ASUS ZenFone 6 | Bayer · 16-bit · Uncompressed · 4224×3136 | 1/1 | 1/1 | [raw.pixls.us #3418](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>bq · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| bq Aquaris U Plus | Bayer · 16-bit · Uncompressed · 4640×3480 | 1/1 | 1/1 | [raw.pixls.us #3489](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Fairphone · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Fairphone 3 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [PIXLS #32178/19](https://discuss.pixls.us/t/32178/19) |
+
+</details>
+
+<details>
+<summary>Google · 13 款 / 13 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Google Nexus 5X | Bayer · 16-bit · Uncompressed · 4080×3028 | 1/1 | 1/1 | [raw.pixls.us #1110](https://raw.pixls.us/) |
+| Google Nexus 6 | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #1103](https://raw.pixls.us/) |
+| Google Pixel 2 XL | Bayer · 16-bit · Uncompressed · 4032×3032 | 1/1 | 1/1 | [raw.pixls.us #2206](https://raw.pixls.us/) |
+| Google Pixel 3a | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3496](https://raw.pixls.us/) |
+| Google Pixel 4 XL | Bayer · 16-bit · LJPEG · 3700×2774, 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #3502](https://raw.pixls.us/)<br>[PIXLS #33942/26](https://discuss.pixls.us/t/33942/26) |
+| Google Pixel 4a | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #4176](https://raw.pixls.us/) |
+| Google Pixel 6 | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [PIXLS #43292/1](https://discuss.pixls.us/t/43292/1) |
+| Google Pixel 6 Pro | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [raw.pixls.us #5961](https://raw.pixls.us/) |
+| Google Pixel 7 | Bayer · 16-bit · LJPEG · 2606×1954 | 1/1 | 1/1 | [PIXLS #38455/1](https://discuss.pixls.us/t/38455/1) |
+| Google Pixel 7 Pro | Bayer · 16-bit · LJPEG · 3882×2924 | 1/1 | 1/1 | [raw.pixls.us #6168](https://raw.pixls.us/) |
+| Google Pixel 8 Pro | Bayer · 16-bit · LJPEG · 8160×6144 | 1/1 | 1/1 | [raw.pixls.us #7751](https://raw.pixls.us/) |
+| Google Pixel 9 Pro XL | Bayer · 16-bit · LJPEG · 4080×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| Google Pixel 10 Pro | Bayer · 16-bit · LJPEG · 4080×3072 | 4/4 | 4/4 | [Reddit 1n3u9y4](https://www.reddit.com/r/Android/comments/1n3u9y4/) |
+
+</details>
+
+<details>
+<summary>HONOR · 5 款 / 5 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| HONOR 6A | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #1877](https://raw.pixls.us/) |
+| HONOR 7A | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #2919](https://raw.pixls.us/) |
+| HONOR 8 | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2597](https://raw.pixls.us/) |
+| HONOR 10 Lite | Bayer · 16-bit · Uncompressed · 4160×3120 | 1/1 | 1/1 | [raw.pixls.us #3108](https://raw.pixls.us/) |
+| HONOR Magic7 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+
+</details>
+
+<details>
+<summary>HTC · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| HTC 10 | Bayer · 16-bit · Uncompressed · 4104×3046 | 1/1 | 1/1 | [raw.pixls.us #1265](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Huawei · 13 款 / 13 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Huawei Mate 8 | Bayer · 16-bit · Uncompressed · 4608×3456 | 1/1 | 1/1 | [raw.pixls.us #3128](https://raw.pixls.us/) |
+| Huawei Mate 10 Pro | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2293](https://raw.pixls.us/) |
+| Huawei Mate 20 lite | Bayer · 16-bit · Uncompressed · 5120×3840 | 1/1 | 1/1 | [raw.pixls.us #3616](https://raw.pixls.us/) |
+| Huawei P8 lite (2017) | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2457](https://raw.pixls.us/) |
+| Huawei P9 | Bayer · 16-bit · Uncompressed · 3968×2976 | 2/2 | 2/2 | [raw.pixls.us #1093, #1822](https://raw.pixls.us/) |
+| Huawei P10 | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2408](https://raw.pixls.us/) |
+| Huawei P10 lite | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2525](https://raw.pixls.us/) |
+| Huawei P10 Plus | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2601](https://raw.pixls.us/) |
+| Huawei P20 | Bayer · 16-bit · Uncompressed · 3968×2976 | 2/2 | 2/2 | [raw.pixls.us #3084, #3127](https://raw.pixls.us/) |
+| Huawei P20 lite | Bayer · 16-bit · Uncompressed · 4608×3456 | 1/1 | 1/1 | [raw.pixls.us #4099](https://raw.pixls.us/) |
+| Huawei P20 Pro | Bayer · 16-bit · Uncompressed · 7296×5472 | 1/1 | 1/1 | [raw.pixls.us #3472](https://raw.pixls.us/) |
+| Huawei P30 Pro | Bayer · 16-bit · Uncompressed · 3264×2448, 5120×3840, 7296×5472 | 5/5 | 5/5 | [raw.pixls.us #3060](https://raw.pixls.us/)<br>[PIXLS #33151/1](https://discuss.pixls.us/t/33151/1)<br>[exiv2 #1054](https://github.com/Exiv2/exiv2/issues/1054) |
+| Huawei Pura 70 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 1/1 | 1/1 | [4PDA](https://4pda.to/forum/index.php?showtopic=1088659&st=4080) |
+
+</details>
+
+<details>
+<summary>LG · 5 款 / 5 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| LG G3 | Bayer · 16-bit · Uncompressed · 4164×3120 | 1/1 | 1/1 | [raw.pixls.us #1607](https://raw.pixls.us/) |
+| LG G4 | Bayer · 10-bit · Uncompressed · 5312×2988 | 1/1 | 1/1 | [raw.pixls.us #1043](https://raw.pixls.us/) |
+| LG G5 | Bayer · 16-bit · Uncompressed · 3264×2448 | 1/1 | 1/1 | [raw.pixls.us #3864](https://raw.pixls.us/) |
+| LG G6 | Bayer · 10-bit · Uncompressed · 4160×3120 | 1/1 | 1/1 | [raw.pixls.us #2685](https://raw.pixls.us/) |
+| LG V20 | Bayer · 10-bit · Uncompressed · 4656×3492<br>Bayer · 16-bit · Uncompressed · 4656×3492 | 4/4 | 4/4 | [raw.pixls.us #1193, #1677, #1950, #3600](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Motorola · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Motorola Moto G (5S) Plus | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #2456](https://raw.pixls.us/) |
+| Motorola moto g(7) play | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #3554](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Nokia · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Nokia 7 plus | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3232](https://raw.pixls.us/) |
+| Nokia Lumia 930 | Bayer · 10-bit · Uncompressed · 5376×3024 | 1/1 | 1/1 | [raw.pixls.us #2916](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>OnePlus · 6 款 / 6 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| OnePlus 5 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #2130](https://raw.pixls.us/) |
+| OnePlus 6 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #4128](https://raw.pixls.us/) |
+| OnePlus 13 | Bayer · 16-bit · Uncompressed · 4096×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| OnePlus A3003 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #1328](https://raw.pixls.us/) |
+| OnePlus Nord | Bayer · 16-bit · LJPEG · 4000×3000 | 1/1 | 1/1 | [PIXLS #27296/21](https://discuss.pixls.us/t/27296/21) |
+| OnePlus One | Bayer · 10-bit · Uncompressed · 4212×3120 | 1/1 | 1/1 | [raw.pixls.us #1372](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>OPPO · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| OPPO Find X8 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| OPPO Find X9 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+
+</details>
+
+<details>
+<summary>POCO · 3 款 / 3 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| POCO M3 | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #4233](https://raw.pixls.us/) |
+| POCO X2 | Bayer · 16-bit · Uncompressed · 4624×3472 | 1/1 | 1/1 | [PIXLS #24854/6](https://discuss.pixls.us/t/24854/6) |
+| POCO X4 Pro 5G | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [PIXLS #54735/1](https://discuss.pixls.us/t/54735/1) |
+
+</details>
+
+<details>
+<summary>realme · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| realme 3 Pro | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #3466](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Samsung · 21 款 / 21 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Samsung Galaxy S7 | Bayer · 16-bit · Uncompressed · 4032×2268, 4032×3024 | 3/3 | 3/3 | [raw.pixls.us #2190, #2619, #3818](https://raw.pixls.us/) |
+| Samsung Galaxy S7 edge | Bayer · 16-bit · Uncompressed · 4032×2268 | 1/1 | 1/1 | [raw.pixls.us #1297](https://raw.pixls.us/) |
+| Samsung Galaxy S8 | Bayer · 16-bit · Uncompressed · 4032×2268, 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #1815, #2645](https://raw.pixls.us/) |
+| Samsung Galaxy S8+ | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2310](https://raw.pixls.us/) |
+| Samsung Galaxy S9 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3563](https://raw.pixls.us/) |
+| Samsung Galaxy S9+ | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2738](https://raw.pixls.us/) |
+| Samsung Galaxy S10 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3552](https://raw.pixls.us/) |
+| Samsung Galaxy S21 | Bayer · 16-bit · Uncompressed · 4032×3024<br>LinearRaw · 16-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [PIXLS #28692/3](https://discuss.pixls.us/t/28692/3)<br>[PIXLS #28692/8](https://discuss.pixls.us/t/28692/8) |
+| Samsung Galaxy S21 Ultra | LinearRaw · 16-bit · LJPEG · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #6728](https://raw.pixls.us/) |
+| Samsung Galaxy S22 | LinearRaw · 12-bit · LJPEG · 3648×2736, 4032×3024<br>LinearRaw · 16-bit · LJPEG · 4000×3000<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 6/6 | 6/6 | [raw.pixls.us #6625, #7783](https://raw.pixls.us/)<br>[PIXLS #42514/1](https://discuss.pixls.us/t/42514/1)<br>[immich #31829](https://github.com/immich-app/immich/issues/31829)<br>[PIXLS #56264/8](https://discuss.pixls.us/t/56264/8) |
+| Samsung Galaxy S22 Ultra | Bayer · 16-bit · Uncompressed · 4000×3000<br>LinearRaw · 12-bit · LJPEG · 4000×2252<br>LinearRaw · 16-bit · LJPEG · 4000×3000 | 7/7 | 7/7 | [raw.pixls.us #6261](https://raw.pixls.us/)<br>[rawspeed #403](https://github.com/darktable-org/rawspeed/issues/403)<br>[PIXLS #36544/6](https://discuss.pixls.us/t/36544/6) |
+| Samsung Galaxy S23 | LinearRaw · 12-bit · LJPEG · 4000×2252<br>LinearRaw · 14-bit · LJPEG · 8160×6120 | 2/2 | 2/2 | [raw.pixls.us #6697, #6734](https://raw.pixls.us/) |
+| Samsung Galaxy S23 Ultra | LinearRaw · 12-bit · LJPEG · 3648×2736<br>LinearRaw · 14-bit · LJPEG · 8160×6120 | 2/2 | 2/2 | [raw.pixls.us #6758, #7104](https://raw.pixls.us/) |
+| Samsung Galaxy S23+ | LinearRaw · 14-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [raw.pixls.us #7150](https://raw.pixls.us/) |
+| Samsung Galaxy S24 | LinearRaw · 14-bit · JPEG XL · 8160×6120<br>LinearRaw · 16-bit · JPEG XL · 4000×3000, 5712×4284 | 7/7 | 7/7 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/S24) |
+| Samsung Galaxy S24 Ultra | LinearRaw · 14-bit · JPEG XL · 8152×6112<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 2/2 | 2/2 | [ImageMagick #8387](https://github.com/ImageMagick/ImageMagick/issues/8387) |
+| Samsung Galaxy S24+ | LinearRaw · 16-bit · JPEG XL · 5712×4284 | 1/1 | 1/1 | [greycard #457](https://github.com/jessolmstead/greycard/issues/457) |
+| Samsung Galaxy S25 | LinearRaw · 12-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/Galaxy%20S25) |
+| Samsung Galaxy S25 Ultra | LinearRaw · 12-bit · LJPEG · 4000×3000<br>LinearRaw · 16-bit · JPEG XL · 5712×4284 | 3/3 | 2/3<br>JPEG XL · 37,657 / 73,410,624 个值相差 1 / samples off by 1 | [Reddit 1wyz33v](https://www.reddit.com/r/snapseed/comments/1wyz33v/)<br>[TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| Samsung Galaxy S26 Ultra | LinearRaw · 16-bit · JPEG XL · 4000×3000 | 1/1 | 1/1 | [Reddit 1xm3v7u](https://www.reddit.com/r/Astro_mobile/comments/1xm3v7u/) |
+| Samsung Galaxy Z Fold4 | LinearRaw · 12-bit · JPEG XL · 4000×3000 | 1/1 | 0/1<br>SDK 输出缩回 12 位后全同 / Exact after rescaling SDK output to 12 bits | [Adobe #930954](https://community.adobe.com/questions-680/p-samsung-expert-raw-dng-output-shows-green-over-exposed-photo-in-lightroom-930954) |
+
+</details>
+
+<details>
+<summary>vivo · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| vivo X200 Pro | Bayer · 16-bit · Uncompressed · 4000×3000, 8000×6000 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| vivo X300 Ultra | Bayer · 16-bit · Uncompressed · 4080×3064 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+
+</details>
+
+<details>
+<summary>Xiaomi · 10 款 / 10 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Xiaomi 14 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 3/3 | 3/3 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/approfondimenti/xiaomi-14-ultra-prova-fotografica-1049370/)<br>[4PDA](https://4pda.to/forum/index.php?showtopic=1082993&st=1380) |
+| Xiaomi 15 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 1/1 | 1/1 | [JuzaPhoto](https://www.juzaphoto.com/topic2.php?l=en&show=2&t=5003331) |
+| Xiaomi 17 Ultra | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+| Xiaomi Mi 8 | Bayer · 16-bit · LJPEG · 4032×2268 | 1/1 | 1/1 | [raw.pixls.us #3662](https://raw.pixls.us/) |
+| Xiaomi Mi 9 Lite | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #3816](https://raw.pixls.us/) |
+| Xiaomi Mi 11 Ultra | Bayer · 16-bit · Uncompressed · 4080×3072 | 1/1 | 1/1 | [Gallery #239](https://github.com/FossifyOrg/Gallery/issues/239) |
+| Xiaomi Mi Max | Bayer · 10-bit · Uncompressed · 4672×3504 | 1/1 | 1/1 | [raw.pixls.us #3973](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 4G | Bayer · 10-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #3974](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 7 | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #3228](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 8T | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #4003](https://raw.pixls.us/) |
+
+</details>
+
 ## Converted DNGs · 经转换器生成的 DNG
 
 This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted by [dnglab 0.9.0](https://github.com/dnglab/dnglab/releases/tag/v0.9.0). The two raw comparisons answer different questions. Does moondng read the **DNG** exactly as LibRaw and Adobe do? How do those values compare with LibRaw unpacking the **original camera file**? Only the first checks moondng’s DNG decoder.
 
 这批由 dnglab 把相机原片转成 DNG，单独计数。同一机型可能也在前面的历史清单里。样片编号指向 [raw.pixls.us 清单](https://raw.pixls.us/json/getrepository.php?set=all)中的原片，逐份校验 SHA-256，转换时关闭嵌入原片。结果只覆盖列出的文件和拍摄模式。
 
-2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 321 份，dnglab 生成 292 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
+2026 年 12 月 27 日的清单中，扩展名不同于 `.dng` 的 CC0 样片来自 29 个品牌（合并大小写差异）。每个品牌至少尝试一份。按默认的滤阵处理方式共试了 341 份，dnglab 生成 312 份，另有 29 份转换失败。生成的文件中有 10 份原本已有 DNGVersion 标签、2 份来自扫描仪，均在主表后单列。
 
-用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、261 款机型、280 份 DNG**。三方读取的 **3,838,813,058 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，187 份逐值相同，80 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
+用 moondng 原生 CLI（`ced405dfb`，moonc 1.0.0-rc3）、LibRaw 0.22.3、Adobe DNG SDK 1.7.1（2835）核对了 **18 个品牌、281 款机型、300 份 DNG**。三方读取的 **4,701,708,002 个采样值全部一致**。另外与 LibRaw 直接解包相机原片对照，202 份逐值相同，85 份有数值差异，11 份尺寸或通道数不同，2 份原片无法用本机 LibRaw 解包。
 
-这批主图包括 RGGB 163 份、BGGR 37 份、GBRG 25 份、GRBG 23 份、RGB 18 份、X-Trans 10 份、CYGM 2 份、Mono 1 份、RGBC 1 份。
+这批主图包括 RGGB 181 份、BGGR 37 份、GBRG 25 份、GRBG 23 份、RGB 19 份、X-Trans 11 份、CYGM 2 份、Mono 1 份、RGBC 1 份。
 
 按转换后 DNG 的品牌和机型计数，同品牌的地区别名及同一标识下的型号按 [LibRaw 机型表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/metadata/normalize_model.cpp)合并。多份样片同列时，编号、排列和各项结果按行对应。
 
@@ -144,6 +402,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Canon | `EOS D30` | #1307 CRW | 1 | RGGB 16b | 0 / 3,238,144 | 相同 | 0.0078 / 0.0241 |
 | Canon | `EOS D60` | #2010 CRW | 1 | RGGB 16b | 0 / 6,518,336 | 相同 | 0.0056 / 0.0122 |
 | Canon | `EOS R` | #4664 CR3 | 1 | RGGB 16b | 0 / 12,403,200 | 相同 | 0.0023 / 0.0061 |
+| Canon | `EOS R10` | #5907 CR3 | 1 | RGGB 16b | 0 / 25,139,520 | 相同 | 0.0044 / 0.0082 |
 | Canon | `EOS R100` | #7897 CR3 | 1 | RGGB 16b | 0 / 25,504,128 | 相同 | 0.0056 / 0.0178 |
 | Canon | `EOS R5` | #4696 CR3 | 1 | RGGB 16b | 0 / 18,420,480 | 相同 | 0.0091 / 0.0349 |
 | Canon | `EOS R5 Mark II` | #7884 CR3 | 1 | RGGB 16b | 0 / 19,213,824 | 相同 | 0.0095 / 0.0208 |
@@ -187,12 +446,16 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Fujifilm | `FinePix S5500` | #1769 RAF | 1 | RGGB 16b | 0 / 4,008,960 | 相同 | 0.0018 / 0.0066 |
 | Fujifilm | `FinePix S6000fd`<br>`FinePix S6500fd` | #5549 RAF<br>#3122 RAF | 2 | RGB 16b<br>RGB 16b | 0 / 37,945,344<br>0 / 37,945,344 | 通道不同<br>通道不同 | 0.0029 / 0.0152<br>0.0024 / 0.0039 |
 | Fujifilm | `FinePix S7000` | #3495 RAF | 1 | RGB 16b | 0 / 37,847,040 | 通道不同 | 0.0038 / 0.0060 |
+| Fujifilm | `GFX 100 II` | #7176 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0033 / 0.0189 |
+| Fujifilm | `GFX 100RF` | #8094 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0038 / 0.0180 |
+| Fujifilm | `GFX 100S II` | #7777 RAF 14b | 1 | RGGB 16b | 0 / 103,367,232 | 相同 | 0.0042 / 0.0291 |
 | Fujifilm | `X-E5` | #8509 RAF 14b | 1 | X-Trans 16b | 0 / 40,902,912 | 相同 | 0.7740 / 1.2040 |
 | Fujifilm | `X-H2` | #6001 RAF 14b | 1 | X-Trans 16b | 0 / 40,902,912 | 相同 | 0.7622 / 1.6593 |
 | Fujifilm | `X-H2S` | #6009 RAF 14b | 1 | X-Trans 16b | 0 / 26,535,168 | 相同 | 0.7854 / 1.3798 |
 | Fujifilm | `X-M5` | #7749 RAF 14b | 1 | X-Trans 16b | 0 / 26,497,152 | 相同 | 1.3045 / 2.4928 |
 | Fujifilm | `X-S10` | #4190 RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.7332 / 1.4063 |
 | Fujifilm | `X-S20` | #6668 RAF 14b | 1 | X-Trans 16b | 0 / 26,497,152 | 相同 | 1.3086 / 4.8534 |
+| Fujifilm | `X-T30 II` | #5064 RAF 14b | 1 | X-Trans 16b | 0 / 26,697,888 | 相同 | 0.6576 / 2.2235 |
 | Fujifilm | `X-T30 III` | #8771 RAF 14b | 1 | X-Trans 16b | 0 / 26,497,152 | 相同 | 0.8512 / 1.3881 |
 | Fujifilm | `X-T5` | #7271 RAF 14b | 1 | X-Trans 16b | 0 / 31,834,368 | 相同 | 0.4257 / 1.8121 |
 | Fujifilm | `X-T50` | #7807 RAF 14b | 1 | X-Trans 16b | 0 / 40,902,912 | 相同 | 1.1629 / 2.7844 |
@@ -200,6 +463,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Hasselblad | `H4D-H3D` | #2851 3FR 16b | 1 | RGGB 16b | 0 / 39,621,472 | 相同 | 0.0024 / 0.0095 |
 | Hasselblad | `H5D-40` | #1640 FFF 16b | 1 | RGGB 16b | 0 / 41,392,260 | 相同 | 0.0030 / 0.0108 |
 | Hasselblad | `Lunar` | #4051 ARW 12b | 1 | RGGB 16b | 0 / 24,337,152 | 17,640,577 / 2 | 0.0091 / 0.0241 |
+| Hasselblad | `X2D 100C` | #6568 FFF 16b | 1 | RGGB 16b | 0 / 105,255,168 | 相同 | 0.0054 / 0.0192 |
 | Kodak | `DC120` | #2338 KDC 8b | 1 | GRBG 16b | 0 / 827,648 | 相同 | 0.0336 / 0.3164 |
 | Kodak | `DCS Pro 14nx` | #2319 DCR 12b | 1 | GRBG 16b | 0 / 13,602,192 | 13,602,192 / 5 | 0.0038 / 0.0066 |
 | Kodak | `DCS Pro SLR/n` | #2635 DCR 12b | 1 | GRBG 16b | 0 / 13,602,192 | 13,601,465 / 1 | 0.0077 / 0.0272 |
@@ -266,6 +530,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Nikon | `Z 6` | #3587 NEF 12b | 1 | RGGB 16b | 0 / 13,780,440 | 10,336,589 / 1 抖动 | 0.0067 / 0.0362 |
 | Nikon | `Z 6 3` | #7818 NEF 14b | 1 | RGGB 16b | 0 / 10,688,000 | 8,010,977 / 1 抖动 | 0.0044 / 0.0101 |
 | Nikon | `Z f` | #6885 NEF 14b | 1 | RGGB 16b | 0 / 24,498,560 | 18,374,730 / 1 抖动 | 0.0037 / 0.0082 |
+| Nikon | `Z fc` | #4813 NEF 12b | 1 | RGGB 16b | 0 / 20,876,800 | 15,658,358 / 1 抖动 | 0.0044 / 0.0214 |
 | Olympus | `C5060WZ` | #1799 ORF 12b | 1 | RGGB 16b | 0 / 5,082,992 | 尺寸不同 | 0.0026 / 0.0069 |
 | Olympus | `C7070WZ` | #780 ORF 12b | 1 | RGGB 16b | 0 / 7,130,192 | 尺寸不同 | 0.0067 / 0.0118 |
 | Olympus | `E-1` | #1800 ORF 16b | 1 | GRBG 16b | 0 / 5,158,784 | 相同 | 0.0038 / 0.0138 |
@@ -304,8 +569,16 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | OM Digital Solutions | `OM-5 Mark II` | #8554 ORI 16b | 1 | RGGB 16b | 0 / 20,498,880 | 相同 | 0.0060 / 0.0244 |
 | OM Digital Solutions | `TG-7` | #6946 ORF 16b | 1 | GRBG 16b | 0 / 12,184,640 | 相同 | 0.0034 / 0.0135 |
 | Panasonic | `DC-G100D` | #7999 RW2 | 1 | BGGR 16b | 0 / 20,550,656 | 相同 | 0.0050 / 0.0122 |
+| Panasonic | `DC-G9 II` | #7003 RW2 | 1 | RGGB 16b | 0 / 25,125,696 | 相同 | 0.0039 / 0.0087 |
 | Panasonic | `DC-G95D` | #6334 RW2 | 1 | BGGR 16b | 0 / 20,550,656 | 相同 | 0.0080 / 0.0136 |
 | Panasonic | `DC-G97` | #7971 RW2 | 1 | BGGR 16b | 0 / 20,550,656 | 相同 | 0.0071 / 0.0173 |
+| Panasonic | `DC-GH6` | #5879 RW2 | 1 | RGGB 16b | 0 / 25,206,784 | 相同 | 0.0042 / 0.0163 |
+| Panasonic | `DC-GH7` | #8064 RW2 | 1 | RGGB 16b | 0 / 25,206,784 | 相同 | 0.0044 / 0.0148 |
+| Panasonic | `DC-S1M2` | #8790 RW2 | 1 | RGGB 16b | 0 / 24,080,064 | 相同 | 0.0058 / 0.0160 |
+| Panasonic | `DC-S1M2ES` | #8630 RW2 | 1 | RGGB 16b | 0 / 24,160,256 | 相同 | 0.0035 / 0.0085 |
+| Panasonic | `DC-S1RM2` | #7723 RW2 | 1 | RGGB 16b | 0 / 44,281,664 | 相同 | 0.0031 / 0.0081 |
+| Panasonic | `DC-S5M2` | #7792 RW2 12b | 1 | RGGB 16b | 0 / 24,080,064 | 相同 | 0.0055 / 0.0164 |
+| Panasonic | `DC-S5M2X` | #6811 RW2 | 1 | RGGB 16b | 0 / 24,080,064 | 相同 | 0.0032 / 0.0066 |
 | Panasonic | `DC-S9` | #7702 RW2 | 1 | RGGB 16b | 0 / 24,160,256 | 相同 | 0.0052 / 0.0178 |
 | Panasonic | `DC-TZ200D`<br>`DC-ZS200D` | #6553 RW2<br>#6710 RW2 | 2 | GBRG 16b<br>GBRG 16b | 0 / 20,108,032<br>0 / 20,108,032 | 相同<br>相同 | 0.0096 / 0.0186<br>0.0086 / 0.0218 |
 | Panasonic | `DC-TZ95D` | #7252 RW2 | 1 | GBRG 16b | 0 / 20,550,656 | 相同 | 0.0058 / 0.0202 |
@@ -349,6 +622,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Pentax | `K110D` | #1309 PEF 12b | 1 | RGGB 16b | 0 / 6,152,960 | 相同 | 0.0027 / 0.0140 |
 | Pentax | `K2000` | #5239 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0041 / 0.0092 |
 | Pentax | `K200D` | #5247 PEF 12b | 1 | RGGB 16b | 0 / 10,328,064 | 相同 | 0.0029 / 0.0107 |
+| Pentax | `KF` | #6664 PEF 14b | 1 | RGGB 16b | 0 / 24,709,120 | 相同 | 0.0052 / 0.0155 |
 | Phase One | `IQ140` | #2023 TIF | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,099 / 1178 | 0.0021 / 0.0084 |
 | Phase One | `P20+` | #4367 IIQ | 1 | GBRG 16b | 0 / 17,065,152 | 17,065,025 / 19627 | 0.0027 / 0.0118 |
 | Phase One | `P40+` | #8010 IIQ | 1 | RGGB 16b | 0 / 10,363,904 | 10,363,844 / 65508 | 0.0074 / 0.0201 |
@@ -360,6 +634,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Sony | `DSC-F828` | #1351 SRF | 1 | RGBC 16b | 0 / 8,265,600 | 相同 | 0.0452 / 0.6635 |
 | Sony | `DSC-R1` | #3221 SR2 14b | 1 | GRBG 16b | 0 / 10,390,272 | 相同 | 0.0056 / 0.0311 |
 | Sony | `DSC-RX100M7A` | #8096 ARW 12b | 1 | RGGB 16b | 0 / 20,210,688 | 13,288,175 / 8 抖动 | 0.0097 / 0.0255 |
+| Sony | `DSC-RX1RM3` | #8547 ARW | 1 | RGB 16b | 0 / 55,050,240 | 29,358,599 / 11952 | 0.0704 / 0.1463 |
 | Sony | `DSLR-A100` | #2346 ARW | 1 | RGGB 16b | 0 / 10,119,040 | 尺寸不同 | 0.0068 / 0.0350 |
 | Sony | `DSLR-A200` | #2271 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0165 / 0.0365 |
 | Sony | `DSLR-A230` | #2448 ARW 12b | 1 | RGGB 16b | 0 / 10,119,040 | 相同 | 0.0063 / 0.0107 |
@@ -370,10 +645,13 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 | Sony | `DSLR-A700` | #2521 ARW 8b | 1 | RGGB 16b | 0 / 12,246,528 | 9,019,464 / 8 抖动 | 0.0096 / 0.0278 |
 | Sony | `ILCE-1M2` | #7835 ARW 14b | 1 | RGGB 16b | 0 / 21,341,952 | 14,417,982 / 6 抖动 | 0.0030 / 0.0067 |
 | Sony | `ILCE-6400A` | #7826 ARW 14b | 1 | RGGB 16b | 0 / 24,337,152 | 17,805,600 / 8 抖动 | 0.0055 / 0.0145 |
+| Sony | `ILCE-6700` | #6735 ARW 14b | 1 | RGGB 16b | 0 / 26,141,696 | 18,934,985 / 8 抖动 | 0.0074 / 0.0472 |
 | Sony | `ILCE-7CM2` | #6869 ARW 14b | 1 | RGGB 16b | 0 / 14,833,152 | 10,911,776 / 8 抖动 | 0.0088 / 0.0452 |
+| Sony | `ILCE-7CR` | #7036 ARW 14b | 1 | RGGB 16b | 0 / 26,350,720 | 19,441,635 / 4 抖动 | 0.0070 / 0.0124 |
 | Sony | `ILCE-7M4` | #6936 ARW 14b | 1 | RGGB 16b | 0 / 14,833,152 | 10,651,751 / 8 抖动 | 0.0056 / 0.0131 |
 | Sony | `ILCE-7M5` | #8849 ARW 14b | 1 | RGGB 16b | 0 / 14,328,320 | LibRaw 无法解包 | 0.0044 / 0.0129 |
 | Sony | `ILCE-7RM3` | #2045 ARW 14b | 1 | RGGB 16b | 0 / 42,560,000 | 29,545,005 / 3 | 0.0032 / 0.0175 |
+| Sony | `ILCE-7RM5` | #6239 ARW 14b | 1 | RGGB 16b | 0 / 26,350,720 | 19,019,873 / 8 抖动 | 0.0038 / 0.0132 |
 | Sony | `ILCE-7S` | #1582 ARW 14b | 1 | RGGB 16b | 0 / 5,271,552 | 3,832,143 / 8 | 0.0040 / 0.0151 |
 | Sony | `ILCE-7SM2` | #1080 ARW 12b | 1 | RGGB 16b | 0 / 12,212,224 | 9,397,069 / 8 抖动 | 0.0069 / 0.0229 |
 | Sony | `ILCE-9M3` | #7367 ARW 14b | 1 | RGGB 16b | 0 / 10,507,264 | 7,491,172 / 8 抖动 | 0.0042 / 0.0107 |
@@ -475,7 +753,7 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - **#2908**。GoPro HERO7 Black 的 GPR 已带 DNG 1.3 文件头，主图压缩编号为 9。与重写表中其余标明无法解包的 GPR 一样，本机 LibRaw 0.22.3 对原片返回“不支持的格式”。重写后 #2908 的 1200 万个 DNG 采样可全部核对。#4883 HERO10 Black 的重写文件缺拍摄白平衡，改用 D55 回退后可显影，23,251,968 个采样也与两套参照一致。
 - **#3497**。ARRI ALEXA Mini 的 ARI 原片在 LibRaw 打开阶段就报格式不支持。转成 BGGR 的 DNG 后，三方读出的 7,539,648 个值全相同。
 - **#4051**。Hasselblad Lunar 的 ARW 与 #1582 用同一套曲线拐点。用同样的方法逐行重放抖动，24,337,152 个值全部匹配。跳过抖动则可重现相对原片的 17,640,577 处差异，最大差为 2。
-- **#4190、#6001、#6009、#6668、#7271、#7302、#7749、#7807、#8509、#8771**。这些 Fujifilm 机型的 6 × 6 X-Trans 采用[绿色拟合和色差插值](verification.md)，与 SDK 去马赛克后的成片存在差异。各份原片和 DNG 的采样都逐值相同，成片块误差见上表。
+- **#4190、#5064、#6001、#6009、#6668、#7271、#7302、#7749、#7807、#8509、#8771**。这些 Fujifilm 机型的 6 × 6 X-Trans 采用[绿色拟合和色差插值](verification.md)，与 SDK 去马赛克后的成片存在差异。各份原片和 DNG 的采样都逐值相同，成片块误差见上表。
 - **#4367**。Phase One P20+ 的 IIQ S 在转换时扣去 1024 的黑电平，修复坏列并做平场校正，DNG 黑电平为 0。与直读原片差异最大的位置 (x, y) = (3180, 20) 落在 dnglab 日志标明的三条坏列之一。LibRaw 读出 29,468，写入前的 `dnglab analyze --raw-pixel` 已给出 9,841，全部 17,065,152 个值均与 DNG 相同。
 - **#4456**。Nikon E5700 的 NEF 有绿、品红、黄、青四种滤色片，和 #2073 的 2 × 2 排列相同。4,956,224 个原值均与原片一致。
 - **#7082**。Pentax K-3 Mark III Monochrome 的 26,628,096 个原值逐个相同。成片中位差 28.6497，原因是[单色显示曲线](verification.md)不同。用 256 × 256 的单色灰阶图测量 SDK 对全部 65,536 个输入值的响应，应用到 moondng 的 RGB16 线性输出。6192 × 4128 成片的 99,846 个完整块的平均 RGB 与 SDK 全部一致。表中仍列两边原来的显示结果。
@@ -495,13 +773,13 @@ This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted
 - 原片列带“抖动”的 NEF 也按 #5227 的方法逐份重算，每份都重现了 DNG 的全部采样。按曲线分组，括号内是每份原片的种子。
   - 257 点，#923（9234830）、#928（2862521）、#961（16577784）、#1325（12841467）、#1341（16315361）、#1386（16332772）、#2210（16318436）、#2221（13067262）、#2255（16376807）、#2956（13275386）、#3055（16579576）、#3516（16377831）、#4229（16366567）、#5207（16333797）。
   - 683 点，#1117（5679575）、#1282（13956975）、#2060（16605949）、#3618（16424940）、#8079（16285504）、#9065（16568060）、#9066（922324）。
-  - 恒等表，#2518（15361967）、#3587（15559610）、#4723（13994659）、#5812（13634827）、#6885（15507955）、#7745（13902500）、#7765（15532531）、#7818（13963906）。
+  - 恒等表，#2518（15361967）、#3587（15559610）、#4723（13994659）、#4813（13794655）、#5812（13634827）、#6885（15507955）、#7745（13902500）、#7765（15532531）、#7818（13963906）。
 - **#5227**。Nikon D2H 的有损 NEF 带有 683 点线性化曲线。[LibRaw 直接查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L918-L943)，[dnglab 解压时还加抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/nef.rs#L701-L763)。取压缩流开头的 24 位作种子（16372498），用原片曲线重算，4,113,408 个值都与转换结果相同。
 - 下列 ARW 按 #1582 的方法，用原片曲线和各行开头的 16 位种子逐点重算，全部复现了转换后 DNG 的原值。按曲线拐点分组。
-  - #1080、#2088、#2349、#2521、#6499、#6869、#6874、#6936、#7367、#7826、#7835、#8022、#8096、#8461，拐点为 2000、2600、3225、3525。
+  - #1080、#2088、#2349、#2521、#6239、#6499、#6735、#6869、#6874、#6936、#7036、#7367、#7826、#7835、#8022、#8096、#8461，拐点为 2000、2600、3225、3525。
 - **#1582**。Sony ILCE-7S 的压缩 ARW 也有[查表](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/decoders_dcraw.cpp#L1461-L1489)和[按行抖动](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L422-L454)之别。用 DNG 的码值分布反推曲线拐点，再重放抖动，5,271,552 个值都与 DNG 相同。直接查表也重现了原片对照的差异个数和最大差。
 - **#5424**。Olympus E-10 的大端 16 位原始字，dnglab 取高 12 位，LibRaw 取高 10 位。逐个验证，DNG 码值右移 2 位后全相同，其中 3 个原始字在这两位上有非零信息。
-- **#8811**。Sony ILME-FX2 的小尺寸 ARW 存放水平色度抽样的 YCbCr。[LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/sonycc.cpp#L211-L231) 复制相邻色度，[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L557-L567) 在 512 像素宽的块内做水平插值，两者的 [RGB 换算系数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/imgop/yuv.rs#L10-L57) 也有差别。从同一组 YCbCr 重算，能分别逐值复现两边的 RGB 和表中全部 13,782,398 处差异。
+- **#8811、#8547**。Sony ILME-FX2 和 DSC-RX1RM3 的小尺寸 ARW 存放水平色度抽样的 YCbCr。[LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/src/decoders/sonycc.cpp#L211-L231) 复制相邻色度，[dnglab](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/decoders/arw.rs#L557-L567) 在 512 像素宽的块内做水平插值，两者的 [RGB 换算系数](https://github.com/dnglab/dnglab/blob/v0.9.0/rawler/src/imgop/yuv.rs#L10-L57) 也有差别。从同一组 YCbCr 重算，能逐值复现两边的 RGB。两份原片各有 13,782,398 处和 29,358,599 处差异，重算后全部对上。
 
 ### 重新对照一个目录 · Reproduce locally
 
@@ -519,6 +797,7 @@ python3 tools/compare_cameras.py converted --originals originals > results.jsonl
 
 - `libraw` 和 `adobe.stage1` 检查 DNG 主图裁剪、旋转前的每个分量。另报 DNG 位深、白电平和行列交错因子，`OtherCFA` 还会列出阵列大小、颜色排列和颜色平面。带线性化表的整数图先让 LibRaw 用恒等表。对带三条全图多项式的有损 RGB8 JPEG，LibRaw 解包时已应用映射，所以先验证映射能区分所有 8 位码，再在映射后比较，另用 SDK 核对原码。某个参照不支持时显示错误。
 - 默认编译 [LibRaw 对照程序](../tools/libraw_compare.cpp)。本机常规 LibRaw 0.22.3 不能解包 JPEG XL。若已[用 DNG SDK 构建 LibRaw](https://github.com/LibRaw/LibRaw/blob/0.22.3/README.DNGSDK.txt)，可以在相同的编译和链接设置下加 `-DMOONDNG_USE_DNGSDK` 构建该程序，用 `--libraw-compare /path/to/libraw_compare` 指定。此时 LibRaw 的 JPEG XL 解码也经过 Adobe SDK，两条参照路径并不独立。
+- 浮点马赛克和三通道浮点 LinearRaw 直接比较 LibRaw 解包后的单精度值，关闭自动转整数。若通过 `--libraw-compare` 指定已有的对照程序，请用本版源码重新编译以支持浮点输出。
 - 每个 CFA 感光点有两路整数读数时，LibRaw 通过 `shot_select` 分两次解包。脚本在 `readings` 里分别列出两路结果，外层是合计。
 - `original` 直接和 LibRaw 解包原片的值比较，要求行列数和通道数相同。转换器若裁切、缩放或改过数值，不能把差异归到 DNG 解码器。
 - 成片用 [项目的 Adobe 对照设置](../tools/verify_display.py)，忽略增强附图、关闭 SDK 自动黑场，缺少曲线时在临时副本里给双方加恒等曲线。比较 16 位 sRGB 成片中完整 16 × 16 块的平均 RGB，按块取三个通道中最大的绝对差，以 0–255 为单位报告中位数和第 95 百分位。边缘不满一块的区域只参加原值对照。统计值没有设合格线。不同的去马赛克、色彩处理和量化都会影响成片数值。

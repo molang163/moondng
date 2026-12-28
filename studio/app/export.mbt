@@ -414,7 +414,7 @@ fn run_export() -> Unit {
         },
         error => {
           if !error.is_empty() {
-            finish("\{frame.name}: \{engine_message(error)}")
+            finish("\{frame.name}: \{error}")
           } else {
             view.busy = false
             count += 1
@@ -530,8 +530,8 @@ fn export_samples(
       if session != view.session {
         return
       }
-      if !reply.str("error").is_empty() {
-        done(reply.str("error"))
+      if reply.problem() is Some(problem) {
+        done(problem.message())
         return
       }
       parts[i] = reply.get("buffer")
@@ -582,7 +582,9 @@ fn export_dng(
       "convert",
       {
         "edits": edits,
-        "remove_edits": Json::boolean(frame.has_recipe && edits is Null),
+        "remove_edits": Json::boolean(
+          frame.recipe_geometry is Some(_) && edits is Null,
+        ),
         "lossy": Json::boolean(exporter.lossy),
         "sampling": ToJson::to_json(view.sampling),
       },
@@ -594,7 +596,9 @@ fn export_dng(
           progress(reply.num("percent") / 100.0)
           return
         }
-        if reply.str("error").is_empty() {
+        if reply.problem() is Some(problem) {
+          finish(problem.message())
+        } else {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
           if exporter.lossy && reply.flag("kept") {
@@ -603,8 +607,8 @@ fn export_dng(
             )
           }
           save([reply.get("buffer")], name, "image/x-adobe-dng")
+          finish("")
         }
-        finish(reply.str("error"))
       },
       key="file",
       value=frame.file,
@@ -705,8 +709,8 @@ fn export_photo(
         if session != view.session {
           return
         }
-        if !reply.str("error").is_empty() {
-          done(reply.str("error"))
+        if reply.problem() is Some(problem) {
+          done(problem.message())
           return
         }
         parts[0] = reply.get("buffer")
@@ -749,8 +753,8 @@ fn export_photo(
           if session != view.session {
             return
           }
-          if !reply.str("error").is_empty() {
-            done(reply.str("error"))
+          if reply.problem() is Some(problem) {
+            done(problem.message())
             return
           }
           parts[index + 1] = reply.get("buffer")
@@ -786,14 +790,14 @@ fn export_photo(
             if session != view.session {
               return
             }
-            if !scene.str("error").is_empty() {
-              done(scene.str("error"))
+            if scene.problem() is Some(problem) {
+              done(problem.message())
               return
             }
             encode("")
           })
         },
-        error => if session == view.session { done(error) },
+        error => if session == view.session { done(error.message()) },
       )
     }
   }
@@ -806,9 +810,8 @@ fn export_photo(
       if session != view.session {
         return
       }
-      let error = failed(replies)
-      if !error.is_empty() {
-        done(error)
+      if failed(replies) is Some(error) {
+        done(error.message())
         return
       }
       parts[0] = replies[0].get("buffer")

@@ -152,7 +152,7 @@ fn fill_strip() -> Unit {
     for queue in [previews, thumbnails] {
       while !queue.is_empty() {
         let frame = queue[0]
-        if !frame.has_thumb && frame.error.is_empty() {
+        if !frame.has_thumb && frame.error is None {
           return true
         }
         ignore(queue.remove(0))
@@ -297,9 +297,9 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     kind: "",
     taken: 0.0,
     info: None,
-    error: "",
+    error: None,
     edits: starting(),
-    has_recipe: false,
+    recipe_geometry: None,
     recalled: false,
     sampling: None,
     undo: [],
@@ -522,7 +522,7 @@ fn start_library() -> Unit {
     for frame in app.frames {
       let on = app.current is Some(now) && physical_equal(now, frame)
       frame.cell.mark("on", on)
-      frame.cell.mark("failed", !frame.error.is_empty())
+      frame.cell.mark("failed", frame.error is Some(_))
       frame.cell.mark("edited", frame.edits != starting())
     }
   })

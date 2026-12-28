@@ -198,10 +198,10 @@ fn merge_files(
           guard thumbnail_worker.val is Some(now) && physical_equal(now, worker) else {
             return
           }
-          if reply.str("error").is_empty() {
-            act(reply)
+          if reply.problem() is Some(problem) {
+            fail(problem.message(burst=true))
           } else {
-            fail(reply.str("error"))
+            act(reply)
           }
         },
         key="file",
@@ -301,7 +301,7 @@ fn run_merge() -> Unit {
       )
       notice("\{result}\n\{keep}")
     },
-    error => fail(engine_message(error, burst=true)),
+    fail,
   )
 }
 

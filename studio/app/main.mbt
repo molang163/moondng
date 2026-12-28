@@ -7,70 +7,74 @@ let notice_timer : Ref[Int32] = Ref(0)
 let low_memory : Bool = interrupted()
 
 ///|
-/// Give a useful next step for common failures. Keep the decoder's
-/// explanation when a specific feature or tile failed.
-fn engine_message(reason : String, burst~ : Bool = false) -> String {
-  let lower = reason.to_lower()
-  if lower.contains("out of memory") ||
-    lower.contains("memory limit") ||
-    lower.contains("allocation failed") ||
-    lower.contains("array buffer allocation") {
-    if burst {
-      return say(
+/// Keep the category and original explanation together, so changing the
+/// interface language can also update a previously failed frame.
+priv struct EngineError {
+  code : String
+  reason : String
+}
+
+///|
+fn Js::problem(self : Js) -> EngineError? {
+  let reason = self.str("error")
+  if reason.is_empty() {
+    None
+  } else {
+    Some({ reason, code: self.str("errorCode"), })
+  }
+}
+
+///|
+fn EngineError::message(self : EngineError, burst~ : Bool = false) -> String {
+  match self.code {
+    "memory" if burst =>
+      say(
         "这些照片太大，内存放不下。请少选几张再试。", "These photos need more memory. Select fewer photos and try again.",
       )
-    }
-    say(
-      "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
-      "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
-    )
-  } else if burst && lower.contains("unreachable") {
-    // A failed Wasm allocation may only surface as a trap.
-    say(
-      "合成中断，可能是内存不够。请少选几张再试。", "Merging stopped. There may not be enough memory. Select fewer photos and try again.",
-    )
-  } else if reason.contains("burst requires matching camera") {
-    say(
-      "请选同一台相机拍摄、尺寸和方向相同的照片。", "Choose photos from the same camera with the same size and orientation.",
-    )
-  } else if burst &&
-    (reason.contains("Bayer") || reason.contains("OpcodeList1")) {
-    say(
-      "暂不支持合成这类原片。请选择普通拜耳排列的 8 至 16 位 DNG。",
-      "Merging requires 8- to 16-bit DNG photos with a supported Bayer sensor pattern.",
-    )
-  } else if reason.contains("bracket needs consistent exposure metadata") {
-    say(
-      "这些照片的曝光信息不完整，无法合成。请换一组连拍。",
-      "Exposure details are missing. Choose a different burst.",
-    )
-  } else if reason.contains("no usable signal from a longer exposure") {
-    say(
-      "较亮的照片没有可用细节，无法合成。请换一组连拍。",
-      "The brighter shots have no usable detail. Choose a different burst.",
-    )
-  } else if reason.contains("truncated TIFF header") {
-    say(
-      "文件不完整，无法读取 TIFF 头。", "The file is incomplete. Its TIFF header is cut short.",
-    )
-  } else if reason.contains("TIFF byte order") || reason.contains("TIFF magic") {
-    say(
-      "无法识别文件格式，请选择 DNG 原片。", "Unrecognized file format. Choose a DNG photo.",
-    )
-  } else if reason.contains("temperature") || reason.contains("tint") {
-    say(
-      "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。",
-      "This white balance is outside the camera's range. Reduce the adjustment or reset it.",
-    )
-  } else if app.chinese &&
-    (reason.contains("outside file") || reason.contains("truncated")) {
-    "文件不完整或数据位置有误。\n" + reason
-  } else if app.chinese && reason.has_prefix("unsupported DNG") {
-    "暂不支持这份 DNG。\n" + reason
-  } else if app.chinese && reason.has_prefix("invalid DNG") {
-    "这份 DNG 的数据有误。\n" + reason
-  } else {
-    reason
+    "trap" if burst =>
+      say(
+        "合成中断，可能是内存不够。请少选几张再试。", "Merging stopped. There may not be enough memory. Select fewer photos and try again.",
+      )
+    "burst-camera" =>
+      say(
+        "请选同一台相机拍摄、尺寸和方向相同的照片。", "Choose photos from the same camera with the same size and orientation.",
+      )
+    "burst-format" =>
+      say(
+        "暂不支持合成这类原片。请选择普通拜耳排列的 8 至 16 位 DNG。",
+        "Merging requires 8- to 16-bit DNG photos with a supported Bayer sensor pattern.",
+      )
+    "burst-exposure" =>
+      say(
+        "这些照片的曝光信息不完整，无法合成。请换一组连拍。",
+        "Exposure details are missing. Choose a different burst.",
+      )
+    "burst-signal" =>
+      say(
+        "较亮的照片没有可用细节，无法合成。请换一组连拍。",
+        "The brighter shots have no usable detail. Choose a different burst.",
+      )
+    "memory" =>
+      say(
+        "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
+        "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
+      )
+    "short-header" =>
+      say(
+        "文件不完整，无法读取 TIFF 头。", "The file is incomplete. Its TIFF header is cut short.",
+      )
+    "format" =>
+      say(
+        "无法识别文件格式，请选择 DNG 原片。", "Unrecognized file format. Choose a DNG photo.",
+      )
+    "white-balance" =>
+      say(
+        "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。",
+        "This white balance is outside the camera's range. Reduce the adjustment or reset it.",
+      )
+    "unsupported" if app.chinese => "暂不支持这份 DNG。\n" + self.reason
+    "invalid" if app.chinese => "这份 DNG 的数据有误。\n" + self.reason
+    _ => self.reason
   }
 }
 
@@ -236,12 +240,10 @@ fn start_bar() -> Unit {
     let failure = by_id("load-error")
     failure.show(false)
     match app.current {
-      Some(frame) if !frame.error.is_empty() => {
+      Some({ error: Some(problem), .. } as frame) => {
         by_id("name").say(frame.name)
         by_id("about").say(say("无法打开", "Could not open photo"))
-        by_id("load-message").say(
-          frame.name + "\n" + engine_message(frame.error),
-        )
+        by_id("load-message").say(frame.name + "\n" + problem.message())
         failure.show(true)
       }
       Some({ info: Some(info), .. } as frame) => {

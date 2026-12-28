@@ -26,7 +26,7 @@ pub fn read_recipe() -> Int32 {
 /// flag for conversions or the number of aligned frames for bursts).
 fn dng_result(data : Bytes, extra : Int32) -> Int64 {
   let size = write_bytes(data)
-  guard size > 0 else { return 0 }
+  guard size > 0 else { return -memory_failure().to_int64() }
   (extra.to_int64() << 32) | size.to_int64()
 }
 
@@ -62,6 +62,6 @@ pub fn convert(
     )
     dng_result(result, if kept { 1 } else { 0 })
   } catch {
-    e => -failure(Show::to_string(e)).to_int64()
+    e => -write_json(@inspect.diagnostic(e)).to_int64()
   }
 }

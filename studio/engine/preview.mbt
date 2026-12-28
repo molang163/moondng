@@ -36,10 +36,10 @@ fn small_picture(edge : Int32) -> @edit.Raster raise @dng.DngError {
 #export_name("thumbnail")
 pub fn thumbnail(edge : Int32) -> Int32 {
   let image = small_picture(edge.clamp(min=1, max=256)) catch {
-    e => return failure(Show::to_string(e))
+    e => return write_json(@inspect.diagnostic(e))
   }
   let length = image.width * image.height * 4
-  guard reserve(PICTURE + length) else { return failure("out of memory") }
+  guard reserve(PICTURE + length) else { return memory_failure() }
   image.rgba((i, word) => store_word(PICTURE + i * 4, word))
   write_json({
     "kind": "rgba",
@@ -139,7 +139,7 @@ fn better(size : Int32, old : Int32, edge : Int32) -> Bool {
 pub fn peek(edge : Int32) -> Int32 {
   let data = state.file.unsafe_reinterpret_as_bytes()
   let meta = @dng.inspect_dng(data) catch {
-    e => return failure(Show::to_string(e))
+    e => return write_json(@inspect.diagnostic(e, input=data))
   }
   guard meta.display_size() is Some((width, height)) else {
     return failure("invalid picture size")
@@ -203,6 +203,9 @@ pub fn peek(edge : Int32) -> Int32 {
 
   if stream is Some((at, length, info)) &&
     (plain < 0 || better(streamed, plain_size, edge)) {
+    if info.preview is Some({ application: "moondng", settings: "Recipe", .. }) {
+      note["rendered"] = Json::boolean(true)
+    }
     // A full-size bitmap can cost more memory than the RAW itself. Decode
     // only the block means for large camera previews on small displays.
     if edge <= 1000 &&

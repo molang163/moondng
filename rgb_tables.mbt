@@ -7,6 +7,7 @@
 priv struct RgbTables {
   names : Array[String]
   sequential : Bool
+  shared_grid : Bool
   background : Int32
   tables : Array[RgbTable]
 }
@@ -16,8 +17,8 @@ priv struct RgbTable {
   divisions : Int32
   gamma : Int32
   gamut_extension : Bool
-  to_table : Array[Double]
-  to_srgb : Array[Double]
+  to_table : RgbMatrix?
+  to_srgb : RgbMatrix?
   data : FixedArray[Double]
 }
 
@@ -55,8 +56,10 @@ fn Ifd::rgb_tables(self : Ifd) -> RgbTables? raise DngError {
   let end = start + length
   let mut pos = start + 8
   let names = []
-  let tables = []
+  let tables : Array[RgbTable] = []
   let mut background = -1
+  let mut first_primaries = -1
+  let mut shared_grid = composite == 0
   for i in 0..<count {
     guard end - pos >= 7 else { raise Invalid("truncated RGBTables table") }
     let size = f.short(pos)
@@ -96,6 +99,13 @@ fn Ifd::rgb_tables(self : Ifd) -> RgbTables? raise DngError {
     let n = divisions * divisions * divisions * 3
     let bytes = n << kind
     guard bytes <= end - pos else { raise Invalid("truncated RGBTables data") }
+    if i == 0 {
+      first_primaries = primaries
+    } else if primaries != first_primaries ||
+      divisions != tables[0].divisions ||
+      gamma != tables[0].gamma {
+      shared_grid = false
+    }
     let to_srgb = rgb_table_to_srgb(primaries)
     let to_table = if primaries == 0 {
       []
@@ -121,13 +131,21 @@ fn Ifd::rgb_tables(self : Ifd) -> RgbTables? raise DngError {
       divisions,
       gamma,
       gamut_extension: extension == 1,
-      to_srgb,
-      to_table,
+      to_srgb: if primaries == 0 {
+        None
+      } else {
+        Some(RgbMatrix::new(to_srgb))
+      },
+      to_table: if primaries == 0 {
+        None
+      } else {
+        Some(RgbMatrix::new(to_table))
+      },
       data,
     })
   }
   guard pos == end else { raise Invalid("unexpected trailing RGBTables data") }
-  Some({ names, sequential: composite == 1, background, tables, })
+  Some({ names, sequential: composite == 1, shared_grid, background, tables, })
 }
 
 ///|
@@ -170,47 +188,24 @@ fn RgbTable::decode(self : RgbTable, x : Double) -> Double {
 }
 
 ///|
-// Trilinear interpolation, blue index fastest. The upper endpoint uses
-// the last interval at fraction 1, keeping all eight vertices in range.
-fn RgbTable::lookup(self : RgbTable, r : Double, g : Double, b : Double) -> RGB {
-  let n = self.divisions
-  let scale = (n - 1).to_double()
-  let r = self.encode(r) * scale
-  let g = self.encode(g) * scale
-  let b = self.encode(b) * scale
-  let i = r.to_int().min(n - 2)
-  let j = g.to_int().min(n - 2)
-  let k = b.to_int().min(n - 2)
-  let fr = r - i.to_double()
-  let fg = g - j.to_double()
-  let fb = b - k.to_double()
-  let base = ((i * n + j) * n + k) * 3
-  let grid = self.data
-  fn plane(p : Int32) -> Double {
-    let q = p + 3 * n
-    let a = grid[p] + fb * (grid[p + 3] - grid[p])
-    let b = grid[q] + fb * (grid[q + 3] - grid[q])
-    a + fg * (b - a)
-  }
-  fn channel(p : Int32) -> Double {
-    let a = plane(p)
-    self.decode(a + fr * (plane(p + 3 * n * n) - a))
-  }
-  RGB(channel(base), channel(base + 1), channel(base + 2))
-}
+// Weighted tables in the same color space and grid can share all
+// addressing and encoding, including the unclipped gamut excursion.
+#valtype
+priv struct GridPosition(Int32, Double, Double, Double, RGB)
 
 ///|
-fn RgbTable::apply(
+fn RgbTable::position(
   self : RgbTable,
   r : Double,
   g : Double,
   b : Double,
   hdr : Bool,
-) -> RGB {
-  let RGB(r, g, b) = if self.to_table.is_empty() {
-    RGB(r, g, b)
+  quick : Bool,
+) -> GridPosition {
+  let RGB(r, g, b) = if self.to_table is Some(m) {
+    m.apply(r, g, b)
   } else {
-    matrix_rgb(self.to_table, r, g, b)
+    RGB(r, g, b)
   }
   let RGB(r, g, b) = if hdr {
     RGB(hdr_encode(r), hdr_encode(g), hdr_encode(b))
@@ -220,10 +215,64 @@ fn RgbTable::apply(
   let x = r.clamp(min=0.0, max=1.0)
   let y = g.clamp(min=0.0, max=1.0)
   let z = b.clamp(min=0.0, max=1.0)
-  let RGB(u, v, w) = self.lookup(x, y, z)
+  let excursion = RGB(r - x, g - y, b - z)
+  let n = self.divisions
+  let scale = (n - 1).to_double()
+  let RGB(r, g, b) = if quick {
+    RGB(encode22.value(x), encode22.value(y), encode22.value(z))
+  } else {
+    RGB(self.encode(x), self.encode(y), self.encode(z))
+  }
+  let r = r * scale
+  let g = g * scale
+  let b = b * scale
+  // Keep both vertices in range even when the fraction is one.
+  let i = r.to_int().min(n - 2)
+  let j = g.to_int().min(n - 2)
+  let k = b.to_int().min(n - 2)
+  let base = ((i * n + j) * n + k) * 3
+  GridPosition(
+    base,
+    r - i.to_double(),
+    g - j.to_double(),
+    b - k.to_double(),
+    excursion,
+  )
+}
+
+///|
+fn RgbTable::lookup(
+  self : RgbTable,
+  point : GridPosition,
+  hdr : Bool,
+  quick : Bool,
+) -> RGB {
+  let GridPosition(base, fr, fg, fb, RGB(dr, dg, db)) = point
+  let n = self.divisions
+  // Keep the eight corner loads scalar. Constructing an RGB for each
+  // vertex and edge here creates short-lived objects on Wasm GC.
+  let grid = self.data
+  fn plane(p : Int32) -> Double {
+    let q = p + 3 * n
+    let a = grid[p] + fb * (grid[p + 3] - grid[p])
+    let b = grid[q] + fb * (grid[q + 3] - grid[q])
+    a + fg * (b - a)
+  }
+  fn channel(p : Int32) -> Double {
+    let a = plane(p)
+    a + fr * (plane(p + 3 * n * n) - a)
+  }
+  let x = channel(base)
+  let y = channel(base + 1)
+  let z = channel(base + 2)
+  let RGB(u, v, w) = if quick {
+    RGB(decode22.value(x), decode22.value(y), decode22.value(z))
+  } else {
+    RGB(self.decode(x), self.decode(y), self.decode(z))
+  }
   // Restore the original excursion in table space, before HDR decoding.
   let RGB(r, g, b) = if self.gamut_extension {
-    RGB(u + (r - x), v + (g - y), w + (b - z))
+    RGB(u + dr, v + dg, w + db)
   } else {
     RGB(u, v, w)
   }
@@ -232,10 +281,10 @@ fn RgbTable::apply(
   } else {
     RGB(r, g, b)
   }
-  if self.to_srgb.is_empty() {
-    RGB(r, g, b)
+  if self.to_srgb is Some(m) {
+    m.apply(r, g, b)
   } else {
-    matrix_rgb(self.to_srgb, r, g, b)
+    RGB(r, g, b)
   }
 }
 
@@ -249,12 +298,16 @@ fn RgbTables::apply(
   b : Double,
   weights : FixedArray[Double],
   hdr : Bool,
+  quick~ : Bool = false,
 ) -> RGB {
   let mut sum = 0.0
   for i in 0..<self.tables.length() {
     if i != self.background {
       sum += weights[i]
     }
+  }
+  if self.background == -1 && sum == 0.0 {
+    return RGB(r, g, b)
   }
   let remaining = (1.0 - sum).max(0.0)
   // In a weighted sum an omitted background is the identity transform.
@@ -265,6 +318,11 @@ fn RgbTables::apply(
   } else {
     0.0
   }
+  let shared = if self.shared_grid {
+    self.tables[0].position(r, g, b, hdr, quick)
+  } else {
+    GridPosition(0, 0.0, 0.0, 0.0, RGB(0.0, 0.0, 0.0))
+  }
   let mut x = initial * r
   let mut y = initial * g
   let mut z = initial * b
@@ -273,13 +331,19 @@ fn RgbTables::apply(
     if weight == 0.0 {
       continue
     }
+    let position = if self.shared_grid {
+      shared
+    } else if self.sequential {
+      table.position(x, y, z, hdr, false)
+    } else {
+      table.position(r, g, b, hdr, false)
+    }
+    let RGB(u, v, w) = table.lookup(position, hdr, quick)
     if self.sequential {
-      let RGB(u, v, w) = table.apply(x, y, z, hdr)
       x += weight * (u - x)
       y += weight * (v - y)
       z += weight * (w - z)
     } else {
-      let RGB(u, v, w) = table.apply(r, g, b, hdr)
       x += weight * u
       y += weight * v
       z += weight * w

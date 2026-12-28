@@ -57,7 +57,7 @@ fn Inspection::active(self : Inspection) -> Bool {
 ///|
 fn inspect_status(message : String, error~ : Bool = false) -> Unit {
   let status = by_id("raw-status")
-  status.say(if error { engine_message(message) } else { message })
+  status.say(message)
   status.mark("error", error)
   status.show(!message.is_empty())
 }
@@ -189,9 +189,8 @@ fn Inspection::pump(self : Inspection) -> Unit {
         self.pump()
         return
       }
-      let reason = reply.str("error")
-      if !reason.is_empty() {
-        inspect_status(reason, error=true)
+      if reply.problem() is Some(problem) {
+        inspect_status(problem.message(), error=true)
       } else {
         if self.value("stage") == 0.0 && !self.plain() {
           self.learn_filters()
@@ -280,10 +279,13 @@ fn Inspection::select(self : Inspection, index : Int32) -> Unit {
       guard self.active() else { return }
       self.loading = false
       let info = @json.parse(reply.str("info")) catch { _ => Json::null() }
-      let error = if !reply.str("error").is_empty() {
-        reply.str("error")
+      let error = if reply.problem() is Some(problem) {
+        problem.message()
       } else {
-        text_of(info, "error")
+        EngineError::{
+          reason: text_of(info, "error"),
+          code: text_of(info, "errorCode"),
+        }.message()
       }
       if !error.is_empty() || info is Null {
         inspect_status(
@@ -589,8 +591,8 @@ fn Inspection::download(self : Inspection, raw : Bool) -> Unit {
     guard self.active() else { return }
     self.saving = false
     self.lock()
-    if !reply.str("error").is_empty() {
-      inspect_status(reply.str("error"), error=true)
+    if reply.problem() is Some(problem) {
+      inspect_status(problem.message(), error=true)
       return
     }
     let id = self.value("mask").to_int()

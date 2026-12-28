@@ -361,8 +361,8 @@ priv struct OutputTransform {
   preserve_ratios : Bool
   icc : IccProfile?
   hue_sat : HueSatTransform?
-  profile_gain : ProfileGainTable?
-  to_rimm : Array[Double]
+  matrix : RgbMatrix?
+  profile_gain : (ProfileGainTable, RgbMatrix)?
   stage : Stage
   gains : Array[Double]
   gain : Double
@@ -449,16 +449,23 @@ fn OutputTransform::new(
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
   }
-  let profile_gain = if stage == SRGB && icc is None && profile_gain {
-    selected.gain
+  let matrix = if stage == SRGB &&
+    gains.length() == 3 &&
+    hue_sat is None &&
+    profile is Some(t) {
+    Some(RgbMatrix::new(t.matrix))
   } else {
     None
   }
-  let to_rimm = if profile_gain is Some(_) {
+  let profile_gain = if stage == SRGB &&
+    icc is None &&
+    profile_gain &&
+    selected.gain is Some(map) {
     let baseline = @math.pow(2.0, ev)
-    inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
+    let to_rimm = inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
+    Some((map, RgbMatrix::new(to_rimm)))
   } else {
-    []
+    None
   }
   // Keep a negative camera baseline in the display curve. User EV is
   // always linear and does not move the spatial gain table's index.
@@ -477,8 +484,8 @@ fn OutputTransform::new(
     preserve_ratios,
     icc,
     hue_sat,
+    matrix,
     profile_gain,
-    to_rimm,
     stage,
     gains,
     gain: @math.pow(2.0, if protect_white { exposure } else { exposure + ev }),
@@ -584,10 +591,8 @@ fn OutputTransform::linear_rgb(
   }
   let RGB(r, g, b) = if self.hue_sat is Some(m) {
     m.apply(r, g, b, self.preserve_ratios)
-  } else if self.stage == SRGB &&
-    self.gains.length() == 3 &&
-    self.profile is Some(t) {
-    matrix_rgb(t.matrix, r, g, b)
+  } else if self.matrix is Some(matrix) {
+    matrix.apply(r, g, b)
   } else {
     RGB(r, g, b)
   }
@@ -598,8 +603,8 @@ fn OutputTransform::linear_rgb(
   }
   // Look up the curve at baseline EV, independent of user edits. A scalar
   // gain commutes with a linear color matrix, so apply it directly in sRGB.
-  let gain = if self.profile_gain is Some(m) {
-    let RGB(rr, gg, bb) = matrix_rgb(self.to_rimm, r, g, b)
+  let gain = if self.profile_gain is Some((m, to_rimm)) {
+    let RGB(rr, gg, bb) = to_rimm.apply(r, g, b)
     self.gain * m.gain(x, y, rr, gg, bb)
   } else {
     self.gain
@@ -615,9 +620,10 @@ fn OutputTransform::display_rgb(
   r : Double,
   g : Double,
   b : Double,
+  rounding~ : ProfileRounding = Exact,
 ) -> RGB {
   let RGB(r, g, b) = if self.look is Some(look) {
-    look.apply(x, y, r, g, b)
+    look.apply(x, y, r, g, b, rounding~)
   } else {
     RGB(r, g, b)
   }
@@ -1512,7 +1518,17 @@ fn RawImage::render(
       balance,
       recovered[:],
     )
-    output.display_row(colors, count, profile_geometry, line)
+    output.display_row(
+      colors,
+      count,
+      profile_geometry,
+      line,
+      rounding=if bits == 8 && !linear && background == Transparent {
+        SrgbByte
+      } else {
+        Exact
+      },
+    )
     if repeat is Some(cache) {
       cache.scatter(colors, pixels, row, layout.step_x, linear)
       continue

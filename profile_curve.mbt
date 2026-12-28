@@ -128,6 +128,10 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
     let slope = (y[right] - y[right - 1]) / h + d[right - 1] * h / 6.0
     return y[right] + slope * (t - x[right])
   }
+  // An SDR spline with two knots is the identity on (0, 1).
+  if right == 1 && !self.hdr && t > 0.0 {
+    return t
+  }
   if !self.bins.is_empty() && t > 0.0 {
     // Here t < x[last] <= 1. Scaling by a power of two is exact.
     let i = (t * 256.0).to_int()

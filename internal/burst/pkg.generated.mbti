@@ -1,0 +1,21 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/burst"
+
+import {
+  "molang163/moondng",
+}
+
+// Values
+pub fn levels(Array[@moondng.RawImage]) -> Array[Double]?
+
+pub fn matching(@moondng.Metadata, @moondng.Metadata) -> Bool
+
+pub fn varied(Array[@moondng.RawImage]) -> Bool
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
