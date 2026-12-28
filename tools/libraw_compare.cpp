@@ -17,16 +17,28 @@ struct XmpRuntime {
 #endif
 
 int main(int argc, char **argv) {
-    const bool stored = argc == 4 && !std::strcmp(argv[3], "--stored");
-    if (argc != 3 && !stored) {
-        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored]\n";
+    bool stored = false, second = false;
+    if (argc < 3 || argc > 5) {
+        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored] [--second]\n";
         return 2;
+    }
+    for (int i = 3; i < argc; ++i) {
+        if (!stored && !std::strcmp(argv[i], "--stored")) stored = true;
+        else if (!second && !std::strcmp(argv[i], "--second")) second = true;
+        else return 2;
     }
 #ifdef MOONDNG_USE_DNGSDK
     XmpRuntime xmp;
     dng_host host;
 #endif
     LibRaw raw;
+    if (second) {
+#if LIBRAW_VERSION >= LIBRAW_MAKE_VERSION(0, 21, 0)
+        raw.imgdata.rawparams.shot_select = 1;
+#else
+        raw.imgdata.params.shot_select = 1;
+#endif
+    }
 #ifdef MOONDNG_USE_DNGSDK
     // LibRaw 0.22.3 always delegates JPEG XL to the SDK when available.
     // Keep its native decoders for other formats and request stage 1.
@@ -38,6 +50,10 @@ int main(int argc, char **argv) {
         LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL);
 #endif
     int err = raw.open_file(argv[1]);
+    if (!err && second && raw.imgdata.idata.raw_count != 2) {
+        std::cerr << "LibRaw did not find two readings\n";
+        return 1;
+    }
     if (!err && stored) {
         // LibRaw normally expands LinearizationTable while unpacking. Use
         // an identity curve for the separate pre-table comparison only.

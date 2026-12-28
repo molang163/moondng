@@ -49,8 +49,10 @@ def difference(samples, reference):
     return dict(differences=count, samples=samples.size, max_abs=peak)
 
 
-def libraw_compare(binary, source, output, shape, *, stored=False):
+def libraw_compare(binary, source, output, shape, *, stored=False, second=False):
     cmd = [binary, source, output] + (["--stored"] if stored else [])
+    if second:
+        cmd.append("--second")
     result = subprocess.run(cmd, text=True, capture_output=True, errors="replace", timeout=300)
     match = re.search(r"(\d+)x(\d+)x(\d+), pitch=\d+, differences=(\d+)/(\d+), max_abs=(\d+)",
                       result.stdout)
@@ -164,7 +166,18 @@ def photo(source, cli, sdk, libraw, work, original=None):
             with other.open("wb") as f:
                 run(helper, path, stdout=f)
             return difference(samples, np.fromfile(other, "=f4").reshape(h, w))
-        return libraw_compare(libraw, path, raw, shape, stored=ref.get("linearization_entries", 0) > 0)
+        stored = ref.get("linearization_entries", 0) > 0
+        if c == 2 and info["bayer"] != "NoCFA" and dtype == np.dtype("<u2"):
+            # LibRaw exposes each CFA reading as a separate shot.
+            plane = work / "reading.raw"
+            readings = []
+            for i in range(2):
+                np.ascontiguousarray(samples[:, :, i]).tofile(plane)
+                readings.append(libraw_compare(libraw, path, plane, (h, w, 1),
+                                               stored=stored, second=i == 1))
+            return dict(differences=sum(r["differences"] for r in readings), samples=samples.size,
+                        max_abs=max(r["max_abs"] for r in readings), readings=readings)
+        return libraw_compare(libraw, path, raw, shape, stored=stored)
 
     def record(name, action):
         try:
