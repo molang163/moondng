@@ -66,3 +66,55 @@ test "thumbnail fits an oriented crop, keeps partial blocks and controls" {
     )
   }
 }
+
+///|
+test "warped Bayer drafts align all three channels on a cropped ramp" {
+  let src = decode(container_fixture(extra={ 50714: (3, [0, 0]) }))
+  let active : Rect = { x: 1, y: 3, width: 64, height: 48, }
+  let width = 66
+  let height = 52
+  let samples = make_samples(width * height)
+  for y in 0..<active.height {
+    for x in 0..<active.width {
+      samples[(y + active.y) * width + x + active.x] = (1000 + 80 * x + 240 * y).to_uint16()
+    }
+  }
+  let warp : Warp = {
+    kind: 1,
+    reciprocal: false,
+    streaming: true,
+    center: optical_center(0.0, 0.0, active),
+    curves: [1.0, 0.9, 0.8].map(k => FixedArray::from_array([k, 0.0, 0.0, 0.0])),
+    low: 0.8,
+    high: 1.0,
+  }
+  let plan = OpcodePlan::new(active.raster())
+  plan.rgb.push(Deform(warp, active.raster()))
+  let lens = { ..src.lens, full: plan, required: plan, }
+  for orientation in 1..<=8 {
+    let meta = {
+      ..src.meta,
+      width,
+      height,
+      active,
+      orientation,
+      camera: color_fixture(),
+      default_crop_origin: [10.0, 10.0],
+      default_crop_size: [37.0, 25.0],
+    }
+    let raw = { ..src, meta, samples, data: U16(samples), lens, }
+    // Linear ramps survive area averaging, even at the single-site ends.
+    // The full reconstruction applies the curves before averaging.
+    let full = raw.scene(step=4)
+    let draft = raw.thumbnail_scene(4)
+    assert_eq((draft.width, draft.height), (full.width, full.height))
+    for i, expected in full.data {
+      assert_true(
+        (draft.data[i] - expected).abs() < 0.000001F,
+        msg="orientation \{orientation} at \{i}, \{draft.data[i]} vs \{expected}",
+      )
+    }
+    let image = raw.thumbnail(10)
+    assert_eq((image.width, image.height), (full.width, full.height))
+  }
+}

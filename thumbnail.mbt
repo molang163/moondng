@@ -5,6 +5,8 @@
 /// Develop a display-sized image whose longer side is at most max_size.
 /// Small images take the normal develop path. Larger ones use the smallest
 /// integer scene step that fits, then apply color and tone at that size.
+/// At steps of four or more, common Bayer lens corrections can run on
+/// averaged sensor samples, so fine edges may differ from a full render.
 /// This is a draft from decoded samples, independent of embedded previews.
 /// White balance on a reduced scene requires three camera planes.
 /// Invalid sizes or controls raise InvalidOption. Image errors propagate
@@ -51,7 +53,7 @@ pub fn RawImage::thumbnail(
     },
   }
   let step = (edge - 1) / max_size + 1
-  let tile = self.scene(step~)
+  let tile = self.thumbnail_scene(step)
   let row = FixedArray::make(tile.width * 3, 0.0F)
   let stride = 3 * (bits / 8)
   let max_code = (1 << bits) - 1
