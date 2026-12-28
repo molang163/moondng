@@ -104,6 +104,12 @@ for comparisons against `djxl`.
   Groups of rows containing only positive zero skip the horizontal transform.
 - Gabor filtering shares input taps between four adjacent outputs. Without
   cropping or EPF, it updates each plane in place using two scratch rows.
+- The DNG reader passes a complete codestream as a view of the TIFF block.
+  Single-pass integer Modular frames with independent, full-resolution
+  groups use one reusable group of planes. Each group applies any local
+  transforms and the global reversible color transform before packing.
+  Global palettes, squeeze, extra channels and filtering still use the
+  full renderer.
 - The DNG reader borrows dense planes, writes integer codes directly, and
   combines inverse XYB, the source color matrix and linear RGB packing.
   Samples in [0, 1) are scaled in double precision and rounded with a bounded

@@ -91,6 +91,7 @@ pub fn Frame::adjust_region(Self, (Int32, Int32, Int32, Int32)) -> (Int32, Int32
 pub fn Frame::alloc_tracker(Self) -> @grid.AllocTracker?
 pub fn Frame::current_loading_group(Self) -> TocGroup?
 pub fn Frame::data(Self, TocGroupKind) -> BytesView?
+pub fn Frame::decode_modular_groups(Self, (Int32, Int32, Array[@grid.Grid[Int32]]) -> Unit) -> Bool raise @bitstream.JxlError
 pub fn Frame::feed_bytes(Self, BytesView) -> BytesView raise @bitstream.JxlError
 pub fn Frame::header(Self) -> FrameHeader
 pub fn Frame::image_header(Self) -> @image.ImageHeader

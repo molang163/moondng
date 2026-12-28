@@ -176,6 +176,7 @@ pub fn JxlImageBuilder::build_uninit(Self) -> UninitializedJxlImage
 pub fn JxlImageBuilder::default() -> Self
 pub fn JxlImageBuilder::force_wide_buffers(Self, Bool) -> Self
 pub fn JxlImageBuilder::read(Self, Bytes, apply_orientation? : Bool) -> JxlImage raise @bitstream.JxlError
+pub fn JxlImageBuilder::read_codestream(Self, BytesView, apply_orientation? : Bool) -> JxlImage raise @bitstream.JxlError
 
 #derive(@debug.Debug)
 pub(all) enum LoadResult {
