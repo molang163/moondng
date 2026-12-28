@@ -254,7 +254,7 @@ pub fn SceneColor::to_display(
   dy : Double,
 ) -> Unit {
   let line = self.line(row, count, x, y, dx, dy)
-  self.out.display_row(row, count, self.geometry, line)
+  self.out.display_row(row, count, self.geometry, line, rounding=SceneFloat)
 }
 
 ///|
@@ -469,12 +469,8 @@ fn[T : RowChannel] OutputTransform::linear_row(
   // original multiplication order, including the final exposure scalar.
   if balance.is_empty() &&
     excess.length() == 0 &&
-    self.hue_sat is None &&
     self.profile_gain is None &&
-    self.stage == SRGB &&
-    self.gains.length() == 3 &&
-    self.profile is Some(profile) {
-    let matrix = RgbMatrix::new(profile.matrix)
+    self.matrix is Some(matrix) {
     let gain = self.gain
     for p in 0..<count {
       let i = p * 3
@@ -532,6 +528,7 @@ fn[T : RowChannel] OutputTransform::display_row(
   count : Int32,
   g : RenderGeometry,
   line : PixelLine,
+  rounding~ : ProfileRounding = Exact,
 ) -> Unit {
   if self.look is None && self.midtones == 1.0 && self.saturation == 1.0 {
     if self.tone == Natural {
@@ -560,8 +557,8 @@ fn[T : RowChannel] OutputTransform::display_row(
     look.table is None &&
     look.curve is None &&
     look.rgb is None {
-    let to_rimm = RgbMatrix::new(look.to_rimm)
-    let to_srgb = RgbMatrix::new(look.to_srgb)
+    let to_rimm = look.to_rimm
+    let to_srgb = look.to_srgb
     let gain = look.shadow_gain
     for p in 0..<count {
       let i = p * 3
@@ -579,6 +576,20 @@ fn[T : RowChannel] OutputTransform::display_row(
     }
     return
   }
+  // Enable guarded interpolation only when the table is the last
+  // operation before the indicated conversion.
+  let rounding = if self.tone == Clip &&
+    self.midtones == 1.0 &&
+    self.saturation == 1.0 &&
+    self.look is Some(look) &&
+    !look.hdr &&
+    look.rgb is Some(tables) &&
+    tables.shared_grid &&
+    tables.tables[0].gamma == 3 {
+    rounding
+  } else {
+    Exact
+  }
   let { x, y, dx, dy, } = line
   for p in 0..<count {
     let i = p * 3
@@ -590,6 +601,7 @@ fn[T : RowChannel] OutputTransform::display_row(
       T::read(row[i]),
       T::read(row[i + 1]),
       T::read(row[i + 2]),
+      rounding~,
     )
     row[i] = T::write(r)
     row[i + 1] = T::write(green)
