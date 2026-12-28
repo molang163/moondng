@@ -315,7 +315,13 @@ fn decode_jxl(
   planes : Int32,
 ) -> Samples raise DngError {
   let out = make_samples(width * height * planes)
-  decode_jxl_into(block, width, height, planes, Integer(out, 1 << bits))
+  decode_jxl_into(
+    block,
+    width,
+    height,
+    planes,
+    Integer(out, wide_sample_limit(bits)),
+  )
   out
 }
 
@@ -512,12 +518,11 @@ fn decode_jxl_into(
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
-          // limit is a power of two.
           let combined = r | g | blue_code
           guard combined >= 0 else {
             raise Invalid("non-finite JPEG XL sample")
           }
-          guard combined < limit else {
+          guard r < limit && g < limit && blue_code < limit else {
             raise Invalid("JPEG XL sample exceeds BitsPerSample range")
           }
           let j = (pos + i) * 3

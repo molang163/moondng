@@ -149,6 +149,68 @@ fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
 }
 
 ///|
+// libjxl 0.13, 6x5 RGB, 16-bit Modular. Only the red sample at (2, 2)
+// exceeds the TIFF depth. Adobe stage 1 keeps it. Stage 2 uses the last
+// lookup entry for 1024 or clips at white when there is no table.
+test "JPEG XL keeps highlight headroom until linearization" {
+  let block = @hex.decode(
+    "ff0a2020fc00142d020800010078004b12a5428524d642e6ad0e001c0000a00bc400f0ccbc561e0080f6900000",
+  )
+  let file = jxl_fixture(block, extra={
+    258: (3, [10, 10, 10]),
+    262: (3, [34892]),
+    277: (3, [3]),
+    50714: (3, [0, 0, 0, 0, 0, 0]),
+    50717: (4, [65535, 65535, 65535]),
+    50712: (3, Array::makei(1024, i => i * 65535 / 1023)),
+    273: (4, [700 + 2 * 1024]),
+  })
+  let raw = decode(file)
+  assert_eq(raw.samples[39].to_int(), 1023)
+  assert_eq(raw.samples[42].to_int(), 1024)
+  assert_eq(raw.to_le_bytes()[84:86], b"\x00\x04"[:])
+  assert_eq(raw.to_le_bytes(linearized=true)[84:86], b"\xff\xff"[:])
+  let partial = decode_header(file)
+  partial.put_block(0, partial.decode_block(0, block))
+  assert_eq(partial.to_le_bytes(), raw.to_le_bytes())
+  let plain = @hex.decode(
+    "ff0a2020fc00142d020800010074004b12a5428524d6463cd87e42d2aa0bc40070bcf9af2fff010068070900",
+  )
+  let rgb = decode(jxl_rgb_fixture(plain, bits=14))
+  assert_eq(rgb.samples[42].to_int(), 16385)
+  let source = LinearSource::new(rgb, [1.0, 1.0, 1.0], false)
+  assert_eq(source.sample(42, 1, 1, 0), 1.0)
+  let bad = @hex.decode(
+    "ff0a2020fc00142d020800010088004b12a54285249a8078b09dd0b42a718118008635ff07006cf9dfff0f0050d5480000",
+  )
+  assert_true(
+    (Ok(decode(jxl_rgb_fixture(bad, bits=14))) catch { e => Err(e) })
+    is Err(Invalid("JPEG XL sample exceeds BitsPerSample range")),
+  )
+}
+
+///|
+// cjxl -d 0.5 -e 4, RGB(16800, 8100, 5228), BT.2100 primaries. Exercise
+// both the direct linear XYB path and the separate transfer-function path.
+// Combining the three reconstructed codes with bitwise OR exceeds the
+// headroom limit even though each channel individually fits.
+test "JPEG XL checks XYB highlights per channel" {
+  let linear = @hex.decode(
+    "ff0a2020fc24e4d12200130800680097e9285dc2d86c2f0c1212ce60e3426237477d64ed01a4a82401",
+  )
+  let srgb = @hex.decode(
+    "ff0a2020fc24e4712300130800680097e9285dc2d86c2f0c12128e60e342e19b331c513b8014952400",
+  )
+  for
+    (block, rgb) in [(linear, [16848, 8101, 5225]), (srgb, [16773, 8091, 5101])] {
+    let raw = decode(jxl_rgb_fixture(block, bits=14))
+    for i in 0..<90 {
+      assert_true((raw.samples[i].to_int() - rgb[i % 3]).abs() <= 1)
+    }
+  }
+}
+
+///|
 test "JPEG XL auxiliary channels do not add TIFF planes or unpremultiply colors" {
   // libjxl 0.13 lossless, 6x5. The depth plane cycles through 1,2,3.
   // In the second image alpha is 127 and the RGB codes are premultiplied.

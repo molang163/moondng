@@ -303,8 +303,15 @@ test "SOF3 can store right-aligned TIFF codes at a wider precision" {
     jpeg_part(0xc4, jpeg_table(b"\x0f")) +
     jpeg_scan()
   assert_eq(jpeg_read(start + b"\x0f\xfe", 1, bits=12), [4095])
+  // A one-code overshoot is still a positive sample in the wider frame.
+  assert_eq(jpeg_read(start + b"\x0f\xff\x00", 1, bits=12), [4096])
+  assert_eq(jpeg_read(start + b"\x10\x7e", 1, bits=12), [4223])
   assert_true(
-    jpeg_error(start + b"\x0f\xff\x00", bits=12)
+    jpeg_error(start + b"\x10\x7f", bits=12)
+    is Invalid("JPEG sample exceeds BitsPerSample range"),
+  )
+  assert_true(
+    jpeg_error(start + b"\x00\xff\x00", bits=8)
     is Invalid("JPEG sample exceeds BitsPerSample range"),
   )
 }
