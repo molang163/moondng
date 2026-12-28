@@ -8,6 +8,10 @@ fn add_files(files : Js) -> Unit {
     return
   }
   let count = files.num("length").to_int()
+  if count == 1 && files.at(0).str("name").to_lower().has_suffix(".json") {
+    load_recipe(files.at(0))
+    return
+  }
   let mut first : Frame? = None
   let mut skipped = 0
   let mut oversized = 0
@@ -68,6 +72,51 @@ fn add_files(files : Js) -> Unit {
     }
     view.open(frame)
   }
+}
+
+///|
+/// Take over a saved recipe, its crop and local adjustments included.
+fn load_recipe(file : Js) -> Unit {
+  let name = file.str("name")
+  guard app.current is Some(frame) && view.ready else {
+    notice(
+      say(
+        "先打开一张照片，再把配方拖进来。", "Open a photo first, then drop the recipe on it.",
+      ),
+    )
+    return
+  }
+  read_text(file, text => {
+    guard app.current is Some(now) && physical_equal(now, frame) else { return }
+    let (edits, _) = @recipe.adjustments(@json.parse(text)) catch {
+      _ => {
+        notice(
+          say(
+            "“\{name}”不是这个版本能用的配方。",
+            "“\{name}” is not a recipe for this version.",
+          ),
+        )
+        return
+      }
+    }
+    settle()
+    frame.undo.push(frame.edits)
+    frame.redo.clear()
+    frame.restore(for_photo(edits))
+    let placed = edits.geometry != @edit.Geometry::whole() ||
+      !edits.locals.is_empty()
+    notice(
+      if placed {
+        say(
+          "已套用配方，含裁剪和局部调整，可以撤销。", "Recipe applied, with its crop and local adjustments. Undo takes it back.",
+        )
+      } else {
+        say(
+          "已套用配方，可以撤销。", "Recipe applied. Undo takes it back.",
+        )
+      },
+    )
+  })
 }
 
 ///|
