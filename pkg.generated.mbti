@@ -23,9 +23,17 @@ pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : 
 
 pub fn decode_header(Bytes) -> RawImage raise DngError
 
+pub fn decode_with_dcp(Bytes, Bytes, image? : Int32) -> RawImage raise DngError
+
+pub async fn decode_with_dcp_at(Int64, async (Int64, Int32) -> Bytes, Bytes, image? : Int32) -> RawImage
+
 pub fn embedded_original(Bytes) -> OriginalArchive raise DngError
 
 pub async fn embedded_original_at(Int64, async (Int64, Int32) -> Bytes) -> OriginalArchive
+
+pub fn export_dcp(Bytes, index? : Int32) -> Bytes raise DngError
+
+pub async fn export_dcp_at(Int64, async (Int64, Int32) -> Bytes, index? : Int32) -> Bytes
 
 pub fn inspect_dng(Bytes) -> Metadata raise DngError
 
@@ -547,6 +555,7 @@ pub struct RawImage {
   mut sof3_overrange : Int32
   // private fields
 }
+pub fn RawImage::bayer_codes(Self) -> FixedArray[UInt16] raise DngError
 pub fn RawImage::blocks(Self) -> Array[RawBlock]
 pub fn RawImage::decode_block(Self, Int32, Bytes) -> DecodedBlock raise DngError
 pub fn RawImage::develop(Self, exposure? : Double, brightness? : Double, saturation? : Double, temperature? : Double, tint? : Double, single? : Bool, hue_sat? : Bool, profile_gain? : Bool, look? : Bool, icc? : IccMode, highlights? : Bool, lens? : Bool, stage? : Stage, algorithm? : Demosaicer, tone? : Tone, bits? : Int32, orientation? : Int32, sample? : Int32, best_quality? : Bool, preview_edge? : Int32, mask? : AuxiliaryImage, background? : MaskBackground) -> Image raise DngError
@@ -563,6 +572,7 @@ pub fn RawImage::sensor_plane(Self, lens? : Bool, sample? : Int32) -> FixedArray
 pub fn RawImage::source_position(Self, Int32, Int32, orientation? : Int32, stage? : Stage, best_quality? : Bool, lens? : Bool, sample? : Int32) -> (Int32, Int32)?
 pub fn RawImage::to_le_bytes(Self, linearized? : Bool) -> Bytes
 pub fn RawImage::value_at(Self, Int32, Int32, plane? : Int32) -> Double?
+pub fn RawImage::with_mosaic(Self, SampleData, black? : Array[Double], white~ : Double, noise_profile? : Array[Double]) -> Self raise DngError
 pub fn RawImage::with_profile(Self, Int32) -> Self raise DngError
 
 pub struct RawRows {

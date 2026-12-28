@@ -154,6 +154,7 @@ fn Ifd::camera(
   dir : Ifd,
   channels : Int32,
   baseline : Double,
+  primary~ : Bool,
 ) -> Camera raise DngError {
   let neutral = self.numbers(50728, channels, [3, 5])
   let white_xy = self.numbers(50729, 2, [5])
@@ -179,7 +180,7 @@ fn Ifd::camera(
   let profile1 = dir.profile(self, 0, matched, channels)
   let profile2 = if [50722, 50779, 50965].any(tag => dir.entries.contains(tag)) ||
     (channels != 3 && dir.entries.contains(50726)) ||
-    (dir.offset == self.offset && self.entries.contains(50724)) {
+    (primary && self.entries.contains(50724)) {
     let second = dir.profile(self, 1, matched, channels)
     if dir.entries.contains(50778) &&
       dir.entries.contains(50779) &&

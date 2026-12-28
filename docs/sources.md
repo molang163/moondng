@@ -21,6 +21,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   ProfileGainTableMap on pp. 71–73 and 88. The [coverage table](dng-coverage.md)
   uses the PDF under Adobe's specification download heading. Page 21
   explicitly includes CFA (32803) for JPEG XL in this copy.
+- DNG 1.7.1.0 pp. 48 and 51–52 describe the standalone profile directory and copying policies. The [DCP comparison](camera-profiles.md#sdk-comparison--sdk-对照) uses a [separate test executable](../tools/dcp_sdk.cpp) built locally against Adobe DNG SDK 1.7.1 to parse, match and rewrite profiles.
 - DNG 1.7.1.0 pp. 58–59 and 105–122 define the three opcode lists and their numeric domains. We used a local build of Adobe DNG SDK 1.7.1 `dng_validate` under the SDK license as an independent test tool for stage images and trim coordinates. Neither SDK sources nor binaries are distributed here. See [measurements](verification.md#校正指令与坐标).
 - [TIFF 6.0 and BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html), [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) and DNG 1.7.1.0 pp. 16–22, 56 and 97 cover directory layouts, numeric samples, predictors and block order. For 24-bit floating-point byte order only, we also checked the Adobe DNG SDK reader (`dng_read_image.cpp`) against HDRMerge, LibRaw and tifffile. No SDK code is included.
 - [TIFF 6.0](https://download.osgeo.org/libtiff/doc/TIFF6.pdf), sections 20–21, and [TIFF Technical Note 2](https://libtiff.gitlab.io/libtiff/specification/technote2.html) cover YCbCr coding ranges, sample positions, separate planes and JPEGTables. DNG pp. 16–22, 53–55 and 65–70 specify auxiliary image roles, preview settings and depth.
@@ -151,3 +152,24 @@ part of the MoonBit decoder or browser runtime.
 | [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) | PNG, JPEG and ImageCms preview verification, MIT-CMU |
 | [Playwright for Python](https://github.com/microsoft/playwright-python/blob/main/LICENSE) | Local offline Chrome tests, Apache-2.0 |
 | [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](../.github/workflows/ci.yml). |
+
+## Handheld RAW bursts
+
+- Samuel W. Hasinoff, Dillon Sharlet, Ryan Geiss, Andrew Adams, Jonathan T.
+  Barron, Florian Kainz, Jiawen Chen and Marc Levoy,
+  [Burst photography for high dynamic range and low-light imaging on mobile cameras](https://www.hdrplusdata.org/hdrplus.pdf),
+  ACM Transactions on Graphics 35(6), 2016, and the
+  [supplement](https://hdrplusdata.org/hdrplus_supp.pdf). The MoonBit implementation
+  uses Bayer-cell pyramids and local block registration. It estimates subpixel
+  shifts from symmetric gradients and tests residuals in the spatial domain.
+- The same authors' [Google HDR+ Burst Photography Dataset](https://hdrplusdata.org/dataset.html)
+  and [storage notes](https://storage.googleapis.com/hdrplusdata/README.html),
+  licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+  The [burst comparison](burst.md) identifies twelve scenes from
+  `gs://hdrplusdata/20171106_subset/`. Inputs come from `bursts/<scene>/`.
+  Google reference indices and merged RAWs come from `results_20171023/<scene>/`.
+  The originals stay outside the repository. Locally generated comparison sheets
+  crop, white-balance, brighten, scale and label this material and retain
+  attribution and the same license. The [single-image noise comparison](burst.md#单张实测)
+  uses crops and aligned averages from [22 of these frames](../tools/raw_noise/frames.sha256)
+  under the same license.

@@ -15,6 +15,12 @@ let help =
   #|  moondng tags INPUT.dng
   #|  moondng tag INPUT.dng DIRECTORY TAG OUTPUT
   #|    Use a directory and decimal tag number from tags, e.g. ifd0 700 for XMP.
+  #|  moondng export-profile INPUT.dng OUTPUT.dcp [--index N]
+  #|  moondng denoise INPUT.dng OUTPUT.dng [--strength 0..1]
+  #|  moondng burst OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference N] [--exposure EV] INPUT.dng ...
+  #|    Merge up to 15 equal-exposure Bayer frames. Reference is zero-based (default auto).
+  #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
+  #|    --exposure affects PNG development only. RAW levels and shifts are printed as JSON.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
@@ -30,7 +36,7 @@ let help =
   #|  --saturation N  Chroma scale, 0 to 2 (default 1)
   #|  --temperature K  Black-body white balance, 1667–15000 K (default as shot)
   #|  --tint N        White balance shift, -150 green to +150 magenta
-  #|  --camera-profile NAME  Select an embedded profile by name or zero-based index
+  #|  --camera-profile NAME  Embedded name, zero-based index or external FILE.dcp
   #|  --look on|off   Camera look, curve and RGB tables (auto for SDR display looks and curves)
   #|  --icc NAME      off (default), as-shot or current instead of DNG color
   #|  --profile NAME  auto (interpolate when possible) or single (prefer daylight)
@@ -97,7 +103,11 @@ async fn[A] read_input(
 
 ///|
 async fn read_photo(path : String) -> @dng.RawImage {
-  let raw = read_input(path, @dng.decode, @dng.decode_at)
+  warn_precision(read_input(path, @dng.decode, @dng.decode_at))
+}
+
+///|
+async fn warn_precision(raw : @dng.RawImage) -> @dng.RawImage {
   if raw.sof3_overrange > 0 {
     @stdio.stderr.text.write(
       "moondng: warning: preserved \{raw.sof3_overrange} LinearRaw codes above SOF3 precision\n",
@@ -435,15 +445,7 @@ async fn develop(
       "transparent output requires PNG, or set --background black or white",
     )
   }
-  let raw = if layer_index is Some(i) {
-    guard read_layer(path, Some(i)).camera_image is Some(raw) else {
-      raise Usage("--image requires a reduced RAW or enhanced image")
-    }
-    raw
-  } else {
-    read_photo(path)
-  }
-  let raw = if selected is Some(name) { select_profile(raw, name) } else { raw }
+  let raw = read_for_develop(path, layer_index, selected)
   if pfm {
     let image = raw.develop_float(
       sample~,
@@ -593,6 +595,10 @@ async fn run(args : ArrayView[String]) -> Unit {
         },
       )
     }
+    ["export-profile", path, output, .. args] =>
+      export_profile(path, output, args)
+    ["denoise", path, output, .. args] => denoise(path, output, args)
+    ["burst", output, .. args] => burst(output, args)
     ["convert", path, output, .. opts] => convert(path, output, opts)
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)

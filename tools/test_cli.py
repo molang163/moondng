@@ -384,6 +384,25 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_export_and_select_dcp(self):
+        # A file may have the same name as a profile in the DNG.
+        self.source.write_bytes(fixture(profiles=True).replace(b"Studio", b"My.dcp"))
+        self.cli("export-profile", self.source, "My.dcp", "--index", "0")
+        self.cli("export-profile", self.source, "as shot.DCP")
+
+        def pixels(name, profile):
+            self.cli("develop", self.source, name, "--camera-profile", profile)
+            return (self.folder / name).read_bytes()
+
+        day = pixels("day.ppm", "0")
+        studio = pixels("studio.ppm", "1")
+        self.assertNotEqual(day, studio)
+        self.assertEqual(studio, pixels("selected.ppm", "as shot.DCP"))
+        self.assertEqual(studio, pixels("named.ppm", "My.dcp"))
+        self.assertEqual(day, pixels("file.ppm", "./My.dcp"))
+        self.cli("export-profile", self.source, "bad.dcp", "--index", "2", status=1)
+        self.assertFalse((self.folder / "bad.dcp").exists())
+
     def test_profiles_and_look(self):
         photo = fixture(profiles=True)
         self.source.write_bytes(photo)

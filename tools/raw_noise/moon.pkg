@@ -1,0 +1,12 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/edit",
+  "molang163/moondng/burst",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>连拍合成 · moondng</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #141618; color: #f4f5f6 }
+  body { max-width: 900px; margin: auto; padding: 0 clamp(18px, 4vw, 44px) 32px }
+  header, .controls, .feedback { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+  header { padding: 22px 0; border-bottom: 1px solid #363a3e }
+  header b { font-size: 21px; letter-spacing: -.6px; margin-right: auto }
+  small, details, label { color: #b5bcc3; font-size: 14px }
+  h1 { margin: 32px 0 16px; font-size: 26px; font-weight: 600 }
+  button, select, a { font: inherit; color: inherit; padding: 10px 16px; border-radius: 8px;
+    background: #25282c; border: 1px solid #494e54; text-decoration: none; cursor: pointer }
+  :disabled { opacity: .5; cursor: default }
+  #pick { width: 100%; padding: 30px 16px; border: 1px dashed #70767d; background: #1c1f22 }
+  #pick svg, #pick small { display: block; margin: 6px auto }
+  #pick svg { color: #93ddcd; margin-bottom: 12px }
+  #pick:enabled:hover, body.dragging #pick { border-color: #93ddcd; background: #1d2b2a }
+  .controls { margin-top: 22px }
+  label { flex: 1; min-width: min(100%, 240px) }
+  select { font-size: 16px; width: 100%; margin-top: 5px; text-overflow: ellipsis }
+  #go { align-self: end; min-width: 130px }
+  #go:enabled, a { color: #0b2520; background: #93ddcd; border-color: transparent; font-weight: 600 }
+  #go:enabled:hover, a:hover { background: #b4ecde }
+  .feedback { margin: 18px 0 }
+  #status { flex: 1 1 210px; overflow-wrap: anywhere; font-size: 15px }
+  .error { color: #ffb598 }
+  img { width: 100%; max-height: 72vh; object-fit: contain }
+  details { margin-top: 28px }
+  summary { cursor: pointer; width: fit-content }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px }
+  @media (max-width: 500px) { #go { width: 100% } }
+</style>
+<header><b>moondng</b><small>照片仅在本机处理</small></header>
+<main>
+  <h1>连拍合成</h1>
+  <input type="file" id="files" multiple accept=".dng,image/x-adobe-dng" hidden>
+  <button id="pick">
+    <svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <rect x="3" y="4" width="26" height="20" rx="3"/>
+      <path d="M7 19l6-7 6 7 4-4 3 3M8 28q0 2 3 2h20q3 0 3-3V10M14 34q0 2 3 2h19q3 0 3-3V16"/>
+    </svg>
+    <strong id="pickText">选择或拖入连拍照片</strong>
+    <small>同一次连拍的 3–15 张 Bayer DNG</small>
+  </button>
+  <div class="controls">
+    <label>参考帧<select id="reference" disabled><option value="-1">自动选择</option></select></label>
+    <button id="go" disabled>开始合成</button>
+  </div>
+  <div class="feedback">
+    <span id="status" role="status"></span>
+    <a id="raw" hidden download="burst.dng">下载 DNG</a>
+    <a id="save" hidden download="burst.png">下载 PNG</a>
+  </div>
+  <img id="preview" alt="合成结果" hidden>
+</main>
+<details><summary>开源许可</summary><pre><!--NOTICES--></pre></details>
+
+<script id="worker" type="text/plain">
+// Keep engine and handler in one blob. A local file may have an opaque
+// origin and cannot reliably import a second blob from a module worker.
+const api = {};
+((exports) => {
+/*ENGINE*/
+})(api);
+self.onmessage = async ({data: {files, reference, part, parts}}) => {
+  // The second worker can finish before the first has read the last frame.
+  const bottom = new Promise(resolve => { self.onmessage = event => resolve(event.data); });
+  function progress(status) {
+    if (part === 0) postMessage({status});
+  }
+  try {
+    for (const [i, file] of files.entries()) {
+      progress(`正在读取第 ${i + 1} / ${files.length} 张…`);
+      const error = api.add_frame(new Uint8Array(await file.arrayBuffer()));
+      if (error) throw new Error(`${file.name}：${error}`);
+    }
+    progress("正在对齐连拍照片…");
+    const info = JSON.parse(api.prepare(reference, part, part + 1, parts));
+    if (info.error) throw new Error(info.error);
+    progress(`正在合成，参考帧为第 ${info.reference + 1} 张…`);
+    const rows = api.merge_rows();
+    if (!rows.length) throw new Error(api.error_message());
+    if (part === 1) return postMessage({rows}, [rows.buffer]);
+    const other = parts === 2 ? await bottom : new Uint8Array();
+    progress("正在写入 DNG 并显影…");
+    api.include_dng(new Uint8Array(await files[info.reference].arrayBuffer()));
+    const png = api.finish(other);
+    const dng = api.dng();
+    if (!png.length && !dng.length) throw new Error(api.error_message());
+    const message = {info, warning: api.error_message()};
+    if (png.length) message.png = png;
+    if (dng.length) message.dng = dng;
+    postMessage(message, [png, dng].filter(a => a.length).map(a => a.buffer));
+  } catch (e) {
+    postMessage({error: e.message || String(e)});
+  }
+};
+</script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const pick = $("pick"), input = $("files"), reference = $("reference"), go = $("go");
+const save = $("save"), raw = $("raw"), preview = $("preview"), status = $("status");
+const source = URL.createObjectURL(new Blob([$("worker").textContent], {type: "text/javascript"}));
+let files = [], workers = [];
+
+function clearResult() {
+  for (const link of [raw, save]) {
+    if (!link.hidden) URL.revokeObjectURL(link.href);
+    link.hidden = true;
+    link.removeAttribute("href");
+  }
+  preview.hidden = true;
+  preview.removeAttribute("src");
+}
+
+function stop(message, error = false) {
+  for (const worker of workers) worker.terminate();
+  workers = [];
+  pick.disabled = false;
+  go.disabled = reference.disabled = !files.length;
+  go.textContent = "开始合成";
+  status.textContent = message;
+  status.classList.toggle("error", error);
+}
+
+function choose(list) {
+  if (!list.length || workers.length) return;
+  clearResult();
+  reference.replaceChildren(new Option("自动选择", "-1"));
+  files = list.length >= 3 && list.length <= 15 ? Array.from(list) : [];
+  $("pickText").textContent = files.length ? `已选 ${files.length} 张 · 重新选择` : "选择或拖入连拍照片";
+  for (const [i, file] of files.entries()) reference.add(new Option(`${i + 1} · ${file.name}`, i));
+  if (files.length) stop("");
+  else stop(`选了 ${list.length} 张，请一次选择 3–15 张 Bayer DNG。`, true);
+}
+
+pick.onclick = () => input.click();
+input.onchange = () => { choose(input.files); input.value = ""; };
+document.ondragover = event => {
+  event.preventDefault();
+  if (!workers.length) document.body.classList.add("dragging");
+};
+document.ondragleave = event => { if (!event.relatedTarget) document.body.classList.remove("dragging"); };
+document.ondrop = event => {
+  event.preventDefault();
+  document.body.classList.remove("dragging");
+  choose(event.dataTransfer.files);
+};
+
+go.onclick = () => {
+  if (workers.length) return stop("已取消，可以重新合成。");
+  clearResult();
+  status.classList.remove("error");
+  status.textContent = "正在启动…";
+  pick.disabled = reference.disabled = true;
+  go.textContent = "取消";
+  // Both workers keep decoded frames. Limit duplicate storage for larger bursts.
+  const bytes = files.reduce((sum, file) => sum + file.size, 0);
+  const parts = files.length >= 10 || bytes > 224 * 1024 ** 2 ||
+    navigator.hardwareConcurrency <= 2 || navigator.deviceMemory <= 4 || matchMedia("(pointer: coarse)").matches ? 1 : 2;
+  try {
+    for (let part = 0; part < parts; part++) {
+      const worker = new Worker(source);
+      workers.push(worker);
+      worker.onerror = event => {
+        if (workers.includes(worker)) stop(event.message || "合成中断，请减少照片数量后重试。", true);
+      };
+      worker.onmessage = ({data}) => {
+        if (!workers.includes(worker)) return;
+        if (data.error) return stop(data.error, true);
+        if (data.status) status.textContent = data.status;
+        if (data.rows) {
+          worker.terminate();
+          workers[0].postMessage(data.rows, [data.rows.buffer]);
+        }
+        if (data.png || data.dng) {
+          const info = data.info;
+          const warning = data.warning ? ` · ${data.png ? "DNG" : "PNG"} 导出失败，${data.warning}` : "";
+          stop(`合成完成，参考帧为第 ${info.reference + 1} 张，使用了 ${info.aligned} / ${files.length} 张。${warning}`, !!warning);
+          if (data.png) {
+            save.href = preview.src = URL.createObjectURL(new Blob([data.png], {type: "image/png"}));
+            save.hidden = preview.hidden = false;
+          }
+          if (data.dng) {
+            raw.href = URL.createObjectURL(new Blob([data.dng], {type: "image/x-adobe-dng"}));
+            raw.hidden = false;
+          }
+        }
+      };
+      worker.postMessage({files, part, parts, reference: Number(reference.value)});
+    }
+  } catch (e) {
+    stop(e.message, true);
+  }
+};
+</script>
+</html>
