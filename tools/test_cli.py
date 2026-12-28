@@ -86,6 +86,11 @@ class CliTest(unittest.TestCase):
             self.assertIn(b"moondng:", result.stderr)
         return result.stdout
 
+    def test_camera_look_distinguishes_missing_preview_from_bad_input(self):
+        self.assertEqual(self.cli("camera-look", self.source), b"null\n")
+        self.source.write_bytes(fixture()[:-1])
+        self.cli("camera-look", self.source, status=1)
+
     def test_batch_validates_the_recipe_before_writing(self):
         recipe = self.folder / "edits.json"
         for text in ["{", "{}", '{"version":1,"edits":{}}',

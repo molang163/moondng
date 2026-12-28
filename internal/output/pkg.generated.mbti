@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn camera_look(@moondng.RawImage, Bytes) -> @edit.Edits? raise @moondng.DngError
+
 pub fn detail(@moondng.RawImage, (Int32, Int32, Int32, Int32), Int32, FixedArray[Float], linear? : Bool) -> (@edit.Scene, FixedArray[Float]) raise @moondng.DngError
 
 pub fn jpeg_exif(@moondng.Metadata, Int32, Int32) -> Bytes
