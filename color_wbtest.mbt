@@ -120,16 +120,13 @@ test "a monochrome ForwardMatrix maps balanced camera white to D50 without an in
 }
 
 ///|
-test "ForwardMatrix must reproduce D50 within 0.01 in every XYZ component" {
+test "a singular ForwardMatrix must reproduce D50 within 0.01 in every XYZ component" {
   let camera = color_fixture()
   let white = [0.3457 / 0.3585, 1.0, 0.2958 / 0.3585]
   for axis in 0..<3 {
     for delta in [-0.0101, -0.0099, 0.0099, 0.0101] {
-      let forward = Array::make(9, 0.0)
-      for i in 0..<3 {
-        forward[i * 4] = white[i]
-      }
-      forward[axis * 4] += delta
+      let forward = Array::makei(9, i => white[i / 3] / 3.0)
+      forward[axis * 3] += delta
       let info = { ..camera, profile1: { ..camera.profile1, forward, }, }
       if delta.abs() < 0.01 {
         ignore(color_transform(info))
@@ -140,6 +137,27 @@ test "ForwardMatrix must reproduce D50 within 0.01 in every XYZ component" {
       }
     }
   }
+}
+
+///|
+test "full-rank ForwardMatrices can give a singular blend away from D50" {
+  let camera = color_fixture()
+  let day = {
+    ..camera.profile1,
+    forward: [0.9642, 0.0, 0.0, 0.0, 1.05, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let warm = {
+    ..tungsten_profile(),
+    forward: [0.0, 0.9642, 0.0, 1.05, 0.0, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let pair = { ..camera, profile1: day, profile2: Some(warm), }
+  ignore(color_transform(pair, temperature=6500.0))
+  ignore(color_transform(pair, temperature=2856.0))
+  let k = 2.0 / (1.0 / 2856.0 + 1.0 / 6500.0)
+  assert_true(
+    (Ok(color_transform(pair, temperature=k)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
 }
 
 ///|

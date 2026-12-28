@@ -25,9 +25,9 @@ Lumia 930 #2916 contains three named profiles. Each has two illuminants. Pixel 8
 
 Lumia 930 #2916 带有三套命名配置，每套有两种标定光源。Pixel 8 Pro #7751 则在一套配置里提供三种标定光源。前者用 `--camera-profile` 切换配置，后者用 `--profile auto` 综合光源，或用 `--profile single` 选单组标定。命令行先查完整名称，再查从 0 开始的序号。重名时请用序号。默认匹配拍摄时名称，找不到就用第 0 套。
 
-On the SIGMA sd Quattro [#6757](../tools/compat_samples.tsv), choose `--camera-profile Monochrome` or `--camera-profile 6` for a grayscale rendering. Both forward matrices project the three camera channels onto the gray axis. As in the Adobe DNG SDK, each `ForwardMatrix` must map equal unit inputs to D50 within 0.01 in each XYZ component. The renderer applies it directly, so it can have rank one.
+On the SIGMA sd Quattro [#6757](../tools/compat_samples.tsv), choose `--camera-profile Monochrome` or `--camera-profile 6` for a grayscale rendering. Both forward matrices project the three camera channels onto the gray axis. Full-rank matrices keep their previous behavior. For a rank-deficient `ForwardMatrix`, moondng uses the Adobe DNG SDK’s white-point test. With every input set to 1, each XYZ component must be within 0.01 of D50.
 
-SIGMA sd Quattro [#6757](../tools/compat_samples.tsv) 用 `--camera-profile Monochrome` 或 `--camera-profile 6` 显影成黑白。两个光源下的前向矩阵都把三通道投到灰轴上。与 Adobe DNG SDK 一样，输入各通道均为 1 时，要求每张 `ForwardMatrix` 的输出与 D50 白点在 X、Y、Z 三个分量上各相差不超过 0.01。显影直接乘这张矩阵，因此秩为 1 也可以使用。
+SIGMA sd Quattro [#6757](../tools/compat_samples.tsv) 用 `--camera-profile Monochrome` 或 `--camera-profile 6` 显影成黑白。两个光源下的前向矩阵都把三通道投到灰轴上。满秩矩阵沿用原来的显影算法。只有 `ForwardMatrix` 秩不足时，才要求它通过 Adobe DNG SDK 的白点检查。输入各通道均为 1 时，输出的 X、Y、Z 分量与 D50 白点各相差不超过 0.01 才能显影。
 
 When several profiles are present, an unnamed profile appears as `Embedded`. A damaged extra profile is skipped with an `ExtraCameraProfiles` diagnostic. Indices follow the remaining list in `info`. An invalid primary profile, a failed read or an exceeded input budget still stops decoding. Three-channel cameras ignore reduction matrices. Hue/saturation and look tables need both dimensions and data. Missing dimensions leave the data available through `tag` and produce a compatibility diagnostic. A complete table with invalid dimensions or values still fails validation.
 

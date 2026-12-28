@@ -101,6 +101,21 @@ fn profile_d50() -> Array[Double] {
 }
 
 ///|
+// A monochrome profile can deliberately project every color onto one
+// axis. Accept that projection if it preserves D50 (DNG SDK
+// ValidForwardMatrix). Otherwise keep the old full-rank check.
+fn check_forward(forward : Array[Double], n : Int32) -> Unit raise DngError {
+  let white = multiply(forward, Array::make(n, 1.0), n)
+  for i, target in profile_d50() {
+    if !white[i].is_finite() || (white[i] - target).abs() > 0.01 {
+      let transpose = Array::makei(3 * n, i => forward[i % 3 * n + i / 3])
+      ignore(camera_inverse(transpose, "ForwardMatrix"))
+      return
+    }
+  }
+}
+
+///|
 fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
   if p.color.is_empty() {
     raise Unsupported("missing ColorMatrix")
@@ -123,15 +138,7 @@ fn check_profile(p : Profile, n : Int32) -> Unit raise DngError {
     raise Invalid("ReductionMatrix requires more than three color planes")
   }
   if !p.forward.is_empty() {
-    // A monochrome profile can deliberately project all colors onto one
-    // axis. Only its response to balanced white matters here (DNG SDK
-    // ValidForwardMatrix). The transform uses this matrix in the forward direction.
-    let white = multiply(p.forward, Array::make(n, 1.0), n)
-    for i, target in profile_d50() {
-      guard white[i].is_finite() && (white[i] - target).abs() <= 0.01 else {
-        raise Invalid("ForwardMatrix does not map camera white to D50")
-      }
-    }
+    check_forward(p.forward, n)
   }
 }
 
@@ -481,6 +488,7 @@ fn Camera::transform(
     if forward.is_empty() {
       mul3(inverse3(color, "ColorMatrix"), reference)
     } else {
+      check_forward(forward, n)
       let ref_white = multiply(reference, Array::make(n, 1.0), n)
       check_channels(ref_white, n, "reference camera neutral")
       let balanced = reference.mapi((i, x) => x / ref_white[i / n])
