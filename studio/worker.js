@@ -162,7 +162,7 @@ const actions = {
   },
   render({request, histogram, warm}) {
     const start = performance.now();
-    const size = checked(api.render(putText(request)));
+    const size = checked(api.render_rgba(putText(request)));
     if (warm) return {};
     return {buffer: take(size), histogram: histogram ? take(4096, size) : null, time: performance.now() - start};
   },
@@ -182,18 +182,18 @@ const actions = {
     return outputParts(api.output_finish(putBuffer(buffer), scanSize));
   },
   samples({first, count}) {
-    return {buffer: take(need(api.samples(first, count)))};
+    return {buffer: take(need(api.sample_range(first, count)))};
   },
   details() {
     return {info: takeText(need(api.details()))};
   },
   async verify({file}) {
     await load(file);
-    return {checks: takeText(checked(api.verify()))};
+    return {checks: takeText(checked(api.verify_digests()))};
   },
   async attachment({file, index}) {
     await load(file);
-    return {buffer: take(checked(api.attachment(index)))};
+    return {buffer: take(checked(api.read_attachment(index)))};
   },
   async auxiliary({file, index, align}) {
     await load(file);

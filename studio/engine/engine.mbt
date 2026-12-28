@@ -428,7 +428,7 @@ fn renderer_for(
 /// request can ask for the area of a local adjustment with `mask`, counted
 /// from 1, and for marks on clipped pixels with `clip`. Returns the number of
 /// picture bytes, 0 if nothing can be shown, or a negative error length.
-#export_name("render")
+#export_name("render_rgba")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
