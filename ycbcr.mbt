@@ -34,6 +34,7 @@ fn Ifd::chroma(
   let max = 2.0 * mid - 1.0
   let full = [0.0, max, mid, max, mid, max]
   let range = if bits == 8 &&
+    self.nv21_bytes == 0 &&
     !planar &&
     self.single_preview_strip() &&
     self.preview_range_placeholder() {
@@ -115,7 +116,25 @@ fn jpeg_rgb8(out : Samples, i : Int32, l : Int32, u : Int32, v : Int32) -> Unit 
 }
 
 ///|
-// For baseline DCT we expose the reconstructed RGB8 samples, including
+// Each Cr,Cb pair is shared by the corresponding 2x2 luma cell.
+fn unpack_nv21(data : BytesView, w : Int32, h : Int32) -> Samples {
+  let n = w * h
+  let out = make_samples(3 * n)
+  for y in 0..<h {
+    let row = n + y / 2 * w
+    for x in 0..<w {
+      let i = y * w + x
+      let c = row + x / 2 * 2
+      out[3 * i] = data[i].to_uint16()
+      out[3 * i + 1] = data[c + 1].to_uint16()
+      out[3 * i + 2] = data[c].to_uint16()
+    }
+  }
+  out
+}
+
+///|
+// For baseline DCT and NV21 we expose reconstructed RGB8 samples, including
 // when TIFF stores three separate grayscale JPEG streams.
 fn Chroma::convert8(self : Chroma, samples : Samples) -> Unit {
   for i = 0; i < samples.length(); i = i + 3 {

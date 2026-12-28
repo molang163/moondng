@@ -415,7 +415,11 @@ fn auxiliary_info(
       width,
       height,
       samples_per_pixel: planes,
-      bits,
+      bits: if dir.nv21_bytes > 0 {
+        8
+      } else {
+        bits
+      },
       sample_format: format,
       compression,
       jxl_distance,
