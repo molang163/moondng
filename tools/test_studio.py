@@ -935,7 +935,10 @@ def unmatched_preview(page):
         camera = page.locator(".presets button:has(canvas)")
         expect(camera).to_have_css("opacity", "1")
         camera.tap()
-        expect(page.locator("#notice")).to_contain_text("too different")
+        warning = page.locator("#notice").filter(
+            has_text="Nothing brought the photo closer to the camera's picture. It is unchanged."
+        )
+        expect(warning).to_be_visible()
         expect(camera).to_have_css("opacity", "0.4")
         expect(camera).to_have_attribute("title", "This photo cannot match the picture the camera made")
         expect(camera).to_have_attribute("aria-pressed", "false")
@@ -943,7 +946,7 @@ def unmatched_preview(page):
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     expect(camera).to_be_hidden()
-    if page.locator("#notice").filter(has_text="too different").is_visible():
+    if warning.is_visible():
         raise ValueError("the previous photo's camera warning survived the switch")
 
 
