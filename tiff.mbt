@@ -104,6 +104,7 @@ priv struct Ifd {
   next : Int32
   mut next_in_value : Bool
   mut auxiliary_issue : String?
+  mut nv21_bytes : Int32
 }
 
 ///|
@@ -163,6 +164,7 @@ fn Tiff::directory(
     next: self.index(link, big),
     next_in_value: false,
     auxiliary_issue: None,
+    nv21_bytes: 0,
   }
   if n < count.to_int() {
     guard image_role(dir.scalar(254, default=0)) is Some(_) else {
@@ -475,6 +477,17 @@ fn Ifd::reserve_preview(
       // Both public APIs use signed Int64 file positions.
       guard pos <= 0x7fff_ffff_ffff_ffffUL && length <= 0x7fff_ffff_ffff_ffffUL else {
         raise Invalid("preview block out of range")
+      }
+      if a == 273 && offsets.length() == 1 && pos >= header && pos <= size {
+        let packed = self.packed_preview(size - pos, length) catch { _ => 0 }
+        if packed > 0 {
+          self.nv21_bytes = packed
+          self.auxiliary_issue = Some(
+            "nonstandard YCbCr strip, reading \{packed} bytes as NV21",
+          )
+          reserve(pos, pos + packed.to_uint64())
+          continue
+        }
       }
       if pos >= header && pos <= size && length > 0 && length <= size - pos {
         reserve(pos, pos + length)
