@@ -20,6 +20,7 @@ pub struct Analysis {
   scale_x : Double
   scale_y : Double
   priv regions : @lazy.Lazy[RegionMaps]
+  priv mut brightness : @lazy.Lazy[RegionMaps]?
 }
 
 ///|
@@ -57,16 +58,27 @@ const TEXTURE_VARIANCE : Float = 0.3F
 /// ```
 pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
   let analysis = Analysis::deferred(scene, photo)
-  ignore(analysis.regions.force())
+  ignore(analysis.maps(true))
   analysis
 }
 
 ///|
-/// Measure the same maps as `Analysis::new` on the first regional edit.
-/// Until then the scene and the color transform must remain unchanged.
+/// Measure brightness on the first regional edit, adding haze only when
+/// needed. Keep the scene and color transform unchanged during use.
 /// Plain previews and exposure changes do not need these maps.
 pub fn Analysis::deferred(scene : Scene, photo : Photo) -> Analysis {
   scene.analysis(photo, haze=true)
+}
+
+///|
+// The full analysis includes the same brightness coefficients. Drop the
+// smaller calculation before building it, including on the first edit.
+fn Analysis::maps(self : Analysis, haze : Bool) -> RegionMaps {
+  if !haze && self.brightness is Some(light) {
+    return light.force()
+  }
+  self.brightness = None
+  self.regions.force()
 }
 
 ///|
@@ -86,6 +98,11 @@ fn Scene::analysis(scene : Scene, photo : Photo, haze~ : Bool) -> Analysis {
     scale_x: w.to_double() / width.to_double(),
     scale_y: h.to_double() / height.to_double(),
     regions: @lazy.Lazy(() => measure_regions(scene, photo, w, h, scale, haze)),
+    brightness: if haze {
+      Some(@lazy.Lazy(() => measure_regions(scene, photo, w, h, scale, false)))
+    } else {
+      None
+    },
   }
 }
 
@@ -417,7 +434,7 @@ fn Region::prepare(
   haze : Bool,
 ) -> Unit {
   let map = self.analysis
-  let maps = map.regions.force().maps
+  let maps = map.maps(haze).maps
   let right = Float::from_int(map.width - 1)
   let bottom = Float::from_int(map.height - 1)
   let x0 = Float::from_double(x * map.scale_x - 0.5)
