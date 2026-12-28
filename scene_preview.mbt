@@ -45,6 +45,18 @@ fn LinearSource::bin(
   let cols = bin_spans(left, area.width, tile.step, layout.step_x < 0)
   let rows = bin_spans(top, area.height, tile.step, layout.step_y < 0)
   let transpose = meta.orientation >= 5
+  // An interleaved LinearRaw with the same black level at every site of
+  // each plane can reuse one calibration per code. Small windows cost
+  // less to sample directly than to fill all three tables.
+  if meta.bayer == NoCFA &&
+    self.cell_levels &&
+    self.ops.is_empty() &&
+    meta.black_repeat_dim == [1, 1] &&
+    area.width * area.height >= 65536 &&
+    self.raw.data is U16(samples) {
+    self.bin_codes(samples, tile, cols, rows, output, preview)
+    return
+  }
   let sums = FixedArray::make(3, 0.0)
   let counts = FixedArray::make(3, 0)
   let cells = if self.cell_levels &&
@@ -199,6 +211,58 @@ fn LinearSource::bin(
       tile.data[k] = Float::from_double(r)
       tile.data[k + 1] = Float::from_double(g)
       tile.data[k + 2] = Float::from_double(b)
+    }
+  }
+}
+
+///|
+fn LinearSource::bin_codes(
+  self : LinearSource,
+  samples : Samples,
+  tile : SceneTile,
+  cols : FixedArray[BinSpan],
+  rows : FixedArray[BinSpan],
+  output : OutputTransform,
+  preview : Double,
+) -> Unit {
+  let m = self.raw.meta
+  let red = FixedArray::make(65536, 0.0F)
+  let green = FixedArray::make(65536, 0.0F)
+  let blue = FixedArray::make(65536, 0.0F)
+  for i in 0..<65536 {
+    let v = i.to_double()
+    let RGB(r, g, b) = output.camera_value(
+      normalize_site(v, m.black[0], self.scales[0]) * self.gains[0] / preview,
+      normalize_site(v, m.black[1], self.scales[1]) * self.gains[1] / preview,
+      normalize_site(v, m.black[2], self.scales[2]) * self.gains[2] / preview,
+      0.0,
+    )
+    red[i] = Float::from_double(r)
+    green[i] = Float::from_double(g)
+    blue[i] = Float::from_double(b)
+  }
+  let transpose = m.orientation >= 5
+  for j, ys in rows {
+    for i, xs in cols {
+      // Match the Float rounding and sensor order of the direct path.
+      let mut r = 0.0F
+      let mut g = 0.0F
+      let mut b = 0.0F
+      for y in ys.start..<ys.end {
+        let base = ((y + m.active.y) * m.width + m.active.x) * 3
+        for x in xs.start..<xs.end {
+          let idx = base + x * 3
+          r += red[samples[idx].to_int()]
+          g += green[samples[idx + 1].to_int()]
+          b += blue[samples[idx + 2].to_int()]
+        }
+      }
+      let n = Float::from_int((xs.end - xs.start) * (ys.end - ys.start))
+      let k = 3 *
+        (if transpose { i * tile.width + j } else { j * tile.width + i })
+      tile.data[k] = r / n
+      tile.data[k + 1] = g / n
+      tile.data[k + 2] = b / n
     }
   }
 }

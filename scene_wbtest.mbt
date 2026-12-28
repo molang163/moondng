@@ -740,3 +740,41 @@ test "reusable Bayer bands agree with a full plane across seams, gain grid and s
     }
   }
 }
+
+///|
+test "LinearRaw code tables preserve sensor order and Float rounding" {
+  let src = decode(
+    linear_fixture(extra={ 50713: (3, [1, 1]), 50714: (3, [1, 2, 3]) }),
+  )
+  let active = Rect::{ x: 2, y: 1, width: 271, height: 257, }
+  let m = {
+    ..src.meta,
+    width: 275,
+    height: 260,
+    active,
+    camera: color_fixture(),
+    default_crop_origin: [1.0, 2.0],
+    default_crop_size: [267.0, 255.0],
+  }
+  let samples = make_samples(m.width * m.height * 3)
+  for i in 0..<samples.length() {
+    samples[i] = (if i % 71 == 0 { 65535 } else { (i * 17 + i / 97) % 431 }).to_uint16()
+  }
+  let plan = OpcodePlan::new(active.raster())
+  plan.raw = { x: 0, y: 0, width: m.width, height: m.height, }
+  let lens = { ..src.lens, full: plan, required: plan, }
+  for orientation in 1..<=8 {
+    let meta = { ..m, orientation, }
+    let raw = { ..src, meta, samples, data: U16(samples), lens, }
+    // Zero deltas force per-pixel evaluation without changing black levels.
+    let reference = {
+      ..raw,
+      meta: { ..meta, black_delta_v: Array::make(active.height, 0.0), },
+    }
+    let step = if orientation % 2 == 0 { 7 } else { 4 }
+    assert_eq(
+      raw.scene(x=1, y=2, step~).data,
+      reference.scene(x=1, y=2, step~).data,
+    )
+  }
+}
