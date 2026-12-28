@@ -149,6 +149,47 @@ fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
 }
 
 ///|
+// A synthetic 6x5 RGB Modular stream encoded losslessly at 12 bits.
+// The stored samples index a 4096-entry curve. Expanding 256 to 4097
+// before lookup would incorrectly select the last entry.
+test "JPEG XL uses the original 12-bit code for a full 12-bit linearization table" {
+  let block = @hex.decode(
+    "ff0a20201850b4080800010070004b188b15c229e26ec525ea022100c432cb3ed3a1fd6d070068050000",
+  )
+  let curve = Array::makei(4096, i => (i * i * 16 + 2047) / 4095)
+  curve[4095] = 65535
+  let indexed = decode(
+    jxl_fixture(block, extra={
+      258: (3, [12, 12, 12]),
+      262: (3, [34892]),
+      273: (4, [700 + 2 * 4096]),
+      277: (3, [3]),
+      50714: (3, [0, 0, 0, 0, 0, 0]),
+      50717: (4, [65535, 65535, 65535]),
+      50712: (3, curve),
+    }),
+  )
+  let wide = decode(jxl_rgb_fixture(block, bits=16))
+  assert_eq(indexed.meta.jxl_bits, Some(12))
+  assert_eq(indexed.meta.linearization_entries, 4096)
+  assert_eq(wide.meta.linearization_entries, 0)
+  let expected = @buffer.Buffer()
+  for i in 0..<30 {
+    let (codes, expanded) = if i == 14 {
+      ([1, 137, 4095], [16, 2193, 65535])
+    } else {
+      ([11, 256, 2228], [176, 4097, 35656])
+    }
+    for c in 0..<3 {
+      assert_eq(indexed.samples[3 * i + c].to_int(), codes[c])
+      assert_eq(wide.samples[3 * i + c].to_int(), expanded[c])
+      expected.write_uint16_le(curve[codes[c]].to_uint16())
+    }
+  }
+  assert_eq(indexed.to_le_bytes(linearized=true), expected.to_bytes())
+}
+
+///|
 // libjxl 0.13, 6x5 RGB, 16-bit Modular. Only the red sample at (2, 2)
 // exceeds the TIFF depth. Adobe stage 1 keeps it. Stage 2 uses the last
 // lookup entry for 1024 or clips at white when there is no table.
