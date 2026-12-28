@@ -127,14 +127,34 @@ pub fn RawRows::is_lossy(self : RawRows) -> Bool {
 /// Decode a full image for rendering, including any selected semantic
 /// masks. Reuse the open directories without advancing the row reader.
 /// Reports completed and total main-image blocks. Requires the full source.
+/// With share_single, a fresh reader can reuse a single compressed block
+/// for subsequent scans and reads. Treat the returned samples as read-only.
 pub fn RawRows::decode_image(
   self : RawRows,
   progress? : (Int32, Int32) -> Unit,
+  share_single~ : Bool = false,
 ) -> RawImage raise DngError {
   guard !self.external else {
     raise InvalidOption("image decoding requires the full source")
   }
-  self.file.with_masks().header(self.source).decode_all(self.source, progress?)
+  let raw = self.file
+    .with_masks()
+    .header(self.source)
+    .decode_all(self.source, progress?)
+  // A verification reader must still compare the original compressed
+  // bytes. A storage-order reader can require a different pixel order.
+  if share_single &&
+    self.y == 0 &&
+    self.original is None &&
+    !self.storage_order &&
+    self.meta.compression != 1 &&
+    self.image.layout.offsets.length() == 1 {
+    self.band = raw.data
+    self.image.data = raw.data
+    self.image.samples = raw.samples
+    self.image.sof3_overrange = raw.sof3_overrange
+  }
+  raw
 }
 
 ///|

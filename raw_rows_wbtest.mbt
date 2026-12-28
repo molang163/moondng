@@ -50,6 +50,30 @@ test "sequential bands span packed tiles, strips, field order and compressed row
 }
 
 ///|
+test "reuse the single preview block for highlights, tone statistics and encoding" {
+  let source = jxl_fixture(jxl_mono, bits=12)
+  let reader = read_rows(source)
+  let raw = reader.decode_image(share_single=true)
+  assert_true(reader.has_overrange())
+  let mut shared = false
+  reader.scan((_, data) => {
+    shared = data is U16(buf) && physical_equal(buf, raw.samples)
+  })
+  assert_true(shared)
+  assert_eq(reader.read(2).to_le_bytes(), raw.to_le_bytes()[:24].to_owned())
+  assert_eq(reader.read(3).to_le_bytes(), raw.to_le_bytes()[24:].to_owned())
+  assert_eq(reader.band.length(), 0)
+  // General callers retain independent samples and a copy verifier
+  // still reads and checks the source payload even after rendering.
+  let separate = read_rows(source)
+  ignore(separate.decode_image())
+  assert_eq(separate.band.length(), 0)
+  let check = read_rows(source, original=separate)
+  ignore(check.decode_image(share_single=true))
+  assert_eq(check.band.length(), 0)
+}
+
+///|
 test "rendering from a row reader includes the profile's semantic masks" {
   let data = big_profile_fixture()
   let reader = read_rows(data)
