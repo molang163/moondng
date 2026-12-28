@@ -70,6 +70,9 @@ export type Raw = {
 };
 
 export interface Options {
+  /** Studio "Save settings" JSON. Use alone. Applies the saved size, bit depth,
+   * crop and edits. Returns the RGB pixels before lossy compression. */
+  recipe?: string;
   /** Exposure compensation in stops (-16 to 16). Default 0. */
   exposure?: number;
   /** White balance in kelvins (1667 to 15000). Default as shot. */

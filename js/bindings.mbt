@@ -10,11 +10,13 @@ extern "js" fn failure(code : String, message : String) -> Js =
   #|(code, message) => ({ code, message })
 
 ///|
-fn error(e : @dng.DngError) -> Js {
+fn error(e : Error) -> Js {
   match e {
     @dng.Invalid(message) => failure("invalid", message)
     @dng.Unsupported(message) => failure("unsupported", message)
-    @dng.InvalidOption(message) => failure("invalid_option", message)
+    @dng.InvalidOption(message) | Failure(message) =>
+      failure("invalid_option", message)
+    other => failure("invalid", Show::to_string(other))
   }
 }
 
@@ -23,9 +25,10 @@ extern "js" fn document(
   info : String,
   preview : () -> Js,
   raw : () -> Js,
+  replay : (String) -> Js,
   develop : (Double, Double, Double, Double, Int32, Int32) -> Js,
 ) -> Js =
-  #|(info, preview, raw, develop) => ({ info: Object.freeze(JSON.parse(info)), preview, raw, develop })
+  #|(info, preview, raw, replay, develop) => ({ info: Object.freeze(JSON.parse(info)), preview, raw, replay, develop })
 
 ///|
 extern "js" fn none() -> Js =
@@ -145,6 +148,33 @@ extern "js" fn image(
   #|(width, height, bits, pixels) => ({ width, height, bits, pixels })
 
 ///|
+/// Return the studio RGB raster before any JPEG compression or PNG filtering.
+fn replay(
+  text : String,
+  decode : () -> @dng.RawImage raise @dng.DngError,
+) -> Js raise {
+  let settings = match @recipe.Settings::parse(text) {
+    Ok(settings) => settings
+    Err(message) =>
+      return failure("invalid_option", "invalid recipe: \{message}")
+  }
+  let (plan, render) = @output.prepare(decode(), settings)
+  let bits = settings.bits
+  let stride = 3 * (bits / 8)
+  guard plan.width <= 0x7fffffff / stride / plan.height else {
+    return failure("unsupported", "recipe result exceeds 2 GiB")
+  }
+  let pixels = FixedArray::make(plan.width * plan.height * stride, b'\x00')
+  let mut offset = 0
+  for i in 0..<plan.count {
+    let part = render(i).bytes(bits~)
+    pixels.blit_from_bytes(offset, part, 0, part.length())
+    offset += part.length()
+  }
+  image(plan.width, plan.height, bits, pixels.unsafe_reinterpret_as_bytes())
+}
+
+///|
 /// Keep the file and its lazily decoded samples private to this document.
 #export_name("load")
 pub fn load(data : Bytes) -> Js {
@@ -165,6 +195,7 @@ pub fn load(data : Bytes) -> Js {
     description(meta, width, height),
     () => preview(data, meta) catch { e => error(e) },
     () => samples(decode()) catch { e => error(e) },
+    text => replay(text, decode) catch { e => error(e) },
     (exposure, kelvin, tint, saturation, size, bits) => {
       let temperature = if kelvin.is_nan() { None } else { Some(kelvin) }
       let developed = decode().thumbnail(

@@ -6,6 +6,7 @@ function read(bytes: ArrayBuffer | Uint8Array, options: Options) {
   const preview = file.preview();
   if (preview) new Blob([preview.bytes], { type: preview.type });
   const raw: Uint16Array | Uint32Array | Float32Array = file.raw().pixels;
+  if (options.recipe) file.develop({ recipe: options.recipe });
   const image = file.develop(options);
   new Blob([image.png()], { type: "image/png" });
   if (image.bits === 8) return new ImageData(image.rgba(), image.width);

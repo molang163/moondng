@@ -40,6 +40,22 @@ function thumbnail(bytes) {
 
 所有方法都是同步的。大图放在 Worker 里处理，用可转移缓冲区把结果传回页面。一个 `Dng` 对象会保留输入和已解码的样本，处理完就释放引用。只想浏览文件夹时，先试 `preview()`，可以省去主图解码。
 
+## 套用暗房参数
+
+在暗房点「保存参数」，得到完整的 `.moondng.json` 文件。把文件内容当字符串传给 `recipe`，也可以直接试仓库里的 [示例参数](../examples/light.moondng.json)。
+
+```js
+import { readFileSync } from "node:fs";
+import { open } from "./_build/js-api/moondng.mjs";
+
+const file = open(readFileSync("examples/7280.dng"));
+const recipe = readFileSync("examples/light.moondng.json", "utf8");
+const image = file.develop({ recipe });
+console.log(image.width, image.height, image.bits); // 1600 900 8
+```
+
+这里和命令行 `batch` 共用裁切、采样、降噪和分段显影。返回值仍是 RGB 图像，按参数文件的长边和位深输出。保存为 JPEG 的配方会取压缩前的像素，`image.png()` 仍然生成 PNG。配方缺字段、版本不支持，或与曝光、位深、尺寸等选项同时传入，都会抛出 `invalid_option`。
+
 ## 复跑对照
 
 准备好仓库的 [浏览器测试依赖](../.github/requirements-studio.txt) 和 Chrome 或 Playwright Chromium 后运行。可用 `--browser` 指定可执行文件。

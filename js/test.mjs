@@ -30,6 +30,18 @@ for (let i = 0; i < pixels.length; i++) assert.equal(pixels[i], stored.readUInt1
 const small = sigma.develop({ maxSize: 256 });
 assert.deepEqual([small.width, small.height, small.bits], [240, 135, 8]);
 
+for (const bits of [8, 16]) {
+  const recipe = read("style" + bits + ".json").toString();
+  const image = sigma.develop({ recipe });
+  assert.equal(image.bits, bits);
+  assert.equal(Math.max(image.width, image.height), bits === 8 ? 1600 : 480);
+  writeFileSync(join(process.argv[2], "style" + bits + ".png"), image.png());
+  for (const opt of [{ exposure: 0 }, { maxSize: 512 }, { bits: 8 }])
+    fails(() => sigma.develop({ recipe, ...opt }), "invalid_option");
+}
+for (const recipe of [null, {}, "", "{}", "invalid JSON"])
+  fails(() => sigma.develop({ recipe }), "invalid_option");
+
 // Offset input view, mutation after open(), independent files and returned arrays.
 const view = Buffer.concat([Buffer.of(9), read("ramp.dng"), Buffer.of(5)]).subarray(1, -1);
 const ramp = open(view);
@@ -48,6 +60,8 @@ for (const [name, kind] of [["uint", Uint32Array], ["float", Float32Array]]) {
     kind === Uint32Array ? 0xffffffff - i : i / 8));
 }
 
+assert.deepEqual(open(read("xtrans.dng")).raw().cfa,
+  ["RGRBGB", "GBGGRG", "GRGGBG", "BGBRGR", "GRGGBG", "GBGGRG"]);
 const aux = open(read("aux.dng"));
 assert.deepEqual([aux.info.width, aux.info.height], [10, 14]);
 assert.equal(aux.raw().cfa, null);

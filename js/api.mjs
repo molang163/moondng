@@ -88,7 +88,14 @@ function open(bytes) {
     develop(options = {}) {
       if (!options || typeof options !== "object" || Array.isArray(options))
         invalid("expected a develop options object");
+      if (options.recipe !== undefined) {
+        if (typeof options.recipe !== "string") invalid("recipe must be a JSON string");
+        if (Object.keys(options).some(key => key !== "recipe" && options[key] !== undefined))
+          invalid("recipe cannot be combined with other options");
+        return image(checked(file.replay(options.recipe)));
+      }
       for (const [key, value] of Object.entries(options)) {
+        if (key === "recipe") continue;
         if (!keys.includes(key)) invalid("unknown option " + key);
         if (value !== undefined && !Number.isFinite(value)) invalid(key + " must be a finite number");
       }

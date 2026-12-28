@@ -3,6 +3,7 @@
 """Check the public JS module and all three offline examples against the native CLI."""
 import argparse
 import base64
+import json
 from pathlib import Path
 import shutil
 from struct import pack
@@ -25,6 +26,26 @@ EXAMPLES = ROOT / "js/examples"
 PHOTO = ROOT / "examples/7280.dng"
 
 
+def recipes(folder, cli):
+    # Compare uncompressed RGB. Switch only the CLI encoder to PNG for the
+    # supplied JPEG recipe, then also test a cropped 16-bit mobile recipe.
+    source = folder / "photos"
+    source.mkdir()
+    shutil.copyfile(PHOTO, source / "test.dng")
+    original = json.loads((ROOT / "examples/light.moondng.json").read_bytes())
+    for bits in (8, 16):
+        if bits == 16:
+            original.update(bits=16, edge=480, format="png")
+            original["sampling"]["touch"] = True
+            edits = original["edits"]
+            edits.update(temperature=6000, color_noise=50, sharpen=40)
+            edits["geometry"].update(quarter_turns=1, mirror=True, width=0.8)
+        (folder / f"style{bits}.json").write_text(json.dumps(original))
+        recipe = folder / f"cli{bits}.json"
+        recipe.write_text(json.dumps({**original, "format": "png"}))
+        subprocess.run([cli, "batch", source, folder / f"cli{bits}", "--recipe", recipe], check=True)
+
+
 def prepare(folder, cli):
     ramp = folder / "ramp.dng"
     ramp.write_bytes(fixture())
@@ -37,6 +58,13 @@ def prepare(folder, cli):
     ]:
         (folder / (name + ".dng")).write_bytes(fixture(
             bits=32, compression=8, sample_format=fmt, samples=zlib.compress(samples)))
+    # A full 6x6 X-Trans period, in sensor order despite orientation 6.
+    xtrans = folder / "xtrans.dng"
+    xtrans.write_bytes(fixture(width=6, height=6, samples=pack("<36H", *range(36))))
+    pattern = "RGRBGBGBGGRGGRGGBGBGBRGRGRGGBGGBGGRG"
+    with tifffile.TiffFile(xtrans, mode="r+") as tif:
+        tif.pages[0].tags[33421].overwrite((6, 6))
+        tif.pages[0].tags[33422].overwrite(bytes("RGB".index(c) for c in pattern))
     aux = folder / "aux.dng"
     images = write_auxiliary(aux, order=">", big=True)
     # Replace only the IFD0 preview with a complete JPEG, preserving the main RAW.
@@ -58,7 +86,12 @@ def prepare(folder, cli):
         subprocess.run([cli, "develop", ramp, folder / ("edit." + ext), "--bits", "16",
                         "--exposure", "0.75", "--temperature", "5200", "--tint", "-10",
                         "--saturation", "0.6"], check=True)
+    recipes(folder, cli)
     subprocess.run(["node", ROOT / "js/test.mjs", folder], check=True)
+    for bits in (8, 16):
+        actual = imagecodecs.png_decode((folder / f"style{bits}.png").read_bytes())
+        expected = imagecodecs.png_decode((folder / f"cli{bits}/test.png").read_bytes())
+        np.testing.assert_array_equal(actual, expected, strict=True)
     for bits, name, value in [(8, "ramp.png", 173), (16, "edit.png", 0xbeef)]:
         expected = imagecodecs.png_decode((folder / name).read_bytes())
         expected[0, 0, 0] = value
