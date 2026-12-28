@@ -209,17 +209,17 @@ fn merge_files(
       )
     }
 
-    fn blend(y : Int32, rows : Int32) -> Unit {
+    fn blend(y : Int32, rows : Int32, reference : Js) -> Unit {
       if y < rows {
         let share = y.to_double() / rows.to_double()
         progress(say("正在合成", "Merging"), 0.6 + 0.35 * share)
         ask("burstRows", { "y": int(y) }, nothing(), reply => {
-          blend(reply.num("y").to_int(), rows)
+          blend(reply.num("y").to_int(), rows, reference)
         })
         return
       }
       progress(say("正在生成 DNG", "Writing the DNG"), 0.95)
-      ask("burstFinish", {}, nothing(), reply => {
+      ask("burstFinish", {}, reference, reply => {
         let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
         done(reply.get("buffer"), note)
       })
@@ -240,7 +240,11 @@ fn merge_files(
       }
       progress(say("正在对齐", "Aligning"), 0.5)
       ask("burstAlign", {}, nothing(), reply => {
-        blend(0, reply.num("rows").to_int())
+        blend(
+          0,
+          reply.num("rows").to_int(),
+          list[reply.num("reference").to_int()].file,
+        )
       })
     }
 
@@ -252,11 +256,11 @@ fn merge_files(
 fn run_merge() -> Unit {
   let list = merge.chosen()
   guard !merge.running && list.length() >= 2 else { return }
+  processing(list[0].processing_size())
   let status = by_id("merge-status")
   let bar = by_id("merge-done")
   fn fail(error : String) {
-    pause_strip()
-    merge.running = false
+    stop_merge()
     merge.sync()
     status.say(error)
   }
@@ -297,8 +301,18 @@ fn run_merge() -> Unit {
       )
       notice("\{result}\n\{keep}")
     },
-    error => fail(engine_message(error)),
+    error => fail(engine_message(error, burst=true)),
   )
+}
+
+///|
+fn stop_merge() -> Unit {
+  merge.running = false
+  pause_strip()
+  if view.joining == 0 && !page().matches(".waiting") {
+    processing("")
+  }
+  fill_strip()
 }
 
 ///|
@@ -315,9 +329,7 @@ fn start_merge() -> Unit {
   box.on("close", _ => {
     merge.picks = []
     if merge.running {
-      merge.running = false
-      pause_strip()
-      fill_strip()
+      stop_merge()
     }
   })
 }

@@ -3,6 +3,7 @@
 """Drive the offline studio through its controls and decode the actual downloads."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,11 +64,13 @@ def expose(page, panel, amount):
         raise ValueError(f"exposure did not follow the pointer: {value} vs {amount}")
 
 
-def download(page, format_name=None, bits=None):
+def download(page, format_name=None, bits=None, *, option=None):
     page.locator("#export").click()
     box = page.locator("#saver")
     if format_name:
         box.get_by_role("button", name=format_name, exact=True).click()
+    if option:
+        box.get_by_role("button", name=option, exact=True).click()
     if bits:
         box.get_by_role("button", name=f"{bits}-bit", exact=True).click()
     with page.expect_download(timeout=60000) as dl:
@@ -122,6 +125,79 @@ def jpeg(page, format_name=None):
         if image.format != "JPEG" or image.size != (1080, 1080):
             raise ValueError(f"wrong format or crop: {image.format} {image.size}")
         return np.array(image.convert("RGB"), dtype=np.int16)
+
+
+def studio_files(page, html):
+    """Exercise the full HDR and editable DNG downloads through the export dialog."""
+    picker = page.locator("#file")
+    picker.set_input_files(SAMPLE)
+    ready(page)
+    original = download(page, "JPEG").read_bytes()
+    expose(page, "#adjust", 0.8)
+    edited = download(page, "JPEG").read_bytes()
+    if original == edited:
+        raise ValueError("exposure did not change the JPEG")
+    hdr = download(page, "JPEG", option="HDR").read_bytes()
+    # Decode the two JPEGs independently so that a missing or grayscale
+    # gain map cannot pass just because an SDR viewer shows the base.
+    boundary = hdr.rfind(b"\xff\xd9\xff\xd8")
+    if boundary < 0 or b"hdrgm:GainMapMax" not in hdr:
+        raise ValueError("missing Ultra HDR gain map")
+    with Image.open(BytesIO(edited)) as plain, Image.open(BytesIO(hdr)) as base:
+        np.testing.assert_array_equal(np.asarray(base), np.asarray(plain), err_msg="HDR changed the base JPEG")
+    with Image.open(BytesIO(hdr[boundary + 2:])) as gain:
+        gain.load()
+        if gain.mode != "RGB" or gain.size != (480, 270):
+            raise ValueError(f"unexpected gain map {gain.mode} {gain.size}")
+
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "copy.dng"
+        shutil.copyfile(download(page, "DNG", option="Include"), photo)
+        picker.set_input_files(photo)
+        ready(page)
+        if download(page, "JPEG", option="Standard").read_bytes() != edited:
+            raise ValueError("opening the saved DNG changed its edited JPEG")
+        clean = Path(folder) / "clean.dng"
+        shutil.copyfile(download(page, "DNG", option="Leave out"), clean)
+        # This photograph uses a different overview step on a desktop.
+        # A portable edit must carry its original sampling for equal output.
+        errors = []
+        desktop = open_page(page.context.browser, html, errors)
+        try:
+            desktop.locator("#file").set_input_files(photo)
+            ready(desktop)
+            if download(desktop, "JPEG").read_bytes() != edited or errors:
+                raise ValueError(f"mobile DNG did not reproduce the JPEG on desktop: {errors}")
+        finally:
+            desktop.context.close()
+        page.locator("#reset").click()
+        page.reload()
+        page.locator("html.started").wait_for()
+        picker.set_input_files(photo)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != original:
+            raise ValueError("the embedded recipe overrode a reset saved by this browser")
+        picker.set_input_files(clean)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != original:
+            raise ValueError("leaving out edits kept the original DNG recipe")
+
+
+def merge_pair(page, reference):
+    # The native CLI merges the entire raster at once. The darkroom builds
+    # a DNG in strips and opens that file as a new photograph.
+    page.locator("#file").set_input_files([SAMPLE, SAMPLE])
+    ready(page)
+    page.locator("#merge-open").tap()
+    for photo in page.locator("#merge-photos .pick").all():
+        if photo.get_attribute("aria-pressed") != "true":
+            photo.tap()
+    page.locator("#merge-start").tap()
+    expect(page.locator("#merge")).to_be_hidden(timeout=30000)
+    ready(page)
+    expect(page.locator("#name")).to_contain_text("-merged.dng")
+    if download(page, "Data").read_bytes() != reference:
+        raise ValueError("merged DNG samples differ from the native burst")
 
 
 def mirror_and_exif(page):
@@ -859,6 +935,8 @@ def main():
         png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
         subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
         subprocess.run([cli, "raw", SAMPLE, samples], check=True)
+        pair = Path(folder) / "pair.raw"
+        subprocess.run([cli, "burst", pair, SAMPLE, SAMPLE], check=True, stdout=subprocess.DEVNULL)
         rgb, raw = imagecodecs.png_decode(png.read_bytes()), samples.read_bytes()
         if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
             raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
@@ -873,7 +951,7 @@ def main():
                 browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
                                              args=flags)
                 try:
-                    mobile = section in (phone, phone_export, interrupted_open)
+                    mobile = section in (phone, phone_export, interrupted_open, studio_files, merge_pair)
                     section(open_page(browser, path, errors, mobile=mobile), *references)
                 finally:
                     browser.close()
@@ -883,7 +961,8 @@ def main():
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
-                    pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
+                    pool.submit(run_section, phone_export), pool.submit(run_section, studio_files, path),
+                    pool.submit(run_section, merge_pair, pair.read_bytes()), pool.submit(run_section, low_memory),
                     pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips),
                     pool.submit(run_section, late_bayer_export), pool.submit(run_section, interrupted_open)]
             for job in jobs:

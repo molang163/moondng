@@ -1,4 +1,6 @@
 import {
+  "molang163/moondng/write",
+  "molang163/moondng/burst",
   "molang163/moondng" @dng,
   "molang163/moondng/edit",
   "molang163/moondng/hdr",

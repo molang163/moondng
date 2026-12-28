@@ -78,7 +78,9 @@ let previewLoad;
 const actions = {
   async start({module}) {
     // Bytes yield a module and an instance. A compiled module yields just the instance.
-    const result = await WebAssembly.instantiate(module, {});
+    const result = await WebAssembly.instantiate(module, {
+      studio: {progress(id, percent) { postMessage({id, kind: "progress", percent}); }},
+    });
     api = (result.instance ?? result).exports;
     return {};
   },
@@ -86,7 +88,9 @@ const actions = {
   async peek({file, edge}) {
     previewLoad = load(file);
     await previewLoad;
-    return picture(api.peek(edge));
+    const preview = picture(api.peek(edge));
+    if (!preview.error) preview.recipe = takeText(api.read_recipe());
+    return preview;
   },
   async thumbnail({file, edge}) {
     if (file) await load(file);
@@ -97,6 +101,32 @@ const actions = {
     await (file ? load(file) : previewLoad);
     const info = takeText(need(api.open(pixels || replica, replica ? 1 : workers, extra)));
     return {info, error: JSON.parse(info).error, blocks: api.block_count(), time: performance.now() - start};
+  },
+  async convert({id, file, edits, lossy, remove_edits, sampling}) {
+    await load(file);
+    const size = edits ? putText(JSON.stringify(edits)) : 0;
+    const {width, height, touch} = sampling;
+    const result = api.convert(id, size, lossy, remove_edits, width, height, touch);
+    if (result <= 0n) checked(Number(result));
+    return {buffer: take(Number(result & 0xffffffffn)), kept: (result >> 32n) !== 0n};
+  },
+  async burstAdd({file}) {
+    await load(file);
+    checked(api.burst_add());
+    return {};
+  },
+  burstAlign() {
+    return JSON.parse(takeText(checked(api.burst_align())));
+  },
+  burstRows({y}) {
+    return {y: checked(api.burst_rows(y))};
+  },
+  async burstFinish({file}) {
+    await load(file);
+    const size = api.burst_finish();
+    if (size <= 0n) checked(Number(size));
+    const note = JSON.stringify({used: Number(size >> 32n)});
+    return {buffer: take(Number(size & 0xffffffffn)), note};
   },
   async decode({file, index, keep, send}) {
     const start = api.block_offset(index), end = start + api.block_length(index);

@@ -33,6 +33,10 @@ priv struct Frame {
   mut info : Info?
   mut error : String
   mut edits : @edit.Edits
+  /// An embedded recipe must also be removed on export after a local reset.
+  mut has_recipe : Bool
+  mut recalled : Bool
+  mut sampling : @edit.Sampling?
   undo : Array[@edit.Edits]
   redo : Array[@edit.Edits]
 }
@@ -273,6 +277,7 @@ fn Frame::key(self : Frame) -> String {
 /// Keep the edits in this browser, so the photograph opens the same way next
 /// time. The file itself is never changed.
 fn Frame::save(self : Frame) -> Unit {
+  self.recalled = true
   store(self.key(), self.edits.to_json().stringify())
 }
 
@@ -280,6 +285,7 @@ fn Frame::save(self : Frame) -> Unit {
 fn Frame::recall(self : Frame) -> Unit {
   let text = stored(self.key())
   if !text.is_empty() {
+    self.recalled = true
     self.edits = parse_edits(text)
   }
 }

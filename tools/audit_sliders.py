@@ -58,7 +58,7 @@ const html = fs.readFileSync(process.argv[1], 'utf8');
 const data = html.match(/id="engine-wasm"[^>]*>([^<]+)</);
 if (!data) throw Error('expected an offline Studio HTML file with embedded engine-wasm');
 const wasm = new WebAssembly.Module(Buffer.from(data[1], 'base64'));
-const api = new WebAssembly.Instance(wasm, {}).exports;
+const api = new WebAssembly.Instance(wasm, {studio: {progress() {}}}).exports;
 function put(bytes) {
     if (!api.reserve(bytes.length)) throw Error('reserve failed');
     new Uint8Array(api.memory.buffer).set(bytes);
