@@ -8,6 +8,7 @@ let help =
   #|  moondng info INPUT.dng
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
+  #|  moondng camera-look INPUT.dng  (print edits matching the camera preview or null)
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
   #|    auto keeps compressed images. jpeg and jxl re-encode losslessly.
   #|    --lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5.
@@ -371,6 +372,16 @@ async fn run(args : ArrayView[String]) -> Unit {
         read,
       ) => @dng.tag_bytes_at(size, read, dir, tag))
       save(output, data)
+    }
+    ["camera-look", path] => {
+      let data = read_input(path, bytes => bytes, (_, _) => {
+        raise Usage("camera-look input exceeds the 512 MiB CLI limit")
+      })
+      let raw = warn_precision(@dng.decode(data))
+      match @output.camera_look(raw, data) {
+        Some(edits) => write_line(edits.to_json().stringify())
+        None => write_line("null")
+      }
     }
     ["recipe", path] => {
       let edits = read_input(path, @write.read_recipe, (_, _) => {
