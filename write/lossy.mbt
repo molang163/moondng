@@ -14,6 +14,7 @@ priv struct Lossy {
   active : @dng.Rect
   tables : Array[FixedArray[UInt16]]
   ranges : Array[(Int32, Int32)]
+  span : Double
   bands : Map[Int32, LossyBand]
   deferred : Map[Int32, Array[Bytes]]
 }
@@ -30,6 +31,7 @@ fn start_lossy(
   reader : @dng.RawRows,
   distance : Double,
   edits : @edit.Edits?,
+  sampling : @edit.Sampling,
 ) -> Encoder raise @dng.DngError {
   guard distance.is_finite() && distance >= 0.1 && distance <= 3.0 else {
     raise @dng.InvalidOption("lossy JPEG XL distance must be in [0.1, 3]")
@@ -54,7 +56,9 @@ fn start_lossy(
       "lossy JPEG XL needs a simple black pattern and no OpcodeList1",
     )
   }
-  let file = from_source(source, m, replace=false, omit_previews=true)
+  let file = from_source(source, m, replace=false).with_previews(
+    source, m, edits, sampling,
+  )
   let layout = sensor_layout(m, Unsigned(16), LosslessJPEGXL, false)
   // Even a single short tile must contain whole 8x8 transform blocks.
   let l = {
@@ -63,24 +67,29 @@ fn start_lossy(
     th: ceil_div(layout.th, 16) * 16,
   }
   let tables = linear_tables(m, file)
+  let ranges = compand(reader, tables)
+  let mut total = 0
+  for range in ranges {
+    total += range.1 - range.0
+  }
   let plan = Lossy::{
     distance,
     bayer,
     active: m.active,
     tables,
-    ranges: compand(reader, tables),
+    ranges,
+    span: total.to_double() / (65535.0 * ranges.length().to_double()),
     bands: Map([]),
     deferred: Map([]),
   }
-  start(file, l, Some(m), edits?, lossy=plan)
+  start(file, l, Some(m), lossy=plan)
 }
 
 ///|
 fn Lossy::configure(self : Lossy, file : Container) -> Unit raise @dng.DngError {
   let root = file.dirs[0].fields
   let raw = file.raw.fields
-  // Keeping a mask or depth map keeps the original directory graph. The
-  // old raw identifier, signed manifest and image statistics still expire.
+  // The old raw identifier, signed manifest and image statistics expire.
   for tag in [50781, 52545, 52550] {
     root.remove(tag)
     raw.remove(tag)
@@ -172,7 +181,14 @@ fn Lossy::push(
             len=stride,
           )
         }
-        @jxl_encode.encode_lossy(tile, l.tw, l.th, l.planes, self.distance)
+        @jxl_encode.encode_lossy(
+          tile,
+          l.tw,
+          l.th,
+          l.planes,
+          self.distance,
+          span=self.span,
+        )
       })
       while self.deferred.get(enc.sizes.length() / l.across) is Some(blocks) {
         self.deferred.remove(enc.sizes.length() / l.across)

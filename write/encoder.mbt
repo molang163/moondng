@@ -121,21 +121,24 @@ pub fn Encoder::replace(
 /// Auto can reuse existing lossy JPEG blocks and requires unchanged rows.
 /// AutoLossyJPEGXL and LossyJPEGXL(distance) are opt-in and change
 /// stored samples. Use encoder.lossy_distance() for verification.
+/// Edits replace rendered previews. Pass the saved overview sampling to
+/// reproduce a studio recipe. Plain edits use the desktop default.
 /// Use replace to supply different samples.
 pub fn transcode(
   source : Bytes,
   compression~ : Compression = Auto,
   edits? : @edit.Edits,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   let reader = @dng.read_rows(source)
   let m = reader.meta
   match compression {
     AutoLossyJPEGXL => {
       let distance = if m.samples_per_pixel == 3 { 0.5 } else { 0.2 }
-      return (start_lossy(source, reader, distance, edits), reader)
+      return (start_lossy(source, reader, distance, edits, sampling), reader)
     }
     LossyJPEGXL(distance) =>
-      return (start_lossy(source, reader, distance, edits), reader)
+      return (start_lossy(source, reader, distance, edits, sampling), reader)
     _ => ()
   }
   let format = if m.sample_format == 3 {
@@ -157,6 +160,12 @@ pub fn transcode(
     Unsigned(m.bits.max(8))
   }
   let l = sensor_layout(m, format, compression, true)
+  let file = from_source(source, m, replace=false)
+  let file = if edits is Some(_) {
+    file.with_previews(source, m, edits, sampling)
+  } else {
+    file
+  }
   // Keep the exact DCT stream. Re-encoding its decoded codes as SOF3 can
   // change how third-party readers apply the original linearization opcodes.
   if compression == Auto &&
@@ -166,7 +175,6 @@ pub fn transcode(
     m.column_interleave_factor == 1 &&
     m.sub_tile_rows == 1 &&
     m.sub_tile_cols == 1 {
-    let file = from_source(source, m, replace=false)
     let (tag, tw, th) = if m.tile_count > 0 {
       (324, m.tile_width, m.tile_height)
     } else {
@@ -184,12 +192,11 @@ pub fn transcode(
       blocks: parts.length(),
     }
     let original = (@dng.read_rows(source), parts)
-    return (start(file, copy, Some(m), edits?, original~), reader)
+    return (start(file, copy, Some(m), original~), reader)
   }
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
-  let file = from_source(source, m, replace=false, mask?)
-  (start(file, l, Some(m), edits?), reader)
+  (start({ ..file, mask, }, l, Some(m)), reader)
 }
 
 ///|
@@ -397,13 +404,15 @@ pub fn replace(
 ///|
 /// Change the main image storage, optionally embedding a darkroom recipe
 /// and Camera Raw settings. Without edits, preserve the original XMP bytes.
+/// For a studio recipe pass both edits and sampling to render its preview.
 /// For large files use transcode to consume each chunk as it is produced.
 pub fn convert(
   source : Bytes,
   compression~ : Compression = Auto,
   edits? : @edit.Edits,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
 ) -> Bytes raise @dng.DngError {
-  let (enc, reader) = transcode(source, compression~, edits?)
+  let (enc, reader) = transcode(source, compression~, edits?, sampling~)
   enc.collect(reader)
 }
 
@@ -411,11 +420,13 @@ pub fn convert(
 /// Convert an in-memory DNG and check the copy before returning it.
 /// The default compares every sample. Explicit lossy mode uses the
 /// sensor-specific JPEG XL distance and checks decoding and the digest.
+/// With edits the embedded JPEG uses the given overview sampling.
 /// Progress counts encoded and verified rows. Percentages increase
 /// from 0 to 100, with 100 reserved for a successful digest check.
 pub fn convert_verified(
   source : Bytes,
   edits? : @edit.Edits,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
   lossy~ : Bool = false,
   progress? : (Int32) -> Unit,
 ) -> Bytes raise @dng.DngError {
@@ -428,7 +439,7 @@ pub fn convert_verified(
   }
   report(0)
   let compression : Compression = if lossy { AutoLossyJPEGXL } else { Auto }
-  let (enc, reader) = transcode(source, compression~, edits?)
+  let (enc, reader) = transcode(source, compression~, edits?, sampling~)
   let distance = enc.lossy_distance()
   let height = reader.meta.height.to_int64()
   let result = enc.collect(reader, rows=y => {
