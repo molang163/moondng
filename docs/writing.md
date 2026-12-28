@@ -10,7 +10,7 @@ moon run cmd/moondng --target wasm --release -- recipe _build/adjusted.dng
 moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
 ```
 
-第一条会压缩主图，再从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--recipe`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+第一条默认保留已有压缩块，只压缩未压缩的主图。写完从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--recipe`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
 
 Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码、解码和像素核对都在 MoonBit 中完成。
 
@@ -22,10 +22,11 @@ node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 
 ## 调整存在哪里
 
-`--recipe` 和 `@write.parse_recipe` 都接受两种输入。后者返回调整参数和预览采样设置。只需调整参数可用 `@write.parse_edits`。
+`--recipe` 和 `@write.parse_recipe` 都接受以下输入。后者返回调整参数和预览采样设置。只需调整参数可用 `@write.parse_edits`。
 
 - 调整本身。只调一个色带和裁剪宽度，可以写 `{"mixer":[{"hue":23}],"geometry":{"width":0.75}}`。色带从红色开始，省略的后续色带取中性值。曲线上的点用 0 到 1 表示，横坐标递增，相邻点至少隔 1/256。要把一张照片的调整用于下一张，把 `recipe` 命令的输出存为 JSON，再交给 `--recipe`。
-- 暗房保存的第 1 版 `.moondng.json`。文件里有完整的 `edits` 对象和预览采样设置 `sampling`。长边、质量和输出位深只用于单独导出的成片。`recipe` 命令只返回照片调整。
+- 暗房保存的第 1 版 `.moondng.json`。文件里有完整的 `edits` 对象和预览采样设置 `sampling`。长边、质量和输出位深只用于单独导出的成片。
+- 从 DNG 读出的配方。`recipe` 命令输出含 `version`、`edits` 和 `sampling` 的 JSON。旧文件没有采样设置时只返回调整参数。两种结果都能直接交给 `convert` 或 `develop` 的 `--recipe`。`batch` 需要带导出格式的完整配方。
 
 重复键、拼错的调整名、超出范围的值或保存时会丢失的点都会报错。比如局部曝光少写了最后一个字母，错误信息会指出 `locals[0].exposur`。
 
@@ -81,17 +82,17 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ## 分块与兼容性
 
-`--compression auto` 通常对 1–4 通道的 8–16 位整数用无损 JPEG（`jpeg`），对 32 位整数和浮点用带预测器的 Deflate（`deflate`）。`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+默认的 `--compression auto` 会原样复制已压缩的主图块。若主图未压缩，1–4 通道的 8–16 位整数通常用无损 JPEG（`jpeg`），32 位整数和浮点用带预测器的 Deflate（`deflate`）。明确指定 `jpeg`、`jxl`、`deflate` 或 `none` 会重新编码，`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
 
-原片已用有损 JPEG（`Compression=34892`）时，若通道按像素交错、按普通行序存放且没有子块重排，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
+原片已用有损 JPEG（`Compression=34892`）时，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
 
-无损转存会检查较宽的 JPEG XL 和无损 JPEG 码流。只有原码超出 TIFF 标称位深时，才把这些 9–15 位图的输出改为 16 位。原码、线性化表和白电平均沿用原图。例如，10 位图中的 1024 仍写成 1024，缺省白电平 1023 会明确写入文件。多块图可能需要多解码一遍来确定位深。
+重新编码为无损格式时会检查较宽的 JPEG XL 和无损 JPEG 码流。只有原码超出 TIFF 标称位深时，才把这些 9–15 位图的输出改为 16 位。原码、线性化表和白电平均沿用原图。例如，10 位图中的 1024 仍写成 1024，缺省白电平 1023 会明确写入文件。多块图可能需要多解码一遍来确定位深。
 
-`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，读相应行数，把 `enc.push(rows.read(n))` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。复用 JPEG 时会核对传入的行，改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
+`@write.transcode(source)` 返回 `(enc, rows)`。在 `enc.rows_needed()` 大于零时，把 `enc.pull(rows)` 返回的各块按顺序交给输出端。最后把 `enc.finish()` 返回的目录放在所有块之前。新建与替换可直接使用 `Encoder::new` 和 `Encoder::replace`。改过像素请用替换接口。未压缩、SOF3 和 Deflate 每 256 行按摘要所需的逻辑小块计算，和实际压缩分块相互独立。预览、Exif、GPS、相机配置与私有数据可能相互引用，移动目录时需同步修正指针，不能移动的 MakerNote 要留在原位置。
 
 经典 TIFF 可先预留 `enc.header_size` 字节再回填。预计可能超过 4 GiB 时先分开保存各块，等最终大小确定再拼接，BigTIFF 的目录更宽。
 
-分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~)` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
+分段核对时，从写好的文件读回前 `enc.header_size` 字节，用 `@write.Verifier::new(source, header, file_size, edits~, sampling~, kept_original=enc.kept_original(), lossy_jxl?=enc.lossy_distance())` 开始。每次按 `check.next_range()` 给的偏移和字节数取数据，交给 `check.push(data)`。若要的行还在缓存里，字节数为零，传入 `b""`。返回 `None` 时调用 `check.finish()`，确认没有漏行且摘要一致。
 
 四端命令行每次从磁盘读回最多 1 MiB 的文件头，和 `enc.finish()` 的结果逐字节对照，覆盖目录、相机信息、预览和其他帧。全部相同后复用这份文件头，按行分段核对主图。它们会保留最多 512 MiB 的源文件，输出上限是 2,147,483,647 字节。多帧附图可能很大，源文件若只有一条压缩条带或采用全局交错排列，也可能需要一幅解码缓冲。
 
@@ -106,9 +107,9 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --recipe examples/edits.json
 ```
 
-`--lossy` 会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。数值越小通常越接近原图。两者均可搭配 `--recipe`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
+`--lossy` 原样复制已识别为有损的主图，避免再次损失。对其他原片，它会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。指定距离会按该值重新编码，即使原片已有损。数值越小通常越接近原图。两者均可搭配 `--recipe`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
 
-网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
+网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。`enc.kept_original()` 只在原样复制时为真，`enc.lossy_distance()` 只在本次有损编码时返回距离。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
 
 `convert_verified` 可传入 `progress=p => report(p)` 接收整数百分比。进度按编码和读回的行数各算一半，只会递增，摘要校验通过后才报告 100。开始编码前的预览生成和亮度统计期间显示 0。
 

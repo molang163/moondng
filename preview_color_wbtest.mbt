@@ -39,6 +39,7 @@ fn preview_color_fixture(
   let (dir, _, _) = raw_ifds(data.to_bytes())
   let layout = Storage::{
     wider_sof3: false,
+    lossy_jxl: false,
     jpeg_tables: None,
     chroma: None,
     baseline_preview: !markers.is_empty(),

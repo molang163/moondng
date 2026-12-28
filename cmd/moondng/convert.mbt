@@ -80,7 +80,7 @@ async fn convert(
   defer file.close()
   let pixels = file.at(enc.header_size.to_int64())
   while enc.rows_needed() > 0 {
-    for chunk in enc.push(reader.read(enc.rows_needed())) {
+    for chunk in enc.pull(reader) {
       pixels.write(chunk)
     }
   }
@@ -105,7 +105,9 @@ async fn convert(
     header,
     size.to_int(),
     edits?,
+    sampling~,
     lossy_jxl?,
+    kept_original=enc.kept_original(),
   )
   while check.next_range() is Some((offset, count)) {
     check.push(
@@ -117,7 +119,14 @@ async fn convert(
     )
   }
   check.finish()
-  if lossy_jxl is Some(distance) {
+  if size * 20L > source.length().to_int64() * 21L {
+    @stdio.stderr.text.write(
+      "moondng: output is more than 5% larger than the input\n",
+    )
+  }
+  if enc.kept_original() {
+    println("kept original compressed image")
+  } else if lossy_jxl is Some(distance) {
     println("lossy JPEG XL distance \{distance}, verified decoding and digest")
   }
   println("verified \{source.length()} -> \{size} bytes")

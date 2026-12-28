@@ -120,6 +120,7 @@ fn check_jxl(
   planes : Int32,
   sample_format~ : Int32 = 1,
   padded? : Ref[Bool],
+  lossy? : Ref[Bool],
 ) -> Int32 raise DngError {
   let stream = jxl_codestream(block, padded?)
   let bs = @bitstream.Bitstream::new_range(
@@ -205,6 +206,11 @@ fn check_jxl(
       @frame.FrameHeader::parse(reader, header)
     } catch {
       _ => raise Invalid("invalid JPEG XL frame header")
+    }
+    // A ProRAW may omit JXLDistance. Both XYB and VarDCT imply loss
+    // even if the hint is absent or the other tiles are Modular.
+    if lossy is Some(flag) && (m.xyb_encoded || frame.encoding == VarDct) {
+      flag.val = true
     }
     guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")

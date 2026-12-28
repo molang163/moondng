@@ -175,7 +175,9 @@ priv struct XmlElement {
 fn xmp_settings(
   packet : BytesView,
   edits : @edit.Edits?,
+  sampling~ : @edit.Sampling = @edit.Sampling::default(),
   expected? : @edit.Edits,
+  remove_edits~ : Bool = false,
 ) -> (String, String?) raise @dng.DngError {
   let text = if packet.is_empty() {
     blank_xmp
@@ -190,16 +192,30 @@ fn xmp_settings(
   let mut cursor = 0
   let mut inserted = false
   let mut found = None
+  let rewriting = edits is Some(_) || remove_edits
   let settings = match (edits, expected) {
     (Some(e), _) | (_, Some(e)) => camera_raw(e)
     _ => Map([])
   }
   let required = if expected is Some(_) { settings.copy() } else { Map([]) }
   let recipe = match edits {
-    Some(e) => @base64.encode(@utf8.encode(e.to_json().stringify()))
+    Some(e) => @base64.encode(recipe_bytes(e, sampling))
     None => ""
   }
   fn managed(uri : String, key : String) -> Bool {
+    if remove_edits && uri == camera_ns {
+      // A reset also removes active settings not written by moondng
+      // (older process versions, crops, curves and local corrections).
+      // Preserve camera/profile identity and saved, inactive snapshots.
+      return !(key
+        is ("RawFileName"
+        | "CameraProfile"
+        | "CameraProfileDigest"
+        | "CameraModelRestriction"
+        | "Snapshots"
+        | "Version"
+        | "AlreadyApplied"))
+    }
     (uri == recipe_ns && key == "Edits") ||
     (
       uri == camera_ns &&
@@ -214,7 +230,7 @@ fn xmp_settings(
     value : StringView,
   ) -> Unit raise @dng.DngError {
     if uri == recipe_ns && key == "Edits" {
-      if found is Some(_) && edits is None {
+      if found is Some(_) && !rewriting {
         raise @dng.Invalid("duplicate moondng XMP recipe")
       }
       found = Some(value.to_owned())
@@ -315,14 +331,14 @@ fn xmp_settings(
       description,
       start,
       content,
-      remove: edits is Some(_) && property && managed(uri, key),
+      remove: rewriting && property && managed(uri, key),
       property,
     }
     if description {
       for attr in tag.attrs {
         let (uri, key) = qualified(attr.name, ns, attribute=true)
         read_property(uri, key, attr.value[:])
-        if edits is Some(_) && managed(uri, key) {
+        if rewriting && managed(uri, key) {
           replace(attr.start, attr.end, "")
         }
       }

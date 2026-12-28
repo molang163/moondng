@@ -85,6 +85,57 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
       new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
     )
   ignore(xmp_settings(@utf8.encode(element), None, expected=e))
+  let (clean, _) = xmp_settings(@utf8.encode(next), None, remove_edits=true)
+  for
+    kept in [
+      "crs:Exposure2012='-4'", "c:CameraProfile='My &amp; Your Camera'", "<![CDATA[ <雪> ]]>",
+      "<!-- <c:Shadows2012>stale</c:Shadows2012> -->",
+    ] {
+    assert_true(clean.contains(kept))
+  }
+  for stale in [":Edits=", "c:Exposure2012=", "<c:Look>", "c:HasSettings="] {
+    assert_false(clean.contains(stale))
+  }
+}
+
+///|
+test "reset clears standalone Camera Raw edits while retaining profile, snapshots and other XMP" {
+  let packet =
+    #|<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    #|<r:Description xmlns:a="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:b="urn:other"
+    #| a:CameraProfile="Embedded" a:RawFileName="a.dng" a:Exposure="-1" b:Exposure="-2">
+    #| <a:Snapshots><r:Description a:Exposure="1.5"/></a:Snapshots>
+    #| <a:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li></r:Seq></a:ToneCurvePV2012>
+    #| <a:HasCrop>True</a:HasCrop><a:CropLeft>0.2</a:CropLeft>
+    #|</r:Description></r:RDF>
+  let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0].fields[700] = bytes(@utf8.encode(packet))
+  let enc = start(file, l, None)
+  let input = enc.assemble(enc.push(small(143, i => i * 91)))
+  assert_eq(read_edits(input), None)
+  let plain = convert_verified(input)
+  assert_eq(@dng.tag_bytes(plain, "ifd0", 700), @utf8.encode(packet))
+  let stale = Ok(verify(input, plain, remove_edits=true)) catch { e => Err(e) }
+  assert_true(
+    stale is Err(@dng.Invalid("stale darkroom or Camera Raw settings")),
+  )
+  let reset = convert_verified(input, remove_edits=true)
+  let clean = @utf8.decode(@dng.tag_bytes(reset, "ifd0", 700))
+  for
+    kept in [
+      "a:CameraProfile=\"Embedded\"", "a:RawFileName=\"a.dng\"", "b:Exposure=\"-2\"",
+      "a:Exposure=\"1.5\"",
+    ] {
+    assert_true(clean.contains(kept))
+  }
+  for
+    removed in [
+      "a:Exposure=\"-1\"", "a:ToneCurvePV2012", "a:HasCrop", "a:CropLeft",
+    ] {
+    assert_false(clean.contains(removed))
+  }
+  verify_prefix(input, reset, remove_edits=true)
 }
 
 ///|
@@ -208,18 +259,46 @@ test "studio recipes must contain one complete unambiguous edit" {
   assert_eq(fallback.width, expected.width)
   assert_eq(fallback.height, expected.height)
   assert_eq(fallback.touch, expected.touch)
+  let view = @edit.Sampling::{ width: 1006.0, height: 746.0, touch: false, }
+  assert_true(decode_recipe(@utf8.encode(recipe)) == (edits, Some(view)))
   for
     bad in [
       "{\"version\":2,\"edits\":\{payload}}",
       "{\"edits\":\{payload}}",
       "{\"version\":1,\"edits\":\{payload},\"exposure\":3}",
       "{\"version\":1,\"edits\":{\"exposure\":0.8}}",
+      recipe.replace(old="1006", new="0"),
+      recipe.replace(old="746", new="-1"),
+      recipe.replace(old="\"touch\":false", new="\"other\":false"),
+      recipe.replace(old="\"touch\":false", new="\"touch\":0"),
       "{\"exposure\":0.2,\"exposure\":1.5}",
       "{\"geometry\":{\"width\":0.2,\"width\":0.5}}",
     ] {
     let parsed = Ok(parse_edits(@utf8.encode(bad))) catch { e => Err(e) }
     assert_true(parsed is Err(@dng.InvalidOption(_)))
   }
+}
+
+///|
+test "legacy DNG recipes remain readable and distinguish missing sampling from desktop defaults" {
+  let edits = parse_edits(b"{\"exposure\":0.8}")
+  let legacy = @base64.encode(@utf8.encode(edits.to_json().stringify()))
+  let old = "<rdf:RDF xmlns:rdf=\"\{rdf_ns}\"><rdf:Description xmlns:m=\"\{recipe_ns}\" m:Edits=\"\{legacy}\"/></rdf:RDF>"
+  let l = layout(16, 16, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0].fields[700] = bytes(@utf8.encode(old))
+  let enc = start(file, l, None)
+  let source = enc.assemble(enc.push(small(256, i => i * 80)))
+  assert_true(read_recipe(source) == Some((edits, None)))
+  let copy = convert_verified(source)
+  assert_true(read_recipe(copy) == Some((edits, None)))
+  assert_eq(@dng.tag_bytes(copy, "ifd0", 700), @utf8.encode(old))
+  let next = convert_verified(copy, edits~)
+  assert_true(
+    read_recipe(next) == Some((edits, Some(@edit.Sampling::default()))),
+  )
+  assert_eq(read_edits(next), Some(edits))
+  assert_true(read_recipe(convert_verified(next, remove_edits=true)) is None)
 }
 
 ///|

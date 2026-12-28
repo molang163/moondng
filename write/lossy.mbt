@@ -26,17 +26,13 @@ pub fn Encoder::lossy_distance(self : Encoder) -> Double? {
 }
 
 ///|
-fn start_lossy(
-  source : Bytes,
-  reader : @dng.RawRows,
+fn validate_lossy(
+  m : @dng.Metadata,
   distance : Double,
-  edits : @edit.Edits?,
-  sampling : @edit.Sampling,
-) -> Encoder raise @dng.DngError {
+) -> Unit raise @dng.DngError {
   guard distance.is_finite() && distance >= 0.1 && distance <= 3.0 else {
     raise @dng.InvalidOption("lossy JPEG XL distance must be in [0.1, 3]")
   }
-  let m = reader.meta
   let bayer = m.bayer.is_bayer()
   guard m.sample_format == 1 &&
     m.bits >= 8 &&
@@ -56,9 +52,16 @@ fn start_lossy(
       "lossy JPEG XL needs a simple black pattern and no OpcodeList1",
     )
   }
-  let file = from_source(source, m, replace=false).with_previews(
-    source, m, edits, sampling,
-  )
+}
+
+///|
+fn start_lossy(
+  file : Container,
+  reader : @dng.RawRows,
+  distance : Double,
+  rows~ : (Int32) -> Unit,
+) -> Encoder raise @dng.DngError {
+  let m = reader.meta
   let layout = sensor_layout(m, Unsigned(16), LosslessJPEGXL, false)
   // Even a single short tile must contain whole 8x8 transform blocks.
   let l = {
@@ -67,14 +70,14 @@ fn start_lossy(
     th: ceil_div(layout.th, 16) * 16,
   }
   let tables = linear_tables(m, file)
-  let ranges = compand(reader, tables)
+  let ranges = compand(reader, tables, rows~)
   let mut total = 0
   for range in ranges {
     total += range.1 - range.0
   }
   let plan = Lossy::{
     distance,
-    bayer,
+    bayer: m.bayer.is_bayer(),
     active: m.active,
     tables,
     ranges,

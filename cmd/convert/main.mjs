@@ -8,7 +8,8 @@ import {loadModule, toModule, fromModule} from "../bridge.mjs";
 function usage(reason) {
   if (reason) console.error("moondng: " + reason);
   console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]");
-  console.error("--lossy changes samples (Bayer/gray 0.2, RGB 0.5). --distance 0.1..3 implies --lossy.");
+  console.error("auto keeps compressed images. jpeg and jxl re-encode losslessly.");
+  console.error("--lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5. --distance 0.1..3 forces lossy encoding.");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc recipe INPUT.dng");
   process.exit(2);
 }
@@ -46,6 +47,7 @@ function convert(api, path, output, code, recipe, distance) {
   if (first === -2) usage("invalid recipe '" + recipe + "': " + message(api.error()));
   if (first < 0) throw new Error(message(api.error()));
   const chosen = api.lossyDistance();
+  const kept = api.keptOriginal();
   const fd = openSync(output, "wx+");
   let verified = false;
   try {
@@ -76,7 +78,9 @@ function convert(api, path, output, code, recipe, distance) {
     }
     if (count !== -2) throw new Error(message(api.error()));
     verified = true;
-    if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
+    if (pos * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
+    if (kept) console.log("kept original compressed image");
+    else if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
     console.log(`verified ${size} -> ${pos} bytes`);
   } finally {
     try { closeSync(fd); } finally { if (!verified) unlinkSync(output); }
@@ -108,7 +112,7 @@ if (code === undefined) usage();
 try {
   const api = await loadModule(target, "convert");
   if (command === "recipe") {
-    const data = fromModule(api, api.readEdits(toModule(api, readInput(source))));
+    const data = fromModule(api, api.readRecipe(toModule(api, readInput(source))));
     if (!data.length) throw new Error(new TextDecoder().decode(fromModule(api, api.error())));
     console.log(new TextDecoder().decode(data));
   } else {

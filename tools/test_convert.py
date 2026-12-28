@@ -102,6 +102,15 @@ class ConvertTest(unittest.TestCase):
                             self.assertIn(b"lossy JPEG XL distance 0.2", result.stdout)
                     self.assertEqual(out.read_bytes(), (d / "native lossy.dng").read_bytes())
                     self.assertIn(b'crs:Exposure2012="0.75"', out.read_bytes())
+                    for mode, options in [("auto", []), ("lossy", ["--lossy"]),
+                                          ("explicit", ["--distance", "0.3"])]:
+                        another = d / f"{name} {mode} copy.dng"
+                        result = subprocess.run([*cmd, "convert", out, another, *options],
+                                                capture_output=True, check=True)
+                        self.assertEqual(b"kept original" in result.stdout, mode != "explicit")
+                        self.assertEqual(b"lossy JPEG XL distance" in result.stdout, mode == "explicit")
+                        self.assertEqual(b"5% larger" in result.stderr,
+                                         another.stat().st_size * 20 > out.stat().st_size * 21)
                     for n, opts in enumerate([["--distance", "0.3"],
                                               ["--lossy", "--distance", "0.3"],
                                               ["--distance", "0.3", "--lossy"]]):
@@ -146,7 +155,9 @@ class ConvertTest(unittest.TestCase):
                     data = out.read_bytes()
                     self.assertEqual(data, (d / "native.dng").read_bytes())
                     actual = json.loads(run("recipe", out))
-                    self.assertEqual({k: actual[k] for k in expected}, expected)
+                    self.assertEqual(actual["version"], 1)
+                    self.assertEqual(actual["sampling"], {"width": 2048, "height": 2048, "touch": False})
+                    self.assertEqual({k: actual["edits"][k] for k in expected}, expected)
                     run("convert", SAMPLE, out, fail=True)
                     self.assertEqual(out.read_bytes(), data)
                     copy = d / (name + " copy.dng")
@@ -160,10 +171,11 @@ class ConvertTest(unittest.TestCase):
                     run("convert", xl, jpeg, "--compression", "jpeg")
                     self.assertEqual(jpeg.read_bytes(), (d / "native from xl.dng").read_bytes())
                     local = d / (name + " local.dng")
-                    run("convert", out, local, "--recipe", recipe)
+                    kept = run("convert", out, local, "--recipe", recipe)
+                    self.assertIn("kept original", kept)
                     saved = d / "saved.json"
                     saved.write_text(run("recipe", local))
-                    updated = json.loads(saved.read_text())
+                    updated = json.loads(saved.read_text())["edits"]
                     self.assertEqual(updated["geometry"]["width"], 0.75)
                     self.assertEqual(updated["curve"], changes["curve"])
                     self.assertEqual(updated["mixer"][0]["hue"], 23)
@@ -182,7 +194,13 @@ class ConvertTest(unittest.TestCase):
                     }))
                     imported = d / (name + " from studio.dng")
                     run("convert", out, imported, "--recipe", studio)
-                    self.assertEqual(local.read_bytes(), imported.read_bytes())
+                    embedded = json.loads(run("recipe", imported))
+                    self.assertEqual(embedded["edits"], updated)
+                    self.assertEqual(embedded["sampling"], json.loads(studio.read_text())["sampling"])
+                    saved.write_text(json.dumps(embedded))
+                    restored = d / (name + " restored.dng")
+                    run("convert", out, restored, "--recipe", saved)
+                    self.assertEqual(restored.read_bytes(), imported.read_bytes())
                     studio.write_text('{"version": 1, "edits": {"exposure": 0.5}}')
                     for source, options in [(broken, []), (wide, ["--compression", "jxl"]),
                                             (SAMPLE, ["--recipe", invalid]),

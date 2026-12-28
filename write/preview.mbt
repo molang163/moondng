@@ -14,6 +14,7 @@ fn preview_jpeg(
   height : Int32,
   strip : Int32,
   render : (Int32) -> @edit.Raster raise @dng.DngError,
+  report? : (Int32) -> Unit,
 ) -> PreviewJpeg raise @dng.DngError {
   let jpeg = @edit.JpegWriter::new(
     width,
@@ -26,6 +27,9 @@ fn preview_jpeg(
   out.write_bytesview(jpeg.header()[:])
   for index in 0..<jpeg.strips() {
     out.write_bytesview(jpeg.encode(render(index), index)[:])
+    if report is Some(send) {
+      send(12 + (index + 1) * 3 / jpeg.strips())
+    }
   }
   { width, height, data: out.to_bytes(), }
 }
@@ -93,6 +97,7 @@ fn render_preview(
   edits : @edit.Edits,
   sampling : @edit.Sampling,
   edge : Int32,
+  report? : (Int32) -> Unit,
 ) -> PreviewJpeg raise @dng.DngError {
   let geometry = storage_crop(edits.geometry, raw.meta.orientation)
   let settings = @recipe.Settings::{
@@ -107,7 +112,10 @@ fn render_preview(
   let (plan, render) = @output.prepare(raw, settings) catch {
     e => raise @dng.Invalid("cannot prepare DNG preview: \{e}")
   }
-  preview_jpeg(plan.width, plan.height, plan.strip, render)
+  if report is Some(send) {
+    send(12)
+  }
+  preview_jpeg(plan.width, plan.height, plan.strip, render, report?)
 }
 
 ///|
@@ -155,18 +163,20 @@ fn Directory::set_preview(
 fn Container::with_previews(
   file : Container,
   source : Bytes,
-  m : @dng.Metadata,
+  reader : @dng.RawRows,
   edits : @edit.Edits?,
   sampling : @edit.Sampling,
+  remove_edits~ : Bool,
+  report~ : (Int32) -> Unit,
 ) -> Container raise @dng.DngError {
+  let m = reader.meta
+  if edits is Some(_) || remove_edits {
+    check_sampling(sampling)
+  }
   if edits is Some(settings) {
-    guard sampling.width > 0.0 &&
-      sampling.height > 0.0 &&
-      sampling.width.is_finite() &&
-      sampling.height.is_finite() else {
-      raise @dng.InvalidOption("invalid overview bounds")
-    }
-    file.set_edits(settings)
+    file.set_edits(settings, sampling~)
+  } else if remove_edits {
+    file.clear_edits()
   }
   let root = file.dirs[0]
   let (kind, children) = match root.fields.get(330) {
@@ -204,9 +214,19 @@ fn Container::with_previews(
       camera = Some(a)
     }
   }
-  let render = edits is Some(_) || (camera is None && thumbnail is None)
+  let render = remove_edits ||
+    edits is Some(_) ||
+    (camera is None && thumbnail is None)
   let settings = edits.unwrap_or(@edit.Edits::new())
-  let raw = if render { Some(@dng.decode(source)) } else { None }
+  let raw = if render {
+    Some(
+      reader.decode_image(progress=(done, total) => {
+        report(1 + (done.to_int64() * 8L / total.to_int64()).to_int())
+      }),
+    )
+  } else {
+    None
+  }
   let name = if edits is Some(_) {
     "Recipe"
   } else if render {
@@ -215,11 +235,7 @@ fn Container::with_previews(
     "Camera"
   }
   let digest = if render {
-    Some(
-      @dng.PreviewInfo::settings_digest(
-        @utf8.encode(settings.to_json().stringify())[:],
-      ),
-    )
+    Some(@dng.PreviewInfo::settings_digest(recipe_bytes(settings, sampling)[:]))
   } else {
     None
   }
@@ -232,8 +248,10 @@ fn Container::with_previews(
     root.set_preview(file.le, image, name, digest, root=true)
   }
   let image = if raw is Some(raw) {
-    render_preview(raw, settings, sampling, 1600)
+    report(10)
+    render_preview(raw, settings, sampling, 1600, report~)
   } else if camera is Some(a) && a.width.max(a.height) > 1600 {
+    report(5)
     camera_preview(source, a, m.orientation, 1600)
   } else {
     // Small camera previews keep their original samples, profile and codec.

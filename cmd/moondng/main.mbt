@@ -9,9 +9,9 @@ let help =
   #|  moondng check INPUT.dng   (compatibility and image digests, exit 1 on issues or mismatch)
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
-  #|    jpeg and jxl are lossless. Verify decoded samples and the digest on write.
-  #|    --lossy changes samples (Bayer/gray 0.2, RGB 0.5). --distance 0.1..3 implies --lossy.
-  #|    Lossy copies check decoding and digest. A recipe replaces rendered previews.
+  #|    auto keeps compressed images. jpeg and jxl re-encode losslessly.
+  #|    --lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5.
+  #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.
   #|  moondng recipe INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
   #|  moondng tags INPUT.dng
@@ -373,12 +373,12 @@ async fn run(args : ArrayView[String]) -> Unit {
       save(output, data)
     }
     ["recipe", path] => {
-      let edits = read_input(path, @write.read_edits, (_, _) => {
+      let edits = read_input(path, @write.read_recipe, (_, _) => {
         raise Usage("recipe input exceeds the 512 MiB CLI limit")
       })
       println(
         match edits {
-          Some(e) => e.to_json().stringify()
+          Some((e, sampling)) => @recipe.stored(e, sampling).stringify()
           None => "null"
         },
       )

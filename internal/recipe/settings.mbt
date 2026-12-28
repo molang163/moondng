@@ -35,7 +35,7 @@ pub fn Settings::parse(
   } else {
     return Err("--recipe expects .jpg, .jpeg, .png or .ppm output")
   }
-  if json is Object(fields) && fields.contains("edits") {
+  if json is Object(fields) && fields.contains("format") {
     let settings = match studio_settings(json) {
       Ok(value) => value
       Err(msg) => return Err(msg)
@@ -45,7 +45,7 @@ pub fn Settings::parse(
     }
     return Ok(settings)
   }
-  let controls = partial_edits(json) catch {
+  let (controls, sampling) = adjustments(json) catch {
     Failure(message) => return Err(message)
   }
   Ok({
@@ -55,7 +55,7 @@ pub fn Settings::parse(
     bits: 8,
     quality: 92,
     edge: 0,
-    sampling: @edit.Sampling::default(),
+    sampling: sampling.unwrap_or(@edit.Sampling::default()),
   })
 }
 
@@ -93,17 +93,47 @@ fn studio_settings(json : Json) -> Result[Settings, String] {
 }
 
 ///|
-/// A DNG stores just the controls. Its embedded preview also needs the
-/// viewport used for local contrast and noise reduction.
-pub fn adjustments(json : Json) -> (@edit.Edits, @edit.Sampling) raise Failure {
-  if json is Object(fields) && fields.contains("edits") {
+/// A DNG remembers the sampling used for rendering but has no export format.
+/// Older packets contain only edits. Preserve that distinction on readback.
+pub fn adjustments(json : Json) -> (@edit.Edits, @edit.Sampling?) raise Failure {
+  guard json is Object(fields) && fields.get("edits") is Some(controls) else {
+    return (partial_edits(json), None)
+  }
+  if fields.contains("format") {
     match studio_settings(json) {
       Ok(settings) =>
-        return (@edit.Edits::parse(settings.edits), settings.sampling)
+        return (@edit.Edits::parse(settings.edits), Some(settings.sampling))
       Err(message) => raise Failure(message)
     }
   }
-  (partial_edits(json), @edit.Sampling::default())
+  let edits = @edit.Edits::parse(controls)
+  guard fields.get("version") == Some(Json::number(1)) &&
+    edits.to_json() == controls else {
+    raise Failure("invalid or incomplete recipe")
+  }
+  guard fields.get("sampling") is Some(value) else {
+    guard fields.length() == 2 else { raise Failure("unknown recipe field") }
+    return (edits, None)
+  }
+  let view : @edit.Sampling = @json.from_json(value) catch {
+    _ => raise Failure("invalid overview sampling")
+  }
+  guard view.width > 0.0 &&
+    view.height > 0.0 &&
+    view.width.is_finite() &&
+    view.height.is_finite() &&
+    stored(edits, Some(view)) == json else {
+    raise Failure("invalid stored recipe or overview bounds")
+  }
+  (edits, Some(view))
+}
+
+///|
+/// Serialize the adjustments with the same sampling as the DNG preview.
+/// No sampling was recorded by older versions.
+pub fn stored(edits : @edit.Edits, sampling : @edit.Sampling?) -> Json {
+  guard sampling is Some(view) else { return edits.to_json() }
+  { "version": 1, "edits": edits.to_json(), "sampling": ToJson::to_json(view) }
 }
 
 ///|

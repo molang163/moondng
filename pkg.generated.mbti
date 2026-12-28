@@ -55,7 +55,7 @@ pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo
 
 pub fn parse_iptc(BytesView) -> Array[IptcDataset] raise DngError
 
-pub fn read_rows(Bytes, file_size? : Int32, storage_order? : Bool) -> RawRows raise DngError
+pub fn read_rows(Bytes, file_size? : Int32, storage_order? : Bool, original? : RawRows) -> RawRows raise DngError
 
 pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 
@@ -617,7 +617,9 @@ pub struct RawRows {
   meta : Metadata
   // private fields
 }
+pub fn RawRows::decode_image(Self, progress? : (Int32, Int32) -> Unit) -> RawImage raise DngError
 pub fn RawRows::has_overrange(Self) -> Bool raise DngError
+pub fn RawRows::is_lossy(Self) -> Bool
 pub fn RawRows::mask_digest(Self) -> Bytes? raise DngError
 pub fn RawRows::next_range(Self, Int32) -> (Int32, Int32) raise DngError
 pub fn RawRows::read(Self, Int32, chunk? : Bytes, block_digest? : RawDigest) -> SampleData raise DngError
