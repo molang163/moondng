@@ -18,6 +18,8 @@ priv struct Stage {
   mut ready : Bool
   /// Kept until the first frame is drawn, for workers still starting up.
   mut late_overview : Js?
+  /// Late workers may still be opening the file after the first frame.
+  mut joining : Int32
   mut decode_ms : Double
   /// Number of hands with a noise measurement for this photo.
   mut sampled : Int32
@@ -62,6 +64,7 @@ let view : Stage = {
   session: 0,
   ready: false,
   late_overview: None,
+  joining: 0,
   decode_ms: 0.0,
   sampled: 0,
   replicas: [],
@@ -477,6 +480,12 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
   } else {
     self.fitting()
   }
+  // Keep the analysis grid unchanged so that export colors are identical.
+  let fit = if low_memory {
+    fit.min(720.0 / area.width.max(area.height))
+  } else {
+    fit
+  }
   let full = fit.min(1.0 / self.step.to_double())
   let w = (area.width * full).ceil().to_int().max(1)
   let h = (area.height * full).ceil().to_int().max(1)
@@ -533,7 +542,7 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
       self.busy = false
       let error = failed(replies)
       if !error.is_empty() {
-        page().mark("waiting", false)
+        finish_open()
         fill_strip()
         notice(engine_message(error))
         self.pump()
@@ -561,7 +570,7 @@ fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
         self.base_area = Some(bounds)
         self.place()
       }
-      page().mark("waiting", false)
+      finish_open()
       for act in self.drawn {
         act()
       }
@@ -811,6 +820,25 @@ fn give_scene(
 }
 
 ///|
+fn Frame::processing_size(self : Frame) -> String {
+  match self.info {
+    Some(info) => "\{info.width}×\{info.height}"
+    None => file_size(self.file.num("size"))
+  }
+}
+
+///|
+/// A batch keeps its marker until the last file has been saved.
+fn finish_open() -> Unit {
+  if page().matches(".waiting") {
+    page().mark("waiting", false)
+    if !exporter.running && view.joining == 0 {
+      processing("")
+    }
+  }
+}
+
+///|
 /// Open a photograph of the film strip and run `act` when it can be used.
 fn Stage::open(
   self : Stage,
@@ -818,6 +846,7 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  processing(frame.processing_size())
   pause_strip()
   pool.join = None
   pool.hands = pool.ready.copy()
@@ -825,6 +854,7 @@ fn Stage::open(
   let session = self.session
   self.ready = false
   self.late_overview = None
+  self.joining = 0
   self.busy = false
   self.reduction = 0
   self.last_reduction = 1
@@ -865,7 +895,17 @@ fn Stage::open(
   pool.ask(
     pool.hands[0],
     "peek",
-    { "edge": 1600 },
+    {
+      "edge": int(
+        if low_memory {
+          640
+        } else if touch_screen() {
+          1000
+        } else {
+          1600
+        },
+      ),
+    },
     reply => {
       if session != self.session || self.ready {
         return
@@ -874,6 +914,7 @@ fn Stage::open(
         if frame.info is None {
           frame.info = Some(info)
         }
+        processing(frame.processing_size())
         frame.show_picture(reply, (picture, turn) => {
           if session == self.session &&
             !self.ready &&
@@ -882,7 +923,12 @@ fn Stage::open(
             // pixels visible at the current zoom while the RAW loads.
             let area = extent()
             let height = (area.height * self.zoom).ceil().to_int()
-            self.base.paint_turned(picture, turn, height.clamp(min=1, max=1600))
+            let limit = if low_memory { 720 } else { 1600 }
+            self.base.paint_turned(
+              picture,
+              turn,
+              height.clamp(min=1, max=limit),
+            )
             self.base_area = Some(area)
             self.place()
           }
@@ -904,7 +950,7 @@ fn Stage::open(
     self.base_area = None
     self.place()
     frame.error = reason
-    page().mark("waiting", false)
+    finish_open()
     fill_strip()
     refresh()
     if on_error is Some(send) {
@@ -945,6 +991,7 @@ fn Stage::open(
         Err(reason) => fail(reason)
         Ok(info) => {
           frame.info = Some(info)
+          processing(frame.processing_size())
           self.arrange()
           refresh()
           if act is None && app.frames.length() > 1 {
@@ -1194,7 +1241,17 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
   // Opening or closing a photo replaces the whole group.
   let hands = pool.hands
   let mut spare = self.replica_limit - self.replicas.length()
+  fn joined() {
+    self.joining -= 1
+    if self.joining == 0 && !exporter.running {
+      processing("")
+    }
+  }
   fn add(hand : Js) {
+    if self.joining == 0 {
+      processing(frame.processing_size())
+    }
+    self.joining += 1
     let replica = spare > 0
     if replica {
       spare -= 1
@@ -1204,11 +1261,15 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
       "open",
       { "pixels": false, "replica": Json::boolean(replica) },
       reply => {
-        guard physical_equal(hands, pool.hands) && reply.str("error").is_empty() else {
+        guard physical_equal(hands, pool.hands) else { return }
+        if !reply.str("error").is_empty() {
+          joined()
           return
         }
         give_scene(hand, tile, 0, copy=true, scene => {
-          if physical_equal(hands, pool.hands) && scene.str("error").is_empty() {
+          guard physical_equal(hands, pool.hands) else { return }
+          joined()
+          if scene.str("error").is_empty() {
             hands.push(hand)
             if replica {
               self.replicas.push(hand)

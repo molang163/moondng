@@ -153,6 +153,21 @@ extern "js" fn store(key : String, value : String) -> Unit =
   #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
 
 ///|
+/// The tab can be killed without an error event. Remember only the size,
+/// never the name or contents of a file, and only for this tab.
+extern "js" fn interrupted() -> Bool =
+  #|() => { try { return !!sessionStorage.getItem("moondng-processing"); } catch { return false; } }
+
+///|
+extern "js" fn processing(size : String) -> Unit =
+  #|(size) => {
+  #|  try {
+  #|    if (size) sessionStorage.setItem("moondng-processing", size);
+  #|    else sessionStorage.removeItem("moondng-processing");
+  #|  } catch {}
+  #|}
+
+///|
 extern "js" fn prefers_chinese() -> Bool =
   #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
 
@@ -322,8 +337,18 @@ extern "js" fn decode_picture(
   act : (Js) -> Unit,
 ) -> Unit =
   #|(buffer, w, h, act) => {
-  #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
-  #|  createImageBitmap(source, { imageOrientation: "none" }).then(bitmap => {
+  #|  if (!w) {
+  #|    // WebKit can allocate a very large bitmap for a full-size JPEG.
+  #|    // An image lets it pick a decode size for the canvas instead.
+  #|    const url = URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" }));
+  #|    const image = new Image();
+  #|    image.onload = () => { try { act(image); } finally { URL.revokeObjectURL(url); } };
+  #|    image.onerror = () => URL.revokeObjectURL(url);
+  #|    image.src = url;
+  #|    return;
+  #|  }
+  #|  const source = new ImageData(new Uint8ClampedArray(buffer), w, h);
+  #|  createImageBitmap(source).then(bitmap => {
   #|    try { act(bitmap); } finally { bitmap.close(); }
   #|  }, () => {});
   #|}
@@ -444,13 +469,25 @@ extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
 
 ///|
 /// Load the engine for the pool and the thumbnail worker.
-extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit =
-  #|(act, fail) => {
-  #|  const packed = document.getElementById("engine-wasm");
-  #|  const bytes = packed ? fetch("data:application/wasm;base64," + packed.textContent.trim()) : fetch("engine.wasm");
+extern "js" fn load_engine(
+  mobile : Bool,
+  act : (Js) -> Unit,
+  fail : (String) -> Unit,
+) -> Unit =
+  #|(mobile, act, fail) => {
+  #|  const name = mobile ? "mobile" : "engine";
+  #|  const packed = document.getElementById(name + "-wasm");
+  #|  if (!packed && "serviceWorker" in navigator && isSecureContext) {
+  #|    navigator.serviceWorker.register("./sw.js?" + name).catch(e => console.warn("Offline cache", e));
+  #|  }
+  #|  async function bytes() {
+  #|    if (packed && Uint8Array.fromBase64) return Uint8Array.fromBase64(packed.textContent).buffer;
+  #|    const url = packed ? "data:application/wasm;base64," + packed.textContent.trim() : name + ".wasm";
+  #|    return (await fetch(url)).arrayBuffer();
+  #|  }
   #|  // WebKit can abort even after startup when several workers use the
   #|  // same compiled module. Give each worker its own bytes to compile.
-  #|  bytes.then(r => r.arrayBuffer())
+  #|  bytes()
   #|    .then(b => navigator.vendor.startsWith("Apple") ? b : WebAssembly.compile(b))
   #|    .then(act, e => fail(String(e?.message ?? e)));
   #|}
@@ -534,6 +571,7 @@ extern "js" fn join_bands(bands : FixedArray[Js]) -> Js =
   #|  for (const b of bands) {
   #|    data.set(new Uint8Array(b.buffer), at);
   #|    at += b.buffer.byteLength;
+  #|    b.buffer.transfer?.(0);
   #|  }
   #|  return {...bands[0], height, buffer: data.buffer};
   #|}

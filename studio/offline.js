@@ -2,8 +2,10 @@
 // build.py fills these from the exact assets in this build.
 const root = self.registration.scope;
 const prefix = "moondng-" + root + "-";
-const version = prefix + "__VERSION__";
+const engine = self.location.search === "?mobile" ? "mobile.wasm" : "engine.wasm";
+const version = prefix + "__VERSION__-" + engine;
 const assets = __ASSETS__;
+assets.push(engine);
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(version).then(cache =>

@@ -152,7 +152,7 @@ pub fn peek(edge : Int32) -> Int32 {
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
   }
-  let mut stream : (Int32, Int32, Int32)? = None
+  let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
   let mut plain = -1
   let mut plain_size = 0
@@ -166,7 +166,7 @@ pub fn peek(edge : Int32) -> Int32 {
         better(size, streamed, edge) &&
         jpeg_part(data, meta.little_endian, info.ifd_offset.to_int())
         is Some((at, length)) {
-        stream = Some((at, length, info.orientation))
+        stream = Some((at, length, info))
         streamed = size
       }
     } else if size <= 2048 && better(size, plain_size, edge) {
@@ -183,22 +183,10 @@ pub fn peek(edge : Int32) -> Int32 {
     note["at"] = Json::number(PICTURE.to_double())
   }
 
-  if stream is Some((at, length, orientation)) &&
-    (plain < 0 || better(streamed, plain_size, edge)) {
-    if reserve(PICTURE + length) {
-      for i in 0..<length {
-        store_byte(PICTURE + i, data[at + i].to_int())
-      }
-      hide_exif(PICTURE, length)
-      put("jpeg", 0, 0, orientation, length)
-    }
-  } else if plain >= 0 {
-    let image = Some(@dng.decode_auxiliary(data, index=plain).develop(bits=8)) catch {
-      _ => None
-    }
-    if image is Some(image) && reserve(PICTURE + image.width * image.height * 4) {
+  fn rgba(image : @dng.Image, orientation : Int32) {
+    let count = image.width * image.height
+    if reserve(PICTURE + count * 4) {
       let pixels = image.pixels
-      let count = image.width * image.height
       for p in 0..<count {
         store_word(
           PICTURE + p * 4,
@@ -208,7 +196,48 @@ pub fn peek(edge : Int32) -> Int32 {
           (255 << 24),
         )
       }
-      put("rgba", image.width, image.height, 1, count * 4)
+      put("rgba", image.width, image.height, orientation, count * 4)
+    }
+  }
+
+  if stream is Some((at, length, info)) &&
+    (plain < 0 || better(streamed, plain_size, edge)) {
+    // A full-size bitmap can cost more memory than the RAW itself. Decode
+    // only the block means for large camera previews on small displays.
+    if edge <= 1000 &&
+      streamed > 2048 &&
+      info.samples_per_pixel == 3 &&
+      info.photometric is (2 | 6) {
+      let small = Some(
+        @dng.jpeg_thumbnail(
+          data,
+          offset=at,
+          length~,
+          width=info.width,
+          height=info.height,
+          ycbcr=info.photometric == 6,
+        ),
+      ) catch {
+        _ => None
+      }
+      if small is Some(image) {
+        rgba(image, info.orientation)
+        return write_json(Json::object(note))
+      }
+    }
+    if reserve(PICTURE + length) {
+      for i in 0..<length {
+        store_byte(PICTURE + i, data[at + i].to_int())
+      }
+      hide_exif(PICTURE, length)
+      put("jpeg", 0, 0, info.orientation, length)
+    }
+  } else if plain >= 0 {
+    let image = Some(@dng.decode_auxiliary(data, index=plain).develop(bits=8)) catch {
+      _ => None
+    }
+    if image is Some(image) {
+      rgba(image, 1)
     }
   }
   write_json(Json::object(note))

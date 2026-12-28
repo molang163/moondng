@@ -72,7 +72,9 @@ pub struct Plan {
   height : Int32
   step : Int32
   scale : Double
+  // Keep the JPEG restart interval even when one worker renders it in bands.
   strip : Int32
+  band : Int32
   count : Int32
   edits : @edit.Edits
   priv source : (Int32, Int32)
@@ -112,6 +114,7 @@ pub fn Settings::plan(
   self : Settings,
   source : (Int32, Int32),
   planes~ : Int32 = 3,
+  small_bands~ : Bool = false,
 ) -> Plan? {
   let edits = for_photo(@edit.Edits::parse(self.edits), planes)
   let (width, height) = output_size(edits.geometry, source, self.edge)
@@ -150,13 +153,15 @@ pub fn Settings::plan(
   } else {
     rows
   }
-  let count = (height + strip - 1) / strip
+  let band = if small_bands { 16 } else { strip }
+  let count = (height + band - 1) / band
   Some({
     width,
     height,
     step,
     scale,
     strip,
+    band,
     count,
     edits,
     source,
@@ -171,9 +176,9 @@ pub fn Plan::part(
   self : Plan,
   index : Int32,
 ) -> (Double, Int32, (Int32, Int32, Int32, Int32)) {
-  let { strip, height, mapping, width, step, margin, scale, source, .. } = self
-  let top = index * strip
-  let rows = strip.min(height - top)
+  let { band, height, mapping, width, step, margin, scale, source, .. } = self
+  let top = index * band
+  let rows = band.min(height - top)
   let part = tile_for(
     source,
     mapping,

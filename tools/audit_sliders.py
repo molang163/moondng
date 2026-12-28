@@ -77,7 +77,7 @@ api.scene(0, width, height, 0, 0, 1);
 function render(edits, draft) {
     const request = {edits, x: draft ? (width-1)/2 : 0, y: 0, scale: 1, slot: 0, cache: 0,
                      width: draft ? 1 : width, height: draft ? 1 : height, draft: +draft};
-    return api.render(put(Buffer.from(JSON.stringify(request))));
+    return api.render_rgba(put(Buffer.from(JSON.stringify(request))));
 }
 const grid = Buffer.alloc(261*301*4);
 let i = 0;

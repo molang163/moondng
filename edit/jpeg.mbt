@@ -445,12 +445,68 @@ pub fn JpegWriter::encode(
   x~ : Int32 = 0,
   y~ : Int32 = 0,
 ) -> Bytes {
+  let strip = self.start_strip(index)
+  strip.push(raster, x~, y~, rows=strip.remaining)
+}
+
+///|
+/// One JPEG restart interval. The encoder keeps the bit accumulator and
+/// DC predictors between bands, without retaining any raster pixels.
+struct JpegStrip {
+  writer : JpegWriter
+  out : BitSink
+  last : FixedArray[Int32]
+  marker : Int32
+  mut remaining : Int32
+}
+
+///|
+/// Start encoding strip `index` in smaller bands. The concatenated output
+/// is byte-for-byte identical to `encode` on the complete strip.
+pub fn JpegWriter::start_strip(self : JpegWriter, index : Int32) -> JpegStrip {
+  guard index >= 0 && index < self.strips() else { abort("invalid JPEG strip") }
   let rows = self.strip.min(self.height - index * self.strip)
+  {
+    writer: self,
+    out: BitSink::new(self.width * rows / 3 + 64),
+    last: [0, 0, 0],
+    marker: if index + 1 < self.strips() {
+      0xd0 + index % 8
+    } else {
+      0xd9
+    },
+    remaining: rows,
+  }
+}
+
+///|
+/// Append full-width rows in order, starting at `(x, y)` in `raster`.
+/// Supply a positive multiple of 16 rows, except for the final band of
+/// the image. Returns empty bytes until the complete strip is available.
+/// Aborts if the band does not fit or ends within a JPEG MCU.
+pub fn JpegStrip::push(
+  strip : JpegStrip,
+  raster : Raster,
+  x~ : Int32 = 0,
+  y~ : Int32 = 0,
+  rows? : Int32,
+) -> Bytes {
+  let self = strip.writer
+  let rows = rows.unwrap_or(raster.height - y)
+  guard rows > 0 &&
+    rows <= strip.remaining &&
+    (rows == strip.remaining || rows % 16 == 0) &&
+    x >= 0 &&
+    x <= raster.width - self.width &&
+    y >= 0 &&
+    y <= raster.height - rows else {
+    abort("invalid JPEG band")
+  }
   let side = if self.subsampled { 16 } else { 8 }
   let across = (self.width + side - 1) / side
   let down = (rows + side - 1) / side
-  let out = BitSink::new(self.width * rows / 3 + 64)
-  let last = [0, 0, 0]
+  let out = strip.out
+  let last = strip.last
   // Convert one MCU at a time. In 4:4:4 the three planes are already
   // contiguous DCT blocks, so the transform can overwrite them directly.
   let planes = FixedArray::makei(3, _ => FixedArray::make(side * side, 0.0F))
@@ -530,8 +586,12 @@ pub fn JpegWriter::encode(
       }
     }
   }
-  let marker = if index + 1 < self.strips() { 0xd0 + index % 8 } else { 0xd9 }
-  out.finish(marker~)
+  strip.remaining -= rows
+  if strip.remaining == 0 {
+    out.finish(marker=strip.marker)
+  } else {
+    b""
+  }
 }
 
 ///|

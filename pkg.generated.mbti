@@ -47,6 +47,8 @@ pub fn is_xtrans(Array[Int32]) -> Bool
 
 pub fn jpeg_preview(Bytes, index? : Int32) -> Bytes? raise DngError
 
+pub fn jpeg_thumbnail(Bytes, offset~ : Int32, length~ : Int32, width~ : Int32, height~ : Int32, ycbcr? : Bool) -> Image raise DngError
+
 pub fn list_tags(Bytes) -> Array[TagInfo] raise DngError
 
 pub async fn list_tags_at(Int64, async (Int64, Int32) -> Bytes) -> Array[TagInfo]

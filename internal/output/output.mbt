@@ -3,7 +3,7 @@
 ///|
 /// The original capture information goes into the JPEG, never the recipe.
 pub(all) enum Writer {
-  JPEG(@edit.JpegWriter)
+  JPEG(@edit.JpegWriter, Ref[@edit.JpegStrip?])
   PNG(@png.Writer, Int32)
   PPM(Int32)
 }
@@ -33,7 +33,7 @@ pub fn Writer::new(
         strip~,
       )
       let exif = jpeg_exif(meta, width, height)
-      (JPEG(jpeg), jpeg.header(exif~))
+      (JPEG(jpeg, Ref(None)), jpeg.header(exif~))
     }
   }
 }
@@ -45,7 +45,16 @@ pub fn Writer::push(
   index : Int32,
 ) -> Bytes {
   match self {
-    JPEG(jpeg) => jpeg.encode(raster, index)
+    JPEG(jpeg, current) => {
+      // In low-memory mode a single worker sends 16 rows at a time.
+      let strip = match current.val {
+        Some(part) => part
+        None => jpeg.start_strip(index)
+      }
+      let bytes = strip.push(raster)
+      current.val = if bytes.is_empty() { Some(strip) } else { None }
+      bytes
+    }
     PNG(png, bits) => png.push(raster.bytes(bits~))
     PPM(bits) => raster.bytes(bits~)
   }

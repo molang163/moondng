@@ -118,7 +118,7 @@ pub fn output_start(size : Int32) -> Int32 {
       quality~,
       strip~,
     )
-    if writer is JPEG(jpeg) && jpeg.strip != strip && height > jpeg.strip {
+    if writer is JPEG(jpeg, _) && jpeg.strip != strip && height > jpeg.strip {
       return -failure("JPEG strip exceeds the restart interval")
     }
     (Standard(writer), header)
@@ -209,7 +209,7 @@ pub fn output_finish(size : Int32, scan_size : Int32) -> Int64 {
 
 ///|
 /// Original decoded codes, in storage order, with no display adjustments.
-#export_name("samples")
+#export_name("sample_range")
 pub fn samples(first : Int32, count : Int32) -> Int32 {
   guard state.raw is Some(raw) else { return 0 }
   write_samples(raw.data, first, count, 0)

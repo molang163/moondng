@@ -25,6 +25,46 @@ test "AHD keeps measured sites and uses MHC where its stencil is incomplete" {
 }
 
 ///|
+test "AHD interpolates each difference from measured sites across ring wraps" {
+  let width = 19
+  let height = 23
+  let values = FixedArray::makei(width * height, i => {
+    ((i * i + i * 13 + 5) % 251).to_double() / 128.0
+  })
+  for bayer in [Bayer::RGGB, GRBG, GBRG, BGGR] {
+    let a = Ahd::new({ width, height, bayer, values, })
+    for k in 2..<(height - 2) {
+      a.green(k)
+      if k < 4 {
+        continue
+      }
+      let y = k - 1
+      for rows in [a.horizontal, a.vertical] {
+        ahd_chroma(rows, y)
+        let row = rows[y & 3]
+        for x in 3..<(width - 3) {
+          // A 3x3 square contains one, two or four sites of each color.
+          // The dyadic samples here make the order of summation immaterial.
+          for (color, channel) in [(0, row.red), (2, row.blue)] {
+            let mut sum = 0.0
+            let mut count = 0
+            for j in (y - 1)..<=(y + 1) {
+              for i in (x - 1)..<=(x + 1) {
+                if bayer.channel(i, j) == color {
+                  sum += values[j * width + i] - rows[j & 3].green[i]
+                  count += 1
+                }
+              }
+            }
+            assert_eq(channel[x], sum / count.to_double())
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
 test "AHD reproduces linear color ramps and edges in both directions" {
   let width = 25
   let height = 24

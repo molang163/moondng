@@ -23,7 +23,7 @@ fn take_file() -> Bytes {
 }
 
 ///|
-#export_name("verify")
+#export_name("verify_digests")
 pub fn verify() -> Int32 {
   let checks = @dng.verify_digests(take_file()) catch {
     e => return -failure(Show::to_string(e))
@@ -34,7 +34,7 @@ pub fn verify() -> Int32 {
 ///|
 /// Return the decompressed data fork for the original, stored tag bytes
 /// for other packets. The UI names downloads from the user's File.
-#export_name("attachment")
+#export_name("read_attachment")
 pub fn attachment(index : Int32) -> Int32 {
   let data = take_file()
   guard state.raw is Some(raw) &&

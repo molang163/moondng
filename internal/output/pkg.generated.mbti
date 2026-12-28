@@ -6,6 +6,7 @@ import {
   "molang163/moondng/edit",
   "molang163/moondng/internal/png",
   "molang163/moondng/internal/recipe",
+  "moonbitlang/core/ref",
 }
 
 // Values
@@ -21,7 +22,7 @@ pub fn prepare(@moondng.RawImage, @recipe.Settings) -> (@recipe.Plan, (Int32) ->
 
 // Types and methods
 pub(all) enum Writer {
-  JPEG(@edit.JpegWriter)
+  JPEG(@edit.JpegWriter, @ref.Ref[@edit.JpegStrip?])
   PNG(@png.Writer, Int32)
   PPM(Int32)
 }

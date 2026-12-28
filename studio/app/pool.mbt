@@ -54,7 +54,7 @@ fn Pool::start(self : Pool) -> Unit {
   }
   fn launch(engine : Js) {
     self.engine = engine
-    let count = processors()
+    let count = if low_memory { 1 } else { processors() }
     let workers = []
     self.workers = workers
     self.starting = count
@@ -106,7 +106,7 @@ fn Pool::start(self : Pool) -> Unit {
     self.hands = []
     launch(self.engine)
   } else {
-    load_engine(launch, fail)
+    load_engine(touch_screen(), launch, fail)
   }
 }
 

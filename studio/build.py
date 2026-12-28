@@ -39,7 +39,7 @@ def examples(args):
 
 
 def offline_site(out, samples):
-    assets = ["index.html", "style.css", "app.js", "worker.js", "engine.wasm"]
+    assets = ["index.html", "style.css", "app.js", "worker.js"]
     for name in ("manifest.webmanifest", "icon-192.png", "icon-512.png"):
         shutil.copy(HERE / name, out)
         assets.append(name)
@@ -47,7 +47,7 @@ def offline_site(out, samples):
     worker = (HERE / "offline.js").read_text(encoding="utf-8")
     worker = worker.replace("__ASSETS__", json.dumps(assets))
     digest = hashlib.sha256(worker.encode())
-    for path in assets:
+    for path in [*assets, "engine.wasm", "mobile.wasm"]:
         digest.update((out / path).read_bytes())
     (out / "sw.js").write_text(worker.replace("__VERSION__", digest.hexdigest()[:16]), encoding="utf-8")
 
@@ -64,6 +64,7 @@ def main():
     args = parser.parse_args()
     samples = examples(args)
     engine = compile_package("wasm-gc", "studio/engine")
+    mobile = compile_package("wasm", "studio/engine")
     script = (HERE / "inspect-view.js").read_text(encoding="utf-8") + "\n"
     script += compile_package("js", "studio/app").read_text(encoding="utf-8")
     version = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "moon.mod").read_text(encoding="utf-8"), re.M)[1]
@@ -95,6 +96,7 @@ def main():
             return f'<script id="{name}" type="{kind}">{data}</script>\n  '
 
         parts = packed("engine-wasm", "application/wasm", base64.b64encode(engine.read_bytes()).decode())
+        parts += packed("mobile-wasm", "application/wasm", base64.b64encode(mobile.read_bytes()).decode())
         parts += packed("worker-js", "text/plain", (HERE / "worker.js").read_text(encoding="utf-8"))
         for name, (_, path) in samples.items():
             parts += packed(f"sample-{name}", "application/octet-stream", base64.b64encode(path.read_bytes()).decode())
@@ -112,14 +114,11 @@ def main():
                         '  <link rel="apple-touch-icon" href="icon-192.png">')
     html = html.replace("<!--SCRIPT-->", '<script src="app.js"></script>')
     (args.out / "index.html").write_text(html, encoding="utf-8")
-    (args.out / "app.js").write_text(script + """
-if ("serviceWorker" in navigator && isSecureContext) {
-  navigator.serviceWorker.register("./sw.js").catch(error => console.warn("Offline cache", error));
-}
-""", encoding="utf-8")
+    (args.out / "app.js").write_text(script, encoding="utf-8")
     (args.out / "style.css").write_text(style, encoding="utf-8")
     shutil.copy(HERE / "worker.js", args.out)
     shutil.copy(engine, args.out / "engine.wasm")
+    shutil.copy(mobile, args.out / "mobile.wasm")
     for _, path in samples.values():
         shutil.copy(path, args.out / "samples")
     offline_site(args.out, samples)

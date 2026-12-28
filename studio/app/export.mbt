@@ -204,6 +204,7 @@ fn run_export() -> Unit {
   }
   pause_strip()
   exporter.running = true
+  processing(current.processing_size())
   by_id("saver-done").style("width", "0%")
   refresh()
   let start = now()
@@ -216,6 +217,9 @@ fn run_export() -> Unit {
     }
   }
   fn finish(message : String) {
+    if view.joining == 0 {
+      processing("")
+    }
     exporter.running = false
     exporter.cancel = None
     let interrupted = view.idle is Some(_)
@@ -366,7 +370,7 @@ fn export_samples(
 ) -> Unit {
   let session = view.session
   let length = info.raw_width * info.raw_height * info.channels
-  let chunk = 1048576
+  let chunk = if low_memory { 262144 } else { 1048576 }
   let parts = FixedArray::make((length + chunk - 1) / chunk, nothing())
   fn read(i : Int32) {
     let first = i * chunk
@@ -418,7 +422,8 @@ fn export_photo(
   }
   let session = view.session
   let settings = export_settings(frame)
-  guard settings.plan((info.width, info.height)) is Some(layout) else {
+  guard settings.plan((info.width, info.height), small_bands=low_memory)
+    is Some(layout) else {
     done(
       say(
         "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
@@ -470,7 +475,7 @@ fn export_photo(
             scale,
             ",\"slot\":1,\"cache\":1\{region}",
           ),
-          "index": int(index),
+          "index": int(index * layout.band / strip),
         },
         reply => {
           if session != view.session {

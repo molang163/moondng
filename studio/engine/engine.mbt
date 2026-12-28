@@ -48,25 +48,10 @@ let state : State = {
 }
 
 ///|
-fn read_bytes(size : Int32) -> Bytes {
-  Bytes::makei(size, i => load_byte(i).to_byte())
-}
-
-///|
 fn read_json(size : Int32) -> Json {
   @json.parse(@utf8.decode_lossy(read_bytes(size))) catch {
     _ => Json::null()
   }
-}
-
-///|
-/// Put bytes at the start of memory and return their number.
-fn write_bytes(data : Bytes) -> Int32 {
-  guard reserve(data.length()) else { return 0 }
-  for i, b in data {
-    store_byte(i, b.to_int())
-  }
-  data.length()
 }
 
 ///|
@@ -104,23 +89,6 @@ fn optional(value : Double?) -> Json {
   match value {
     Some(v) => Json::number(v)
     None => Json::null()
-  }
-}
-
-///|
-/// Make room for a file of `size` bytes.
-#export_name("file")
-pub fn file(size : Int32) -> Unit {
-  state.file = FixedArray::make(size, 0)
-}
-
-///|
-/// Take the next `length` bytes of the file from the start of memory.
-#export_name("file_part")
-pub fn file_part(at : Int32, length : Int32) -> Unit {
-  let data = state.file
-  for i in 0..<length {
-    data[at + i] = load_byte(i).to_byte()
   }
 }
 
@@ -350,17 +318,17 @@ fn keep_overview(overview : @edit.Scene) -> Unit {
 }
 
 ///|
-/// Take Float32 pixels from memory as the overview (slot 0) or the detail
-/// (slot 1) of the photograph. Slot 2 follows slot 1 for Ultra HDR.
-#export_name("scene")
-pub fn scene(
+/// Reserve pixels for the overview (slot 0), detail (slot 1) or linear
+/// HDR detail (slot 2). Scene::new wraps the array without reading it.
+/// The caller fills it before the next request.
+fn scene_pixels(
   slot : Int32,
   width : Int32,
   height : Int32,
   x : Double,
   y : Double,
   step : Double,
-) -> Unit {
+) -> FixedArray[Float] {
   // Slot one replaces the previous detail. In particular, consecutive
   // export strips have the same size and their pixels can be overwritten.
   let size = width * height * 3
@@ -368,9 +336,6 @@ pub fn scene(
     state.detail
   } else {
     FixedArray::make(size, 0.0F)
-  }
-  for i in 0..<size {
-    data[i] = load_float(i * 4)
   }
   let scene = @edit.Scene::new(
     width,
@@ -392,6 +357,7 @@ pub fn scene(
       state.renderers[1] = None
     }
   }
+  data
 }
 
 ///|
@@ -462,7 +428,7 @@ fn renderer_for(
 /// request can ask for the area of a local adjustment with `mask`, counted
 /// from 1, and for marks on clipped pixels with `clip`. Returns the number of
 /// picture bytes, 0 if nothing can be shown, or a negative error length.
-#export_name("render")
+#export_name("render_rgba")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))

@@ -240,9 +240,11 @@ def hold_worker_starts(page):
         const scenes = window.scenes = new Set();
         const painters = window.painters = new Set();
         const encoders = window.encoders = new Set();
+        const openings = window.openings = [];
         let bytes = true, hold = true;
         Worker.prototype.postMessage = function(...args) {
             const m = args[0];
+            if (m.kind === "open") openings.push(sessionStorage.getItem("moondng-processing"));
             if (m.kind === "render" && m.histogram) painters.add(this);
             if (m.kind === "strip" && "raw_x" in JSON.parse(m.request)) encoders.add(this);
             if (m.kind === "start") {
@@ -293,6 +295,10 @@ def reopen_during_startup(page):
     early = download(page, "JPEG").read_bytes()
     page.evaluate("window.resumeStartup()")
     page.wait_for_function("() => scenes.size === 8")
+    if page.evaluate("openings.length !== 8 || openings.some(size => !size)"):
+        raise ValueError("a late worker opened the photo without a recovery marker")
+    if page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("a worker left a recovery marker after joining")
     if len(page.workers) != 8:
         raise ValueError(f"expected eight workers after startup, got {len(page.workers)}")
     page.evaluate("painters.clear()")
@@ -703,6 +709,51 @@ def phone(page, rgb, raw):
     page.context.close()
 
 
+def interrupted_open(page):
+    # Hold the decode after the real file header, then reload the same tab.
+    # The test never writes the recovery marker itself.
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    original = download(page, "JPEG").read_bytes()
+    page.add_init_script("""{
+        const post = Worker.prototype.postMessage;
+        window.bands = [];
+        Worker.prototype.postMessage = function(...args) {
+            const m = args[0];
+            if (m.kind === "open" && window.holdOpen) return;
+            if (m.kind === "strip") bands.push(JSON.parse(m.request).height);
+            return post.apply(this, args);
+        };
+    }""")
+    marker = "sessionStorage.getItem('moondng-processing')"
+    if page.evaluate(marker):
+        raise ValueError("successful export left a recovery marker")
+    page.reload()
+    page.locator("html.started").wait_for()
+    page.evaluate("window.holdOpen = true")
+    page.locator("#file").set_input_files(SAMPLE)
+    page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
+    page.reload()
+    expect(page.locator("#notice")).to_contain_text("This time it uses less memory")
+    expect(page.locator("#notice")).to_be_visible()
+    with page.expect_file_chooser() as chosen:
+        page.locator("#choose").tap()
+    chosen.value.set_files(SAMPLE)
+    ready(page)
+    if page.evaluate(marker) or len(page.workers) != 1:
+        raise ValueError("recovery must finish on one worker and clear the marker")
+    if page.locator("#base").evaluate("c => Math.max(c.width, c.height)") > 720:
+        raise ValueError("recovery preview is too large")
+    if download(page, "JPEG").read_bytes() != original:
+        raise ValueError("recovery changed JPEG content or restart boundaries")
+    if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
+        raise ValueError("expected 16-row recovery bands and a clean finish")
+    page.reload()
+    page.locator("html.started").wait_for()
+    expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")
+    page.context.close()
+
+
 def bayer_strips(page):
     # With at most two workers the first one can decode the strips from
     # the file it already read to look for an embedded preview.
@@ -821,7 +872,8 @@ def main():
                 browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
                                              args=flags)
                 try:
-                    section(open_page(browser, path, errors, mobile=section in (phone, phone_export)), *references)
+                    mobile = section in (phone, phone_export, interrupted_open)
+                    section(open_page(browser, path, errors, mobile=mobile), *references)
                 finally:
                     browser.close()
                 if errors:
@@ -832,7 +884,7 @@ def main():
             jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
                     pool.submit(run_section, phone_export), pool.submit(run_section, low_memory),
                     pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips),
-                    pool.submit(run_section, late_bayer_export)]
+                    pool.submit(run_section, late_bayer_export), pool.submit(run_section, interrupted_open)]
             for job in jobs:
                 job.result()
 

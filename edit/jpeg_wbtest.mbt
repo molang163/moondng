@@ -268,6 +268,25 @@ test "written pictures decode to what was encoded" {
 }
 
 ///|
+test "small JPEG bands retain predictors, padding and restart boundaries" {
+  let raster = sample_picture(73, 101)
+  for subsampled in [false, true] {
+    let writer = JpegWriter::new(69, 97, subsampled~, strip=48)
+    for i in 0..<writer.strips() {
+      let start = 2 + i * writer.strip
+      let full = writer.encode(raster, i, x=3, y=start)
+      let strip = writer.start_strip(i)
+      let height = (writer.height - i * writer.strip).min(writer.strip)
+      for offset = 0; offset < height; offset = offset + 16 {
+        let rows = (height - offset).min(16)
+        let part = strip.push(raster, x=3, y=start + offset, rows~)
+        assert_eq(part, if offset + rows == height { full } else { b"" })
+      }
+    }
+  }
+}
+
+///|
 test "a strip does not depend on the pixels around it" {
   // Offset in both axes, with an incomplete last row and column of MCUs.
   let whole = sample_picture(51, 43)
