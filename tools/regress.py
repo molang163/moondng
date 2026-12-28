@@ -149,7 +149,9 @@ def main():
     photos = {s["id"]: s for name in manifests for s in read_samples(name)}
     if len(photos) != 257 or len({s["sha256"] for s in photos.values()}) != 257:
         raise ValueError("expected 257 distinct photos")
-    ids = args.sample or (photos if full else QUICK)
+    # Four of the last 14 photos exceed 40 MP. Start at that end so
+    # smaller photos can fill the workers as the large ones finish.
+    ids = args.sample or (reversed(photos) if full else QUICK)
     sources = {}
     if args.fetch_only:
         caches[0].mkdir(parents=True, exist_ok=True)
