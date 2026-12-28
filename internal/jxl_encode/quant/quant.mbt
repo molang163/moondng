@@ -17,6 +17,7 @@ pub struct Quantized {
   global_scale : Int32
   quant_dc : Int32
   x_qm_scale : Int32
+  b_qm_scale : Int32
   quant : FixedArray[Int32]
   coeffs : FixedArray[Int32]
 }
@@ -58,11 +59,6 @@ let y_weights : FixedArray[Float] = weights(560.0, [1.0, 1.3, 1.3, 1.3, 1.3])
 let b_weights : FixedArray[Float] = weights(512.0, [3.0, 2.0, 1.0, 2.0, 3.0])
 
 ///|
-let b_from_y : FixedArray[Float] = FixedArray::makei(64, i => {
-  b_weights[i] / y_weights[i]
-})
-
-///|
 /// The threshold for suppressing small AC coefficients varies by quadrant.
 fn thresholds(low : Float, high : Float, both : Float) -> FixedArray[Float] {
   FixedArray::makei(64, i => {
@@ -97,16 +93,6 @@ fn quantize_value(v : Float, threshold : Float) -> Int32 {
 }
 
 ///|
-/// Default chroma-from-luma predicts B from reconstructed Y. Compute that
-/// predictor directly in B quantization units. The common AC scale cancels.
-#inline
-fn predict_b(code : Int32, k : Int32) -> Float {
-  let v = Float::from_int(code)
-  let y = if code.abs() <= 1 { v * 0.9299455010825141F } else { v - 0.145F / v }
-  y * b_from_y[k]
-}
-
-///|
 /// Encode one tile of 16-bit sRGB codes, either gray or interleaved RGB.
 /// Both dimensions are multiples of eight. Distance is in [0.1, 3].
 pub fn quantize(
@@ -120,9 +106,9 @@ pub fn quantize(
   // Calibrated on the SDK's companded 16-bit inputs. These fixed DCT8
   // groups do not have the adaptive transform or restoration filters
   // of the full encoder. Gray also has no chroma masking.
-  let step = distance * (if gray { 0.31 } else { 0.5 })
+  let step = distance * (if gray { 0.31 } else { 0.55 })
   let effective = step.min(2.9 * @math.pow(step / 2.9, 0.57))
-  let dc = 1.12 / effective
+  let dc = (if gray { 1.12 } else { 1.22 }) / effective
   let global_scale = (65536.0 * 0.8 / (step * 5.0))
     .min(dc * 4096.0 * 1.6)
     .min(32768.0)
@@ -130,8 +116,12 @@ pub fn quantize(
   let scale = global_scale.to_double() / 65536.0
   let quant_dc = (dc / scale + 0.5).to_int()
   let dc_scale = Float::from_double(scale * quant_dc.to_double() / 64.0)
-  let x_qm_scale = if step < 0.299 || step > 1.25 { 3 } else { 2 }
-  let x_mul = if x_qm_scale == 3 { 1.25F } else { 1.0F }
+  // Camera colour matrices amplify errors in chroma much more than
+  // those shared by all three planes. JPEG XL scales X and B separately.
+  let x_qm_scale = if gray { 3 } else { 5 }
+  let b_qm_scale = if gray { 2 } else { 4 }
+  let x_mul = Float::from_double(@math.pow(1.25, (x_qm_scale - 2).to_double()))
+  let b_mul = Float::from_double(@math.pow(1.25, (b_qm_scale - 2).to_double()))
   let target = 0.8294 / (step * scale)
   // Luma masking underestimates the cost of errors across saturated
   // colour edges, which the inverse scene curve amplifies near white.
@@ -153,8 +143,7 @@ pub fn quantize(
       let q = adaptive_quant(y, freq[0] / 64.0F, target).max(floor)
       quant[block] = q
       let ac = Float::from_double(scale * q.to_double())
-      let ydc = quantize_value(freq[0] * (512.0F * dc_scale), 0.5F)
-      coeffs[at + 64] = ydc
+      coeffs[at + 64] = quantize_value(freq[0] * (512.0F * dc_scale), 0.5F)
       for i in 1..<64 {
         coeffs[at + 64 + i] = quantize_value(
           freq[i] * y_weights[i] * ac,
@@ -171,18 +160,23 @@ pub fn quantize(
             x_thresholds[i],
           )
         }
+        // Quantize B - Y before adding any luma quantization noise.
+        // The decoder's default correlation adds reconstructed Y back,
+        // so small luma errors remain neutral instead of tinting edges.
+        for i in 0..<64 {
+          b[i] -= y[i]
+        }
         dct(b, freq)
-        coeffs[at + 128] = quantize_value(
-          freq[0] * (256.0F * dc_scale) - Float::from_int(ydc) * 0.5F,
-          0.5F,
-        )
+        coeffs[at + 128] = quantize_value(freq[0] * (256.0F * dc_scale), 0.5F)
+        let b_ac = ac * b_mul
         for i in 1..<64 {
-          let residual = freq[i] * b_weights[i] * ac -
-            predict_b(coeffs[at + 64 + i], i)
-          coeffs[at + 128 + i] = quantize_value(residual, b_thresholds[i])
+          coeffs[at + 128 + i] = quantize_value(
+            freq[i] * b_weights[i] * b_ac,
+            b_thresholds[i],
+          )
         }
       }
     }
   }
-  { global_scale, quant_dc, x_qm_scale, quant, coeffs, }
+  { global_scale, quant_dc, x_qm_scale, b_qm_scale, quant, coeffs, }
 }

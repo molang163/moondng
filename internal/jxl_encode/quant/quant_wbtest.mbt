@@ -134,11 +134,14 @@ test "RGB residuals reconstruct each coefficient to within one quantization step
     let hf : @vardct.HfDequant = {
       matrices: tables,
       global_scale: Float::from_int(tile.global_scale),
-      qm_scale: [if tile.x_qm_scale == 2 { 1.0F } else { 0.8F }, 1.0F, 1.0F],
+      qm_scale: [
+        Float::from_double(@math.pow(0.8, (tile.x_qm_scale - 2).to_double())),
+        1.0F,
+        Float::from_double(@math.pow(0.8, (tile.b_qm_scale - 2).to_double())),
+      ],
       bias: oim.quant_bias,
       bias_numerator: oim.quant_bias_numerator,
     }
-    let y = FixedArray::make(64, 0.0F)
     for c in 0..<3 {
       let weights = hf.weights(c, Dct8)
       let scale = hf.scale(c, tile.quant[0])
@@ -152,11 +155,8 @@ test "RGB residuals reconstruct each coefficient to within one quantization step
         } else {
           (weights[i] * scale, hf.coefficient(c, code, weights[i], scale))
         }
-        if c == 1 {
-          y[i] = residual
-        }
-        let value = if c == 2 { residual + y[i] } else { residual }
-        assert_true((value - xyb[c][i]).abs() < 0.8F * step)
+        let target = if c == 2 { xyb[2][i] - xyb[1][i] } else { xyb[c][i] }
+        assert_true((residual - target).abs() < 0.8F * step)
       }
     }
   }

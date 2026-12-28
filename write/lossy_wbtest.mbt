@@ -104,6 +104,32 @@ test "explicit lossy distance works for one tile, short edges and linear color" 
 }
 
 ///|
+test "underexposed linear RGB restores separate channel ranges" {
+  let data = small(64 * 32 * 3, i => {
+    let x = i / 3 % 64
+    let y = i / 3 / 64
+    match i % 3 {
+      0 => 12 + 36 * x + 8 * y
+      1 => 26 + 70 * x + 16 * y
+      _ => 18 + 52 * x + 12 * y
+    }
+  })
+  let source = encode(data, width=64, height=32, camera=test_camera(LinearRGB))
+  let result = convert(source, compression=LossyJPEGXL(0.5))
+  verify(source, result, lossy_jxl=0.5)
+  let original = @dng.decode(source).scene(highlights=false).data
+  let copy = @dng.decode(result).scene(highlights=false).data
+  assert_eq(copy.length(), original.length())
+  for c in 0..<3 {
+    let mut error = 0.0
+    for i = c; i < copy.length(); i = i + 3 {
+      error += (original[i] - copy[i]).abs().to_double()
+    }
+    assert_true(error / (64.0 * 32.0) < 0.0005)
+  }
+}
+
+///|
 test "lossy copies retain frame identity and the camera noise-reduction hint" {
   let l = layout(9, 7, 1, 0, 0, Unsigned(16), Uncompressed)
   let file = test_camera(Monochrome).container(l)

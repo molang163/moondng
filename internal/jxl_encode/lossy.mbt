@@ -23,5 +23,6 @@ pub fn encode_lossy(
     q.x_qm_scale,
     q.quant,
     q.coeffs,
+    b_qm_scale=q.b_qm_scale,
   )
 }

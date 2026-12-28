@@ -261,6 +261,7 @@ fn vardct_stream(
   x_qm_scale : Int32,
   quant : FixedArray[Int32],
   coeffs : FixedArray[Int32],
+  b_qm_scale~ : Int32 = 2,
 ) -> Bytes {
   let g = Bits::new()
   g.put(1, 1) // default LF dequantization
@@ -299,10 +300,14 @@ fn vardct_stream(
   let b = Bits::new()
   b.image_header(width, height, planes, 16, false, xyb=true)
   b.put(4, 0) // regular VarDCT frame
-  b.put(2, 2)
-  b.put(8, 111) // flag 128: skip adaptive LF smoothing
+  if planes == 1 {
+    b.put(2, 2)
+    b.put(8, 111) // flag 128: skip adaptive LF smoothing
+  } else {
+    b.put(2, 0) // smooth LF across adjacent colour blocks
+  }
   b.put(2, 0) // upsampling 1
   b.put(3, x_qm_scale)
-  b.put(3, 2) // B quant matrix scale
+  b.put(3, b_qm_scale)
   b.finish_frame(g.out.to_bytes())
 }

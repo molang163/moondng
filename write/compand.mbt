@@ -54,15 +54,37 @@ fn tone_range(bins : FixedArray[Int32], limit : Int32) -> (Int32, Int32) {
 }
 
 ///|
+// On linear RGB, use the part of the scene curve actually occupied by
+// the brightest channel. Solving t*(1+15*t*t)/16 = span avoids stretching
+// shadows twice in underexposed scenes. Keep one curve for all channels.
+fn scene_weight(ranges : Array[(Int32, Int32)]) -> Double {
+  if ranges.length() == 1 {
+    return 15.0
+  }
+  let mut width = 0
+  for range in ranges {
+    let (lo, hi) = range
+    width = width.max(hi - lo)
+  }
+  let span = width.to_double() / 65535.0
+  let mut t = 1.0
+  for _ in 0..<8 {
+    let w = 15.0 * t * t
+    t -= (t * (1.0 + w) - 16.0 * span) / (1.0 + 3.0 * w)
+  }
+  15.0 * t * t
+}
+
+///|
 // Invert the scene curve by locating its half-code boundaries. This is
 // monotonic, and avoids a cubic root per pixel or a fitted approximation.
-fn scene_curve(lo : Int32, hi : Int32) -> FixedArray[UInt16] {
+fn scene_curve(lo : Int32, hi : Int32, weight : Double) -> FixedArray[UInt16] {
   let table = FixedArray::make(65536, (65535).to_uint16())
-  let scale = (hi - lo).to_double() / 16.0
+  let scale = (hi - lo).to_double() / (1.0 + weight)
   let mut value = 0
   for code in 0..<65535 {
     let x = (code.to_double() + 0.5) / 65535.0
-    let end = (scale * x * (1.0 + 15.0 * x * x)).to_int() + lo
+    let end = (scale * x * (1.0 + weight * x * x)).to_int() + lo
     while value <= end {
       table[value] = code.to_uint16()
       value += 1
@@ -101,17 +123,19 @@ fn compand(
   })
   let pixels = area.width.to_int64() * area.height.to_int64()
   let limit = ((pixels + 50000L) / 100000L).to_int()
-  bins.mapi((plane, hist) => {
-    let (lo, hi) = tone_range(hist, limit)
-    let curve = scene_curve(lo, hi)
+  let ranges = bins.map(hist => tone_range(hist, limit))
+  let weight = scene_weight(ranges)
+  for plane, range in ranges {
+    let (lo, hi) = range
+    let curve = scene_curve(lo, hi, weight)
     for cell in 0..<4 {
       let table = tables[cell * planes + plane]
       for i in 0..<table.length() {
         table[i] = curve[table[i].to_int()]
       }
     }
-    (lo, hi)
-  })
+  }
+  ranges
 }
 
 ///|
@@ -135,6 +159,7 @@ fn restore_curve(
   }
   let out = @buffer.Buffer()
   out.write_int_be(count + ranges.length())
+  let weight = scene_weight(ranges)
   for plane, range in ranges {
     let (lo, hi) = range
     let span = (hi - lo).to_double() / 65535.0
@@ -157,9 +182,9 @@ fn restore_curve(
       out.write_int_be(word)
     }
     out.write_double_be(lo.to_double() / 65535.0)
-    out.write_double_be(span / 16.0)
+    out.write_double_be(span / (1.0 + weight))
     out.write_double_be(0.0)
-    out.write_double_be(15.0 * span / 16.0)
+    out.write_double_be(weight * span / (1.0 + weight))
   }
   out.write_bytesview(tail)
   let data = out.to_bytes()
