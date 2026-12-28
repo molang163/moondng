@@ -115,6 +115,7 @@ fn load_recipe(file : Js) -> Unit {
           "已套用配方，可以撤销。", "Recipe applied. Undo takes it back.",
         )
       },
+      photo_only=true,
     )
   })
 }

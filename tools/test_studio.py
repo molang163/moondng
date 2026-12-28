@@ -3,6 +3,7 @@
 """Drive the offline studio through its controls and decode the actual downloads."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ import imagecodecs
 import numpy as np
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+import tifffile
 
 from test_cli import fixture
 from verify_multicolor import bayer, write as write_cfa
@@ -24,11 +26,33 @@ ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/7280.dng"
 
 
-def open_page(browser, path, errors, *, mobile=False):
+def browser_arguments(parser):
+    parser.add_argument("--engine", choices=("chromium", "webkit", "firefox"), default="chromium")
+    parser.add_argument("--browser", help="executable for the selected Playwright engine")
+
+
+def browser_options(args, *, limit_memory=False):
+    executable = args.browser
+    flags = []
+    if args.engine == "chromium":
+        executable = executable or shutil.which("google-chrome-stable")
+        flags = ["--disable-gpu", "--disable-background-networking"]
+        if limit_memory:
+            # 32 x 64 KiB is just under the size of the bundled DNG.
+            flags.append("--js-flags=--wasm-max-mem-pages=32")
+    return dict(executable_path=executable, args=flags)
+
+
+def viewport_options(engine, mobile):
     size = (363, 690) if mobile else (1366, 836)
-    ctx = browser.new_context(offline=True, locale="en-US", has_touch=mobile, is_mobile=mobile,
-                              device_scale_factor=3.5 if mobile else 1,
-                              viewport=dict(zip(("width", "height"), size)))
+    # Firefox can emulate a coarse pointer, but has no mobile viewport mode.
+    return dict(has_touch=mobile, is_mobile=mobile and engine != "firefox",
+                device_scale_factor=3.5 if mobile else 1,
+                viewport=dict(zip(("width", "height"), size)))
+
+
+def open_page(browser, path, errors, *, mobile=False):
+    ctx = browser.new_context(offline=True, locale="en-US", **viewport_options(browser.browser_type.name, mobile))
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda e: errors.append(e.text) if e.type == "error" else None)
@@ -355,9 +379,10 @@ def undo_pick(page, before):
 
 
 def hold_worker_starts(page):
-    # Exercise WebKit's startup path on Chromium, releasing workers in
+    # Exercise WebKit's startup path on all engines, releasing workers in
     # a controlled order even when the machine running the test is fast.
     page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: 10, configurable: true});
         Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc.", configurable: true});
         const post = Worker.prototype.postMessage;
         const pending = window.starts = [];
@@ -436,7 +461,6 @@ def reopen_during_startup(page):
 def late_bayer_export(page):
     # Enough rows for eight independent JPEG strips, unlike the bundled
     # single-block sample. Start with two workers and add six after opening.
-    page.context.new_cdp_session(page).send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
     hold_worker_starts(page)
     page.evaluate("startOne(); startOne()")
     page.wait_for_function("() => starts.length === 2")
@@ -498,7 +522,7 @@ def desktop(page, rgb, raw):
     page.locator("#fit").click()
     expect(zoom).to_have_text(fitted)
     full_size(page, rgb, raw)
-    drag_preview(page, None, "#base")
+    drag_preview(page, "#base")
     page.get_by_role("button", name="Crop", exact=True).click()
     crop_history(page)
     page.locator("#crop").get_by_role("button", name="1:1", exact=True).click()
@@ -541,8 +565,6 @@ def desktop(page, rgb, raw):
     expect(page.locator("#about")).to_contain_text("1920 × 1080")
     page.locator("#undo").click()
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
-    cdp = page.context.new_cdp_session(page)
-    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 10})
     reopen_during_startup(page)
     expect(page.locator("#about")).to_contain_text("1080 × 1080")
     expect(brightness).to_have_attribute("aria-valuenow", "20")
@@ -554,7 +576,7 @@ def desktop(page, rgb, raw):
     expect(page.locator("#adjust")).to_be_visible()
     # With two workers a failed preview can replace the export error before
     # the next animation frame. Exercise that path even on large CI runners.
-    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 2})
+    page.evaluate('Object.defineProperty(navigator, "hardwareConcurrency", {value: 2})')
     page.locator("#home").click()
     expect(page.locator("#choose")).to_be_visible()
     expect(page.locator(".frame")).to_have_count(0)
@@ -634,20 +656,47 @@ def desktop(page, rgb, raw):
     page.context.close()
 
 
-def swipe(cdp, start, end, *, held=None):
-    def send(kind, points):
-        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
-            {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
-    send("touchStart", start)
-    for k in range(1, 9):
-        send("touchMove", [(x + (u - x) * k / 8, y + (v - y) * k / 8)
-                           for (x, y), (u, v) in zip(start, end)])
+def swipe(page, start, end, *, held=None):
+    # Playwright exposes native multi-touch via CDP only. On the other
+    # engines, send touch pointers to the element under each starting point.
+    if page.context.browser.browser_type.name == "chromium":
+        cdp = page.context.new_cdp_session(page)
+
+        def send(kind, points):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
+        send("touchStart", start)
+        for k in range(1, 9):
+            send("touchMove", [(x + (u - x) * k / 8, y + (v - y) * k / 8)
+                               for (x, y), (u, v) in zip(start, end)])
+        if held:
+            held()
+        send("touchEnd", [])
+        cdp.detach()
+        return
+    release = page.evaluate_handle("""([start, end]) => {
+        const targets = start.map(([x, y]) => document.elementFromPoint(x, y));
+        function send(type, t) {
+            start.forEach(([x, y], i) => {
+                const [u, v] = end[i];
+                targets[i].dispatchEvent(new PointerEvent(type, {
+                    bubbles: true, cancelable: true, pointerType: 'touch', pointerId: i + 1,
+                    isPrimary: i === 0, buttons: type === 'pointerup' ? 0 : 1,
+                    clientX: x + (u - x) * t, clientY: y + (v - y) * t
+                }));
+            });
+        }
+        send('pointerdown', 0);
+        for (let i = 1; i <= 8; i++) send('pointermove', i / 8);
+        return () => send('pointerup', 1);
+    }""", [start, end])
     if held:
         held()
-    send("touchEnd", [])
+    release.evaluate("finish => finish()")
+    release.dispose()
 
 
-def drag_preview(page, cdp, canvas):
+def drag_preview(page, canvas, *, touch=False):
     track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
     box = track.bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -672,8 +721,8 @@ def drag_preview(page, cdp, canvas):
         }""", arg=[canvas, width, height], timeout=3000)
 
     end = x + box["width"] * .12, y
-    if cdp:
-        swipe(cdp, [(x, y)], [end], held=draft)
+    if touch:
+        swipe(page, [(x, y)], [end], held=draft)
     else:
         drag(page, (x, y), end, held=draft)
     expect(image).to_have_js_property("width", width)
@@ -687,7 +736,7 @@ def drag_preview(page, cdp, canvas):
         image.evaluate("""c => window.addEventListener("click", () => {
             c.keptDetail = c.getClientRects().length > 0
         }, {once: true})""")
-    if cdp:
+    if touch:
         undo.tap()
     else:
         undo.click()
@@ -704,6 +753,7 @@ def phone_export(page):
     page.evaluate("""() => {
         navigator.canShare = data => data.files?.[0]?.type === 'image/jpeg';
         navigator.share = async ({files: [image]}) => {
+            window.sharedFile = image;
             window.shared = {active: navigator.userActivation.isActive, name: image.name,
                              size: image.size, type: image.type};
         };
@@ -749,9 +799,19 @@ def phone_export(page):
     expect(notice).to_contain_text(name)
     size = download.value.path().stat().st_size
     expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
+    # Sharing belongs to the download even after moving to the next frame.
+    page.locator(".frame").nth(1).tap()
+    ready(page)
+    expect(page.locator(".frame.on")).to_have_attribute("title", "DSC_0024.dng")
     notice.get_by_role("button", name="Share").tap()
     if page.evaluate("window.shared") != {"active": True, "name": name, "size": size, "type": "image/jpeg"}:
         raise ValueError("Share did not pass the exported file on a user tap")
+    shared = page.evaluate("""async () => Array.from(new Uint8Array(
+        await crypto.subtle.digest('SHA-256', await window.sharedFile.arrayBuffer())))""")
+    if bytes(shared) != sha256(download.value.path().read_bytes()).digest():
+        raise ValueError("Share passed different bytes than the JPEG download")
+    page.locator(".frame").first.tap()
+    ready(page)
     page.locator("#tabs button").last.tap()
     page.locator("#inspect").tap()
     expect(page.locator("#raw-title")).to_have_text("Development steps")
@@ -781,35 +841,20 @@ def phone_export(page):
     page.context.close()
 
 
-def hold(page, cdp):
+def hold(page):
     """A resting finger shows the original. A moving one does not."""
     page.locator(".presets button").last.tap()
     area = page.locator("#stage").bounding_box()
     x, y = area["x"] + area["width"] * .4, area["y"] + area["height"] * .5
     original = page.locator("#original")
-    swipe(cdp, [(x, y)], [(x, y)], held=lambda: expect(original).to_be_visible())
+    swipe(page, [(x, y)], [(x, y)], held=lambda: expect(original).to_be_visible())
     expect(original).to_be_hidden()
-    swipe(cdp, [(x, y)], [(x + 60, y)], held=lambda: page.wait_for_timeout(500) or expect(original).to_be_hidden())
+    swipe(page, [(x, y)], [(x + 60, y)], held=lambda: page.wait_for_timeout(500) or expect(original).to_be_hidden())
     page.locator("#undo").tap()
     expect(page.locator("#undo")).to_be_disabled()
 
 
-def phone(page, rgb, raw):
-    page.locator(".sample").tap()
-    ready(page)
-    expect(page.locator("#notice")).to_contain_text("Hold to see the original")
-    expect(page.locator("#strip")).to_be_hidden()
-    expect(page.locator("#copy")).to_be_hidden()
-    for button in page.locator("header button:visible").all():
-        expect(button).to_be_in_viewport(ratio=1)
-    expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
-    full_size(page, rgb, raw)
-    cdp = page.context.new_cdp_session(page)
-    drag_preview(page, cdp, "#base")
-    hold(page, cdp)
-    page.locator("#full").tap()
-    drag_preview(page, cdp, "#detail")
-    page.locator("#fit").tap()
+def scroll_over_slider(page):
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
     temperature.scroll_into_view_if_needed()
     box = temperature.bounding_box()
@@ -823,11 +868,32 @@ def phone(page, rgb, raw):
         const top = panel.scrollTop;
         panel.addEventListener("scrollend", () => { panel.scrolled = panel.scrollTop - top > 25; });
     }""")
-    swipe(cdp, [(x, y)], [(x + 2, y - 150)])
+    swipe(page, [(x, y)], [(x + 2, y - 150)])
     expect(panel).to_have_js_property("scrolled", True)
     if panel.evaluate("panel => panel.scrollTop") - top < 25:
         raise ValueError("vertical drag over a slider did not scroll the panel")
     expect(temperature).to_have_attribute("aria-valuenow", original)
+
+
+def phone(page, rgb, raw):
+    page.locator(".sample").tap()
+    ready(page)
+    expect(page.locator("#notice")).to_contain_text("Hold to see the original")
+    expect(page.locator("#strip")).to_be_hidden()
+    expect(page.locator("#copy")).to_be_hidden()
+    for button in page.locator("header button:visible").all():
+        expect(button).to_be_in_viewport(ratio=1)
+    expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
+    full_size(page, rgb, raw)
+    drag_preview(page, "#base", touch=True)
+    hold(page)
+    page.locator("#full").tap()
+    drag_preview(page, "#detail", touch=True)
+    page.locator("#fit").tap()
+    if page.context.browser.browser_type.name == "chromium":
+        scroll_over_slider(page)
+    else:
+        print("SKIP native swipe scrolling (requires Chromium CDP)", flush=True)
     page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
     page.locator(".add").get_by_role("button", name="Radial", exact=True).tap()
     before = page.locator("#zoom").inner_text()
@@ -835,7 +901,7 @@ def phone(page, rgb, raw):
     photo = page.locator("#base").bounding_box()
     y = photo["y"] + photo["height"] / 2
     x = photo["x"] + photo["width"] / 2
-    swipe(cdp, [(x - 55, y), (x + 55, y)], [(x - 130, y), (x + 130, y)])
+    swipe(page, [(x - 55, y), (x + 55, y)], [(x - 130, y), (x + 130, y)])
     expect(page.locator("#zoom")).not_to_have_text(before)
     expect(page.locator(".local")).to_have_count(0)
     expect(page.locator("#undo")).to_be_disabled()
@@ -853,6 +919,85 @@ def phone(page, rgb, raw):
     if page.locator("#base").bounding_box()["height"] <= 140:
         raise ValueError("landscape photo is too short")
     page.context.close()
+
+
+def unmatched_preview(page):
+    # A color DNG with a valid but featureless preview offers Camera until
+    # the first tap reveals that the preview cannot guide a color match.
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "gray-preview.dng"
+        y, x = np.indices((192, 256))
+        write_linear(photo, np.stack((x * 250, y * 300, x * y), axis=-1).astype("u2"), {})
+        with tifffile.TiffWriter(photo, append=True) as tif:
+            tif.write(np.full((96, 128, 3), 128, "u1"), photometric="rgb", metadata=None, subfiletype=1)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        camera = page.locator(".presets button:has(canvas)")
+        expect(camera).to_have_css("opacity", "1")
+        camera.tap()
+        expect(page.locator("#notice")).to_contain_text("too different")
+        expect(camera).to_have_css("opacity", "0.4")
+        expect(camera).to_have_attribute("title", "This photo cannot match the picture the camera made")
+        expect(camera).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#undo")).to_be_disabled()
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(camera).to_be_hidden()
+    if page.locator("#notice").filter(has_text="too different").is_visible():
+        raise ValueError("the previous photo's camera warning survived the switch")
+
+
+def brush_recipe(page, html):
+    """Paint on a phone, then drop its saved recipe on a fresh desktop copy."""
+    # Mobile and desktop use different JPEG restart intervals. Compare pixels.
+    def pixels(p):
+        with Image.open(download(p, "JPEG")) as image:
+            return np.asarray(image, dtype=np.int16)
+
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    original = pixels(page)
+    page.locator("#tabs").get_by_role("button", name="Local", exact=True).tap()
+    page.locator(".add").get_by_role("button", name="Brush", exact=True).tap()
+    box = page.locator("#base").bounding_box()
+    y = box["y"] + box["height"] / 2
+    x = box["x"] + box["width"] / 2
+    page.touchscreen.tap(x - .3 * box["width"], y)
+    swipe(page, [(x - .1 * box["width"], y)], [(x + .2 * box["width"], y)])
+    expose(page, "#masks", -1.7)
+    painted = pixels(page)
+    delta = original - painted
+    # The tap and the middle of the stroke should both be darker.
+    for col in (384, 960):
+        if delta[520:560, col - 20:col + 20].mean() < 10:
+            raise ValueError(f"missing brush mark at {col},540")
+    if delta[:100].any():
+        raise ValueError("brush changed the top of the photograph")
+    page.locator("#export").tap()
+    box = page.locator("#saver")
+    save = box.get_by_role("button", name="Save recipe", exact=True)
+    with page.expect_download() as event:
+        save.tap()
+    recipe = event.value
+    if recipe.suggested_filename != "20240229_191021.moondng.json":
+        raise ValueError(f"unexpected recipe name: {recipe.suggested_filename}")
+    expect(box.locator("#export-status")).to_contain_text(recipe.suggested_filename)
+    payload = dict(name=recipe.suggested_filename, mimeType="application/json", buffer=recipe.path().read_bytes())
+    browser = page.context.browser
+    page.context.close()
+
+    errors = []
+    desktop = open_page(browser, html, errors)
+    desktop.locator("#file").set_input_files(SAMPLE)
+    ready(desktop)
+    desktop.locator("#stage").drop({"files": payload})
+    expect(desktop.locator("#notice")).to_contain_text("Recipe applied")
+    np.testing.assert_array_equal(pixels(desktop), painted, err_msg="dropping the recipe changed the brush marks")
+    desktop.locator("#undo").click()
+    np.testing.assert_array_equal(pixels(desktop), original, err_msg="undo did not restore the original")
+    desktop.context.close()
+    if errors:
+        raise ValueError(errors)
 
 
 def interrupted_open(page):
@@ -929,8 +1074,7 @@ def bayer_strips(page):
 def panorama(page):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
-    cdp = page.context.new_cdp_session(page)
-    cdp.send("Emulation.setHardwareConcurrencyOverride", {"hardwareConcurrency": 5})
+    page.add_init_script('Object.defineProperty(navigator, "hardwareConcurrency", {value: 5})')
     page.reload()
     page.locator("html.started").wait_for()
     height = 16
@@ -987,53 +1131,64 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
-    parser.add_argument("--browser", help="Chrome or Chromium executable")
+    browser_arguments(parser)
+    sections = (desktop, phone, phone_export, brush_recipe, unmatched_preview, studio_files, merge_pair, low_memory,
+                panorama, bayer_strips, late_bayer_export, interrupted_open)
+    parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
+                        help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.section:
+        sections = [s for s in sections if s.__name__ in args.section]
+    if args.engine != "chromium" and (phone in sections or brush_recipe in sections):
+        print(f"{args.engine}: using touch PointerEvents for drag, hold and pinch (no CDP)", flush=True)
+    if args.engine != "chromium" and low_memory in sections:
+        print(f"{args.engine}: SKIP low_memory (the Wasm page limit uses a V8 flag)", flush=True)
+        sections = [s for s in sections if s is not low_memory]
+        if not sections:
+            parser.error("no runnable sections for this engine")
     with tempfile.TemporaryDirectory() as folder:
         path = args.html or Path(folder) / "studio.html"
         if not args.html:
             subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
 
+        references = {studio_files: (path,), brush_recipe: (path,)}
         cli = args.cli
-        if not cli:
+        if not cli and any(s in sections for s in (desktop, phone, merge_pair)):
             subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
             cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
-        png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
-        subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
-        subprocess.run([cli, "raw", SAMPLE, samples], check=True)
-        pair = Path(folder) / "pair.raw"
-        subprocess.run([cli, "burst", SAMPLE, SAMPLE, pair], check=True, stdout=subprocess.DEVNULL)
-        rgb, raw = imagecodecs.png_decode(png.read_bytes()), samples.read_bytes()
-        if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
-            raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
+        if desktop in sections or phone in sections:
+            png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
+            subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
+            subprocess.run([cli, "raw", SAMPLE, samples], check=True)
+            rgb = imagecodecs.png_decode(png.read_bytes())
+            if rgb.shape != (1080, 1920, 3) or rgb.dtype != np.uint16:
+                raise ValueError(f"expected the Sigma RGB16 reference, got {rgb.shape} {rgb.dtype}")
+            references[desktop] = references[phone] = (rgb, samples.read_bytes())
+        if merge_pair in sections:
+            pair = Path(folder) / "pair.raw"
+            subprocess.run([cli, "burst", SAMPLE, SAMPLE, pair], check=True, stdout=subprocess.DEVNULL)
+            references[merge_pair] = (pair.read_bytes(),)
 
-        def run_section(section, *references):
+        def run_section(section):
             errors = []
-            flags = ["--disable-gpu", "--disable-background-networking"]
-            if section is low_memory:
-                # 32 x 64 KiB is just under the size of the bundled DNG.
-                flags.append("--js-flags=--wasm-max-mem-pages=32")
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                             args=flags)
+                options = browser_options(args, limit_memory=section is low_memory)
+                browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, interrupted_open, studio_files, merge_pair)
-                    section(open_page(browser, path, errors, mobile=mobile), *references)
+                    mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
+                                         interrupted_open, studio_files, merge_pair)
+                    section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
                     browser.close()
                 if errors:
                     raise ValueError(f"{section.__name__}: external requests or page errors: {errors}")
-                print(f"Chrome {browser.version}: {section.__name__} passed", flush=True)
+                print(f"{args.engine} {browser.version}: {section.__name__} passed", flush=True)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            jobs = [pool.submit(run_section, desktop, rgb, raw), pool.submit(run_section, phone, rgb, raw),
-                    pool.submit(run_section, phone_export), pool.submit(run_section, studio_files, path),
-                    pool.submit(run_section, merge_pair, pair.read_bytes()), pool.submit(run_section, low_memory),
-                    pool.submit(run_section, panorama), pool.submit(run_section, bayer_strips),
-                    pool.submit(run_section, late_bayer_export), pool.submit(run_section, interrupted_open)]
+            jobs = [pool.submit(run_section, section) for section in sections]
             for job in jobs:
                 job.result()
 
