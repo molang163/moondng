@@ -363,6 +363,18 @@ test "grays stay gray and color edits leave them alone" {
 }
 
 ///|
+test "saturation and vibrance skip unused mixer and grading tables" {
+  let plan = { ..Edits::new(), saturation: 15.0, vibrance: 20.0, }
+    .color_plan()
+    .unwrap()
+  assert_eq(plan.hues.length(), 0)
+  assert_eq(plan.grading.length(), 0)
+  let row : FixedArray[Float] = [0.4, 0.2, 0.15]
+  plan.apply(row, 1, [1.0], false)
+  assert_true(row[0] - row[2] > 0.25F)
+}
+
+///|
 test "the mixer changes only the chosen color" {
   // Display-linear patches: red, orange, green and blue.
   let patches : FixedArray[Float] = [
