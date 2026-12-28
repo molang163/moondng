@@ -28,6 +28,8 @@ node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 - 暗房保存的第 1 版 `.moondng.json`。文件里有完整的 `edits` 对象和预览采样设置 `sampling`。长边、质量和输出位深只用于单独导出的成片。
 - 从 DNG 读出的配方。`recipe` 命令输出含 `version`、`edits` 和 `sampling` 的 JSON。旧文件没有采样设置时只返回调整参数。两种结果都能直接交给 `convert` 或 `develop` 的 `--recipe`。`batch` 需要带导出格式的完整配方。
 
+在暗房里同时打开多张照片时，胶片条会占用一部分预览区，配方里保存的采样高度（`sampling.height`）可能比单独打开时小。
+
 重复键、拼错的调整名、超出范围的值或保存时会丢失的点都会报错。比如局部曝光少写了最后一个字母，错误信息会指出 `locals[0].exposur`。
 
 主目录的 XMP（标签 700）里有两份信息。
