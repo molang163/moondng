@@ -214,6 +214,15 @@ pub fn Renderer::show_mask(Self, Edits, Int32) -> Unit
 pub fn Renderer::suggest(Self, Edits) -> Edits
 pub fn Renderer::update(Self, Photo, Analysis) -> Unit
 
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Sampling {
+  width : Double
+  height : Double
+  touch : Bool
+}
+pub fn Sampling::default() -> Self
+pub fn Sampling::step(Self, Int32, Int32) -> Int32
+
 pub struct Scene {
   width : Int32
   height : Int32

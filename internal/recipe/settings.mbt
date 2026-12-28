@@ -1,30 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// The studio measures local tone and noise on the overview it made at
-/// open time. Keep its fitting bounds so another image can pick its own
-/// sampling step, even when the original window has since been resized.
-#derive(ToJson, @json.FromJson, Eq)
-pub(all) struct Sampling {
-  width : Double
-  height : Double
-  touch : Bool
-}
-
-///|
-pub fn Sampling::step(self : Sampling, width : Int32, height : Int32) -> Int32 {
-  let edge = width.max(height).to_double()
-  if self.touch {
-    return (edge / 1280.0).ceil().to_int().max(1)
-  }
-  let fit = (self.width / width.to_double()).min(
-    self.height / height.to_double(),
-  )
-  let screen = (1.0 / fit).min(edge / 1280.0).to_int()
-  (edge / 2048.0).ceil().to_int().max(screen).max(1)
-}
-
-///|
 /// Only the current frame's edits and export settings travel with a
 /// recipe. File names, camera metadata and pixels come from each input.
 #derive(ToJson, @json.FromJson, Eq)
@@ -35,7 +11,7 @@ pub(all) struct Settings {
   edge : Int32
   quality : Int32
   bits : Int32
-  sampling : Sampling
+  sampling : @edit.Sampling
 }
 
 ///|

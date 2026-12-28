@@ -27,7 +27,7 @@ priv struct Stage {
   mut replica_limit : Int32
   mut idle : PendingExport?
   mut step : Int32
-  mut sampling : @recipe.Sampling
+  mut sampling : @edit.Sampling
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
   /// the middle.

@@ -39,14 +39,6 @@ pub struct Plan {
 pub fn Plan::part(Self, Int32) -> (Double, Int32, (Int32, Int32, Int32, Int32))
 
 #derive(Eq, @json.FromJson, @json.ToJson)
-pub(all) struct Sampling {
-  width : Double
-  height : Double
-  touch : Bool
-}
-pub fn Sampling::step(Self, Int32, Int32) -> Int32
-
-#derive(Eq, @json.FromJson, @json.ToJson)
 pub(all) struct Settings {
   version : Int32
   edits : @json.Json
@@ -54,7 +46,7 @@ pub(all) struct Settings {
   edge : Int32
   quality : Int32
   bits : Int32
-  sampling : Sampling
+  sampling : @edit.Sampling
 }
 pub fn Settings::parse(String) -> Result[Self, String]
 pub fn Settings::plan(Self, (Int32, Int32), planes? : Int32) -> Plan?

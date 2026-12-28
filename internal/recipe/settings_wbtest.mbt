@@ -31,7 +31,7 @@ test "a recipe needs the whole edit and a supported image output" {
 
 ///|
 test "the overview adapts to each file and to the original device" {
-  let small : Sampling = { width: 1024.0, height: 720.0, touch: false, }
+  let small : @edit.Sampling = { width: 1024.0, height: 720.0, touch: false, }
   let large = { ..small, width: 3840.0, height: 2160.0, }
   let phone = { ..small, touch: true, }
   assert_eq(small.step(1920, 1080), 1)
