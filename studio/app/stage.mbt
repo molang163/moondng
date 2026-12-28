@@ -906,7 +906,7 @@ fn Stage::open(
   pool.ask(
     pool.hands[0],
     "peek",
-    { "edge": 1600 },
+    { "edge": int(if touch_screen() { 1000 } else { 1600 }) },
     reply => {
       if session != self.session || self.ready {
         return

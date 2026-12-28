@@ -314,8 +314,18 @@ extern "js" fn decode_picture(
   act : (Js) -> Unit,
 ) -> Unit =
   #|(buffer, w, h, act) => {
-  #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
-  #|  createImageBitmap(source, { imageOrientation: "none" }).then(bitmap => {
+  #|  if (!w) {
+  #|    // WebKit can allocate a very large bitmap for a full-size JPEG.
+  #|    // An image lets it pick a decode size for the canvas instead.
+  #|    const url = URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" }));
+  #|    const image = new Image();
+  #|    image.onload = () => { try { act(image); } finally { URL.revokeObjectURL(url); } };
+  #|    image.onerror = () => URL.revokeObjectURL(url);
+  #|    image.src = url;
+  #|    return;
+  #|  }
+  #|  const source = new ImageData(new Uint8ClampedArray(buffer), w, h);
+  #|  createImageBitmap(source).then(bitmap => {
   #|    try { act(bitmap); } finally { bitmap.close(); }
   #|  }, () => {});
   #|}
