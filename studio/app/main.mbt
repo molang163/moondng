@@ -135,7 +135,6 @@ fn hint(id : String, zh : String, en : String) -> Unit {
 ///|
 /// Most people have never saved a RAW file, and need one to begin.
 fn start_howto() -> Unit {
-  label("ask", "手机怎么拍 RAW？", "How do I shoot RAW?")
   label("howto-title", "怎么拍 RAW", "How to shoot RAW")
   label("howto-close", "知道了", "Done")
   let body = by_id("howto-body")
@@ -164,24 +163,6 @@ fn start_howto() -> Unit {
 fn start_bar() -> Unit {
   start_hero()
   start_howto()
-  label("choose-label", "选择照片", "Choose photos")
-  if touch_screen() {
-    label("lead", "打开 DNG 照片", "Open a DNG photo")
-  } else {
-    label("lead", "把 DNG 拖到这里", "Drop a DNG here")
-  }
-  label(
-    "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
-  )
-  if by_id("samples").get("children").num("length") > 1.0 {
-    label(
-      "try", "没有 DNG？点一张试试", "No DNG at hand? Try one of these",
-    )
-  } else {
-    label("try", "没有 DNG？试试这张", "No DNG at hand? Try this one")
-  }
-  label("made", "用 MoonBit 编写", "Built with MoonBit")
-  label("source", "源码", "Source")
   label("original", "原片", "Original")
   hint("open", "打开照片 (O)", "Open photos (O)")
   hint("more", "添加照片", "Add photos")
@@ -224,8 +205,7 @@ fn start_bar() -> Unit {
   by_id("fit").on("click", _ => view.show_all())
   by_id("full").on("click", _ => view.zoom_to(1.0, view.center_x, view.center_y))
   app.sync.push(() => {
-    page().attr("lang", if app.chinese { "zh-CN" } else { "en" })
-    by_id("language").say(if app.chinese { "EN" } else { "中" })
+    show_words(app.chinese)
     by_id("fit").say(say("适应", "Fit"))
     let (undos, redos) = match app.current {
       Some(frame) => (!frame.undo.is_empty(), !frame.redo.is_empty())
@@ -564,11 +544,7 @@ fn start_keys() -> Unit {
 
 ///|
 fn main {
-  app.chinese = match stored("moondng-language") {
-    "zh" => true
-    "en" => false
-    _ => prefers_chinese()
-  }
+  app.chinese = page().str("lang") == "zh-CN"
   start_bar()
   start_panel()
   start_export()
@@ -593,4 +569,5 @@ fn main {
     )
   }
   pool.start()
+  take_over(add_files)
 }

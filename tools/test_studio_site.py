@@ -4,7 +4,10 @@
 import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
+import re
+import shutil
 import tempfile
 from threading import Event, Thread
 
@@ -14,8 +17,117 @@ from playwright.sync_api import expect, sync_playwright
 from test_studio import SAMPLE, browser_arguments, browser_options, ready, viewport_options
 
 
+def slow_start(ctx, site):
+    """Choose a photo before the program arrives, over a line that breaks twice."""
+    asked, program = [], Event()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            name = self.path.split("?")[0].rsplit("/", 1)[1]
+            asked.append(name)
+            first = asked.count(name) == 1
+            if name == "app.js" and first:
+                self.close_connection = True
+                return
+            if name == "app.js":
+                program.wait(20)
+            self.broken = name == "engine.wasm" and first
+            try:
+                super().do_GET()
+            except (ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
+
+        def copyfile(self, source, output):
+            if self.broken:
+                output.write(source.read(128 * 1024))
+                self.close_connection = True
+            else:
+                super().copyfile(source, output)
+
+    handler = partial(Handler, directory=site)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        words = "[...document.querySelectorAll('#welcome, footer')].map(e => e.innerText).join()"
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="commit")
+            expect(page.locator("#choose-label")).to_have_text("选择照片")
+            before = page.evaluate(words)
+            with page.expect_file_chooser() as chooser:
+                page.locator("#choose").click()
+            chooser.value.set_files(SAMPLE)
+            expect(page.locator("#choose-wait")).to_be_visible()
+            program.set()
+            ready(page)
+            expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+            page.locator("#home").click()
+            if page.evaluate(words) != before:
+                raise ValueError("the start page changed its words when the program arrived")
+        finally:
+            program.set()
+            page.close()
+            server.shutdown()
+            thread.join()
+    if errors or asked.count("app.js") < 2 or asked.count("engine.wasm") < 2:
+        raise ValueError(f"unexpected recovery: {errors} {asked}")
+    print("A photo chosen before the program arrived opened after two lost connections.")
+
+
+def update(ctx, site, *, busy):
+    """Publish another version. An idle page moves to it, an open photo stays."""
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copytree(site, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("samples"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=root)) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            page = ctx.new_page()
+            footer = page.locator("footer")
+            try:
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                page.locator("html.started").wait_for()
+                page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
+                                       ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
+                    path = Path(root) / name
+                    text, count = re.subn(old, new, path.read_text(encoding="utf-8"))
+                    if count != 1:
+                        raise ValueError(f"no version in {name}")
+                    path.write_text(text, encoding="utf-8")
+                    later = path.stat().st_mtime + 60
+                    os.utime(path, (later, later))
+                page.reload()
+                page.locator("html.started").wait_for()
+                if busy:
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
+                    page.evaluate("""async () => {
+                        const old = async () => !(await caches.keys()).every(key => key.includes("-ffff"));
+                        while (await old()) await new Promise(again => setTimeout(again, 50));
+                    }""")
+                    page.locator("#home").click()
+                    page.locator("html.started").wait_for()
+                    expect(footer).not_to_contain_text("v99.0.0")
+                    page.reload()
+                expect(footer).to_contain_text("v99.0.0", timeout=15000)
+            finally:
+                page.close()
+                server.shutdown()
+                thread.join()
+    print("A new version waited for an open photo." if busy else "A new version replaced an idle page.")
+
+
 def check(ctx, site, shots, *, mobile):
-    requests = []
+    requests, answers = [], []
     errors = []
     started, resume, disconnected = Event(), Event(), Event()
 
@@ -40,6 +152,10 @@ def check(ctx, site, shots, *, mobile):
         def do_GET(self):
             requests.append(self.path)
             super().do_GET()
+
+        def send_response(self, code, message=None):
+            answers.append((self.path, int(code)))
+            super().send_response(code, message)
 
         def copyfile(self, source, output):
             if self.path.endswith(".dng") and not started.is_set():
@@ -80,6 +196,8 @@ def check(ctx, site, shots, *, mobile):
                 fetched = {path for path in requests if path.endswith(".wasm")}
                 if fetched != {"/moondng/" + expected}:
                     raise ValueError(f"expected only {expected}, got {fetched}")
+                if answers.count(("/moondng/" + expected, 200)) != 1:
+                    raise ValueError("the engine was sent twice on the first visit")
                 if shots:
                     shots.mkdir(parents=True, exist_ok=True)
                     for width, height in ([(320, 568), (363, 690)] if mobile else [(1366, 836)]):
@@ -149,11 +267,17 @@ def main():
         engine = getattr(pw, args.engine)
         # WebKit clears entries in a private tab's Cache Storage on reload.
         # Install each version in a clean, disk-backed browser profile.
-        for mobile in (True, False):
+        def visit(act, touch, **options):
             with tempfile.TemporaryDirectory() as profile:
                 with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
-                                                      **viewport_options(args.engine, mobile)) as ctx:
-                    check(ctx, args.site, args.shots, mobile=mobile)
+                                                      **viewport_options(args.engine, touch)) as ctx:
+                    act(ctx, args.site, **options)
+
+        visit(slow_start, False)
+        visit(update, False, busy=False)
+        visit(update, True, busy=True)
+        for mobile in (True, False):
+            visit(check, mobile, shots=args.shots, mobile=mobile)
 
 
 if __name__ == "__main__":

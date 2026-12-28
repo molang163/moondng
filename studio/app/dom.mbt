@@ -168,8 +168,21 @@ extern "js" fn processing(size : String) -> Unit =
   #|}
 
 ///|
-extern "js" fn prefers_chinese() -> Bool =
-  #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
+/// The words that never change are in index.html, which shows them before
+/// this program has arrived.
+extern "js" fn show_words(chinese : Bool) -> Unit =
+  #|(chinese) => showWords(chinese)
+
+///|
+/// Carry on with what somebody chose while this program was on its way.
+extern "js" fn take_over(open : (Js) -> Unit) -> Unit =
+  #|(open) => {
+  #|  const button = takeOver(), input = document.getElementById("file");
+  #|  document.documentElement.classList.remove("held");
+  #|  if (input.files.length) open([...input.files]);
+  #|  else button?.click();
+  #|  input.value = "";
+  #|}
 
 ///|
 extern "js" fn on_resize(element : Js, act : () -> Unit) -> Unit =
@@ -486,22 +499,42 @@ extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
 // Workers
 
 ///|
-/// Load the engine for the pool and the thumbnail worker.
+/// Load the engine for the pool and the thumbnail worker. A download tells
+/// its share and starts again after a lost connection.
 extern "js" fn load_engine(
   mobile : Bool,
+  progress : (Double) -> Unit,
   act : (Js) -> Unit,
   fail : (String) -> Unit,
 ) -> Unit =
-  #|(mobile, act, fail) => {
+  #|(mobile, progress, act, fail) => {
   #|  const name = mobile ? "mobile" : "engine";
   #|  const packed = document.getElementById(name + "-wasm");
-  #|  if (!packed && "serviceWorker" in navigator && isSecureContext) {
-  #|    navigator.serviceWorker.register("./sw.js?" + name).catch(e => console.warn("Offline cache", e));
+  #|  async function download() {
+  #|    // The head of the page has already asked for this file once.
+  #|    const early = engineFiles[name];
+  #|    delete engineFiles[name];
+  #|    const response = await (early ?? fetch(name + ".wasm", {cache: "reload"}));
+  #|    if (!response.ok) throw Error(response.status);
+  #|    const parts = [], reader = response.body.getReader();
+  #|    let got = 0;
+  #|    for (let part; !(part = await reader.read()).done;) {
+  #|      parts.push(part.value);
+  #|      got += part.value.length;
+  #|      progress(got / engineSizes[name]);
+  #|    }
+  #|    // Some browsers accept and cache a file that stops halfway.
+  #|    if (got !== engineSizes[name]) throw Error(got + " bytes");
+  #|    return new Blob(parts).arrayBuffer();
   #|  }
   #|  async function bytes() {
   #|    if (packed && Uint8Array.fromBase64) return Uint8Array.fromBase64(packed.textContent).buffer;
-  #|    const url = packed ? "data:application/wasm;base64," + packed.textContent.trim() : name + ".wasm";
-  #|    return (await fetch(url)).arrayBuffer();
+  #|    if (packed) return (await fetch("data:application/wasm;base64," + packed.textContent.trim())).arrayBuffer();
+  #|    for (;;) {
+  #|      try { return await download() }
+  #|      catch (e) { console.warn("Engine download", e) }
+  #|      await new Promise(again => setTimeout(again, 2000));
+  #|    }
   #|  }
   #|  // WebKit can abort even after startup when several workers use the
   #|  // same compiled module. Give each worker its own bytes to compile.
@@ -511,16 +544,33 @@ extern "js" fn load_engine(
   #|}
 
 ///|
+/// Keep the website for use without a network. This waits until the engine
+/// runs, so that it does not compete with the first download.
+extern "js" fn keep_offline(mobile : Bool) -> Unit =
+  #|(mobile) => {
+  #|  const worker = navigator.serviceWorker;
+  #|  if (document.getElementById("engine-wasm") || !worker || !isSecureContext) return;
+  #|  const known = worker.controller;
+  #|  worker.oncontrollerchange = () => {
+  #|    // A newer version is ready. Show it unless somebody is busy here.
+  #|    const busy = document.querySelector("html:is(.open, .waiting, .held), dialog[open], .loading");
+  #|    if (known && !busy && document.hasFocus()) location.reload();
+  #|  };
+  #|  worker.register("./sw.js?" + (mobile ? "mobile" : "engine"))
+  #|    .catch(e => console.warn("Offline cache", e));
+  #|}
+
+///|
 /// Requests belong to their worker. A script error must complete all its
 /// callbacks too, otherwise an open or export can wait forever.
 extern "js" fn spawn() -> Js =
   #|() => {
-  #|  const packed = document.getElementById("worker-js");
-  #|  const url = packed ? URL.createObjectURL(new Blob([packed.textContent], { type: "text/javascript" })) : "worker.js";
+  #|  const source = document.getElementById("worker-js").textContent;
+  #|  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   #|  let worker;
   #|  try { worker = new Worker(url) }
   #|  catch (e) { return {failure: String(e.message || e), terminate() {}} }
-  #|  finally { if (packed) URL.revokeObjectURL(url) }
+  #|  finally { URL.revokeObjectURL(url) }
   #|  const pending = worker.pending = new Map();
   #|  worker.onmessage = async ({data}) => {
   #|    const request = pending.get(data.id);

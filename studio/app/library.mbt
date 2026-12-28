@@ -4,6 +4,8 @@
 /// Add files to the film strip and open the first new one.
 fn add_files(files : Js) -> Unit {
   if pool.ready.is_empty() {
+    // The button on the start page says how far the engine is.
+    page().mark("held", true)
     pool.when_ready(() => add_files(files))
     return
   }
@@ -453,7 +455,6 @@ fn start_library() -> Unit {
   })
   let cards = by_id("samples").get("children")
   let count = cards.num("length").to_int()
-  by_id("try-samples").show(count > 0)
   for i in 0..<count {
     let card = cards.at(i)
     let id = card.get("dataset").str("sample")
