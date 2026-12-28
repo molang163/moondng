@@ -280,6 +280,7 @@ aside { grid-area: side; display: flex; flex-direction: column; min-height: 0; m
 .presets button.on { color: var(--lamp); }
 .presets button.on :is(i, canvas) { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--lamp); }
 .presets .busy canvas { animation: pulse .5s ease-in-out infinite alternate; }
+.presets .missing { opacity: .4; }
 @keyframes pulse { to { opacity: .35; } }
 
 .done { padding: 0 14px; justify-content: flex-end; }
