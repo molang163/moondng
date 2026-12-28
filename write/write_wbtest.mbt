@@ -865,3 +865,79 @@ test "JPEG XL preserves sensor codes and binary16 with a compressed digest" {
     assert_true(bad is Err(@dng.InvalidOption(_)))
   }
 }
+
+///|
+// Only the last block may contain a code above nominal white. The first
+// SOF3 header can even have a different precision from the last.
+test "lossless transcode keeps right-aligned highlights and their white point" {
+  for
+    (codec, sensor, depth, high, blocks) in [
+      (LosslessJPEGXL, LinearRGB, 12, 2228, 1),
+      (LosslessJPEGXL, LinearRGB, 16, 4095, 2),
+      (LosslessJPEGXL, LinearRGB, 16, 65535, 2),
+      (LosslessJPEGXL, Bayer(RGGB), 16, 17600, 1),
+      (LosslessJPEG, Monochrome, 16, 4095, 2),
+      (LosslessJPEG, Monochrome, 16, 4183, 2),
+      (LosslessJPEG, LinearRGB, 16, 4183, 1),
+    ] {
+    let (planes, cfa) = match sensor {
+      LinearRGB => (3, 0)
+      Bayer(_) => (1, 2)
+      _ => (1, 0)
+    }
+    let width = 16
+    let height = 16 * blocks
+    let base = layout(width, height, planes, cfa, cfa, Unsigned(12), codec)
+    let l = { ..base, th: 16, blocks, }
+    let file = test_camera(sensor).container(l)
+    file.raw.fields.remove(50717)
+    let table = codec is LosslessJPEGXL && sensor is LinearRGB
+    if table {
+      file.raw.fields[50712] = shorts(true, Array::makei(4096, i => i * 16))
+      file.raw.fields[50717] = longs(true, [65520, 65520, 65520])
+    }
+    let enc = start(file, l, None)
+    let n = width * l.th * planes
+    let chunks = []
+    for j in 0..<blocks {
+      let last = j == blocks - 1
+      let samples = FixedArray::makei(n, i => {
+        (if last && i == n - 1 { high } else { i % 4096 }).to_uint16()
+      })
+      let tile = if codec is LosslessJPEGXL {
+        @jxl_encode.encode(samples, width, l.th, planes, depth, bayer=cfa == 2)
+      } else {
+        @ljpeg.encode(
+          samples,
+          width,
+          l.th,
+          planes,
+          if last {
+            depth
+          } else {
+            12
+          },
+        )
+      }
+      enc.emit(chunks, tile)
+    }
+    let src = enc.seal(chunks)
+    let orig = @dng.decode(src)
+    assert_eq(
+      orig.value_at(width - 1, height - 1, plane=planes - 1),
+      Some(high.to_double()),
+    )
+    for compression in [Uncompressed, LosslessJPEG, LosslessJPEGXL] {
+      let dst = convert(src, compression~)
+      verify(src, dst)
+      let raw = @dng.decode(dst)
+      assert_eq(raw.meta.bits, if high > 4095 { 16 } else { 12 })
+      assert_eq(raw.meta.white_levels, orig.meta.white_levels)
+      assert_eq(raw.meta.linearization_entries, orig.meta.linearization_entries)
+      assert_eq(
+        raw.to_le_bytes(linearized=true),
+        orig.to_le_bytes(linearized=true),
+      )
+    }
+  }
+}
