@@ -571,6 +571,7 @@ extern "js" fn join_bands(bands : FixedArray[Js]) -> Js =
   #|  for (const b of bands) {
   #|    data.set(new Uint8Array(b.buffer), at);
   #|    at += b.buffer.byteLength;
+  #|    b.buffer.transfer?.(0);
   #|  }
   #|  return {...bands[0], height, buffer: data.buffer};
   #|}

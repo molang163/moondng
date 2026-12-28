@@ -318,17 +318,17 @@ fn keep_overview(overview : @edit.Scene) -> Unit {
 }
 
 ///|
-/// Take Float32 pixels from memory as the overview (slot 0) or the detail
-/// (slot 1) of the photograph. Slot 2 follows slot 1 for Ultra HDR.
-#export_name("scene")
-pub fn scene(
+/// Reserve pixels for the overview (slot 0), detail (slot 1) or linear
+/// HDR detail (slot 2). Scene::new wraps the array without reading it.
+/// The caller fills it before the next request.
+fn scene_pixels(
   slot : Int32,
   width : Int32,
   height : Int32,
   x : Double,
   y : Double,
   step : Double,
-) -> Unit {
+) -> FixedArray[Float] {
   // Slot one replaces the previous detail. In particular, consecutive
   // export strips have the same size and their pixels can be overwritten.
   let size = width * height * 3
@@ -336,9 +336,6 @@ pub fn scene(
     state.detail
   } else {
     FixedArray::make(size, 0.0F)
-  }
-  for i in 0..<size {
-    data[i] = load_float(i * 4)
   }
   let scene = @edit.Scene::new(
     width,
@@ -360,6 +357,7 @@ pub fn scene(
       state.renderers[1] = None
     }
   }
+  data
 }
 
 ///|

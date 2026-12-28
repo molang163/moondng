@@ -61,3 +61,20 @@ pub fn file_part(at : Int32, length : Int32) -> Unit {
     data[at + i] = load_byte(i).to_byte()
   }
 }
+
+///|
+/// A Wasm-GC array is not addressable from JavaScript.
+#export_name("scene")
+pub fn scene(
+  slot : Int32,
+  width : Int32,
+  height : Int32,
+  x : Double,
+  y : Double,
+  step : Double,
+) -> Unit {
+  let data = scene_pixels(slot, width, height, x, y, step)
+  for i in 0..<data.length() {
+    data[i] = load_float(i * 4)
+  }
+}

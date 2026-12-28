@@ -52,3 +52,33 @@ pub fn file(size : Int32) -> Int32 {
   state.file = FixedArray::make(size, 0)
   bytes_address(state.file)
 }
+
+///|
+#borrow(data)
+extern "wasm" fn floats_address(data : FixedArray[Float]) -> Int32 =
+  #|(func (param i32) (result i32) (local.get 0))
+
+///|
+/// A complete tile is already contiguous. Keep it in state.tile until
+/// the worker has copied the pixels and calls tile_end.
+#export_name("tile_address")
+pub fn tile_address(width : Int32, height : Int32) -> Int32 {
+  guard state.tile is Some(tile) && width == tile.width && height == tile.height else {
+    return 0
+  }
+  floats_address(tile.data)
+}
+
+///|
+/// Write transferred pixels straight into the scene's own array.
+#export_name("scene_address")
+pub fn scene_address(
+  slot : Int32,
+  width : Int32,
+  height : Int32,
+  x : Double,
+  y : Double,
+  step : Double,
+) -> Int32 {
+  floats_address(scene_pixels(slot, width, height, x, y, step))
+}

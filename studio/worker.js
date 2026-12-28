@@ -116,6 +116,14 @@ const actions = {
     function cut(linear) {
       need(api.tile(x, y, width, height, step, ahd, linear));
       const list = parts.map(p => {
+        if (api.tile_address && p.x === x && p.y === y) {
+          const width = up(p.width), height = up(p.height);
+          const at = api.tile_address(width, height) >>> 0;
+          if (at) {
+            const buffer = api.memory.buffer.slice(at, at + width * height * 12);
+            return {x, y, step, width, height, buffer};
+          }
+        }
         const size = need(api.tile_part((p.x - x) / step, (p.y - y) / step, up(p.width), up(p.height)));
         const width = Number(size >> 32n), height = Number(size & 0xffffffffn);
         return {x: p.x, y: p.y, step, width, height, buffer: take(width * height * 12)};
@@ -135,14 +143,21 @@ const actions = {
     return {};
   },
   scene({slot, width, height, x, y, step, buffer, linear}) {
+    if (buffer.byteLength !== width * height * 12) throw Error("invalid scene tile");
     if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
       throw Error("invalid linear tile for Ultra HDR");
-    putBuffer(buffer);
-    api.scene(slot, width, height, x, y, step);
-    if (linear) {
-      putBuffer(linear);
-      api.scene(2, width, height, x, y, step);
+    function write(index, bytes) {
+      if (api.scene_address) {
+        const at = api.scene_address(index, width, height, x, y, step) >>> 0;
+        new Uint8Array(api.memory.buffer, at, bytes.byteLength).set(new Uint8Array(bytes));
+        bytes.transfer?.(0);
+      } else {
+        putBuffer(bytes);
+        api.scene(index, width, height, x, y, step);
+      }
     }
+    write(slot, buffer);
+    if (linear) write(2, linear);
     return {};
   },
   render({request, histogram, warm}) {
