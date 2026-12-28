@@ -67,6 +67,15 @@ test "ICC B-only mAB accepts a 3 by N camera projection and preserves D50" {
   let RGB(r, g, b) = current.apply([0.9642 * k, 0.5 * k, 0.8249 * k, 1.5 * k])
   check_rgb([r, g, b], [1.0, 1.0, 1.0])
   assert_true(root.icc_profile(50831, 4) is None)
+  pre[2] = 1
+  pre[3] = 0
+  let (broken, _, _) = raw_ifds(
+    container_fixture(root_extra={ 50833: (7, rgb), 50834: (10, pre) }),
+  )
+  let issues = []
+  let repaired = broken.embedded_icc(4, [], issues)
+  assert_eq(repaired.current.unwrap().info.pre_matrix, current.info.pre_matrix)
+  assert_true(issues.any(i => i.field == "CurrentPreProfileMatrix"))
 }
 
 ///|

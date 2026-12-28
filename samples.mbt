@@ -2,6 +2,19 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+// Exclusive bound for right-aligned samples in a wider JPEG or JPEG XL
+// stream. The 1/32 allowance for 9–15 bits covers observed highlights
+// (16785 at 14 bits). In an 8-bit Adobe stage 1 image, 256 wraps to black.
+fn wide_sample_limit(bits : Int32) -> Int32 {
+  let levels = 1 << bits
+  if bits > 8 && bits < 16 {
+    levels + (levels >> 5)
+  } else {
+    levels
+  }
+}
+
+///|
 /// Stored uint16 codes in raster order. Use indexing, iteration and
 /// `length()` on every target. JavaScript uses compact byte storage.
 ///

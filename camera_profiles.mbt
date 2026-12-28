@@ -199,7 +199,7 @@ fn Ifd::camera_profiles(
         message: "unknown black render hint \{black}",
       })
     }
-    let camera = root.camera(dir, planes, baseline).rgb_order(colors)
+    let camera = root.camera(dir, planes, baseline, issues).rgb_order(colors)
     let lights = [camera.profile1.illuminant]
     if camera.profile2 is Some(b) {
       lights.push(b.illuminant)

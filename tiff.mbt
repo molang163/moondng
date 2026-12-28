@@ -310,11 +310,13 @@ fn Ifd::numbers(
   count : Int32,
   types : Array[Int32],
   default~ : Array[Double] = [],
+  recover? : (String, Array[CompatibilityIssue]),
 ) -> Array[Double] raise DngError {
   if !self.entries.contains(tag) {
     return default
   }
   let (kind, _, pos) = self.field(tag, types, count~)
+  let mut reported = false
   Array::makei(count, i => {
     match kind {
       3 => self.file.short(pos + 2 * i).to_double()
@@ -323,8 +325,25 @@ fn Ifd::numbers(
       _ => {
         let a = self.file.word(pos + 8 * i)
         let b = self.file.word(pos + 8 * i + 4)
-        guard b != 0 else { raise Invalid("zero denominator in tag \{tag}") }
-        if kind == 5 {
+        if b == 0 {
+          // Only callers with a defined fallback opt in. Keep the other
+          // components, and report the field once even for a long delta row.
+          guard recover is Some((field, issues)) else {
+            raise Invalid("zero denominator in tag \{tag}")
+          }
+          if !reported {
+            issues.push({
+              field,
+              message: if default.is_empty() {
+                "zero denominator, treating affected entries as zero"
+              } else {
+                "zero denominator, using the default for affected entries"
+              },
+            })
+            reported = true
+          }
+          default.get(i).unwrap_or(0.0)
+        } else if kind == 5 {
           a.reinterpret_as_uint().to_double() /
           b.reinterpret_as_uint().to_double()
         } else {

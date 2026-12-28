@@ -66,9 +66,17 @@ If the first image directory points into a numeric tag value, the tag's length c
 
 首个图像目录的后继指针落在数值标签内时，标签长度也可能写错。如果那里仍可能有一幅图像，解码会停止，避免漏掉真正的主图。[红米 Note 样本](verification.md#额外相机回归)的指针落在矩阵里，按那里的项数读目录又会占用传感器数据。这个冲突可以判明，程序给出提示后继续解码。
 
-Signed Exif fractions preserve valid exposure, aperture and focal length measurements. Two out-of-range coordinates discard the GPS fix including altitude. A `BaselineExposure` of 0/0 uses 0 EV before adding the selected profile's offset. A nonzero numerator over zero still stops rendering. Rational noise coefficients undergo the same range checks as doubles.
+Signed Exif fractions preserve valid exposure, aperture and focal length measurements. Two out-of-range coordinates discard the GPS fix including altitude. Rational noise coefficients undergo the same range checks as doubles.
 
-有符号分数保存的有效快门、光圈和焦距仍可读取。经纬度都越界时，整组定位连同海拔一起略去。`BaselineExposure` 写成 0/0 时，先取 0 EV 再加上所选配置的曝光偏移。分母为零且分子非零时仍然拒绝显影。分数形式的噪声系数与双精度系数接受相同的范围检查。
+有符号分数保存的有效快门、光圈和焦距仍可读取。经纬度都越界时，整组定位连同海拔一起略去。分数形式的噪声系数与双精度系数接受相同的范围检查。
+
+A main image with an undefined `DefaultCropSize` fraction uses the active width or height for that axis. For example, `[0/0, 18/1]` on a 32 × 24 active area with zero origin gives a 32 × 18 crop. An all-zero `ActiveArea` uses the full image. Both repairs appear in `check`. An explicit zero size such as 0/1, an inverted rectangle or a crop outside the active area still fails. An enhanced image with two undefined crop dimensions inherits the main crop.
+
+主图的 `DefaultCropSize` 分母为零时，按轴补入有效区的宽或高。例如有效区为 32 × 24、裁切起点为零时，`[0/0, 18/1]` 得到 32 × 18。四项全零的 `ActiveArea` 按整图处理。这两种修复在 `check` 中都有提示。明确写成 0/1 的零尺寸、颠倒的矩形和越界裁切仍报错。增强图的两个尺寸都未定义时，沿用主图裁切。
+
+Undefined elements of black levels, their row and column deltas and camera matrices count as zero. The remaining calibration must still be usable. `BaselineExposure` and `BaselineExposureOffset` each default independently to 0 EV. An all-zero `AsShotNeutral` or a zero coordinate in `AsShotWhiteXY` leaves the white balance unspecified. A partially zero neutral limits gains to 1,000. The 0/0 markers for unknown lens parameters and `NoiseReductionApplied` are valid.
+
+黑电平、行列修正和相机矩阵中分母为零的项按零处理，恢复后的标定仍须可用。`BaselineExposure` 和 `BaselineExposureOffset` 分别默认取 0 EV。`AsShotNeutral` 全零或 `AsShotWhiteXY` 任一坐标为零时按未指定白平衡处理。中性向量部分为零时，增益最高为 1,000。镜头参数和 `NoiseReductionApplied` 中表示未知的 0/0 是合法值。
 
 Unreadable preview text, an invalid noise estimate or a malformed JPEG XL encoder hint is omitted independently. This keeps other fields available. A layer without a readable semantic name cannot be extracted as a named mask.
 

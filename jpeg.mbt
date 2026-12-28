@@ -811,7 +811,7 @@ fn decode_sof3(
   jpeg.finish(count)
   jpeg.report_sof3(issues)
   if jpeg.precision > bits {
-    let limit = 1 << bits
+    let limit = wide_sample_limit(bits)
     for i in 0..<out.length() {
       guard out[i].to_int() < limit else {
         raise Invalid("JPEG sample exceeds BitsPerSample range")
