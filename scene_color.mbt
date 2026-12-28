@@ -39,14 +39,8 @@ fn RawImage::scene_output(
   }
   OutputTransform::new(
     self.meta.camera,
-    SRGB,
+    { ..DevelopSettings::new(), temperature, tint, },
     tone,
-    0.0,
-    0.0,
-    1.0,
-    false,
-    temperature,
-    tint,
     output_referred=self.meta.colorimetric_reference != 0,
     selected~,
     masks~,

@@ -281,6 +281,25 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
       "transparent output requires PNG, or set --background black or white",
     )
   }
+  let settings : @dng.DevelopSettings = {
+    exposure,
+    brightness,
+    saturation,
+    temperature,
+    tint,
+    single,
+    hue_sat,
+    profile_gain,
+    look,
+    icc,
+    highlights,
+    lens,
+    stage,
+    algorithm,
+    orientation,
+    sample,
+    best_quality,
+  }
   fn encode(
     raw : @dng.RawImage,
     mask : @dng.AuxiliaryImage?,
@@ -292,24 +311,12 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
         raw
       }
       let profile = source.meta.camera_profiles[source.meta.selected_profile]
-      let scene = source.develop_float(
-        sample~,
-        best_quality~,
-        exposure~,
-        brightness~,
-        saturation~,
-        temperature?,
-        tint~,
-        single~,
-        lens~,
-        hue_sat~,
-        profile_gain~,
-        highlights~,
-        stage~,
-        algorithm~,
-        look=look.unwrap_or(ultra && profile.hdr),
-        icc~,
-        orientation?,
+      let scene = source.develop_float_with(
+        if look is None && ultra && profile.hdr {
+          { ..settings, look: Some(true), }
+        } else {
+          settings
+        },
       )
       if pfm {
         return (scene.pfm(), None)
@@ -318,29 +325,7 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
     } else {
       None
     }
-    let image = raw.develop(
-      mask?,
-      background~,
-      sample~,
-      best_quality~,
-      exposure~,
-      brightness~,
-      saturation~,
-      temperature?,
-      tint~,
-      single~,
-      lens~,
-      hue_sat~,
-      profile_gain~,
-      highlights~,
-      stage~,
-      algorithm~,
-      look?,
-      icc~,
-      orientation?,
-      tone~,
-      bits~,
-    )
+    let image = raw.develop_with(settings, mask?, background~, tone~, bits~)
     if jpeg {
       (
         @hdr.jpeg(image, linear?, quality~, headroom?, scale?, rgb_gain_map~),

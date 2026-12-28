@@ -164,14 +164,8 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
   let selected = decode(container_fixture()).chosen()
   let mid = OutputTransform::new(
     profile,
-    Demosaic,
+    { ..DevelopSettings::new(), stage: Demosaic, brightness: 0.5, },
     Linear,
-    0.0,
-    0.5,
-    1.0,
-    false,
-    None,
-    0.0,
     selected~,
   )
   assert_eq(mid.apply(0.5, 0.5, 0.0, 0.0, 0.0).tuple(), (0.0, 0.0, 0.0))
@@ -180,14 +174,8 @@ test "midtone adjustment holds endpoints and zero saturation keeps linear luma" 
   assert_true((r - 2.0 / 3.0).abs() < 1.0e-12 && r == g && g == b)
   let gray = OutputTransform::new(
     profile,
-    Demosaic,
+    { ..DevelopSettings::new(), stage: Demosaic, saturation: 0.0, },
     Linear,
-    0.0,
-    0.0,
-    0.0,
-    false,
-    None,
-    0.0,
     selected~,
   )
   assert_eq(
@@ -445,4 +433,68 @@ test "tone curve index preserves the original spline with uniform and clustered 
       assert_eq(curve.value(mid), reference.value(mid))
     }
   }
+}
+
+///|
+test "one settings record matches the keyword API across display and linear output" {
+  let sensor = decode(
+    container_fixture(
+      root_extra={ 50940: hue_sat_field([0.0, 0.0, 0.5, 0.75, 1.0, 1.0]) },
+      extra={ 50714: (3, [0, 0]), 50717: (3, [10000]) },
+    ),
+  )
+  let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+  for i in 0..<raw.samples.length() {
+    raw.samples[i] = (1000 + i * 171).to_uint16()
+  }
+  let defaults = DevelopSettings::new()
+  let display = raw.develop_with(defaults)
+  assert_eq(display.pixels, raw.develop(look=true).pixels)
+  assert_true(display.pixels != raw.develop(look=false).pixels)
+  assert_eq(
+    raw.develop_float_with(defaults).pfm(),
+    raw.develop_float(look=false).pfm(),
+  )
+  let settings = {
+    ..defaults,
+    temperature: Some(4700.0),
+    tint: -3.0,
+    exposure: -0.75,
+    saturation: 0.85,
+    orientation: Some(6),
+    algorithm: AHD,
+    lens: false,
+    look: Some(false),
+  }
+  let image = raw.develop_with(settings, bits=16, tone=Clip, preview_edge=3)
+  let legacy = raw.develop(
+    temperature=4700.0,
+    tint=-3.0,
+    exposure=-0.75,
+    saturation=0.85,
+    orientation=6,
+    algorithm=AHD,
+    lens=false,
+    look=false,
+    bits=16,
+    tone=Clip,
+    preview_edge=3,
+  )
+  assert_eq(image.ppm(), legacy.ppm())
+  assert_eq(image.preview.unwrap().adjust(), legacy.preview.unwrap().adjust())
+  assert_eq(
+    raw.develop_float_with(settings).pfm(),
+    raw
+    .develop_float(
+      temperature=4700.0,
+      tint=-3.0,
+      exposure=-0.75,
+      saturation=0.85,
+      orientation=6,
+      algorithm=AHD,
+      lens=false,
+      look=false,
+    )
+    .pfm(),
+  )
 }

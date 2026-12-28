@@ -302,6 +302,56 @@ fn natural(r : Double, g : Double, b : Double) -> RGB {
 }
 
 ///|
+/// Camera, reconstruction and color choices shared by integer and float
+/// development. Use a record update on DevelopSettings::new() to change
+/// individual settings. See RawImage::develop for ranges. A missing look
+/// follows the selected profile for SDR and stays off for linear output.
+/// Missing temperature and orientation use the file metadata.
+pub(all) struct DevelopSettings {
+  exposure : Double
+  brightness : Double
+  saturation : Double
+  temperature : Double?
+  tint : Double
+  single : Bool
+  hue_sat : Bool
+  profile_gain : Bool
+  look : Bool?
+  icc : IccMode
+  highlights : Bool
+  lens : Bool
+  stage : Stage
+  algorithm : Demosaicer
+  orientation : Int32?
+  sample : Int32
+  best_quality : Bool
+}
+
+///|
+/// The defaults used by RawImage::develop and RawImage::develop_float.
+pub fn DevelopSettings::new() -> DevelopSettings {
+  {
+    exposure: 0.0,
+    brightness: 0.0,
+    saturation: 1.0,
+    temperature: None,
+    tint: 0.0,
+    single: false,
+    hue_sat: true,
+    profile_gain: true,
+    look: None,
+    icc: Off,
+    highlights: false,
+    lens: true,
+    stage: SRGB,
+    algorithm: Bilinear,
+    orientation: None,
+    sample: 0,
+    best_quality: false,
+  }
+}
+
+///|
 // The post-demosaic transform is shared with interactive previews. Keep
 // signed values through matrix conversion, and quantize only at the end.
 priv struct OutputTransform {
@@ -324,22 +374,26 @@ priv struct OutputTransform {
 ///|
 fn OutputTransform::new(
   camera : Camera,
-  stage : Stage,
+  settings : DevelopSettings,
   tone : Tone,
-  exposure : Double,
-  brightness : Double,
-  saturation : Double,
-  single : Bool,
-  temperature : Double?,
-  tint : Double,
   selected~ : CameraProfile,
   masks~ : Array[SemanticMask] = [],
-  hue_sat~ : Bool = true,
-  profile_gain~ : Bool = true,
   look~ : Bool = false,
   icc~ : IccProfile? = None,
   output_referred~ : Bool = false,
 ) -> OutputTransform raise DngError {
+  let {
+    stage,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+    hue_sat,
+    profile_gain,
+    ..
+  } = settings
   guard exposure >= -16.0 && exposure <= 16.0 else {
     raise InvalidOption("exposure must be between -16 and +16 stops")
   }
@@ -657,16 +711,12 @@ fn RawImage::render_source(
   self : RawImage,
   plan : OpcodePlan,
   output : OutputTransform,
-  stage : Stage,
-  algorithm : Demosaicer,
-  lens : Bool,
-  highlights : Bool,
-  as_shot : Bool,
-  sample : Int32,
+  settings : DevelopSettings,
   opacity? : Opacity,
   region? : Rect,
 ) -> RenderSource raise DngError {
   let meta = self.meta
+  let { stage, algorithm, lens, highlights, sample, .. } = settings
   let recover = highlights && stage == SRGB && meta.bayer.is_bayer()
   // Keep only the measured plane in CFA Sensor views. Other stages retain
   // the camera's actual plane count through correction, scaling and edits.
@@ -711,7 +761,9 @@ fn RawImage::render_source(
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
-      let shot = if as_shot {
+      let shot = if settings.temperature is None &&
+        settings.tint == 0.0 &&
+        !settings.single {
         gains
       } else {
         color_transform(meta.camera).gains
@@ -941,30 +993,60 @@ pub fn RawImage::develop(
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
 ) -> Image raise DngError {
+  self.develop_with(
+    {
+      exposure,
+      brightness,
+      saturation,
+      temperature,
+      tint,
+      single,
+      hue_sat,
+      profile_gain,
+      look,
+      icc,
+      highlights,
+      lens,
+      stage,
+      algorithm,
+      orientation,
+      sample,
+      best_quality,
+    },
+    tone~,
+    bits~,
+    preview_edge~,
+    mask?,
+    background~,
+  )
+}
+
+///|
+/// Develop with reusable camera settings. Output depth, tone, previews
+/// and mask compositing have the same defaults as RawImage::develop.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let settings = { ..@moondng.DevelopSettings::new(), exposure: 0.5, }
+///   let image = raw.develop_with(settings)
+///   assert_eq(image.pixels, raw.develop(exposure=0.5).pixels)
+/// }
+/// ```
+pub fn RawImage::develop_with(
+  self : RawImage,
+  settings : DevelopSettings,
+  tone~ : Tone = Natural,
+  bits~ : Int32 = 8,
+  preview_edge~ : Int32 = 0,
+  mask? : AuxiliaryImage,
+  background~ : MaskBackground = Transparent,
+) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
-  let look = look.unwrap_or(
-    icc == Off && self.chosen().default_look(stage, tone),
-  )
   let result = self.render(
-    exposure~,
-    brightness~,
-    saturation~,
-    temperature?,
-    tint~,
-    single~,
-    hue_sat~,
-    profile_gain~,
-    look~,
-    icc~,
-    highlights~,
-    lens~,
-    stage~,
-    algorithm~,
-    orientation?,
-    sample~,
-    best_quality~,
+    settings,
     tone~,
     bits~,
     preview_edge~,
@@ -976,7 +1058,7 @@ pub fn RawImage::develop(
     height: result.height,
     bits,
     pixels: result.pixels,
-    stage,
+    stage: settings.stage,
     tone: result.tone,
     alpha: result.alpha,
     preview: result.preview,
@@ -1035,29 +1117,41 @@ pub fn RawImage::develop_float(
   sample~ : Int32 = 0,
   best_quality~ : Bool = false,
 ) -> FloatImage raise DngError {
-  let result = self.render(
-    exposure~,
-    brightness~,
-    saturation~,
-    temperature?,
-    tint~,
-    single~,
-    hue_sat~,
-    profile_gain~,
-    look~,
-    icc~,
-    highlights~,
-    lens~,
-    stage~,
-    algorithm~,
-    orientation?,
-    sample~,
-    best_quality~,
-    tone=Linear,
-    bits=32,
-    preview_edge=0,
-  )
-  { width: result.width, height: result.height, pixels: result.pixels, stage, }
+  self.develop_float_with({
+    exposure,
+    brightness,
+    saturation,
+    temperature,
+    tint,
+    single,
+    hue_sat,
+    profile_gain,
+    look: Some(look),
+    icc,
+    highlights,
+    lens,
+    stage,
+    algorithm,
+    orientation,
+    sample,
+    best_quality,
+  })
+}
+
+///|
+/// Render linear floating-point RGB with the same camera settings as
+/// RawImage::develop_with. Values below zero and above one are preserved.
+pub fn RawImage::develop_float_with(
+  self : RawImage,
+  settings : DevelopSettings,
+) -> FloatImage raise DngError {
+  let result = self.render(settings, tone=Linear, bits=32, preview_edge=0)
+  {
+    width: result.width,
+    height: result.height,
+    pixels: result.pixels,
+    stage: settings.stage,
+  }
 }
 
 ///|
@@ -1098,25 +1192,9 @@ fn check_float_output(width : Int32, height : Int32) -> Unit raise DngError {
 ///|
 fn RawImage::render(
   self : RawImage,
-  exposure~ : Double,
-  brightness~ : Double,
-  saturation~ : Double,
-  temperature? : Double,
-  tint~ : Double,
-  single~ : Bool,
-  hue_sat~ : Bool,
-  profile_gain~ : Bool,
-  look~ : Bool,
-  icc~ : IccMode,
-  highlights~ : Bool,
-  lens~ : Bool,
-  stage~ : Stage,
-  algorithm~ : Demosaicer,
+  settings : DevelopSettings,
   tone~ : Tone,
   bits~ : Int32,
-  orientation? : Int32,
-  sample~ : Int32,
-  best_quality~ : Bool,
   preview_edge~ : Int32,
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
@@ -1125,6 +1203,23 @@ fn RawImage::render(
     raise InvalidOption("image has no decoded pixels")
   }
   let meta = self.meta
+  let {
+    sample,
+    lens,
+    stage,
+    best_quality,
+    orientation,
+    icc,
+    highlights,
+    single,
+    temperature,
+    tint,
+    ..
+  } = settings
+  let selected = self.chosen()
+  let look = settings.look.unwrap_or(
+    icc == Off && selected.default_look(stage, tone),
+  )
   guard sample == 0 ||
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
     raise InvalidOption("expected a valid CFA sample plane")
@@ -1167,21 +1262,13 @@ fn RawImage::render(
   }
   let output = OutputTransform::new(
     meta.camera,
-    stage,
+    settings,
     tone,
-    exposure,
-    brightness,
-    saturation,
-    single,
-    temperature,
-    tint,
     icc~,
     output_referred=meta.colorimetric_reference != 0,
-    selected=self.chosen(),
+    selected~,
     masks~,
     look~,
-    hue_sat~,
-    profile_gain~,
   )
   // The reconstruction buffer starts at the trimmed origin. Spatial
   // profiles and semantic masks remain registered to ActiveArea after
@@ -1213,17 +1300,7 @@ fn RawImage::render(
         _ => raise InvalidOption("expected a transparency or semantic mask")
       }
   }
-  let frame = self.render_source(
-    plan,
-    output,
-    stage,
-    algorithm,
-    lens,
-    highlights,
-    temperature is None && tint == 0.0 && !single,
-    sample,
-    opacity?,
-  )
+  let frame = self.render_source(plan, output, settings, opacity?)
   let channels = frame.channels
   let gains = frame.gains
   let preview_gain = frame.preview_gain
@@ -1233,7 +1310,7 @@ fn RawImage::render(
     stage != SRGB ||
     channels == 1 ||
     output.icc is Some(_) ||
-    self.chosen().info.hdr {
+    selected.info.hdr {
     []
   } else if !output.clip_camera {
     // Matrix normalization and projecting a measured neutral onto the

@@ -310,12 +310,7 @@ pub fn RawImage::scene(
   let frame = self.render_source(
     plan,
     output,
-    SRGB,
-    algorithm,
-    lens,
-    highlights,
-    true,
-    0,
+    { ..DevelopSettings::new(), algorithm, lens, highlights, },
     region?,
   )
   let scale = ScaleRows::new(
