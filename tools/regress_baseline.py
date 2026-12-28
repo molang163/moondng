@@ -1,6 +1,7 @@
 """Rebuild and read the offline 0.5.0 reference used by regress.py."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
+import filecmp
 from fractions import Fraction
 import hashlib
 import json
@@ -12,10 +13,13 @@ from threading import Semaphore
 import zipfile
 
 from regress_damage import damage
-from verify_raw import BLACKMAGIC_DCT
+from verify_raw import BLACKMAGIC_DCT, read_samples
 
 RELEASE = "4699356d4259bf24a9a03dd16009be8a9273de70"
 REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
+
+# The only change between 0.5.0 and 22c6129 is the display transform.
+DISPLAY = {row["id"]: row for row in read_samples("regress_display.tsv")}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300, **kwargs):
@@ -64,6 +68,22 @@ def digest(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             result.update(chunk)
     return result.hexdigest()
+
+
+def check_pixels(key, op, now, previous, row):
+    if op == "develop" and key in DISPLAY:
+        change = DISPLAY[key]
+        old, new = change["ppm_050"], change["ppm_22c6129"]
+        if row and row[op] != old:
+            raise ValueError("saved RGB8 differs from 0.5.0")
+        allowed = (old,) if row else (old, new)
+        if previous and digest(previous) not in allowed:
+            raise ValueError("unexpected RGB8 from reference CLI")
+        if digest(now) != new:
+            raise ValueError("RGB8 differs from 22c6129")
+    elif ((previous and not filecmp.cmp(previous, now, shallow=False)) or
+          (row and digest(now) != row[op])):
+        raise ValueError(f"{op} bytes differ from previous release")
 
 
 def build_release(work, jobs):
@@ -182,6 +202,13 @@ def adobe(cli, source, sdk, baseline, folder, snapshot, row):
             size, target, before = row["size"], cached, np.array(row["errors"])
             if before.shape != (2,) or not np.isfinite(before).all():
                 raise ValueError("invalid saved Adobe median or p95")
+    if source.stem in DISPLAY:
+        change = DISPLAY[source.stem]
+        old = [float(change["median_050"]), float(change["p95_050"])]
+        new = [float(change["median_22c6129"]), float(change["p95_22c6129"])]
+        if not np.array_equal(before, old) and (snapshot or not np.array_equal(before, new)):
+            raise ValueError("unexpected Adobe errors for the reference render")
+        before = np.array(new)
     now = errors(cli, controlled, folder / "now16.ppm", size, target)
     if not np.isfinite(now).all():
         raise ValueError("non-finite Adobe errors")

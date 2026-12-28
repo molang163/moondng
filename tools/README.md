@@ -78,8 +78,18 @@ Passing an executable with `--baseline` compares both versions live.
 Ordinary checks use `--baseline`, then `MOONDNG_BASELINE`, then the default
 archive if present, otherwise `~/.cache/moondng/baseline`.
 
-- **快速** checks 11 files. Ten must match the baseline byte for byte
-  on `info`, `raw` and default RGB8 PPM. The script compares stored values
+The development branch uses [81 pairs of RGB8 PPM hashes](regress_display.tsv)
+for the [display matrix change](https://github.com/molang163/moondng/commit/22c612991cd1f2ce73ec4bd8dc587010526ab13d).
+That commit applies just the display change to 0.5.0. Each saved reference
+must match the 0.5.0 column. A standalone reference executable can supply
+either version. Each current render must match the 22c6129 column,
+including all three Blackmagic photos. For the 78 of these photos
+that Adobe can read, the table also gives the median and p95 for both
+versions under the same controls. The remaining 174 readable photos
+keep the original RGB8 and Adobe references. All RAW checks stay exact.
+
+- **快速** checks 11 files. Ten must match the expected `info`, `raw` and
+  default RGB8 PPM, including the new render for #7317. The script compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
   #2649, #7280, #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
@@ -99,9 +109,12 @@ archive if present, otherwise `~/.cache/moondng/baseline`.
   no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
-  each of 200 deterministic mutations (seed 42). It checks each input hash
-  and all 1,400 command exit codes against 0.5.0 (`damage.json`), including
-  cases where a command starts accepting a previously rejected input.
+  each of 200 deterministic mutations (seed 42). It checks all 200 input
+  hashes and 1,400 exit codes. Relative to 0.5.0 (`damage.json`), 45 commands
+  must now succeed and four `check` calls must now warn and exit 1.
+  [The exact cases and commands](regress_damage.py) come from 0.5.1 and
+  0.5.2. Reverting any of them fails the run. The other 1,351 statuses
+  must match the reference.
 
 Both modes process two photos at a time by default. Set `--jobs 1` to run
 serially or `--jobs 8` for up to eight photos in parallel. This also sets
