@@ -1,3 +1,4 @@
+// Copyright 2026 moondng contributors
 // SPDX-License-Identifier: Apache-2.0
 // This product includes DNG technology under license by Adobe.
 
@@ -144,4 +145,50 @@ test "only baseline previews may leave the sequential scan end at zero" {
     })
     is Err(Invalid(_)),
   )
+}
+
+///|
+test "NV21 previews require the packed layout and an exact byte count" {
+  let payload = b"\x80\x80\x00\xff\x80\x80\x10\xeb\xc0\x40\x80\x80"
+  for be in [false, true] {
+    fn header(bits : Array[Int32], count : Int32, kind : Int32) -> Bytes {
+      container_fixture(be~, root_omit=[50723, 50730, 50931, 50932], root_extra={
+        256: (4, [4]),
+        257: (4, [2]),
+        258: (3, bits),
+        259: (3, [1]),
+        262: (3, [6]),
+        273: (kind, [700]),
+        277: (3, [3]),
+        278: (4, [2]),
+        279: (kind, [count]),
+      })
+    }
+    for bits in [[4, 2, 0], [12]] {
+      let src = header(bits, 24, 4) + payload
+      for
+        data in [
+          src,
+          header(bits, 12, 4) + payload + b"x",
+          header(bits, 12, 3) + payload,
+        ] {
+        let image = decode_auxiliary(data)
+        assert_eq(image.info.bits, 8)
+        assert_eq(image.info.samples_per_pixel, 3)
+        // The first 2x2 cell has Cr=192 and Cb=64. The second is neutral.
+        assert_eq(
+          image.develop(orientation=1).pixels,
+          b"\xda\x68\x0f\xda\x68\x0f\x00\x00\x00\xff\xff\xff" +
+          b"\xda\x68\x0f\xda\x68\x0f\x10\x10\x10\xeb\xeb\xeb",
+        )
+      }
+      for bad in [src[:src.length() - 1].to_owned(), src + b"x"] {
+        assert_true((Ok(decode_auxiliary(bad)) catch { e => Err(e) }) is Err(_))
+      }
+    }
+    let ordinary = header([8, 8, 8], 24, 4) + payload
+    assert_true(
+      (Ok(decode_auxiliary(ordinary)) catch { e => Err(e) }) is Err(_),
+    )
+  }
 }

@@ -29,6 +29,7 @@ CLI = Path("_build/native/release/build/cmd/moondng/moondng.exe").resolve()
 CACHE = Path.home() / ".cache" / "moondng"
 QUICK = "2649 7280 1033 884 7783 7317 3839 3215 2644 3229 3973".split()
 REJECT = {"3839": "invalid TIFF byte order", "3978": "invalid TIFF byte order"}
+NV21_PREVIEW = {"2738": 4, "3552": 12, "3563": 12}
 
 
 def run(*command, stdout=subprocess.PIPE, timeout=300):
@@ -120,7 +121,25 @@ def adobe(source, sdk, baseline, folder):
     return now[0]
 
 
-def check_info(old, new):
+def check_info(key, old, new):
+    if key in NV21_PREVIEW:
+        # Only these single-strip Samsung thumbnails use the 504x378 NV21 layout.
+        # Keep the original formatting and every unrelated byte in the comparison.
+        meta = json.loads(old)
+        preview, = meta["auxiliary"]
+        issue, = meta["compatibility"]["issues"]
+        bits = NV21_PREVIEW[key]
+        before = "block 0 outside file or empty"
+        after = "nonstandard YCbCr strip, reading 285768 bytes as NV21"
+        if (preview["width"], preview["height"], preview["photometric"], preview["compression"]) != (504, 378, 6, 1):
+            raise ValueError("unexpected NV21 preview layout")
+        if preview["bits"] == bits and issue == {"field": "image 0", "message": before}:
+            head, sep, tail = old.partition(b'"auxiliary": [')
+            old = head + sep + tail.replace(f'"bits": {bits},'.encode(), b'"bits": 8,', 1)
+            old = old.replace(before.encode(), after.encode(), 1)
+            preview["bits"], issue["message"] = 8, after
+        if preview["bits"] != 8 or issue != {"field": "image 0", "message": after} or json.loads(old) != meta:
+            raise ValueError("unexpected NV21 preview depth or diagnostic")
     if old != new:
         prev, info = json.loads(old), json.loads(new)
         keys = [k for k in sorted(prev.keys() | info.keys())
@@ -139,7 +158,7 @@ def photo(source, baseline, sdk, libraw, floats, large_images):
 
         new = run(CLI, "info", source)
         info = json.loads(new)
-        check_info(run(baseline, "info", source), new)
+        check_info(source.stem, run(baseline, "info", source), new)
         pixels = info["width"] * info["height"]
         if pixels >= 40_000_000:
             limits.enter_context(large_images)

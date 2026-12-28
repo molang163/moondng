@@ -116,7 +116,7 @@ Open `_build/moondng.html` and try the Sigma sample. Crop photos, apply local ed
 
 The library, CLI and darkroom share one decoder and require no external codecs. Some DNG 1.7.1.0 combinations remain unsupported. See the [coverage table](docs/dng-coverage.md) and [tested cameras](docs/cameras.md).
 
-moondng opened and developed [all 158 DNGs from 106 phones](docs/cameras.md#phones-tested-with-051). In 156 files, every raw sample matched the Adobe DNG SDK. Tested models include iPhone 15 Pro and 17 Pro Max, Galaxy S24 Ultra and S25 Ultra, Pixel 9 Pro XL and 10 Pro, Xiaomi 14 Ultra, OPPO Find X8 Pro, vivo X200 Pro, HONOR Magic7 Pro, Huawei Pura 70 Pro and OnePlus 13.
+moondng opened and developed [all 167 DNGs from 112 phones](docs/cameras.md#phones-tested-with-052). In 165 files, every raw sample matched the Adobe DNG SDK. Tested models include iPhone 15 Pro and 17 Pro Max, Galaxy S24 Ultra and S25 Ultra, Pixel 9 Pro XL and 10 Pro, Xiaomi 14 Ultra, POCO X8 Pro, OPPO Find X8 Pro, vivo X200 Pro, HONOR Magic7 Pro, Huawei Pura 70 Pro and OnePlus 10 Pro 5G.
 
 | Area | Supported | Limits |
 | --- | --- | --- |

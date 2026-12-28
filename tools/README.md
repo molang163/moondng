@@ -72,7 +72,9 @@ py=~/.cache/moondng-env/bin/python
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
   [remaining files](regression_samples.tsv). For all 255 files readable by 0.5.0,
   the script repeats the baseline and raw comparisons above, including the
-  existing SOF3 and preview diagnostics in `info`. It checks RAW and RGB8
+  existing SOF3 and preview diagnostics in `info`. For Samsung files #2738,
+  #3552 and #3563 it requires an 8-bit NV21 thumbnail and its exact warning.
+  All other bytes must match the reference. It checks RAW and RGB8
   on four targets and compares 252 photos with the
   [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
@@ -261,6 +263,7 @@ Use the same Python environment, the system Little CMS 2 shared library (`liblcm
 fixtures=$(mktemp -d)
 "$py" tools/verify_icc.py --cli "$cli" --output "$fixtures"
 "$py" tools/verify_profile_math.py --cli "$cli" --output "$fixtures"
+"$py" tools/verify_optional_tables.py --cli "$cli"
 "$py" tools/verify_rgb_tables.py --cli "$cli" --cache "$cache" --output "$fixtures"
 node tools/verify_backends.mjs --profiles "$fixtures"/*.dng
 "$py" -u tools/verify_profiles.py --cache "$cache" --cli "$cli"
@@ -268,6 +271,8 @@ for id in 7280 1031 2916 7751; do
   node --max-old-space-size=6144 tools/verify_backends.mjs --profiles "$cache/$id.dng"
 done
 ```
+
+`verify_optional_tables.py` creates 81 table cases, six encoding controls, an oversized curve and paired embedded profiles. It compares diagnostics, raw samples and RGB16 output against valid or omitted tables. Another 123 main and embedded profile cases exercise profile selection, shared white balance, incomplete three-light calibrations and hue maps. A truncated embedded profile must leave the main image usable. Six out-of-file tag offsets in the main profile must fail without writing a file.
 
 `verify_profiles.py` checks full-resolution linear RGB16 against NumPy from the source tags and pixels. The ICC test compares both embedded input transforms with Little CMS. The math test covers float PFM, overexposure, nonuniform curves, four storage types for gain v2, third-light calibration and a four-input matrix. For an independent measurement of the negative baseline exposure response, add `--dng-validate /path/to/dng_validate` to the math test. This optional step uses the Adobe DNG SDK tool on generated ramps. See the [measurement method and limits](../docs/verification.md#显影白点与基准曝光). The mask test adds synthetic tables to a temporary copy of #4264 and checks its original sky mask. Omit `--cache` on that script for synthetic masks only. The four-backend check renders each declared profile with the look enabled and checks both ICC modes where available. [Details and limits](../docs/camera-profiles.md)
 

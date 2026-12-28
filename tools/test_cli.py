@@ -553,6 +553,21 @@ class CliTest(unittest.TestCase):
                 self.cli("develop", self.source, output, *options, status=2)
                 self.assertFalse((self.folder / output).exists())
 
+    def test_unreadable_only_color_matrix_falls_back_to_main_profile(self):
+        photo = bytearray(fixture(camera=True, profiles=True))
+        self.source.write_bytes(photo)
+        self.cli("develop", self.source, "day.ppm", "--camera-profile", "Day")
+        # The first CR directory entry is ColorMatrix1, in big-endian order.
+        entry = photo.index(b"MMCR") + 18
+        self.assertEqual(photo[entry:entry+4], pack(">HH", 50721, 10))
+        photo[entry+3] = 138
+        self.source.write_bytes(photo)
+        info = json.loads(self.cli("info", self.source))
+        self.assertEqual(info["selected_profile"], 0)
+        self.assertEqual(info["compatibility"]["issues"][0]["field"], "ExtraCameraProfiles")
+        self.cli("develop", self.source, "auto.ppm")
+        self.assertEqual((self.folder / "auto.ppm").read_bytes(), (self.folder / "day.ppm").read_bytes())
+
     def test_tone_curve_recovery_keeps_the_selected_profile(self):
         photo = fixture(camera=True, profiles=True)
         knot = photo.index(b"MMCR") + 168
@@ -631,7 +646,13 @@ class CliTest(unittest.TestCase):
         damaged = bytearray(photo)
         damaged[12+len(RAMP):16+len(RAMP)] = bytes(4)  # primary ColorMatrix1
         self.source.write_bytes(damaged)
-        self.cli("develop", self.source, "bad.png", status=1)
+        info = json.loads(self.cli("info", self.source))
+        self.assertEqual(info["selected_profile"], 1)
+        self.assertIn("CameraProfile", [e["field"] for e in info["compatibility"]["issues"]])
+        self.cli("raw", self.source, "damaged.raw")
+        self.assertEqual((self.folder / "damaged.raw").read_bytes(), RAMP)
+        self.assertEqual(default, pixels("good-extra.ppm"))
+        self.cli("develop", self.source, "bad.png", "--camera-profile", "Day", status=1)
         self.assertFalse((self.folder / "bad.png").exists())
 
     def test_float_export(self):

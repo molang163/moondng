@@ -218,7 +218,7 @@ test "optional profile dimensions alone do not activate a table" {
 }
 
 ///|
-test "invalid map dimensions, types, scales and non-finite values fail inspection" {
+test "invalid map dimensions, types, scales and non-finite values only discard the map" {
   let dims = (4, [1, 2, 1])
   let table = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   assert_eq(inspect_dng(container_fixture()).hue_sat_maps, 0)
@@ -228,23 +228,30 @@ test "invalid map dimensions, types, scales and non-finite values fail inspectio
       { 50937: (4, [0, 2, 1]), 50938: table },
       { 50937: (4, [1, 1, 1]), 50938: table },
       { 50937: (4, [1, 2, 0]), 50938: table },
-      { 50937: (4, [1, 2, 2]), 50938: table },
+      { 50937: (4, [1, 2, 3]), 50938: table },
       { 50937: dims, 50938: (4, table.1) },
       { 50937: dims, 50938: (11, [0x7fc00000, 0, 0x3f800000, 0, 0, 0]) },
       { 50937: dims, 50938: hue_sat_field([0.0, 1.0, -0.5, 0.0, 1.0, 1.0]) },
       { 50937: dims, 50938: hue_sat_field([0.0, 1.0, 1.0, 0.0, -1.0, 1.0]) },
     ] {
-    assert_true(container_error(container_fixture(root_extra~)) is Invalid(_))
+    let image = decode(container_fixture(root_extra~))
+    assert_true(image.chosen().hue_sat is None)
+    assert_eq(
+      image.meta.compatibility.issues
+      .filter(i => i.field.has_prefix("ProfileHueSatMap"))
+      .length(),
+      1,
+    )
   }
   let huge = container_fixture(root_extra={
     50937: (4, [0x7fffffff, 65536, 65536]),
     50938: table,
   })
-  assert_true(container_error(huge) is Unsupported(_))
+  assert_eq(inspect_dng(huge).hue_sat_maps, 0)
 }
 
 ///|
-test "unsupported maps can be bypassed without losing sensor access" {
+test "an unknown encoding falls back to linear and reports the affected table" {
   let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
   for
     root_extra in [
@@ -252,9 +259,13 @@ test "unsupported maps can be bypassed without losing sensor access" {
     ] {
     let sensor = decode(container_fixture(root_extra~))
     let raw = { ..sensor, meta: { ..sensor.meta, camera: color_fixture(), }, }
+    assert_eq(raw.chosen().hue_sat.unwrap().encoding, 0)
     assert_true(
-      (Ok(raw.develop()) catch { e => Err(e) }) is Err(Unsupported(_)),
+      raw.meta.compatibility.issues.any(i => {
+        i.field == "ProfileHueSatMapEncoding"
+      }),
     )
+    assert_eq(raw.develop().pixels.length(), 27)
     assert_eq(raw.develop(stage=Balanced).pixels.length(), 27)
     assert_eq(raw.develop(hue_sat=false).pixels.length(), 27)
   }
@@ -287,21 +298,29 @@ test "profile hints never change the declared dynamic range" {
   assert_eq(m.camera_profiles[0].max_output_hint, None)
   assert_true(m.compatibility.issues.any(i => i.field == "ProfileDynamicRange"))
   let unknown = (7, [1, 0, 2, 0, 0, 0, 0, 0])
+  let raw = decode(container_fixture(root_extra={ 52551: unknown }))
+  assert_eq(raw.to_le_bytes(), decode(container_fixture()).to_le_bytes())
   assert_true(
-    container_error(container_fixture(root_extra={ 52551: unknown }))
-    is Unsupported(_),
+    raw.meta.compatibility.issues.any(i => {
+      i.message.contains("ProfileDynamicRange")
+    }),
+  )
+  assert_true(
+    (Ok(raw.develop()) catch { e => Err(e) })
+    is Err(Unsupported("unknown ProfileDynamicRange")),
   )
 }
 
 ///|
-test "HDR profile maps keep overrange values and reject inconsistent calibration sets" {
+test "HDR profile maps keep overrange values and discard a stray third calibration map" {
   let d = (4, [1, 2, 1])
   let t = hue_sat_field([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])
+  let pair = inspect_dng(
+    container_fixture(root_extra={ 50937: d, 50938: t, 50939: t, 52537: t }),
+  )
+  assert_eq(pair.hue_sat_maps, 2)
   assert_true(
-    container_error(
-      container_fixture(root_extra={ 50937: d, 50938: t, 50939: t, 52537: t }),
-    )
-    is Invalid(_),
+    pair.compatibility.issues.any(i => i.field == "ProfileHueSatMapData3"),
   )
   let hdr = (7, [1, 0, 1, 0, 0, 0, 0, 0])
   let p = color_transform(color_fixture())

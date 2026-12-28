@@ -148,11 +148,12 @@ fn DngFile::with_dcp(
   guard model.is_empty() || m.capture.unique_camera_model == Some(model) else {
     raise InvalidOption("camera profile requires UniqueCameraModel '\{model}'")
   }
-  let mut budget = self.root.profile_budget(134217728)
-  for embedded in self.extra {
-    budget = embedded.profile_budget(budget)
-  }
-  ignore(dir.profile_budget(budget))
+  self.root.check_profile_budget(self.raw, self.extra + [dir], 134217728)
+  // The DNG reader already recorded any warnings about the shared fields.
+  let (common, _, common_error) = self.root.common_camera(m.color_planes, [])
+  let signature = annotation([], "CameraCalibrationSignature", None, () => {
+    Some(self.root.text(50931))
+  })
   let reader = ProfileReader::{
     root: self.root,
     raw: self.raw,
@@ -160,7 +161,9 @@ fn DngFile::with_dcp(
     colors: m.cfa_plane_color,
     active: m.active,
     preview_gain: image.profiles[0].preview_gain,
-    baseline: self.root.baseline_exposure([]),
+    signature,
+    common,
+    common_error,
   }
   let profile = reader.read(
     dir,

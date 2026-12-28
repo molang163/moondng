@@ -313,17 +313,32 @@ fn Ifd::numbers(
   types : Array[Int32],
   default~ : Array[Double] = [],
   recover? : (String, Array[CompatibilityIssue]),
+  first~ : Bool = false,
 ) -> Array[Double] raise DngError {
   if !self.entries.contains(tag) {
     return default
   }
-  let (kind, _, pos) = self.field(tag, types, count~)
+  let (kind, n, pos) = self.field(tag, types)
+  guard n == count || (first && count == 1) else {
+    raise Invalid("invalid count for tag \{tag}")
+  }
   let mut reported = false
   Array::makei(count, i => {
     match kind {
+      1 => self.file.data[pos + i].to_int().to_double()
       3 => self.file.short(pos + 2 * i).to_double()
-      4 => self.file.word(pos + 4 * i).reinterpret_as_uint().to_double()
+      4 | 13 => self.file.word(pos + 4 * i).reinterpret_as_uint().to_double()
+      6 => (self.file.data[pos + i].to_int() << 24 >> 24).to_double()
+      8 => (self.file.short(pos + 2 * i) << 16 >> 16).to_double()
+      9 => self.file.word(pos + 4 * i).to_double()
+      11 => {
+        let x = Float::reinterpret_from_int(self.file.word(pos + 4 * i)).to_double()
+        guard x.is_finite() else { raise Invalid("non-finite FLOAT parameter") }
+        x
+      }
       12 => self.file.real64(pos + 8 * i)
+      16 | 18 => self.file.uint64(pos + 8 * i).to_double()
+      17 => self.file.uint64(pos + 8 * i).reinterpret_as_int64().to_double()
       _ => {
         let a = self.file.word(pos + 8 * i)
         let b = self.file.word(pos + 8 * i + 4)

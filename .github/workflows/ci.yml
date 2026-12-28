@@ -304,6 +304,7 @@ jobs:
           out=$(mktemp -d)
           python3 tools/verify_icc.py --cli "$CLI" --output "$out"
           python3 tools/verify_profile_math.py --cli "$CLI" --output "$out"
+          python3 tools/verify_optional_tables.py --cli "$CLI"
           python3 tools/verify_rgb_tables.py --cache "$cache" --cli "$CLI" --output "$out"
           node tools/verify_backends.mjs --profiles "$out"/*.dng
           python3 -u tools/verify_profiles.py --cache "$cache" --cli "$CLI"
