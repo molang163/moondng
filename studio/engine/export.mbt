@@ -2,10 +2,8 @@
 
 ///|
 priv enum Output {
-  JPEG(@edit.JpegWriter)
+  Standard(@output.Writer)
   Ultra(@hdr.GainMap, Bytes, @edit.Photo)
-  PNG(@png.Writer, Int32)
-  PPM(Int32)
 }
 
 ///|
@@ -55,81 +53,75 @@ pub fn output_start(size : Int32) -> Int32 {
   let width = number(request, "width").to_int()
   let height = number(request, "height").to_int()
   let bits = number(request, "bits").to_int()
-  let format = field(request, "format")
-  let (writer, header) : (Output, Bytes) = match format {
-    String("png") => (PNG(@png.Writer::new(width, height, bits), bits), b"")
-    String("ppm") => {
-      let max = if bits == 16 { 65535 } else { 255 }
-      (PPM(bits), @utf8.encode("P6\n\{width} \{height}\n\{max}\n"))
+  guard state.raw is Some(raw) && field(request, "format") is String(format) else {
+    return 0
+  }
+  let quality = number(request, "quality").to_int()
+  let strip = number(request, "strip").to_int()
+  if format == "jpg" || format == "ultra-hdr" {
+    guard width > 0 &&
+      width <= 65535 &&
+      height > 0 &&
+      height <= 65535 &&
+      strip > 0 &&
+      strip % 16 == 0 else {
+      return -failure("invalid JPEG dimensions or strip height")
     }
-    _ => {
-      let quality = number(request, "quality").to_int()
-      let strip = number(request, "strip").to_int()
-      guard width > 0 &&
-        width <= 65535 &&
-        height > 0 &&
-        height <= 65535 &&
-        strip > 0 &&
-        strip % 16 == 0 else {
-        return -failure("invalid JPEG dimensions or strip height")
-      }
-      let jpeg = @edit.JpegWriter::new(
-        width,
-        height,
-        quality~,
-        subsampled=quality < 90,
-        strip~,
-      )
-      guard jpeg.strip == strip || height <= jpeg.strip else {
-        return -failure("JPEG strip exceeds the restart interval")
-      }
-      let exif = match state.raw {
-        Some(raw) => {
-          let c = raw.meta.capture
-          let sensitivity = match (c.iso_tag, c.iso) {
-            (Some(tag), Some(value)) => Some((tag, value))
-            _ => None
-          }
-          caption(raw.meta).exif(width, height, sensitivity?)
-        }
-        None => b""
-      }
-      if format is String("ultra-hdr") {
-        let headroom = match field(request, "headroom") {
-          Null => 4.0
-          Number(v, ..) => v
-          _ => return -failure("expected numeric headroom")
-        }
-        let scale = match field(request, "gain_map_scale") {
-          Null => 4
-          Number(v, ..) if v.to_int().to_double() == v => v.to_int()
-          _ => return -failure("expected integer gain map scale")
-        }
-        let rgb_gain_map = match field(request, "rgb_gain_map") {
-          Null => false
-          True => true
-          False => false
-          _ => return -failure("expected boolean rgb_gain_map")
-        }
-        let map = @hdr.GainMap::new(jpeg, headroom~, scale~, rgb_gain_map~) catch {
-          @hdr.InvalidOption(reason) => return -failure(reason)
-        }
-        guard state.raw is Some(raw) else { return 0 }
-        let linear = try {
-          let source = @hdr.hdr_profile(raw)
-          let color = source.scene_linear_color(
-            temperature?=edits.temperature,
-            tint=edits.tint,
-          )
-          editor_photo(source, color)
-        } catch {
-          e => return -failure(Show::to_string(e))
-        }
-        (Ultra(map, exif, linear), b"")
-      } else {
-        (JPEG(jpeg), jpeg.header(exif~))
-      }
+  }
+  let (writer, header) : (Output, Bytes) = if format == "ultra-hdr" {
+    let jpeg = @edit.JpegWriter::new(
+      width,
+      height,
+      quality~,
+      subsampled=quality < 90,
+      strip~,
+    )
+    guard jpeg.strip == strip || height <= jpeg.strip else {
+      return -failure("JPEG strip exceeds the restart interval")
     }
+    let exif = @output.jpeg_exif(raw.meta, width, height)
+    let headroom = match field(request, "headroom") {
+      Null => 4.0
+      Number(v, ..) => v
+      _ => return -failure("expected numeric headroom")
+    }
+    let scale = match field(request, "gain_map_scale") {
+      Null => 4
+      Number(v, ..) if v.to_int().to_double() == v => v.to_int()
+      _ => return -failure("expected integer gain map scale")
+    }
+    let rgb_gain_map = match field(request, "rgb_gain_map") {
+      Null => false
+      True => true
+      False => false
+      _ => return -failure("expected boolean rgb_gain_map")
+    }
+    let map = @hdr.GainMap::new(jpeg, headroom~, scale~, rgb_gain_map~) catch {
+      @hdr.InvalidOption(reason) => return -failure(reason)
+    }
+    let linear = @output.photo(
+      @hdr.hdr_profile(raw),
+      edits,
+      noise?=state.noise,
+      linear=true,
+    ) catch {
+      e => return -failure(Show::to_string(e))
+    }
+    (Ultra(map, exif, linear), b"")
+  } else {
+    let (writer, header) = @output.Writer::new(
+      raw.meta,
+      format,
+      width,
+      height,
+      bits~,
+      quality~,
+      strip~,
+    )
+    if writer is JPEG(jpeg) && jpeg.strip != strip && height > jpeg.strip {
+      return -failure("JPEG strip exceeds the restart interval")
+    }
+    (Standard(writer), header)
   }
   state.export_plan = Some((writer, edits))
   output_part(header)
@@ -150,37 +142,26 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
     let count = if writer is Ultra(_, _, _) { 2 } else { 1 }
     for slot in 1..<=count {
       let reuse = if slot == 1 { state.scratch } else { state.detail }
-      let tile = camera_tile(
-        raw,
-        x,
-        y,
-        width,
-        height,
+      let linear = slot == 2
+      let (scene, scratch) = @output.detail(
+        if linear {
+          @hdr.hdr_profile(raw)
+        } else {
+          raw
+        },
+        (x, y, width, height),
         step,
-        step == 1,
-        slot == 2,
         reuse,
+        linear~,
       ) catch {
         e => return -failure(Show::to_string(e)).to_int64()
       }
-      if step == 1 {
-        if slot == 1 {
-          state.scratch = tile.data
-        } else {
-          state.detail = tile.data
-        }
+      if linear {
+        state.detail = scratch
+      } else {
+        state.scratch = scratch
       }
-      state.scenes[slot] = Some(
-        @edit.Scene::new(
-          tile.width,
-          tile.height,
-          tile.data,
-          x=x.to_double(),
-          y=y.to_double(),
-          step=step.to_double(),
-          pyramid=false,
-        ),
-      )
+      state.scenes[slot] = Some(scene)
     }
     state.renderers[1] = None
   }
@@ -207,9 +188,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
       }
       return output_pair(scan, gain)
     }
-    JPEG(jpeg) => jpeg.encode(renderer.render_once(edits), index)
-    PNG(png, bits) => png.push(renderer.render_once(edits).bytes(bits~))
-    PPM(bits) => renderer.render_once(edits).bytes(bits~)
+    Standard(writer) => writer.push(renderer.render_once(edits), index)
   }
   output_part(part).to_int64()
 }

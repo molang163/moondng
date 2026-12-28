@@ -1,5 +1,6 @@
 import {
   "molang163/moondng/edit",
+  "molang163/moondng/internal/recipe",
   "moonbitlang/core/json",
   "moonbitlang/core/math",
   "moonbitlang/core/string",

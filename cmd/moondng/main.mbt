@@ -22,6 +22,9 @@ let help =
   #|    --bracket merges different exposures into a Float32 mosaic using a shortest reference.
   #|    --exposure affects PNG development only. RAW levels and shifts are printed as JSON.
   #|  moondng raw INPUT.dng OUTPUT.raw [--linearized]
+  #|  moondng batch INPUT_DIR OUTPUT_DIR --recipe SETTINGS.moondng.json
+  #|    Apply the studio edits to each DNG in INPUT_DIR, without descending into subfolders.
+  #|    The recipe selects JPEG, PNG or PPM, size, quality and bit depth.
   #|  moondng extract INPUT.dng INDEX|preview OUTPUT.raw|OUTPUT.png|OUTPUT.ppm [options]
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
@@ -143,6 +146,16 @@ async fn write_line(line : String) -> Unit {
 
 ///|
 async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
+  save_with(path, file => {
+    if header is Some(prefix) {
+      file.write(prefix)
+    }
+    file.write(data)
+  })
+}
+
+///|
+async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -156,10 +169,7 @@ async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
   try {
     {
       defer file.close()
-      if header is Some(prefix) {
-        file.write(prefix)
-      }
-      file.write(data)
+      write(file)
     }
     @fs.rename(tmp, path, replace=false)
   } catch {
@@ -369,6 +379,8 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["denoise", path, output, .. args] => denoise(path, output, args)
     ["burst", output, .. args] => burst(output, args)
     ["convert", path, output, .. opts] => convert(path, output, opts)
+    ["batch", source, output, "--recipe", recipe] =>
+      batch(source, output, recipe)
     ["develop", path, output, .. opts] => develop(path, output, opts)
     ["extract", path, id, output, .. opts] => extract(path, id, output, opts)
     ["raw", path, output, .. opts] if opts is [] || opts is ["--linearized"] => {

@@ -115,33 +115,12 @@ fn white_available() -> Bool {
 }
 
 ///|
-/// A style or a paste must not introduce a hidden color cast on monochrome
-/// film or sensors. Only global edits travel from one photo to another.
 fn for_photo(e : @edit.Edits) -> @edit.Edits {
-  if !grayscale() {
-    return if white_available() {
-      e
-    } else {
-      { ..e, temperature: None, tint: 0.0, }
-    }
+  let planes = match app.current {
+    Some({ info: Some({ planes, .. }), .. }) => planes
+    _ => 0
   }
-  let plain = starting()
-  {
-    ..e,
-    temperature: None,
-    tint: 0.0,
-    vibrance: 0.0,
-    saturation: 0.0,
-    red_curve: [],
-    green_curve: [],
-    blue_curve: [],
-    mixer: plain.mixer,
-    monochrome: false,
-    shadow_tint: plain.shadow_tint,
-    midtone_tint: plain.midtone_tint,
-    highlight_tint: plain.highlight_tint,
-    color_noise: 0.0,
-  }
+  @recipe.for_photo(e, planes)
 }
 
 ///|

@@ -387,8 +387,7 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  let color = raw.scene_color(temperature?, tint~)
-  let photo = editor_photo(raw, color)
+  let photo = @output.photo(raw, edits, noise?=state.noise)
   state.color = Some((temperature, tint, photo))
   state.analysis_exact = false
   Some(photo)
@@ -407,18 +406,6 @@ fn analysis_for(
   state.analysis = Some(analysis)
   state.analysis_exact = true
   analysis
-}
-
-///|
-fn editor_photo(raw : @dng.RawImage, color : @dng.SceneColor) -> @edit.Photo {
-  let (width, height) = raw.scene_size()
-  @edit.Photo::new(
-    width,
-    height,
-    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
-    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
-    noise?=state.noise,
-  )
 }
 
 ///|
@@ -565,29 +552,4 @@ pub fn suggest(size : Int32) -> Int32 {
     scale~,
   )
   write_json(renderer.suggest(edits).to_json())
-}
-
-///|
-/// Camera, lens and exposure for the exported file.
-fn caption(meta : @dng.Metadata) -> @edit.Caption {
-  let c = meta.capture
-  fn text(value : String?) -> String {
-    value.unwrap_or("").trim().to_owned()
-  }
-
-  {
-    make: meta.make.trim().to_owned(),
-    model: meta.model.trim().to_owned(),
-    lens_make: text(c.lens_make),
-    lens_model: text(c.lens_model),
-    date: text(c.date_time_original),
-    offset: text(c.offset_time_original),
-    artist: text(c.artist),
-    copyright: text(c.copyright),
-    exposure_time: c.exposure_time.unwrap_or(0.0),
-    f_number: c.f_number.unwrap_or(0.0),
-    iso: c.iso.unwrap_or(0).reinterpret_as_int(),
-    focal_length: c.focal_length.unwrap_or(0.0),
-    focal_length_35mm: c.focal_length_35mm.unwrap_or(0),
-  }
 }

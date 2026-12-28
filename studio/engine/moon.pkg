@@ -2,7 +2,7 @@ import {
   "molang163/moondng" @dng,
   "molang163/moondng/edit",
   "molang163/moondng/hdr",
-  "molang163/moondng/internal/png",
+  "molang163/moondng/internal/output",
   "molang163/moondng/studio/inspect",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
