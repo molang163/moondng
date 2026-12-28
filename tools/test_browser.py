@@ -750,8 +750,43 @@ def check_edits(page, cli, files, folder, site):
     expect(page.locator("#inspector")).to_be_hidden()
 
 
+def check_camera_look(page, files):
+    camera = page.locator(".presets button:has(canvas)")
+    looks = page.locator(".presets button:visible")
+    base = page.locator("#base")
+
+    def select(key):
+        page.locator("#file").set_input_files(files[key])
+        page.locator("html.open:not(.waiting) #base:visible").wait_for()
+        expect(page.locator("#export")).to_be_enabled()
+
+    # Pixel 7 Pro has a matching camera JPEG. Its look must be undoable.
+    select("6168")
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('.presets canvas').width > 1")
+    base.evaluate("c => { window.beforeLook = c.toDataURL() }")
+    camera.tap()
+    expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() !== beforeLook")
+    page.locator("#undo").tap()
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() === beforeLook")
+
+    # No embedded picture. The remaining presets close the gap.
+    select("7280")
+    expect(camera).to_be_hidden()
+    expect(looks).to_have_count(9)
+    select("6168")
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#undo")).to_be_disabled()
+
+
 def check_profiles(page, cli, files, folder, site):
     control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.goto((site / "moondng.html").as_uri())
+    check_camera_look(page, files)
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng.html").as_uri())
     expect(page.locator("#samples .sample")).to_have_count(0)
@@ -1273,7 +1308,7 @@ def main():
         parser.error("--jobs must be positive")
     ids = ("2649", "4264", "7317")
     if args.engine == "chromium":
-        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
+        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110", "6168")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

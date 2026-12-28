@@ -151,6 +151,7 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
+    "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
   }
   let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
@@ -241,4 +242,52 @@ pub fn peek(edge : Int32) -> Int32 {
     }
   }
   write_json(Json::object(note))
+}
+
+///|
+/// Fit the camera's colors against the entire overview, independent of the
+/// current crop and adjustments. A candidate can still fail to decode or
+/// depict a different part of the scene. In either case leave edits alone.
+#export_name("camera_look")
+pub fn camera_look() -> Int32 {
+  let data = take_file()
+  guard state.raw is Some(raw) &&
+    state.scenes[0] is Some(scene) &&
+    raw.meta.camera_preview(data) is Some(index) else {
+    return 0
+  }
+  try {
+    let target = @dng.decode_preview(data, index~, edge=720)
+    let preview = @edit.Raster::from_rgb8(
+      target.width,
+      target.height,
+      target.pixels[:],
+    )
+    let plain = @edit.Edits::new()
+    let photo = @output.photo(raw, plain)
+    let shot = raw.scene_color()
+    let renderer = @edit.Renderer::new(
+      photo,
+      @edit.Analysis::deferred(scene, photo),
+      scene,
+      scene.width,
+      scene.height,
+      scale=1.0 / scene.step,
+    )
+    let edits = renderer.camera_look(
+      Some(preview),
+      as_shot=(shot.temperature, shot.tint),
+      balance=(k, t) => {
+        Some(@output.photo(raw, { ..plain, temperature: Some(k), tint: t, })) catch {
+          _ => None
+        }
+      },
+    )
+    match edits {
+      Some(value) => write_json(value.to_json())
+      None => 0
+    }
+  } catch {
+    _ => 0
+  }
 }

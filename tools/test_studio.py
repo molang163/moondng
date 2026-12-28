@@ -383,6 +383,7 @@ def desktop(page, rgb, raw):
     undo_pick(page, before)
     # Every look shows its own version of this photograph.
     expect(page.locator(".presets i")).to_have_count(9)
+    expect(page.locator(".presets canvas")).to_have_count(1)
     page.wait_for_function("""() => new Set([...document.querySelectorAll(".presets i")]
         .map(e => e.style.backgroundImage).filter(u => u.startsWith("url("))).size === 9""")
     expose(page, "#adjust", 0.8)

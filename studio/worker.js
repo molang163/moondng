@@ -172,6 +172,10 @@ const actions = {
   suggest({request}) {
     return {edits: takeText(checked(api.suggest(putText(request))))};
   },
+  async cameraLook({file}) {
+    await load(file);
+    return {edits: takeText(api.camera_look())};
+  },
   output({request}) {
     return {buffer: take(checked(api.output_start(putText(request))) - 1)};
   },
