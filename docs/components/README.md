@@ -1,0 +1,77 @@
+# Use one part of moondng · 单独调用一个功能
+
+From this checkout, run `moon update` once. Each example imports the public package as `@dng`. Inputs are built in. No camera file or file system API is needed.
+
+在仓库根目录先执行一次 `moon update`。三个示例都只用公开接口，输入在代码里生成，浏览器项目也能用这几个函数。
+
+```sh
+moon run docs/components/tiff --target js --release
+moon run docs/components/lossless --target js --release
+moon run docs/components/matrix --target js --release
+```
+
+- [TIFF](tiff/main.mbt) — `tiff_fields` returns the tag, type and element count for each field in the first Classic TIFF or BigTIFF directory. The example prints tags 256 and 257, each type 4 and count 1. It skips linked directories and field values. The directory can have up to 4,096 entries. The last entry wins for repeated tags. For DNG metadata across directories, use `list_tags` and `tag_bytes`.
+- [Lossless JPEG](lossless/main.mbt) — `decode_lossless_jpeg` reads a standalone Huffman SOF3 stream. Pass the expected number of samples across all channels, from 1 to 100,000,000. A mismatch raises an error. The four samples are 129, 124, 126 and 128 in scan order. Ordinary photographic JPEG uses a different process.
+- [Color](matrix/main.mbt) — `color_transform` returns per-channel gains and a matrix. Apply them in that order. A synthetic camera sees a half-bright neutral patch. The three linear sRGB results are each about 0.5, before a display curve.
+
+**查目录。** 普通 TIFF 和大文件版 BigTIFF 都可以读。例子列出宽和高的两个字段，编号 256 和 257，类型都是 4，各有一个值。这里只看首个目录，最多 4096 项。遇到重复编号取最后一项。不追到附图，不读取宽高的具体数值。要读 DNG 的多个目录和字段内容，用 `list_tags` 和 `tag_bytes`。
+
+**解无损 JPEG。** 输入要带上自己的霍夫曼表和无损帧头（SOF3）。传入各个通道合计的采样数，范围是 1 到 1 亿。数量不对会报错。这张小图按行读出 129、124、126、128。常见的有损 JPEG 照片要用别的解码方法。
+
+**换算颜色。** 用一组模拟相机参数，先乘各通道的白平衡增益，再乘矩阵。输入一个亮度为一半的中性灰，输出的红、绿、蓝都接近 0.5。此时还没套屏幕显示曲线。
+
+## Try a separate project · 放进另一个工程
+
+These entry points are in this checkout. To use it as a local dependency, start in a directory containing a checkout named `moondng`. Run the following in a fresh directory with no parent workspace, with `MOON_WORK` unset. Use any of the three example directories.
+
+在名为 `moondng` 的源码目录旁新建工程。这里用 MoonBit 工作区指定本地依赖。请从没有上层工作区的目录开始，取消 `MOON_WORK=off`。下面以无损 JPEG 为例，把 `lossless` 换成 `tiff` 或 `matrix` 就能试另外两个。
+
+```sh
+moon new client
+cd client
+moon add molang163/moondng@0.4.0
+cd ..
+moon work init moondng client
+cp -r moondng/docs/components/lossless client/cmd/
+cd client
+moon run cmd/lossless --target js --release
+```
+
+The registry version supplies the dependency name. The workspace supplies this branch's code. Only the matrix example works with the unmodified 0.4.0 package.
+
+登记依赖时使用已发布的版本号，工作区会选本地源码。单独安装 0.4.0 只能运行上面的颜色示例。
+
+## What reaches the JS file · 哪些代码会进成品
+
+The package manager still fetches the module and its dependencies. The compiler removes unused functions from a release build. To compare with a program that decodes, develops and writes PNG, run the three examples first. In the repository root, use an unused directory called `control`. Only build this comparison program. It has no real input.
+
+包管理器会下载整个模块及其依赖。这里查的是最后生成的 JavaScript。先运行开头三个示例，再在仓库根目录创建临时的 `control` 目录。对照程序调用解码、显影和 PNG 编码。输入是空字节，只编译，不运行。
+
+```sh
+mkdir control
+cp docs/components/tiff/moon.pkg control/
+cat > control/main.mbt <<'EOF'
+fn main {
+  let image = @dng.decode(b"").develop()
+  println(image.png().length())
+}
+EOF
+moon build control --target js --release
+cd _build/js/release/build
+wc -c docs/components/*/*.js control/control.js
+for f in docs/components/*/*.js control/control.js; do
+  echo "$f"
+  grep -oE 'JpegReader|Tiff|Camera9transform|RawImage7develop|suica3jxl|raw__ifds' "$f" | sort -u
+done
+```
+
+Measured with Moon `0.1.20261218`, release mode, before compression. The strings are a spot check for this compiler. Byte counts and generated names can change between versions.
+
+用 Moon `0.1.20261218` 编译，统计压缩前的文件大小。最后一列只列出上面六个搜索词中实际出现的词。换工具链后，文件大小和符号名都可能变化。
+
+| Program / 程序 | JS bytes / 字节 | Matches / 搜到的词 |
+| --- | ---: | --- |
+| TIFF | 73,631 | `Tiff` |
+| Lossless JPEG / 无损 JPEG | 94,544 | `JpegReader` |
+| Color / 颜色 | 108,530 | `Camera9transform` |
+| Decode → develop → PNG / 解码、显影、导出 | 4,060,933 | All six / 全部六个 |

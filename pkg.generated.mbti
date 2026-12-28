@@ -23,6 +23,8 @@ pub async fn decode_auxiliary_at(Int64, async (Int64, Int32) -> Bytes, index? : 
 
 pub fn decode_header(Bytes) -> RawImage raise DngError
 
+pub fn decode_lossless_jpeg(Bytes, samples~ : Int32, legacy? : Bool) -> FixedArray[UInt16] raise DngError
+
 pub fn decode_with_dcp(Bytes, Bytes, image? : Int32) -> RawImage raise DngError
 
 pub async fn decode_with_dcp_at(Int64, async (Int64, Int32) -> Bytes, Bytes, image? : Int32) -> RawImage
@@ -54,6 +56,8 @@ pub fn tag_bytes(Bytes, String, Int32) -> Bytes raise DngError
 pub async fn tag_bytes_at(Int64, async (Int64, Int32) -> Bytes, String, Int32) -> Bytes
 
 pub fn tiff_directories(Bytes) -> Array[TiffDirectory] raise DngError
+
+pub fn tiff_fields(Bytes) -> Array[TagInfo] raise DngError
 
 pub fn unpack_original(BytesView) -> OriginalArchive raise DngError
 
