@@ -508,6 +508,30 @@ class CliTest(unittest.TestCase):
                 self.cli("develop", self.source, output, *options, status=2)
                 self.assertFalse((self.folder / output).exists())
 
+    def test_tone_curve_recovery_keeps_the_selected_profile(self):
+        photo = fixture(camera=True, profiles=True)
+        knot = photo.index(b"MMCR") + 168
+        self.source.write_bytes(photo)
+        self.cli("raw", self.source, "base.raw")
+        for x, end, count, action in [(0., 1., 0, "ignored"), (.5, .99, 3, "using")]:
+            edit = bytearray(photo)
+            edit[knot:knot+24] = pack(">6f", 0., 0., x, .75, 1., end)
+            self.source.write_bytes(edit)
+            info = json.loads(self.cli("info", self.source))
+            self.assertEqual(info["selected_profile"], 1)
+            self.assertEqual(info["camera_profiles"][1]["tone_points"], count)
+            issues = info["compatibility"]["issues"]
+            self.assertEqual([i["field"] for i in issues], ["profile-1.ProfileToneCurve"])
+            self.assertIn(action, issues[0]["message"])
+            self.assertEqual(json.loads(self.cli("check", self.source, status=1))["issues"], issues)
+            self.cli("raw", self.source, f"{count}.raw")
+            self.assertEqual((self.folder / f"{count}.raw").read_bytes(),
+                             (self.folder / "base.raw").read_bytes())
+            self.cli("develop", self.source, f"{count}.ppm", "--camera-profile", "Studio")
+        # An odd count still has to fit inside the file.
+        self.source.write_bytes(fixture(camera=True, extra_tags=[(50940, 11, 5, 0xfffffff0)]))
+        self.cli("info", self.source, status=1)
+
     def test_profiles_and_look(self):
         photo = fixture(profiles=True)
         self.source.write_bytes(photo)

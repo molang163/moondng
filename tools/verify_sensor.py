@@ -5,6 +5,7 @@ Use the Python dependencies of verify_render.py.
 Run: python3 tools/verify_sensor.py --cli ./moondng
 """
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -133,11 +134,47 @@ def check_scale(cli, folder, fractional):
         print(f"{ppm.name}: {w}x{h}, all three planes within half a code")
 
 
+def check_undefined_delta(cli, folder):
+    """Recover individual undefined row corrections, but report the damaged tag."""
+    source = folder / "scale.dng"
+    with tifffile.TiffFile(source) as tif:
+        dy = tif.pages[0].tags[50716].value
+    # Keep the all-bad case and exercise a partial repair inside the crop.
+    for name, values, expected in [
+        ("all", (1, 0) * 17, (0, 1) * 17),
+        ("mixed", dy[:8] + (0, 0, 1, 0) + dy[12:], dy[:8] + (0, 1, 0, 1) + dy[12:]),
+    ]:
+        for label, delta in [("undefined", values), ("zero", expected)]:
+            path = folder / f"{name}-{label}.dng"
+            path.write_bytes(source.read_bytes())
+            with tifffile.TiffFile(path, mode="r+") as tif:
+                tif.pages[0].tags[50716].overwrite(delta)
+            report = subprocess.run([cli, "check", path], capture_output=True)
+            if not report.stdout:
+                raise ValueError(f"{path.name}: check returned no report: {report.stderr!r}")
+            issues = json.loads(report.stdout)["issues"]
+            fields = [issue["field"] for issue in issues]
+            if label == "undefined":
+                if (report.returncode != 1 or fields != ["BlackLevelDeltaV"]
+                        or "zero denominator" not in issues[0]["message"]):
+                    raise ValueError(f"{path.name}: missing row correction warning: {issues}")
+            elif report.returncode != 0 or issues:
+                raise ValueError(f"{path.name}: unexpected check failure: {issues}")
+            subprocess.run([cli, "raw", path, path.with_suffix(".raw")], check=True)
+            subprocess.run([cli, "develop", path, path.with_suffix(".ppm"), "--stage", "sensor",
+                            "--tone", "linear", "--bits", "16", "--best-quality"], check=True)
+        for suffix in ("raw", "ppm"):
+            actual = folder / f"{name}-undefined.{suffix}"
+            if actual.read_bytes() != (folder / f"{name}-zero.{suffix}").read_bytes():
+                raise ValueError(f"{name}: recovered {suffix} differs from explicit zero corrections")
+    print("undefined row corrections reported once and recovered as zero")
+
+
 def check_invalid(cli, folder):
     source = folder / "scale.dng"
     path = folder / "invalid.dng"
     # A red white level of 567 equals the actual peak, above every base entry.
-    for tag, value in [(50713, (3, 3)), (50715, (1, 2)), (50716, (1, 0)*17),
+    for tag, value in [(50713, (3, 3)), (50715, (1, 2)), (50716, (1, 2)),
                        (50717, (567, 5100, 6200)), (50718, (0, 1, 1, 1)), (50780, (0, 1)),
                        (50718, (1000000, 1, 1, 1)), (50780, (1, 1000))]:
         path.write_bytes(source.read_bytes())
@@ -153,7 +190,7 @@ def check_invalid(cli, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--output", type=Path, help="keep valid DNGs for verify_backends.mjs")
+    parser.add_argument("--output", type=Path, help="keep readable DNGs for verify_backends.mjs")
     args = parser.parse_args()
     cli = args.cli.resolve()
     with tempfile.TemporaryDirectory() as folder:
@@ -163,6 +200,7 @@ def main():
             check(cli, sub, kind)
         for fractional in (False, True):
             check_scale(cli, Path(folder), fractional)
+        check_undefined_delta(cli, Path(folder))
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for path in Path(folder).rglob("*.dng"):

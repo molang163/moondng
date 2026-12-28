@@ -13,37 +13,70 @@ priv struct ProfileCurve {
 }
 
 ///|
-fn Ifd::profile_curve(self : Ifd, hdr : Bool) -> ProfileCurve? raise DngError {
-  if !self.entries.contains(50940) {
-    return None
+fn Ifd::profile_curve(
+  self : Ifd,
+  hdr : Bool,
+  profile : Int32,
+  issues : Array[CompatibilityIssue],
+) -> ProfileCurve? raise DngError {
+  guard self.entries.get(50940) is Some(at) else { return None }
+  fn report(message : String) -> Unit {
+    issues.push({ field: profile_field(profile, "ProfileToneCurve"), message, })
   }
-  let (_, count, pos) = self.field(50940, [11])
-  guard count >= 4 && count % 2 == 0 else {
-    raise Invalid("ProfileToneCurve needs at least two pairs")
+  // Validate the span even if the optional curve cannot be used.
+  let kind = self.file.short(at + 2)
+  guard self.payload(at, kind) is Some((count, pos, _)) else {
+    raise Invalid("tag 50940 outside file or invalid type")
+  }
+  guard kind == 11 else {
+    report("expected FLOAT, got TIFF type \{kind}, ignored curve")
+    return None
   }
   let n = count / 2
   guard n <= 65536 else {
     raise Unsupported("ProfileToneCurve exceeds 65536 knots")
+  }
+  guard count % 2 == 0 else {
+    report("point \{n + 1} is missing y, ignored curve")
+    return None
+  }
+  guard n >= 2 else {
+    report("only one point, expected at least two, ignored curve")
+    return None
   }
   let x = FixedArray::make(n, 0.0)
   let y = FixedArray::make(n, 0.0)
   for i in 0..<n {
     let a = Float::reinterpret_from_int(self.file.word(pos + 8 * i)).to_double()
     let b = Float::reinterpret_from_int(self.file.word(pos + 8 * i + 4)).to_double()
-    guard a >= 0.0 &&
-      a <= 1.0 &&
-      b >= 0.0 &&
-      b <= 1.0 &&
-      (i == 0 || a > x[i - 1]) else {
-      raise Invalid("invalid or unordered ProfileToneCurve point")
+    guard a.is_finite() && b.is_finite() else {
+      report("point \{i + 1} is non-finite, ignored curve")
+      return None
+    }
+    guard a >= 0.0 && a <= 1.0 && b >= 0.0 && b <= 1.0 else {
+      report("point \{i + 1} outside [0, 1], ignored curve")
+      return None
+    }
+    guard i == 0 || a > x[i - 1] else {
+      report("x does not increase at point \{i + 1}, ignored curve")
+      return None
     }
     x[i] = a
     y[i] = b
   }
-  guard x[0] == 0.0 &&
-    y[0] == 0.0 &&
-    (hdr || (x[n - 1] == 1.0 && y[n - 1] == 1.0)) else {
-    raise Invalid("invalid ProfileToneCurve endpoints")
+  // SDK 1.7.1 uses ordered, in-range knots even when a camera does not
+  // anchor the spline at the endpoints prescribed by DNG p. 51.
+  let first = x[0] != 0.0 || y[0] != 0.0
+  let last = !hdr && (x[n - 1] != 1.0 || y[n - 1] != 1.0)
+  if first || last {
+    let reason = if first && last {
+      "point 1 differs from (0, 0) and point \{n} from (1, 1)"
+    } else if first {
+      "point 1 differs from (0, 0)"
+    } else {
+      "point \{n} differs from (1, 1)"
+    }
+    report("\{reason}, using the stored curve")
   }
   // Eliminate the lower diagonal of the spline continuity equations,
   // then back-substitute once. No per-pixel system solve.
@@ -84,8 +117,8 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
   let d = self.second
   let mut left = 0
   let mut right = x.length() - 1
-  if t <= 0.0 {
-    return 0.0
+  if t <= x[0] {
+    return y[0]
   }
   if t >= x[right] {
     if !self.hdr {
