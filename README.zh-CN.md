@@ -107,6 +107,8 @@ python3 studio/build.py _build/moondng.html
 
 库、命令行和暗房共用一套解码器，无需安装外部编解码库。尚未覆盖 DNG 1.7.1.0 的全部组合。请查[标准覆盖表](docs/dng-coverage.md)和[实测相机](docs/cameras.md)。
 
+[106 款手机的 158 份 DNG](docs/cameras.md#phones-tested-with-051) 都能打开并显影，其中 156 份的原始数据和 Adobe DNG SDK 逐值相同。实测机型包括 iPhone 15 Pro 和 17 Pro Max、三星 Galaxy S24 Ultra 和 S25 Ultra、Pixel 9 Pro XL 和 10 Pro、小米 14 Ultra、OPPO Find X8 Pro、vivo X200 Pro、荣耀 Magic7 Pro、华为 Pura 70 Pro 和一加 13。
+
 | 项目 | 支持 | 限制 |
 | --- | --- | --- |
 | 输入 | Bayer、X-Trans、单色、LinearRaw DNG | 不直接读 CR3、NEF 或 ARW。多帧只选一帧 |

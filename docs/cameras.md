@@ -102,6 +102,264 @@ PY
 
 </details>
 
+<a id="phones-tested-with-051"></a>
+
+## 0.5.1 实测过的手机
+
+0.5.1 候选版原生 CLI（[0acecff](https://github.com/molang163/moondng/commit/0acecfff18bf20c41ce639689700c9bdd20624c7)）能读取并按默认设置显影下列 106 款手机的 158 份 DNG，只计相机或拍照应用在拍摄时直接写出的文件。表中分数按文件计，尺寸为主图存储宽高，LJPEG 指无损 JPEG。将 `raw` 与 Adobe DNG SDK 1.7.1 的 `-1` 输出逐值比较，158 份中有 156 份全幅原值完全相同。
+
+With default settings, the native 0.5.1 candidate ([0acecff](https://github.com/molang163/moondng/commit/0acecfff18bf20c41ce639689700c9bdd20624c7)) read and developed all 158 DNGs written at capture time by 106 phones, including files from camera apps. Fractions count files per model, dimensions give the stored width and height, and LJPEG means lossless JPEG. In 156 of 158 files, moondng matched Adobe DNG SDK 1.7.1 (`-1`) at every raw sample.
+
+<details>
+<summary>Apple · 16 款 / 16 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Apple iPhone 6s Plus | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #915](https://raw.pixls.us/) |
+| Apple iPhone 7 Plus | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #939](https://raw.pixls.us/) |
+| Apple iPhone 8 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2835](https://raw.pixls.us/) |
+| Apple iPhone 11 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [LibRaw](https://www.libraw.org/node/2679) |
+| Apple iPhone 12 mini | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [Adobe #908031](https://community.adobe.com/questions-680/adaptative-color-profile-not-working-908031) |
+| Apple iPhone 12 Pro | Bayer · 16-bit · LJPEG · 4032×3024<br>LinearRaw · 12-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #4264](https://raw.pixls.us/)<br>[PIXLS #45186/1](https://discuss.pixls.us/t/45186/1) |
+| Apple iPhone 12 Pro Max | LinearRaw · 12-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [darktable #9725](https://github.com/darktable-org/darktable/issues/9725)<br>[ImageMagick #5326](https://github.com/ImageMagick/ImageMagick/issues/5326) |
+| Apple iPhone 13 | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [darktable #19464](https://github.com/darktable-org/darktable/issues/19464) |
+| Apple iPhone 13 Pro Max | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [PIXLS #50470/6](https://discuss.pixls.us/t/50470/6) |
+| Apple iPhone 15 Pro | LinearRaw · 10-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [ImageMagick #5183](https://github.com/ImageMagick/ImageMagick/issues/5183#issuecomment-1895959739)<br>[immich #12600](https://github.com/immich-app/immich/issues/12600) |
+| Apple iPhone 15 Pro Max | LinearRaw · 10-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [JuzaPhoto](https://www.juzaphoto.com/topic2.php?l=en&show=10&t=5104019) |
+| Apple iPhone 16 Pro | LinearRaw · 10-bit · LJPEG · 8064×6048 | 1/1 | 1/1 | [Adobe #931669](https://community.adobe.com/questions-680/color-temp-adjustments-broken-on-proraw-files-931669) |
+| Apple iPhone 16 Pro Max | LinearRaw · 10-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [darktable #18791](https://github.com/darktable-org/darktable/issues/18791)<br>[chromaforge #1391](https://github.com/emmertex/chromaforge/issues/1391) |
+| Apple iPhone 17 Pro Max | Bayer · 16-bit · LJPEG · 4224×3024<br>LinearRaw · 10-bit · LJPEG · 4032×3024<br>LinearRaw · 10-bit · JPEG XL · 4032×3024 | 4/4 | 4/4 | [LibRaw #723](https://github.com/LibRaw/LibRaw/issues/723)<br>[Adobe #907947](https://community.adobe.com/announcements-678/p-introducing-the-project-indigo-camera-app-907947/index7.html)<br>[PIXLS #57830/1](https://discuss.pixls.us/t/57830/1) |
+| Apple iPhone SE | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #1207](https://raw.pixls.us/) |
+| Apple iPhone XS | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3372](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>ASUS · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| ASUS ZenFone 4 | Bayer · 16-bit · Uncompressed · 3916×2936 | 1/1 | 1/1 | [raw.pixls.us #2915](https://raw.pixls.us/) |
+| ASUS ZenFone 6 | Bayer · 16-bit · Uncompressed · 4224×3136 | 1/1 | 1/1 | [raw.pixls.us #3418](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>bq · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| bq Aquaris U Plus | Bayer · 16-bit · Uncompressed · 4640×3480 | 1/1 | 1/1 | [raw.pixls.us #3489](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Fairphone · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Fairphone 3 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [PIXLS #32178/19](https://discuss.pixls.us/t/32178/19) |
+
+</details>
+
+<details>
+<summary>Google · 13 款 / 13 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Google Nexus 5X | Bayer · 16-bit · Uncompressed · 4080×3028 | 1/1 | 1/1 | [raw.pixls.us #1110](https://raw.pixls.us/) |
+| Google Nexus 6 | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #1103](https://raw.pixls.us/) |
+| Google Pixel 2 XL | Bayer · 16-bit · Uncompressed · 4032×3032 | 1/1 | 1/1 | [raw.pixls.us #2206](https://raw.pixls.us/) |
+| Google Pixel 3a | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3496](https://raw.pixls.us/) |
+| Google Pixel 4 XL | Bayer · 16-bit · LJPEG · 3700×2774, 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #3502](https://raw.pixls.us/)<br>[PIXLS #33942/26](https://discuss.pixls.us/t/33942/26) |
+| Google Pixel 4a | Bayer · 16-bit · LJPEG · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #4176](https://raw.pixls.us/) |
+| Google Pixel 6 | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [PIXLS #43292/1](https://discuss.pixls.us/t/43292/1) |
+| Google Pixel 6 Pro | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [raw.pixls.us #5961](https://raw.pixls.us/) |
+| Google Pixel 7 | Bayer · 16-bit · LJPEG · 2606×1954 | 1/1 | 1/1 | [PIXLS #38455/1](https://discuss.pixls.us/t/38455/1) |
+| Google Pixel 7 Pro | Bayer · 16-bit · LJPEG · 3882×2924 | 1/1 | 1/1 | [raw.pixls.us #6168](https://raw.pixls.us/) |
+| Google Pixel 8 Pro | Bayer · 16-bit · LJPEG · 8160×6144 | 1/1 | 1/1 | [raw.pixls.us #7751](https://raw.pixls.us/) |
+| Google Pixel 9 Pro XL | Bayer · 16-bit · LJPEG · 4080×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| Google Pixel 10 Pro | Bayer · 16-bit · LJPEG · 4080×3072 | 4/4 | 4/4 | [Reddit 1n3u9y4](https://www.reddit.com/r/Android/comments/1n3u9y4/) |
+
+</details>
+
+<details>
+<summary>HONOR · 5 款 / 5 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| HONOR 6A | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #1877](https://raw.pixls.us/) |
+| HONOR 7A | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #2919](https://raw.pixls.us/) |
+| HONOR 8 | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2597](https://raw.pixls.us/) |
+| HONOR 10 Lite | Bayer · 16-bit · Uncompressed · 4160×3120 | 1/1 | 1/1 | [raw.pixls.us #3108](https://raw.pixls.us/) |
+| HONOR Magic7 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+
+</details>
+
+<details>
+<summary>HTC · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| HTC 10 | Bayer · 16-bit · Uncompressed · 4104×3046 | 1/1 | 1/1 | [raw.pixls.us #1265](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Huawei · 13 款 / 13 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Huawei Mate 8 | Bayer · 16-bit · Uncompressed · 4608×3456 | 1/1 | 1/1 | [raw.pixls.us #3128](https://raw.pixls.us/) |
+| Huawei Mate 10 Pro | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2293](https://raw.pixls.us/) |
+| Huawei Mate 20 lite | Bayer · 16-bit · Uncompressed · 5120×3840 | 1/1 | 1/1 | [raw.pixls.us #3616](https://raw.pixls.us/) |
+| Huawei P8 lite (2017) | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2457](https://raw.pixls.us/) |
+| Huawei P9 | Bayer · 16-bit · Uncompressed · 3968×2976 | 2/2 | 2/2 | [raw.pixls.us #1093, #1822](https://raw.pixls.us/) |
+| Huawei P10 | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2408](https://raw.pixls.us/) |
+| Huawei P10 lite | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2525](https://raw.pixls.us/) |
+| Huawei P10 Plus | Bayer · 16-bit · Uncompressed · 3968×2976 | 1/1 | 1/1 | [raw.pixls.us #2601](https://raw.pixls.us/) |
+| Huawei P20 | Bayer · 16-bit · Uncompressed · 3968×2976 | 2/2 | 2/2 | [raw.pixls.us #3084, #3127](https://raw.pixls.us/) |
+| Huawei P20 lite | Bayer · 16-bit · Uncompressed · 4608×3456 | 1/1 | 1/1 | [raw.pixls.us #4099](https://raw.pixls.us/) |
+| Huawei P20 Pro | Bayer · 16-bit · Uncompressed · 7296×5472 | 1/1 | 1/1 | [raw.pixls.us #3472](https://raw.pixls.us/) |
+| Huawei P30 Pro | Bayer · 16-bit · Uncompressed · 3264×2448, 5120×3840, 7296×5472 | 5/5 | 5/5 | [raw.pixls.us #3060](https://raw.pixls.us/)<br>[PIXLS #33151/1](https://discuss.pixls.us/t/33151/1)<br>[exiv2 #1054](https://github.com/Exiv2/exiv2/issues/1054) |
+| Huawei Pura 70 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 1/1 | 1/1 | [4PDA](https://4pda.to/forum/index.php?showtopic=1088659&st=4080) |
+
+</details>
+
+<details>
+<summary>LG · 5 款 / 5 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| LG G3 | Bayer · 16-bit · Uncompressed · 4164×3120 | 1/1 | 1/1 | [raw.pixls.us #1607](https://raw.pixls.us/) |
+| LG G4 | Bayer · 10-bit · Uncompressed · 5312×2988 | 1/1 | 1/1 | [raw.pixls.us #1043](https://raw.pixls.us/) |
+| LG G5 | Bayer · 16-bit · Uncompressed · 3264×2448 | 1/1 | 1/1 | [raw.pixls.us #3864](https://raw.pixls.us/) |
+| LG G6 | Bayer · 10-bit · Uncompressed · 4160×3120 | 1/1 | 1/1 | [raw.pixls.us #2685](https://raw.pixls.us/) |
+| LG V20 | Bayer · 10-bit · Uncompressed · 4656×3492<br>Bayer · 16-bit · Uncompressed · 4656×3492 | 4/4 | 4/4 | [raw.pixls.us #1193, #1677, #1950, #3600](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Motorola · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Motorola Moto G (5S) Plus | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #2456](https://raw.pixls.us/) |
+| Motorola moto g(7) play | Bayer · 16-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #3554](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Nokia · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Nokia 7 plus | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3232](https://raw.pixls.us/) |
+| Nokia Lumia 930 | Bayer · 10-bit · Uncompressed · 5376×3024 | 1/1 | 1/1 | [raw.pixls.us #2916](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>OnePlus · 6 款 / 6 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| OnePlus 5 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #2130](https://raw.pixls.us/) |
+| OnePlus 6 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #4128](https://raw.pixls.us/) |
+| OnePlus 13 | Bayer · 16-bit · Uncompressed · 4096×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| OnePlus A3003 | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #1328](https://raw.pixls.us/) |
+| OnePlus Nord | Bayer · 16-bit · LJPEG · 4000×3000 | 1/1 | 1/1 | [PIXLS #27296/21](https://discuss.pixls.us/t/27296/21) |
+| OnePlus One | Bayer · 10-bit · Uncompressed · 4212×3120 | 1/1 | 1/1 | [raw.pixls.us #1372](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>OPPO · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| OPPO Find X8 Pro | Bayer · 16-bit · Uncompressed · 4096×3072 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| OPPO Find X9 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+
+</details>
+
+<details>
+<summary>POCO · 3 款 / 3 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| POCO M3 | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #4233](https://raw.pixls.us/) |
+| POCO X2 | Bayer · 16-bit · Uncompressed · 4624×3472 | 1/1 | 1/1 | [PIXLS #24854/6](https://discuss.pixls.us/t/24854/6) |
+| POCO X4 Pro 5G | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [PIXLS #54735/1](https://discuss.pixls.us/t/54735/1) |
+
+</details>
+
+<details>
+<summary>realme · 1 款 / 1 model</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| realme 3 Pro | Bayer · 16-bit · Uncompressed · 4656×3496 | 1/1 | 1/1 | [raw.pixls.us #3466](https://raw.pixls.us/) |
+
+</details>
+
+<details>
+<summary>Samsung · 21 款 / 21 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Samsung Galaxy S7 | Bayer · 16-bit · Uncompressed · 4032×2268, 4032×3024 | 3/3 | 3/3 | [raw.pixls.us #2190, #2619, #3818](https://raw.pixls.us/) |
+| Samsung Galaxy S7 edge | Bayer · 16-bit · Uncompressed · 4032×2268 | 1/1 | 1/1 | [raw.pixls.us #1297](https://raw.pixls.us/) |
+| Samsung Galaxy S8 | Bayer · 16-bit · Uncompressed · 4032×2268, 4032×3024 | 2/2 | 2/2 | [raw.pixls.us #1815, #2645](https://raw.pixls.us/) |
+| Samsung Galaxy S8+ | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2310](https://raw.pixls.us/) |
+| Samsung Galaxy S9 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3563](https://raw.pixls.us/) |
+| Samsung Galaxy S9+ | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #2738](https://raw.pixls.us/) |
+| Samsung Galaxy S10 | Bayer · 16-bit · Uncompressed · 4032×3024 | 1/1 | 1/1 | [raw.pixls.us #3552](https://raw.pixls.us/) |
+| Samsung Galaxy S21 | Bayer · 16-bit · Uncompressed · 4032×3024<br>LinearRaw · 16-bit · LJPEG · 4032×3024 | 2/2 | 2/2 | [PIXLS #28692/3](https://discuss.pixls.us/t/28692/3)<br>[PIXLS #28692/8](https://discuss.pixls.us/t/28692/8) |
+| Samsung Galaxy S21 Ultra | LinearRaw · 16-bit · LJPEG · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #6728](https://raw.pixls.us/) |
+| Samsung Galaxy S22 | LinearRaw · 12-bit · LJPEG · 3648×2736, 4032×3024<br>LinearRaw · 16-bit · LJPEG · 4000×3000<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 6/6 | 6/6 | [raw.pixls.us #6625, #7783](https://raw.pixls.us/)<br>[PIXLS #42514/1](https://discuss.pixls.us/t/42514/1)<br>[immich #31829](https://github.com/immich-app/immich/issues/31829)<br>[PIXLS #56264/8](https://discuss.pixls.us/t/56264/8) |
+| Samsung Galaxy S22 Ultra | Bayer · 16-bit · Uncompressed · 4000×3000<br>LinearRaw · 12-bit · LJPEG · 4000×2252<br>LinearRaw · 16-bit · LJPEG · 4000×3000 | 7/7 | 7/7 | [raw.pixls.us #6261](https://raw.pixls.us/)<br>[rawspeed #403](https://github.com/darktable-org/rawspeed/issues/403)<br>[PIXLS #36544/6](https://discuss.pixls.us/t/36544/6) |
+| Samsung Galaxy S23 | LinearRaw · 12-bit · LJPEG · 4000×2252<br>LinearRaw · 14-bit · LJPEG · 8160×6120 | 2/2 | 2/2 | [raw.pixls.us #6697, #6734](https://raw.pixls.us/) |
+| Samsung Galaxy S23 Ultra | LinearRaw · 12-bit · LJPEG · 3648×2736<br>LinearRaw · 14-bit · LJPEG · 8160×6120 | 2/2 | 2/2 | [raw.pixls.us #6758, #7104](https://raw.pixls.us/) |
+| Samsung Galaxy S23+ | LinearRaw · 14-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [raw.pixls.us #7150](https://raw.pixls.us/) |
+| Samsung Galaxy S24 | LinearRaw · 14-bit · JPEG XL · 8160×6120<br>LinearRaw · 16-bit · JPEG XL · 4000×3000, 5712×4284 | 7/7 | 7/7 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/S24) |
+| Samsung Galaxy S24 Ultra | LinearRaw · 14-bit · JPEG XL · 8152×6112<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 2/2 | 2/2 | [ImageMagick #8387](https://github.com/ImageMagick/ImageMagick/issues/8387) |
+| Samsung Galaxy S24+ | LinearRaw · 16-bit · JPEG XL · 5712×4284 | 1/1 | 1/1 | [greycard #457](https://github.com/jessolmstead/greycard/issues/457) |
+| Samsung Galaxy S25 | LinearRaw · 12-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/Galaxy%20S25) |
+| Samsung Galaxy S25 Ultra | LinearRaw · 12-bit · LJPEG · 4000×3000<br>LinearRaw · 16-bit · JPEG XL · 5712×4284 | 3/3 | 2/3<br>JPEG XL · 37,657 / 73,410,624 个值相差 1 / samples off by 1 | [Reddit 1wyz33v](https://www.reddit.com/r/snapseed/comments/1wyz33v/)<br>[TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| Samsung Galaxy S26 Ultra | LinearRaw · 16-bit · JPEG XL · 4000×3000 | 1/1 | 1/1 | [Reddit 1xm3v7u](https://www.reddit.com/r/Astro_mobile/comments/1xm3v7u/) |
+| Samsung Galaxy Z Fold4 | LinearRaw · 12-bit · JPEG XL · 4000×3000 | 1/1 | 0/1<br>SDK 输出缩回 12 位后全同 / Exact after rescaling SDK output to 12 bits | [Adobe #930954](https://community.adobe.com/questions-680/p-samsung-expert-raw-dng-output-shows-green-over-exposed-photo-in-lightroom-930954) |
+
+</details>
+
+<details>
+<summary>vivo · 2 款 / 2 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| vivo X200 Pro | Bayer · 16-bit · Uncompressed · 4000×3000, 8000×6000 | 2/2 | 2/2 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
+| vivo X300 Ultra | Bayer · 16-bit · Uncompressed · 4080×3064 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+
+</details>
+
+<details>
+<summary>Xiaomi · 10 款 / 10 models</summary>
+
+| 品牌与机型 / Phone | 主图 / RAW (W×H) | 读取并显影 / Developed | 原值全同 / SDK match | 来源 / Source |
+| --- | --- | ---: | ---: | --- |
+| Xiaomi 14 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 3/3 | 3/3 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/approfondimenti/xiaomi-14-ultra-prova-fotografica-1049370/)<br>[4PDA](https://4pda.to/forum/index.php?showtopic=1082993&st=1380) |
+| Xiaomi 15 Ultra | Bayer · 16-bit · LJPEG · 4096×3072 | 1/1 | 1/1 | [JuzaPhoto](https://www.juzaphoto.com/topic2.php?l=en&show=2&t=5003331) |
+| Xiaomi 17 Ultra | Bayer · 16-bit · LJPEG · 4080×3072 | 1/1 | 1/1 | [TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/vivo-x300-ultra-vs-oppo-find-x9-ultra-vs-xiaomi-17-ultra-il-confronto-tra-i-veri-camera-phone-2026-1150819) |
+| Xiaomi Mi 8 | Bayer · 16-bit · LJPEG · 4032×2268 | 1/1 | 1/1 | [raw.pixls.us #3662](https://raw.pixls.us/) |
+| Xiaomi Mi 9 Lite | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #3816](https://raw.pixls.us/) |
+| Xiaomi Mi 11 Ultra | Bayer · 16-bit · Uncompressed · 4080×3072 | 1/1 | 1/1 | [Gallery #239](https://github.com/FossifyOrg/Gallery/issues/239) |
+| Xiaomi Mi Max | Bayer · 10-bit · Uncompressed · 4672×3504 | 1/1 | 1/1 | [raw.pixls.us #3973](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 4G | Bayer · 10-bit · Uncompressed · 4208×3120 | 1/1 | 1/1 | [raw.pixls.us #3974](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 7 | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #3228](https://raw.pixls.us/) |
+| Xiaomi Redmi Note 8T | Bayer · 16-bit · Uncompressed · 4000×3000 | 1/1 | 1/1 | [raw.pixls.us #4003](https://raw.pixls.us/) |
+
+</details>
+
 ## Converted DNGs · 经转换器生成的 DNG
 
 This is a separate survey of [CC0 source files](https://raw.pixls.us/) converted by [dnglab 0.9.0](https://github.com/dnglab/dnglab/releases/tag/v0.9.0). The two raw comparisons answer different questions. Does moondng read the **DNG** exactly as LibRaw and Adobe do? How do those values compare with LibRaw unpacking the **original camera file**? Only the first checks moondng’s DNG decoder.
