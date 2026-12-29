@@ -1,0 +1,152 @@
+name: Windows browsers on the fifth 0.6.0 candidate
+
+on:
+  push:
+    branches: [next/win-browser]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: 6d059018dc90137889b769882b33c1141e39af18
+  PYTHONUTF8: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: af8556edc41c3d5b794854af9b36c0da46d9f779
+          path: previous
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('candidate/studio/photos/gallery.tsv') }}
+      - name: Rebuild site, three standalone pages and previous release
+        run: |
+          mkdir -p _build/assets
+          out="$GITHUB_WORKSPACE/_build"
+          (cd previous && moon update && python3 studio/build.py "$out/old" --gallery --sample-cache ~/.cache/moondng-gallery)
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          moon version --all
+          moon update
+          python3 studio/build.py "$out/site" --gallery --sample-cache ~/.cache/moondng-gallery
+          python3 studio/build.py "$out/assets/moondng.html" --no-samples
+          python3 studio/build.py "$out/assets/moondng-example.html"
+          python3 studio/build.py "$out/assets/moondng-gallery.html" --gallery --sample-cache ~/.cache/moondng-gallery
+      - name: Match all files against the frozen release before upload
+        working-directory: _build
+        run: |
+          test "$(find site assets -type f | wc -l)" = 22
+          sha256sum --check ../.github/windows-browser.sha256
+          diff -qr old/samples site/samples
+          sha256sum old/{index.html,app.js,engine.wasm,sw.js}
+          rm -r old/samples
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-pages
+          path: _build/
+          compression-level: 0
+          retention-days: 1
+
+  browsers:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-pages
+          path: _build
+      - name: Check every downloaded file and the bundled RAW
+        shell: bash
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          cmp candidate/examples/7280.dng examples/7280.dng
+          cd _build
+          test "$(find site assets -type f | wc -l)" = 22
+          sha256sum --check ../.github/windows-browser.sha256
+          cp -r site/samples old/samples
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - name: Build the unmodified Windows release CLI
+        working-directory: candidate
+        shell: bash
+        run: |
+          moon version --all
+          moon update
+          moon build --release --target native cmd/moondng
+          git diff --exit-code
+          sha256sum _build/native/release/build/cmd/moondng/moondng.exe
+      - name: Install Playwright Firefox and use preinstalled Edge and Chrome
+        id: prep
+        shell: bash
+        run: |
+          python -m pip install -r .github/requirements-studio.txt
+          python -m playwright install firefox
+          python -c "import platform; print(platform.platform(), platform.machine())"
+      - name: Compile the separate native HDR recipe reference
+        shell: bash
+        run: |
+          cp -r tools/verify_recipe_hdr candidate/tools/
+          cd candidate
+          moon build --release --target native tools/verify_recipe_hdr
+          git diff --exit-code
+          sha256sum _build/native/release/build/tools/verify_recipe_hdr/verify_recipe_hdr.exe
+      - name: Edge site
+        if: &ready "${{ !cancelled() && steps.prep.outcome == 'success' }}"
+        run: python tools/test_studio_site.py _build/site --channel msedge --shots _build/shots/edge
+      - name: Chrome site
+        if: *ready
+        run: python tools/test_studio_site.py _build/site --channel chrome --shots _build/shots/chrome
+      - name: Firefox site
+        if: *ready
+        run: python tools/test_studio_site.py _build/site --engine firefox --shots _build/shots/firefox
+      - name: Edge 7280 and 1043
+        if: *ready
+        run: python tools/test_windows_browser.py --channel msedge
+      - name: Chrome 7280 and 1043
+        if: *ready
+        run: python tools/test_windows_browser.py --channel chrome
+      - name: Firefox 7280 and 1043
+        if: *ready
+        run: python tools/test_windows_browser.py --engine firefox
+      - name: Edge upgrade, rollback and re-upgrade
+        if: *ready
+        run: python tools/test_studio_site.py _build/site --channel msedge --previous-site _build/old --cycle
+      - name: Edge offline file URL with Chinese and spaces
+        if: *ready
+        run: python tools/test_windows_browser.py --channel msedge --offline
+      - name: Compare downloads across browsers and offline HTML
+        if: *ready
+        run: python tools/test_windows_browser.py --cross-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: *ready
+        with:
+          name: windows-browser-evidence
+          path: |
+            _build/shots/
+            _build/exports/*/*/*.json
+            _build/exports/*/*/failure.png
+          retention-days: 3

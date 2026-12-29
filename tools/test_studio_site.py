@@ -195,13 +195,21 @@ def update(ctx, site, *, scenario):
         print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
 
 
-def upgrade(ctx, site, *, previous, http_only=False, hot=False):
+def upgrade(ctx, site, *, previous, http_only=False, hot=False, cycle=False):
     """Reuse a tab across deployments, keeping its HTTP and in-memory script caches."""
     offline = False
+    deployed = previous
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def translate_path(self, path):
+            # Change the deployment without needing Windows symlink privileges.
+            local = Path(super().translate_path(path))
+            if local.is_relative_to(current):
+                return str(deployed / local.relative_to(current))
+            return str(local)
 
         def do_GET(self):
             # Firefox's service worker can bypass context offline mode.
@@ -219,7 +227,6 @@ def upgrade(ctx, site, *, previous, http_only=False, hot=False):
 
     with tempfile.TemporaryDirectory() as root:
         current = Path(root) / "app"
-        current.symlink_to(previous.resolve(), target_is_directory=True)
         (Path(root) / "blank.html").write_text("<!doctype html>", encoding="utf-8")
         with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=root)) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
@@ -241,7 +248,7 @@ def upgrade(ctx, site, *, previous, http_only=False, hot=False):
                 expected = {"RAW data"} if build == previous else {"Standard", "DNG"}
                 if labels & {"RAW data", "Standard", "DNG"} != expected:
                     raise ValueError(f"wrong export menu for {build}: {labels}")
-                export_photo(page, True, button="Export")
+                export_photo(page, not cycle, button="Export")
                 print(f"Menu and JPEG passed on {build}, running script marker {sha256(source.encode()).hexdigest()[:16]}.")
 
             def leave(refresh=None):
@@ -255,16 +262,9 @@ def upgrade(ctx, site, *, previous, http_only=False, hot=False):
                 page.wait_for_function("r => r.active?.state === 'activated' && !r.installing && !r.waiting",
                                        arg=registration)
 
-            try:
-                verify(page.goto(url), previous)
-                if not http_only:
-                    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
-                current.unlink()
-                current.symlink_to(site.resolve(), target_is_directory=True)
-                if http_only:
-                    page = ctx.new_page()
-                    verify(page.goto(url), site)
-                    return
+            def forward():
+                nonlocal deployed, offline
+                deployed = site
                 page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
                 leave(previous)
                 # A hot document may still be old, but it needs its own script and engine.
@@ -279,8 +279,17 @@ def upgrade(ctx, site, *, previous, http_only=False, hot=False):
                 verify(page.goto(url), site)
                 ctx.set_offline(False)
                 offline = False
-                current.unlink()
-                current.symlink_to(previous.resolve(), target_is_directory=True)
+
+            try:
+                verify(page.goto(url), previous)
+                if http_only:
+                    deployed = site
+                    page = ctx.new_page()
+                    verify(page.goto(url), site)
+                    return
+                page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
+                forward()
+                deployed = previous
                 page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
                 leave()
                 response = page.goto(url)
@@ -290,10 +299,17 @@ def upgrade(ctx, site, *, previous, http_only=False, hot=False):
                 verify(response, previous)
                 page.close()
                 page = ctx.new_page()
-                server.shutdown()
-                server.server_close()
+                offline = True
+                if not cycle:
+                    server.shutdown()
+                    server.server_close()
                 ctx.set_offline(True)
                 verify(page.goto(url), previous)
+                if cycle:
+                    ctx.set_offline(False)
+                    offline = False
+                    forward()
+                    print("Same profile: 0.5.2 -> 0.6.0 -> 0.5.2 -> 0.6.0, including offline exports.")
             finally:
                 page.close()
                 server.shutdown()
@@ -337,13 +353,16 @@ def check(ctx, site, shots, *, mobile):
                 resume.wait(8)
                 try:
                     super().copyfile(source, output)
-                except (ConnectionResetError, BrokenPipeError):
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                     disconnected.set()
             else:
                 super().copyfile(source, output)
 
     with tempfile.TemporaryDirectory() as root:
-        (Path(root) / "moondng").symlink_to(site.resolve(), target_is_directory=True)
+        if os.name == "nt":
+            shutil.copytree(site, Path(root) / "moondng")
+        else:
+            (Path(root) / "moondng").symlink_to(site.resolve(), target_is_directory=True)
         handler = partial(Handler, directory=root)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
@@ -485,7 +504,10 @@ def main():
     browser_arguments(parser)
     parser.add_argument("--shots", type=Path)
     parser.add_argument("--previous-site", type=Path, help="0.5.2 site folder for upgrade and rollback checks")
+    parser.add_argument("--cycle", action="store_true", help="only the desktop upgrade, rollback and re-upgrade")
     args = parser.parse_args()
+    if args.cycle and not args.previous_site:
+        parser.error("--cycle requires --previous-site")
     with sync_playwright() as pw:
         engine = getattr(pw, args.engine)
         # WebKit clears entries in a private tab's Cache Storage on reload.
@@ -501,6 +523,9 @@ def main():
                                                           **viewport_options(args.engine, not touch)) as ctx:
                         changed_pointer(ctx, url, not touch)
 
+        if args.cycle:
+            visit(upgrade, False, previous=args.previous_site, cycle=True, locale="en-US")
+            return
         if args.previous_site:
             visit(upgrade, True, previous=args.previous_site, http_only=True, locale="en-US", service_workers="block")
             for hot in (False, True):

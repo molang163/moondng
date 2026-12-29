@@ -1,0 +1,14 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/edit",
+  "molang163/moondng/hdr",
+  "molang163/moondng/internal/output",
+  "molang163/moondng/internal/recipe",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

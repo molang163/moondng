@@ -29,7 +29,9 @@ SAMPLE = ROOT / "examples/7280.dng"
 
 def browser_arguments(parser):
     parser.add_argument("--engine", choices=("chromium", "webkit", "firefox"), default="chromium")
-    parser.add_argument("--browser", help="executable for the selected Playwright engine")
+    binary = parser.add_mutually_exclusive_group()
+    binary.add_argument("--browser", help="executable for the selected Playwright engine")
+    binary.add_argument("--channel", choices=("msedge", "chrome"), help="installed Chromium browser")
 
 
 def browser_options(args, *, limit_memory=False):
@@ -41,6 +43,10 @@ def browser_options(args, *, limit_memory=False):
         if limit_memory:
             # 32 x 64 KiB is just under the size of the bundled DNG.
             flags.append("--js-flags=--wasm-max-mem-pages=32")
+    if args.channel:
+        if args.engine != "chromium":
+            raise ValueError("--channel requires Chromium")
+        return dict(channel=args.channel, args=flags)
     return dict(executable_path=executable, args=flags)
 
 
