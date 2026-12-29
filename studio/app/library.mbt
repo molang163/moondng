@@ -348,8 +348,8 @@ fn Frame::use_date(self : Frame, date : String) -> Unit {
 }
 
 ///|
-fn thumb_width(area : Area) -> Double {
-  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0)
+fn thumb_width(area : Area) -> Int32 {
+  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0).round().to_int()
 }
 
 ///|
@@ -363,8 +363,8 @@ fn keep_thumb() -> Unit {
     return
   }
   let width = thumb_width(area)
-  frame.thumb.resize(width.round().to_int(), 128)
-  frame.thumb.paint(view.base, 0.0, 0.0, width, 128.0, true)
+  frame.thumb.resize(width, 128)
+  frame.thumb.paint(view.base, 0.0, 0.0, width.to_double(), 128.0, true)
   frame.has_thumb = true
   // A developed thumbnail, unlike a file preview, may include edits.
   // Never read back a canvas on the slider's draft path.

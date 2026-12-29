@@ -899,6 +899,18 @@ def phone_export(page):
             last.getContext("2d").getImageData(last.width >> 1, last.height >> 1, 1, 1).data[3] === 255;
     }""", timeout=10000)
     expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
+
+    # A 16:9 image fills 228 pixels. Painting 227.56 instead leaves the last
+    # column translucent in WebKit. Allow one level of resampling error.
+    def check_thumb_edge():
+        alpha = page.locator(".frame.on canvas").evaluate("""c => {
+            const edge = c.getContext("2d").getImageData(c.width - 1, 0, 1, c.height).data;
+            return Math.min(...edge.filter((_, i) => i % 4 === 3));
+        }""")
+        if alpha < 254:
+            raise ValueError(f"translucent thumbnail edge, minimum alpha {alpha}")
+
+    check_thumb_edge()
     page.locator("#full").tap()
     expect(page.locator("#detail")).to_be_visible()
     # iOS Safari can discard the canvas bitmaps during export without
@@ -944,6 +956,7 @@ def phone_export(page):
         document.dispatchEvent(new Event("visibilitychange"));
     }""")
     page.wait_for_function("() => window.restored()", timeout=10000)
+    check_thumb_edge()
     # Sharing belongs to the download even after moving to the next frame.
     page.locator(".frame").nth(1).tap()
     ready(page)
