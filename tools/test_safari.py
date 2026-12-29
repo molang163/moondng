@@ -460,20 +460,31 @@ def native(udid, capture, navigate, upgrade=None):
             def start(url, server):
                 openurl(url, udid, server.launcher)
                 end = time.monotonic() + 60
+                tapped = False
                 while time.monotonic() < end:
                     source = webdriver(8100, root + "/source")
-                    (OUT / "launcher.xml").write_text(source)
+                    label = "launcher-retry" if tapped else "launcher"
+                    (OUT / f"{label}.xml").write_text(source)
                     button = next((b for b in ElementTree.fromstring(source).iter("XCUIElementTypeButton")
                                    if "Open darkroom" in (b.get("name"), b.get("label"))
-                                   and b.get("visible") != "false"), None)
+                                   and b.get("visible") == b.get("enabled") == "true"), None)
                     if button is not None:
-                        capture("launcher")
+                        capture(label)
+                        if server.visited.is_set() or server.finished.is_set():
+                            return
                         webdriver(8100, root + "/wda/tap", {
                             "x": float(button.get("x")) + float(button.get("width")) / 2,
                             "y": float(button.get("y")) + float(button.get("height")) / 2,
                         })
+                        # Safari's first-run tip can consume the tap. Only retry
+                        # if no request arrived and the launcher is still enabled.
+                        if tapped or server.visited.wait(10) or server.finished.is_set():
+                            return
+                        tapped = True
+                    elif tapped:
                         return
-                    time.sleep(1)
+                    else:
+                        time.sleep(1)
                 raise TimeoutError("Safari did not display the launcher")
 
             return paired_upgrade(capture, start, upgrade)
