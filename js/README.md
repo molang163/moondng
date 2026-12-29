@@ -10,7 +10,9 @@ python3 js/examples/convert.py examples/7280.dng python.png
 
 双击 `_build/js-api/drop.html`，拖入一张 DNG 或点「选择文件」。这个 HTML 包含解码器和 Worker，拷到别的电脑上也能断网打开。示例源码在 [examples](examples)，HTML 要用构建出的版本。
 
-Node 和 Python 两个例子都会生成 PNG，遇到同名文件就报错。Python 用标准库启动本机的 Node 进程，直接复用同一个 JS 文件。这样不用另装 Python 包、Wasm 运行时或原生扩展，代价是每次转换都要启动 Node。一次处理很多文件时，可以在同一个 Node 进程里逐张调用。
+Node 和 Python 两个例子都会先在输出目录写完临时文件，再用硬链接生成目标 PNG。目标目录所在的文件系统需支持硬链接。遇到同名文件或符号链接就报错，磁盘写满时会清掉临时文件，腾出空间后可以用原来的文件名重试。
+
+Python 用标准库启动本机的 Node 进程，直接复用同一个 JS 文件。这样不用另装 Python 包、Wasm 运行时或原生扩展，代价是每次转换都要启动 Node。一次处理很多文件时，可以在同一个 Node 进程里逐张调用。
 
 ## 接入自己的项目
 
@@ -58,7 +60,7 @@ console.log(image.width, image.height, image.bits); // 1600 900 8
 
 ## 体积和开销
 
-用 MoonBit 1.0.0-rc3 构建的单文件模块为 5.32 MB，gzip -9 后约 784 KB。把 Worker 和界面也打进去的离线 HTML 为 5.33 MB。相同代码去掉暗房配方后，模块为 4.73 MB，压缩后约 693 KB。配方让两种体积都增加了约 13%。
+在 `c3a37c6` 上用 MoonBit 1.0.0-rc3 构建，单文件模块为 5.55 MB（5,551,576 字节），`gzip -9n` 后约 816 KB。包含 Worker 和界面的离线 HTML 约 5.55 MB。同一版本换用加入暗房配方前的 JS 入口，模块为 4.90 MB，压缩后约 719 KB。配方让这两种体积分别增加了约 13.3% 和 13.5%。
 
 在 Linux 上用 Ryzen 7 6800H 的一个物理核、Node.js 26.15.1 和原生发布版交替跑了五轮，每次启动新进程。下表列出耗时和峰值常驻内存的中位数。写 PNG 包括读取文件、显影、编码和写盘，每轮都核对了像素。后两列只读文件并显影到 8 位 RGB，分别调用 `develop()` 和 `develop({ maxSize: 512 })`。
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { save } from "../../cmd/save.cjs";
 import { open, DngError } from "../../_build/js-api/moondng.mjs";
 
 const [input, output] = process.argv.slice(2);
@@ -10,9 +11,9 @@ if (process.argv.length !== 4) {
 try {
   const file = open(readFileSync(input));
   const image = file.develop();
-  writeFileSync(output, image.png(), { flag: "wx" });
+  save(output, image.png());
   console.log(file.info.model, image.width, image.height);
 } catch (error) {
-  console.error(error instanceof DngError ? error.code : "I/O", error.message);
+  console.error(error instanceof DngError ? error.code : "I/O", `${input} -> ${output}`, error.message);
   process.exitCode = 1;
 }
