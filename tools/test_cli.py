@@ -180,11 +180,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), fixture())
 
     def test_batch_applies_saved_edits_in_name_order(self):
+        (self.folder / "1 long name.DNG").write_bytes(fixture())
         (self.folder / "2.DNG").write_bytes(fixture())
         out = self.folder / "new" / "photos"
         paths = self.cli("batch", ".", out, "--recipe", RECIPE)
         first, second = out / "2.jpg", out / "Bayer ramp.jpg"
-        self.assertEqual(paths.decode().splitlines(), [str(first), str(second)])
+        self.assertEqual(paths.decode().splitlines(), [str(out / "1 long name.jpg"), str(first), str(second)])
         self.assertEqual(first.read_bytes(), second.read_bytes())
         values = json.loads(RECIPE.read_text())
         values["edits"]["exposure"] = -2
