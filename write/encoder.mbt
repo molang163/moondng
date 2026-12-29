@@ -17,6 +17,7 @@ pub struct Encoder {
   priv l : Layout
   priv digest : @dng.RawDigest
   priv original : Original?
+  priv sef : BytesView
   priv lossy : Lossy?
   priv sizes : Array[Int32]
   priv mut y : Int32
@@ -50,6 +51,7 @@ fn start(
     header_size,
     lossy_unavailable: false,
     preview_rebuilt: false,
+    sef: b""[:],
     file,
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
@@ -163,6 +165,7 @@ fn begin_transcode(
   report(1)
   let m = reader.meta
   let file = from_source(source, m, replace=false)
+  let sef = samsung_tail(source)
   let blocks = if compression is (Auto | AutoLossyJPEGXL) {
     file.movable_blocks(m)
   } else {
@@ -213,11 +216,11 @@ fn begin_transcode(
     let enc = start_lossy(file, reader, d, alternative, rows=y => {
       report(15 + (y.to_int64() * 10L / m.height.to_int64()).to_int())
     })
-    return ({ ..enc, preview_rebuilt, }, reader)
+    return ({ ..enc, preview_rebuilt, sef, }, reader)
   }
   if blocks is Some(parts) {
     let enc = start_copy(file, source, reader, parts)
-    return ({ ..enc, lossy_unavailable, preview_rebuilt, }, reader)
+    return ({ ..enc, lossy_unavailable, preview_rebuilt, sef, }, reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -243,7 +246,7 @@ fn begin_transcode(
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
   let enc = start({ ..file, mask, }, l, Some(m))
-  ({ ..enc, lossy_unavailable, preview_rebuilt, }, reader)
+  ({ ..enc, lossy_unavailable, preview_rebuilt, sef, }, reader)
 }
 
 ///|
@@ -258,6 +261,10 @@ fn Encoder::emit(self : Encoder, chunks : Array[Bytes], block : Bytes) -> Unit {
   chunks.push(block)
   if block.length() % 2 != 0 {
     chunks.push(b"\x00")
+  }
+  // SEF follows the last strip or tile, outside its byte count and digest.
+  if self.sizes.length() == self.l.blocks && !self.sef.is_empty() {
+    chunks.push(self.sef.to_owned())
   }
 }
 
@@ -335,7 +342,7 @@ pub fn Encoder::push(
 
 ///|
 fn Encoder::stream_size(self : Encoder) -> Int64 {
-  let mut size = self.header_size.to_int64()
+  let mut size = self.header_size.to_int64() + self.sef.length().to_int64()
   for n in self.sizes {
     size += n.to_int64() + (n & 1).to_int64()
   }

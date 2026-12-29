@@ -70,6 +70,9 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   We checked tile dimensions and component grouping against Adobe DNG SDK 1.7.1
   (`dng_ifd::FindTileSize` and `dng_image_writer::WriteDNG`) and compared
   the encoded payload sizes with files produced by its validator.
+- Samsung SEF 107 record and index offsets were checked directly in
+  raw.pixls.us #6728, #6734 and #7783. ExifTool 13.68 was used only to
+  compare the camera fields before and after rewriting the files.
 - DNG 1.7.1.0 pp. 13, 21–23 and 53–55 describe preview directories, JPEG
   storage and preview metadata. We checked the layout and optional fields
   against Adobe DNG SDK 1.7.1 (`dng_preview.cpp`, `dng_ifd.cpp`,
