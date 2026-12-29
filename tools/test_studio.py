@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 import shutil
@@ -18,7 +19,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 import tifffile
 
-from test_cli import fixture
+from test_cli import RECIPE, fixture
 from verify_multicolor import bayer, write as write_cfa
 from verify_opcodes import write as write_linear
 from verify_render import read_ppm16
@@ -351,8 +352,10 @@ def crop_history(page):
     expect(undo).to_be_disabled()
 
 
-def pending_adjustment(page):
+def pending_adjustment(page, path, neutral):
+    hold_worker_starts(page, path)
     page.locator("#file").set_input_files(SAMPLE)
+    page.evaluate("startOne()")
     ready(page)
     auto = page.locator("#section-light").get_by_role("button", name="Auto", exact=True)
     # Confirm in the same turn, before the actual Worker can answer.
@@ -365,14 +368,15 @@ def pending_adjustment(page):
         }
         button.click();
         document.querySelector("#export").click();
-        if (!zoom) {
+        if (zoom === false) {
             document.querySelector("#saver [role=slider][aria-label=Quality]")
                 .dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowLeft"}));
         }
         document.querySelector("#saver .primary").click();
+        return document.querySelector("#saver .settings").inert;
     }"""
     with page.expect_download() as first:
-        auto.evaluate(confirm)
+        auto.evaluate(confirm, False)
     expect(page.locator("#saver")).to_be_hidden()
     quality = page.locator("#saver [role=slider][aria-label=Quality]")
     expect(quality).to_have_attribute("aria-valuenow", "91")
@@ -398,13 +402,55 @@ def pending_adjustment(page):
     auto.evaluate(confirm, True)
     page.wait_for_function("""() => document.querySelector("#base").getContext("2d")
         .getImageData(0, 0, 1, 1).data[3]""")
+    # Finish joining while export is still waiting for Auto. Cancellation
+    # must now clear the marker that the last worker normally clears.
+    page.evaluate("resumeStartup()")
+    page.wait_for_function("() => scenes.size === 8")
+    if not page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("expected a processing marker while the export was pending")
     page.keyboard.press("Escape")
     expect(page.locator("#saver")).to_be_hidden()
+    if page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("canceling Auto left a processing marker after all workers joined")
     page.evaluate("resumeAuto()")
     expect(page.locator("#detail")).to_be_visible()
     if download(page).read_bytes() != original:
         raise ValueError("a canceled adjustment changed the next export")
     expect(page.locator("#redo")).to_be_enabled()
+
+    # The camera preview matches the default rendering. Applying it removes
+    # the last edited photo from the batch, so no export will resume drawing.
+    page.locator("#home").click()
+    page.locator("#file").set_input_files([neutral, SAMPLE])
+    ready(page)
+    page.evaluate("""() => {
+        const layers = ["#base", "#histogram", "#strip .frame.on canvas"]
+            .map(s => document.querySelector(s));
+        const pixels = c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        const original = layers.map(pixels);
+        window.matchesOriginal = same => layers.every((c, i) => {
+            // WebKit can round the resampled thumbnail one level differently.
+            const now = pixels(c), tolerance = i === 2 ? 1 : 0;
+            return now.length === original[i].length &&
+                now.every((v, j) => Math.abs(v - original[i][j]) <= tolerance) === same;
+        });
+    }""")
+    field = page.locator('#adjust input[aria-label="Exposure"]')
+    field.fill("2")
+    field.press("Enter")
+    page.wait_for_function("() => matchesOriginal(false)", polling=150)
+    page.locator("#export").click()
+    box = page.locator("#saver")
+    box.get_by_role("button", name="Edited", exact=True).click()
+    box.get_by_role("button", name="Cancel", exact=True).click()
+    if not page.locator(".presets button:has(canvas)").evaluate(confirm):
+        raise ValueError("export did not wait for the camera look")
+    expect(page.locator("#export-status")).to_have_text("No edited photos yet.", timeout=15000)
+    expect(box.locator(".primary")).to_be_disabled()
+    expect(field).to_have_value("0.00")
+    page.wait_for_function("() => matchesOriginal(true)", polling=150)
+    if page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("an empty batch left a processing marker")
 
 
 def undo_auto(page):
@@ -1574,7 +1620,7 @@ def main():
 
         references = {studio_files: (path,), brush_recipe: (path,)}
         cli = args.cli
-        if not cli and any(s in sections for s in (desktop, phone, merge_pair)):
+        if not cli and any(s in sections for s in (desktop, phone, merge_pair, pending_adjustment)):
             subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
             cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
         if desktop in sections or phone in sections:
@@ -1589,6 +1635,13 @@ def main():
             pair = Path(folder) / "pair.raw"
             subprocess.run([cli, "burst", SAMPLE, SAMPLE, pair], check=True, stdout=subprocess.DEVNULL)
             references[merge_pair] = (pair.read_bytes(),)
+        if pending_adjustment in sections:
+            recipe = json.loads(RECIPE.read_text())
+            recipe["edits"]["exposure"] = 0
+            settings, neutral = Path(folder) / "default.json", Path(folder) / "neutral.dng"
+            settings.write_text(json.dumps(recipe))
+            subprocess.run([cli, "convert", SAMPLE, neutral, "--recipe", settings], check=True)
+            references[pending_adjustment] = (neutral,)
 
         def run_section(section):
             errors = []
@@ -1598,10 +1651,11 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
+                    if section in (panorama, bayer_strips, switch_large, late_bayer_export,
+                                   unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
-                        section(new_page(browser, errors, mobile=mobile), path)
+                        section(new_page(browser, errors, mobile=mobile), path, *references.get(section, ()))
                     else:
                         section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
