@@ -21,7 +21,6 @@ fn JpegReader::new(
     match err {
       Invalid(msg) | Truncated(msg) => Invalid(msg)
       Unsupported(msg) | LimitExceeded(msg) => Unsupported(msg)
-      InvalidArgument(msg) => InvalidOption(msg)
     }
   })
 }

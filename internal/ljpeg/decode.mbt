@@ -7,13 +7,22 @@
 pub const MAX_SAMPLES : Int32 = 100_000_000
 
 ///|
+// Each caller maps these failures into its own public error type.
+pub enum Failure {
+  Invalid(String)
+  Truncated(String)
+  Unsupported(String)
+  LimitExceeded(String)
+}
+
+///|
 // JPEG marker and entropy reader (T.81 Annexes B and C). Strips and tiles
 // have independent tables and bounded input. SOF3 uses Annex H below.
 // The sequential DCT path uses the same reader with separate AC tables.
 pub(all) struct JpegReader[E] {
   // Map failures at the source, so the shared DCT and SOF3 reader can
   // raise the caller's error type without wrapping every bit read.
-  error : (JpegError) -> E
+  error : (Failure) -> E
   data : BytesView
   sector : Int32
   mut pos : Int32
@@ -64,7 +73,7 @@ pub fn[E] JpegReader::start(
   samples : Int32,
   precision : Int32,
   shared : FixedArray[JpegHuffman?]?,
-  error : (JpegError) -> E,
+  error : (Failure) -> E,
 ) -> JpegReader[E] {
   {
     error,

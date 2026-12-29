@@ -3,9 +3,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-pub using @codec {type JpegError}
-
-///|
 /// SOF3 dimensions and precision. Predictor (1–7), point transform and
 /// restart interval (MCUs, zero if absent) describe the first scan.
 #derive(Debug, Eq)
@@ -34,7 +31,14 @@ fn open(
 ) -> (@codec.JpegReader[JpegError], @codec.JpegScan) raise JpegError {
   guard data.length() >= 2 else { raise Truncated("missing SOI") }
   guard data[:].has_prefix(b"\xff\xd8") else { raise Invalid("missing SOI") }
-  let reader = @codec.JpegReader::start(data[:], 1, -1, 0, None, e => e)
+  let reader = @codec.JpegReader::start(data[:], 1, -1, 0, None, e => {
+    match e {
+      Invalid(msg) => JpegError::Invalid(msg)
+      Truncated(msg) => Truncated(msg)
+      Unsupported(msg) => Unsupported(msg)
+      LimitExceeded(msg) => LimitExceeded(msg)
+    }
+  })
   let scan = reader.lossless_scan(0, header_only~)
   (reader, scan)
 }
