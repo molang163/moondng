@@ -82,7 +82,7 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
     .replace(old=" c:Exposure2012=\"0.75\"", new="")
     .replace(
       old="</r:Description>",
-      new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
+      new="<c:Exposure2012>0.<!--ev--><![CDATA[7]]>&#53;</c:Exposure2012></r:Description>",
     )
   ignore(xmp_settings(@utf8.encode(element), None, expected=e))
   let (clean, _) = xmp_settings(@utf8.encode(next), None, remove_edits=true)
@@ -136,7 +136,7 @@ test "XMP namespace references survive recipe readback and reset" {
 }
 
 ///|
-test "XMP recipe values expand character references exactly once" {
+test "XMP recipes read XML text and expand character references exactly once" {
   fn photo(description : String) -> Bytes raise @dng.DngError {
     let packet = "<r:RDF xmlns:r=\"\{rdf_ns}\" xmlns:m=\"\{recipe_ns}\">\{description}</r:RDF>"
     let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
@@ -145,16 +145,29 @@ test "XMP recipe values expand character references exactly once" {
     let enc = start(file, l, None)
     enc.assemble(enc.push(small(143, i => i)))
   }
-  for
-    description in [
-      "<r:Description m:Edits='&#101;3&#xA;0='/>", "<r:Description><m:Edits>&#x65;&#10;30=</m:Edits></r:Description>",
-    ] {
-    assert_eq(read_edits(photo(description)), Some(@edit.Edits::new()))
+  fn element(body : String) -> Bytes raise @dng.DngError {
+    photo("<r:Description><m:Edits>\{body}</m:Edits></r:Description>")
   }
-  let escaped = photo("<r:Description m:Edits='&amp;#101;30='/>")
-  let result = Ok(read_edits(escaped)) catch { e => Err(e) }
-  assert_true(result is Err(@dng.Invalid(_)))
-  assert_eq(read_edits(convert_verified(escaped, remove_edits=true)), None)
+  let attribute = photo("<r:Description m:Edits='&#101;3&#xA;0='/>")
+  assert_eq(read_edits(attribute), Some(@edit.Edits::new()))
+  for
+    body in [
+      "&#x65;&#10;30=", "<![CDATA[e30=]]>", "e3<!--split-->0=", "&#101;<![CDATA[3]]><?note split?>0=",
+      "<![CDATA[e3]]><![CDATA[0=]]>",
+    ] {
+    assert_eq(read_edits(element(body)), Some(@edit.Edits::new()))
+  }
+  for
+    bad in [
+      photo("<r:Description m:Edits='&amp;#101;30='/>"),
+      element("<![CDATA[&#101;]]>30="),
+      element("e<r:li>3</r:li>0="),
+      element("e3<r:li/>0="),
+    ] {
+    let result = Ok(read_edits(bad)) catch { e => Err(e) }
+    assert_true(result is Err(@dng.Invalid(_)))
+    assert_eq(read_edits(convert_verified(bad, remove_edits=true)), None)
+  }
 }
 
 ///|
