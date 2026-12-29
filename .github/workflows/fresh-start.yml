@@ -87,17 +87,21 @@ jobs:
       - *artifacts
 
   imageio:
+    env:
+      IMAGEIO_REV: 403f6ec34e434c8b89df1f50304629f8a874830b
     needs: queue
     if: ${{ !cancelled() && needs.queue.result == 'success' && contains(github.event.head_commit.message, '[imageio]') }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - *checkout
-      - name: Install the same CLI from the candidate ZIP
+      - name: Install the ImageIO fix from its own module ZIP
+        id: install
         shell: bash
         run: |
           mkdir -p evidence "$RUNNER_TEMP/src"
-          git archive "$CANDIDATE" | tar -x -C "$RUNNER_TEMP/src"
+          git show --no-patch --format='%H %P %s' "$IMAGEIO_REV" | tee evidence/revision.txt
+          git archive "$IMAGEIO_REV" | tar -x -C "$RUNNER_TEMP/src"
           cd "$RUNNER_TEMP/src"
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           export PATH="$HOME/.moon/bin:$PATH"
@@ -117,9 +121,15 @@ jobs:
           cd rawdemo
           moon install ../package/cmd/moondng
           shasum -a 256 "$HOME/.moon/bin/moondng"
-      - name: Read HDR files and controls with Apple ImageIO
+      - name: Repeat the original four exports with the new CLI
         shell: bash
-        run: bash .github/hdr-imageio-control.sh "$HOME/.moon/bin/moondng" 2>&1 | tee evidence/imageio.log
+        working-directory: ${{ runner.temp }}/src
+        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/imageio.log"
+      - name: Check real Exif and controls with Apple ImageIO
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        working-directory: ${{ runner.temp }}/src
+        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio-confirm.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/confirm.log"
       - *artifacts
 
   compare:
