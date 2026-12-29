@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
+import sys
 from threading import Event, Thread
 import time
 from urllib.error import HTTPError, URLError
@@ -135,7 +136,23 @@ def main():
     phone = next(d for d in devices[runtime] if d["name"].startswith("iPhone") and d["name"].endswith(" Pro"))
     udid = phone["udid"]
     print(runtime, phone["name"], udid)
-    sim("bootstatus", udid, "-b")
+    # CoreSimulator can keep stdout open after simctl exits. Write the
+    # cold-boot log directly to disk, including when bootstatus times out.
+    if "--boot" in sys.argv:
+        with (OUT / "boot.log").open("w") as log:
+            subprocess.run(["xcrun", "simctl", "boot", udid], check=True,
+                           stdout=log, stderr=subprocess.STDOUT, timeout=240)
+        return
+    try:
+        with (OUT / "boot.log").open("a") as log:
+            subprocess.run(["xcrun", "simctl", "bootstatus", udid], check=True,
+                           stdout=log, stderr=subprocess.STDOUT, timeout=900)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        print((OUT / "boot.log").read_text()[-2000:])
+        subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", str(OUT / "boot.png")],
+                       timeout=45, check=False)
+        raise
+    print("Boot finished", (OUT / "boot.log").read_text()[-300:])
     handler = partial(Gallery, directory="_build/site")
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.udid = udid
@@ -147,10 +164,14 @@ def main():
             sim("io", udid, "screenshot", str(OUT / "error.png"))
             raise
         finally:
-            driver.terminate()
-            driver.wait(timeout=10)
             server.shutdown()
-            sim("shutdown", udid)
+            driver.terminate()
+            try:
+                driver.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                driver.kill()
+                driver.wait()
+            subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=120, check=False)
 
 
 if __name__ == "__main__":
