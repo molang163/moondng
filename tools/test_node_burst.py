@@ -20,6 +20,16 @@ def limit_output():
 
 
 class NodeBurst(unittest.TestCase):
+    def test_strength_is_checked_before_opening_the_input(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for target in ("js", "wasm-gc"):
+                for value in ("-1", "1.1", "NaN", "foo"):
+                    result = subprocess.run(["node", HOST, "--target", target, "denoise",
+                                             "missing.dng", "out.dng", "--strength", value],
+                                            cwd=folder, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(b"--strength needs a value in [0, 1]", result.stderr)
+
     def test_publish_only_complete_files(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "input.dng"

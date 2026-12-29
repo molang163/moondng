@@ -491,6 +491,15 @@ class CliTest(unittest.TestCase):
                  "--reference", self.source.name, status=2)
         self.assertFalse((self.folder / "output.png").exists())
 
+    def test_denoise_checks_strength_before_reading_the_input(self):
+        for value in ("-1", "1.1", "NaN", "foo"):
+            result = subprocess.run([CLI, "denoise", "missing.dng", "out.dng", "--strength", value],
+                                    cwd=self.folder, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(b"--strength", result.stderr)
+            self.assertIn(b"[0, 1]", result.stderr)
+        self.assertFalse((self.folder / "out.dng").exists())
+
     def test_export_and_select_dcp(self):
         # A file may have the same name as a profile in the DNG.
         self.source.write_bytes(fixture(profiles=True).replace(b"Studio", b"My.dcp"))
