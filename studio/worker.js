@@ -155,7 +155,7 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false, cameraStep = 0}) {
+  tile({x, y, width, height, step, ahd, parts, buffer: spare, overview = false, ultraHdr = false, cameraStep = 0}) {
     const start = performance.now();
     const up = n => Math.ceil(n / step);
     function cut(linear) {
@@ -165,7 +165,15 @@ const actions = {
           const width = up(p.width), height = up(p.height);
           const at = api.tile_address(width, height) >>> 0;
           if (at) {
-            const buffer = copy(at, width * height * 12);
+            // Reuse the helper's transfer buffer for equal-sized JPEG strips.
+            const length = width * height * 12;
+            if (spare?.byteLength === length) {
+              const buffer = spare;
+              spare = null;
+              new Uint8Array(buffer).set(new Uint8Array(api.memory.buffer, at, length));
+              return {x, y, step, width, height, buffer};
+            }
+            const buffer = copy(at, length);
             return {x, y, step, width, height, buffer};
           }
         }
@@ -192,7 +200,7 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer, linear}) {
+  scene({slot, width, height, x, y, step, buffer, linear, recycle}) {
     if (buffer.byteLength !== width * height * 12) throw Error("invalid scene tile");
     if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
       throw Error("invalid linear tile for Ultra HDR");
@@ -200,7 +208,7 @@ const actions = {
       if (api.scene_address) {
         const at = api.scene_address(index, width, height, x, y, step) >>> 0;
         new Uint8Array(api.memory.buffer, at, bytes.byteLength).set(new Uint8Array(bytes));
-        bytes.transfer?.(0);
+        if (!recycle) bytes.transfer?.(0);
       } else {
         putBuffer(bytes);
         api.scene(index, width, height, x, y, step);
@@ -208,7 +216,7 @@ const actions = {
     }
     write(slot, buffer);
     if (linear) write(2, linear);
-    return {};
+    return recycle && api.scene_address ? {buffer} : {};
   },
   render({request, histogram, warm}) {
     const start = performance.now();

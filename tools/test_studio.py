@@ -1334,6 +1334,43 @@ def interrupted_open(page):
     page.context.close()
 
 
+def phone_strips(page, path):
+    # The second hand has no RAW copy. It can encode a transferred strip
+    # while the first renders from its own samples. Check the short end too.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: +sessionStorage.getItem("hands") || 1});
+        const post = Worker.prototype.postMessage;
+        window.encoders = new Set();
+        window.reused = false;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.kind === "strip") encoders.add(this);
+            if (message.kind === "tile" && message.buffer?.byteLength) window.reused = true;
+            return post.call(this, message, ...args);
+        };
+    }""")
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        y, x = np.indices((1025, 512))
+        write_linear(photo, np.stack((x * 127, y * 151, x * y), axis=-1).astype("u2"), {})
+        page.goto(path.resolve().as_uri())
+        page.locator("html.started").wait_for()
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        original = download(page, "JPEG").read_bytes()
+        page.evaluate('sessionStorage.setItem("hands", "2")')
+        page.reload()
+        page.locator("html.started").wait_for()
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if original != download(page, "JPEG").read_bytes():
+            raise ValueError("sharing JPEG strips changed the downloaded file")
+        if page.evaluate("encoders.size") != 2:
+            raise ValueError("expected both workers to encode JPEG strips")
+        if not page.evaluate("reused"):
+            raise ValueError("expected the helper to return its strip buffer for reuse")
+    page.context.close()
+
+
 def bayer_strips(page, path):
     # With at most two workers the first one can decode the strips from
     # the file it already read to look for an embedded preview.
@@ -1429,7 +1466,7 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
-                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
+                merge_pair, low_memory, panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
@@ -1475,9 +1512,9 @@ def main():
                 options = browser_options(args, limit_memory=section is low_memory)
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
+                    mobile = section in (phone, phone_export, phone_strips, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
+                    if section in (panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
                         section(new_page(browser, errors, mobile=mobile), path)
