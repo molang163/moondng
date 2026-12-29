@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 from threading import Event, Thread
@@ -68,14 +69,27 @@ class Gallery(SimpleHTTPRequestHandler):
             print("Offline request denied", self.path)
             self.close_connection = True
             return
+        if self.server.mode == "upgrade":
+            if self.path == "/":
+                self.server.launcher.set()
+                return self.html(Path(__file__).with_name("safari_start.html").read_bytes())
+            if not self.path.startswith("/app/"):
+                return self.send_error(404)
+            self.path = self.path[4:]
+            if not self.server.deployed:
+                self.directory = str(self.server.old)
         if self.path not in ("/", "/index.html"):
             return super().do_GET()
         self.server.visited.set()
         html = (Path(self.directory) / "index.html").read_text()
         test = Path(__file__).with_suffix(".js").read_text()
         body = html.replace("</body>", f'<script data-test="{self.server.mode}">{test}</script></body>').encode()
+        self.html(body)
+
+    def html(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "text/html;charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -113,10 +127,16 @@ class Gallery(SimpleHTTPRequestHandler):
                     # preventing the download and offline tests from running.
                     print("Screenshot failed", name, exc)
                     self.server.changed.append(f"{name}: screenshot failed")
-        elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
+        elif self.path.startswith("/file/") and name in (
+            "recipe.json", "image.jpg", "image.dng", "hdr.jpg", "offline.jpg", "restored.jpg"
+        ):
             (OUT / name).write_bytes(data)
+        elif self.path == "/deploy" and self.server.mode == "upgrade":
+            self.server.deployed = True
+            print("Serving new build at the same URL")
         elif self.server.device and self.path in (
-            "/device/portrait", "/device/landscape", "/device/background", "/device/share"
+            "/device/portrait", "/device/landscape", "/device/background", "/device/share",
+            "/device/gpu", "/device/restart",
         ):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
                 return self.send_error(403)
@@ -151,10 +171,13 @@ class Gallery(SimpleHTTPRequestHandler):
             self.server.finished.set()
 
 
-def serve(site, screenshot, navigate, mode="standard", device=None):
+def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old"):
     handler = partial(Gallery, directory=str(site))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.mode = mode
+        server.launcher = Event()
+        server.deployed = False
+        server.old = old
         server.device = device
         server.screenshot = screenshot
         server.offline = False
@@ -174,6 +197,12 @@ def serve(site, screenshot, navigate, mode="standard", device=None):
                 raise RuntimeError(server.error["error"])
             if server.changed:
                 raise RuntimeError(f"Safari checks failed: {server.changed}")
+            if mode == "upgrade":
+                image = (OUT / "offline.jpg").read_bytes()
+                if not server.offline or not server.deployed or not image:
+                    raise RuntimeError("Incomplete offline upgrade test")
+                if (OUT / "restored.jpg").read_bytes() != image:
+                    raise RuntimeError("Restored JPEG differs from the offline export")
             print("Safari checks complete")
         except Exception:
             screenshot("error")
@@ -243,7 +272,46 @@ def desktop():
                            stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
 
 
-def native(udid, capture, navigate):
+def gpu_in_simulator(udid):
+    # Never select by process name alone: Safari also runs on the host.
+    booted = json.loads(sim("list", "devices", "booted", "-j"))["devices"]
+    if [d["udid"] for devices in booted.values() for d in devices] != [udid]:
+        raise RuntimeError("Expected only the test simulator to be booted")
+    listing = subprocess.run(
+        ["xcrun", "simctl", "spawn", udid, "launchctl", "list"],
+        text=True, stdout=subprocess.PIPE, timeout=30,
+    ).stdout
+    labels = {int(row.split()[0]): row for row in listing.splitlines()
+              if row.strip() and row.split()[0].isdigit()}
+    table = subprocess.check_output(["ps", "-wwaxo", "pid=,ppid=,comm="], text=True)
+    processes = {}
+    for row in table.splitlines():
+        fields = row.strip().split(None, 2)
+        if len(fields) < 3:
+            continue
+        pid, ppid, command = fields
+        processes[int(pid)] = (int(ppid), command)
+    candidates = []
+    for pid, (parent, cmd) in processes.items():
+        name = Path(cmd).name
+        if name not in ("MobileSafari", "com.apple.WebKit.GPU", "launchd_sim"):
+            continue
+        label = labels.get(pid, "")
+        print("Simulator process", pid, parent, cmd, label, flush=True)
+        if name != "com.apple.WebKit.GPU":
+            continue
+        # Some runtimes expose XPC services only in the host process list.
+        from_sim = (Path(processes.get(parent, (0, ""))[1]).name == "launchd_sim"
+                    and any(p == parent and Path(c).name == "MobileSafari"
+                            for p, c in processes.values()))
+        if "com.apple.WebKit.GPU" in label or from_sim or "/RuntimeRoot/" in cmd:
+            candidates.append(pid)
+    if len(candidates) != 1:
+        raise RuntimeError(f"Cannot identify a unique simulator WebKit GPU: {candidates}")
+    return candidates[0]
+
+
+def native(udid, capture, navigate, upgrade=None):
     # Safari cannot rotate the simulator or grant itself user activation.
     # Use Appium's XCTest runner only for these system interactions.
     with (OUT / "wda.log").open("w") as log:
@@ -257,6 +325,28 @@ def native(udid, capture, navigate):
     try:
         root = connect(driver, 8100, {"appium:shouldWaitForQuiescence": False,
                                      "appium:waitForIdleTimeout": 0}, 1100)
+
+        if upgrade:
+            def start(url, server):
+                openurl(url, udid, server.launcher)
+                end = time.monotonic() + 60
+                while time.monotonic() < end:
+                    source = webdriver(8100, root + "/source")
+                    (OUT / "launcher.xml").write_text(source)
+                    button = next((b for b in ElementTree.fromstring(source).iter("XCUIElementTypeButton")
+                                   if "Open darkroom" in (b.get("name"), b.get("label"))
+                                   and b.get("visible") != "false"), None)
+                    if button is not None:
+                        capture("launcher")
+                        webdriver(8100, root + "/wda/tap", {
+                            "x": float(button.get("x")) + float(button.get("width")) / 2,
+                            "y": float(button.get("y")) + float(button.get("height")) / 2,
+                        })
+                        return
+                    time.sleep(1)
+                raise TimeoutError("Safari did not display the launcher")
+
+            return serve("_build/site", capture, start, "upgrade", upgrade)
 
         def device(action, _hidden):
             if action in ("portrait", "landscape"):
@@ -334,7 +424,22 @@ def simulator(runtime, device, mode):
     def navigate(url, server):
         openurl(url, udid, server.visited)
 
+    gpu_requested = False
+
     def foreground(action, hidden):
+        nonlocal gpu_requested
+        if mode == "upgrade" and action == "gpu" and not gpu_requested:
+            gpu_requested = True
+            pid = gpu_in_simulator(udid)
+            print("Terminating simulator WebKit GPU once", udid, pid, flush=True)
+            os.kill(pid, signal.SIGKILL)
+            (OUT / "gpu-pid.txt").write_text(str(pid))
+            return
+        if mode == "upgrade" and action == "restart":
+            sim("terminate", udid, "com.apple.mobilesafari")
+            time.sleep(3)
+            sim("launch", udid, "com.apple.mobilesafari")
+            return
         if action != "background":
             raise ValueError(action)
         for app in ("com.apple.Preferences", "com.apple.mobilesafari"):
@@ -349,12 +454,14 @@ def simulator(runtime, device, mode):
     try:
         if mode == "tablet":
             sim("ui", udid, "appearance", "dark")
-        if mode == "native":
+        if mode == "upgrade":
+            native(udid, screenshot, navigate, foreground)
+        elif mode == "native":
             native(udid, screenshot, navigate)
         else:
             serve("_build/site", screenshot, navigate, mode, foreground)
     finally:
-        if mode in ("canvas", "latest", "tablet", "oldest"):
+        if mode in ("canvas", "latest", "tablet", "oldest", "upgrade"):
             # If a frame disappears, correlate the screenshot with iOS GPU events.
             with (OUT / "gpu.log").open("w") as log:
                 try:

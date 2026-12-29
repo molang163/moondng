@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Safari upgrade check</title>
+<body>
+<button style="position:fixed;inset:20%;font-size:24px">Open darkroom</button>
+<script>
+// A real tap opens a script-closable Safari tab. This launcher is outside
+// the darkroom's scope, so it does not delay service worker activation.
+const button = document.querySelector("button");
+function fail(error) {
+  fetch("/fail", {method:"POST", body:JSON.stringify({error})});
+}
+function reopen() {
+  localStorage.closedAt = Date.now();
+  location.replace("/app/");
+}
+button.onclick = () => {
+  const tab = window.open("/app/", "_blank");
+  if (!tab) return fail("Safari blocked the new tab");
+  button.disabled = true;
+  const timer = setInterval(() => {
+    if (!tab.closed) return;
+    clearInterval(timer);
+    if (localStorage.phase !== "closed") return fail("Unexpected tab closure");
+    reopen();
+  }, 100);
+};
+if (localStorage.phase === "retry") {
+  button.disabled = true;
+  localStorage.phase = "closed";
+  // A pending activation can race the first reopen.
+  setTimeout(reopen, Number(localStorage.delay));
+}
+</script>

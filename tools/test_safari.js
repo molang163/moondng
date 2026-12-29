@@ -52,7 +52,7 @@
   };
   const exposure = () => $('#adjust .track[aria-label="Exposure"]');
   const ev = () => Number(exposure().getAttribute("aria-valuenow"));
-  function drag() {
+  function drag(amount = 0.08) {
     const target = exposure();
     const box = target.getBoundingClientRect();
     const send = (type, offset) => target.dispatchEvent(new PointerEvent(type, {
@@ -61,8 +61,8 @@
       clientX: box.left + box.width * (0.5 + offset), clientY: box.top + box.height / 2,
     }));
     send("pointerdown", 0);
-    for (let i = 1; i <= 8; i++) send("pointermove", i * 0.01);
-    send("pointerup", 0.08);
+    for (let i = 1; i <= 8; i++) send("pointermove", i * amount / 8);
+    send("pointerup", amount);
   }
   function pixels() {
     const c = $("#base");
@@ -223,9 +223,149 @@
     await post("file/" + filename, await file.arrayBuffer());
     return result;
   }
+  async function lostGPU(adjusted, reference) {
+    const snapshot = () => {
+      const details = {ev: ev(), events: events.slice(), state: document.visibilityState};
+      try {
+        details.match = pixels() === reference;
+        details.layers = layers();
+      } catch (e) {
+        details.readError = String(e);
+      }
+      return details;
+    };
+    // Capture the actual screen before reading the bitmap. A read can
+    // force recompositing, and an unavailable canvas can throw during reset.
+    await post("device/gpu");
+    await sleep(1800);
+    await step("gpu-untouched", {ev: ev(), events});
+    const auto = snapshot();
+    await step("gpu-readback", auto);
+    if (auto.ev !== adjusted) throw Error("GPU restart changed exposure");
+    // Exercise one real edit and undo, even if the canvas has already
+    // recovered in memory. Check the composited display in both cases.
+    drag(0.035);
+    await sleep(1200);
+    const moved = ev() !== adjusted;
+    await step("gpu-slider", {...snapshot(), moved});
+    if (moved) {
+      $("#undo").click();
+      await sleep(1200);
+      await step("gpu-undo", snapshot());
+    }
+    const start = events.length;
+    const notify = () => { if (document.hidden) navigator.sendBeacon("/hidden", ""); };
+    document.addEventListener("visibilitychange", notify);
+    try {
+      await post("device/background");
+    } finally {
+      document.removeEventListener("visibilitychange", notify);
+    }
+    await wait(() => !document.hidden && events.slice(start).some(
+      e => e.event === "visibilitychange" && e.state === "visible"
+    ), "Safari back in foreground", 30000);
+    await sleep(2000);
+    const final = snapshot();
+    await step("gpu-foreground", final);
+    if (ev() !== adjusted) throw Error("Exposure lost across backgrounding");
+    $("#export").click();
+    button("#saver", "JPEG");
+    button("#saver", "Standard");
+    await step("gpu-export", await save("restored.jpg", "Export"));
+    const transitions = events.slice(start).filter(e => e.event === "visibilitychange").map(e => e.state);
+    if (!transitions.includes("hidden") || !transitions.includes("visible"))
+      throw Error("Missing background and foreground switch");
+    if (!moved) throw Error("Slider did not respond after GPU restart");
+    if (!final.match && !snapshot().match) throw Error("Photo failed to recover");
+  }
+  async function upgrade() {
+    const phase = localStorage.phase;
+    const version = $("footer").textContent.trim().split("v").pop().trim();
+    const reg = await navigator.serviceWorker.ready;
+    await wait(() => navigator.serviceWorker.controller, "controlling service worker");
+    const state = () => ({
+      version, controller: navigator.serviceWorker.controller?.scriptURL,
+      waiting: reg.waiting?.scriptURL, phase, ...view()
+    });
+    if (!phase) {
+      if (version !== "0.5.2") throw Error("Expected 0.5.2, got " + version);
+      await wait(() => caches.match("engine.wasm"), "0.5.2 offline engine");
+      await step("installed", state());
+      await post("deploy");
+      await reg.update();
+      await wait(() => reg.waiting, "new worker waiting beside 0.5.2", 45000);
+      await step("waiting", state());
+      localStorage.phase = "refresh";
+      location.reload();
+      return;
+    }
+    if (phase === "refresh") {
+      if (version !== "0.5.2" || !reg.waiting) throw Error("Mixed versions on refresh " + JSON.stringify(state()));
+      await step("old-refreshed", state());
+      await step("old-photo", await sample());
+      localStorage.phase = "closed";
+      localStorage.closeRequested = Date.now();
+      window.close();
+      await sleep(6000);
+      throw Error("The 0.5.2 tab did not close");
+    }
+    if (phase === "closed") {
+      const tries = Number(localStorage.tries || 0);
+      await step("reopen", {...state(), tries, sinceClose: Date.now() - localStorage.closeRequested});
+      if (version === "0.5.2") {
+        localStorage.tries = tries + 1;
+        if (tries < 2) {
+          localStorage.phase = "retry";
+          localStorage.delay = tries ? 15000 : 1500;
+          location.replace("/");
+          return;
+        }
+        if (tries === 2) {
+          await post("device/restart");
+          return;
+        }
+        throw Error("Still using 0.5.2 after Safari restart");
+      }
+    } else if (phase !== "offline") {
+      throw Error("Unexpected reload in phase " + phase);
+    }
+    if (version !== "0.6.0") throw Error("Unexpected build " + version);
+    const offline = phase === "offline";
+    localStorage.phase = offline ? "recovering" : "developing";
+    await step(offline ? "offline-home" : "home", state());
+    await step(offline ? "offline-sample" : "sample", await sample());
+    const before = await wait(pixels, "developed photo");
+    const original = ev();
+    if (offline && original !== Number(localStorage.onlineEV))
+      throw Error("Saved exposure was not restored offline: " + original);
+    drag(offline ? -0.05 : 0.08);
+    await wait(() => (offline ? ev() < original : ev() > 0.5 && ev() < 1.1)
+      && pixels() && pixels() !== before, "exposure");
+    await sleep(800);
+    const adjusted = ev(), after = pixels();
+    await step(offline ? "offline-edited" : "exposure", {ev: adjusted});
+    $("#export").click();
+    button("#saver", "JPEG");
+    button("#saver", "Standard");
+    await step(offline ? "offline-dialog" : "export-dialog", view());
+    if (offline) await step("recipe", await save("recipe.json", "Save recipe"));
+    await step(offline ? "offline-jpeg" : "jpeg", await save(offline ? "offline.jpg" : "image.jpg", "Export"));
+    if (!offline) {
+      await wait(() => caches.match("samples/1043.dng"), "cached sample");
+      localStorage.onlineEV = adjusted;
+      localStorage.phase = "offline";
+      await post("offline");
+      location.reload();
+      return;
+    }
+    if (pixels() !== after) await wait(() => pixels() === after, "photo before GPU restart", 30000);
+    await lostGPU(adjusted, after);
+    await post("done");
+  }
   try {
     await wait(() => $("html.started"), "startup");
     if (!document.documentElement.lang.startsWith("en")) $("#language").click();
+    if (mode === "upgrade") return await upgrade();
     if (sessionStorage.getItem("reopen")) {
       await step("offline-home", view());
       await step("offline-sample", await sample());
