@@ -30,7 +30,8 @@ def auxiliary_pages(tif, images):
     return dict(zip(images, (root, *root.pages), strict=True))
 
 
-def write_auxiliary(path, *, order="<", big=False, extra=(), root_extra=(), float_alpha=False, ramp=False):
+def write_auxiliary(path, *, order="<", big=False, extra=(), root_extra=(), float_alpha=False,
+                    ramp=False, params=True):
     """Return arrays in IFD order, before crop, orientation or any mask resampling."""
     y, x = np.indices((18, 25))
     raw = np.stack((1000 + 1800*x, 2000 + 2500*y, 3000 + 800*x + 900*y), -1).astype("u2")
@@ -81,7 +82,8 @@ def write_auxiliary(path, *, order="<", big=False, extra=(), root_extra=(), floa
                       metadata=None, extratags=[(254, "I", 1, role, False), *tags], **kwargs)
 
         plane("preview", 1, 2, root_tags + list(root_extra), subifds=len(images)-1)
-        plane("enhanced", 16, 34892, geometry + [(51182, "s", 0, "moondng inverted", False)])
+        description = [(51182, "s", 0, "moondng inverted", False)] if params else []
+        plane("enhanced", 16, 34892, geometry + description)
         plane("reduced", 1, 34892)
         plane("small_alpha", 5, 4)
         plane("small_depth", 9, 51177)
@@ -261,6 +263,29 @@ def verify_file(cli, src, images):
                 np.dstack((expected["raw"], expected[name])))
 
 
+def verify_standalone(cli, src, big):
+    images = write_auxiliary(src, big=big, params=False)
+    # A same-size rendered preview cannot supply the reduced RAW geometry.
+    with tifffile.TiffFile(src, mode="r+") as tif:
+        auxiliary_pages(tif, images)["reduced"].tags[262].overwrite(2)
+    if big:
+        relocate_big_blocks(src)
+    if output(cli, src, "extract", 1, suffix="raw") != images["enhanced"].astype("<u2").tobytes():
+        raise AssertionError("missing enhancement description changed the pixels")
+    compare(output(cli, src, "develop", "--image", 1, "--stage", "sensor", "--tone", "linear",
+                   "--bits", 16), expected_auxiliary(images)["enhanced"])
+    alpha = images["small_alpha"]
+    if output(cli, src, "extract", 3, suffix="raw") != alpha.astype("<u2").tobytes():
+        raise AssertionError("missing reduced RAW changed the transparency samples")
+    compare(output(cli, src, "extract", 3), orient(alpha/255, 6), 8)
+    output(cli, src, "extract", 3, "--align", reject=True)
+    output(cli, src, "develop", "--mask", 3, reject=True)
+    run = subprocess.run([*cli, "check", src], capture_output=True)
+    issues = json.loads(run.stdout)["issues"]
+    if run.returncode != 1 or [i["field"] for i in issues] != ["EnhanceParams", "NewSubfileType"]:
+        raise AssertionError(issues)
+
+
 def verify_composite(cli, src):
     images = write_auxiliary(src)
     for direction, bits, tone in product(range(1, 9), (8, 16), ("linear", "clip")):
@@ -418,6 +443,9 @@ def main():
                 relocate_big_blocks(src)
                 verify_file(args.cli, src, images)
             print(name, "matched including sparse blocks" if big and args.sparse else "matched")
+        verify_standalone(args.cli, src, False)
+        if args.sparse:
+            verify_standalone(args.cli, src, True)
         verify_composite(args.cli, src)
         if args.output:
             shutil.copyfile(src, args.output / "aux-warp.dng")

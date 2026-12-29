@@ -407,7 +407,7 @@ fn WarpRows::prepare(
   for row in self.next.max(first).max(area.y)..<end {
     source.prepare(row - area.y)
     let base = row % self.capacity * self.pitch
-    if self.rows is Triplets(dst) && before.is_empty() {
+    if before.is_empty() && self.channels == 3 && self.opacity is None {
       let y = row - area.y
       let j = source.local_y(y)
       if source is Average(m, _) && j > 0 && j + 1 < m.height && area.width > 2 {
@@ -415,15 +415,18 @@ fn WarpRows::prepare(
         let site = m.bayer.phase(0, y)
         let first = y * m.width
         let right = area.width - 1
-        dst[base] = m.edge(0, y)
+        self.rows.put_rgb(base, m.edge(0, y))
         for x in 1..<right {
-          dst[base + x] = m.interior(first + x, site ^ (x & 1))
+          self.rows.put_rgb(
+            base + x * self.stride,
+            m.interior(first + x, site ^ (x & 1)),
+          )
         }
-        dst[base + right] = m.edge(right, y)
+        self.rows.put_rgb(base + right * self.stride, m.edge(right, y))
         continue
       }
       for x in 0..<area.width {
-        dst[base + x] = source.pixel(x, y)
+        self.rows.put_rgb(base + x * self.stride, source.pixel(x, y))
       }
       continue
     }
@@ -446,14 +449,7 @@ fn WarpRows::prepare(
         } else {
           RGB(r, g, b)
         }
-        match self.rows {
-          Triplets(dst) => dst[i] = pixel
-          Components(dst) => {
-            dst[i] = pixel.0
-            dst[i + 1] = pixel.1
-            dst[i + 2] = pixel.2
-          }
-        }
+        self.rows.put_rgb(i, pixel)
       } else if self.rows is Components(dst) {
         for c in 0..<self.channels {
           dst[i + c] = correct_channel(
@@ -478,6 +474,19 @@ fn WarpRows::prepare(
     }
   }
   self.next = end
+}
+
+///|
+#inline
+fn WarpBuffer::put_rgb(self : WarpBuffer, i : Int32, pixel : RGB) -> Unit {
+  match self {
+    Triplets(dst) => dst[i] = pixel
+    Components(dst) => {
+      dst[i] = pixel.0
+      dst[i + 1] = pixel.1
+      dst[i + 2] = pixel.2
+    }
+  }
 }
 
 ///|
@@ -655,6 +664,47 @@ fn cubic_strip(rows : FixedArray[RGB], i : Int32, t : Double) -> RGB {
 }
 
 ///|
+#inline
+fn cubic_component(rows : FixedArray[Double], i : Int32, t : Double) -> Double {
+  cubic(rows[i], rows[i + 3], rows[i + 6], rows[i + 9], t)
+}
+
+///|
+// A flat RGB ring can have a different lens curve for each channel.
+// Keep the four contiguous taps on each row in that channel's stride.
+fn WarpRows::component(
+  self : WarpRows,
+  rows : FixedArray[Double],
+  site : WarpPoint,
+  c : Int32,
+) -> Double {
+  let ix = site.u.to_int()
+  let iy = site.v.to_int()
+  let col = ix - self.region.x
+  let slot = iy % self.capacity
+  let pitch = self.pitch
+  if col > 0 &&
+    col < self.region.width - 2 &&
+    iy > 0 &&
+    iy < self.bounds.height - 2 &&
+    slot > 0 &&
+    slot < self.capacity - 2 {
+    let p = (slot - 1) * pitch + (col - 1) * 3 + c
+    let t = site.u - ix.to_double()
+    return cubic(
+      cubic_component(rows, p, t),
+      cubic_component(rows, p + pitch, t),
+      cubic_component(rows, p + 2 * pitch, t),
+      cubic_component(rows, p + 3 * pitch, t),
+      site.v - iy.to_double(),
+    )
+  }
+  site
+  .filter(self.bounds, 3, self.capacity, left=self.region.x)
+  .plane(rows, pitch, offset=c)
+}
+
+///|
 fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
   if self.rows is Triplets(rows) {
     let site = self.op.position(x, y, 0)
@@ -681,6 +731,16 @@ fn WarpRows::pixel(self : WarpRows, x : Int32, y : Int32) -> RGB {
     }
     let f = site.filter(self.bounds, 1, self.capacity, left=self.region.x)
     return f.rgb(rows, pitch)
+  }
+  if self.rows is Components(rows) && self.stride == 3 && self.channels == 3 {
+    let red = self.op.position(x, y, 0)
+    let green = if self.shared { red } else { self.op.position(x, y, 1) }
+    let blue = if self.shared { red } else { self.op.position(x, y, 2) }
+    return RGB(
+      self.component(rows, red, 0),
+      self.component(rows, green, 1),
+      self.component(rows, blue, 2),
+    )
   }
   let red = self.filter(x, y, 0)
   let green = if self.shared { red } else { self.filter(x, y, 1) }

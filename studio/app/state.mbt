@@ -14,7 +14,8 @@ priv struct Info {
   raw_height : Int32
   channels : Int32
   sample_type : String
-  bayer : Bool
+  replica_limit : Int32
+  camera_step : Int32
 }
 
 ///|
@@ -26,9 +27,18 @@ priv struct Frame {
   file : Js
   cell : Js
   thumb : Js
+  mut has_thumb : Bool
+  mut saved_thumb : (() -> Unit)?
+  /// Camera and size, and the capture time in seconds. Known after a peek.
+  mut kind : String
+  mut taken : Double
   mut info : Info?
-  mut error : String
+  mut error : EngineError?
   mut edits : @edit.Edits
+  /// The embedded recipe's crop, even after local changes or a reset.
+  mut recipe_geometry : @edit.Geometry?
+  mut recalled : Bool
+  mut sampling : @edit.Sampling?
   undo : Array[@edit.Edits]
   redo : Array[@edit.Edits]
 }
@@ -115,33 +125,12 @@ fn white_available() -> Bool {
 }
 
 ///|
-/// A style or a paste must not introduce a hidden color cast on monochrome
-/// film or sensors. Only global edits travel from one photo to another.
 fn for_photo(e : @edit.Edits) -> @edit.Edits {
-  if !grayscale() {
-    return if white_available() {
-      e
-    } else {
-      { ..e, temperature: None, tint: 0.0, }
-    }
+  let planes = match app.current {
+    Some({ info: Some({ planes, .. }), .. }) => planes
+    _ => 0
   }
-  let plain = starting()
-  {
-    ..e,
-    temperature: None,
-    tint: 0.0,
-    vibrance: 0.0,
-    saturation: 0.0,
-    red_curve: [],
-    green_curve: [],
-    blue_curve: [],
-    mixer: plain.mixer,
-    monochrome: false,
-    shadow_tint: plain.shadow_tint,
-    midtone_tint: plain.midtone_tint,
-    highlight_tint: plain.highlight_tint,
-    color_noise: 0.0,
-  }
+  @recipe.for_photo(e, planes)
 }
 
 ///|
@@ -205,6 +194,9 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     return
   }
   if app.grabbed is None {
+    if moving {
+      pause_strip()
+    }
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry
@@ -213,9 +205,10 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
   if geometry {
     view.moved()
   }
-  refresh()
   if moving {
+    // Let the workers render while the controls catch up.
     view.redraw(draft=true)
+    refresh()
   } else {
     settle()
   }
@@ -262,13 +255,16 @@ fn redo() -> Unit {
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
   app.grabbed = None
   app.revision += 1
+  let geometry = self.edits.geometry != edits.geometry
   self.edits = edits
   crop_frame.recall()
   if app.mask >= edits.locals.length() {
     app.mask = -1
   }
   self.save()
-  view.moved()
+  if geometry {
+    view.moved()
+  }
   refresh()
   view.redraw()
 }
@@ -283,6 +279,7 @@ fn Frame::key(self : Frame) -> String {
 /// Keep the edits in this browser, so the photograph opens the same way next
 /// time. The file itself is never changed.
 fn Frame::save(self : Frame) -> Unit {
+  self.recalled = true
   store(self.key(), self.edits.to_json().stringify())
 }
 
@@ -290,6 +287,7 @@ fn Frame::save(self : Frame) -> Unit {
 fn Frame::recall(self : Frame) -> Unit {
   let text = stored(self.key())
   if !text.is_empty() {
+    self.recalled = true
     self.edits = parse_edits(text)
   }
 }
@@ -369,16 +367,19 @@ fn plain_date(date : String) -> String {
 
 ///|
 /// Read the engine's report. A failed file gives the reason instead.
-fn Info::parse(text : String) -> Result[Info, String] {
+fn Info::parse(text : String) -> Result[Info, EngineError] {
   let json = @json.parse(text) catch { _ => Json::null() }
   let error = text_of(json, "error")
   if !error.is_empty() {
-    return Err(error)
+    return Err({ reason: error, code: text_of(json, "errorCode"), })
   }
   if number_of(json, "width") == 0.0 {
-    return Err(
-      say("引擎没有返回照片信息", "The engine returned no picture"),
-    )
+    return Err({
+      reason: say(
+        "引擎没有返回照片信息", "The engine returned no picture",
+      ),
+      code: "",
+    })
   }
   let make = text_of(json, "make")
   let model = text_of(json, "model")
@@ -415,6 +416,7 @@ fn Info::parse(text : String) -> Result[Info, String] {
     raw_height: number_of(json, "raw_height").to_int(),
     channels: number_of(json, "channels").to_int(),
     sample_type: text_of(json, "type"),
-    bayer: field_of(json, "bayer") is True,
+    replica_limit: number_of(json, "replica_limit").to_int().max(1),
+    camera_step: number_of(json, "camera_step").to_int(),
   })
 }

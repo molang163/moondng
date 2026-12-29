@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// A rectangle in finished pixels.
-priv struct Area {
-  x : Double
-  y : Double
-  width : Double
-  height : Double
-}
+using @recipe {type Area, to_photo}
 
 ///|
 /// The picture in the middle of the page. Two canvases lie on top of each
@@ -24,6 +18,8 @@ priv struct Stage {
   mut ready : Bool
   /// Kept until the first frame is drawn, for workers still starting up.
   mut late_overview : Js?
+  /// Late workers may still be opening the file after the first frame.
+  mut joining : Int32
   mut decode_ms : Double
   /// Number of hands with a noise measurement for this photo.
   mut sampled : Int32
@@ -33,6 +29,7 @@ priv struct Stage {
   mut replica_limit : Int32
   mut idle : PendingExport?
   mut step : Int32
+  mut sampling : @edit.Sampling
   mut fit : Bool
   /// Screen pixels per finished pixel, and the finished position shown in
   /// the middle.
@@ -45,12 +42,14 @@ priv struct Stage {
   mut draft : Bool
   mut reduction : Int32
   mut last_reduction : Int32
+  mut frame_ms : Double
   /// What the canvases show.
   mut base_area : Area?
   mut detail_area : Area?
   /// Which tiles the hands hold, to render again without fetching them.
   mut tiles : String
   counts : FixedArray[Double]
+  mut counted : Double
   /// Run after the whole picture has been drawn.
   drawn : Array[() -> Unit]
   /// Run after zooming or moving the picture.
@@ -65,12 +64,14 @@ let view : Stage = {
   session: 0,
   ready: false,
   late_overview: None,
+  joining: 0,
   decode_ms: 0.0,
   sampled: 0,
   replicas: [],
   replica_limit: 1,
   idle: None,
   step: 1,
+  sampling: { width: 1.0, height: 1.0, touch: false, },
   fit: true,
   zoom: 1.0,
   center_x: 0.0,
@@ -79,12 +80,14 @@ let view : Stage = {
   want_base: false,
   want_detail: false,
   draft: false,
-  reduction: 2,
+  reduction: 0,
   last_reduction: 1,
+  frame_ms: 0.0,
   base_area: None,
   detail_area: None,
   tiles: "",
   counts: FixedArray::make(1024, 0.0),
+  counted: 0.0,
   drawn: [],
   placed: [],
 }
@@ -134,12 +137,6 @@ fn extent() -> Area {
 }
 
 ///|
-/// Finished position to photograph position.
-fn to_photo(m : @edit.Mapping, x : Double, y : Double) -> (Double, Double) {
-  (m.a * x + m.b * y + m.tx, m.c * x + m.d * y + m.ty)
-}
-
-///|
 /// Photograph position to finished position.
 fn from_photo(m : @edit.Mapping, x : Double, y : Double) -> (Double, Double) {
   let size = m.a * m.d - m.b * m.c
@@ -179,9 +176,8 @@ fn Stage::on_screen(self : Stage, x : Double, y : Double) -> (Double, Double) {
 }
 
 ///|
-/// The zoom that shows everything, leaving some space around the picture.
-fn Stage::fitting(self : Stage) -> Double {
-  let area = extent()
+/// Space in device pixels for the fitted photograph.
+fn Stage::fit_pixels(self : Stage) -> (Double, Double) {
   let space = if app.tool is (Look | Details) {
     if touch_screen() {
       4.0
@@ -194,9 +190,18 @@ fn Stage::fitting(self : Stage) -> Double {
     44.0
   }
   let k = pixel_ratio()
-  let across = (self.box.box_width() - 2.0 * space).max(40.0) * k / area.width
-  let down = (self.box.box_height() - 2.0 * space).max(40.0) * k / area.height
-  across.min(down).min(2.0)
+  (
+    (self.box.box_width() - 2.0 * space).max(40.0) * k,
+    (self.box.box_height() - 2.0 * space).max(40.0) * k,
+  )
+}
+
+///|
+/// The zoom that shows everything, leaving some space around the picture.
+fn Stage::fitting(self : Stage) -> Double {
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  (across / area.width).min(down / area.height).min(2.0)
 }
 
 ///|
@@ -322,13 +327,26 @@ fn Stage::redraw(self : Stage, draft~ : Bool = false) -> Unit {
 }
 
 ///|
-// Keep the scene tiles and the layout at full size. Only reduce the number
-// of pixels shaded per frame while dragging on a touch screen.
-fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
-  if self.draft &&
-    touch_screen() &&
-    width.min(height) >= pool.hands.length() * self.reduction {
-    self.reduction
+// Reduce only the raster, keeping the layout and scene at full size.
+fn Stage::draft_step(self : Stage, width : Int32, height : Int32) -> Int32 {
+  let pixels = width * height
+  let hands = pool.hands.length()
+  // Start with about one small picture per worker. Below a third of
+  // full size, leave at least one such picture across all the workers.
+  let target = 40_000
+  let mut step = self.reduction
+  if step == 0 {
+    step = 2
+    while step < 6 && pixels > target * hands * step * step {
+      step += 1
+    }
+    self.reduction = step
+  }
+  while step > 3 && pixels < target * step * step {
+    step -= 1
+  }
+  if width.min(height) >= hands * step {
+    step
   } else {
     1
   }
@@ -337,14 +355,18 @@ fn Stage::preview_step(self : Stage, width : Int32, height : Int32) -> Int32 {
 ///|
 fn Stage::pace(self : Stage, step : Int32, start : Double) -> Unit {
   // The first frame at a new size includes preparing its linear pixels.
-  // Don't let that cost trigger another resize. At a third of the linear
-  // size, going back to half means 2.25 times as many pixels.
-  if self.last_reduction == step && step > 1 {
-    let elapsed = now() - start
-    if elapsed > 30.0 {
-      self.reduction = 3
-    } else if elapsed < 10.0 {
-      self.reduction = 2
+  // Don't let that cost trigger another resize. Leave part of each 16.7 ms
+  // frame for input, layout and compositing. Moving from a third to half
+  // size costs 2.25 times as many pixels.
+  if self.last_reduction != step {
+    self.frame_ms = 8.0
+  } else if step > 1 {
+    // A single fast or late reply should not change the resolution.
+    self.frame_ms = (3.0 * self.frame_ms + (now() - start).min(20.0)) / 4.0
+    if self.frame_ms > 11.5 {
+      self.reduction = (step + 1).min(6)
+    } else if self.frame_ms < 4.0 {
+      self.reduction = (step - 1).max(2)
     }
   }
   self.last_reduction = step
@@ -448,20 +470,47 @@ fn Stage::options(self : Stage) -> String {
 
 ///|
 /// Render the whole picture at the size it has on the screen.
-fn Stage::render_base(self : Stage) -> Unit {
+fn Stage::render_base(self : Stage, warm~ : Bool = false) -> Unit {
   let session = self.session
   let area = extent()
-  let full = self.fitting().min(1.0 / self.step.to_double())
+  // arrange() already fitted the picture on open, resize and crop. During
+  // a drag a fresh measurement would force layout after every input event.
+  let fit = if (self.draft || warm) && self.fit {
+    self.zoom
+  } else {
+    self.fitting()
+  }
+  // Keep the analysis grid unchanged so that export colors are identical.
+  let fit = if low_memory {
+    fit.min(720.0 / area.width.max(area.height))
+  } else {
+    fit
+  }
+  let full = fit.min(1.0 / self.step.to_double())
   let w = (area.width * full).ceil().to_int().max(1)
   let h = (area.height * full).ceil().to_int().max(1)
-  let step = self.preview_step(w, h)
+  // Leave the desktop's 1:1 view and hovered presets at full resolution.
+  let touch = touch_screen()
+  let dragging = self.draft && (touch || app.grabbed is Some(_))
+  let step = if (warm || dragging) && (touch || (self.fit && w * h > 200_000)) {
+    self.draft_step(w, h)
+  } else {
+    1
+  }
+  if warm && step == 1 {
+    return
+  }
   let scale = full / step.to_double()
   let width = (w + step / 2) / step
   let height = (h + step / 2) / step
   let start = now()
   let now = shown()
   let text = now.to_json().stringify()
-  let more = "\{self.options()},\"slot\":0,\"cache\":0,\"histogram\":1"
+  let cache = if step > 1 { 3 } else { 0 }
+  // The histogram and curve are painted at 10 Hz during a drag.
+  let histogram = !warm && (step == 1 || start - self.counted >= 100.0)
+  let options = if warm { ",\"draft\":1" } else { self.options() }
+  let more = "\{options},\"slot\":0,\"cache\":\{cache},\"histogram\":\{if histogram { 1 } else { 0 }}"
   let list = shares(width, height, pool.hands.length(), now.margin(scale))
   gather(
     list.length(),
@@ -480,38 +529,43 @@ fn Stage::render_base(self : Stage) -> Unit {
             scale,
             more,
           ),
-          "histogram": true,
+          "histogram": Json::boolean(histogram),
+          "warm": Json::boolean(warm),
         },
         act,
       )
     },
     replies => {
-      if session != self.session {
+      if warm || session != self.session {
         return
       }
       self.busy = false
-      let error = failed(replies)
-      if !error.is_empty() {
-        page().mark("waiting", false)
-        notice(engine_message(error))
+      if failed(replies) is Some(error) {
+        finish_open()
+        fill_strip()
+        notice(error.message(), photo_only=true)
         self.pump()
         return
       }
       self.base.resize(width, height)
-      self.counts.fill(0.0)
+      if histogram {
+        self.counted = start
+        self.counts.fill(0.0)
+      }
       for i, reply in replies {
         let (x, y, columns, _) = list[i]
         self.base.put(reply.get("buffer"), x, y, columns)
-        add_counts(self.counts, reply.get("histogram"))
+        if histogram {
+          add_counts(self.counts, reply.get("histogram"))
+        }
       }
-      self.base_area = Some({
-        x: area.x,
-        y: area.y,
-        width: w.to_double() / full,
-        height: h.to_double() / full,
-      })
-      self.place()
-      page().mark("waiting", false)
+      // Rounding the backing bitmap to whole pixels must not resize the
+      // photograph when the last band replaces the embedded preview.
+      if step == 1 || app.tool != Look || self.base_area != Some(area) {
+        self.base_area = Some(area)
+        self.place()
+      }
+      finish_open()
       for act in self.drawn {
         act()
       }
@@ -523,35 +577,6 @@ fn Stage::render_base(self : Stage) -> Unit {
       self.pump()
     },
   )
-}
-
-///|
-/// The pixels of the photograph needed for a rectangle of the raster, as
-/// position and size aligned to `step`.
-fn tile_for(
-  m : @edit.Mapping,
-  area : Area,
-  step : Int32,
-) -> (Int32, Int32, Int32, Int32) {
-  let (width, height) = photo_size()
-  let corners = [
-    to_photo(m, area.x, area.y),
-    to_photo(m, area.x + area.width, area.y),
-    to_photo(m, area.x, area.y + area.height),
-    to_photo(m, area.x + area.width, area.y + area.height),
-  ]
-  fn range(values : Array[Double], size : Int32) -> (Int32, Int32) {
-    let low = values.fold(init=values[0], (a, b) => a.min(b))
-    let high = values.fold(init=values[0], (a, b) => a.max(b))
-    let low = (low.floor().to_int() / step - 2) * step
-    let high = (high.ceil().to_int() / step + 3) * step
-    let low = low.clamp(min=0, max=(size - 1) / step * step)
-    (low, high.clamp(min=low + 1, max=size) - low)
-  }
-
-  let (x, w) = range(corners.map(p => p.0), width)
-  let (y, h) = range(corners.map(p => p.1), height)
-  (x, y, w, h)
 }
 
 ///|
@@ -568,7 +593,11 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let bottom = (self.center_y + half_y).min(area.y + area.height)
   let width = ((right - left) * scale).ceil().to_int().max(1)
   let height = ((bottom - top) * scale).ceil().to_int().max(1)
-  let reduction = self.preview_step(width, height)
+  let reduction = if self.draft && touch_screen() {
+    self.draft_step(width, height)
+  } else {
+    1
+  }
   let selected = shown()
   let text = selected.to_json().stringify()
   let more = "\{self.options()},\"slot\":1,\"cache\":1"
@@ -609,10 +638,9 @@ fn Stage::render_detail(self : Stage) -> Unit {
           return
         }
         self.busy = false
-        let error = failed(replies)
-        if !error.is_empty() {
+        if failed(replies) is Some(error) {
           self.tiles = ""
-          notice(engine_message(error))
+          notice(error.message(), photo_only=true)
           self.pump()
           return
         }
@@ -635,6 +663,11 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.place()
         self.pace(reduction, start)
         self.pump()
+        // If only the zoomed layer was lost on export, there will be
+        // no overview callback to restart the new session's thumbnails.
+        if !self.busy && looks_of.val.is_empty() {
+          schedule_looks()
+        }
       },
     )
   }
@@ -649,7 +682,8 @@ fn Stage::render_detail(self : Stage) -> Unit {
   let around = margin.to_double() / scale
   let parts = list.map(p => {
     let (x, y, columns, rows) = p
-    tile_for(
+    @recipe.tile_for(
+      photo_size(),
       m,
       {
         x: left + x.to_double() / scale - around,
@@ -675,14 +709,13 @@ fn Stage::render_detail(self : Stage) -> Unit {
           if session != self.session {
             return
           }
-          let error = failed(replies)
-          if error.is_empty() {
-            render()
-          } else {
+          if failed(replies) is Some(error) {
             self.busy = false
             self.tiles = ""
-            notice(engine_message(error))
+            notice(error.message(), photo_only=true)
             self.pump()
+          } else {
+            render()
           }
         },
       )
@@ -691,7 +724,7 @@ fn Stage::render_detail(self : Stage) -> Unit {
       if session == self.session {
         self.busy = false
         self.tiles = ""
-        notice(engine_message(error))
+        notice(error.message(), photo_only=true)
         self.pump()
       }
     },
@@ -705,8 +738,12 @@ fn fetch_tiles(
   parts : Array[(Int32, Int32, Int32, Int32)],
   step : Int32,
   act : (Array[Js]) -> Unit,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
   ahd~ : Bool = false,
+  overview~ : Bool = false,
+  camera_step~ : Int32 = 0,
+  hdr~ : Bool = false,
+  worker~ : Int32 = 0,
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -732,15 +769,25 @@ fn fetch_tiles(
   let fields = rectangle(left, top, right - left, bottom - top)
   fields["step"] = int(step)
   fields["ahd"] = Json::boolean(ahd)
+  fields["overview"] = Json::boolean(overview)
+  if camera_step > 0 {
+    fields["cameraStep"] = int(camera_step)
+  }
+  // Each part then also holds a `linear` copy with the highlights above white.
+  fields["ultraHdr"] = Json::boolean(hdr)
+  let transfers = if overview && pool.starting == 0 && pool.ready.length() == 1 {
+    []
+  } else {
+    parts
+  }
   fields["parts"] = Json::array(
-    parts.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
+    transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
-  pool.ask(pool.hands[0], "tile", fields, reply => {
-    let error = reply.str("error")
-    if error.is_empty() {
-      act(Array::makei(parts.length(), i => reply.get("parts").at(i)))
-    } else {
+  pool.ask(pool.hands[worker], "tile", fields, reply => {
+    if reply.problem() is Some(error) {
       fail(error)
+    } else {
+      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
     }
   })
 }
@@ -753,7 +800,6 @@ fn give_scene(
   slot : Int32,
   act : (Js) -> Unit,
   copy~ : Bool = false,
-  prepare~ : Bool = false,
 ) -> Unit {
   fn field(key : String) {
     Json::number(tile.num(key))
@@ -764,7 +810,6 @@ fn give_scene(
     "scene",
     {
       "slot": int(slot),
-      "prepare": Json::boolean(prepare),
       "x": field("x"),
       "y": field("y"),
       "width": field("width"),
@@ -774,17 +819,27 @@ fn give_scene(
     act,
     key="buffer",
     value=tile.get("buffer"),
+    linear=tile.get("linear"),
     give=!copy,
   )
 }
 
 ///|
-/// Longer side of the reduced copy held by every hand.
-fn overview_edge() -> Double {
-  if touch_screen() {
-    1280.0
-  } else {
-    2048.0
+fn Frame::processing_size(self : Frame) -> String {
+  match self.info {
+    Some(info) => "\{info.width}×\{info.height}"
+    None => file_size(self.file.num("size"))
+  }
+}
+
+///|
+/// A batch keeps its marker until the last file has been saved.
+fn finish_open() -> Unit {
+  if page().matches(".waiting") {
+    page().mark("waiting", false)
+    if !exporter.running && !merge.running && view.joining == 0 {
+      processing("")
+    }
   }
 }
 
@@ -796,18 +851,28 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  // A warning about the previous picture no longer applies. Import
+  // summaries and the button for sharing a saved file stay available.
+  let message = by_id("notice")
+  if message.matches(".photo-only") {
+    message.show(false)
+    message.clear()
+  }
+  processing(frame.processing_size())
+  pause_strip()
   pool.join = None
   pool.hands = pool.ready.copy()
   self.session += 1
   let session = self.session
   self.ready = false
   self.late_overview = None
+  self.joining = 0
   self.busy = false
-  self.reduction = 2
+  self.reduction = 0
   self.last_reduction = 1
   self.sampled = 0
   self.idle = act
-  frame.error = ""
+  frame.error = None
   self.want_base = false
   self.want_detail = false
   self.base_area = None
@@ -827,6 +892,7 @@ fn Stage::open(
   by_id("original").show(false)
   self.box.style("cursor", "")
   app.current = Some(frame)
+  camera.leave()
   first_click.val = None
   app.tool = Look
   app.mask = -1
@@ -842,21 +908,59 @@ fn Stage::open(
   pool.ask(
     pool.hands[0],
     "peek",
-    { "edge": 1600 },
+    {
+      "edge": int(
+        if low_memory {
+          640
+        } else if touch_screen() {
+          1000
+        } else {
+          1600
+        },
+      ),
+    },
     reply => {
-      if session != self.session || self.ready {
+      if session != self.session {
         return
       }
       if Info::parse(reply.str("note")) is Ok(info) {
         if frame.info is None {
           frame.info = Some(info)
         }
+        processing(frame.processing_size())
+        let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
+        camera.offered = field_of(note, "camera_look") is True
         frame.show_picture(reply, (picture, turn) => {
-          if session == self.session &&
-            !self.ready &&
-            frame.edits.geometry == @edit.Geometry::whole() {
-            self.base.paint_turned(picture, turn, 1600)
-            self.base_area = Some(extent())
+          guard session == self.session else { return }
+          if camera.offered {
+            camera.picture.paint_turned(picture, turn, 240)
+            camera.restore = camera.picture.save_swatch()
+          }
+          if self.base_area is None &&
+            page().matches(".waiting") &&
+            app.tool == Look {
+            let area = extent()
+            let limit = if low_memory { 720.0 } else { 1600.0 }
+            let scale = self.zoom.min(limit / area.width.max(area.height))
+            let height = (area.height * scale).ceil().to_int().max(1)
+            // A preview written with a recipe already shows its crop. If a
+            // local edit needs pixels outside that crop, keep the progress bar.
+            if field_of(note, "rendered") is True &&
+              frame.recipe_geometry != Some(@edit.Geometry::whole()) {
+              guard frame.recipe_geometry == Some(frame.edits.geometry) else {
+                return
+              }
+              self.base.paint_turned(picture, turn, height)
+            } else {
+              let (w, h) = photo_size()
+              self.base.paint_turned(
+                picture,
+                turn,
+                height,
+                photo=(w, h, frame.edits.geometry),
+              )
+            }
+            self.base_area = Some(area)
             self.place()
           }
         })
@@ -867,7 +971,7 @@ fn Stage::open(
     key="file",
     value=frame.file,
   )
-  fn fail(reason : String) {
+  fn fail(reason : EngineError) {
     if session != self.session {
       return
     }
@@ -876,11 +980,12 @@ fn Stage::open(
     self.idle = None
     self.base_area = None
     self.place()
-    frame.error = reason
-    page().mark("waiting", false)
+    frame.error = Some(reason)
+    finish_open()
+    fill_strip()
     refresh()
     if on_error is Some(send) {
-      send(engine_message(reason))
+      send(reason.message())
     }
   }
 
@@ -893,7 +998,12 @@ fn Stage::open(
       pool.ask(
         pool.hands[i],
         "open",
-        { "pixels": Json::boolean(i == 0) },
+        {
+          "pixels": Json::boolean(i == 0),
+          "workers": int(pool.hands.length()),
+          // Extra U16 samples to fit 96 MiB on touch and 384 MiB on desktop.
+          "extra": int(if touch_screen() { 50331648 } else { 201326592 }),
+        },
         receive,
         key="file",
         value=file,
@@ -903,8 +1013,7 @@ fn Stage::open(
       if session != self.session {
         return
       }
-      let error = failed(replies)
-      if !error.is_empty() {
+      if failed(replies) is Some(error) {
         fail(error)
         return
       }
@@ -912,23 +1021,18 @@ fn Stage::open(
         Err(reason) => fail(reason)
         Ok(info) => {
           frame.info = Some(info)
+          processing(frame.processing_size())
           self.arrange()
           refresh()
           if act is None && app.frames.length() > 1 {
+            // Reserve the final width before scrolling past the 3:2 placeholder.
+            if !frame.has_thumb {
+              frame.thumb.resize(thumb_width(extent()), 128)
+            }
             frame.cell.call("scrollIntoView")
           }
           let blocks = replies[0].num("blocks").to_int()
-          // Keep extra Bayer samples under 96 MiB on a phone and 384 MiB
-          // on a desktop. Larger LinearRaw images stay on one worker.
-          let extra = if touch_screen() { 50331648 } else { 201326592 }
-          self.replica_limit = if blocks > 0 &&
-            info.bayer &&
-            info.channels == 1 &&
-            info.sample_type == "u16" {
-            1 + extra / info.raw_width / info.raw_height
-          } else {
-            1
-          }
+          self.replica_limit = info.replica_limit
           let n = self.replica_limit.min(pool.hands.length())
           self.replicas = pool.hands[:n].to_owned()
           self.decode_blocks(
@@ -942,7 +1046,7 @@ fn Stage::open(
             session,
             () => {
               self.decode_ms = now() - started
-              self.fetch_overview(info, session, fail)
+              self.fetch_overview(info, frame.sampling, session, fail)
             },
             fail,
           )
@@ -962,7 +1066,7 @@ fn Stage::decode_blocks(
   first : Int32,
   session : Int32,
   done : () -> Unit,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
 ) -> Unit {
   if count == 0 {
     done()
@@ -984,8 +1088,7 @@ fn Stage::decode_blocks(
       if self.session != session {
         return
       }
-      let reason = failed(replies)
-      if !reason.is_empty() {
+      if failed(replies) is Some(reason) {
         fail(reason)
         return
       }
@@ -1009,8 +1112,8 @@ fn Stage::decode_blocks(
         if self.session != session {
           return
         }
-        if !reply.str("error").is_empty() {
-          fail(reply.str("error"))
+        if reply.problem() is Some(error) {
+          fail(error)
           return
         }
         if copies == 0 {
@@ -1045,6 +1148,104 @@ fn Stage::decode_blocks(
 }
 
 ///|
+/// Some cameras pad a 3:2 photograph to 4:3 with black rows at just
+/// one end. Measure a one-pixel-wide strip along the surplus axis. Only
+/// trust the borders if together they explain the aspect ratio mismatch.
+fn preview_span(
+  source : Js,
+  turn : Int32,
+  w : Int32,
+  h : Int32,
+  across~ : Bool,
+  visible : Double,
+) -> (Double, Double) {
+  let size = if across { w } else { h }
+  let spare = size.to_double() - visible
+  if spare >= 2.0 {
+    let (width, height) = if across { (w, 1) } else { (1, h) }
+    let strip = canvas(width, height)
+    strip.draw_turned(source, turn, width, height, [
+      width.to_double() / w.to_double(),
+      0.0,
+      0.0,
+      height.to_double() / h.to_double(),
+      0.0,
+      0.0,
+    ])
+    let pixels = strip.read_pixels()
+    fn black(i : Int32) -> Bool {
+      let at = i * 4
+      pixels[at] + pixels[at + 1] + pixels[at + 2] < 24
+    }
+    let mut first = 0
+    let mut end = size
+    while first < end && black(first) {
+      first += 1
+    }
+    while end > first && black(end - 1) {
+      end -= 1
+    }
+    let span = (end - first).to_double()
+    if span > 0.0 && (span - visible).abs() <= 1.0 {
+      return (first.to_double(), span)
+    }
+  }
+  (spare / 2.0, visible)
+}
+
+///|
+/// Fit the oriented preview to the visible photograph before applying
+/// the saved crop. Filmstrip thumbnails keep their own shape.
+fn Js::paint_turned(
+  self : Js,
+  source : Js,
+  turn : Int32,
+  height : Int32,
+  photo? : (Int32, Int32, @edit.Geometry),
+) -> Unit {
+  let w = source.num("width").to_int()
+  let h = source.num("height").to_int()
+  let (w, h) = if turn > 4 { (h, w) } else { (w, h) }
+  let (pw, ph, crop) = photo.unwrap_or((w, h, @edit.Geometry::whole()))
+  let (width, rows) = crop.output_size(pw, ph)
+  let k = (pw.to_double() / w.to_double()).max(ph.to_double() / h.to_double())
+  let (left, across) = preview_span(
+    source,
+    turn,
+    w,
+    h,
+    across=true,
+    pw.to_double() / k,
+  )
+  let (top, down) = preview_span(
+    source,
+    turn,
+    w,
+    h,
+    across=false,
+    ph.to_double() / k,
+  )
+  let kx = pw.to_double() / across
+  let ky = ph.to_double() / down
+  let scale = (1.0 / k).min(height.to_double() / rows.to_double())
+  let columns = (width.to_double() * scale).round().to_int().max(1)
+  let lines = (rows.to_double() * scale).round().to_int().max(1)
+  let sx = columns.to_double() / width.to_double()
+  let sy = lines.to_double() / rows.to_double()
+  let m = crop.mapping(pw, ph)
+  let (x, y) = from_photo(m, -left * kx, -top * ky)
+  // The inverse of the rotation and mirror is their transpose.
+  self.draw_turned(source, turn, columns, lines, [
+    sx * kx * m.a,
+    sy * kx * m.b,
+    sx * ky * m.c,
+    sy * ky * m.d,
+    sx * x,
+    sy * y,
+  ])
+}
+
+///|
 /// Decode the preview in a reply to `peek` and pass it on with its
 /// orientation. Does nothing without a preview.
 fn Frame::show_picture(
@@ -1053,7 +1254,22 @@ fn Frame::show_picture(
   act : (Js, Int32) -> Unit,
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
-  self.use_date(text_of(note, "date"))
+  self.use_note(note)
+  // Read recipes with the filmstrip, before a batch export selects the
+  // edited photos. A local change, even a reset, takes precedence.
+  let text = reply.str("recipe")
+  if self.recipe_geometry is None && !text.is_empty() {
+    let recipe = @json.parse(text) catch { _ => Json::null() }
+    let saved = @edit.Edits::parse(field_of(recipe, "edits"))
+    self.recipe_geometry = Some(saved.geometry)
+    self.sampling = @json.from_json(field_of(recipe, "sampling")) catch {
+      _ => None
+    }
+    if !self.recalled {
+      self.edits = saved
+      refresh()
+    }
+  }
   if number_of(note, "length") > 0.0 {
     decode_picture(
       reply.get("buffer"),
@@ -1068,56 +1284,121 @@ fn Frame::show_picture(
 fn Stage::fetch_overview(
   self : Stage,
   info : Info,
+  saved : @edit.Sampling?,
   session : Int32,
-  fail : (String) -> Unit,
+  fail : (EngineError) -> Unit,
 ) -> Unit {
-  let edge = info.width.max(info.height).to_double()
-  // Keep enough samples for the fitted canvas and an ordinary window
-  // resize. Avoid copying a 2K image to eight hands on a laptop.
-  let screen = (1.0 / self.fitting()).floor().to_int()
-  let step = screen.min((edge / 1280.0).to_int())
-  self.step = (edge / overview_edge()).ceil().to_int().max(step).max(1)
-  fetch_tiles(
-    [(0, 0, info.width, info.height)],
-    self.step,
-    tiles => {
-      if session != self.session {
-        return
-      }
-      // Keep the overview only if another worker will need a copy.
-      let more = pool.starting > 0 || pool.hands.length() < pool.ready.length()
-      gather(
-        pool.hands.length(),
-        (i, receive) => {
-          give_scene(
-            pool.hands[i],
-            tiles[0],
-            0,
-            receive,
-            copy=more || i + 1 < pool.hands.length(),
+  // A different window or a recalled crop can change the overview step.
+  // Preserve the sampling used for the saved DNG's tone and noise analysis.
+  let area = extent()
+  let (across, down) = self.fit_pixels()
+  self.sampling = saved.unwrap_or({
+    width: across * info.width.to_double() / area.width,
+    height: down * info.height.to_double() / area.height,
+    touch: touch_screen(),
+  })
+  let step = self.sampling.step(info.width, info.height)
+  self.step = step
+  // A warped or calibrated overview can supply a second grid. Split at
+  // a boundary of both grids so their edge bins never need re-averaging.
+  let camera_step = if step > 1 &&
+    info.camera_step > 1 &&
+    info.camera_step != step {
+    info.camera_step
+  } else {
+    0
+  }
+  let group = step * camera_step.max(1)
+  let rows = (info.height - 1) / group + 1
+  let count = if step == 1 { 1 } else { self.replicas.length().min(rows) }
+  fn share(bands : Array[Js]) {
+    if session != self.session {
+      return
+    }
+    // An unsplit overview is already on the source hand. With a single
+    // hand and no pending starts no pixels cross the worker boundary.
+    let first = if count == 1 { 1 } else { 0 }
+    let tile = if count > 1 {
+      join_bands(FixedArray::from_array(bands))
+    } else {
+      bands.get(0).unwrap_or(nothing())
+    }
+    let n = pool.hands.length() - first
+    let paired = count > 1 && camera_step > 0
+    let more = pool.starting > 0 || pool.hands.length() < pool.ready.length()
+    gather(
+      if paired {
+        n + 1
+      } else {
+        n
+      },
+      (i, receive) => {
+        if i == n {
+          let camera = join_bands(
+            FixedArray::makei(count, j => bands[j].get("camera")),
           )
-        },
-        replies => {
-          if session != self.session {
-            return
-          }
-          let error = failed(replies)
-          if !error.is_empty() {
-            fail(error)
-            return
-          }
-          self.ready = true
-          if more {
-            self.late_overview = Some(tiles[0])
-          }
-          self.arrange()
-          refresh()
-          self.redraw()
-          mention_gestures()
-        },
+          give_scene(pool.hands[0], camera, 3, receive)
+          return
+        }
+        give_scene(
+          pool.hands[first + i],
+          tile,
+          0,
+          receive,
+          copy=more || i + 1 < n,
+        )
+      },
+      replies => {
+        if session != self.session {
+          return
+        }
+        if failed(replies) is Some(error) {
+          fail(error)
+          return
+        }
+        self.ready = true
+        if more {
+          self.late_overview = Some(tile)
+        }
+        self.arrange()
+        refresh()
+        self.redraw()
+        mention_gestures()
+      },
+    )
+  }
+  if count == 1 {
+    fetch_tiles(
+      [(0, 0, info.width, info.height)],
+      step,
+      share,
+      fail,
+      overview=true,
+      camera_step~,
+    )
+    return
+  }
+  // A replica already has every sensor sample. Split at overview row
+  // boundaries so each partial bin belongs to exactly one worker.
+  gather(
+    count,
+    (i, receive) => {
+      let start = rows * i / count * group
+      let end = if i + 1 == count {
+        info.height
+      } else {
+        rows * (i + 1) / count * group
+      }
+      fetch_tiles(
+        [(0, start, info.width, end - start)],
+        step,
+        tiles => receive(tiles[0]),
+        fail,
+        worker=i,
+        camera_step~,
       )
     },
-    fail,
+    share,
   )
 }
 
@@ -1130,7 +1411,17 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
   // Opening or closing a photo replaces the whole group.
   let hands = pool.hands
   let mut spare = self.replica_limit - self.replicas.length()
+  fn joined() {
+    self.joining -= 1
+    if self.joining == 0 && !exporter.running && !merge.running {
+      processing("")
+    }
+  }
   fn add(hand : Js) {
+    if self.joining == 0 {
+      processing(frame.processing_size())
+    }
+    self.joining += 1
     let replica = spare > 0
     if replica {
       spare -= 1
@@ -1140,16 +1431,21 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
       "open",
       { "pixels": false, "replica": Json::boolean(replica) },
       reply => {
-        guard physical_equal(hands, pool.hands) && reply.str("error").is_empty() else {
+        guard physical_equal(hands, pool.hands) else { return }
+        if !reply.str("error").is_empty() {
+          joined()
           return
         }
-        give_scene(hand, tile, 0, copy=true, prepare=replica, scene => {
-          if physical_equal(hands, pool.hands) && scene.str("error").is_empty() {
+        give_scene(hand, tile, 0, copy=true, scene => {
+          guard physical_equal(hands, pool.hands) else { return }
+          joined()
+          if scene.str("error").is_empty() {
             hands.push(hand)
             if replica {
               self.replicas.push(hand)
             }
-            // Detail rectangles are partitioned by the number of hands.
+            // Both the draft size and detail partitions depend on this count.
+            self.reduction = 0
             self.tiles = ""
           }
         })
@@ -1171,14 +1467,14 @@ fn Stage::expand(self : Stage, tile : Js) -> Unit {
 fn Stage::measure_noise(self : Stage) -> Unit {
   let session = self.session
   let count = pool.hands.length()
-  fn finish(error : String) {
+  fn finish(error : EngineError?) {
     if self.session != session {
       return
     }
     self.busy = false
     self.sampled = count
-    if !error.is_empty() {
-      notice(engine_message(error))
+    if error is Some(error) {
+      notice(error.message(), photo_only=true)
     }
     self.pump()
   }
@@ -1186,8 +1482,8 @@ fn Stage::measure_noise(self : Stage) -> Unit {
     if session != self.session {
       return
     }
-    if !parts.str("error").is_empty() {
-      finish(parts.str("error"))
+    if parts.problem() is Some(problem) {
+      finish(Some(problem))
       return
     }
     gather(

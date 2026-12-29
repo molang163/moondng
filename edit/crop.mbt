@@ -56,6 +56,13 @@ fn turn(x : Double, y : Double, degrees : Double) -> (Double, Double) {
 }
 
 ///|
+/// Each crop side projects onto its original axis with a factor of cos(angle).
+/// A tilted side can therefore be longer than the photograph along that axis.
+fn crop_extent_limit(angle : Double) -> Double {
+  1.0 / @math.cos(angle * @math.PI / 180.0)
+}
+
+///|
 /// Return the crop in pixels of the straightened photograph, given the
 /// original width and height in pixels.
 ///
@@ -264,7 +271,8 @@ pub fn Geometry::with_ratio(
   height : Int32,
 ) -> Geometry {
   let (w, h) = self.plane_size(width, height)
-  let across = w.min(h * ratio)
+  // Start at the bound for each side alone. shrink then fits all four corners.
+  let across = w.min(h * ratio) * crop_extent_limit(self.angle)
   let down = across / ratio
   let start = { ..self.uncropped(), width: across / w, height: down / h, }
   let start = start.shrink(self.angle, width, height)

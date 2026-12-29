@@ -17,16 +17,41 @@ struct XmpRuntime {
 #endif
 
 int main(int argc, char **argv) {
-    const bool stored = argc == 4 && !std::strcmp(argv[3], "--stored");
-    if (argc != 3 && !stored) {
-        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored]\n";
+    bool stored = false, second = false;
+    if (argc < 3 || argc > 5) {
+        std::cerr << "usage: libraw_compare input.dng actual.raw|- [--stored] [--second]\n"
+                     "       libraw_compare input.dng - --float\n";
         return 2;
+    }
+    const bool floating = argc == 4 && !std::strcmp(argv[2], "-") && !std::strcmp(argv[3], "--float");
+    for (int i = 3; !floating && i < argc; ++i) {
+        if (!stored && !std::strcmp(argv[i], "--stored")) stored = true;
+        else if (!second && !std::strcmp(argv[i], "--second")) second = true;
+        else return 2;
     }
 #ifdef MOONDNG_USE_DNGSDK
     XmpRuntime xmp;
     dng_host host;
 #endif
     LibRaw raw;
+    if (floating) {
+#if LIBRAW_VERSION >= LIBRAW_MAKE_VERSION(0, 21, 0)
+        auto &params = raw.imgdata.rawparams;
+        params.options &= ~LIBRAW_RAWOPTIONS_CONVERTFLOAT_TO_INT;
+        params.use_dngsdk = 0;
+        params.use_rawspeed = 0;
+#else
+        std::cerr << "Float comparisons require LibRaw 0.21 or newer\n";
+        return 2;
+#endif
+    }
+    if (second) {
+#if LIBRAW_VERSION >= LIBRAW_MAKE_VERSION(0, 21, 0)
+        raw.imgdata.rawparams.shot_select = 1;
+#else
+        raw.imgdata.params.shot_select = 1;
+#endif
+    }
 #ifdef MOONDNG_USE_DNGSDK
     // LibRaw 0.22.3 always delegates JPEG XL to the SDK when available.
     // Keep its native decoders for other formats and request stage 1.
@@ -38,6 +63,10 @@ int main(int argc, char **argv) {
         LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL);
 #endif
     int err = raw.open_file(argv[1]);
+    if (!err && second && raw.imgdata.idata.raw_count != 2) {
+        std::cerr << "LibRaw did not find two readings\n";
+        return 1;
+    }
     if (!err && stored) {
         // LibRaw normally expands LinearizationTable while unpacking. Use
         // an identity curve for the separate pre-table comparison only.
@@ -52,6 +81,21 @@ int main(int argc, char **argv) {
     const auto &data = raw.imgdata.rawdata;
     const size_t width = data.sizes.raw_width, height = data.sizes.raw_height;
     const size_t pitch = data.sizes.raw_pitch;
+    if (floating) {
+        const size_t channels = data.float_image ? 1 : data.float3_image ? 3 : 0;
+        const size_t row = width * channels * sizeof(float);
+        if (!row || !height || pitch < row) {
+            std::cerr << "No usable LibRaw float mosaic or RGB raster\n";
+            return 1;
+        }
+        // Preserve the reference geometry even if the sample count matches.
+        std::cout << height << ' ' << width << ' ' << channels << '\n';
+        const char *pixels = channels == 1 ? reinterpret_cast<const char *>(data.float_image)
+                                           : reinterpret_cast<const char *>(data.float3_image);
+        for (size_t y = 0; y < height; ++y)
+            std::cout.write(pixels + y * pitch, row);
+        return std::cout ? 0 : 1;
+    }
     // The integer LinearRaw decoders may pad each RGB pixel to four words.
     const size_t step = data.raw_image ? 1 : data.color3_image ? 3 : data.color4_image ? 4 : 0;
     const size_t channels = step == 1 ? 1 : 3;

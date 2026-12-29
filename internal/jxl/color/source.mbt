@@ -33,14 +33,44 @@ pub fn SourceTransform::apply(
   self : SourceTransform,
   buf : Array[FixedArray[Float]],
   count : Int32,
+  blend? : (Array[FixedArray[Float]], Int32, Int32) -> Unit,
+  offset~ : Int32 = 0,
 ) -> Int32 raise @bitstream.JxlError {
-  let { bias, matrix, encoding, target, fused, } = self
+  self.to_linear(buf, count)
+  let planes = if self.encoding.colour_space == Grey { 1 } else { 3 }
+  if blend is Some(composite) {
+    composite(buf, offset, count)
+  }
+  source_transfer(buf, count, self.encoding, self.target, planes)
+  planes
+}
+
+///|
+/// Invert XYB in the source primaries. For grey, only plane zero is
+/// needed. A caller packing integer samples can fuse transfer and rounding.
+pub fn SourceTransform::to_linear(
+  self : SourceTransform,
+  buf : Array[FixedArray[Float]],
+  count : Int32,
+) -> Unit {
+  let { bias, matrix, encoding, fused, .. } = self
   let x = buf[0]
   let y = buf[1]
   let b = buf[2]
   let rl = matrix[0]
   let rm = matrix[1]
   let rs = matrix[2]
+  if encoding.colour_space == Grey {
+    for i in 0..<count {
+      let MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+      x[i] = if fused {
+        mul_add_f32(rs, s, mul_add_f32(rm, m, rl * l))
+      } else {
+        rl * l + rm * m + rs * s
+      }
+    }
+    return
+  }
   let gl = matrix[3]
   let gm = matrix[4]
   let gs = matrix[5]
@@ -62,9 +92,6 @@ pub fn SourceTransform::apply(
     y[i] = green
     b[i] = blue
   }
-  let planes = if encoding.colour_space == Grey { 1 } else { 3 }
-  source_transfer(buf, count, encoding, target, planes)
-  planes
 }
 
 ///|

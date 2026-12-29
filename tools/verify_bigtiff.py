@@ -235,7 +235,7 @@ def exercise(cli, source, path):
     with path.open("wb") as f:
         f.write(b"II*\x00")
         f.truncate(536870913)
-    reject(cli, path, "oversized classic TIFF", 2)
+    reject(cli, path, "oversized classic TIFF", 1)
     print(f"LG #3864: {length} bytes, raw IFD at {RAW_IFD}, pixels at {PIXELS}, "
           "placeholder rejected, 4x2 preview verified, RAW and PPM identical, 12 bad inputs rejected")
 

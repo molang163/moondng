@@ -1,0 +1,19 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/internal/ljpeg",
+  "molang163/moondng/internal/jxl_encode",
+  "molang163/moondng/edit",
+  "molang163/moondng/internal/recipe",
+  "molang163/moondng/internal/output",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/compress/zlib",
+  "moonbitlang/core/string",
+}
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/compress/zlib" ],
+)

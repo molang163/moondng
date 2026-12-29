@@ -1,18 +1,24 @@
 import {
+  "molang163/moondng/internal/burst" @shots,
+  "molang163/moondng/write",
+  "molang163/moondng/burst",
   "molang163/moondng" @dng,
   "molang163/moondng/edit",
-  "molang163/moondng/internal/png",
+  "molang163/moondng/hdr",
+  "molang163/moondng/internal/output",
   "molang163/moondng/studio/inspect",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
 }
 
-supported_targets = "wasm-gc"
+supported_targets = "wasm-gc+wasm"
 
 pkgtype(kind: "foreign_library")
 
 options(
+  targets: { "memory_gc.mbt": [ "wasm-gc" ], "memory_wasm.mbt": [ "wasm" ] },
   link: {
+    "wasm": { "export-memory-name": "memory" },
     "wasm-gc": {
       "export-memory-name": "memory",
       "memory-limits": { "min": 1, "max": 65536 },

@@ -99,11 +99,20 @@ fn Ifd::preview_info(
   photo : Int32,
   issues : Array[CompatibilityIssue],
 ) -> PreviewInfo raise DngError {
-  let gain = if self.entries.contains(51112) {
+  let mut gain = if self.entries.contains(51112) {
     let (_, _, pos) = self.field(51112, [12], count=1)
     self.file.real64(pos)
   } else {
     1.0
+  }
+  if gain <= 0.0 && photo is (0 | 1 | 2 | 6) {
+    // A rendered preview is already in its display space. Only a reduced
+    // RAW development path divides samples by this factor.
+    issues.push({
+      field: "RawToPreviewGain",
+      message: "ignoring nonpositive gain on a rendered preview",
+    })
+    gain = 1.0
   }
   guard gain > 0.0 else { raise Invalid("RawToPreviewGain must be positive") }
   {
@@ -309,6 +318,26 @@ fn Ifd::check_auxiliary_strips(
 }
 
 ///|
+// NewSubFileType 5 describes a reduced RAW. A rendered preview may have
+// the same dimensions but does not carry its sensor geometry.
+fn AuxiliaryInfo::reduced_partner(
+  self : AuxiliaryInfo,
+  images : Array[AuxiliaryInfo],
+) -> Int32? {
+  if self.role == ReducedTransparency {
+    for image in images {
+      if image.role is (Preview | Alternative) &&
+        image.is_raw() &&
+        image.width == self.width &&
+        image.height == self.height {
+        return Some(image.index)
+      }
+    }
+  }
+  None
+}
+
+///|
 fn auxiliary_info(
   dirs : Array[Ifd],
   orientation : Int32,
@@ -388,6 +417,29 @@ fn auxiliary_info(
           message: "\{label} has a single value of 1, using full-range JPEG",
         })
       }
+    }
+    if role is (Preview | Alternative) &&
+      photo == 0 &&
+      samples == 1 &&
+      compression == 1 &&
+      format == 1 &&
+      bits is (8 | 16) {
+      issues.push({
+        field: "PhotometricInterpretation",
+        message: "using uncompressed WhiteIsZero in \{label}",
+      })
+    }
+    if role is (Preview | Alternative) &&
+      photo is (1 | 2) &&
+      format == 1 &&
+      (
+        (compression == 8 && bits is (8 | 16)) ||
+        (compression == 34892 && bits == 8)
+      ) {
+      issues.push({
+        field: "Compression",
+        message: "nonstandard compression \{compression} for \{bits}-bit preview in \{label}",
+      })
     }
     let (jxl_distance, jxl_effort, jxl_decode_speed) = dir.jxl_parameters(
       compression, issues,
@@ -477,7 +529,76 @@ fn auxiliary_info(
     }
     items.push(image)
   }
+  for image in items {
+    if image.role == ReducedTransparency && image.reduced_partner(items) is None {
+      issues.push({
+        field: "NewSubfileType",
+        message: "image \{image.index} has no matching reduced RAW for alignment",
+      })
+    }
+  }
   items
+}
+
+///|
+// DNG 1.7.1 p. 21 requires lossless JPEG for RGB. Only check, not
+// metadata inspection, may read a preview payload to tell the two apart.
+fn DngFile::rgb_preview_headers(
+  file : DngFile,
+  size : UInt64,
+) -> Array[(Int32, UInt64, UInt64)] {
+  let headers = []
+  for image in file.main.meta.auxiliary {
+    guard image.role is (Preview | Alternative) &&
+      image.compression == 7 &&
+      image.photometric == 2 &&
+      image.bits == 8 else {
+      continue
+    }
+    let (dir, _) = file.select_image(Some(image.index)) catch { _ => continue }
+    let tag = if dir.entries.contains(324) { 324 } else { 273 }
+    let offsets = dir.addresses(tag, 1_000_000, first_only=true) catch {
+      _ => continue
+    }
+    let counts = dir.addresses(
+      if tag == 324 {
+        325
+      } else {
+        279
+      },
+      1_000_000,
+      first_only=true,
+    ) catch {
+      _ => continue
+    }
+    guard offsets is [pos] &&
+      counts is [n] &&
+      pos >= 8 &&
+      pos <= size &&
+      n >= 4 &&
+      n <= size - pos else {
+      continue
+    }
+    // A diagnostic should not load a multi-megapixel image. An incomplete
+    // header remains undecided until the user actually extracts the layer.
+    headers.push((image.index, pos, n.min(65536)))
+  }
+  headers
+}
+
+///|
+fn DngFile::check_rgb_preview(
+  file : DngFile,
+  index : Int32,
+  header : BytesView,
+) -> Unit {
+  let marker = jpeg_sof(header) catch { _ => return }
+  if marker is (0xc0..<=0xc2 | 0xc9 | 0xca) {
+    file.main.meta.compatibility.issues.push({
+      field: "Compression",
+      message: "RGB preview in image \{index} uses DCT instead of lossless JPEG",
+    })
+  }
 }
 
 ///|
@@ -658,4 +779,17 @@ fn Ifd::proxy_info(
     ),
     default_crop_size: original_crop.unwrap_or(original.unwrap_or(crop)),
   })
+}
+
+///|
+/// DNG PreviewSettingsDigest for the byte representation of the settings
+/// that produced a preview. The application defines that representation.
+///
+/// ```mbt check
+/// test {
+///   assert_eq(@moondng.PreviewInfo::settings_digest(b"{}"[:]).length(), 16)
+/// }
+/// ```
+pub fn PreviewInfo::settings_digest(settings : BytesView) -> Bytes {
+  dng_md5(settings)
 }

@@ -15,7 +15,11 @@ const auxiliary = process.argv[2] === "--auxiliary";
 const metadata = process.argv[2] === "--metadata";
 const reject = process.argv[2] === "--reject";
 const samples = process.argv[2] === "--samples";
-const files = process.argv.slice(advanced || profiles || auxiliary || metadata || reject || samples ? 3 : 2);
+const nativeReference = process.argv[2] === "--native-reference";
+if (nativeReference && process.argv.length !== 6)
+  throw new Error("usage: node tools/verify_backends.mjs --native-reference RAW PPM INPUT.dng");
+const files = nativeReference ? [process.argv[5]]
+  : process.argv.slice(advanced || profiles || auxiliary || metadata || reject || samples ? 3 : 2);
 if (!files.length) throw new Error("usage: node tools/verify_backends.mjs [--advanced|--profiles|--auxiliary|--metadata|--reject|--samples] INPUT.dng ...");
 const native = ["_build/native/release/build/cmd/moondng/moondng.exe"];
 const wasm = ["moonrun", "_build/wasm/release/build/cmd/moondng/moondng.wasm"];
@@ -370,7 +374,10 @@ for (const path of files) {
       checkAuxiliary(path, folder);
       continue;
     }
-    const expected = run(native, path, folder);
+    // regress.py has already produced both native files for this photo.
+    const expected = nativeReference
+      ? {raw: read(process.argv[3]), color: read(process.argv[4])}
+      : run(native, path, folder);
     // Each executable must create its own new files.
     const other = run(wasm, path, mkdtempSync(join(folder, "wasm-")));
     compare(other.raw, expected.raw, "wasm sensor");

@@ -283,18 +283,72 @@ pub fn Image::preview_rgb8(self : Image) -> Bytes {
 /// by the least amount that brings the brightest channel back in gamut.
 #inline
 fn natural(r : Double, g : Double, b : Double) -> RGB {
-  let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0)
+  let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  let y = if luminance <= 0.0 { 0.0 } else { luminance }
   if y >= 1.0 {
     return RGB(1.0, 1.0, 1.0)
   }
   let scale = (2.0 + y) / (1.0 + 2.0 * y)
-  let peak = r.max(g).max(b)
+  // The peak is only used in the highlight formula when positive.
+  // Equal signed zeros take the same in-gamut branch.
+  let rg = if r > g { r } else { g }
+  let peak = if rg > b { rg } else { b }
   if peak * scale <= 1.0 {
     return RGB(r * scale, g * scale, b * scale)
   }
   let luma = y * scale
   let chroma = (1.0 - luma) / (peak - y)
   RGB(luma + chroma * (r - y), luma + chroma * (g - y), luma + chroma * (b - y))
+}
+
+///|
+/// Camera, reconstruction and color choices shared by integer and float
+/// development. Use a record update on DevelopSettings::new() to change
+/// individual settings. See RawImage::develop for ranges. A missing look
+/// follows the selected profile for SDR and stays off for linear output.
+/// Missing temperature and orientation use the file metadata.
+pub(all) struct DevelopSettings {
+  exposure : Double
+  brightness : Double
+  saturation : Double
+  temperature : Double?
+  tint : Double
+  single : Bool
+  hue_sat : Bool
+  profile_gain : Bool
+  look : Bool?
+  icc : IccMode
+  highlights : Bool
+  lens : Bool
+  stage : Stage
+  algorithm : Demosaicer
+  orientation : Int32?
+  sample : Int32
+  best_quality : Bool
+}
+
+///|
+/// The defaults used by RawImage::develop and RawImage::develop_float.
+pub fn DevelopSettings::new() -> DevelopSettings {
+  {
+    exposure: 0.0,
+    brightness: 0.0,
+    saturation: 1.0,
+    temperature: None,
+    tint: 0.0,
+    single: false,
+    hue_sat: true,
+    profile_gain: true,
+    look: None,
+    icc: Off,
+    highlights: false,
+    lens: true,
+    stage: SRGB,
+    algorithm: Bilinear,
+    orientation: None,
+    sample: 0,
+    best_quality: false,
+  }
 }
 
 ///|
@@ -307,8 +361,8 @@ priv struct OutputTransform {
   preserve_ratios : Bool
   icc : IccProfile?
   hue_sat : HueSatTransform?
-  profile_gain : ProfileGainTable?
-  to_rimm : Array[Double]
+  matrix : RgbMatrix?
+  profile_gain : (ProfileGainTable, RgbMatrix)?
   stage : Stage
   gains : Array[Double]
   gain : Double
@@ -320,22 +374,26 @@ priv struct OutputTransform {
 ///|
 fn OutputTransform::new(
   camera : Camera,
-  stage : Stage,
+  settings : DevelopSettings,
   tone : Tone,
-  exposure : Double,
-  brightness : Double,
-  saturation : Double,
-  single : Bool,
-  temperature : Double?,
-  tint : Double,
   selected~ : CameraProfile,
   masks~ : Array[SemanticMask] = [],
-  hue_sat~ : Bool = true,
-  profile_gain~ : Bool = true,
   look~ : Bool = false,
   icc~ : IccProfile? = None,
   output_referred~ : Bool = false,
 ) -> OutputTransform raise DngError {
+  let {
+    stage,
+    exposure,
+    brightness,
+    saturation,
+    single,
+    temperature,
+    tint,
+    hue_sat,
+    profile_gain,
+    ..
+  } = settings
   guard exposure >= -16.0 && exposure <= 16.0 else {
     raise InvalidOption("exposure must be between -16 and +16 stops")
   }
@@ -396,16 +454,23 @@ fn OutputTransform::new(
   guard ev >= -32.0 && ev <= 32.0 else {
     raise Invalid("BaselineExposure out of range")
   }
-  let profile_gain = if stage == SRGB && icc is None && profile_gain {
-    selected.gain
+  let matrix = if stage == SRGB &&
+    gains.length() == 3 &&
+    hue_sat is None &&
+    profile is Some(t) {
+    Some(RgbMatrix::new(t.matrix))
   } else {
     None
   }
-  let to_rimm = if profile_gain is Some(_) {
+  let profile_gain = if stage == SRGB &&
+    icc is None &&
+    profile_gain &&
+    selected.gain is Some(map) {
     let baseline = @math.pow(2.0, ev)
-    inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
+    let to_rimm = inverse3(rimm_to_srgb(), "RIMM").map(v => v * baseline)
+    Some((map, RgbMatrix::new(to_rimm)))
   } else {
-    []
+    None
   }
   // Keep a negative camera baseline in the display curve. User EV is
   // always linear and does not move the spatial gain table's index.
@@ -424,8 +489,8 @@ fn OutputTransform::new(
     preserve_ratios,
     icc,
     hue_sat,
+    matrix,
     profile_gain,
-    to_rimm,
     stage,
     gains,
     gain: @math.pow(2.0, if protect_white { exposure } else { exposure + ev }),
@@ -447,8 +512,36 @@ fn OutputTransform::new(
 }
 
 ///|
+// Load the nine coefficients once when transforming a scanline.
+#valtype
+priv struct RgbMatrix(RGB, RGB, RGB)
+
+///|
+fn RgbMatrix::new(m : Array[Double]) -> RgbMatrix {
+  RgbMatrix(RGB(m[0], m[1], m[2]), RGB(m[3], m[4], m[5]), RGB(m[6], m[7], m[8]))
+}
+
+///|
+#inline
+fn RgbMatrix::apply(
+  self : RgbMatrix,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> RGB {
+  let RgbMatrix(x, y, z) = self
+  RGB(
+    x.0 * r + x.1 * g + x.2 * b,
+    y.0 * r + y.1 * g + y.2 * b,
+    z.0 * r + z.1 * g + z.2 * b,
+  )
+}
+
+///|
 #inline
 fn matrix_rgb(m : Array[Double], r : Double, g : Double, b : Double) -> RGB {
+  // This runs per pixel. On Wasm-GC a temporary RgbMatrix allocates
+  // four objects. Only prepare matrices that can be reused across a row.
   RGB(
     m[0] * r + m[1] * g + m[2] * b,
     m[3] * r + m[4] * g + m[5] * b,
@@ -503,10 +596,8 @@ fn OutputTransform::linear_rgb(
   }
   let RGB(r, g, b) = if self.hue_sat is Some(m) {
     m.apply(r, g, b, self.preserve_ratios)
-  } else if self.stage == SRGB &&
-    self.gains.length() == 3 &&
-    self.profile is Some(t) {
-    matrix_rgb(t.matrix, r, g, b)
+  } else if self.matrix is Some(matrix) {
+    matrix.apply(r, g, b)
   } else {
     RGB(r, g, b)
   }
@@ -517,8 +608,8 @@ fn OutputTransform::linear_rgb(
   }
   // Look up the curve at baseline EV, independent of user edits. A scalar
   // gain commutes with a linear color matrix, so apply it directly in sRGB.
-  let gain = if self.profile_gain is Some(m) {
-    let RGB(rr, gg, bb) = matrix_rgb(self.to_rimm, r, g, b)
+  let gain = if self.profile_gain is Some((m, to_rimm)) {
+    let RGB(rr, gg, bb) = to_rimm.apply(r, g, b)
     self.gain * m.gain(x, y, rr, gg, bb)
   } else {
     self.gain
@@ -534,9 +625,10 @@ fn OutputTransform::display_rgb(
   r : Double,
   g : Double,
   b : Double,
+  rounding~ : ProfileRounding = Exact,
 ) -> RGB {
   let RGB(r, g, b) = if self.look is Some(look) {
-    look.apply(x, y, r, g, b)
+    look.apply(x, y, r, g, b, rounding~)
   } else {
     RGB(r, g, b)
   }
@@ -610,22 +702,34 @@ fn RawImage::preview_gain(self : RawImage) -> Double raise DngError {
 }
 
 ///|
+fn Metadata::buffers_rgb(self : Metadata, ops : Array[Correction]) -> Bool {
+  let permuted = rgb_filters(self.cfa_plane_color) &&
+    self.cfa_plane_color != [0, 1, 2]
+  (permuted && !ops.is_empty()) ||
+  ops.any(op => {
+    op is (Trim(_) | Repair(_, _)) || (op is Deform(w, _) && !w.streaming)
+  }) ||
+  ops.filter(op => op is Deform(_, _)).length() > 1
+}
+
+///|
+fn Warp::needs_rows(self : Warp, corrections_before : Bool) -> Bool {
+  self.low != 1.0 || self.high != 1.0 || corrections_before
+}
+
+///|
 // Both offline development and editable tiles read the same corrected,
 // white-balanced camera planes, including any pre- and post-warp opcodes.
 fn RawImage::render_source(
   self : RawImage,
   plan : OpcodePlan,
   output : OutputTransform,
-  stage : Stage,
-  algorithm : Demosaicer,
-  lens : Bool,
-  highlights : Bool,
-  as_shot : Bool,
-  sample : Int32,
+  settings : DevelopSettings,
   opacity? : Opacity,
   region? : Rect,
 ) -> RenderSource raise DngError {
   let meta = self.meta
+  let { stage, algorithm, lens, highlights, sample, .. } = settings
   let recover = highlights && stage == SRGB && meta.bayer.is_bayer()
   // Keep only the measured plane in CFA Sensor views. Other stages retain
   // the camera's actual plane count through correction, scaling and edits.
@@ -670,7 +774,9 @@ fn RawImage::render_source(
   } else {
     let plane = self.mosaic(gains, lens, sample, opacity?, region?)
     let recovered = if recover {
-      let shot = if as_shot {
+      let shot = if settings.temperature is None &&
+        settings.tint == 0.0 &&
+        !settings.single {
         gains
       } else {
         color_transform(meta.camera).gains
@@ -686,17 +792,10 @@ fn RawImage::render_source(
     (Reconstruction::new(plane, stage, algorithm), recovered)
   }
   let ops = if stage == Sensor { [] } else { plan.rgb }
-  let permuted = rgb_filters(meta.cfa_plane_color) &&
-    meta.cfa_plane_color != [0, 1, 2]
-  let buffered = (permuted && !ops.is_empty()) ||
-    ops.any(op => {
-      op is (Trim(_) | Repair(_, _)) || (op is Deform(w, _) && !w.streaming)
-    }) ||
-    ops.filter(op => op is Deform(_, _)).length() > 1
   let mut warp : Warp? = None
   let before = []
   let after = []
-  let source = if buffered {
+  let source = if meta.buffers_rgb(ops) {
     source.corrected(plan, meta, gains, opacity?)
   } else {
     let has_warp = ops.any(op => op is Deform(_, _))
@@ -711,8 +810,7 @@ fn RawImage::render_source(
     }
     source
   }
-  let rows = if warp is Some(op) &&
-    (op.low != 1.0 || op.high != 1.0 || !before.is_empty()) {
+  let rows = if warp is Some(op) && op.needs_rows(!before.is_empty()) {
     Some(
       WarpRows::new(
         op,
@@ -908,30 +1006,60 @@ pub fn RawImage::develop(
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
 ) -> Image raise DngError {
+  self.develop_with(
+    {
+      exposure,
+      brightness,
+      saturation,
+      temperature,
+      tint,
+      single,
+      hue_sat,
+      profile_gain,
+      look,
+      icc,
+      highlights,
+      lens,
+      stage,
+      algorithm,
+      orientation,
+      sample,
+      best_quality,
+    },
+    tone~,
+    bits~,
+    preview_edge~,
+    mask?,
+    background~,
+  )
+}
+
+///|
+/// Develop with reusable camera settings. Output depth, tone, previews
+/// and mask compositing have the same defaults as RawImage::develop.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let settings = { ..@moondng.DevelopSettings::new(), exposure: 0.5, }
+///   let image = raw.develop_with(settings)
+///   assert_eq(image.pixels, raw.develop(exposure=0.5).pixels)
+/// }
+/// ```
+pub fn RawImage::develop_with(
+  self : RawImage,
+  settings : DevelopSettings,
+  tone~ : Tone = Natural,
+  bits~ : Int32 = 8,
+  preview_edge~ : Int32 = 0,
+  mask? : AuxiliaryImage,
+  background~ : MaskBackground = Transparent,
+) -> Image raise DngError {
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
-  let look = look.unwrap_or(
-    icc == Off && self.chosen().default_look(stage, tone),
-  )
   let result = self.render(
-    exposure~,
-    brightness~,
-    saturation~,
-    temperature?,
-    tint~,
-    single~,
-    hue_sat~,
-    profile_gain~,
-    look~,
-    icc~,
-    highlights~,
-    lens~,
-    stage~,
-    algorithm~,
-    orientation?,
-    sample~,
-    best_quality~,
+    settings,
     tone~,
     bits~,
     preview_edge~,
@@ -943,7 +1071,7 @@ pub fn RawImage::develop(
     height: result.height,
     bits,
     pixels: result.pixels,
-    stage,
+    stage: settings.stage,
     tone: result.tone,
     alpha: result.alpha,
     preview: result.preview,
@@ -1002,29 +1130,41 @@ pub fn RawImage::develop_float(
   sample~ : Int32 = 0,
   best_quality~ : Bool = false,
 ) -> FloatImage raise DngError {
-  let result = self.render(
-    exposure~,
-    brightness~,
-    saturation~,
-    temperature?,
-    tint~,
-    single~,
-    hue_sat~,
-    profile_gain~,
-    look~,
-    icc~,
-    highlights~,
-    lens~,
-    stage~,
-    algorithm~,
-    orientation?,
-    sample~,
-    best_quality~,
-    tone=Linear,
-    bits=32,
-    preview_edge=0,
-  )
-  { width: result.width, height: result.height, pixels: result.pixels, stage, }
+  self.develop_float_with({
+    exposure,
+    brightness,
+    saturation,
+    temperature,
+    tint,
+    single,
+    hue_sat,
+    profile_gain,
+    look: Some(look),
+    icc,
+    highlights,
+    lens,
+    stage,
+    algorithm,
+    orientation,
+    sample,
+    best_quality,
+  })
+}
+
+///|
+/// Render linear floating-point RGB with the same camera settings as
+/// RawImage::develop_with. Values below zero and above one are preserved.
+pub fn RawImage::develop_float_with(
+  self : RawImage,
+  settings : DevelopSettings,
+) -> FloatImage raise DngError {
+  let result = self.render(settings, tone=Linear, bits=32, preview_edge=0)
+  {
+    width: result.width,
+    height: result.height,
+    pixels: result.pixels,
+    stage: settings.stage,
+  }
 }
 
 ///|
@@ -1065,25 +1205,9 @@ fn check_float_output(width : Int32, height : Int32) -> Unit raise DngError {
 ///|
 fn RawImage::render(
   self : RawImage,
-  exposure~ : Double,
-  brightness~ : Double,
-  saturation~ : Double,
-  temperature? : Double,
-  tint~ : Double,
-  single~ : Bool,
-  hue_sat~ : Bool,
-  profile_gain~ : Bool,
-  look~ : Bool,
-  icc~ : IccMode,
-  highlights~ : Bool,
-  lens~ : Bool,
-  stage~ : Stage,
-  algorithm~ : Demosaicer,
+  settings : DevelopSettings,
   tone~ : Tone,
   bits~ : Int32,
-  orientation? : Int32,
-  sample~ : Int32,
-  best_quality~ : Bool,
   preview_edge~ : Int32,
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
@@ -1092,6 +1216,23 @@ fn RawImage::render(
     raise InvalidOption("image has no decoded pixels")
   }
   let meta = self.meta
+  let {
+    sample,
+    lens,
+    stage,
+    best_quality,
+    orientation,
+    icc,
+    highlights,
+    single,
+    temperature,
+    tint,
+    ..
+  } = settings
+  let selected = self.chosen()
+  let look = settings.look.unwrap_or(
+    icc == Off && selected.default_look(stage, tone),
+  )
   guard sample == 0 ||
     (meta.bayer != NoCFA && sample > 0 && sample < meta.samples_per_pixel) else {
     raise InvalidOption("expected a valid CFA sample plane")
@@ -1134,21 +1275,13 @@ fn RawImage::render(
   }
   let output = OutputTransform::new(
     meta.camera,
-    stage,
+    settings,
     tone,
-    exposure,
-    brightness,
-    saturation,
-    single,
-    temperature,
-    tint,
     icc~,
     output_referred=meta.colorimetric_reference != 0,
-    selected=self.chosen(),
+    selected~,
     masks~,
     look~,
-    hue_sat~,
-    profile_gain~,
   )
   // The reconstruction buffer starts at the trimmed origin. Spatial
   // profiles and semantic masks remain registered to ActiveArea after
@@ -1180,17 +1313,7 @@ fn RawImage::render(
         _ => raise InvalidOption("expected a transparency or semantic mask")
       }
   }
-  let frame = self.render_source(
-    plan,
-    output,
-    stage,
-    algorithm,
-    lens,
-    highlights,
-    temperature is None && tint == 0.0 && !single,
-    sample,
-    opacity?,
-  )
+  let frame = self.render_source(plan, output, settings, opacity?)
   let channels = frame.channels
   let gains = frame.gains
   let preview_gain = frame.preview_gain
@@ -1200,11 +1323,12 @@ fn RawImage::render(
     stage != SRGB ||
     channels == 1 ||
     output.icc is Some(_) ||
-    self.chosen().info.hdr {
+    selected.info.hdr {
     []
-  } else if channels > 3 && !output.clip_camera {
-    // A measured neutral may lie outside the range of XYZtoCamera.
-    // Express the SDR saturation point in this linear render's units.
+  } else if !output.clip_camera {
+    // Matrix normalization and projecting a measured neutral onto the
+    // camera gamut can both change the SDR gains. Clip before averaging,
+    // expressing the SDR saturation point in this linear render's units.
     try {
       let sdr = meta.camera.transform(single, temperature, tint, display=true)
       gains.mapi((c, gain) => gain / sdr.gains[c])
@@ -1399,7 +1523,17 @@ fn RawImage::render(
       balance,
       recovered[:],
     )
-    output.display_row(colors, count, profile_geometry, line)
+    output.display_row(
+      colors,
+      count,
+      profile_geometry,
+      line,
+      rounding=if bits == 8 && !linear && background == Transparent {
+        SrgbByte
+      } else {
+        Exact
+      },
+    )
     if repeat is Some(cache) {
       cache.scatter(colors, pixels, row, layout.step_x, linear)
       continue

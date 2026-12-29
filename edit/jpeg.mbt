@@ -260,6 +260,18 @@ fn BitSink::finish(self : BitSink, marker? : Int32) -> Bytes {
 /// ```
 pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
   let out = BitSink::new(1024 + exif.length())
+  self.write_header(out, exif, 3, restart=true)
+  out.finish()
+}
+
+///|
+fn JpegWriter::write_header(
+  self : JpegWriter,
+  out : BitSink,
+  exif : Bytes,
+  components : Int32,
+  restart~ : Bool,
+) -> Unit {
   out.word(0xffd8)
   if exif.is_empty() {
     // JFIF 1.02, square pixels.
@@ -271,6 +283,9 @@ pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
     out.bytes(exif)
   }
   for i, table in [self.luma, self.chroma] {
+    if i == 1 && components == 1 {
+      break
+    }
     out.word(0xffdb)
     out.word(67)
     out.byte(i)
@@ -279,12 +294,12 @@ pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
     }
   }
   out.word(0xffc0)
-  out.word(17)
+  out.word(8 + 3 * components)
   out.byte(8)
   out.word(self.height)
   out.word(self.width)
-  out.byte(3)
-  for c in 0..<3 {
+  out.byte(components)
+  for c in 0..<components {
     out.byte(c + 1)
     out.byte(if c == 0 && self.subsampled { 0x22 } else { 0x11 })
     out.byte(if c == 0 { 0 } else { 1 })
@@ -296,19 +311,99 @@ pub fn JpegWriter::header(self : JpegWriter, exif~ : Bytes = b"") -> Bytes {
       (0x01, dc_chroma_lengths, dc_symbols),
       (0x11, ac_chroma_lengths, ac_chroma_symbols),
     ] {
+    if table.0 == 1 && components == 1 {
+      break
+    }
     out.word(0xffc4)
     out.word(19 + table.2.length())
     out.byte(table.0)
     out.bytes(table.1)
     out.bytes(table.2)
   }
-  let side = if self.subsampled { 16 } else { 8 }
-  out.word(0xffdd)
-  out.word(4)
-  out.word((self.width + side - 1) / side * (self.strip / side))
+  if components == 1 {
+    out.bytes(b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00")
+    return
+  }
+  if restart {
+    let side = if self.subsampled { 16 } else { 8 }
+    out.word(0xffdd)
+    out.word(4)
+    out.word((self.width + side - 1) / side * (self.strip / side))
+  }
   out.word(0xffda)
   out.bytes(b"\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00")
-  out.finish()
+}
+
+///|
+/// Encode one 8-bit plane without a transfer curve. Supply exactly width
+/// × height samples in row order. Set `rgb=true` to store the same gray
+/// samples in a three-component JPEG with neutral chroma.
+pub fn jpeg_gray(
+  width : Int32,
+  height : Int32,
+  pixels : BytesView,
+  quality~ : Int32 = 90,
+  rgb~ : Bool = false,
+) -> Bytes {
+  let writer = JpegWriter::new(width, height, quality~)
+  guard width <= 0x7fffffff / height && pixels.length() == width * height else {
+    abort("a grayscale JPEG needs one byte per pixel")
+  }
+  let out = BitSink::new(512 + pixels.length() / 8)
+  writer.write_header(out, b"", if rgb { 3 } else { 1 }, restart=false)
+  let block = FixedArray::make(64, 0.0F)
+  let mut last = 0
+  for y = 0; y < height; y = y + 8 {
+    for x = 0; x < width; x = x + 8 {
+      for v in 0..<8 {
+        let offset = (y + v).min(height - 1) * width
+        for u in 0..<8 {
+          let sample = pixels[offset + (x + u).min(width - 1)]
+          block[v * 8 + u] = Float::from_int(sample.to_int() - 128)
+        }
+      }
+      last = put_block(
+        out,
+        block,
+        writer.luma_scale,
+        last,
+        dc_luma_codes,
+        ac_luma_codes,
+      )
+      if rgb {
+        // Both chroma blocks are constant 128. After centering, their
+        // only symbols are a zero DC difference and an end of block.
+        for _ in 0..<2 {
+          out.coefficient(dc_chroma_codes[0], 0, 0)
+          out.coefficient(ac_chroma_codes[0], 0, 0)
+        }
+      }
+    }
+  }
+  out.finish(marker=0xd9)
+}
+
+///|
+/// Read a packed sRGB strip, for instance from an 8-bit developed image.
+pub fn Raster::from_rgb8(
+  width : Int32,
+  height : Int32,
+  pixels : BytesView,
+) -> Raster {
+  guard width > 0 &&
+    height > 0 &&
+    width <= 0x7fffffff / 3 / height &&
+    pixels.length() == width * height * 3 else {
+    abort("a packed sRGB raster needs three bytes per pixel")
+  }
+  {
+    width,
+    height,
+    margin: 0,
+    data: FixedArray::makei(pixels.length(), i => {
+      Float::from_int(pixels[i].to_int()) / 255.0F
+    }),
+  }
 }
 
 ///|
@@ -350,12 +445,68 @@ pub fn JpegWriter::encode(
   x~ : Int32 = 0,
   y~ : Int32 = 0,
 ) -> Bytes {
+  let strip = self.start_strip(index)
+  strip.push(raster, x~, y~, rows=strip.remaining)
+}
+
+///|
+/// One JPEG restart interval. The encoder keeps the bit accumulator and
+/// DC predictors between bands, without retaining any raster pixels.
+struct JpegStrip {
+  writer : JpegWriter
+  out : BitSink
+  last : FixedArray[Int32]
+  marker : Int32
+  mut remaining : Int32
+}
+
+///|
+/// Start encoding strip `index` in smaller bands. The concatenated output
+/// is byte-for-byte identical to `encode` on the complete strip.
+pub fn JpegWriter::start_strip(self : JpegWriter, index : Int32) -> JpegStrip {
+  guard index >= 0 && index < self.strips() else { abort("invalid JPEG strip") }
   let rows = self.strip.min(self.height - index * self.strip)
+  {
+    writer: self,
+    out: BitSink::new(self.width * rows / 3 + 64),
+    last: [0, 0, 0],
+    marker: if index + 1 < self.strips() {
+      0xd0 + index % 8
+    } else {
+      0xd9
+    },
+    remaining: rows,
+  }
+}
+
+///|
+/// Append full-width rows in order, starting at `(x, y)` in `raster`.
+/// Supply a positive multiple of 16 rows, except for the final band of
+/// the image. Returns empty bytes until the complete strip is available.
+/// Aborts if the band does not fit or ends within a JPEG MCU.
+pub fn JpegStrip::push(
+  strip : JpegStrip,
+  raster : Raster,
+  x~ : Int32 = 0,
+  y~ : Int32 = 0,
+  rows? : Int32,
+) -> Bytes {
+  let self = strip.writer
+  let rows = rows.unwrap_or(raster.height - y)
+  guard rows > 0 &&
+    rows <= strip.remaining &&
+    (rows == strip.remaining || rows % 16 == 0) &&
+    x >= 0 &&
+    x <= raster.width - self.width &&
+    y >= 0 &&
+    y <= raster.height - rows else {
+    abort("invalid JPEG band")
+  }
   let side = if self.subsampled { 16 } else { 8 }
   let across = (self.width + side - 1) / side
   let down = (rows + side - 1) / side
-  let out = BitSink::new(self.width * rows / 3 + 64)
-  let last = [0, 0, 0]
+  let out = strip.out
+  let last = strip.last
   // Convert one MCU at a time. In 4:4:4 the three planes are already
   // contiguous DCT blocks, so the transform can overwrite them directly.
   let planes = FixedArray::makei(3, _ => FixedArray::make(side * side, 0.0F))
@@ -435,8 +586,12 @@ pub fn JpegWriter::encode(
       }
     }
   }
-  let marker = if index + 1 < self.strips() { 0xd0 + index % 8 } else { 0xd9 }
-  out.finish(marker~)
+  strip.remaining -= rows
+  if strip.remaining == 0 {
+    out.finish(marker=strip.marker)
+  } else {
+    b""
+  }
 }
 
 ///|

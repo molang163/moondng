@@ -74,6 +74,19 @@ fn SampleData::tile_digest(
   byte_codes : Bool,
 ) -> Bytes {
   let total = DngMd5::new()
+  total.tiles(pixels, width, height, planes, byte_codes)
+  total.finish()
+}
+
+///|
+fn DngMd5::tiles(
+  total : DngMd5,
+  pixels : SampleData,
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+  byte_codes : Bool,
+) -> Unit {
   for y = 0; y < height; y = y + 256 {
     for x = 0; x < width; x = x + 256 {
       let tile = DngMd5::new()
@@ -93,26 +106,107 @@ fn SampleData::tile_digest(
       total.update(tile.finish())
     }
   }
-  total.finish()
+}
+
+///|
+/// Incremental NewRawImageDigest (51111). Feed either compressed blocks
+/// or complete 256-row bands in order, with a shorter final band allowed.
+struct RawDigest {
+  total : DngMd5
+  compressed : Bool
+  mut last : Bool
+  mut done : Bool
+}
+
+///|
+/// Start an image digest. Set compressed for JPEG XL or lossy JPEG. All
+/// other encodings use rows and a separate digest for a transparency mask.
+pub fn RawDigest::new(compressed~ : Bool = false) -> RawDigest {
+  { total: DngMd5::new(), compressed, last: false, done: false, }
+}
+
+///|
+/// Append exactly one declared compressed payload, excluding TIFF alignment
+/// bytes. Visit strips or tiles in directory order and JPEG tables last.
+pub fn RawDigest::block(
+  self : RawDigest,
+  data : BytesView,
+) -> Unit raise DngError {
+  guard self.compressed && !self.done && data.length() > 0 else {
+    raise InvalidOption("invalid compressed image digest block")
+  }
+  self.total.update(dng_md5(data))
+}
+
+///|
+/// Hash uncropped rows with interleaved samples, without physical tile
+/// padding. Select byte_codes for 8-bit data or a short linearization table.
+pub fn RawDigest::rows(
+  self : RawDigest,
+  data : SampleData,
+  width~ : Int32,
+  planes~ : Int32,
+  byte_codes~ : Bool = false,
+) -> Unit raise DngError {
+  guard !self.compressed &&
+    !self.last &&
+    !self.done &&
+    width > 0 &&
+    planes > 0 &&
+    width <= data.length() / planes &&
+    data.length() % (width * planes) == 0 else {
+    raise InvalidOption("invalid image digest band")
+  }
+  let height = data.length() / (width * planes)
+  self.total.tiles(data, width, height, planes, byte_codes)
+  self.last = height % 256 != 0
+}
+
+///|
+/// Return the 16-byte tag payload, optionally incorporating the full
+/// transparency mask digest (not a semantic mask or thumbnail).
+pub fn RawDigest::finish(
+  self : RawDigest,
+  mask? : Bytes,
+) -> Bytes raise DngError {
+  guard !self.done else { raise InvalidOption("image digest already finished") }
+  self.done = true
+  let digest = self.total.finish()
+  if mask is Some(alpha) {
+    guard !self.compressed && alpha.length() == 16 else {
+      raise InvalidOption("invalid mask digest")
+    }
+    dng_md5(digest + alpha)
+  } else {
+    digest
+  }
 }
 
 ///|
 // Lossy JPEG and JPEG XL digest the stored strips/tiles, in directory
 // order, including the declared padding. JPEG XL uses this even if lossless.
 fn DngFile::block_digest(file : DngFile) -> Bytes raise DngError {
-  let total = DngMd5::new()
+  let total = RawDigest::new(compressed=true)
   let data = file.raw.file.data
   let layout = file.main.layout
   for i, start in layout.offsets {
-    total.update(dng_md5(data[start:start + layout.counts[i]]))
+    total.block(data[start:start + layout.counts[i]])
   }
+  file.digest_jpeg_tables(total)
+  total.finish()
+}
+
+///|
+fn DngFile::digest_jpeg_tables(
+  file : DngFile,
+  total : RawDigest,
+) -> Unit raise DngError {
   if file.main.meta.compression == 34892 &&
     file.raw.entries.get(347) is Some(at) &&
     file.raw.entry_count(at) > 0 {
     let (_, n, pos) = file.raw.field(347, [7])
-    total.update(dng_md5(data[pos:pos + n]))
+    total.block(file.raw.file.data[pos:pos + n])
   }
-  total.finish()
 }
 
 ///|
@@ -228,7 +322,33 @@ fn DngFile::check_report(
   if checks.is_empty() && file.main.meta.compression == 8 {
     ignore(file.main.unpack(file.raw.file.data))
   }
-  (file.main.meta.compatibility, checks)
+  let meta = file.main.meta
+  for image in meta.auxiliary {
+    guard image.role is (Preview | Alternative) &&
+      image.compression == 1 &&
+      image.photometric == 6 &&
+      image.sample_format == 1 &&
+      image.samples_per_pixel == 3 &&
+      image.bits is (8 | 16) else {
+      continue
+    }
+    let (dir, _) = file.select_image(Some(image.index)) catch { _ => continue }
+    if dir.nv21_bytes > 0 {
+      continue
+    }
+    let uv = dir.nv16_offset(image, meta.make) catch { _ => 0 }
+    meta.compatibility.issues.push({
+      field: "image \{image.index}",
+      message: if uv > 0 {
+        "DJI preview reports 4:2:0, using padded NV16"
+      } else if dir.implied_444(image.width, image.height, image.bits) {
+        "uncompressed YCbCr without subsampling tag, using full-size 4:4:4 strip"
+      } else {
+        "uncompressed YCbCr preview, expecting TIFF sample arrangement"
+      },
+    })
+  }
+  (meta.compatibility, checks)
 }
 
 ///|
@@ -247,13 +367,17 @@ pub fn check_dng(
   data : Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) raise DngError {
   let file = DngFile::open(data)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       file.verify_image()
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(data.length().to_uint64()) {
+    file.check_rgb_preview(index, data[pos.to_int():(pos + n).to_int()])
+  }
+  result
 }
 
 ///|
@@ -277,13 +401,19 @@ pub async fn check_dng_at(
   read_at : async (Int64, Int32) -> Bytes,
 ) -> (DngCompatibility, Array[DigestCheck]) {
   let (source, file) = open_big(size, read_at)
-  file.check_report(
+  let result = file.check_report(
     if file.root.has_image_digest() {
       source.verify_image(file)
     } else {
       []
     },
   )
+  for (index, pos, n) in file.rgb_preview_headers(source.size) {
+    if n <= source.remaining.to_uint64() {
+      file.check_rgb_preview(index, source.read(pos, n)[:])
+    }
+  }
+  result
 }
 
 ///|

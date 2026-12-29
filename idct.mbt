@@ -89,3 +89,32 @@ fn idct_pass(
     dst[j + 4] = idct_descale(sum - u - s, inv)
   }
 }
+
+///|
+// Up to zigzag index 5 only the first three rows and columns can be
+// nonzero. Keep exactly the same 13-bit matrix and both rounding steps
+// as idct_pass. The second pass reads only the three transposed rows.
+fn idct_low_pass(
+  src : FixedArray[Double],
+  dst : FixedArray[Double],
+  last : Bool,
+) -> Unit {
+  let inv = if last { 1.0 / 262144.0 } else { 1.0 / 2048.0 }
+  let count = if last { 8 } else { 3 }
+  for i in 0..<count {
+    let j = i * 8
+    let dc = src[i] * 8192.0 + 0.25
+    let odd = src[i + 8]
+    let even = src[i + 16]
+    let u = 10703.0 * even
+    let v = 4433.0 * even
+    dst[j] = idct_descale(dc + u + 11363.0 * odd, inv)
+    dst[j + 7] = idct_descale(dc + u - 11363.0 * odd, inv)
+    dst[j + 1] = idct_descale(dc + v + 9633.0 * odd, inv)
+    dst[j + 6] = idct_descale(dc + v - 9633.0 * odd, inv)
+    dst[j + 2] = idct_descale(dc - v + 6437.0 * odd, inv)
+    dst[j + 5] = idct_descale(dc - v - 6437.0 * odd, inv)
+    dst[j + 3] = idct_descale(dc - u + 2260.0 * odd, inv)
+    dst[j + 4] = idct_descale(dc - u - 2260.0 * odd, inv)
+  }
+}

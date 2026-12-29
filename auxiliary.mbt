@@ -19,8 +19,7 @@ pub struct AuxiliaryImage {
   info : AuxiliaryInfo
   data : SampleData
   camera_image : RawImage?
-  priv main : Metadata
-  priv lens : Lens
+  priv reference : (Metadata, Lens)?
   priv color : Result[(PreviewColor, Chroma?), DngError]?
 }
 
@@ -98,8 +97,9 @@ fn DngFile::camera_layer(
         "enhanced image requires LinearRaw in the main camera color space",
       )
     }
-    guard !info.enhance_params.is_empty() else {
-      raise Invalid("missing EnhanceParams")
+    // DNG 1.7.1 recommends this tag. When present the string must be non-null.
+    if dir.entries.contains(51182) && info.enhance_params.is_empty() {
+      raise Invalid("empty or invalid EnhanceParams")
     }
   } else if !(info.role is (Preview | Alternative)) {
     raise Invalid("unexpected camera data in a mask or depth IFD")
@@ -143,13 +143,47 @@ fn DngFile::camera_layer(
 }
 
 ///|
-fn Ifd::plain_layer(
+fn Ifd::plain_header(
   dir : Ifd,
   main : Parsed,
   info : AuxiliaryInfo,
   reserved : Array[(Int32, Int32)],
   source_offsets : Array[UInt64],
-) -> (SampleData, Storage) raise DngError {
+) -> Parsed raise DngError {
+  let (layout, predictor) = dir.plain_layout(
+    main.meta,
+    info,
+    reserved,
+    source_offsets,
+  )
+  let meta = {
+    ..main.meta,
+    width: info.width,
+    height: info.height,
+    bits: info.bits,
+    sample_format: info.sample_format,
+    compression: info.compression,
+    predictor,
+    little_endian: dir.file.le,
+    samples_per_pixel: info.samples_per_pixel,
+    bayer: NoCFA,
+    row_interleave_factor: 1,
+    column_interleave_factor: 1,
+    sub_tile_rows: 1,
+    sub_tile_cols: 1,
+  }
+  { ..main, meta, layout, }
+}
+
+///|
+fn Ifd::plain_layout(
+  dir : Ifd,
+  main : Metadata,
+  info : AuxiliaryInfo,
+  reserved : Array[(Int32, Int32)],
+  source_offsets : Array[UInt64],
+  header_only~ : Bool = false,
+) -> (Storage, Int32) raise DngError {
   let w = info.width
   let h = info.height
   let bits = info.bits
@@ -164,18 +198,7 @@ fn Ifd::plain_layer(
     guard photo == 4 && n == 1 else {
       raise Invalid("expected a single-channel transparency mask")
     }
-    let m = main.meta
-    let matches = if info.role == Transparency {
-      m.width == w && m.height == h
-    } else {
-      m.auxiliary.any(i => {
-        i.role is (Preview | Alternative) &&
-        i.is_raw() &&
-        i.width == w &&
-        i.height == h
-      })
-    }
-    guard matches else {
+    if info.role == Transparency && (main.width != w || main.height != h) {
       raise Invalid("transparency dimensions do not match a RAW image")
     }
   } else if depth {
@@ -187,11 +210,15 @@ fn Ifd::plain_layer(
       ((photo is (0 | 1) && n == 1) || (photo is (2 | 6) && n == 3)) else {
       raise Invalid("invalid preview photometric interpretation or plane count")
     }
-    guard photo != 6 || compression == 7 || dir.nv21_bytes > 0 else {
-      raise Invalid("YCbCr requires JPEG")
+    guard photo != 6 ||
+      compression == 7 ||
+      (compression == 1 && format == 1 && bits is (8 | 16)) else {
+      raise Unsupported("expected JPEG or uncompressed 8/16-bit YCbCr")
     }
-    guard photo != 0 || compression == 52546 else {
-      raise Invalid("WhiteIsZero requires JPEG XL")
+    guard photo != 0 ||
+      compression == 52546 ||
+      (compression == 1 && format == 1 && bits is (8 | 16)) else {
+      raise Invalid("expected JPEG XL or uncompressed 8/16-bit WhiteIsZero")
     }
   }
   let planar = dir.scalar(284, default=1)
@@ -219,7 +246,8 @@ fn Ifd::plain_layer(
   let valid = match compression {
     1 => integer || float
     7 => integer && bits <= 16
-    8 => float || (integer && (bits == 32 || alpha || depth))
+    8 => float || (integer && (bits is (8 | 16 | 32) || alpha || depth))
+    34892 => preview && integer && bits == 8 && photo is (1 | 2)
     52546 => (integer && bits <= 16) || (float && bits == 16)
     _ => false
   }
@@ -228,9 +256,9 @@ fn Ifd::plain_layer(
       "auxiliary compression \{compression}, format \{format}, \{bits} bits",
     )
   }
-  let baseline_preview = compression == 7 && bits == 8 && photo is (1 | 6)
+  let baseline_preview = compression == 7 && bits == 8 && photo is (1 | 2 | 6)
   let chroma = if photo == 6 {
-    Some(dir.chroma(bits, planar == 2))
+    Some(dir.chroma(info, planar == 2, main.make))
   } else {
     None
   }
@@ -243,6 +271,7 @@ fn Ifd::plain_layer(
     }
   }
   let active = Rect::{ x: 0, y: 0, width: w, height: h, }
+  // For a preview hint inspect JPEG headers but do not enter other codecs.
   let (layout, _, _) = dir.layout(
     w,
     h,
@@ -256,42 +285,10 @@ fn Ifd::plain_layer(
     source_offsets,
     registered_preview=!reserved.is_empty(),
     baseline_preview~,
+    skip_payload=header_only && compression != 7,
     chroma?,
   )
-  let meta = {
-    ..main.meta,
-    width: w,
-    height: h,
-    bits,
-    sample_format: format,
-    compression,
-    predictor,
-    little_endian: dir.file.le,
-    samples_per_pixel: n,
-    bayer: NoCFA,
-    row_interleave_factor: 1,
-    column_interleave_factor: 1,
-    sub_tile_rows: 1,
-    sub_tile_cols: 1,
-  }
-  let data = if dir.nv21_bytes > 0 {
-    let start = layout.offsets[0]
-    U16(unpack_nv21(dir.file.data[start:start + dir.nv21_bytes], w, h))
-  } else {
-    { ..main, meta, layout, }.unpack(dir.file.data)
-  }
-  let rgb8 = baseline_preview || dir.nv21_bytes > 0
-  if rgb8 && chroma is Some(k) && data is U16(samples) {
-    k.convert8(samples)
-  }
-  if alpha && data is F32(a) {
-    for v in a {
-      guard v >= 0.0 && v <= 1.0 else {
-        raise Invalid("transparency sample outside [0, 1]")
-      }
-    }
-  }
-  (data, layout)
+  (layout, predictor)
 }
 
 ///|
@@ -302,8 +299,6 @@ fn DngFile::decode_layer(
   source_offsets : Array[UInt64],
   masks : Array[SemanticMask],
 ) -> AuxiliaryImage raise DngError {
-  let main = self.main.meta
-  let lens = self.main.lens
   if info.is_raw() || info.role == Enhanced {
     let parsed = self.camera_layer(dir, info, source_offsets)
     let masks = masks.map(m => { ..m, active: parsed.meta.active, })
@@ -312,8 +307,7 @@ fn DngFile::decode_layer(
       info,
       data: raw.data,
       camera_image: Some(raw),
-      main,
-      lens,
+      reference: None,
       color: None,
     }
   }
@@ -331,19 +325,36 @@ fn DngFile::decode_layer(
     ).data
   } else {
     ignore(self.root.version(1, 1, false, info.compression, info.sample_format))
-    let (data, layout) = dir.plain_layer(
-      self.main,
-      info,
-      self.reserved,
-      source_offsets,
-    )
+    let layer = dir.plain_header(self.main, info, self.reserved, source_offsets)
+    let layout = layer.layout
+    let data = if dir.nv21_bytes > 0 {
+      let start = layout.offsets[0]
+      U16(
+        unpack_nv21(
+          dir.file.data[start:start + dir.nv21_bytes],
+          info.width,
+          info.height,
+        ),
+      )
+    } else if info.compression == 1 && layout.chroma is Some(k) && k.sx > 1 {
+      U16(k.unpack_cells(dir.file, layout, info))
+    } else {
+      layer.unpack(dir.file.data)
+    }
+    let rgb8 = layout.baseline_preview || dir.nv21_bytes > 0
+    if rgb8 && layout.chroma is Some(k) && data is U16(samples) {
+      k.convert8(samples)
+    }
+    if info.role is (Transparency | ReducedTransparency) && data is F32(a) {
+      for v in a {
+        guard v >= 0.0 && v <= 1.0 else {
+          raise Invalid("transparency sample outside [0, 1]")
+        }
+      }
+    }
     if info.preview is Some(_) {
       // A raw-code export is still useful if the embedded profile is unsupported.
-      let chroma = if layout.baseline_preview || dir.nv21_bytes > 0 {
-        None
-      } else {
-        layout.chroma
-      }
+      let chroma = if rgb8 { None } else { layout.chroma }
       color = Some(
         Ok((dir.preview_color(layout, info), chroma)) catch {
           e => Err(e)
@@ -352,25 +363,14 @@ fn DngFile::decode_layer(
     }
     data
   }
-  { info, data, camera_image: None, main, lens, color, }
-}
-
-///|
-// NewSubFileType 5 pairs with a reduced RAW, never a same-size rendered
-// preview. Use that RAW's crop and lens geometry for aligned output.
-fn DngFile::reduced_partner(
-  self : DngFile,
-  mask : AuxiliaryInfo,
-) -> (Ifd, AuxiliaryInfo) raise DngError {
-  for i in self.main.meta.auxiliary {
-    if i.role is (Preview | Alternative) &&
-      i.is_raw() &&
-      i.width == mask.width &&
-      i.height == mask.height {
-      return self.select_image(Some(i.index))
-    }
+  // Reduced masks can be extracted without a matching RAW, but cannot
+  // borrow the geometry of the full image for alignment or compositing.
+  let reference = if info.role == ReducedTransparency {
+    None
+  } else {
+    Some((self.main.meta, self.main.lens))
   }
-  raise Invalid("no reduced RAW matches the transparency mask")
+  { info, data, camera_image: None, reference, color, }
 }
 
 ///|
@@ -405,10 +405,10 @@ pub fn decode_auxiliary(
     []
   }
   let layer = file.decode_layer(dir, info, [], masks)
-  if info.role == ReducedTransparency {
-    let (partner, selected) = file.reduced_partner(info)
+  if info.reduced_partner(file.main.meta.auxiliary) is Some(index) {
+    let (partner, selected) = file.select_image(Some(index))
     let reference = file.camera_layer(partner, selected, [])
-    return { ..layer, main: reference.meta, lens: reference.lens, }
+    return { ..layer, reference: Some((reference.meta, reference.lens)), }
   }
   layer
 }
@@ -447,11 +447,11 @@ pub async fn decode_auxiliary_at(
     []
   }
   let layer = file.decode_layer(image, info, offsets, masks)
-  if info.role == ReducedTransparency {
-    let (partner, selected) = file.reduced_partner(info)
+  if info.reduced_partner(file.main.meta.auxiliary) is Some(index) {
+    let (partner, selected) = file.select_image(Some(index))
     let (raw, original) = source.load(partner, auxiliary=true)
     let reference = file.camera_layer(raw, selected, original)
-    return { ..layer, main: reference.meta, lens: reference.lens, }
+    return { ..layer, reference: Some((reference.meta, reference.lens)), }
   }
   layer
 }

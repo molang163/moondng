@@ -2,6 +2,7 @@
 """Exercise the local HTML with Playwright and compare downloads with the native CLI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +15,7 @@ import imagecodecs
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from test_cli import fixture
+from test_cli import RECIPE, fixture
 from verify_raw import read_samples, sample_file
 
 
@@ -750,8 +751,140 @@ def check_edits(page, cli, files, folder, site):
     expect(page.locator("#inspector")).to_be_hidden()
 
 
+def check_camera_grid(browser, cli, source, html, *, paired=False):
+    # Each click needs a fresh file. Reopening also clears the cached preset.
+    expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
+    if not expected.startswith(b"{"):
+        raise ValueError("expected a camera look for this RAW")
+    saw_pair = False
+    for case in ("desktop", "touch", "zoom", "crop", "exposure"):
+        touch = case == "touch"
+        viewport = {"width": 390, "height": 844} if touch else {"width": 1280, "height": 800}
+        page = browser.new_page(viewport=viewport,
+                                has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1,
+                                locale="en-US", offline=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: errors.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+        try:
+            # Compare the unparsed Worker answer. Applying it also preserves
+            # the user's local adjustments and crop in the active recipe.
+            page.add_init_script("""window.Worker = class extends Worker {
+                constructor(...args) {
+                    super(...args);
+                    this.addEventListener("message", ({data}) => {
+                        if (data.kind === "cameraLook") window.look = data.edits;
+                    });
+                }
+                postMessage(message, ...rest) {
+                    if (message.kind === "tile" && message.cameraStep)
+                        window.paired = message.cameraStep;
+                    if (message.kind === "cameraLook" && window.withoutFile)
+                        delete message.file;
+                    super.postMessage(message, ...rest);
+                }
+            }""")
+            page.goto(html.as_uri())
+            page.locator("html.started").wait_for()
+            page.locator("#file").set_input_files(source)
+            page.locator("html.open:not(.waiting) #base:visible").wait_for()
+            expect(page.locator("#export")).to_be_enabled()
+            saw_pair |= bool(page.evaluate("window.paired"))
+            if paired and case == "crop":
+                # This warped DNG has a single JPEG strip. The first worker
+                # can still fit it if the file becomes unavailable after open.
+                page.evaluate("window.withoutFile = true")
+            if case == "zoom":
+                zoom = page.locator("#zoom")
+                before = zoom.inner_text()
+                page.locator("#stage").hover()
+                page.mouse.wheel(0, -240)
+                expect(zoom).not_to_have_text(before)
+            elif case == "crop":
+                page.get_by_role("button", name="Crop", exact=True).click()
+                panel = page.locator("#crop")
+                panel.get_by_role("button", name="1:1", exact=True).click()
+                panel.get_by_role("button", name="Done", exact=True).click()
+                expect(page.locator("#undo")).to_be_enabled()
+            elif case == "exposure":
+                slider = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+                before = slider.get_attribute("aria-valuenow")
+                slider.press("ArrowRight")
+                expect(slider).not_to_have_attribute("aria-valuenow", before)
+            camera = page.locator(".presets button:has(canvas)")
+            if touch:
+                camera.tap()
+            else:
+                camera.click()
+            expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+            if errors:
+                raise ValueError(f"{case}: {errors}")
+            if page.evaluate("window.look").encode() != expected:
+                raise ValueError(f"{case}: camera preset differs from native CLI")
+        finally:
+            page.close()
+    if paired and not saw_pair:
+        raise ValueError("no camera grid was collected with the display overview")
+
+
+def check_camera_look(page, cli, files, folder):
+    camera = page.locator(".presets button:has(canvas)")
+    looks = page.locator(".presets button:visible")
+    base = page.locator("#base")
+    note = page.locator("#notice")
+
+    def select(path):
+        page.locator("#file").set_input_files(path)
+        page.locator("html.open:not(.waiting) #base:visible").wait_for()
+        expect(page.locator("#export")).to_be_enabled()
+
+    # Pixel 7 Pro has a matching camera JPEG. Its look must be undoable.
+    select(files["6168"])
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('.presets canvas').width > 1")
+    base.evaluate("c => { window.beforeLook = c.toDataURL() }")
+    camera.tap()
+    expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() !== beforeLook")
+    page.locator("#undo").tap()
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("() => document.querySelector('#base').toDataURL() === beforeLook")
+
+    # Our own default rendering as the preview leaves nothing to match.
+    # A black and white one does not tell anything about the colors.
+    recipe = json.loads(RECIPE.read_text())
+    recipe["edits"]["exposure"] = 0
+    for gray, text in [(False, "默认效果已经接近相机直出。"), (True, "没能调得更接近相机直出，照片没有改动。")]:
+        recipe["edits"]["monochrome"] = gray
+        settings = folder / "look.json"
+        settings.write_text(json.dumps(recipe))
+        copy = folder / f"look-{gray}.dng"
+        subprocess.run([cli, "convert", files["6168"], copy, "--recipe", settings], check=True)
+        select(copy)
+        camera.tap()
+        expect(note).to_have_text(text, timeout=15000)
+        expect(camera).to_have_attribute("aria-pressed", "false" if gray else "true")
+        expect(camera).to_have_css("opacity", "0.4" if gray else "1")
+        if not gray:
+            expect(looks.filter(has_text="原图")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#undo")).to_be_disabled()
+
+    # No embedded picture. The remaining presets close the gap.
+    select(files["7280"])
+    expect(camera).to_be_hidden()
+    expect(looks).to_have_count(9)
+    select(files["6168"])
+    expect(looks).to_have_count(10)
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#undo")).to_be_disabled()
+
+
 def check_profiles(page, cli, files, folder, site):
+    check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html", paired=True)
     control, ready, export, fit, pick = inspector(page, cli, folder)
+    page.goto((site / "moondng.html").as_uri())
+    check_camera_look(page, cli, files, folder)
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto((site / "moondng.html").as_uri())
     expect(page.locator("#samples .sample")).to_have_count(0)
@@ -1273,7 +1406,7 @@ def main():
         parser.error("--jobs must be positive")
     ids = ("2649", "4264", "7317")
     if args.engine == "chromium":
-        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110")
+        ids += ("2916", "974", "2644", "1955", "3864", "5098", "7280", "5961", "4169", "6734", "1023", "1033", "1110", "6168")
     files = {s["id"]: sample_file(s, args.cache, False).resolve() for s in read_samples()
              if s["id"] in ids}
     if args.engine == "chromium" and args.storage_cache:

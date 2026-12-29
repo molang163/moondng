@@ -113,6 +113,40 @@ test "a one-shot strip may consume the linear cache but never the scene" {
 }
 
 ///|
+test "a plain preview skips region maps and the first regional edit measures them once" {
+  let scene = landscape(80, 53)
+  let photo = Photo::new(80, 53)
+  let eager = Analysis::new(scene, photo)
+  let pending = Analysis::deferred(scene, photo)
+  let preview = Renderer::new(photo, pending, scene, 80, 53)
+  assert_true(eager.regions.peek() is Some(_))
+  for edits in [Edits::new(), { ..Edits::new(), exposure: 0.5, }] {
+    ignore(preview.render(edits))
+    assert_true(pending.regions.peek() is None)
+  }
+  let edits = edits_for(strong_edits)
+  let brightness = { ..edits, dehaze: 0.0, }
+  assert_eq(
+    preview.render(brightness).pixels(),
+    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+  )
+  assert_true(pending.regions.peek() is None)
+  assert_true(pending.brightness is Some(light) && light.peek() is Some(_))
+  let expected = part(scene, photo, eager, edits, 1.0, 0, 0, 80, 53)
+  assert_eq(preview.render(edits).pixels(), expected)
+  guard pending.regions.peek() is Some(first) else {
+    fail("missing region maps")
+  }
+  ignore(preview.render({ ..edits, dehaze: 66.0, }))
+  assert_true(physical_equal(first, pending.regions.force()))
+  assert_true(pending.brightness is None)
+  assert_eq(
+    preview.render(brightness).pixels(),
+    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+  )
+}
+
+///|
 test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)
@@ -287,6 +321,35 @@ test "highlights come down and shadows come up without reversing tones" {
       assert_true(values[x] >= values[x - 1] - 1.0e-5F)
     }
   }
+  // A vertical feather gives each row a different, constant mask weight.
+  // Check full coverage, overlapping masks and the fade back to zero.
+  let mask = Local::new(Linear({ x: 0.5, y: 0.5, }, { x: 0.5, y: 0.8, }))
+  let darken = { ..mask, highlights: -100.0, }
+  let lift = { ..mask, shadows: 100.0, }
+  let base = { ..Edits::new(), whites: -100.0, }
+  fn raster(edits : Edits) -> FixedArray[Float] {
+    part(scene, photo, analysis, edits, 1.0, 0, 0, 900, 20)
+  }
+
+  let global = raster({ ..base, highlights: -100.0, })
+  let white = raster(base)
+  for locals in [[darken], [lift], [darken, lift], [darken, lift, darken]] {
+    let pixels = raster({ ..base, locals, })
+    for y in 0..<20 {
+      for x in 1..<900 {
+        let i = (y * 900 + x) * 3
+        assert_true(pixels[i] >= pixels[i - 3] - 1.0e-5F)
+      }
+    }
+    for x in 0..<900 {
+      if locals.length() == 1 && locals[0].highlights < 0.0 {
+        let i = (5 * 900 + x) * 3
+        assert_eq(pixels[i], global[i])
+      }
+      let i = (19 * 900 + x) * 3
+      assert_eq(pixels[i], white[i])
+    }
+  }
 }
 
 ///|
@@ -326,6 +389,18 @@ test "grays stay gray and color edits leave them alone" {
     assert_true((toned[i] - toned[i + 1]).abs() < 1.0e-4F)
     assert_true((toned[i] - toned[i + 2]).abs() < 1.0e-4F)
   }
+}
+
+///|
+test "saturation and vibrance skip unused mixer and grading tables" {
+  let plan = { ..Edits::new(), saturation: 15.0, vibrance: 20.0, }
+    .color_plan()
+    .unwrap()
+  assert_eq(plan.hues.length(), 0)
+  assert_eq(plan.grading.length(), 0)
+  let row : FixedArray[Float] = [0.4, 0.2, 0.15]
+  plan.apply(row, 1, [1.0], false)
+  assert_true(row[0] - row[2] > 0.25F)
 }
 
 ///|

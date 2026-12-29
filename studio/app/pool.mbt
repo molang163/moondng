@@ -35,6 +35,7 @@ fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
     act()
   } else if !self.failure.is_empty() {
     page().mark("waiting", false)
+    page().mark("held", false)
     notice(self.failure)
   } else {
     self.pending.push(act)
@@ -44,17 +45,20 @@ fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
 ///|
 fn Pool::start(self : Pool) -> Unit {
   let fail = reason => {
-    self.failure = say(
-      "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
-      "This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari. \{reason}",
-    )
+    let words = by_id("notice").get("dataset")
+    self.failure = if app.chinese {
+      words.str("engineZh") + reason
+    } else {
+      words.str("engineEn") + " " + reason
+    }
     self.pending.clear()
     page().mark("waiting", false)
+    page().mark("held", false)
     notice(self.failure)
   }
   fn launch(engine : Js) {
     self.engine = engine
-    let count = processors()
+    let count = if low_memory { 1 } else { processors() }
     let workers = []
     self.workers = workers
     self.starting = count
@@ -70,6 +74,8 @@ fn Pool::start(self : Pool) -> Unit {
           self.ready.push(hand)
           if self.ready.length() == 1 {
             page().mark("started", true)
+            page().mark("held", false)
+            keep_offline(touch_screen())
             for act in self.pending {
               act()
             }
@@ -106,7 +112,17 @@ fn Pool::start(self : Pool) -> Unit {
     self.hands = []
     launch(self.engine)
   } else {
-    load_engine(launch, fail)
+    load_engine(
+      touch_screen(),
+      share => {
+        by_id("choose-wait").say(
+          say("正在准备 ", "Getting ready ") +
+          "\{(share * 100.0).to_int()}%",
+        )
+      },
+      launch,
+      fail,
+    )
   }
 }
 
@@ -121,6 +137,7 @@ fn Pool::ask(
   act : (Js) -> Unit,
   key~ : String = "",
   value~ : Js = nothing(),
+  linear~ : Js = nothing(),
   give~ : Bool = false,
 ) -> Unit {
   self.last += 1
@@ -131,8 +148,30 @@ fn Pool::ask(
     Json::object(fields).stringify(),
     key,
     value,
+    linear,
     give,
     act,
+  )
+}
+
+///|
+/// A worker of its own for a job beside the open photograph. It takes the
+/// place of the thumbnails, because phones have no memory for both.
+fn start_helper(act : (Js, String) -> Unit) -> Unit {
+  pause_strip()
+  let worker = spawn()
+  thumbnail_worker.val = Some(worker)
+  pool.ask(
+    worker,
+    "start",
+    {},
+    reply => {
+      if thumbnail_worker.val is Some(now) && physical_equal(now, worker) {
+        act(worker, reply.str("error"))
+      }
+    },
+    key="module",
+    value=pool.engine,
   )
 }
 
@@ -145,6 +184,10 @@ fn gather(
   act : (Array[Js]) -> Unit,
 ) -> Unit {
   let replies = Array::make(count, nothing())
+  if count == 0 {
+    act(replies)
+    return
+  }
   let mut waiting = count
   for i in 0..<count {
     ask(i, reply => {
@@ -158,13 +201,13 @@ fn gather(
 }
 
 ///|
-fn failed(replies : Array[Js]) -> String {
+fn failed(replies : Array[Js]) -> EngineError? {
   for reply in replies {
-    if !reply.str("error").is_empty() {
-      return reply.str("error")
+    if reply.problem() is Some(problem) {
+      return Some(problem)
     }
   }
-  ""
+  None
 }
 
 ///|

@@ -157,9 +157,9 @@ fn Ifd::hue_sat_maps(
 // applying it to any pixels. A single table applies at every temperature.
 priv struct HueSatTransform {
   maps : HueSatMaps
-  data : Array[Double]
-  to_prophoto : Array[Double]
-  to_srgb : Array[Double]
+  data : ArrayView[Double]
+  to_prophoto : RgbMatrix
+  to_srgb : RgbMatrix
 }
 
 ///|
@@ -188,7 +188,12 @@ fn HueSatMaps::prepare(
   } else {
     mul3(inverse, profile.matrix)
   }
-  { maps: self, data, to_prophoto, to_srgb, }
+  {
+    maps: self,
+    data: data[:],
+    to_prophoto: RgbMatrix::new(to_prophoto),
+    to_srgb: RgbMatrix::new(to_srgb),
+  }
 }
 
 ///|
@@ -317,7 +322,7 @@ fn HueSatTransform::apply(
   b : Double,
   preserve_ratios : Bool,
 ) -> RGB {
-  let RGB(r, g, b) = matrix_rgb(self.to_prophoto, r, g, b)
+  let RGB(r, g, b) = self.to_prophoto.apply(r, g, b)
   // SDR display calibration has a bounded input regardless of the look.
   // Linear full-profile exports retain ratios until adjusted V is clipped.
   let RGB(r, g, b) = if self.maps.hdr || preserve_ratios {
@@ -325,7 +330,7 @@ fn HueSatTransform::apply(
   } else {
     self.map_rimm(r.min(1.0), g.min(1.0), b.min(1.0))
   }
-  matrix_rgb(self.to_srgb, r, g, b)
+  self.to_srgb.apply(r, g, b)
 }
 
 ///|

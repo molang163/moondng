@@ -19,11 +19,17 @@ pub struct Analysis {
   /// Map pixels per photograph pixel.
   scale_x : Double
   scale_y : Double
+  priv regions : @lazy.Lazy[RegionMaps]
+  priv mut brightness : @lazy.Lazy[RegionMaps]?
+}
+
+///|
+priv struct RegionMaps {
   /// Region = slope · log2 luminance + offset, interleaved with the same
   /// pair for the share of light that comes from haze.
-  priv maps : FixedArray[Float]
+  maps : FixedArray[Float]
   /// Linear color of the haze.
-  priv air : FixedArray[Float]
+  air : FixedArray[Float]
 }
 
 ///|
@@ -51,6 +57,34 @@ const TEXTURE_VARIANCE : Float = 0.3F
 /// }
 /// ```
 pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
+  let analysis = Analysis::deferred(scene, photo)
+  ignore(analysis.maps(true))
+  analysis
+}
+
+///|
+/// Measure brightness on the first regional edit, adding haze only when
+/// needed. Keep the scene and color transform unchanged during use.
+/// Plain previews and exposure changes do not need these maps.
+pub fn Analysis::deferred(scene : Scene, photo : Photo) -> Analysis {
+  scene.analysis(photo, haze=true)
+}
+
+///|
+// The full analysis includes the same brightness coefficients. Drop the
+// smaller calculation before building it, including on the first edit.
+fn Analysis::maps(self : Analysis, haze : Bool) -> RegionMaps {
+  if !haze && self.brightness is Some(light) {
+    return light.force()
+  }
+  self.brightness = None
+  self.regions.force()
+}
+
+///|
+// The camera preset only probes brightness adjustments. They need the
+// same guided luminance map as exports, but never use the haze estimate.
+fn Scene::analysis(scene : Scene, photo : Photo, haze~ : Bool) -> Analysis {
   let width = photo.width
   let height = photo.height
   let scale = (ANALYSIS_EDGE.to_double() / width.max(height).to_double()).min(
@@ -58,7 +92,35 @@ pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
   )
   let w = (width.to_double() * scale).round().to_int().max(1)
   let h = (height.to_double() * scale).round().to_int().max(1)
-  let view = scene.view(Geometry::whole().mapping(width, height), w, h, scale~)
+  {
+    width: w,
+    height: h,
+    scale_x: w.to_double() / width.to_double(),
+    scale_y: h.to_double() / height.to_double(),
+    regions: @lazy.Lazy(() => measure_regions(scene, photo, w, h, scale, haze)),
+    brightness: if haze {
+      Some(@lazy.Lazy(() => measure_regions(scene, photo, w, h, scale, false)))
+    } else {
+      None
+    },
+  }
+}
+
+///|
+fn measure_regions(
+  scene : Scene,
+  photo : Photo,
+  w : Int32,
+  h : Int32,
+  scale : Double,
+  with_haze : Bool,
+) -> RegionMaps {
+  let view = scene.view(
+    Geometry::whole().mapping(photo.width, photo.height),
+    w,
+    h,
+    scale~,
+  )
   let rgb = view.data
   if photo.to_linear is Some(f) {
     let row = FixedArray::make(w * 3, 0.0F)
@@ -80,35 +142,36 @@ pub fn Analysis::new(scene : Scene, photo : Photo) -> Analysis {
   for p in 0..<count {
     variance[p] = (variance[p] - mean[p] * mean[p]).max(0.0F)
   }
-  let (air, haze) = measure_haze(rgb, w, h)
-  let mixed = FixedArray::makei(count, p => light[p] * haze[p])
-  box_mean(mixed, w, h, radius)
-  box_mean(haze, w, h, radius)
   let slope = FixedArray::makei(count, p => {
     variance[p] / (variance[p] + TEXTURE_VARIANCE)
   })
   let offset = FixedArray::makei(count, p => mean[p] * (1.0F - slope[p]))
-  let haze_slope = FixedArray::makei(count, p => {
-    (mixed[p] - mean[p] * haze[p]) / (variance[p] + 0.02F)
-  })
-  let haze_offset = FixedArray::makei(count, p => {
-    haze[p] - haze_slope[p] * mean[p]
-  })
+  let planes = [slope, offset]
+  let air = if with_haze {
+    let (air, haze) = measure_haze(rgb, w, h)
+    let mixed = FixedArray::makei(count, p => light[p] * haze[p])
+    box_mean(mixed, w, h, radius)
+    box_mean(haze, w, h, radius)
+    let haze_slope = FixedArray::makei(count, p => {
+      (mixed[p] - mean[p] * haze[p]) / (variance[p] + 0.02F)
+    })
+    let haze_offset = FixedArray::makei(count, p => {
+      haze[p] - haze_slope[p] * mean[p]
+    })
+    planes.push(haze_slope)
+    planes.push(haze_offset)
+    air
+  } else {
+    [0.0F, 0.0F, 0.0F]
+  }
   let maps = FixedArray::make(count * 4, 0.0F)
-  for c, plane in [slope, offset, haze_slope, haze_offset] {
+  for c, plane in planes {
     box_mean(plane, w, h, radius)
     for p in 0..<count {
       maps[p * 4 + c] = plane[p]
     }
   }
-  {
-    width: w,
-    height: h,
-    scale_x: w.to_double() / width.to_double(),
-    scale_y: h.to_double() / height.to_double(),
-    maps,
-    air,
-  }
+  { maps, air, }
 }
 
 ///|
@@ -371,7 +434,7 @@ fn Region::prepare(
   haze : Bool,
 ) -> Unit {
   let map = self.analysis
-  let maps = map.maps
+  let maps = map.maps(haze).maps
   let right = Float::from_int(map.width - 1)
   let bottom = Float::from_int(map.height - 1)
   let x0 = Float::from_double(x * map.scale_x - 0.5)

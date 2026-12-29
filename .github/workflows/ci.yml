@@ -194,6 +194,12 @@ jobs:
       - name: Edit, crop, mask and reopen a DNG in the offline studio
         if: matrix.group == 'browser'
         run: python3 tools/test_studio.py --jobs 3 --cli "$CLI"
+      - name: Check JS types and compare the offline Node, Python and browser examples
+        if: matrix.group == 'browser'
+        run: |
+          node js/build.mjs
+          npx --yes --package=typescript@5.9.3 tsc --strict --noEmit --module nodenext --target es2022 js/test-types.mts
+          python3 tools/test_js_api.py --cli "$CLI"
       - name: Install the site and reopen a local DNG with the server stopped
         if: matrix.group == 'browser'
         run: |

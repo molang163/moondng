@@ -10,6 +10,7 @@ priv struct DctFrame {
   reader : JpegReader
   dac : JpegDac
   preview : Bool
+  thumbnail : Bool
   baseline_only : Bool
   mut width : Int32
   mut height : Int32
@@ -71,25 +72,31 @@ fn DctFrame::arithmetic(self : DctFrame) -> Bool {
 }
 
 ///|
-// SOF1 and SOF3 can have different DHT and DQT constraints before the
-// frame itself. Look past tables and application data in just the first tile.
-fn jpeg_has_sof1(
+// Decide how to parse shared tables before decoding the first block.
+// Both RGB previews and packed CFA tiles can use Compression 7 for DCT.
+fn jpeg_frame_marker(
   data : Bytes,
   offset : Int32,
   count : Int32,
-) -> Bool raise DngError {
+) -> Int32 raise DngError {
   guard count >= 4 && offset >= 8 && offset <= data.length() - count else {
-    return false
+    return 0
   }
-  let reader = JpegReader::new(data[offset:offset + count], 1, 0, 12, None)
-  while reader.pos < count {
+  jpeg_sof(data[offset:offset + count])
+}
+
+///|
+fn jpeg_sof(block : BytesView) -> Int32 raise DngError {
+  guard block.has_prefix(b"\xff\xd8") else { return 0 }
+  let reader = JpegReader::new(block, 1, 0, 12, None)
+  while reader.pos < block.length() {
     match reader.marker() {
-      0xc1 => return true
-      0xc4 | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe => ignore(reader.segment())
-      _ => return false
+      0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe =>
+        ignore(reader.segment())
+      marker => return marker
     }
   }
-  false
+  0
 }
 
 ///|
@@ -102,6 +109,7 @@ fn DctFrame::open(
   planes~ : Int32 = 3,
   sector? : Int32,
   preview~ : Bool = false,
+  thumbnail~ : Bool = false,
   baseline_only~ : Bool = false,
   cfa_dct~ : Bool = false,
   shared? : JpegTables,
@@ -116,7 +124,8 @@ fn DctFrame::open(
   }
   let frame : DctFrame = {
     preview,
-    baseline_only: baseline_only || preview,
+    thumbnail,
+    baseline_only: baseline_only || preview || thumbnail,
     dac: JpegDac::new(),
     hierarchy: None,
     cfa: None,
@@ -351,41 +360,6 @@ fn DctFrame::header(
 }
 
 ///|
-fn JpegReader::quantizers(
-  self : JpegReader,
-  p : BytesView,
-  quant : FixedArray[FixedArray[Int32]?],
-) -> Unit raise DngError {
-  guard !p.is_empty() else { raise Invalid("empty JPEG DQT") }
-  let mut i = 0
-  while i < p.length() {
-    let id = p[i].to_int()
-    let selector = id & 15
-    let bytes = 1 + (id >> 4)
-    i += 1
-    // T.81 B.2.4.1: Pq must be zero for all 8-bit frames, even SOF1.
-    guard selector < 4 &&
-      (bytes == 1 || (self.precision == 12 && bytes == 2)) &&
-      p.length() - i >= 64 * bytes else {
-      raise Invalid("invalid JPEG quantization table")
-    }
-    // Both coefficients and quantizers arrive in zigzag order.
-    let q = FixedArray::make(64, 0)
-    for k in 0..<64 {
-      let value = if bytes == 2 {
-        (p[i].to_int() << 8) | p[i + 1].to_int()
-      } else {
-        p[i].to_int()
-      }
-      guard value > 0 else { raise Invalid("zero JPEG quantizer") }
-      q[k] = value
-      i += bytes
-    }
-    quant[selector] = Some(q)
-  }
-}
-
-///|
 fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
   let jpeg = self.reader
   while true {
@@ -603,7 +577,7 @@ fn DctPart::block(
     if symbol == 0 {
       break
     }
-    if k == 1 {
+    if k == 1 && !frame.thumbnail {
       coefficients.fill(0.0)
     }
     if symbol == 0xf0 {
@@ -613,15 +587,25 @@ fn DctPart::block(
       k += symbol >> 4
       guard k < 64 else { raise Invalid("JPEG AC run past block") }
       let size = symbol & 15
-      let value = jpeg_extend(jpeg.bits(size), size)
-      coefficients[jpeg_zigzag[k]] = (value * quant[k]).to_double()
+      let bits = jpeg.bits(size)
+      if !frame.thumbnail {
+        coefficients[jpeg_zigzag[k]] = (jpeg_extend(bits, size) * quant[k]).to_double()
+      }
       k += 1
     }
   }
-  if frame.cfa is Some(out) {
+  if frame.thumbnail {
+    // Entropy coding includes dummy edge blocks. Each real block contributes
+    // just its mean, the dequantized DC coefficient divided by eight.
+    let p = self.plane
+    if x < p.width && y < p.height {
+      let i = y / 8 * ((p.width + 7) / 8) + x / 8
+      p.pixels[i] = (128 + ((level + 4) >> 3)).clamp(min=0, max=255).to_byte()
+    }
+  } else if frame.cfa is Some(out) {
     self.plane.store_cfa(out, x, y, level, k == 1, coefficients, temp)
   } else {
-    self.plane.store(x, y, level, k == 1, coefficients, temp)
+    self.plane.store(x, y, level, k, coefficients, temp)
   }
 }
 
@@ -662,10 +646,11 @@ fn DctPlane::store(
   x : Int32,
   y : Int32,
   level : Int32,
-  dc_only : Bool,
+  zigzag_end : Int32,
   coefficients : FixedArray[Double],
   temp : FixedArray[Double],
 ) -> Unit {
+  let dc_only = zigzag_end == 1
   // Entropy and prediction include dummy units on the right and bottom.
   if x >= p.width || y >= p.height {
     return
@@ -701,8 +686,13 @@ fn DctPlane::store(
     return
   }
   coefficients[0] = level.to_double()
-  idct_pass(coefficients, temp, false)
-  idct_pass(temp, coefficients, true)
+  if zigzag_end <= 6 {
+    idct_low_pass(coefficients, temp, false)
+    idct_low_pass(temp, coefficients, true)
+  } else {
+    idct_pass(coefficients, temp, false)
+    idct_pass(temp, coefficients, true)
+  }
   for v in 0..<h {
     let at = (y + v) * p.width + x
     for u in 0..<w {
@@ -889,7 +879,11 @@ fn DctPlane::sample(
 }
 
 ///|
-fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
+fn DctFrame::interleave(
+  self : DctFrame,
+  cosited : Bool,
+  ycbcr~ : Bool = false,
+) -> Samples {
   let jpeg = self.reader
   // Only three-component LinearRaw blocks have an implicit RGB conversion.
   // Retain camera channel order, including when a frame needs several SOSes.
@@ -911,10 +905,13 @@ fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
   // channel labels can identify untransformed RGB instead.
   // For TIFF JPEG previews, keep YCbCr until all planes are assembled.
   // Neither APPn nor a component ID overrides PhotometricInterpretation.
-  let direct = self.preview ||
+  let direct = !ycbcr &&
     (
-      !self.jfif &&
-      (self.adobe == 0 || (self.adobe < 0 && jpeg.ids == [82, 71, 66]))
+      self.preview ||
+      (
+        !self.jfif &&
+        (self.adobe == 0 || (self.adobe < 0 && jpeg.ids == [82, 71, 66]))
+      )
     )
   let a = self.planes[0]
   let b = self.planes[1]
@@ -925,7 +922,7 @@ fn DctFrame::interleave(self : DctFrame, cosited : Bool) -> Samples {
     b.height == self.height &&
     c.width == self.width &&
     c.height == self.height
-  let out = make_samples(jpeg.samples)
+  let out = make_samples(self.width * self.height * 3)
   if full {
     // With equal sampling factors every triplet has one flat index.
     // Keep the plane pointers stable for the whole raster.
@@ -1000,6 +997,25 @@ fn decode_dct(
     frame.reader.finish(count)
     return out
   }
+  frame.read_planes(first, count)
+  if planes == 1 {
+    // A planar LinearRaw block carries one channel, with no YCbCr conversion.
+    let p = frame.planes[0].pixels
+    let out = make_samples(p.length())
+    for i in 0..<p.length() {
+      out[i] = p[i].to_uint16()
+    }
+    return out
+  }
+  frame.interleave(cosited)
+}
+
+///|
+fn DctFrame::read_planes(
+  frame : DctFrame,
+  first : DctScan,
+  count : Int32,
+) -> Unit raise DngError {
   let mut scan = first
   while true {
     if frame.hierarchy is Some(grid) {
@@ -1016,17 +1032,7 @@ fn decode_dct(
     }
     scan = frame.scan()
   }
-  frame.reader.finish(count, allow_zero=preview, preview~)
-  if planes == 1 {
-    // A planar LinearRaw block carries one channel, with no YCbCr conversion.
-    let p = frame.planes[0].pixels
-    let out = make_samples(p.length())
-    for i in 0..<p.length() {
-      out[i] = p[i].to_uint16()
-    }
-    return out
-  }
-  frame.interleave(cosited)
+  frame.reader.finish(count, allow_zero=frame.preview, preview=frame.preview)
 }
 
 ///|
@@ -1038,6 +1044,8 @@ fn DctFrame::decode_frame(
     if frame.progressive() {
       let rows = (1 + (frame.height - 1) / (8 * frame.max_v)) * p.v
       p.coeff = DctCoefficients(make_samples(p.stride * rows * 64))
+    } else if frame.thumbnail {
+      p.pixels = FixedArray::make((p.width + 7) / 8 * ((p.height + 7) / 8), 0)
     } else if p.reference is None {
       p.pixels = FixedArray::make(p.width * p.height, 0)
     }
@@ -1055,5 +1063,53 @@ fn DctFrame::decode_frame(
     for p in frame.planes {
       p.reconstruct()
     }
+  }
+}
+
+///|
+/// Decode a single three-component baseline JPEG preview into unrotated
+/// RGB8 at one eighth of each dimension, rounded up. Read the stream from
+/// `offset` for `length` bytes. The TIFF dimensions must match the JPEG.
+/// Set `ycbcr=false` when the TIFF declares RGB components. This quick
+/// preview uses block means and does not apply embedded color profiles.
+pub fn jpeg_thumbnail(
+  data : Bytes,
+  offset~ : Int32,
+  length~ : Int32,
+  width~ : Int32,
+  height~ : Int32,
+  ycbcr~ : Bool = true,
+) -> Image raise DngError {
+  let (frame, scan) = DctFrame::open(
+    data,
+    offset,
+    length,
+    width,
+    height,
+    preview=true,
+    thumbnail=true,
+  )
+  frame.decode_frame(scan)
+  frame.reader.finish(length, allow_zero=true, preview=true)
+  // Preserve the full sampling grid until all scans have been read.
+  for i, p in frame.planes {
+    frame.planes[i] = {
+      ..p,
+      width: (p.width + 7) / 8,
+      height: (p.height + 7) / 8,
+    }
+  }
+  frame.width = (width + 7) / 8
+  frame.height = (height + 7) / 8
+  let samples = frame.interleave(false, ycbcr~)
+  {
+    width: frame.width,
+    height: frame.height,
+    bits: 8,
+    pixels: Bytes::makei(samples.length(), i => samples[i].to_byte()),
+    alpha: None,
+    stage: SRGB,
+    tone: Clip,
+    preview: None,
   }
 }

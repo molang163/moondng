@@ -47,13 +47,6 @@ let presets : Array[(String, String, String)] = [
     ),
   ),
   (
-    "褪色",
-    "Faded",
-    (
-      #|{"contrast":-10,"blacks":46,"highlights":-24,"saturation":-24,"curve":[[0,0.08],[0.5,0.52],[1,0.94]],"grain":14}
-    ),
-  ),
-  (
     "黑白",
     "B&W",
     (
@@ -70,14 +63,10 @@ let presets : Array[(String, String, String)] = [
 ]
 
 ///|
-/// Put a look on top of the current white balance, crop, detail and local
-/// adjustments.
-fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
+/// Put a look on top of the current crop, detail and local adjustments.
+fn with_look(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
   for_photo({
     ..look,
-    temperature: now.temperature,
-    tint: now.tint,
-    exposure: now.exposure,
     sharpen: now.sharpen,
     sharpen_radius: now.sharpen_radius,
     sharpen_masking: now.sharpen_masking,
@@ -86,6 +75,205 @@ fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
     geometry: now.geometry,
     locals: now.locals,
   })
+}
+
+///|
+/// A preset also keeps the white balance and exposure, unless they came
+/// with the camera's look and leave together with it.
+fn with_preset(now : @edit.Edits, look : @edit.Edits) -> @edit.Edits {
+  let light = if camera.answer is Found(e) &&
+    now.temperature == e.temperature &&
+    now.tint == e.tint &&
+    now.exposure == e.exposure {
+    starting()
+  } else {
+    now
+  }
+  with_look(now, {
+    ..look,
+    temperature: light.temperature,
+    tint: light.tint,
+    exposure: light.exposure,
+  })
+}
+
+///|
+/// The adjustments that come closest to the camera's own picture.
+priv enum Match {
+  Unasked
+  Asking
+  Found(@edit.Edits)
+  Missing
+}
+
+///|
+/// The camera's rendering among the looks. Its small picture is the preview
+/// in the file. The adjustments are looked for on the first request.
+priv struct Camera {
+  mut cell : Js
+  mut picture : Js
+  mut restore : () -> Unit
+  /// The file has a preview that can be compared with the sensor data.
+  mut offered : Bool
+  mut answer : Match
+  /// The latest request decides what happens with the answer.
+  mut wish : (Match) -> Unit
+}
+
+///|
+let camera : Camera = {
+  cell: nothing(),
+  picture: nothing(),
+  restore: () => (),
+  offered: false,
+  answer: Unasked,
+  wish: _ => (),
+}
+
+///|
+fn Camera::ask(self : Camera, wish : (Match) -> Unit) -> Unit {
+  self.wish = wish
+  match self.answer {
+    Asking => ()
+    Found(_) | Missing => wish(self.answer)
+    Unasked => {
+      guard app.current is Some(frame) else { return }
+      let session = view.session
+      self.answer = Asking
+      self.cell.mark("busy", true)
+      pool.ask(
+        pool.hands[0],
+        "cameraLook",
+        {},
+        reply => {
+          guard session == view.session else { return }
+          let text = reply.str("edits")
+          self.answer = if text.is_empty() {
+            Missing
+          } else {
+            Found(parse_edits(text))
+          }
+          self.cell.mark("busy", false)
+          (self.wish)(self.answer)
+          refresh()
+          // A rejected match or a pointer that has already left the
+          // button may not cause a redraw. Resume any paused thumbnails.
+          schedule_looks()
+        },
+        // No hand keeps the file once its picture is decoded.
+        key="file",
+        value=frame.file,
+      )
+    }
+  }
+}
+
+///|
+/// Exporting starts a new session, which drops an answer on its way.
+fn Camera::forget_request(self : Camera) -> Unit {
+  if self.answer is Asking {
+    self.answer = Unasked
+    self.wish = _ => ()
+    self.cell.mark("busy", false)
+  }
+}
+
+///|
+/// A new photograph has no preview until its file has been read.
+fn Camera::leave(self : Camera) -> Unit {
+  self.offered = false
+  self.restore = () => ()
+  self.answer = Unasked
+  self.wish = _ => ()
+  self.cell.mark("busy", false)
+}
+
+///|
+fn camera_cell() -> Js {
+  let b = create("button", "")
+  b.attr("type", "button")
+  camera.cell = b
+  camera.picture = canvas(1, 1)
+  b.add(camera.picture)
+  b.add(caption("相机", "Camera", ""))
+  fn chosen() -> Bool {
+    view.ready &&
+    camera.answer is Found(look) &&
+    with_look(edits(), look) == edits()
+  }
+
+  b.on("click", _ => {
+    guard view.ready else { return }
+    app.trying = None
+    app.revision += 1
+    let revision = app.revision
+    camera.ask(answer => {
+      if answer is Found(look) {
+        guard revision == app.revision else { return }
+        change(with_look(edits(), look))
+        b.reveal()
+        if look == starting() {
+          notice(
+            say(
+              "默认效果已经接近相机直出。", "The default look is already close to the camera's picture.",
+            ),
+            photo_only=true,
+          )
+        }
+      } else {
+        notice(
+          say(
+            "没能调得更接近相机直出，照片没有改动。", "Nothing brought the photo closer to the camera's picture. It is unchanged.",
+          ),
+          photo_only=true,
+        )
+      }
+    })
+  })
+  let resting = Ref(false)
+  b.on("pointerenter", e => {
+    resting.val = true
+    // A click that still waits for its answer comes first.
+    if e.str("pointerType") == "mouse" &&
+      view.ready &&
+      !(camera.answer is Asking) &&
+      !chosen() {
+      camera.ask(answer => {
+        if resting.val && answer is Found(look) {
+          app.trying = Some(with_look(edits(), look))
+          view.redraw(draft=true)
+        }
+      })
+    }
+  })
+  b.on("pointerleave", _ => {
+    resting.val = false
+    if app.trying is Some(_) {
+      app.trying = None
+      view.redraw()
+    }
+  })
+  app.sync.push(() => {
+    b.show(camera.offered && !grayscale())
+    let missing = camera.answer is Missing
+    b.mark("missing", missing)
+    b.attr(
+      "title",
+      if missing {
+        say(
+          "这张照片没法照着相机直出调", "This photo cannot match the picture the camera made",
+        )
+      } else {
+        say(
+          "照着相机直出的样子调", "Match the picture the camera made",
+        )
+      },
+    )
+    let on = chosen()
+    b.mark("on", on)
+    b.attr("aria-pressed", on.to_string())
+  })
+  b
 }
 
 ///|
@@ -110,7 +298,10 @@ let looks_timer : Ref[Int32] = Ref(0)
 /// glance. Resting the pointer on one also shows it in full size.
 fn preset_shelf() -> Js {
   let box = create("div", "presets")
-  for preset in presets {
+  for i, preset in presets {
+    if i == 1 {
+      box.add(camera_cell())
+    }
     let (zh, en, text) = preset
     let look = parse_edits(text)
     let picture = create("i", "")
@@ -160,11 +351,14 @@ fn preset_shelf() -> Js {
       }
     }
   })
-  view.drawn.push(() => {
-    cancel(looks_timer.val)
-    looks_timer.val = after(120.0, draw_looks)
-  })
+  view.drawn.push(schedule_looks)
   box
+}
+
+///|
+fn schedule_looks() -> Unit {
+  cancel(looks_timer.val)
+  looks_timer.val = after(120.0, draw_looks)
 }
 
 ///|
@@ -173,6 +367,7 @@ fn preset_shelf() -> Js {
 fn draw_looks() -> Unit {
   fn quiet() -> Bool {
     view.ready &&
+    !(camera.answer is Asking) &&
     app.tool == Look &&
     app.grabbed is None &&
     app.trying is None &&
@@ -180,7 +375,7 @@ fn draw_looks() -> Unit {
     !exporter.running
   }
 
-  guard quiet() else { return }
+  guard quiet() && !view.busy else { return }
   let k = pixel_ratio()
   let across = looks[0].picture.box_width() * k
   let down = looks[0].picture.box_height() * k
@@ -210,6 +405,15 @@ fn draw_looks() -> Unit {
   // The subject of an upright photograph is rarely below its middle.
   let y = (h - rows.to_double() / scale) * 0.4
   let list = looks.map(look => small(look.edits))
+  // The photograph has been idle for 120 ms. Prepare the first drag at
+  // the same time as the preset thumbnails, without painting the draft.
+  if view.reduction == 0 &&
+    view.fit &&
+    !view.busy &&
+    edits().noise == 0.0 &&
+    edits().color_noise == 0.0 {
+    view.render_base(warm=true)
+  }
   let mut next = 0
   fn work(hand : Js) {
     guard next < list.length() && looks_of.val == now else { return }

@@ -4,12 +4,17 @@
 /// Add files to the film strip and open the first new one.
 fn add_files(files : Js) -> Unit {
   if pool.ready.is_empty() {
+    // The button on the start page says how far the engine is.
+    page().mark("held", true)
     pool.when_ready(() => add_files(files))
     return
   }
   let count = files.num("length").to_int()
+  if count == 1 && files.at(0).str("name").to_lower().has_suffix(".json") {
+    load_recipe(files.at(0))
+    return
+  }
   let mut first : Frame? = None
-  let added = []
   let mut skipped = 0
   let mut oversized = 0
   for i in 0..<count {
@@ -31,8 +36,11 @@ fn add_files(files : Js) -> Unit {
     let frame = Frame::new(name, file)
     if first is None {
       first = Some(frame)
-    } else {
-      added.push(frame)
+    }
+    // Recovery uses only the main worker. keep_thumb fills this cell
+    // when the photographer opens the picture.
+    if !low_memory {
+      previews.push(frame)
     }
   }
   let messages = []
@@ -58,7 +66,7 @@ fn add_files(files : Js) -> Unit {
   if first is Some(frame) {
     cancel_sample()
     // A drop can land on a modal that still refers to the previous photo.
-    for id in ["inspector", "layer", "guide", "howto", "saver"] {
+    for id in ["inspector", "layer", "guide", "howto", "saver", "merge"] {
       let dialog = by_id(id)
       if dialog.flag("open") {
         dialog.call("close")
@@ -66,46 +74,141 @@ fn add_files(files : Js) -> Unit {
     }
     view.open(frame)
   }
-  fill_strip(added)
+}
+
+///|
+/// Take over a saved recipe, its crop and local adjustments included.
+fn load_recipe(file : Js) -> Unit {
+  let name = file.str("name")
+  guard app.current is Some(frame) && view.ready else {
+    notice(
+      say(
+        "先打开一张照片，再把配方拖进来。", "Open a photo first, then drop the recipe on it.",
+      ),
+    )
+    return
+  }
+  read_text(file, text => {
+    guard app.current is Some(now) && physical_equal(now, frame) else { return }
+    let (edits, _) = @recipe.adjustments(@json.parse(text)) catch {
+      _ => {
+        notice(
+          say(
+            "“\{name}”不是这个版本能用的配方。",
+            "“\{name}” is not a recipe for this version.",
+          ),
+        )
+        return
+      }
+    }
+    settle()
+    frame.undo.push(frame.edits)
+    frame.redo.clear()
+    frame.restore(for_photo(edits))
+    let placed = edits.geometry != @edit.Geometry::whole() ||
+      !edits.locals.is_empty()
+    notice(
+      if placed {
+        say(
+          "已套用配方，含裁剪和局部调整，可以撤销。", "Recipe applied, with its crop and local adjustments. Undo takes it back.",
+        )
+      } else {
+        say(
+          "已套用配方，可以撤销。", "Recipe applied. Undo takes it back.",
+        )
+      },
+      photo_only=true,
+    )
+  })
 }
 
 ///|
 let thumbnail_worker : Ref[Js?] = Ref(None)
 
 ///|
+let previews : Array[Frame] = []
+
+///|
 let thumbnails : Array[Frame] = []
 
 ///|
-/// One helper reads embedded previews, even when more files are dropped
-/// before it finishes. Keep just the active file in its queue.
-fn fill_strip(frames : Array[Frame]) -> Unit {
-  thumbnails.append(frames)
-  if thumbnails.is_empty() || thumbnail_worker.val is Some(_) {
+/// A new selection takes priority over any background decode. Leave the
+/// unfinished file at the front of its queue for the next idle period.
+fn pause_strip() -> Unit {
+  if thumbnail_worker.val is Some(worker) {
+    worker.end()
+    thumbnail_worker.val = None
+  }
+}
+
+///|
+/// Read embedded images first. Develop the remaining thumbnails one at
+/// a time on a separate worker, after the selected photo is on screen.
+fn fill_strip() -> Unit {
+  if thumbnail_worker.val is Some(_) ||
+    exporter.running ||
+    app.grabbed is Some(_) ||
+    (previews.is_empty() && thumbnails.is_empty()) {
+    return
+  }
+  fn pending() -> Bool {
+    for queue in [previews, thumbnails] {
+      while !queue.is_empty() {
+        let frame = queue[0]
+        if !frame.has_thumb && frame.error is None {
+          return true
+        }
+        ignore(queue.remove(0))
+      }
+    }
+    false
+  }
+  if !pending() {
     return
   }
   let worker = spawn()
   thumbnail_worker.val = Some(worker)
-  fn next() {
-    if thumbnails.is_empty() {
-      worker.end()
-      thumbnail_worker.val = None
+  fn active() -> Bool {
+    thumbnail_worker.val is Some(current) && physical_equal(worker, current)
+  }
+  fn next(loaded : Frame?) {
+    if !pending() {
+      pause_strip()
       return
     }
-    let frame = thumbnails.remove(0)
+    let develop = previews.is_empty()
+    let queue = if develop { thumbnails } else { previews }
+    let frame = queue[0]
+    let reuse = loaded is Some(last) && physical_equal(last, frame)
     pool.ask(
       worker,
-      "peek",
+      if develop {
+        "thumbnail"
+      } else {
+        "peek"
+      },
       { "edge": 200 },
       reply => {
+        guard active() else { return }
+        ignore(queue.remove(0))
         frame.show_picture(reply, (picture, turn) => {
-          if frame.info is None {
+          if !frame.has_thumb {
             frame.thumb.paint_turned(picture, turn, 128)
+            frame.has_thumb = true
+            if !merge.picks.is_empty() {
+              merge.sync()
+            }
           }
         })
-        next()
+        if !develop && !reply.flag("buffer") && reply.str("error").is_empty() {
+          thumbnails.push(frame)
+          next(Some(frame))
+        } else {
+          next(None)
+        }
       },
       key="file",
-      value=frame.file,
+      value=if reuse { nothing() } else { frame.file },
     )
   }
   pool.ask(
@@ -113,10 +216,12 @@ fn fill_strip(frames : Array[Frame]) -> Unit {
     "start",
     {},
     reply => {
+      guard active() else { return }
       if !reply.str("error").is_empty() {
+        previews.clear()
         thumbnails.clear()
       }
-      next()
+      next(None)
     },
     key="module",
     value=pool.engine,
@@ -126,6 +231,7 @@ fn fill_strip(frames : Array[Frame]) -> Unit {
 ///|
 /// Close the filmstrip without navigating away from the offline page.
 fn close_photos() -> Unit {
+  processing("")
   view.session += 1
   view.ready = false
   view.late_overview = None
@@ -137,6 +243,7 @@ fn close_photos() -> Unit {
   view.detail.resize(0, 0)
   app.frames.clear()
   app.current = None
+  camera.leave()
   app.copied = None
   app.grabbed = None
   first_click.val = None
@@ -145,11 +252,9 @@ fn close_photos() -> Unit {
   app.comparing = false
   app.tool = Look
   app.mask = -1
+  previews.clear()
   thumbnails.clear()
-  if thumbnail_worker.val is Some(worker) {
-    worker.end()
-    thumbnail_worker.val = None
-  }
+  pause_strip()
   by_id("strip").clear()
   by_id("notice").show(false)
   by_id("original").show(false)
@@ -192,9 +297,16 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     file,
     cell,
     thumb,
+    has_thumb: false,
+    saved_thumb: None,
+    kind: "",
+    taken: 0.0,
     info: None,
-    error: "",
+    error: None,
     edits: starting(),
+    recipe_geometry: None,
+    recalled: false,
+    sampling: None,
     undo: [],
     redo: [],
   }
@@ -230,9 +342,14 @@ fn Frame::use_date(self : Frame, date : String) -> Unit {
   let stamp = date.replace_all(old=":", new="").replace_all(old=" ", new="_")
   let suffix = self.name[file_stem(self.name).length():]
   self.name = "\{stamp}\{suffix}"
-  label.say(self.name)
+  label.say("\{date[5:7]}-\{date[8:16]}")
   label.mark("dated", true)
   self.cell.attr("title", self.name)
+}
+
+///|
+fn thumb_width(area : Area) -> Int32 {
+  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0).round().to_int()
 }
 
 ///|
@@ -245,10 +362,44 @@ fn keep_thumb() -> Unit {
   if app.tool != Look || app.comparing || app.clipping || app.trying is Some(_) {
     return
   }
-  let height = 128.0
-  let width = (height * area.width / area.height).clamp(min=64.0, max=256.0)
-  frame.thumb.resize(width.round().to_int(), 128)
-  frame.thumb.paint(view.base, 0.0, 0.0, width, height, true)
+  let width = thumb_width(area)
+  frame.thumb.resize(width, 128)
+  frame.thumb.paint(view.base, 0.0, 0.0, width.to_double(), 128.0, true)
+  frame.has_thumb = true
+  // A developed thumbnail, unlike a file preview, may include edits.
+  // Never read back a canvas on the slider's draft path.
+  if !view.draft {
+    frame.saved_thumb = Some(frame.thumb.save_swatch())
+  }
+}
+
+///|
+fn recover_strip() -> Unit {
+  let mut queued = false
+  for frame in app.frames {
+    if frame.has_thumb && frame.thumb.lost_picture() {
+      if frame.saved_thumb is Some(restore) {
+        restore()
+      } else if !low_memory {
+        frame.has_thumb = false
+        previews.push(frame)
+        queued = true
+      }
+    }
+  }
+  let mut sync = false
+  for pick in merge.picks {
+    if pick.painted && pick.picture.lost_picture() {
+      pick.painted = false
+      sync = true
+    }
+  }
+  if sync {
+    merge.sync()
+  }
+  if queued {
+    fill_strip()
+  }
 }
 
 ///|
@@ -340,32 +491,62 @@ fn start_library() -> Unit {
   })
   let cards = by_id("samples").get("children")
   let count = cards.num("length").to_int()
-  by_id("try-samples").show(count > 0)
   for i in 0..<count {
     let card = cards.at(i)
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
-    app.sync.push(() => {
-      card.attr("data-cancel", say("下载中 · 取消", "Cancel download"))
-    })
-    card.on("click", _ => {
+    let percent = Ref(0)
+    let inspect = Ref(false)
+    fn caption() {
+      let done = percent.val
+      card.attr(
+        "data-cancel",
+        if done == 0 {
+          say("下载中 · 取消", "Cancel download")
+        } else {
+          say("下载中 \{done}% · 取消", "\{done}% · Cancel")
+        },
+      )
+    }
+
+    app.sync.push(caption)
+    fn start() {
       let loading = card.matches(".loading")
       cancel_sample()
       if loading {
         return
       }
+      percent.val = 0
+      caption()
       card.mark("loading", true)
       let session = view.session
       let request = sample_file(
         id,
         name,
+        share => {
+          let now = (share * 100.0).to_int()
+          if now != percent.val {
+            percent.val = now
+            caption()
+          }
+        },
         file => {
           downloading.val = None
           card.mark("loading", false)
           pool.when_ready(() => {
-            if view.session == session {
-              view.open(Frame::new(name, file, sample=true))
+            guard view.session == session else { return }
+            let act : PendingExport? = if inspect.val {
+              Some({
+                selected: true,
+                run: () => {
+                  inspect_next.val = true
+                  use_tool(Details)
+                },
+              })
+            } else {
+              None
             }
+            view.open(Frame::new(name, file, sample=true), act?)
           })
         },
         () => {
@@ -383,16 +564,37 @@ fn start_library() -> Unit {
         },
       )
       downloading.val = Some((card, request))
+    }
+
+    card.on("click", _ => {
+      inspect.val = false
+      start()
     })
+    // The first example also shows what a sensor records, step by step.
+    if i == 0 {
+      by_id("sensor").on("click", _ => {
+        inspect.val = true
+        if !card.matches(".loading") {
+          card.reveal()
+          start()
+        }
+      })
+    }
   }
+  watch_samples(by_id("samples"))
   app.sync.push(() => {
     by_id("paste").set_flag("disabled", app.copied is None)
     for frame in app.frames {
       let on = app.current is Some(now) && physical_equal(now, frame)
       frame.cell.mark("on", on)
-      frame.cell.mark("failed", !frame.error.is_empty())
+      frame.cell.mark("failed", frame.error is Some(_))
       frame.cell.mark("edited", frame.edits != starting())
     }
   })
-  view.drawn.push(() => if app.grabbed is None { keep_thumb() })
+  view.drawn.push(() => {
+    if app.grabbed is None {
+      keep_thumb()
+      fill_strip()
+    }
+  })
 }

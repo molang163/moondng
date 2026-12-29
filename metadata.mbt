@@ -606,6 +606,9 @@ fn Ifd::layout(
   source_offsets : Array[UInt64],
   registered_preview~ : Bool = false,
   baseline_preview~ : Bool = false,
+  skip_payload~ : Bool = false,
+  file_size? : Int32,
+  copied? : Parsed,
   chroma? : Chroma,
   issues? : Array[CompatibilityIssue],
 ) -> (Storage, Sof3Info?, Int32?) raise DngError {
@@ -659,10 +662,24 @@ fn Ifd::layout(
   guard n <= 1_000_000 else { raise Unsupported("too many tiles") }
   let offsets = self.ints(if tiled { 324 } else { 273 }, n)
   let counts = self.ints(if tiled { 325 } else { 279 }, n)
+  let length = file_size.unwrap_or(self.file.data.length())
+  if file_size is Some(_) {
+    // A writer can read back the prefix separately from the main image.
+    // All directories, other images and tables must fit in the prefix.
+    guard (!planar || copied is Some(_)) &&
+      compression is (1 | 7 | 8 | 34892 | 52546) &&
+      offsets.is_sorted() &&
+      offsets[0] == self.file.data.length() else {
+      raise Unsupported(
+        "expected ordered image blocks immediately after the header",
+      )
+    }
+  }
   // Some cameras count only active columns despite storing the complete
   // sensor. Accept this exact mismatch only when the offset and EOF also
   // prove the full stride. Check the *entire* span against all IFDs below.
-  let recovered_strip_size = planes == 1 &&
+  let recovered_strip_size = file_size is None &&
+    planes == 1 &&
     !tiled &&
     n == 1 &&
     compression == 1 &&
@@ -686,17 +703,32 @@ fn Ifd::layout(
     tiled &&
     samples_per_pixel == 1 &&
     self.scalar(262) == 32803 &&
-    jpeg_has_sof1(self.file.data, offsets[0], counts[0])
+    (if file_size is Some(_) {
+      copied is Some(src) && src.layout.cfa_dct
+    } else {
+      jpeg_frame_marker(self.file.data, offsets[0], counts[0]) == 0xc1
+    })
+  // Compression 7 also carries lossless RGB previews. Read the marker
+  // before choosing DCT tables and validate every block with that codec.
+  let dct_preview = baseline_preview &&
+    (
+      self.scalar(262) != 2 ||
+      jpeg_frame_marker(self.file.data, offsets[0], counts[0]) != 0xc3
+    )
   let layout = Storage::{
+    wider_sof3: false,
+    lossy_jxl: false,
+    // Match the SDK's 8-bit stage 1 output for camera pixels. A rendered
+    // preview still needs its color conversion, which can amplify noise.
+    dither_jxl8: compression == 52546 &&
+    bits == 8 &&
+    self.scalar(262) is (32803 | 34892),
     jpeg_tables: if compression is (7 | 34892) {
-      self.jpeg_tables(
-        compression == 7 && !baseline_preview && !cfa_dct,
-        cfa_dct~,
-      )
+      self.jpeg_tables(compression == 7 && !dct_preview && !cfa_dct, cfa_dct~)
     } else {
       None
     },
-    baseline_preview,
+    baseline_preview: dct_preview,
     cfa_dct,
     chroma,
     tiled,
@@ -711,6 +743,11 @@ fn Ifd::layout(
     recovered_strip_size,
   }
   let kind = if tiled { "tile" } else { "strip" }
+  if compression == 1 &&
+    chroma is Some(k) &&
+    (width % k.sx != 0 || height % k.sy != 0 || w % k.sx != 0 || h % k.sy != 0) {
+    raise Invalid("unaligned YCbCr image or block dimensions")
+  }
   // NV21 stores a full luma plane followed by half as many chroma bytes.
   let stride = if self.nv21_bytes > 0 {
     w / 2 * 3
@@ -727,13 +764,27 @@ fn Ifd::layout(
   }
   let mut index = 0
   let mut first = None
-  let mut jxl_bits = None
+  let mut wider_sof3 = false
+  // The writer stores narrow codes right-aligned in a full byte or word.
+  // Each arriving JPEG XL block must match this declared output layout.
+  let mut jxl_bits = if file_size is Some(_) && compression == 52546 {
+    // Only a prefix is available. The caller will compare each block and
+    // re-check its frame precision before decoding it.
+    if copied is Some(src) {
+      src.meta.jxl_bits
+    } else {
+      Some(if bits == 8 { 8 } else { 16 })
+    }
+  } else {
+    None
+  }
   let padded = Ref(false)
+  let lossy_jxl = Ref(false)
   let mut end = 8
   for i in physical {
     let offset = offsets[i]
     let count = counts[i]
-    guard count > 0 && offset >= 8 && offset <= self.file.data.length() - count else {
+    guard count > 0 && offset >= 8 && offset <= length - count else {
       raise Invalid("\{kind} \{i} outside file or empty")
     }
     guard offset >= end else { raise Invalid("overlapping \{kind}s") }
@@ -755,11 +806,39 @@ fn Ifd::layout(
     }
     if compression == 1 {
       let rows = layout.stored_rows(i, height)
-      let extra = count - stride * rows
+      let expected = if chroma is Some(k) && k.sx > 1 {
+        let cells = w / k.sx * (rows / k.sy)
+        let samples = if planar {
+          if i < blocks_per_plane {
+            w * rows
+          } else {
+            cells
+          }
+        } else {
+          w * rows + 2 * cells
+        }
+        if k.nv16_offset > 0 {
+          2 * k.nv16_offset
+        } else {
+          samples * (bits / 8)
+        }
+      } else {
+        stride * rows
+      }
+      let extra = count - expected
       // Counts include any trailer. Only the stored dimensions determine
       // the row stride. The overlap and bounds checks cover the full count.
       guard extra >= 0 else {
         raise Invalid("invalid byte count for \{kind} \{i}")
+      }
+      // A shortened 4:4:4 or a padded semiplanar strip may look like
+      // 4:2:0 with a trailer. Require the exact count for this layout.
+      if extra > 0 &&
+        chroma is Some(k) &&
+        !tiled &&
+        n == 1 &&
+        (k.sx > 1 || !self.entries.contains(530)) {
+        raise Invalid("ambiguous uncompressed YCbCr strip size")
       }
       // Preserve the established single packed strip convention.
       let packed_trailer = !tiled &&
@@ -769,6 +848,9 @@ fn Ifd::layout(
       if extra > 0 && !packed_trailer {
         padded.val = true
       }
+    } else if file_size is Some(_) || skip_payload {
+      // Streaming and preview selection leave these blocks for decoding.
+      continue
     } else if compression == 8 {
       check_deflate(
         self.file.data[offset:end],
@@ -783,6 +865,7 @@ fn Ifd::layout(
         planes,
         sample_format~,
         padded~,
+        lossy=lossy_jxl,
       ) catch {
         Unsupported(msg) => raise Unsupported("\{kind} \{i}: \{msg}")
         Invalid(msg) => raise Invalid("\{kind} \{i}: \{msg}")
@@ -792,7 +875,7 @@ fn Ifd::layout(
         raise Invalid("inconsistent JPEG XL precision between blocks")
       }
       jxl_bits = Some(depth)
-    } else if compression == 34892 || baseline_preview || cfa_dct {
+    } else if compression == 34892 || dct_preview || cfa_dct {
       let (width, rows) = layout.jpeg_size(i, layout.stored_rows(i, height))
       ignore(
         DctFrame::open(
@@ -803,7 +886,7 @@ fn Ifd::layout(
           rows,
           planes~,
           sector=layout.sector(i),
-          preview=baseline_preview,
+          preview=dct_preview,
           cfa_dct~,
           baseline_only~,
           shared?=layout.jpeg_tables,
@@ -826,6 +909,7 @@ fn Ifd::layout(
         chroma?=layout.chroma,
         issues?,
       )
+      wider_sof3 = wider_sof3 || header.precision > bits
       if i == 0 {
         first = Some(header)
       }
@@ -834,7 +918,7 @@ fn Ifd::layout(
   if padded.val && issues is Some(notes) {
     layout.note_padding(notes)
   }
-  (layout, first, jxl_bits)
+  ({ ..layout, wider_sof3, lossy_jxl: lossy_jxl.val, }, first, jxl_bits)
 }
 
 ///|
@@ -858,6 +942,8 @@ fn DngFile::open(data : Bytes) -> DngFile raise DngError {
 fn TagIndex::parse_image(
   index : TagIndex,
   reserved : Array[(Int32, Int32)],
+  file_size? : Int32,
+  copied? : Parsed,
 ) -> DngFile raise DngError {
   let { root, raw, other, .. } = index
   let issues = []
@@ -878,6 +964,8 @@ fn TagIndex::parse_image(
     reserved,
     extra~,
     other~,
+    file_size?,
+    copied?,
     capture=index.capture(issues),
   )
   main.meta.compatibility.issues.append(issues)
@@ -890,19 +978,24 @@ fn parse_dng(
   decode_masks~ : Bool = false,
 ) -> Parsed raise DngError {
   let file = DngFile::open(data)
-  let parsed = file.main
   if decode_masks {
-    {
-      ..parsed,
-      masks: semantic_masks(
-        file.other,
-        parsed.mask_names(),
-        parsed,
-        reserved=file.reserved,
-      ),
-    }
+    file.with_masks()
   } else {
-    parsed
+    file.main
+  }
+}
+
+///|
+fn DngFile::with_masks(file : DngFile) -> Parsed raise DngError {
+  let parsed = file.main
+  {
+    ..parsed,
+    masks: semantic_masks(
+      file.other,
+      parsed.mask_names(),
+      parsed,
+      reserved=file.reserved,
+    ),
   }
 }
 
@@ -919,6 +1012,8 @@ fn parse_ifds(
   other~ : Array[Ifd] = [],
   extra~ : Array[Ifd] = [],
   source_offsets~ : Array[UInt64] = [],
+  file_size? : Int32,
+  copied? : Parsed,
 ) -> Parsed raise DngError {
   let position = raw.position
   let fits = position <= 0x7fffffffL
@@ -1107,6 +1202,8 @@ fn parse_ifds(
     sample_format,
     source_offsets,
     registered_preview~,
+    file_size?,
+    copied?,
     issues=versions.issues,
   )
   guard sub_tile_rows <= layout.height && sub_tile_cols <= layout.width else {

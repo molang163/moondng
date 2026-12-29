@@ -13,6 +13,7 @@ import unittest
 import zlib
 
 CLI = Path(sys.argv[1]).resolve() if __name__ == "__main__" else None
+RECIPE = Path(__file__).resolve().parents[1] / "examples/light.moondng.json"
 RAMP = pack("<12H", *(i * 257 for i in range(12)))
 # The 6x5 uint16 ramp in jpeg_xl_wbtest.mbt (17 + 251*i).
 JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e832650c7305"
@@ -70,6 +71,50 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
             + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
 
 
+def check_report_failure(test, command, folder, full, *args):
+    """Fail on an unwritable report, keeping any fully verified output."""
+    run = [*command, *args]
+    good = subprocess.run(run, cwd=folder, capture_output=True, check=True)
+    test.assertTrue(good.stdout)
+    output = folder / args[-1] if args[0] != "recipe" else None
+    if output:
+        expected = output.read_bytes()
+        output.unlink()
+    result = subprocess.run(run, cwd=folder, stdout=full, stderr=subprocess.PIPE)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertIn(b"standard output", result.stderr)
+    if output:
+        test.assertEqual(output.read_bytes(), expected)
+
+
+def check_short_write(test, command, source, name, limit):
+    """Limit the file, then retry the exact same path and reject overwriting it."""
+    import resource
+    import signal
+
+    def limit_output():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    folder = source.parent
+    before = set(folder.iterdir())
+    output = folder / name
+    args = [*command, source, output]
+    result = subprocess.run(args, cwd=folder, capture_output=True, preexec_fn=limit_output)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertEqual(set(folder.iterdir()), before)
+    test.assertIn(name.encode(), result.stderr)
+    test.assertNotIn(b"WriterError.TransportError", result.stderr)
+    test.assertNotIn(b"verified", result.stdout)
+    subprocess.run(args, cwd=folder, capture_output=True, check=True)
+    complete = output.read_bytes()
+    test.assertGreater(len(complete), limit)
+    result = subprocess.run(args, cwd=folder, capture_output=True)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertEqual(output.read_bytes(), complete)
+    test.assertEqual(set(folder.iterdir()), before | {output})
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -84,6 +129,82 @@ class CliTest(unittest.TestCase):
         if status:
             self.assertIn(b"moondng:", result.stderr)
         return result.stdout
+
+    def test_camera_look_distinguishes_missing_preview_from_bad_input(self):
+        self.assertEqual(self.cli("camera-look", self.source), b"null\n")
+        self.source.write_bytes(fixture()[:-1])
+        self.cli("camera-look", self.source, status=1)
+
+    def test_batch_validates_the_recipe_before_writing(self):
+        recipe = self.folder / "edits.json"
+        for text in ["{", "{}", '{"version":1,"edits":{}}',
+                     json.dumps({**json.loads(RECIPE.read_text()), "format": "../../foo"})]:
+            recipe.write_text(text)
+            self.cli("batch", ".", "out", "--recipe", recipe, status=2)
+            self.assertFalse((self.folder / "out").exists())
+        self.cli("batch", ".", "out", "--recipe", "absent", status=1)
+        self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_explicit_recipe_errors(self):
+        recipe = self.folder / "bad.json"
+        recipe.write_bytes(b"\xff")
+        for command, source, target in [("batch", ".", "out"), ("develop", self.source, "one.png"),
+                                         ("convert", self.source, "copy.dng")]:
+            for path, status in [(recipe, 2), ("", 2), ("--recipe", 2), ("missing", 1)]:
+                with self.subTest(command=command, path=path):
+                    self.cli(command, source, target, "--recipe", path, status=status)
+                    self.assertFalse((self.folder / target).exists())
+
+    def test_batch_reports_each_failure_and_preserves_completed_files(self):
+        output = self.folder / "out"
+        output.mkdir()
+        self.cli("batch", output, "empty", "--recipe", RECIPE, status=1)
+        (self.folder / "nested.dng").mkdir()
+        (self.folder / "nested.dng/inner.dng").write_bytes(fixture())
+        (self.folder / "untouched.txt").write_bytes(b"not a photo")
+        (self.folder / "broken.dng").write_bytes(b"truncated")
+        (self.folder / "月光.DnG").write_bytes(fixture(camera=True))
+        existing = output / "Bayer ramp.jpg"
+        existing.write_bytes(b"keep")
+        result = subprocess.run([CLI, "batch", ".", output, "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("broken.dng", result.stderr)
+        self.assertIn("Bayer ramp.jpg", result.stderr)
+        self.assertIn("2 of 3", result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [str(output / "月光.jpg")])
+        self.assertEqual(existing.read_bytes(), b"keep")
+        self.assertEqual(sorted(p.name for p in output.iterdir()), ["Bayer ramp.jpg", "月光.jpg"])
+        self.assertTrue((output / "月光.jpg").read_bytes().endswith(b"\xff\xd9"))
+        self.assertEqual(self.source.read_bytes(), fixture())
+
+    def test_batch_applies_saved_edits_in_name_order(self):
+        (self.folder / "1 long name.DNG").write_bytes(fixture())
+        (self.folder / "2.DNG").write_bytes(fixture())
+        out = self.folder / "new" / "photos"
+        paths = self.cli("batch", ".", out, "--recipe", RECIPE)
+        first, second = out / "2.jpg", out / "Bayer ramp.jpg"
+        self.assertEqual(paths.decode().splitlines(), [str(out / "1 long name.jpg"), str(first), str(second)])
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        values = json.loads(RECIPE.read_text())
+        values["edits"]["exposure"] = -2
+        (self.folder / "dim.json").write_text(json.dumps(values))
+        self.cli("batch", ".", "dim", "--recipe", "dim.json")
+        self.assertNotEqual((self.folder / "dim/2.jpg").read_bytes(), first.read_bytes())
+
+    def test_batch_continues_after_a_missing_link_target(self):
+        try:
+            (self.folder / "0.DNG").symlink_to("missing")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        result = subprocess.run([CLI, "batch", ".", "out", "--recipe", RECIPE],
+                                cwd=self.folder, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot open input", result.stderr)
+        self.assertIn("0.DNG", result.stderr)
+        self.assertIn("1 of 2", result.stderr)
+        self.assertTrue((self.folder / "out/Bayer ramp.jpg").is_file())
 
     def test_check_distinguishes_diagnostics_from_decode_errors(self):
         # The ramp has no UniqueCameraModel. info can still describe it.
@@ -159,13 +280,17 @@ class CliTest(unittest.TestCase):
     def test_standard_output_failure(self):
         self.source.write_bytes(fixture(camera=True))
         with open("/dev/full", "wb", buffering=0) as full:
-            for action in ("info", "tags", "check", "verify"):
+            for action in ("info", "tags", "check", "verify", "recipe"):
                 with self.subTest(action=action):
                     self.assertTrue(self.cli(action, self.source, status=1 if action == "verify" else 0))
                     result = subprocess.run([CLI, action, self.source], cwd=self.folder,
                                             stdout=full, stderr=subprocess.PIPE)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn(b"standard output", result.stderr)
+            for args in [("convert", self.source, "copy.dng"),
+                         ("burst", self.source, self.source, "frame.raw")]:
+                with self.subTest(action=args[0]):
+                    check_report_failure(self, [CLI], self.folder, full, *args)
 
     def test_directory_read_error_names_input(self):
         result = subprocess.run([CLI, "info", self.folder], capture_output=True)
@@ -306,29 +431,11 @@ class CliTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
     def test_short_write_leaves_no_partial_output_and_can_retry(self):
-        import resource
-        import signal
-
-        def limit_output():
-            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
-
-        for action, name in [("raw", "sensor.raw"), ("develop", "color.png")]:
-            with self.subTest(action=action):
-                before = set(self.folder.iterdir())
-                output = self.folder / name
-                result = subprocess.run([CLI, action, self.source, output],
-                                        capture_output=True, preexec_fn=limit_output)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(set(self.folder.iterdir()), before)
-                self.assertIn(name.encode(), result.stderr)
-                self.assertNotIn(b"WriterError.TransportError", result.stderr)
-                self.cli(action, self.source, output)
-                complete = output.read_bytes()
-                self.assertGreater(len(complete), 8)
-                self.cli(action, self.source, output, status=1)
-                self.assertEqual(output.read_bytes(), complete)
-                self.assertEqual(set(self.folder.iterdir()), before | {output})
+        # The PPM header fits in 16 bytes, so the second write must fail.
+        for action, name, limit in [("raw", "sensor.raw", 8), ("develop", "color.png", 8),
+                                    ("develop", "color.ppm", 16), ("convert", "copy.dng", 16)]:
+            with self.subTest(action=action, name=name):
+                check_short_write(self, [CLI, action], self.source, name, limit)
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP
@@ -389,6 +496,121 @@ class CliTest(unittest.TestCase):
         self.cli("develop", self.source, "color.PNG")
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
+
+    def test_burst_never_uses_the_last_input_as_output(self):
+        last = self.folder / "last frame.dng"
+        last.write_bytes(fixture())
+        before = last.read_bytes()
+        answer = subprocess.run([CLI, "burst", self.source, last], capture_output=True)
+        self.assertEqual(answer.returncode, 1, answer.stderr)
+        self.assertIn(b"output", answer.stderr)
+        self.assertIn(b"after", answer.stderr)
+        self.assertEqual(last.read_bytes(), before)
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_burst_argument_errors(self):
+        for flags in [("--reference",), ("--reference", "0"), ("--reference", "missing"),
+                      ("--reference", self.source.name, "--reference", self.source.name),
+                      ("--bracket", "--bracket"), ("--exposure",),
+                      ("--exposure", "nan"), ("--exposure", "17"),
+                      ("--exposure", "0", "--exposure", "1")]:
+            self.cli("burst", self.source, "output.png", *flags, status=2)
+        self.cli("burst", self.source, "output.raw", "--exposure", "0", status=2)
+        self.cli("burst", self.source, "other/" + self.source.name, "output.png",
+                 "--reference", self.source.name, status=2)
+        self.assertFalse((self.folder / "output.png").exists())
+
+    def test_numeric_arguments_are_checked_before_opening_a_photo(self):
+        # A missing file must not mask an option error. Check the range in
+        # the diagnostic, not just the generic usage text.
+        for command, args, option, values, limits in [
+            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops", "1_7"], b"[-16, 16]"),
+            ("develop", ["bad.png"], "--temperature", ["1666", "15001"], b"[1667, 15000]"),
+            ("develop", ["bad.png"], "--tint", ["-151"], b"[-150, 150]"),
+            ("develop", ["bad.png"], "--sample", ["-1", "16"], b"[0, 15]"),
+            ("develop", ["bad.png"], "--brightness", ["1.01"], b"[-1, 1]"),
+            ("develop", ["bad.png"], "--saturation", ["-0.1"], b"[0, 2]"),
+            ("develop", ["bad.jpg"], "--quality", ["0", "x"], b"[1, 100]"),
+            ("develop", ["bad.jpg", "--ultra-hdr"], "--headroom", ["inf"], b"[1.01, 32]"),
+            ("burst", ["bad.png"], "--exposure", ["17", "nan", "oops", "1.0_0"], b"[-16, 16]"),
+            ("denoise", ["bad.dng"], "--strength", ["-1", "1.1", "NaN", "foo", "0.5_0"], b"[0, 1]"),
+            ("extract", ["preview", "bad.png"], "--orientation", ["9"], b"1 to 8"),
+        ]:
+            for value in values:
+                with self.subTest(command=command, option=option, value=value):
+                    result = subprocess.run([CLI, command, "missing.dng", *args, option, value],
+                                            cwd=self.folder, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(limits, result.stderr.splitlines()[0])
+        for tag in ["bad", "65536"]:
+            result = subprocess.run([CLI, "tag", "missing.dng", "0", tag, "bad.bin"],
+                                    cwd=self.folder, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(b"0 to 65535", result.stderr)
+        self.cli("develop", "missing.dng", "bad.png", "--exposure", "-16", status=1)
+        self.assertEqual(list(self.folder.iterdir()), [self.source])
+
+    def test_export_and_select_dcp(self):
+        # A file may have the same name as a profile in the DNG.
+        self.source.write_bytes(fixture(profiles=True).replace(b"Studio", b"My.dcp"))
+        self.cli("export-profile", self.source, "My.dcp", "--camera-profile", "0")
+        self.cli("export-profile", self.source, "as shot.DCP")
+        self.cli("export-profile", self.source, "by-name.dcp", "--camera-profile", "My.dcp")
+        self.assertEqual((self.folder / "as shot.DCP").read_bytes(),
+                         (self.folder / "by-name.dcp").read_bytes())
+        for flags in [("--index", "1"), ("--camera-profile",), ("--camera-profile", "unknown"),
+                      ("--camera-profile", "Day", "--camera-profile", "1")]:
+            self.cli("export-profile", self.source, "invalid.dcp", *flags, status=2)
+            self.assertFalse((self.folder / "invalid.dcp").exists())
+
+        def pixels(name, profile):
+            self.cli("develop", self.source, name, "--camera-profile", profile)
+            return (self.folder / name).read_bytes()
+
+        day = pixels("day.ppm", "0")
+        studio = pixels("studio.ppm", "1")
+        self.assertNotEqual(day, studio)
+        self.assertEqual(studio, pixels("selected.ppm", "as shot.DCP"))
+        self.assertEqual(studio, pixels("named.ppm", "My.dcp"))
+        self.assertEqual(day, pixels("file.ppm", "./My.dcp"))
+        self.cli("export-profile", self.source, "bad.dcp", "--camera-profile", "2", status=2)
+        self.assertFalse((self.folder / "bad.dcp").exists())
+
+    def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
+        common = ["--quality", "88", "--exposure", "1.25"]
+        self.cli("develop", self.source, "base.jpg", *common)
+        self.cli("develop", self.source, "pair.JPEG", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2")
+        base = (self.folder / "base.jpg").read_bytes()
+        pair = (self.folder / "pair.JPEG").read_bytes()
+        self.assertIn(b'Item:Semantic="GainMap"', pair)
+        self.assertIn(b'hdrgm:GainMapMax="3', pair)
+        self.assertEqual(pair.count(b"urn:iso:std:iso:ts:21496:-1\0"), 2)
+        self.assertEqual(pair.count(b"ICC_PROFILE\0"), 1)
+        self.assertEqual(pair.count(b"MPF\0"), 1)
+        self.assertTrue(pair.endswith(b"\xff\xd9"))
+        self.cli("develop", self.source, "rgb.jpg", *common, "--ultra-hdr",
+                 "--headroom", "8", "--gain-map-scale", "2", "--rgb-gain-map")
+        rgb = (self.folder / "rgb.jpg").read_bytes()
+        for data, channels in [(pair, 1), (rgb, 3)]:
+            primary, gain = data.split(b"\xff\xd9\xff\xd8")
+            self.assertEqual(primary[primary.index(b"\xff\xda"):],
+                             base[base.index(b"\xff\xda"):-2])
+            self.assertEqual(gain[gain.index(b"\xff\xc0") + 9], channels)
+        self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
+        self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
+
+    def test_jpeg_option_errors_leave_no_output(self):
+        for output, options in [
+                ("bad.png", ["--ultra-hdr"]), ("bad.pfm", ["--quality", "92"]),
+                ("bad.jpg", ["--bits", "16"]), ("bad.jpg", ["--tone", "linear"]),
+                ("bad.jpg", ["--quality", "101"]), ("bad.jpg", ["--headroom", "4"]),
+                ("bad.jpg", ["--rgb-gain-map"]),
+                ("bad.jpg", ["--ultra-hdr", "--headroom", "1"]),
+                ("bad.jpg", ["--ultra-hdr", "--gain-map-scale", "3"])]:
+            with self.subTest(options=options):
+                self.cli("develop", self.source, output, *options, status=2)
+                self.assertFalse((self.folder / output).exists())
 
     def test_unreadable_only_color_matrix_falls_back_to_main_profile(self):
         photo = bytearray(fixture(camera=True, profiles=True))
@@ -454,8 +676,8 @@ class CliTest(unittest.TestCase):
             self.assertNotEqual(linear, pixels("on-" + name, *flags, "--look", "on"))
         self.assertEqual(pixels("original.raw.ppm", "--stage", "sensor"),
                          pixels("sensor.ppm", "--camera-profile", "Day", "--stage", "sensor"))
-        for status, options in [(2, ["--camera-profile", "studio"]), (1, ["--camera-profile", "2"]),
-                                (1, ["--camera-profile", "-1"]), (2, ["--icc", "bad"]),
+        for status, options in [(2, ["--camera-profile", "studio"]), (2, ["--camera-profile", "2"]),
+                                (2, ["--camera-profile", "-1"]), (2, ["--icc", "bad"]),
                                 (2, ["--camera-profile", "0", "--icc", "current"]),
                                 (1, ["--icc", "as-shot"]), (1, ["--look", "on", "--stage", "balanced"]),
                                 (2, ["--look", "bad"])]:
@@ -522,6 +744,14 @@ class CliTest(unittest.TestCase):
             i = len(b"P6\n13 13\n65535\n") + (6 * 13 + 6) * 6
             self.assertEqual(data[i:i+6], pack(">3H", *rgb), method)
 
+    def test_develop_accepts_digit_separators_as_in_052(self):
+        controls = ["--temperature", "5_500", "--tint", "+1_0", "--exposure", "1.0_0",
+                    "--brightness", "0.0_5", "--saturation", "0.9_5"]
+        self.cli("develop", self.source, "plain.ppm", *(s.replace("_", "") for s in controls))
+        self.cli("develop", self.source, "grouped.ppm", *controls)
+        self.assertEqual((self.folder / "grouped.ppm").read_bytes(),
+                         (self.folder / "plain.ppm").read_bytes())
+
     def test_color_controls(self):
         self.cli("develop", self.source, "as-shot.ppm")
         self.cli("develop", self.source, "daylight.ppm", "--temperature", "5500",
@@ -531,13 +761,13 @@ class CliTest(unittest.TestCase):
         for option, value in [("--temperature", "1200"), ("--tint", "151"),
                               ("--saturation", "-0.1"), ("--brightness", "1.1"),
                               ("--sample", "-1"), ("--sample", "1")]:
-            self.cli("develop", self.source, "bad.ppm", option, value, status=1)
+            self.cli("develop", self.source, "bad.ppm", option, value, status=2)
             self.assertFalse((self.folder / "bad.ppm").exists())
 
     def test_controls_checked_even_before_white_balance(self):
         for stage in ("sensor", "demosaic"):
             for flag, value in [("--temperature", "100"), ("--tint", "151")]:
-                self.cli("develop", self.source, "bad.png", "--stage", stage, flag, value, status=1)
+                self.cli("develop", self.source, "bad.png", "--stage", stage, flag, value, status=2)
                 self.assertFalse((self.folder / "bad.png").exists())
 
     def test_errors_leave_no_output(self):

@@ -389,23 +389,44 @@ fn Mosaic::interpolate(self : Mosaic, x : Int32, y : Int32) -> RGB {
 }
 
 ///|
+// Bilinear neighbors for scalar interpolation and the alternating row
+// writer. Keep the reduction order identical in both paths.
+#inline
+fn Mosaic::pair_sum(self : Mosaic, i : Int32, step : Int32) -> Double {
+  self.values[i - step] + self.values[i + step]
+}
+
+///|
+#inline
+fn Mosaic::adjacent_mean(self : Mosaic, i : Int32) -> Double {
+  (self.pair_sum(i, 1) + self.pair_sum(i, self.width)) * 0.25
+}
+
+///|
+#inline
+fn Mosaic::diagonal_mean(self : Mosaic, i : Int32) -> Double {
+  let w = self.width
+  let p = self.values
+  (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) * 0.25
+}
+
+///|
 // Parity relative to red distinguishes the two kinds of green without
 // re-reading the CFA or the column to the left.
 #inline
 fn Mosaic::interior(self : Mosaic, i : Int32, site : Int32) -> RGB {
-  let w = self.width
-  let p = self.values
-  let center = p[i]
-  let horizontal = p[i - 1] + p[i + 1]
-  let vertical = p[i - w] + p[i + w]
-  if site == 1 {
-    RGB(horizontal * 0.5, center, vertical * 0.5)
-  } else if site == 2 {
-    RGB(vertical * 0.5, center, horizontal * 0.5)
+  let center = self.values[i]
+  if site is (1 | 2) {
+    let h = self.pair_sum(i, 1) * 0.5
+    let v = self.pair_sum(i, self.width) * 0.5
+    if site == 1 {
+      RGB(h, center, v)
+    } else {
+      RGB(v, center, h)
+    }
   } else {
-    let green = (horizontal + vertical) * 0.25
-    let opposite = (p[i - w - 1] + p[i - w + 1] + p[i + w - 1] + p[i + w + 1]) *
-      0.25
+    let green = self.adjacent_mean(i)
+    let opposite = self.diagonal_mean(i)
     if site == 0 {
       RGB(center, green, opposite)
     } else {

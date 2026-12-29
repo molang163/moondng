@@ -4,19 +4,165 @@
 import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from threading import Event, Thread
 
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from test_studio import SAMPLE, ready
+from test_studio import SAMPLE, browser_arguments, browser_options, ready, viewport_options
 
 
-def check(browser, site, shots):
-    requests = []
+def slow_start(ctx, site):
+    """Choose a photo before the program arrives, over a line that breaks twice."""
+    asked, program = [], Event()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            name = self.path.split("?")[0].rsplit("/", 1)[1]
+            asked.append(name)
+            first = asked.count(name) == 1
+            if name == "app.js" and first:
+                self.close_connection = True
+                return
+            if name == "app.js":
+                program.wait(20)
+            self.broken = name == "engine.wasm" and first
+            try:
+                super().do_GET()
+            except (ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
+
+        def copyfile(self, source, output):
+            if self.broken:
+                output.write(source.read(128 * 1024))
+                self.close_connection = True
+            else:
+                super().copyfile(source, output)
+
+    handler = partial(Handler, directory=site)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        words = "[...document.querySelectorAll('#welcome, footer')].map(e => e.innerText).join()"
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="commit")
+            expect(page.locator("#choose-label")).to_have_text("选择照片")
+            before = page.evaluate(words)
+            with page.expect_file_chooser() as chooser:
+                page.locator("#choose").click()
+            chooser.value.set_files(SAMPLE)
+            expect(page.locator("#choose-wait")).to_be_visible()
+            program.set()
+            ready(page)
+            expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+            page.locator("#home").click()
+            if page.evaluate(words) != before:
+                raise ValueError("the start page changed its words when the program arrived")
+        finally:
+            program.set()
+            page.close()
+            server.shutdown()
+            thread.join()
+    if errors or asked.count("app.js") < 2 or asked.count("engine.wasm") < 2:
+        raise ValueError(f"unexpected recovery: {errors} {asked}")
+    print("A photo chosen before the program arrived opened after two lost connections.")
+
+
+def update(ctx, site, *, scenario):
+    """Exercise an update from an idle page, an open photo or a 0.5.2 registration."""
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copytree(site, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("samples"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=root)) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            page = ctx.new_page()
+            footer = page.locator("footer")
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/"
+                if scenario == "0.5.2":
+                    # An update in the background reuses 0.5.2's worker URL.
+                    # The first visit to the new page may already be offline.
+                    (Path(root) / "old.html").write_text("<!doctype html>", encoding="utf-8")
+                    page.goto(url + "old.html")
+                    page.evaluate("""async () => {
+                        await navigator.serviceWorker.register("./sw.js");
+                        await navigator.serviceWorker.ready;
+                    }""")
+                    page.close()
+                    ctx.set_offline(True)
+                    page = ctx.new_page()
+                    page.goto(url)
+                    page.locator("html.started").wait_for()
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
+                    print("The first mobile visit after a 0.5.2 update opened a DNG offline.")
+                    return
+                page.goto(url)
+                page.locator("html.started").wait_for()
+                page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
+                                       ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
+                    path = Path(root) / name
+                    text, count = re.subn(old, new, path.read_text(encoding="utf-8"))
+                    if count != 1:
+                        raise ValueError(f"no version in {name}")
+                    path.write_text(text, encoding="utf-8")
+                    later = path.stat().st_mtime + 60
+                    os.utime(path, (later, later))
+                page.reload()
+                page.locator("html.started").wait_for()
+                if scenario == "busy":
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
+                    page.evaluate("""async () => {
+                        const old = async () => !(await caches.keys()).every(key => key.includes("-ffff"));
+                        while (await old()) await new Promise(again => setTimeout(again, 50));
+                    }""")
+                    page.locator("#home").click()
+                    page.locator("html.started").wait_for()
+                    expect(footer).not_to_contain_text("v99.0.0")
+                    page.reload()
+                expect(footer).to_contain_text("v99.0.0", timeout=15000)
+            finally:
+                page.close()
+                server.shutdown()
+                thread.join()
+    print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
+
+
+def check(ctx, site, shots, *, mobile):
+    requests, answers = [], []
+    errors = []
     started, resume, disconnected = Event(), Event(), Event()
+
+    def open_site():
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.goto(url)
+        page.locator("html.started").wait_for()
+        return page
+
+    def select(control):
+        if mobile:
+            control.tap()
+        else:
+            control.click()
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -25,6 +171,10 @@ def check(browser, site, shots):
         def do_GET(self):
             requests.append(self.path)
             super().do_GET()
+
+        def send_response(self, code, message=None):
+            answers.append((self.path, int(code)))
+            super().send_response(code, message)
 
         def copyfile(self, source, output):
             if self.path.endswith(".dng") and not started.is_set():
@@ -44,15 +194,9 @@ def check(browser, site, shots):
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            ctx = browser.new_context(viewport={"width": 363, "height": 690},
-                                      locale="zh-CN", has_touch=True, is_mobile=True, device_scale_factor=3.5)
-            page = ctx.new_page()
-            errors = []
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            url = f"http://127.0.0.1:{server.server_port}/moondng/"
             try:
-                page.goto(f"http://127.0.0.1:{server.server_port}/moondng/")
-                page.locator("html.started").wait_for()
+                page = open_site()
                 page.evaluate("""() => Promise.race([
                     navigator.serviceWorker.ready.then(() => true),
                     new Promise((_, fail) => setTimeout(() => fail(Error("no service worker")), 15000))
@@ -67,29 +211,43 @@ def check(browser, site, shots):
                 page.evaluate("Promise.all([...document.querySelectorAll('.sample img')].map(img => img.decode()))")
                 if any(path.endswith(".dng") for path in requests):
                     raise ValueError("install fetched a full-size DNG")
+                expected = "mobile.wasm" if mobile else "engine.wasm"
+                fetched = {path for path in requests if path.endswith(".wasm")}
+                if fetched != {"/moondng/" + expected}:
+                    raise ValueError(f"expected only {expected}, got {fetched}")
+                if answers.count(("/moondng/" + expected, 200)) != 1:
+                    raise ValueError("the engine was sent twice on the first visit")
+                expect(page.locator(".sample.away")).to_have_count(0)
+                if not mobile:
+                    # Inner sizes of full browser windows on common screens.
+                    size = page.viewport_size
+                    for width, height in ((1366, 641), (1536, 730), (1440, 789), (1920, 950)):
+                        page.set_viewport_size(dict(width=width, height=height))
+                        for card in cards.all():
+                            expect(card).to_be_in_viewport(ratio=1)
+                    page.set_viewport_size(size)
                 if shots:
                     shots.mkdir(parents=True, exist_ok=True)
-                    for width, height in [(320, 568), (363, 690), (1366, 836)]:
+                    for width, height in ([(320, 568), (363, 690)] if mobile else [(1366, 836)]):
                         page.set_viewport_size(dict(width=width, height=height))
                         page.screenshot(path=shots / f"home-{width}.png", scale="css")
-                    page.set_viewport_size(dict(width=363, height=690))
                 if names:
                     sample = cards.first.get_attribute("data-sample") + ".dng"
                     # Small examples may fit in the socket buffer even if
                     # the client is gone. Exercise cancellation on the gallery.
                     cancel = (site / "samples" / sample).stat().st_size > 8 * 1024**2
                     if cancel:
-                        cards.first.tap()
+                        select(cards.first)
                         if not started.wait(5):
                             raise ValueError("sample download did not start")
-                        cards.first.tap()
+                        select(cards.first)
                         expect(page.locator(".sample.loading")).to_have_count(0)
                         resume.set()
                         if not disconnected.wait(5):
                             raise ValueError("download continued after cancelling the sample")
                     else:
                         resume.set()
-                    cards.first.tap()
+                    select(cards.first)
                     ready(page)
                     expect(page.locator("#name")).to_have_text(sample)
                     downloads = [path for path in requests if path.endswith(".dng")]
@@ -102,36 +260,67 @@ def check(browser, site, shots):
 
         # There is no listener now. Neither the engine nor the selected
         # example should need another trip to the server.
+        page.close()
         ctx.set_offline(True)
-        page.reload()
-        page.locator("html.started").wait_for()
+        page = open_site()
         if names:
-            cards.first.tap()
+            # Only the opened example is stored. The others say what they need.
+            cards = page.locator(".sample")
+            expect(page.locator(".sample.away")).to_have_count(len(names) - 1)
+            expect(cards.first).not_to_contain_text("需要联网", use_inner_text=True)
+            if len(names) > 1:
+                expect(cards.last).to_contain_text("需要联网", use_inner_text=True)
+            select(cards.first)
             ready(page)
             expect(page.locator("#name")).to_have_text(sample)
-            page.locator("#home").tap()
+            select(page.locator("#home"))
+            # The question under the button leads to the readings of this photo.
+            select(page.locator("#sensor"))
+            expect(page.locator("#raw-loupe")).to_be_visible(timeout=60000)
+            expect(page.locator("#raw-stage-0")).to_have_class(re.compile(r"\bon\b"))
+            expect(page.locator("#raw-point")).to_have_text(re.compile(r"\d+, *\d+.*\d"))
+            select(page.locator("#raw-close"))
+            expect(page.locator("#inspect")).to_be_visible()
+            select(page.locator("#home"))
         page.locator("#file").set_input_files(SAMPLE)
         ready(page)
         expect(page.locator("#name")).to_have_text("20240229_191021.dng")
-        ctx.close()
+        select(page.locator("#export"))
+        with page.expect_download(timeout=60000) as event:
+            select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
+        with Image.open(event.value.path()) as image:
+            image.load()
+            if image.format != "JPEG" or image.size != (1920, 1080):
+                raise ValueError(f"unexpected offline export: {image.format} {image.size}")
         if errors:
             raise ValueError(errors)
-        print(f"Installed with {len(names)} sample cards. Reload and local DNG passed offline.")
+        browser = ctx.browser
+        print(f"{browser.browser_type.name} {browser.version}: {expected} installed with "
+              f"{len(names)} sample cards. Reopen, local DNG and JPEG export passed offline.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("site", type=Path, help="site folder from studio/build.py")
-    parser.add_argument("--browser")
+    browser_arguments(parser)
     parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=args.browser or shutil.which("google-chrome-stable"),
-                                     args=["--disable-gpu", "--disable-background-networking"])
-        try:
-            check(browser, args.site, args.shots)
-        finally:
-            browser.close()
+        engine = getattr(pw, args.engine)
+        # WebKit clears entries in a private tab's Cache Storage on reload.
+        # Install each version in a clean, disk-backed browser profile.
+        def visit(act, touch, **options):
+            with tempfile.TemporaryDirectory() as profile:
+                with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
+                                                      **viewport_options(args.engine, touch)) as ctx:
+                    act(ctx, args.site, **options)
+
+        visit(slow_start, False)
+        visit(update, False, scenario="idle")
+        visit(update, True, scenario="busy")
+        visit(update, True, scenario="0.5.2")
+        for mobile in (True, False):
+            visit(check, mobile, shots=args.shots, mobile=mobile)
 
 
 if __name__ == "__main__":

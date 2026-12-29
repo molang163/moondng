@@ -1,0 +1,12 @@
+import {
+  "moonbitlang/core/buffer",
+  "molang163/moondng/internal/jxl_encode/quant",
+}
+
+import {
+  "molang163/moondng/internal/jxl",
+} for "test"
+
+import {
+  "molang163/moondng/internal/jxl",
+} for "wbtest"

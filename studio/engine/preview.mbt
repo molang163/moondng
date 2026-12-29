@@ -1,8 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
-/// Where `peek` puts the picture, behind its description.
+/// The picture follows its description in memory.
 const PICTURE : Int32 = 65536
+
+///|
+/// Develop only a small, oriented scene. Neither the full-size RGB image
+/// nor the sensor samples need to live past this request.
+fn small_picture(edge : Int32) -> @edit.Raster raise @dng.DngError {
+  let raw = @dng.decode(take_file())
+  let edits = @edit.Edits::new()
+  let photo = @output.photo(raw, edits)
+  let step = (photo.width.max(photo.height) - 1) / edge + 1
+  let tile = raw.scene(step~)
+  let scene = @edit.Scene::new(
+    tile.width,
+    tile.height,
+    tile.data,
+    step=step.to_double(),
+    pyramid=false,
+  )
+  let renderer = @edit.Renderer::new(
+    photo,
+    @edit.Analysis::deferred(scene, photo),
+    scene,
+    tile.width,
+    tile.height,
+    scale=1.0 / step.to_double(),
+  )
+  renderer.render_once(edits)
+}
+
+///|
+/// Filmstrip fallback for photographs without an embedded preview.
+#export_name("thumbnail")
+pub fn thumbnail(edge : Int32) -> Int32 {
+  let image = small_picture(edge.clamp(min=1, max=256)) catch {
+    e => return write_json(@inspect.diagnostic(e))
+  }
+  let length = image.width * image.height * 4
+  guard reserve(PICTURE + length) else { return memory_failure() }
+  image.rgba((i, word) => store_word(PICTURE + i * 4, word))
+  write_json({
+    "kind": "rgba",
+    "picture_width": Json::number(image.width.to_double()),
+    "picture_height": Json::number(image.height.to_double()),
+    "orientation": 1,
+    "at": Json::number(PICTURE.to_double()),
+    "length": Json::number(length.to_double()),
+  })
+}
 
 ///|
 /// Position and length of a JPEG stream that is stored in one piece in the
@@ -92,7 +139,7 @@ fn better(size : Int32, old : Int32, edge : Int32) -> Bool {
 pub fn peek(edge : Int32) -> Int32 {
   let data = state.file.unsafe_reinterpret_as_bytes()
   let meta = @dng.inspect_dng(data) catch {
-    e => return failure(Show::to_string(e))
+    e => return write_json(@inspect.diagnostic(e, input=data))
   }
   guard meta.display_size() is Some((width, height)) else {
     return failure("invalid picture size")
@@ -104,8 +151,9 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
+    "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
   }
-  let mut stream : (Int32, Int32, Int32)? = None
+  let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
   let mut plain = -1
   let mut plain_size = 0
@@ -119,7 +167,7 @@ pub fn peek(edge : Int32) -> Int32 {
         better(size, streamed, edge) &&
         jpeg_part(data, meta.little_endian, info.ifd_offset.to_int())
         is Some((at, length)) {
-        stream = Some((at, length, info.orientation))
+        stream = Some((at, length, info))
         streamed = size
       }
     } else if size <= 2048 && better(size, plain_size, edge) {
@@ -136,22 +184,10 @@ pub fn peek(edge : Int32) -> Int32 {
     note["at"] = Json::number(PICTURE.to_double())
   }
 
-  if stream is Some((at, length, orientation)) &&
-    (plain < 0 || better(streamed, plain_size, edge)) {
-    if reserve(PICTURE + length) {
-      for i in 0..<length {
-        store_byte(PICTURE + i, data[at + i].to_int())
-      }
-      hide_exif(PICTURE, length)
-      put("jpeg", 0, 0, orientation, length)
-    }
-  } else if plain >= 0 {
-    let image = Some(@dng.decode_auxiliary(data, index=plain).develop(bits=8)) catch {
-      _ => None
-    }
-    if image is Some(image) && reserve(PICTURE + image.width * image.height * 4) {
+  fn rgba(image : @dng.Image, orientation : Int32) {
+    let count = image.width * image.height
+    if reserve(PICTURE + count * 4) {
       let pixels = image.pixels
-      let count = image.width * image.height
       for p in 0..<count {
         store_word(
           PICTURE + p * 4,
@@ -161,8 +197,97 @@ pub fn peek(edge : Int32) -> Int32 {
           (255 << 24),
         )
       }
-      put("rgba", image.width, image.height, 1, count * 4)
+      put("rgba", image.width, image.height, orientation, count * 4)
+    }
+  }
+
+  if stream is Some((at, length, info)) &&
+    (plain < 0 || better(streamed, plain_size, edge)) {
+    if info.preview is Some({ application: "moondng", settings: "Recipe", .. }) {
+      note["rendered"] = Json::boolean(true)
+    }
+    // A full-size bitmap can cost more memory than the RAW itself. Decode
+    // only the block means for large camera previews on small displays.
+    if edge <= 1000 &&
+      streamed > 2048 &&
+      info.samples_per_pixel == 3 &&
+      info.photometric is (2 | 6) {
+      let small = Some(
+        @dng.jpeg_thumbnail(
+          data,
+          offset=at,
+          length~,
+          width=info.width,
+          height=info.height,
+          ycbcr=info.photometric == 6,
+        ),
+      ) catch {
+        _ => None
+      }
+      if small is Some(image) {
+        rgba(image, info.orientation)
+        return write_json(Json::object(note))
+      }
+    }
+    if reserve(PICTURE + length) {
+      for i in 0..<length {
+        store_byte(PICTURE + i, data[at + i].to_int())
+      }
+      hide_exif(PICTURE, length)
+      put("jpeg", 0, 0, info.orientation, length)
+    }
+  } else if plain >= 0 {
+    let image = Some(@dng.decode_auxiliary(data, index=plain).develop(bits=8)) catch {
+      _ => None
+    }
+    if image is Some(image) {
+      rgba(image, 1)
     }
   }
   write_json(Json::object(note))
+}
+
+///|
+/// Decode single-strip JPEGs while the file is available and
+/// before allocating the sensor. Keep only the reduced RGB reference.
+/// Other layouts may need a full-size intermediate, so defer them.
+fn reduced_reference(
+  meta : @dng.Metadata,
+  data : Bytes,
+  index : Int32,
+) -> @dng.Image? {
+  let info = meta.auxiliary[index]
+  guard !meta.big_tiff &&
+    info.compression == 7 &&
+    info.bits == 8 &&
+    info.photometric == 6 &&
+    jpeg_part(data, meta.little_endian, info.ifd_offset.to_int()) is Some(_) else {
+    return None
+  }
+  @output.camera_reference(data, index)
+}
+
+///|
+/// Only a full-frame overview at the command's step can be reused.
+#export_name("camera_look")
+pub fn camera_look() -> Int32 {
+  let data = take_file()
+  guard state.raw is Some(raw) else { return 0 }
+  let overview = match state.scenes[3] {
+    None => state.scenes[0]
+    other => other
+  }
+  state.scenes[3] = None
+  let edits = @output.camera_look(
+    raw,
+    data,
+    reference?=state.reference,
+    overview?,
+  ) catch {
+    _ => None
+  }
+  match edits {
+    Some(value) => write_json(value.to_json())
+    None => 0
+  }
 }

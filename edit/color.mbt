@@ -32,13 +32,8 @@ let band_centers : Array[Double] = [
 ]
 
 ///|
-/// Weighted average of the two bands next to a hue. The weights change
-/// smoothly and always add up to one.
-fn band_mix(
-  mixer : Array[Band],
-  degrees : Double,
-  f : (Band) -> Double,
-) -> Double {
+/// Lower band and the weight assigned to the next band, wrapping at red.
+fn band_weights(degrees : Double) -> (Int32, Double) {
   let mut i = 7
   while i > 0 && band_centers[i] > degrees {
     i -= 1
@@ -50,7 +45,18 @@ fn band_mix(
     degrees
   }
   let next = if i == 7 { band_centers[0] + 360.0 } else { band_centers[i + 1] }
-  let t = ramp(degrees, band_centers[i], next)
+  (i, ramp(degrees, band_centers[i], next))
+}
+
+///|
+/// Weighted average of the two bands next to a hue. The weights change
+/// smoothly and always add up to one.
+fn band_mix(
+  mixer : Array[Band],
+  degrees : Double,
+  f : (Band) -> Double,
+) -> Double {
+  let (i, t) = band_weights(degrees)
   f(mixer[i]) * (1.0 - t) + f(mixer[(i + 1) % 8]) * t
 }
 
@@ -76,8 +82,9 @@ fn Edits::color_plan(
     self.vibrance != 0.0 ||
     self.monochrome
   guard global || local_saturation else { return None }
-  let hues = FixedArray::make((HUE_STEPS + 1) * 4, 0.0F)
-  for i in 0..<(HUE_STEPS + 1) {
+  let hue_count = if mixer { HUE_STEPS + 1 } else { 0 }
+  let hues = FixedArray::make(hue_count * 4, 0.0F)
+  for i in 0..<hue_count {
     let degrees = (i % HUE_STEPS).to_double() * 360.0 / HUE_STEPS.to_double()
     // A full hue slider reaches the neighbouring color.
     let shift = band_mix(self.mixer, degrees, b => b.hue) *
@@ -93,8 +100,9 @@ fn Edits::color_plan(
       band_mix(self.mixer, degrees, b => b.luminance) * 0.0035,
     )
   }
-  let grading = FixedArray::make((LIGHT_STEPS + 2) * 3, 0.0F)
-  for i in 0..<(LIGHT_STEPS + 2) {
+  let light_count = if graded { LIGHT_STEPS + 2 } else { 0 }
+  let grading = FixedArray::make(light_count * 3, 0.0F)
+  for i in 0..<light_count {
     let l = (i.to_double() / LIGHT_STEPS.to_double()).min(1.0)
     let dark = 1.0 - ramp(l, 0.25, 0.6)
     let bright = ramp(l, 0.5, 0.85)

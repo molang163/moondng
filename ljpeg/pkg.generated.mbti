@@ -1,0 +1,45 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/ljpeg"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode(Bytes) -> Image raise JpegError
+
+pub fn encode(FixedArray[UInt16], width~ : Int32, height~ : Int32, channels~ : Int32, bits~ : Int32, predictor? : Int32) -> Bytes raise JpegError
+
+pub fn read_header(Bytes) -> Header raise JpegError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror JpegError {
+  Invalid(String)
+  Truncated(String)
+  Unsupported(String)
+  LimitExceeded(String)
+  InvalidArgument(String)
+}
+pub impl Show for JpegError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Header {
+  width : Int32
+  height : Int32
+  channels : Int32
+  bits : Int32
+  predictor : Int32
+  point_transform : Int32
+  restart_interval : Int32
+}
+
+pub struct Image {
+  header : Header
+  samples : FixedArray[UInt16]
+}
+
+// Type aliases
+
+// Traits

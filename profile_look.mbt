@@ -13,8 +13,8 @@ priv struct ProfileLook {
   rgb : RgbTables?
   masks : Array[Array[SemanticMask]]
   weights : FixedArray[Double]
-  to_rimm : Array[Double]
-  to_srgb : Array[Double]
+  to_rimm : RgbMatrix
+  to_srgb : RgbMatrix
 }
 
 ///|
@@ -42,11 +42,12 @@ fn CameraProfile::prepare_look(
     return None
   }
   let to_srgb = rimm_to_srgb()
-  let to_rimm = inverse3(to_srgb, "RIMM")
+  let to_rimm = RgbMatrix::new(inverse3(to_srgb, "RIMM"))
+  let to_srgb = RgbMatrix::new(to_srgb)
   let table = if enabled && self.look is Some(maps) {
     Some(HueSatTransform::{
       maps,
-      data: maps.tables[0],
+      data: maps.tables[0][:],
       to_prophoto: to_rimm,
       to_srgb,
     })
@@ -88,10 +89,11 @@ fn ProfileLook::apply(
   r : Double,
   g : Double,
   b : Double,
+  rounding~ : ProfileRounding = Exact,
 ) -> RGB {
   let map_tone = self.curve is Some(_) || self.shadow_gain < 1.0
   let RGB(r, g, b) = if self.table is Some(_) || map_tone {
-    let RGB(r, g, b) = matrix_rgb(self.to_rimm, r, g, b)
+    let RGB(r, g, b) = self.to_rimm.apply(r, g, b)
     let RGB(r, g, b) = if self.table is Some(table) {
       // Exposure can send the three channels beyond the table's white.
       // Clip each display channel before computing hue and saturation.
@@ -108,7 +110,7 @@ fn ProfileLook::apply(
     } else {
       RGB(r, g, b)
     }
-    matrix_rgb(self.to_srgb, r, g, b)
+    self.to_srgb.apply(r, g, b)
   } else {
     RGB(r, g, b)
   }
@@ -119,6 +121,12 @@ fn ProfileLook::apply(
       weight = weight.max(mask.weight(x, y))
     }
     self.weights[i] = weight
+  }
+  if !(rounding is Exact) && r.abs() <= 2.0 && g.abs() <= 2.0 && b.abs() <= 2.0 {
+    let RGB(x, y, z) = tables.apply(r, g, b, self.weights, false, quick=true)
+    if rounding.stable(x) && rounding.stable(y) && rounding.stable(z) {
+      return RGB(x, y, z)
+    }
   }
   tables.apply(r, g, b, self.weights, self.hdr)
 }

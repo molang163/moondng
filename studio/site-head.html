@@ -1,0 +1,13 @@
+<link rel="preload" as="script" href="app.js" fetchpriority="high">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <script>
+    // Ask for this device's engine now, not when the program has arrived.
+    // After <link rel="preload" as="fetch"> WebKit would download it twice.
+    const engineSizes = __SIZES__, engineFiles = {};
+    {
+      const name = matchMedia("(pointer: coarse)").matches ? "mobile" : "engine";
+      engineFiles[name] = fetch(name + ".wasm", {priority: "low"});
+      engineFiles[name].catch(() => {});
+    }
+  </script>

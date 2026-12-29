@@ -116,7 +116,10 @@ def write(path, samples, tags, planar=False):
     multi = samples.ndim == 3
     linear = 33421 not in tags
     data = np.moveaxis(samples, -1, 0) if planar else samples
-    tifffile.imwrite(path, data, photometric="separated" if linear else "minisblack" if multi else "cfa",
+    photo = "minisblack" if multi else "cfa"
+    if linear:
+        photo = "rgb" if samples.shape[-1] == 3 else "separated"
+    tifffile.imwrite(path, data, photometric=photo,
                      planarconfig=2 if planar else 1, rowsperstrip=7, metadata=None, extratags=extra)
     if multi:
         # tifffile only writes single-sample CFA. Restore DNG's interpretation.
@@ -175,6 +178,21 @@ def check(cli, path, samples, tags, expected, planar=False):
                          f"got {actual[y, x, c]}, expected {expected[y, x, c]}")
 
 
+def check_off_white(cli, path):
+    # The forward matrix is invertible but maps balanced white to Y=1.05.
+    samples = np.array([[[20000, 21000, 14000], [31000, 45000, 33000]],
+                        [[8000, 9000, 11000], [46000, 29000, 25000]]], dtype="u2")
+    write(path, samples, {50721: ("2i", np.eye(3)), 50728: ("2I", np.ones(3)),
+                          50964: ("2i", np.diag([.964212, 1.05, .825188]))})
+    ppm = path.with_suffix(".ppm")
+    subprocess.run([cli, "develop", path, ppm, "--bits", "16"], check=True)
+    # Complete RGB16 PPM from moondng 0.5.1, including the header.
+    expected = b"P6\n2 2\n65535\n" + bytes.fromhex(
+        "b3b6 b6ef 8fed 6da7 fe65 bfaf 6736 8a77 92b3 ffff b319 c35e")
+    if ppm.read_bytes() != expected:
+        raise ValueError(f"{path.name}: invertible ForwardMatrix rendering changed since 0.5.1")
+
+
 def check_display_white(cli, path):
     # With four coordinates the recorded neutral need not be exactly in
     # the range of XYZtoCamera. At saturation the projected white (not
@@ -223,14 +241,18 @@ def main():
         check_display_white(cli, keep[-1])
         run("linear-reduction", four_plane(reduction=True), planar=True)
         run("linear-forward", four_plane(reduction=True, forward=True))
+        check_off_white(cli, Path(folder) / "off-white.dng")
         dual = Path(folder) / "sensor-dual.dng"
         check_readings(cli, dual)
         keep.append(dual)
-        for source, index in [(dual, 2), (Path(folder) / "sensor-linear-pinv.dng", 1)]:
+        for source, count in [(dual, 2), (Path(folder) / "sensor-linear-pinv.dng", 1)]:
             out = Path(folder) / "bad-sample.png"
-            result = subprocess.run([cli, "develop", source, out, "--sample", str(index)], capture_output=True)
-            if result.returncode != 1 or b"moondng:" not in result.stderr or out.exists():
-                raise ValueError(f"{source.name}: invalid reading {index} was not rejected cleanly")
+            result = subprocess.run([cli, "develop", source, out, "--sample", str(count)], capture_output=True)
+            bounds = f"[0, {count - 1}]"
+            if (result.returncode != 2 or b"moondng: --sample" not in result.stderr or
+                    bounds.encode() not in result.stderr or result.stdout or out.exists()):
+                raise ValueError(f"{source.name}: expected --sample range {bounds} and exit 2, "
+                                 f"got {result.returncode}: {result.stderr!r}")
 
         invalid = {
             "layout-10": {50711: ("H", 10)},

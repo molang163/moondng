@@ -169,6 +169,15 @@ pub fn dct_2d(
   }
   let mul : Float = if direction == Forward { 0.5 } else { 1.0 }
   let buf = io.buf
+  if fused && direction == Inverse && width == 8 && height == 8 {
+    for y in 0..<8 {
+      fused_idct8(buf, io.row_offset(y), 1)
+    }
+    for x in 0..<8 {
+      fused_idct8(buf, io.offset + x, io.stride)
+    }
+    return
+  }
   if width == 2 && height == 1 {
     let v0 = io.get(0, 0)
     let v1 = io.get(1, 0)
@@ -301,6 +310,71 @@ fn idct_line(
 // Ordinary tuples allocate at every level of the transform on native.
 #valtype
 priv struct Dct4(Float, Float, Float, Float)
+
+///|
+// As in the recursive inverse below, a scaled DC passes through the
+// even branch to the last butterfly. Rounding the product early changes
+// 16-bit sRGB codes at half-integers.
+#inline
+fn fused_idct4(
+  v0 : Float,
+  v1 : Float,
+  v2 : Float,
+  v3 : Float,
+  scaled : Bool,
+) -> Dct4 {
+  let a = if scaled { @color.mul_add_f32(v0, sqrt_2_f32, v2) } else { v0 + v2 }
+  let b = if scaled { @color.mul_add_f32(v0, sqrt_2_f32, -v2) } else { v0 - v2 }
+  let c = @color.mul_add_f32(v1, sqrt_2_f32, v3 + v1)
+  let d = @color.mul_add_f32(v1, sqrt_2_f32, -(v3 + v1))
+  let sec = sec_half_small_table[0]
+  Dct4(
+    @color.mul_add_f32(c, sec[0], a),
+    @color.mul_add_f32(d, sec[1], b),
+    @color.mul_add_f32(-d, sec[1], b),
+    @color.mul_add_f32(-c, sec[0], a),
+  )
+}
+
+///|
+// Transform a strided line in place, without column and recursion buffers.
+#borrow(buf)
+fn fused_idct8(buf : FixedArray[Float], off : Int32, step : Int32) -> Unit {
+  let v0 = buf[off]
+  let v1 = buf[off + step]
+  let v2 = buf[off + 2 * step]
+  let v3 = buf[off + 3 * step]
+  let v4 = buf[off + 4 * step]
+  let v5 = buf[off + 5 * step]
+  let v6 = buf[off + 6 * step]
+  let v7 = buf[off + 7 * step]
+  let ac = v1.reinterpret_as_int() |
+    v2.reinterpret_as_int() |
+    v3.reinterpret_as_int() |
+    v4.reinterpret_as_int() |
+    v5.reinterpret_as_int() |
+    v6.reinterpret_as_int() |
+    v7.reinterpret_as_int()
+  if ac == 0 && v0.reinterpret_as_int() == 0 {
+    return
+  }
+  if ac == 0 && v0 != 0.0F {
+    for j in 1..<8 {
+      buf[off + j * step] = v0
+    }
+    return
+  }
+  let Dct4(a0, a1, a2, a3) = fused_idct4(v0, v2, v4, v6, false)
+  let Dct4(b0, b1, b2, b3) = fused_idct4(v1, v3 + v1, v5 + v3, v7 + v5, true)
+  buf[off] = @color.mul_add_f32(b0, sec8.0, a0)
+  buf[off + step] = @color.mul_add_f32(b1, sec8.1, a1)
+  buf[off + 2 * step] = @color.mul_add_f32(b2, sec8.2, a2)
+  buf[off + 3 * step] = @color.mul_add_f32(b3, sec8.3, a3)
+  buf[off + 4 * step] = @color.mul_add_f32(-b3, sec8.3, a3)
+  buf[off + 5 * step] = @color.mul_add_f32(-b2, sec8.2, a2)
+  buf[off + 6 * step] = @color.mul_add_f32(-b1, sec8.1, a1)
+  buf[off + 7 * step] = @color.mul_add_f32(-b0, sec8.0, a0)
+}
 
 ///|
 #valtype

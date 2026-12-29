@@ -59,7 +59,9 @@ def controls(source, copy):
 def blocks(image):
     h, w = (n // 16 for n in image.shape[:2])
     data = image[:16*h, :16*w].reshape(h, 16, w, 16, -1)
-    return data.mean((1, 3), dtype=np.float32) / 257
+    # Average whole rows first. A 16×16 sum of uint16 fits exactly in
+    # float32, and both divisions by 16 are exact.
+    return data.mean(1, dtype=np.float32).mean(2) / 257
 
 
 def sdk_reference(sdk, source, folder):
@@ -134,7 +136,9 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--dng-validate", type=Path, required=True)
-    available = {**photos, **{s["id"]: s for s in read_samples("compat_samples.tsv")}}
+    available = photos.copy()
+    for manifest in ("compat_samples.tsv", "regression_samples.tsv"):
+        available.update((s["id"], s) for s in read_samples(manifest))
     parser.add_argument("--sample", choices=available, action="append")
     parser.add_argument("--pixels", action="store_true",
                         help="also report per-pixel RGB error on the 0–255 scale")
