@@ -32,7 +32,7 @@ moon update
 moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
 ```
 
-打开 `_build/fp.png`，是红光下的自行车和色卡，由仓库自带的[适马 fp 原片（CC0）](docs/sources.md)显影而来。moondng 从不覆盖已有文件，再跑一次请换个文件名。
+打开 `_build/fp.png`，是红光下的自行车和色卡，由仓库自带的[适马 fp 原片（CC0）](docs/sources.md)显影而来。这个示例不会覆盖已有文件，再跑一次请换个文件名。
 
 想自己构建暗房，运行 `python3 studio/build.py _build/moondng.html`，再打开生成的文件。
 
@@ -79,29 +79,29 @@ moon run cmd/main --target wasm --release
 
 得到的 `photo.png` 是 16 位 PNG，比默认暗半档。[库的用法](docs/guide.zh-CN.md#库调用示例) · [更多示例](examples/README.md)
 
-<a id="一月版功能仅源码"></a>
-
 ## 命令行
 
 下面装好 `moondng` 命令。它会编译成本机程序，需要 C 编译器。
 
 ```sh
 moon install molang163/moondng/cmd/moondng
-moondng develop photo.dng photo.jpg
+moondng develop photo.dng default.png
 ```
 
 没有 C 编译器时，在源码目录里用 `moon run cmd/moondng --target wasm --release --` 代替 `moondng`。
 
+在 `rawdemo` 里接着运行。配方用仓库自带的示例。相机颜色和配置两行请自备带彩色预览的 `camera.dng` 和匹配的 `camera.dcp`。没有可靠匹配时 `camera-look` 输出 `null`。连拍需自备三张同曝光的拜耳原片。
+
 | 想要什么 | 命令 | 在暗房里 |
 | --- | --- | --- |
-| [相机直出那样的颜色](docs/camera-look.md) | `moondng camera-look photo.dng > look.json` | 预设里的**相机** |
-| [带上自己的调整导出](docs/batch.md) | `moondng develop photo.dng photo.jpg --recipe look.json` | **导出** |
-| [整个文件夹套用同一套调整](docs/batch.md) | `moondng batch photos out --recipe light.moondng.json` | 导出，**存配方** |
-| [HDR 照片](docs/ultra-hdr.md) | `moondng develop photo.dng photo.jpg --ultra-hdr` | 导出，高光选 **HDR** |
+| [相机直出那样的颜色](docs/camera-look.md) | `moondng camera-look camera.dng > look.json` | 预设里的**相机** |
+| [带上自己的调整导出](docs/batch.md) | `moondng develop photo.dng adjusted.jpg --recipe ../moondng/examples/edits.json` | **导出** |
+| [整个文件夹套用同一套调整](docs/batch.md) | `moondng batch ../moondng/examples out --recipe ../moondng/examples/light.moondng.json` | 导出，**存配方** |
+| [HDR 照片](docs/ultra-hdr.md) | `moondng develop photo.dng hdr.jpg --ultra-hdr` | 导出，高光选 **HDR** |
 | [几张连拍合成一张，噪点更少](docs/burst.md) | `moondng burst a.dng b.dng c.dng night.dng` | **合成连拍** |
-| [把调整存进 DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe look.json` | 导出，**DNG** |
+| [把调整存进 DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe ../moondng/examples/edits.json` | 导出，**DNG** |
 | [更小的 DNG](docs/writing-phones.md) | `moondng convert photo.dng small.dng --lossy` | 导出，DNG，**瘦身** |
-| [用相机配置文件的颜色](docs/camera-profiles.md#standalone-dcp--外部相机配置) | `moondng develop photo.dng photo.png --camera-profile camera.dcp` | |
+| [用相机配置文件的颜色](docs/camera-profiles.md#standalone-dcp--外部相机配置) | `moondng develop camera.dng profile.png --camera-profile camera.dcp` | |
 | [传感器原值](docs/guide.zh-CN.md#原值格式) | `moondng raw photo.dng photo.raw` | 导出，**原值** |
 | [检查原片好不好](docs/metadata.md) | `moondng check photo.dng` | **信息** |
 
@@ -114,7 +114,7 @@ moondng develop photo.dng photo.jpg
 | `molang163/moondng` | 解码和显影 DNG，读元数据、预览、深度图和传感器原值 |
 | `molang163/moondng/edit` | 不改原片的调整，可以逐条渲染 |
 | `molang163/moondng/write` | 写 DNG，压缩可选无损 JPEG、JPEG XL 或 Deflate |
-| `molang163/moondng/burst` | 对齐并合成多张 RAW |
+| `molang163/moondng/burst` | 对齐并合成多张拜耳 RAW |
 | `molang163/moondng/hdr` | 写带增益图的 Ultra HDR JPEG |
 
 只想读 TIFF 目录、解无损 JPEG 或者算颜色矩阵，看[这几个小例子](docs/components/README.md)。
@@ -123,10 +123,10 @@ moondng develop photo.dng photo.jpg
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-- **传感器原值。** 255 份相机文件，共 49 亿个采样，逐个和 LibRaw、libjpeg、libjxl 对照。[结果](docs/verification.md#传感器原值)
+- **传感器原值。** 255 份 DNG，共约 49 亿个采样，按编码分别和 LibRaw、libjpeg、libjxl 逐个对照。[结果](docs/verification.md#全量回归)
 - **颜色。** 成片和 Adobe DNG SDK 按 16 × 16 像素分块比较，差多少都公开。[结果](docs/verification.md#显影白点与基准曝光)
-- **坏文件。** 200 份损坏的 DNG 各跑七条命令，任何一个结果或退出码变了都算失败。[脚本](tools/README.md#quick-and-full-regression)
-- **每次推送。** [CI](.github/workflows/ci.yml) 在 Linux、macOS 和 Windows 上测试原生、Wasm、Wasm-GC 和 JavaScript 四种产物，再用 Chromium 实际操作暗房。
+- **坏文件。** 200 份损坏的 DNG 各跑七条命令，核对输入文件的哈希和 1,400 个退出码，检查成功时有输出、失败时不留残片。[脚本](tools/README.md#quick-and-full-regression)
+- **推送到 main 或提交拉取请求。** [CI](.github/workflows/ci.yml) 在 Linux、macOS 和 Windows 上测试原生、Wasm、Wasm-GC 和 JavaScript 四种产物，另在 Linux 上用 Chromium 实际操作暗房。
 
 [重跑这些检查](tools/README.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
 
@@ -136,7 +136,7 @@ moondng develop photo.dng photo.jpg
 
 只读 DNG。CR3、NEF、ARW 要先转换，比如用 Adobe 免费的 DNG Converter。拜耳、X-Trans、单色和 LinearRaw 都支持。DNG 1.7.1.0 里还有少数组合不支持，列在[标准覆盖表](docs/dng-coverage.md)和 [JPEG XL 限制](docs/jpeg-xl-limits.md)里。另见[实测机型](docs/cameras.md)。
 
-一张图最多 2.56 亿像素、5.12 亿个采样。浏览器单个文件上限 256 MiB，命令行 512 MiB。设备内存不够时，更小的文件也可能打不开。[详细说明](docs/guide.zh-CN.md#支持边界)
+一张图最多 2.56 亿像素、5.12 亿个采样。浏览器单个文件上限 256 MiB。命令行读取单张原片最多 512 MiB，能按需读取更大的 BigTIFF。设备内存不够时，更小的文件也可能打不开。[详细说明](docs/guide.zh-CN.md#支持边界)
 
 ## 许可
 

@@ -2,10 +2,10 @@
 
 This product includes DNG technology under license by Adobe.
 
-Version 0.4.0 introduced embedded profile selection. [External DCP files](#standalone-dcp--外部相机配置) require the [January source](../README.md#january-features-source-only).
+Version 0.4.0 introduced embedded profile selection. Use the [CLI](../README.md#command-line) to import and export [DCP files](#standalone-dcp--外部相机配置).
 These examples use [CC0 DNGs](../tools/samples.tsv). Run from the repository root with fresh output names.
 
-从 0.4.0 起可选择内嵌配置。读写[外部 DCP](#standalone-dcp--外部相机配置)需要[一月版源码](../README.zh-CN.md#一月版功能仅源码)。下面的命令在仓库根目录运行，输出文件名需要尚未使用。
+从 0.4.0 起可选择内嵌配置。用[命令行](../README.zh-CN.md#命令行)可以读写[外部 DCP](#standalone-dcp--外部相机配置)。下面的命令在仓库根目录运行，输出文件名需要尚未使用。
 
 ```sh
 moon build --release --target native

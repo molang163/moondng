@@ -6,7 +6,7 @@
 
 先按[快速上手](../README.zh-CN.md#先显影一张真实照片)取得源码。运行 `moon version --all`，确认 `moonc` 至少为 `1.0.0-rc3`。版本过低时运行 `moon upgrade`。除独立工程外，命令都在仓库根目录运行。
 
-在线暗房、离线下载和 Mooncakes 当前为 0.5.2。本指南中的[“相机”按钮、外部配置、HDR 导出、配方、写出 DNG 和连拍合成](../README.zh-CN.md#一月版功能仅源码)需要 `next/0.6` 源码。
+用[命令行](../README.zh-CN.md#命令行)试用相机颜色、外部配置、HDR 导出、配方、写出 DNG 和连拍合成。
 
 ## 用原生命令行查看压缩原片
 
@@ -123,7 +123,7 @@ moon run examples/probe --target native --release -- $photo
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng@0.5.2
+moon add molang163/moondng
 ```
 
 用下列内容替换 `cmd/main/moon.pkg`。
@@ -191,7 +191,7 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 要在断网时使用，先[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html)，再用浏览器打开 `moondng-example.html`。
 
-要从源码构建一月版暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
+要从源码构建暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
 
 ```sh
 python3 studio/build.py _build/moondng.html
@@ -203,9 +203,6 @@ python3 studio/build.py _build/moondng.html
 - 在**裁剪**里调整构图，在**局部**里用画笔、线性渐变或径向蒙版单独调整一块区域。浏览器允许本地存储时会记住调整，DNG 原片保持不变。多张照片之间可以用胶片条复制全局调整。
 - **导出**支持原尺寸或缩小的 JPEG、8/16 位 PNG 和 PPM，也能保存未裁剪的 RAW 原值。可以导出这一张、改过的照片或全部照片。JPEG 保留部分相机和曝光信息，省略定位和机身序列号。手机支持文件分享时，单张照片保存后可在提示中点**分享**。
 - 在**信息 → 显影过程** 里单独查看解码过程。用 **1–4** 从拜耳马赛克切换到成片，按 **Z** 看实际像素，按 **C** 固定一版做分屏对比，按 **J** 在屏幕上标出纯黑和纯白。可以查看单个感光点的读数，切换去马赛克算法、相机配置和附图，下载对应的 PNG 或原值。这里的设置与主界面修图分开。
-
-**一月版暗房**
-
 - **相机**在预设里。它根据[内嵌预览](camera-look.md)估计颜色和明暗，点选后仍能改每个滑杆。没有可靠匹配时，试试其他预设。
 - **合成连拍**可以选同一台相机连续拍的 2–15 张拜耳 DNG。暗房自动区分[相同曝光和包围曝光](burst.md)，合成后能继续调色。
 - **导出 → JPEG → 高光 → HDR** 会写入[增益图](ultra-hdr.md)。支持 HDR 的软件能用它还原更亮的高光。

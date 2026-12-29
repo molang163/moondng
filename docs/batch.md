@@ -1,6 +1,8 @@
 # 把暗房里的调整套到一批 DNG
 
-用[一月版源码](../README.zh-CN.md#一月版功能仅源码)和[同版本暗房](guide.zh-CN.md#在浏览器里使用暗房)。要把配方写进 DNG 副本，见[写出 DNG](writing.md)。
+[安装命令行](../README.zh-CN.md#命令行) · [使用暗房](guide.zh-CN.md#在浏览器里使用暗房)
+
+要把配方写进 DNG 副本，见[写出 DNG](writing.md)。
 
 仓库自带一张适马 fp 原片和一份从暗房保存的[配方](../examples/light.moondng.json)。在仓库根目录运行下面的命令，得到 `_build/photos/7280.jpg`。这张照片加了 0.8 档曝光，长边 1600 像素，JPEG 质量 92。
 

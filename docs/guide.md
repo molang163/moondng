@@ -6,7 +6,7 @@
 
 Follow the [quick start](../README.md#try-a-real-dng) to get the source. Run `moon version --all` to check that `moonc` is `1.0.0-rc3` or newer. Run `moon upgrade` if your compiler is older. Unless you are creating a separate project, run commands from the repository root.
 
-The website, offline download and Mooncakes package are at 0.5.2. [Camera look, external profiles, HDR export, recipes, DNG writing and burst merging](../README.md#january-features-source-only) require the `next/0.6` source.
+Try camera look, external profiles, HDR export, recipes, DNG writing and burst merging [from the command line](../README.md#command-line).
 
 ## Inspect a compressed DNG with the native CLI
 
@@ -123,7 +123,7 @@ Start in the parent directory of the `moondng` checkout. This places the new pro
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng@0.5.2
+moon add molang163/moondng
 ```
 
 Replace `cmd/main/moon.pkg` with
@@ -191,7 +191,7 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 
 For offline use, [download the darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) and open `moondng-example.html` in your browser.
 
-To build the January editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
+To build the editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
 
 ```sh
 python3 studio/build.py _build/moondng.html
@@ -203,9 +203,6 @@ Open `_build/moondng.html` directly in a browser. Touch devices use Wasm. Deskto
 - **Crop** or add a **Local** adjustment with a brush, linear gradient or radial mask. The browser remembers edits locally when storage is available. The DNG stays unchanged. Use the filmstrip to copy global adjustments to another photo.
 - **Export** a full-size or reduced JPEG, an 8/16-bit PNG or PPM, or the uncropped RAW samples. Choose one photo, all edited photos or the whole strip. JPEG carries selected camera and exposure tags. Location and camera serial numbers are omitted. On supported phones, tap **Share** in the download notice for a single photo.
 - **Info → Development steps** opens a separate view for checking the decoder. Press **1–4** to follow a Bayer image from the mosaic to the finished color. **Z** switches to 100%, **C** pins a comparison and **J** marks clipped pixels on screen. Inspect individual samples, choose a demosaicing method, camera profile or auxiliary image, and save its PNG or samples. These controls are independent of the main edits.
-
-**January darkroom**
-
 - Choose **Camera** in the presets to estimate color and brightness from the [embedded preview](camera-look.md). You can still adjust the sliders. Try another preset if there is no reliable match.
 - Choose **Merge burst** and select 2–15 consecutive Bayer DNGs from one camera. The darkroom detects [equal or bracketed exposures](burst.md). Continue editing the merged photo.
 - **Export → JPEG → Highlights → HDR** adds a [gain map](ultra-hdr.md) that compatible viewers use to display brighter highlights.

@@ -2,7 +2,7 @@
 
 **This product includes Gain Map technology under license by Adobe.**
 
-在[一月版暗房](guide.zh-CN.md#在浏览器里使用暗房)选**导出 → JPEG → 高光 → HDR**，或用[仓库样片试跑命令行](../README.zh-CN.md#一月版功能仅源码)。
+在[暗房](guide.zh-CN.md#在浏览器里使用暗房)选**导出 → JPEG → 高光 → HDR**，或用[仓库样片试跑命令行](../README.zh-CN.md#命令行)。
 
 同一张照片可以导出普通 JPEG 和带增益图的 JPEG。支持增益图的屏幕会按可用亮度还原高光。普通看图软件读取第一张 JPEG，得到和普通导出逐像素相同的成片。
 
@@ -27,7 +27,7 @@ node cmd/node/develop.cjs js examples/7280.dng js.jpg --exposure 1 --ultra-hdr
 node cmd/node/develop.cjs wasm-gc examples/7280.dng gc.jpg --exposure 1 --ultra-hdr
 ```
 
-Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影的 MoonBit 代码。实测 Node 26，输入上限 512 MiB，输出目录需支持硬链接，写完临时文件才创建最终文件名。四个后端的上述 JPEG 逐字节相同。构建后可用 `python3 tools/test_node_develop.py _build/native/release/build/cmd/moondng/moondng.exe` 复测。
+Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影的 MoonBit 代码。Node 的 `--camera-profile` 只接受 DNG 内嵌配置的名称或序号。加载[外部 `.dcp` 文件](camera-profiles.md#standalone-dcp--外部相机配置)请用原生或 Wasm 命令行。实测 Node 26，输入上限 512 MiB，输出目录需支持硬链接，写完临时文件才创建最终文件名。四个后端的上述 JPEG 逐字节相同。构建后可用 `python3 tools/test_node_develop.py _build/native/release/build/cmd/moondng/moondng.exe` 复测。
 
 ## 高光从哪里来
 
