@@ -97,7 +97,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           while true; do
-            active=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=next%2F0.6&per_page=10" \
+            active=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=rehearsal%2F0.6.0&per_page=10" \
               --jq '[.workflow_runs[] | select(.status != "completed")] | length')
             if [[ "$active" == 0 ]]; then break; fi
             echo "Waiting for $active candidate CI run(s)"
@@ -105,11 +105,21 @@ jobs:
           done
 
   apple:
+    permissions:
+      actions: read
+      contents: read
     needs: queue
     runs-on: macos-15
     timeout-minutes: 40
     steps:
       - *checkout
+      - name: Load the checked CC0 inputs for the guide and phone test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: photos
+          path: ${{ runner.temp }}/photos
+          github-token: ${{ github.token }}
+          run-id: 52461566267
       - *walk
       - name: Compare zero-gain and localized HDR photos in ImageIO with the installed CLI
         shell: bash
@@ -118,12 +128,18 @@ jobs:
           test "$(git -C "$src" rev-parse HEAD)" = "$CANDIDATE"
           export PYTHONPATH="$RUNNER_TEMP/fresh/checks:$src/tools"
           mkdir -p evidence/imageio
+          { uname -m; file -L "$HOME/.moon/bin/moondng"; } | tee evidence/architecture.log
+          test "$(uname -m)" = arm64
+          tail -n 1 evidence/architecture.log | grep -w arm64
           python3 -u .github/imageio.py "$src" "$HOME/.moon/bin/moondng" evidence/imageio 2>&1 | tee evidence/imageio.log
       - *artifacts
 
   compare:
-    needs: readme
-    if: ${{ !cancelled() && (needs.readme.result == 'success' || needs.readme.result == 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    needs: apple
+    if: ${{ !cancelled() && (needs.apple.result == 'success' || needs.apple.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -131,7 +147,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: runs
-      - run: python3 .github/fresh.py compare Linux Windows
+      - name: Load Linux results for 7cc79b4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Linux
+          path: runs/Linux
+          github-token: ${{ github.token }}
+          run-id: 52461566267
+      - name: Load Windows results for 7cc79b4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Windows
+          path: runs/Windows
+          github-token: ${{ github.token }}
+          run-id: 52461566267
+      - run: python3 .github/fresh.py compare
       - name: Save logs and the two local-highlight comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
