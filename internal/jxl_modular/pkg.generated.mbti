@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn decode(BytesView) -> Image raise DecodeError
+
 pub fn read_header(BytesView) -> Header raise DecodeError
 
 // Errors
@@ -29,6 +31,11 @@ pub struct Header {
   orientation : Int32
   group_size : Int32
   groups : Int32
+}
+
+pub struct Image {
+  header : Header
+  samples : FixedArray[UInt16]
 }
 
 // Type aliases
