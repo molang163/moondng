@@ -225,11 +225,23 @@ fn Container::with_previews(
     }
   }
   let changed = remove_edits || edits is Some(_)
-  // A readable IFD0 thumbnail already fits the limit. Preserve its bytes,
-  // even if the larger preview has to be rendered again from RAW.
-  let broken_thumb = !changed &&
-    thumbnail is Some(a) &&
-    camera_image(source, a, m.orientation, 256) is None
+  // Compress the camera thumbnail once. On later exports keep the JPEG
+  // bytes, even if the larger preview needs to be rebuilt from RAW.
+  let mut broken_thumb = false
+  if !changed && thumbnail is Some(a) {
+    match camera_image(source, a, m.orientation, 256) {
+      None => broken_thumb = true
+      Some(_) if a.compression is (7 | 34892) => ()
+      Some(image) =>
+        root.set_preview(
+          file.le,
+          camera_preview(image),
+          "Camera",
+          None,
+          root=true,
+        )
+    }
+  }
   let mut rebuilt = broken_thumb
   let mut scaled = None
   if !changed && !rebuilt && camera is Some(a) && a.width.max(a.height) > 1600 {

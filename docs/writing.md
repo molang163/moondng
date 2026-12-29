@@ -55,7 +55,7 @@ node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 | 有损转存，省略 `--recipe` | 把相机的大预览缩到长边 1600，保留相机的显色。长边已在 1600 以内的预览原样保留。没有预览时用默认设置显影 |
 | 指定 `--recipe`，无损或有损 | 按原片和这份调整重新显影，替换首帧的大预览，长边最多 1600 |
 
-没有更改配方时，IFD0 里长边不超过 256 像素且能正常读取的缩略图会逐字节保留，反复瘦身也不会重压。更换或清除配方时会一起重绘缩略图。新图都是质量 80、4:2:0 的 sRGB JPEG，不放大小图。只更新首帧的普通预览，保留缩小的 RAW、遮罩、深度图和后续帧。相机的单条带 YCbCr JPEG 可以先按各分量的采样率缩小，再转成 RGB，避免为五千万像素的预览另建全尺寸 RGB 图。需要重新显影时会先解码一份原始图像，再逐条带输出 JPEG。
+未改配方时，瘦身会把 IFD0 里长边不超过 256 像素的缩略图压成 JPEG。已有且能正常读取的 JPEG 缩略图会逐字节保留，反复瘦身也不会重压。更换或清除配方时会一起重绘缩略图。新图都是质量 80、4:2:0 的 sRGB JPEG，不放大小图。只更新首帧的普通预览，保留缩小的 RAW、遮罩、深度图和后续帧。相机的单条带 YCbCr JPEG 可以先按各分量的采样率缩小，再转成 RGB，避免为五千万像素的预览另建全尺寸 RGB 图。需要重新显影时会先解码一份原始图像，再逐条带输出 JPEG。
 
 用库时可以把配方里的编辑参数和采样范围传给 `@write.convert_verified(source, edits~, sampling~)`。只给编辑参数时，采样范围默认为 2048 × 2048，按桌面方式计算。预览和单独导出的 JPEG 共用显影流程。DNG 读者还要应用 IFD0 的方向，所以写入前先把旋转、镜像和裁剪框变回存储方向。新预览记录应用名 `moondng` 和设置名 `Camera`、`Default` 或 `Recipe`。后两种把编辑参数序列化为 UTF-8 JSON，用这串字节的 MD5 写入 `PreviewSettingsDigest`。相机缩图无法得知原有的显影参数，省略这项。
 
@@ -151,7 +151,7 @@ Bayer 把每个 2 × 2 单元的四个位置分开，按半幅宽高分块。右
 
 Bayer 的行列交错系数均为 2，要求 DNG 1.7.1。单色和三通道不做交错，要求 DNG 1.7。所有块用 16 位 JPEG XL VarDCT，`JXLDistance` 记录所选距离。纯 MoonBit 编码器没有与 libjxl 一一对应的速度和工作量档位，因此省去这两项可选提示。
 
-[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如 [Pixel 6 Pro #5961](../tools/samples.tsv)。表中三张佳能和仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
+[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如 [Pixel 6 Pro #5961](../tools/samples.tsv)。仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
 
 ```sh
 moon build cmd/moondng --target native --release
@@ -164,8 +164,6 @@ python3 tools/verify_lossy_jxl.py --libraw _build/libraw_compare input.dng
 
 脚本沿用 0.6.0 的体积上限，通常是 Adobe 副本的 1.25 倍。只有按原片 SHA-256 识别的佳能 #2649 单列为 1.26 倍，这张小图需要从 1920 × 1080 补到 1920 × 1152。
 
-保留相机缩略图后，佳能 #2649、#1031、#6584 的整份文件分别是 Adobe 的 1.34、1.40、3.29 倍，三张都超过上限。它们的未压缩缩略图分别占 109,824、131,328、195,075 字节。#6584 的缩略图比主图的 62,442 字节还大。单看主图压缩块，三张分别是 Adobe 的 1.13、0.98、1.08 倍。
-
 下表用 `--distance` 指定压缩距离，按 raw.pixls.us 的实拍编号列出字节数。moondng 和 Adobe 两列都算整份文件，预览一列列出 moondng 文件里预览和缩略图占用的字节数。末列是显影误差，越小越好。每行两份副本使用相同距离。#6584 采用 Adobe 为这张小图选择的 1.0。
 
 | 相机 | 距离 | 原片 | moondng（含预览） | 其中预览 | Adobe | 误差（moondng / Adobe） |
@@ -174,9 +172,9 @@ python3 tools/verify_lossy_jxl.py --libraw _build/libraw_compare input.dng
 | Pixel 8 Pro #7751 | 0.2 | 45,101,750 | 20,029,242 | 237,149 | 17,409,032 | 0.5239 / 0.6462 |
 | Pixel 6 Pro #5961 | 0.2 | 11,932,956 | 5,642,432 | 119,277 | 5,102,682 | 0.5469 / 0.5620 |
 | 小米 HM NOTE 1LTE #3974 | 0.2 | 16,412,202 | 7,367,926 | 173,337 | 6,474,608 | 0.4614 / 0.6783 |
-| EOS 5D Mark III #2649 | 0.2 | 1,831,164 | 1,666,340 | 269,136 | 1,240,510 | 0.2489 / 0.3849 |
-| EOS 5D Mark III #1031 | 0.5 | 63,674,890 | 1,077,928 | 262,813 | 769,196 | 1.1926 / 1.1994 |
-| EOS-1D X #6584 | 1.0 | 2,689,240 | 263,608 | 195,075 | 80,194 | 2.6419 / 2.8264 |
+| EOS 5D Mark III #2649 | 0.2 | 1,831,164 | 1,562,908 | 165,568 | 1,240,510 | 0.2489 / 0.3849 |
+| EOS 5D Mark III #1031 | 0.5 | 63,674,890 | 955,420 | 140,287 | 769,196 | 1.1926 / 1.1994 |
+| EOS-1D X #6584 | 1.0 | 2,689,240 | 80,468 | 11,811 | 80,194 | 2.6419 / 2.8264 |
 
 七份副本共 261,098,928 个 16 位样本，libjxl 和接入 SDK 的 LibRaw 与 Adobe 读数相同，moondng 最多相差 1。这里比较的是副本在不同读者中的读数，原片与副本的画质差异见表中末列。另测 iPhone 12 Pro #4264，四方可以读回，Adobe 的代理写出报分块数量不符，无法做同距离对照。
 

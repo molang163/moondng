@@ -81,7 +81,11 @@ test "keep camera bytes for plain copies and small previews, isolate later frame
 }
 
 ///|
-fn thumbnail_source(width : Int32, data : Bytes) -> Bytes raise @dng.DngError {
+fn thumbnail_source(
+  width : Int32,
+  data : Bytes,
+  rgb~ : Bool = false,
+) -> Bytes raise @dng.DngError {
   let l = layout(9, 11, 1, 0, 0, Unsigned(16), Uncompressed)
   let file = test_camera(Monochrome).container(l)
   let root = Directory::{
@@ -96,8 +100,29 @@ fn thumbnail_source(width : Int32, data : Bytes) -> Bytes raise @dng.DngError {
     None,
     root=true,
   )
+  if rgb {
+    root.fields[259] = shorts(true, [1])
+    root.fields[262] = shorts(true, [2])
+    for tag in [530, 531, 532] {
+      root.fields.remove(tag)
+    }
+  }
   let enc = start({ ..file, dirs: [root, file.raw], }, l, None)
   enc.assemble(enc.push(small(9 * 11, i => i * 431)))
+}
+
+///|
+test "Smaller compresses an RGB thumbnail once and the next export is identical" {
+  let rgb = Bytes::makei(48 * 30 * 3, i => (i / 18).to_byte())
+  let source = thumbnail_source(48, rgb, rgb=true)
+  let plain = convert_verified(source)
+  assert_eq(@dng.inspect_dng(plain).auxiliary[0].compression, 1)
+  assert_true(preview_bytes(plain, 48) == rgb)
+  let first = convert_verified(source, lossy=true)
+  assert_eq(@dng.inspect_dng(first).auxiliary[0].compression, 7)
+  assert_true(preview_bytes(first, 48).length() < rgb.length())
+  let second = convert_verified(first, lossy=true)
+  assert_true(second == first)
 }
 
 ///|
