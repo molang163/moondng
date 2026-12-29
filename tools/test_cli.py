@@ -519,14 +519,35 @@ class CliTest(unittest.TestCase):
                  "--reference", self.source.name, status=2)
         self.assertFalse((self.folder / "output.png").exists())
 
-    def test_denoise_checks_strength_before_reading_the_input(self):
-        for value in ("-1", "1.1", "NaN", "foo"):
-            result = subprocess.run([CLI, "denoise", "missing.dng", "out.dng", "--strength", value],
+    def test_numeric_arguments_are_checked_before_opening_a_photo(self):
+        # A missing file must not mask an option error. Check the range in
+        # the diagnostic, not just the generic usage text.
+        for command, args, option, values, limits in [
+            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops"], b"[-16, 16]"),
+            ("develop", ["bad.png"], "--temperature", ["1666", "15001"], b"[1667, 15000]"),
+            ("develop", ["bad.png"], "--tint", ["-151"], b"[-150, 150]"),
+            ("develop", ["bad.png"], "--sample", ["-1", "16"], b"[0, 15]"),
+            ("develop", ["bad.png"], "--brightness", ["1.01"], b"[-1, 1]"),
+            ("develop", ["bad.png"], "--saturation", ["-0.1"], b"[0, 2]"),
+            ("develop", ["bad.jpg"], "--quality", ["0", "x"], b"[1, 100]"),
+            ("develop", ["bad.jpg", "--ultra-hdr"], "--headroom", ["inf"], b"[1.01, 32]"),
+            ("burst", ["bad.png"], "--exposure", ["17", "nan", "oops"], b"[-16, 16]"),
+            ("denoise", ["bad.dng"], "--strength", ["-1", "1.1", "NaN", "foo"], b"[0, 1]"),
+            ("extract", ["preview", "bad.png"], "--orientation", ["9"], b"1 to 8"),
+        ]:
+            for value in values:
+                with self.subTest(command=command, option=option, value=value):
+                    result = subprocess.run([CLI, command, "missing.dng", *args, option, value],
+                                            cwd=self.folder, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(limits, result.stderr.splitlines()[0])
+        for tag in ["bad", "65536"]:
+            result = subprocess.run([CLI, "tag", "missing.dng", "0", tag, "bad.bin"],
                                     cwd=self.folder, capture_output=True)
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn(b"--strength", result.stderr)
-            self.assertIn(b"[0, 1]", result.stderr)
-        self.assertFalse((self.folder / "out.dng").exists())
+            self.assertIn(b"0 to 65535", result.stderr)
+        self.cli("develop", "missing.dng", "bad.png", "--exposure", "-16", status=1)
+        self.assertEqual(list(self.folder.iterdir()), [self.source])
 
     def test_export_and_select_dcp(self):
         # A file may have the same name as a profile in the DNG.
@@ -551,7 +572,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(studio, pixels("selected.ppm", "as shot.DCP"))
         self.assertEqual(studio, pixels("named.ppm", "My.dcp"))
         self.assertEqual(day, pixels("file.ppm", "./My.dcp"))
-        self.cli("export-profile", self.source, "bad.dcp", "--camera-profile", "2", status=1)
+        self.cli("export-profile", self.source, "bad.dcp", "--camera-profile", "2", status=2)
         self.assertFalse((self.folder / "bad.dcp").exists())
 
     def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
@@ -654,8 +675,8 @@ class CliTest(unittest.TestCase):
             self.assertNotEqual(linear, pixels("on-" + name, *flags, "--look", "on"))
         self.assertEqual(pixels("original.raw.ppm", "--stage", "sensor"),
                          pixels("sensor.ppm", "--camera-profile", "Day", "--stage", "sensor"))
-        for status, options in [(2, ["--camera-profile", "studio"]), (1, ["--camera-profile", "2"]),
-                                (1, ["--camera-profile", "-1"]), (2, ["--icc", "bad"]),
+        for status, options in [(2, ["--camera-profile", "studio"]), (2, ["--camera-profile", "2"]),
+                                (2, ["--camera-profile", "-1"]), (2, ["--icc", "bad"]),
                                 (2, ["--camera-profile", "0", "--icc", "current"]),
                                 (1, ["--icc", "as-shot"]), (1, ["--look", "on", "--stage", "balanced"]),
                                 (2, ["--look", "bad"])]:
@@ -731,13 +752,13 @@ class CliTest(unittest.TestCase):
         for option, value in [("--temperature", "1200"), ("--tint", "151"),
                               ("--saturation", "-0.1"), ("--brightness", "1.1"),
                               ("--sample", "-1"), ("--sample", "1")]:
-            self.cli("develop", self.source, "bad.ppm", option, value, status=1)
+            self.cli("develop", self.source, "bad.ppm", option, value, status=2)
             self.assertFalse((self.folder / "bad.ppm").exists())
 
     def test_controls_checked_even_before_white_balance(self):
         for stage in ("sensor", "demosaic"):
             for flag, value in [("--temperature", "100"), ("--tint", "151")]:
-                self.cli("develop", self.source, "bad.png", "--stage", stage, flag, value, status=1)
+                self.cli("develop", self.source, "bad.png", "--stage", stage, flag, value, status=2)
                 self.assertFalse((self.folder / "bad.png").exists())
 
     def test_errors_leave_no_output(self):

@@ -29,19 +29,49 @@ pub fn profile_index(meta : @dng.Metadata, value : String) -> Int32 raise Usage 
   if found >= 0 {
     found
   } else {
-    @string.parse_int(value) catch {
+    let i = @string.parse_int(value) catch {
       _ => raise Usage("unknown camera profile '\{value}'")
     }
+    guard i >= 0 && i < meta.camera_profiles.length() else {
+      raise Usage(
+        "camera profile index must be between 0 and \{meta.camera_profiles.length() - 1}",
+      )
+    }
+    i
   }
 }
 
 ///|
+/// Parse CLI controls before opening the input. Both comparisons must succeed
+/// so that NaN is treated like any other invalid argument.
+pub fn number(
+  option : String,
+  value : String,
+  low : Double,
+  high : Double,
+) -> Double raise Usage {
+  let message = "\{option} needs a value in [\{low}, \{high}]"
+  let n = @string.parse_double(value) catch { _ => raise Usage(message) }
+  guard n >= low && n <= high else { raise Usage(message) }
+  n
+}
+
+///|
+fn integer(
+  option : String,
+  value : String,
+  low : Int32,
+  high : Int32,
+) -> Int32 raise Usage {
+  let message = "\{option} needs an integer in [\{low}, \{high}]"
+  let n = @string.parse_int(value) catch { _ => raise Usage(message) }
+  guard n >= low && n <= high else { raise Usage(message) }
+  n
+}
+
+///|
 pub fn image_index(text : String) -> Int32 raise Usage {
-  let i = @string.parse_int(text) catch {
-    _ => raise Usage("expected a zero-based auxiliary image index")
-  }
-  guard i >= 0 else { raise Usage("auxiliary image index must be nonnegative") }
-  i
+  integer("auxiliary image index", text, 0, 0x7fffffff)
 }
 
 ///|
@@ -120,22 +150,9 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
         match option {
           "--quality" => {
             guard jpeg else { raise Usage("--quality requires JPEG output") }
-            quality = @string.parse_int(value) catch {
-              _ => raise Usage("expected an integer after --quality")
-            }
-            guard quality >= 1 && quality <= 100 else {
-              raise Usage("JPEG quality must be between 1 and 100")
-            }
+            quality = integer(option, value, 1, 100)
           }
-          "--headroom" => {
-            let n = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after --headroom")
-            }
-            guard n >= 1.01 && n <= 32.0 else {
-              raise Usage("headroom must be between 1.01 and 32")
-            }
-            headroom = Some(n)
-          }
+          "--headroom" => headroom = Some(number(option, value, 1.01, 32.0))
           "--gain-map-scale" =>
             scale = Some(
               match value {
@@ -146,22 +163,12 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
                 _ => raise Usage("gain map scale must be 1, 2, 4 or 8")
               },
             )
-          "--exposure"
-          | "--brightness"
-          | "--saturation"
-          | "--temperature"
-          | "--tint" => {
-            let number = @string.parse_double(value) catch {
-              _ => raise Usage("expected a number after \{option}")
-            }
-            match option {
-              "--exposure" => exposure = number
-              "--brightness" => brightness = number
-              "--saturation" => saturation = number
-              "--temperature" => temperature = Some(number)
-              _ => tint = number
-            }
-          }
+          "--exposure" => exposure = number(option, value, -16.0, 16.0)
+          "--brightness" => brightness = number(option, value, -1.0, 1.0)
+          "--saturation" => saturation = number(option, value, 0.0, 2.0)
+          "--temperature" =>
+            temperature = Some(number(option, value, 1667.0, 15000.0))
+          "--tint" => tint = number(option, value, -150.0, 150.0)
           "--camera-profile" => selected = Some(value)
           "--image" => layer_index = Some(image_index(value))
           "--mask" => mask_index = Some(image_index(value))
@@ -208,10 +215,7 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
               _ => hue_sat = enabled
             }
           }
-          "--sample" =>
-            sample = @string.parse_int(value) catch {
-              _ => raise Usage("expected a sample index after --sample")
-            }
+          "--sample" => sample = integer(option, value, 0, 15)
           "--bits" if pfm =>
             raise Usage("PFM always stores 32-bit floats, omit --bits")
           "--bits" =>
@@ -220,15 +224,7 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
               "16" => 16
               _ => raise Usage("expected 8 or 16 after --bits")
             }
-          "--orientation" => {
-            let n = @string.parse_int(value) catch {
-              _ => raise Usage("expected 1 to 8 after --orientation")
-            }
-            guard 1 <= n && n <= 8 else {
-              raise Usage("expected 1 to 8 after --orientation")
-            }
-            orientation = Some(n)
-          }
+          "--orientation" => orientation = Some(integer(option, value, 1, 8))
           "--stage" =>
             stage = match value {
               "sensor" => Sensor
@@ -309,6 +305,16 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
     raw : @dng.RawImage,
     mask : @dng.AuxiliaryImage?,
   ) -> (Bytes, Bytes?) raise {
+    let samples = if raw.meta.bayer == NoCFA {
+      1
+    } else {
+      raw.meta.samples_per_pixel
+    }
+    guard sample < samples else {
+      raise Usage(
+        "--sample needs an integer in [0, \{samples - 1}] for this image",
+      )
+    }
     let linear = if pfm || ultra {
       let source = if ultra && selected is None {
         @hdr.hdr_profile(raw)

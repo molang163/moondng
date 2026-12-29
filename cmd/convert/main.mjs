@@ -102,7 +102,8 @@ const value = options.get("--distance");
 const distance = Number(value ?? "0");
 const lossy = options.has("--lossy") || value !== undefined;
 if (lossy && options.has("--compression")) usage();
-if (value !== undefined && (!/^[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value) || !(distance >= 0.1 && distance <= 3))) usage();
+if (value !== undefined && (!/^[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value) || !(distance >= 0.1 && distance <= 3)))
+  usage("--distance needs a value in [0.1, 3]");
 const code = lossy ? (value === undefined ? -2 : -1)
   : new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["jxl", 52546], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
 if (code === undefined) usage();

@@ -101,7 +101,7 @@ async fn[A, E : Error] read_input(
     }
     let magic = file.at(0).read_exactly(4)
     guard magic == b"II\x2b\x00" || magic == b"MM\x00\x2b" else {
-      raise Usage("input exceeds the 512 MiB CLI limit")
+      raise FileError("input exceeds the 512 MiB CLI limit")
     }
     large(size, (pos, n) => file.at(pos).read_exactly(n))
   } catch {
@@ -367,7 +367,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["tag", path, dir, number, output] => {
       let tag = @string.parse_int(number) catch {
-        _ => raise Usage("expected a numeric TIFF tag")
+        _ => raise Usage("TIFF tag must be 0 to 65535")
       }
       guard tag >= 0 && tag <= 65535 else {
         raise Usage("TIFF tag must be 0 to 65535")
@@ -380,7 +380,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["camera-look", path] => {
       let data = read_input(path, bytes => bytes, (_, _) => {
-        raise Usage("camera-look input exceeds the 512 MiB CLI limit")
+        raise FileError("camera-look input exceeds the 512 MiB CLI limit")
       })
       let raw = warn_precision(@dng.decode(data))
       match @output.camera_look(raw, data) {
@@ -390,7 +390,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["recipe", path] => {
       let edits = read_input(path, @write.read_recipe, (_, _) => {
-        raise Usage("recipe input exceeds the 512 MiB CLI limit")
+        raise FileError("recipe input exceeds the 512 MiB CLI limit")
       })
       write_line(
         match edits {

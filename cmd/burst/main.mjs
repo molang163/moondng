@@ -8,13 +8,20 @@ import {fromModule, loadModule, toModule} from "../bridge.mjs";
 
 function usage(reason) {
   if (reason) console.error("moondng:", reason);
-  console.error("node cmd/burst/main.mjs --target js|wasm-gc burst INPUT.dng ... OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference FILE] [--exposure EV]");
+  console.error("node cmd/burst/main.mjs --target js|wasm-gc burst INPUT.dng ... OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference FILE] [--exposure -16..16]");
   console.error("node cmd/burst/main.mjs --target js|wasm-gc denoise INPUT.dng OUTPUT.dng [--strength 0..1]");
   process.exit(2);
 }
 
 const [flag, target, op, ...argv] = process.argv.slice(2);
 if (flag !== "--target" || !["js", "wasm-gc"].includes(target)) usage();
+
+function number(option, value, low, high) {
+  const n = Number(value);
+  if (!/^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value) || !(n >= low && n <= high))
+    usage(option + " needs a value in [" + low + ", " + high + "]");
+  return n;
+}
 
 function burst(api, read, report) {
   let selected, exposure, bracket = false;
@@ -29,9 +36,8 @@ function burst(api, read, report) {
       selected = argv[++i];
       if (!selected || selected.startsWith("--")) usage();
     } else if (arg === "--exposure") {
-      if (exposure !== undefined || !argv[i + 1]?.trim()) usage();
-      exposure = Number(argv[++i]);
-      if (!Number.isFinite(exposure) || exposure < -16 || exposure > 16) usage();
+      if (exposure !== undefined) usage();
+      exposure = number(arg, argv[++i], -16, 16);
     } else if (arg.startsWith("--")) usage();
     else files.push(arg);
   }
@@ -66,8 +72,7 @@ function denoiseArgs() {
   const [input, out, ...options] = argv;
   if (!input || !out || extname(out).toLowerCase() !== ".dng") usage();
   if (options.length && (options[0] !== "--strength" || options.length > 2)) usage();
-  const strength = options.length ? Number(options[1]?.trim() || NaN) : 1;
-  if (!(strength >= 0 && strength <= 1)) usage("--strength needs a value in [0, 1]");
+  const strength = options.length ? number("--strength", options[1], 0, 1) : 1;
   return {input, out, strength};
 }
 

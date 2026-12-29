@@ -28,7 +28,6 @@ class ConvertTest(unittest.TestCase):
                 source.write_bytes(fixture())
                 check_short_write(self, [*COMMANDS[name], "convert"], source, "copy.dng", 16)
 
-
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
                          "needs the Linux always-full device")
     def test_standard_output_failure(self):
@@ -43,6 +42,15 @@ class ConvertTest(unittest.TestCase):
                 for args in actions:
                     with self.subTest(target=name, action=args[0]):
                         check_report_failure(self, COMMANDS[name], Path(work), full, *args)
+
+    def test_distance_before_input(self):
+        for name, cmd in COMMANDS.items():
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
+                result = subprocess.run([*cmd, "convert", "missing.dng", "out.dng", "--distance", "NaN"],
+                                        cwd=work, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(b"[0.1, 3]", result.stderr.splitlines()[0])
+                self.assertFalse((Path(work) / "out.dng").exists())
 
     def test_convert_requires_output_before_options(self):
         for name, cmd in COMMANDS.items():
@@ -128,7 +136,7 @@ class ConvertTest(unittest.TestCase):
                                  ["--distance", "0.2", "--distance", "1"]]:
                         result = subprocess.run([*cmd, "convert", source, out, *opts],
                                                 capture_output=True)
-                        self.assertNotEqual(result.returncode, 0, opts)
+                        self.assertEqual(result.returncode, 2, opts)
                         self.assertFalse(out.exists())
                     for path in [source, out]:
                         result = subprocess.run([*cmd, "convert", source, path, "--lossy",

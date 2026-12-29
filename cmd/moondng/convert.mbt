@@ -26,15 +26,8 @@ async fn convert(
     }
     match opts[i] {
       "--compression" if mode is None => mode = Some(opts[i + 1])
-      "--distance" if distance is None => {
-        let d = @string.parse_double(opts[i + 1]) catch {
-          _ => raise Usage("--distance needs a value in [0.1, 3]")
-        }
-        guard d >= 0.1 && d <= 3.0 else {
-          raise Usage("--distance needs a value in [0.1, 3]")
-        }
-        distance = Some(d)
-      }
+      "--distance" if distance is None =>
+        distance = Some(@develop.number("--distance", opts[i + 1], 0.1, 3.0))
       "--recipe" if recipe is None => recipe = Some(opts[i + 1])
       _ => raise Usage("unknown or repeated convert option: \{opts[i]}")
     }
@@ -68,13 +61,13 @@ async fn convert(
             err => raise Usage("invalid recipe '\{name}': \{err}")
           }
         },
-        (_, _) => raise Usage("edit recipe exceeds the 512 MiB CLI limit"),
+        (_, _) => raise FileError("edit recipe exceeds the 512 MiB CLI limit"),
       )
       (Some(controls), view)
     }
   }
   let source = read_input(path, data => data, (_, _) => {
-    raise Usage("convert input exceeds the 512 MiB CLI limit")
+    raise FileError("convert input exceeds the 512 MiB CLI limit")
   })
   let (enc, reader) = @write.transcode(source, compression~, edits?, sampling~)
   let lossy_jxl = enc.lossy_distance()

@@ -3,11 +3,15 @@
 
 ///|
 /// The host passes an output name and the same options as "moondng develop".
+/// A zero-length buffer requests option validation only. The host rejects empty files.
 fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
   if args is [output, "--recipe", text] {
     let settings = match @recipe.Settings::parse(text, output~) {
       Err(message) => raise @develop.Usage("invalid recipe: \{message}")
       Ok(value) => value
+    }
+    if data.is_empty() {
+      return b""
     }
     let (header, count, encode) = @output.encoded_strips(
       @dng.decode(data),
@@ -20,6 +24,9 @@ fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
     return result.to_bytes()
   }
   let plan = @develop.plan(args[0], args[1:])
+  if data.is_empty() {
+    return b""
+  }
   let raw = if plan.image is Some(index) {
     @develop.camera_image(@dng.decode_auxiliary(data, index~))
   } else {

@@ -38,13 +38,7 @@ async fn burst(args : ArrayView[String]) -> Unit {
       }
       ["--exposure", ev, .. tail] => {
         guard exposure is None else { raise Usage("duplicate --exposure") }
-        let value = @string.parse_double(ev) catch {
-          _ => raise Usage("expected a number after --exposure")
-        }
-        guard value >= -16.0 && value <= 16.0 else {
-          raise Usage("--exposure must be between -16 and 16")
-        }
-        exposure = Some(value)
+        exposure = Some(@develop.number("--exposure", ev, -16.0, 16.0))
         continue tail
       }
       [path, .. tail] => {
@@ -135,21 +129,13 @@ async fn denoise(
   }
   let strength = match args {
     [] => 1.0
-    ["--strength", value] => {
-      let amount = @string.parse_double(value) catch {
-        _ => raise Usage("--strength needs a value in [0, 1]")
-      }
-      guard amount >= 0.0 && amount <= 1.0 else {
-        raise Usage("--strength needs a value in [0, 1]")
-      }
-      amount
-    }
+    ["--strength", value] => @develop.number("--strength", value, 0.0, 1.0)
     ["--strength"] => raise Usage("--strength needs a value in [0, 1]")
     _ => raise Usage("denoise expects INPUT.dng OUTPUT.dng [--strength 0..1]")
   }
   let result = read_input(path, bytes => @burst.denoise_dng(bytes, strength~), (
     _,
     _,
-  ) => raise Usage("denoise input exceeds the 512 MiB CLI limit"))
+  ) => raise FileError("denoise input exceeds the 512 MiB CLI limit"))
   save(output, result)
 }
