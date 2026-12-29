@@ -18,7 +18,7 @@ jobs:
     env:
       RAM: 3072
       ANDROID_SERIAL: emulator-5554
-      IMAGE: system-images;android-36;google_apis_playstore;x86_64
+      IMAGE: system-images;android-37.2;google_apis_playstore;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -50,9 +50,5 @@ device shell settings put global animator_duration_scale 0
 device shell settings put system screen_off_timeout 1800000
 device shell input keyevent KEYCODE_WAKEUP
 device shell wm dismiss-keyguard
-device shell mkdir -p /sdcard/Download
-device push site/samples/1043.dng /sdcard/Download/1043.dng
-device shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/1043.dng
-device shell sha256sum /sdcard/Download/1043.dng
 device reverse tcp:8765 tcp:8765
 device forward tcp:9222 localabstract:chrome_devtools_remote

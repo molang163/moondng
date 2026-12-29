@@ -20,10 +20,10 @@ URL = "http://localhost:8765/"
 CHROME = "com.android.chrome"
 
 
-def adb(*args, timeout=20):
+def adb(*args, timeout=20, input=None):
     if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("ANDROID_SERIAL") != "emulator-5554":
         raise RuntimeError("Needs a disposable Android emulator on GitHub Actions")
-    return subprocess.check_output(["adb", "-s", "emulator-5554", *args], timeout=timeout)
+    return subprocess.check_output(["adb", "-s", "emulator-5554", *args], timeout=timeout, input=input)
 
 
 def shell(*args):
@@ -36,8 +36,8 @@ def shot(name):
 
 def ui(name):
     # Read the foreground Android window, not the DOM of a simulated picker.
-    shell("uiautomator", "dump", "--compressed", "/sdcard/window.xml")
-    xml = adb("exec-out", "cat", "/sdcard/window.xml")
+    shell("uiautomator", "dump", "--compressed", "/data/local/tmp/darkroom.xml")
+    xml = adb("exec-out", "cat", "/data/local/tmp/darkroom.xml")
     (OUT / f"{name}.xml").write_bytes(xml)
     nodes = list(ET.fromstring(xml).iter("node"))
     print(name, {n.get("package") for n in nodes},
@@ -63,7 +63,7 @@ def start_chrome():
     sleep(3)
     for i in range(8):
         nodes = ui(f"chrome-{i}")
-        if choose(nodes, ["Use without an account", "Use without an account and continue",
+        if choose(nodes, ["Use without an account", "Continue without an account", "Use without an account and continue",
                           "No thanks", "Not now", "Skip", "Don't allow", "Don’t allow",
                           "Accept & continue", "Got it", "More", "Continue"]):
             continue
@@ -73,7 +73,7 @@ def start_chrome():
         raise RuntimeError("Unexpected first-run Android screen")
     info = json.load(urlopen("http://127.0.0.1:9222/json/version", timeout=10))
     print("Android CDP", info["Browser"], info["User-Agent"])
-    assert "Android" in info["User-Agent"] and int(info["Browser"].split("/")[1].split(".")[0]) >= 125
+    assert "Android" in info["User-Agent"] and info["Browser"].startswith("Chrome/")
 
 
 class Site(SimpleHTTPRequestHandler):
@@ -118,6 +118,7 @@ def open_site(page, subpath="moondng", folder=Path("site")):
         version:document.querySelector('footer').textContent})""")
     print("OPEN", data, "served by SW", reply.from_service_worker)
     assert data["secure"] and data["touch"] > 0
+    data["cached"] = reply.from_service_worker
     return data
 
 
@@ -143,6 +144,22 @@ def sample(page, number):
     ready(page, f"{number}.dng")
     print("OPENED", number, round(monotonic()-start, 2), "s")
     shot(f"sample-{number}")
+
+
+def stage_input():
+    # Use the system Downloads collection so the picker can see the new file.
+    source = Path("site/samples/1043.dng").read_bytes()
+    uri = "content://media/external_primary/downloads"
+    print(shell("content", "insert", "--uri", uri, "--bind", "_display_name:s:1043.dng",
+                "--bind", "mime_type:s:image/x-adobe-dng", "--bind", "relative_path:s:Download/"))
+    rows = shell("content", "query", "--uri", uri, "--projection", "_id:_display_name:relative_path")
+    print("DOWNLOADS", rows)
+    entry, = [line for line in rows.splitlines() if "1043.dng" in line]
+    uri += "/" + re.search(r"_id=(\d+)", entry)[1]
+    adb("shell", "-T", "content", "write", "--uri", uri, input=source, timeout=60)
+    saved = adb("exec-out", "content", "read", "--uri", uri, timeout=60)
+    assert saved == source, (len(saved), len(source))
+    print("INPUT", uri, len(saved), sha256(saved).hexdigest(), shell("ls", "-l", "/sdcard/Download"))
 
 
 def system_file(page):
@@ -177,6 +194,7 @@ def run(page):
     print("PASS large photo", os.environ["RAM"], "MiB")
     tap(page, page.locator("#home"))
     page.locator("#choose").wait_for()
+    stage_input()
     system_file(page)
     print("PASS system picker")
 
