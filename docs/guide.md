@@ -90,7 +90,7 @@ Choose new output paths. Usage or recipe errors return 2. File or processing err
 
 | `develop` option | Effect |
 | --- | --- |
-| `--recipe FILE` | Use a [studio recipe or edit JSON](#recipes-and-bursts) on its own. |
+| `--recipe FILE` | Apply a [studio recipe or edit JSON](#recipes-and-bursts). With the same recipe, color noise reduction samples the same area as the studio, including after low-memory recovery. |
 | `--quality N` | JPEG quality from 1 to 100 (default 92). |
 | `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. If all gain codes are zero, the CLI saves a standard JPEG, reports this on stderr and exits with status 0. The next three options require this flag. |
 | `--headroom N` | HDR peak divided by SDR white, 1.01–32 (default 4). |

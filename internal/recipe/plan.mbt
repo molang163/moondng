@@ -195,6 +195,17 @@ pub fn Settings::plan(
 }
 
 ///|
+/// A coarse color block depends on the ends of its input, even beyond
+/// the usual margins. Sample the enclosing strip when writing small bands.
+pub fn Plan::noise_window(self : Plan, index : Int32) -> (Double, Int32)? {
+  guard self.band < self.strip && self.edits.color_noise > 0.0 else {
+    return None
+  }
+  let first = index * self.band / self.strip * self.strip
+  Some((first.to_double() / self.scale, self.strip.min(self.height - first)))
+}
+
+///|
 /// Top in finished coordinates, raster rows and source rectangle.
 pub fn Plan::part(
   self : Plan,
@@ -203,16 +214,18 @@ pub fn Plan::part(
   let { band, height, mapping, width, step, margin, scale, source, .. } = self
   let top = index * band
   let rows = band.min(height - top)
+  let y = top.to_double() / scale
+  let (start, extent) = self.noise_window(index).unwrap_or((y, rows))
   let part = tile_for(
     source,
     mapping,
     {
       x: -margin,
-      y: top.to_double() / scale - margin,
+      y: start - margin,
       width: width.to_double() / scale + 2.0 * margin,
-      height: rows.to_double() / scale + 2.0 * margin,
+      height: extent.to_double() / scale + 2.0 * margin,
     },
     step,
   )
-  (top.to_double() / scale, rows, part)
+  (y, rows, part)
 }

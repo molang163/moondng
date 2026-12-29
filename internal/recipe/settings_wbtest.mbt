@@ -102,6 +102,29 @@ test "a rotated crop uses the source axes and the last strip can be short" {
 }
 
 ///|
+test "color denoising samples the same surroundings for each recovery band" {
+  let settings : Settings = {
+    version: 1,
+    format: "jpg",
+    quality: 92,
+    edge: 0,
+    bits: 8,
+    edits: { ..@edit.Edits::new(), color_noise: 39.0, }.to_json(),
+    sampling: { width: 1242.5, height: 931.875, touch: true, },
+  }
+  let size = (2048, 1541)
+  let normal = settings.plan(size).unwrap()
+  let recovery = settings.plan(size, small_bands=true).unwrap()
+  assert_eq((normal.strip, recovery.band), (128, 16))
+  for i in 0..<recovery.count {
+    let (y, rows, bounds) = recovery.part(i)
+    assert_eq(y, (i * 16).to_double())
+    assert_eq(rows, (1541 - i * 16).min(16))
+    assert_eq(bounds, normal.part(i / 8).2)
+  }
+}
+
+///|
 test "rounding a portrait's short side preserves the full length of the crop" {
   // Both 49 and 51 round to 20 at a scale of 0.4.
   for width in [49.0, 51.0] {

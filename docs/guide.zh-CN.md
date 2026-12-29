@@ -90,7 +90,7 @@ moon run examples/probe --target native --release -- $photo
 
 | `develop` 选项 | 作用 |
 | --- | --- |
-| `--recipe FILE` | 单独套用[暗房配方](#配方和连拍)，也可传只含调整的 JSON |
+| `--recipe FILE` | 套用[暗房配方](#配方和连拍)，也可传只含调整的 JSON。同一份配方下，彩色降噪和网页取样范围一致，包括网页中断后用低内存模式重新导出时 |
 | `--quality N` | JPEG 质量 1–100，默认 92 |
 | `--ultra-hdr` | 在 sRGB JPEG 里加入[高光增益图](ultra-hdr.md)。增益码全为零时，命令行会保存普通 JPEG，在标准错误里提示，退出码为 0。以下三项只在加此开关时可用 |
 | `--headroom N` | HDR 峰值亮度与 SDR 白色亮度的比值，1.01–32，默认 4 |
