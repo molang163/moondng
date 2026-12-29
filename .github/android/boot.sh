@@ -12,7 +12,20 @@ sudo -n apt-get install -y --no-install-recommends libpulse0 libgl1 libnss3 libx
 sdkmanager --install "emulator" "$IMAGE" > evidence/sdk.log 2>&1 || { tail -c 2000 evidence/sdk.log; exit 1; }
 emulator -version || true
 emulator -accel-check
-avdmanager create avd --name darkroom --package "$IMAGE" --device pixel_6 <<<no
+# New command-line tools and the emulator can default to different AVD roots.
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --name darkroom --package "$IMAGE" --device pixel_6 --path "$ANDROID_AVD_HOME/darkroom.avd" <<<no
+avdmanager list avd
+if [[ ! -f "$ANDROID_AVD_HOME/darkroom.ini" ]]; then
+    ini=$(find "$HOME" -name darkroom.ini -type f -print -quit)
+    test -n "$ini"
+    ANDROID_AVD_HOME=$(dirname "$ini")
+fi
+cat "$ANDROID_AVD_HOME/darkroom.ini"
+emulator -list-avds | tee evidence/devices.txt
+grep -Fx darkroom evidence/devices.txt
 adb start-server
 emulator -avd darkroom -port 5554 -memory "$RAM" -cores 2 -accel on -gpu swiftshader \
     -no-window -no-snapshot -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none \
