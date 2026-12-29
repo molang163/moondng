@@ -419,7 +419,7 @@
       const current = pixels();
       await post("canvas", JSON.stringify({step: stepName, before: after, current, layers: layers(), events}));
     }
-    await step(mode === "upgrade" ? "online-recipe" : "recipe", await save(recipe, "Save recipe"));
+    await step("recipe", await save(recipe, "Save recipe"));
     await exportPhoto("jpeg", "image.jpg");
     $("#export").click();
     button("#saver", "DNG");
@@ -441,6 +441,84 @@
       if (mode === "tablet") await burst();
       if (mode === "latest") await smallerBayer();
     }
+  }
+  async function immediatelyExportCamera() {
+    const camera = $(".presets button:has(canvas)");
+    camera.click();
+    if (!camera.classList.contains("busy")) throw Error("Camera fit never started");
+    // Confirm before yielding back to the worker's message handler.
+    $("#export").click();
+    button("#saver", "JPEG");
+    button("#saver", "Standard");
+    const first = await save("camera.jpg", "Export");
+    await step("camera-first", {...first, pressed: camera.getAttribute("aria-pressed")});
+    if (camera.getAttribute("aria-pressed") !== "true") throw Error("Camera look not applied");
+    $("#export").click();
+    await save("camera.json", "Save recipe");
+    await step("camera-again", await save("camera-again.jpg", "Export"));
+  }
+  async function switchWithoutEnter() {
+    const source = await (await caches.match("samples/1043.dng")).blob();
+    $("#home").click();
+    const transfer = new DataTransfer();
+    for (const name of ["first.dng", "second.dng"]) transfer.items.add(new File([source], name));
+    $("#file").files = transfer.files;
+    $("#file").dispatchEvent(new Event("change", {bubbles: true}));
+    const frames = () => document.querySelectorAll("#strip .frame");
+    const ready = i => frames().length === 2 && frames()[i].classList.contains("on") &&
+      $("html.open:not(.waiting)") && !$("#export").disabled;
+    await wait(() => ready(0), "the first of two local files");
+    const field = $('#adjust input[aria-label="Exposure"]');
+    field.focus();
+    field.select();
+    document.execCommand("insertText", false, "1.90");
+    if (document.activeElement !== field || Number(field.value) !== 1.9 || ev() !== 0)
+      throw Error("Number not pending: " + field.value + " / " + ev());
+    frames()[1].click();
+    await wait(() => ready(1), "the second photo");
+    const second = ev();
+    frames()[0].click();
+    await wait(() => ready(0), "back to the first photo");
+    await step("number-switch", {first: ev(), second});
+    if (ev() !== 1.9 || second !== 0) throw Error("Exposure lost or applied to the wrong photo");
+    $("#undo").click();
+    await wait(() => ev() === 0, "undo the first photo's numeric edit");
+  }
+  async function nativeSwipes() {
+    const track = exposure(), panel = $("#adjust");
+    track.scrollIntoView({block: "center"});
+    await sleep(500);
+    const trace = [];
+    for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+      track.addEventListener(type, e => {
+        if (e.isTrusted && e.pointerType === "touch")
+          trace.push([type, Math.round(e.clientX), Math.round(e.clientY), ev()]);
+      }, true);
+    }
+    async function swipe(dx, dy) {
+      const label = dx ? "horizontal" : "vertical";
+      const anchor = $("#export").getBoundingClientRect();
+      const box = track.getBoundingClientRect();
+      const start = panel.scrollTop, value = ev();
+      trace.length = 0;
+      await post("device/swipe", JSON.stringify({
+        anchor: anchor.top + anchor.height / 2,
+        x: box.left + box.width * (0.5 + value / 10), y: box.top + box.height / 2,
+        dx, dy
+      }));
+      await sleep(650);
+      await step(label, {trace, value, result: ev(), start, end: panel.scrollTop,
+        range: panel.scrollHeight - panel.clientHeight});
+      if (trace[0]?.[0] !== "pointerdown") throw Error(label + " missed the slider");
+      if (dx) {
+        if (new Set(trace.map(e => e[3])).size < 3 || ev() < 1 || Math.abs(panel.scrollTop - start) > 2)
+          throw Error("Horizontal touch did not continuously change exposure");
+      } else if (value !== ev() || Math.abs(panel.scrollTop - start) < 25) {
+        throw Error("Vertical touch changed exposure or did not scroll");
+      }
+    }
+    await swipe(exposure().getBoundingClientRect().width * 0.21, 0);
+    await swipe(0, panel.scrollHeight - panel.clientHeight - panel.scrollTop > 50 ? -98 : 98);
   }
   async function upgrade() {
     const phase = localStorage.phase;
@@ -511,9 +589,10 @@
     const original = ev();
     if (offline && original !== Number(localStorage.onlineEV))
       throw Error("Saved exposure was not restored offline: " + original);
-    drag(offline ? -0.05 : 0.08);
-    await wait(() => (offline ? ev() < original : ev() > 0.5 && ev() < 1.1)
-      && pixels() && pixels() !== before, "exposure");
+    if (!offline) {
+      drag();
+      await wait(() => ev() === 0.8 && pixels() && pixels() !== before, "exposure");
+    }
     await sleep(800);
     const adjusted = ev(), after = pixels();
     await step(offline ? "offline-edited" : "exposure", {ev: adjusted});
@@ -524,19 +603,23 @@
       throw Error(localStorage.firstMismatch + " (correct after reload)");
     button("#saver", "Standard");
     await step(offline ? "offline-dialog" : "export-dialog", view());
-    if (exportAll && !offline) {
-      await exportFormats(after, "online.json");
-    } else {
-      if (offline) await step("recipe", await save("recipe.json", "Save recipe"));
-      await step(offline ? "offline-jpeg" : "jpeg", await save(offline ? "offline.jpg" : "image.jpg", "Export"));
-    }
     if (!offline) {
+      await step("online-recipe", await save("online.json", "Save recipe"));
+      await step("online-jpeg", await save("online.jpg", "Export"));
       await wait(() => caches.match("samples/1043.dng"), "cached sample");
       localStorage.onlineEV = adjusted;
       localStorage.phase = "offline";
       await post("offline");
       location.reload();
       return;
+    }
+    if (exportAll) {
+      await exportFormats(after, "recipe.json");
+      await immediatelyExportCamera();
+      await switchWithoutEnter();
+      if (!sameTab) await nativeSwipes();
+    } else {
+      await step("offline-jpeg", await save("offline.jpg", "Export"));
     }
     if (gpu === "yes") {
       if (pixels() !== after) await wait(() => pixels() === after, "photo before GPU restart", 30000);

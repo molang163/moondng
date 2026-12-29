@@ -148,7 +148,8 @@ class Gallery(SimpleHTTPRequestHandler):
                     self.server.changed.append(f"{name}: screenshot failed")
         elif self.path.startswith("/file/") and name in (
             "recipe.json", "online.json", "image.jpg", "image.dng", "smaller.dng",
-            "hdr.jpg", "offline.jpg", "restored.jpg"
+            "hdr.jpg", "offline.jpg", "restored.jpg", "online.jpg",
+            "camera.jpg", "camera-again.jpg", "camera.json"
         ):
             (OUT / name).write_bytes(data)
         elif self.path == "/deploy" and self.server.mode == "upgrade":
@@ -156,12 +157,15 @@ class Gallery(SimpleHTTPRequestHandler):
             print("Serving new build at the same URL")
         elif self.server.device and self.path in (
             "/device/portrait", "/device/landscape", "/device/background", "/device/share",
-            "/device/gpu", "/device/diagnose",
+            "/device/gpu", "/device/diagnose", "/device/swipe",
         ):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
                 return self.send_error(403)
             try:
-                self.server.device(name, self.server.hidden)
+                if name == "swipe":
+                    self.server.device(name, self.server.hidden, json.loads(data))
+                else:
+                    self.server.device(name, self.server.hidden)
             except Exception as exc:
                 print("Simulator failed", exc)
                 self.server.error = {"error": str(exc)}
@@ -258,9 +262,18 @@ def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/
             if server.changed:
                 raise RuntimeError(f"Safari checks failed: {server.changed}")
             if mode == "upgrade":
-                image = (OUT / "offline.jpg").read_bytes()
+                image = (OUT / ("image.jpg" if exports else "offline.jpg")).read_bytes()
                 if not server.offline or not server.deployed or not image:
                     raise RuntimeError("Incomplete offline upgrade test")
+                if exports:
+                    if (OUT / "online.jpg").read_bytes() != image:
+                        raise RuntimeError("Offline JPEG differs from the online JPEG")
+                    first = (OUT / "camera.jpg").read_bytes()
+                    if first == image or first != (OUT / "camera-again.jpg").read_bytes():
+                        raise RuntimeError("First camera export did not use the final look")
+                    for path in ("hdr.jpg", "image.dng", "recipe.json", "camera.json"):
+                        if not (OUT / path).stat().st_size:
+                            raise RuntimeError(f"Empty download: {path}")
                 if gpu and (OUT / "restored.jpg").read_bytes() != image:
                     raise RuntimeError("Restored JPEG differs from the offline export")
             print("Safari checks complete")
@@ -392,7 +405,7 @@ def desktop(upgrade=False):
 
         try:
             if upgrade:
-                return paired_upgrade(capture, launch)
+                return serve("_build/site", capture, launch, "upgrade", exports=True)
             serve("_build/site", capture, lambda url, _: webdriver(4444, root + "/url", {"url": url}))
         finally:
             webdriver(4444, root, method="DELETE")
@@ -491,9 +504,35 @@ def native(udid, capture, navigate, upgrade=None):
                     else:
                         time.sleep(1)
 
-            if sys.argv[1] == "tablet-upgrade":
-                return serve("_build/site", capture, start, "upgrade", upgrade, exports=True)
-            return paired_upgrade(capture, start, upgrade)
+            def gesture(action, hidden, info=None):
+                if action != "swipe":
+                    return upgrade(action, hidden)
+                # The Safari bars differ between devices and may collapse.
+                # Measure the actual viewport offset from a visible control.
+                source = webdriver(8100, root + "/source")
+                label = "horizontal" if info["dx"] else "vertical"
+                (OUT / f"{label}.xml").write_text(source)
+                buttons = ElementTree.fromstring(source).iter("XCUIElementTypeButton")
+                anchor = next(b for b in buttons if b.get("visible") == "true" and
+                              "Export" in (b.get("name"), b.get("label")))
+                offset = float(anchor.get("y")) + float(anchor.get("height")) / 2 - info["anchor"]
+                print("Native swipe", label, info, "viewport offset", offset)
+
+                def move(i):
+                    return {"type": "pointerMove", "duration": 35 if i else 0, "origin": "viewport",
+                            "x": round(info["x"] + info["dx"] * i / 12),
+                            "y": round(info["y"] + offset + info["dy"] * i / 12)}
+
+                actions = [move(0), {"type": "pointerDown", "button": 0},
+                           {"type": "pause", "duration": 70},
+                           *(move(i) for i in range(1, 13)),
+                           {"type": "pause", "duration": 100}, {"type": "pointerUp", "button": 0}]
+                webdriver(8100, root + "/actions", {"actions": [{
+                    "type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"},
+                    "actions": actions,
+                }]})
+
+            return serve("_build/site", capture, start, "upgrade", gesture, exports=True)
 
         def device(action, _hidden):
             if action in ("portrait", "landscape"):
@@ -638,6 +677,15 @@ def main():
     devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
     (OUT / "devices.json").write_text(json.dumps(devices, indent=2))
     versions = sorted((r for r in devices if ".iOS-" in r and devices[r]), key=runtime_order)
+    if role == "upgrade":
+        release, model = {
+            "se": ("18-5", "iPhone SE (3rd generation)"),
+            "latest": ("26-2", "iPhone 17 Pro"),
+            "tablet": ("26-2", "iPad Pro 11-inch (M5)"),
+        }[os.environ["SAFARI_DEVICE"]]
+        runtime = next(r for r in versions if r.endswith(".iOS-" + release))
+        device = next(d for d in devices[runtime] if d["name"] == model)
+        return simulator(runtime, device, "upgrade")
     small = role == "oldest" or (role == "upgrade" and os.environ.get("SAFARI_SE") == "1")
     primary = versions[0] if small else versions[-1]
     if role in ("tablet-upgrade", "tablet-fresh"):
