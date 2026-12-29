@@ -7,7 +7,11 @@ import {
 }
 
 // Values
-pub fn encode(FixedArray[UInt16], Int32, Int32, Int32, Int32) -> Bytes
+pub const MAX_SAMPLES : Int32 = 100_000_000
+
+pub fn choose_predictor(FixedArray[UInt16], Int32, Int32, Int32) -> Int32
+
+pub fn encode(FixedArray[UInt16], Int32, Int32, Int32, Int32, predictor? : Int32) -> Bytes
 
 pub fn jpeg_extend(Int32, Int32) -> Int32
 
@@ -39,7 +43,7 @@ pub(all) struct JpegReader[E] {
   mut pos : Int32
   mut cache : Int32
   mut remaining : Int32
-  samples : Int32
+  mut samples : Int32
   mut precision : Int32
   sampling : Array[LosslessPlane]
   ids : Array[Int32]
@@ -52,15 +56,15 @@ pub(all) struct JpegReader[E] {
 pub fn[E : Error] JpegReader::bits(Self[E], Int32) -> Int32 raise E
 pub fn[E : Error] JpegReader::byte(Self[E]) -> Int32 raise E
 pub fn[E : Error] JpegReader::category(Self[E], JpegHuffman) -> Int32 raise E
-pub fn[E : Error, T : Output] JpegReader::decode_scan(Self[E], JpegScan, T, Bool, @ref.Ref[Int32]?) -> Unit raise E
+pub fn[E : Error, T : Output] JpegReader::decode_scans(Self[E], JpegScan, T, Int32, legacy? : Bool, ycbcr_width? : Int32, rgb_overrange? : @ref.Ref[Int32]) -> Unit raise E
 pub fn[E : Error] JpegReader::finish(Self[E], Int32, allow_zero? : Bool, preview? : Bool) -> Unit raise E
 pub fn[E : Error] JpegReader::huffman(Self[E], BytesView, ac? : FixedArray[JpegHuffman?]) -> Unit raise E
 pub fn[E : Error] JpegReader::interval(Self[E]) -> Unit raise E
-pub fn[E : Error] JpegReader::lossless_scan(Self[E], Int32) -> JpegScan raise E
+pub fn[E : Error] JpegReader::lossless_scan(Self[E], Int32, header_only? : Bool) -> JpegScan raise E
 pub fn[E : Error] JpegReader::marker(Self[E], allow_zero? : Bool) -> Int32 raise E
 pub fn[E] JpegReader::prefetch(Self[E]) -> Unit
 pub fn[E : Error] JpegReader::quantizers(Self[E], BytesView, FixedArray[FixedArray[Int32]?]) -> Unit raise E
-pub fn[E : Error] JpegReader::segment(Self[E]) -> BytesView raise E
+pub fn[E : Error] JpegReader::segment(Self[E], header_only? : Bool) -> BytesView raise E
 pub fn[E] JpegReader::start(BytesView, Int32, Int32, Int32, FixedArray[JpegHuffman?]?, (JpegError) -> E) -> Self[E]
 
 pub struct JpegScan {

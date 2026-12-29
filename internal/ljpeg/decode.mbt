@@ -3,6 +3,10 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+// The two standalone entry points bound output in samples, not pixels.
+pub const MAX_SAMPLES : Int32 = 100_000_000
+
+///|
 // JPEG marker and entropy reader (T.81 Annexes B and C). Strips and tiles
 // have independent tables and bounded input. SOF3 uses Annex H below.
 // The sequential DCT path uses the same reader with separate AC tables.
@@ -15,7 +19,7 @@ pub(all) struct JpegReader[E] {
   mut pos : Int32
   mut cache : Int32
   mut remaining : Int32
-  samples : Int32
+  mut samples : Int32
   mut precision : Int32
   sampling : Array[LosslessPlane]
   ids : Array[Int32]
@@ -124,12 +128,14 @@ pub fn[E : Error] JpegReader::marker(
 ///|
 pub fn[E : Error] JpegReader::segment(
   self : JpegReader[E],
+  header_only~ : Bool = false,
 ) -> BytesView raise E {
   let hi = self.byte()
   let n = (hi << 8) + self.byte() - 2
   let start = self.pos
   // The terminating EOI cannot double as a marker payload.
-  guard n >= 0 && n <= self.data.length() - start - 2 else {
+  let tail = if header_only { 0 } else { 2 }
+  guard n >= 0 && n <= self.data.length() - start - tail else {
     let msg = "invalid JPEG marker length"
     raise (self.error)(if n < 0 { Invalid(msg) } else { Truncated(msg) })
   }
@@ -163,7 +169,17 @@ fn[E : Error] JpegReader::lossless_frame(
   // DNG 1.7.1, Compression: the JPEG raster may regroup adjacent samples.
   // Compare the total without multiplying unchecked 16-bit dimensions.
   let stride = columns * n
-  guard self.samples / stride == rows && self.samples % stride == 0 else {
+  if self.samples < 0 {
+    // No container supplied a sample count. Cap the product before
+    // multiplying, also bounding all subsequent scan and row arithmetic.
+    guard n <= 4 else {
+      raise (self.error)(Unsupported("more than four JPEG components"))
+    }
+    guard rows <= MAX_SAMPLES / stride else {
+      raise (self.error)(LimitExceeded("more than 100000000 samples"))
+    }
+    self.samples = rows * stride
+  } else if self.samples / stride != rows || self.samples % stride != 0 {
     raise (self.error)(
       Invalid("JPEG sample count does not match strip or tile"),
     )
@@ -312,6 +328,7 @@ pub fn[E : Error] JpegReader::interval(self : JpegReader[E]) -> Unit raise E {
 pub fn[E : Error] JpegReader::lossless_scan(
   self : JpegReader[E],
   ycbcr_width : Int32,
+  header_only~ : Bool = false,
 ) -> JpegScan raise E {
   while true {
     match self.marker() {
@@ -331,7 +348,7 @@ pub fn[E : Error] JpegReader::lossless_scan(
       _ => raise (self.error)(Invalid("unexpected JPEG marker before SOS"))
     }
   }
-  let p = self.segment()
+  let p = self.segment(header_only~)
   guard !self.ids.is_empty() && !p.is_empty() else {
     raise (self.error)(Invalid("missing JPEG frame or scan header"))
   }
@@ -403,7 +420,7 @@ pub fn[E : Error] JpegReader::lossless_scan(
       count += plane.width * plane.height
     }
   }
-  guard self.data.length() - self.pos - 2 >= (count + 7) / 8 else {
+  guard header_only || self.data.length() - self.pos - 2 >= (count + 7) / 8 else {
     raise (self.error)(Truncated("truncated JPEG scan"))
   }
   {
@@ -526,7 +543,50 @@ pub impl Output for FixedArray[UInt16] with fn op_set(self, i, value) {
 }
 
 ///|
-pub fn[E : Error, T : Output] JpegReader::decode_scan(
+pub fn[E : Error, T : Output] JpegReader::decode_scans(
+  jpeg : JpegReader[E],
+  first : JpegScan,
+  out : T,
+  count : Int32,
+  legacy~ : Bool = false,
+  ycbcr_width~ : Int32 = 0,
+  rgb_overrange? : Ref[Int32],
+) -> Unit raise E {
+  let mut scan = first
+  while true {
+    jpeg.decode_scan(scan, out, legacy, rgb_overrange)
+    if jpeg.scanned == jpeg.ids.length() {
+      break
+    }
+    scan = jpeg.lossless_scan(ycbcr_width)
+  }
+  // Some older writers append one stuffed fill byte even if the
+  // entropy data already ended on a byte boundary.
+  if legacy &&
+    jpeg.remaining == 0 &&
+    jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00") {
+    jpeg.pos += 2
+  }
+  jpeg.finish(count)
+}
+
+///|
+// T.81 Table H.1. The first row and column are handled by the caller.
+#inline
+fn predict(mode : Int32, a : Int32, b : Int32, c : Int32) -> Int32 {
+  match mode {
+    1 => a
+    2 => b
+    3 => c
+    4 => a + b - c
+    5 => a + ((b - c) >> 1)
+    6 => b + ((a - c) >> 1)
+    _ => (a + b) >> 1
+  }
+}
+
+///|
+fn[E : Error, T : Output] JpegReader::decode_scan(
   self : JpegReader[E],
   scan : JpegScan,
   out : T,
@@ -562,14 +622,7 @@ pub fn[E : Error, T : Output] JpegReader::decode_scan(
           } else {
             let b = out[i - stride].to_int() >> pt
             let c = out[i - stride - step].to_int() >> pt
-            match scan.predictor {
-              2 => b
-              3 => c
-              4 => a + b - c
-              5 => a + ((b - c) >> 1)
-              6 => b + ((a - c) >> 1)
-              _ => (a + b) >> 1
-            }
+            predict(scan.predictor, a, b, c)
           }
         }
         // T.81 H.2.2 adds modulo 2^16, even for lower precision input.

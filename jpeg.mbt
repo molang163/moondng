@@ -217,23 +217,9 @@ fn decode_sof3(
     shared?,
   )
   let ycbcr_width = if planes == 3 && chroma is Some(_) { width } else { 0 }
-  let mut scan = jpeg.lossless_scan(ycbcr_width)
+  let scan = jpeg.lossless_scan(ycbcr_width)
   let out = make_samples(jpeg.samples)
-  while true {
-    jpeg.decode_scan(scan, out, legacy, rgb_overrange)
-    if jpeg.scanned == jpeg.ids.length() {
-      break
-    }
-    scan = jpeg.lossless_scan(ycbcr_width)
-  }
-  // Some older writers append one stuffed fill byte even if the
-  // entropy data already ended on a byte boundary.
-  if legacy &&
-    jpeg.remaining == 0 &&
-    jpeg.data[jpeg.pos:].has_prefix(b"\xff\x00") {
-    jpeg.pos += 2
-  }
-  jpeg.finish(count)
+  jpeg.decode_scans(scan, out, count, legacy~, ycbcr_width~, rgb_overrange?)
   jpeg.report_sof3(issues)
   if jpeg.precision > bits {
     // Keep a bounded allowance for right-aligned lossless JPEG samples.
