@@ -39,6 +39,9 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
   let original = @dng.decode(source).linearize().values
   let raw = @dng.decode(result)
   let actual = raw.linearize().values
+  assert_eq(raw.meta.active, camera.active.unwrap())
+  assert_eq(raw.meta.crop, @dng.inspect_dng(source).crop)
+  assert_eq((raw.meta.width, raw.meta.height), (288, 576))
   assert_eq(raw.meta.version, "1.7.1.0")
   assert_eq(raw.meta.compatibility.issues.length(), 0)
   assert_true(@dng.verify_digests(result)[0].matches)
@@ -61,6 +64,136 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
     e => Err(e)
   }
   assert_true(broken is Err(_))
+}
+
+///|
+test "each Bayer phase occupies whole JPEG XL tiles without moving the crop" {
+  for (w, h) in [(67, 35), (512, 32), (3, 8193), (2, 2)] {
+    let data = small(w * h, i => {
+      let x = i % w
+      let y = i / w
+      1000 + 12000 * ((x & 1) + (y & 1) * 2) + x + y
+    })
+    let src = encode(data, width=w, height=h, camera=test_camera(Bayer(RGGB)))
+    assert_false(@dng.tiff_directories(src)[0].fields.contains(50829))
+    let dest = convert(src, compression=LossyJPEGXL(0.2))
+    let raw = @dng.decode(dest)
+    let m = raw.meta
+    assert_eq(m.width % (2 * m.tile_width), 0)
+    assert_eq(m.height % (2 * m.tile_height), 0)
+    assert_eq(m.active, { x: 0, y: 0, width: w, height: h, })
+    assert_eq(m.crop, @dng.inspect_dng(src).crop)
+    let fields = @dng.tiff_directories(dest)[0].fields
+    assert_true(fields.contains(50829))
+    for tag in [50975, 52547] {
+      assert_true(fields[tag] is Field(4, 1, [u32le(2)]))
+    }
+    // The last phase may end a row or column before the other one.
+    for y in (h - 1)..<m.height {
+      for x in (w - 1)..<m.width {
+        let sx = (w - 1 - ((x - w + 1) & 1)).max(0)
+        let sy = (h - 1 - ((y - h + 1) & 1)).max(0)
+        let edge = raw.value_at(sx, sy).unwrap()
+        assert_true((raw.value_at(x, y).unwrap() - edge).abs() < 500.0)
+      }
+    }
+    verify(src, dest, lossy_jxl=0.2)
+    verify_prefix(src, dest, lossy_jxl=0.2)
+  }
+}
+
+///|
+test "big-endian Bayer padding preserves the original active area" {
+  let l = layout(33, 15, 1, 2, 2, Unsigned(16), Uncompressed)
+  let dir = Directory::{
+    id: 8,
+    next: 0,
+    fields: {
+      254: longs(false, [0]),
+      256: longs(false, [33]),
+      257: longs(false, [15]),
+      262: shorts(false, [32803]),
+      33421: shorts(false, [2, 2]),
+      33422: bytes(b"\x00\x01\x01\x02"),
+      50708: ascii("Test camera"),
+      50721: rationals(false, [1, 0, 0, 0, 1, 0, 0, 0, 1], signed=true),
+      50728: rationals(false, [1, 1, 1]),
+      50778: shorts(false, [21]),
+    },
+  }
+  let file = Container::{
+    dirs: [dir],
+    raw: dir,
+    le: false,
+    mask: None,
+    movable_notes: true,
+  }
+  for zero in [false, true] {
+    if zero {
+      dir.fields[50829] = longs(false, [0, 0, 0, 0])
+    }
+    let enc = start(file, l, None)
+    let src = enc.assemble(enc.push(small(33 * 15, i => i * 120)))
+    let before = @dng.tiff_directories(src)[0].fields
+    assert_false(before.contains(50719) || before.contains(50720))
+    assert_eq(before.contains(50829), zero)
+    let dest = convert(src, compression=LossyJPEGXL(0.2))
+    let m = @dng.inspect_dng(dest)
+    assert_false(m.little_endian)
+    assert_eq((m.width, m.height), (64, 32))
+    assert_eq(m.active, { x: 0, y: 0, width: 33, height: 15, })
+    assert_eq(m.crop, @dng.inspect_dng(src).crop)
+    let image = @dng.decode(dest).develop()
+    assert_eq((image.width, image.height), (33, 15))
+    let fields = @dng.tiff_directories(dest)[0].fields
+    assert_true(
+      fields[50829] is Field(4, 4, [u32be(0), u32be(0), u32be(15), u32be(33)]),
+    )
+    verify_prefix(src, dest, lossy_jxl=0.2)
+  }
+}
+
+///|
+test "lossy Bayer never leaves the main transparency mask smaller than its RAW" {
+  for width in [32, 31] {
+    let l = layout(width, 32, 1, 2, 2, Unsigned(16), Uncompressed)
+    let file = test_camera(Bayer(RGGB)).container(l)
+    let alpha = Bytes::makei(width * 32, i => (i * 31).to_byte())
+    file.raw.fields[330] = Directories(4, [400])
+    file.dirs.push({
+      id: 400,
+      next: 0,
+      fields: {
+        254: longs(true, [4]),
+        256: longs(true, [width]),
+        257: longs(true, [32]),
+        258: shorts(true, [8]),
+        259: shorts(true, [1]),
+        262: shorts(true, [4]),
+        273: @dng.TiffValue::Payloads([alpha[:]]),
+        277: shorts(true, [1]),
+        278: longs(true, [32]),
+        279: longs(true, [alpha.length()]),
+      },
+    })
+    let enc = start(file, l, None)
+    let source = enc.assemble(enc.push(small(width * 32, i => i * 31)))
+    if width == 32 {
+      let dest = convert(source, compression=LossyJPEGXL(0.2))
+      let index = @dng.inspect_dng(dest).auxiliary
+        .search_by(a => a.role is Transparency)
+        .unwrap()
+      let mask = @dng.decode_auxiliary(dest, index~)
+      for i in 0..<alpha.length() {
+        assert_eq(mask.data[i], alpha[i].to_int().to_double())
+      }
+    } else {
+      for compression in [AutoLossyJPEGXL, LossyJPEGXL(0.2)] {
+        let result = Ok(convert(source, compression~)) catch { e => Err(e) }
+        assert_true(result is Err(@dng.Unsupported(_)))
+      }
+    }
+  }
 }
 
 ///|

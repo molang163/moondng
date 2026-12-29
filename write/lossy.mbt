@@ -53,6 +53,25 @@ fn validate_lossy(
       "lossy JPEG XL needs a simple black pattern and no OpcodeList1",
     )
   }
+  // Transparency is registered to the stored RAW, not to ActiveArea.
+  if bayer &&
+    m.auxiliary.any(a => {
+      a.role is Transparency && a.width == m.width && a.height == m.height
+    }) &&
+    (bayer_axis(m.width).1 != m.width || bayer_axis(m.height).1 != m.height) {
+    raise @dng.Unsupported(
+      "lossy JPEG XL cannot pad a Bayer RAW with a transparency mask, use lossless conversion",
+    )
+  }
+}
+
+///|
+// Each of the four interleaved CFA planes must end on a tile boundary.
+// TIFF tiles use multiples of 16 even when a plane fits in one tile.
+fn bayer_axis(n : Int32) -> (Int32, Int32) {
+  let half = ceil_div(n, 2)
+  let side = ceil_div(tile_side(half, 256), 16) * 16
+  (side, 2 * ceil_div(half, side) * side)
 }
 
 ///|
@@ -65,11 +84,21 @@ fn start_lossy(
 ) -> Encoder raise @dng.DngError {
   let m = reader.meta
   let layout = sensor_layout(m, Unsigned(16), LosslessJPEGXL, false)
-  // Even a single short tile must contain whole 8x8 transform blocks.
-  let l = {
-    ..layout,
-    tw: ceil_div(layout.tw, 16) * 16,
-    th: ceil_div(layout.th, 16) * 16,
+  let l = if m.bayer.is_bayer() {
+    let (tw, width) = bayer_axis(m.width)
+    let (th, height) = bayer_axis(m.height)
+    guard width <= 100000 && height <= 100000 && width <= 256000000 / height else {
+      raise @dng.Unsupported("padded Bayer image exceeds the DNG size limit")
+    }
+    // Keep the input stride and row count for push and the size comparison.
+    let across = width / tw
+    { ..layout, tw, th, across, blocks: across * (height / th), }
+  } else {
+    {
+      ..layout,
+      tw: ceil_div(layout.tw, 16) * 16,
+      th: ceil_div(layout.th, 16) * 16,
+    }
   }
   let tables = linear_tables(m, file)
   let ranges = compand(reader, tables, rows~)
@@ -92,7 +121,11 @@ fn start_lossy(
 }
 
 ///|
-fn Lossy::configure(self : Lossy, file : Container) -> Unit raise @dng.DngError {
+fn Lossy::configure(
+  self : Lossy,
+  file : Container,
+  l : Layout,
+) -> Unit raise @dng.DngError {
   let root = file.dirs[0].fields
   let raw = file.raw.fields
   // The old raw identifier, signed manifest and image statistics expire.
@@ -105,6 +138,18 @@ fn Lossy::configure(self : Lossy, file : Container) -> Unit raise @dng.DngError 
   }
   raw[50717] = longs(file.le, Array::make(self.ranges.length(), 65535))
   if self.bayer {
+    let width = l.across * l.tw
+    let height = l.blocks / l.across * l.th
+    if width != l.width {
+      raw[256] = longs(file.le, [width])
+    }
+    if height != l.height {
+      raw[257] = longs(file.le, [height])
+    }
+    // Missing and all-zero ActiveArea both mean the entire input image.
+    if self.active.width == l.width && self.active.height == l.height {
+      raw[50829] = longs(file.le, [0, 0, l.height, l.width])
+    }
     raw[50975] = longs(file.le, [2])
     raw[52547] = longs(file.le, [2])
   }
@@ -133,78 +178,101 @@ fn Lossy::push(
   if self.alternative is Some(option) && option.jpeg is Some(jpeg) {
     option.minimum += jpeg.min_bytes(src, rows)
   }
-  let stride = l.tw * l.planes
-  let half = ceil_div(l.width, 2)
+  let half_height = l.blocks / l.across / 2 * l.th
   for row in 0..<rows {
     let y = enc.y
-    let sy = if self.bayer {
-      y / 2 + (y & 1) * ceil_div(l.height, 2)
+    let sy = if self.bayer { y / 2 + (y & 1) * half_height } else { y }
+    // Repeat the last row of each phase right up to its own boundary.
+    // For odd heights the shorter phase may need an entire extra tile.
+    let end = if self.bayer && y + 2 >= l.height {
+      if (y & 1) == 1 || l.height == 1 {
+        2 * half_height
+      } else {
+        half_height
+      }
     } else {
-      y
+      sy + 1
     }
-    let id = sy / l.th
-    let band = match self.bands.get(id) {
-      Some(band) => band
-      None => {
-        let band = LossyBand::{
-          tiles: Array::makei(l.across, _ => {
-            FixedArray::make(stride * l.th, (0).to_uint16())
-          }),
-          received: 0,
-        }
-        self.bands[id] = band
-        band
-      }
-    }
-    let phase_y = ((y - self.active.y) & 1) * 2
-    for j, tile in band.tiles {
-      let mut out = sy % l.th * stride
-      for col in 0..<l.tw {
-        let sx = (j * l.tw + col).min(l.width - 1)
-        let x = if !self.bayer {
-          sx
-        } else if sx < half {
-          sx * 2
-        } else {
-          (sx - half) * 2 + 1
-        }
-        let i = (row * l.width + x) * l.planes
-        let cell = (phase_y + ((x - self.active.x) & 1)) * l.planes
-        for c in 0..<l.planes {
-          tile[out] = self.tables[cell + c][src[i + c].to_int()]
-          out += 1
-        }
-      }
+    for dest in sy..<end {
+      self.store_row(enc, src, row, dest, chunks)
     }
     enc.y += 1
-    band.received += 1
-    let height = l.th.min(l.height - id * l.th)
-    if band.received == height {
-      self.bands.remove(id)
-      self.deferred[id] = band.tiles.map(tile => {
-        for r in height..<l.th {
-          tile.blit_to(
-            tile,
-            src_offset=(height - 1) * stride,
-            dst_offset=r * stride,
-            len=stride,
-          )
-        }
-        @jxl_encode.encode_lossy(
+  }
+}
+
+///|
+fn Lossy::store_row(
+  self : Lossy,
+  enc : Encoder,
+  src : @dng.Samples,
+  row : Int32,
+  sy : Int32,
+  chunks : Array[Bytes],
+) -> Unit raise @dng.DngError {
+  let l = enc.l
+  let stride = l.tw * l.planes
+  let id = sy / l.th
+  let band = match self.bands.get(id) {
+    Some(band) => band
+    None => {
+      let band = LossyBand::{
+        tiles: Array::makei(l.across, _ => {
+          FixedArray::make(stride * l.th, (0).to_uint16())
+        }),
+        received: 0,
+      }
+      self.bands[id] = band
+      band
+    }
+  }
+  let phase_y = ((enc.y - self.active.y) & 1) * 2
+  for j, tile in band.tiles {
+    let mut out = sy % l.th * stride
+    let (start, step, last) = if self.bayer {
+      let half = l.across / 2
+      let phase = j / half
+      let edge = l.width - 1
+      (j % half * l.tw * 2 + phase, 2, (edge - ((edge - phase) & 1)).max(0))
+    } else {
+      (j * l.tw, 1, l.width - 1)
+    }
+    for col in 0..<l.tw {
+      let x = (start + col * step).min(last)
+      let i = (row * l.width + x) * l.planes
+      let cell = (phase_y + ((x - self.active.x) & 1)) * l.planes
+      for c in 0..<l.planes {
+        tile[out] = self.tables[cell + c][src[i + c].to_int()]
+        out += 1
+      }
+    }
+  }
+  band.received += 1
+  let height = if self.bayer { l.th } else { l.th.min(l.height - id * l.th) }
+  if band.received == height {
+    self.bands.remove(id)
+    self.deferred[id] = band.tiles.map(tile => {
+      for r in height..<l.th {
+        tile.blit_to(
           tile,
-          l.tw,
-          l.th,
-          l.planes,
-          self.distance,
-          span=self.span,
+          src_offset=(height - 1) * stride,
+          dst_offset=r * stride,
+          len=stride,
         )
-      })
-      while self.deferred.get(enc.sizes.length() / l.across) is Some(blocks) {
-        self.deferred.remove(enc.sizes.length() / l.across)
-        for block in blocks {
-          enc.digest.block(block)
-          enc.emit(chunks, block)
-        }
+      }
+      @jxl_encode.encode_lossy(
+        tile,
+        l.tw,
+        l.th,
+        l.planes,
+        self.distance,
+        span=self.span,
+      )
+    })
+    while self.deferred.get(enc.sizes.length() / l.across) is Some(blocks) {
+      self.deferred.remove(enc.sizes.length() / l.across)
+      for block in blocks {
+        enc.digest.block(block)
+        enc.emit(chunks, block)
       }
     }
   }
