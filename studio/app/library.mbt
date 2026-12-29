@@ -460,6 +460,7 @@ fn start_library() -> Unit {
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
     let percent = Ref(0)
+    let inspect = Ref(false)
     fn caption() {
       let done = percent.val
       card.attr(
@@ -473,7 +474,7 @@ fn start_library() -> Unit {
     }
 
     app.sync.push(caption)
-    card.on("click", _ => {
+    fn start() {
       let loading = card.matches(".loading")
       cancel_sample()
       if loading {
@@ -497,9 +498,19 @@ fn start_library() -> Unit {
           downloading.val = None
           card.mark("loading", false)
           pool.when_ready(() => {
-            if view.session == session {
-              view.open(Frame::new(name, file, sample=true))
+            guard view.session == session else { return }
+            let act : PendingExport? = if inspect.val {
+              Some({
+                selected: true,
+                run: () => {
+                  inspect_next.val = true
+                  use_tool(Details)
+                },
+              })
+            } else {
+              None
             }
+            view.open(Frame::new(name, file, sample=true), act?)
           })
         },
         () => {
@@ -517,8 +528,24 @@ fn start_library() -> Unit {
         },
       )
       downloading.val = Some((card, request))
+    }
+
+    card.on("click", _ => {
+      inspect.val = false
+      start()
     })
+    // The first example also shows what a sensor records, step by step.
+    if i == 0 {
+      by_id("sensor").on("click", _ => {
+        inspect.val = true
+        if !card.matches(".loading") {
+          card.reveal()
+          start()
+        }
+      })
+    }
   }
+  watch_samples(by_id("samples"))
   app.sync.push(() => {
     by_id("paste").set_flag("disabled", app.copied is None)
     for frame in app.frames {

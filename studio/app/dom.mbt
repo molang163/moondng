@@ -267,6 +267,26 @@ extern "js" fn sample_file(
   #|}
 
 ///|
+/// Mark the examples that are out of reach while there is no connection.
+extern "js" fn watch_samples(cards : Js) -> Unit =
+  #|(cards) => {
+  #|  async function check() {
+  #|    let cache;
+  #|    try {
+  #|      if (!navigator.onLine) cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
+  #|    } catch {}
+  #|    for (const card of cards.children) {
+  #|      const id = card.dataset.sample;
+  #|      const here = document.getElementById("sample-" + id) || await cache?.match("samples/" + id + ".dng");
+  #|      card.classList.toggle("away", !here && !navigator.onLine);
+  #|    }
+  #|  }
+  #|  addEventListener("online", check);
+  #|  addEventListener("offline", check);
+  #|  check();
+  #|}
+
+///|
 extern "js" fn download_file(
   parts : FixedArray[Js],
   name : String,

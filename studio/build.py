@@ -126,7 +126,8 @@ def main():
         extra = "ISO 4000" if name == "7023" else "DNG"
         card = (f'<button class="sample" type="button" data-sample="{name}">'
                 f'<img alt="" src="{picture(name)}"><span class="caption">{escape(camera)}'
-                f'<span class="size">{extra} · {path.stat().st_size / 1e6:.1f} MB</span></span></button>')
+                f'<span class="size">{extra} · {path.stat().st_size / 1e6:.1f} MB</span>'
+                '<span class="size net" data-zh="需要联网" data-en="Needs internet"></span></span></button>')
         html = html.replace("<!--SAMPLES-->", card + "<!--SAMPLES-->")
 
     if args.out.suffix == ".html":

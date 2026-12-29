@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ///|
+/// Show the development steps as soon as the next report arrives.
+let inspect_next : Ref[Bool] = Ref(false)
+
+///|
 /// The report can include large camera tables. Fetch it once per open
 /// photograph, and only if the user visits the information panel.
 fn start_details() -> Unit {
@@ -36,6 +40,8 @@ fn start_details() -> Unit {
     }
     session = view.session
     let current = session
+    let inspect = inspect_next.val
+    inspect_next.val = false
     pool.ask(pool.hands[0], "details", {}, reply => {
       guard current == view.session else { return }
       if reply.problem() is Some(problem) {
@@ -53,6 +59,9 @@ fn start_details() -> Unit {
       report = Some(meta)
       chinese = app.chinese
       show_details(panel, frame, meta)
+      if inspect {
+        open_inspector(frame, meta)
+      }
     })
   })
   label("layer-save", "下载 PNG", "Save PNG")
