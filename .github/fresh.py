@@ -20,7 +20,7 @@ SHELL = {"Linux": "bash", "macOS": "zsh", "Windows": "pwsh"}[OS]
 DOCS = {"en": "README.md", "zh": "README.zh-CN.md"}
 TABLE = ["look.json", "adjusted.jpg", "out/7280.jpg", "hdr.jpg", "night.dng",
          "edited.dng", "small.dng", "profile.png", "photo.raw", None]
-CLI = ["photo.jpg", *TABLE[1:-1], "edited.raw", "camera.dcp"]
+CLI = ["photo.jpg", *TABLE[1:-1], "edited.raw", "camera.dcp", "look.jpg"]
 PICTURES = {".jpg", ".png", ".raw", ".dng", ".dcp"}
 
 
@@ -54,14 +54,14 @@ def upgrade(cwd, argv):
     return subprocess.CompletedProcess(argv, code, log.encode())
 
 
-def run(cwd, cmd, *outputs, source="setup", replaces=None):
+def run(cwd, cmd, *outputs, source="setup", replaces=None, shell=SHELL):
     print(f"{cwd} $ {cmd}", flush=True)
-    if SHELL == "pwsh":
-        argv = ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+    if shell in ("pwsh", "powershell.exe"):
+        argv = [shell, "-NoProfile", "-NonInteractive", "-Command",
                 "$ErrorActionPreference = 'Stop'\n" + cmd +
                 "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }"]
     else:
-        argv = [SHELL, "-o", "pipefail", "-c", cmd]
+        argv = [shell, "-o", "pipefail", "-c", cmd]
     start = time.monotonic()
     if cmd == "moon upgrade":
         result = upgrade(cwd, argv)
@@ -82,7 +82,7 @@ def run(cwd, cmd, *outputs, source="setup", replaces=None):
             files[str(output)] = "directory"
         else:
             files[str(output)] = "MISSING"
-    record("commands.jsonl", dict(system=OS, shell=SHELL, source=source, cwd=str(cwd),
+    record("commands.jsonl", dict(system=OS, shell=shell, source=source, cwd=str(cwd),
                                   command=cmd, replaces=replaces, seconds=elapsed,
                                   exit=result.returncode, files=files, log=text))
     result.check_returncode()
@@ -117,7 +117,8 @@ def products(folder, label, names):
             with Image.open(path) as img:
                 img.load()
                 assert img.format in (("PNG",) if path.suffix == ".png" else ("JPEG", "MPO"))
-                size = {"out/7280.jpg": (1600, 900), "profile.png": (1904, 1064)}.get(name, (1920, 1080))
+                size = {"out/7280.jpg": (1600, 900), "profile.png": (1904, 1064),
+                        "look.jpg": (1904, 1064)}.get(name, (1920, 1080))
                 assert img.size == size, (path, img.size)
                 assert max(b - a for a, b in img.convert("RGB").getextrema()) > 20
                 info["dimensions"] = img.size
@@ -147,6 +148,21 @@ def cli(demo, doc, first, lang, mode):
         run(demo, cmd.replace("moondng", prefix, 1), out, source=label)
     look = json.loads((demo / "look.json").read_bytes())
     assert isinstance(look, dict) and look
+    # Verify that a saved camera look is actually usable, including the UTF-16LE
+    # file produced by Windows PowerShell 5.1's native output redirection.
+    run(demo, f"{prefix} develop camera.dng look.jpg --recipe look.json", "look.jpg")
+    if OS == "Windows":
+        legacy = "powershell.exe"
+        version = run(demo, "$PSVersionTable.PSVersion.ToString()", shell=legacy)
+        assert version.strip().startswith("5.1."), version
+        saved = demo / "look.json"
+        saved.rename(demo / "look-pwsh.json")
+        run(demo, commands[0].replace("moondng", prefix, 1), "look.json", shell=legacy)
+        raw = saved.read_bytes()
+        assert raw.startswith(b"\xff\xfe") and json.loads(raw) == look
+        run(demo, f"{prefix} develop camera.dng look-51.jpg --recipe look.json", "look-51.jpg",
+            shell=legacy)
+        assert (demo / "look-51.jpg").read_bytes() == (demo / "look.jpg").read_bytes()
     for dng in ("night.dng", "edited.dng", "small.dng"):
         checked = json.loads(run(demo, f"{prefix} check {dng}"))
         assert not checked["issues"] and checked["image_digest"]["status"] == "match", checked
@@ -163,7 +179,7 @@ def readme(lang, filename):
     work = TMP / lang
     work.mkdir()
     src, demo = work / "moondng", work / "rawdemo"
-    doc = (ROOT / filename).read_text(encoding="utf-8")
+    doc = subprocess.check_output(["git", "show", f"{REV}:{filename}"]).decode("utf-8")
     clone, library, example, native = [s.strip().splitlines() for s in
                                        re.findall(r"```sh\n(.+?)```", doc, re.S)]
     assert list(map(len, (clone, library, example, native))) == [4, 5, 1, 2]
@@ -176,7 +192,7 @@ def readme(lang, filename):
     run(work, clone[1], source=lang)
     run(src, f"git checkout --detach {REV}")
     assert run(src, "git rev-parse HEAD").strip() == REV
-    assert (src / filename).read_bytes() == (ROOT / filename).read_bytes()
+    assert (src / filename).read_text(encoding="utf-8") == doc
     run(src, clone[2], source=lang)
     run(src, clone[3], "_build/fp.png", source=lang)
     products(src / "_build", lang, ["fp.png"])

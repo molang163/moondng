@@ -12,7 +12,6 @@ env:
 
 jobs:
   readme:
-    if: ${{ !contains(github.event.head_commit.message, '[imageio]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -58,7 +57,6 @@ jobs:
 
   queue:
     needs: readme
-    if: ${{ !cancelled() && (needs.readme.result == 'success' || contains(github.event.head_commit.message, '[imageio]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -78,56 +76,24 @@ jobs:
 
   apple:
     needs: queue
-    if: ${{ !cancelled() && needs.queue.result == 'success' && !contains(github.event.head_commit.message, '[imageio]') }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:
       - *checkout
       - *walk
-      - *artifacts
-
-  imageio:
-    env:
-      IMAGEIO_REV: 403f6ec34e434c8b89df1f50304629f8a874830b
-    needs: queue
-    if: ${{ !cancelled() && needs.queue.result == 'success' && contains(github.event.head_commit.message, '[imageio]') }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - *checkout
-      - name: Install the ImageIO fix from its own module ZIP
+      - name: Compare zero-gain and localized HDR photos in ImageIO with the installed CLI
         shell: bash
         run: |
-          mkdir -p evidence "$RUNNER_TEMP/src"
-          git show --no-patch --format='%H %P %s' "$IMAGEIO_REV" | tee evidence/revision.txt
-          git archive "$IMAGEIO_REV" | tar -x -C "$RUNNER_TEMP/src"
-          cd "$RUNNER_TEMP/src"
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          export PATH="$HOME/.moon/bin:$PATH"
-          moon version --all
-          moon package
-          shasum -a 256 _build/publish/*.zip
-          python3 - _build/publish/*.zip > "$GITHUB_WORKSPACE/evidence/zip-files.txt" <<'PYTHON'
-          import hashlib, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as archive:
-              for entry in archive.infolist():
-                  print(hashlib.sha256(archive.read(entry)).hexdigest(), entry.filename)
-          PYTHON
-          python3 -m zipfile -e _build/publish/*.zip ../package
-          cd ..
-          moon new rawdemo
-          moon work init package rawdemo
-          cd rawdemo
-          moon install ../package/cmd/moondng
-          shasum -a 256 "$HOME/.moon/bin/moondng"
-      - name: Measure ImageIO default, SDR and HDR against stripped JPEGs and Apple controls
-        shell: bash
-        working-directory: ${{ runner.temp }}/src
-        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio-pixels.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/pixels.log"
+          src="$RUNNER_TEMP/fresh/zh/moondng"
+          test "$(git -C "$src" rev-parse HEAD)" = "$CANDIDATE"
+          export PYTHONPATH="$RUNNER_TEMP/fresh/checks:$src/tools"
+          mkdir -p evidence/imageio
+          python3 -u .github/imageio.py "$src" "$HOME/.moon/bin/moondng" evidence/imageio 2>&1 | tee evidence/imageio.log
       - *artifacts
 
   compare:
     needs: apple
+    if: ${{ !cancelled() && (needs.apple.result == 'success' || needs.apple.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -136,7 +102,7 @@ jobs:
         with:
           path: runs
       - run: python3 .github/fresh.py compare
-      - name: Save just the logs for local review
+      - name: Save logs and the two local-highlight comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -144,4 +110,5 @@ jobs:
           path: |
             runs/*/*.jsonl
             runs/*/*.log
+            runs/macOS/imageio/
           retention-days: 7
