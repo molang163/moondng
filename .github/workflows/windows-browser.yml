@@ -1,4 +1,4 @@
-name: Windows browsers on the seventh 0.6.0 candidate
+name: Windows browsers on the eighth 0.6.0 candidate
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE: d438a7ebbba87839bfc58b4f2a8e0d4e6f47bac8
+  CANDIDATE: 679b845bc9eb4a077c28fe1b59675fd5b017e533
   PYTHONUTF8: "1"
   PYTHONUNBUFFERED: "1"
 
@@ -47,6 +47,16 @@ jobs:
         with:
           path: ~/.cache/moondng-gallery
           key: moondng-gallery-${{ hashFiles('candidate/studio/photos/gallery.tsv') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
+          restore-keys: raw-pixls-
+      - name: Verify CC0 gray chart from the RAW test set
+        run: |
+          python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only --sample 4169
+          mkdir -p _build
+          cp ~/.cache/moondng/4169.dng _build/
       - name: Rebuild site, three standalone pages and previous release
         run: |
           mkdir -p _build/assets
@@ -102,6 +112,7 @@ jobs:
           cd _build
           test "$(find site assets -type f | wc -l)" = 22
           sha256sum --check ../.github/windows-browser.sha256
+          echo '57be25b3d1dc98a84a3e79ffb2486b06d2747d22d16fc6c9baac0262331d34b8  4169.dng' | sha256sum --check
           echo 'ca6625256551efae949ce51cf72a3102286984539d18dec2f4662f4367424e86  before.html' | sha256sum --check
           cp -r site/samples old/samples
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
@@ -129,9 +140,15 @@ jobs:
           moon build --release --target native tools/verify_recipe_hdr
           git diff --exit-code
           sha256sum _build/native/release/build/tools/verify_recipe_hdr/verify_recipe_hdr.exe
-      - name: Edge negative controls on the previous candidate
+      - name: Edge controls on the fallback version
         if: &ready "${{ !cancelled() && steps.prep.outcome == 'success' }}"
         run: python tools/test_windows_edits.py --channel msedge --before
+      - name: Chrome controls on the fallback version
+        if: *ready
+        run: python tools/test_windows_edits.py --channel chrome --before
+      - name: Firefox controls on the fallback version
+        if: *ready
+        run: python tools/test_windows_edits.py --engine firefox --before
       - name: Edge pending adjustments and photo switches
         if: *ready
         run: python tools/test_windows_edits.py --channel msedge
