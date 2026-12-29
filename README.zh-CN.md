@@ -116,6 +116,7 @@ moondng develop photo.dng photo.jpg
 | `molang163/moondng/write` | 写 DNG，压缩可选无损 JPEG、JPEG XL 或 Deflate |
 | `molang163/moondng/burst` | 对齐并合成多张拜耳 RAW |
 | `molang163/moondng/hdr` | 写带增益图的 Ultra HDR JPEG |
+| `molang163/moondng/ljpeg` | 单独读写无损 JPEG 码流 |
 
 只想读 TIFF 目录、解无损 JPEG 或者算颜色矩阵，看[这几个小例子](docs/components/README.md)。
 
