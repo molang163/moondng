@@ -114,7 +114,7 @@ async fn burst(args : ArrayView[String]) -> Unit {
       @path.Path(paths[index]).basename().to_owned(),
     )
   }
-  println(info.stringify())
+  write_line(info.stringify())
 }
 
 ///|

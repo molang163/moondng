@@ -3,10 +3,11 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from test_cli import fixture
+from test_cli import check_report_failure, fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples/7280.dng"
@@ -19,6 +20,35 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
+                         "needs the Linux always-full device")
+    def test_standard_output_failure(self):
+        # The native cases run in test_cli.py.
+        for name in ("wasm", "js", "wasm-gc"):
+            with tempfile.TemporaryDirectory() as work, open("/dev/full", "wb", buffering=0) as full:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture(camera=True))
+                actions = [("recipe", source), ("convert", source, "copy.dng")]
+                if name == "wasm":
+                    actions.append(("burst", source, source, "frame.raw"))
+                for args in actions:
+                    with self.subTest(target=name, action=args[0]):
+                        check_report_failure(self, COMMANDS[name], Path(work), full, *args)
+
+    def test_convert_requires_output_before_options(self):
+        for name, cmd in COMMANDS.items():
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture())
+                output = Path(work) / "--lossy"
+                result = subprocess.run([*cmd, "convert", source, "--lossy"],
+                                        cwd=work, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(output.exists())
+                subprocess.run([*cmd, "convert", source, "./--lossy"],
+                               cwd=work, capture_output=True, check=True)
+                self.assertTrue(output.stat().st_size)
+
     def test_invalid_recipe_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

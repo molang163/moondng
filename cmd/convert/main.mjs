@@ -89,7 +89,7 @@ function convert(api, path, output, code, recipe, distance) {
 
 const [flag, target, command, source, output, ...args] = process.argv.slice(2);
 if (flag !== "--target" || !["js", "wasm-gc"].includes(target) || !source) usage();
-if (command === "recipe" ? output !== undefined : command !== "convert" || !output) usage();
+if (command === "recipe" ? output !== undefined : command !== "convert" || !output || output.startsWith("--")) usage();
 const options = new Map();
 for (let i = 0; i < args.length; ++i) {
   const key = args[i];
@@ -109,6 +109,10 @@ if (value !== undefined && (!/^[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]
 const code = lossy ? (value === undefined ? -2 : -1)
   : new Map([["auto", 0], ["none", 1], ["jpeg", 7], ["jxl", 52546], ["deflate", 8]]).get(options.get("--compression") ?? "auto");
 if (code === undefined) usage();
+process.stdout.on("error", error => {
+  console.error("moondng: cannot write standard output: " + error.message);
+  process.exitCode = 1;
+});
 try {
   const api = await loadModule(target, "convert");
   if (command === "recipe") {

@@ -71,6 +71,22 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
             + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
 
 
+def check_report_failure(test, command, folder, full, *args):
+    """Fail on an unwritable report, keeping any fully verified output."""
+    run = [*command, *args]
+    good = subprocess.run(run, cwd=folder, capture_output=True, check=True)
+    test.assertTrue(good.stdout)
+    output = folder / args[-1] if args[0] != "recipe" else None
+    if output:
+        expected = output.read_bytes()
+        output.unlink()
+    result = subprocess.run(run, cwd=folder, stdout=full, stderr=subprocess.PIPE)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertIn(b"standard output", result.stderr)
+    if output:
+        test.assertEqual(output.read_bytes(), expected)
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -235,13 +251,17 @@ class CliTest(unittest.TestCase):
     def test_standard_output_failure(self):
         self.source.write_bytes(fixture(camera=True))
         with open("/dev/full", "wb", buffering=0) as full:
-            for action in ("info", "tags", "check", "verify"):
+            for action in ("info", "tags", "check", "verify", "recipe"):
                 with self.subTest(action=action):
                     self.assertTrue(self.cli(action, self.source, status=1 if action == "verify" else 0))
                     result = subprocess.run([CLI, action, self.source], cwd=self.folder,
                                             stdout=full, stderr=subprocess.PIPE)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn(b"standard output", result.stderr)
+            for args in [("convert", self.source, "copy.dng"),
+                         ("burst", self.source, self.source, "frame.raw")]:
+                with self.subTest(action=args[0]):
+                    check_report_failure(self, [CLI], self.folder, full, *args)
 
     def test_directory_read_error_names_input(self):
         result = subprocess.run([CLI, "info", self.folder], capture_output=True)

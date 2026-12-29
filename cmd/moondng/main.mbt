@@ -387,7 +387,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       let edits = read_input(path, @write.read_recipe, (_, _) => {
         raise Usage("recipe input exceeds the 512 MiB CLI limit")
       })
-      println(
+      write_line(
         match edits {
           Some((e, sampling)) => @recipe.stored(e, sampling).stringify()
           None => "null"
