@@ -133,6 +133,8 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 X-Trans、32 位整数、浮点或黑电平布局超出有损编码范围时，`--lossy` 会直接按默认方式无损保存，在标准错误中提示原因。显式指定 `--distance` 仍会报错。
 
+瘦身时，若读不出需要缩放的相机预览或缩略图，程序会从 RAW 重新显影，并在标准错误中提示。流式编码器的 `preview_rebuilt` 字段与 `convert_verified` 的同名回调会报告这次修复。显式更换配方时本来就会重绘预览，不触发这条提示。
+
 `convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。若原因是该图不支持有损编码，`lossy_unavailable` 也会收到 `true`。流式调用 `transcode` 时可读 `enc.lossy_unavailable`。写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
 
 传入 `progress=p => report(p)` 可以接收整数百分比。预览占 0–15%，亮度统计和编码占 15–50%，读回校验占 50–100%。进度只递增，摘要校验通过后才报告 100。

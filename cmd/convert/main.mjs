@@ -50,6 +50,7 @@ function convert(api, path, output, code, recipe, distance) {
   const chosen = api.lossyDistance();
   const kept = api.keptOriginal();
   const unavailable = api.lossyUnavailable();
+  const rebuilt = api.previewRebuilt();
   let fallback = false;
   const attempt = fd => {
     let pos = first;
@@ -92,6 +93,7 @@ function convert(api, path, output, code, recipe, distance) {
     written = withOutput(output, attempt, size => size !== null);
   } while (written === null);
   if (written * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
+  if (rebuilt) console.error("moondng: unreadable camera preview, rebuilt from RAW");
   if (unavailable) console.error("moondng: this photo cannot use lossy compression, saved losslessly");
   else if (fallback) console.log("lossless is smaller here, verified decoding and digest");
   else if (kept) console.log("kept original compressed image");

@@ -139,6 +139,11 @@ async fn convert(
       "moondng: output is more than 5% larger than the input\n",
     )
   }
+  if pair.0.preview_rebuilt {
+    @stdio.stderr.text.write(
+      "moondng: unreadable camera preview, rebuilt from RAW\n",
+    )
+  }
   if pair.0.lossy_unavailable {
     @stdio.stderr.text.write(
       "moondng: this photo cannot use lossy compression, saved losslessly\n",

@@ -11,6 +11,8 @@ pub struct Encoder {
   header_size : Int32
   /// True when AutoLossyJPEGXL chose Auto because the sensor layout is unsupported.
   lossy_unavailable : Bool
+  /// True when a camera preview could not be decoded and was rebuilt from RAW.
+  preview_rebuilt : Bool
   priv file : Container
   priv l : Layout
   priv digest : @dng.RawDigest
@@ -47,6 +49,7 @@ fn start(
   {
     header_size,
     lossy_unavailable: false,
+    preview_rebuilt: false,
     file,
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
@@ -153,6 +156,7 @@ fn begin_transcode(
   remove_edits : Bool,
   sampling : @edit.Sampling,
   report : (Int32) -> Unit,
+  repair_preview~ : Bool = false,
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   check_edits(edits, remove_edits)
   let reader = @dng.read_rows(source)
@@ -183,8 +187,9 @@ fn begin_transcode(
     }
   }
   let keep = blocks is Some(_) && distance is None
-  let file = if edits is Some(_) ||
+  let (file, preview_rebuilt) = if edits is Some(_) ||
     remove_edits ||
+    repair_preview ||
     (!lossy_unavailable && compression is (AutoLossyJPEGXL | LossyJPEGXL(_))) {
     file.with_previews(
       source,
@@ -196,7 +201,7 @@ fn begin_transcode(
       report~,
     )
   } else {
-    file
+    (file, false)
   }
   report(15)
   if distance is Some(d) {
@@ -208,11 +213,11 @@ fn begin_transcode(
     let enc = start_lossy(file, reader, d, alternative, rows=y => {
       report(15 + (y.to_int64() * 10L / m.height.to_int64()).to_int())
     })
-    return (enc, reader)
+    return ({ ..enc, preview_rebuilt, }, reader)
   }
   if blocks is Some(parts) {
     let enc = start_copy(file, source, reader, parts)
-    return ({ ..enc, lossy_unavailable, }, reader)
+    return ({ ..enc, lossy_unavailable, preview_rebuilt, }, reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -238,7 +243,7 @@ fn begin_transcode(
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
   let enc = start({ ..file, mask, }, l, Some(m))
-  ({ ..enc, lossy_unavailable, }, reader)
+  ({ ..enc, lossy_unavailable, preview_rebuilt, }, reader)
 }
 
 ///|
@@ -466,6 +471,7 @@ pub fn convert(
 /// On success, kept reports whether the compressed main image was copied.
 /// fallback reports whether Auto won the size comparison or lossy encoding
 /// was unavailable. lossy_unavailable reports only the latter case.
+/// preview_rebuilt flags a camera preview recovered from the RAW.
 /// With edits the embedded JPEG uses the given overview sampling.
 /// With remove_edits the JPEG uses default settings and readback checks
 /// that no active adjustments remain. These options are mutually exclusive.
@@ -482,6 +488,7 @@ pub fn convert_verified(
   kept? : (Bool) -> Unit,
   fallback? : (Bool) -> Unit,
   lossy_unavailable? : (Bool) -> Unit,
+  preview_rebuilt? : (Bool) -> Unit,
 ) -> Bytes raise @dng.DngError {
   let mut last = -1
   fn report(percent : Int32) {
@@ -521,6 +528,9 @@ pub fn convert_verified(
   }
   if lossy_unavailable is Some(done) {
     done(enc.lossy_unavailable)
+  }
+  if preview_rebuilt is Some(done) {
+    done(chosen.preview_rebuilt)
   }
   report(100)
   result

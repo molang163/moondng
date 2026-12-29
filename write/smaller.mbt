@@ -76,11 +76,15 @@ pub fn Encoder::smaller_lossless(
   if option.minimum >= limit {
     return None
   }
-  let (alt, reader) = transcode(
+  // A size fallback must not restore a camera preview we could not read.
+  let (alt, reader) = begin_transcode(
     option.source,
-    edits?=option.edits,
-    remove_edits=option.remove_edits,
-    sampling=option.sampling,
+    Auto,
+    option.edits,
+    option.remove_edits,
+    option.sampling,
+    _ => (),
+    repair_preview=self.preview_rebuilt,
   )
   let mut size = alt.header_size.to_int64()
   if size + option.minimum > limit {

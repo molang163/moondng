@@ -35,14 +35,23 @@ fn preview_jpeg(
 }
 
 ///|
-fn camera_preview(
+fn camera_image(
   source : Bytes,
   info : @dng.AuxiliaryInfo,
   root : Int32,
   edge : Int32,
-) -> PreviewJpeg raise @dng.DngError {
+) -> @dng.Image? raise @dng.DngError {
   let orientation = storage_orientation(info.orientation, root)
-  let image = @dng.decode_preview(source, index=info.index, edge~, orientation~)
+  // Only a failure to read the optional picture can trigger a redraw.
+  // JPEG encoding and RAW decoding errors still reach the caller.
+  Some(@dng.decode_preview(source, index=info.index, edge~, orientation~)) catch {
+    @dng.Invalid(_) | @dng.Unsupported(_) => None
+    e => raise e
+  }
+}
+
+///|
+fn camera_preview(image : @dng.Image) -> PreviewJpeg raise @dng.DngError {
   let strip = 256
   let stride = image.width * 3
   preview_jpeg(image.width, image.height, strip, index => {
@@ -169,7 +178,7 @@ fn Container::with_previews(
   remove_edits~ : Bool,
   share_single~ : Bool,
   report~ : (Int32) -> Unit,
-) -> Container raise @dng.DngError {
+) -> (Container, Bool) raise @dng.DngError {
   let m = reader.meta
   if edits is Some(_) || remove_edits {
     check_sampling(sampling)
@@ -215,9 +224,21 @@ fn Container::with_previews(
       camera = Some(a)
     }
   }
-  let render = remove_edits ||
-    edits is Some(_) ||
-    (camera is None && thumbnail is None)
+  let changed = remove_edits || edits is Some(_)
+  let mut rebuilt = false
+  let mut scaled = None
+  let mut thumb = None
+  if !changed {
+    if thumbnail is Some(a) {
+      thumb = camera_image(source, a, m.orientation, 256)
+      rebuilt = thumb is None
+    }
+    if !rebuilt && camera is Some(a) && a.width.max(a.height) > 1600 {
+      scaled = camera_image(source, a, m.orientation, 1600)
+      rebuilt = scaled is None
+    }
+  }
+  let render = changed || rebuilt || (camera is None && thumbnail is None)
   let settings = edits.unwrap_or(@edit.Edits::new())
   let raw = if render {
     Some(
@@ -240,23 +261,21 @@ fn Container::with_previews(
   } else {
     None
   }
-  if thumbnail is Some(thumb) {
-    let image = if raw is Some(raw) {
-      render_preview(raw, settings, sampling, 256)
-    } else {
-      camera_preview(source, thumb, m.orientation, 256)
-    }
+  if thumbnail is Some(_) && raw is Some(raw) {
+    let image = render_preview(raw, settings, sampling, 256)
     root.set_preview(file.le, image, name, digest, root=true)
+  } else if thumb is Some(image) {
+    root.set_preview(file.le, camera_preview(image), name, digest, root=true)
   }
   let image = if raw is Some(raw) {
     report(10)
     render_preview(raw, settings, sampling, 1600, report~)
-  } else if camera is Some(a) && a.width.max(a.height) > 1600 {
+  } else if scaled is Some(image) {
     report(5)
-    camera_preview(source, a, m.orientation, 1600)
+    camera_preview(image)
   } else {
     // Small camera previews keep their original samples, profile and codec.
-    return file
+    return (file, false)
   }
   if target == -1 && camera is Some(a) {
     target = a.ifd_offset.to_int()
@@ -276,7 +295,7 @@ fn Container::with_previews(
   for dir in dirs {
     if dir.id == target {
       dir.set_preview(file.le, image, name, digest, root=target == root.id)
-      return { ..file, dirs, }
+      return ({ ..file, dirs, }, rebuilt)
     }
   }
   raise @dng.Invalid("missing preview directory")

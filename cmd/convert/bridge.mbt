@@ -119,6 +119,13 @@ pub fn lossy_unavailable() -> Bool {
 }
 
 ///|
+#export_name("previewRebuilt")
+pub fn preview_rebuilt() -> Bool {
+  guard current.val is Some(job) else { return false }
+  job.encoder.preview_rebuilt
+}
+
+///|
 #export_name("lossyDistance")
 pub fn lossy_distance() -> Double {
   guard current.val is Some(job) else { return 0.0 }

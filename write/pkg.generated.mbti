@@ -10,7 +10,7 @@ import {
 // Values
 pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
 
-pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit, fallback? : (Bool) -> Unit, lossy_unavailable? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
+pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit, fallback? : (Bool) -> Unit, lossy_unavailable? : (Bool) -> Unit, preview_rebuilt? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
 
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
@@ -61,6 +61,7 @@ pub(all) enum Compression {
 pub struct Encoder {
   header_size : Int32
   lossy_unavailable : Bool
+  preview_rebuilt : Bool
   // private fields
 }
 pub fn Encoder::finish(Self) -> Bytes raise @moondng.DngError
