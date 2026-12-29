@@ -17,7 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-OUT = Path("_build/safari")
+OUT = Path(os.environ.get("SAFARI_OUT", "_build/safari"))
 
 
 def sim(*args):
