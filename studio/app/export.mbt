@@ -361,6 +361,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
 ///|
 fn open_export() -> Unit {
   if view.ready && !exporter.running {
+    finish_control()
     use_tool(Look)
     by_id("saver").open_dialog()
     refresh()
@@ -439,6 +440,17 @@ fn run_export() -> Unit {
         run_export()
       } else {
         by_id("saver").call("close")
+      }
+      // An actual export resumes painting in finish(). Otherwise resume
+      // here, even if applying the adjustment left no edited photos.
+      if !exporter.running {
+        if view.joining == 0 {
+          processing("")
+        }
+        recover_screen()
+        view.pump()
+        draw_looks()
+        fill_strip()
       }
     }
     refresh()

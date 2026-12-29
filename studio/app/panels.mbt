@@ -474,6 +474,11 @@ fn suggest() -> Unit {
     "suggest",
     { "request": Json::string("{\"edits\":\{edits().to_json().stringify()}}") },
     reply => {
+      if reply.problem() is Some(problem) {
+        refresh()
+        notice(problem.message(), photo_only=true)
+        return false
+      }
       change(parse_edits(reply.str("edits")))
       true
     },
