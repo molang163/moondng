@@ -185,6 +185,45 @@ fn Prefix::flatten(
 }
 
 ///|
+// DJI FC-series EXIF stores a small little-endian IFD in MakerNote.
+// The values of 0x1001 (when present) and 0x1002 live *outside* that IFD
+// and use absolute file offsets. Pin just those bytes, not the gap.
+fn dji_values(note : BytesView) -> BytesView? {
+  let (start, pos, len) = match note {
+    [u16le(1), u16le(0x1002), u16le(7), i32le(n), i32le(p), i32le(0)] =>
+      (p, p, n)
+    [
+      u16le(4),
+      u16le(0x1001),
+      u16le(1),
+      i32le(20),
+      i32le(a),
+      u16le(0x1002),
+      u16le(7),
+      i32le(n),
+      i32le(p),
+      u16le(0x1003),
+      u16le(3),
+      i32le(1),
+      i32le(_),
+      u16le(0x1004),
+      u16le(11),
+      i32le(1),
+      i32le(_),
+      i32le(0),
+    ] if p >= 20 && a == p - 20 => (a, p, n)
+    _ => return None
+  }
+  let source = note.data()
+  guard start >= note.start_offset() + note.length() &&
+    len > 4 &&
+    pos <= source.length() - len else {
+    return None
+  }
+  Some(source[start:pos + len])
+}
+
+///|
 // The primary image offset/count entries are populated after encoding.
 // All other offsets are relocated here, never guessed from tag contents.
 fn Container::prefix(
@@ -198,9 +237,15 @@ fn Container::prefix(
   let align = if big { 8 } else { 2 }
   let notes : Array[BytesView] = []
   if !self.movable_notes {
+    let dji = le &&
+      self.dirs[0].fields.get(271) is Some(Field(2, 4, make)) &&
+      make.equal_to_bytes(b"DJI\x00")
     for dir in self.dirs {
-      if dir.fields.get(37500) is Some(Field(_, _, v)) && v.length() > word {
+      if dir.fields.get(37500) is Some(Field(kind, _, v)) && v.length() > word {
         notes.push(v)
+        if dji && kind == 7 && dji_values(v) is Some(values) {
+          notes.push(values)
+        }
       }
     }
     notes.sort_by_key(v => v.start_offset())
