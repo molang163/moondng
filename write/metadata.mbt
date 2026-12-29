@@ -27,7 +27,8 @@ fn replacement(
   if root.id != raw.id {
     root.clear_preview()
     for tag, value in raw.fields {
-      if tag != 274 || !fields.contains(274) {
+      // Orientation and the latest XMP edits belong to IFD0.
+      if !(tag is (274 | 700)) || !fields.contains(tag) {
         fields[tag] = value
       }
     }

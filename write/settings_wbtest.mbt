@@ -48,6 +48,31 @@ test "a darkroom recipe survives JPEG, strip and Deflate output without changing
 }
 
 ///|
+test "replacing a RAW SubIFD keeps the latest IFD0 XMP and falls back to the RAW packet" {
+  let l = layout(12, 10, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  let old = { ..@edit.Edits::new(), exposure: -0.25, }
+  file.set_edits(old)
+  let root : Directory = {
+    id: 100,
+    next: 0,
+    fields: { 330: Directories(4, [file.raw.id]) },
+  }
+  let enc = start({ ..file, dirs: [root, file.raw], }, l, None)
+  let pixels = small(120, i => i * 17)
+  let source = enc.assemble(enc.push(pixels))
+  assert_eq(read_edits(replace(source, pixels)), Some(old))
+  let edits = { ..old, exposure: 0.75, }
+  let edited = convert(source, edits~)
+  let result = replace(edited, pixels)
+  assert_eq(read_edits(result), Some(edits))
+  assert_eq(
+    @dng.tag_bytes(result, "ifd0", 700),
+    @dng.tag_bytes(edited, "ifd0", 700),
+  )
+}
+
+///|
 test "RDF merge preserves other namespaces and nested settings and removes repeated aliases" {
   let old =
     #|<?xpacket begin=""?>
