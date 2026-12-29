@@ -21,9 +21,9 @@ def sim(*args):
 
 def request(path, body=None, method=None):
     data = None if body is None else json.dumps(body).encode()
-    req = Request("http://127.0.0.1:4444" + path, data, {"Content-Type": "application/json"}, method=method)
+    req = Request("http://localhost:4444" + path, data, {"Content-Type": "application/json"}, method=method)
     try:
-        with urlopen(req, timeout=100) as response:
+        with urlopen(req, timeout=180) as response:
             return json.load(response)["value"]
     except HTTPError as exc:
         raise RuntimeError(exc.read().decode()[:2000]) from exc
@@ -31,21 +31,26 @@ def request(path, body=None, method=None):
 
 def wait(check, timeout=60):
     end = time.monotonic() + timeout
+    last = None
     while time.monotonic() < end:
         try:
             result = check()
             if result:
                 return result
-        except URLError:
-            pass
-        time.sleep(0.3)
-    raise TimeoutError(str(check))
+        except URLError as error:
+            last = error
+        time.sleep(1)
+    raise TimeoutError(str(last or check))
 
 
 def openurl(url, udid):
     """If the hosted image rejects WebDriver, let the page report its canvas."""
     script = """
         <script>
+          const problem = s => fetch("/issue", {method:"POST", body:String(s)});
+          addEventListener("error", e => problem(e.message));
+          addEventListener("unhandledrejection", e => problem(e.reason));
+          setTimeout(() => problem(document.body.innerText.slice(0, 800)), 60000);
           const ready = setInterval(async () => {
             if (!document.documentElement.classList.contains("started")) return;
             clearInterval(ready);
@@ -65,16 +70,37 @@ def openurl(url, udid):
     """
     path = Path("_build/site/probe.html")
     path.write_text(path.with_name("index.html").read_text().replace("</body>", script + "</body>"))
-    sim("openurl", udid, url + "probe.html")
-    if not opened.wait(120):
+    # SpringBoard may tell simctl it timed out even while Safari launches.
+    # Never click the sample twice if the first navigation reached the server.
+    try:
+        sim("openurl", udid, url + "probe.html")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print("First Safari launch", exc)
+        if not visited.wait(60):
+            sim("io", udid, "screenshot", str(OUT / "launch.png"))
+            subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.mobilesafari"], timeout=180)
+            if not visited.wait(15):
+                subprocess.run(["xcrun", "simctl", "openurl", udid, url + "probe.html"], timeout=180)
+    if not opened.wait(300):
         raise TimeoutError("Safari did not confirm 1043.dng")
 
 
 opened = Event()
+visited = Event()
 
 
 class Gallery(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/probe.html":
+            visited.set()
+        super().do_GET()
+
     def do_POST(self):
+        if self.path == "/issue":
+            print("Safari:", self.rfile.read(int(self.headers["Content-Length"])).decode())
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path not in ("/home", "/sample"):
             return self.send_error(404)
         if self.path == "/sample":
@@ -87,11 +113,15 @@ class Gallery(SimpleHTTPRequestHandler):
             opened.set()
 
 
-def check(url, udid):
+def check(url, udid, driver):
     caps = {"browserName": "Safari", "platformName": "iOS",
             "safari:useSimulator": True, "safari:deviceUDID": udid}
     try:
-        wait(lambda: request("/status"), 10)
+        def status():
+            if driver.poll() is not None:
+                raise RuntimeError(f"safaridriver exited with {driver.returncode}")
+            return request("/status")
+        print("WebDriver status", wait(status, 90))
         session = request("/session", {"capabilities": {"alwaysMatch": caps}})
     except (RuntimeError, OSError) as error:
         print("WebDriver unavailable, trying simctl", error)
@@ -109,7 +139,7 @@ def check(url, udid):
     try:
         request(root + "/url", {"url": url})
         print(js("return [navigator.userAgent, innerWidth, innerHeight]"))
-        wait(lambda: js("return document.documentElement.classList.contains('started')"))
+        wait(lambda: js("return document.documentElement.classList.contains('started')"), 180)
         screenshot("home")
         js("document.querySelector('.sample[data-sample=\"1043\"]').click()")
         result = wait(lambda: js("""
@@ -117,7 +147,7 @@ def check(url, udid):
           if (c && c.clientWidth && c.clientHeight && !document.querySelector('#export').disabled
               && document.querySelector('#name').textContent === '1043.dng')
             return [c.width, c.height, c.clientWidth, c.clientHeight]
-        """), 90)
+        """), 180)
         print("Opened 1043.dng", result)
         screenshot("sample")
     except Exception:
@@ -159,7 +189,7 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         driver = subprocess.Popen(["safaridriver", "-p", "4444"])
         try:
-            check(f"http://localhost:{server.server_port}/", udid)
+            check(f"http://localhost:{server.server_port}/", udid, driver)
         except Exception:
             sim("io", udid, "screenshot", str(OUT / "error.png"))
             raise
