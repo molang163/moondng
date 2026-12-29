@@ -1,0 +1,54 @@
+name: Inspect Windows HDR photo and gain map from run 52522071773
+
+on:
+  push:
+    branches: [next/win-browser]
+    paths:
+      - '.github/workflows/windows-hdr-parts.yml'
+      - 'tools/test_windows_hdr_parts.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  hdr:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6d059018dc90137889b769882b33c1141e39af18
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-browser-evidence
+          run-id: 52522071773
+          github-token: ${{ github.token }}
+          path: _build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-pages
+          run-id: 52522071773
+          github-token: ${{ github.token }}
+          path: _build
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - name: Recreate only the native references matching the Windows downloads
+        shell: bash
+        run: |
+          sha256sum candidate/examples/7280.dng _build/site/samples/1043.dng
+          cp -r tools/verify_recipe_hdr candidate/tools/
+          cd candidate
+          moon update
+          moon build --release --target native cmd/moondng
+          moon build --release --target native tools/verify_recipe_hdr
+          git diff --exit-code
+      - name: Compare the recipe JPEG, gain JPEG and container separately
+        run: python tools/test_windows_hdr_parts.py

@@ -3,6 +3,11 @@ name: Windows browsers on the fifth 0.6.0 candidate
 on:
   push:
     branches: [next/win-browser]
+    paths:
+      - '.github/windows-browser.sha256'
+      - 'tools/test_studio*.py'
+      - 'tools/test_windows_browser.py'
+      - 'tools/verify_recipe_hdr/**'
 
 permissions:
   contents: read
