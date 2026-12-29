@@ -63,9 +63,9 @@ pub fn render_profile(data : Bytes, index : Int32) -> Bytes raise @dng.DngError 
 
 ## Standalone DCP · 外部相机配置
 
-`export-profile` copies the selected embedded profile by default. Both `export-profile` and `develop` accept `--camera-profile` with an exact embedded name or a zero-based index from `info`. In `develop`, an exact embedded name wins. Use `./name.dcp` if a local file has the same name. Use a new output path for each command.
+`export-profile` copies the selected embedded profile by default. Both `export-profile` and `develop` accept `--camera-profile` with an exact embedded name or a zero-based index from `info`. In `develop`, an exact embedded name wins. Use `./name.dcp` if a local file has the same name. Use the Native or Wasm CLI for external files. The [Node entry point](ultra-hdr.md) supports embedded names and indices only. Use a new output path for each command.
 
-`export-profile` 和 `develop` 的 `--camera-profile` 都接受内嵌配置的完整名称或 `info` 中从 0 开始的编号。下面从 Lumia 930 导出第 2 套配置，再用它显影。省略 `--camera-profile` 时导出 `info` 中的 `selected_profile`。内嵌配置与同目录的文件重名时，写 `./name.dcp` 选文件。输出路径需要尚未使用。
+`export-profile` 和 `develop` 的 `--camera-profile` 都接受内嵌配置的完整名称或 `info` 中从 0 开始的编号。下面从 Lumia 930 导出第 2 套配置，再用它显影。省略 `--camera-profile` 时导出 `info` 中的 `selected_profile`。内嵌配置与同目录的文件重名时，写 `./name.dcp` 选文件。外部文件请用原生或 Wasm 命令行读取。[Node 入口](ultra-hdr.md)只接受内嵌配置的名称和编号。输出路径需要尚未使用。
 
 ```sh
 "$cli" export-profile "$cache/2916.dng" _build/flash.dcp --camera-profile 1
