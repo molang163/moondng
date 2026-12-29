@@ -813,6 +813,16 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
             page.goto(html.as_uri())
             page.locator("html.started").wait_for()
             if touch:
+                # Safari can lose the Camera bitmap before its first backup.
+                page.locator(".presets canvas").evaluate("""c => {
+                    const g = c.getContext("2d"), draw = g.drawImage;
+                    g.drawImage = function(...args) {
+                        g.drawImage = draw;
+                        draw.apply(g, args);
+                        c.width = c.width;
+                        window.droppedCamera = true;
+                    };
+                }""")
                 discard_next_picture(page)
             page.locator("#file").set_input_files(source)
             page.locator("html.open:not(.waiting) #base:visible").wait_for()
@@ -841,7 +851,7 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
                 expect(slider).not_to_have_attribute("aria-valuenow", before)
             camera = page.locator(".presets button:has(canvas)")
             if touch:
-                page.wait_for_function("() => pictureRestored()", polling=100, timeout=10000)
+                page.wait_for_function("() => window.droppedCamera && pictureRestored()", polling=100, timeout=10000)
                 discard_next_picture(page)
                 camera.tap()
             else:
