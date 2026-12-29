@@ -76,6 +76,9 @@ jobs:
         run: |
           if ! timeout 5 adb -s emulator-5554 get-state; then exit 0; fi
           adb -s emulator-5554 shell dumpsys meminfo com.android.chrome > evidence/memory.txt
+          adb -s emulator-5554 shell dumpsys activity exit-info com.android.chrome > evidence/exits.txt
+          adb -s emulator-5554 shell ls -l /sdcard/Download > evidence/downloads.txt
+          adb -s emulator-5554 shell dumpsys package com.android.chrome | grep versionName > evidence/version.txt
           adb -s emulator-5554 logcat -d -b crash > evidence/crash.txt
           adb -s emulator-5554 logcat -d | grep -iE 'lmkd|lowmemorykiller|chromium|killing.*chrome|am_crash|ANR in' | tail -300 > evidence/chrome.log || true
           adb -s emulator-5554 emu kill

@@ -82,7 +82,9 @@ def start_chrome():
     assert "versionName=124.0.6367.219" in shell("dumpsys", "package", CHROME)
     assert "FirstRunActivity" in shell("dumpsys", "activity", "activities")
     shell("input", "tap", "540", "2093")  # Use without an account
-    sleep(6)
+    # Wait for the notification opt-in on slower runners. During startup
+    # the same position is still an empty part of the blank landing page.
+    sleep(18)
     shot("chrome-1")
     shell("input", "tap", "592", "1749")  # No thanks (notifications)
     sleep(5)
@@ -202,7 +204,9 @@ def system_file(page):
     else:
         raise RuntimeError("Did not find 1043.dng")
     nodes = ui("picked")
-    if not any(n.get("package") == CHROME for n in nodes):
+    if any(n.get("package") == CHROME for n in nodes):
+        choose(nodes, ["No thanks"])
+    else:
         choose(nodes, ["Open", "OPEN", "Done", "Select", "SELECT", "Add", "Add (1)"])
     # A numeric filename from Android is labelled with its EXIF capture time.
     ready(page, "20161227_150823.dng")
@@ -238,7 +242,8 @@ def download(page, button, ext):
             native = [n for n in nodes if n.get("resource-id") and
                       n.get("package") in {CHROME, "com.google.android.permissioncontroller",
                                            "com.android.permissioncontroller", "android"}]
-            choose(native, ["Download anyway", "Download", "Allow", "Continue", "Save"])
+            shot(f"download{ext}-{prompts}")
+            choose(native, ["No thanks", "Download", "Allow", "Save"])
             prompts += 1
             prompt = monotonic()+10
         page.wait_for_timeout(750)

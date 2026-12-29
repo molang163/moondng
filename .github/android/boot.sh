@@ -53,5 +53,6 @@ done
 device shell getprop sys.user.0.ce_available
 device shell input keyevent KEYCODE_WAKEUP
 device shell wm dismiss-keyguard
+device shell svc power stayon true
 device reverse tcp:8765 tcp:8765
 device forward tcp:9222 localabstract:chrome_devtools_remote
