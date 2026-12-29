@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Open the gallery in Apple's Simulator, using its own Safari and WebDriver."""
+"""Open the gallery in Apple's Simulator, using its own Safari."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from threading import Event, Thread
-import time
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 OUT = Path("_build/safari")
 
@@ -19,142 +17,94 @@ def sim(*args):
     return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=180)
 
 
-def request(path, body=None, method=None):
-    data = None if body is None else json.dumps(body).encode()
-    req = Request("http://localhost:4444" + path, data, {"Content-Type": "application/json"}, method=method)
-    try:
-        with urlopen(req, timeout=180) as response:
-            return json.load(response)["value"]
-    except HTTPError as exc:
-        raise RuntimeError(exc.read().decode()[:2000]) from exc
-
-
-def wait(check, timeout=60):
-    end = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < end:
-        try:
-            result = check()
-            if result:
-                return result
-        except URLError as error:
-            last = error
-        time.sleep(1)
-    raise TimeoutError(str(last or check))
-
-
-def openurl(url, udid):
-    """If the hosted image rejects WebDriver, let the page report its canvas."""
-    script = """
-        <script>
-          const problem = s => fetch("/issue", {method:"POST", body:String(s)});
-          addEventListener("error", e => problem(e.message));
-          addEventListener("unhandledrejection", e => problem(e.reason));
-          setTimeout(() => problem(document.body.innerText.slice(0, 800)), 60000);
-          const ready = setInterval(async () => {
-            if (!document.documentElement.classList.contains("started")) return;
-            clearInterval(ready);
-            await fetch("/home", {method: "POST"});
-            document.querySelector('.sample[data-sample="1043"]').click();
-            const opened = setInterval(async () => {
-              const c = document.querySelector('html.open:not(.waiting) #base');
-              if (c && c.clientWidth && c.clientHeight && !document.querySelector('#export').disabled
-                  && document.querySelector('#name').textContent === '1043.dng') {
-                clearInterval(opened);
-                await fetch("/sample", {method: "POST",
-                  body: JSON.stringify([navigator.userAgent, c.width, c.height, c.clientWidth, c.clientHeight])});
-              }
-            }, 300);
-          }, 300);
-        </script>
-    """
-    path = Path("_build/site/probe.html")
-    path.write_text(path.with_name("index.html").read_text().replace("</body>", script + "</body>"))
+def openurl(url, udid, visited):
     # SpringBoard may tell simctl it timed out even while Safari launches.
     # Never click the sample twice if the first navigation reached the server.
     try:
-        sim("openurl", udid, url + "probe.html")
+        sim("openurl", udid, url)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print("First Safari launch", exc)
         if not visited.wait(60):
             sim("io", udid, "screenshot", str(OUT / "launch.png"))
             subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.mobilesafari"], timeout=180)
             if not visited.wait(15):
-                subprocess.run(["xcrun", "simctl", "openurl", udid, url + "probe.html"], timeout=180)
-    if not opened.wait(300):
-        raise TimeoutError("Safari did not confirm 1043.dng")
-
-
-opened = Event()
-visited = Event()
+                subprocess.run(["xcrun", "simctl", "openurl", udid, url], timeout=180)
 
 
 class Gallery(SimpleHTTPRequestHandler):
+    """After /offline, only accept the test reports. Serve no page assets."""
+
+    def do_HEAD(self):
+        if self.server.offline:
+            self.close_connection = True
+            return
+        super().do_HEAD()
+
     def do_GET(self):
-        if self.path == "/probe.html":
-            visited.set()
-        super().do_GET()
+        if self.server.offline:
+            print("Offline request denied", self.path)
+            self.close_connection = True
+            return
+        if self.path not in ("/", "/index.html"):
+            return super().do_GET()
+        self.server.visited.set()
+        html = (Path(self.directory) / "index.html").read_text()
+        test = Path(__file__).with_suffix(".js").read_text()
+        body = html.replace("</body>", f"<script>{test}</script></body>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html;charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
-        if self.path == "/issue":
-            print("Safari:", self.rfile.read(int(self.headers["Content-Length"])).decode())
-            self.send_response(204)
-            self.end_headers()
-            return
-        if self.path not in ("/home", "/sample"):
+        name = self.path.rsplit("/", 1)[-1]
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.startswith("/step/") and re.fullmatch("[a-z-]+", name):
+            info = json.loads(data)
+            print(name, info)
+            if name == "home":
+                (OUT / "viewport.json").write_bytes(data)
+            with (OUT / "steps.jsonl").open("a") as log:
+                print(json.dumps(dict(step=name, **info)), file=log)
+            self.server.screenshot(name)
+        elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
+            (OUT / name).write_bytes(data)
+        elif self.path == "/offline":
+            self.server.offline = True
+        elif self.path == "/fail":
+            self.server.error = json.loads(data)
+            (OUT / "error.json").write_bytes(data)
+            print("Failed", self.server.error)
+        elif self.path != "/done":
             return self.send_error(404)
-        if self.path == "/sample":
-            report = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            print("Opened 1043.dng via simctl", report)
-        sim("io", self.server.udid, "screenshot", str(OUT / (self.path[1:] + ".png")))
         self.send_response(204)
         self.end_headers()
-        if self.path == "/sample":
-            opened.set()
+        if self.path in ("/done", "/fail"):
+            self.server.finished.set()
 
 
-def check(url, udid, driver):
-    caps = {"browserName": "Safari", "platformName": "iOS",
-            "safari:useSimulator": True, "safari:deviceUDID": udid}
-    try:
-        def status():
-            if driver.poll() is not None:
-                raise RuntimeError(f"safaridriver exited with {driver.returncode}")
-            return request("/status")
-        print("WebDriver status", wait(status, 90))
-        session = request("/session", {"capabilities": {"alwaysMatch": caps}})
-    except (RuntimeError, OSError) as error:
-        print("WebDriver unavailable, trying simctl", error)
-        return openurl(url, udid)
-    print(session)
-    root = "/session/" + session["sessionId"]
-
-    def js(script):
-        return request(root + "/execute/sync", {"script": script, "args": []})
-
-    def screenshot(name):
-        time.sleep(0.5)
-        sim("io", udid, "screenshot", str(OUT / (name + ".png")))
-
-    try:
-        request(root + "/url", {"url": url})
-        print(js("return [navigator.userAgent, innerWidth, innerHeight]"))
-        wait(lambda: js("return document.documentElement.classList.contains('started')"), 180)
-        screenshot("home")
-        js("document.querySelector('.sample[data-sample=\"1043\"]').click()")
-        result = wait(lambda: js("""
-          const c = document.querySelector('html.open:not(.waiting) #base')
-          if (c && c.clientWidth && c.clientHeight && !document.querySelector('#export').disabled
-              && document.querySelector('#name').textContent === '1043.dng')
-            return [c.width, c.height, c.clientWidth, c.clientHeight]
-        """), 180)
-        print("Opened 1043.dng", result)
-        screenshot("sample")
-    except Exception:
-        print(js("return [document.documentElement.className,document.body.innerText.slice(0, 800)]"))
-        raise
-    finally:
-        request(root, method="DELETE")
+def serve(site, screenshot, navigate):
+    handler = partial(Gallery, directory=str(site))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.screenshot = screenshot
+        server.offline = False
+        server.visited = Event()
+        server.finished = Event()
+        server.error = None
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            navigate(f"http://localhost:{server.server_port}/", server)
+            if not server.finished.wait(1200):
+                raise TimeoutError("No result from Safari")
+            if server.error:
+                raise RuntimeError(server.error["error"])
+            print("Completed online edits and offline reopen")
+        except Exception:
+            screenshot("error")
+            raise
+        finally:
+            server.shutdown()
 
 
 def main():
@@ -183,25 +133,14 @@ def main():
                        timeout=45, check=False)
         raise
     print("Boot finished", (OUT / "boot.log").read_text()[-300:])
-    handler = partial(Gallery, directory="_build/site")
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        server.udid = udid
-        Thread(target=server.serve_forever, daemon=True).start()
-        driver = subprocess.Popen(["safaridriver", "-p", "4444"])
-        try:
-            check(f"http://localhost:{server.server_port}/", udid, driver)
-        except Exception:
-            sim("io", udid, "screenshot", str(OUT / "error.png"))
-            raise
-        finally:
-            server.shutdown()
-            driver.terminate()
-            try:
-                driver.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                driver.kill()
-                driver.wait()
-            subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=120, check=False)
+
+    def screenshot(name):
+        sim("io", udid, "screenshot", str(OUT / (name + ".png")))
+
+    try:
+        serve("_build/site", screenshot, lambda url, server: openurl(url, udid, server.visited))
+    finally:
+        subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=120, check=False)
 
 
 if __name__ == "__main__":

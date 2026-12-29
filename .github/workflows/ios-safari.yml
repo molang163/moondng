@@ -37,7 +37,7 @@ jobs:
   simulator:
     needs: gallery
     runs-on: macos-26-intel
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,13 +52,24 @@ jobs:
         with:
           name: gallery
           path: _build/site/
-      - name: Open the first sample in iOS Safari
+      - name: Edit, export and reopen a sample offline in iOS Safari
         run: |
-          sudo safaridriver --enable || echo 'Check WebDriver availability in the simulator'
           python3 -u tools/test_safari.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: safari
-          path: _build/safari/
+          path: |
+            _build/safari/
+            !_build/safari/*.jpg
+            !_build/safari/*.dng
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: exports
+          path: |
+            _build/safari/*.jpg
+            _build/safari/*.dng
+          compression-level: 0
           retention-days: 7
