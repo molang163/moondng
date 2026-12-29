@@ -87,21 +87,21 @@ This installs the `moondng` command. It compiles a native program, so it needs a
 
 ```sh
 moon install molang163/moondng/cmd/moondng
-moondng develop photo.dng default.png
+moondng develop photo.dng photo.jpg
 ```
 
 Without one, use `moon run cmd/moondng --target wasm --release --` from a checkout in place of `moondng`.
 
-Continue in `rawdemo`. The recipes come with the checkout. For camera look and profile, supply a `camera.dng` with a color preview and a matching `camera.dcp`. Without a reliable match, `camera-look` prints `null`. For the burst, supply three equal-exposure Bayer DNGs.
+The commands below continue in `rawdemo`. Run `cp ../moondng/examples/*.json .` first to get the two recipes. `camera.dng`, `camera.dcp` and the three burst frames stand for your own files.
 
 | To get | Run | In the darkroom |
 | --- | --- | --- |
 | [The look of the camera's own JPEG](docs/camera-look.md) | `moondng camera-look camera.dng > look.json` | **Camera** preset |
-| [A photo with your edits](docs/batch.md) | `moondng develop photo.dng adjusted.jpg --recipe ../moondng/examples/edits.json` | **Export** |
-| [The same edits on a whole folder](docs/batch.md) | `moondng batch ../moondng/examples out --recipe ../moondng/examples/light.moondng.json` | Export, **Save recipe** |
+| [A photo with your edits](docs/batch.md) | `moondng develop photo.dng adjusted.jpg --recipe edits.json` | **Export** |
+| [The same edits on a whole folder](docs/batch.md) | `moondng batch ../moondng/examples out --recipe light.moondng.json` | Export, **Save recipe** |
 | [An HDR photo](docs/ultra-hdr.md) | `moondng develop photo.dng hdr.jpg --ultra-hdr` | Export, Highlights, **HDR** |
 | [One clean photo from a burst](docs/burst.md) | `moondng burst a.dng b.dng c.dng night.dng` | **Merge burst** |
-| [Edits saved inside the DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe ../moondng/examples/edits.json` | Export, **DNG** |
+| [Edits saved inside the DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe edits.json` | Export, **DNG** |
 | [A smaller DNG](docs/writing-phones.md) | `moondng convert photo.dng small.dng --lossy` | Export, DNG, **Smaller** |
 | [Colors from a camera profile](docs/camera-profiles.md#standalone-dcp--外部相机配置) | `moondng develop camera.dng profile.png --camera-profile camera.dcp` | |
 | [The sensor values](docs/guide.md#raw-sample-formats) | `moondng raw photo.dng photo.raw` | Export, **Data** |

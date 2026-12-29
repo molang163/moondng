@@ -85,21 +85,21 @@ moon run cmd/main --target wasm --release
 
 ```sh
 moon install molang163/moondng/cmd/moondng
-moondng develop photo.dng default.png
+moondng develop photo.dng photo.jpg
 ```
 
 没有 C 编译器时，在源码目录里用 `moon run cmd/moondng --target wasm --release --` 代替 `moondng`。
 
-在 `rawdemo` 里接着运行。配方用仓库自带的示例。相机颜色和配置两行请自备带彩色预览的 `camera.dng` 和匹配的 `camera.dcp`。没有可靠匹配时 `camera-look` 输出 `null`。连拍需自备三张同曝光的拜耳原片。
+下面的命令接着在 `rawdemo` 里运行。先用 `cp ../moondng/examples/*.json .` 拷来两份配方。`camera.dng`、`camera.dcp` 和三张连拍请换成自己的文件。
 
 | 想要什么 | 命令 | 在暗房里 |
 | --- | --- | --- |
 | [相机直出那样的颜色](docs/camera-look.md) | `moondng camera-look camera.dng > look.json` | 预设里的**相机** |
-| [带上自己的调整导出](docs/batch.md) | `moondng develop photo.dng adjusted.jpg --recipe ../moondng/examples/edits.json` | **导出** |
-| [整个文件夹套用同一套调整](docs/batch.md) | `moondng batch ../moondng/examples out --recipe ../moondng/examples/light.moondng.json` | 导出，**存配方** |
+| [带上自己的调整导出](docs/batch.md) | `moondng develop photo.dng adjusted.jpg --recipe edits.json` | **导出** |
+| [整个文件夹套用同一套调整](docs/batch.md) | `moondng batch ../moondng/examples out --recipe light.moondng.json` | 导出，**存配方** |
 | [HDR 照片](docs/ultra-hdr.md) | `moondng develop photo.dng hdr.jpg --ultra-hdr` | 导出，高光选 **HDR** |
 | [几张连拍合成一张，噪点更少](docs/burst.md) | `moondng burst a.dng b.dng c.dng night.dng` | **合成连拍** |
-| [把调整存进 DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe ../moondng/examples/edits.json` | 导出，**DNG** |
+| [把调整存进 DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe edits.json` | 导出，**DNG** |
 | [更小的 DNG](docs/writing-phones.md) | `moondng convert photo.dng small.dng --lossy` | 导出，DNG，**瘦身** |
 | [用相机配置文件的颜色](docs/camera-profiles.md#standalone-dcp--外部相机配置) | `moondng develop camera.dng profile.png --camera-profile camera.dcp` | |
 | [传感器原值](docs/guide.zh-CN.md#原值格式) | `moondng raw photo.dng photo.raw` | 导出，**原值** |
