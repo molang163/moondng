@@ -12,7 +12,7 @@ import tempfile
 from threading import Event, Thread
 
 from PIL import Image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Locator, expect, sync_playwright
 
 from test_studio import SAMPLE, browser_arguments, browser_options, ready, viewport_options
 
@@ -158,11 +158,7 @@ def check(ctx, site, shots, *, mobile):
         page.locator("html.started").wait_for()
         return page
 
-    def select(control):
-        if mobile:
-            control.tap()
-        else:
-            control.click()
+    select = Locator.tap if mobile else Locator.click
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -282,21 +278,43 @@ def check(ctx, site, shots, *, mobile):
             select(page.locator("#raw-close"))
             expect(page.locator("#inspect")).to_be_visible()
             select(page.locator("#home"))
-        page.locator("#file").set_input_files(SAMPLE)
-        ready(page)
-        expect(page.locator("#name")).to_have_text("20240229_191021.dng")
-        select(page.locator("#export"))
-        with page.expect_download(timeout=60000) as event:
-            select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
-        with Image.open(event.value.path()) as image:
-            image.load()
-            if image.format != "JPEG" or image.size != (1920, 1080):
-                raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+        export_photo(page, mobile)
         if errors:
             raise ValueError(errors)
         browser = ctx.browser
         print(f"{browser.browser_type.name} {browser.version}: {expected} installed with "
               f"{len(names)} sample cards. Reopen, local DNG and JPEG export passed offline.", flush=True)
+        return url
+
+
+def export_photo(page, mobile):
+    select = Locator.tap if mobile else Locator.click
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    select(page.locator("#export"))
+    with page.expect_download(timeout=60000) as event:
+        select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
+    with Image.open(event.value.path()) as image:
+        image.load()
+        if image.format != "JPEG" or image.size != (1920, 1080):
+            raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+
+
+def changed_pointer(ctx, url, mobile):
+    # A detachable keyboard can change the primary pointer while the app
+    # is closed. Only the engine for the previous pointer is on disk.
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    response = page.goto(url)
+    if not response.from_service_worker or page.evaluate("matchMedia('(pointer: coarse)').matches") != mobile:
+        raise ValueError("expected a cached page with the other primary pointer")
+    page.locator("html.started").wait_for(timeout=15000)
+    export_photo(page, mobile)
+    if errors:
+        raise ValueError(errors)
+    print(f"Offline restart and JPEG export passed after changing touch to {mobile}.", flush=True)
 
 
 def main():
@@ -313,7 +331,11 @@ def main():
             with tempfile.TemporaryDirectory() as profile:
                 with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
                                                       **viewport_options(args.engine, touch)) as ctx:
-                    act(ctx, args.site, **options)
+                    url = act(ctx, args.site, **options)
+                if act is check:
+                    with engine.launch_persistent_context(profile, locale="zh-CN", offline=True, **browser_options(args),
+                                                          **viewport_options(args.engine, not touch)) as ctx:
+                        changed_pointer(ctx, url, not touch)
 
         visit(slow_start, False)
         visit(update, False, scenario="idle")

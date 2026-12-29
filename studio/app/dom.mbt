@@ -583,6 +583,16 @@ extern "js" fn load_engine(
   #|    for (;;) {
   #|      try { return await download() }
   #|      catch (e) { console.warn("Engine download", e) }
+  #|      // The primary pointer may have changed since the last online visit.
+  #|      // Both engines speak the same protocol. Never fetch the other one.
+  #|      try {
+  #|        const other = mobile ? "engine" : "mobile";
+  #|        const saved = await globalThis.caches?.match(new URL(other + ".wasm", location.href));
+  #|        if (saved?.ok) {
+  #|          const bytes = await saved.arrayBuffer();
+  #|          if (bytes.byteLength === engineSizes[other]) return bytes;
+  #|        }
+  #|      } catch (e) { console.warn("Engine cache", e) }
   #|      await new Promise(again => setTimeout(again, 2000));
   #|    }
   #|  }
@@ -669,7 +679,7 @@ extern "js" fn post(
   #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
   #|    worker.postMessage(m, give ? [value, linear].filter(Boolean) : []);
-  #|    worker.pending.set(id, {act, file});
+  #|    worker.pending.set(id, {act, file, kind});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
 
@@ -686,6 +696,16 @@ extern "js" fn join_buffers(parts : FixedArray[Js]) -> Js =
 /// A gain map that is zero everywhere leaves the photograph as it is.
 extern "js" fn any_gain(gain : Js) -> Bool =
   #|gain => new Uint8Array(gain).some(v => v > 0)
+
+///|
+/// A pending request on the source hand must finish before it can retire.
+extern "js" fn Js::measuring(self : Js) -> Bool =
+  #|worker => {
+  #|  for (const {kind} of worker.pending.values()) {
+  #|    if (kind === "neutral" || kind === "suggest" || kind === "cameraLook" || kind === "flat") return true;
+  #|  }
+  #|  return false;
+  #|}
 
 ///|
 extern "js" fn Js::end(self : Js) -> Unit =
