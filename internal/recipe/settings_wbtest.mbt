@@ -87,3 +87,29 @@ test "a rotated crop uses the source axes and the last strip can be short" {
   assert_eq((rotated.strip, rotated.count), (128, 13))
   assert_eq(rotated.part(0), (0.0, 128, (0, 744, 393, 1515)))
 }
+
+///|
+test "rounding a portrait's short side preserves the full length of the crop" {
+  // Both 49 and 51 round to 20 at a scale of 0.4.
+  for width in [49.0, 51.0] {
+    let geometry = @edit.Geometry::whole().with_frame(
+      { x: 0.0, y: 0.0, width, height: 4000.0, },
+      128,
+      4000,
+    )
+    let settings : Settings = {
+      version: 1,
+      edits: { ..@edit.Edits::new(), geometry, }.to_json(),
+      format: "ppm",
+      edge: 1600,
+      quality: 92,
+      bits: 8,
+      sampling: @edit.Sampling::default(),
+    }
+    let plan = settings.plan((128, 4000)).unwrap()
+    assert_eq((plan.width, plan.height), (20, 1600))
+    let (top, rows, (_, y, _, h)) = plan.part(plan.count - 1)
+    assert_eq(y + h, 4000)
+    assert_eq(top + rows.to_double() / plan.scale, 4000.0)
+  }
+}
