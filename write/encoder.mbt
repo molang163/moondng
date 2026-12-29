@@ -39,7 +39,7 @@ fn start(
     kept_original=original is Some(_),
   )
   if lossy is Some(plan) {
-    plan.configure(file)
+    plan.configure(file, l)
   }
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
@@ -493,7 +493,8 @@ pub fn convert_verified(
     lossy_jxl?=chosen.lossy_distance(),
     kept_original=chosen.kept_original(),
   )
-  check.read_all(rows=y => report(50 + (y.to_int64() * 49L / height).to_int()))
+  let stored = check.after.meta.height.to_int64()
+  check.read_all(rows=y => report(50 + (y.to_int64() * 49L / stored).to_int()))
   if kept is Some(done) {
     done(chosen.kept_original())
   }

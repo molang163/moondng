@@ -92,8 +92,14 @@ fn open_verifier(
     original?=if kept_original { Some(before) } else { None },
   )
   let m = after.meta
-  guard m.width == before.meta.width &&
-    m.height == before.meta.height &&
+  let geometry = if lossy && src.bayer.is_bayer() {
+    let (tw, w) = bayer_axis(src.width)
+    let (th, h) = bayer_axis(src.height)
+    m.width == w && m.height == h && m.tile_width == tw && m.tile_height == th
+  } else {
+    m.width == src.width && m.height == src.height
+  }
+  guard geometry &&
     m.samples_per_pixel == before.meta.samples_per_pixel &&
     m.sample_format == before.meta.sample_format else {
     raise @dng.Invalid("converted image geometry or sample format changed")
