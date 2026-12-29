@@ -524,7 +524,7 @@ class CliTest(unittest.TestCase):
         # A missing file must not mask an option error. Check the range in
         # the diagnostic, not just the generic usage text.
         for command, args, option, values, limits in [
-            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops", "1.0_0"], b"[-16, 16]"),
+            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops", "1_7"], b"[-16, 16]"),
             ("develop", ["bad.png"], "--temperature", ["1666", "15001"], b"[1667, 15000]"),
             ("develop", ["bad.png"], "--tint", ["-151"], b"[-150, 150]"),
             ("develop", ["bad.png"], "--sample", ["-1", "16"], b"[0, 15]"),
@@ -743,6 +743,14 @@ class CliTest(unittest.TestCase):
             data = (self.folder / name).read_bytes()
             i = len(b"P6\n13 13\n65535\n") + (6 * 13 + 6) * 6
             self.assertEqual(data[i:i+6], pack(">3H", *rgb), method)
+
+    def test_develop_accepts_digit_separators_as_in_052(self):
+        controls = ["--temperature", "5_500", "--tint", "+1_0", "--exposure", "1.0_0",
+                    "--brightness", "0.0_5", "--saturation", "0.9_5"]
+        self.cli("develop", self.source, "plain.ppm", *(s.replace("_", "") for s in controls))
+        self.cli("develop", self.source, "grouped.ppm", *controls)
+        self.assertEqual((self.folder / "grouped.ppm").read_bytes(),
+                         (self.folder / "plain.ppm").read_bytes())
 
     def test_color_controls(self):
         self.cli("develop", self.source, "as-shot.ppm")

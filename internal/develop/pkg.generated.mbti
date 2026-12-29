@@ -10,7 +10,7 @@ pub fn camera_image(@moondng.AuxiliaryImage) -> @moondng.RawImage raise Usage
 
 pub fn image_index(String) -> Int32 raise Usage
 
-pub fn number(String, String, Double, Double) -> Double raise Usage
+pub fn number(String, String, Double, Double, allow_separators? : Bool) -> Double raise Usage
 
 pub fn plan(String, ArrayView[String]) -> Plan raise Usage
 

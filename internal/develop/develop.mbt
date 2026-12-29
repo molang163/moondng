@@ -49,10 +49,12 @@ pub fn number(
   value : String,
   low : Double,
   high : Double,
+  allow_separators~ : Bool = false,
 ) -> Double raise Usage {
   let message = "\{option} needs a value in [\{low}, \{high}]"
-  // The Node commands accept decimal numbers without digit separators.
-  guard !value.contains("_") else { raise Usage(message) }
+  // Preserve the original develop controls' syntax. The separate Node
+  // parsers for burst, denoise and convert only accept ungrouped decimals.
+  guard allow_separators || !value.contains("_") else { raise Usage(message) }
   let n = @string.parse_double(value) catch { _ => raise Usage(message) }
   guard n >= low && n <= high else { raise Usage(message) }
   n
@@ -165,12 +167,18 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
                 _ => raise Usage("gain map scale must be 1, 2, 4 or 8")
               },
             )
-          "--exposure" => exposure = number(option, value, -16.0, 16.0)
-          "--brightness" => brightness = number(option, value, -1.0, 1.0)
-          "--saturation" => saturation = number(option, value, 0.0, 2.0)
+          "--exposure" =>
+            exposure = number(option, value, -16.0, 16.0, allow_separators=true)
+          "--brightness" =>
+            brightness = number(option, value, -1.0, 1.0, allow_separators=true)
+          "--saturation" =>
+            saturation = number(option, value, 0.0, 2.0, allow_separators=true)
           "--temperature" =>
-            temperature = Some(number(option, value, 1667.0, 15000.0))
-          "--tint" => tint = number(option, value, -150.0, 150.0)
+            temperature = Some(
+              number(option, value, 1667.0, 15000.0, allow_separators=true),
+            )
+          "--tint" =>
+            tint = number(option, value, -150.0, 150.0, allow_separators=true)
           "--camera-profile" => selected = Some(value)
           "--image" => layer_index = Some(image_index(value))
           "--mask" => mask_index = Some(image_index(value))
