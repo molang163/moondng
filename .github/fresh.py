@@ -1,0 +1,246 @@
+"""Push-only release rehearsal. The command strings come from each candidate README."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+
+ROOT = Path.cwd()
+REV = os.environ["CANDIDATE"]
+TMP = Path(os.environ["RUNNER_TEMP"]) / "fresh"
+REPORT = ROOT / "evidence"
+BIN = Path.home() / ".moon/bin"
+OS = os.environ["RUNNER_OS"]
+SHELL = {"Linux": "bash", "macOS": "zsh", "Windows": "pwsh"}[OS]
+DOCS = {"en": "README.md", "zh": "README.zh-CN.md"}
+TABLE = ["look.json", "adjusted.jpg", "out/7280.jpg", "hdr.jpg", "night.dng",
+         "edited.dng", "small.dng", "profile.png", "photo.raw", None]
+CLI = ["photo.jpg", *TABLE[1:-1], "edited.raw", "camera.dcp"]
+PICTURES = {".jpg", ".png", ".raw", ".dng", ".dcp"}
+
+
+def sha(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def record(name, data):
+    with (REPORT / name).open("a", encoding="utf-8") as file:
+        print(json.dumps(data, ensure_ascii=False), file=file)
+
+
+def run(cwd, cmd, *outputs, source="setup", replaces=None):
+    print(f"{cwd} $ {cmd}", flush=True)
+    if SHELL == "pwsh":
+        argv = ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                "$ErrorActionPreference = 'Stop'\n" + cmd +
+                "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }"]
+    else:
+        argv = [SHELL, "-o", "pipefail", "-c", cmd]
+    start = time.monotonic()
+    result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    elapsed = round(time.monotonic() - start, 3)
+    text = result.stdout.decode("utf-8", errors="replace")
+    print(text[-1200:], flush=True)
+    files = {}
+    for output in outputs:
+        if not output:
+            continue
+        path = cwd / output
+        if path.is_file():
+            files[str(output)] = {"bytes": path.stat().st_size, "sha256": sha(path)}
+        elif path.is_dir():
+            files[str(output)] = "directory"
+        else:
+            files[str(output)] = "MISSING"
+    record("commands.jsonl", dict(system=OS, shell=SHELL, source=source, cwd=str(cwd),
+                                  command=cmd, replaces=replaces, seconds=elapsed,
+                                  exit=result.returncode, files=files, log=text))
+    result.check_returncode()
+    assert "MISSING" not in files.values(), (cmd, files)
+    return text
+
+
+def install(nightly=False):
+    assert not shutil.which("moon") and not shutil.which("moondng") and not BIN.exists()
+    if SHELL == "pwsh":
+        cmd = "irm https://cli.moonbitlang.com/install/powershell.ps1 | iex"
+    else:
+        cmd = "curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash"
+        if nightly:
+            cmd += " -s -- nightly"
+    run(TMP, cmd, BIN)
+    os.environ["PATH"] = str(BIN) + os.pathsep + os.environ["PATH"]
+    assert Path(shutil.which("moon")).parent == BIN
+
+
+def products(folder, label, names):
+    from PIL import Image
+    for name in names:
+        path = folder / name
+        assert path.suffix in PICTURES and path.stat().st_size > 0, path
+        digest = sha(path)
+        copy = REPORT / "media" / digest
+        if not copy.exists():
+            shutil.copyfile(path, copy)
+        info = dict(label=label, name=name, sha256=digest, bytes=path.stat().st_size)
+        if path.suffix in (".jpg", ".png"):
+            with Image.open(path) as img:
+                img.load()
+                assert img.format in (("PNG",) if path.suffix == ".png" else ("JPEG", "MPO"))
+                size = {"out/7280.jpg": (1600, 900), "profile.png": (1904, 1064)}.get(name, (1920, 1080))
+                assert img.size == size, (path, img.size)
+                assert max(b - a for a, b in img.convert("RGB").getextrema()) > 20
+                info["dimensions"] = img.size
+            if name == "photo.png":
+                assert path.read_bytes()[24] == 16
+            if name == "hdr.jpg":
+                data = path.read_bytes()
+                assert b"hdr-gain-map" in data and b"MPF\0" in data
+        record("products.jsonl", info)
+
+
+def cli(demo, doc, first, lang, mode):
+    label = lang + "/" + mode
+    prefix = "moondng"
+    if mode == "wasm":
+        prefix = re.search(r"`(moon run \.\./moondng/cmd/moondng .*? --)`", doc)[1]
+    commands = re.findall(r"^\| .+?\| `(moondng [^`]+)` \|", doc, re.M)
+    assert len(commands) == len(TABLE)
+    run(demo, first.replace("moondng", prefix, 1), "photo.jpg", source=label)
+    recipes = re.search(r"`(cp [^`]+\*\.json \.)`", doc)[1]
+    run(demo, recipes, "edits.json", "light.moondng.json", source=label)
+    shutil.copyfile(TMP / "2649.dng", demo / "camera.dng")
+    run(demo, f"{prefix} export-profile camera.dng camera.dcp", "camera.dcp")
+    for letter in "abc":
+        shutil.copyfile(demo / "photo.dng", demo / f"{letter}.dng")
+    for cmd, out in zip(commands, TABLE):
+        run(demo, cmd.replace("moondng", prefix, 1), out, source=label)
+    look = json.loads((demo / "look.json").read_bytes())
+    assert isinstance(look, dict) and look
+    for dng in ("night.dng", "edited.dng", "small.dng"):
+        checked = json.loads(run(demo, f"{prefix} check {dng}"))
+        assert not checked["issues"] and checked["image_digest"]["status"] == "match", checked
+    run(demo, f"{prefix} recipe edited.dng > embedded.json", "embedded.json")
+    embedded = json.loads((demo / "embedded.json").read_bytes())["edits"]
+    for key, value in json.loads((demo / "edits.json").read_bytes()).items():
+        assert embedded[key] == value, (key, value, embedded[key])
+    run(demo, f"{prefix} raw edited.dng edited.raw", "edited.raw")
+    assert (demo / "photo.raw").read_bytes() == (demo / "edited.raw").read_bytes()
+    products(demo, label, CLI)
+
+
+def readme(lang, filename):
+    work = TMP / lang
+    work.mkdir()
+    src, demo = work / "moondng", work / "rawdemo"
+    doc = (ROOT / filename).read_text(encoding="utf-8")
+    clone, library, example, native = [s.strip().splitlines() for s in
+                                       re.findall(r"```sh\n(.+?)```", doc, re.S)]
+    assert list(map(len, (clone, library, example, native))) == [4, 5, 1, 2]
+    inline = re.findall(r"`(moon version --all|moon upgrade|python3 studio/build.py [^`]+)`", doc)
+    version, upgrade, studio = inline
+    run(work, version, source=lang)
+    run(work, upgrade, source=lang)
+    run(work, "moon version --all")
+    run(work, clone[0], "moondng", source=lang)
+    run(work, clone[1], source=lang)
+    run(src, f"git checkout --detach {REV}")
+    assert run(src, "git rev-parse HEAD").strip() == REV
+    assert (src / filename).read_bytes() == (ROOT / filename).read_bytes()
+    run(src, clone[2], source=lang)
+    run(src, clone[3], "_build/fp.png", source=lang)
+    products(src / "_build", lang, ["fp.png"])
+    run(src, studio, "_build/moondng.html", source=lang)
+    page = (src / "_build/moondng.html").read_text(encoding="utf-8")
+    assert all(f'id="{part}"' in page for part in ("engine-wasm", "mobile-wasm", "sample-7280"))
+    pkg_version = re.search(r'^version\s*=\s*"([^"]+)"', (src / "moon.mod").read_text(), re.M)[1]
+    archive = src / f"_build/publish/molang163-moondng-{pkg_version}.zip"
+    run(src, "moon package", archive)
+    run(src, library[0], source=lang)
+    run(work, library[1], "rawdemo/moon.mod", source=lang)
+    run(work, library[2], source=lang)
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(work / "package")
+    assert (work / "package/moon.mod").read_bytes() == (src / "moon.mod").read_bytes()
+    assert library[3] == "moon add molang163/moondng"
+    run(work, "moon work init package rawdemo", "moon.work", source=lang, replaces=library[3])
+    with (demo / "moon.mod").open("a", encoding="utf-8") as f:
+        f.write('\nimport {\n  "molang163/moondng@' + pkg_version + '",\n}\n')
+    tree = run(demo, "moon tree").replace("\\", "/")
+    assert f"molang163/moondng@{pkg_version} (local " in tree and "/package)" in tree
+    run(demo, library[4], "photo.dng", source=lang)
+    blocks = re.findall(r"```moonbit\n(.+?)```", doc, re.S)
+    assert len(blocks) == 2
+    for name, code in zip(("moon.pkg", "main.mbt"), blocks):
+        (demo / "cmd/main" / name).write_text(code, encoding="utf-8")
+    run(demo, example[0], "photo.png", source=lang)
+    products(demo, lang, ["photo.png"])
+    assert native[0] == "moon install molang163/moondng/cmd/moondng"
+    binary = BIN / ("moondng.exe" if OS == "Windows" else "moondng")
+    assert not binary.exists()
+    run(demo, "moon install ../package/cmd/moondng", binary, source=lang, replaces=native[0])
+    assert Path(shutil.which("moondng")) == binary
+    cli(demo, doc, native[1], lang, "native")
+    # Keep the original relative paths but use an empty output folder for the alternative.
+    demo.rename(work / "native")
+    demo.mkdir()
+    shutil.copyfile(work / "native/photo.dng", demo / "photo.dng")
+    os.environ["MOON_WORK"] = "off"
+    cli(demo, doc, native[1], lang, "wasm")
+    del os.environ["MOON_WORK"]
+    if lang == "en":
+        binary.unlink()
+
+
+def compare():
+    expected = {(lang, name) for lang in DOCS for name in ("fp.png", "photo.png")}
+    expected.update((f"{lang}/{mode}", name) for lang in DOCS for mode in ("native", "wasm") for name in CLI)
+    baseline = {}
+    failures = []
+    for system in ("Linux", "Windows", "macOS"):
+        folder = ROOT / "runs" / system
+        lines = (folder / "products.jsonl").read_text(encoding="utf-8").splitlines()
+        seen = set()
+        for line in lines:
+            obj = json.loads(line)
+            name, label = obj["name"], obj["label"]
+            file = folder / "media" / obj["sha256"]
+            assert sha(file) == obj["sha256"] and file.stat().st_size == obj["bytes"]
+            seen.add((label, name))
+            original = baseline.setdefault(name, file)
+            if file.read_bytes() != original.read_bytes():
+                failures.append((system, label, name, original.name, file.name))
+        assert seen == expected and len(lines) == len(expected), (system, expected ^ seen)
+        print(system, len(lines), "outputs checked")
+    for name, path in baseline.items():
+        print(name, path.stat().st_size, path.name)
+    assert not failures, failures
+    print("Byte-for-byte match across operating systems, languages and both CLI modes.")
+
+
+if __name__ == "__main__":
+    assert __debug__
+    if sys.argv[1] == "compare":
+        compare()
+        sys.exit()
+    TMP.mkdir()
+    (REPORT / "media").mkdir(parents=True)
+    install(sys.argv[1] == "nightly")
+    if sys.argv[1] == "nightly":
+        run(ROOT, "moon version --all")
+        run(ROOT, "moon update")
+        for check in ("moon check --target all --deny-warn", "moon test --target all",
+                      "moon test --target all --release"):
+            run(ROOT, check)
+    else:
+        run(ROOT, f'python3 -m pip install --target "{TMP / "checks"}" Pillow')
+        sys.path.insert(0, str(TMP / "checks"))
+        run(ROOT, f'python3 tools/verify_raw.py --cache "{TMP}" --fetch-only --sample 2649', TMP / "2649.dng")
+        for lang, filename in DOCS.items():
+            readme(lang, filename)
