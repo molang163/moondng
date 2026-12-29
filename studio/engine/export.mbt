@@ -3,7 +3,7 @@
 ///|
 priv enum Output {
   Standard(@output.Writer)
-  Ultra(@hdr.GainMap, Bytes, @edit.Photo)
+  Ultra(@hdr.GainMap, Bytes, @edit.Photo, @output.Writer)
 }
 
 ///|
@@ -109,7 +109,7 @@ pub fn output_start(size : Int32) -> Int32 {
     ) catch {
       e => return -write_json(@inspect.diagnostic(e, white_balance=true))
     }
-    (Ultra(map, exif, linear), b"")
+    (Ultra(map, exif, linear, @output.JPEG(jpeg, Ref(None))), b"")
   } else {
     let (writer, header) = @output.Writer::new(
       raw.meta,
@@ -141,7 +141,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
     let y = number(request, "raw_y").to_int()
     let height = number(request, "raw_height").to_int()
     let step = number(request, "raw_step").to_int()
-    let count = if writer is Ultra(_, _, _) { 2 } else { 1 }
+    let count = if writer is Ultra(_, _, _, _) { 2 } else { 1 }
     for slot in 1..<=count {
       let reuse = if slot == 1 { state.scratch } else { state.detail }
       let linear = slot == 2
@@ -176,12 +176,12 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
   state.renderers[1] = None
   state.scenes[1] = None
   let part = match writer {
-    Ultra(map, _, photo) => {
+    Ultra(map, _, photo, jpeg) => {
       guard state.scenes[2] is Some(scene) else {
         return -failure("missing linear tile for Ultra HDR").to_int64()
       }
       state.scenes[2] = None
-      let (scan, gain) = map.render(
+      let (raster, gain) = map.render_band(
         index,
         renderer,
         edits,
@@ -189,7 +189,9 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
       ) catch {
         @hdr.InvalidOption(reason) => return -failure(reason).to_int64()
       }
-      return output_pair(scan, gain)
+      // The base JPEG keeps its restart interval even when recovery sends
+      // only 16 rows at a time. Gain samples are ready on every band.
+      return output_pair(jpeg.push(raster, index), gain)
     }
     Standard(writer) => writer.push(renderer.render_once(edits), index)
   }
@@ -201,7 +203,7 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
 /// The JPEG scans stay with the page, ready to go between these two parts.
 #export_name("output_finish")
 pub fn output_finish(size : Int32, scan_size : Int32) -> Int64 {
-  guard state.export_plan is Some((Ultra(map, exif, _), _)) else {
+  guard state.export_plan is Some((Ultra(map, exif, _, _), _)) else {
     return -failure("no Ultra HDR export in progress").to_int64()
   }
   let (header, secondary) = map.finish(scan_size, read_bytes(size), exif~) catch {

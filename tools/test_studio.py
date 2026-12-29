@@ -1006,6 +1006,9 @@ def interrupted_open(page):
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     original = download(page, "JPEG").read_bytes()
+    original_hdr = download(page, "JPEG", option="HDR").read_bytes()
+    if b"hdrgm:GainMapMax" not in original_hdr:
+        raise ValueError("expected a gain map in the reference JPEG")
     page.add_init_script("""{
         const post = Worker.prototype.postMessage;
         window.bands = [];
@@ -1035,10 +1038,12 @@ def interrupted_open(page):
         raise ValueError("recovery must finish on one worker and clear the marker")
     if page.locator("#base").evaluate("c => Math.max(c.width, c.height)") > 720:
         raise ValueError("recovery preview is too large")
-    if download(page, "JPEG").read_bytes() != original:
-        raise ValueError("recovery changed JPEG content or restart boundaries")
-    if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
-        raise ValueError("expected 16-row recovery bands and a clean finish")
+    for mode, reference in (("Standard", original), ("HDR", original_hdr)):
+        page.evaluate("bands.length = 0")
+        if download(page, "JPEG", option=mode).read_bytes() != reference:
+            raise ValueError(f"recovery changed {mode} JPEG content or restart boundaries")
+        if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
+            raise ValueError(f"expected 16-row {mode} recovery bands and a clean finish")
     page.reload()
     page.locator("html.started").wait_for()
     expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")
