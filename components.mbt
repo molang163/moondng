@@ -23,7 +23,7 @@ pub fn decode_lossless_jpeg(
   samples~ : Int32,
   legacy~ : Bool = false,
 ) -> Samples raise DngError {
-  guard samples > 0 && samples <= 100_000_000 else {
+  guard samples > 0 && samples <= @ljpeg.MAX_SAMPLES else {
     raise InvalidOption("expected 1 to 100000000 JPEG samples")
   }
   decode_sof3(data, 0, data.length(), samples, 1, 16, legacy, sector=1)

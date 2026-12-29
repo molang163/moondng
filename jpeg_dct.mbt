@@ -360,41 +360,6 @@ fn DctFrame::header(
 }
 
 ///|
-fn JpegReader::quantizers(
-  self : JpegReader,
-  p : BytesView,
-  quant : FixedArray[FixedArray[Int32]?],
-) -> Unit raise DngError {
-  guard !p.is_empty() else { raise Invalid("empty JPEG DQT") }
-  let mut i = 0
-  while i < p.length() {
-    let id = p[i].to_int()
-    let selector = id & 15
-    let bytes = 1 + (id >> 4)
-    i += 1
-    // T.81 B.2.4.1: Pq must be zero for all 8-bit frames, even SOF1.
-    guard selector < 4 &&
-      (bytes == 1 || (self.precision == 12 && bytes == 2)) &&
-      p.length() - i >= 64 * bytes else {
-      raise Invalid("invalid JPEG quantization table")
-    }
-    // Both coefficients and quantizers arrive in zigzag order.
-    let q = FixedArray::make(64, 0)
-    for k in 0..<64 {
-      let value = if bytes == 2 {
-        (p[i].to_int() << 8) | p[i + 1].to_int()
-      } else {
-        p[i].to_int()
-      }
-      guard value > 0 else { raise Invalid("zero JPEG quantizer") }
-      q[k] = value
-      i += bytes
-    }
-    quant[selector] = Some(q)
-  }
-}
-
-///|
 fn DctFrame::scan(self : DctFrame) -> DctScan raise DngError {
   let jpeg = self.reader
   while true {

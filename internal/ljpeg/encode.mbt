@@ -25,6 +25,45 @@ pub fn layout(
 }
 
 ///|
+// Estimate the magnitude bits of each predictor on a regular grid.
+// Edges are independent of the choice. Bound the search even for large
+// frames and keep the first predictor on ties.
+pub fn choose_predictor(
+  data : FixedArray[UInt16],
+  width : Int32,
+  height : Int32,
+  components : Int32,
+) -> Int32 {
+  let stride = width * components
+  let score = FixedArray::make(8, 0)
+  let cols = (width - 1).min(128)
+  let rows = (height - 1).min(128)
+  for y in 0..<rows {
+    let row = (1 + y * (height - 1) / rows) * stride
+    for x in 0..<cols {
+      let base = row + (1 + x * (width - 1) / cols) * components
+      for ch in 0..<components {
+        let i = base + ch
+        let a = data[i - components].to_int()
+        let b = data[i - stride].to_int()
+        let c = data[i - stride - components].to_int()
+        for p in 1..<=7 {
+          let d = (data[i].to_int() - predict(p, a, b, c)) << 16 >> 16
+          score[p] += 32 - d.abs().clz()
+        }
+      }
+    }
+  }
+  let mut best = 1
+  for p in 2..<=7 {
+    if score[p] < score[best] {
+      best = p
+    }
+  }
+  best
+}
+
+///|
 // T.81 Annex H. The two passes visit the same differences without storing
 // another tile. The first column uses the pixel above, except at the origin.
 #inline
@@ -34,6 +73,7 @@ fn differences(
   height : Int32,
   components : Int32,
   bits : Int32,
+  predictor : Int32,
   visit : (Int32, Int32, Int32) -> Unit,
 ) -> Unit {
   let stride = width * components
@@ -44,7 +84,17 @@ fn differences(
       for c in 0..<components {
         let i = base + c
         let pred = if x > 0 {
-          data[i - components].to_int()
+          let a = data[i - components].to_int()
+          if predictor == 1 || y == 0 {
+            a
+          } else {
+            predict(
+              predictor,
+              a,
+              data[i - stride].to_int(),
+              data[i - stride - components].to_int(),
+            )
+          }
         } else if y > 0 {
           data[i - stride].to_int()
         } else {
@@ -83,17 +133,18 @@ fn Scan::put(self : Scan, value : Int32, n : Int32) -> Unit {
 }
 
 ///|
-/// Encode one validated, interleaved 8–16 bit frame with 1–4 components.
-/// Width and height are the JPEG dimensions returned by layout.
+/// Encode one validated, interleaved 2–16 bit frame with 1–4 components.
+/// The DNG writer uses layout and always defaults to predictor 1.
 pub fn encode(
   data : FixedArray[UInt16],
   width : Int32,
   height : Int32,
   components : Int32,
   bits : Int32,
+  predictor~ : Int32 = 1,
 ) -> Bytes {
   let counts = FixedArray::makei(components, _ => FixedArray::make(18, 0))
-  differences(data, width, height, components, bits, (c, n, _) => {
+  differences(data, width, height, components, bits, predictor, (c, n, _) => {
     counts[c][n] += 1
   })
   let out = @buffer.Buffer(capacity=data.length() * 2 + 192)
@@ -115,9 +166,10 @@ pub fn encode(
     out.write_byte(c.to_byte())
     out.write_byte((c << 4).to_byte())
   }
-  out.write_bytesview(b"\x01\x00\x00")
+  out.write_byte(predictor.to_byte())
+  out.write_bytesview(b"\x00\x00")
   let scan = Scan::{ out, pending: 0, count: 0, }
-  differences(data, width, height, components, bits, (c, n, diff) => {
+  differences(data, width, height, components, bits, predictor, (c, n, diff) => {
     let table = tables[c]
     scan.put(table.codes[n], table.lengths[n])
     // T.81 H.1.2.2, DNG Appendix A issue 2. Category 16 means -32768
