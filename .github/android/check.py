@@ -98,11 +98,20 @@ def tap(page, locator):
         cdp.detach()
 
 
+def until(page, expression, arg=None, timeout=35):
+    # wait_for_function uses eval in the page, blocked by the deployed CSP.
+    end = monotonic()+timeout
+    while not page.evaluate(expression, arg):
+        if monotonic() > end:
+            raise TimeoutError(expression)
+        page.wait_for_timeout(200)
+
+
 def open_site(page, subpath="moondng", folder=Path("site")):
     reply = page.goto(URL + subpath + "/")
     assert reply.ok and reply.body() == (folder / "index.html").read_bytes()
     page.locator("html.started").wait_for()
-    page.wait_for_function("!!navigator.serviceWorker.controller")
+    until(page, "!!navigator.serviceWorker.controller")
     data = page.evaluate("""() => ({url: location.href, secure:isSecureContext,
         touch:navigator.maxTouchPoints, width: innerWidth, height: innerHeight,
         worker:navigator.serviceWorker.controller.scriptURL, ram:navigator.deviceMemory,
@@ -184,7 +193,7 @@ def main():
                 browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9222", no_defaults=True, timeout=30000)
                 ctx = browser.contexts[0]
                 print("CDP tabs", [p.url for p in ctx.pages])
-                page = next(p for p in ctx.pages if p.url.startswith(URL))
+                page = next((p for p in ctx.pages if p.url.startswith(URL)), ctx.pages[0])
                 page.set_default_timeout(30000)
                 page.on("pageerror", lambda e: print("PAGE ERROR", e))
                 page.on("crash", lambda p: print("RENDERER CRASH", p.url))
