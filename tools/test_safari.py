@@ -87,7 +87,7 @@ class Gallery(SimpleHTTPRequestHandler):
                 Thread(target=self.server.screenshot, args=(name,), daemon=True).start()
             else:
                 self.server.screenshot(name)
-        elif self.path.startswith("/file/") and name in ("recipe.json", "hdr-recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
+        elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
             (OUT / name).write_bytes(data)
         elif self.server.device and self.path in (
             "/device/portrait", "/device/landscape", "/device/background", "/device/share"

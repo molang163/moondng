@@ -280,7 +280,11 @@
       $("#export").click();
       button("#saver", "JPEG");
       button("#saver", "HDR");
-      await step("hdr-recipe", await save("hdr-recipe.json", "Save recipe"));
+      // HDR uses the same edits and sampling as the standard JPEG.
+      // Only a standard JPEG, PNG or PPM can save new recipe settings.
+      if ([...document.querySelectorAll("#saver button")].some(
+          b => b.textContent.trim() === "Save recipe" && b.offsetWidth))
+        throw Error("HDR should not offer a misleading JPEG recipe");
       await exportPhoto("hdr", "hdr.jpg");
       await burst();
     }
