@@ -3,6 +3,7 @@
 
 ///|
 /// Read a partial edit object or a version 1 studio export recipe.
+/// Accept UTF-8 with or without a BOM, or UTF-16 with a BOM.
 /// Only the edits apply to a DNG. Size, quality and other rendered image
 /// options never change its sensor data.
 pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
@@ -13,6 +14,7 @@ pub fn parse_edits(data : Bytes) -> @edit.Edits raise @dng.DngError {
 /// Return both the adjustments and the sampling needed to render previews
 /// with transcode, convert or convert_verified. An edit object without a
 /// saved viewport uses the default desktop sampling.
+/// The same encodings as parse_edits are accepted.
 pub fn parse_recipe(
   data : Bytes,
 ) -> (@edit.Edits, @edit.Sampling) raise @dng.DngError {
@@ -24,8 +26,8 @@ pub fn parse_recipe(
 fn decode_recipe(
   data : Bytes,
 ) -> (@edit.Edits, @edit.Sampling?) raise @dng.DngError {
-  let json = @json.parse(@utf8.decode(data), reject_duplicate_keys=true) catch {
-    e => raise @dng.InvalidOption("invalid UTF-8 JSON edit recipe: \{e}")
+  let json = @json.parse(@recipe.decode(data), reject_duplicate_keys=true) catch {
+    e => raise @dng.InvalidOption("invalid JSON edit recipe: \{e}")
   }
   @recipe.adjustments(json) catch {
     Failure(message) => raise @dng.InvalidOption(message)

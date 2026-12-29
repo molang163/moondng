@@ -15,6 +15,17 @@ pub(all) struct Settings {
 }
 
 ///|
+/// Windows PowerShell redirects native output as UTF-16LE with a BOM.
+/// Only an explicit byte order mark can switch a recipe away from UTF-8.
+pub fn decode(data : Bytes) -> String raise {
+  match data {
+    [.. b"\xff\xfe", .. rest] => @utf16.decode(rest, endianness=Little)
+    [.. b"\xfe\xff", .. rest] => @utf16.decode(rest, endianness=Big)
+    _ => @utf8.decode(data, ignore_bom=true)
+  }
+}
+
+///|
 /// A directory export and the JS API need a self-contained recipe.
 /// For a single file, its extension can supply the format for edits alone.
 pub fn Settings::parse(

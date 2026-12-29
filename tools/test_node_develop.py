@@ -42,6 +42,19 @@ class NodeDevelop(unittest.TestCase):
                 self.node(target, empty, out, "--exposure", "16", status=1)
                 self.assertFalse(out.exists())
 
+    def test_recipe_byte_order_marks(self):
+        recipe = self.folder / "settings.json"
+        for target in ("js", "wasm-gc"):
+            with self.subTest(target=target):
+                plain, marked = self.folder / (target + ".png"), self.folder / (target + "-bom.png")
+                for path, encoding in ((plain, "utf-8"), (marked, "utf-16")):
+                    recipe.write_bytes('{"exposure":1}'.encode(encoding))
+                    self.node(target, self.ramp, path, "--recipe", recipe)
+                self.assertEqual(plain.read_bytes(), marked.read_bytes())
+                recipe.write_bytes(b"\xff")
+                self.node(target, self.ramp, "bad.png", "--recipe", recipe, status=2)
+                self.assertFalse((self.folder / "bad.png").exists())
+
     def test_same_photos(self):
         photo = ROOT / "examples/7280.dng"
         for source, name, options in [

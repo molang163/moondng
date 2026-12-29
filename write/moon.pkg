@@ -14,6 +14,10 @@ import {
   "moonbitlang/core/string",
 }
 
+import {
+  "moonbitlang/core/encoding/utf16",
+} for "wbtest"
+
 options(
   "allow-experimental-packages": [ "moonbitlang/core/compress/zlib" ],
 )
