@@ -461,7 +461,7 @@ def native(udid, capture, navigate, upgrade=None):
                 openurl(url, udid, server.launcher)
                 end = time.monotonic() + 60
                 tapped = False
-                while time.monotonic() < end:
+                while True:
                     source = webdriver(8100, root + "/source")
                     label = "launcher-retry" if tapped else "launcher"
                     (OUT / f"{label}.xml").write_text(source)
@@ -483,9 +483,10 @@ def native(udid, capture, navigate, upgrade=None):
                         tapped = True
                     elif tapped:
                         return
+                    elif time.monotonic() >= end:
+                        raise TimeoutError("Safari did not display the launcher")
                     else:
                         time.sleep(1)
-                raise TimeoutError("Safari did not display the launcher")
 
             return paired_upgrade(capture, start, upgrade)
 
