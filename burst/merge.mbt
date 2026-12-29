@@ -176,7 +176,7 @@ fn Tile::merge(
 }
 
 ///|
-// Preserve optical margins from the reference at the new code scale.
+// Preserve the reference's linearized optical margins at the new code scale.
 fn Frame::copy_margins(
   base : Frame,
   dst : @dng.Samples,
@@ -185,7 +185,7 @@ fn Frame::copy_margins(
 ) -> Unit {
   let w = base.pitch
   let area = base.raw.meta.active
-  let src = base.raw.samples
+  let src = base.codes
   if w != base.w || base.h != base.raw.meta.height {
     let factor = 65535.0 / base.raw.meta.white
     for j in y..<(y + height) {
