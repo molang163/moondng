@@ -61,17 +61,17 @@ cd _build/js/release/build
 wc -c docs/components/*/*.js control/control.js
 for f in docs/components/*/*.js control/control.js; do
   echo "$f"
-  grep -oE 'JpegReader|Tiff|Camera9transform|RawImage7develop|suica3jxl|raw__ifds' "$f" | sort -u
+  grep -oE 'JpegReader|Tiff|Camera9transform|RawImage7develop|raw__ifds' "$f" | sort -u
 done
 ```
 
-Measured with Moon `0.1.20261218`, release mode, before compression. The strings are a spot check for this compiler. Byte counts and generated names can change between versions.
+Measured on [b3c7cf9](https://github.com/molang163/moondng/tree/b3c7cf9836cb7c6b2b2767751ad94367251b7f63) with Moon `0.1.20261218` and `moonc 1.0.0-rc3+59b6157b9`, before compression. The last column lists which of the five search terms appear in each release build. Sizes and generated names can change with the source or compiler.
 
-用 Moon `0.1.20261218` 编译，统计压缩前的文件大小。最后一列只列出上面六个搜索词中实际出现的词。换工具链后，文件大小和符号名都可能变化。
+用上面的源码和编译器版本构建发布版，统计压缩前的文件大小。最后一栏只列出五个搜索词中实际出现的词。源码或编译器变化后，大小和符号名都可能变。
 
 | Program / 程序 | JS bytes / 字节 | Matches / 搜到的词 |
 | --- | ---: | --- |
-| TIFF | 73,631 | `Tiff` |
-| Lossless JPEG / 无损 JPEG | 94,544 | `JpegReader` |
-| Color / 颜色 | 108,530 | `Camera9transform` |
-| Decode → develop → PNG / 解码、显影、导出 | 4,060,933 | All six / 全部六个 |
+| TIFF | 76,535 | `Tiff` |
+| Lossless JPEG / 无损 JPEG | 98,173 | `JpegReader` |
+| Color / 颜色 | 121,143 | `Camera9transform` |
+| Decode → develop → PNG / 解码、显影、导出 | 4,536,681 | All five / 全部五个 |
