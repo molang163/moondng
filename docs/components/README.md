@@ -26,9 +26,9 @@ moon run docs/components/matrix --target js --release
 
 ## Try a separate project · 放进另一个工程
 
-To try any example from this checkout, start beside the `moondng` directory, outside any other MoonBit workspace. The workspace resolves the dependency to local source. The published 0.5.2 predates the standalone codec.
+To try any example from this checkout, start beside the `moondng` directory, outside any other MoonBit workspace. The workspace resolves the dependency to local source. The standalone codec needs moondng 0.6.0 or newer.
 
-在 `moondng` 源码目录旁新建工程，确保上层没有其他 MoonBit 工作区。下面的工作区让依赖指向本地源码。已发布的 0.5.2 还没有独立编解码包。把两处 `sof3` 换成 `lossless`、`tiff` 或 `matrix` 可以试其他示例。
+在 `moondng` 源码目录旁新建工程，确保上层没有其他 MoonBit 工作区。下面的工作区让依赖指向本地源码。独立编解码包从 0.6.0 起才有。把两处 `sof3` 换成 `lossless`、`tiff` 或 `matrix` 可以试其他示例。
 
 ```sh
 unset MOON_WORK
@@ -37,7 +37,7 @@ cat > client/moon.mod <<'EOF'
 name = "example/consumer"
 version = "0.1.0"
 import {
-  "molang163/moondng@0.5.2",
+  "molang163/moondng@0.6.0",
 }
 EOF
 moon work init moondng client
@@ -48,9 +48,9 @@ moon run cmd/sof3 --target js --release
 
 ## What reaches the JS file · 哪些代码会进成品
 
-The package manager still fetches the module and its dependencies. The compiler removes unused functions from a release build. To compare with a program that decodes, develops and writes PNG, run the four examples first. In the repository root, use an unused directory called `control`. Only build this comparison program. It has no real input.
+The package manager still fetches the module and its dependencies. The compiler removes unused functions from a release build. To compare with a program that decodes, develops and writes PNG, run the four examples first. In the repository root, use an unused directory called `control`. Only build this comparison program. It has no real input. With `MOON_WORK=off`, the build writes to the same `_build` directory as the first four examples.
 
-包管理器会下载整个模块及其依赖。这里查的是最后生成的 JavaScript。先运行开头四个示例，再在仓库根目录创建临时的 `control` 目录。对照程序调用解码、显影和 PNG 编码。输入是空字节，只编译，不运行。
+包管理器会下载整个模块及其依赖。这里查的是最后生成的 JavaScript。先运行开头四个示例，再在仓库根目录创建临时的 `control` 目录。对照程序调用解码、显影和 PNG 编码。输入是空字节，只编译，不运行。`MOON_WORK=off` 让产物和开头四个示例放在同一个 `_build` 目录里。
 
 ```sh
 mkdir control
@@ -61,7 +61,7 @@ fn main {
   println(image.png().length())
 }
 EOF
-moon build control --target js --release
+MOON_WORK=off moon build control --target js --release
 cd _build/js/release/build
 wc -c docs/components/*/*.js control/control.js
 for f in docs/components/*/*.js control/control.js; do

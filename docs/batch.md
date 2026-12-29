@@ -36,7 +36,7 @@ cli=_build/native/release/build/cmd/moondng/moondng.exe
 
 ## 复测
 
-先安装 [暗房测试依赖](../.github/requirements-studio.txt) 和 Playwright 的 Chromium。以下测试离线打开网页，实际调整曝光、白平衡、细节、裁切、镜像和径向蒙版，保存参数和成片。它还会重开文件、把彩色照片的调整粘贴到黑白照片，并将六份下载与两个命令行的输出逐字节比较。
+先安装 [暗房测试依赖](https://github.com/molang163/moondng/blob/main/.github/requirements-studio.txt) 和 Playwright 的 Chromium。以下测试离线打开网页，实际调整曝光、白平衡、细节、裁切、镜像和径向蒙版，保存参数和成片。它还会重开文件、把彩色照片的调整粘贴到黑白照片，并将六份下载与两个命令行的输出逐字节比较。
 
 ```sh
 moon build --release --target native,wasm cmd/moondng

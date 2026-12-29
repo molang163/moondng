@@ -127,7 +127,7 @@ moondng develop photo.dng photo.jpg
 - **传感器原值。** 255 份 DNG，共约 49 亿个采样，按编码分别和 LibRaw、libjpeg、libjxl 逐个对照。[结果](docs/verification.md#全量回归)
 - **颜色。** 成片和 Adobe DNG SDK 按 16 × 16 像素分块比较，差多少都公开。[结果](docs/verification.md#显影白点与基准曝光)
 - **坏文件。** 200 份损坏的 DNG 各跑七条命令，核对输入文件的哈希和 1,400 个退出码，检查成功时有输出、失败时不留残片。[脚本](tools/README.md#quick-and-full-regression)
-- **推送到 main 或提交拉取请求。** [CI](.github/workflows/ci.yml) 在 Linux、macOS 和 Windows 上测试原生、Wasm、Wasm-GC 和 JavaScript 四种产物，另在 Linux 上用 Chromium 实际操作暗房。
+- **推送到 main 或提交拉取请求。** [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) 在 Linux、macOS 和 Windows 上测试原生、Wasm、Wasm-GC 和 JavaScript 四种产物，另在 Linux 上用 Chromium 实际操作暗房。
 
 [重跑这些检查](tools/README.md) · [实现原理](docs/implementation.md) · [变更记录](CHANGELOG.md)
 

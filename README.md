@@ -129,7 +129,7 @@ Need only a TIFF directory, a lossless JPEG or a color matrix? See the [small ex
 - **Sensor values.** About 4.9 billion samples from 255 DNGs are checked individually against LibRaw, libjpeg or libjxl, depending on the encoding. [Results](docs/verification.md#全量回归)
 - **Color.** Developed photos are compared with the Adobe DNG SDK in 16 × 16 pixel blocks, and the differences are published. [Results](docs/verification.md#显影白点与基准曝光)
 - **Damaged files.** 200 broken DNGs go through seven commands each. Tests check the input hashes and 1,400 exit codes, require output on success and reject leftover files on failure. [Script](tools/README.md#quick-and-full-regression)
-- **Pushes to main and pull requests.** [CI](.github/workflows/ci.yml) tests native, Wasm, Wasm-GC and JavaScript on Linux, macOS and Windows, and drives the darkroom in Chromium on Linux.
+- **Pushes to main and pull requests.** [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) tests native, Wasm, Wasm-GC and JavaScript on Linux, macOS and Windows, and drives the darkroom in Chromium on Linux.
 
 [Reproduce the checks](tools/README.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
 
