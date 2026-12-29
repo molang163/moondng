@@ -356,14 +356,27 @@ def pending_adjustment(page):
     ready(page)
     auto = page.locator("#section-light").get_by_role("button", name="Auto", exact=True)
     # Confirm in the same turn, before the actual Worker can answer.
-    confirm = """button => {
+    confirm = """(button, zoom) => {
+        if (zoom) {
+            // Queue a 1:1 repaint behind a still running overview.
+            document.querySelector("#base").getContext("2d").clearRect(0, 0, 1, 1);
+            document.querySelector("#fit").click();
+            document.querySelector("#full").click();
+        }
         button.click();
         document.querySelector("#export").click();
+        if (!zoom) {
+            document.querySelector("#saver [role=slider][aria-label=Quality]")
+                .dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowLeft"}));
+        }
         document.querySelector("#saver .primary").click();
     }"""
     with page.expect_download() as first:
         auto.evaluate(confirm)
     expect(page.locator("#saver")).to_be_hidden()
+    quality = page.locator("#saver [role=slider][aria-label=Quality]")
+    expect(quality).to_have_attribute("aria-valuenow", "91")
+    expect(page.locator("#undo")).to_be_enabled()
     result = first.value.path().read_bytes()
     if download(page).read_bytes() != result:
         raise ValueError("the first JPEG missed the pending Auto adjustment")
@@ -382,10 +395,13 @@ def pending_adjustment(page):
             window.resumeAuto = () => post.apply(this, args);
         };
     }""")
-    auto.evaluate(confirm)
+    auto.evaluate(confirm, True)
+    page.wait_for_function("""() => document.querySelector("#base").getContext("2d")
+        .getImageData(0, 0, 1, 1).data[3]""")
     page.keyboard.press("Escape")
     expect(page.locator("#saver")).to_be_hidden()
     page.evaluate("resumeAuto()")
+    expect(page.locator("#detail")).to_be_visible()
     if download(page).read_bytes() != original:
         raise ValueError("a canceled adjustment changed the next export")
     expect(page.locator("#redo")).to_be_enabled()
@@ -562,6 +578,20 @@ def unfinished_control(page):
         expect(track).to_have_attribute("aria-valuenow", held)
         frames.last.click()
         ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "0")
+
+        # Confirm export before releasing the slider, then undo the drag.
+        page.mouse.move(box["x"] + box["width"] * .5, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * .7, y)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        page.keyboard.press("Control+e")
+        with page.expect_download():
+            page.locator("#saver .primary").press("Enter")
+        expect(page.locator("#saver")).to_be_hidden()
+        page.mouse.up()
+        expect(undo).to_be_enabled()
+        undo.click()
         expect(track).to_have_attribute("aria-valuenow", "0")
 
 

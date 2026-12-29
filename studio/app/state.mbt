@@ -200,16 +200,7 @@ fn ask_adjustment(
   apply : (Js) -> Bool,
 ) -> Unit {
   let job = begin_adjustment()
-  pool.ask(pool.hands[0], kind, fields, reply => {
-    job.finish(() => {
-      if reply.problem() is Some(problem) {
-        refresh()
-        notice(problem.message(), photo_only=true)
-        return false
-      }
-      apply(reply)
-    })
-  })
+  pool.ask(pool.hands[0], kind, fields, reply => job.finish(() => apply(reply)))
 }
 
 ///|
@@ -217,7 +208,6 @@ fn ask_adjustment(
 /// undo step is recorded when the movement ends.
 fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
   guard app.current is Some(frame) else { return }
-  discard_adjustment()
   if frame.edits == edits {
     if moving {
       refresh()
@@ -233,6 +223,7 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry
+  discard_adjustment()
   frame.edits = edits
   if geometry {
     view.moved()
