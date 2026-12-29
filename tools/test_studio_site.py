@@ -82,9 +82,17 @@ def slow_start(ctx, site):
 
 def update(ctx, site, *, scenario):
     """Distinguish a cache switch from an update before or during photo selection."""
+    retired = []
+
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def do_GET(self):
+            if self.path.lstrip("/") in retired:
+                self.send_error(404)
+                return
+            super().do_GET()
 
     with tempfile.TemporaryDirectory() as root:
         shutil.copytree(site, root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("samples"))
@@ -147,12 +155,24 @@ def update(ctx, site, *, scenario):
                     else:
                         page.locator("#file").set_input_files(SAMPLE)
                         ready(page)
+                        # An upgrade from 0.5.2 leaves four unversioned files.
+                        # Also seed a second, older generation that must expire.
+                        stale = ["app.js", "engine.wasm", "worker.js", "style.css",
+                                 "app.js?0123456789abcdef", "mobile.wasm?0123456789abcdef"]
+                        retired = page.evaluate("""async stale => {
+                            const cache = await caches.open((await caches.keys())[0]);
+                            for (const path of stale) await cache.put(path, new Response("old"));
+                            return [document.querySelector("script[src]").getAttribute("src"),
+                                    engineNames[matchMedia("(pointer: coarse)").matches ? "mobile" : "engine"]];
+                        }""", stale)
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
                                        ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
                     path = Path(root) / name
                     text, count = re.subn(old, new, path.read_text(encoding="utf-8"))
                     if count != 1:
                         raise ValueError(f"no version in {name}")
+                    for asset in retired:
+                        text = text.replace(asset, asset.split("?")[0] + "?ffffffffffffffff")
                     path.write_text(text, encoding="utf-8")
                     later = path.stat().st_mtime + 60
                     os.utime(path, (later, later))
@@ -162,15 +182,37 @@ def update(ctx, site, *, scenario):
                         if (!sw.controller) throw Error("the old page is not controlled");
                         const registration = await sw.ready;
                         const changed = new Promise((resolve, reject) => {
-                            sw.addEventListener("controllerchange", () => resolve(), {once: true});
+                            sw.addEventListener("controllerchange", () => {
+                                const next = sw.controller;
+                                const check = () => { if (next.state === "activated") resolve() };
+                                next.addEventListener("statechange", check);
+                                check();
+                            }, {once: true});
                             setTimeout(() => reject(Error("no controller change")), 15000);
                         });
                         await Promise.all([changed, registration.update()]);
                     }""")
-                    page.wait_for_function("async () => (await caches.keys()).every(key => key.includes('-ffff'))")
+                    keys = page.evaluate("caches.keys()")
+                    if len(keys) != 1 or "-ffffffffffffffff-" not in keys[0]:
+                        raise ValueError(f"unexpected caches after activation: {keys}")
                     if scenario == "picker":
                         picker.value.set_files(SAMPLE)
                         ready(page)
+                    else:
+                        page.evaluate("""async ([retired, stale]) => {
+                            const errors = [];
+                            for (const path of stale) {
+                                if (await caches.match(path)) errors.push("stale " + path);
+                            }
+                            for (const path of retired) {
+                                const response = await fetch(path, {cache: "no-store"});
+                                const hash = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+                                const hex = Array.from(new Uint8Array(hash).slice(0, 8),
+                                    b => b.toString(16).padStart(2, "0")).join("");
+                                if (!response.ok || !path.endsWith("?" + hex)) errors.push("lost " + path);
+                            }
+                            if (errors.length) throw Error(errors.join(", "));
+                        }""", [retired, stale])
                     page.locator("#home").click()
                     page.locator("html.started").wait_for()
                     expect(footer).not_to_contain_text("v99.0.0")
