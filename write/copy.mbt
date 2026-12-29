@@ -9,22 +9,63 @@ priv struct Original {
 }
 
 ///|
+// JpegReader::open permits nonzero sector padding only at aligned file
+// offsets. Moving a DJI strip can break that alignment. At an arbitrary
+// offset only a JPEG ending in EOI plus at most 4095 zeroes is portable.
+fn movable_jpeg(block : BytesView) -> Bool {
+  let n = block.length()
+  let mut end = n
+  let limit = (n - 4095).max(4)
+  while end > limit && block[end - 1] == 0 {
+    end -= 1
+  }
+  if end < 4 || !block[:end].has_suffix(b"\xff\xd9") {
+    return false
+  }
+  // Sector padding can end in a second EOI. If another marker could
+  // have ended the scan, leave it to the decoder and re-encode.
+  let offset = block.start_offset()
+  if (offset + n) % 512 != 0 {
+    return true
+  }
+  let sector = if n % 4096 == 0 && offset % 4096 == 0 { 4096 } else { 512 }
+  let first = (n - sector - 1).max(0)
+  first >= end - 2 || block[first:end - 2].find(b"\xff\xd9") is None
+}
+
+///|
+fn Container::movable_blocks(
+  self : Container,
+  m : @dng.Metadata,
+) -> Array[BytesView]? raise @dng.DngError {
+  if m.compression == 1 {
+    return None
+  }
+  let tag = if m.tile_count > 0 { 324 } else { 273 }
+  guard self.raw.fields.get(tag) is Some(Payloads(parts)) &&
+    parts.length() == m.tile_count + m.strip_count else {
+    raise @dng.Invalid("missing compressed RAW blocks")
+  }
+  if m.compression == 7 && !parts.all(movable_jpeg) {
+    return None
+  }
+  Some(parts)
+}
+
+///|
 // Preserve the source layout even when it isn't a layout our encoders
 // produce (e.g. planar strips or right-aligned JPEG XL highlights).
 fn start_copy(
   file : Container,
   source : Bytes,
   reader : @dng.RawRows,
+  parts : Array[BytesView],
 ) -> Encoder raise @dng.DngError {
   let m = reader.meta
-  let (tag, tw, th) = if m.tile_count > 0 {
-    (324, m.tile_width, m.tile_height)
+  let (tw, th) = if m.tile_count > 0 {
+    (m.tile_width, m.tile_height)
   } else {
-    (273, m.width, m.rows_per_strip)
-  }
-  guard file.raw.fields.get(tag) is Some(Payloads(parts)) &&
-    parts.length() == m.tile_count + m.strip_count else {
-    raise @dng.Invalid("missing compressed RAW blocks")
+    (m.width, m.rows_per_strip)
   }
   let l : Layout = {
     width: m.width,

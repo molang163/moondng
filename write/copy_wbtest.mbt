@@ -158,3 +158,65 @@ test "Auto reads back separate planes and globally interleaved strips in logical
     assert_eq(@dng.decode(kept).to_le_bytes(), @dng.decode(src).to_le_bytes())
   }
 }
+
+///|
+// The last strip can fill a 512-byte sector (DJI FC4382) or an entire
+// 4096-byte page (FC9287). Repacking the metadata moves both strips.
+fn padded_jpeg(
+  length : Int32,
+  padding : Byte,
+  shift~ : Int32 = 0,
+  trailer~ : Bytes = b"",
+) -> Bytes raise @dng.DngError {
+  let l = layout(2, 4, 1, 0, 0, Unsigned(8), LosslessJPEG)
+  let file = test_camera(Monochrome).container(l)
+  ignore(start(file, l, None))
+  let fields = file.raw.fields
+  for tag in [322, 323, 324, 325] {
+    fields.remove(tag)
+  }
+  fields[273] = longs(true, [])
+  fields[278] = longs(true, [2])
+  fields[279] = longs(true, [])
+  let block = @ljpeg.encode(FixedArray::make(4, 128), 2, 2, 1, 8)
+  let first = 5120 + shift
+  let second = if length == 504 { 8200 } else { 8192 }
+  let size = second - 5120
+  let header = file.prefix(false, [size, length], first.to_int64())
+  header.flatten([
+    Bytes::make(first - header.length, 0),
+    block,
+    Bytes::make(size - block.length(), 0),
+    block,
+    Bytes::make(length - block.length() - trailer.length(), padding),
+    trailer,
+  ])
+}
+
+///|
+test "Auto re-encodes JPEG when a later strip needs sector alignment" {
+  for length in [504, 4096] {
+    let source = padded_jpeg(length, 0xa5)
+    let expected = small(8, _ => 128)
+    assert_eq(@dng.decode(source).data.to_le_bytes(), expected.to_le_bytes())
+    let kept = []
+    let result = convert_verified(source, kept=b => kept.push(b))
+    assert_eq(kept, [false])
+    check_dng(expected, result)
+    assert_eq(result, convert(source, compression=LosslessJPEG))
+    assert_eq(convert_verified(source, lossy=true), result)
+    // The padding can itself end in a second EOI or EOI plus zeroes.
+    for trailer in [b"\xff\xd9", b"\xff\xd9\x00\x00"] {
+      let embedded = padded_jpeg(length, 0xa5, trailer~)
+      assert_eq(convert_verified(embedded), result)
+      assert_eq(convert_verified(embedded, lossy=true), result)
+    }
+    let zeros = padded_jpeg(length, 0)
+    let same = convert_verified(zeros, kept=b => kept.push(b))
+    assert_eq(kept, [false, true])
+    verify_prefix(zeros, same, kept_original=true)
+    let invalid = padded_jpeg(length, 0xa5, shift=2)
+    let bad = Ok(convert_verified(invalid)) catch { e => Err(e) }
+    assert_true(bad is Err(@dng.Invalid(_)))
+  }
+}

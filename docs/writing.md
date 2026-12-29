@@ -88,7 +88,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ## 分块与兼容性
 
-默认的 `--compression auto` 会原样复制已压缩的主图块。若主图未压缩，1–4 通道的 8–16 位整数通常用无损 JPEG（`jpeg`），32 位整数和浮点用带预测器的 Deflate（`deflate`）。明确指定 `jpeg`、`jxl`、`deflate` 或 `none` 会重新编码，`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
+默认的 `--compression auto` 通常会原样复制已压缩的主图块。部分大疆照片的 JPEG 块末尾带有依赖扇区对齐的相机填充数据，这时会重新做无损压缩，感光值不变。若主图未压缩，1–4 通道的 8–16 位整数通常用无损 JPEG（`jpeg`），32 位整数和浮点用带预测器的 Deflate（`deflate`）。明确指定 `jpeg`、`jxl`、`deflate` 或 `none` 会重新编码，`none` 写未压缩条带。JPEG 用 SOF3 左值预测和每块独立的 Huffman 表，目标约 128 KiB 未压缩数据。能整除时把相邻两列或四列 CFA 分到不同分量，让预测器跟随同色感光点。块边补齐的样本不会参与原图摘要。
 
 原片已用有损 JPEG（`Compression=34892`）时，`auto` 会逐字节保留原 JPEG 块和共享表。这样不会再损失细节，也无法恢复拍摄时已丢弃的信息。LibRaw 读取这类原片时会应用相机的多项式曲线，保留码流也保住了这种读法。指定 `--compression jpeg` 可强制把解码值改存为无损 SOF3，文件可能变大，LibRaw 导出的值也可能因曲线处理不同而改变。
 

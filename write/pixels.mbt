@@ -2,7 +2,8 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-/// Auto copies existing compressed strips and tiles byte for byte.
+/// Auto copies compressed strips and tiles byte for byte, except for
+/// JPEG blocks that need sector alignment. Those are re-encoded losslessly.
 /// For new files and uncompressed inputs it uses lossless JPEG for
 /// 8–16 bit images with up to four samples per pixel, strips for larger
 /// plane counts, and predicted Deflate for uint32 and floating point.
