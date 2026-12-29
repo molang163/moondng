@@ -96,7 +96,6 @@ jobs:
     steps:
       - *checkout
       - name: Install the ImageIO fix from its own module ZIP
-        id: install
         shell: bash
         run: |
           mkdir -p evidence "$RUNNER_TEMP/src"
@@ -121,15 +120,10 @@ jobs:
           cd rawdemo
           moon install ../package/cmd/moondng
           shasum -a 256 "$HOME/.moon/bin/moondng"
-      - name: Repeat the original four exports with the new CLI
+      - name: Measure ImageIO default, SDR and HDR against stripped JPEGs and Apple controls
         shell: bash
         working-directory: ${{ runner.temp }}/src
-        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/imageio.log"
-      - name: Check real Exif and controls with Apple ImageIO
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        shell: bash
-        working-directory: ${{ runner.temp }}/src
-        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio-confirm.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/confirm.log"
+        run: bash "$GITHUB_WORKSPACE/.github/hdr-imageio-pixels.sh" "$HOME/.moon/bin/moondng" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/pixels.log"
       - *artifacts
 
   compare:
