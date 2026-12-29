@@ -115,6 +115,13 @@ def update(ctx, site, *, scenario):
                 page.goto(url)
                 page.locator("html.started").wait_for()
                 page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                if scenario == "busy":
+                    # Open the photo under the old worker before a real update
+                    # can legitimately refresh the still-idle start page.
+                    page.reload()
+                    page.locator("html.started").wait_for()
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
                                        ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
                     path = Path(root) / name
@@ -124,19 +131,23 @@ def update(ctx, site, *, scenario):
                     path.write_text(text, encoding="utf-8")
                     later = path.stat().st_mtime + 60
                     os.utime(path, (later, later))
-                page.reload()
-                page.locator("html.started").wait_for()
                 if scenario == "busy":
-                    page.locator("#file").set_input_files(SAMPLE)
-                    ready(page)
                     page.evaluate("""async () => {
-                        const old = async () => !(await caches.keys()).every(key => key.includes("-ffff"));
-                        while (await old()) await new Promise(again => setTimeout(again, 50));
+                        const sw = navigator.serviceWorker;
+                        if (!sw.controller) throw Error("the old page is not controlled");
+                        const registration = await sw.ready;
+                        const changed = new Promise((resolve, reject) => {
+                            sw.addEventListener("controllerchange", () => resolve(), {once: true});
+                            setTimeout(() => reject(Error("no controller change")), 15000);
+                        });
+                        await Promise.all([changed, registration.update()]);
                     }""")
+                    page.wait_for_function("async () => (await caches.keys()).every(key => key.includes('-ffff'))")
                     page.locator("#home").click()
                     page.locator("html.started").wait_for()
                     expect(footer).not_to_contain_text("v99.0.0")
-                    page.reload()
+                page.reload()
+                page.locator("html.started").wait_for()
                 expect(footer).to_contain_text("v99.0.0", timeout=15000)
             finally:
                 page.close()
