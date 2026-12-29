@@ -10,6 +10,7 @@ priv struct LossyBand {
 ///|
 priv struct Lossy {
   distance : Double
+  alternative : LosslessOption?
   bayer : Bool
   active : @dng.Rect
   tables : Array[FixedArray[UInt16]]
@@ -59,6 +60,7 @@ fn start_lossy(
   file : Container,
   reader : @dng.RawRows,
   distance : Double,
+  alternative : LosslessOption?,
   rows~ : (Int32) -> Unit,
 ) -> Encoder raise @dng.DngError {
   let m = reader.meta
@@ -77,6 +79,7 @@ fn start_lossy(
   }
   let plan = Lossy::{
     distance,
+    alternative,
     bayer: m.bayer.is_bayer(),
     active: m.active,
     tables,
@@ -127,6 +130,9 @@ fn Lossy::push(
   chunks : Array[Bytes],
 ) -> Unit raise @dng.DngError {
   let l = enc.l
+  if self.alternative is Some(option) && option.jpeg is Some(jpeg) {
+    option.minimum += jpeg.min_bytes(src, rows)
+  }
   let stride = l.tw * l.planes
   let half = ceil_div(l.width, 2)
   for row in 0..<rows {

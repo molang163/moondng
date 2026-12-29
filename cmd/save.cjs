@@ -5,7 +5,7 @@ const {randomUUID} = require("node:crypto");
 
 // Publish only after writing and any readback have finished. A hard link
 // cannot replace an existing output, even if two processes race.
-function withOutput(output, write) {
+function withOutput(output, write, publish = () => true) {
   const tmp = path.join(path.dirname(output), ".moondng-" + randomUUID() + ".tmp");
   const fd = fs.openSync(tmp, "wx+");
   try {
@@ -15,7 +15,7 @@ function withOutput(output, write) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.linkSync(tmp, output);
+    if (publish(result)) fs.linkSync(tmp, output);
     return result;
   } finally {
     fs.unlinkSync(tmp);

@@ -83,10 +83,54 @@ test "verified copies only change samples when explicitly requested" {
     let copy = convert_verified(input)
     verify(input, copy)
     assert_eq(@dng.inspect_dng(copy).compression, 7)
-    let lossy = convert_verified(input, lossy=true)
+    let decisions = []
+    let compact = convert_verified(input, lossy=true, fallback=v => {
+      decisions.push(v)
+    })
+    assert_eq(decisions, [true])
+    assert_eq(compact, copy)
+    assert_eq(convert(input, compression=AutoLossyJPEGXL), copy)
     let expected = if sensor is LinearRGB { 0.5 } else { 0.2 }
-    assert_eq(lossy, convert(input, compression=LossyJPEGXL(expected)))
+    let lossy = convert(input, compression=LossyJPEGXL(expected))
+    assert_true(lossy.length() > compact.length())
     verify(input, lossy, lossy_jxl=expected)
+  }
+}
+
+///|
+test "Smaller compares complete edited DNGs across bits and partial tiles" {
+  let camera = test_camera(Bayer(RGGB))
+  let edits = parse_edits(b"{\"exposure\":0.5}")
+  for (bits, width, height) in [(8, 13, 21), (12, 261, 259), (16, 513, 19)] {
+    let data = small(width * height, i => {
+      // Include the special zero-suffix category 16, a short final band
+      // and partial tiles. These are the edges of the SOF3 size bound.
+      if bits == 16 {
+        (i & 2) << 14
+      } else {
+        (i * 1999) & ((1 << bits) - 1)
+      }
+    })
+    let source = encode(
+      data,
+      width~,
+      height~,
+      camera~,
+      bits~,
+      compression=Uncompressed,
+    )
+    let exact = convert(source, edits~)
+    let forced = convert(source, edits~, compression=LossyJPEGXL(0.2))
+    let use_exact = exact.length() <= forced.length()
+    let decisions = []
+    let result = convert_verified(source, edits~, lossy=true, fallback=v => {
+      decisions.push(v)
+    })
+    assert_eq(decisions, [use_exact])
+    assert_eq(result, if use_exact { exact } else { forced })
+    if use_exact {
+      check_dng(data, result)
+    }
   }
 }
 
@@ -108,13 +152,14 @@ test "detect VarDCT without a distance hint in both grayscale and RGB" {
       let fields = enc.file.raw.fields
       fields[65101] = fields[52553]
       fields.remove(52553)
-      let source = enc.collect(reader)
+      let source = enc.collect(reader).1
       let rows = @dng.read_rows(source)
       assert_eq(rows.meta.jxl_distance, None)
       assert_eq(rows.is_lossy(), compression is LossyJPEGXL(_))
       let (writer, input) = transcode(source, compression=AutoLossyJPEGXL)
       assert_eq(writer.kept_original(), rows.is_lossy())
-      let output = writer.collect(input)
+      // Inspect the first candidate itself, before any size comparison.
+      let output = writer.assemble(writer.pull(input))
       if rows.is_lossy() {
         assert_eq(writer.lossy_distance(), None)
         verify_prefix(source, output, kept_original=true)

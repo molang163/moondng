@@ -144,6 +144,22 @@ pub fn chunk(index : Int32) -> Bytes {
 }
 
 ///|
+// A positive result starts a replacement stream at a new header offset.
+#export_name("smallerLossless")
+pub fn smaller_lossless() -> Int32 {
+  guard current.val is Some(job) else { return -1 }
+  let alternative = job.encoder.smaller_lossless() catch {
+    e => {
+      failure.val = @utf8.encode(Show::to_string(e))
+      return -1
+    }
+  }
+  guard alternative is Some((encoder, input)) else { return 0 }
+  current.val = Some({ ..job, encoder, input, chunks: [], })
+  encoder.header_size
+}
+
+///|
 #export_name("finish")
 pub fn finish() -> Bytes {
   guard current.val is Some(job) else { return b"" }

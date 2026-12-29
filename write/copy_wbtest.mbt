@@ -17,8 +17,10 @@ test "Auto copies compressed originals and only compact mode changes lossless sa
   )
   let jpeg = convert_verified(input, kept=report)
   let xl = convert(input, compression=LosslessJPEGXL)
-  let lossy = convert_verified(xl, lossy=true, kept=report)
-  assert_eq(results, [false, false])
+  let compact = convert_verified(xl, lossy=true, kept=report)
+  assert_eq(compact, convert(xl))
+  let lossy = convert(xl, compression=LossyJPEGXL(0.2))
+  assert_eq(results, [false, true])
   let edits = parse_edits(b"{\"exposure\":0.8}")
   for src in [jpeg, xl, lossy] {
     let progress = []
@@ -54,11 +56,11 @@ test "Auto copies compressed originals and only compact mode changes lossless sa
     e => Err(e)
   }
   assert_true(invalid is Err(@dng.InvalidOption(_)))
-  assert_eq(results, [false, false, true, true, true, true])
+  assert_eq(results, [false, true, true, true, true, true])
   let (enc, reader) = transcode(lossy, compression=LossyJPEGXL(0.7))
   assert_false(enc.kept_original())
   assert_eq(enc.lossy_distance(), Some(0.7))
-  verify(lossy, enc.collect(reader), lossy_jxl=0.7)
+  verify(lossy, enc.collect(reader).1, lossy_jxl=0.7)
   let bad = Ok(convert_verified(b"invalid", kept=report)) catch { e => Err(e) }
   assert_true(bad is Err(_))
   assert_eq(results.length(), 6)

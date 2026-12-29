@@ -233,7 +233,8 @@ test "generate a default JPEG preview when a lossy source has none" {
     bits=12,
     camera=test_camera(Bayer(RGGB)),
   )
-  let result = convert_verified(source, lossy=true)
+  let result = convert(source, compression=LossyJPEGXL(0.2))
+  verify(source, result, lossy_jxl=0.2)
   let m = @dng.inspect_dng(result)
   assert_eq(m.auxiliary.length(), 1)
   assert_eq(m.auxiliary[0].preview.unwrap().settings, "Default")
