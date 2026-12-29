@@ -90,6 +90,12 @@ fn start_lossy(
     guard width <= 100000 && height <= 100000 && width <= 256000000 / height else {
       raise @dng.Unsupported("padded Bayer image exceeds the DNG size limit")
     }
+    // Extending the image must not turn a rejected rectangle into a
+    // black reference made of repeated edge samples.
+    if (width != m.width || height != m.height) &&
+      m.compatibility.issues.any(issue => issue.field == "MaskedAreas") {
+      file.raw.fields.remove(50830)
+    }
     // Keep the input stride and row count for push and the size comparison.
     let across = width / tw
     { ..layout, tw, th, across, blocks: across * (height / th), }

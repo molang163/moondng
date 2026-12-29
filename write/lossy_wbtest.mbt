@@ -197,6 +197,44 @@ test "lossy Bayer never leaves the main transparency mask smaller than its RAW" 
 }
 
 ///|
+test "Bayer padding does not turn ignored MaskedAreas into optical black samples" {
+  for
+    (w, has_active, outside) in [
+      (33, true, true),
+      (33, false, true),
+      (33, true, false),
+      (32, true, true),
+    ] {
+    let l = layout(w, 32, 1, 2, 2, Unsigned(16), Uncompressed)
+    let camera = test_camera(Bayer(RGGB))
+    let file = camera.container(l)
+    if has_active {
+      file.raw.fields[50829] = longs(true, [0, 1, 32, w])
+    }
+    let areas = if has_active { [0, 0, 32, 1] } else { [] }
+    if outside {
+      areas.append([0, w, 32, w + 1])
+    }
+    file.raw.fields[50830] = longs(true, areas)
+    let enc = start(file, l, None)
+    let source = enc.assemble(enc.push(small(w * 32, i => i * 30)))
+    let original = @dng.inspect_dng(source)
+    assert_eq(original.masked_areas.is_empty(), outside)
+    let dest = convert(source, compression=LossyJPEGXL(0.2))
+    let after = @dng.inspect_dng(dest)
+    assert_eq(original.masked_areas, after.masked_areas)
+    if w != after.width && outside {
+      assert_false(@dng.tiff_directories(dest)[0].fields.contains(50830))
+    } else {
+      assert_eq(
+        @dng.tag_bytes(dest, "ifd0", 50830),
+        @dng.tag_bytes(source, "ifd0", 50830),
+      )
+    }
+  }
+}
+
+///|
 test "verified copies only change samples when explicitly requested" {
   let progress = []
   let bad = Ok(convert_verified(b"invalid", progress=p => progress.push(p))) catch {
