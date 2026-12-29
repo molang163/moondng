@@ -45,10 +45,12 @@ fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
 ///|
 fn Pool::start(self : Pool) -> Unit {
   let fail = reason => {
-    self.failure = say(
-      "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
-      "This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari. \{reason}",
-    )
+    let words = by_id("notice").get("dataset")
+    self.failure = if app.chinese {
+      words.str("engineZh") + reason
+    } else {
+      words.str("engineEn") + " " + reason
+    }
     self.pending.clear()
     page().mark("waiting", false)
     page().mark("held", false)

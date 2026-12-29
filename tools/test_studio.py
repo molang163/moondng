@@ -1080,6 +1080,23 @@ def brush_recipe(page, html):
         raise ValueError(errors)
 
 
+def unavailable_engine(page):
+    # With WebAssembly turned off, WebKit still hands bytes to a real worker.
+    # The worker must reply, even when WebAssembly.RuntimeError is absent.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc."});
+        const url = URL.createObjectURL;
+        URL.createObjectURL = blob => url(blob.type === "text/javascript"
+            ? new Blob(["self.WebAssembly = undefined;\\n", blob], {type: blob.type}) : blob);
+    }""")
+    page.reload()
+    expect(page.locator("#notice")).to_contain_text("This browser cannot run the engine")
+    page.locator("#file").set_input_files(SAMPLE)
+    expect(page.locator("#choose-wait")).to_be_hidden()
+    expect(page.locator("#notice")).to_be_visible()
+    page.context.close()
+
+
 def interrupted_open(page):
     # Hold the decode after the real file header, then reload the same tab.
     # The test never writes the recovery marker itself.
@@ -1218,7 +1235,8 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
-                merge_pair, low_memory, panorama, bayer_strips, late_bayer_export, interrupted_open)
+                merge_pair, low_memory, panorama, bayer_strips, late_bayer_export, interrupted_open,
+                unavailable_engine)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1264,7 +1282,7 @@ def main():
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
-                                         interrupted_open, studio_files, merge_pair)
+                                         interrupted_open, unavailable_engine, studio_files, merge_pair)
                     section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
                     browser.close()
