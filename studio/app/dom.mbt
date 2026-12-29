@@ -411,7 +411,12 @@ extern "js" fn Js::lost_picture(self : Js) -> Bool =
   #|c => c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 0
 
 ///|
-/// Only the small Camera swatch lacks a source when the file is unloaded.
+/// The histogram and mosaic may legitimately be transparent in the center.
+extern "js" fn Js::empty_bitmap(self : Js) -> Bool =
+  #|c => !new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer).some(v => v !== 0)
+
+///|
+/// Small thumbnails can outlive the corresponding decoded photograph.
 extern "js" fn Js::save_swatch(self : Js) -> () -> Unit =
   #|c => {
   #|  const g = c.getContext("2d"), pixels = g.getImageData(0, 0, c.width, c.height);

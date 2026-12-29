@@ -747,6 +747,49 @@ def drag_preview(page, canvas, *, touch=False):
     original.dispose()
 
 
+def resume_steps(page):
+    """Return from another app with the current and pinned stages intact or lost."""
+    page.locator("#raw-compare").tap()
+    expect(page.locator("#raw-reference")).to_be_visible()
+    page.locator("#raw-stage-2").tap()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+    expect(page.locator("#raw-loupe")).to_be_visible()
+    # Coalesced foreground events on an intact page must not render again.
+    calls = page.evaluate("""async () => {
+        const send = Worker.prototype.postMessage, renders = [];
+        Worker.prototype.postMessage = function(msg, ...args) {
+            if (msg.kind === "render" || msg.kind === "inspectRender") renders.push(msg.kind);
+            return send.call(this, msg, ...args);
+        };
+        window.dispatchEvent(new Event("pageshow"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        Worker.prototype.postMessage = send;
+        return renders;
+    }""")
+    if calls:
+        raise ValueError(f"resuming an intact photo rendered it again: {calls}")
+    with page.expect_download() as before:
+        page.locator("#raw-png").tap()
+    expected = before.value.path().read_bytes()
+    page.evaluate("""() => {
+        const layers = ["photo", "reference", "loupe", "histogram"].map(id => document.getElementById("raw-" + id));
+        const read = c => c === layers[3] ? c.toDataURL() :
+            c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 5, 1).data.toString();
+        const before = layers.map(read);
+        if (before[0] === before[1]) throw Error("the two sides of the split must be different");
+        window.splitRestored = () => layers.every((c, i) => read(c) === before[i]);
+        for (const c of layers) c.width = c.width;
+        window.dispatchEvent(new Event("pageshow"));
+    }""")
+    page.wait_for_function("() => window.splitRestored()", timeout=30000)
+    expect(page.locator("#raw-stage-2")).to_have_attribute("aria-pressed", "true")
+    with page.expect_download() as after:
+        page.locator("#raw-png").tap()
+    if after.value.path().read_bytes() != expected:
+        raise ValueError("resuming a split changed the exported PNG")
+
+
 def phone_export(page):
     # Stand in only for the OS share sheet. Use a real picker File and verify
     # the file handed off on a fresh tap against the actual JPEG download.
@@ -819,6 +862,11 @@ def phone_export(page):
     expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
     page.wait_for_function("() => window.restored()", timeout=10000)
     expect(page.locator("#detail")).to_be_visible()
+    page.evaluate("""() => {
+        for (const c of document.querySelectorAll("#detail, .frame canvas")) c.width = c.width;
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""")
+    page.wait_for_function("() => window.restored()", timeout=10000)
     # Sharing belongs to the download even after moving to the next frame.
     page.locator(".frame").nth(1).tap()
     ready(page)
@@ -846,6 +894,7 @@ def phone_export(page):
         descriptions.add(page.locator("#raw-step").inner_text())
     if "" in descriptions or len(descriptions) != 4:
         raise ValueError("each development stage should have its own explanation")
+    resume_steps(page)
     page.locator("#raw-close").tap()
     expect(page.locator("#details")).to_be_visible()
     # Adding a photo should bring its thumbnail into the narrow filmstrip.

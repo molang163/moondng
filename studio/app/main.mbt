@@ -552,6 +552,7 @@ fn main {
   start_library()
   start_gestures()
   start_keys()
+  watch_screen()
   on_resize(view.box, () => {
     if view.ready {
       view.reduction = 0

@@ -324,11 +324,6 @@ fn run_export() -> Unit {
   if list.is_empty() {
     return
   }
-  let restore_camera = if camera.offered {
-    camera.picture.save_swatch()
-  } else {
-    () => ()
-  }
   pause_strip()
   exporter.running = true
   processing(current.processing_size())
@@ -354,18 +349,7 @@ fn run_export() -> Unit {
     view.idle = None
     view.busy = false
     by_id("saver").call("close")
-    let lost = (view.base_area is Some(_) && view.base.lost_picture()) ||
-      (!view.fit && view.detail_area is Some(_) && view.detail.lost_picture())
-    if lost && !low_memory {
-      for frame in app.frames {
-        if !physical_equal(frame, current) &&
-          frame.has_thumb &&
-          frame.thumb.lost_picture() {
-          frame.has_thumb = false
-          previews.push(frame)
-        }
-      }
-    }
+    recover_strip()
     if app.current is Some(frame) &&
       physical_equal(frame, current) &&
       view.ready {
@@ -373,20 +357,12 @@ fn run_export() -> Unit {
       view.tiles = ""
       camera.forget_request()
       refresh()
-      if lost && camera.offered {
-        restore_camera()
-      }
-      // Canceling while the export waits for a preview invalidates that
-      // preview. Leave intact canvases alone so a failed edit isn't retried
-      // and its error doesn't overwrite the export notice.
-      if interrupted || lost {
-        view.redraw()
-      } else {
-        view.pump()
-        // Changing sessions also invalidated the preset thumbnails.
-        draw_looks()
-        fill_strip()
-      }
+      // Canceling while waiting for a preview invalidates that preview.
+      // Leave intact pictures alone: retrying an invalid edit hides the notice.
+      recover_view(interrupted~)
+      view.pump()
+      draw_looks()
+      fill_strip()
     } else {
       view.open(current)
     }

@@ -112,6 +112,7 @@ priv enum Match {
 priv struct Camera {
   mut cell : Js
   mut picture : Js
+  mut restore : () -> Unit
   /// The file has a preview that can be compared with the sensor data.
   mut offered : Bool
   mut answer : Match
@@ -123,6 +124,7 @@ priv struct Camera {
 let camera : Camera = {
   cell: nothing(),
   picture: nothing(),
+  restore: () => (),
   offered: false,
   answer: Unasked,
   wish: _ => (),
@@ -180,6 +182,7 @@ fn Camera::forget_request(self : Camera) -> Unit {
 /// A new photograph has no preview until its file has been read.
 fn Camera::leave(self : Camera) -> Unit {
   self.offered = false
+  self.restore = () => ()
   self.answer = Unasked
   self.wish = _ => ()
   self.cell.mark("busy", false)
