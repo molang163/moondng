@@ -79,8 +79,8 @@ def slow_start(ctx, site):
     print("A photo chosen before the program arrived opened after two lost connections.")
 
 
-def update(ctx, site, *, busy):
-    """Publish another version. An idle page moves to it, an open photo stays."""
+def update(ctx, site, *, scenario):
+    """Exercise an update from an idle page, an open photo or a 0.5.2 registration."""
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -93,7 +93,26 @@ def update(ctx, site, *, busy):
             page = ctx.new_page()
             footer = page.locator("footer")
             try:
-                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                url = f"http://127.0.0.1:{server.server_port}/"
+                if scenario == "0.5.2":
+                    # An update in the background reuses 0.5.2's worker URL.
+                    # The first visit to the new page may already be offline.
+                    (Path(root) / "old.html").write_text("<!doctype html>", encoding="utf-8")
+                    page.goto(url + "old.html")
+                    page.evaluate("""async () => {
+                        await navigator.serviceWorker.register("./sw.js");
+                        await navigator.serviceWorker.ready;
+                    }""")
+                    page.close()
+                    ctx.set_offline(True)
+                    page = ctx.new_page()
+                    page.goto(url)
+                    page.locator("html.started").wait_for()
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
+                    print("The first mobile visit after a 0.5.2 update opened a DNG offline.")
+                    return
+                page.goto(url)
                 page.locator("html.started").wait_for()
                 page.evaluate("navigator.serviceWorker.ready.then(() => true)")
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
@@ -107,7 +126,7 @@ def update(ctx, site, *, busy):
                     os.utime(path, (later, later))
                 page.reload()
                 page.locator("html.started").wait_for()
-                if busy:
+                if scenario == "busy":
                     page.locator("#file").set_input_files(SAMPLE)
                     ready(page)
                     page.evaluate("""async () => {
@@ -123,7 +142,7 @@ def update(ctx, site, *, busy):
                 page.close()
                 server.shutdown()
                 thread.join()
-    print("A new version waited for an open photo." if busy else "A new version replaced an idle page.")
+    print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
 
 
 def check(ctx, site, shots, *, mobile):
@@ -297,8 +316,9 @@ def main():
                     act(ctx, args.site, **options)
 
         visit(slow_start, False)
-        visit(update, False, busy=False)
-        visit(update, True, busy=True)
+        visit(update, False, scenario="idle")
+        visit(update, True, scenario="busy")
+        visit(update, True, scenario="0.5.2")
         for mobile in (True, False):
             visit(check, mobile, shots=args.shots, mobile=mobile)
 
