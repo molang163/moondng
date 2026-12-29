@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 1d0e93ddb9267e2f8e71d0ce854df6da630ae032
+          ref: 8e33a0680bc6c88266c2aa644efcea5c0990974d
           path: candidate
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
