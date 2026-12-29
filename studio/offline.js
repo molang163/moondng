@@ -4,12 +4,17 @@ const root = self.registration.scope;
 const prefix = "moondng-" + root + "-";
 // A background update from 0.5.2 uses plain sw.js. It doesn't tell us
 // which engine the first offline visit will need.
-const engines = self.location.search === "?mobile" ? ["mobile.wasm"]
-  : self.location.search === "?engine" ? ["engine.wasm"]
-  : ["engine.wasm", "mobile.wasm"];
+const names = __ENGINES__;
+const engines = self.location.search === "?mobile" ? [names.mobile]
+  : self.location.search === "?engine" ? [names.engine]
+  : [names.engine, names.mobile];
 const version = prefix + "__VERSION__-" + engines.join("-");
 const assets = __ASSETS__;
 assets.push(...engines);
+
+// An open or browser-cached page from 0.5.2 or earlier still requests these
+// without a digest. Keep its script and engine together.
+const before = ["app.js", "engine.wasm", "style.css", "worker.js"];
 
 self.addEventListener("install", event => {
   // A 0.5.2 tab may still need its matching engine after loading app.js.
@@ -26,9 +31,11 @@ self.addEventListener("activate", event => {
     const cache = await caches.open(version);
     for (const key of await caches.keys()) {
       if (!key.startsWith(prefix) || key === version) continue;
-      // Pages up to 0.5.2 load their worker again after closing the photos.
-      const worker = await (await caches.open(key)).match(root + "worker.js");
-      if (worker) await cache.put(root + "worker.js", worker);
+      const old = await caches.open(key);
+      for (const path of before) {
+        const response = await old.match(root + path);
+        if (response) await cache.put(root + path, response);
+      }
       await caches.delete(key);
     }
     await self.clients.claim();
@@ -38,8 +45,10 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   const {request} = event;
   if (request.method !== "GET" || !request.url.startsWith(root)) return;
-  const path = request.url.slice(root.length).split("?")[0] || "index.html";
-  if (!assets.includes(path) && path !== "worker.js") return;
+  const address = request.url.slice(root.length);
+  const name = address.split("?")[0] || "index.html";
+  const path = assets.includes(name) ? name : address;
+  if (!assets.includes(path) && !before.includes(path)) return;
   event.respondWith((async () => {
     const cache = await caches.open(version);
     return await cache.match(root + path) || fetch(request);

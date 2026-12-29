@@ -69,17 +69,22 @@ def examples(args):
     return {"7280": ("Sigma fp", sample_file(sample, ROOT / "examples", False))}
 
 
-def offline_site(out, samples):
-    assets = ["index.html", "app.js"]
+def asset_url(path):
+    # WebKit can reuse a script or engine even after the offline cache changes.
+    return path.name + "?" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def offline_site(out, samples, script, engines):
+    assets = ["index.html", script]
     for name in ("manifest.webmanifest", "icon-192.png", "icon-512.png"):
         shutil.copy(HERE / name, out)
         assets.append(name)
     assets.extend(f"photos/{key}.avif" for key in ("hero", *samples))
     worker = (HERE / "offline.js").read_text(encoding="utf-8")
-    worker = worker.replace("__ASSETS__", json.dumps(assets))
+    worker = worker.replace("__ASSETS__", json.dumps(assets)).replace("__ENGINES__", json.dumps(engines))
     digest = hashlib.sha256(worker.encode())
-    for path in [*assets, "engine.wasm", "mobile.wasm"]:
-        digest.update((out / path).read_bytes())
+    for url in [*assets, *engines.values()]:
+        digest.update((out / url.partition("?")[0]).read_bytes())
     (out / "sw.js").write_text(worker.replace("__VERSION__", digest.hexdigest()[:16]), encoding="utf-8")
 
 
@@ -145,17 +150,20 @@ def main():
 
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "samples").mkdir(exist_ok=True)
-    sizes = json.dumps({"mobile": mobile.stat().st_size, "engine": engine.stat().st_size})
-    head = (HERE / "site-head.html").read_text(encoding="utf-8").rstrip().replace("__SIZES__", sizes)
-    html = html.replace("<!--EARLY-->", head)
-    html = html.replace("<!--SCRIPT-->", worker + '<script src="app.js" onerror="loadAgain(this)"></script>')
-    (args.out / "index.html").write_text(html, encoding="utf-8")
     (args.out / "app.js").write_text(script, encoding="utf-8")
     shutil.copy(engine, args.out / "engine.wasm")
     shutil.copy(mobile, args.out / "mobile.wasm")
+    url = asset_url(args.out / "app.js")
+    engines = {name: asset_url(args.out / f"{name}.wasm") for name in ("engine", "mobile")}
+    sizes = json.dumps({"mobile": mobile.stat().st_size, "engine": engine.stat().st_size})
+    head = (HERE / "site-head.html").read_text(encoding="utf-8").rstrip()
+    head = head.replace("__APP__", url).replace("__SIZES__", sizes).replace("__ENGINES__", json.dumps(engines))
+    html = html.replace("<!--EARLY-->", head)
+    html = html.replace("<!--SCRIPT-->", worker + f'<script src="{url}" onerror="loadAgain(this)"></script>')
+    (args.out / "index.html").write_text(html, encoding="utf-8")
     for _, path in samples.values():
         shutil.copy(path, args.out / "samples")
-    offline_site(args.out, samples)
+    offline_site(args.out, samples, url, engines)
     print(args.out)
 
 
