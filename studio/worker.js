@@ -290,7 +290,8 @@ onmessage = ({data}) => {
       for (const part of reply.parts ?? []) buffers.push(part.buffer, part.linear, part.camera?.buffer);
       postMessage({kind: data.kind, id: data.id, ...reply}, buffers.filter(Boolean));
     } catch (e) {
-      postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e), errorCode: e instanceof WebAssembly.RuntimeError ? "trap" : e?.errorCode});
+      const trap = typeof WebAssembly !== "undefined" && e instanceof WebAssembly.RuntimeError;
+      postMessage({kind: data.kind, id: data.id, error: String(e?.message ?? e), errorCode: trap ? "trap" : e?.errorCode});
     }
   });
 };

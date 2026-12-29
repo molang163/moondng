@@ -45,7 +45,9 @@
         <p id="load-message" role="alert"></p>
         <button id="retry" type="button" class="primary"></button>
       </div>
-      <div id="notice" role="status" hidden></div>
+      <div id="notice" role="status" hidden
+        data-engine-zh="这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。"
+        data-engine-en="This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari."></div>
       <span id="original" hidden></span>
     </div>
     <div class="film"><div id="strip"></div>
@@ -228,6 +230,14 @@
       script.src = src.split("?")[0] + "?" + Date.now();
       script.onerror = () => loadAgain(script);
       setTimeout(() => document.body.append(script), 2000);
+    }
+  </script>
+  <script>
+    // Keep this separate. Old Safari cannot even parse the startup script.
+    if (typeof showWords !== "function" || !window.HTMLDialogElement) {
+      var warning = document.getElementById("notice");
+      warning.textContent = warning.getAttribute(/^zh/i.test(navigator.language) ? "data-engine-zh" : "data-engine-en");
+      warning.hidden = false;
     }
   </script>
   <!--SCRIPT-->
