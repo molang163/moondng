@@ -104,9 +104,22 @@ priv struct Prefix {
 ///|
 // Without MakerNoteSafety=1, offsets inside an opaque MakerNote can be
 // absolute. Allocate directories and other values around its source range.
-fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
+fn Prefix::reserve(
+  self : Prefix,
+  len : Int32,
+  sector~ : Int32 = 1,
+) -> Int32 raise @dng.DngError {
   let align = self.align
-  let mut start = self.length
+  // For a sector-padded JPEG the *end* of the strip must stay aligned,
+  // including when a pinned MakerNote pushes the strip further forward.
+  fn place(at : Int32) -> Int32 raise @dng.DngError {
+    let gap = (0 - len - at) & (sector - 1)
+    guard gap % align == 0 && at <= 0x7fffffff - gap else {
+      raise @dng.Unsupported("cannot align auxiliary JPEG sector")
+    }
+    at + gap
+  }
+  let mut start = place(self.length)
   for note in self.notes {
     let pos = note.start_offset()
     if len <= pos - start {
@@ -116,7 +129,7 @@ fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
       guard pos + note.length() <= 0x7fffffff - align + 1 else {
         raise @dng.Unsupported("MakerNote exceeds metadata buffer")
       }
-      start = (pos + note.length() + align - 1) & (0 - align)
+      start = place((pos + note.length() + align - 1) & (0 - align))
     }
   }
   guard len <= 0x7fffffff - start - (align - 1) else {
@@ -130,8 +143,9 @@ fn Prefix::reserve(self : Prefix, len : Int32) -> Int32 raise @dng.DngError {
 fn Prefix::append(
   self : Prefix,
   value : BytesView,
+  sector~ : Int32 = 1,
 ) -> Int32 raise @dng.DngError {
-  let start = self.reserve(value.length())
+  let start = self.reserve(value.length(), sector~)
   self.spans.push((start, value))
   start
 }
@@ -298,8 +312,21 @@ fn Container::prefix(
           }
           Payloads(parts) => {
             let buf = @buffer.Buffer()
+            let jpeg = tag is (273 | 324) &&
+              dir.fields.get(259) is Some(Field(_, 1, compression)) &&
+              (if le {
+                compression is ([7] | [u16le(7)] | [u32le(7)] | [u64le(7)])
+              } else {
+                compression is ([7] | [u16be(7)] | [u32be(7)] | [u64be(7)])
+              })
             for part in parts {
-              let at = if part.is_empty() { 0 } else { prefix.append(part) }
+              let at = if part.is_empty() {
+                0
+              } else if jpeg {
+                prefix.append(part, sector=auxiliary_sector(part))
+              } else {
+                prefix.append(part)
+              }
               num(buf, le, 4, at.to_int64())
             }
             (4, parts.length(), buf.to_bytes()[:])

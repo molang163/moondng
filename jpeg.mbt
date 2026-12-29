@@ -3,7 +3,7 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-using @ljpeg {type JpegHuffman, jpeg_extend}
+using @ljpeg {type JpegHuffman, jpeg_extend, jpeg_alignment}
 
 ///|
 // The SOF3 codec and DCT reader share marker handling and Huffman tables.
@@ -35,19 +35,6 @@ impl @ljpeg.Output for Samples with fn op_get(self, i) {
 #cfg(target="js")
 impl @ljpeg.Output for Samples with fn op_set(self, i, value) {
   self.set(i, value)
-}
-
-///|
-// TileByteCounts can include the unused end of a storage sector. A
-// 4 KiB page is allowed only when both ends of the block are page-aligned.
-fn jpeg_alignment(offset : Int32, count : Int32) -> Int32 {
-  if offset % 4096 == 0 && count % 4096 == 0 {
-    4096
-  } else if (offset + count) % 512 == 0 {
-    512
-  } else {
-    1
-  }
 }
 
 ///|
