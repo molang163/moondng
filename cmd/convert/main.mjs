@@ -10,7 +10,7 @@ function usage(reason) {
   if (reason) console.error("moondng: " + reason);
   console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]");
   console.error("auto keeps compressed images where possible. jpeg and jxl re-encode losslessly.");
-  console.error("--lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2 or RGB at 0.5 only if the result is smaller than auto. --distance 0.1..3 forces lossy encoding.");
+  console.error("--lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2 or RGB at 0.5 only if smaller than auto. Unsupported layouts use auto. --distance 0.1..3 forces lossy encoding.");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc recipe INPUT.dng");
   process.exit(2);
 }
@@ -49,6 +49,7 @@ function convert(api, path, output, code, recipe, distance) {
   if (first < 0) throw new Error(message(api.error()));
   const chosen = api.lossyDistance();
   const kept = api.keptOriginal();
+  const unavailable = api.lossyUnavailable();
   let fallback = false;
   const attempt = fd => {
     let pos = first;
@@ -91,7 +92,8 @@ function convert(api, path, output, code, recipe, distance) {
     written = withOutput(output, attempt, size => size !== null);
   } while (written === null);
   if (written * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
-  if (fallback) console.log("lossless is smaller here, verified decoding and digest");
+  if (unavailable) console.error("moondng: this photo cannot use lossy compression, saved losslessly");
+  else if (fallback) console.log("lossless is smaller here, verified decoding and digest");
   else if (kept) console.log("kept original compressed image");
   else if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
   console.log(`verified ${size} -> ${written} bytes`);

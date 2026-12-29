@@ -12,7 +12,7 @@ let help =
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
   #|    auto keeps compressed images where possible. jpeg and jxl re-encode losslessly.
   #|    --lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2
-  #|    or RGB at 0.5 only if the result is smaller than auto.
+  #|    or RGB at 0.5 only if smaller than auto. Unsupported layouts use auto.
   #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.
   #|  moondng recipe INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]

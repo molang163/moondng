@@ -123,7 +123,8 @@ const actions = {
     const result = api.convert(id, size, lossy, remove_edits, width, height, touch);
     if (result <= 0n) checked(Number(result));
     const outcome = result >> 32n;
-    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n, fallback: outcome === 2n};
+    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n,
+      fallback: outcome === 2n, lossy_unavailable: outcome === 3n};
   },
   async burstAdd({file}) {
     await load(file);

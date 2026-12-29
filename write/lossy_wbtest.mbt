@@ -228,9 +228,20 @@ test "padding does not change which main transparency masks match the RAW" {
         assert_eq(mask.data[i], alpha[i].to_int().to_double())
       }
     } else {
-      for compression in [AutoLossyJPEGXL, LossyJPEGXL(0.2)] {
-        let result = Ok(convert(source, compression~)) catch { e => Err(e) }
-        assert_true(result is Err(@dng.Unsupported(_)))
+      let result = Ok(convert(source, compression=LossyJPEGXL(0.2))) catch {
+        e => Err(e)
+      }
+      assert_true(result is Err(@dng.Unsupported(_)))
+      if width == mask_width {
+        let saved = convert_verified(source, lossy=true)
+        assert_eq(saved, convert(source))
+        assert_eq(
+          @dng.decode_auxiliary(saved, index=0).data.length(),
+          alpha.length(),
+        )
+      } else {
+        let bad = Ok(convert_verified(source, lossy=true)) catch { e => Err(e) }
+        assert_true(bad is Err(_))
       }
     }
   }
@@ -282,6 +293,63 @@ test "Bayer padding does not turn ignored MaskedAreas into optical black samples
 }
 
 ///|
+test "Smaller falls back before encoding unsupported sensor formats" {
+  let wide = @dng.SampleData::U32(
+    FixedArray::makei(256, i => i.reinterpret_as_uint() << 23),
+  )
+  let real = @dng.SampleData::F32(
+    FixedArray::makei(256, i => Float::from_double(i.to_double() / 128.0)),
+  )
+  for
+    (data, sensor) in [
+      (wide, Monochrome),
+      (real, Bayer(RGGB)),
+      (small(256, i => i * 3), xtrans()),
+    ] {
+    for compression in [Auto, Uncompressed] {
+      let source = encode(
+        data,
+        width=16,
+        height=16,
+        camera=test_camera(sensor),
+        compression~,
+      )
+      let decisions = []
+      let dest = convert_verified(
+        source,
+        lossy=true,
+        fallback=v => decisions.push(v),
+        lossy_unavailable=v => decisions.push(v),
+      )
+      assert_eq(decisions, [true, true])
+      assert_eq(dest, convert(source))
+      check_dng(data, dest)
+      let forced = Ok(convert(source, compression=LossyJPEGXL(0.2))) catch {
+        e => Err(e)
+      }
+      assert_true(forced is Err(@dng.Unsupported(_)))
+    }
+  }
+}
+
+///|
+test "Smaller keeps a larger black pattern and its samples" {
+  let l = layout(32, 32, 1, 2, 2, Unsigned(16), Uncompressed)
+  let file = test_camera(Bayer(RGGB)).container(l)
+  file.raw.fields[50713] = shorts(true, [4, 4])
+  file.raw.fields[50714] = shorts(true, Array::makei(16, i => i + 32))
+  let enc = start(file, l, None)
+  let data = small(1024, i => i + 64)
+  let source = enc.assemble(enc.push(data))
+  let (writer, _) = transcode(source, compression=AutoLossyJPEGXL)
+  assert_true(writer.lossy_unavailable)
+  let saved = convert_verified(source, lossy=true)
+  assert_eq(saved, convert(source))
+  assert_eq(@dng.inspect_dng(saved).black_repeat_dim, [4, 4])
+  check_dng(data, saved)
+}
+
+///|
 test "verified copies only change samples when explicitly requested" {
   let progress = []
   let bad = Ok(convert_verified(b"invalid", progress=p => progress.push(p))) catch {
@@ -302,10 +370,13 @@ test "verified copies only change samples when explicitly requested" {
     verify(input, copy)
     assert_eq(@dng.inspect_dng(copy).compression, 7)
     let decisions = []
-    let compact = convert_verified(input, lossy=true, fallback=v => {
-      decisions.push(v)
-    })
-    assert_eq(decisions, [true])
+    let compact = convert_verified(
+      input,
+      lossy=true,
+      fallback=v => decisions.push(v),
+      lossy_unavailable=v => decisions.push(v),
+    )
+    assert_eq(decisions, [true, false])
     assert_eq(compact, copy)
     assert_eq(convert(input, compression=AutoLossyJPEGXL), copy)
     let expected = if sensor is LinearRGB { 0.5 } else { 0.2 }

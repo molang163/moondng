@@ -54,12 +54,18 @@ fn validate_lossy(
     )
   }
   // Padding can invalidate a main mask or make a mismatched one appear valid.
-  if bayer &&
-    m.auxiliary.any(a => a.role is Transparency) &&
-    (bayer_axis(m.width).1 != m.width || bayer_axis(m.height).1 != m.height) {
-    raise @dng.Unsupported(
-      "lossy JPEG XL cannot pad a Bayer RAW with a transparency mask",
-    )
+  if bayer {
+    let width = bayer_axis(m.width).1
+    let height = bayer_axis(m.height).1
+    guard width <= 100000 && height <= 100000 && width <= 256000000 / height else {
+      raise @dng.Unsupported("padded Bayer image exceeds the DNG size limit")
+    }
+    if (width != m.width || height != m.height) &&
+      m.auxiliary.any(a => a.role is Transparency) {
+      raise @dng.Unsupported(
+        "lossy JPEG XL cannot pad a Bayer RAW with a transparency mask",
+      )
+    }
   }
 }
 
@@ -113,9 +119,6 @@ fn start_lossy(
   let l = if m.bayer.is_bayer() {
     let (tw, width) = bayer_axis(m.width)
     let (th, height) = bayer_axis(m.height)
-    guard width <= 100000 && height <= 100000 && width <= 256000000 / height else {
-      raise @dng.Unsupported("padded Bayer image exceeds the DNG size limit")
-    }
     if width != m.width || height != m.height {
       file.preserve_bounds(m)
     }

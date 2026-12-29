@@ -131,7 +131,9 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。`enc.kept_original()` 只在原样复制时为真，`enc.lossy_distance()` 只在本次有损编码时返回距离。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
 
-`convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。用 `transcode` 流式写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
+X-Trans、32 位整数、浮点或黑电平布局超出有损编码范围时，`--lossy` 会直接按默认方式无损保存，在标准错误中提示原因。显式指定 `--distance` 仍会报错。
+
+`convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。若原因是该图不支持有损编码，`lossy_unavailable` 也会收到 `true`。流式调用 `transcode` 时可读 `enc.lossy_unavailable`。写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
 
 传入 `progress=p => report(p)` 可以接收整数百分比。预览占 0–15%，亮度统计和编码占 15–50%，读回校验占 50–100%。进度只递增，摘要校验通过后才报告 100。
 

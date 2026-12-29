@@ -10,7 +10,8 @@
 /// LosslessJPEGXL is opt-in for one or three uint8–16 or float16 planes.
 /// AutoLossyJPEGXL keeps known lossy blocks. Otherwise it recompresses
 /// integer Bayer or monochrome at distance 0.2 and LinearRaw RGB at 0.5
-/// if the resulting DNG is smaller than Auto. For streaming conversion
+/// if the resulting DNG is smaller than Auto. Unsupported sensor layouts
+/// use Auto directly and set Encoder::lossy_unavailable. For streaming conversion
 /// call smaller_lossless() before publishing the result.
 /// LossyJPEGXL(distance) forces re-encoding at a distance in [0.1, 3].
 #derive(Eq, Debug)

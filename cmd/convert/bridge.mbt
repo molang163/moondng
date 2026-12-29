@@ -112,6 +112,13 @@ pub fn kept_original() -> Bool {
 }
 
 ///|
+#export_name("lossyUnavailable")
+pub fn lossy_unavailable() -> Bool {
+  guard current.val is Some(job) else { return false }
+  job.encoder.lossy_unavailable
+}
+
+///|
 #export_name("lossyDistance")
 pub fn lossy_distance() -> Double {
   guard current.val is Some(job) else { return 0.0 }

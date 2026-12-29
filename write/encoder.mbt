@@ -9,6 +9,8 @@
 /// because a BigTIFF header has wider offsets.
 pub struct Encoder {
   header_size : Int32
+  /// True when AutoLossyJPEGXL chose Auto because the sensor layout is unsupported.
+  lossy_unavailable : Bool
   priv file : Container
   priv l : Layout
   priv digest : @dng.RawDigest
@@ -44,6 +46,7 @@ fn start(
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
     header_size,
+    lossy_unavailable: false,
     file,
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
@@ -161,19 +164,28 @@ fn begin_transcode(
   } else {
     None
   }
-  let distance = match compression {
+  let mut distance = match compression {
     AutoLossyJPEGXL if !reader.is_lossy() =>
       Some(if m.samples_per_pixel == 3 { 0.5 } else { 0.2 })
     LossyJPEGXL(d) => Some(d)
     _ => None
   }
+  let mut lossy_unavailable = false
   if distance is Some(d) {
-    validate_lossy(m, d)
+    // Only the eligibility check can select Auto here. Do not turn broken
+    // input, encoding errors or an explicit distance into a silent retry.
+    validate_lossy(m, d) catch {
+      @dng.Unsupported(_) if compression == AutoLossyJPEGXL => {
+        distance = None
+        lossy_unavailable = true
+      }
+      e => raise e
+    }
   }
   let keep = blocks is Some(_) && distance is None
   let file = if edits is Some(_) ||
     remove_edits ||
-    compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
+    (!lossy_unavailable && compression is (AutoLossyJPEGXL | LossyJPEGXL(_))) {
     file.with_previews(
       source,
       reader,
@@ -199,7 +211,8 @@ fn begin_transcode(
     return (enc, reader)
   }
   if blocks is Some(parts) {
-    return (start_copy(file, source, reader, parts), reader)
+    let enc = start_copy(file, source, reader, parts)
+    return ({ ..enc, lossy_unavailable, }, reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -224,7 +237,8 @@ fn begin_transcode(
   let l = sensor_layout(m, format, mode, true)
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
-  (start({ ..file, mask, }, l, Some(m)), reader)
+  let enc = start({ ..file, mask, }, l, Some(m))
+  ({ ..enc, lossy_unavailable, }, reader)
 }
 
 ///|
@@ -450,7 +464,8 @@ pub fn convert(
 /// Auto checks each sample and each copied block. Lossy mode keeps known
 /// lossy originals and only uses new lossy JPEG XL if smaller than Auto.
 /// On success, kept reports whether the compressed main image was copied.
-/// fallback reports whether Auto won the size comparison.
+/// fallback reports whether Auto won the size comparison or lossy encoding
+/// was unavailable. lossy_unavailable reports only the latter case.
 /// With edits the embedded JPEG uses the given overview sampling.
 /// With remove_edits the JPEG uses default settings and readback checks
 /// that no active adjustments remain. These options are mutually exclusive.
@@ -466,6 +481,7 @@ pub fn convert_verified(
   progress? : (Int32) -> Unit,
   kept? : (Bool) -> Unit,
   fallback? : (Bool) -> Unit,
+  lossy_unavailable? : (Bool) -> Unit,
 ) -> Bytes raise @dng.DngError {
   let mut last = -1
   fn report(percent : Int32) {
@@ -499,7 +515,12 @@ pub fn convert_verified(
     done(chosen.kept_original())
   }
   if fallback is Some(done) {
-    done(enc.lossy is Some(_) && chosen.lossy is None)
+    done(
+      enc.lossy_unavailable || (enc.lossy is Some(_) && chosen.lossy is None),
+    )
+  }
+  if lossy_unavailable is Some(done) {
+    done(enc.lossy_unavailable)
   }
   report(100)
   result

@@ -52,6 +52,7 @@ pub fn convert(
     }
     let mut kept = false
     let mut fallback = false
+    let mut unavailable = false
     let result = @write.convert_verified(
       source,
       edits?,
@@ -60,9 +61,21 @@ pub fn convert(
       remove_edits~,
       kept=value => kept = value,
       fallback=value => fallback = value,
+      lossy_unavailable=value => unavailable = value,
       progress=p => progress(id, p),
     )
-    dng_result(result, if fallback { 2 } else if kept { 1 } else { 0 })
+    dng_result(
+      result,
+      if unavailable {
+        3
+      } else if fallback {
+        2
+      } else if kept {
+        1
+      } else {
+        0
+      },
+    )
   } catch {
     e => -write_json(@inspect.diagnostic(e)).to_int64()
   }
