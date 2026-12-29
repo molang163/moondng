@@ -17,7 +17,7 @@ jobs:
     if: github.repository == 'molang163/moondng'
     env:
       RAM: 4096
-      PHASE: series
+      PHASE: release
       ANDROID_SERIAL: emulator-5554
       IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
     steps:
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 6d059018dc90137889b769882b33c1141e39af18
+          ref: d438a7ebbba87839bfc58b4f2a8e0d4e6f47bac8
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -65,7 +65,7 @@ jobs:
           sha256sum cli
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Export six DNGs and two JPEGs in the same tab with external networking off
+      - name: Check downloads, offline reopen, Camera, touch edits, upgrade and rollback
         run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
       - name: Record process exits, kernel messages and package versions
         if: always() && runner.environment == 'github-hosted'

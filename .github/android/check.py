@@ -241,7 +241,7 @@ def confirm_download(nodes, ext):
         choose(nodes, ["No thanks", "Download", "Allow", "Save"])
 
 
-def download(page, button, ext, step=""):
+def download(page, button, ext, step="", *, save_as="1043"):
     # Use Android's Download directory, not Playwright's download interception.
     directory = "/sdcard/Download"
     before = set(shell("ls", "-1", directory).splitlines())
@@ -257,13 +257,16 @@ def download(page, button, ext, step=""):
         if names:
             assert len(names) == 1, names
             name = names[0]
-            local = Path("downloads") / ("1043" + ext)
+            local = Path("downloads") / (save_as + ext)
             local.parent.mkdir(exist_ok=True)
             local.unlink(missing_ok=True)
             adb("pull", f"{directory}/{name}", str(local), timeout=60)
             digest = sha256(local.read_bytes()).hexdigest()
             print("DOWNLOAD", name, ext, local.stat().st_size, digest)
             assert name.endswith(ext), name
+            if save_as.startswith("camera-"):
+                assert name == "7273.jpg", name
+                shell("mv", f"{directory}/{name}", f"{directory}/{local.name}")
             if step:
                 # Each next export should get the usual extension warning, not
                 # an unrelated duplicate-name dialog. Keep every file on disk.
@@ -380,7 +383,6 @@ def offline(page):
         shot("offline")
         print("PASS offline reopen, cached page and full-size sample")
     finally:
-        shell("cmd", "connectivity", "airplane-mode", "disable")
         adb("reverse", "tcp:8765", "tcp:8765")
         assert page.evaluate(probe)
 
@@ -475,6 +477,92 @@ def export(page):
     shot("after-export")
 
 
+def camera_export(page):
+    # A real touch on Camera starts the request. Confirm in its click handler,
+    # before the Worker can reply. Don't change or delay the Worker messages.
+    camera = page.locator(".presets button:has(canvas)")
+    expect(camera).to_be_enabled()
+    expect(camera).to_have_attribute("aria-pressed", "false")
+    camera.evaluate("""b => b.addEventListener("click", () => {
+        document.querySelector("#export").click();
+        document.querySelector("#saver .primary").click();
+    }, {once:true})""")
+    first = download(page, camera, ".jpg", save_as="camera-first")
+    expect(camera).to_have_attribute("aria-pressed", "true", timeout=30000)
+    tap(page, page.locator("#export"))
+    second = download(page, page.locator("#saver .primary"), ".jpg", save_as="camera-again")
+    assert first.read_bytes() == second.read_bytes(), "first JPEG missed Camera"
+    print("PASS immediate Camera and second JPEG identical", first.stat().st_size,
+          sha256(first.read_bytes()).hexdigest())
+    shot("camera")
+
+
+def swipe(page, track, start, dx, dy):
+    # Send native touch input through Chrome. The browser arbitrates between
+    # a slider drag and scrolling the panel, including pointercancel.
+    track.scroll_into_view_if_needed()
+    box = track.bounding_box()
+    x = box["x"] + box["width"] * start
+    y = box["y"] + box["height"] / 2
+    cdp = page.context.new_cdp_session(page)
+    try:
+        for i in range(11):
+            point = {"x": x + box["width"] * dx * i / 10, "y": y + dy * i / 10}
+            cdp.send("Input.dispatchTouchEvent", {
+                "type": "touchMove" if i else "touchStart", "touchPoints": [point]})
+            page.wait_for_timeout(35)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finally:
+        cdp.detach()
+    page.wait_for_timeout(450)
+
+
+def touch_edits(page):
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    field = page.locator('#adjust input[aria-label="Exposure"]')
+    track.scroll_into_view_if_needed()
+    swipe(page, track, .5, .2, 0)
+    value = track.get_attribute("aria-valuenow")
+    assert abs(float(value)-2) < .08, value
+    print("PASS touch exposure", value)
+    top = track.bounding_box()["y"]
+    swipe(page, track, .23, 0, -95)
+    moved = top - track.bounding_box()["y"]
+    expect(track).to_have_attribute("aria-valuenow", value)
+    assert moved > 12, moved
+    print("PASS vertical scroll", moved, "px, exposure unchanged", value)
+    shot("scrolled")
+
+    # Add a second photo without blurring the field first, as on file drop.
+    field.fill("1.9")
+    expect(field).to_be_focused()
+    page.evaluate("""async () => {
+        const data = new DataTransfer();
+        const blob = await (await fetch("samples/1043.dng")).blob();
+        data.items.add(new File([blob], "second.dng", {type:"image/x-adobe-dng"}));
+        document.documentElement.dispatchEvent(new DragEvent("drop", {dataTransfer:data}));
+    }""")
+    ready(page, "second.dng")
+    expect(track).to_have_attribute("aria-valuenow", "0")
+    frames = page.locator("#strip .frame")
+    expect(frames).to_have_count(2)
+    tap(page, frames.first)
+    ready(page, "7273.dng")
+    expect(track).to_have_attribute("aria-valuenow", "1.9")
+    print("PASS unsubmitted number on original after adding a photo")
+    # Then switch with a finger, without Enter or an explicit blur.
+    field.fill("1.4")
+    expect(field).to_be_focused()
+    tap(page, frames.last)
+    ready(page, "second.dng")
+    expect(track).to_have_attribute("aria-valuenow", "0")
+    tap(page, frames.first)
+    ready(page, "7273.dng")
+    expect(track).to_have_attribute("aria-valuenow", "1.4")
+    print("PASS number 1.4 stayed on 7273 across touch switches, second stayed at 0")
+    shot("switched")
+
+
 def upgrade(page):
     # Keep the origin, tab, storage and service worker scope across deployments.
     old, new = Path("old"), Path("site")
@@ -543,9 +631,20 @@ def run(pw, page):
             export(page)
         if os.environ.get("PHASE") == "series":
             return
-        page = resume_and_rotate(pw, page)
+        if os.environ.get("PHASE") != "release":
+            page = resume_and_rotate(pw, page)
         offline(page)
+        if os.environ.get("PHASE") == "release":
+            tap(page, page.locator("#home"))
+            page.locator("#choose").wait_for()
+            sample(page, "7273")
+            camera_export(page)
+            touch_edits(page)
         upgrade(page)
+        status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8 2>&1; dumpsys connectivity")
+        (OUT / "network-end.txt").write_text(status)
+        print("NETWORK end", status.splitlines()[:3])
+        assert status.splitlines()[0].strip() == "enabled"
 
 
 def main():
