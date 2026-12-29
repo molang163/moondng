@@ -126,3 +126,16 @@ test "denoised DNG contains calibrated filtered samples and a fresh digest" {
   let checks = @dng.verify_digests(output)
   assert_true(!checks.is_empty() && checks.all(d => d.matches))
 }
+
+///|
+test "noise estimation keeps the quantization floor with only seven levels above black" {
+  let source = sensor(16, 16, profile=false)
+  let raw = @dng.decode(source)
+  raw.samples.fill(3)
+  let image = @dng.decode(
+    @write.replace(source, raw.data, black=[0.0], white=[7.0]),
+  )
+  let noise = Frame::new(image).noise[0]
+  assert_true((noise.read - 1.0 / (7.0 * 7.0 * 12.0)).abs() < 1.0e-15)
+  assert_eq(denoise(image).to_le_bytes(), merge([image, image]).to_le_bytes())
+}
