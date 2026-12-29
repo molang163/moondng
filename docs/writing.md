@@ -121,7 +121,7 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 Bayer 把每个 2 × 2 单元的四个位置分开存放，让相邻的同色像素一起参与 8 × 8 变换。写入行列交错系数 2 和 DNG 1.7.1 版本要求。单色和三通道不做交错，要求 DNG 1.7。所有块用 16 位 JPEG XL VarDCT，`JXLDistance` 记录所选距离。纯 MoonBit 编码器没有与 libjxl 一一对应的速度和工作量档位，因此省去这两项可选提示。
 
-[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。把下面的 input.dng 换成待测照片。
+[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如[佳能 #2649](../tools/samples.tsv)。仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
 
 ```sh
 moon build cmd/moondng --target native --release
