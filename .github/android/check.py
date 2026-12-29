@@ -45,8 +45,17 @@ def shot(name):
 def ui(name):
     # Read the foreground Android window, not the DOM of a simulated picker.
     path = f"/data/local/tmp/{name}.xml"
-    for _ in range(3):
-        result = shell("uiautomator", "dump", "--compressed", path)
+    for attempt in range(3):
+        try:
+            result = shell("uiautomator", "dump", "--compressed", path)
+        except subprocess.CalledProcessError as e:
+            # Run 52539570734: Android's UiAutomation crashed in a Binder call
+            # while the picker closed. Never restart a failed browser.
+            if e.returncode != 137 or attempt == 2 or not shell("pidof com.android.chrome || true"):
+                raise
+            print("UiAutomation exited 137, retrying the same window", name)
+            sleep(2)
+            continue
         if "dumped to" in result:
             break
         sleep(2)
@@ -201,6 +210,9 @@ def system_file(page):
         files = [n.get("content-desc", "") for n in nodes
                  if n.get("content-desc", "").split(",", 1)[0] == "1043.dng"]
         if choose(nodes, ["1043.dng", *files]):
+            # DocumentsUI returns a single file directly. Don't attach an
+            # accessibility client to the disappearing picker window.
+            direct = any(n.get("package") == "com.google.android.documentsui" for n in nodes)
             break
         if not choose(nodes, ["Don’t allow", "Don't allow", "Media picker", "Files", "Files by Google", "Browse", "Browse…", "Browse...",
                               "Choose files", "Select files", "Downloads", "Download", "Show roots",
@@ -208,11 +220,12 @@ def system_file(page):
             raise RuntimeError("No system file picker target")
     else:
         raise RuntimeError("Did not find 1043.dng")
-    nodes = ui("picked")
-    if any(n.get("package") == CHROME for n in nodes):
-        choose(nodes, ["No thanks"])
-    else:
-        choose(nodes, ["Open", "OPEN", "Done", "Select", "SELECT", "Add", "Add (1)"])
+    if not direct:
+        nodes = ui("picked")
+        if any(n.get("package") == CHROME for n in nodes):
+            choose(nodes, ["No thanks"])
+        else:
+            choose(nodes, ["Open", "OPEN", "Done", "Select", "SELECT", "Add", "Add (1)"])
     # A numeric filename from Android is labelled with its EXIF capture time.
     ready(page, "20161227_150823.dng")
     shot("from-download")
@@ -393,11 +406,11 @@ def memory(label):
     data = shell(f"log -t MoondngQA {label}; date; cat /proc/uptime /proc/meminfo; "
                  "grep '^oom_kill ' /proc/vmstat; ps -A -o PID,RSS,NAME | grep com.android.chrome; "
                  "ps -A -T -o PID,TID,NAME | grep -E 'CrRendererMain|DedicatedWorker|CrBrowserMain' || true")
-    pids = re.findall(r"^\s*(\d+)\s+\d+\s+com\.android\.chrome", data, re.M)
+    pids = re.findall(r"^\s*(\d+)\s+\d+\s+com\.android\.chrome\b", data, re.M)
     if len(pids) < 2:
         processes = shell("dumpsys activity processes | grep -F ':com.android.chrome' || true")
         data += "\n" + processes
-        pids += re.findall(r"\s(\d+):com\.android\.chrome", processes)
+        pids += re.findall(r"\s(\d+):com\.android\.chrome\b", processes)
     available = re.search(r"MemAvailable:\s+(\d+)", data)[1]
     print("MEM", label, "available KiB", available)
     with (OUT / f"mem-{label}.txt").open("w") as f:
