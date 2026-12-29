@@ -2,8 +2,9 @@
 // This product includes DNG technology under license by Adobe.
 
 // Node provides file I/O on the two targets where core/async/fs is absent.
-import {closeSync, fstatSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeSync} from "node:fs";
+import {fstatSync, readFileSync, readSync, statSync, writeSync} from "node:fs";
 import {loadModule, toModule, fromModule} from "../bridge.mjs";
+import {withOutput} from "../save.cjs";
 
 function usage(reason) {
   if (reason) console.error("moondng: " + reason);
@@ -48,9 +49,7 @@ function convert(api, path, output, code, recipe, distance) {
   if (first < 0) throw new Error(message(api.error()));
   const chosen = api.lossyDistance();
   const kept = api.keptOriginal();
-  const fd = openSync(output, "wx+");
-  let verified = false;
-  try {
+  const written = withOutput(output, fd => {
     let pos = first;
     for (;;) {
       const count = api.step();
@@ -77,14 +76,12 @@ function convert(api, path, output, code, recipe, distance) {
       count = api.verify(toModule(api, band));
     }
     if (count !== -2) throw new Error(message(api.error()));
-    verified = true;
-    if (pos * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
-    if (kept) console.log("kept original compressed image");
-    else if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
-    console.log(`verified ${size} -> ${pos} bytes`);
-  } finally {
-    try { closeSync(fd); } finally { if (!verified) unlinkSync(output); }
-  }
+    return pos;
+  });
+  if (written * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
+  if (kept) console.log("kept original compressed image");
+  else if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
+  console.log(`verified ${size} -> ${written} bytes`);
 }
 
 const [flag, target, command, source, output, ...args] = process.argv.slice(2);
@@ -123,6 +120,7 @@ try {
     convert(api, source, output, code, options.get("--recipe"), distance);
   }
 } catch (error) {
-  console.error("moondng: " + error.message);
+  const action = command === "convert" ? `converting '${source}' to '${output}': ` : "";
+  console.error("moondng: " + action + error.message);
   process.exitCode = 1;
 }

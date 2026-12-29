@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from test_cli import check_report_failure, fixture
+from test_cli import check_report_failure, check_short_write, fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples/7280.dng"
@@ -20,6 +20,15 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
+    def test_short_write(self):
+        for name in ("wasm", "js", "wasm-gc"):
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture())
+                check_short_write(self, [*COMMANDS[name], "convert"], source, "copy.dng", 16)
+
+
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
                          "needs the Linux always-full device")
     def test_standard_output_failure(self):

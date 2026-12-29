@@ -87,6 +87,34 @@ def check_report_failure(test, command, folder, full, *args):
         test.assertEqual(output.read_bytes(), expected)
 
 
+def check_short_write(test, command, source, name, limit):
+    """Limit the file, then retry the exact same path and reject overwriting it."""
+    import resource
+    import signal
+
+    def limit_output():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    folder = source.parent
+    before = set(folder.iterdir())
+    output = folder / name
+    args = [*command, source, output]
+    result = subprocess.run(args, cwd=folder, capture_output=True, preexec_fn=limit_output)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertEqual(set(folder.iterdir()), before)
+    test.assertIn(name.encode(), result.stderr)
+    test.assertNotIn(b"WriterError.TransportError", result.stderr)
+    test.assertNotIn(b"verified", result.stdout)
+    subprocess.run(args, cwd=folder, capture_output=True, check=True)
+    complete = output.read_bytes()
+    test.assertGreater(len(complete), limit)
+    result = subprocess.run(args, cwd=folder, capture_output=True)
+    test.assertEqual(result.returncode, 1, result.stderr)
+    test.assertEqual(output.read_bytes(), complete)
+    test.assertEqual(set(folder.iterdir()), before | {output})
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -402,31 +430,11 @@ class CliTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
     def test_short_write_leaves_no_partial_output_and_can_retry(self):
-        import resource
-        import signal
-
         # The PPM header fits in 16 bytes, so the second write must fail.
         for action, name, limit in [("raw", "sensor.raw", 8), ("develop", "color.png", 8),
-                                    ("develop", "color.ppm", 16)]:
-            def limit_output(size=limit):
-                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-                resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
-
+                                    ("develop", "color.ppm", 16), ("convert", "copy.dng", 16)]:
             with self.subTest(action=action, name=name):
-                before = set(self.folder.iterdir())
-                output = self.folder / name
-                result = subprocess.run([CLI, action, self.source, output],
-                                        capture_output=True, preexec_fn=limit_output)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(set(self.folder.iterdir()), before)
-                self.assertIn(name.encode(), result.stderr)
-                self.assertNotIn(b"WriterError.TransportError", result.stderr)
-                self.cli(action, self.source, output)
-                complete = output.read_bytes()
-                self.assertGreater(len(complete), limit)
-                self.cli(action, self.source, output, status=1)
-                self.assertEqual(output.read_bytes(), complete)
-                self.assertEqual(set(self.folder.iterdir()), before | {output})
+                check_short_write(self, [CLI, action], self.source, name, limit)
 
     def test_jpeg_xl_blocks_and_clean_failures(self):
         stream = JXL_RAMP

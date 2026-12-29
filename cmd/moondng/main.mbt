@@ -159,7 +159,11 @@ async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
 }
 
 ///|
-async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
+async fn[T] save_with(
+  path : String,
+  write : async (@fs.File) -> T,
+  mode~ : @fs.Mode = WriteOnly,
+) -> T {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -167,15 +171,16 @@ async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
   }
   let dir = @path.Path(path).dirname()
   let tmp = "\{dir}\{@path.sep}.moondng-\{@hex.encode(id)}.tmp"
-  let file = @fs.open(tmp, mode=WriteOnly, create_mode=CreateNew) catch {
+  let file = @fs.open(tmp, mode~, create_mode=CreateNew) catch {
     err => raise FileError("cannot open output for '\{path}': \{err}")
   }
   try {
-    {
+    let result = {
       defer file.close()
       write(file)
     }
     @fs.rename(tmp, path, replace=false)
+    result
   } catch {
     err => {
       let cause = write_cause(err)

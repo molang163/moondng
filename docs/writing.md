@@ -10,7 +10,9 @@ moon run cmd/moondng --target wasm --release -- recipe _build/adjusted.dng
 moon run cmd/moondng --target wasm --release -- verify _build/adjusted.dng
 ```
 
-第一条默认保留已有压缩块，只压缩未压缩的主图。写完从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。失败会删除本次新建的文件。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--recipe`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+第一条默认保留已有压缩块，只压缩未压缩的主图。写完从磁盘读回，把所有通道、遮黑边和浮点零的符号逐值核对，同时检查新摘要和调整。只有核对成功才会用指定的文件名保存。强行中断时，同目录可能留下一份隐藏的 `.moondng-*.tmp` 临时文件，可以用原来的输出名重试。第二条能读到 [示例配方](../examples/edits.json) 的曝光 +0.75、色温 5100 K 和色调 −6，第三条应显示 `51111` 和 `"matches": true`。只想压小原片就省掉 `--recipe`，已有的 XMP 会逐字节保留。原本已经压缩过的文件可能变大。
+
+**归档前先验原片。** `convert` 显示的 `verified` 只说明新副本通过了写入和读回检查。要确认原片的感光值是否与拍摄时记录的摘要一致，请在转存前运行 `moondng verify INPUT.dng`。没有摘要和摘要不符都会返回 1。用 `moondng check INPUT.dng` 查看 `image_digest.status`，`absent` 表示无摘要可核，`mismatch` 表示不一致。
 
 Native 端把上面的 `wasm` 换成 `native`。JS 与 Wasm GC 端用 Node 处理文件，编码、解码和像素核对都在 MoonBit 中完成。
 
