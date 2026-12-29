@@ -180,10 +180,19 @@ def stage_input():
 def system_file(page):
     tap(page, page.locator("#choose"))
     sleep(2)
+    visited = set()
     for i in range(7):
         nodes = ui(f"files-{i}")
+        labels = tuple(n.get("text") or n.get("content-desc") for n in nodes)
+        if labels in visited:
+            raise RuntimeError("Picker did not advance")
+        visited.add(labels)
         shot(f"files-{i}")
-        if choose(nodes, ["1043.dng", "1043"]):
+        # DocumentsUI describes the whole row as "1043.dng, 20.03 MB, …".
+        # Tap the named file, not its separate Preview button.
+        files = [n.get("content-desc", "") for n in nodes
+                 if n.get("content-desc", "").split(",", 1)[0] == "1043.dng"]
+        if choose(nodes, ["1043.dng", *files]):
             break
         if not choose(nodes, ["Don’t allow", "Don't allow", "Media picker", "Files", "Files by Google", "Browse", "Browse…", "Browse...",
                               "Choose files", "Select files", "Downloads", "Download", "Show roots",
@@ -193,10 +202,181 @@ def system_file(page):
         raise RuntimeError("Did not find 1043.dng")
     nodes = ui("picked")
     if not any(n.get("package") == CHROME for n in nodes):
-        choose(nodes, ["Open", "OPEN", "Done", "Select", "Add", "Add (1)"])
+        choose(nodes, ["Open", "OPEN", "Done", "Select", "SELECT", "Add", "Add (1)"])
     # A numeric filename from Android is labelled with its EXIF capture time.
     ready(page, "20161227_150823.dng")
     shot("from-download")
+
+
+def download(page, button, ext):
+    # Use Android's Download directory, not Playwright's download interception.
+    directory = "/sdcard/Download"
+    before = set(shell("ls", "-1", directory).splitlines())
+    tap(page, button)
+    if ext != ".json":
+        page.locator("#saver").wait_for(state="hidden", timeout=160000)
+    deadline = monotonic()+65
+    prompt = monotonic()+4
+    prompts = 0
+    while monotonic() < deadline:
+        fresh = set(shell("ls", "-1", directory).splitlines()) - before
+        names = [name for name in fresh if not name.startswith(".") and not name.endswith(".crdownload")]
+        if names:
+            assert len(names) == 1, names
+            name = names[0]
+            local = Path("downloads") / ("1043" + ext)
+            local.parent.mkdir(exist_ok=True)
+            adb("pull", f"{directory}/{name}", str(local), timeout=60)
+            digest = sha256(local.read_bytes()).hexdigest()
+            print("DOWNLOAD", name, ext, local.stat().st_size, digest)
+            assert name.endswith(ext), name
+            return local
+        if monotonic() >= prompt and prompts < 3:
+            nodes = ui(f"download{ext}-{prompts}")
+            # Do not click any of the page's controls through accessibility.
+            native = [n for n in nodes if n.get("resource-id") and
+                      n.get("package") in {CHROME, "com.google.android.permissioncontroller",
+                                           "com.android.permissioncontroller", "android"}]
+            choose(native, ["Download anyway", "Download", "Allow", "Continue", "Save"])
+            prompts += 1
+            prompt = monotonic()+10
+        page.wait_for_timeout(750)
+    raise TimeoutError((ext, shell("ls", "-al", directory)))
+
+
+def resume_and_rotate(page):
+    started = page.evaluate("performance.timeOrigin")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    until(page, "document.hidden")
+    away = monotonic()
+    shot("background")
+    sleep(61)
+    assert page.evaluate("document.hidden")
+    elapsed = monotonic()-away
+    shell("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+          "-f", "0x10200000", "-p", CHROME)
+    until(page, "!document.hidden")
+    page.wait_for_timeout(1200)
+    assert page.evaluate("performance.timeOrigin") == started
+    adjusted(page)
+    shot("resumed")
+    print("PASS background", round(elapsed, 1), "s, same page")
+    for rotation, orientation in [("1", "landscape"), ("0", "portrait")]:
+        shell("wm", "user-rotation", "lock", rotation)
+        until(page, "innerWidth > innerHeight" if rotation == "1" else "innerWidth < innerHeight")
+        page.wait_for_timeout(1200)
+        adjusted(page)
+        shot(orientation)
+        print("PASS", orientation, page.evaluate("[innerWidth,innerHeight]"))
+
+
+def offline(page):
+    until(page, "async () => !!(await caches.match('samples/2130.dng'))")
+    page.goto("about:blank")
+    adb("reverse", "--remove", "tcp:8765")
+    shell("cmd", "connectivity", "airplane-mode", "enable")
+    shell("svc", "wifi", "disable")
+    shell("svc", "data", "disable")
+    try:
+        page.wait_for_timeout(3000)
+        state = open_site(page)
+        reachable = page.evaluate("""async () => {
+          try { await fetch('/uncached', {cache:'no-store'}); return true }
+          catch { return false }
+        }""")
+        print("OFFLINE", shell("cmd", "connectivity", "airplane-mode"),
+              "network reachable", reachable, "navigator.onLine", page.evaluate("navigator.onLine"))
+        assert state["cached"] and not reachable
+        sample(page, "2130")
+        shot("offline")
+        print("PASS offline reopen, cached page and full-size sample")
+    finally:
+        shell("cmd", "connectivity", "airplane-mode", "disable")
+        shell("svc", "wifi", "enable")
+        shell("svc", "data", "enable")
+        adb("reverse", "tcp:8765", "tcp:8765")
+
+
+def adjusted(page):
+    ready(page, "20161227_150823.dng")
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    expect(track).to_have_attribute("aria-valuenow", "0.8")
+
+
+def export(page):
+    field = page.locator('#adjust input[aria-label="Exposure"]')
+    field.fill("0.8")
+    field.press("Enter")
+    adjusted(page)
+    page.wait_for_timeout(700)
+    shot("exposure")
+    saver = page.locator("#saver")
+
+    def button(label):
+        return saver.get_by_role("button", name=label, exact=True)
+
+    tap(page, page.locator("#export"))
+    for label in ["JPEG", "Standard", "Full size"]:
+        tap(page, button(label))
+    recipe = json.loads(download(page, button("Save recipe"), ".json").read_bytes())
+    print("RECIPE", recipe["edits"]["exposure"], recipe["sampling"], recipe["format"],
+          recipe["quality"], recipe["edge"])
+    assert recipe["edits"]["exposure"] == 0.8 and recipe["sampling"]["touch"]
+    assert (recipe["format"], recipe["quality"], recipe["edge"]) == ("jpg", 92, 0)
+    download(page, button("Export"), ".jpg")
+    tap(page, page.locator("#export"))
+    for label in ["DNG", "Lossless", "Include"]:
+        tap(page, button(label))
+    download(page, button("Export"), ".dng")
+    adjusted(page)
+    shot("after-export")
+
+
+def upgrade(page):
+    # Keep the origin, tab, storage and service worker scope across deployments.
+    old, new = Path("old"), Path("site")
+    current = ROOT / "upgrade"
+
+    def deploy(build):
+        staging = ROOT / "staging"
+        staging.symlink_to(build.resolve(), target_is_directory=True)
+        staging.replace(current)
+
+    def verify(build, tag):
+        state = open_site(page, "upgrade", build)
+        version = "v0.5.2" if build == old else "v0.6.0"
+        assert version in state["version"]
+        # The running code must match the document, even with a warm script cache.
+        marker = page.evaluate("Function.prototype.toString.call(inspectionCanvas)")
+        other = old if build == new else new
+        assert marker in (build / "app.js").read_text() and marker not in (other / "app.js").read_text()
+        labels = set(page.locator("#saver-body button").all_text_contents())
+        assert labels & {"RAW data", "Standard", "DNG"} == ({"RAW data"} if build == old else {"Standard", "DNG"})
+        sample(page, "1043")
+        shot(tag)
+        print("PASS", tag, version, "script", sha256(marker.encode()).hexdigest()[:16])
+
+    def leave():
+        until(page, "async () => (await navigator.serviceWorker.ready).waiting?.state === 'installed'")
+        page.goto(URL)
+        until(page, """async () => {
+            const r = await navigator.serviceWorker.getRegistration('/upgrade/');
+            return r.active?.state === 'activated' && !r.installing && !r.waiting;
+        }""")
+
+    deploy(old)
+    verify(old, "previous")
+    deploy(new)
+    page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
+    leave()
+    verify(new, "upgraded")
+    # The first new worker has both engines. Allow the mobile one to activate.
+    leave()
+    verify(new, "mobile")
+    deploy(old)
+    page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
+    leave()
+    verify(old, "rollback")
 
 
 def run(page):
@@ -207,11 +387,17 @@ def run(page):
     page.wait_for_timeout(3000)
     ready(page, "2130.dng")
     print("PASS large photo", os.environ["RAM"], "MiB")
+    (OUT / "large-memory.txt").write_text(shell("dumpsys", "meminfo", CHROME))
     tap(page, page.locator("#home"))
     page.locator("#choose").wait_for()
     stage_input()
     system_file(page)
     print("PASS system picker")
+    if os.environ["RAM"] == "4096":
+        export(page)
+        resume_and_rotate(page)
+        offline(page)
+        upgrade(page)
 
 
 def main():

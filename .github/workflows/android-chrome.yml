@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 28
     if: github.repository == 'molang163/moondng'
     env:
-      RAM: 3072
+      RAM: 4096
       ANDROID_SERIAL: emulator-5554
       IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
     steps:
@@ -27,6 +27,11 @@ jobs:
         with:
           ref: 6d059018dc90137889b769882b33c1141e39af18
           path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: af8556edc41c3d5b794854af9b36c0da46d9f779
+          path: previous
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -44,10 +49,28 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pw"
           "$RUNNER_TEMP/pw/bin/pip" install playwright==1.66.1
           echo "$RUNNER_TEMP/pw/bin" >> "$GITHUB_PATH"
+      - name: Build the native CLI from the same revision and the 0.5.2 site for rollback
+        run: |
+          git -C previous rev-parse HEAD
+          (cd previous && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/old" --gallery --sample-cache ~/.cache/moondng-gallery)
+          cmp site/samples/1043.dng old/samples/1043.dng
+          (cd candidate && moon build --release --target native cmd/moondng)
+          cp candidate/_build/native/release/build/cmd/moondng/moondng.exe cli
+          sha256sum cli old/{index.html,app.js,engine.wasm}
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Open a full-size sample and pick a DNG in Android
+      - name: Open, pick, edit, download, resume, rotate, go offline, upgrade and roll back
         run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
+      - name: Check both Android downloads against the native CLI and read the saved recipe
+        if: always() && hashFiles('downloads/1043.dng') != ''
+        run: bash .github/android/compare.sh 2>&1 | tee evidence/compare.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && hashFiles('downloads/1043.json') != ''
+        with:
+          name: downloads-${{ env.RAM }}
+          path: downloads/
+          compression-level: 0
+          retention-days: 5
       - name: Record memory and Android diagnostics
         if: always() && runner.environment == 'github-hosted'
         run: |
