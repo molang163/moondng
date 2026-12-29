@@ -3,6 +3,7 @@
 """Open a built studio at a project subpath, stop the server and use it offline."""
 import argparse
 from functools import partial
+from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -194,6 +195,111 @@ def update(ctx, site, *, scenario):
         print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
 
 
+def upgrade(ctx, site, *, previous, http_only=False, hot=False):
+    """Reuse a tab across deployments, keeping its HTTP and in-memory script caches."""
+    offline = False
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            # Firefox's service worker can bypass context offline mode.
+            if offline:
+                self.send_error(503)
+                return
+            # The earlier build has an older mtime even when deployed last.
+            del self.headers["If-Modified-Since"]
+            super().do_GET()
+
+        def end_headers(self):
+            policy = "no-store" if not hot and self.path.endswith(("/", ".html")) else "max-age=600"
+            self.send_header("Cache-Control", policy)
+            super().end_headers()
+
+    with tempfile.TemporaryDirectory() as root:
+        current = Path(root) / "app"
+        current.symlink_to(previous.resolve(), target_is_directory=True)
+        (Path(root) / "blank.html").write_text("<!doctype html>", encoding="utf-8")
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=root)) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            url = f"http://127.0.0.1:{server.server_port}/app/"
+            page = ctx.new_page()
+
+            def verify(response, build):
+                if response.body() != (build / "index.html").read_bytes():
+                    raise ValueError(f"wrong document for {build}")
+                # WebKit can run a cached script even when the document and Cache Storage
+                # are correct. Compare a function whose source changed between releases.
+                source = page.evaluate("Function.prototype.toString.call(inspectionCanvas)")
+                other = site if build == previous else previous
+                if source not in (build / "app.js").read_text(encoding="utf-8") or source in (other / "app.js").read_text(encoding="utf-8"):
+                    raise ValueError(f"wrong running script for {build}")
+                page.locator("html.started").wait_for()
+                labels = set(page.locator("#saver-body button").all_text_contents())
+                expected = {"RAW data"} if build == previous else {"Standard", "DNG"}
+                if labels & {"RAW data", "Standard", "DNG"} != expected:
+                    raise ValueError(f"wrong export menu for {build}: {labels}")
+                export_photo(page, True, button="Export")
+                print(f"Menu and JPEG passed on {build}, running script marker {sha256(source.encode()).hexdigest()[:16]}.")
+
+            def leave(refresh=None):
+                # Keep the WebKit process alive outside the worker's scope.
+                registration = page.evaluate_handle("navigator.serviceWorker.ready")
+                page.wait_for_function("r => r.waiting?.state === 'installed'", arg=registration)
+                if refresh:
+                    verify(page.reload(), refresh)
+                page.goto(url + "../blank.html")
+                registration = page.evaluate_handle("navigator.serviceWorker.getRegistration('/app/')")
+                page.wait_for_function("r => r.active?.state === 'activated' && !r.installing && !r.waiting",
+                                       arg=registration)
+
+            try:
+                verify(page.goto(url), previous)
+                if not http_only:
+                    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
+                current.unlink()
+                current.symlink_to(site.resolve(), target_is_directory=True)
+                if http_only:
+                    page = ctx.new_page()
+                    verify(page.goto(url), site)
+                    return
+                page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
+                leave(previous)
+                # A hot document may still be old, but it needs its own script and engine.
+                response = page.goto(url)
+                old = hot and response.body() == (previous / "index.html").read_bytes()
+                verify(response, previous if old else site)
+                verify(page.reload(), site)
+                # Close once more to let the per-device worker take over from plain sw.js.
+                leave()
+                offline = True
+                ctx.set_offline(True)
+                verify(page.goto(url), site)
+                ctx.set_offline(False)
+                offline = False
+                current.unlink()
+                current.symlink_to(previous.resolve(), target_is_directory=True)
+                page.evaluate("async () => { await (await navigator.serviceWorker.ready).update() }")
+                leave()
+                response = page.goto(url)
+                # The 0.5.2 worker drops query strings. Refresh a hot newer document once.
+                if hot and response.body() == (site / "index.html").read_bytes():
+                    response = page.reload()
+                verify(response, previous)
+                page.close()
+                page = ctx.new_page()
+                server.shutdown()
+                server.server_close()
+                ctx.set_offline(True)
+                verify(page.goto(url), previous)
+            finally:
+                page.close()
+                server.shutdown()
+                thread.join()
+
+
 def check(ctx, site, shots, *, mobile):
     requests, answers = [], []
     errors = []
@@ -205,6 +311,9 @@ def check(ctx, site, shots, *, mobile):
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.goto(url)
         page.locator("html.started").wait_for()
+        script = "app.js?" + sha256((site / "app.js").read_bytes()).hexdigest()[:16]
+        expect(page.locator('link[rel="preload"][as="script"]')).to_have_attribute("href", script)
+        expect(page.locator("script[src]")).to_have_attribute("src", script)
         return page
 
     select = Locator.tap if mobile else Locator.click
@@ -259,11 +368,12 @@ def check(ctx, site, shots, *, mobile):
                 page.evaluate("Promise.all([...document.querySelectorAll('.sample img')].map(img => img.decode()))")
                 if any(path.endswith(".dng") for path in requests):
                     raise ValueError("install fetched a full-size DNG")
-                expected = "mobile.wasm" if mobile else "engine.wasm"
-                fetched = {path for path in requests if path.endswith(".wasm")}
-                if fetched != {"/moondng/" + expected}:
+                name = "mobile.wasm" if mobile else "engine.wasm"
+                expected = "/moondng/" + name + "?" + sha256((site / name).read_bytes()).hexdigest()[:16]
+                fetched = {path for path in requests if path.partition("?")[0].endswith(".wasm")}
+                if fetched != {expected}:
                     raise ValueError(f"expected only {expected}, got {fetched}")
-                if answers.count(("/moondng/" + expected, 200)) != 1:
+                if answers.count((expected, 200)) != 1:
                     raise ValueError("the engine was sent twice on the first visit")
                 expect(page.locator(".sample.away")).to_have_count(0)
                 if not mobile:
@@ -339,14 +449,14 @@ def check(ctx, site, shots, *, mobile):
         return url
 
 
-def export_photo(page, mobile):
+def export_photo(page, mobile, *, button="导出"):
     select = Locator.tap if mobile else Locator.click
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     expect(page.locator("#name")).to_have_text("20240229_191021.dng")
     select(page.locator("#export"))
     with page.expect_download(timeout=60000) as event:
-        select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
+        select(page.locator("#saver").get_by_role("button", name=button, exact=True))
     with Image.open(event.value.path()) as image:
         image.load()
         if image.format != "JPEG" or image.size != (1920, 1080):
@@ -374,14 +484,16 @@ def main():
     parser.add_argument("site", type=Path, help="site folder from studio/build.py")
     browser_arguments(parser)
     parser.add_argument("--shots", type=Path)
+    parser.add_argument("--previous-site", type=Path, help="0.5.2 site folder for upgrade and rollback checks")
     args = parser.parse_args()
     with sync_playwright() as pw:
         engine = getattr(pw, args.engine)
         # WebKit clears entries in a private tab's Cache Storage on reload.
         # Install each version in a clean, disk-backed browser profile.
-        def visit(act, touch, **options):
+        def visit(act, touch, *, locale="zh-CN", service_workers="allow", **options):
             with tempfile.TemporaryDirectory() as profile:
-                with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
+                with engine.launch_persistent_context(profile, locale=locale, service_workers=service_workers,
+                                                      **browser_options(args),
                                                       **viewport_options(args.engine, touch)) as ctx:
                     url = act(ctx, args.site, **options)
                 if act is check:
@@ -389,6 +501,10 @@ def main():
                                                           **viewport_options(args.engine, not touch)) as ctx:
                         changed_pointer(ctx, url, not touch)
 
+        if args.previous_site:
+            visit(upgrade, True, previous=args.previous_site, http_only=True, locale="en-US", service_workers="block")
+            for hot in (False, True):
+                visit(upgrade, True, previous=args.previous_site, hot=hot, locale="en-US")
         visit(slow_start, False)
         visit(update, False, scenario="idle")
         visit(update, True, scenario="busy")

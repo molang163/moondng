@@ -564,7 +564,7 @@ extern "js" fn load_engine(
   #|    // The head of the page has already asked for this file once.
   #|    const early = engineFiles[name];
   #|    delete engineFiles[name];
-  #|    const response = await (early ?? fetch(name + ".wasm", {cache: "reload"}));
+  #|    const response = await (early ?? fetch(engineNames[name], {cache: "reload"}));
   #|    if (!response.ok) throw Error(response.status);
   #|    const parts = [], reader = response.body.getReader();
   #|    let got = 0;
@@ -587,7 +587,7 @@ extern "js" fn load_engine(
   #|      // Both engines speak the same protocol. Never fetch the other one.
   #|      try {
   #|        const other = mobile ? "engine" : "mobile";
-  #|        const saved = await globalThis.caches?.match(new URL(other + ".wasm", location.href));
+  #|        const saved = await globalThis.caches?.match(new URL(engineNames[other], location.href));
   #|        if (saved?.ok) {
   #|          const bytes = await saved.arrayBuffer();
   #|          if (bytes.byteLength === engineSizes[other]) return bytes;
