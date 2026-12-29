@@ -10,9 +10,11 @@ import {
 }
 
 // Values
+pub fn camera_copy(@moondng.Metadata, Int32) -> (Int32, Int32)?
+
 pub fn camera_look(@moondng.RawImage, Bytes, reference? : @moondng.Image, overview? : @edit.Scene) -> @edit.Edits? raise @moondng.DngError
 
-pub fn camera_reference(Bytes, Int32) -> @moondng.Image?
+pub fn camera_reference(Bytes, Int32, edge? : Int32) -> @moondng.Image?
 
 pub fn camera_step(Int32, Int32) -> Int32
 

@@ -10,6 +10,8 @@
 priv struct State {
   /// Bytes of a file that is still arriving.
   mut file : FixedArray[Byte]
+  /// Belongs to file, not to the open RAW. Cleared on replacement or take.
+  mut peeked : @dng.Image?
   /// Decoded file, with pixels in the first worker and any replicas.
   mut raw : @dng.RawImage?
   mut reference : @dng.Image?
@@ -34,6 +36,7 @@ priv struct State {
 ///|
 let state : State = {
   file: [],
+  peeked: None,
   raw: None,
   reference: None,
   blocks: [],
@@ -115,7 +118,7 @@ pub fn open_file(
   camera : Bool,
 ) -> Int32 {
   state.raw = None
-  state.reference = None
+  state.reference = if camera && pixels { state.peeked } else { None }
   state.blocks = []
   state.incoming = []
   state.detail = []
@@ -143,7 +146,9 @@ pub fn open_file(
       pixels &&
       (warp || calibrated) &&
       meta.camera_preview(data) is Some(index) {
-      state.reference = reduced_reference(meta, data, index)
+      if state.reference is None {
+        state.reference = reduced_reference(meta, data, index)
+      }
       let (width, height) = header.scene_size()
       camera_step = @output.camera_step(width, height)
     }

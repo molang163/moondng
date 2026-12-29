@@ -137,6 +137,7 @@ fn better(size : Int32, old : Int32, edge : Int32) -> Bool {
 /// a JPEG stream or finished RGBA pixels. Returns the length of the note.
 #export_name("peek")
 pub fn peek(edge : Int32) -> Int32 {
+  state.peeked = None
   let data = state.file.unsafe_reinterpret_as_bytes()
   let meta = @dng.inspect_dng(data) catch {
     e => return write_json(@inspect.diagnostic(e, input=data))
@@ -144,6 +145,7 @@ pub fn peek(edge : Int32) -> Int32 {
   guard meta.display_size() is Some((width, height)) else {
     return failure("invalid picture size")
   }
+  let primary = meta.camera_preview(data)
   let note : Map[String, Json] = {
     "width": Json::number(width.to_double()),
     "height": Json::number(height.to_double()),
@@ -151,7 +153,7 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
-    "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
+    "camera_look": Json::boolean(primary is Some(_)),
   }
   let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
@@ -241,6 +243,13 @@ pub fn peek(edge : Int32) -> Int32 {
       _ => None
     }
     if image is Some(image) {
+      // Only keep an image that the CLI would use at this exact size.
+      if primary is Some(index) &&
+        @output.camera_copy(meta, index) is Some((copy, fit_edge)) &&
+        copy == plain &&
+        fit_edge == plain_size {
+        state.peeked = Some(image)
+      }
       rgba(image, 1)
     }
   }

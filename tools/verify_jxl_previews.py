@@ -71,7 +71,7 @@ def check_xyb_icc(cli, folder, pixels, dest=None):
         shutil.copyfile(src, dest / f"preview-jxl-{name}.dng")
 
 
-def check_camera_look(cli, folder):
+def camera_fixture(cli, folder):
     # Pair a small LinearRaw ramp with two copies of its default rendering.
     src = folder / "look.dng"
     y, x = np.indices((96, 144))
@@ -90,17 +90,23 @@ def check_camera_look(cli, folder):
                           extratags=[(50969, "B", 16, digest, False)])
         with tifffile.TiffFile(src, mode="r+") as tif:
             tif.pages[0].tags[262].overwrite(34892)
+        return src
 
     write()
     pixels = output(cli, src, "develop", "--bits", "8")
 
-    def frame(n):
-        rgb = pixels.repeat(n, 0).repeat(n, 1)
+    def frame(n, trim=0):
+        rgb = pixels.repeat(n, 0).repeat(n, 1)[trim:]
         return rgb.shape, imagecodecs.jpegxl_encode(rgb, lossless=True, numthreads=1), bytes(16)
 
+    return write, frame
+
+
+def check_camera_look(cli, folder):
+    write, frame = camera_fixture(cli, folder)
+
     def look(*frames):
-        write(*frames)
-        return subprocess.check_output([*cli, "camera-look", src])
+        return subprocess.check_output([*cli, "camera-look", write(*frames)])
 
     large, small = frame(6), frame(5)  # long edges 864 and 720
     expected = look(large)
@@ -111,6 +117,8 @@ def check_camera_look(cli, folder):
     assert look(broken_small, large) == expected
     assert look(broken_large, broken_small) == b"null\n"
     assert look(broken_large, frame(4)) == b"null\n"
+    assert look(broken_large, frame(5, trim=1)) != b"null\n"
+    assert look(broken_large, frame(5, trim=2)) == b"null\n"
     assert look(broken_large, (small[0], small[1], bytes(range(16)))) == b"null\n"
     print("JPEG XL camera preview selection and fallback passed")
 
