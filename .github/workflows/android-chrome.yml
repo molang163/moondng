@@ -17,7 +17,7 @@ jobs:
     if: github.repository == 'molang163/moondng'
     env:
       RAM: 4096
-      PHASE: lifecycle  # Both exports passed in run 52533121153.
+      PHASE: series
       ANDROID_SERIAL: emulator-5554
       IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
     steps:
@@ -30,6 +30,7 @@ jobs:
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PHASE != 'series'
         with:
           ref: af8556edc41c3d5b794854af9b36c0da46d9f779
           path: previous
@@ -50,20 +51,27 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pw"
           "$RUNNER_TEMP/pw/bin/pip" install playwright==1.66.1
           echo "$RUNNER_TEMP/pw/bin" >> "$GITHUB_PATH"
-      - name: Build the native CLI from the same revision and the 0.5.2 site for rollback
+      - name: Build the 0.5.2 site for rollback
+        if: env.PHASE != 'series'
         run: |
           git -C previous rev-parse HEAD
           (cd previous && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/old" --gallery --sample-cache ~/.cache/moondng-gallery)
           cmp site/samples/1043.dng old/samples/1043.dng
+          sha256sum old/{index.html,app.js,engine.wasm}
+      - name: Build the native CLI from the same revision
+        run: |
           (cd candidate && moon build --release --target native cmd/moondng)
           cp candidate/_build/native/release/build/cmd/moondng/moondng.exe cli
-          sha256sum cli old/{index.html,app.js,engine.wasm}
+          sha256sum cli
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Open, pick, edit, resume, rotate, go offline, upgrade and roll back
+      - name: Export six DNGs and two JPEGs in the same tab, half with external networking off
         run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
+      - name: Record process exits, kernel messages and package versions
+        if: always() && runner.environment == 'github-hosted'
+        run: bash .github/android/boot.sh finish
       - name: Check both Android downloads against the native CLI and read the saved recipe
-        if: always() && hashFiles('downloads/1043.dng') != ''
+        if: always() && hashFiles('downloads/1043.dng') != '' && hashFiles('downloads/1043.jpg') != ''
         run: bash .github/android/compare.sh 2>&1 | tee evidence/compare.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && hashFiles('downloads/1043.json') != ''
@@ -72,17 +80,6 @@ jobs:
           path: downloads/
           compression-level: 0
           retention-days: 5
-      - name: Record memory and Android diagnostics
-        if: always() && runner.environment == 'github-hosted'
-        run: |
-          if ! timeout 5 adb -s emulator-5554 get-state; then exit 0; fi
-          adb -s emulator-5554 shell dumpsys meminfo com.android.chrome > evidence/memory.txt
-          adb -s emulator-5554 shell dumpsys activity exit-info com.android.chrome > evidence/exits.txt
-          adb -s emulator-5554 shell ls -l /sdcard/Download > evidence/downloads.txt
-          adb -s emulator-5554 shell dumpsys package com.android.chrome | grep versionName > evidence/version.txt
-          adb -s emulator-5554 logcat -d -b crash > evidence/crash.txt
-          adb -s emulator-5554 logcat -d | grep -iE 'lmkd|lowmemorykiller|chromium|com.android.chrome|packageinstaller|webviewupdate|am_crash|ANR in' | tail -300 > evidence/chrome.log || true
-          adb -s emulator-5554 emu kill
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

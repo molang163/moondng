@@ -2,6 +2,31 @@
 # Run on a fresh, hosted Actions runner only.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$ANDROID_SERIAL" == emulator-5554 ]]
+device() { adb -s emulator-5554 "$@"; }
+versions() {
+    device shell date
+    device shell dumpsys webviewupdate || true
+    for name in com.android.chrome com.google.android.webview com.google.android.trichromelibrary; do
+        echo "$name"
+        device shell dumpsys package "$name" | grep -E 'versionName=|versionCode=|lastUpdateTime=|codePath=|Unable to find' || true
+    done
+    # Static shared libraries can be indexed by version rather than package name.
+    device shell dumpsys package | grep -i trichrome || true
+}
+if [[ "${1:-}" == finish ]]; then
+    if ! timeout 5 adb -s emulator-5554 get-state; then exit 0; fi
+    set +e  # A failed browser must not interrupt collection of the other logs.
+    device shell dumpsys activity exit-info com.android.chrome > evidence/exits.txt
+    device shell dmesg > evidence/dmesg.txt 2>&1 || true
+    device logcat -b kernel -d > evidence/kernel.txt 2>&1 || true
+    versions > evidence/versions-after.txt
+    device shell dumpsys meminfo com.android.chrome > evidence/memory.txt || true
+    device shell ls -l /sdcard/Download > evidence/downloads.txt
+    device logcat -d -b crash > evidence/crash.txt
+    device logcat -b all -d > evidence/logcat-end.txt
+    device emu kill
+    exit 0
+fi
 test -c /dev/kvm
 sudo -n chown "$USER" /dev/kvm
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -27,21 +52,26 @@ cat "$ANDROID_AVD_HOME/darkroom.ini"
 emulator -list-avds | tee evidence/devices.txt
 grep -Fx darkroom evidence/devices.txt
 adb start-server
-emulator -avd darkroom -port 5554 -memory "$RAM" -cores 2 -accel on -gpu swiftshader \
+emulator -avd darkroom -port 5554 -memory "$RAM" -cores 2 -accel on -gpu swiftshader -show-kernel \
     -no-window -no-snapshot -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none \
     > evidence/emulator.log 2>&1 </dev/null &
 pid=$!
-device() { adb -s emulator-5554 "$@"; }
+# Keep the emulator kernel console as well as logcat. Play Store images
+# can restrict dmesg and the kernel buffer to privileged processes.
+timeout 150 adb -s emulator-5554 wait-for-device
+device logcat -b all -v threadtime '*:V' > evidence/logcat-all.txt 2>&1 </dev/null &
+logger=$!
+device logcat -b kernel -v threadtime > evidence/kernel-stream.txt 2>&1 </dev/null &
 for i in {1..100}; do
     if ! kill -0 "$pid"; then tail -80 evidence/emulator.log; exit 1; fi
     if [[ "$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 ]]; then break; fi
     sleep 3
 done
 [[ "$(device shell getprop sys.boot_completed)" == 1 ]]
-# The only network needed is the connection to the host over adb reverse.
-# Keep background Play Store activity out of the measurement.
-device shell svc wifi disable
-device shell svc data disable
+if [[ "${PHASE:-}" != series ]]; then
+    device shell svc wifi disable
+    device shell svc data disable
+fi
 device shell getprop ro.build.fingerprint
 device shell getprop ro.build.version.release
 device shell getprop ro.build.version.sdk
@@ -63,3 +93,29 @@ device forward tcp:9222 localabstract:chrome_devtools_remote
 # Let the first boot's package and storage setup finish before starting
 # Chrome. Earlier, a focus event blocked the first-run screen for 23 s.
 sleep 50
+if ! kill -0 "$logger" 2>/dev/null; then
+    echo "Restarting logcat after boot" >> evidence/logcat-all.txt
+    device logcat -b all -v threadtime '*:V' >> evidence/logcat-all.txt 2>&1 </dev/null &
+fi
+versions > evidence/versions-before.txt
+# Keep sampling even when a dialog blocks CDP. If the browser process
+# disappears, capture exit-info immediately and again after AMS catches up.
+device shell '
+    until pid=$(pidof com.android.chrome) && [ -n "$pid" ]; do sleep 1; done
+    echo "Chrome main $pid"
+    while [ -d "/proc/$pid" ]; do
+        cat /proc/uptime
+        grep -E "^(MemAvailable|SwapFree):" /proc/meminfo
+        grep "^oom_kill " /proc/vmstat
+        ps -A -o PID,RSS,NAME | grep com.android.chrome
+        sleep 1
+    done
+    date
+    dumpsys activity exit-info com.android.chrome
+    dmesg
+    logcat -b kernel -d
+    cat /proc/meminfo
+    grep "^oom_kill " /proc/vmstat
+    sleep 1
+    dumpsys activity exit-info com.android.chrome
+' > evidence/pressure.txt 2>&1 </dev/null &

@@ -228,7 +228,7 @@ def confirm_download(nodes, ext):
         choose(nodes, ["No thanks", "Download", "Allow", "Save"])
 
 
-def download(page, button, ext):
+def download(page, button, ext, step=""):
     # Use Android's Download directory, not Playwright's download interception.
     directory = "/sdcard/Download"
     before = set(shell("ls", "-1", directory).splitlines())
@@ -246,18 +246,33 @@ def download(page, button, ext):
             name = names[0]
             local = Path("downloads") / ("1043" + ext)
             local.parent.mkdir(exist_ok=True)
+            local.unlink(missing_ok=True)
             adb("pull", f"{directory}/{name}", str(local), timeout=60)
             digest = sha256(local.read_bytes()).hexdigest()
             print("DOWNLOAD", name, ext, local.stat().st_size, digest)
             assert name.endswith(ext), name
+            if step:
+                # Each next export should get the usual extension warning, not
+                # an unrelated duplicate-name dialog. Keep every file on disk.
+                assert name == {".jpg": "20161227_150823.jpg",
+                                ".dng": "20161227_150823-moondng.dng"}[ext]
+                subprocess.run(["cmp", local, Path("oracle") / local.name], check=True)
+                shell("mv", f"{directory}/{name}", f"{directory}/{step}-{name}")
+                print("PASS bytes", step, digest)
             return local
         if monotonic() >= prompt and prompts < 3:
-            nodes = ui(f"download{ext}-{prompts}")
+            label = f"{step}download{ext}-{prompts}"
+            nodes = ui(label)
             # Do not click any of the page's controls through accessibility.
             native = [n for n in nodes if n.get("resource-id") and
                       n.get("package") in {CHROME, "com.google.android.permissioncontroller",
                                            "com.android.permissioncontroller", "android"}]
-            shot(f"download{ext}-{prompts}")
+            shot(label)
+            if step and any(n.get("text") == "File might be harmful" for n in native):
+                memory(step + "-prompt")
+                # In the original failure this dialog stayed open for several seconds.
+                if step in ("on-dng1", "off-dng4"):
+                    sleep(10)
             confirm_download(native, ext)
             prompts += 1
             prompt = monotonic()+10
@@ -372,6 +387,64 @@ def edit(page):
     shot("exposure")
 
 
+def memory(label):
+    # The package-name form of dumpsys meminfo misses isolated renderers.
+    # Keep per-PID raw reports, thread names and a simultaneous guest snapshot.
+    data = shell(f"log -t MoondngQA {label}; date; cat /proc/uptime /proc/meminfo; "
+                 "grep '^oom_kill ' /proc/vmstat; ps -A -o PID,RSS,NAME | grep com.android.chrome; "
+                 "ps -A -T -o PID,TID,NAME | grep -E 'CrRendererMain|DedicatedWorker|CrBrowserMain' || true")
+    pids = re.findall(r"^\s*(\d+)\s+\d+\s+com\.android\.chrome", data, re.M)
+    if len(pids) < 2:
+        processes = shell("dumpsys activity processes | grep -F ':com.android.chrome' || true")
+        data += "\n" + processes
+        pids += re.findall(r"\s(\d+):com\.android\.chrome", processes)
+    available = re.search(r"MemAvailable:\s+(\d+)", data)[1]
+    print("MEM", label, "available KiB", available)
+    with (OUT / f"mem-{label}.txt").open("w") as f:
+        print(data, file=f, flush=True)
+        for pid in dict.fromkeys(pids):
+            report = shell("dumpsys", "meminfo", pid)
+            print(report, file=f, flush=True)
+            for line in report.splitlines():
+                if "MEMINFO in pid" in line or "TOTAL PSS:" in line:
+                    print(line.strip())
+
+
+def series(page, button):
+    start = page.evaluate("performance.timeOrigin")
+    oracle = Path("oracle")
+    oracle.mkdir()
+    for action, ext in [("develop", "jpg"), ("convert", "dng")]:
+        subprocess.run(["./cli", action, "site/samples/1043.dng", oracle / ("1043." + ext),
+                        "--recipe", "downloads/1043.json"], check=True)
+    for network, first in [("on", 1), ("off", 4)]:
+        if network == "off":
+            shell("cmd", "connectivity", "airplane-mode", "enable")
+            shell("svc", "wifi", "disable")
+            shell("svc", "data", "disable")
+            page.wait_for_timeout(5000)
+        status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8; dumpsys connectivity")
+        (OUT / f"network-{network}.txt").write_text(status)
+        print("NETWORK", network, "navigator.onLine", page.evaluate("navigator.onLine"),
+              status.splitlines()[:3])
+        for kind, number in [("dng", first), ("jpg", 1 if first == 1 else 2),
+                             ("dng", first + 1), ("dng", first + 2)]:
+            step = f"{network}-{kind}{number}"
+            if not page.locator("#saver").is_visible():
+                tap(page, page.locator("#export"))
+            labels = ["DNG", "Lossless", "Include"] if kind == "dng" else ["JPEG", "Standard", "Full size"]
+            for label in labels:
+                tap(page, button(label))
+            memory(step + "-before")
+            download(page, button("Export"), "." + kind, step)
+            page.wait_for_timeout(6000)  # Allow the five-second blob URL timer to run.
+            memory(step + "-after")
+            assert page.evaluate("performance.timeOrigin") == start
+            adjusted(page)
+    print("PASS same tab, 6 DNG and 2 JPEG")
+    shot("after-series")
+
+
 def export(page):
     saver = page.locator("#saver")
 
@@ -386,6 +459,8 @@ def export(page):
           recipe["quality"], recipe["edge"])
     assert recipe["edits"]["exposure"] == 0.8 and recipe["sampling"]["touch"]
     assert (recipe["format"], recipe["quality"], recipe["edge"]) == ("jpg", 92, 0)
+    if os.environ.get("PHASE") == "series":
+        return series(page, button)
     download(page, button("Export"), ".jpg")
     tap(page, page.locator("#export"))
     for label in ["DNG", "Lossless", "Include"]:
@@ -460,6 +535,8 @@ def run(pw, page):
         edit(page)
         if os.environ.get("PHASE") != "lifecycle":
             export(page)
+        if os.environ.get("PHASE") == "series":
+            return
         page = resume_and_rotate(pw, page)
         offline(page)
         upgrade(page)
