@@ -75,7 +75,7 @@ console.log(image.width, image.height, image.bits); // 1600 900 8
 
 ## 复跑对照
 
-准备好仓库的 [浏览器测试依赖](../.github/requirements-studio.txt) 和 Chrome 或 Playwright Chromium 后运行。可用 `--browser` 指定可执行文件。
+准备好仓库的 [浏览器测试依赖](https://github.com/molang163/moondng/blob/main/.github/requirements-studio.txt) 和 Chrome 或 Playwright Chromium 后运行。可用 `--browser` 指定可执行文件。
 
 ```sh
 moon build --release --target native cmd/moondng

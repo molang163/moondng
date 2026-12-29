@@ -96,7 +96,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   the MP Index and offsets in a multi-picture JPEG. The primary image carries
   a generated sRGB ICC profile from the existing MoonBit JPEG XL color package.
 - For [ISO 21496-1](https://www.iso.org/standard/86775.html) we used the public
-  [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso-21496-1-compatibility)
+  [Android dual-metadata guidance](https://developer.android.com/media/platform/hdr-image-format#iso_21496_1_compatibility)
   and checked the binary field layout against [Skia's reader](https://skia.googlesource.com/skia/+/refs/heads/main/src/codec/SkGainmapInfo.cpp).
   See also [Apple's HDR image overview](https://developer.apple.com/videos/play/wwdc2024/10177/).
 - The [Android decoder check](../tools/CheckUltraHdr.java) follows Android's
@@ -122,7 +122,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
 - suica and the jxl.mbt contributors ported [jxl-oxide 0.12.6](https://github.com/tirr-c/jxl-oxide/tree/c0cc4c7ea57c1207f38ff2970d94757470613be4) by Wonwoo Choi and the jxl-oxide contributors to MoonBit. We imported the decoder and selected tests from [suica/jxl 0.1.1](https://mooncakes.io/docs/suica/jxl@0.1.1) under the [MIT option](../internal/jxl/LICENSE-MIT). The [source revision](https://github.com/suica/jxl.mbt/tree/1ffb109e10bb2a6c031399d822033df3011b7241) corresponds to the registry archive with SHA-256 `408a9ff21dfc51f9f3bffe0612c01ec0cab89c4493071c1e03d41f0f0478f051`. [NOTICE](../NOTICE) includes the copyright and license texts for the decoder and its components. The offline darkroom embeds those notices.
 - moondng supplies the [DNG integration](../jpeg_xl.mbt) that reads TIFF blocks, checks channel counts and precision, and writes the stored samples. [Local changes to the decoder](../internal/jxl/README.md#local-changes) cover truncated input, one-row filtering, Modular floating-point frames, ICC and transfer functions, entropy decoding and inverse transforms. See the [supported combinations](jpeg-xl-limits.md) and [tests against djxl](verification.md#jpeg-xl-主图).
 - [DNG 1.7.1.0](dng-coverage.md) pp. 21–22, 56, 97–99 and 125–126 cover compressed samples, interleaving, encoder tags and version compatibility. [ISO/IEC 18181-1:2024](https://www.iso.org/standard/85066.html), L.2.2, specifies the inverse XYB scaling. See [ITU-R BT.2100-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I%21%21PDF-E.pdf), Tables 4, 5 and Note 5i, for PQ and HLG.
-- [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) tools `cjxl`, `djxl` and `jxlinfo` are independent test programs. The [CI workflow](../.github/workflows/ci.yml) checks the SHA-256 of the static Linux archive before extracting them. No native libjxl code is linked into moondng.
+- [libjxl 0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) tools `cjxl`, `djxl` and `jxlinfo` are independent test programs. The [CI workflow](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) checks the SHA-256 of the static Linux archive before extracting them. No native libjxl code is linked into moondng.
 
 ## Fixtures and documentation images
 
@@ -193,7 +193,7 @@ part of the MoonBit decoder or browser runtime.
 | [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md) | JPEG reference via imagecodecs (3.2.1/8.0 locally), cjpeg and jpegtran for alternative scan layouts, IJG and modified BSD licenses with bundled notices |
 | [Pillow](https://github.com/python-pillow/Pillow/blob/main/LICENSE) | PNG, JPEG and ImageCms preview verification, MIT-CMU |
 | [Playwright for Python](https://github.com/microsoft/playwright-python/blob/main/LICENSE) | Local offline Chrome tests, Apache-2.0 |
-| [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](../.github/workflows/ci.yml). |
+| [checkout](https://github.com/actions/checkout), [cache](https://github.com/actions/cache), [setup-node](https://github.com/actions/setup-node), [setup-moonbit](https://github.com/moonbit-community/setup-moonbit) | GitHub Actions, MIT. Revisions are pinned in [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml). |
 
 ## Handheld RAW bursts
 

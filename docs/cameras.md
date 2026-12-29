@@ -328,10 +328,10 @@ At default settings, the native CLI ([ec4e2e0](https://github.com/molang163/moon
 | Samsung Galaxy S23 FE | Bayer · 16-bit · Uncompressed · 4080×3060 | 1/1 | 1/1 | [PIXLS #48350/1](https://discuss.pixls.us/t/48350/1) |
 | Samsung Galaxy S23 Ultra | LinearRaw · 12-bit · LJPEG · 3648×2736<br>LinearRaw · 14-bit · LJPEG · 8160×6120 | 2/2 | 2/2 | [raw.pixls.us #6758, #7104](https://raw.pixls.us/) |
 | Samsung Galaxy S23+ | LinearRaw · 14-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [raw.pixls.us #7150](https://raw.pixls.us/) |
-| Samsung Galaxy S24 | LinearRaw · 14-bit · JPEG XL · 8160×6120<br>LinearRaw · 16-bit · JPEG XL · 4000×3000, 5712×4284 | 7/7 | 7/7 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/S24) |
+| Samsung Galaxy S24 | LinearRaw · 14-bit · JPEG XL · 8160×6120<br>LinearRaw · 16-bit · JPEG XL · 4000×3000, 5712×4284 | 7/7 | 7/7 | [RawDB data · 数据](https://rawdb.dnglab.org/api/sets/Samsung/S24) |
 | Samsung Galaxy S24 Ultra | LinearRaw · 14-bit · JPEG XL · 8152×6112<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 2/2 | 2/2 | [ImageMagick #8387](https://github.com/ImageMagick/ImageMagick/issues/8387) |
 | Samsung Galaxy S24+ | LinearRaw · 16-bit · JPEG XL · 5712×4284 | 1/1 | 1/1 | [greycard #457](https://github.com/jessolmstead/greycard/issues/457) |
-| Samsung Galaxy S25 | LinearRaw · 12-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [RawDB](https://rawdb.dnglab.org/sets/Samsung/Galaxy%20S25) |
+| Samsung Galaxy S25 | LinearRaw · 12-bit · LJPEG · 8160×6120 | 1/1 | 1/1 | [RawDB data · 数据](https://rawdb.dnglab.org/api/sets/Samsung/Galaxy%20S25) |
 | Samsung Galaxy S25 Ultra | LinearRaw · 12-bit · LJPEG · 4000×3000<br>LinearRaw · 16-bit · JPEG XL · 5712×4284 | 3/3 | 2/3<br>JPEG XL · 37,657 / 73,410,624 个值相差 1 / samples off by 1 | [Reddit 1wyz33v](https://www.reddit.com/r/snapseed/comments/1wyz33v/)<br>[TuttoAndroid](https://www.tuttoandroid.net/speciale/confronti/migliori-camera-phone-2025-1078889/) |
 | Samsung Galaxy S26 Ultra | LinearRaw · 12-bit · LJPEG · 2736×2736<br>LinearRaw · 16-bit · JPEG XL · 4000×3000 | 2/2 | 2/2 | [Reddit 1xm3v7u](https://www.reddit.com/r/Astro_mobile/comments/1xm3v7u/)<br>[PIXLS #59401/1](https://discuss.pixls.us/t/59401/1) |
 | Samsung Galaxy Z Fold4 | LinearRaw · 12-bit · JPEG XL · 4000×3000 | 1/1 | 0/1<br>SDK 输出缩回 12 位后全同 / Exact after rescaling SDK output to 12 bits | [Adobe #930954](https://community.adobe.com/questions-680/p-samsung-expert-raw-dng-output-shows-green-over-exposed-photo-in-lightroom-930954) |

@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
+Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml).
 
 ## Build and run without a sample cache
 
@@ -426,7 +426,7 @@ separately. See the [counts and examples](../docs/verification.md#合成压缩�
 
 ## Numeric storage
 
-Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](../.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
+Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
 
 ```sh
 cache=~/.cache/moondng
@@ -448,7 +448,7 @@ The first command downloads six [CC0 inputs with pinned hashes](verify_storage.p
 
 ## JPEG XL
 
-Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](../.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
+Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
 
 ```sh
 cache=~/.cache/moondng
