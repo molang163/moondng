@@ -33,6 +33,27 @@ def record(name, data):
         print(json.dumps(data, ensure_ascii=False), file=file)
 
 
+def upgrade(cwd, argv):
+    # moon upgrade reads a confirmation from the controlling terminal, even on latest.
+    if OS == "Windows":
+        from winpty import PtyProcess as Terminal
+    else:
+        from ptyprocess import PtyProcessUnicode as Terminal
+    process = Terminal.spawn(argv, cwd=str(cwd), dimensions=(40, 200))
+    log, answered = "", False
+    while True:
+        try:
+            log += process.read()
+        except EOFError:
+            break
+        if not answered and "Continue?" in log:
+            process.write("y\r")
+            answered = True
+    code = process.wait()
+    assert code is not None, log[-1000:]
+    return subprocess.CompletedProcess(argv, code, log.encode())
+
+
 def run(cwd, cmd, *outputs, source="setup", replaces=None):
     print(f"{cwd} $ {cmd}", flush=True)
     if SHELL == "pwsh":
@@ -42,8 +63,11 @@ def run(cwd, cmd, *outputs, source="setup", replaces=None):
     else:
         argv = [SHELL, "-o", "pipefail", "-c", cmd]
     start = time.monotonic()
-    result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
+    if cmd == "moon upgrade":
+        result = upgrade(cwd, argv)
+    else:
+        result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
     elapsed = round(time.monotonic() - start, 3)
     text = result.stdout.decode("utf-8", errors="replace")
     print(text[-1200:], flush=True)
@@ -239,7 +263,8 @@ if __name__ == "__main__":
                       "moon test --target all --release"):
             run(ROOT, check)
     else:
-        run(ROOT, f'python3 -m pip install --target "{TMP / "checks"}" Pillow')
+        terminal = "pywinpty" if OS == "Windows" else "ptyprocess"
+        run(ROOT, f'python3 -m pip install --target "{TMP / "checks"}" Pillow {terminal}')
         sys.path.insert(0, str(TMP / "checks"))
         run(ROOT, f'python3 tools/verify_raw.py --cache "{TMP}" --fetch-only --sample 2649', TMP / "2649.dng")
         for lang, filename in DOCS.items():
