@@ -43,6 +43,8 @@ test "the overview adapts to each file and to the original device" {
 
 ///|
 test "color adjustments adapt to the receiving sensor" {
+  let mask = @edit.Local::new(Linear({ x: 0.5, y: 0.3, }, { x: 0.5, y: 0.8, }))
+  let light = { ..mask, exposure: 0.5, }
   let edits = {
     ..@edit.Edits::new(),
     temperature: Some(6000.0),
@@ -50,10 +52,15 @@ test "color adjustments adapt to the receiving sensor" {
     exposure: 0.8,
     color_noise: 50.0,
     vibrance: 20.0,
+    locals: [{ ..light, warmth: 100.0, tint: 5.0, saturation: -20.0, }],
   }
   assert_eq(for_photo(edits, 3), edits)
   assert_eq(for_photo(edits, 4), { ..edits, temperature: None, tint: 0.0, })
-  assert_eq(for_photo(edits, 1), { ..@edit.Edits::new(), exposure: 0.8, })
+  assert_eq(for_photo(edits, 1), {
+    ..@edit.Edits::new(),
+    exposure: 0.8,
+    locals: [light],
+  })
 }
 
 ///|

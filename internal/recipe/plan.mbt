@@ -118,6 +118,12 @@ pub fn for_photo(e : @edit.Edits, planes : Int32) -> @edit.Edits {
     midtone_tint: plain.midtone_tint,
     highlight_tint: plain.highlight_tint,
     color_noise: 0.0,
+    locals: e.locals.map(mask => {
+      ..mask,
+      warmth: 0.0,
+      tint: 0.0,
+      saturation: 0.0,
+    }),
   }
 }
 
