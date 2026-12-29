@@ -405,6 +405,20 @@ extern "js" fn Js::read_pixels(self : Js) -> FixedArray[Int32] =
   #|(c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data
 
 ///|
+/// The rendered photograph is opaque, including black pixels. Safari
+/// can return a transparent bitmap after a GPU restart without contextlost.
+extern "js" fn Js::lost_picture(self : Js) -> Bool =
+  #|c => c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 0
+
+///|
+/// Only the small Camera swatch lacks a source when the file is unloaded.
+extern "js" fn Js::save_swatch(self : Js) -> () -> Unit =
+  #|c => {
+  #|  const g = c.getContext("2d"), pixels = g.getImageData(0, 0, c.width, c.height);
+  #|  return () => g.putImageData(pixels, 0, 0);
+  #|}
+
+///|
 extern "js" fn Js::wipe(self : Js) -> Unit =
   #|(c) => { c.getContext("2d").clearRect(0, 0, c.width, c.height) }
 

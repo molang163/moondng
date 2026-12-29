@@ -772,12 +772,30 @@ def phone_export(page):
         ["02-29 19:10", "DSC_0024.dng", "02-29 19:10"])
     expect(page.locator(".frame").last).to_have_attribute("title", "20240229_191021.DNG")
     page.wait_for_function("""() => {
-        const c = document.querySelectorAll(".frame canvas")[1];
+        const [, c, last] = document.querySelectorAll(".frame canvas");
         const pixel = y => c.getContext("2d").getImageData(c.width / 2, c.height * y, 1, 1).data;
         const top = pixel(.1), bottom = pixel(.9);
-        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60;
+        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60 &&
+            last.getContext("2d").getImageData(last.width >> 1, last.height >> 1, 1, 1).data[3] === 255;
     }""", timeout=10000)
     expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
+    page.locator("#full").tap()
+    expect(page.locator("#detail")).to_be_visible()
+    # iOS Safari can discard the canvas bitmaps during export without
+    # dispatching contextlost. Discard them at the actual download handoff.
+    page.evaluate("""() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function() {
+            HTMLAnchorElement.prototype.click = click;
+            const pixel = c => c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+            const canvases = Array.from(document.querySelectorAll("#base, #detail, .frame canvas"));
+            const before = canvases.map(pixel);
+            window.restored = () => before.every((p, i) => p[3] === 255 &&
+                p.toString() === pixel(canvases[i]).toString());
+            for (const c of canvases) c.width = c.width;
+            return click.call(this);
+        };
+    }""")
     page.locator("#export").tap()
     dialog = page.locator("#saver")
     quality = dialog.get_by_role("slider", name="Quality")
@@ -799,6 +817,8 @@ def phone_export(page):
     expect(notice).to_contain_text(name)
     size = download.value.path().stat().st_size
     expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
+    page.wait_for_function("() => window.restored()", timeout=10000)
+    expect(page.locator("#detail")).to_be_visible()
     # Sharing belongs to the download even after moving to the next frame.
     page.locator(".frame").nth(1).tap()
     ready(page)
