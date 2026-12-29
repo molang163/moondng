@@ -9,6 +9,12 @@
 - The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings.
 - Read and develop photos from [JavaScript](js/README.md) in a browser or Node.js. MoonBit programs can [encode and decode lossless JPEG](docs/components/sof3/README.md) without a DNG container.
 - **Default colors may change.** The renderer now matches each display matrix to D50 white before blending. This changed the default RGB output for [81 photos in the 257-file test set](tools/regress_display.tsv). The original sensor values are unchanged.
+- Reopening a straightened photo restores the full saved crop even after a rotation or flip, and a fixed aspect ratio can retain more of the image.
+- Existing local shadow or highlight edits can change both 8-bit and 16-bit output because feathered or overlapping masks no longer reverse brightness gradients.
+- `develop` now writes an ordinary sRGB JPEG for `.jpg` or `.jpeg` without `--ultra-hdr`. For both ordinary and Ultra HDR JPEGs, the CLI and darkroom limit each side to 65,500 pixels after cropping and resizing so browsers can open the result.
+- Extract the [NV16 preview](docs/auxiliary-images.md) from DJI Osmo Action #3214 despite its 4:2:0 tag. `check` reports the mismatch.
+- On SIGMA sd Quattro #6757, `--camera-profile Monochrome` or `--camera-profile 6` now renders in grayscale because the [rank-deficient forward matrices pass the D50 white-point check](docs/camera-profiles.md).
+- MoonBit callers can construct `DngError` values. The optional `linear=true` argument to `RawImage::scene` preserves highlights above camera white. The studio inspector now includes an `errorCode` when reporting a `DngError`.
 - **CLI exit codes changed since 0.5.2.** Invalid numeric arguments such as `develop --exposure 17` or `--exposure nan` now exit with 2 instead of 1 before opening the photo. An out-of-range `--sample` index also changes from 1 to 2. The upper bound depends on how many readings the photo contains, so moondng checks it after opening the file. A classic TIFF input over the 512 MiB limit now exits with 1 instead of 2. Use 2 for command errors and 1 for file or processing errors.
 
 - 把调整和更新后的预览一起存进 [DNG 副本](docs/writing.md)。`convert` 默认保留原始感光值，读回核对成功后才用指定文件名保存。选“瘦身”或加 `--lossy`，只有整份文件比无损副本更小时才用有损 JPEG XL。指定 `--distance` 则会按给定距离重新做有损压缩。
@@ -18,6 +24,12 @@
 - 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。
 - 在浏览器和 Node.js 中用 [JavaScript](js/README.md) 读取、显影照片。MoonBit 程序也能单独[编解码无损 JPEG 码流](docs/components/sof3/README.md)。
 - **同一张照片默认显影的颜色可能会变。** 现在先把各个显示矩阵的白点响应对齐到 D50，再混合矩阵。257 份测试文件中有 [81 张的默认 RGB 输出发生变化](tools/regress_display.tsv)，原始感光值不变。
+- 拉直照片后再旋转或镜像，重新打开时也能恢复完整的裁剪框，按固定比例裁剪时可以保留更多画面。
+- 羽化或重叠的蒙版调整局部阴影、高光时，亮度渐变不再出现明暗反转，沿用旧配方导出的 8 位和 16 位成片都可能变化。
+- `develop` 输出 `.jpg` 或 `.jpeg` 时，不加 `--ultra-hdr` 就能生成普通 sRGB JPEG。为让浏览器能打开成片，命令行和暗房导出普通或 Ultra HDR JPEG 时，裁剪和缩放后的每条边最多 65,500 像素。
+- 大疆 Osmo Action #3214 的预览虽然标成了 4:2:0，现在也能按实际的 [NV16 布局](docs/auxiliary-images.md)提取，`check` 会提示标签与布局不符。
+- SIGMA sd Quattro #6757 的[前向矩阵虽然秩不足，但通过了 D50 白点检查](docs/camera-profiles.md)，现在用 `--camera-profile Monochrome` 或 `--camera-profile 6` 都能显影成黑白照片。
+- MoonBit 调用方可以直接构造 `DngError`。调用 `RawImage::scene` 时可选传 `linear=true`，保留超出相机白点的高光。暗房检查接口报告 `DngError` 时会同时提供 `errorCode`。
 - **命令行退出码有变动。** 和 0.5.2 相比，`develop --exposure 17`、`--exposure nan` 等无效数值会在读图前报错，退出码从 1 改为 2。`--sample` 超出照片实际读数范围时，退出码也从 1 改为 2。这个上限需要读图后才能确定。经典 TIFF 格式的输入超过 512 MiB 时从 2 改为 1。脚本可用 2 判断命令有误，用 1 判断文件或处理过程出错。
 
 ## 0.5.2 · Phone DNGs and embedded previews · 手机原片与内嵌预览
