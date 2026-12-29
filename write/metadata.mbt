@@ -105,6 +105,13 @@ fn from_source(
     if dir.id != m.ifd_offset {
       continue
     }
+    // Ifd::lens has checked the primary RAW's big-endian opcode count,
+    // each payload length and the exact end of the list. Some phones
+    // store those same bytes as BYTE. Write the required UNDEFINED type
+    // before a lossy encode prepends its inverse curve.
+    if dir.fields.get(51009) is Some(Field(1, n, data)) {
+      dir.fields[51009] = Field(7, n, data)
+    }
     if replace {
       return replacement(
         dirs[0],

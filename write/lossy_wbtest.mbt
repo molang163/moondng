@@ -293,6 +293,40 @@ test "Bayer padding does not turn ignored MaskedAreas into optical black samples
 }
 
 ///|
+test "BYTE OpcodeList2 is checked and rewritten as UNDEFINED before adding a curve" {
+  let data = small(1024, i => i * 61)
+  fn input(list : Bytes) -> Bytes raise @dng.DngError {
+    let l = layout(32, 32, 1, 2, 2, Unsigned(16), Uncompressed)
+    let file = test_camera(Bayer(RGGB)).container(l)
+    file.raw.fields[51009] = bytes(list)
+    let enc = start(file, l, None)
+    enc.assemble(enc.push(data))
+  }
+  // One optional, unknown opcode with a four-byte payload.
+  let list = b"\x00\x00\x00\x01\x00\x00\xff\xff\x01\x03\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04test"
+  let source = input(list)
+  for mode in [Auto, LossyJPEGXL(0.2)] {
+    let result = convert(source, compression=mode)
+    let tag = @dng.tiff_directories(result)[0].fields.get(51009)
+    guard tag is Some(Field(7, n, payload)) else { fail("expected UNDEFINED") }
+    assert_eq(n, payload.length())
+    assert_true(payload.has_suffix(list[4:]))
+    if mode == Auto {
+      assert_eq(payload.to_owned(), list)
+      assert_eq(@dng.decode(result).data.to_le_bytes(), data.to_le_bytes())
+    } else {
+      assert_eq(@dng.inspect_dng(result).opcode_lists[1].length(), 2)
+    }
+  }
+  for bad in [list[:23].to_owned(), list + b"\x00"] {
+    let result = Ok(convert_verified(input(bad), lossy=true)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@dng.Invalid(_)))
+  }
+}
+
+///|
 test "Smaller falls back before encoding unsupported sensor formats" {
   let wide = @dng.SampleData::U32(
     FixedArray::makei(256, i => i.reinterpret_as_uint() << 23),
