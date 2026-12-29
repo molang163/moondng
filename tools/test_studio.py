@@ -52,12 +52,17 @@ def viewport_options(engine, mobile):
                 viewport=dict(zip(("width", "height"), size)))
 
 
-def open_page(browser, path, errors, *, mobile=False):
+def new_page(browser, errors, *, mobile=False):
     ctx = browser.new_context(offline=True, locale="en-US", **viewport_options(browser.browser_type.name, mobile))
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda e: errors.append(e.text) if e.type == "error" else None)
     page.on("request", lambda r: errors.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+    return page
+
+
+def open_page(browser, path, errors, *, mobile=False):
+    page = new_page(browser, errors, mobile=mobile)
     page.goto(path.resolve().as_uri())
     page.locator("html.started").wait_for()
     return page
@@ -386,7 +391,7 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
-def hold_worker_starts(page):
+def hold_worker_starts(page, path=None):
     # Exercise WebKit's startup path on all engines, releasing workers in
     # a controlled order even when the machine running the test is fast.
     page.add_init_script("""{
@@ -428,7 +433,10 @@ def hold_worker_starts(page):
             for (const start of pending.splice(0)) start();
         };
     }""")
-    page.reload()
+    if path is None:
+        page.reload()
+    else:
+        page.goto(path.resolve().as_uri())
     page.wait_for_function("() => starts.length > 0")
 
 
@@ -466,10 +474,10 @@ def reopen_during_startup(page):
         raise ValueError("late workers changed the export")
 
 
-def late_bayer_export(page):
+def late_bayer_export(page, path):
     # Enough rows for eight independent JPEG strips, unlike the bundled
     # single-block sample. Start with two workers and add six after opening.
-    hold_worker_starts(page)
+    hold_worker_starts(page, path)
     page.evaluate("startOne(); startOne()")
     page.wait_for_function("() => starts.length === 2")
     samples, tags, _ = bayer(1, [0, 1, 2])
@@ -1149,7 +1157,7 @@ def brush_recipe(page, html):
         raise ValueError(errors)
 
 
-def unavailable_engine(page):
+def unavailable_engine(page, path):
     # With WebAssembly turned off, WebKit still hands bytes to a real worker.
     # The worker must reply, even when WebAssembly.RuntimeError is absent.
     page.add_init_script("""{
@@ -1158,7 +1166,7 @@ def unavailable_engine(page):
         URL.createObjectURL = blob => url(blob.type === "text/javascript"
             ? new Blob(["self.WebAssembly = undefined;\\n", blob], {type: blob.type}) : blob);
     }""")
-    page.reload()
+    page.goto(path.resolve().as_uri())
     expect(page.locator("#notice")).to_contain_text("This browser cannot run the engine")
     page.locator("#file").set_input_files(SAMPLE)
     expect(page.locator("#choose-wait")).to_be_hidden()
@@ -1216,7 +1224,7 @@ def interrupted_open(page):
     page.context.close()
 
 
-def bayer_strips(page):
+def bayer_strips(page, path):
     # With at most two workers the first one can decode the strips from
     # the file it already read to look for an embedded preview.
     page.add_init_script("""{
@@ -1228,7 +1236,8 @@ def bayer_strips(page):
             return post.apply(this, args);
         };
     }""")
-    page.reload()
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
     samples, tags, _ = bayer(1, [0, 1, 2])
     with tempfile.TemporaryDirectory() as folder:
         photo = Path(folder) / "strips.dng"
@@ -1242,11 +1251,11 @@ def bayer_strips(page):
     page.context.close()
 
 
-def panorama(page):
+def panorama(page, path):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
     page.add_init_script('Object.defineProperty(navigator, "hardwareConcurrency", {value: 5})')
-    page.reload()
+    page.goto(path.resolve().as_uri())
     page.locator("html.started").wait_for()
     height = 16
     with tempfile.TemporaryDirectory() as folder:
@@ -1352,7 +1361,12 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
+                    if section in (panorama, bayer_strips, late_bayer_export, unavailable_engine):
+                        # Install the simulated environment before the first navigation.
+                        # A throwaway load can leave WebKit starting workers during reload.
+                        section(new_page(browser, errors, mobile=mobile), path)
+                    else:
+                        section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
                     browser.close()
                 if errors:
