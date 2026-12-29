@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -486,6 +487,19 @@ def late_bayer_export(page):
     page.context.close()
 
 
+def invalid_white_balance(page):
+    # Both values fit the sliders but together do not describe a physical white point.
+    white = page.locator("#section-white")
+    if not white.locator("input").first.is_visible():
+        white.locator(".head").click()
+    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
+        field = white.get_by_role("textbox", name=label, exact=True)
+        field.fill(value)
+        field.press("Enter")
+    expect(page.locator("#notice")).to_contain_text("white")
+    return white
+
+
 def desktop(page, rgb, raw):
     # The scrollable gallery and the photo share the same wheel listener.
     size = page.viewport_size
@@ -616,17 +630,8 @@ def desktop(page, rgb, raw):
     if not np.array_equal(jpeg(page), masked):
         raise ValueError("edits changed after returning home and opening another file")
 
-    # Both values are inside their sliders, but together they do not
-    # describe a physical white point. A reset must restore the same edit.
-    white = page.locator("#section-white")
-    if not white.locator("input").first.is_visible():
-        white.locator(".head").click()
-    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
-        field = white.get_by_role("textbox", name=label, exact=True)
-        field.fill(value)
-        field.press("Enter")
+    white = invalid_white_balance(page)
     notice = page.locator("#notice")
-    expect(notice).to_contain_text("white")
     downloads = []
     page.on("download", lambda file: downloads.append(file.suggested_filename))
     page.locator("#export").click()
@@ -745,6 +750,71 @@ def drag_preview(page, canvas, *, touch=False):
         expect(image).to_have_js_property("keptDetail", True)
     page.wait_for_function("matches => matches()", arg=original, timeout=5000)
     original.dispose()
+
+
+def batch_export(page):
+    """A truncated DNG must not prevent either neighbor from downloading."""
+    def save_all(label="All"):
+        page.locator("#export").click()
+        box = page.locator("#saver")
+        box.get_by_role("button", name=label, exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=30000)
+
+    ramp = np.broadcast_to(np.arange(128, dtype="<u2") * 400, (96, 128))
+    good = [dict(name=name, mimeType="image/x-adobe-dng",
+                 buffer=fixture(width=128, height=96, samples=pixels.tobytes()))
+            for name, pixels in (("a.dng", ramp), ("b.dng", ramp[:, ::-1]))]
+    edited = dict(name="edited.dng", mimeType="image/x-adobe-dng", buffer=SAMPLE.read_bytes())
+    cut = dict(name="cut.dng", mimeType="image/x-adobe-dng", buffer=edited["buffer"][:512])
+    downloads = []
+    page.on("download", downloads.append)
+    # Returning to the selected photo shows its preview error again.
+    # The batch result must still be visible once the preview has finished.
+    page.locator("#file").set_input_files([edited, cut])
+    ready(page)
+    invalid_white_balance(page)
+    save_all()
+    page.locator("html.open:not(.waiting)").wait_for()
+    expect(page.locator("#notice")).to_contain_text("None of the 2 photos could be exported: edited.dng")
+    expect(page.locator("#notice")).to_contain_text("cut.dng")
+    expect(page.locator("#export")).to_be_enabled()
+    if downloads:
+        raise ValueError("a failed export produced a download")
+
+    for index in range(3):
+        page.reload()
+        page.locator("html.started").wait_for()
+        downloads.clear()
+        files = good.copy()
+        files.insert(index, cut)
+        page.locator("#file").set_input_files(files)
+        if index == 0:
+            expect(page.locator("#load-error")).to_be_visible()
+            page.locator('.frame[title="a.dng"]').click()
+        ready(page)
+        if index == 2:
+            page.locator("#language").click()
+        save_all("全部" if index == 2 else "All")
+        message = (r"已导出 2 张，用时 \d+\.\d 秒。1 张没能导出：cut\.dng（这份 DNG 的数据有误）"
+                   if index == 2 else r"Exported 2 in \d+\.\d s\. 1 could not be exported: "
+                   r"cut\.dng \(invalid DNG: truncated TIFF directory\)")
+        expect(page.locator("#notice")).to_have_text(re.compile("^" + message + "$"))
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "a.dng")
+        names = sorted(file.suggested_filename for file in downloads)
+        if names != ["a.jpg", "b.jpg"]:
+            raise ValueError(f"cut.dng at {index}: got {names}")
+        for file in downloads:
+            with Image.open(file.path()) as image:
+                image.load()
+                if image.size != (96, 128):
+                    raise ValueError(f"wrong size for {file.suggested_filename}: {image.size}")
+                # Orientation 6 rotates the two opposite ramps onto the vertical axis.
+                pixels = np.asarray(image)
+                if (pixels[:16].mean() < pixels[-16:].mean()) != (file.suggested_filename == "a.jpg"):
+                    raise ValueError(f"wrong photograph in {file.suggested_filename}")
+    page.context.close()
 
 
 def phone_export(page):
@@ -1140,8 +1210,8 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, brush_recipe, unmatched_preview, studio_files, merge_pair, low_memory,
-                panorama, bayer_strips, late_bayer_export, interrupted_open)
+    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
+                merge_pair, low_memory, panorama, bayer_strips, late_bayer_export, interrupted_open)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
