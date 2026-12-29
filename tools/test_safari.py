@@ -96,7 +96,8 @@ class Gallery(SimpleHTTPRequestHandler):
         test = Path(__file__).with_suffix(".js").read_text()
         gpu = "yes" if self.server.gpu else "no"
         tab = " data-same-tab" if self.server.same_tab else ""
-        tag = f'<script data-test="{self.server.mode}" data-gpu="{gpu}"{tab}>{test}</script>'
+        exports = " data-exports" if self.server.exports else ""
+        tag = f'<script data-test="{self.server.mode}" data-gpu="{gpu}"{tab}{exports}>{test}</script>'
         marker = '<script src="app.js' if self.server.mode == "upgrade" else "</body>"
         if html.count(marker) != 1:
             return self.send_error(500, "Cannot install the Safari observer")
@@ -146,7 +147,8 @@ class Gallery(SimpleHTTPRequestHandler):
                     print("Screenshot failed", name, exc)
                     self.server.changed.append(f"{name}: screenshot failed")
         elif self.path.startswith("/file/") and name in (
-            "recipe.json", "image.jpg", "image.dng", "smaller.dng", "hdr.jpg", "offline.jpg", "restored.jpg"
+            "recipe.json", "online.json", "image.jpg", "image.dng", "smaller.dng",
+            "hdr.jpg", "offline.jpg", "restored.jpg"
         ):
             (OUT / name).write_bytes(data)
         elif self.path == "/deploy" and self.server.mode == "upgrade":
@@ -225,10 +227,11 @@ class Gallery(SimpleHTTPRequestHandler):
             self.server.park.set()
 
 
-def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old", *, gpu=False):
+def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old", *, gpu=False, exports=False):
     handler = partial(Gallery, directory=str(site))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.mode = mode
+        server.exports = exports
         server.gpu = gpu
         server.launcher = Event()
         server.same_tab = False
@@ -488,6 +491,8 @@ def native(udid, capture, navigate, upgrade=None):
                     else:
                         time.sleep(1)
 
+            if sys.argv[1] == "tablet-upgrade":
+                return serve("_build/site", capture, start, "upgrade", upgrade, exports=True)
             return paired_upgrade(capture, start, upgrade)
 
         def device(action, _hidden):
@@ -635,6 +640,10 @@ def main():
     versions = sorted((r for r in devices if ".iOS-" in r and devices[r]), key=runtime_order)
     small = role == "oldest" or (role == "upgrade" and os.environ.get("SAFARI_SE") == "1")
     primary = versions[0] if small else versions[-1]
+    if role in ("tablet-upgrade", "tablet-fresh"):
+        runtime = next(r for r in versions if r.endswith(".iOS-26-2"))
+        ipad = next(d for d in devices[runtime] if d["name"] == "iPad Pro 11-inch (M5)")
+        return simulator(runtime, ipad, "upgrade" if role == "tablet-upgrade" else "tablet")
     if role == "tablet":
         primary = next((r for r in versions if r.endswith(".iOS-26-4")), primary)
         pads = [d for d in devices[primary] if d["name"].startswith("iPad")]

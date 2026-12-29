@@ -3,6 +3,7 @@
 // including the slider's actual pointer handlers, in the installed Safari.
 (async () => {
   const {test: mode, gpu} = document.currentScript.dataset;
+  const exportAll = document.currentScript.hasAttribute("data-exports");
   const sameTab = document.currentScript.hasAttribute("data-same-tab");
   const events = [];
   // Safari sends the engine bytes to each worker, while other browsers
@@ -404,6 +405,43 @@
     await scripts(version, phase);
     if (!correct) throw Error("Export controls do not match " + version + ": " + buttons.join(", "));
   }
+  async function exportFormats(after, recipe) {
+    async function exportPhoto(stepName, file) {
+      const info = await save(file, "Export");
+      await step(stepName, {...info, events});
+      // Read after taking the screenshot so that readback cannot mask
+      // a lost or detached canvas in the composited page.
+      if (pixels() !== after) {
+        await wait(() => pixels() === after, "automatic redraw after " + stepName, 30000);
+        await step("restored-" + stepName, {events});
+      }
+      await waitForSwatches();
+      const current = pixels();
+      await post("canvas", JSON.stringify({step: stepName, before: after, current, layers: layers(), events}));
+    }
+    await step(mode === "upgrade" ? "online-recipe" : "recipe", await save(recipe, "Save recipe"));
+    await exportPhoto("jpeg", "image.jpg");
+    $("#export").click();
+    button("#saver", "DNG");
+    button("#saver", "Lossless");
+    button("#saver", "Include");
+    await exportPhoto("dng", "image.dng");
+    if (["tablet", "oldest", "latest", "canvas"].includes(mode)) await resumeSafari();
+    if (mode === "canvas") await discardAndResume(after);
+    if (["tablet", "latest", "standard", "upgrade"].includes(mode)) {
+      $("#export").click();
+      button("#saver", "JPEG");
+      button("#saver", "HDR");
+      // HDR uses the same edits and sampling as the standard JPEG.
+      // Only a standard JPEG, PNG or PPM can save new recipe settings.
+      if ([...document.querySelectorAll("#saver button")].some(
+          b => b.textContent.trim() === "Save recipe" && b.offsetWidth))
+        throw Error("HDR should not offer a misleading JPEG recipe");
+      await exportPhoto("hdr", "hdr.jpg");
+      if (mode === "tablet") await burst();
+      if (mode === "latest") await smallerBayer();
+    }
+  }
   async function upgrade() {
     const phase = localStorage.phase;
     const version = $("footer").textContent.trim().split("v").pop().trim();
@@ -486,8 +524,12 @@
       throw Error(localStorage.firstMismatch + " (correct after reload)");
     button("#saver", "Standard");
     await step(offline ? "offline-dialog" : "export-dialog", view());
-    if (offline) await step("recipe", await save("recipe.json", "Save recipe"));
-    await step(offline ? "offline-jpeg" : "jpeg", await save(offline ? "offline.jpg" : "image.jpg", "Export"));
+    if (exportAll && !offline) {
+      await exportFormats(after, "online.json");
+    } else {
+      if (offline) await step("recipe", await save("recipe.json", "Save recipe"));
+      await step(offline ? "offline-jpeg" : "jpeg", await save(offline ? "offline.jpg" : "image.jpg", "Export"));
+    }
     if (!offline) {
       await wait(() => caches.match("samples/1043.dng"), "cached sample");
       localStorage.onlineEV = adjusted;
@@ -574,45 +616,11 @@
     $("#undo").click();
     await wait(() => ev() === adjusted && pixels() === after, "undo");
     await step("undo", {ev: ev()});
-    async function exportPhoto(stepName, file) {
-      const info = await save(file, "Export");
-      await step(stepName, {...info, events});
-      // Read after taking the screenshot so that readback cannot mask
-      // a lost or detached canvas in the composited page.
-      if (pixels() !== after) {
-        await wait(() => pixels() === after, "automatic redraw after " + stepName, 30000);
-        await step("restored-" + stepName, {events});
-      }
-      await waitForSwatches();
-      const current = pixels();
-      await post("canvas", JSON.stringify({step: stepName, before: after, current, layers: layers(), events}));
-    }
     $("#export").click();
     button("#saver", "JPEG");
     button("#saver", "Standard");
     await step("export-dialog", view());
-    await step("recipe", await save("recipe.json", "Save recipe"));
-    await exportPhoto("jpeg", "image.jpg");
-    $("#export").click();
-    button("#saver", "DNG");
-    button("#saver", "Lossless");
-    button("#saver", "Include");
-    await exportPhoto("dng", "image.dng");
-    if (["tablet", "oldest", "latest", "canvas"].includes(mode)) await resumeSafari();
-    if (mode === "canvas") await discardAndResume(after);
-    if (["tablet", "latest", "standard"].includes(mode)) {
-      $("#export").click();
-      button("#saver", "JPEG");
-      button("#saver", "HDR");
-      // HDR uses the same edits and sampling as the standard JPEG.
-      // Only a standard JPEG, PNG or PPM can save new recipe settings.
-      if ([...document.querySelectorAll("#saver button")].some(
-          b => b.textContent.trim() === "Save recipe" && b.offsetWidth))
-        throw Error("HDR should not offer a misleading JPEG recipe");
-      await exportPhoto("hdr", "hdr.jpg");
-      if (mode === "tablet") await burst();
-      if (mode === "latest") await smallerBayer();
-    }
+    await exportFormats(after, "recipe.json");
     await wait(() => navigator.serviceWorker.controller, "offline worker");
     await wait(() => caches.match("samples/1043.dng"), "cached sample");
     sessionStorage.setItem("reopen", "yes");
