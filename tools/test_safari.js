@@ -282,6 +282,7 @@
     $("#export").click();
     button("#saver", "JPEG");
     button("#saver", "Standard");
+    await step("export-dialog", view());
     await step("recipe", await save("recipe.json", "Save recipe"));
     await exportPhoto("jpeg", "image.jpg");
     $("#export").click();

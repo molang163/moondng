@@ -20,7 +20,11 @@ OUT = Path("_build/safari")
 
 
 def sim(*args):
-    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=180)
+    # Simulator services may outlive simctl and keep a pipe open. Only
+    # the device inventory needs stdout. Screenshots go directly to disk.
+    output = subprocess.PIPE if args[0] == "list" else subprocess.DEVNULL
+    return subprocess.run(["xcrun", "simctl", *args], check=True, text=True,
+                          stdout=output, timeout=180).stdout
 
 
 def openurl(url, udid, visited):
@@ -102,7 +106,13 @@ class Gallery(SimpleHTTPRequestHandler):
                 # Let XCTest read the 15-second Share notice immediately.
                 Thread(target=self.server.screenshot, args=(name,), daemon=True).start()
             else:
-                self.server.screenshot(name)
+                try:
+                    self.server.screenshot(name)
+                except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+                    # A missing diagnostic must fail the checks without
+                    # preventing the download and offline tests from running.
+                    print("Screenshot failed", name, exc)
+                    self.server.changed.append(f"{name}: screenshot failed")
         elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
             (OUT / name).write_bytes(data)
         elif self.server.device and self.path in (

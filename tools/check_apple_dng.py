@@ -78,10 +78,10 @@ def summary(data, width, height):
                 black=max(mean)==0, nonflat=max(difference)>0)
 
 
-def preview(path, cmd, pixels, scratch):
+def preview(path, cmd, pixels, scratch, timeout=45):
     if path.exists():
         raise FileExistsError(path)
-    row = run(cmd)
+    row = run(cmd, timeout)
     row["ok"] = False
     if row["rc"] or not path.is_file():
         return row
