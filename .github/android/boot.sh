@@ -56,3 +56,6 @@ device shell wm dismiss-keyguard
 device shell svc power stayon true
 device reverse tcp:8765 tcp:8765
 device forward tcp:9222 localabstract:chrome_devtools_remote
+# Let the first boot's package and storage setup finish before starting
+# Chrome. Earlier, a focus event blocked the first-run screen for 23 s.
+sleep 50

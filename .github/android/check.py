@@ -3,7 +3,7 @@ from functools import partial
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 from urllib.request import urlopen
 import json
@@ -18,6 +18,7 @@ OUT = Path("evidence")
 ROOT = Path("served")
 URL = "http://localhost:8765/"
 CHROME = "com.android.chrome"
+landing = Event()
 
 
 def adb(*args, timeout=20, input=None):
@@ -74,7 +75,8 @@ def choose(nodes, labels):
 
 def start_chrome():
     shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", URL, "-p", CHROME)
-    sleep(18)
+    # FirstRunActivity took 31 s to respond on the slowest runner.
+    sleep(45)
     # The accessibility bridge can return a null root at first boot. Use the
     # button centres measured on this exact Pixel 6 image in run 52525164164.
     shot("chrome-0")
@@ -82,9 +84,10 @@ def start_chrome():
     assert "versionName=124.0.6367.219" in shell("dumpsys", "package", CHROME)
     assert "FirstRunActivity" in shell("dumpsys", "activity", "activities")
     shell("input", "tap", "540", "2093")  # Use without an account
-    # Wait for the notification opt-in on slower runners. During startup
-    # the same position is still an empty part of the blank landing page.
-    sleep(18)
+    # The second dialog arrives after the first real navigation. The
+    # landing page is empty under the dialog and has no tappable controls.
+    assert landing.wait(60), "Chrome did not reach localhost"
+    sleep(8)
     shot("chrome-1")
     shell("input", "tap", "592", "1749")  # No thanks (notifications)
     sleep(5)
@@ -98,6 +101,8 @@ class Site(SimpleHTTPRequestHandler):
     def do_GET(self):
         del self.headers["If-Modified-Since"]
         super().do_GET()
+        if self.path == "/":
+            landing.set()
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
