@@ -1,4 +1,4 @@
-name: Windows browsers on the ninth 0.6.0 candidate
+name: Windows browsers on the tenth 0.6.0 candidate
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE: 1d0e93ddb9267e2f8e71d0ce854df6da630ae032
+  CANDIDATE: 8e33a0680bc6c88266c2aa644efcea5c0990974d
   PYTHONUTF8: "1"
   PYTHONUNBUFFERED: "1"
 
