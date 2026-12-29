@@ -35,7 +35,7 @@ test "do not merge or denoise the pre-curve samples of a lossy DNG" {
   let raw = @dng.decode(sensor(32, 32))
   raw.samples.fill(464)
   let source = @write.encode(raw.data, width=32, height=32, bits=12, camera~)
-  let lossy = @write.convert_verified(source, lossy=true)
+  let lossy = @write.convert(source, compression=LossyJPEGXL(0.2))
   let compressed = @dng.decode(lossy)
   let images = [@dng.decode(source), compressed]
   let stack = Ok(merge(images)) catch { e => Err(e) }

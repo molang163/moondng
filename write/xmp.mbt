@@ -114,13 +114,13 @@ fn PacketReader::tag(self : PacketReader) -> XmlTag raise @dng.DngError {
 }
 
 ///|
-// Compare namespace bindings by their XML value. Expand references once,
-// leaving the original declaration and all unrelated XMP text untouched.
-fn namespace_uri(value : String) -> String raise @dng.DngError {
+// Expand references once in namespace bindings and property values we
+// read. Keep the original declarations and unrelated XMP text untouched.
+fn xml_value(value : String) -> String raise @dng.DngError {
   if !value.contains("&") {
     return value
   }
-  let invalid = @dng.Invalid("invalid XMP namespace reference")
+  let invalid = @dng.Invalid("invalid XMP character reference")
   fn numeric(digits : StringView, radix : Int32) -> Char raise @dng.DngError {
     let n = @string.parse_int(digits, radix~) catch { _ => raise invalid }
     guard n is (9 | 10 | 13 | 32..<=0xfffd | 0x10000..<=0x10ffff) &&
@@ -268,14 +268,15 @@ fn xmp_settings(
     key : String,
     value : StringView,
   ) -> Unit raise @dng.DngError {
-    if uri == recipe_ns && key == "Edits" {
-      if found is Some(_) && !rewriting {
+    if uri == recipe_ns && key == "Edits" && !rewriting {
+      if found is Some(_) {
         raise @dng.Invalid("duplicate moondng XMP recipe")
       }
-      found = Some(value.to_owned())
+      found = Some(xml_value(value.to_owned()))
     }
     if expected is Some(_) && uri == camera_ns && managed(uri, key) {
-      guard required.get(key) is Some(want) && value == want[:] else {
+      guard required.get(key) is Some(want) &&
+        xml_value(value.to_owned()) == want else {
         raise @dng.Invalid("mismatched Camera Raw setting: \{key}")
       }
       required.remove(key)
@@ -351,9 +352,9 @@ fn xmp_settings(
     }
     for attr in tag.attrs {
       if attr.name.has_prefix("xmlns:") {
-        ns[attr.name[6:].to_owned()] = namespace_uri(attr.value)
+        ns[attr.name[6:].to_owned()] = xml_value(attr.value)
       } else if attr.name == "xmlns" {
-        ns[""] = namespace_uri(attr.value)
+        ns[""] = xml_value(attr.value)
       }
     }
     let (uri, key) = qualified(tag.name, ns)

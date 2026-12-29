@@ -10,7 +10,7 @@ function usage(reason) {
   if (reason) console.error("moondng: " + reason);
   console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]");
   console.error("auto keeps compressed images. jpeg and jxl re-encode losslessly.");
-  console.error("--lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5. --distance 0.1..3 forces lossy encoding.");
+  console.error("--lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2 or RGB at 0.5 only if the result is smaller than auto. --distance 0.1..3 forces lossy encoding.");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc recipe INPUT.dng");
   process.exit(2);
 }
@@ -44,18 +44,26 @@ function convert(api, path, output, code, recipe, distance) {
   if (recipe && !edits.length) usage("empty edit recipe");
   const input = readInput(path);
   const size = input.length;
-  const first = api.begin(toModule(api, input), code, toModule(api, edits), distance);
+  let first = api.begin(toModule(api, input), code, toModule(api, edits), distance);
   if (first === -2) usage("invalid recipe '" + recipe + "': " + message(api.error()));
   if (first < 0) throw new Error(message(api.error()));
   const chosen = api.lossyDistance();
   const kept = api.keptOriginal();
-  const written = withOutput(output, fd => {
+  let fallback = false;
+  const attempt = fd => {
     let pos = first;
     for (;;) {
       const count = api.step();
       if (count === -2) break;
       if (count < 0) throw new Error(message(api.error()));
       for (let i = 0; i < count; ++i) pos = write(fd, fromModule(api, api.chunk(i)), pos);
+    }
+    const next = api.smallerLossless();
+    if (next < 0) throw new Error(message(api.error()));
+    if (next) {
+      first = next;
+      fallback = true;
+      return null;
     }
     const header = api.finish();
     if (!api.length(header)) throw new Error(message(api.error()));
@@ -77,9 +85,14 @@ function convert(api, path, output, code, recipe, distance) {
     }
     if (count !== -2) throw new Error(message(api.error()));
     return pos;
-  });
+  };
+  let written;
+  do {
+    written = withOutput(output, attempt, size => size !== null);
+  } while (written === null);
   if (written * 20 > size * 21) console.error("moondng: output is more than 5% larger than the input");
-  if (kept) console.log("kept original compressed image");
+  if (fallback) console.log("lossless is smaller here, verified decoding and digest");
+  else if (kept) console.log("kept original compressed image");
   else if (chosen) console.log("lossy JPEG XL distance " + chosen + ", verified decoding and digest");
   console.log(`verified ${size} -> ${written} bytes`);
 }

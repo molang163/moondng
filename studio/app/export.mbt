@@ -660,7 +660,11 @@ fn export_dng(
         } else {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
-          if exporter.lossy && reply.flag("kept") {
+          if exporter.lossy && reply.flag("fallback") {
+            exporter.remark = say(
+              "\n这张照片用无损更小，已按无损保存。", "\nLossless came out smaller for this photo, so it was saved that way.",
+            )
+          } else if exporter.lossy && reply.flag("kept") {
             exporter.remark = say(
               "\n原片已经是有损压缩，没有再压一遍。", "\nThe original already uses lossy compression, so it was not compressed again.",
             )

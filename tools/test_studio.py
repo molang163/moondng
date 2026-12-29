@@ -187,6 +187,13 @@ def studio_files(page, html):
     picker = page.locator("#file")
     picker.set_input_files(SAMPLE)
     ready(page)
+    smaller = download(page, "DNG", option="Smaller").read_bytes()
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("20240229_191021-moondng.dng")
+    expect(notice).to_contain_text("Lossless came out smaller for this photo, so it was saved that way.")
+    if download(page, "DNG", option="Lossless").read_bytes() != smaller:
+        raise ValueError("Smaller did not use the lossless DNG for the Sigma sample")
+    expect(notice).not_to_contain_text("Lossless came out smaller")
     original = download(page, "JPEG").read_bytes()
     expose(page, "#adjust", 0.8)
     edited = download(page, "JPEG").read_bytes()

@@ -119,6 +119,28 @@ class ConvertTest(unittest.TestCase):
                     self.assertEqual(data.count(private), 1)
                     self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
 
+    def test_smaller_uses_lossless_for_sigma(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    folder = Path(work) / name
+                    folder.mkdir()
+                    def convert(label, *options):
+                        dest = folder / (label + ".dng")
+                        run = subprocess.run([*cmd, "convert", SAMPLE, dest, *options],
+                                             capture_output=True, check=True)
+                        return dest.read_bytes(), run.stdout
+
+                    original, _ = convert("auto")
+                    compact, message = convert("compact", "--lossy")
+                    self.assertIn(b"lossless is smaller here, verified decoding and digest", message)
+                    self.assertNotIn(b"lossy JPEG XL", message)
+                    self.assertEqual(compact, original)
+                    forced, message = convert("forced", "--lossy", "--distance", "0.2")
+                    self.assertIn(b"lossy JPEG XL distance 0.2", message)
+                    self.assertGreater(len(forced), len(compact))
+                    self.assertEqual(list(folder.glob(".moondng-*.tmp")), [])
+
     def test_lossy_is_explicit_and_requires_a_new_file(self):
         with tempfile.TemporaryDirectory() as work:
             d = Path(work)
@@ -139,7 +161,7 @@ class ConvertTest(unittest.TestCase):
                         self.assertEqual(result.returncode, 2, opts)
                         self.assertFalse(out.exists())
                     for path in [source, out]:
-                        result = subprocess.run([*cmd, "convert", source, path, "--lossy",
+                        result = subprocess.run([*cmd, "convert", source, path, "--lossy", "--distance", "0.2",
                                                  "--recipe", EDITS], capture_output=True)
                         if path == source:
                             self.assertNotEqual(result.returncode, 0)

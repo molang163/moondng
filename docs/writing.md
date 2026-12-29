@@ -106,18 +106,28 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 ## 用有损 JPEG XL 另存一份较小的 DNG
 
-**保留原片。** 这个选项会改变像素，适合制作可继续调整的副本。需要支持 JPEG XL 的 DNG 读者。下面的命令只在输出路径不存在时写入。
+**保留原片。** 有损压缩会改变像素，适合制作可继续调整的副本。读这种副本的软件需要支持 JPEG XL。下面的命令只在输出路径不存在时写入。
 
 ```sh
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --recipe examples/edits.json
 ```
 
-`--lossy` 原样复制已识别为有损的主图，避免再次损失。对其他原片，它会给 Bayer 和单色图选距离 0.2，给线性 RGB 选 0.5。`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。指定距离会按该值重新编码，即使原片已有损。数值越小通常越接近原图。两者均可搭配 `--recipe`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
+`--lossy` 原样复制已识别为有损的主图，避免再次损失。对其他原片，Bayer 和单色图试用距离 0.2，线性 RGB 试用 0.5。只有整份 DNG 比同样调整下的无损副本更小时才采用有损结果。大小相同也选无损。暗房的「瘦身」遵循同一规则。
+
+例如第一条命令会把适马 #7280 从 2,190,336 字节压到 886,668 字节，并提示已选无损。强制距离 0.2 则是 1,103,588 字节。带上示例配方时，两个结果分别为 1,035,014 和 1,117,798 字节。
+
+`--distance` 接受 0.1 到 3，单独写也会启用有损压缩。指定距离会按该值重新编码，即使原片已有损。数值越小通常越接近原图。两者均可搭配 `--recipe`，均与 `--compression` 互斥。`--compression jpeg` 和 `--compression jxl` 都是无损压缩。
+
+为避免每张照片都压缩两次，程序先算无损主图至少要占多少字节。已压缩的主图按原块长度和偶数字节对齐计数。未压缩的主图会用无损 JPEG，每个样本至少要 1 位 Huffman 码，再加横向预测差值的必需位数。每块的首列、填充和标记都不计入这部分差值。若有损整份文件已小于或等于这个下限，直接选有损，因为无损文件还得加文件头。否则把无损文件头、预览和元数据也算进去，必要时按块试编码，超过有损大小就停止。
+
+以 Pixel 6 Pro 的 16 位原片 #5961 为例，改动前后都选有损，输出的 5,642,092 字节完全一致。和加入判断前的版本（`be68f18`）在同一物理核上交替跑五轮，Native 命令行转存的中位耗时从 1.942 秒降至 1.876 秒。离线 Chrome 159 从点击导出到下载完成的中位耗时均为 2.324 秒。
 
 网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。`enc.kept_original()` 只在原样复制时为真，`enc.lossy_distance()` 只在本次有损编码时返回距离。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
 
-`convert_verified` 可传入 `progress=p => report(p)` 接收整数百分比。进度按编码和读回的行数各算一半，只会递增，摘要校验通过后才报告 100。开始编码前的预览生成和亮度统计期间显示 0。
+`convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。用 `transcode` 流式写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
+
+传入 `progress=p => report(p)` 可以接收整数百分比。预览占 0–15%，亮度统计和编码占 15–50%，读回校验占 50–100%。进度只递增，摘要校验通过后才报告 100。
 
 输入支持 8–16 位整数 Bayer、单色和三通道 LinearRaw。黑电平最多按 2 × 2 重复，暂不支持逐行、逐列偏差和存储域的校正指令。先在线性化和扣黑后统计有效区域各通道的亮度范围，再用三次曲线给暗部多分配一些码值。两端各允许舍去约十万分之一的极端值。文件把反变换写在 `OpcodeList2` 的开头，解码器会在原有镜头校正之前还原亮度。[内嵌预览](#内嵌预览)单独写入，保留语义遮罩等辅助图。
 
