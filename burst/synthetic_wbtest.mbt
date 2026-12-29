@@ -8,8 +8,14 @@ fn sensor(
   h : Int32,
   profile~ : Bool = true,
   shutter~ : Int32 = 1,
+  inset~ : Int32 = 0,
+  row_deltas~ : Bool = false,
+  lut~ : Bool = false,
 ) -> Bytes {
-  let header = Array::make(320, b'\x00')
+  let rows = h - 2 * inset
+  let table = 320 + (if row_deltas { 8 * rows } else { 0 })
+  let strip = table + (if lut { 512 } else { 0 })
+  let header = Array::make(strip, b'\x00')
   fn put(p : Int32, v : Int32, n : Int32) -> Unit {
     for i in 0..<n {
       header[p + i] = (v >> (i * 8)).to_byte()
@@ -21,7 +27,7 @@ fn sensor(
     (258, 3, 1, 16),
     (259, 3, 1, 1),
     (262, 3, 1, 32803),
-    (273, 4, 1, 320),
+    (273, 4, 1, strip),
     (277, 3, 1, 1),
     (278, 4, 1, h),
     (279, 4, 1, w * h * 2),
@@ -30,9 +36,27 @@ fn sensor(
     (33434, 5, 1, 260),
     (34855, 3, 1, 400),
     (50706, 1, 4, 0x0401),
-    (50714, 3, 1, 64),
-    (50717, 4, 1, 4369),
   ]
+  if lut {
+    tags.push((50712, 3, 256, table))
+    for i in 0..<256 {
+      put(table + 2 * i, 2 * i, 2)
+    }
+  }
+  tags.push((50714, 3, 1, 64))
+  if row_deltas {
+    tags.push((50716, 10, rows, 320))
+    for i in 0..<rows {
+      put(324 + 8 * i, 1, 4) // 0/1 for every active row
+    }
+  }
+  tags.push((50717, 4, 1, 4369))
+  if inset != 0 {
+    tags.push((50829, 3, 4, 284))
+    for i, value in [inset, inset, h - inset, w - inset] {
+      put(284 + 2 * i, value, 2)
+    }
+  }
   if profile {
     tags.push((51041, 5, 2, 268))
   }

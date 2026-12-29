@@ -70,8 +70,13 @@ fn Frame::new(
     (src, m.black)
   } else {
     let dst = samples(src.length())
+    // Black deltas are active-relative. Copy the linearized margins as-is.
+    let mut next = 0
     for y in 0..<a.height {
       let row = origin + y * m.width
+      for i in next..<row {
+        dst[i] = src[i]
+      }
       for x in 0..<a.width {
         let v = src[row + x].to_double() - m.black_at(x, y).unwrap() + peak
         dst[row + x] = (v + 0.5)
@@ -79,6 +84,10 @@ fn Frame::new(
           .to_int()
           .to_uint16()
       }
+      next = row + a.width
+    }
+    for i in next..<src.length() {
+      dst[i] = src[i]
     }
     (dst, Array::make(4, peak))
   }
