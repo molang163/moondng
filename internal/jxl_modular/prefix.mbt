@@ -3,25 +3,32 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// A prefix entry is (symbol << 4) | consumed_bits. The low bits of a
-// section form the index, so copying a short code into every suffix
-// avoids a second lookup even for the fifteen-bit alphabet.
+// The low bits of a section form the index. Copying a short code into
+// every suffix avoids a second lookup even for the fifteen-bit alphabet.
 priv struct Prefix {
   entries : FixedArray[Int32]
+}
+
+///|
+// The low five bits cache the entire length for split-zero literals
+// up to token 17. All other paths use just the depth and the symbol.
+fn prefix_entry(symbol : Int32, depth : Int32) -> Int32 {
+  let extra = (symbol - 1).clamp(min=0, max=16)
+  (symbol << 9) | (depth << 5) | (depth + extra)
 }
 
 ///|
 #inline
 fn Prefix::read(self : Prefix, r : Reader) -> Int32 raise DecodeError {
   let value = self.entries[r.window() & (self.entries.length() - 1)]
-  r.bit += value & 15
+  r.bit += (value >> 5) & 15
   guard r.bit <= r.input.length() * 8 else { raise Truncated("prefix code") }
-  value >> 4
+  value >> 9
 }
 
 ///|
 fn Prefix::constant(symbol : Int32) -> Prefix {
-  { entries: [symbol << 4], }
+  { entries: [prefix_entry(symbol, 0)], }
 }
 
 ///|
@@ -65,8 +72,9 @@ fn Prefix::canonical(depths : FixedArray[Int32]) -> Prefix raise DecodeError {
       reversed = (reversed << 1) | (code & 1)
       code = code >> 1
     }
+    let entry = prefix_entry(symbol, depth)
     for slot = reversed; slot < entries.length(); slot = slot + (1 << depth) {
-      entries[slot] = (symbol << 4) | depth
+      entries[slot] = entry
     }
   }
   { entries, }

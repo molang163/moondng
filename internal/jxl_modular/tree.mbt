@@ -20,6 +20,8 @@ priv enum Node {
 priv struct Model {
   nodes : Array[Node]
   code : Code
+  first_error : Int32
+  error_codes : FixedArray[FixedArray[Int32]]
 }
 
 ///|
@@ -66,7 +68,8 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
     }
   }
   let code = self.entropy(leaves, 0)
-  { nodes, code, }
+  let (first_error, error_codes) = weighted_codes(nodes, code)
+  { nodes, code, first_error, error_codes, }
 }
 
 ///|

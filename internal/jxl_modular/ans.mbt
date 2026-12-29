@@ -177,14 +177,20 @@ fn Reader::histogram(
 
 ///|
 #inline
+fn ans_step(x : Int32, slot : Int32) -> Int32 {
+  let scale = ((slot >> 20) & 4095) + 1
+  ((x >> 12) & 0xfffff) * scale + ((slot >> 8) & 4095)
+}
+
+///|
+#inline
 fn Symbols::token(self : Symbols, cluster : Int32) -> Int32 raise DecodeError {
   if self.code.ans.is_empty() {
     return self.code.tables[cluster].read(self.r)
   }
   let x = self.state
   let slot = self.code.ans[cluster][x & 4095]
-  let scale = ((slot >> 20) & 4095) + 1
-  let next = ((x >> 12) & 0xfffff) * scale + ((slot >> 8) & 4095)
+  let next = ans_step(x, slot)
   self.state = if next >= 0 && next < 65536 {
     (next << 16) | self.r.take(16)
   } else {

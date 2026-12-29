@@ -57,6 +57,27 @@ test "prefix runs end at a group boundary" {
 }
 
 ///|
+// One 16-bit extension, two unit residuals and a repeat across two rows.
+test "gradient residuals combine prefix and extra bits up to the final byte" {
+  let data = b"\xff\x0a\x10\x00\x12\xe0\x07\x28\x5a\x04\x08\x02\x01\x00\x44\x00" +
+    b"\x89\xfc\x52\xa1\x22\xe0\x0c\xf0\xf0\x21\x05\x22\xf0\x63\x00\x00" +
+    b"\x0c"
+  let image = decode(data)
+  assert_eq(image.samples.length(), 30)
+  for i, v in image.samples {
+    assert_eq(v.to_int(), 32768 + i / 10 + i % 10)
+  }
+  // Shorten the TOC along with the stream. Lookahead is not data.
+  for end in 30..<33 {
+    let size = ((end - 16) * 4).to_byte()
+    let short = data[:14].to_owned() +
+      Bytes::from_array([size, 0]) +
+      data[16:end].to_owned()
+    assert_true((Ok(decode(short)) catch { e => Err(e) }) is Err(_))
+  }
+}
+
+///|
 test "prefix construction rejects overfull and incomplete lengths" {
   let cases : Array[FixedArray[Int32]] = [[1, 1, 1], [2, 2], [0, 0]]
   for lengths in cases {
@@ -64,4 +85,29 @@ test "prefix construction rejects overfull and incomplete lengths" {
       (Ok(Prefix::canonical(lengths)) catch { e => Err(e) }) is Err(Invalid(_)),
     )
   }
+}
+
+///|
+// Canonical lengths 1, 2, ..., 15, 15. Tokens 15, 10, 0, 11, 14, 9, 1, 15
+// cross the short-lookup boundary repeatedly, including in the last byte.
+test "gradient short lookup defers long codewords without consuming a bit" {
+  let table = Prefix::canonical(FixedArray::makei(16, i => (i + 1).min(15)))
+  let config : Hybrid = { split: 0, msb: 0, lsb: 0, }
+  let code : Code = {
+    contexts: [0],
+    configs: [config],
+    tables: [table],
+    ans: [],
+    first_run: 32768,
+    min_run: 0,
+    length: config,
+  }
+  let data = b"\xff\xff\x15\xe1\x7f\x72\xfd\xdf\x65\xff\x3f\x03\xf1\x5f\x53\xff\xff\x15\x01"
+  let r = Reader::new(data)
+  let result = FixedArray::make(8, 0)
+  code.start(r, pixels=true).gradient_plane(0, 8, 1, result, 0)
+  assert_eq(r.bit, 149)
+  assert_true(
+    result == [-8470, -8029, -8029, -8745, -4390, -4557, -4558, -13028],
+  )
 }

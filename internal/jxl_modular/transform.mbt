@@ -83,11 +83,19 @@ fn Reader::transforms(
 }
 
 ///|
+#valtype
+priv struct Triple {
+  red : Int32
+  green : Int32
+  blue : Int32
+}
+
+///|
 #inline
-fn unmix(y : Int32, co : Int32, cg : Int32) -> (Int32, Int32, Int32) {
+fn unmix(y : Int32, co : Int32, cg : Int32) -> Triple {
   let t = y - (cg >> 1)
   let blue = t - (co >> 1)
-  (blue + co, t + cg, blue)
+  { red: blue + co, green: t + cg, blue, }
 }
 
 ///|
@@ -98,10 +106,10 @@ fn Group::expand(
 ) -> Unit raise DecodeError {
   if self.rct {
     for i in 0..<size {
-      let (r, g, b) = unmix(data[i], data[size + i], data[2 * size + i])
-      data[i] = r
-      data[size + i] = g
-      data[2 * size + i] = b
+      let rgb = unmix(data[i], data[size + i], data[2 * size + i])
+      data[i] = rgb.red
+      data[size + i] = rgb.green
+      data[2 * size + i] = rgb.blue
     }
   }
   for i = self.palettes.length() - 1; i >= 0; i = i - 1 {

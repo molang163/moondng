@@ -54,22 +54,26 @@ fn Reader::new(
 }
 
 ///|
-// At least 25 low-order bits, padded with zeroes only for lookahead.
-// The caller must check how many bits are actually consumed.
+// As an unaligned little-endian word with zero padding. Readers validate
+// consumption separately, including the final partial word.
+fn tail_word(src : BytesView, i : Int32) -> UInt64 {
+  let mut tail = 0UL
+  for j = src.length() - 1; j >= i; j = j - 1 {
+    tail = (tail << 8) | src[j].to_uint64()
+  }
+  tail
+}
+
+///|
 #inline
 fn Reader::window(self : Reader) -> Int32 {
   let i = self.bit >> 3
-  let shift = self.bit & 7
-  let src = self.input
-  if i <= src.length() - 4 {
-    (src.unsafe_read_uint32_le(i) >> shift).reinterpret_as_int()
+  let word = if i <= self.input.length() - 8 {
+    self.input.unsafe_read_uint64_le(i)
   } else {
-    let mut tail = 0
-    for j = src.length() - 1; j >= i; j = j - 1 {
-      tail = (tail << 8) | src[j].to_int()
-    }
-    tail >> shift
+    tail_word(self.input, i)
   }
+  (word >> (self.bit & 7)).to_int()
 }
 
 ///|

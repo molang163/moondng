@@ -60,9 +60,12 @@ squeeze and mixed per-pixel predictors return `Unsupported`.
 Additional probes used `djxl` 0.13.0 with one thread and PGM/PPM output.
 
 - Encoded controlled residuals and compared explicit weights with the default to check the fixed-point scale, rounding and signed-error clamp.
-- Varied the row width from 1 to 64 to distinguish which errors are repeated in the first and last columns. Six further seeded patterns covered 65,299 pixels at residual amplitudes from 2 to 1,000.
+- Varied the row width from 1 to 64 to distinguish which errors are repeated in the first and last columns. Six further seeded patterns covered 65,299 pixels at residual amplitudes from 2 to 1,000. Native, Wasm and Wasm-GC each matched all 66,211 pixels across these eleven streams.
 - Decoded the hand-packed 48×1 gray test to verify inverse bucket ranks and three ANS refills, and the 7×8 gray test to check error-dependent histogram selection.
 - Decoded the hand-packed 6×4 two-colour test to confirm the ordering of the RGB palette rows and the index plane.
+- Checked a 10×3 gray ramp with a 16-bit extension and a repeat crossing row boundaries. Extending the run past the final pixel caused `djxl` to reject the stream.
+- Repacked the 7×8 prediction test with HybridUint parameters 4/2/0 and two histograms to verify that the ANS state and the reconstructed values did not change.
+- Varied the two histograms on two more 7×8 streams with positive and mixed-sign corrections to check the order of the ANS refill and following literal bits.
 
 ### Pixel comparisons
 
@@ -88,19 +91,64 @@ boxes after the signature and file type. Fragment assembly is bounded by
 the input size. Each dimension is at most 1,048,576. The output limit
 is 160,000,000 samples across all channels (320,000,000 bytes).
 One group uses up to 12 MiB for three 1024×1024 signed planes. Weighted
-prediction needs 40 bytes per column of the current plane, including
-palette planes. The shared model budget charges up to 1,048,576 slots
-for entropy tables, alphabet widths, tree fields and palette entries
+prediction needs 40 bytes per column of the current plane plus a 20-byte
+edge record, including for palette planes. The decoder shares 1,024
+precomputed integer weights. A compact error tree can cache up to 2,048
+histogram references per model. The shared model budget charges up to
+1,048,576 slots for entropy tables, alphabet widths, tree fields and palette entries
 across all sections. Trees have at most 4,095 nodes and depth 32.
 Reconstructed values must stay within ±131,071 before inverse transforms.
 
 The directory must cover the frame exactly. Empty required sections
 fail before allocating the sample array. On Linux x86-64 the release
-Native probe peaked at 359,312 KiB including input for a 149,475,072-word
-image. An over-limit 8000×6667 RGB header and a missing final group
+Native probe peaked at 357,596 KiB for 8152×6112 RGB and 388,044 KiB
+for 8160×6120 RGB, including the input in both cases.
+An over-limit 8000×6667 RGB header and a missing final group
 with a matching byte count each stayed below 19 MiB.
 
 Twelve small streams, every byte truncation, single-bit mutations and
 8,500 seeded mixed mutations gave 30,517 inputs. Native, Wasm and Wasm-GC
 each returned 3,774 images and 26,743 errors with no process traps.
+Two further streams exercised the fast gradient and adaptive paths.
+Truncating the payload together with the directory length, replacing
+each payload byte with every other value and mixing seeded mutations
+gave another 13,266 inputs including the two originals. Each target
+returned 587 images and 12,679 errors.
 This exercises bounded failure. A mutation can also encode a valid image.
+
+## Single-threaded comparison
+
+The gradient path keeps a bit window across pixels. It checks the first
+1,024 entries of the prefix table and falls back to the full reader for
+codes longer than ten bits, runs or large literals. The adaptive path
+looks up a histogram from the signed prediction error when the tree fits
+a small table. It reads the ANS refill and the integer extension from
+one word. Both paths check the number of consumed bits at each row end.
+
+Native release build, MoonBit 1.0.0-rc3+59b6157b9, Linux x86-64,
+Ryzen 7 6800H, one thread pinned to CPU 14. The two readers run in the
+same executable. Read the DNG header and copy its compressed blocks
+before starting the timer. Compare the time to return all sample arrays
+from `RawImage::decode_block` at 9d7b9f78e and from `decode` here.
+For the mask batch use the current reader's single-channel float stream,
+then round to the original eight bits outside the timer. Check every
+sample against the first reference output after each run.
+
+Discard one warm-up per reader, then alternate which reader goes first
+for four timed pairs. Sum the per-image medians for main images. Time
+the 229 mask blocks together, including repeats. Times exclude file I/O,
+block extraction, comparison, DNG assembly and development.
+
+| Input | Sample count | Current (ms) | Modular (ms) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 14 gradient images | 806,113,920 | 10,557.5 | 8,553.5 | 1.23× |
+| 4 adaptive images | 146,313,216 | 9,378.5 | 5,565.0 | 1.69× |
+| All 18 main images | 952,427,136 | 19,936.0 | 14,118.5 | 1.41× |
+| 12 masks | 194,469,376 | 4,774.5 | 846.5 | 5.64× |
+| Main images and masks | 1,146,896,512 | 24,710.5 | 14,965.0 | 1.65× |
+
+On this shared machine all 18 main-image medians decreased. The smallest
+reduction was 5.1% (512.5 to 486.5 ms). The largest single-block RGB input
+by sample count, 149,817,600 words, took 1,411.5 ms compared with 1,697.5 ms.
+These figures describe Native block decoding only. Wasm and Wasm-GC were
+checked for sample equality.

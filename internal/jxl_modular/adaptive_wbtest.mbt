@@ -65,6 +65,31 @@ test "weighted prediction chooses an ANS distribution for each sample" {
     33, 25, 23, 28, 31, 31, 26, 35, 27, 29, 28, 32, 35, 27, 38,
   ]
   assert_true(decode(data).samples == expected)
+  // Same residuals, using the 4/2/0 HybridUint configuration.
+  let mixed = b"\xff\x0a\x38\x00\x0c\xe0\x07\x28\x5a\x04\x08\x02\x01\x00\x6c\x00" +
+    b"\x89\xfc\x04\x09\x0c\x9c\x20\x98\xa2\xa0\x78\x94\x00\x78\x51\x01" +
+    b"\xe0\x20\x01\xd8\x84\x1b\x91\xb6\x32\xa0\x1c"
+  assert_true(decode(mixed).samples == expected)
+}
+
+///|
+// Two histograms with tokens 16/22 and 25/29. Every token has extra
+// bits, even the ones that first require the low 16 bits of ANS state.
+test "adaptive ANS refills precede the hybrid integer extension" {
+  let data = b"\xff\x0a\x38\x00\x0c\xe0\x07\x28\x5a\x04\x08\x02\x01\x00\xdc\x00" +
+    b"\x89\xfc\x04\x09\x0c\x9c\x20\x98\xa2\xa0\x38\x21\x0d\x00\xcf\xcc" +
+    b"\x06\xc0\x7a\x02\x82\x09\x43\x65\x07\xa1\x43\xcd\xb2\x1d\x0f\xf1" +
+    b"\x50\xf1\x41\x3c\xac\x2c\x55\xf5\x88\x0e\x2a\x07\x71\x54\x0e\xcc" +
+    b"\xf2\x10\x72\xa8\xec\x41\x12"
+  let expected : FixedArray[UInt16] = [
+    43, 87, 132, 178, 225, 265, 306, 121, 105, 192, 325, 377, 327, 351, 146, 172,
+    196, 332, 453, 447, 388, 204, 233, 272, 306, 499, 546, 492, 184, 226, 283, 389,
+    427, 540, 599, 207, 231, 345, 408, 471, 521, 633, 267, 404, 360, 436, 522, 644,
+    600, 403, 453, 525, 477, 599, 714, 703,
+  ]
+  assert_true(decode(data).samples == expected)
+  let short = data[:14].to_owned() + b"\xd8\x00" + data[16:70].to_owned()
+  assert_true((Ok(decode(short)) catch { e => Err(e) }) is Err(Truncated(_)))
 }
 
 ///|

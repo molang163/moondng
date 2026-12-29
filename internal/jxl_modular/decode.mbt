@@ -49,13 +49,7 @@ fn Reader::end_section(self : Reader) -> Unit raise DecodeError {
 ///|
 #inline
 fn gradient(west : Int32, north : Int32, nw : Int32) -> Int32 {
-  if nw >= west.max(north) {
-    west.min(north)
-  } else if nw <= west.min(north) {
-    west.max(north)
-  } else {
-    west + north - nw
-  }
+  (west + north - nw).max(west.min(north)).min(west.max(north))
 }
 
 ///|
@@ -101,6 +95,15 @@ fn Group::plane(
     Weighted::new(w).plane(symbols, self.model, ctx, w, h, planes, base)
     return
   }
+  let code = symbols.code
+  if predictor == 5 &&
+    scale == 1 &&
+    offset == 0 &&
+    !code.tables.is_empty() &&
+    code.configs[code.contexts[ctx]].split == 0 {
+    symbols.gradient_plane(ctx, w, h, planes, base)
+    return
+  }
   for y in 0..<h {
     let row = base + y * w
     let mut west = if y == 0 { 0 } else { planes[row - w] }
@@ -141,6 +144,86 @@ fn Group::plane(
 }
 
 ///|
+// With a zero HybridUint split a literal's token is its bit length.
+// Keep enough bits for a ten-bit prefix and up to 16 following bits.
+// Longer prefixes, runs and larger integers use the regular reader.
+fn Symbols::gradient_plane(
+  self : Symbols,
+  ctx : Int32,
+  w : Int32,
+  h : Int32,
+  planes : FixedArray[Int32],
+  base : Int32,
+) -> Unit raise DecodeError {
+  let code = self.code
+  let table = code.tables[code.contexts[ctx]].entries
+  // A short code occupies every suffix in the table. Look at the first
+  // 1024 slots to keep the common entries hot, and read longer codes from
+  // the full table using the regular decoder.
+  let mask = (table.length() - 1).min(1023)
+  let fast = code.first_run.min(18)
+  let src = self.r.input
+  let mut pos = self.r.bit
+  let mut last = self.last
+  let mut remaining = self.remaining
+  let mut window = 0UL
+  let mut available = 0
+  for y in 0..<h {
+    let row = base + y * w
+    let mut west = if y == 0 { 0 } else { planes[row - w] }
+    let mut nw = west
+    for i in row..<(row + w) {
+      if remaining > 0 {
+        remaining -= 1
+      } else {
+        if available < 26 {
+          let byte = pos >> 3
+          let word = if byte <= src.length() - 8 {
+            src.unsafe_read_uint64_le(byte)
+          } else {
+            tail_word(src, byte)
+          }
+          window = word >> (pos & 7)
+          available = 64 - (pos & 7)
+        }
+        let bits = window.to_int()
+        // The power-of-two table has a slot for every masked index.
+        let entry = table.unsafe_get(bits & mask)
+        let token = entry >> 9
+        let prefix = (entry >> 5) & 15
+        if token < fast && prefix <= 10 {
+          let top = 1 << token >> 1
+          last = top | ((bits >> prefix) & (top - 1).max(0))
+          let used = entry & 31
+          pos += used
+          window = window >> used
+          available -= used
+        } else {
+          self.r.bit = pos
+          self.remaining = 0
+          self.last = last
+          last = self.read(ctx)
+          pos = self.r.bit
+          available = 0
+          remaining = self.remaining
+        }
+      }
+      let north = if y == 0 { west } else { planes[i - w] }
+      west = gradient(west, north, nw) + unpack_signed(last)
+      guard west.abs() <= 131071 else {
+        raise LimitExceeded("prediction range")
+      }
+      planes[i] = west
+      nw = north
+    }
+    guard pos <= src.length() * 8 else { raise Truncated("gradient row") }
+  }
+  self.r.bit = pos
+  self.last = last
+  self.remaining = remaining
+}
+
+///|
 fn Image::store(
   self : Image,
   planes : FixedArray[Int32],
@@ -171,7 +254,11 @@ fn Image::store(
       let a = planes[i]
       let b = planes[i + size]
       let c = planes[i + 2 * size]
-      let (red, green, blue) = if rct { unmix(a, b, c) } else { (a, b, c) }
+      let { red, green, blue, } = if rct {
+        unmix(a, b, c)
+      } else {
+        Triple::{ red: a, green: b, blue: c, }
+      }
       let max_bits = red | green | blue
       guard max_bits >= 0 && max_bits < lim else { raise Invalid("RGB sample") }
       let out = (row + x) * 3
