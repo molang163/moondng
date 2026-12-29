@@ -351,6 +351,46 @@ def crop_history(page):
     expect(undo).to_be_disabled()
 
 
+def pending_adjustment(page):
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    auto = page.locator("#section-light").get_by_role("button", name="Auto", exact=True)
+    # Confirm in the same turn, before the actual Worker can answer.
+    confirm = """button => {
+        button.click();
+        document.querySelector("#export").click();
+        document.querySelector("#saver .primary").click();
+    }"""
+    with page.expect_download() as first:
+        auto.evaluate(confirm)
+    expect(page.locator("#saver")).to_be_hidden()
+    result = first.value.path().read_bytes()
+    if download(page).read_bytes() != result:
+        raise ValueError("the first JPEG missed the pending Auto adjustment")
+    page.locator("#undo").click()
+    original = download(page).read_bytes()
+    if result == original:
+        raise ValueError("Auto did not change the exported photo")
+
+    # Hold one request until after cancellation, then let the same Worker
+    # finish it before the next export. Its late answer must be ignored.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind !== "suggest") return post.apply(this, args);
+            Worker.prototype.postMessage = post;
+            window.resumeAuto = () => post.apply(this, args);
+        };
+    }""")
+    auto.evaluate(confirm)
+    page.keyboard.press("Escape")
+    expect(page.locator("#saver")).to_be_hidden()
+    page.evaluate("resumeAuto()")
+    if download(page).read_bytes() != original:
+        raise ValueError("a canceled adjustment changed the next export")
+    expect(page.locator("#redo")).to_be_enabled()
+
+
 def undo_auto(page):
     light = page.locator("#section-light")
     brightness = light.get_by_role("slider", name="Brightness", exact=True)
@@ -1430,7 +1470,7 @@ def main():
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
-                unavailable_engine)
+                unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
