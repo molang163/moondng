@@ -610,11 +610,15 @@ extern "js" fn keep_offline(mobile : Bool) -> Unit =
   #|(mobile) => {
   #|  const worker = navigator.serviceWorker;
   #|  if (document.getElementById("engine-wasm") || !worker || !isSecureContext) return;
-  #|  const known = worker.controller;
+  #|  let known = worker.controller?.scriptURL;
   #|  worker.oncontrollerchange = () => {
-  #|    // A newer version is ready. Show it unless somebody is busy here.
+  #|    const previous = known;
+  #|    known = worker.controller?.scriptURL;
+  #|    // First install and a switch of cached engines need no reload.
+  #|    if (!previous || previous !== known) return;
+  #|    // A file chooser can be open before the page has a photo to show.
   #|    const busy = document.querySelector("html:is(.open, .waiting, .held), dialog[open], .loading");
-  #|    if (known && !busy && document.hasFocus()) location.reload();
+  #|    if (!navigator.userActivation?.hasBeenActive && !busy && document.hasFocus()) location.reload();
   #|  };
   #|  worker.register("./sw.js?" + (mobile ? "mobile" : "engine"))
   #|    .catch(e => console.warn("Offline cache", e));

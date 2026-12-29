@@ -80,7 +80,7 @@ def slow_start(ctx, site):
 
 
 def update(ctx, site, *, scenario):
-    """Exercise an update from an idle page, an open photo or a 0.5.2 registration."""
+    """Distinguish a cache switch from an update before or during photo selection."""
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -94,27 +94,58 @@ def update(ctx, site, *, scenario):
             footer = page.locator("footer")
             try:
                 url = f"http://127.0.0.1:{server.server_port}/"
-                if scenario == "0.5.2":
-                    # An update in the background reuses 0.5.2's worker URL.
-                    # The first visit to the new page may already be offline.
+                if scenario in ("0.5.2", "switch"):
+                    # The first mobile visit can be controlled by 0.5.2's worker
+                    # URL after a background update, or by the desktop cache.
                     (Path(root) / "old.html").write_text("<!doctype html>", encoding="utf-8")
                     page.goto(url + "old.html")
-                    page.evaluate("""async () => {
-                        await navigator.serviceWorker.register("./sw.js");
+                    page.evaluate("""async url => {
+                        await navigator.serviceWorker.register(url);
                         await navigator.serviceWorker.ready;
-                    }""")
+                    }""", "./sw.js" if scenario == "0.5.2" else "./sw.js?engine")
                     page.close()
-                    ctx.set_offline(True)
+                    if scenario == "0.5.2":
+                        # Firefox's service worker can bypass context offline mode.
+                        server.shutdown()
+                        server.server_close()
+                        ctx.set_offline(True)
                     page = ctx.new_page()
-                    page.goto(url)
+                    navigations = []
+                    page.on("framenavigated", lambda frame: navigations.append(frame.url))
+                    if scenario == "switch":
+                        # Wait passively. A Playwright evaluation can itself
+                        # count as interaction and mask an unwanted reload.
+                        page.add_init_script("""navigator.serviceWorker.addEventListener(
+                            "controllerchange", () => console.debug(navigator.serviceWorker.controller.scriptURL)
+                        )""")
+                        with page.expect_event("console", predicate=lambda m: m.text == url + "sw.js?mobile"):
+                            page.goto(url)
+                    else:
+                        page.goto(url)
                     page.locator("html.started").wait_for()
                     page.locator("#file").set_input_files(SAMPLE)
                     ready(page)
-                    print("The first mobile visit after a 0.5.2 update opened a DNG offline.")
+                    if navigations != [url]:
+                        raise ValueError(f"unexpected navigation while choosing a photo: {navigations}")
+                    if scenario == "switch":
+                        print("Switching the cached engine kept the current page and the chosen photo.")
+                    else:
+                        print("The first mobile visit after a 0.5.2 update opened a DNG offline.")
                     return
                 page.goto(url)
                 page.locator("html.started").wait_for()
                 page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                if scenario in ("busy", "picker"):
+                    # Start choosing a photo under the old worker before a real update
+                    # can legitimately refresh the still-idle start page.
+                    page.reload()
+                    page.locator("html.started").wait_for()
+                    if scenario == "picker":
+                        with page.expect_file_chooser() as picker:
+                            page.locator("#choose").click()
+                    else:
+                        page.locator("#file").set_input_files(SAMPLE)
+                        ready(page)
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
                                        ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
                     path = Path(root) / name
@@ -124,25 +155,43 @@ def update(ctx, site, *, scenario):
                     path.write_text(text, encoding="utf-8")
                     later = path.stat().st_mtime + 60
                     os.utime(path, (later, later))
-                page.reload()
-                page.locator("html.started").wait_for()
-                if scenario == "busy":
-                    page.locator("#file").set_input_files(SAMPLE)
-                    ready(page)
+                if scenario in ("busy", "picker"):
                     page.evaluate("""async () => {
-                        const old = async () => !(await caches.keys()).every(key => key.includes("-ffff"));
-                        while (await old()) await new Promise(again => setTimeout(again, 50));
+                        const sw = navigator.serviceWorker;
+                        if (!sw.controller) throw Error("the old page is not controlled");
+                        const registration = await sw.ready;
+                        const changed = new Promise((resolve, reject) => {
+                            sw.addEventListener("controllerchange", () => resolve(), {once: true});
+                            setTimeout(() => reject(Error("no controller change")), 15000);
+                        });
+                        await Promise.all([changed, registration.update()]);
                     }""")
+                    page.wait_for_function("async () => (await caches.keys()).every(key => key.includes('-ffff'))")
+                    if scenario == "picker":
+                        picker.value.set_files(SAMPLE)
+                        ready(page)
                     page.locator("#home").click()
                     page.locator("html.started").wait_for()
                     expect(footer).not_to_contain_text("v99.0.0")
                     page.reload()
+                else:
+                    # Leave the page untouched until it reloads itself.
+                    visits = []
+                    page.on("framenavigated", lambda frame: visits.append(frame.url))
+                    with page.expect_event("framenavigated", predicate=lambda _: len(visits) == 2, timeout=15000):
+                        page.reload()
+                    if visits != [url, url]:
+                        raise ValueError(f"unexpected navigation during update: {visits}")
+                page.locator("html.started").wait_for()
                 expect(footer).to_contain_text("v99.0.0", timeout=15000)
             finally:
                 page.close()
                 server.shutdown()
                 thread.join()
-    print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
+    if scenario == "picker":
+        print("A new version waited for the file chooser.")
+    else:
+        print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
 
 
 def check(ctx, site, shots, *, mobile):
@@ -197,6 +246,9 @@ def check(ctx, site, shots, *, mobile):
                     navigator.serviceWorker.ready.then(() => true),
                     new Promise((_, fail) => setTimeout(() => fail(Error("no service worker")), 15000))
                 ])""")
+                # The first worker marks the page started. Let WebKit finish loading
+                # the others before reloading, or it reports their old blob URLs as errors.
+                page.wait_for_load_state("networkidle")
                 page.reload()
                 page.locator("html.started").wait_for()
                 if not page.evaluate("!!navigator.serviceWorker.controller"):
@@ -340,6 +392,8 @@ def main():
         visit(slow_start, False)
         visit(update, False, scenario="idle")
         visit(update, True, scenario="busy")
+        visit(update, True, scenario="picker")
+        visit(update, True, scenario="switch")
         visit(update, True, scenario="0.5.2")
         for mobile in (True, False):
             visit(check, mobile, shots=args.shots, mobile=mobile)

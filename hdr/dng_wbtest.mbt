@@ -122,6 +122,18 @@ test "linear rows take the HDR sibling's exposure offset and spatial gain before
 }
 
 ///|
+test "an all-zero gain map produces the ordinary JPEG, including Exif and ICC" {
+  let raw = profile_pair(0x47)
+  let image = raw.develop(exposure=-5.0)
+  let linear = hdr_profile(raw).develop_float(exposure=-5.0)
+  let exif = b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+  let plain = jpeg(image, exif~)
+  for rgb_gain_map in [false, true] {
+    assert_true(jpeg(image, linear~, rgb_gain_map~, exif~) == plain)
+  }
+}
+
+///|
 test "the matching DNG 1.7 profile affects only the linear side and honors local gains" {
   let raw = profile_pair(0x47)
   let source = hdr_profile(raw)

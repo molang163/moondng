@@ -10,7 +10,7 @@ let help =
   #|  moondng verify INPUT.dng  (fails for a mismatch or no stored digests)
   #|  moondng camera-look INPUT.dng  (print edits matching the camera preview or null)
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
-  #|    auto keeps compressed images. jpeg and jxl re-encode losslessly.
+  #|    auto keeps compressed images where possible. jpeg and jxl re-encode losslessly.
   #|    --lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2
   #|    or RGB at 0.5 only if the result is smaller than auto.
   #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.

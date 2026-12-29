@@ -24,10 +24,14 @@ async fn apply_recipe(
 
 ///|
 async fn read_recipe(recipe : String, output? : String) -> @recipe.Settings {
-  let text = @fs.read_text(recipe) catch {
-    @io.ReaderError::MalformedText =>
-      raise Usage("invalid recipe '\{recipe}': expected UTF-8")
+  let data = @fs.read_binary(recipe) catch {
     err => raise FileError("cannot read recipe '\{recipe}': \{err}")
+  }
+  let text = @recipe.decode(data) catch {
+    _ =>
+      raise Usage(
+        "invalid recipe '\{recipe}': expected UTF-8 or UTF-16 with a BOM",
+      )
   }
   match @recipe.Settings::parse(text, output?) {
     Ok(value) => value
