@@ -11,7 +11,32 @@ env:
   CANDIDATE: 7cc79b45eba368cb851a2a5e8a2f4b8147f073f5
 
 jobs:
+  fixtures:
+    if: "!contains(github.event.head_commit.message, '[macos]')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
+          restore-keys: raw-pixls-
+      - name: Check both CC0 photos against the pinned SHA-256 digests
+        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only --sample 2649 --sample 4264
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photos
+          path: |
+            ~/.cache/moondng/2649.dng
+            ~/.cache/moondng/4264.dng
+          retention-days: 3
+          if-no-files-found: error
+
   readme:
+    needs: fixtures
     if: "!contains(github.event.head_commit.message, '[macos]')"
     strategy:
       fail-fast: false
@@ -25,6 +50,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: photos
+          path: ${{ runner.temp }}/photos
       - &walk
         name: Follow both guides in fresh directories
         run: python3 .github/fresh.py readme

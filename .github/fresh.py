@@ -283,6 +283,10 @@ if __name__ == "__main__":
         terminal = "pywinpty" if OS == "Windows" else "ptyprocess"
         run(ROOT, f'python3 -m pip install --target "{TMP / "checks"}" Pillow {terminal}')
         sys.path.insert(0, str(TMP / "checks"))
+        photos = TMP.parent / "photos"
+        if photos.is_dir():
+            for sample in ("2649.dng", "4264.dng"):
+                shutil.copyfile(photos / sample, TMP / sample)
         run(ROOT, f'python3 tools/verify_raw.py --cache "{TMP}" --fetch-only --sample 2649', TMP / "2649.dng")
         for lang, filename in DOCS.items():
             readme(lang, filename)
