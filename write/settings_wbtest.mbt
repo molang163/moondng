@@ -136,6 +136,40 @@ test "XMP namespace references survive recipe readback and reset" {
 }
 
 ///|
+test "XMP recipe values expand character references exactly once" {
+  fn photo(description : String) -> Bytes raise @dng.DngError {
+    let packet = "<r:RDF xmlns:r=\"\{rdf_ns}\" xmlns:m=\"\{recipe_ns}\">\{description}</r:RDF>"
+    let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+    let file = test_camera(Monochrome).container(l)
+    file.dirs[0].fields[700] = bytes(@utf8.encode(packet))
+    let enc = start(file, l, None)
+    enc.assemble(enc.push(small(143, i => i)))
+  }
+  for
+    description in [
+      "<r:Description m:Edits='&#101;3&#xA;0='/>", "<r:Description><m:Edits>&#x65;&#10;30=</m:Edits></r:Description>",
+    ] {
+    assert_eq(read_edits(photo(description)), Some(@edit.Edits::new()))
+  }
+  let escaped = photo("<r:Description m:Edits='&amp;#101;30='/>")
+  let result = Ok(read_edits(escaped)) catch { e => Err(e) }
+  assert_true(result is Err(@dng.Invalid(_)))
+  assert_eq(read_edits(convert_verified(escaped, remove_edits=true)), None)
+}
+
+///|
+test "XMP Camera Raw verification compares expanded values" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let (packet, _) = xmp_settings(b"", Some(edits))
+  let alt = packet.replace(
+    old="Exposure2012=\"0.75\"",
+    new="Exposure2012=\"0.&#55;5\"",
+  )
+  assert_true(alt != packet)
+  ignore(xmp_settings(@utf8.encode(alt), None, expected=edits))
+}
+
+///|
 test "XMP namespace references reject invalid or undeclared entities before rewriting" {
   for
     entity in ["&#47", "&#x;", "&#0;", "&#xD800;", "&#99999999999;", "&slash;"] {
