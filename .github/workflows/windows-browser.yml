@@ -1,19 +1,21 @@
-name: Windows browsers on the fifth 0.6.0 candidate
+name: Windows browsers on the seventh 0.6.0 candidate
 
 on:
   push:
     branches: [next/win-browser]
     paths:
+      - '.github/workflows/windows-browser.yml'
       - '.github/windows-browser.sha256'
       - 'tools/test_studio*.py'
       - 'tools/test_windows_browser.py'
+      - 'tools/test_windows_edits.py'
       - 'tools/verify_recipe_hdr/**'
 
 permissions:
   contents: read
 
 env:
-  CANDIDATE: 6d059018dc90137889b769882b33c1141e39af18
+  CANDIDATE: d438a7ebbba87839bfc58b4f2a8e0d4e6f47bac8
   PYTHONUTF8: "1"
   PYTHONUNBUFFERED: "1"
 
@@ -24,6 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e77e30531addb55fbe8d79f1ad261c65abd74083
+          path: before
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,6 +51,7 @@ jobs:
         run: |
           mkdir -p _build/assets
           out="$GITHUB_WORKSPACE/_build"
+          (cd before && moon update && python3 studio/build.py "$out/before.html" --no-samples)
           (cd previous && moon update && python3 studio/build.py "$out/old" --gallery --sample-cache ~/.cache/moondng-gallery)
           cd candidate
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
@@ -58,6 +66,7 @@ jobs:
         run: |
           test "$(find site assets -type f | wc -l)" = 22
           sha256sum --check ../.github/windows-browser.sha256
+          echo 'ca6625256551efae949ce51cf72a3102286984539d18dec2f4662f4367424e86  before.html' | sha256sum --check
           diff -qr old/samples site/samples
           sha256sum old/{index.html,app.js,engine.wasm,sw.js}
           rm -r old/samples
@@ -93,6 +102,7 @@ jobs:
           cd _build
           test "$(find site assets -type f | wc -l)" = 22
           sha256sum --check ../.github/windows-browser.sha256
+          echo 'ca6625256551efae949ce51cf72a3102286984539d18dec2f4662f4367424e86  before.html' | sha256sum --check
           cp -r site/samples old/samples
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - name: Build the unmodified Windows release CLI
@@ -119,8 +129,20 @@ jobs:
           moon build --release --target native tools/verify_recipe_hdr
           git diff --exit-code
           sha256sum _build/native/release/build/tools/verify_recipe_hdr/verify_recipe_hdr.exe
-      - name: Edge site
+      - name: Edge negative controls on the previous candidate
         if: &ready "${{ !cancelled() && steps.prep.outcome == 'success' }}"
+        run: python tools/test_windows_edits.py --channel msedge --before
+      - name: Edge pending adjustments and photo switches
+        if: *ready
+        run: python tools/test_windows_edits.py --channel msedge
+      - name: Chrome pending adjustments and photo switches
+        if: *ready
+        run: python tools/test_windows_edits.py --channel chrome
+      - name: Firefox pending adjustments and photo switches
+        if: *ready
+        run: python tools/test_windows_edits.py --engine firefox
+      - name: Edge site
+        if: *ready
         run: python tools/test_studio_site.py _build/site --channel msedge --shots _build/shots/edge
       - name: Chrome site
         if: *ready
