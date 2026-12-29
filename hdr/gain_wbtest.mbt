@@ -75,14 +75,20 @@ test "MPF and Google directory point to the entire secondary JPEG, even with Exi
   for exif in [b"", b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00"] {
     let (head, tail) = gain.finish(scans.length(), b"\x00".repeat(25), exif~)
     let plain = writer.header(exif~)
-    assert_eq(head[head.length() - 14:], plain[plain.length() - 14:])
     let size = head.length() + scans.length()
     let tiff = head.find(b"MPF\x00MM").unwrap() + 4
     let entries = tiff + be32(head, tiff + 42)
+    // ImageIO needs the MPF index before the first quantization table.
+    assert_eq(tiff - 8, head.find(iso_version).unwrap() + iso_version.length())
+    let dqt = plain.find(b"\xff\xdb").unwrap()
+    assert_eq(head[entries + 32:], plain[dqt:])
     assert_eq(be32(head, entries + 4), size)
     assert_eq(be32(head, entries + 8), 0)
     assert_eq(be32(head, entries + 20), tail.length())
-    assert_eq(be32(head, entries + 24) + tiff, size)
+    let second = tiff + be32(head, entries + 24)
+    assert_eq(second, size)
+    let file = head + scans + tail
+    assert_eq(file[second:second + 2], b"\xff\xd8"[:])
     assert_true(
       head.find(@utf8.encode("Item:Length=\"\{tail.length()}\"")) is Some(_),
     )
