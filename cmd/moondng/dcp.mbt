@@ -53,7 +53,7 @@ async fn read_for_develop(
     let meta = read_input(path, @dng.inspect_dng, @dng.inspect_dng_at)
     if !meta.camera_profiles.any(p => p.name == name) {
       let dcp = read_input(name, bytes => bytes, (_, _) => {
-        raise Usage("camera profile exceeds the 512 MiB CLI limit")
+        raise FileError("camera profile exceeds the 512 MiB CLI limit")
       })
       let raw = read_input(
         path,

@@ -31,7 +31,7 @@ pub fn prepare(
   guard width > 0 && height > 0 else { raise Failure("invalid picture size") }
   guard settings.plan((width, height), planes=raw.meta.color_planes)
     is Some(plan) else {
-    raise Failure("JPEG is limited to 65535 pixels per side")
+    raise Failure(@recipe.JPEG_SIZE_ERROR)
   }
   let edits = plan.edits
   let step = settings.sampling.step(width, height)

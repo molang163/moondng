@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -51,12 +52,17 @@ def viewport_options(engine, mobile):
                 viewport=dict(zip(("width", "height"), size)))
 
 
-def open_page(browser, path, errors, *, mobile=False):
+def new_page(browser, errors, *, mobile=False):
     ctx = browser.new_context(offline=True, locale="en-US", **viewport_options(browser.browser_type.name, mobile))
     page = ctx.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda e: errors.append(e.text) if e.type == "error" else None)
     page.on("request", lambda r: errors.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+    return page
+
+
+def open_page(browser, path, errors, *, mobile=False):
+    page = new_page(browser, errors, mobile=mobile)
     page.goto(path.resolve().as_uri())
     page.locator("html.started").wait_for()
     return page
@@ -186,6 +192,13 @@ def studio_files(page, html):
     picker = page.locator("#file")
     picker.set_input_files(SAMPLE)
     ready(page)
+    smaller = download(page, "DNG", option="Smaller").read_bytes()
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("20240229_191021-moondng.dng")
+    expect(notice).to_contain_text("Lossless came out smaller for this photo, so it was saved that way.")
+    if download(page, "DNG", option="Lossless").read_bytes() != smaller:
+        raise ValueError("Smaller did not use the lossless DNG for the Sigma sample")
+    expect(notice).not_to_contain_text("Lossless came out smaller")
     original = download(page, "JPEG").read_bytes()
     expose(page, "#adjust", 0.8)
     edited = download(page, "JPEG").read_bytes()
@@ -378,7 +391,7 @@ def undo_pick(page, before):
     expect(page.locator("#redo")).to_be_enabled()
 
 
-def hold_worker_starts(page):
+def hold_worker_starts(page, path=None):
     # Exercise WebKit's startup path on all engines, releasing workers in
     # a controlled order even when the machine running the test is fast.
     page.add_init_script("""{
@@ -420,7 +433,10 @@ def hold_worker_starts(page):
             for (const start of pending.splice(0)) start();
         };
     }""")
-    page.reload()
+    if path is None:
+        page.reload()
+    else:
+        page.goto(path.resolve().as_uri())
     page.wait_for_function("() => starts.length > 0")
 
 
@@ -458,10 +474,107 @@ def reopen_during_startup(page):
         raise ValueError("late workers changed the export")
 
 
-def late_bayer_export(page):
+def switch_large(page, path):
+    # Desktop loads a whole input in each decoder. Cross the working-set
+    # limit with padding, without needing two 40 MP files on the CI runner.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
+        const post = Worker.prototype.postMessage;
+        const end = Worker.prototype.terminate;
+        window.sources = [];
+        const stopped = window.stopped = new WeakSet();
+        Worker.prototype.terminate = function () {
+            stopped.add(this);
+            return end.call(this);
+        };
+        Worker.prototype.postMessage = function (m, ...args) {
+            if (m.kind === 'start' && window.failStarts > 0) {
+                window.failStarts--;
+                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
+                return;
+            }
+            if (m.kind === 'open' && m.pixels) sources.push(this);
+            return post.call(this, m, ...args);
+        };
+    }""")
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
+    with tempfile.TemporaryDirectory() as folder:
+        first = Path(folder) / 'first.dng'
+        shutil.copyfile(SAMPLE, first)
+        with first.open('ab') as f:
+            f.truncate(26 * 1024**2)
+        second = Path(folder) / 'second.dng'
+        shutil.copyfile(first, second)
+        page.locator('#file').set_input_files(first)
+        ready(page)
+        expose(page, '#adjust', .8)
+        before = download(page).read_bytes()
+        page.locator('#file').set_input_files(second)
+        ready(page)
+        if not page.evaluate("sources.length === 2 && stopped.has(sources[0]) && !stopped.has(sources[1])"):
+            raise ValueError("desktop retained both large inputs in the same worker pool")
+        downloads = []
+        page.on("download", downloads.append)
+        page.locator("#export").click()
+        box = page.locator("#saver")
+        box.get_by_role("button", name="All", exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=30000)
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "second.dng")
+        if not page.evaluate("sources.length === 4 && stopped.has(sources[1]) && stopped.has(sources[2])"):
+            raise ValueError("a large batch reused the previous photo's worker")
+        images = {f.suggested_filename: f.path().read_bytes() for f in downloads}
+        if images.get("first.jpg") != before or images.get("second.jpg") in (None, before):
+            raise ValueError("switching during a batch lost a download or its edits")
+        # Select the previous photo while a measurement is pending on the source.
+        page.locator("#section-light").get_by_role("button", name="Auto", exact=True).evaluate(
+            "button => { button.click(); document.querySelector('.frame').click() }")
+        ready(page)
+        if not page.evaluate("sources.length === 5 && sources[3] === sources[4]"):
+            raise ValueError("a change of photo interrupted an active measurement")
+        if download(page, option="This one").read_bytes() != before:
+            raise ValueError("switching large photos changed the original edits or pixels")
+        page.locator("#undo").click()
+        expect(page.locator("#redo")).to_be_enabled()
+        if download(page).read_bytes() == before:
+            raise ValueError("undo after switching large photos did not change the image")
+
+        # All replacements fail once. The batch must report the second
+        # photo and reopen the selection, not wait for a worker forever.
+        page.evaluate("window.failStarts = 8")
+        page.locator("#export").click()
+        box.get_by_role("button", name="All", exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=15000)
+        ready(page)
+        expect(page.locator("#notice")).to_contain_text("second.dng")
+        expect(page.locator("#notice")).to_contain_text("failed to start replacement")
+        expect(page.locator(".frame.on")).to_have_attribute("title", "first.dng")
+        expect(page.locator("#redo")).to_be_enabled()
+
+        # A failed manual switch must clear the crash marker and allow
+        # "Choose another photo" to restart the workers.
+        page.wait_for_function("() => !sessionStorage.getItem('moondng-processing')")
+        page.evaluate("window.failStarts = 8")
+        page.locator(".frame").nth(1).click()
+        expect(page.locator("#load-error")).to_be_visible(timeout=10000)
+        marker = page.evaluate("sessionStorage.getItem('moondng-processing')")
+        with page.expect_file_chooser() as choice:
+            page.locator("#retry").click()
+        choice.value.set_files(SAMPLE)
+        expect(page.locator("#load-error")).to_be_hidden(timeout=8000)
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
+        if marker:
+            raise ValueError("startup failure left interrupted photo marker")
+
+
+def late_bayer_export(page, path):
     # Enough rows for eight independent JPEG strips, unlike the bundled
     # single-block sample. Start with two workers and add six after opening.
-    hold_worker_starts(page)
+    hold_worker_starts(page, path)
     page.evaluate("startOne(); startOne()")
     page.wait_for_function("() => starts.length === 2")
     samples, tags, _ = bayer(1, [0, 1, 2])
@@ -484,6 +597,19 @@ def late_bayer_export(page):
         if count != 8:
             raise ValueError(f"expected eight workers to encode Bayer strips after startup, got {count}")
     page.context.close()
+
+
+def invalid_white_balance(page):
+    # Both values fit the sliders but together do not describe a physical white point.
+    white = page.locator("#section-white")
+    if not white.locator("input").first.is_visible():
+        white.locator(".head").click()
+    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
+        field = white.get_by_role("textbox", name=label, exact=True)
+        field.fill(value)
+        field.press("Enter")
+    expect(page.locator("#notice")).to_contain_text("white")
+    return white
 
 
 def desktop(page, rgb, raw):
@@ -616,17 +742,8 @@ def desktop(page, rgb, raw):
     if not np.array_equal(jpeg(page), masked):
         raise ValueError("edits changed after returning home and opening another file")
 
-    # Both values are inside their sliders, but together they do not
-    # describe a physical white point. A reset must restore the same edit.
-    white = page.locator("#section-white")
-    if not white.locator("input").first.is_visible():
-        white.locator(".head").click()
-    for label, value in [("Temperature", "2000"), ("Tint", "150")]:
-        field = white.get_by_role("textbox", name=label, exact=True)
-        field.fill(value)
-        field.press("Enter")
+    white = invalid_white_balance(page)
     notice = page.locator("#notice")
-    expect(notice).to_contain_text("white")
     downloads = []
     page.on("download", lambda file: downloads.append(file.suggested_filename))
     page.locator("#export").click()
@@ -747,6 +864,114 @@ def drag_preview(page, canvas, *, touch=False):
     original.dispose()
 
 
+def batch_export(page):
+    """A truncated DNG must not prevent either neighbor from downloading."""
+    def save_all(label="All"):
+        page.locator("#export").click()
+        box = page.locator("#saver")
+        box.get_by_role("button", name=label, exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=30000)
+
+    ramp = np.broadcast_to(np.arange(128, dtype="<u2") * 400, (96, 128))
+    good = [dict(name=name, mimeType="image/x-adobe-dng",
+                 buffer=fixture(width=128, height=96, samples=pixels.tobytes()))
+            for name, pixels in (("a.dng", ramp), ("b.dng", ramp[:, ::-1]))]
+    edited = dict(name="edited.dng", mimeType="image/x-adobe-dng", buffer=SAMPLE.read_bytes())
+    cut = dict(name="cut.dng", mimeType="image/x-adobe-dng", buffer=edited["buffer"][:512])
+    downloads = []
+    page.on("download", downloads.append)
+    # Returning to the selected photo shows its preview error again.
+    # The batch result must still be visible once the preview has finished.
+    page.locator("#file").set_input_files([edited, cut])
+    ready(page)
+    invalid_white_balance(page)
+    save_all()
+    page.locator("html.open:not(.waiting)").wait_for()
+    expect(page.locator("#notice")).to_contain_text("None of the 2 photos could be exported: edited.dng")
+    expect(page.locator("#notice")).to_contain_text("cut.dng")
+    expect(page.locator("#export")).to_be_enabled()
+    if downloads:
+        raise ValueError("a failed export produced a download")
+
+    for index in range(3):
+        page.reload()
+        page.locator("html.started").wait_for()
+        downloads.clear()
+        files = good.copy()
+        files.insert(index, cut)
+        page.locator("#file").set_input_files(files)
+        if index == 0:
+            expect(page.locator("#load-error")).to_be_visible()
+            page.locator('.frame[title="a.dng"]').click()
+        ready(page)
+        if index == 2:
+            page.locator("#language").click()
+        save_all("全部" if index == 2 else "All")
+        message = (r"已导出 2 张，用时 \d+\.\d 秒。1 张没能导出：cut\.dng（这份 DNG 的数据有误）"
+                   if index == 2 else r"Exported 2 in \d+\.\d s\. 1 could not be exported: "
+                   r"cut\.dng \(invalid DNG: truncated TIFF directory\)")
+        expect(page.locator("#notice")).to_have_text(re.compile("^" + message + "$"))
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "a.dng")
+        names = sorted(file.suggested_filename for file in downloads)
+        if names != ["a.jpg", "b.jpg"]:
+            raise ValueError(f"cut.dng at {index}: got {names}")
+        for file in downloads:
+            with Image.open(file.path()) as image:
+                image.load()
+                if image.size != (96, 128):
+                    raise ValueError(f"wrong size for {file.suggested_filename}: {image.size}")
+                # Orientation 6 rotates the two opposite ramps onto the vertical axis.
+                pixels = np.asarray(image)
+                if (pixels[:16].mean() < pixels[-16:].mean()) != (file.suggested_filename == "a.jpg"):
+                    raise ValueError(f"wrong photograph in {file.suggested_filename}")
+    page.context.close()
+
+
+def resume_steps(page):
+    """Return from another app with the current and pinned stages intact or lost."""
+    page.locator("#raw-compare").tap()
+    expect(page.locator("#raw-reference")).to_be_visible()
+    page.locator("#raw-stage-2").tap()
+    expect(page.locator("#raw-png")).to_be_enabled(timeout=30000)
+    expect(page.locator("#raw-loupe")).to_be_visible()
+    # Coalesced foreground events on an intact page must not render again.
+    calls = page.evaluate("""async () => {
+        const send = Worker.prototype.postMessage, renders = [];
+        Worker.prototype.postMessage = function(msg, ...args) {
+            if (msg.kind === "render" || msg.kind === "inspectRender") renders.push(msg.kind);
+            return send.call(this, msg, ...args);
+        };
+        window.dispatchEvent(new Event("pageshow"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        Worker.prototype.postMessage = send;
+        return renders;
+    }""")
+    if calls:
+        raise ValueError(f"resuming an intact photo rendered it again: {calls}")
+    with page.expect_download() as before:
+        page.locator("#raw-png").tap()
+    expected = before.value.path().read_bytes()
+    page.evaluate("""() => {
+        const layers = ["photo", "reference", "loupe", "histogram"].map(id => document.getElementById("raw-" + id));
+        const read = c => c === layers[3] ? c.toDataURL() :
+            c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 5, 1).data.toString();
+        const before = layers.map(read);
+        if (before[0] === before[1]) throw Error("the two sides of the split must be different");
+        window.splitRestored = () => layers.every((c, i) => read(c) === before[i]);
+        for (const c of layers) c.width = c.width;
+        window.dispatchEvent(new Event("pageshow"));
+    }""")
+    page.wait_for_function("() => window.splitRestored()", timeout=30000)
+    expect(page.locator("#raw-stage-2")).to_have_attribute("aria-pressed", "true")
+    with page.expect_download() as after:
+        page.locator("#raw-png").tap()
+    if after.value.path().read_bytes() != expected:
+        raise ValueError("resuming a split changed the exported PNG")
+
+
 def phone_export(page):
     # Stand in only for the OS share sheet. Use a real picker File and verify
     # the file handed off on a fresh tap against the actual JPEG download.
@@ -772,12 +997,42 @@ def phone_export(page):
         ["02-29 19:10", "DSC_0024.dng", "02-29 19:10"])
     expect(page.locator(".frame").last).to_have_attribute("title", "20240229_191021.DNG")
     page.wait_for_function("""() => {
-        const c = document.querySelectorAll(".frame canvas")[1];
+        const [, c, last] = document.querySelectorAll(".frame canvas");
         const pixel = y => c.getContext("2d").getImageData(c.width / 2, c.height * y, 1, 1).data;
         const top = pixel(.1), bottom = pixel(.9);
-        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60;
+        return c.width < c.height && top[3] === 255 && bottom[3] === 255 && bottom[1] > top[1] + 60 &&
+            last.getContext("2d").getImageData(last.width >> 1, last.height >> 1, 1, 1).data[3] === 255;
     }""", timeout=10000)
     expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
+
+    # A 16:9 image fills 228 pixels. Painting 227.56 instead leaves the last
+    # column translucent in WebKit. Allow one level of resampling error.
+    def check_thumb_edge():
+        alpha = page.locator(".frame.on canvas").evaluate("""c => {
+            const edge = c.getContext("2d").getImageData(c.width - 1, 0, 1, c.height).data;
+            return Math.min(...edge.filter((_, i) => i % 4 === 3));
+        }""")
+        if alpha < 254:
+            raise ValueError(f"translucent thumbnail edge, minimum alpha {alpha}")
+
+    check_thumb_edge()
+    page.locator("#full").tap()
+    expect(page.locator("#detail")).to_be_visible()
+    # iOS Safari can discard the canvas bitmaps during export without
+    # dispatching contextlost. Discard them at the actual download handoff.
+    page.evaluate("""() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function() {
+            HTMLAnchorElement.prototype.click = click;
+            const pixel = c => c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+            const canvases = Array.from(document.querySelectorAll("#base, #detail, .frame canvas"));
+            const before = canvases.map(pixel);
+            window.restored = () => before.every((p, i) => p[3] === 255 &&
+                p.toString() === pixel(canvases[i]).toString());
+            for (const c of canvases) c.width = c.width;
+            return click.call(this);
+        };
+    }""")
     page.locator("#export").tap()
     dialog = page.locator("#saver")
     quality = dialog.get_by_role("slider", name="Quality")
@@ -799,6 +1054,14 @@ def phone_export(page):
     expect(notice).to_contain_text(name)
     size = download.value.path().stat().st_size
     expect(notice).to_contain_text(f"{size / 1024:.1f} KiB" if size < 1048576 else f"{size / 1048576:.1f} MiB")
+    page.wait_for_function("() => window.restored()", timeout=10000)
+    expect(page.locator("#detail")).to_be_visible()
+    page.evaluate("""() => {
+        for (const c of document.querySelectorAll("#detail, .frame canvas")) c.width = c.width;
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""")
+    page.wait_for_function("() => window.restored()", timeout=10000)
+    check_thumb_edge()
     # Sharing belongs to the download even after moving to the next frame.
     page.locator(".frame").nth(1).tap()
     ready(page)
@@ -826,6 +1089,7 @@ def phone_export(page):
         descriptions.add(page.locator("#raw-step").inner_text())
     if "" in descriptions or len(descriptions) != 4:
         raise ValueError("each development stage should have its own explanation")
+    resume_steps(page)
     page.locator("#raw-close").tap()
     expect(page.locator("#details")).to_be_visible()
     # Adding a photo should bring its thumbnail into the narrow filmstrip.
@@ -935,7 +1199,10 @@ def unmatched_preview(page):
         camera = page.locator(".presets button:has(canvas)")
         expect(camera).to_have_css("opacity", "1")
         camera.tap()
-        expect(page.locator("#notice")).to_contain_text("too different")
+        warning = page.locator("#notice").filter(
+            has_text="Nothing brought the photo closer to the camera's picture. It is unchanged."
+        )
+        expect(warning).to_be_visible()
         expect(camera).to_have_css("opacity", "0.4")
         expect(camera).to_have_attribute("title", "This photo cannot match the picture the camera made")
         expect(camera).to_have_attribute("aria-pressed", "false")
@@ -943,7 +1210,7 @@ def unmatched_preview(page):
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     expect(camera).to_be_hidden()
-    if page.locator("#notice").filter(has_text="too different").is_visible():
+    if warning.is_visible():
         raise ValueError("the previous photo's camera warning survived the switch")
 
 
@@ -1000,12 +1267,32 @@ def brush_recipe(page, html):
         raise ValueError(errors)
 
 
+def unavailable_engine(page, path):
+    # With WebAssembly turned off, WebKit still hands bytes to a real worker.
+    # The worker must reply, even when WebAssembly.RuntimeError is absent.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "vendor", {value: "Apple Computer, Inc."});
+        const url = URL.createObjectURL;
+        URL.createObjectURL = blob => url(blob.type === "text/javascript"
+            ? new Blob(["self.WebAssembly = undefined;\\n", blob], {type: blob.type}) : blob);
+    }""")
+    page.goto(path.resolve().as_uri())
+    expect(page.locator("#notice")).to_contain_text("This browser cannot run the engine")
+    page.locator("#file").set_input_files(SAMPLE)
+    expect(page.locator("#choose-wait")).to_be_hidden()
+    expect(page.locator("#notice")).to_be_visible()
+    page.context.close()
+
+
 def interrupted_open(page):
     # Hold the decode after the real file header, then reload the same tab.
     # The test never writes the recovery marker itself.
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     original = download(page, "JPEG").read_bytes()
+    original_hdr = download(page, "JPEG", option="HDR").read_bytes()
+    if b"hdrgm:GainMapMax" not in original_hdr:
+        raise ValueError("expected a gain map in the reference JPEG")
     page.add_init_script("""{
         const post = Worker.prototype.postMessage;
         window.bands = [];
@@ -1035,17 +1322,19 @@ def interrupted_open(page):
         raise ValueError("recovery must finish on one worker and clear the marker")
     if page.locator("#base").evaluate("c => Math.max(c.width, c.height)") > 720:
         raise ValueError("recovery preview is too large")
-    if download(page, "JPEG").read_bytes() != original:
-        raise ValueError("recovery changed JPEG content or restart boundaries")
-    if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
-        raise ValueError("expected 16-row recovery bands and a clean finish")
+    for mode, reference in (("Standard", original), ("HDR", original_hdr)):
+        page.evaluate("bands.length = 0")
+        if download(page, "JPEG", option=mode).read_bytes() != reference:
+            raise ValueError(f"recovery changed {mode} JPEG content or restart boundaries")
+        if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
+            raise ValueError(f"expected 16-row {mode} recovery bands and a clean finish")
     page.reload()
     page.locator("html.started").wait_for()
     expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")
     page.context.close()
 
 
-def bayer_strips(page):
+def bayer_strips(page, path):
     # With at most two workers the first one can decode the strips from
     # the file it already read to look for an embedded preview.
     page.add_init_script("""{
@@ -1057,7 +1346,8 @@ def bayer_strips(page):
             return post.apply(this, args);
         };
     }""")
-    page.reload()
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
     samples, tags, _ = bayer(1, [0, 1, 2])
     with tempfile.TemporaryDirectory() as folder:
         photo = Path(folder) / "strips.dng"
@@ -1071,15 +1361,15 @@ def bayer_strips(page):
     page.context.close()
 
 
-def panorama(page):
+def panorama(page, path):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
     page.add_init_script('Object.defineProperty(navigator, "hardwareConcurrency", {value: 5})')
-    page.reload()
+    page.goto(path.resolve().as_uri())
     page.locator("html.started").wait_for()
     height = 16
     with tempfile.TemporaryDirectory() as folder:
-        for width, turn, bits in ((70000, False, 8), (65536, False, 16), (70000, True, 16)):
+        for width, turn, bits in ((65501, False, 8), (70000, False, 8), (65536, False, 16), (70000, True, 16)):
             y, x = np.ogrid[:height, :width]
             ramp = ((53 * x + 137 * y) % 65536).astype(np.uint16)
             source = np.rot90(ramp) if turn else ramp
@@ -1093,6 +1383,12 @@ def panorama(page):
                 crop = page.locator("#crop")
                 crop.get_by_role("button", name="Turn right", exact=True).click()
                 crop.get_by_role("button", name="Done", exact=True).click()
+            if width == 65501:
+                page.locator("#export").click()
+                box = page.locator("#saver")
+                box.get_by_role("button", name="JPEG", exact=True).click()
+                box.get_by_role("button", name="Export", exact=True).click()
+                expect(page.locator("#notice")).to_contain_text("65,500")
             png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
             if png.shape != (height, width, 3) or png.dtype != (np.uint8 if bits == 8 else np.uint16):
                 raise ValueError(f"panorama PNG{bits}: got {png.shape} {png.dtype}")
@@ -1132,8 +1428,9 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, brush_recipe, unmatched_preview, studio_files, merge_pair, low_memory,
-                panorama, bayer_strips, late_bayer_export, interrupted_open)
+    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
+                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
+                unavailable_engine)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1179,8 +1476,13 @@ def main():
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
-                                         interrupted_open, studio_files, merge_pair)
-                    section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
+                                         interrupted_open, unavailable_engine, studio_files, merge_pair)
+                    if section in (panorama, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
+                        # Install the simulated environment before the first navigation.
+                        # A throwaway load can leave WebKit starting workers during reload.
+                        section(new_page(browser, errors, mobile=mobile), path)
+                    else:
+                        section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
                     browser.close()
                 if errors:

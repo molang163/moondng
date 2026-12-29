@@ -751,6 +751,32 @@ def check_edits(page, cli, files, folder, site):
     expect(page.locator("#inspector")).to_be_hidden()
 
 
+def discard_next_picture(page):
+    # On an iPhone SE simulator Safari lost the GPU process in the foreground,
+    # both at first paint and after Camera. No visibility or contextlost event.
+    page.evaluate("""() => {
+        const g = document.querySelector("#base").getContext("2d");
+        const put = g.putImageData;
+        window.pictureRestored = () => false;
+        g.putImageData = function(...args) {
+            g.putImageData = put;
+            put.apply(g, args);
+            // All bands and the histogram are painted in the same task.
+            queueMicrotask(() => {
+                const layers = ["#base", ".presets canvas", "#histogram"]
+                    .map(q => document.querySelector(q));
+                for (const c of layers) c.width = c.width;
+                window.pictureRestored = () => layers.every(c => {
+                    const ctx = c.getContext("2d");
+                    if (c.id === "histogram")
+                        return ctx.getImageData(0, 0, c.width, c.height).data.some(x => x);
+                    return ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 255;
+                });
+            });
+        };
+    }""")
+
+
 def check_camera_grid(browser, cli, source, html, *, paired=False):
     # Each click needs a fresh file. Reopening also clears the cached preset.
     expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
@@ -786,6 +812,8 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
             }""")
             page.goto(html.as_uri())
             page.locator("html.started").wait_for()
+            if touch:
+                discard_next_picture(page)
             page.locator("#file").set_input_files(source)
             page.locator("html.open:not(.waiting) #base:visible").wait_for()
             expect(page.locator("#export")).to_be_enabled()
@@ -813,10 +841,14 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
                 expect(slider).not_to_have_attribute("aria-valuenow", before)
             camera = page.locator(".presets button:has(canvas)")
             if touch:
+                page.wait_for_function("() => pictureRestored()", polling=100, timeout=10000)
+                discard_next_picture(page)
                 camera.tap()
             else:
                 camera.click()
             expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
+            if touch:
+                page.wait_for_function("() => pictureRestored()", polling=100, timeout=10000)
             if errors:
                 raise ValueError(f"{case}: {errors}")
             if page.evaluate("window.look").encode() != expected:
@@ -865,6 +897,9 @@ def check_camera_look(page, cli, files, folder):
         camera.tap()
         expect(note).to_have_text(text, timeout=15000)
         expect(camera).to_have_attribute("aria-pressed", "false" if gray else "true")
+        expect(camera).to_have_css("opacity", "0.4" if gray else "1")
+        if not gray:
+            expect(looks.filter(has_text="原图")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#undo")).to_be_disabled()
 
     # No embedded picture. The remaining presets close the gap.

@@ -43,7 +43,6 @@ fn Tile::add(
   let pitch = other.pitch
   let start = other.origin + (y + dy) * pitch + x + dx
   let k = (1.0 - 2.0 * fx * (1.0 - fx)) * (1.0 - 2.0 * fy * (1.0 - fy))
-  let codes = other.codes
   let unit = other.scale / other.gain
   let longer = other.gain > 1.0
   let mut energy = 0.0
@@ -59,14 +58,14 @@ fn Tile::add(
     for i in 0..<width {
       let phase = ((j & 1) << 1) | (i & 1)
       let pos = row + i
-      let a = codes[pos].to_double()
+      let a = other.above_black(pos, phase)
       let mut peak = a
       let code = if sx + sy == 0 {
         a
       } else {
-        let b = codes[pos + sx].to_double()
-        let c = codes[pos + vertical].to_double()
-        let d = codes[pos + sx + vertical].to_double()
+        let b = other.above_black(pos + sx, phase)
+        let c = other.above_black(pos + vertical, phase)
+        let d = other.above_black(pos + sx + vertical, phase)
         if longer {
           peak = a.max(b).max(c).max(d)
         }
@@ -76,7 +75,7 @@ fn Tile::add(
       // also says nothing about motion in the rest of this patch.
       let mut headroom = 1.0
       if longer {
-        let high = (peak - other.black[phase]) * other.scale
+        let high = peak * other.scale
         if high >= 0.98 {
           self.reliability.unsafe_set(n, 0.0)
           self.values.unsafe_set(n, 0.0)
@@ -86,7 +85,7 @@ fn Tile::add(
         }
         headroom = ((0.98 - high) / 0.12).min(1.0)
       }
-      let signal = (code - other.black[phase]) * unit
+      let signal = code * unit
       let r = self.base.unsafe_get(n)
       let mean = (signal + r) * 0.5
       let ref_noise = base.noise[phase].variance(mean)
@@ -176,7 +175,7 @@ fn Tile::merge(
 }
 
 ///|
-// Preserve optical margins from the reference at the new code scale.
+// Preserve the reference's linearized optical margins at the new code scale.
 fn Frame::copy_margins(
   base : Frame,
   dst : @dng.Samples,
@@ -185,7 +184,7 @@ fn Frame::copy_margins(
 ) -> Unit {
   let w = base.pitch
   let area = base.raw.meta.active
-  let src = base.raw.samples
+  let src = base.codes
   if w != base.w || base.h != base.raw.meta.height {
     let factor = 65535.0 / base.raw.meta.white
     for j in y..<(y + height) {

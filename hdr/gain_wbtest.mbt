@@ -75,14 +75,20 @@ test "MPF and Google directory point to the entire secondary JPEG, even with Exi
   for exif in [b"", b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00"] {
     let (head, tail) = gain.finish(scans.length(), b"\x00".repeat(25), exif~)
     let plain = writer.header(exif~)
-    assert_eq(head[head.length() - 14:], plain[plain.length() - 14:])
     let size = head.length() + scans.length()
     let tiff = head.find(b"MPF\x00MM").unwrap() + 4
     let entries = tiff + be32(head, tiff + 42)
+    // ImageIO needs the MPF index before the first quantization table.
+    assert_eq(tiff - 8, head.find(iso_version).unwrap() + iso_version.length())
+    let dqt = plain.find(b"\xff\xdb").unwrap()
+    assert_eq(head[entries + 32:], plain[dqt:])
     assert_eq(be32(head, entries + 4), size)
     assert_eq(be32(head, entries + 8), 0)
     assert_eq(be32(head, entries + 20), tail.length())
-    assert_eq(be32(head, entries + 24) + tiff, size)
+    let second = tiff + be32(head, entries + 24)
+    assert_eq(second, size)
+    let file = head + scans + tail
+    assert_eq(file[second:second + 2], b"\xff\xd8"[:])
     assert_true(
       head.find(@utf8.encode("Item:Length=\"\{tail.length()}\"")) is Some(_),
     )
@@ -144,4 +150,32 @@ test "the editor keeps sharpening margins out of both planes, even after reuse" 
   }
   let (_, dim) = gain.render(0, renderer, @edit.Edits::new())
   assert_eq(dim, b"\x00".repeat(32))
+}
+
+///|
+test "streamed HDR bands preserve gain blocks at odd image edges" {
+  let photo = @edit.Photo::new(19, 53)
+  let pixels = FixedArray::makei(19 * 53 * 3, i => {
+    Float::from_int(i % 37) / 12.0F
+  })
+  let scene = @edit.Scene::new(19, 53, pixels)
+  let analysis = @edit.Analysis::new(scene, photo)
+  let edits = @edit.Edits::new()
+  fn band(top : Int32, rows : Int32) -> @edit.Renderer {
+    @edit.Renderer::new(photo, analysis, scene, 19, rows, y=top.to_double())
+  }
+  let writer = @edit.JpegWriter::new(19, 53, strip=32)
+  for scale in [1, 2, 4, 8] {
+    let map = GainMap::new(writer, scale~)
+    let (scan, codes) = map.render(1, band(32, 21), edits)
+    let strip = writer.start_strip(1)
+    let (a, first) = map.render_band(1, band(32, 16), edits)
+    assert_true(strip.push(a).is_empty())
+    let (b, last) = map.render_band(1, band(48, 5), edits)
+    assert_eq(strip.push(b), scan)
+    assert_eq(first + last, codes)
+    assert_true(
+      (Some(map.render_band(1, band(32, 5), edits)) catch { _ => None }) is None,
+    )
+  }
 }

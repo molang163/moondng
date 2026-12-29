@@ -124,3 +124,20 @@ fn start_hero() -> Unit {
   })
   box.on("pointerleave", _ => hero.head_for(screen, rest))
 }
+
+///|
+fn Hero::recover(self : Hero) -> Unit {
+  if self.running || self.columns == 0 {
+    return
+  }
+  let screen = by_id("hero-sensor")
+  if screen.empty_bitmap() {
+    // At the left edge the entire mosaic can be transparent by design.
+    for i in 0..<self.turns.length() {
+      if self.cells[i * 4 + 3] > 0 {
+        self.draw(screen)
+        break
+      }
+    }
+  }
+}

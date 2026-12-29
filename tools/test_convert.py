@@ -3,10 +3,11 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from test_cli import fixture
+from test_cli import check_report_failure, check_short_write, fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples/7280.dng"
@@ -19,6 +20,53 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
+    def test_short_write(self):
+        for name in ("wasm", "js", "wasm-gc"):
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture())
+                check_short_write(self, [*COMMANDS[name], "convert"], source, "copy.dng", 16)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/dev/full").exists(),
+                         "needs the Linux always-full device")
+    def test_standard_output_failure(self):
+        # The native cases run in test_cli.py.
+        for name in ("wasm", "js", "wasm-gc"):
+            with tempfile.TemporaryDirectory() as work, open("/dev/full", "wb", buffering=0) as full:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture(camera=True))
+                actions = [("recipe", source), ("convert", source, "copy.dng")]
+                if name == "wasm":
+                    actions.append(("burst", source, source, "frame.raw"))
+                for args in actions:
+                    with self.subTest(target=name, action=args[0]):
+                        check_report_failure(self, COMMANDS[name], Path(work), full, *args)
+
+    def test_distance_before_input(self):
+        for name, cmd in COMMANDS.items():
+            for value in ("NaN", "0.1_5", "1e0_0"):
+                with self.subTest(target=name, value=value), tempfile.TemporaryDirectory() as work:
+                    result = subprocess.run([*cmd, "convert", "missing.dng", "out.dng", "--distance", value],
+                                            cwd=work, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(b"[0.1, 3]", result.stderr.splitlines()[0])
+                    self.assertFalse((Path(work) / "out.dng").exists())
+
+    def test_convert_requires_output_before_options(self):
+        for name, cmd in COMMANDS.items():
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
+                source = Path(work) / "input.dng"
+                source.write_bytes(fixture())
+                output = Path(work) / "--lossy"
+                result = subprocess.run([*cmd, "convert", source, "--lossy"],
+                                        cwd=work, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(output.exists())
+                subprocess.run([*cmd, "convert", source, "./--lossy"],
+                               cwd=work, capture_output=True, check=True)
+                self.assertTrue(output.stat().st_size)
+
     def test_invalid_recipe_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -72,6 +120,28 @@ class ConvertTest(unittest.TestCase):
                     self.assertEqual(data.count(private), 1)
                     self.assertEqual(data, (Path(work) / "native.dng").read_bytes())
 
+    def test_smaller_uses_lossless_for_sigma(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    folder = Path(work) / name
+                    folder.mkdir()
+                    def convert(label, *options):
+                        dest = folder / (label + ".dng")
+                        run = subprocess.run([*cmd, "convert", SAMPLE, dest, *options],
+                                             capture_output=True, check=True)
+                        return dest.read_bytes(), run.stdout
+
+                    original, _ = convert("auto")
+                    compact, message = convert("compact", "--lossy")
+                    self.assertIn(b"lossless is smaller here, verified decoding and digest", message)
+                    self.assertNotIn(b"lossy JPEG XL", message)
+                    self.assertEqual(compact, original)
+                    forced, message = convert("forced", "--lossy", "--distance", "0.2")
+                    self.assertIn(b"lossy JPEG XL distance 0.2", message)
+                    self.assertGreater(len(forced), len(compact))
+                    self.assertEqual(list(folder.glob(".moondng-*.tmp")), [])
+
     def test_lossy_is_explicit_and_requires_a_new_file(self):
         with tempfile.TemporaryDirectory() as work:
             d = Path(work)
@@ -89,10 +159,10 @@ class ConvertTest(unittest.TestCase):
                                  ["--distance", "0.2", "--distance", "1"]]:
                         result = subprocess.run([*cmd, "convert", source, out, *opts],
                                                 capture_output=True)
-                        self.assertNotEqual(result.returncode, 0, opts)
+                        self.assertEqual(result.returncode, 2, opts)
                         self.assertFalse(out.exists())
                     for path in [source, out]:
-                        result = subprocess.run([*cmd, "convert", source, path, "--lossy",
+                        result = subprocess.run([*cmd, "convert", source, path, "--lossy", "--distance", "0.2",
                                                  "--recipe", EDITS], capture_output=True)
                         if path == source:
                             self.assertNotEqual(result.returncode, 0)

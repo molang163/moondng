@@ -82,7 +82,7 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
     .replace(old=" c:Exposure2012=\"0.75\"", new="")
     .replace(
       old="</r:Description>",
-      new="<c:Exposure2012>0.75</c:Exposure2012></r:Description>",
+      new="<c:Exposure2012>0.<!--ev--><![CDATA[7]]>&#53;</c:Exposure2012></r:Description>",
     )
   ignore(xmp_settings(@utf8.encode(element), None, expected=e))
   let (clean, _) = xmp_settings(@utf8.encode(next), None, remove_edits=true)
@@ -95,6 +95,104 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
   }
   for stale in [":Edits=", "c:Exposure2012=", "<c:Look>", "c:HasSettings="] {
     assert_false(clean.contains(stale))
+  }
+}
+
+///|
+test "XMP namespace references do not leave duplicate Camera Raw attributes" {
+  let old =
+    #|<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    #|<r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0&#47;" c:Exposure2012="+1.25"
+    #| xmlns:x="http://ns.adobe.com/camera-raw-settings/1.0&amp;#47;" x:Exposure2012="-4"/>
+    #|</r:RDF>
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let (next, _) = xmp_settings(@utf8.encode(old), Some(edits))
+  assert_false(next.contains("+1.25"))
+  assert_true(next.contains("c:Exposure2012=\"0.75\""))
+  assert_true(next.contains("1.0&#47;\""))
+  assert_true(next.contains("1.0&amp;#47;\" x:Exposure2012=\"-4\""))
+  ignore(xmp_settings(@utf8.encode(next), None, expected=edits))
+  let (clean, _) = xmp_settings(@utf8.encode(next), None, remove_edits=true)
+  assert_false(clean.contains("c:Exposure2012="))
+  assert_true(clean.contains("x:Exposure2012=\"-4\""))
+}
+
+///|
+test "XMP namespace references survive recipe readback and reset" {
+  let old =
+    #|<RDF xmlns="http://www.w3.org/1999/02/22-rdf-syntax-ns&#x23;">
+    #|<Description xmlns:m="https&#x3A;//github.com/molang163/moondng/ns/1.0&#x2f;" m:Edits="e30="/>
+    #|</RDF>
+  let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  file.dirs[0].fields[700] = bytes(@utf8.encode(old))
+  let enc = start(file, l, None)
+  let input = enc.assemble(enc.push(small(143, i => i)))
+  assert_eq(read_edits(input), Some(@edit.Edits::new()))
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let copy = convert_verified(input, edits~)
+  assert_eq(read_edits(copy), Some(edits))
+  assert_eq(read_edits(convert_verified(copy, remove_edits=true)), None)
+}
+
+///|
+test "XMP recipes read XML text and expand character references exactly once" {
+  fn photo(description : String) -> Bytes raise @dng.DngError {
+    let packet = "<r:RDF xmlns:r=\"\{rdf_ns}\" xmlns:m=\"\{recipe_ns}\">\{description}</r:RDF>"
+    let l = layout(13, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+    let file = test_camera(Monochrome).container(l)
+    file.dirs[0].fields[700] = bytes(@utf8.encode(packet))
+    let enc = start(file, l, None)
+    enc.assemble(enc.push(small(143, i => i)))
+  }
+  fn element(body : String) -> Bytes raise @dng.DngError {
+    photo("<r:Description><m:Edits>\{body}</m:Edits></r:Description>")
+  }
+  let attribute = photo("<r:Description m:Edits='&#101;3&#xA;0='/>")
+  assert_eq(read_edits(attribute), Some(@edit.Edits::new()))
+  for
+    body in [
+      "&#x65;&#10;30=", "<![CDATA[e30=]]>", "e3<!--split-->0=", "&#101;<![CDATA[3]]><?note split?>0=",
+      "<![CDATA[e3]]><![CDATA[0=]]>",
+    ] {
+    assert_eq(read_edits(element(body)), Some(@edit.Edits::new()))
+  }
+  for
+    bad in [
+      photo("<r:Description m:Edits='&amp;#101;30='/>"),
+      element("<![CDATA[&#101;]]>30="),
+      element("e<r:li>3</r:li>0="),
+      element("e3<r:li/>0="),
+    ] {
+    let result = Ok(read_edits(bad)) catch { e => Err(e) }
+    assert_true(result is Err(@dng.Invalid(_)))
+    assert_eq(read_edits(convert_verified(bad, remove_edits=true)), None)
+  }
+}
+
+///|
+test "XMP Camera Raw verification compares expanded values" {
+  let edits = parse_edits(b"{\"exposure\":0.75}")
+  let (packet, _) = xmp_settings(b"", Some(edits))
+  let alt = packet.replace(
+    old="Exposure2012=\"0.75\"",
+    new="Exposure2012=\"0.&#55;5\"",
+  )
+  assert_true(alt != packet)
+  ignore(xmp_settings(@utf8.encode(alt), None, expected=edits))
+}
+
+///|
+test "XMP namespace references reject invalid or undeclared entities before rewriting" {
+  for
+    entity in ["&#47", "&#x;", "&#0;", "&#xD800;", "&#99999999999;", "&slash;"] {
+    let packet = "<r:RDF xmlns:r=\"\{rdf_ns}\"><r:Description xmlns:c=\"urn:\{entity}\"/></r:RDF>"
+    let result = Ok(
+      xmp_settings(@utf8.encode(packet), Some(@edit.Edits::new())),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@dng.Invalid(_)))
   }
 }
 

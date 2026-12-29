@@ -112,6 +112,7 @@ priv enum Match {
 priv struct Camera {
   mut cell : Js
   mut picture : Js
+  mut restore : () -> Unit
   /// The file has a preview that can be compared with the sensor data.
   mut offered : Bool
   mut answer : Match
@@ -123,6 +124,7 @@ priv struct Camera {
 let camera : Camera = {
   cell: nothing(),
   picture: nothing(),
+  restore: () => (),
   offered: false,
   answer: Unasked,
   wish: _ => (),
@@ -131,6 +133,7 @@ let camera : Camera = {
 ///|
 fn Camera::ask(self : Camera, wish : (Match) -> Unit) -> Unit {
   self.wish = wish
+  check_picture.val = true
   match self.answer {
     Asking => ()
     Found(_) | Missing => wish(self.answer)
@@ -179,7 +182,9 @@ fn Camera::forget_request(self : Camera) -> Unit {
 ///|
 /// A new photograph has no preview until its file has been read.
 fn Camera::leave(self : Camera) -> Unit {
+  check_picture.val = true
   self.offered = false
+  self.restore = () => ()
   self.answer = Unasked
   self.wish = _ => ()
   self.cell.mark("busy", false)
@@ -291,6 +296,11 @@ let looks_of : Ref[String] = Ref("")
 let looks_timer : Ref[Int32] = Ref(0)
 
 ///|
+/// Safari can also lose the GPU process in the foreground, while opening a
+/// photo or matching Camera. Check once at rest, never on the slider path.
+let check_picture : Ref[Bool] = Ref(false)
+
+///|
 /// Every look on the current photograph, so they can be compared at a
 /// glance. Resting the pointer on one also shows it in full size.
 fn preset_shelf() -> Js {
@@ -373,6 +383,13 @@ fn draw_looks() -> Unit {
   }
 
   guard quiet() && !view.busy else { return }
+  if check_picture.val {
+    check_picture.val = false
+    recover_screen()
+    if view.busy {
+      return
+    }
+  }
   let k = pixel_ratio()
   let across = looks[0].picture.box_width() * k
   let down = looks[0].picture.box_height() * k
@@ -437,7 +454,11 @@ fn draw_looks() -> Unit {
       },
       reply => {
         if looks_of.val == now && reply.str("error").is_empty() {
-          looks[i].picture.backdrop(reply.get("buffer"), columns, rows)
+          if looks[i].picture.backdrop(reply.get("buffer"), columns, rows) {
+            // A reset during thumbnail encoding can also erase the photo.
+            check_picture.val = true
+            schedule_looks()
+          }
         }
         work(hand)
       },

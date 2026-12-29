@@ -20,7 +20,7 @@ jobs:
         with:
           # Build the exact fix handed to the release branch. Only the
           # simulator job below needs the workflow branch's test scripts.
-          ref: e9787fa533771677420633984f822f0ec41fd4d5
+          ref: 090a0c59c390011ef1b49047c7d4d6619060964f
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - run: moon update
@@ -37,8 +37,35 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  dng-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 090a0c59c390011ef1b49047c7d4d6619060964f
+          path: engine
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - name: Generate checksummed DNGs from public originals
+        working-directory: engine
+        run: |
+          moon update
+          moon build cmd/moondng --target native --release
+          python3 -u ../tools/make_dngs.py _build/native/release/build/cmd/moondng/moondng.exe ../_build/apple-dng --smoke --download --dedup
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apple-dng
+          path: _build/apple-dng/
+          compression-level: 0
+          retention-days: 1
+
   simulator:
-    needs: gallery
+    needs: [gallery, dng-smoke]
+    if: ${{ !cancelled() && needs.gallery.result == 'success' }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -50,8 +77,8 @@ jobs:
             image: macos-26-intel
           - role: native
             image: macos-26-intel
-          - role: canvas
-            image: macos-26-intel
+          - role: oldest
+            image: macos-15-intel
           - role: desktop
             image: xcode-27
     runs-on: ${{ matrix.image }}
@@ -88,8 +115,20 @@ jobs:
           cp examples/7280.dng _build/site/7280.dng
           python3 -u tools/test_safari.py "$ROLE"
       - name: Open a sample on the other installed iOS versions
-        if: ${{ !cancelled() && matrix.role == 'latest' }}
+        if: ${{ !cancelled() && (matrix.role == 'latest' || matrix.role == 'oldest') }}
         run: python3 -u tools/test_safari.py "$ROLE" --others
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !cancelled() && matrix.role == 'native' && needs.dng-smoke.result == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          name: apple-dng
+          path: _build/apple-dng/
+      - name: Open written DNGs using sips and Core Image
+        if: ${{ !cancelled() && matrix.role == 'native' && needs.dng-smoke.result == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 7
+        run: python3 -u tools/check_apple_dng.py _build/apple-dng _build/safari/apple
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

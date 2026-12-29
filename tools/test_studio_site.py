@@ -12,7 +12,7 @@ import tempfile
 from threading import Event, Thread
 
 from PIL import Image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Locator, expect, sync_playwright
 
 from test_studio import SAMPLE, browser_arguments, browser_options, ready, viewport_options
 
@@ -79,8 +79,8 @@ def slow_start(ctx, site):
     print("A photo chosen before the program arrived opened after two lost connections.")
 
 
-def update(ctx, site, *, busy):
-    """Publish another version. An idle page moves to it, an open photo stays."""
+def update(ctx, site, *, scenario):
+    """Exercise an update from an idle page, an open photo or a 0.5.2 registration."""
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -93,7 +93,26 @@ def update(ctx, site, *, busy):
             page = ctx.new_page()
             footer = page.locator("footer")
             try:
-                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                url = f"http://127.0.0.1:{server.server_port}/"
+                if scenario == "0.5.2":
+                    # An update in the background reuses 0.5.2's worker URL.
+                    # The first visit to the new page may already be offline.
+                    (Path(root) / "old.html").write_text("<!doctype html>", encoding="utf-8")
+                    page.goto(url + "old.html")
+                    page.evaluate("""async () => {
+                        await navigator.serviceWorker.register("./sw.js");
+                        await navigator.serviceWorker.ready;
+                    }""")
+                    page.close()
+                    ctx.set_offline(True)
+                    page = ctx.new_page()
+                    page.goto(url)
+                    page.locator("html.started").wait_for()
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
+                    print("The first mobile visit after a 0.5.2 update opened a DNG offline.")
+                    return
+                page.goto(url)
                 page.locator("html.started").wait_for()
                 page.evaluate("navigator.serviceWorker.ready.then(() => true)")
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
@@ -107,7 +126,7 @@ def update(ctx, site, *, busy):
                     os.utime(path, (later, later))
                 page.reload()
                 page.locator("html.started").wait_for()
-                if busy:
+                if scenario == "busy":
                     page.locator("#file").set_input_files(SAMPLE)
                     ready(page)
                     page.evaluate("""async () => {
@@ -123,7 +142,7 @@ def update(ctx, site, *, busy):
                 page.close()
                 server.shutdown()
                 thread.join()
-    print("A new version waited for an open photo." if busy else "A new version replaced an idle page.")
+    print("A new version waited for an open photo." if scenario == "busy" else "A new version replaced an idle page.")
 
 
 def check(ctx, site, shots, *, mobile):
@@ -139,11 +158,7 @@ def check(ctx, site, shots, *, mobile):
         page.locator("html.started").wait_for()
         return page
 
-    def select(control):
-        if mobile:
-            control.tap()
-        else:
-            control.click()
+    select = Locator.tap if mobile else Locator.click
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -198,6 +213,15 @@ def check(ctx, site, shots, *, mobile):
                     raise ValueError(f"expected only {expected}, got {fetched}")
                 if answers.count(("/moondng/" + expected, 200)) != 1:
                     raise ValueError("the engine was sent twice on the first visit")
+                expect(page.locator(".sample.away")).to_have_count(0)
+                if not mobile:
+                    # Inner sizes of full browser windows on common screens.
+                    size = page.viewport_size
+                    for width, height in ((1366, 641), (1536, 730), (1440, 789), (1920, 950)):
+                        page.set_viewport_size(dict(width=width, height=height))
+                        for card in cards.all():
+                            expect(card).to_be_in_viewport(ratio=1)
+                    page.set_viewport_size(size)
                 if shots:
                     shots.mkdir(parents=True, exist_ok=True)
                     for width, height in ([(320, 568), (363, 690)] if mobile else [(1366, 836)]):
@@ -236,25 +260,61 @@ def check(ctx, site, shots, *, mobile):
         ctx.set_offline(True)
         page = open_site()
         if names:
-            select(page.locator(".sample").first)
+            # Only the opened example is stored. The others say what they need.
+            cards = page.locator(".sample")
+            expect(page.locator(".sample.away")).to_have_count(len(names) - 1)
+            expect(cards.first).not_to_contain_text("需要联网", use_inner_text=True)
+            if len(names) > 1:
+                expect(cards.last).to_contain_text("需要联网", use_inner_text=True)
+            select(cards.first)
             ready(page)
             expect(page.locator("#name")).to_have_text(sample)
             select(page.locator("#home"))
-        page.locator("#file").set_input_files(SAMPLE)
-        ready(page)
-        expect(page.locator("#name")).to_have_text("20240229_191021.dng")
-        select(page.locator("#export"))
-        with page.expect_download(timeout=60000) as event:
-            select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
-        with Image.open(event.value.path()) as image:
-            image.load()
-            if image.format != "JPEG" or image.size != (1920, 1080):
-                raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+            # The question under the button leads to the readings of this photo.
+            select(page.locator("#sensor"))
+            expect(page.locator("#raw-loupe")).to_be_visible(timeout=60000)
+            expect(page.locator("#raw-stage-0")).to_have_class(re.compile(r"\bon\b"))
+            expect(page.locator("#raw-point")).to_have_text(re.compile(r"\d+, *\d+.*\d"))
+            select(page.locator("#raw-close"))
+            expect(page.locator("#inspect")).to_be_visible()
+            select(page.locator("#home"))
+        export_photo(page, mobile)
         if errors:
             raise ValueError(errors)
         browser = ctx.browser
         print(f"{browser.browser_type.name} {browser.version}: {expected} installed with "
               f"{len(names)} sample cards. Reopen, local DNG and JPEG export passed offline.", flush=True)
+        return url
+
+
+def export_photo(page, mobile):
+    select = Locator.tap if mobile else Locator.click
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    select(page.locator("#export"))
+    with page.expect_download(timeout=60000) as event:
+        select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
+    with Image.open(event.value.path()) as image:
+        image.load()
+        if image.format != "JPEG" or image.size != (1920, 1080):
+            raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+
+
+def changed_pointer(ctx, url, mobile):
+    # A detachable keyboard can change the primary pointer while the app
+    # is closed. Only the engine for the previous pointer is on disk.
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    response = page.goto(url)
+    if not response.from_service_worker or page.evaluate("matchMedia('(pointer: coarse)').matches") != mobile:
+        raise ValueError("expected a cached page with the other primary pointer")
+    page.locator("html.started").wait_for(timeout=15000)
+    export_photo(page, mobile)
+    if errors:
+        raise ValueError(errors)
+    print(f"Offline restart and JPEG export passed after changing touch to {mobile}.", flush=True)
 
 
 def main():
@@ -271,11 +331,16 @@ def main():
             with tempfile.TemporaryDirectory() as profile:
                 with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
                                                       **viewport_options(args.engine, touch)) as ctx:
-                    act(ctx, args.site, **options)
+                    url = act(ctx, args.site, **options)
+                if act is check:
+                    with engine.launch_persistent_context(profile, locale="zh-CN", offline=True, **browser_options(args),
+                                                          **viewport_options(args.engine, not touch)) as ctx:
+                        changed_pointer(ctx, url, not touch)
 
         visit(slow_start, False)
-        visit(update, False, busy=False)
-        visit(update, True, busy=True)
+        visit(update, False, scenario="idle")
+        visit(update, True, scenario="busy")
+        visit(update, True, scenario="0.5.2")
         for mobile in (True, False):
             visit(check, mobile, shots=args.shots, mobile=mobile)
 

@@ -315,6 +315,59 @@ fn open_export() -> Unit {
 }
 
 ///|
+fn batch_message(
+  count : Int32,
+  seconds : String,
+  failures : Array[(Frame, String)],
+) -> String {
+  let summary = say(
+    "已导出 \{count} 张，用时 \{seconds} 秒",
+    "Exported \{count} in \{seconds} s",
+  )
+  let n = failures.length()
+  if n == 0 {
+    return summary
+  }
+  let items = []
+  for i in 0..<n.min(3) {
+    let (frame, error) = failures[i]
+    let name = frame.name
+    if n > 3 {
+      items.push(name)
+    } else {
+      // Chinese diagnostics can have an English decoder detail on line two.
+      let first = match error.split_once("\n") {
+        Some((line, _)) => line
+        // A browser read failure can have only a raw OS error.
+        None if app.chinese &&
+          frame.error is Some(problem) &&
+          problem.reason == error => "无法打开"
+        None => error[:]
+      }
+      let reason = first.trim_end(chars="。.!！?？ \r")
+      items.push(say("\{name}（\{reason}）", "\{name} (\{reason})"))
+    }
+  }
+  let names = items.join(say("、", ", "))
+  let detail = if n > 3 {
+    say("\{names} 等", "\{names} and \{n - 3} more")
+  } else {
+    names
+  }
+  if count == 0 {
+    say(
+      "\{n} 张都没能导出：\{detail}",
+      "None of the \{n} photos could be exported: \{detail}",
+    )
+  } else {
+    say(
+      "\{summary}。\{n} 张没能导出：\{detail}",
+      "\{summary}. \{n} could not be exported: \{detail}",
+    )
+  }
+}
+
+///|
 /// Write one photograph at a time, then return to the original selection.
 /// Invalidating the session on cancel also discards any pending block,
 /// preview or strip, including the final strip of the last photograph.
@@ -332,6 +385,7 @@ fn run_export() -> Unit {
   refresh()
   let start = now()
   let mut count = 0
+  let failures : Array[(Frame, String)] = []
   let mut saved : Js? = None
   fn save(parts : FixedArray[Js], name : String, mime : String) {
     let file = download_file(parts, name, mime)
@@ -349,6 +403,7 @@ fn run_export() -> Unit {
     view.idle = None
     view.busy = false
     by_id("saver").call("close")
+    recover_strip()
     if app.current is Some(frame) &&
       physical_equal(frame, current) &&
       view.ready {
@@ -356,17 +411,20 @@ fn run_export() -> Unit {
       view.tiles = ""
       camera.forget_request()
       refresh()
-      // Canceling while the export waits for a preview invalidates that
-      // preview. Otherwise the canvas is still current. Do not retry failed
-      // edits and overwrite the export notice with the same preview error.
-      if interrupted {
-        view.redraw()
-      } else {
-        view.pump()
-        // Changing sessions also invalidated the preset thumbnails.
-        draw_looks()
-        fill_strip()
-      }
+      // Canceling while waiting for a preview invalidates that preview.
+      // Leave intact pictures alone: retrying an invalid edit hides the notice.
+      recover_view(interrupted~)
+      view.pump()
+      draw_looks()
+      fill_strip()
+    } else if failures.any(item => physical_equal(item.0, current)) {
+      // A failed edit can also fail while restoring its preview. Report
+      // the whole batch after that warning, even if reopening fails.
+      let report = () => notice(message)
+      view.open(current, act={ selected: true, run: report, }, on_error=_ => {
+        report()
+      })
+      return
     } else {
       view.open(current)
     }
@@ -382,7 +440,8 @@ fn run_export() -> Unit {
   })
 
   fn next() {
-    if count == list.length() {
+    let index = count + failures.length()
+    if index == list.length() {
       if saved is Some(file) {
         let name = file.str("name")
         let size = file_size(file.num("size"))
@@ -391,44 +450,40 @@ fn run_export() -> Unit {
         return
       }
       let seconds = to_fixed((now() - start) / 1000.0, 1)
-      finish(
-        say(
-          "已导出 \{count} 张，用时 \{seconds} 秒",
-          "Exported \{count} in \{seconds} s",
-        ),
-      )
+      finish(batch_message(count, seconds, failures))
       return
     }
-    let frame = list[count]
+    let frame = list[index]
     by_id("export-status").say(
-      "\{count + 1} / \{list.length()} · \{frame.name}",
+      "\{index + 1} / \{list.length()} · \{frame.name}",
     )
+    fn progress(share : Double) {
+      let done = (index.to_double() + share) / list.length().to_double()
+      by_id("saver-done").style("width", "\{done * 100.0}%")
+    }
+    fn complete(error : String) {
+      if error.is_empty() {
+        count += 1
+      } else if list.length() == 1 {
+        finish("\{frame.name}: \{error}")
+        return
+      } else {
+        failures.push((frame, error))
+      }
+      progress(1.0)
+      view.busy = false
+      next()
+    }
     let run = () => {
       view.busy = true
-      export_photo(
-        frame,
-        save,
-        share => {
-          let done = (count.to_double() + share) / list.length().to_double()
-          by_id("saver-done").style("width", "\{done * 100.0}%")
-        },
-        error => {
-          if !error.is_empty() {
-            finish("\{frame.name}: \{error}")
-          } else {
-            view.busy = false
-            count += 1
-            next()
-          }
-        },
-      )
+      export_photo(frame, save, progress, complete)
     }
     let act : PendingExport = { selected: physical_equal(frame, current), run, }
     if app.current is Some(now) && physical_equal(now, frame) && view.ready {
       view.idle = Some(act)
       view.pump()
     } else {
-      view.open(frame, act~, on_error=error => finish("\{frame.name}: \{error}"))
+      view.open(frame, act~, on_error=complete)
     }
   }
   next()
@@ -601,7 +656,11 @@ fn export_dng(
         } else {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
-          if exporter.lossy && reply.flag("kept") {
+          if exporter.lossy && reply.flag("fallback") {
+            exporter.remark = say(
+              "\n这张照片用无损更小，已按无损保存。", "\nLossless came out smaller for this photo, so it was saved that way.",
+            )
+          } else if exporter.lossy && reply.flag("kept") {
             exporter.remark = say(
               "\n原片已经是有损压缩，没有再压一遍。", "\nThe original already uses lossy compression, so it was not compressed again.",
             )
@@ -646,7 +705,8 @@ fn export_photo(
     is Some(layout) else {
     done(
       say(
-        "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
+        "JPEG 最长边不能超过 65,500 像素，请缩小尺寸或改用 PNG。",
+        @recipe.JPEG_SIZE_ERROR,
       ),
     )
     return

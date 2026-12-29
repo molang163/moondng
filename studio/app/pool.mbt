@@ -13,7 +13,7 @@ priv struct Pool {
   mut join : ((Js) -> Unit)?
   mut last : Int32
   mut failure : String
-  pending : Array[() -> Unit]
+  pending : Array[(String) -> Unit]
 }
 
 ///|
@@ -30,29 +30,86 @@ let pool : Pool = {
 }
 
 ///|
-fn Pool::when_ready(self : Pool, act : () -> Unit) -> Unit {
+fn Pool::when_ready(
+  self : Pool,
+  act : () -> Unit,
+  on_error? : (String) -> Unit,
+) -> Unit {
+  // Only a new selection should retry a failed worker group. Callers
+  // already waiting for that group get its error, including a batch.
+  if !self.failure.is_empty() && !self.workers.is_empty() {
+    self.start()
+  }
   if !self.ready.is_empty() {
     act()
   } else if !self.failure.is_empty() {
-    page().mark("waiting", false)
     page().mark("held", false)
     notice(self.failure)
   } else {
-    self.pending.push(act)
+    self.pending.push(reason => {
+      if reason.is_empty() {
+        self.when_ready(act, on_error?)
+      } else if on_error is Some(report) {
+        report(reason)
+      }
+    })
+  }
+}
+
+///|
+/// A queued file selection can itself start another group of workers.
+fn Pool::wake(self : Pool, reason : String) -> Unit {
+  let pending = self.pending.copy()
+  self.pending.clear()
+  for act in pending {
+    act(reason)
+  }
+}
+
+///|
+/// Each desktop worker loads the entire file into its own Wasm-GC heap.
+/// A worker may run out of space before its neighbours collect old arrays.
+/// Retire them between large photos when both inputs and the previous
+/// sensor copies exceed the 384 MiB budget used for desktop replicas.
+fn Pool::retire_large(self : Pool, next : Frame) -> Unit {
+  guard !self.hands.is_empty() &&
+    !touch_screen() &&
+    !self.hands[0].measuring() &&
+    !merge.running &&
+    app.current is Some(previous) else {
+    return
+  }
+  let workers = self.ready.length() + self.starting
+  let inputs = (previous.file.num("size") + next.file.num("size")) *
+    workers.to_double()
+  let pixels = if previous.info is Some(info) {
+    let bytes = if info.sample_type == "u16" { 2.0 } else { 4.0 }
+    info.raw_width.to_double() *
+    info.raw_height.to_double() *
+    info.channels.to_double() *
+    bytes *
+    workers.min(info.replica_limit).to_double()
+  } else {
+    0.0
+  }
+  if inputs + pixels > 384.0 * 1024.0 * 1024.0 {
+    self.start()
   }
 }
 
 ///|
 fn Pool::start(self : Pool) -> Unit {
+  self.failure = ""
   let fail = reason => {
-    self.failure = say(
-      "这个浏览器无法运行引擎，请换用新版 Chrome、Edge、Firefox 或 Safari。\{reason}",
-      "This browser cannot run the engine. Please use a current Chrome, Edge, Firefox or Safari. \{reason}",
-    )
-    self.pending.clear()
-    page().mark("waiting", false)
+    let words = by_id("notice").get("dataset")
+    self.failure = if app.chinese {
+      words.str("engineZh") + reason
+    } else {
+      words.str("engineEn") + " " + reason
+    }
     page().mark("held", false)
     notice(self.failure)
+    self.wake(self.failure)
   }
   fn launch(engine : Js) {
     self.engine = engine
@@ -74,10 +131,8 @@ fn Pool::start(self : Pool) -> Unit {
             page().mark("started", true)
             page().mark("held", false)
             keep_offline(touch_screen())
-            for act in self.pending {
-              act()
-            }
-            self.pending.clear()
+            self.wake("")
+            guard physical_equal(workers, self.workers) else { return }
           } else if self.join is Some(add) {
             add(hand)
           }
@@ -98,7 +153,7 @@ fn Pool::start(self : Pool) -> Unit {
     }
   }
 
-  if !self.ready.is_empty() {
+  if !self.workers.is_empty() {
     // A fresh instance releases the previous photograph and the high-water
     // mark of the worker's linear memory. Reuse the downloaded engine.
     page().mark("started", false)

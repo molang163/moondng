@@ -243,6 +243,7 @@ fn close_photos() -> Unit {
   view.detail.resize(0, 0)
   app.frames.clear()
   app.current = None
+  camera.leave()
   app.copied = None
   app.grabbed = None
   first_click.val = None
@@ -297,6 +298,7 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     cell,
     thumb,
     has_thumb: false,
+    saved_thumb: None,
     kind: "",
     taken: 0.0,
     info: None,
@@ -346,8 +348,8 @@ fn Frame::use_date(self : Frame, date : String) -> Unit {
 }
 
 ///|
-fn thumb_width(area : Area) -> Double {
-  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0)
+fn thumb_width(area : Area) -> Int32 {
+  (128.0 * area.width / area.height).clamp(min=64.0, max=256.0).round().to_int()
 }
 
 ///|
@@ -361,9 +363,43 @@ fn keep_thumb() -> Unit {
     return
   }
   let width = thumb_width(area)
-  frame.thumb.resize(width.round().to_int(), 128)
-  frame.thumb.paint(view.base, 0.0, 0.0, width, 128.0, true)
+  frame.thumb.resize(width, 128)
+  frame.thumb.paint(view.base, 0.0, 0.0, width.to_double(), 128.0, true)
   frame.has_thumb = true
+  // A developed thumbnail, unlike a file preview, may include edits.
+  // Never read back a canvas on the slider's draft path.
+  if !view.draft {
+    frame.saved_thumb = Some(frame.thumb.save_swatch())
+  }
+}
+
+///|
+fn recover_strip() -> Unit {
+  let mut queued = false
+  for frame in app.frames {
+    if frame.has_thumb && frame.thumb.lost_picture() {
+      if frame.saved_thumb is Some(restore) {
+        restore()
+      } else if !low_memory {
+        frame.has_thumb = false
+        previews.push(frame)
+        queued = true
+      }
+    }
+  }
+  let mut sync = false
+  for pick in merge.picks {
+    if pick.painted && pick.picture.lost_picture() {
+      pick.painted = false
+      sync = true
+    }
+  }
+  if sync {
+    merge.sync()
+  }
+  if queued {
+    fill_strip()
+  }
 }
 
 ///|
@@ -460,6 +496,7 @@ fn start_library() -> Unit {
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
     let percent = Ref(0)
+    let inspect = Ref(false)
     fn caption() {
       let done = percent.val
       card.attr(
@@ -473,7 +510,7 @@ fn start_library() -> Unit {
     }
 
     app.sync.push(caption)
-    card.on("click", _ => {
+    fn start() {
       let loading = card.matches(".loading")
       cancel_sample()
       if loading {
@@ -497,9 +534,19 @@ fn start_library() -> Unit {
           downloading.val = None
           card.mark("loading", false)
           pool.when_ready(() => {
-            if view.session == session {
-              view.open(Frame::new(name, file, sample=true))
+            guard view.session == session else { return }
+            let act : PendingExport? = if inspect.val {
+              Some({
+                selected: true,
+                run: () => {
+                  inspect_next.val = true
+                  use_tool(Details)
+                },
+              })
+            } else {
+              None
             }
+            view.open(Frame::new(name, file, sample=true), act?)
           })
         },
         () => {
@@ -517,8 +564,24 @@ fn start_library() -> Unit {
         },
       )
       downloading.val = Some((card, request))
+    }
+
+    card.on("click", _ => {
+      inspect.val = false
+      start()
     })
+    // The first example also shows what a sensor records, step by step.
+    if i == 0 {
+      by_id("sensor").on("click", _ => {
+        inspect.val = true
+        if !card.matches(".loading") {
+          card.reveal()
+          start()
+        }
+      })
+    }
   }
+  watch_samples(by_id("samples"))
   app.sync.push(() => {
     by_id("paste").set_flag("disabled", app.copied is None)
     for frame in app.frames {

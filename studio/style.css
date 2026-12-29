@@ -100,7 +100,9 @@ footer a:hover { color: var(--lamp); }
 #choose svg { width: 18px; stroke-width: 2; }
 #choose-wait { font-variant-numeric: tabular-nums; }
 html:not(.held) #choose-wait, .held #choose-label { display: none; }
-.link { display: block; margin: 12px auto 0; padding: 6px 10px; background: none; color: var(--quiet); text-decoration: underline; text-decoration-color: #666; text-underline-offset: 4px; }
+.links { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; margin-top: 12px; }
+#welcome:not(:has(.sample)) #sensor { display: none; }
+.link { padding: 6px 10px; background: none; color: var(--quiet); text-decoration: underline; text-decoration-color: #666; text-underline-offset: 4px; }
 .link:hover { background: none; color: var(--text); }
 .open #welcome, .waiting #welcome { display: none; }
 #load-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 18px; overflow: auto; text-align: center; }
@@ -122,6 +124,9 @@ html:not(.held) #choose-wait, .held #choose-label { display: none; }
 .sample:only-child img { aspect-ratio: 2.4; }
 .sample .caption { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; padding: 10px 12px; }
 .sample .size { font: 11px/1.2 system-ui; color: #aaa; }
+.sample .net, .sample.away .size:not(.net) { display: none; }
+.sample.away .net { display: inline; }
+.sample.away img { opacity: .4; filter: grayscale(1); }
 .sample:not(:only-child) .caption { flex-direction: column; color: var(--text); font-size: 13px; }
 
 .dropping #stage::after { content: ""; position: absolute; inset: 10px; border: 2px dashed var(--lamp); border-radius: 10px; background: rgba(255, 155, 61, .06); }
@@ -479,7 +484,15 @@ dialog .running { opacity: .45; pointer-events: none; }
   #tabs { padding-inline: 4px; }
   #tabs button { font-size: 13px; }
 }
-@media (max-height: 635px) {
+/* Laptop windows are wide but low. With the picture beside the words, the
+   samples stay in sight. */
+@media (min-width: 1000px) and (min-height: 551px) and (max-height: 900px) {
+  #welcome { gap: clamp(26px, 5.4vh, 48px); padding-block: 14px 20px; }
+  .intro { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: center; width: min(100%, 1060px); }
+  #hero { height: clamp(190px, 36vh, 300px); margin: 0; }
+  #try { width: 100%; }
+}
+@media (max-height: 550px), (max-height: 635px) and (max-width: 999px) {
   #welcome:has(.sample + .sample) { gap: 16px; padding-block: 8px 12px; }
   #hero { display: none; }
   #welcome .primary { margin-top: 14px; }

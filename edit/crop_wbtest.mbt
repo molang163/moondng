@@ -126,3 +126,46 @@ test "rotating and mirroring move every pixel to its new place" {
   assert_eq(g.rotate(4), g)
   assert_eq(g.flip().flip().angle, g.angle)
 }
+
+///|
+test "a straightened crop can extend past a side of the original" {
+  let g = Geometry::whole().straighten(45.0, 600, 400)
+  // Drag the sides in before extending the top and bottom.
+  let a = g.frame(600, 400)
+  let b = g.reach(a, { ..a, x: 250.0, width: a.x + a.width - 250.0, }, 600, 400)
+  let c = g.reach(b, { ..b, width: 100.0, }, 600, 400)
+  let d = g.reach(
+    c,
+    { ..c, y: -20.0, height: c.y + c.height + 20.0, },
+    600,
+    400,
+  )
+  let frame = g.reach(d, { ..d, height: 440.0, }, 600, 400)
+  assert_true(g.covers(frame, 600, 400))
+  let tall = g.with_frame(frame, 600, 400)
+  assert_eq(tall.output_size(600, 400), (100, 440))
+  for geometry in [tall, tall.rotate(1), tall.flip()] {
+    let edits = { ..Edits::new(), geometry, }
+    assert_eq(
+      Edits::parse(@json.parse(edits.to_json().stringify())).geometry,
+      geometry,
+    )
+  }
+  let flat = Edits::parse({ "geometry": { "height": 1.1 } })
+  assert_eq(flat.geometry.height, 1.0)
+}
+
+///|
+test "the largest tilted crop is limited by the projected sides" {
+  for angle in [-45.0, 45.0] {
+    let g = Geometry::whole().straighten(angle, 600, 400)
+    let tall = g.with_ratio(0.2, 600, 400)
+    let f = tall.frame(600, 400)
+    assert_true(g.covers(f, 600, 400))
+    assert_eq(tall.output_size(600, 400), (94, 471))
+    assert_false(g.covers({ ..f, height: f.height + 0.01, }, 600, 400))
+    let wide = g.rotate(1).with_ratio(5.0, 600, 400)
+    assert_eq(wide.output_size(600, 400), (471, 94))
+    assert_true(wide.covers(wide.frame(600, 400), 600, 400))
+  }
+}

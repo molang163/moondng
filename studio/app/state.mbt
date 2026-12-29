@@ -28,6 +28,7 @@ priv struct Frame {
   cell : Js
   thumb : Js
   mut has_thumb : Bool
+  mut saved_thumb : (() -> Unit)?
   /// Camera and size, and the capture time in seconds. Known after a peek.
   mut kind : String
   mut taken : Double

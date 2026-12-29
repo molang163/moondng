@@ -24,17 +24,26 @@ def sim(*args):
 
 
 def openurl(url, udid, visited):
-    # SpringBoard may tell simctl it timed out even while Safari launches.
-    # Never click the sample twice if the first navigation reached the server.
-    try:
-        sim("openurl", udid, url)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        print("First Safari launch", exc)
-        if not visited.wait(60):
-            sim("io", udid, "screenshot", str(OUT / "launch.png"))
-            subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.mobilesafari"], timeout=180)
-            if not visited.wait(15):
-                subprocess.run(["xcrun", "simctl", "openurl", udid, url], timeout=180)
+    # Safari can return success while still showing its first-run keyboard.
+    # Check for real navigation before trying again so we never open twice.
+    for attempt in range(3):
+        if visited.is_set():
+            return
+        try:
+            sim("openurl", udid, url)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            print("Safari launch", exc)
+        if visited.wait(45):
+            return
+        subprocess.run(["xcrun", "simctl", "io", udid, "screenshot",
+                        str(OUT / f"open_attempt{attempt}.png")], timeout=45)
+        if attempt == 0:
+            subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.mobilesafari"], timeout=90)
+            if visited.wait(10):
+                return
+        elif attempt == 1 and not visited.is_set():
+            subprocess.run(["xcrun", "simctl", "terminate", udid, "com.apple.mobilesafari"], timeout=60)
+    raise TimeoutError("Safari could not open the gallery")
 
 
 class Gallery(SimpleHTTPRequestHandler):
@@ -78,9 +87,9 @@ class Gallery(SimpleHTTPRequestHandler):
                 Thread(target=self.server.screenshot, args=(name,), daemon=True).start()
             else:
                 self.server.screenshot(name)
-        elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
+        elif self.path.startswith("/file/") and name in ("recipe.json", "hdr-recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
             (OUT / name).write_bytes(data)
-        elif self.server.mode == "native" and self.path in (
+        elif self.server.device and self.path in (
             "/device/portrait", "/device/landscape", "/device/background", "/device/share"
         ):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
@@ -198,6 +207,10 @@ def desktop():
     finally:
         driver.terminate()
         driver.wait(timeout=30)
+        with (OUT / "desktop-gpu.log").open("w") as log:
+            subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", "10m",
+                            "--predicate", 'eventMessage CONTAINS[c] "GPUProcess" OR eventMessage CONTAINS[c] "GPU process"'],
+                           stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
 
 
 def native(udid, capture, navigate):
@@ -205,14 +218,15 @@ def native(udid, capture, navigate):
     # Use Appium's XCTest runner only for these system interactions.
     with (OUT / "wda.log").open("w") as log:
         driver = subprocess.Popen([
-            "xcodebuild", "-quiet", "-project", "_build/wda/WebDriverAgent.xcodeproj",
+            "xcodebuild", "-project", "_build/wda/WebDriverAgent.xcodeproj",
             "-scheme", "WebDriverAgentRunner", "-destination", "id=" + udid,
-            "-derivedDataPath", "_build/wda-output", "-parallel-testing-enabled", "NO", "test",
+            "-derivedDataPath", "_build/wda-output", "-parallel-testing-enabled", "NO",
+            "COMPILER_INDEX_STORE_ENABLE=NO", "test",
         ], env={**os.environ, "TEST_RUNNER_USE_IP": "127.0.0.1", "TEST_RUNNER_USE_PORT": "8100"},
             stdout=log, stderr=subprocess.STDOUT)
     try:
         root = connect(driver, 8100, {"appium:shouldWaitForQuiescence": False,
-                                     "appium:waitForIdleTimeout": 0}, 600)
+                                     "appium:waitForIdleTimeout": 0}, 1100)
 
         def device(action):
             if action in ("portrait", "landscape"):
@@ -279,10 +293,26 @@ def simulator(runtime, device, mode):
     print("Boot finished", (OUT / "boot.log").read_text()[-300:])
 
     def screenshot(name):
-        sim("io", udid, "screenshot", str(OUT / (name + ".png")))
+        if device["name"] == "iPhone Duo":
+            # simctl cannot choose between the two displays on this device.
+            for screen in ("1", "3"):
+                tag = name if screen == "1" else name + "-second"
+                sim("io", udid, "screenshot", "--display=" + screen, str(OUT / (tag + ".png")))
+        else:
+            sim("io", udid, "screenshot", str(OUT / (name + ".png")))
 
     def navigate(url, server):
         openurl(url, udid, server.visited)
+
+    def foreground(action):
+        if action != "background":
+            raise ValueError(action)
+        for app in ("com.apple.Preferences", "com.apple.mobilesafari"):
+            subprocess.run(["xcrun", "simctl", "launch", udid, app], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=90)
+            if app == "com.apple.Preferences":
+                time.sleep(4)
+                screenshot("background")
 
     try:
         if mode == "tablet":
@@ -290,9 +320,9 @@ def simulator(runtime, device, mode):
         if mode == "native":
             native(udid, screenshot, navigate)
         else:
-            serve("_build/site", screenshot, navigate, mode)
+            serve("_build/site", screenshot, navigate, mode, foreground)
     finally:
-        if mode == "canvas":
+        if mode in ("canvas", "latest", "tablet", "oldest"):
             # If a frame disappears, correlate the screenshot with iOS GPU events.
             with (OUT / "gpu.log").open("w") as log:
                 try:

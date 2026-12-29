@@ -207,6 +207,7 @@ fn curve_editor() -> Js {
     seen.val = on
     paint()
   })
+  restore_curve.val = () => if seen.val && paper.lost_picture() { draw() }
   app.sync.push(paint)
   view.drawn.push(calmly(paint))
   row("", [color_only(tabs), paper])

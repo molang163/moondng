@@ -68,8 +68,9 @@
     const c = $("#base");
     if (!c.width || !c.height) return "";
     const ctx = c.getContext("2d");
-    return [0.25, 0.5, 0.75].map(x =>
-      ctx.getImageData(c.width * x, c.height / 2, 3, 1).data.join(",")).join(" ");
+    const points = [0.25, 0.5, 0.75].map(x =>
+      ctx.getImageData(c.width * x, c.height / 2, 3, 1).data);
+    return points.every(point => point[3]) ? points.map(point => point.join(",")).join(" ") : "";
   }
   // Take small samples from the opaque images. The histogram can be
   // transparent in the middle, so check for bars anywhere in its bitmap.
@@ -148,6 +149,18 @@
     }, "merge");
     await step("burst", {name: $("#name").textContent, size: [c.width, c.height]});
   }
+  async function resumeSafari() {
+    const original = await wait(pixels, "photo before switching apps", 30000);
+    const start = events.length;
+    await post("device/background");
+    await wait(() => !document.hidden && pixels() === original && layers().every(Boolean),
+      "photo after switching apps", 30000);
+    const changes = events.slice(start);
+    await step("foreground", {events: changes, layers: layers(), ...view()});
+    const states = changes.filter(e => e.event === "visibilitychange").map(e => e.state);
+    if (!states.includes("hidden") || states.at(-1) !== "visible")
+      throw Error("Safari did not go into the background and return");
+  }
   async function nativeChecks() {
     for (const direction of ["landscape", "portrait"]) {
       await post("device/" + direction);
@@ -155,10 +168,7 @@
         opened("1043.dng") && pixels(), direction, 30000);
       await step(direction, view());
     }
-    const start = events.length, original = pixels();
-    await post("device/background");
-    await wait(() => !document.hidden && pixels() === original, "Safari foreground", 30000);
-    await step("foreground", {events: events.slice(start), ...view()});
+    await resumeSafari();
     // Numeric-only local filenames are replaced with the capture date.
     await selectLocal(["local-7280.dng"]);
     $("#export").click();
@@ -227,7 +237,7 @@
       return;
     }
     if (mode === "tablet") await pinchAndCrop();
-    const before = pixels();
+    const before = await wait(pixels, "first developed photo");
     drag();
     await wait(() => ev() > 0.5 && ev() < 1.1 && pixels() && pixels() !== before, "exposure");
     const adjusted = ev();
@@ -258,18 +268,21 @@
     button("#saver", "JPEG");
     button("#saver", "Standard");
     await step("recipe", await save("recipe.json", "Save recipe"));
+    await exportPhoto("jpeg", "image.jpg");
+    $("#export").click();
+    button("#saver", "DNG");
+    button("#saver", "Lossless");
+    button("#saver", "Include");
+    await exportPhoto("dng", "image.dng");
+    if (["tablet", "oldest", "latest", "canvas"].includes(mode)) await resumeSafari();
+    if (mode === "canvas") await discardAndResume(after);
     if (mode === "tablet") {
+      $("#export").click();
+      button("#saver", "JPEG");
       button("#saver", "HDR");
+      await step("hdr-recipe", await save("hdr-recipe.json", "Save recipe"));
       await exportPhoto("hdr", "hdr.jpg");
       await burst();
-    } else {
-      await exportPhoto("jpeg", "image.jpg");
-      $("#export").click();
-      button("#saver", "DNG");
-      button("#saver", "Lossless");
-      button("#saver", "Include");
-      await exportPhoto("dng", "image.dng");
-      if (mode === "canvas") await discardAndResume(after);
     }
     await wait(() => navigator.serviceWorker.controller, "offline worker");
     await wait(() => caches.match("samples/1043.dng"), "cached sample");

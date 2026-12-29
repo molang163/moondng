@@ -11,7 +11,8 @@ let help =
   #|  moondng camera-look INPUT.dng  (print edits matching the camera preview or null)
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
   #|    auto keeps compressed images. jpeg and jxl re-encode losslessly.
-  #|    --lossy keeps existing lossy data or encodes Bayer/gray at 0.2 and RGB at 0.5.
+  #|    --lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2
+  #|    or RGB at 0.5 only if the result is smaller than auto.
   #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.
   #|  moondng recipe INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
@@ -101,7 +102,7 @@ async fn[A, E : Error] read_input(
     }
     let magic = file.at(0).read_exactly(4)
     guard magic == b"II\x2b\x00" || magic == b"MM\x00\x2b" else {
-      raise Usage("input exceeds the 512 MiB CLI limit")
+      raise FileError("input exceeds the 512 MiB CLI limit")
     }
     large(size, (pos, n) => file.at(pos).read_exactly(n))
   } catch {
@@ -159,7 +160,12 @@ async fn save(path : String, data : Bytes, header? : Bytes) -> Unit {
 }
 
 ///|
-async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
+async fn[T] save_with(
+  path : String,
+  write : async (@fs.File) -> T,
+  mode~ : @fs.Mode = WriteOnly,
+  publish~ : (T) -> Bool = _ => true,
+) -> T {
   // Only publish a complete file. Don't unlink the destination on failure:
   // it might belong to another process that won the race to write it.
   guard @env.rand(12) is Some(id) else {
@@ -167,15 +173,20 @@ async fn save_with(path : String, write : async (@fs.File) -> Unit) -> Unit {
   }
   let dir = @path.Path(path).dirname()
   let tmp = "\{dir}\{@path.sep}.moondng-\{@hex.encode(id)}.tmp"
-  let file = @fs.open(tmp, mode=WriteOnly, create_mode=CreateNew) catch {
+  let file = @fs.open(tmp, mode~, create_mode=CreateNew) catch {
     err => raise FileError("cannot open output for '\{path}': \{err}")
   }
   try {
-    {
+    let result = {
       defer file.close()
       write(file)
     }
-    @fs.rename(tmp, path, replace=false)
+    if publish(result) {
+      @fs.rename(tmp, path, replace=false)
+    } else {
+      @fs.remove(tmp)
+    }
+    result
   } catch {
     err => {
       let cause = write_cause(err)
@@ -362,7 +373,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["tag", path, dir, number, output] => {
       let tag = @string.parse_int(number) catch {
-        _ => raise Usage("expected a numeric TIFF tag")
+        _ => raise Usage("TIFF tag must be 0 to 65535")
       }
       guard tag >= 0 && tag <= 65535 else {
         raise Usage("TIFF tag must be 0 to 65535")
@@ -375,7 +386,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["camera-look", path] => {
       let data = read_input(path, bytes => bytes, (_, _) => {
-        raise Usage("camera-look input exceeds the 512 MiB CLI limit")
+        raise FileError("camera-look input exceeds the 512 MiB CLI limit")
       })
       let raw = warn_precision(@dng.decode(data))
       match @output.camera_look(raw, data) {
@@ -385,9 +396,9 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["recipe", path] => {
       let edits = read_input(path, @write.read_recipe, (_, _) => {
-        raise Usage("recipe input exceeds the 512 MiB CLI limit")
+        raise FileError("recipe input exceeds the 512 MiB CLI limit")
       })
-      println(
+      write_line(
         match edits {
           Some((e, sampling)) => @recipe.stored(e, sampling).stringify()
           None => "null"
