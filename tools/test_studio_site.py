@@ -83,12 +83,20 @@ def slow_start(ctx, site):
 def update(ctx, site, *, scenario):
     """Distinguish a cache switch from an update before or during photo selection."""
     retired = []
+    truncated = Event()
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
+            if truncated.is_set() and self.path.startswith("/mobile.wasm?"):
+                # A dropped connection without a Content-Length looks like a valid 200.
+                self.send_response(200)
+                self.send_header("Content-Type", "application/wasm")
+                self.end_headers()
+                self.wfile.write((site / "mobile.wasm").read_bytes()[:131072])
+                return
             if self.path.lstrip("/") in retired:
                 self.send_error(404)
                 return
@@ -165,17 +173,47 @@ def update(ctx, site, *, scenario):
                             return [document.querySelector("script[src]").getAttribute("src"),
                                     engineNames[matchMedia("(pointer: coarse)").matches ? "mobile" : "engine"]];
                         }""", stale)
+                replacements = {}
+                for asset in retired:
+                    name = asset.split("?")[0]
+                    path = Path(root) / name
+                    payload = path.read_bytes()
+                    # Add a newline to the script or an empty Wasm custom section.
+                    changed = payload + (b"\n" if name == "app.js" else b"\0\1\0")
+                    path.write_bytes(changed)
+                    replacements[asset] = name + "?" + sha256(changed).hexdigest()[:16]
+                    if name.endswith(".wasm"):
+                        replacements[str(len(payload))] = str(len(changed))
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
                                        ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
                     path = Path(root) / name
                     text, count = re.subn(old, new, path.read_text(encoding="utf-8"))
                     if count != 1:
                         raise ValueError(f"no version in {name}")
-                    for asset in retired:
-                        text = text.replace(asset, asset.split("?")[0] + "?ffffffffffffffff")
+                    for before, after in replacements.items():
+                        text = text.replace(before, after)
                     path.write_text(text, encoding="utf-8")
                     later = path.stat().st_mtime + 60
                     os.utime(path, (later, later))
+                if scenario == "busy":
+                    truncated.set()
+                    page.evaluate("""async () => {
+                        const reg = await navigator.serviceWorker.ready;
+                        const old = reg.active;
+                        const outcome = new Promise((resolve, reject) => {
+                            reg.addEventListener("updatefound", () => {
+                                const next = reg.installing;
+                                next.addEventListener("statechange", () => {
+                                    if (next.state !== "installing") resolve(next.state);
+                                });
+                            }, {once: true});
+                            setTimeout(() => reject(Error("no update")), 15000);
+                        });
+                        await reg.update();
+                        if (await outcome !== "redundant" || reg.active !== old)
+                            throw Error("a short engine displaced the working installation");
+                    }""")
+                    truncated.clear()
                 if scenario in ("busy", "picker"):
                     page.evaluate("""async () => {
                         const sw = navigator.serviceWorker;
@@ -417,6 +455,17 @@ def check(ctx, site, shots, *, mobile):
                     raise ValueError(f"expected only {expected}, got {fetched}")
                 if answers.count((expected, 200)) != 1:
                     raise ValueError("the engine was sent twice on the first visit")
+                # Damage a previously installed engine without changing its length.
+                # A normal reload must repair it before we disconnect below.
+                page.evaluate("""async path => {
+                    const cache = await caches.open((await caches.keys())[0]);
+                    const bytes = new Uint8Array(await (await cache.match(path)).arrayBuffer());
+                    bytes[0] ^= 1;
+                    await cache.put(path, new Response(bytes, {headers: {"Content-Type": "application/wasm"}}));
+                }""", expected)
+                page.wait_for_load_state("networkidle")
+                page.reload()
+                page.locator("html.started").wait_for(timeout=15000)
                 expect(page.locator(".sample.away")).to_have_count(0)
                 if not mobile:
                     # Inner sizes of full browser windows on common screens.
