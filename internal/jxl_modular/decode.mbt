@@ -68,7 +68,7 @@ fn Group::reconstruct(
   channels : Int32,
   planes : FixedArray[Int32],
 ) -> Unit raise DecodeError {
-  let symbols = self.model.code.start(r)
+  let symbols = self.model.code.start(r, pixels=true)
   // Palette planes appear at the front in reverse transform order.
   let count = self.palettes.length()
   for i in 0..<count {
@@ -120,7 +120,21 @@ fn Group::plane(
         gradient(west, north, nw)
       }
       nw = north
-      west = pred + offset + unpack_signed(symbols.read(ctx)) * scale
+      let residual = unpack_signed(symbols.read(ctx))
+      if scale == 1 && offset == 0 {
+        west = pred + residual
+        guard west.abs() <= 131071 else {
+          raise LimitExceeded("prediction range")
+        }
+      } else {
+        let v = pred.to_int64() +
+          offset.to_int64() +
+          residual.to_int64() * scale.to_int64()
+        guard v >= -131071 && v <= 131071 else {
+          raise LimitExceeded("prediction range")
+        }
+        west = v.to_int()
+      }
       planes[i] = west
     }
   }
@@ -203,7 +217,7 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
       let y = i / nx * side
       let w = side.min(h.width - x)
       let rows = side.min(h.height - y)
-      let r = Reader::new(f.section(group_start + i))
+      let r = Reader::new(f.section(group_start + i), budget=global.budget)
       let part = r.group(shared, main.planes)
       guard !part.rct && part.palettes.is_empty() else {
         raise Unsupported("local group transform")

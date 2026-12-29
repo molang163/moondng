@@ -24,16 +24,33 @@ pub impl Show for DecodeError with fn output(self, out) {
 }
 
 ///|
+// Charge both the tables and the temporary alphabet sizes. All sections
+// spend the same allowance, even when they declare independent models.
+priv struct Budget {
+  mut entries : Int32
+}
+
+///|
+fn Budget::reserve(self : Budget, n : Int32) -> Unit raise DecodeError {
+  guard n <= self.entries else { raise LimitExceeded("model storage") }
+  self.entries -= n
+}
+
+///|
 // Each section gets its own view. The 128 MiB input limit keeps a bit
 // position and a short lookahead in range even on 32-bit targets.
 priv struct Reader {
   input : BytesView
   mut bit : Int32
+  budget : Budget
 }
 
 ///|
-fn Reader::new(input : BytesView) -> Reader {
-  { input, bit: 0, }
+fn Reader::new(
+  input : BytesView,
+  budget~ : Budget = { entries: 1048576, },
+) -> Reader {
+  { input, bit: 0, budget, }
 }
 
 ///|

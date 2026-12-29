@@ -60,7 +60,6 @@ fn Prefix::canonical(depths : FixedArray[Int32]) -> Prefix raise DecodeError {
     }
     let mut code = counts[depth]
     counts[depth] += 1
-    symbols += 1
     let mut reversed = 0
     for _ in 0..<depth {
       reversed = (reversed << 1) | (code & 1)

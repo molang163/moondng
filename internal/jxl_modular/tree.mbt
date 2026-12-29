@@ -28,7 +28,14 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
   let tree = self.entropy(6, 0).start(self)
   let mut total = 1
   let mut leaves = 0
+  let mut level_end = 1
+  let mut depth = 0
   while nodes.length() < total {
+    if nodes.length() == level_end {
+      depth += 1
+      guard depth <= 32 else { raise LimitExceeded("prediction depth") }
+      level_end = total
+    }
     let property = tree.read(1) - 1
     if property < 0 {
       let predictor = tree.read(2)
@@ -50,6 +57,7 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
     }
   }
   tree.finish()
+  self.budget.reserve(nodes.length() * 5)
   if nodes.iter().any(n => n is Split(15, _, _)) {
     for node in nodes {
       guard node is (Split(15, _, _) | Leaf(_, 6, 0, 1)) else {

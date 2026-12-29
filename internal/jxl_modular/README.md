@@ -80,3 +80,27 @@ The harness compares identical compressed inputs once per backend
 size and hash records. Counts include repeated tiles and edge padding.
 Run the synthetic tests from the repository root with
 `moon test internal/jxl_modular --target all --release`.
+
+## Resource bounds and invalid inputs
+
+The decoder accepts at most 128 MiB of input and scans at most 65,536
+boxes after the signature and file type. Fragment assembly is bounded by
+the input size. Each dimension is at most 1,048,576. The output limit
+is 160,000,000 samples across all channels (320,000,000 bytes).
+One group uses up to 12 MiB for three 1024×1024 signed planes. Weighted
+prediction needs 40 bytes per column of the current plane, including
+palette planes. The shared model budget charges up to 1,048,576 slots
+for entropy tables, alphabet widths, tree fields and palette entries
+across all sections. Trees have at most 4,095 nodes and depth 32.
+Reconstructed values must stay within ±131,071 before inverse transforms.
+
+The directory must cover the frame exactly. Empty required sections
+fail before allocating the sample array. On Linux x86-64 the release
+Native probe peaked at 359,312 KiB including input for a 149,475,072-word
+image. An over-limit 8000×6667 RGB header and a missing final group
+with a matching byte count each stayed below 19 MiB.
+
+Twelve small streams, every byte truncation, single-bit mutations and
+8,500 seeded mixed mutations gave 30,517 inputs. Native, Wasm and Wasm-GC
+each returned 3,774 images and 26,743 errors with no process traps.
+This exercises bounded failure. A mutation can also encode a valid image.

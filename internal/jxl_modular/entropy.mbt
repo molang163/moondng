@@ -74,12 +74,29 @@ priv struct Symbols {
   mut state : Int32
   mut remaining : Int32
   mut last : Int32
+  repeat_token : Int32
 }
 
 ///|
-fn Code::start(self : Code, r : Reader) -> Symbols raise DecodeError {
+fn Code::start(
+  self : Code,
+  r : Reader,
+  pixels~ : Bool = false,
+) -> Symbols raise DecodeError {
   let state = if self.ans.is_empty() { 0x130000 } else { r.take(32) }
-  { code: self, r, state, remaining: 0, last: -1, }
+  guard state < 0 || state >= 65536 else { raise Invalid("ANS initial state") }
+  {
+    code: self,
+    r,
+    state,
+    remaining: 0,
+    last: -1,
+    repeat_token: if pixels {
+      1
+    } else {
+      0
+    },
+  }
 }
 
 ///|
@@ -100,13 +117,16 @@ fn Symbols::read(self : Symbols, ctx : Int32) -> Int32 raise DecodeError {
   if token < code.first_run {
     self.last = code.configs[cluster].expand(self.r, token)
   } else {
-    let length = code.min_run +
-      code.length.expand(self.r, token - code.first_run)
+    let extra = code.length.expand(self.r, token - code.first_run)
+    guard extra <= 160000000 - code.min_run else {
+      raise LimitExceeded("run length")
+    }
+    let length = code.min_run + extra
     let distance = code.contexts[code.contexts.length() - 1]
     let d = self.token(distance)
     // With a Modular row stride, special distance token 1 is the
-    // immediate predecessor. Token 0 addresses the preceding row.
-    guard d == 1 else { raise Unsupported("non-run LZ77 copy") }
+    // immediate predecessor. Trees and context maps use linear distance 0.
+    guard d == self.repeat_token else { raise Unsupported("non-run LZ77 copy") }
     guard self.last >= 0 else {
       raise Invalid("run without a previous integer")
     }
@@ -197,6 +217,7 @@ fn Reader::entropy(
     configs[i] = self.hybrid(log)
   }
   if !prefix {
+    self.budget.reserve(4096 * count)
     let ans : FixedArray[FixedArray[Int32]] = FixedArray::make(count, [])
     for i in 0..<count {
       ans[i] = self.histogram(1 << log)
@@ -215,10 +236,12 @@ fn Reader::entropy(
   for i in 0..<count {
     sizes[i] = 1 + self.small_uint(4)
     guard sizes[i] <= 32768 else { raise Invalid("prefix alphabet") }
+    self.budget.reserve(sizes[i])
   }
   let tables = FixedArray::make(count, Prefix::constant(0))
   for i in 0..<count {
     tables[i] = self.prefix(sizes[i])
+    self.budget.reserve(tables[i].entries.length())
   }
   { contexts: map, configs, tables, ans: [], first_run, min_run, length, }
 }

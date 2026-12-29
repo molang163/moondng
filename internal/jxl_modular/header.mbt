@@ -130,6 +130,7 @@ fn Reader::frame_size(self : Reader) -> Int32 raise DecodeError {
 fn Reader::directory(
   self : Reader,
   entries : Int32,
+  groups : Int32,
 ) -> FixedArray[Int32] raise DecodeError {
   guard !self.flag() else { raise Unsupported("permuted table of contents") }
   self.align()
@@ -144,6 +145,11 @@ fn Reader::directory(
     }
     guard n <= self.input.length() - sum else {
       raise Truncated("section size")
+    }
+    // LF and HF metadata sections can be empty. The global stream and
+    // each full-resolution group always have a Modular header.
+    guard n > 0 || (i > 0 && i < entries - groups) else {
+      raise Invalid("empty Modular section")
     }
     offsets[i] = sum
     sum += n
@@ -217,7 +223,7 @@ fn parse(data : BytesView) -> Frame raise DecodeError {
   let groups = nx * ny
   let lf = (nx + 7) / 8 * ((ny + 7) / 8)
   let entries = if groups == 1 { 1 } else { 2 + lf + groups }
-  let offsets = r.directory(entries)
+  let offsets = r.directory(entries, groups)
   let header = {
     width,
     height,
@@ -228,11 +234,7 @@ fn parse(data : BytesView) -> Frame raise DecodeError {
     group_size,
     groups,
   }
-  let frame : Frame = { header, stream, offsets, }
-  guard !frame.section(0).is_empty() else {
-    raise Invalid("empty global section")
-  }
-  frame
+  { header, stream, offsets, }
 }
 
 ///|

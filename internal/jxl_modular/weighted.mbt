@@ -153,8 +153,12 @@ fn Weighted::plane(
       } else {
         estimate
       }
-      let sample = ((raw + 3) >> 3) + unpack_signed(symbols.read(ctx))
-      guard sample >= -1048575 && sample <= 1048575 else {
+      // Bounding the correction bounds the next signed error in eighths,
+      // including the extra three bits used by the weighted predictors.
+      let packed = symbols.read(ctx)
+      guard packed < 1048576 else { raise LimitExceeded("weighted residual") }
+      let sample = ((raw + 3) >> 3) + unpack_signed(packed)
+      guard sample >= -131071 && sample <= 131071 else {
         raise LimitExceeded("weighted sample")
       }
       dst[row + x] = sample

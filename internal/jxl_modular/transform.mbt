@@ -36,6 +36,7 @@ fn Reader::palette(
   guard colors > 0 && self.take(2) == 0 && self.take(4) == 0 else {
     raise Unsupported("delta palette")
   }
+  self.budget.reserve(count * colors)
   {
     channel: first,
     count,
