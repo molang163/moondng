@@ -350,7 +350,7 @@ fn batch_message(
   }
   let names = items.join(say("、", ", "))
   let detail = if n > 3 {
-    say("\{names} 等 \{n} 张", "\{names} and \{n - 3} more")
+    say("\{names} 等", "\{names} and \{n - 3} more")
   } else {
     names
   }
