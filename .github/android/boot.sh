@@ -44,10 +44,8 @@ device shell getprop ro.build.version.sdk
 device shell cat /proc/meminfo | sed -n '1,5p'
 device shell wm size
 device shell dumpsys package com.android.chrome | grep -E 'versionName=|versionCode='
-# API 37.2's graphics mapper crashed in RegionSampling before launching Chrome.
-# Use the 16 QPR image and standard three-button system navigation.
-device shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton || echo "System navigation kept its default"
-device shell cmd overlay list | grep 'navbar' || true
+# Android 17 and 16 QPR images crashed in SurfaceFlinger before loading the site.
+# Wait for user storage to be ready on the Android 15 Play Store image.
 for i in {1..45}; do
     if [[ "$(device shell getprop sys.user.0.ce_available)" == true ]]; then break; fi
     sleep 2

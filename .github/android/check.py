@@ -43,8 +43,15 @@ def shot(name):
 
 def ui(name):
     # Read the foreground Android window, not the DOM of a simulated picker.
-    shell("uiautomator", "dump", "--compressed", "/data/local/tmp/darkroom.xml")
-    xml = adb("exec-out", "cat", "/data/local/tmp/darkroom.xml")
+    path = f"/data/local/tmp/{name}.xml"
+    for _ in range(3):
+        result = shell("uiautomator", "dump", "--compressed", path)
+        if "dumped to" in result:
+            break
+        sleep(2)
+    else:
+        raise RuntimeError(f"No accessibility tree for {name}: {result}")
+    xml = adb("exec-out", "cat", path)
     (OUT / f"{name}.xml").write_bytes(xml)
     nodes = list(ET.fromstring(xml).iter("node"))
     print(name, {n.get("package") for n in nodes},
@@ -67,9 +74,10 @@ def choose(nodes, labels):
 
 def start_chrome():
     shell("am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "-p", CHROME)
-    sleep(6)
+    sleep(10)
     for i in range(8):
         nodes = ui(f"chrome-{i}")
+        shot(f"chrome-{i}")
         if choose(nodes, ["Use without an account", "Continue without an account", "Use without an account and continue",
                           "No thanks", "Not now", "Skip", "Don't allow", "Don’t allow",
                           "Accept & continue", "Got it", "More", "Continue"]):
@@ -235,7 +243,8 @@ def main():
                     raise
         except Exception:
             shot("failure")
-            ui("failure")
+            if (OUT / "chrome-0.xml").exists():
+                ui("failure")
             raise
         finally:
             server.shutdown()
