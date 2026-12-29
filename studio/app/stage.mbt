@@ -974,7 +974,17 @@ fn Stage::read_photo(
           guard session == self.session else { return }
           if camera.offered {
             camera.picture.paint_turned(picture, turn, 240)
-            camera.restore = camera.picture.save_swatch()
+            if camera.picture.lost_picture() {
+              // Safari may lose even the first draw. Decode a fresh source
+              // once, before keeping a transparent copy for every restore.
+              frame.show_picture(reply, (fresh, orientation) => {
+                guard session == self.session else { return }
+                camera.picture.paint_turned(fresh, orientation, 240)
+                camera.restore = camera.picture.save_swatch()
+              })
+            } else {
+              camera.restore = camera.picture.save_swatch()
+            }
           }
           if self.base_area is None &&
             page().matches(".waiting") &&
