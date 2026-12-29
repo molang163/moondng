@@ -9,6 +9,7 @@
 - The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings. Fixed a crash in Chrome when opening several large photos in succession.
 - Read and develop photos from [JavaScript](js/README.md) in a browser or Node.js. MoonBit programs can [encode and decode lossless JPEG](docs/components/sof3/README.md) without a DNG container.
 - **Default colors may change.** The renderer now matches each display matrix to D50 white before blending. This changed the default RGB output for [81 photos in the 257-file test set](tools/regress_display.tsv). The original sensor values are unchanged.
+- For 8-bit lossy JPEG XL CFA and LinearRaw images, [blue-noise dithering](docs/jpeg-xl-limits.md) when converting floating-point values to integers can change raw samples by at most one level compared with 0.5.2. Lossless integer samples and rendered previews are unaffected.
 - Reopening a straightened photo restores the full saved crop even after a rotation or flip, and a fixed aspect ratio can retain more of the image.
 - Existing local shadow or highlight edits can change both 8-bit and 16-bit output because feathered or overlapping masks no longer reverse brightness gradients.
 - `develop` now writes an ordinary sRGB JPEG for `.jpg` or `.jpeg` without `--ultra-hdr`. For both ordinary and Ultra HDR JPEGs, the CLI and darkroom limit each side to 65,500 pixels after cropping and resizing so browsers can open the result.
@@ -24,6 +25,7 @@
 - 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。修复了在 Chrome 中连续打开多张大图时暗房可能崩溃的问题。
 - 在浏览器和 Node.js 中用 [JavaScript](js/README.md) 读取、显影照片。MoonBit 程序也能单独[编解码无损 JPEG 码流](docs/components/sof3/README.md)。
 - **同一张照片默认显影的颜色可能会变。** 现在先把各个显示矩阵的白点响应对齐到 D50，再混合矩阵。257 份测试文件中有 [81 张的默认 RGB 输出发生变化](tools/regress_display.tsv)，原始感光值不变。
+- 读取 8 位有损 JPEG XL 的 CFA 或 LinearRaw 主图时，浮点值转整数改用[蓝噪声抖动](docs/jpeg-xl-limits.md)，原始感光值与 0.5.2 相比最多差 1 级。无损整数和已显影预览不受影响。
 - 拉直照片后再旋转或镜像，重新打开时也能恢复完整的裁剪框，按固定比例裁剪时可以保留更多画面。
 - 羽化或重叠的蒙版调整局部阴影、高光时，亮度渐变不再出现明暗反转，沿用旧配方导出的 8 位和 16 位成片都可能变化。
 - `develop` 输出 `.jpg` 或 `.jpeg` 时，不加 `--ultra-hdr` 就能生成普通 sRGB JPEG。为让浏览器能打开成片，命令行和暗房导出普通或 Ultra HDR JPEG 时，裁剪和缩放后的每条边最多 65,500 像素。
