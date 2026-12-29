@@ -104,9 +104,9 @@ fn optional(value : Double?) -> Json {
 }
 
 ///|
-/// Decode the file in place of the previous one. With `pixels=false` only its
-/// description and color data are kept. Returns the length of a JSON report
-/// written to memory.
+/// Replace the current file and return the JSON report length in bytes.
+/// With `pixels=false`, a worker can still decode its own Bayer copy when
+/// the memory budget allows replicas.
 #export_name("open")
 pub fn open_file(
   pixels : Bool,
@@ -466,10 +466,10 @@ fn renderer_for(
 }
 
 ///|
-/// Render as RGBA into memory, followed by the histogram as 1024 Int32. The
-/// request can ask for the area of a local adjustment with `mask`, counted
-/// from 1, and for marks on clipped pixels with `clip`. Returns the number of
-/// picture bytes, 0 if nothing can be shown, or a negative error length.
+/// Render RGBA into memory. A nonzero `histogram` appends 1024 Int32 values.
+/// Use `mask` to show a local adjustment area (counted from 1) and `clip`
+/// to mark clipped pixels. Returns the number of picture bytes, 0 if nothing
+/// can be shown, or a negative error length.
 #export_name("render_rgba")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)

@@ -4,6 +4,8 @@
 ///|
 /// The host passes an output name and the same options as "moondng develop".
 fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
+  // The host has already read --recipe as JSON text. Profile selection
+  // by --camera-profile is limited to embedded names or indices.
   if args is [output, "--recipe", text] {
     let settings = match @recipe.Settings::parse(text, output~) {
       Err(message) => raise @develop.Usage("invalid recipe: \{message}")

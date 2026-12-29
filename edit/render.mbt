@@ -894,7 +894,7 @@ fn Renderer::linear_view(self : Renderer, edits : Edits) -> View {
 ///|
 /// Resample the scene for the rectangle and `margin` pixels around it. All
 /// `aligned` parts of a picture share one grid of blocks for noise reduction.
-/// They start at multiples of eight, up to seven pixels further out.
+/// Extend the top and left margins to the preceding block boundary.
 fn Renderer::scene_view(
   self : Renderer,
   geometry : Geometry,
