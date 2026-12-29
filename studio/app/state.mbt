@@ -320,10 +320,13 @@ fn Frame::save(self : Frame) -> Unit {
 ///|
 fn Frame::recall(self : Frame) -> Unit {
   let text = stored(self.key())
-  if !text.is_empty() {
-    self.recalled = true
-    self.edits = parse_edits(text)
-  }
+  guard !text.is_empty() else { return }
+  // Only a valid record can override the adjustments embedded in the DNG.
+  let json = @json.parse(text) catch { _ => return }
+  guard json is Object(fields) && !fields.is_empty() else { return }
+  let (edits, _) = @recipe.adjustments(json) catch { _ => return }
+  self.edits = edits
+  self.recalled = true
 }
 
 ///|

@@ -258,6 +258,25 @@ def studio_files(page, html):
         ready(page)
         if download(page, "JPEG").read_bytes() != original:
             raise ValueError("leaving out edits kept the original DNG recipe")
+        # A valid local reset wins, but a truncated record must not turn
+        # into another reset and silently strip the embedded recipe.
+        page.evaluate("""() => {
+            const key = Object.keys(localStorage).find(k => k.startsWith('moondng-edits:copy.dng:'));
+            if (!key) throw Error("missing saved reset");
+            localStorage.setItem(key, "{");
+        }""")
+        page.reload()
+        page.locator("html.started").wait_for()
+        picker.set_input_files(photo)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != edited:
+            raise ValueError("a damaged local record masked the embedded recipe")
+        restored = Path(folder) / "restored.dng"
+        shutil.copyfile(download(page, "DNG", option="Include"), restored)
+        picker.set_input_files(restored)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != edited:
+            raise ValueError("a damaged local record stripped edits from the exported DNG")
 
 
 def merge_pair(page, reference):
