@@ -31,11 +31,11 @@ fn part(
   photo : Photo,
   analysis : Analysis,
   edits : Edits,
-  scale : Double,
-  x : Int32,
-  y : Int32,
   width : Int32,
   height : Int32,
+  x~ : Int32 = 0,
+  y~ : Int32 = 0,
+  scale~ : Double = 1.0,
 ) -> FixedArray[Float] {
   Renderer::new(
     photo,
@@ -128,11 +128,11 @@ test "a plain preview skips region maps and the first regional edit measures the
   let brightness = { ..edits, dehaze: 0.0, }
   assert_eq(
     preview.render(brightness).pixels(),
-    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+    part(scene, photo, eager, brightness, 80, 53),
   )
   assert_true(pending.regions.peek() is None)
   assert_true(pending.brightness is Some(light) && light.peek() is Some(_))
-  let expected = part(scene, photo, eager, edits, 1.0, 0, 0, 80, 53)
+  let expected = part(scene, photo, eager, edits, 80, 53)
   assert_eq(preview.render(edits).pixels(), expected)
   guard pending.regions.peek() is Some(first) else {
     fail("missing region maps")
@@ -142,7 +142,7 @@ test "a plain preview skips region maps and the first regional edit measures the
   assert_true(pending.brightness is None)
   assert_eq(
     preview.render(brightness).pixels(),
-    part(scene, photo, eager, brightness, 1.0, 0, 0, 80, 53),
+    part(scene, photo, eager, brightness, 80, 53),
   )
 }
 
@@ -151,7 +151,7 @@ test "without edits the engine reproduces the default rendering" {
   let scene = landscape(60, 40)
   let photo = Photo::new(60, 40)
   let analysis = Analysis::new(scene, photo)
-  let out = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 60, 40)
+  let out = part(scene, photo, analysis, Edits::new(), 60, 40)
   let source = scene.levels[0].data
   for p in 0..<2400 {
     let r = source[p * 3].to_double()
@@ -222,7 +222,7 @@ test "brightness moves midtones but keeps black and white" {
   let analysis = Analysis::new(scene, photo)
   for (amount, middle) in [(-50, 1.0 / 3.0), (0, 0.5), (50, 2.0 / 3.0)] {
     let edits = edits_for("{\"brightness\":\{amount}}")
-    let rgb = part(scene, photo, analysis, edits, 1.0, 0, 0, 3, 1)
+    let rgb = part(scene, photo, analysis, edits, 3, 1)
     let display = middle * (2.0 + middle) / (1.0 + 2.0 * middle)
     for c in 0..<3 {
       assert_eq(rgb[c], 0.0F)
@@ -248,8 +248,8 @@ test "separately rendered parts fit together without a seam" {
       geometry: Geometry::parse(@json.parse(geometry)),
     }
     let (w, h) = edits.geometry.output_size(160, 120)
-    let whole = part(scene, photo, analysis, edits, 1.0, 0, 0, w, h)
-    let tile = part(scene, photo, analysis, edits, 1.0, 17, 31, 40, 30)
+    let whole = part(scene, photo, analysis, edits, w, h)
+    let tile = part(scene, photo, analysis, edits, 40, 30, x=17, y=31)
     for y in 0..<30 {
       for i in 0..<120 {
         let a = whole[((31 + y) * w + 17) * 3 + i]
@@ -265,8 +265,8 @@ test "a reduced preview shows the same picture as the export" {
   let photo = Photo::new(320, 240)
   let analysis = Analysis::new(scene, photo)
   let edits = { ..edits_for(strong_edits), grain: 0.0, sharpen: 0.0, }
-  let full = part(scene, photo, analysis, edits, 1.0, 0, 0, 320, 240)
-  let small = part(scene, photo, analysis, edits, 0.25, 0, 0, 80, 60)
+  let full = part(scene, photo, analysis, edits, 320, 240)
+  let small = part(scene, photo, analysis, edits, 80, 60, scale=0.25)
   let mut sum = 0.0
   for y in 0..<60 {
     for x in 0..<80 {
@@ -297,7 +297,7 @@ test "highlights come down and shadows come up without reversing tones" {
   let photo = Photo::new(900, 20)
   let analysis = Analysis::new(scene, photo)
   fn line(text : String) -> Array[Float] raise {
-    let out = part(scene, photo, analysis, edits_for(text), 1.0, 0, 0, 900, 20)
+    let out = part(scene, photo, analysis, edits_for(text), 900, 20)
     Array::makei(900, x => out[(10 * 900 + x) * 3])
   }
 
@@ -332,7 +332,7 @@ test "grays stay gray and color edits leave them alone" {
   )
   let photo = Photo::new(64, 4)
   let analysis = Analysis::new(scene, photo)
-  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 64, 4)
+  let plain = part(scene, photo, analysis, Edits::new(), 64, 4)
   let edits = edits_for(
     (
       #|{"vibrance": 80, "saturation": 60, "mixer": [
@@ -340,7 +340,7 @@ test "grays stay gray and color edits leave them alone" {
       #| {"luminance": -50}, {"luminance": 70}, {"hue": -90}, {}, {}, {}]}
     ),
   )
-  let out = part(scene, photo, analysis, edits, 1.0, 0, 0, 64, 4)
+  let out = part(scene, photo, analysis, edits, 64, 4)
   assert_true(difference(out, plain) < 1.0e-3F)
   let toned = part(
     scene,
@@ -349,9 +349,6 @@ test "grays stay gray and color edits leave them alone" {
     edits_for(
       "{\"contrast\": 60, \"clarity\": 50, \"blacks\": -40, \"dehaze\": 40}",
     ),
-    1.0,
-    0,
-    0,
     64,
     4,
   )
@@ -517,15 +514,12 @@ test "sharpening keeps flat areas, grain averages out" {
   )
   let photo = Photo::new(128, 64)
   let analysis = Analysis::new(scene, photo)
-  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 128, 64)
+  let plain = part(scene, photo, analysis, Edits::new(), 128, 64)
   let sharp = part(
     scene,
     photo,
     analysis,
     edits_for("{\"sharpen\": 100, \"sharpen_radius\": 1.5}"),
-    1.0,
-    0,
-    0,
     128,
     64,
   )
@@ -538,9 +532,6 @@ test "sharpening keeps flat areas, grain averages out" {
     photo,
     analysis,
     edits_for("{\"grain\": 100}"),
-    1.0,
-    0,
-    0,
     128,
     64,
   )
