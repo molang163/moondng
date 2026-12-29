@@ -149,9 +149,12 @@ class Gallery(SimpleHTTPRequestHandler):
         elif self.path.startswith("/file/") and name in (
             "recipe.json", "online.json", "image.jpg", "image.dng", "smaller.dng",
             "hdr.jpg", "offline.jpg", "restored.jpg", "online.jpg",
-            "camera.jpg", "camera-again.jpg", "camera.json"
+            "camera.jpg", "camera-again.jpg", "camera.json", "held.jpg", "held.json"
         ):
             (OUT / name).write_bytes(data)
+            print("Saved", name, len(data), sha256(data).hexdigest())
+            with (OUT / "hashes.jsonl").open("a") as log:
+                print(json.dumps(dict(name=name, bytes=len(data), sha256=sha256(data).hexdigest())), file=log)
         elif self.path == "/deploy" and self.server.mode == "upgrade":
             self.server.deployed = True
             print("Serving new build at the same URL")
@@ -460,17 +463,30 @@ def gpu_in_simulator(udid):
 def native(udid, capture, navigate, upgrade=None):
     # Safari cannot rotate the simulator or grant itself user activation.
     # Use Appium's XCTest runner only for these system interactions.
-    with (OUT / "wda.log").open("w") as log:
-        driver = subprocess.Popen([
+    def start_driver():
+        command = [
             "xcodebuild", "-project", "_build/wda/WebDriverAgent.xcodeproj",
             "-scheme", "WebDriverAgentRunner", "-destination", "id=" + udid,
             "-derivedDataPath", "_build/wda-output", "-parallel-testing-enabled", "NO",
             "COMPILER_INDEX_STORE_ENABLE=NO", "test",
-        ], env={**os.environ, "TEST_RUNNER_USE_IP": "127.0.0.1", "TEST_RUNNER_USE_PORT": "8100"},
-            stdout=log, stderr=subprocess.STDOUT)
+        ]
+        with (OUT / "wda.log").open("w") as log:
+            return subprocess.Popen(command, env={**os.environ, "TEST_RUNNER_USE_IP": "127.0.0.1",
+                                    "TEST_RUNNER_USE_PORT": "8100"}, stdout=log, stderr=subprocess.STDOUT)
+
+    driver = start_driver()
     try:
-        root = connect(driver, 8100, {"appium:shouldWaitForQuiescence": False,
-                                     "appium:waitForIdleTimeout": 0}, 1100)
+        options = {"appium:shouldWaitForQuiescence": False, "appium:waitForIdleTimeout": 0}
+        try:
+            root = connect(driver, 8100, options, 1100)
+        except RuntimeError:
+            # Retry only a failed XCTest initialization before opening Safari.
+            if driver.poll() != 65 or "Timed out waiting for AX loaded" not in (OUT / "wda.log").read_text():
+                raise
+            print("XCTest exited before accessibility was ready. Retrying its startup once.")
+            (OUT / "wda.log").rename(OUT / "wda-ax.log")
+            driver = start_driver()
+            root = connect(driver, 8100, options, 1100)
 
         if upgrade:
             def start(url, server):
@@ -512,16 +528,19 @@ def native(udid, capture, navigate, upgrade=None):
                 source = webdriver(8100, root + "/source")
                 label = "horizontal" if info["dx"] else "vertical"
                 (OUT / f"{label}.xml").write_text(source)
-                buttons = ElementTree.fromstring(source).iter("XCUIElementTypeButton")
-                anchor = next(b for b in buttons if b.get("visible") == "true" and
-                              "Export" in (b.get("name"), b.get("label")))
-                offset = float(anchor.get("y")) + float(anchor.get("height")) / 2 - info["anchor"]
-                print("Native swipe", label, info, "viewport offset", offset)
+                sliders = ElementTree.fromstring(source).iter("XCUIElementTypeSlider")
+                target = next((b for b in sliders if b.get("visible") == "true" and
+                               "Exposure" in (b.get("name"), b.get("label"))), None)
+                if target is None:
+                    raise RuntimeError("No visible Exposure slider in Safari")
+                x = float(target.get("x")) + float(target.get("width")) * info["fraction"]
+                y = float(target.get("y")) + float(target.get("height")) / 2
+                print("Native swipe", label, info, "slider position", x, y)
 
                 def move(i):
                     return {"type": "pointerMove", "duration": 35 if i else 0, "origin": "viewport",
-                            "x": round(info["x"] + info["dx"] * i / 12),
-                            "y": round(info["y"] + offset + info["dy"] * i / 12)}
+                            "x": round(x + info["dx"] * i / 12),
+                            "y": round(y + info["dy"] * i / 12)}
 
                 actions = [move(0), {"type": "pointerDown", "button": 0},
                            {"type": "pause", "duration": 70},

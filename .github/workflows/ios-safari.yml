@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d438a7ebbba87839bfc58b4f2a8e0d4e6f47bac8
+          ref: 679b845bc9eb4a077c28fe1b59675fd5b017e533
           path: candidate
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
@@ -31,15 +31,22 @@ jobs:
         with:
           path: ~/.cache/moondng-gallery
           key: moondng-gallery-${{ hashFiles('candidate/studio/photos/gallery.tsv') }}
-      - name: Build 0.5.2 and the seventh candidate with the same CC0 photo
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('candidate/tools/samples.tsv', 'candidate/tools/compat_samples.tsv') }}
+      - name: Build 0.5.2 and the eighth candidate with the same CC0 photo
         run: |
           mkdir -p _build
           (cd previous && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/_build/old" --gallery --sample-cache ~/.cache/moondng-gallery)
           (cd candidate && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/_build/site" --gallery --sample-cache ~/.cache/moondng-gallery)
           cmp _build/{old,site}/samples/1043.dng
           sha256sum _build/{old,site}/{app.js,engine.wasm,samples/1043.dng} _build/site/mobile.wasm
-          # Only this sample is opened. Keep all gallery thumbnails.
+          # The upgrade uses the same gallery sample. Test gray picking with a local file.
           find _build/{old,site}/samples -name '*.dng' ! -name 1043.dng -delete
+          python3 candidate/tools/verify_raw.py --cache ~/.cache/moondng --fetch-only --sample 4169
+          cp ~/.cache/moondng/4169.dng _build/site/
+          echo "57be25b3d1dc98a84a3e79ffb2486b06d2747d22d16fc6c9baac0262331d34b8  _build/site/4169.dng" | sha256sum -c -
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gallery
@@ -100,6 +107,14 @@ jobs:
             _build/safari/
             !_build/safari/*.jpg
             !_build/safari/*.dng
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-${{ matrix.role }}
+          path: |
+            _build/safari/*.json
+            _build/safari/*.jsonl
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

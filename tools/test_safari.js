@@ -79,16 +79,17 @@
   };
   const exposure = () => $('#adjust .track[aria-label="Exposure"]');
   const ev = () => Number(exposure().getAttribute("aria-valuenow"));
-  function drag(amount = 0.08) {
+  function drag(amount = 0.08, hold = false) {
     const target = exposure();
     const box = target.getBoundingClientRect();
     const send = (type, offset) => target.dispatchEvent(new PointerEvent(type, {
-      bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", isPrimary: true,
+      bubbles: true, cancelable: true, pointerId: 1, pointerType: hold ? "mouse" : "touch", isPrimary: true,
       buttons: type === "pointerup" ? 0 : 1, button: 0,
       clientX: box.left + box.width * (0.5 + offset), clientY: box.top + box.height / 2,
     }));
     send("pointerdown", 0);
     for (let i = 1; i <= 8; i++) send("pointermove", i * amount / 8);
+    if (hold) return () => send("pointerup", amount);
     send("pointerup", amount);
   }
   function pixels() {
@@ -450,12 +451,79 @@
     $("#export").click();
     button("#saver", "JPEG");
     button("#saver", "Standard");
+    const quality = $('#saver [role=slider][aria-label="Quality"]');
+    quality.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowLeft"}));
+    const value = Number(quality.getAttribute("aria-valuenow"));
+    if (value !== 91 || !camera.classList.contains("busy")) throw Error("Quality edit was not pending");
     const first = await save("camera.jpg", "Export");
-    await step("camera-first", {...first, pressed: camera.getAttribute("aria-pressed")});
+    await step("camera-first", {...first, quality: value, pressed: camera.getAttribute("aria-pressed")});
     if (camera.getAttribute("aria-pressed") !== "true") throw Error("Camera look not applied");
     $("#export").click();
     await save("camera.json", "Save recipe");
     await step("camera-again", await save("camera-again.jpg", "Export"));
+  }
+  async function clippedGray() {
+    const data = await fetch("4169.dng");
+    if (!data.ok) throw Error("Missing clipped gray sample");
+    $("#home").click();
+    const base = await pick([new File([await data.blob()], "4169.dng")]);
+    $("#tabs button").click();
+    $('#section-white [title="Pick gray"]').click();
+    const box = base.getBoundingClientRect();
+    const clientX = box.left + box.width * 932 / 4056;
+    const clientY = box.top + box.height * 2284 / 3040;
+    for (const type of ["pointerdown", "pointerup"]) {
+      base.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", isPrimary: true,
+        button: 0, buttons: type === "pointerup" ? 0 : 1, clientX, clientY
+      }));
+    }
+    const notice = await wait(() => $("#notice").textContent.includes("This spot cannot be gray")
+      && $("#notice").textContent, "clipped gray warning", 30000);
+    await step("clipped-gray", {notice, name: $("#name").textContent, clientX, clientY});
+    if (!$("#undo").disabled) throw Error("Clipped gray changed the photo");
+  }
+  async function heldExport() {
+    const release = drag(0.2, true);
+    const held = ev();
+    if (Math.abs(held - 2) > 0.06) throw Error("Unexpected exposure while held: " + held);
+    exposure().dispatchEvent(new KeyboardEvent("keydown", {bubbles: true, key: "e", metaKey: true}));
+    const image = await save("held.jpg", "Export");
+    release();
+    if ($("#undo").disabled || ev() !== held) throw Error("Lost slider edit after export");
+    $("#export").click();
+    await save("held.json", "Save recipe");
+    button("#saver", "Cancel");
+    $("#undo").click();
+    await wait(() => ev() === 0, "undo the held slider");
+    await step("held-export", {...image, held, undo: ev()});
+  }
+  async function cancelAuto() {
+    // Delay just one reply so the overview finishes while export is waiting.
+    let resume;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(...args) {
+      if (args[0].kind !== "suggest") return send.apply(this, args);
+      Worker.prototype.postMessage = send;
+      resume = () => send.apply(this, args);
+    };
+    const ctx = $("#base").getContext("2d");
+    ctx.clearRect(0, 0, 1, 1);
+    $("#fit").click();
+    $("#full").click();
+    button("#section-light", "Auto");
+    $("#export").click();
+    button("#saver", "Export");
+    await wait(() => resume && ctx.getImageData(0, 0, 1, 1).data[3], "overview while exporting");
+    button("#saver", "Cancel");
+    resume();
+    const detail = $("#detail");
+    await wait(() => !$("#saver").open && detail.offsetWidth && detail.offsetHeight &&
+      detail.getContext("2d").getImageData(detail.width >> 1, detail.height >> 1, 1, 1).data[3],
+      "automatic detail repaint after cancel");
+    await step("cancel-auto", {size: [detail.width, detail.height], zoom: $("#zoom").textContent, ev: ev()});
+    if (ev() !== 0 || files.length || !$("#undo").disabled) throw Error("Canceled Auto was applied");
+    $("#fit").click();
   }
   async function switchWithoutEnter() {
     const source = await (await caches.match("samples/1043.dng")).blob();
@@ -497,12 +565,11 @@
     }
     async function swipe(dx, dy) {
       const label = dx ? "horizontal" : "vertical";
-      const anchor = $("#export").getBoundingClientRect();
       const box = track.getBoundingClientRect();
       const start = panel.scrollTop, value = ev();
       trace.length = 0;
       await post("device/swipe", JSON.stringify({
-        anchor: anchor.top + anchor.height / 2,
+        fraction: 0.5 + value / 10,
         x: box.left + box.width * (0.5 + value / 10), y: box.top + box.height / 2,
         dx, dy
       }));
@@ -591,6 +658,12 @@
       throw Error("Saved exposure was not restored offline: " + original);
     if (!offline) {
       drag();
+      // WebKit can quantize pointer coordinates to whole CSS pixels.
+      const dragged = ev();
+      if (Math.abs(dragged - 0.8) > 0.101) throw Error("Unexpected exposure drag: " + dragged);
+      for (let i = 0; i < 2 && ev() !== 0.8; i++)
+        exposure().dispatchEvent(new KeyboardEvent("keydown", {key: ev() < 0.8 ? "ArrowRight" : "ArrowLeft"}));
+      if (ev() !== 0.8) throw Error("Unexpected exposure after adjustment: " + ev());
       await wait(() => ev() === 0.8 && pixels() && pixels() !== before, "exposure");
     }
     await sleep(800);
@@ -607,6 +680,7 @@
       await step("online-recipe", await save("online.json", "Save recipe"));
       await step("online-jpeg", await save("online.jpg", "Export"));
       await wait(() => caches.match("samples/1043.dng"), "cached sample");
+      if (exportAll) await clippedGray();
       localStorage.onlineEV = adjusted;
       localStorage.phase = "offline";
       await post("offline");
@@ -617,6 +691,8 @@
       await exportFormats(after, "recipe.json");
       await immediatelyExportCamera();
       await switchWithoutEnter();
+      if (sameTab) await heldExport();
+      await cancelAuto();
       if (!sameTab) await nativeSwipes();
     } else {
       await step("offline-jpeg", await save("offline.jpg", "Export"));
