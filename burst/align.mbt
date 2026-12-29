@@ -113,7 +113,7 @@ fn Frame::signature(self : Frame) -> (Array[Double], Double) {
 }
 
 ///|
-fn choose(frames : Array[Frame]) -> Int32 {
+fn choose(frames : Array[Frame]) -> Int32 raise @dng.DngError {
   let stats = frames.map(f => f.signature())
   let distances = stats.map(item => {
     let d = stats.map(other => {
@@ -126,12 +126,18 @@ fn choose(frames : Array[Frame]) -> Int32 {
     d.sort()
     d[d.length() / 2]
   })
-  let limit = 0.005 + 2.0 * distances.fold(init=1.0, (x, y) => x.min(y))
   let mut best = -1
-  for i, d in distances {
-    if d <= limit && (best < 0 || stats[i].1 > stats[best].1) {
-      best = i
+  // Signal above the reported white level can put every distance above 1.
+  if distances.iter().minimum() is Some(nearest) {
+    let limit = 0.005 + 2.0 * nearest
+    for i, d in distances {
+      if d <= limit && (best < 0 || stats[i].1 > stats[best].1) {
+        best = i
+      }
     }
+  }
+  guard best >= 0 else {
+    raise @dng.InvalidOption("no usable burst reference frame")
   }
   best
 }
