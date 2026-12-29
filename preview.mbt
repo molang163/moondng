@@ -39,19 +39,13 @@ pub struct EditPreview {
 ///|
 fn EditPreview::new(
   raw : RawImage,
-  output : OutputTransform,
-  orientation : Int32,
-  edge : Int32,
-  geometry : RenderGeometry,
-  masks : Array[SemanticMask],
-  channels : Int32,
-  highlights : Bool,
-  edit_white~ : Array[Double],
-  scaled~ : Bool,
+  options : RenderOptions,
 ) -> EditPreview raise DngError {
-  guard edge >= 1 && edge <= 2048 else {
-    raise InvalidOption("preview_edge must be between 0 and 2048")
-  }
+  let { orientation, output, masks, frame, edit_white, .. } = options
+  let edge = options.preview_edge
+  let geometry = options.profile_geometry
+  let channels = frame.channels
+  let highlights = frame.recovered is Some(_)
   let crop = geometry.bounds
   let step = (crop.width.max(crop.height) - 1) / edge + 1
   let across = (crop.width - 1) / step + 1
@@ -79,7 +73,8 @@ fn EditPreview::new(
     channels,
     sums: FixedArray::make(across * down * channels, 0.0),
     display_white: edit_white,
-    display_sums: if !edit_white.is_empty() && (step > 1 || scaled) {
+    display_sums: if !edit_white.is_empty() &&
+      (step > 1 || options.scale is Some(_)) {
       FixedArray::make(across * down * channels, 0.0)
     } else {
       FixedArray::make(0, 0.0)
