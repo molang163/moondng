@@ -52,13 +52,15 @@ if (!["js", "wasm-gc"].includes(target) || !input || !output) {
   process.exitCode = target === "--help" ? 0 : 2;
 } else {
   try {
-    if (options.includes("--recipe")) {
-      if (options.length !== 2 || options[0] !== "--recipe" || !options[1] || options[1].startsWith("--")) {
+    const recipe = options.indexOf("--recipe");
+    if (recipe !== -1) {
+      const file = options[recipe + 1];
+      if (!file || file.startsWith("--") || options.lastIndexOf("--recipe") !== recipe) {
         process.exitCode = 2;
-        throw Error("develop expects --recipe FILE without other options");
+        throw Error("expected one --recipe FILE");
       }
       // Carry the original bytes through the NUL-separated Wasm-GC arguments.
-      options[1] = fs.readFileSync(options[1], "base64");
+      options[recipe + 1] = fs.readFileSync(file, "base64");
     }
     const data = develop(target, input, [output, ...options]);
     try {

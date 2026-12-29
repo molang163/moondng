@@ -605,6 +605,38 @@ class CliTest(unittest.TestCase):
         self.assertIn(b"MPF\0", data)
         self.assertIn(b"\xff\xd9\xff\xd8", data)
 
+    def test_ultra_hdr_recipe(self):
+        photo = RECIPE.with_name("7280.dng")
+        self.cli("develop", photo, "plain.jpg", "--recipe", RECIPE)
+        self.cli("develop", photo, "pair.JPEG", "--headroom", "8", "--recipe", RECIPE,
+                 "--ultra-hdr", "--gain-map-scale", "2", "--rgb-gain-map")
+        base = (self.folder / "plain.jpg").read_bytes()
+        primary, gain = (self.folder / "pair.JPEG").read_bytes().split(b"\xff\xd9\xff\xd8")
+        self.assertEqual(primary[primary.index(b"\xff\xda"):], base[base.index(b"\xff\xda"):-2])
+        self.assertIn(b'hdrgm:GainMapMax="3', gain)
+        self.assertIn(b"Exif\0\0", primary)
+        frame = gain.index(b"\xff\xc0")
+        self.assertEqual(unpack(">HHB", gain[frame+5:frame+10]), (450, 800, 3))
+        self.cli("develop", photo, "edits.jpg", "--recipe", RECIPE.with_name("edits.json"),
+                 "--ultra-hdr")
+        gain = (self.folder / "edits.jpg").read_bytes().split(b"\xff\xd9\xff\xd8")[1]
+        frame = gain.index(b"\xff\xc0")
+        self.assertEqual(unpack(">HHB", gain[frame+5:frame+10]), (270, 480, 1))
+
+    def test_ultra_hdr_recipe_conflicts(self):
+        png = self.folder / "png.json"
+        png.write_text(json.dumps({**json.loads(RECIPE.read_bytes()), "format": "png"}))
+        for target, recipe, flags in [
+            ("bad.png", png, ["--ultra-hdr"]), ("bad.jpg", png, ["--ultra-hdr"]),
+            ("bad.jpg", RECIPE, ["--headroom", "2"]), ("bad.jpg", RECIPE, ["--rgb-gain-map"]),
+            ("bad.jpg", RECIPE, ["--ultra-hdr", "--gain-map-scale", "3"]),
+            ("bad.jpg", RECIPE, ["--exposure", "1", "--ultra-hdr"]),
+            ("bad.jpg", RECIPE, ["--quality", "92"]), ("bad.jpg", RECIPE, ["--recipe", RECIPE]),
+        ]:
+            with self.subTest(target=target, flags=flags):
+                self.cli("develop", self.source, target, *flags, "--recipe", recipe, status=2)
+                self.assertFalse((self.folder / target).exists())
+
     def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
         self.source.write_bytes(fixture(samples=pack("<12H", *(i * 5000 for i in range(12)))))
         common = ["--quality", "88", "--exposure", "1.25"]

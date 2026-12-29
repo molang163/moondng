@@ -3,6 +3,7 @@ package "molang163/moondng/internal/develop"
 
 import {
   "molang163/moondng",
+  "molang163/moondng/internal/output",
 }
 
 // Values
@@ -12,7 +13,7 @@ pub fn image_index(String) -> Int32 raise Usage
 
 pub fn number(String, String, Double, Double, allow_separators? : Bool) -> Double raise Usage
 
-pub fn plan(String, ArrayView[String]) -> Plan raise Usage
+pub fn plan(String, ArrayView[String]) -> Command raise Usage
 
 pub fn profile_index(@moondng.Metadata, String) -> Int32 raise Usage
 
@@ -24,6 +25,11 @@ pub(all) suberror Usage {
 }
 
 // Types and methods
+pub(all) enum Command {
+  Develop(Plan)
+  Recipe(String, @output.HdrOptions?)
+}
+
 pub struct Plan {
   image : Int32?
   mask : Int32?

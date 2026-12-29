@@ -61,6 +61,8 @@ class NodeDevelop(unittest.TestCase):
             (photo, "ordinary.jpg", ["--exposure", "1"]),
             (photo, "HDR.jpg", ["--ultra-hdr", "--exposure", "1"]),
             (photo, "rgb.jpg", ["--ultra-hdr", "--exposure", "1", "--rgb-gain-map"]),
+            (photo, "recipe.jpg", ["--ultra-hdr", "--recipe", ROOT / "examples/light.moondng.json",
+                                    "--rgb-gain-map", "--gain-map-scale", "2", "--headroom", "8"]),
             (photo, "detail.JPEG", ["--ultra-hdr", "--exposure", "1", "--quality", "88",
                                     "--headroom", "3.5", "--gain-map-scale", "2"]),
             (photo, "larger-than-input.pfm", []),
