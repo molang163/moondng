@@ -31,23 +31,19 @@ fn Frame::pyramid(self : Frame, gain~ : Double = 1.0) -> Array[Gray] {
   let w = self.w / 2
   let h = self.h / 2
   let pixels = FixedArray::make(w * h, 0)
-  let black = self.black[0] + self.black[1] + self.black[2] + self.black[3]
   // Match a brighter exposure against the short frame amplified to the
   // same scale. Clamp before reducing, so clipped areas agree at all levels.
   let s = self.scale * 16384.0 * gain
-  let a = self.codes
   for y in 0..<h {
     let row = self.origin + 2 * y * self.pitch
     for x in 0..<w {
       let i = row + x * 2
       let j = i + self.pitch
-      let sum = a[i].to_int() +
-        a[i + 1].to_int() +
-        a[j].to_int() +
-        a[j + 1].to_int()
-      pixels[y * w + x] = ((sum.to_double() - black) * s)
-        .clamp(min=-65535.0, max=65535.0)
-        .to_int()
+      let sum = self.above_black(i, 0) +
+        self.above_black(i + 1, 1) +
+        self.above_black(j, 2) +
+        self.above_black(j + 1, 3)
+      pixels[y * w + x] = (sum * s).clamp(min=-65535.0, max=65535.0).to_int()
     }
   }
   let result : Array[Gray] = [{ w, h, pixels, }]

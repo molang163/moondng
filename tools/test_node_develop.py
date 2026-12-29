@@ -28,6 +28,19 @@ class NodeDevelop(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         if status:
             self.assertIn(b"moondng:", result.stderr)
+        return result
+
+    def test_numeric_arguments_before_input(self):
+        empty = self.folder / "empty.dng"
+        empty.touch()
+        out = self.folder / "bad.png"
+        for target in ("js", "wasm-gc"):
+            with self.subTest(target=target):
+                for value in ("17", "nan", "oops"):
+                    result = self.node(target, "missing.dng", out, "--exposure", value, status=2)
+                    self.assertIn(b"[-16, 16]", result.stderr)
+                self.node(target, empty, out, "--exposure", "16", status=1)
+                self.assertFalse(out.exists())
 
     def test_same_photos(self):
         photo = ROOT / "examples/7280.dng"

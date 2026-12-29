@@ -43,6 +43,8 @@ test "the overview adapts to each file and to the original device" {
 
 ///|
 test "color adjustments adapt to the receiving sensor" {
+  let mask = @edit.Local::new(Linear({ x: 0.5, y: 0.3, }, { x: 0.5, y: 0.8, }))
+  let light = { ..mask, exposure: 0.5, }
   let edits = {
     ..@edit.Edits::new(),
     temperature: Some(6000.0),
@@ -50,10 +52,15 @@ test "color adjustments adapt to the receiving sensor" {
     exposure: 0.8,
     color_noise: 50.0,
     vibrance: 20.0,
+    locals: [{ ..light, warmth: 100.0, tint: 5.0, saturation: -20.0, }],
   }
   assert_eq(for_photo(edits, 3), edits)
   assert_eq(for_photo(edits, 4), { ..edits, temperature: None, tint: 0.0, })
-  assert_eq(for_photo(edits, 1), { ..@edit.Edits::new(), exposure: 0.8, })
+  assert_eq(for_photo(edits, 1), {
+    ..@edit.Edits::new(),
+    exposure: 0.8,
+    locals: [light],
+  })
 }
 
 ///|
@@ -86,4 +93,30 @@ test "a rotated crop uses the source axes and the last strip can be short" {
   assert_eq((rotated.width, rotated.height, rotated.step), (500, 1600, 3))
   assert_eq((rotated.strip, rotated.count), (128, 13))
   assert_eq(rotated.part(0), (0.0, 128, (0, 744, 393, 1515)))
+}
+
+///|
+test "rounding a portrait's short side preserves the full length of the crop" {
+  // Both 49 and 51 round to 20 at a scale of 0.4.
+  for width in [49.0, 51.0] {
+    let geometry = @edit.Geometry::whole().with_frame(
+      { x: 0.0, y: 0.0, width, height: 4000.0, },
+      128,
+      4000,
+    )
+    let settings : Settings = {
+      version: 1,
+      edits: { ..@edit.Edits::new(), geometry, }.to_json(),
+      format: "ppm",
+      edge: 1600,
+      quality: 92,
+      bits: 8,
+      sampling: @edit.Sampling::default(),
+    }
+    let plan = settings.plan((128, 4000)).unwrap()
+    assert_eq((plan.width, plan.height), (20, 1600))
+    let (top, rows, (_, y, _, h)) = plan.part(plan.count - 1)
+    assert_eq(y + h, 4000)
+    assert_eq(top + rows.to_double() / plan.scale, 4000.0)
+  }
 }

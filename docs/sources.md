@@ -186,6 +186,7 @@ part of the MoonBit decoder or browser runtime.
 | --- | --- |
 | [Google libultrahdr 2.0.2](https://github.com/google/libultrahdr/blob/v2.0.2/LICENSE-APACHE) | External test decoder for JPEG_R, Apache-2.0. Only the optional [comparison tool](../tools/uhdr_ref.cpp) links it. |
 | [LibRaw](https://github.com/LibRaw/LibRaw/blob/master/COPYRIGHT) | RAW unpack reference and optional `dcraw_emu` comparison, LGPL 2.1 or CDDL 1.0 |
+| [librtprocess 9a85827](https://github.com/CarVac/librtprocess/tree/9a858270acb2096e2e403d932760ee688fcac425) (GPLv3) and libtiff | The optional [local demosaicing comparison](../tools/benchmark_demosaic/README.md#reproduce-on-linux) links both libraries. Neither ships with the MoonBit library, CLI or darkroom. |
 | [NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) | Independent numerical computation, BSD-3-Clause with bundled notices |
 | [tifffile](https://github.com/cgohlke/tifffile/blob/master/LICENSE) | Independent TIFF tag and strip reading, BSD-3-Clause |
 | [imagecodecs](https://github.com/cgohlke/imagecodecs/blob/master/LICENSE) | Packed samples, JPEG and PNG reference decoding, synthetic JPEG encoding, BSD-3-Clause with bundled codec notices |

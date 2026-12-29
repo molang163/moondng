@@ -271,6 +271,53 @@ test "select TIFF width at the actual 4 GiB boundary without allocating gigabyte
 }
 
 ///|
+fn big_tiff_with_tag(
+  kind : Int32,
+  values : Array[Int64],
+) -> Bytes raise @dng.DngError {
+  let enc = Encoder::new(
+    width=2,
+    height=2,
+    format=Unsigned(16),
+    camera=test_camera(Monochrome),
+    compression=Uncompressed,
+  )
+  let chunks = enc.push(small(4, i => i))
+  ignore(enc.finish()) // Fill the digest before emitting a BigTIFF header.
+  let buf = @buffer.Buffer()
+  for x in values {
+    buf.write_int64_le(x)
+  }
+  enc.file.raw.fields[65000] = Field(kind, values.length(), buf.to_bytes()[:])
+  let first = enc.file.prefix(true, enc.sizes, 0L).length
+  enc.file.prefix(true, enc.sizes, first.to_int64()).flatten(chunks)
+}
+
+///|
+test "BigTIFF narrows signed and unsigned private tags without changing values" {
+  let signed = convert(big_tiff_with_tag(17, [-2147483648L, -1L, 2147483647L]))
+  guard @dng.tiff_directories(signed)[0].fields[65000]
+    is Field(9, 3, [i32le(lo), i32le(neg), i32le(hi)]) else {
+    fail("expected three SLONG values")
+  }
+  assert_eq([lo, neg, hi], [-2147483648, -1, 2147483647])
+  let unsigned = convert(big_tiff_with_tag(16, [4294967295L]))
+  assert_true(
+    @dng.tiff_directories(unsigned)[0].fields[65000] is Field(4, 1, [u32le(x)]) &&
+    x == 0xffffffffU,
+  )
+}
+
+///|
+test "BigTIFF rejects private tags outside the destination type's range" {
+  for (kind, x) in [(17, 2147483648L), (17, -2147483649L), (16, 4294967296L)] {
+    let source = big_tiff_with_tag(kind, [x])
+    let result = Ok(convert(source)) catch { e => Err(e) }
+    assert_true(result is Err(@dng.Unsupported(_)))
+  }
+}
+
+///|
 test "opaque MakerNote, GPS, XMP, private subdirectory and mask survive relocation" {
   let l = layout(9, 7, 1, 0, 0, Unsigned(16), Uncompressed)
   let base = test_camera(Monochrome).container(l)

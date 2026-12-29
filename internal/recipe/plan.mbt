@@ -52,15 +52,28 @@ pub fn output_size(
   source : (Int32, Int32),
   limit : Int32,
 ) -> (Int32, Int32) {
+  let (w, h, _) = raster_size(geometry, source, limit)
+  (w, h)
+}
+
+///|
+// Preserve the scale of the long edge. Reconstructing it from a rounded
+// short edge can cut off entire rows at the bottom of a portrait.
+fn raster_size(
+  geometry : @edit.Geometry,
+  source : (Int32, Int32),
+  limit : Int32,
+) -> (Int32, Int32, Double) {
   let (w, h) = geometry.output_size(source.0, source.1)
   let edge = w.max(h)
   if limit == 0 || limit >= edge {
-    return (w, h)
+    return (w, h, 1.0)
   }
   let k = limit.to_double() / edge.to_double()
   (
     (w.to_double() * k).round().to_int().max(1),
     (h.to_double() * k).round().to_int().max(1),
+    k,
   )
 }
 
@@ -105,6 +118,12 @@ pub fn for_photo(e : @edit.Edits, planes : Int32) -> @edit.Edits {
     midtone_tint: plain.midtone_tint,
     highlight_tint: plain.highlight_tint,
     color_noise: 0.0,
+    locals: e.locals.map(mask => {
+      ..mask,
+      warmth: 0.0,
+      tint: 0.0,
+      saturation: 0.0,
+    }),
   }
 }
 
@@ -117,9 +136,7 @@ pub fn Settings::plan(
   small_bands~ : Bool = false,
 ) -> Plan? {
   let edits = for_photo(@edit.Edits::parse(self.edits), planes)
-  let (width, height) = output_size(edits.geometry, source, self.edge)
-  let (full, _) = edits.geometry.output_size(source.0, source.1)
-  let scale = width.to_double() / full.to_double()
+  let (width, height, scale) = raster_size(edits.geometry, source, self.edge)
   let mapping = edits.geometry.mapping(source.0, source.1)
   let step = if scale > 0.5 { 1 } else { (1.0 / scale + 0.001).to_int() }
   // tile_for already allows for interpolation. Only sharpening and noise

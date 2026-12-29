@@ -2,10 +2,14 @@
 // build.py fills these from the exact assets in this build.
 const root = self.registration.scope;
 const prefix = "moondng-" + root + "-";
-const engine = self.location.search === "?mobile" ? "mobile.wasm" : "engine.wasm";
-const version = prefix + "__VERSION__-" + engine;
+// A background update from 0.5.2 uses plain sw.js. It doesn't tell us
+// which engine the first offline visit will need.
+const engines = self.location.search === "?mobile" ? ["mobile.wasm"]
+  : self.location.search === "?engine" ? ["engine.wasm"]
+  : ["engine.wasm", "mobile.wasm"];
+const version = prefix + "__VERSION__-" + engines.join("-");
 const assets = __ASSETS__;
-assets.push(engine);
+assets.push(...engines);
 
 self.addEventListener("install", event => {
   // An open page holds its program, worker and engine in memory. The new

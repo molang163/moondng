@@ -10,7 +10,7 @@ import {
 // Values
 pub fn convert(Bytes, compression? : Compression, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling) -> Bytes raise @moondng.DngError
 
-pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
+pub fn convert_verified(Bytes, edits? : @edit.Edits, remove_edits? : Bool, sampling? : @edit.Sampling, lossy? : Bool, progress? : (Int32) -> Unit, kept? : (Bool) -> Unit, fallback? : (Bool) -> Unit) -> Bytes raise @moondng.DngError
 
 pub fn encode(@moondng.SampleData, width~ : Int32, height~ : Int32, camera~ : Camera, bits? : Int32, compression? : Compression, edits? : @edit.Edits) -> Bytes raise @moondng.DngError
 
@@ -70,6 +70,7 @@ pub fn Encoder::pull(Self, @moondng.RawRows) -> Array[Bytes] raise @moondng.DngE
 pub fn Encoder::push(Self, @moondng.SampleData) -> Array[Bytes] raise @moondng.DngError
 pub fn Encoder::replace(Bytes, format~ : SampleFormat, black? : Array[Double], white? : Array[Double], noise_profile? : Array[Double], compression? : Compression, edits? : @edit.Edits) -> Self raise @moondng.DngError
 pub fn Encoder::rows_needed(Self) -> Int32
+pub fn Encoder::smaller_lossless(Self) -> (Self, @moondng.RawRows)? raise @moondng.DngError
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SampleFormat {

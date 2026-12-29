@@ -166,10 +166,38 @@ pub fn GainMap::render(
   guard renderer.width == self.writer.width && renderer.height == rows else {
     raise InvalidOption("renderer size does not match the JPEG strip")
   }
+  let (raster, gain) = self.render_band(index, renderer, edits, linear?)
+  (self.writer.encode(raster, index), gain)
+}
+
+///|
+/// Render full-width rows within JPEG strip `index`. Pass the raster to
+/// `JpegStrip::push` in order, in 16-row groups except at the bottom edge.
+/// All gain map scales divide 16, so the returned codes concatenate directly.
+pub fn GainMap::render_band(
+  self : GainMap,
+  index : Int32,
+  renderer : @edit.Renderer,
+  edits : @edit.Edits,
+  linear? : (@edit.Photo, @edit.Scene),
+) -> (@edit.Raster, Bytes) raise JpegError {
+  let length = self.rows(index)
+  let rows = renderer.height
+  guard renderer.width == self.writer.width && rows > 0 && rows <= length else {
+    raise InvalidOption("renderer size does not match the JPEG band")
+  }
+  if rows != length {
+    let top = (renderer.y * renderer.scale + 0.5).to_int() -
+      index * self.writer.strip
+    guard top >= 0 &&
+      top % 16 == 0 &&
+      top <= length - rows &&
+      (rows % 16 == 0 || top + rows == length) else {
+      raise InvalidOption("misaligned JPEG band")
+    }
+  }
   let (raster, light) = renderer.render_with_luma(edits, linear?)
-  let scan = self.writer.encode(raster, index)
-  let gain = self.reduce(raster.bytes(), rows, i => light[i / 3].to_double())
-  (scan, gain)
+  (raster, self.reduce(raster.bytes(), rows, i => light[i / 3].to_double()))
 }
 
 ///|

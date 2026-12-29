@@ -260,13 +260,19 @@ fn Container::prefix(
                 guard v[i * 8:i * 8 + 8] is [u64be(b)] else {
                   raise @dng.Invalid("short LONG8")
                 }
-                let x = if le { a } else { b }
-                guard x <= 0xffffffffUL else {
+                let bits = if le { a } else { b }
+                let x = bits.reinterpret_as_int64()
+                let fits = if kind == 17 {
+                  x >= -2147483648L && x <= 2147483647L
+                } else {
+                  bits <= 0xffffffffUL
+                }
+                guard fits else {
                   raise @dng.Unsupported(
                     "64-bit TIFF value cannot fit classic TIFF",
                   )
                 }
-                num(buf, le, 4, x.reinterpret_as_int64())
+                num(buf, le, 4, x)
               }
               (if kind == 16 { 4 } else { 9 }, count, buf.to_bytes()[:])
             } else {

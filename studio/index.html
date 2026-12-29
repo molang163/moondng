@@ -32,10 +32,15 @@
       <div id="welcome">
         <div class="intro">
           <div id="hero" aria-hidden="true"><img id="hero-photo" alt="" src="<!--HERO-->"><canvas id="hero-sensor" width="1" height="1"></canvas></div>
-          <h1 id="lead" data-zh="把 DNG 拖到这里" data-en="Drop a DNG here" data-touch-zh="打开 DNG 照片" data-touch-en="Open a DNG photo"></h1>
-          <p id="promise" data-zh="离线显影，照片始终留在你的设备上。" data-en="Develop offline. Your photos stay on this device."></p>
-          <button id="choose" type="button" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span id="choose-label" data-zh="选择照片" data-en="Choose photos"></span><span id="choose-wait" data-zh="正在准备…" data-en="Getting ready…"></span></button>
-          <button id="ask" type="button" class="link" data-zh="手机怎么拍 RAW？" data-en="How do I shoot RAW?"></button>
+          <div class="pitch">
+            <h1 id="lead" data-zh="把 DNG 拖到这里" data-en="Drop a DNG here" data-touch-zh="打开 DNG 照片" data-touch-en="Open a DNG photo"></h1>
+            <p id="promise" data-zh="离线显影，照片始终留在你的设备上。" data-en="Develop offline. Your photos stay on this device."></p>
+            <button id="choose" type="button" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span id="choose-label" data-zh="选择照片" data-en="Choose photos"></span><span id="choose-wait" data-zh="正在准备…" data-en="Getting ready…"></span></button>
+            <div class="links">
+              <button id="ask" type="button" class="link" data-zh="手机怎么拍 RAW？" data-en="How do I shoot RAW?"></button>
+              <button id="sensor" type="button" class="link" data-zh="传感器看到了什么？" data-en="What does a sensor see?"></button>
+            </div>
+          </div>
         </div>
         <div id="try-samples" hidden><span id="try" data-zh="没有 DNG？试试样片" data-en="No DNG at hand? Try a sample"></span><div id="samples"><!--SAMPLES--></div></div>
       </div>

@@ -865,6 +865,9 @@ def check_camera_look(page, cli, files, folder):
         camera.tap()
         expect(note).to_have_text(text, timeout=15000)
         expect(camera).to_have_attribute("aria-pressed", "false" if gray else "true")
+        expect(camera).to_have_css("opacity", "0.4" if gray else "1")
+        if not gray:
+            expect(looks.filter(has_text="原图")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#undo")).to_be_disabled()
 
     # No embedded picture. The remaining presets close the gap.

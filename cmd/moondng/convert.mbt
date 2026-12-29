@@ -7,6 +7,9 @@ async fn convert(
   output : String,
   opts : ArrayView[String],
 ) -> Unit {
+  guard !output.is_empty() && !output.has_prefix("--") else {
+    raise Usage("convert expects an output path before options")
+  }
   let mut mode = None
   let mut recipe = None
   let mut lossy = false
@@ -23,15 +26,8 @@ async fn convert(
     }
     match opts[i] {
       "--compression" if mode is None => mode = Some(opts[i + 1])
-      "--distance" if distance is None => {
-        let d = @string.parse_double(opts[i + 1]) catch {
-          _ => raise Usage("--distance needs a value in [0.1, 3]")
-        }
-        guard d >= 0.1 && d <= 3.0 else {
-          raise Usage("--distance needs a value in [0.1, 3]")
-        }
-        distance = Some(d)
-      }
+      "--distance" if distance is None =>
+        distance = Some(@develop.number("--distance", opts[i + 1], 0.1, 3.0))
       "--recipe" if recipe is None => recipe = Some(opts[i + 1])
       _ => raise Usage("unknown or repeated convert option: \{opts[i]}")
     }
@@ -65,69 +61,92 @@ async fn convert(
             err => raise Usage("invalid recipe '\{name}': \{err}")
           }
         },
-        (_, _) => raise Usage("edit recipe exceeds the 512 MiB CLI limit"),
+        (_, _) => raise FileError("edit recipe exceeds the 512 MiB CLI limit"),
       )
       (Some(controls), view)
     }
   }
   let source = read_input(path, data => data, (_, _) => {
-    raise Usage("convert input exceeds the 512 MiB CLI limit")
+    raise FileError("convert input exceeds the 512 MiB CLI limit")
   })
-  let (enc, reader) = @write.transcode(source, compression~, edits?, sampling~)
-  let lossy_jxl = enc.lossy_distance()
-  let file = @fs.open(output, mode=ReadWrite, create_mode=CreateNew)
-  errdefer @fs.remove(output, allow_missing=true)
-  defer file.close()
-  let pixels = file.at(enc.header_size.to_int64())
-  while enc.rows_needed() > 0 {
-    for chunk in enc.pull(reader) {
-      pixels.write(chunk)
-    }
-  }
-  let header = enc.finish()
-  let size = file.size()
-  guard header.length() == enc.header_size && size <= 0x7fffffffL else {
-    raise @dng.Unsupported("converted image exceeds the CLI verification limit")
-  }
-  file.at(0).write(header)
-  // Previews and other frames can dwarf the main image. Check them too,
-  // then reuse the verified header instead of keeping a second copy.
-  let disk = file.at(0)
-  for pos = 0; pos < header.length(); {
-    let n = (header.length() - pos).min(1024 * 1024)
-    guard header[pos:pos + n] == disk.read_exactly(n)[:] else {
-      raise @dng.Invalid("DNG header mismatch in block at byte \{pos}")
-    }
-    continue pos + n
-  }
-  let check = @write.Verifier::new(
-    source,
-    header,
-    size.to_int(),
-    edits?,
-    sampling~,
-    lossy_jxl?,
-    kept_original=enc.kept_original(),
-  )
-  while check.next_range() is Some((offset, count)) {
-    check.push(
-      if count == 0 {
-        b""
-      } else {
-        file.at(offset.to_int64()).read_exactly(count)
+  let mut pair = @write.transcode(source, compression~, edits?, sampling~)
+  let mut fallback = false
+  // Reporting a verified file can fail independently of writing it.
+  let size = for ;; {
+    let (enc, reader) = pair
+    let written = save_with(
+      output,
+      file => {
+        let pixels = file.at(enc.header_size.to_int64())
+        while enc.rows_needed() > 0 {
+          for chunk in enc.pull(reader) {
+            pixels.write(chunk)
+          }
+        }
+        if enc.smaller_lossless() is Some(next) {
+          pair = next
+          fallback = true
+          return None
+        }
+        let header = enc.finish()
+        let size = file.size()
+        guard header.length() == enc.header_size && size <= 0x7fffffffL else {
+          raise @dng.Unsupported(
+            "converted image exceeds the CLI verification limit",
+          )
+        }
+        file.at(0).write(header)
+        // Previews and other frames can dwarf the main image. Check them too,
+        // then reuse the verified header instead of keeping a second copy.
+        let disk = file.at(0)
+        for pos = 0; pos < header.length(); {
+          let n = (header.length() - pos).min(1024 * 1024)
+          guard header[pos:pos + n] == disk.read_exactly(n)[:] else {
+            raise @dng.Invalid("DNG header mismatch in block at byte \{pos}")
+          }
+          continue pos + n
+        }
+        let check = @write.Verifier::new(
+          source,
+          header,
+          size.to_int(),
+          edits?,
+          sampling~,
+          lossy_jxl?=enc.lossy_distance(),
+          kept_original=enc.kept_original(),
+        )
+        while check.next_range() is Some((offset, count)) {
+          check.push(
+            if count == 0 {
+              b""
+            } else {
+              file.at(offset.to_int64()).read_exactly(count)
+            },
+          )
+        }
+        check.finish()
+        Some(size)
       },
+      mode=ReadWrite,
+      publish=result => result is Some(_),
     )
+    if written is Some(size) {
+      break size
+    }
   }
-  check.finish()
   if size * 20L > source.length().to_int64() * 21L {
     @stdio.stderr.text.write(
       "moondng: output is more than 5% larger than the input\n",
     )
   }
-  if enc.kept_original() {
-    println("kept original compressed image")
-  } else if lossy_jxl is Some(distance) {
-    println("lossy JPEG XL distance \{distance}, verified decoding and digest")
+  if fallback {
+    write_line("lossless is smaller here, verified decoding and digest")
+  } else if pair.0.kept_original() {
+    write_line("kept original compressed image")
+  } else if pair.0.lossy_distance() is Some(distance) {
+    write_line(
+      "lossy JPEG XL distance \{distance}, verified decoding and digest",
+    )
   }
-  println("verified \{source.length()} -> \{size} bytes")
+  write_line("verified \{source.length()} -> \{size} bytes")
 }

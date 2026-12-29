@@ -10,6 +10,7 @@ from struct import pack
 import subprocess
 import sys
 import tempfile
+import unittest
 import zlib
 
 import imagecodecs
@@ -18,7 +19,7 @@ from playwright.sync_api import sync_playwright
 from PIL import Image
 import tifffile
 
-from test_cli import fixture
+from test_cli import check_short_write, fixture
 from verify_auxiliary import write_auxiliary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,13 +101,23 @@ def prepare(folder, cli):
 
 
 def convert(folder, expected):
+    ramp = folder / "ramp.dng"
     for tool, example in [("node", "convert.mjs"), (sys.executable, "convert.py")]:
         command = [tool, EXAMPLES / example]
+        if sys.platform.startswith("linux"):
+            check_short_write(unittest.TestCase(), command, ramp, f"short-{example}.png", 16)
+        if sys.platform != "win32":
+            link = folder / f"link-{example}.png"
+            link.symlink_to("missing.png")
+            before = set(folder.iterdir())
+            result = subprocess.run([*command, ramp, link], cwd=folder, capture_output=True)
+            if result.returncode != 1 or set(folder.iterdir()) != before or link.readlink() != Path("missing.png"):
+                raise AssertionError(f"{example} replaced or followed a dangling link")
         target = folder / f"照片 {example}.png"
         subprocess.run([*command, PHOTO, target], cwd=folder, check=True)
         np.testing.assert_array_equal(imagecodecs.png_decode(target.read_bytes()), expected, strict=True)
         saved = target.read_bytes()
-        for source, dest in [(PHOTO, target), (folder / "bad.dng", folder / "bad.png")]:
+        for source, dest in [(ramp, target), (folder / "bad.dng", folder / "bad.png")]:
             result = subprocess.run([*command, source, dest], cwd=folder, capture_output=True)
             if result.returncode != 1 or not result.stderr:
                 raise AssertionError((example, source, result))

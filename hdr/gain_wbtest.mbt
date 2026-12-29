@@ -145,3 +145,31 @@ test "the editor keeps sharpening margins out of both planes, even after reuse" 
   let (_, dim) = gain.render(0, renderer, @edit.Edits::new())
   assert_eq(dim, b"\x00".repeat(32))
 }
+
+///|
+test "streamed HDR bands preserve gain blocks at odd image edges" {
+  let photo = @edit.Photo::new(19, 53)
+  let pixels = FixedArray::makei(19 * 53 * 3, i => {
+    Float::from_int(i % 37) / 12.0F
+  })
+  let scene = @edit.Scene::new(19, 53, pixels)
+  let analysis = @edit.Analysis::new(scene, photo)
+  let edits = @edit.Edits::new()
+  fn band(top : Int32, rows : Int32) -> @edit.Renderer {
+    @edit.Renderer::new(photo, analysis, scene, 19, rows, y=top.to_double())
+  }
+  let writer = @edit.JpegWriter::new(19, 53, strip=32)
+  for scale in [1, 2, 4, 8] {
+    let map = GainMap::new(writer, scale~)
+    let (scan, codes) = map.render(1, band(32, 21), edits)
+    let strip = writer.start_strip(1)
+    let (a, first) = map.render_band(1, band(32, 16), edits)
+    assert_true(strip.push(a).is_empty())
+    let (b, last) = map.render_band(1, band(48, 5), edits)
+    assert_eq(strip.push(b), scan)
+    assert_eq(first + last, codes)
+    assert_true(
+      (Some(map.render_band(1, band(32, 5), edits)) catch { _ => None }) is None,
+    )
+  }
+}

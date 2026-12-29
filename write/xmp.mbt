@@ -114,6 +114,45 @@ fn PacketReader::tag(self : PacketReader) -> XmlTag raise @dng.DngError {
 }
 
 ///|
+// Expand references once in namespace bindings and property values we
+// read. Keep the original declarations and unrelated XMP text untouched.
+fn xml_value(value : String) -> String raise @dng.DngError {
+  if !value.contains("&") {
+    return value
+  }
+  let invalid = @dng.Invalid("invalid XMP character reference")
+  fn numeric(digits : StringView, radix : Int32) -> Char raise @dng.DngError {
+    let n = @string.parse_int(digits, radix~) catch { _ => raise invalid }
+    guard n is (9 | 10 | 13 | 32..<=0xfffd | 0x10000..<=0x10ffff) &&
+      n.to_char() is Some(c) else {
+      raise invalid
+    }
+    c
+  }
+  let out = StringBuilder()
+  let mut rest = value[:]
+  while rest.split_once("&") is Some((prefix, after)) {
+    out.write_stringview(prefix)
+    let (c, tail) = lexmatch after with longest {
+      (re"^#x" + (re"[0-9A-Fa-f]+" as digits) + re";", after=tail) =>
+        (numeric(digits, 16), tail)
+      (re"^#" + (re"[0-9]+" as digits) + re";", after=tail) =>
+        (numeric(digits, 10), tail)
+      (re"^amp;", after=tail) => ('&', tail)
+      (re"^quot;", after=tail) => ('"', tail)
+      (re"^apos;", after=tail) => ('\'', tail)
+      (re"^lt;", after=tail) => ('<', tail)
+      (re"^gt;", after=tail) => ('>', tail)
+      _ => raise invalid
+    }
+    out.write_char(c)
+    rest = tail
+  }
+  out.write_stringview(rest)
+  out.to_string()
+}
+
+///|
 fn qualified(
   name : String,
   ns : Map[String, String],
@@ -165,7 +204,7 @@ priv struct XmlElement {
   start : Int32
   content : Int32
   remove : Bool
-  property : Bool
+  value : StringBuilder?
 }
 
 ///|
@@ -222,21 +261,23 @@ fn xmp_settings(
       (settings.contains(key) || key is ("Temperature" | "Tint" | "AutoTone"))
     )
   }
-  // The private recipe and the Camera Raw fields can be changed separately.
-  // Check the public values at their actual RDF paths during readback.
+  // Read the private recipe, and check the corresponding Camera Raw fields
+  // only when verifying a saved copy. Unrelated properties can be structured.
+  fn reading(uri : String, key : String) -> Bool {
+    !rewriting && (uri == recipe_ns || expected is Some(_)) && managed(uri, key)
+  }
   fn read_property(
     uri : String,
     key : String,
-    value : StringView,
+    value : String,
   ) -> Unit raise @dng.DngError {
-    if uri == recipe_ns && key == "Edits" {
-      if found is Some(_) && !rewriting {
+    if uri == recipe_ns {
+      if found is Some(_) {
         raise @dng.Invalid("duplicate moondng XMP recipe")
       }
-      found = Some(value.to_owned())
-    }
-    if expected is Some(_) && uri == camera_ns && managed(uri, key) {
-      guard required.get(key) is Some(want) && value == want[:] else {
+      found = Some(value)
+    } else {
+      guard required.get(key) is Some(want) && value == want else {
         raise @dng.Invalid("mismatched Camera Raw setting: \{key}")
       }
       required.remove(key)
@@ -263,9 +304,9 @@ fn xmp_settings(
       }
       inserted = true
     }
-    if el.property {
+    if el.value is Some(value) {
       let (uri, key) = qualified(el.name, el.ns)
-      read_property(uri, key, text[el.content:end].trim())
+      read_property(uri, key, value.to_string().trim().to_owned())
     }
     if el.remove {
       replace(el.start, reader.pos, "")
@@ -274,6 +315,15 @@ fn xmp_settings(
   while reader.pos < text.length() {
     guard text[reader.pos:].find("<") is Some(offset) else { break }
     let start = reader.pos + offset
+    // Collect only direct character data. References are expanded in plain
+    // text, never in CDATA. Comments and processing instructions add no text.
+    let value = match stack.last() {
+      Some(el) => el.value
+      None => None
+    }
+    if value is Some(buf) && offset > 0 {
+      buf.write_string(xml_value(text[reader.pos:start].to_owned()))
+    }
     reader.pos = start + 1
     let tail = text[reader.pos:]
     if tail.has_prefix("?") {
@@ -285,7 +335,11 @@ fn xmp_settings(
       continue
     }
     if tail.has_prefix("![CDATA[") {
-      ignore(reader.advance_until("]]>"))
+      let content = reader.pos + "![CDATA[".length()
+      let end = reader.advance_until("]]>")
+      if value is Some(buf) {
+        buf.write_stringview(text[content:end])
+      }
       continue
     }
     guard !tail.has_prefix("!") else {
@@ -304,6 +358,9 @@ fn xmp_settings(
       finish(el, start)
       continue
     }
+    if value is Some(_) {
+      raise @dng.Invalid("nested element in simple XMP property")
+    }
     let tag = reader.tag()
     let parent = stack.last()
     let ns = match parent {
@@ -312,9 +369,9 @@ fn xmp_settings(
     }
     for attr in tag.attrs {
       if attr.name.has_prefix("xmlns:") {
-        ns[attr.name[6:].to_owned()] = attr.value
+        ns[attr.name[6:].to_owned()] = xml_value(attr.value)
       } else if attr.name == "xmlns" {
-        ns[""] = attr.value
+        ns[""] = xml_value(attr.value)
       }
     }
     let (uri, key) = qualified(tag.name, ns)
@@ -332,12 +389,18 @@ fn xmp_settings(
       start,
       content,
       remove: rewriting && property && managed(uri, key),
-      property,
+      value: if property && reading(uri, key) {
+        Some(StringBuilder())
+      } else {
+        None
+      },
     }
     if description {
       for attr in tag.attrs {
         let (uri, key) = qualified(attr.name, ns, attribute=true)
-        read_property(uri, key, attr.value[:])
+        if reading(uri, key) {
+          read_property(uri, key, xml_value(attr.value))
+        }
         if rewriting && managed(uri, key) {
           replace(attr.start, attr.end, "")
         }

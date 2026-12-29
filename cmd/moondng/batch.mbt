@@ -38,9 +38,10 @@ async fn read_recipe(recipe : String, output? : String) -> @recipe.Settings {
 ///|
 async fn batch(source : String, output : String, recipe : String) -> Unit {
   let settings = read_recipe(recipe)
-  let names = @fs.readdir(source, include_hidden=false, sort=true) catch {
+  let names = @fs.readdir(source, include_hidden=false) catch {
     err => raise FileError("cannot list '\{source}': \{err}")
   }
+  names.sort_by(String::lexical_compare)
   let mut count = 0
   let mut failed = 0
   for name in names {

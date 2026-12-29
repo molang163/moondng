@@ -3,50 +3,47 @@
 // File I/O for the targets without moonbitlang/core/async/fs.
 const fs = require("node:fs");
 const path = require("node:path");
-const {randomUUID} = require("node:crypto");
+const {save} = require("../save.cjs");
 
-function develop(target, input, args) {
+function develop(target, file, args) {
   const dir = path.join(__dirname, "../../_build", target, "release/build/cmd/node");
-  let api, bytes;
+  let api, render;
   if (target === "js") {
     api = require(path.join(dir, "node.js"));
-    bytes = api.develop(args, input);
+    render = input => api.develop(args, input);
   } else {
     const module = new WebAssembly.Module(fs.readFileSync(path.join(dir, "node.wasm")));
     api = new WebAssembly.Instance(module).exports;
     const command = Buffer.from(args.join("\0"));
-    const size = command.length + input.length;
-    const extra = size - api.memory.buffer.byteLength;
-    if (extra > 0) api.memory.grow(Math.ceil(extra / 65536));
-    const view = new Uint8Array(api.memory.buffer);
-    view.set(command);
-    view.set(input, command.length);
-    const length = api.develop(command.length, input.length);
-    if (length < 0) throw Error("not enough memory to export the image");
-    bytes = new Uint8Array(api.memory.buffer, 0, length);
+    render = input => {
+      const size = command.length + input.length;
+      const extra = size - api.memory.buffer.byteLength;
+      if (extra > 0) api.memory.grow(Math.ceil(extra / 65536));
+      const view = new Uint8Array(api.memory.buffer);
+      view.set(command);
+      view.set(input, command.length);
+      const length = api.develop(command.length, input.length);
+      if (length < 0) throw Error("not enough memory to export the image");
+      return new Uint8Array(api.memory.buffer, 0, length);
+    };
   }
-  if (api.status()) {
-    process.exitCode = api.status();
-    throw Error(new TextDecoder().decode(bytes));
-  }
-  return bytes;
-}
 
-// Publish the complete file without replacing an existing path, even when
-// two processes race. The temporary and final names share a filesystem.
-function save(output, data) {
-  const tmp = path.join(path.dirname(output), ".moondng-" + randomUUID() + ".tmp");
-  const fd = fs.openSync(tmp, "wx");
-  try {
-    try {
-      fs.writeFileSync(fd, data);
-    } finally {
-      fs.closeSync(fd);
+  function run(input) {
+    const bytes = render(input);
+    if (api.status()) {
+      process.exitCode = api.status();
+      throw Error(new TextDecoder().decode(bytes));
     }
-    fs.linkSync(tmp, output);
-  } finally {
-    fs.unlinkSync(tmp);
+    return bytes;
   }
+
+  // Validate the command with the same parser as the native CLI before I/O.
+  run(Buffer.alloc(0));
+  if (fs.statSync(file).size > 512 * 1024 * 1024)
+    throw Error("input exceeds the 512 MiB Node CLI limit");
+  const input = fs.readFileSync(file);
+  if (!input.length) throw Error("empty DNG input");
+  return run(input);
 }
 
 const [target, input, output, ...options] = process.argv.slice(2);
@@ -75,9 +72,7 @@ if (!["js", "wasm-gc"].includes(target) || !input || !output) {
       }
       options[1] = text;
     }
-    if (fs.statSync(input).size > 512 * 1024 * 1024)
-      throw Error("input exceeds the 512 MiB Node CLI limit");
-    const data = develop(target, fs.readFileSync(input), [output, ...options]);
+    const data = develop(target, input, [output, ...options]);
     try {
       save(output, data);
     } catch (err) {
