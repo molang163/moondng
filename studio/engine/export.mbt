@@ -203,10 +203,19 @@ pub fn output_strip(size : Int32, index : Int32) -> Int64 {
 /// The JPEG scans stay with the page, ready to go between these two parts.
 #export_name("output_finish")
 pub fn output_finish(size : Int32, scan_size : Int32) -> Int64 {
-  guard state.export_plan is Some((Ultra(map, exif, _, _), _)) else {
+  guard state.export_plan is Some((Ultra(map, exif, _, JPEG(jpeg, _)), _)) else {
     return -failure("no Ultra HDR export in progress").to_int64()
   }
-  let (header, secondary) = map.finish(scan_size, read_bytes(size), exif~) catch {
+  let codes = read_bytes(size)
+  // ImageIO can change the base even with an all-zero gain map. Only a
+  // complete map may take this shortcut. Invalid inputs still go to finish.
+  if scan_size > 0 &&
+    size == map.width * map.height &&
+    exif.length() <= 65000 &&
+    codes.iter().all(code => code == 0) {
+    return output_pair(jpeg.header(exif~), b"")
+  }
+  let (header, secondary) = map.finish(scan_size, codes, exif~) catch {
     @hdr.InvalidOption(reason) => return -failure(reason).to_int64()
   }
   output_pair(header, secondary)

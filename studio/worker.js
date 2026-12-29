@@ -233,7 +233,10 @@ const actions = {
     return outputParts(api.output_strip(putText(request), index));
   },
   finish({scanSize, buffer}) {
-    return outputParts(api.output_finish(putBuffer(buffer), scanSize));
+    const parts = outputParts(api.output_finish(putBuffer(buffer), scanSize));
+    // The page appends this part to the Blob even for a plain JPEG.
+    parts.gain ??= new ArrayBuffer(0);
+    return parts;
   },
   samples({first, count}) {
     return {buffer: take(checked(api.sample_range(first, count)))};

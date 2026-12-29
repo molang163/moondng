@@ -6,6 +6,8 @@
 
 同一张照片可以导出普通 JPEG 和带增益图的 JPEG。支持增益图的屏幕会按可用亮度还原高光。普通看图软件读取第一张 JPEG，得到和普通导出逐像素相同的成片。
 
+没有高光可存时，所有增益码都为零，命令行、暗房和 `@hdr.jpeg` 会输出与同参数普通版逐字节相同的 JPEG。在 macOS 15.8.3 上实测，ImageIO 请求 HDR 时会改变带全零增益图的照片。把亮度相同的两幅图交给苹果自己的 Core Image 编码器，四张实拍和一张渐变图也都只写出了普通 JPEG。
+
 ```sh
 moondng develop photo.dng plain.jpg
 moondng develop photo.dng light.jpg --ultra-hdr
@@ -41,7 +43,7 @@ Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影�
 
 每格先分别平均 HDR 和 SDR 的线性亮度，取二者的比值。全黑格的比值记作 1。以 log₂ 比值除以 log₂ H，再量化到 0–255。没有超过白点的照片，整张图的编码值都是零。灰度增益图保留普通成片的色相，已经裁成白色的太阳无法恢复独立的通道颜色。缩小增益图会让细亮线和旁边的暗像素共享增益。
 
-一个文件里有两张 JPEG，共用一份增益数据。主图带 sRGB ICC 和 MPF 索引。主图与附图都写了 Ultra HDR XMP 和 ISO 21496-1 APP2。两套参数使用相同的档数，gamma 为 1，两个黑位偏移均为 0。格式来源见[规范清单](sources.md#ultra-hdr-jpeg)。
+只要有一个非零增益码，文件里就有两张 JPEG。主图带 sRGB ICC 和 MPF 索引。主图与附图都写了 Ultra HDR XMP 和 ISO 21496-1 APP2。两套参数使用相同的档数，gamma 为 1，两个黑位偏移均为 0。格式来源见[规范清单](sources.md#ultra-hdr-jpeg)。
 
 ## 库和 Worker
 
@@ -66,7 +68,7 @@ let jpeg = @hdr.jpeg(raw.develop(), linear~)
 - Worker 持有原片时，照常在 `strip` 请求中给出 `raw_x` 等取图参数。
 - 跨 Worker 传输细节图块时，给 `tile` 增加 `ultraHdr: true`。每个 `part` 包含 `buffer` 和 `linear` 两份 Float32 RGB 数据，连同坐标一起发到接收方的 `scene`，指定 `slot: 1`。两份缓冲区都可转移。概览图仍只发普通图块。
 
-每条 `strip` 回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。下例中 `ask` 负责发送消息并返回对应的回复。
+每条 `strip` 回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。全零时，Worker 的 `finish` 返回普通 JPEG 头和长度为零的 `gain`。直接调用底层 `GainMap::finish` 则始终封装附图。下例中 `ask` 负责发送消息并返回对应的回复。
 
 ```js
 const scans = strips.map(part => part.buffer)
