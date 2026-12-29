@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from xml.etree import ElementTree
 import zlib
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -46,8 +47,23 @@ def split(jpg):
 
 def zero_code(aux):
     # ISO 21496-1 gain map parameters, including common denominator encoding.
-    data = next(s[4+len(ISO):] for _, tag, s in segments(aux)
-                if tag == 226 and s[4:].startswith(ISO))
+    data = next((s[4+len(ISO):] for _, tag, s in segments(aux)
+                 if tag == 226 and s[4:].startswith(ISO)), None)
+    if data is None:
+        # macOS 15 can report an ISO gain map while writing Adobe XMP in APP1.
+        xmp = b"http://ns.adobe.com/xap/1.0/\0"
+        packet = next((s[4+len(xmp):] for _, tag, s in segments(aux)
+                       if tag == 225 and s[4:].startswith(xmp)), None)
+        assert packet is not None, "missing gain map metadata"
+        prefix = "{http://ns.adobe.com/hdr-gain-map/1.0/}"
+        values = {item.tag[len(prefix):]: Fraction(item.text)
+                  for item in ElementTree.fromstring(packet).iter() if item.tag.startswith(prefix)}
+        print("XMP parameters", values)
+        assert values["BaseRenditionIsHDR"] == 0 and values["Gamma"] > 0
+        assert values["GainMapMin"] == 0 < values["GainMapMax"]
+        assert values["HDRCapacityMax"] > values["HDRCapacityMin"]
+        assert values["OffsetSDR"] == values["OffsetHDR"]
+        return
     version, writer, flags = struct.unpack_from(">HHB", data)
     assert version == 0 and not flags & 4
     stream = BytesIO(data[5:])
@@ -116,7 +132,8 @@ def common_mask():
     assert first.size == second.size
     # Check alignment of the two base images independently of the gain values.
     def thumbnail(name):
-        with Image.open(name + "-strip.jpg") as im:
+        primary, _ = split(Path(name + ".jpg").read_bytes())
+        with Image.open(BytesIO(primary)) as im:
             return im.convert("L").resize((120, 68))
     a, b = thumbnail("bright"), thumbnail("apple")
     direct, flipped = [ImageStat.Stat(ImageChops.difference(a, x)).mean[0]
@@ -235,14 +252,21 @@ def main():
             diff = Path(name + ".diff").read_bytes()
             (evidence / (name + ".diff.z")).write_bytes(zlib.compress(diff, 1))
         assert Path("bright-strip.jpg").read_bytes() == Path("bright-plain.jpg").read_bytes()
-        mask = common_mask()
-        mask.save(evidence / "zero.png")
-        mine, apple = [masked(name, mask.tobytes(), Path(name + ".diff").read_bytes())
-                       for name in ("bright", "apple")]
-        if any(a <= 2 < b for a, b in zip(apple, mine)):
-            failures.append("Apple within 2 codes where moondng exceeds 2")
         assert not failures, failures
+        compare_saved(evidence)
+
+
+def compare_saved(evidence):
+    os.chdir(evidence)
+    mask = common_mask()
+    mask.save("zero.png")
+    mine, apple = [masked(name, mask.tobytes(), zlib.decompress(Path(name + ".diff.z").read_bytes()))
+                   for name in ("bright", "apple")]
+    assert not any(a <= 2 < b for a, b in zip(apple, mine)), (mine, apple)
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1] == "--replay":
+        compare_saved(Path(sys.argv[2]))
+    else:
+        main()
