@@ -39,9 +39,10 @@
     return c && c.clientWidth && c.clientHeight && !$("#export").disabled &&
       $("#name").textContent === name && c;
   };
-  const sample = async () => {
-    $('.sample[data-sample="1043"]').click();
-    const c = await wait(() => opened("1043.dng"), "1043.dng", 240000);
+  const sample = async (id = "1043") => {
+    $('.sample[data-sample="' + id + '"]').click();
+    const name = id + ".dng";
+    const c = await wait(() => opened(name), name, 240000);
     return {name: $("#name").textContent, canvas: [c.width, c.height], size: [c.clientWidth, c.clientHeight]};
   };
   const button = (group, name) => {
@@ -134,13 +135,15 @@
     const source = await fetch("7280.dng");
     if (!source.ok) throw Error("Missing CC0 local input");
     const data = await source.arrayBuffer();
-    const files = new DataTransfer();
-    for (const name of names)
-      files.items.add(new File([data], name, {type: "image/x-adobe-dng"}));
-    $("#file").files = files.files;
-    $("#file").dispatchEvent(new Event("change", {bubbles: true}));
-    await wait(() => names.some(opened), "local input");
+    await pick(names.map(name => new File([data], name, {type: "image/x-adobe-dng"})));
     await step("input", {method: "DataTransfer", source: "7280.dng", count: names.length});
+  }
+  async function pick(files) {
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    $("#file").files = transfer.files;
+    $("#file").dispatchEvent(new Event("change", {bubbles: true}));
+    return wait(() => files.map(file => opened(file.name)).find(Boolean), "local input");
   }
   async function burst() {
     await selectLocal(["frame-a.dng", "frame-b.dng"]);
@@ -213,15 +216,66 @@
     files.push(urls.get(this.href));
     urls.delete(this.href);
   };
-  async function save(filename, action) {
+  async function download(filename, action) {
     button("#saver", action);
     const file = await wait(() => files.shift(), filename, 300000);
     if (!file.size || !file.name.endsWith(filename.slice(filename.lastIndexOf(".")))) {
       throw Error("Unexpected download " + file.name + " " + file.size);
     }
-    const result = {name: file.name, bytes: file.size, share: !!$("#notice button")};
     await post("file/" + filename, await file.arrayBuffer());
-    return result;
+    return file;
+  }
+  async function save(filename, action) {
+    const file = await download(filename, action);
+    return {name: file.name, bytes: file.size, share: !!$("#notice button")};
+  }
+  async function smallerBayer() {
+    // 1043 has OpcodeList1. Use a Bayer sample eligible for lossy JPEG XL.
+    $("#home").click();
+    const source = await sample("2130");
+    const before = await wait(pixels, "Bayer sample");
+    drag();
+    await wait(() => ev() > 0.5 && pixels() && pixels() !== before, "Bayer exposure");
+    const adjusted = ev();
+    await step("bayer", {...source, ev: adjusted});
+    $("#export").click();
+    button("#saver", "DNG");
+    button("#saver", "Smaller");
+    button("#saver", "Include");
+    const file = await download("smaller.dng", "Export");
+    await step("smaller", {name: file.name, bytes: file.size, notice: $("#notice").innerText});
+    $("#home").click();
+    const c = await pick([file]);
+    await wait(pixels, "developed smaller DNG");
+    await step("smaller-open", {name: $("#name").textContent, ev: ev(), size: [c.width, c.height]});
+    if (ev() !== adjusted) throw Error("Smaller DNG did not restore the edit");
+  }
+  // Keep the original failure. The next two screenshots answer whether
+  // another edit, or only a navigation, can restore Safari's visible page.
+  async function inspectTablet(failure) {
+    await step("tablet-stuck", failure);
+    await post("device/diagnose");
+    const before = ev();
+    const result = {before};
+    try {
+      drag(0.035);
+      await sleep(2200);
+      result.ev = ev();
+    } catch (e) { result.error = String(e); }
+    await step("tablet-slider", result);
+    try { result.photo = !!pixels(); } catch (e) { result.readError = String(e); }
+    sessionStorage.tabletFailure = JSON.stringify({...failure, slider: result});
+    location.reload();
+  }
+  async function inspectReload() {
+    const failure = JSON.parse(sessionStorage.tabletFailure);
+    await step("tablet-refreshed", view());
+    try {
+      const data = await sample();
+      await step("tablet-reopened", {...data, ev: ev()});
+      failure.reopened = !!pixels();
+    } catch (e) { failure.reopenError = String(e); }
+    await post("fail", JSON.stringify(failure));
   }
   async function lostGPU(adjusted, reference) {
     const snapshot = () => {
@@ -366,6 +420,7 @@
     await wait(() => $("html.started"), "startup");
     if (!document.documentElement.lang.startsWith("en")) $("#language").click();
     if (mode === "upgrade") return await upgrade();
+    if (sessionStorage.tabletFailure) return await inspectReload();
     if (sessionStorage.getItem("reopen")) {
       await step("offline-home", view());
       await step("offline-sample", await sample());
@@ -391,7 +446,10 @@
       await nativeChecks();
       return;
     }
-    if (mode === "tablet") await pinchAndCrop();
+    if (mode === "tablet") {
+      await pinchAndCrop();
+      await post("device/diagnose");
+    }
     const before = await wait(pixels, "first developed photo");
     drag();
     await wait(() => ev() > 0.5 && ev() < 1.1 && pixels() && pixels() !== before, "exposure");
@@ -432,7 +490,7 @@
     await exportPhoto("dng", "image.dng");
     if (["tablet", "oldest", "latest", "canvas"].includes(mode)) await resumeSafari();
     if (mode === "canvas") await discardAndResume(after);
-    if (mode === "tablet" || mode === "latest") {
+    if (["tablet", "latest", "standard"].includes(mode)) {
       $("#export").click();
       button("#saver", "JPEG");
       button("#saver", "HDR");
@@ -443,6 +501,7 @@
         throw Error("HDR should not offer a misleading JPEG recipe");
       await exportPhoto("hdr", "hdr.jpg");
       if (mode === "tablet") await burst();
+      if (mode === "latest") await smallerBayer();
     }
     await wait(() => navigator.serviceWorker.controller, "offline worker");
     await wait(() => caches.match("samples/1043.dng"), "cached sample");
@@ -450,9 +509,14 @@
     await post("offline");
     location.reload();
   } catch (e) {
-    await post("fail", JSON.stringify({
+    const failure = {
       error: String(e), stack: String(e.stack), state: document.documentElement.className,
       text: document.body.innerText.slice(0, 1700), notice: $("#notice")?.innerText
-    }));
+    };
+    if (mode === "tablet" && !sessionStorage.tabletFailure && exposure()) {
+      try { return await inspectTablet(failure); }
+      catch (error) { failure.diagnosis = String(error); }
+    }
+    await post("fail", JSON.stringify(failure));
   }
 })();

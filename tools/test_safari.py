@@ -128,7 +128,7 @@ class Gallery(SimpleHTTPRequestHandler):
                     print("Screenshot failed", name, exc)
                     self.server.changed.append(f"{name}: screenshot failed")
         elif self.path.startswith("/file/") and name in (
-            "recipe.json", "image.jpg", "image.dng", "hdr.jpg", "offline.jpg", "restored.jpg"
+            "recipe.json", "image.jpg", "image.dng", "smaller.dng", "hdr.jpg", "offline.jpg", "restored.jpg"
         ):
             (OUT / name).write_bytes(data)
         elif self.path == "/deploy" and self.server.mode == "upgrade":
@@ -136,7 +136,7 @@ class Gallery(SimpleHTTPRequestHandler):
             print("Serving new build at the same URL")
         elif self.server.device and self.path in (
             "/device/portrait", "/device/landscape", "/device/background", "/device/share",
-            "/device/gpu", "/device/restart",
+            "/device/gpu", "/device/restart", "/device/diagnose",
         ):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
                 return self.send_error(403)
@@ -424,10 +424,23 @@ def simulator(runtime, device, mode):
     def navigate(url, server):
         openurl(url, udid, server.visited)
 
+    def gpu_log(name):
+        with (OUT / name).open("w") as log:
+            try:
+                subprocess.run(["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "compact",
+                                "--last", "20m", "--predicate",
+                                'eventMessage CONTAINS[c] "GPUProcess" OR eventMessage CONTAINS[c] "GPU process"'],
+                               stdout=log, stderr=subprocess.STDOUT, timeout=120, check=False)
+            except subprocess.TimeoutExpired:
+                print("GPU log collection timed out")
+
     gpu_requested = False
 
     def foreground(action, hidden):
         nonlocal gpu_requested
+        if mode == "tablet" and action == "diagnose":
+            gpu_log("gpu-before-slider.log" if (OUT / "tablet-stuck.png").exists() else "gpu-after-crop.log")
+            return
         if mode == "upgrade" and action == "gpu" and not gpu_requested:
             gpu_requested = True
             pid = gpu_in_simulator(udid)
@@ -463,14 +476,7 @@ def simulator(runtime, device, mode):
     finally:
         if mode in ("canvas", "latest", "tablet", "oldest", "upgrade"):
             # If a frame disappears, correlate the screenshot with iOS GPU events.
-            with (OUT / "gpu.log").open("w") as log:
-                try:
-                    subprocess.run(["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "compact",
-                                    "--last", "20m", "--predicate",
-                                    'eventMessage CONTAINS[c] "GPUProcess" OR eventMessage CONTAINS[c] "GPU process"'],
-                                   stdout=log, stderr=subprocess.STDOUT, timeout=120, check=False)
-                except subprocess.TimeoutExpired:
-                    print("GPU log collection timed out")
+            gpu_log("gpu.log")
         subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=120, check=False)
 
 

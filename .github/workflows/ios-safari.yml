@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-safari-arm-upgrade-${{ github.ref }}
+  group: ios-safari-devices-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -16,11 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: af8556edc41c3d5b794854af9b36c0da46d9f779
-          path: previous
-          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 6461279e709f02b120e1f100565440241038b526
@@ -31,18 +26,16 @@ jobs:
         with:
           path: ~/.cache/moondng-gallery
           key: moondng-gallery-${{ hashFiles('candidate/studio/photos/gallery.tsv') }}
-      - name: Build both versions with the same CC0 photo
+      - name: Prepare the gallery and local input
         run: |
           mkdir -p _build
-          (cd previous && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/_build/old" --gallery --sample-cache ~/.cache/moondng-gallery)
           (cd candidate && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/_build/site" --gallery --sample-cache ~/.cache/moondng-gallery)
-          cmp _build/{old,site}/samples/1043.dng
-          # Only this sample is opened. Keep all gallery thumbnails.
-          find _build/{old,site}/samples -name '*.dng' ! -name 1043.dng -delete
+          cp candidate/examples/7280.dng _build/site/
+          find _build/site/samples -name '*.dng' ! -name 1043.dng ! -name 2130.dng -delete
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gallery
-          path: _build/
+          path: _build/site/
           compression-level: 0
           retention-days: 1
 
@@ -50,44 +43,53 @@ jobs:
     needs: gallery
     runs-on: macos-15-intel
     env:
-      SAFARI_SE: '1'
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 65
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Boot iPhone
+      - name: List runtimes on the shared Mac
         run: |
           uname -m
           xcodebuild -version
           safaridriver --version
           xcrun simctl list runtimes
-          python3 -u tools/test_safari.py upgrade --boot
-      - name: Prepare XCTest to open a new Safari tab
-        run: |
-          curl -fsSL --retry 3 https://registry.npmjs.org/appium-webdriveragent/-/appium-webdriveragent-17.7.3.tgz -o "$RUNNER_TEMP/wda.tgz"
-          echo "410e855a9995d7810b657158880b44533a9f2bae683bc9dffd6e3a511d094320  $RUNNER_TEMP/wda.tgz" | shasum -a 256 -c -
-          mkdir -p _build/wda
-          tar -xzf "$RUNNER_TEMP/wda.tgz" -C _build/wda --strip-components=1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: site
         with:
           name: gallery
-          path: _build/
-      - name: Upgrade offline cache and recover from a simulator GPU restart
-        run: python3 -u tools/test_safari.py upgrade
+          path: _build/site/
+      - name: iPad in dark mode, exports, two-frame merge and offline reopen
+        timeout-minutes: 40
+        run: SAFARI_OUT=_build/safari/tablet python3 -u tools/test_safari.py tablet
+      - name: Newest installed iPhone, exports, app switch and offline reopen
+        if: ${{ !cancelled() && steps.site.outcome == 'success' }}
+        timeout-minutes: 40
+        run: SAFARI_OUT=_build/safari/latest python3 -u tools/test_safari.py latest
+      - name: Desktop Safari on the same Mac
+        if: ${{ !cancelled() && steps.site.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          sudo safaridriver --enable
+          SAFARI_OUT=_build/safari/desktop python3 -u tools/test_safari.py desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: safari-upgrade
+          name: safari-devices
           path: |
             _build/safari/
-            !_build/safari/*.jpg
+            !_build/safari/*/*.jpg
+            !_build/safari/*/*.dng
+          if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: exports-upgrade
-          path: _build/safari/*.jpg
+          name: exports-devices
+          path: |
+            _build/safari/*/*.jpg
+            _build/safari/*/*.dng
+          if-no-files-found: error
           compression-level: 0
           retention-days: 7
