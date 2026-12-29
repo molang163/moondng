@@ -14,6 +14,8 @@ pub struct Image {
 priv struct Group {
   model : Model
   rct : Bool
+  palettes : Array[Palette]
+  planes : Int32
 }
 
 ///|
@@ -24,24 +26,14 @@ fn Reader::group(
 ) -> Group raise DecodeError {
   let reuse = self.flag()
   guard self.flag() else { raise Unsupported("weighted predictor parameters") }
-  let rct = match self.take(2) {
-    0 => false
-    1 => {
-      guard self.take(2) == 0 else { raise Unsupported("Modular transform") }
-      guard channels == 3 && self.take(7) == 0 else {
-        raise Unsupported("RCT variant")
-      }
-      true
-    }
-    _ => raise Unsupported("multiple transforms")
-  }
+  let (palettes, rct, planes) = self.transforms(channels)
   let model = if reuse {
     guard shared is Some(m) else { raise Invalid("missing shared tree") }
     m
   } else {
     self.model()
   }
-  { model, rct, }
+  { model, rct, palettes, planes, }
 }
 
 ///|
@@ -77,35 +69,61 @@ fn Group::reconstruct(
   planes : FixedArray[Int32],
 ) -> Unit raise DecodeError {
   let symbols = self.model.code.start(r)
+  // Palette planes appear at the front in reverse transform order.
+  let count = self.palettes.length()
+  for i in 0..<count {
+    let p = self.palettes[count - i - 1]
+    self.plane(symbols, stream, i, p.colors, p.count, p.entries, 0)
+  }
   for c in 0..<channels {
-    let (ctx, predictor, offset, scale) = self.model.rule(c, stream)
-    let base = c * w * h
-    for y in 0..<h {
-      let row = base + y * w
-      let mut west = if y == 0 { 0 } else { planes[row - w] }
-      let mut nw = west
-      for x in 0..<w {
-        let i = row + x
-        let north = if y == 0 { west } else { planes[i - w] }
-        let pred = if predictor == 9 {
-          if x < 2 {
-            west
-          } else {
-            planes[i - 2]
-          }
-        } else if y == 0 || x == 0 {
-          west
-        } else {
-          gradient(west, north, nw)
-        }
-        nw = north
-        west = pred + offset + unpack_signed(symbols.read(ctx)) * scale
-        planes[i] = west
-      }
-    }
+    self.plane(symbols, stream, c + count, w, h, planes, c * w * h)
   }
   symbols.finish()
   r.end_section()
+}
+
+///|
+fn Group::plane(
+  self : Group,
+  symbols : Symbols,
+  stream : Int32,
+  c : Int32,
+  w : Int32,
+  h : Int32,
+  planes : FixedArray[Int32],
+  base : Int32,
+) -> Unit raise DecodeError {
+  let (ctx, predictor, offset, scale) = self.model.rule(c, stream)
+  if predictor == 6 {
+    guard scale == 1 && offset == 0 else {
+      raise Unsupported("weighted scaling")
+    }
+    Weighted::new(w).plane(symbols, self.model, ctx, w, h, planes, base)
+    return
+  }
+  for y in 0..<h {
+    let row = base + y * w
+    let mut west = if y == 0 { 0 } else { planes[row - w] }
+    let mut nw = west
+    for x in 0..<w {
+      let i = row + x
+      let north = if y == 0 { west } else { planes[i - w] }
+      let pred = if predictor == 9 {
+        if x < 2 {
+          west
+        } else {
+          planes[i - 2]
+        }
+      } else if y == 0 || x == 0 {
+        west
+      } else {
+        gradient(west, north, nw)
+      }
+      nw = north
+      west = pred + offset + unpack_signed(symbols.read(ctx)) * scale
+      planes[i] = west
+    }
+  }
 }
 
 ///|
@@ -116,10 +134,14 @@ fn Image::store(
   y0 : Int32,
   w : Int32,
   h : Int32,
-  rct : Bool,
+  main : Group,
 ) -> Unit raise DecodeError {
   let lim = 1 << self.header.bit_depth
   let size = w * h
+  if !main.palettes.is_empty() {
+    main.expand(planes, size)
+  }
+  let rct = main.rct && main.palettes.is_empty()
   for y in 0..<h {
     let row = (y0 + y) * self.header.width + x0
     if self.header.channels == 1 {
@@ -135,13 +157,7 @@ fn Image::store(
       let a = planes[i]
       let b = planes[i + size]
       let c = planes[i + 2 * size]
-      let (red, green, blue) = if rct {
-        let t = a - (c >> 1)
-        let blue = t - (b >> 1)
-        (blue + b, t + c, blue)
-      } else {
-        (a, b, c)
-      }
+      let (red, green, blue) = if rct { unmix(a, b, c) } else { (a, b, c) }
       let max_bits = red | green | blue
       guard max_bits >= 0 && max_bits < lim else { raise Invalid("RGB sample") }
       let out = (row + x) * 3
@@ -165,7 +181,7 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
   let nx = (h.width + side - 1) / side
   let group_start = f.offsets.length() - 1 - h.groups
   if h.groups > 1 {
-    global.end_section()
+    main.reconstruct(global, 0, 0, 0, 0, [])
     for i in 1..<group_start {
       guard f.section(i).is_empty() else { raise Unsupported("LF group data") }
     }
@@ -179,8 +195,8 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
     0,
   )
   if h.groups == 1 {
-    main.reconstruct(global, 0, h.width, h.height, h.channels, planes)
-    image.store(planes, 0, 0, h.width, h.height, main.rct)
+    main.reconstruct(global, 0, h.width, h.height, main.planes, planes)
+    image.store(planes, 0, 0, h.width, h.height, main)
   } else {
     for i in 0..<h.groups {
       let x = i % nx * side
@@ -188,12 +204,12 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
       let w = side.min(h.width - x)
       let rows = side.min(h.height - y)
       let r = Reader::new(f.section(group_start + i))
-      let part = r.group(shared, h.channels)
-      guard !part.rct || !main.rct else {
-        raise Unsupported("nested colour transform")
+      let part = r.group(shared, main.planes)
+      guard !part.rct && part.palettes.is_empty() else {
+        raise Unsupported("local group transform")
       }
-      part.reconstruct(r, group_start - 1 + i, w, rows, h.channels, planes)
-      image.store(planes, x, y, w, rows, main.rct || part.rct)
+      part.reconstruct(r, group_start - 1 + i, w, rows, main.planes, planes)
+      image.store(planes, x, y, w, rows, main)
     }
   }
   image

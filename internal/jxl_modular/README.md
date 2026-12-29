@@ -45,3 +45,38 @@ reader's gray stream at the original 8-bit precision for 229 mask blocks
 (194,469,376 samples including tile padding). All samples matched.
 The main block bytes also matched the previously recorded libjxl
 reference at codestream precision. The corpus stays outside the repository.
+
+### Adaptive coding
+
+A 4096-slot ANS table holds the symbol, its frequency and the inverse
+rank within its bucket. This reverses the mapping used by our
+[ANS writer](../jxl_encode/vardct_ans.mbt). The default weighted predictor
+retains two rows of errors per plane. This subset handles a single leaf,
+static channel choices or a tree of property 15 splits with weighted leaves.
+Palettes can supply explicit RGB triples or compact individual channels
+before YCoCg-R. Custom weights, delta or implicit palette entries,
+squeeze and mixed per-pixel predictors return `Unsupported`.
+
+Additional probes used `djxl` 0.13.0 with one thread and PGM/PPM output.
+
+- Encoded controlled residuals and compared explicit weights with the default to check the fixed-point scale, rounding and signed-error clamp.
+- Varied the row width from 1 to 64 to distinguish which errors are repeated in the first and last columns. Six further seeded patterns covered 65,299 pixels at residual amplitudes from 2 to 1,000.
+- Decoded the hand-packed 48×1 gray test to verify inverse bucket ranks and three ANS refills, and the 7×8 gray test to check error-dependent histogram selection.
+- Decoded the hand-packed 6×4 two-colour test to confirm the ordering of the RGB palette rows and the index plane.
+
+### Pixel comparisons
+
+The test set comes from the 507-file DNG inventory. Native, Wasm and
+Wasm-GC each reproduced the same 952,427,136 words in 18 main images
+(62 blocks) and 194,469,376 words in 12 mask IFDs (229 blocks). Four
+iPhone images account for 48 adaptive blocks. The rest use gradient
+prediction. No normalization to TIFF depth is applied. In particular,
+a stored 1024 in a 16-bit stream with 10-bit TIFF metadata stays 1024.
+
+Each comparison uses the compressed block as input and checks every
+output word in stored order against the current reader at 9d7b9f78e.
+The harness compares identical compressed inputs once per backend
+(177 distinct byte strings), then checks all occurrences against the
+size and hash records. Counts include repeated tiles and edge padding.
+Run the synthetic tests from the repository root with
+`moon test internal/jxl_modular --target all --release`.

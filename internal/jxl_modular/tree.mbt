@@ -38,7 +38,7 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
       guard shift < 31 && mantissa < 0x7fffffff >> shift else {
         raise Invalid("residual multiplier")
       }
-      guard predictor == 5 || predictor == 9 else {
+      guard predictor == 5 || predictor == 6 || predictor == 9 else {
         raise Unsupported("predictor")
       }
       nodes.push(Leaf(leaves, predictor, offset, (mantissa + 1) << shift))
@@ -50,6 +50,13 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
     }
   }
   tree.finish()
+  if nodes.iter().any(n => n is Split(15, _, _)) {
+    for node in nodes {
+      guard node is (Split(15, _, _) | Leaf(_, 6, 0, 1)) else {
+        raise Unsupported("mixed adaptive prediction")
+      }
+    }
+  }
   let code = self.entropy(leaves, 0)
   { nodes, code, }
 }
@@ -66,6 +73,7 @@ fn Model::rule(
     match self.nodes[i] {
       Leaf(ctx, predictor, offset, scale) =>
         return (ctx, predictor, offset, scale)
+      Split(15, _, _) => return (-1, 6, 0, 1)
       Split(property, threshold, left) => {
         let value = match property {
           0 => channel

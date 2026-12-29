@@ -59,6 +59,7 @@ priv struct Code {
   contexts : FixedArray[Int32]
   configs : FixedArray[Hybrid]
   tables : FixedArray[Prefix]
+  ans : FixedArray[FixedArray[Int32]]
   first_run : Int32
   min_run : Int32
   length : Hybrid
@@ -70,17 +71,20 @@ priv struct Code {
 priv struct Symbols {
   code : Code
   r : Reader
+  mut state : Int32
   mut remaining : Int32
   mut last : Int32
 }
 
 ///|
-fn Code::start(self : Code, r : Reader) -> Symbols {
-  { code: self, r, remaining: 0, last: -1, }
+fn Code::start(self : Code, r : Reader) -> Symbols raise DecodeError {
+  let state = if self.ans.is_empty() { 0x130000 } else { r.take(32) }
+  { code: self, r, state, remaining: 0, last: -1, }
 }
 
 ///|
 fn Symbols::finish(self : Symbols) -> Unit raise DecodeError {
+  guard self.state == 0x130000 else { raise Invalid("ANS final state") }
   guard self.remaining == 0 else { raise Invalid("run exceeds stream") }
 }
 
@@ -92,14 +96,14 @@ fn Symbols::read(self : Symbols, ctx : Int32) -> Int32 raise DecodeError {
   }
   let code = self.code
   let cluster = code.contexts[ctx]
-  let token = code.tables[cluster].read(self.r)
+  let token = self.token(cluster)
   if token < code.first_run {
     self.last = code.configs[cluster].expand(self.r, token)
   } else {
     let length = code.min_run +
       code.length.expand(self.r, token - code.first_run)
     let distance = code.contexts[code.contexts.length() - 1]
-    let d = code.tables[distance].read(self.r)
+    let d = self.token(distance)
     // With a Modular row stride, special distance token 1 is the
     // immediate predecessor. Token 0 addresses the preceding row.
     guard d == 1 else { raise Unsupported("non-run LZ77 copy") }
@@ -186,10 +190,26 @@ fn Reader::entropy(
   for i in 0..<count {
     guard seen[i] else { raise Invalid("unused entropy cluster") }
   }
-  guard self.flag() else { raise Unsupported("ANS") }
+  let prefix = self.flag()
+  let log = if prefix { 15 } else { 5 + self.take(2) }
   let configs = FixedArray::make(count, length)
   for i in 0..<count {
-    configs[i] = self.hybrid(15)
+    configs[i] = self.hybrid(log)
+  }
+  if !prefix {
+    let ans : FixedArray[FixedArray[Int32]] = FixedArray::make(count, [])
+    for i in 0..<count {
+      ans[i] = self.histogram(1 << log)
+    }
+    return {
+      contexts: map,
+      configs,
+      tables: [],
+      ans,
+      first_run,
+      min_run,
+      length,
+    }
   }
   let sizes = FixedArray::make(count, 0)
   for i in 0..<count {
@@ -200,5 +220,5 @@ fn Reader::entropy(
   for i in 0..<count {
     tables[i] = self.prefix(sizes[i])
   }
-  { contexts: map, configs, tables, first_run, min_run, length, }
+  { contexts: map, configs, tables, ans: [], first_run, min_run, length, }
 }

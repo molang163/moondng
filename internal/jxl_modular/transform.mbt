@@ -1,0 +1,121 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// A palette inserts a metadata plane before all existing channels.
+// Its columns are colours, with one row per reconstructed component.
+priv struct Palette {
+  channel : Int32
+  count : Int32
+  colors : Int32
+  entries : FixedArray[Int32]
+}
+
+///|
+fn Reader::palette(
+  self : Reader,
+  first : Int32,
+  channels : Int32,
+) -> Palette raise DecodeError {
+  let count = match self.take(2) {
+    0 => 1
+    1 => 3
+    2 => 4
+    _ => 1 + self.take(13)
+  }
+  guard first >= 0 && count <= channels - first && (count == 1 || count == 3) else {
+    raise Unsupported("palette channels")
+  }
+  let colors = match self.take(2) {
+    0 => self.take(8)
+    1 => 256 + self.take(10)
+    2 => 1280 + self.take(12)
+    _ => 5376 + self.take(16)
+  }
+  guard colors > 0 && self.take(2) == 0 && self.take(4) == 0 else {
+    raise Unsupported("delta palette")
+  }
+  {
+    channel: first,
+    count,
+    colors,
+    entries: FixedArray::make(count * colors, 0),
+  }
+}
+
+///|
+fn Reader::transforms(
+  self : Reader,
+  channels : Int32,
+) -> (Array[Palette], Bool, Int32) raise DecodeError {
+  let count = match self.take(2) {
+    0 => 0
+    1 => 1
+    2 => 2 + self.take(4)
+    _ => 18 + self.take(8)
+  }
+  guard count <= 4 else { raise Unsupported("transform count") }
+  let palettes = []
+  let mut rct = false
+  let mut planes = channels
+  for i in 0..<count {
+    let id = self.take(2)
+    guard id <= 1 else { raise Unsupported("Modular transform") }
+    guard self.take(2) == 0 else { raise Unsupported("transform channel") }
+    let first = self.take(3) - palettes.length()
+    if id == 0 {
+      guard first == 0 && planes == 3 && self.take(2) == 0 && i + 1 == count else {
+        raise Unsupported("RCT variant or order")
+      }
+      rct = true
+    } else {
+      let palette = self.palette(first, planes)
+      guard palette.count == 1 || palettes.is_empty() else {
+        raise Unsupported("nested RGB palette")
+      }
+      palettes.push(palette)
+      planes -= palette.count - 1
+    }
+  }
+  (palettes, rct, planes)
+}
+
+///|
+#inline
+fn unmix(y : Int32, co : Int32, cg : Int32) -> (Int32, Int32, Int32) {
+  let t = y - (cg >> 1)
+  let blue = t - (co >> 1)
+  (blue + co, t + cg, blue)
+}
+
+///|
+fn Group::expand(
+  self : Group,
+  data : FixedArray[Int32],
+  size : Int32,
+) -> Unit raise DecodeError {
+  if self.rct {
+    for i in 0..<size {
+      let (r, g, b) = unmix(data[i], data[size + i], data[2 * size + i])
+      data[i] = r
+      data[size + i] = g
+      data[2 * size + i] = b
+    }
+  }
+  for i = self.palettes.length() - 1; i >= 0; i = i - 1 {
+    let p = self.palettes[i]
+    let base = size * p.channel
+    for j in base..<(base + size) {
+      let index = data[j]
+      guard index >= 0 && index < p.colors else {
+        raise Unsupported("implicit palette entry")
+      }
+      data[j] = p.entries[index]
+      if p.count == 3 {
+        data[j + size] = p.entries[index + p.colors]
+        data[j + size * 2] = p.entries[index + p.colors * 2]
+      }
+    }
+  }
+}
