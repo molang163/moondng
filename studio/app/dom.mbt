@@ -583,6 +583,16 @@ extern "js" fn load_engine(
   #|    for (;;) {
   #|      try { return await download() }
   #|      catch (e) { console.warn("Engine download", e) }
+  #|      // The primary pointer may have changed since the last online visit.
+  #|      // Both engines speak the same protocol. Never fetch the other one.
+  #|      try {
+  #|        const other = mobile ? "engine" : "mobile";
+  #|        const saved = await globalThis.caches?.match(new URL(other + ".wasm", location.href));
+  #|        if (saved?.ok) {
+  #|          const bytes = await saved.arrayBuffer();
+  #|          if (bytes.byteLength === engineSizes[other]) return bytes;
+  #|        }
+  #|      } catch (e) { console.warn("Engine cache", e) }
   #|      await new Promise(again => setTimeout(again, 2000));
   #|    }
   #|  }
