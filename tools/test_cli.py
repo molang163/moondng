@@ -524,7 +524,7 @@ class CliTest(unittest.TestCase):
         # A missing file must not mask an option error. Check the range in
         # the diagnostic, not just the generic usage text.
         for command, args, option, values, limits in [
-            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops"], b"[-16, 16]"),
+            ("develop", ["bad.png"], "--exposure", ["17", "nan", "oops", "1.0_0"], b"[-16, 16]"),
             ("develop", ["bad.png"], "--temperature", ["1666", "15001"], b"[1667, 15000]"),
             ("develop", ["bad.png"], "--tint", ["-151"], b"[-150, 150]"),
             ("develop", ["bad.png"], "--sample", ["-1", "16"], b"[0, 15]"),
@@ -532,8 +532,8 @@ class CliTest(unittest.TestCase):
             ("develop", ["bad.png"], "--saturation", ["-0.1"], b"[0, 2]"),
             ("develop", ["bad.jpg"], "--quality", ["0", "x"], b"[1, 100]"),
             ("develop", ["bad.jpg", "--ultra-hdr"], "--headroom", ["inf"], b"[1.01, 32]"),
-            ("burst", ["bad.png"], "--exposure", ["17", "nan", "oops"], b"[-16, 16]"),
-            ("denoise", ["bad.dng"], "--strength", ["-1", "1.1", "NaN", "foo"], b"[0, 1]"),
+            ("burst", ["bad.png"], "--exposure", ["17", "nan", "oops", "1.0_0"], b"[-16, 16]"),
+            ("denoise", ["bad.dng"], "--strength", ["-1", "1.1", "NaN", "foo", "0.5_0"], b"[0, 1]"),
             ("extract", ["preview", "bad.png"], "--orientation", ["9"], b"1 to 8"),
         ]:
             for value in values:

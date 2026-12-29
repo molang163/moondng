@@ -45,12 +45,13 @@ class ConvertTest(unittest.TestCase):
 
     def test_distance_before_input(self):
         for name, cmd in COMMANDS.items():
-            with self.subTest(target=name), tempfile.TemporaryDirectory() as work:
-                result = subprocess.run([*cmd, "convert", "missing.dng", "out.dng", "--distance", "NaN"],
-                                        cwd=work, capture_output=True)
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn(b"[0.1, 3]", result.stderr.splitlines()[0])
-                self.assertFalse((Path(work) / "out.dng").exists())
+            for value in ("NaN", "0.1_5", "1e0_0"):
+                with self.subTest(target=name, value=value), tempfile.TemporaryDirectory() as work:
+                    result = subprocess.run([*cmd, "convert", "missing.dng", "out.dng", "--distance", value],
+                                            cwd=work, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(b"[0.1, 3]", result.stderr.splitlines()[0])
+                    self.assertFalse((Path(work) / "out.dng").exists())
 
     def test_convert_requires_output_before_options(self):
         for name, cmd in COMMANDS.items():

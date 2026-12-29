@@ -51,6 +51,8 @@ pub fn number(
   high : Double,
 ) -> Double raise Usage {
   let message = "\{option} needs a value in [\{low}, \{high}]"
+  // The Node commands accept decimal numbers without digit separators.
+  guard !value.contains("_") else { raise Usage(message) }
   let n = @string.parse_double(value) catch { _ => raise Usage(message) }
   guard n >= low && n <= high else { raise Usage(message) }
   n
