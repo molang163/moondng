@@ -1,0 +1,64 @@
+name: Android Chrome on the 0.6.0 rehearsal
+on:
+  push:
+    branches: [next/android-chrome]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    if: github.repository == 'molang163/moondng'
+    env:
+      RAM: 3072
+      ANDROID_SERIAL: emulator-5554
+      IMAGE: system-images;android-36;google_apis_playstore;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6d059018dc90137889b769882b33c1141e39af18
+          path: candidate
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('candidate/studio/photos/gallery.tsv') }}
+      - name: Rebuild the frozen site and match every file to the local rehearsal
+        run: |
+          mkdir evidence
+          moon version --all
+          git -C candidate rev-parse HEAD
+          (cd candidate && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/site" --gallery --sample-cache ~/.cache/moondng-gallery)
+          (cd site && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | tee evidence/site.sha256
+          diff -u .github/android/site.sha256 evidence/site.sha256
+          python3 -m venv "$RUNNER_TEMP/pw"
+          "$RUNNER_TEMP/pw/bin/pip" install playwright==1.66.1
+          echo "$RUNNER_TEMP/pw/bin" >> "$GITHUB_PATH"
+      - name: Boot Google's Play Store image with its preinstalled Chrome
+        run: bash .github/android/boot.sh
+      - name: Open a full-size sample and pick a DNG in Android
+        run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
+      - name: Record memory and Android diagnostics
+        if: always() && runner.environment == 'github-hosted'
+        run: |
+          if ! timeout 5 adb -s emulator-5554 get-state; then exit 0; fi
+          adb -s emulator-5554 shell dumpsys meminfo com.android.chrome > evidence/memory.txt
+          adb -s emulator-5554 logcat -d -b crash > evidence/crash.txt
+          adb -s emulator-5554 logcat -d | grep -iE 'lmkd|lowmemorykiller|chromium|killing.*chrome|am_crash|ANR in' | tail -300 > evidence/chrome.log || true
+          adb -s emulator-5554 emu kill
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: chrome-${{ env.RAM }}
+          path: evidence/
+          retention-days: 5
