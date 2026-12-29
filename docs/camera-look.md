@@ -1,4 +1,6 @@
-# Camera look · 相机风格
+# Camera look · “相机”按钮
+
+[Camera in the darkroom](guide.md#offline-darkroom) · [暗房里的“相机”按钮](guide.zh-CN.md#在浏览器里使用暗房) · [外部相机配置 / DCP](camera-profiles.md#standalone-dcp--外部相机配置)
 
 This product includes DNG technology under license by Adobe.
 

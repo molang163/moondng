@@ -29,7 +29,7 @@
 
 - 浏览器允许时，暗房按文件名、大小和最后修改时间在本机保存调整参数。删除网站数据也会清除这些设置。
 - 网页版的 [Service Worker](../studio/offline.js) 缓存应用资源。五张公开原片只在点选时下载，成功下载的样片可留在浏览器缓存里。自己选的照片不上传。
-- 导出的 JPEG 可能带有相机、镜头、拍摄时间、曝光、作者和版权信息。位置和机身序列号不写进 JPEG。下载原始附件、标签或内嵌文件后，分享前仍请检查其内容。
+- 导出的 JPEG 可能带有相机、镜头、拍摄时间、曝光、作者和版权信息。位置和机身序列号不写进 JPEG。[另存的 DNG](writing.md) 可能保留原片的位置和机身信息。分享副本、附件或标签前请先检查。
 - 手机浏览器支持分享文件时，单张照片下载后的提示中会出现**分享**按钮。系统只在点按后接收这份文件。
 - 在主界面的**调整**里改曝光、亮度、饱和度和白平衡。按 **W** 后点照片中没有过曝的灰色区域，可以校正白平衡。
 - **信息 → 显影过程**用[检查器](../studio/inspect/)独立显影。用 **1–4** 查看这份 DNG 支持的阶段，按 **C** 固定一版做分屏比较。读数来自解码后的感光点，直方图和 PNG 对应当前阶段。这里也能查看附图、下载原值。主界面的裁剪和调色不影响这里的画面。
@@ -56,7 +56,7 @@ The studio temporarily records the file size or image dimensions in the tab’s 
 
 The studio uses local storage for edits keyed by filename, size and modification time. Clearing site data removes those settings. The hosted app caches its assets and can cache public samples after selection. Local photographs stay on your device.
 
-JPEG export can carry camera, lens, capture time, exposure, artist and copyright fields. It omits GPS and camera serial numbers. Check any original tags, attachments or embedded files before sharing them.
+JPEG export can carry camera, lens, capture time, exposure, artist and copyright fields. It omits GPS and camera serial numbers. [DNG copies](writing.md) can retain location and camera identifiers. Check copies, tags and attachments before sharing.
 
 On phones that support file sharing, the download notice for a single photo offers **Share**. Only tapping that button hands the file to the system share sheet.
 

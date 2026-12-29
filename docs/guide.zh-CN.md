@@ -2,9 +2,11 @@
 
 [回到首页](../README.zh-CN.md) · [English](guide.md)
 
-[原生命令行](#用原生命令行查看压缩原片) · [原值格式](#原值格式) · [显影选项](#显影选项) · [库调用](#库调用示例) · [场景接口](#用仓库里的原片试跑场景接口) · [暗房](#在浏览器里使用暗房) · [支持边界](#支持边界) · [验证](#如何验证)
+[原生命令行](#用原生命令行查看压缩原片) · [原值格式](#原值格式) · [配方和连拍](#配方和连拍) · [显影选项](#显影选项) · [库调用](#库调用示例) · [场景接口](#用仓库里的原片试跑场景接口) · [暗房](#在浏览器里使用暗房) · [支持边界](#支持边界) · [验证](#如何验证)
 
 先按[快速上手](../README.zh-CN.md#先显影一张真实照片)取得源码。运行 `moon version --all`，确认 `moonc` 至少为 `1.0.0-rc3`。版本过低时运行 `moon upgrade`。除独立工程外，命令都在仓库根目录运行。
+
+在线暗房、离线下载和 Mooncakes 当前为 0.5.2。本指南中的[“相机”按钮、外部配置、HDR 导出、配方、写出 DNG 和连拍合成](../README.zh-CN.md#一月版功能仅源码)需要 `next/0.6` 源码。
 
 ## 用原生命令行查看压缩原片
 
@@ -59,7 +61,7 @@ moon run examples/probe --target native --release -- $photo
 
 `info` 输出 JSON，包括选中的主图目录、分块、黑白电平、裁剪、校正指令、相机配置、标定矩阵和适用时的首块 SOF3 扫描参数。`raw` 把含遮光边缘的整幅数据逐行写出，小端，无文件头。每个位置交错写出 `samples_per_pixel` 个数，即使原文件按平面存储。常见 Bayer、X-Trans、单色原片每处一个数，三通道 LinearRaw 依次写出 R、G、B。部分设备在写入 LinearRaw 之前已经完成插值或多帧处理。
 
-如果一份 DNG 包含多帧全分辨率 RAW，moondng 选择像素最多的一帧。像素数相同时，保留最先读到的那一帧。例如，宾得 K-1 的四帧文件只会显影其中一帧，不做多帧合成。
+如果一份 DNG 包含多帧全分辨率 RAW，moondng 选择像素最多的一帧。像素数相同时，保留最先读到的那一帧。例如，宾得 K-1 的四帧文件只会显影其中一帧，不会合并文件内的四帧。[连拍合成](burst.md)需要多份独立的 DNG。
 
 | `info` 字段 | `raw` 和网页原值导出类型 | 每个采样占用字节数 |
 | --- | --- | --- |
@@ -77,7 +79,9 @@ moon run examples/probe --target native --release -- $photo
 - `batch IN_DIR OUT_DIR --recipe FILE` 按文件名处理当前目录下的 DNG。目录本身没有扩展名，需给[含输出格式的完整配方](../examples/light.moondng.json)。单张和批量使用同一条显影路径。遇到坏片或目标已存在会报错并继续处理[其余照片](batch.md)。
 - `convert IN.dng OUT.dng --recipe FILE` 在副本中写入调整和新预览。省略配方可直接[转存 DNG](writing.md)。默认原样复制已压缩的主图块。`--compression jpeg` 和 `--compression jxl` 均会无损重编码。`--lossy` 保留已识别的有损主图，对其余原片有损压缩。`--distance 0.3` 强制有损重编码。两者均不能与 `--compression` 同用。用 `recipe IN.dng` 读回调整和已保存的采样设置，找不到内嵌调整时输出 `null`。
 - `burst a.dng b.dng c.dng out.dng --reference b.dng` 将[同曝光 Bayer 连拍](burst.md)合成一张。输出路径放在所有输入之后。参考帧可省略，或给唯一文件名或输入时使用的路径。包围曝光用 `--bracket`，参考帧须是最短曝光之一。
-- `export-profile IN.dng OUT.dcp --camera-profile 1` 导出第二套内嵌配置。和 `develop` 一样，配置可按完整名称或从 0 开始的编号选择。省略时导出当前配置。用 `develop IN.dng OUT.png --camera-profile ./OUT.dcp` 读取外部配置。
+- `denoise IN.dng OUT.dng --strength 0.7` 给[单张拜耳原片降噪](burst.md#单张-raw-降噪)，输出仍是 DNG。
+- `camera-look IN.dng` 从这张照片的内嵌预览估计一组[可调参数](camera-look.md)。无可靠匹配时输出 `null`。它和下面控制配置表的 `--look` 是两回事。
+- `export-profile IN.dng OUT.dcp --camera-profile 1` 导出第二套内嵌配置，省略选项时导出当前配置。嵌入策略可能禁止导出。用 `develop IN.dng OUT.png --camera-profile ./OUT.dcp` 读取[外部配置](camera-profiles.md#standalone-dcp--外部相机配置)。
 
 请给新的输出路径。命令用法或配方内容有误返回 2，读写或处理失败返回 1。
 
@@ -96,9 +100,9 @@ moon run examples/probe --target native --release -- $photo
 | `--stage` | `sensor`、`demosaic`、`balanced`、`srgb`，默认成片 |
 | `--algorithm` | `bilinear` 双线性，默认值。`malvar` 采用 5 × 5 滤波。`ahd` 按局部纹理选方向 |
 | `--temperature`、`--tint` | 1667–15000 K、−150 到 +150。省略时用拍摄白平衡 |
-| `--camera-profile` | 输入 `info` 列出的完整配置名或从 0 开始的序号。默认匹配拍摄时的名称，未匹配时用第 0 套 |
+| `--camera-profile` | 输入 `info` 列出的完整配置名、从 0 开始的序号或外部 `.dcp` 路径。默认匹配拍摄时的名称，未匹配时用第 0 套 |
 | `--profile` | `auto` 在当前配置的最多三套光源标定间插值。`single` 优先选择日光标定 |
-| `--look` | 所选 SDR 配置有风格表或曲线时，默认在显示输出中应用[相机风格](camera-profiles.md)。用 `off` 关闭。线性输出、HDR 配置或只有局部颜色表时，用 `on` 开启 |
+| `--look` | 所选 SDR 配置有风格表或曲线时，默认在显示输出中应用[配置中的风格表和曲线](camera-profiles.md)。用 `off` 关闭。线性输出、HDR 配置或只有局部颜色表时，用 `on` 开启 |
 | `--icc` | 选 `as-shot`（拍摄时）或 `current`（当前）的内嵌 ICC。默认 `off` 使用 DNG 标定 |
 | `--lens`、`--hue-sat` | 两项默认都是 `on`。`--lens off` 只跳过可选校正指令。`sensor` 沿用第三表裁边结果，跳过该表的通道校正。`--hue-sat off` 关闭相机色相饱和度表 |
 | `--profile-gain` | 成片应用 ProfileGainTableMap 局部亮度补偿，默认 `on`。用 `off` 比较效果 |
@@ -119,7 +123,7 @@ moon run examples/probe --target native --release -- $photo
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng
+moon add molang163/moondng@0.5.2
 ```
 
 用下列内容替换 `cmd/main/moon.pkg`。
@@ -164,8 +168,8 @@ moon run cmd/main --target wasm --release -- ../moondng/examples/7280.dng fp16.p
 - `raw.value_at(x, y, plane=0)` 按未裁剪坐标取值，越界返回 `None`。`raw.data[i]` 从 `U16`、`U32` 或 `F32` 中读取 `Double`。旧接口 `raw.samples` 和 `raw.sample_at` 仅适用于 `U16`，遇到宽整数或浮点时分别返回空数组和 `None`。
 - CFA 数据可以用 `raw.sensor_plane(sample=0)`。`meta.black_at` 以有效区左上角为原点。查询 `meta.color_at` 前先用 `raw.mosaic_site` 转换存储坐标。点被裁掉或发生早期畸变校正时，可能无法一一对应。
 - `meta.display_size(best_quality=true)` 返回 `raw.develop(best_quality=true)` 的成片尺寸。`color_transform` 给出增益、矩阵和插值权重。制作[缩略图](../examples/develop/main.mbt)时，调用 `develop(preview_edge=320)`，从 `image.preview` 取出小图，再调用它的 `adjust()`。`image.preview_rgb8()` 返回整张大图。
-- 0.5.0 可以逐条带或分块解码。先用 `let raw = @dng.decode_header(file)` 读取完整文件的头信息。遍历 `raw.blocks()`，从每块的 `offset` 处读取 `length` 个字节，只把这段数据传给 `raw.decode_block(index, bytes)`。用 `raw.put_block(index, block)` 汇集结果，每块传一次，顺序不限。收齐后即可读取整张原图的采样值。
-- 0.5.0 提供场景接口。用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](../examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
+- 按条带或图块解码时，先用 `let raw = @dng.decode_header(file)` 读取完整文件的头信息。遍历 `raw.blocks()`，从每块的 `offset` 处读取 `length` 个字节，只把这段数据传给 `raw.decode_block(index, bytes)`。用 `raw.put_block(index, block)` 汇集结果，每块传一次，顺序不限。收齐后即可读取整张原图的采样值。
+- 用 `raw.scene_size()` 查询摆正、裁剪后的尺寸，用 `raw.scene(x=0, y=0, width=512, height=320)` 读取其中一块。[场景示例](../examples/scene/main.mbt)会检查单独渲染的窗口和整图是否吻合，再将两步颜色处理的结果与 `develop()` 对照。
 
 需要一起修改库源码时，在两个目录的上一级运行 `moon work init moondng myproject` 创建[工作区](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)。在 `myproject` 里运行 `moon tree`，可以看到用的是哪一份库。想再试发布包，在 `myproject` 里新开终端。zsh 和 Bash 用 `export MOON_WORK=off`，PowerShell 用 `$env:MOON_WORK = "off"`。
 
@@ -183,22 +187,30 @@ moon run examples/scene --target wasm --release -- examples/7280.dng
 
 ## 在浏览器里使用暗房
 
-用支持 Wasm-GC 的浏览器[打开在线暗房](https://molang163.github.io/moondng/)，从五张样片里选一张，或打开自己的 DNG。照片在本机处理，无需上传。
+在浏览器中[打开在线暗房](https://molang163.github.io/moondng/)，从五张样片里选一张，或打开自己的 DNG。照片在本机处理，无需上传。
 
 要在断网时使用，先[下载离线版（含一张原片）](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html)，再用浏览器打开 `moondng-example.html`。
 
-要从源码构建 0.5.0 暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
+要从源码构建一月版暗房，在仓库根目录运行以下命令。Windows 上可把 `python3` 换成 `python`。
 
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
 
-用支持 Wasm-GC 的浏览器直接打开 `_build/moondng.html`。单文件里自带快速上手用的适马 fp 原片，打开页面前就能断网。点样片、选择本地文件或拖入多张 DNG 都能开始修图。构建时加 `--no-samples` 可以去掉样片，减小文件体积。
+直接打开 `_build/moondng.html`。触屏设备用 Wasm，桌面浏览器需要 Wasm-GC。单文件里自带快速上手用的适马 fp 原片，打开页面前就能断网。点样片、选择本地文件或拖入多张 DNG 都能开始修图。构建时加 `--no-samples` 可以去掉样片，减小文件体积。
 
 - 在**调整**里试试预设、曝光、亮度和白平衡。按 **W** 后点画面中的中性灰，可以校正白平衡。双指或滚轮缩放，拖动画面平移，按住对比按钮看原片，手机上直接按住照片。双击滑杆还原单项，每组标题旁也能整组还原。手机上可以点数字直接输入。
 - 在**裁剪**里调整构图，在**局部**里用画笔、线性渐变或径向蒙版单独调整一块区域。浏览器允许本地存储时会记住调整，DNG 原片保持不变。多张照片之间可以用胶片条复制全局调整。
-- **导出**支持原尺寸或缩小的 JPEG、8/16 位 PNG 和 PPM，也能保存未裁剪的 RAW 原值。可以导出这一张、改过的照片或全部照片。JPEG 保留部分相机和曝光信息，省略定位和机身序列号。手机支持文件分享时，单张照片保存后可在提示中点**分享**。导出面板里的**存配方**把这一套调整存成文件，拖到别的照片上就能套用，也可以[交给命令行处理整个目录](batch.md)。
+- **导出**支持原尺寸或缩小的 JPEG、8/16 位 PNG 和 PPM，也能保存未裁剪的 RAW 原值。可以导出这一张、改过的照片或全部照片。JPEG 保留部分相机和曝光信息，省略定位和机身序列号。手机支持文件分享时，单张照片保存后可在提示中点**分享**。
 - 在**信息 → 显影过程** 里单独查看解码过程。用 **1–4** 从拜耳马赛克切换到成片，按 **Z** 看实际像素，按 **C** 固定一版做分屏对比，按 **J** 在屏幕上标出纯黑和纯白。可以查看单个感光点的读数，切换去马赛克算法、相机配置和附图，下载对应的 PNG 或原值。这里的设置与主界面修图分开。
+
+**一月版暗房**
+
+- **相机**在预设里。它根据[内嵌预览](camera-look.md)估计颜色和明暗，点选后仍能改每个滑杆。没有可靠匹配时，试试其他预设。
+- **合成连拍**可以选同一台相机连续拍的 2–15 张拜耳 DNG。暗房自动区分[相同曝光和包围曝光](burst.md)，合成后能继续调色。
+- **导出 → JPEG → 高光 → HDR** 会写入[增益图](ultra-hdr.md)。支持 HDR 的软件能用它还原更亮的高光。
+- **导出 → DNG → 体积**可选**无损**或**瘦身**。瘦身允许有损压缩，请保留原片。改过照片时，在**调整**里选**带上**就能把修改存进[副本](writing.md)。分享前检查副本里的定位和机身信息。
+- 导出普通 JPEG、PNG 或 PPM 时，点**存配方**。把配方拖到另一张打开的照片上就能套用调整，也能[交给命令行处理整个目录](batch.md)。
 
 要搭建可安装的网页版本并放入五张 [CC0 样片](../studio/photos/gallery.tsv)，构建一个目录，再通过 HTTPS 或本机 localhost 访问。
 

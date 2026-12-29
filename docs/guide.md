@@ -2,9 +2,11 @@
 
 [Back to the quick start](../README.md) · [简体中文](guide.zh-CN.md)
 
-[Native CLI](#inspect-a-compressed-dng-with-the-native-cli) · [RAW samples](#raw-sample-formats) · [Develop options](#develop-options) · [Library](#library-example) · [Scene API](#edit-a-scene-from-this-checkout) · [Darkroom](#offline-darkroom) · [Scope](#scope) · [Verification](#verification)
+[Native CLI](#inspect-a-compressed-dng-with-the-native-cli) · [RAW samples](#raw-sample-formats) · [Recipes and bursts](#recipes-and-bursts) · [Develop options](#develop-options) · [Library](#library-example) · [Scene API](#edit-a-scene-from-this-checkout) · [Darkroom](#offline-darkroom) · [Scope](#scope) · [Verification](#verification)
 
 Follow the [quick start](../README.md#try-a-real-dng) to get the source. Run `moon version --all` to check that `moonc` is `1.0.0-rc3` or newer. Run `moon upgrade` if your compiler is older. Unless you are creating a separate project, run commands from the repository root.
+
+The website, offline download and Mooncakes package are at 0.5.2. [Camera look, external profiles, HDR export, recipes, DNG writing and burst merging](../README.md#january-features-source-only) require the `next/0.6` source.
 
 ## Inspect a compressed DNG with the native CLI
 
@@ -59,7 +61,7 @@ On LG #1043 and Sigma #7280, `t-ujiie-g/tiff` recovered every sensor value that 
 
 `info` emits JSON, including the selected IFD, layout, levels, crop, corrections, profiles and first SOF3 scan when present. `raw` writes headerless little-endian samples in raster order, including masked margins. Each pixel contributes `samples_per_pixel` interleaved values even for separate planes. Typical Bayer, X-Trans and monochrome images have one value per site, RGB LinearRaw has three. The camera may already have interpolated or combined frames.
 
-A DNG can hold several full-resolution RAW frames. moondng picks the largest by pixel count and keeps the first one it encounters in a tie. For example, it develops one frame from a four-frame Pentax K-1 file. It does not merge the frames.
+A DNG can hold several full-resolution RAW frames. moondng picks the largest by pixel count and keeps the first one it encounters in a tie. For example, it develops one frame from a four-frame Pentax K-1 file. It leaves the other three frames out. [Burst merging](burst.md) takes separate DNG files.
 
 | `info` fields | `raw` and browser export | Bytes per sample |
 | --- | --- | --- |
@@ -77,7 +79,9 @@ For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0�
 - `batch IN_DIR OUT_DIR --recipe FILE` applies the same rendering to DNG files in one directory in filename order. Supply a [complete recipe with a format](../examples/light.moondng.json) because there is no output extension. The [batch command](batch.md) reports bad inputs and existing outputs, then continues with the remaining files.
 - `convert IN.dng OUT.dng --recipe FILE` saves edits and a fresh preview in a copy. Omit the recipe to [convert the DNG](writing.md) alone. By default, compressed image blocks are copied. Explicit `--compression jpeg` and `--compression jxl` re-encode losslessly. Use `--lossy` to copy known lossy images and encode the rest, or `--distance 0.3` to force lossy re-encoding. Omit `--compression` with either option. Run `recipe IN.dng` to print the edits and any saved sampling settings, or `null` if absent.
 - `burst a.dng b.dng c.dng out.dng --reference b.dng` merges an [equal-exposure Bayer burst](burst.md). Put the output after all inputs. Omit the reference to choose automatically, or give a unique filename or the exact input path. With `--bracket`, choose one of the shortest exposures.
-- `export-profile IN.dng OUT.dcp --camera-profile 1` exports the second embedded profile. As in `develop`, use the exact name or a zero-based index. Omit the option for the selected profile. To load a file, use `develop IN.dng OUT.png --camera-profile ./OUT.dcp`.
+- `denoise IN.dng OUT.dng --strength 0.7` reduces noise in [a single Bayer DNG](burst.md#单张-raw-降噪) and saves a new DNG.
+- `camera-look IN.dng` estimates [editable settings](camera-look.md) from this photo’s embedded preview. It prints `null` if there is no reliable match. The separate `--look` option controls profile rendering.
+- `export-profile IN.dng OUT.dcp --camera-profile 1` exports the second embedded profile. Omit the option for the selected profile. The embedding policy can prohibit export. Load an [external profile](camera-profiles.md#standalone-dcp--外部相机配置) with `develop IN.dng OUT.png --camera-profile ./OUT.dcp`.
 
 Choose new output paths. Usage or recipe errors return 2. File or processing errors return 1.
 
@@ -96,9 +100,9 @@ Choose new output paths. Usage or recipe errors return 2. File or processing err
 | `--stage` | `sensor`, `demosaic`, `balanced` or `srgb` (default) |
 | `--algorithm` | `bilinear` (default), `malvar` (5 × 5) or `ahd` (adaptive variant) |
 | `--temperature`, `--tint` | 1667–15000 K, −150 to +150. Omit for as-shot balance. |
-| `--camera-profile` | Select the exact profile name or zero-based index from `info`. Defaults to the as-shot name when found, then profile 0. |
+| `--camera-profile` | Use an exact name or zero-based index from `info`, or a path to a `.dcp` file. Defaults to the as-shot name when found, then profile 0. |
 | `--profile` | `auto` combines up to three illuminants within that profile. `single` prefers daylight. |
-| `--look` | Display output uses a [camera look](camera-profiles.md) by default when the selected SDR profile has a look table or tone curve. Use `off` to skip it, or `on` to opt into a look with linear output, an HDR profile or standalone RGB tables. |
+| `--look` | Display output uses the [profile’s rendering](camera-profiles.md) by default when the selected SDR profile has a look table or tone curve. Use `off` to skip it, or `on` to opt into a look with linear output, an HDR profile or standalone RGB tables. |
 | `--icc` | `as-shot` or `current` uses the corresponding embedded input transform. Default `off` uses DNG calibration. |
 | `--lens`, `--hue-sat` | Both default to `on`. `--lens off` skips only optional corrections. `sensor` shares the final trim but skips list 3 channel corrections. `--hue-sat off` disables profile hue/saturation maps. |
 | `--profile-gain` | `on` (default) applies ProfileGainTableMap local brightness compensation in the final stage. Use `off` to compare. |
@@ -119,7 +123,7 @@ Start in the parent directory of the `moondng` checkout. This places the new pro
 moon new myproject
 cd myproject
 moon update
-moon add molang163/moondng
+moon add molang163/moondng@0.5.2
 ```
 
 Replace `cmd/main/moon.pkg` with
@@ -164,8 +168,8 @@ Only the file I/O example is limited to Wasm and Native. The [library](../pkg.ge
 - `raw.value_at(x, y, plane=0)` returns an uncropped value or `None` outside the image. `raw.data[i]` returns a `Double` from `U16`, `U32` or `F32` storage. The legacy `raw.samples` and `raw.sample_at` only expose `U16`. For wider or floating data they return an empty array and `None`.
 - Use `raw.sensor_plane(sample=0)` for CFA data. `meta.black_at` uses active-area coordinates. Map stored coordinates through `raw.mosaic_site` before calling `meta.color_at`. A trimmed site or early warp can leave no exact match.
 - `meta.display_size(best_quality=true)` predicts the size for `raw.develop(best_quality=true)`. `color_transform` reports gains, matrix and interpolation weight. For a [thumbnail](../examples/develop/main.mbt), call `develop(preview_edge=320)`, then `adjust()` on the view in `image.preview`. `image.preview_rgb8()` returns the full image.
-- To decode individual strips or tiles in 0.5.0, start with `let raw = @dng.decode_header(file)` using the complete file. For each entry in `raw.blocks()`, read `length` bytes at `offset` and pass just those bytes to `raw.decode_block(index, bytes)`. Call `raw.put_block(index, block)` once per result, in any order. The last call makes the full raster available.
-- In 0.5.0, `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](../examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
+- To decode individual strips or tiles, start with `let raw = @dng.decode_header(file)` using the complete file. For each entry in `raw.blocks()`, read `length` bytes at `offset` and pass just those bytes to `raw.decode_block(index, bytes)`. Call `raw.put_block(index, block)` once per result, in any order. The last call makes the full raster available.
+- `raw.scene_size()` and `raw.scene(x=0, y=0, width=512, height=320)` address a viewport after cropping and rotation. The [scene example](../examples/scene/main.mbt) checks an independently rendered window and compares the two color passes with `develop()`.
 
 For local development, run `moon work init moondng myproject` in their parent to create a [workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html). Run `moon tree` in `myproject` to see which copy it uses. To try the installed package again, open a new terminal in `myproject` and run `export MOON_WORK=off` in zsh or Bash, or `$env:MOON_WORK = "off"` in PowerShell.
 
@@ -183,22 +187,30 @@ At `step=1` common Bayer windows read only a local neighborhood from the decoded
 
 ## Offline darkroom
 
-[Open the online darkroom](https://molang163.github.io/moondng/) in a browser with Wasm-GC. Choose one of the five sample photos or open your own DNG. The browser processes your photo locally without uploading it.
+[Open the online darkroom](https://molang163.github.io/moondng/) in your browser. Choose one of the five sample photos or open your own DNG. The browser processes your photo locally without uploading it.
 
 For offline use, [download the darkroom with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) and open `moondng-example.html` in your browser.
 
-To build the 0.5.0 editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
+To build the January editor from source, run the following command in the repository root. On Windows, use `python` in place of `python3`.
 
 ```sh
 python3 studio/build.py _build/moondng.html
 ```
 
-Open `_build/moondng.html` directly in a browser with Wasm-GC. The single file includes the Sigma fp DNG from the quick start. Click the thumbnail, select files or drop your own DNGs. You can disconnect before opening the page. Add `--no-samples` for a smaller file.
+Open `_build/moondng.html` directly in a browser. Touch devices use Wasm. Desktop browsers need Wasm-GC. The single file includes the Sigma fp DNG from the quick start. Click the thumbnail, select files or drop your own DNGs. You can disconnect before opening the page. Add `--no-samples` for a smaller file.
 
 - **Adjust** exposure, brightness and white balance, or start from a preset. Press **W** and click a neutral area to set white balance. Pinch or scroll to zoom and drag to pan. Hold Compare to see the original, or press and hold the photo on a phone. Double-click a slider to reset it. The arrow next to a group heading resets the whole group. On a phone, tap the number to type a value.
 - **Crop** or add a **Local** adjustment with a brush, linear gradient or radial mask. The browser remembers edits locally when storage is available. The DNG stays unchanged. Use the filmstrip to copy global adjustments to another photo.
-- **Export** a full-size or reduced JPEG, an 8/16-bit PNG or PPM, or the uncropped RAW samples. Choose one photo, all edited photos or the whole strip. JPEG carries selected camera and exposure tags. Location and camera serial numbers are omitted. On supported phones, tap **Share** in the download notice for a single photo. **Save recipe** in the export dialog keeps the adjustments in a file. Drop it on another photo, or [process a whole folder](#recipes-and-bursts) from the command line.
+- **Export** a full-size or reduced JPEG, an 8/16-bit PNG or PPM, or the uncropped RAW samples. Choose one photo, all edited photos or the whole strip. JPEG carries selected camera and exposure tags. Location and camera serial numbers are omitted. On supported phones, tap **Share** in the download notice for a single photo.
 - **Info → Development steps** opens a separate view for checking the decoder. Press **1–4** to follow a Bayer image from the mosaic to the finished color. **Z** switches to 100%, **C** pins a comparison and **J** marks clipped pixels on screen. Inspect individual samples, choose a demosaicing method, camera profile or auxiliary image, and save its PNG or samples. These controls are independent of the main edits.
+
+**January darkroom**
+
+- Choose **Camera** in the presets to estimate color and brightness from the [embedded preview](camera-look.md). You can still adjust the sliders. Try another preset if there is no reliable match.
+- Choose **Merge burst** and select 2–15 consecutive Bayer DNGs from one camera. The darkroom detects [equal or bracketed exposures](burst.md). Continue editing the merged photo.
+- **Export → JPEG → Highlights → HDR** adds a [gain map](ultra-hdr.md) that compatible viewers use to display brighter highlights.
+- **Export → DNG → Size** offers **Lossless** and **Smaller**. Smaller allows lossy compression, so keep the original. After editing, choose **Edits → Include** to save your changes in the [copy](writing.md). Check for location and camera identifiers before sharing.
+- For standard JPEG, PNG or PPM, choose **Save recipe**. Drop the recipe onto another open photo to apply the edits, or [process an entire folder](batch.md) on the command line.
 
 To host the installable version with five [CC0 examples](../studio/photos/gallery.tsv), build a directory and serve it over HTTPS or localhost.
 
