@@ -135,10 +135,16 @@ async fn denoise(
   }
   let strength = match args {
     [] => 1.0
-    ["--strength", value] =>
-      @string.parse_double(value) catch {
-        _ => raise Usage("expected a number after --strength")
+    ["--strength", value] => {
+      let amount = @string.parse_double(value) catch {
+        _ => raise Usage("--strength needs a value in [0, 1]")
       }
+      guard amount >= 0.0 && amount <= 1.0 else {
+        raise Usage("--strength needs a value in [0, 1]")
+      }
+      amount
+    }
+    ["--strength"] => raise Usage("--strength needs a value in [0, 1]")
     _ => raise Usage("denoise expects INPUT.dng OUTPUT.dng [--strength 0..1]")
   }
   let result = read_input(path, bytes => @burst.denoise_dng(bytes, strength~), (

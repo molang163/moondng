@@ -11,9 +11,12 @@ fn sensor(
   inset~ : Int32 = 0,
   row_deltas~ : Bool = false,
   lut~ : Bool = false,
+  camera~ : Int32 = 0,
+  aperture~ : Int32 = 0,
+  fractional~ : Bool = false,
 ) -> Bytes {
   let rows = h - 2 * inset
-  let table = 320 + (if row_deltas { 8 * rows } else { 0 })
+  let table = 384 + (if row_deltas { 8 * rows } else { 0 })
   let strip = table + (if lut { 512 } else { 0 })
   let header = Array::make(strip, b'\x00')
   fn put(p : Int32, v : Int32, n : Int32) -> Unit {
@@ -27,38 +30,59 @@ fn sensor(
     (258, 3, 1, 16),
     (259, 3, 1, 1),
     (262, 3, 1, 32803),
+  ]
+  if camera != 0 {
+    tags.push((272, 2, 4, 0x434241)) // the same Model, ABC
+  }
+  tags.append([
     (273, 4, 1, strip),
     (277, 3, 1, 1),
     (278, 4, 1, h),
     (279, 4, 1, w * h * 2),
     (33421, 3, 2, 0x00020002),
     (33422, 1, 4, 0x02010100),
-    (33434, 5, 1, 260),
-    (34855, 3, 1, 400),
-    (50706, 1, 4, 0x0401),
-  ]
+    (33434, 5, 1, 320),
+  ])
+  if aperture != 0 {
+    tags.push((33437, 5, 1, 352))
+    put(352, aperture, 4)
+    put(356, 1, 4)
+  }
+  tags.push((34855, 3, 1, 400))
+  tags.push((50706, 1, 4, 0x0401))
+  if camera != 0 {
+    tags.push((50708, 2, 4, camera))
+  }
   if lut {
     tags.push((50712, 3, 256, table))
     for i in 0..<256 {
       put(table + 2 * i, 2 * i, 2)
     }
   }
-  tags.push((50714, 3, 1, 64))
+  if fractional {
+    tags.push((50713, 3, 2, 0x00010002))
+    tags.push((50714, 5, 2, 360))
+    for i, v in [129, 2, 130, 2] {
+      put(360 + i * 4, v, 4)
+    }
+  } else {
+    tags.push((50714, 3, 1, 64))
+  }
   if row_deltas {
-    tags.push((50716, 10, rows, 320))
+    tags.push((50716, 10, rows, 384))
     for i in 0..<rows {
-      put(324 + 8 * i, 1, 4) // 0/1 for every active row
+      put(388 + 8 * i, 1, 4) // 0/1 for every active row
     }
   }
   tags.push((50717, 4, 1, 4369))
   if inset != 0 {
-    tags.push((50829, 3, 4, 284))
+    tags.push((50829, 3, 4, 344))
     for i, value in [inset, inset, h - inset, w - inset] {
-      put(284 + 2 * i, value, 2)
+      put(344 + 2 * i, value, 2)
     }
   }
   if profile {
-    tags.push((51041, 5, 2, 268))
+    tags.push((51041, 5, 2, 328))
   }
   put(0, 0x4949, 2)
   put(2, 42, 2)
@@ -71,13 +95,13 @@ fn sensor(
     put(pos + 4, count, 4)
     put(pos + 8, value, 4)
   }
-  put(260, shutter, 4)
-  put(264, 30, 4)
+  put(320, shutter, 4)
+  put(324, 30, 4)
   // Nearly constant variance, 12 codes RMS above a 64-code pedestal.
-  put(268, 1, 4)
-  put(272, 1000000000, 4)
-  put(276, 144, 4)
-  put(280, 4305 * 4305, 4)
+  put(328, 1, 4)
+  put(332, 1000000000, 4)
+  put(336, 144, 4)
+  put(340, 4305 * 4305, 4)
   Bytes::from_array(header) + Bytes::make(w * h * 2, 0)
 }
 

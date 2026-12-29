@@ -17,6 +17,7 @@ pub fn denoise(
   if strength == 0.0 {
     return image
   }
+  require_linear_codes(image.meta)
   filter_frame(Frame::new(image), strength, 64)
 }
 

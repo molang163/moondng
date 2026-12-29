@@ -6,7 +6,8 @@ import {basename, extname} from "node:path";
 import {save} from "../save.cjs";
 import {fromModule, loadModule, toModule} from "../bridge.mjs";
 
-function usage() {
+function usage(reason) {
+  if (reason) console.error("moondng:", reason);
   console.error("node cmd/burst/main.mjs --target js|wasm-gc burst INPUT.dng ... OUTPUT.dng|OUTPUT.png|OUTPUT.raw [--bracket] [--reference FILE] [--exposure EV]");
   console.error("node cmd/burst/main.mjs --target js|wasm-gc denoise INPUT.dng OUTPUT.dng [--strength 0..1]");
   process.exit(2);
@@ -61,18 +62,17 @@ function burst(api, read, report) {
   console.log(JSON.stringify(info));
 }
 
-function denoise(api, read, report) {
+function denoiseArgs() {
   const [input, out, ...options] = argv;
   if (!input || !out || extname(out).toLowerCase() !== ".dng") usage();
-  if (options.length && (options.length !== 2 || options[0] !== "--strength" || !options[1].trim())) usage();
-  const strength = options.length ? Number(options[1]) : 1;
-  if (!Number.isFinite(strength) || strength < 0 || strength > 1) usage();
-  const result = fromModule(api, api.denoise(read(input), strength));
-  if (!result.length) throw new Error(report());
-  save(out, result);
+  if (options.length && (options[0] !== "--strength" || options.length > 2)) usage();
+  const strength = options.length ? Number(options[1]?.trim() || NaN) : 1;
+  if (!(strength >= 0 && strength <= 1)) usage("--strength needs a value in [0, 1]");
+  return {input, out, strength};
 }
 
 try {
+  const job = op === "denoise" ? denoiseArgs() : null;
   const api = await loadModule(target, "burst");
   const report = () => new TextDecoder().decode(fromModule(api, api.report()));
   const read = path => {
@@ -80,8 +80,11 @@ try {
     return toModule(api, readFileSync(path));
   };
   if (op === "burst") burst(api, read, report);
-  else if (op === "denoise") denoise(api, read, report);
-  else usage();
+  else if (job) {
+    const result = fromModule(api, api.denoise(read(job.input), job.strength));
+    if (!result.length) throw new Error(report());
+    save(job.out, result);
+  } else usage();
 } catch (error) {
   console.error("moondng:", error.message);
   process.exitCode = 1;

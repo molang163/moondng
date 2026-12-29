@@ -43,3 +43,26 @@ test "denoising and merging linearize optical margins exactly once" {
     assert_eq(single.bayer_codes()[0], 74)
   }
 }
+
+///|
+test "zero row deltas do not round away fractional black levels" {
+  let a = @dng.decode(sensor(32, 32, fractional=true))
+  let b = @dng.decode(sensor(32, 32, fractional=true, row_deltas=true))
+  let x = @dng.decode(sensor(32, 32, fractional=true, shutter=2))
+  let y = @dng.decode(
+    sensor(32, 32, fractional=true, shutter=2, row_deltas=true),
+  )
+  for raw in [a, b, x, y] {
+    raw.samples.fill(64)
+  }
+  let k = 16 * 32 + 16
+  let stack = merge([a, a])
+  let clean = denoise(a)
+  let hdr = bracket([a, x]).raw
+  assert_eq(stack.samples[k], 968)
+  assert_eq(clean.samples[k], 968)
+  assert_true((hdr.data[k] * 4304.0 + 0.3).abs() < 0.0001)
+  assert_eq(merge([b, b]).to_le_bytes(), stack.to_le_bytes())
+  assert_eq(denoise(b).to_le_bytes(), clean.to_le_bytes())
+  assert_eq(bracket([b, y]).raw.to_le_bytes(), hdr.to_le_bytes())
+}

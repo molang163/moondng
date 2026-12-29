@@ -28,8 +28,8 @@ fn Noise::variance(self : Noise, signal : Double) -> Double {
 }
 
 ///|
-// Keep the camera's compact raster. Only a LUT or a row/column-dependent
-// pedestal needs a second buffer. All subsequent coordinates are active-relative.
+// Keep the compact linearized raster, including optical margins. A regular
+// Bayer black pattern only needs four phase offsets.
 priv struct Frame {
   raw : @dng.RawImage
   codes : @dng.Samples
@@ -37,16 +37,30 @@ priv struct Frame {
   h : Int32
   pitch : Int32
   origin : Int32
-  black : Array[Double]
+  cell_black : Array[Double]?
   scale : Double
   gain : Double
   noise : Array[Noise]
 }
 
 ///|
+// Subtract the black level at each active site before interpolating. Row
+// and column deltas may be fractional even when the stored codes are not.
+#inline
+fn Frame::above_black(self : Frame, index : Int32, phase : Int32) -> Double {
+  let black = if self.cell_black is Some(levels) {
+    levels[phase]
+  } else {
+    let p = index - self.origin
+    self.raw.meta.black_at(p % self.pitch, p / self.pitch).unwrap()
+  }
+  self.codes[index].to_double() - black
+}
+
+///|
 #inline
 fn Frame::signal(self : Frame, index : Int32, phase : Int32) -> Double {
-  (self.codes[index].to_double() - self.black[phase]) * self.scale
+  self.above_black(index, phase) * self.scale
 }
 
 ///|
@@ -56,46 +70,26 @@ fn Frame::new(
 ) -> Frame raise @dng.DngError {
   let m = raw.meta
   let a = m.active
-  let src = raw.bayer_codes()
+  let codes = raw.bayer_codes()
   guard a.width >= 2 && a.height >= 2 else {
     raise @dng.InvalidOption("burst needs at least one complete Bayer cell")
   }
   let origin = a.y * m.width + a.x
   let peak = m.black_max[0]
   let scale = 1.0 / (m.white - peak)
-  let (codes, black) = if m.black_repeat_dim[0] <= 2 &&
+  let cell_black = if m.black_repeat_dim[0] <= 2 &&
     m.black_repeat_dim[1] <= 2 &&
     m.black_delta_h.is_empty() &&
     m.black_delta_v.is_empty() {
-    (src, m.black)
+    Some(m.black)
   } else {
-    let dst = samples(src.length())
-    // Black deltas are active-relative. Copy the linearized margins as-is.
-    let mut next = 0
-    for y in 0..<a.height {
-      let row = origin + y * m.width
-      for i in next..<row {
-        dst[i] = src[i]
-      }
-      for x in 0..<a.width {
-        let v = src[row + x].to_double() - m.black_at(x, y).unwrap() + peak
-        dst[row + x] = (v + 0.5)
-          .clamp(min=0.0, max=65535.0)
-          .to_int()
-          .to_uint16()
-      }
-      next = row + a.width
-    }
-    for i in next..<src.length() {
-      dst[i] = src[i]
-    }
-    (dst, Array::make(4, peak))
+    None
   }
   let noise = []
   let frame = Frame::{
     raw,
     codes,
-    black,
+    cell_black,
     scale,
     gain,
     origin,
@@ -142,11 +136,11 @@ fn Frame::estimate(self : Frame) -> Noise {
       for phase in 0..<4 {
         let i = self.origin + (y + (phase >> 1)) * self.pitch + x + (phase & 1)
         let j = i + self.pitch * 2
-        let a = self.codes[i].to_double()
-        let b = self.codes[i + 2].to_double()
-        let c = self.codes[j].to_double()
-        let d = self.codes[j + 2].to_double()
-        let signal = ((a + b + c + d) * 0.25 - self.black[phase]) * self.scale
+        let a = self.above_black(i, phase)
+        let b = self.above_black(i + 2, phase)
+        let c = self.above_black(j, phase)
+        let d = self.above_black(j + 2, phase)
+        let signal = (a + b + c + d) * 0.25 * self.scale
         if signal >= 0.95 {
           continue
         }
@@ -206,6 +200,17 @@ fn Frame::estimate(self : Frame) -> Noise {
 }
 
 ///|
+// with_mosaic and DNG replacement both retain OpcodeList2. A mapping
+// curve such as the one in convert --lossy would run twice if applied here.
+fn require_linear_codes(m : @dng.Metadata) -> Unit raise @dng.DngError {
+  if m.opcode_lists[1].any(op => op.applied && (op.id == 7U || op.id == 8U)) {
+    raise @dng.Unsupported(
+      "burst and denoise need linear Bayer samples before OpcodeList2. Use the original DNG without MapTable or MapPolynomial",
+    )
+  }
+}
+
+///|
 fn check_inputs(
   images : Array[@dng.RawImage],
   reference : Int32?,
@@ -219,6 +224,9 @@ fn check_inputs(
   }
   let m = images[0].meta
   for image in images {
+    if images.length() > 1 {
+      require_linear_codes(image.meta)
+    }
     guard @shots.matching(m, image.meta) else {
       raise @dng.InvalidOption(
         "burst requires matching camera, orientation and Bayer geometry",
