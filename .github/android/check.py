@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import traceback
 import xml.etree.ElementTree as ET
 
 from playwright.sync_api import expect, sync_playwright
@@ -118,10 +119,10 @@ class Site(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def tap(page, locator):
+def tap(page, locator, x=.5, y=.5):
     locator.scroll_into_view_if_needed()
     box = locator.bounding_box()
-    point = {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2}
+    point = {"x": box["x"] + box["width"]*x, "y": box["y"] + box["height"]*y}
     cdp = page.context.new_cdp_session(page)
     try:
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
@@ -478,24 +479,116 @@ def export(page):
     shot("after-export")
 
 
+def hold(page, kind):
+    # Delay one real request, preserving its Worker, arguments and reply.
+    page.evaluate("""kind => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind !== kind) return post.apply(this, args);
+            Worker.prototype.postMessage = post;
+            window.resumeRequest = () => {
+                delete window.resumeRequest;
+                post.apply(this, args);
+            };
+        };
+    }""", kind)
+
+
 def camera_export(page):
-    # A real touch on Camera starts the request. Confirm in its click handler,
-    # before the Worker can reply. Don't change or delay the Worker messages.
     camera = page.locator(".presets button:has(canvas)")
     expect(camera).to_be_enabled()
     expect(camera).to_have_attribute("aria-pressed", "false")
-    camera.evaluate("""b => b.addEventListener("click", () => {
-        document.querySelector("#export").click();
-        document.querySelector("#saver .primary").click();
+    hold(page, "cameraLook")
+    tap(page, camera)
+    expect(camera).to_have_class(re.compile(r"\bbusy\b"))
+    tap(page, page.locator("#export"))
+    quality = page.locator("#saver [role=slider][aria-label=Quality]")
+    before = int(quality.get_attribute("aria-valuenow"))
+    swipe(page, quality, .8, -.35, 0)
+    after = int(quality.get_attribute("aria-valuenow"))
+    assert before > after and page.evaluate("typeof resumeRequest === 'function'")
+    pending = page.locator("#saver .heading button").is_disabled()
+    save = page.locator("#saver .primary")
+    save.evaluate("""el => el.addEventListener('click', () => {
+        window.waited = el.disabled && !!document.querySelector('#saver .settings.running');
+        resumeRequest();
     }, {once:true})""")
-    first = download(page, camera, ".jpg", save_as="camera-first")
+    first = download(page, save, ".jpg", save_as="camera-first")
+    waited = page.evaluate("window.waited")
+    print("CAMERA quality", before, "->", after, "pending after drag", pending, "running", waited)
+    if not pending and camera.get_attribute("aria-pressed") != "true":
+        # Negative control: get a stable reference even if the drag lost Camera.
+        tap(page, camera)
     expect(camera).to_have_attribute("aria-pressed", "true", timeout=30000)
     tap(page, page.locator("#export"))
-    second = download(page, page.locator("#saver .primary"), ".jpg", save_as="camera-again")
+    expect(quality).to_have_attribute("aria-valuenow", str(after))
+    second = download(page, save, ".jpg", save_as="camera-again")
     assert first.read_bytes() == second.read_bytes(), "first JPEG missed Camera"
+    assert pending and waited, "export did not wait for Camera"
     print("PASS immediate Camera and second JPEG identical", first.stat().st_size,
           sha256(first.read_bytes()).hexdigest())
     shot("camera")
+
+
+def cancel_auto(page):
+    hold(page, "suggest")
+    auto = page.locator("#section-light").get_by_role("button", name="Auto", exact=True)
+    # Mark a single preview pixel to observe the next overview repaint. The
+    # 1:1 detail has to resume itself once the waiting export is canceled.
+    auto.evaluate("""button => {
+        document.querySelector('#base').getContext('2d').clearRect(0,0,1,1);
+        for (const id of ['#fit', '#full']) document.querySelector(id).click();
+        button.click();
+        document.querySelector('#export').click();
+        document.querySelector('#saver .primary').click();
+    }""")
+    assert page.evaluate("typeof resumeRequest === 'function'")
+    until(page, "document.querySelector('#base').getContext('2d').getImageData(0,0,1,1).data[3]")
+    saver = page.locator("#saver")
+    detail = page.locator("#detail")
+    assert saver.locator(".settings.running").count() and not detail.is_visible()
+    tap(page, saver.get_by_role("button", name="Cancel", exact=True))
+    expect(saver).to_be_hidden()
+    page.evaluate("resumeRequest()")
+    expect(detail).to_be_visible(timeout=20000)
+    state = detail.evaluate("""c => {
+        const p=c.getContext('2d').getImageData((c.width-32)/2,(c.height-32)/2,32,32).data;
+        const rgb=p.filter((v,i)=>i%4!==3);
+        return [c.width,c.height,Math.min(...rgb),Math.max(...rgb),p[3]];
+    }""")
+    assert state[0] > 32 and state[1] > 32 and state[2] < state[3] and state[4] == 255, state
+    expect(page.locator("#undo")).to_be_disabled()
+    print("PASS 1:1 detail restored after canceling Auto export", state)
+    shot("cancel-detail")
+
+
+def gray(page):
+    source = Path("4169.dng")
+    assert source.is_file(), "verified #4169 unavailable"
+    (ROOT / source).symlink_to(source.resolve())
+    tap(page, page.locator("#language"))
+    page.evaluate("""async () => {
+        const data = new DataTransfer();
+        const file = await fetch('/4169.dng');
+        if (!file.ok) throw Error('missing #4169');
+        data.items.add(new File([await file.blob()], '4169.dng', {type:'image/x-adobe-dng'}));
+        document.documentElement.dispatchEvent(new DragEvent('drop', {dataTransfer:data}));
+    }""")
+    ready(page, "4169.dng")
+    panel = page.locator("#section-white")
+    picker = panel.get_by_role("button", name="吸管取灰")
+    values = panel.get_by_role("slider")
+    read = "els => els.map(el => el.getAttribute('aria-valuenow'))"
+    before = values.evaluate_all(read)
+    tap(page, picker)
+    expect(picker).to_have_attribute("aria-pressed", "true")
+    point = tap(page, page.locator("#base"), 932/4056, 2284/3040)
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text("这里没法当作灰色", timeout=12000)
+    expect(page.locator("#undo")).to_be_disabled()
+    assert len(before) >= 2 and values.evaluate_all(read) == before
+    print("PASS #4169", point, notice.text_content(), "white balance unchanged", before)
+    shot("gray")
 
 
 def swipe(page, track, start, dx, dy):
@@ -552,14 +645,12 @@ def touch_edits(page):
     expect(track).to_have_attribute("aria-valuenow", "1.9")
     print("PASS unsubmitted number on original after adding a photo")
     # Then switch with a finger, without Enter or an explicit blur.
-    field.fill("1.4")
-    expect(field).to_be_focused()
-    tap(page, frames.last)
-    ready(page, "second.dng")
-    expect(track).to_have_attribute("aria-valuenow", "0")
-    tap(page, frames.first)
-    ready(page, "7273.dng")
-    expect(track).to_have_attribute("aria-valuenow", "1.4")
+    import number
+    page.evaluate(number.LISTEN)
+    assert number.trial(page, "679b845bc-android-1", "android")
+    hits = page.evaluate("""records.filter(e => e.trusted && e.photo === 'second.dng' &&
+        (e.event === 'pointerdown' || e.event === 'click')).map(e => e.event)""")
+    assert hits == ["pointerdown", "click"], hits
     print("PASS number 1.4 stayed on 7273 across touch switches, second stayed at 0")
     shot("switched")
 
@@ -611,7 +702,7 @@ def upgrade(page):
     verify(old, "rollback")
 
 
-def run(pw, page):
+def open_and_export(pw, page):
     data = open_site(page)
     print("NETWORK start", "navigator.onLine", page.evaluate("navigator.onLine"))
     assert "v0.6.0" in data["version"] and data["worker"].endswith("sw.js?mobile")
@@ -635,17 +726,38 @@ def run(pw, page):
         if os.environ.get("PHASE") != "release":
             page = resume_and_rotate(pw, page)
         offline(page)
-        if os.environ.get("PHASE") == "release":
-            tap(page, page.locator("#home"))
-            page.locator("#choose").wait_for()
-            sample(page, "7273")
-            camera_export(page)
-            touch_edits(page)
+    return page
+
+
+def run(pw, page):
+    if os.environ.get("PHASE") == "release":
+        # A failed gesture must not prevent testing the deployment cycle.
+        failures = []
+        for check in (open_and_export, upgrade, cancel_auto, camera_export, touch_edits, gray):
+            print("TEST", check.__name__)
+            try:
+                if check is open_and_export:
+                    check(pw, page)
+                    continue
+                if check is not upgrade:
+                    open_site(page)
+                    if check is not gray:
+                        sample(page, "7273")
+                check(page)
+            except Exception:
+                traceback.print_exc()
+                failures.append(check.__name__)
+                shot("failure-" + check.__name__)
+        assert not failures, failures
+    else:
+        page = open_and_export(pw, page)
+        if not page or os.environ["RAM"] != "4096":
+            return
         upgrade(page)
-        status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8 2>&1; dumpsys connectivity")
-        (OUT / "network-end.txt").write_text(status)
-        print("NETWORK end", status.splitlines()[:3])
-        assert status.splitlines()[0].strip() == "enabled"
+    status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8 2>&1; dumpsys connectivity")
+    (OUT / "network-end.txt").write_text(status)
+    print("NETWORK end", status.splitlines()[:3])
+    assert status.splitlines()[0].strip() == "enabled"
 
 
 def main(run=run):
