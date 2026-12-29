@@ -53,14 +53,12 @@ fn validate_lossy(
       "lossy JPEG XL needs a simple black pattern and no OpcodeList1",
     )
   }
-  // Transparency is registered to the stored RAW, not to ActiveArea.
+  // Padding can invalidate a main mask or make a mismatched one appear valid.
   if bayer &&
-    m.auxiliary.any(a => {
-      a.role is Transparency && a.width == m.width && a.height == m.height
-    }) &&
+    m.auxiliary.any(a => a.role is Transparency) &&
     (bayer_axis(m.width).1 != m.width || bayer_axis(m.height).1 != m.height) {
     raise @dng.Unsupported(
-      "lossy JPEG XL cannot pad a Bayer RAW with a transparency mask, use lossless conversion",
+      "lossy JPEG XL cannot pad a Bayer RAW with a transparency mask",
     )
   }
 }
@@ -72,6 +70,34 @@ fn bayer_axis(n : Int32) -> (Int32, Int32) {
   let half = ceil_div(n, 2)
   let side = ceil_div(tile_side(half, 256), 16) * 16
   (side, 2 * ceil_div(half, side) * side)
+}
+
+///|
+fn Container::preserve_bounds(self : Container, m : @dng.Metadata) -> Unit {
+  let raw = self.raw.fields
+  // Never let an ignored rectangle become a black reference in the padding.
+  if m.compatibility.issues.any(i => i.field == "MaskedAreas") {
+    raw.remove(50830)
+  }
+  // Some readers otherwise use the padded dimensions as their default crop.
+  let size = [m.active.width, m.active.height]
+  if !raw.contains(50720) {
+    raw[50720] = longs(self.le, size)
+  } else if m.compatibility.issues.any(i => i.field == "DefaultCropSize") &&
+    raw[50720] is Field(5, 2, values) {
+    // A zero denominator defaults just that axis. Keep the other fraction exact.
+    let out = @buffer.Buffer()
+    for i, extent in size {
+      let p = 8 * i
+      if values[p + 4:p + 8] is [0, 0, 0, 0] {
+        num(out, self.le, 4, extent.to_int64())
+        num(out, self.le, 4, 1L)
+      } else {
+        out.write_bytesview(values[p:p + 8])
+      }
+    }
+    raw[50720] = Field(5, 2, out.to_bytes()[:])
+  }
 }
 
 ///|
@@ -90,11 +116,8 @@ fn start_lossy(
     guard width <= 100000 && height <= 100000 && width <= 256000000 / height else {
       raise @dng.Unsupported("padded Bayer image exceeds the DNG size limit")
     }
-    // Extending the image must not turn a rejected rectangle into a
-    // black reference made of repeated edge samples.
-    if (width != m.width || height != m.height) &&
-      m.compatibility.issues.any(issue => issue.field == "MaskedAreas") {
-      file.raw.fields.remove(50830)
+    if width != m.width || height != m.height {
+      file.preserve_bounds(m)
     }
     // Keep the input stride and row count for push and the size comparison.
     let across = width / tw
