@@ -490,7 +490,8 @@ def main():
     devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
     (OUT / "devices.json").write_text(json.dumps(devices, indent=2))
     versions = sorted((r for r in devices if ".iOS-" in r and devices[r]), key=runtime_order)
-    primary = versions[0] if role == "oldest" else versions[-1]
+    small = role == "oldest" or (role == "upgrade" and os.environ.get("SAFARI_SE") == "1")
+    primary = versions[0] if small else versions[-1]
     if role == "tablet":
         primary = next((r for r in versions if r.endswith(".iOS-26-4")), primary)
         pads = [d for d in devices[primary] if d["name"].startswith("iPad")]
@@ -514,7 +515,7 @@ def main():
             raise RuntimeError(failures)
         return
     phones = [d for d in devices[primary] if d["name"].startswith("iPhone")]
-    model = " SE" if role == "oldest" else " Pro"
+    model = " SE" if small else " Pro"
     device = next((d for d in phones if d["name"].endswith(model) or model == " SE" and model in d["name"]), phones[0])
     simulator(primary, device, role)
 

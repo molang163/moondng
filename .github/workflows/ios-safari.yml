@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: e7c8f3345f93739fc22d5cd30a6982ed2cef6576
+          ref: 6461279e709f02b120e1f100565440241038b526
           path: candidate
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
@@ -48,8 +48,9 @@ jobs:
 
   simulator:
     needs: gallery
-    runs-on: macos-15
+    runs-on: macos-15-intel
     env:
+      SAFARI_SE: '1'
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 65
     steps:
