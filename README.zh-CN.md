@@ -81,16 +81,16 @@ moon run cmd/main --target wasm --release
 
 ## 命令行
 
-下面装好 `moondng` 命令。它会编译成本机程序，需要 C 编译器。
+留在 `rawdemo` 目录里。有 C 编译器时，先安装原生命令行工具，再显影样片。
 
 ```sh
 moon install molang163/moondng/cmd/moondng
 moondng develop photo.dng photo.jpg
 ```
 
-没有 C 编译器时，在源码目录里用 `moon run cmd/moondng --target wasm --release --` 代替 `moondng`。
+没有 C 编译器时，跳过 `moon install`。把上面第二行和下表各条命令开头的 `moondng` 换成 `moon run ../moondng/cmd/moondng --target wasm --release --`。
 
-下面的命令接着在 `rawdemo` 里运行。先用 `cp ../moondng/examples/*.json .` 拷来两份配方。`camera.dng`、`camera.dcp` 和三张连拍请换成自己的文件。
+用 `cp ../moondng/examples/*.json .` 拷来两份配方。`camera.dng`、`camera.dcp` 和三张连拍请换成自己的文件。
 
 | 想要什么 | 命令 | 在暗房里 |
 | --- | --- | --- |

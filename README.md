@@ -83,16 +83,16 @@ moon run cmd/main --target wasm --release
 
 ## Command line
 
-This installs the `moondng` command. It compiles a native program, so it needs a C compiler.
+Stay in `rawdemo`. If you have a C compiler, install the native command and develop the sample photo.
 
 ```sh
 moon install molang163/moondng/cmd/moondng
 moondng develop photo.dng photo.jpg
 ```
 
-Without one, use `moon run cmd/moondng --target wasm --release --` from a checkout in place of `moondng`.
+Without a C compiler, skip `moon install`. In the command above and the examples below, replace the leading `moondng` with `moon run ../moondng/cmd/moondng --target wasm --release --`.
 
-The commands below continue in `rawdemo`. Run `cp ../moondng/examples/*.json .` first to get the two recipes. `camera.dng`, `camera.dcp` and the three burst frames stand for your own files.
+Run `cp ../moondng/examples/*.json .` to copy the two recipes. `camera.dng`, `camera.dcp` and the three burst frames stand for your own files.
 
 | To get | Run | In the darkroom |
 | --- | --- | --- |
