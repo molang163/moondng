@@ -10,7 +10,7 @@ function usage(reason) {
   if (reason) console.error("moondng: " + reason);
   console.error("node cmd/convert/main.mjs --target js|wasm-gc convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]");
   console.error("auto keeps compressed images where possible. jpeg and jxl re-encode losslessly.");
-  console.error("--lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2 or RGB at 0.5 only if smaller than auto. Unsupported layouts use auto. --distance 0.1..3 forces lossy encoding.");
+  console.error("--lossy uses auto for known lossy images. Otherwise it uses Bayer/gray at 0.2 or RGB at 0.5 only if smaller than auto. Unsupported layouts use auto. --distance 0.1..3 forces lossy encoding.");
   console.error("node cmd/convert/main.mjs --target js|wasm-gc recipe INPUT.dng");
   process.exit(2);
 }

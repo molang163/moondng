@@ -612,6 +612,19 @@ test "Auto preserves lossy RGB JPEG strips and tiles, including shared tables" {
     let forced = convert(source, compression=LosslessJPEG)
     verify(source, forced)
     assert_eq(@dng.inspect_dng(forced).compression, 7)
+    // The original DCT block is readable only at a sector boundary.
+    // Relocating it verbatim would invalidate the nonzero padding.
+    let pad = (0 - header_size - block.length()) & 511
+    assert_true(pad > 0)
+    let padded = block + Bytes::make(pad, 0xa5)
+    let aligned = { ..enc, header_size, sizes: [padded.length()], }.seal([
+      padded,
+    ])
+    for lossy in [false, true] {
+      let result = convert_verified(aligned, lossy~)
+      assert_eq(@dng.inspect_dng(result).compression, 7)
+      check_dng(small(8 * 8 * 3, _ => 128), result)
+    }
     let (writer, _) = transcode(source)
     let changed = Ok(writer.push(small(8 * 8 * 3, _ => 127))) catch {
       e => Err(e)

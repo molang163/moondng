@@ -64,8 +64,12 @@ fn Container::movable_blocks(
   }
   // The new digest raises DNGVersion to at least 1.4. A 1.0 SOF3
   // stream uses different category-16 differences and end-of-scan fill.
-  if m.compression == 7 &&
-    (version_number(m.version) < 0x01010000 || !parts.all(movable_jpeg)) {
+  if m.compression == 7 && version_number(m.version) < 0x01010000 {
+    return None
+  }
+  // A DCT strip can also rely on the old sector boundary. Store the
+  // decoded samples losslessly rather than quantizing them a second time.
+  if m.compression is (7 | 34892) && !parts.all(movable_jpeg) {
     return None
   }
   Some(parts)
