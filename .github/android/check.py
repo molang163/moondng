@@ -647,7 +647,7 @@ def touch_edits(page):
     # Then switch with a finger, without Enter or an explicit blur.
     import number
     page.evaluate(number.LISTEN)
-    assert number.trial(page, "1d0e93ddb-android-1", "android")
+    assert number.trial(page, "8e33a0680-android-1", "android")
     hits = page.evaluate("""records.filter(e => e.trusted && e.photo === 'second.dng' &&
         (e.event === 'pointerdown' || e.event === 'click')).map(e => e.event)""")
     assert hits == ["pointerdown", "click"], hits
