@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn check_matching(Array[@moondng.RawImage], Int32?, paths? : Array[String]) -> Unit raise @moondng.DngError
+
 pub fn levels(Array[@moondng.RawImage]) -> Array[Double]?
 
 pub fn matching(@moondng.Metadata, @moondng.Metadata) -> Bool

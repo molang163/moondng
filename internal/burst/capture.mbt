@@ -21,17 +21,63 @@ fn exposure(m : @dng.Metadata) -> Double? {
 }
 
 ///|
+fn mismatch(a : @dng.Metadata, b : @dng.Metadata) -> (String, String, String)? {
+  fn camera(field : String, x : String, y : String) {
+    Some((field, Json::string(x).stringify(), Json::string(y).stringify()))
+  }
+  fn area(r : @dng.Rect) {
+    "\{r.width}x\{r.height} at (\{r.x},\{r.y})"
+  }
+  let u = a.capture.unique_camera_model.unwrap_or(a.model)
+  let v = b.capture.unique_camera_model.unwrap_or(b.model)
+  if a.make != b.make {
+    camera("camera make", a.make, b.make)
+  } else if a.model != b.model {
+    camera("camera model", a.model, b.model)
+  } else if u != v {
+    camera("UniqueCameraModel", u, v)
+  } else if a.orientation != b.orientation {
+    Some(("orientation", "\{a.orientation}", "\{b.orientation}"))
+  } else if a.width != b.width || a.height != b.height {
+    Some(("size", "\{a.width}x\{a.height}", "\{b.width}x\{b.height}"))
+  } else if a.active != b.active {
+    Some(("active area", area(a.active), area(b.active)))
+  } else if a.bayer != b.bayer {
+    Some(("Bayer pattern", "\{a.bayer}", "\{b.bayer}"))
+  } else {
+    None
+  }
+}
+
+///|
 /// The worker makes the same decision as the library before starting a merge.
-pub fn matching(m : @dng.Metadata, o : @dng.Metadata) -> Bool {
-  m.width == o.width &&
-  m.height == o.height &&
-  m.active == o.active &&
-  m.orientation == o.orientation &&
-  m.bayer == o.bayer &&
-  m.make == o.make &&
-  m.model == o.model &&
-  m.capture.unique_camera_model.unwrap_or(m.model) ==
-  o.capture.unique_camera_model.unwrap_or(o.model)
+pub fn matching(a : @dng.Metadata, b : @dng.Metadata) -> Bool {
+  mismatch(a, b) is None
+}
+
+///|
+/// The CLI can name both files. Library callers have only the input order.
+/// Automatic reference selection happens after the metadata check.
+pub fn check_matching(
+  images : Array[@dng.RawImage],
+  reference : Int32?,
+  paths? : Array[String],
+) -> Unit raise @dng.DngError {
+  fn label(i : Int32) {
+    match paths {
+      Some(files) => Json::string(files[i]).stringify()
+      None => "frame \{i + 1}"
+    }
+  }
+  let base = reference.unwrap_or(0)
+  for i, image in images {
+    if i != base &&
+      mismatch(image.meta, images[base].meta) is Some((field, a, b)) {
+      raise @dng.InvalidOption(
+        "burst \{field} mismatch: \{label(i)} has \{a}, \{label(base)} has \{b}",
+      )
+    }
+  }
 }
 
 ///|

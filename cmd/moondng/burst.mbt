@@ -77,6 +77,7 @@ async fn burst(args : ArrayView[String]) -> Unit {
   for path in paths {
     frames.push(read_photo(path))
   }
+  @shots.check_matching(frames, reference, paths~)
   fn render(raw : @dng.RawImage) -> Bytes raise @dng.DngError {
     if png {
       raw.develop(exposure=exposure.unwrap_or(0.0)).png()

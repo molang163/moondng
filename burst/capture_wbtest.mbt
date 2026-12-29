@@ -7,7 +7,14 @@ test "the same Model does not override two different UniqueCameraModel tags" {
   let b = @dng.decode(sensor(32, 32, camera=0x324141))
   assert_eq(a.meta.model, b.meta.model)
   let result = Ok(prepare([a, b])) catch { e => Err(e) }
-  assert_true(result is Err(@dng.InvalidOption(_)))
+  assert_true(
+    result
+    is Err(
+      @dng.InvalidOption(
+        "burst UniqueCameraModel mismatch: frame 2 has \"AA2\", frame 1 has \"AA1\"",
+      ),
+    ),
+  )
 }
 
 ///|

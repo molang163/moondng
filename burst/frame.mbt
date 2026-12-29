@@ -222,16 +222,11 @@ fn check_inputs(
   if reference is Some(i) && (i < 0 || i >= images.length()) {
     raise @dng.InvalidOption("burst reference index out of range")
   }
-  let m = images[0].meta
-  for image in images {
-    if images.length() > 1 {
+  if images.length() > 1 {
+    for image in images {
       require_linear_codes(image.meta)
     }
-    guard @shots.matching(m, image.meta) else {
-      raise @dng.InvalidOption(
-        "burst requires matching camera, orientation and Bayer geometry",
-      )
-    }
+    @shots.check_matching(images, reference)
   }
   if !bracket && @shots.varied(images) {
     raise @dng.InvalidOption("burst requires equal exposures")
