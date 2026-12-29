@@ -43,7 +43,8 @@ function develop(target, file, args) {
     throw Error("input exceeds the 512 MiB Node CLI limit");
   const input = fs.readFileSync(file);
   if (!input.length) throw Error("empty DNG input");
-  return run(input);
+  const data = run(input);
+  return {data, omitted: api.omitted_gain()};
 }
 
 const [target, input, output, ...options] = process.argv.slice(2);
@@ -62,12 +63,13 @@ if (!["js", "wasm-gc"].includes(target) || !input || !output) {
       // Carry the original bytes through the NUL-separated Wasm-GC arguments.
       options[recipe + 1] = fs.readFileSync(file, "base64");
     }
-    const data = develop(target, input, [output, ...options]);
+    const {data, omitted} = develop(target, input, [output, ...options]);
     try {
       save(output, data);
     } catch (err) {
       throw Error("cannot write '" + output + "': " + err.message);
     }
+    if (omitted) console.error("moondng: no HDR highlights to store, saved a standard JPEG");
   } catch (err) {
     console.error("moondng: " + err.message);
     process.exitCode ||= 1;

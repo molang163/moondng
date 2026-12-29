@@ -124,11 +124,14 @@ class CliTest(unittest.TestCase):
         self.source.write_bytes(fixture())
 
     def cli(self, *args, status=0):
+        return self.cli_result(*args, status=status).stdout
+
+    def cli_result(self, *args, status=0):
         result = subprocess.run([CLI, *args], cwd=self.folder, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr)
         if status:
             self.assertIn(b"moondng:", result.stderr)
-        return result.stdout
+        return result
 
     def test_camera_look_distinguishes_missing_preview_from_bad_input(self):
         self.assertEqual(self.cli("camera-look", self.source), b"null\n")
@@ -599,8 +602,26 @@ class CliTest(unittest.TestCase):
             self.cli("develop", self.source, name, "--quality", "88", "--ultra-hdr", *flags)
             self.assertEqual((self.folder / name).read_bytes(), plain)
 
+    def test_ultra_hdr_reports_only_a_saved_fallback(self):
+        recipe = self.folder / "dark.json"
+        recipe.write_text('{"exposure":-5}')
+        note = b"no HDR highlights to store, saved a standard JPEG"
+        for i, flags in enumerate(([], ["--recipe", recipe])):
+            with self.subTest(flags=flags):
+                plain, hdr = self.folder / f"plain-{i}.jpg", self.folder / f"hdr-{i}.jpg"
+                args = ["develop", self.source]
+                options = ["--ultra-hdr", *(["--rgb-gain-map"] if i else []), *flags]
+                self.assertEqual(self.cli_result(*args, plain, *flags).stderr, b"")
+                result = self.cli_result(*args, hdr, *options)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(hdr.read_bytes(), plain.read_bytes())
+                failed = self.cli_result(*args, hdr, *options, status=1)
+                self.assertNotIn(note, failed.stderr)
+                self.assertIn(note, result.stderr)
+
     def test_ultra_hdr_readme_sample_keeps_its_highlights(self):
-        self.cli("develop", RECIPE.with_name("7280.dng"), "hdr.jpg", "--ultra-hdr")
+        hdr = self.cli_result("develop", RECIPE.with_name("7280.dng"), "hdr.jpg", "--ultra-hdr")
+        self.assertEqual(hdr.stderr, b"")
         data = (self.folder / "hdr.jpg").read_bytes()
         self.assertIn(b"MPF\0", data)
         self.assertIn(b"\xff\xd9\xff\xd8", data)

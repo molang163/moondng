@@ -26,6 +26,7 @@ fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
         @dng.decode(data),
         settings,
         hdr?,
+        omitted_gain~,
       )
       let result = @buffer.from_bytes(header)
       for index in 0..<count {
@@ -52,7 +53,7 @@ fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
   } else {
     None
   }
-  let (data, header) = (plan.encode)(raw, mask)
+  let (data, header) = (plan.encode)(raw, mask, omitted_gain)
   if header is Some(h) {
     h + data
   } else {
@@ -64,6 +65,15 @@ fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
 let code : Ref[Int32] = Ref(0)
 
 ///|
+let omitted_gain : Ref[Bool] = Ref(false)
+
+///|
+#export_name("omitted_gain")
+pub fn gain_omitted() -> Bool {
+  omitted_gain.val
+}
+
+///|
 #export_name("status")
 pub fn status() -> Int32 {
   code.val
@@ -72,6 +82,7 @@ pub fn status() -> Int32 {
 ///|
 fn encode(args : ArrayView[String], data : Bytes) -> Bytes {
   code.val = 0
+  omitted_gain.val = false
   render(args, data) catch {
     @develop.Usage(message) | @hdr.InvalidOption(message) => {
       code.val = 2

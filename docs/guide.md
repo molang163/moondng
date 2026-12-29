@@ -92,7 +92,7 @@ Choose new output paths. Usage or recipe errors return 2. File or processing err
 | --- | --- |
 | `--recipe FILE` | Use a [studio recipe or edit JSON](#recipes-and-bursts) on its own. |
 | `--quality N` | JPEG quality from 1 to 100 (default 92). |
-| `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. The next three options require this flag. |
+| `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. If all gain codes are zero, the CLI saves a standard JPEG, reports this on stderr and exits with status 0. The next three options require this flag. |
 | `--headroom N` | HDR peak divided by SDR white, 1.01–32 (default 4). |
 | `--gain-map-scale N` | Divide each gain map dimension by 1, 2, 4 (default) or 8. |
 | `--rgb-gain-map` | Repeat the gain in all three channels for readers without grayscale support. |

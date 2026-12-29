@@ -4,6 +4,7 @@ package "molang163/moondng/internal/develop"
 import {
   "molang163/moondng",
   "molang163/moondng/internal/output",
+  "moonbitlang/core/ref",
 }
 
 // Values
@@ -34,7 +35,7 @@ pub struct Plan {
   image : Int32?
   mask : Int32?
   selected : String?
-  encode : (@moondng.RawImage, @moondng.AuxiliaryImage?) -> (Bytes, Bytes?) raise
+  encode : (@moondng.RawImage, @moondng.AuxiliaryImage?, @ref.Ref[Bool]) -> (Bytes, Bytes?) raise
 }
 
 // Type aliases

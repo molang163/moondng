@@ -96,6 +96,7 @@ pub fn encoded_strips(
   raw : @dng.RawImage,
   settings : @recipe.Settings,
   hdr? : HdrOptions,
+  omitted_gain? : Ref[Bool],
 ) -> (Bytes, Int32, (Int32) -> Bytes raise @dng.DngError) raise {
   let (plan, noise, renderer) = renderers(raw, settings)
   let (writer, header) = Writer::new(
@@ -138,7 +139,11 @@ pub fn encoded_strips(
     scans.push(scan)
     gains.write_bytesview(codes)
   }
-  let header = if gains.view().iter().any(code => code != 0) {
+  let has_gain = gains.view().iter().any(code => code != 0)
+  if omitted_gain is Some(flag) {
+    flag.val = !has_gain
+  }
+  let header = if has_gain {
     let exif = jpeg_exif(raw.meta, plan.width, plan.height)
     let (primary, secondary) = map.finish(size, gains.to_bytes(), exif~)
     scans.push(secondary)

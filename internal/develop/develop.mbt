@@ -95,7 +95,7 @@ pub struct Plan {
   mask : Int32?
   selected : String?
   // Keep the optional PPM header separate so the CLI can stream both parts.
-  encode : (@dng.RawImage, @dng.AuxiliaryImage?) -> (Bytes, Bytes?) raise
+  encode : (@dng.RawImage, @dng.AuxiliaryImage?, Ref[Bool]) -> (Bytes, Bytes?) raise
 }
 
 ///|
@@ -344,6 +344,7 @@ pub fn plan(
   fn encode(
     raw : @dng.RawImage,
     mask : @dng.AuxiliaryImage?,
+    omitted_gain : Ref[Bool],
   ) -> (Bytes, Bytes?) raise {
     let samples = if raw.meta.bayer == NoCFA {
       1
@@ -382,7 +383,15 @@ pub fn plan(
         raise Usage(@recipe.JPEG_SIZE_ERROR)
       }
       (
-        @hdr.jpeg(image, linear?, quality~, headroom?, scale?, rgb_gain_map~),
+        @hdr.jpeg(
+          image,
+          linear?,
+          quality~,
+          headroom?,
+          scale?,
+          rgb_gain_map~,
+          omitted_gain~,
+        ),
         None,
       )
     } else if png {

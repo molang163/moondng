@@ -30,6 +30,20 @@ class NodeDevelop(unittest.TestCase):
             self.assertIn(b"moondng:", result.stderr)
         return result
 
+    def test_ultra_hdr_reports_only_a_saved_fallback(self):
+        recipe = self.folder / "dark.json"
+        recipe.write_text('{"exposure":-5}')
+        for target in ("js", "wasm-gc"):
+            for flags in ([], ["--recipe", recipe, "--rgb-gain-map"]):
+                with self.subTest(target=target, flags=flags):
+                    out = self.folder / "dark.jpg"
+                    result = self.node(target, self.ramp, out, "--ultra-hdr", *flags)
+                    self.assertEqual(result.stdout, b"")
+                    again = self.node(target, self.ramp, out, "--ultra-hdr", *flags, status=1)
+                    self.assertNotIn(b"saved a standard JPEG", again.stderr)
+                    out.unlink()
+                    self.assertIn(b"no HDR highlights to store, saved a standard JPEG", result.stderr)
+
     def test_numeric_arguments_before_input(self):
         empty = self.folder / "empty.dng"
         empty.touch()
@@ -73,7 +87,7 @@ class NodeDevelop(unittest.TestCase):
             for target in ("js", "wasm-gc"):
                 with self.subTest(target=target, name=name):
                     out = self.folder / (target + "-" + name)
-                    self.node(target, source, out, *options)
+                    self.assertEqual(self.node(target, source, out, *options).stderr, b"")
                     self.assertTrue(filecmp.cmp(reference, out, shallow=False), name)
 
     def test_errors_do_not_publish_or_replace_files(self):

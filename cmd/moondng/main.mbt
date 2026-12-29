@@ -287,19 +287,32 @@ async fn develop(
   output : String,
   options : ArrayView[String],
 ) -> Unit {
-  let plan = match @develop.plan(output, options) {
+  let omitted_gain = Ref(false)
+  match @develop.plan(output, options) {
     Recipe(file, hdr) =>
-      return apply_recipe(read_recipe(file, output~), path, output, hdr?)
-    Develop(plan) => plan
+      apply_recipe(
+        read_recipe(file, output~),
+        path,
+        output,
+        hdr?,
+        omitted_gain~,
+      )
+    Develop(plan) => {
+      let raw = read_for_develop(path, plan.image, plan.selected)
+      let mask = if plan.mask is Some(i) {
+        Some(read_layer(path, Some(i)))
+      } else {
+        None
+      }
+      let (data, header) = (plan.encode)(raw, mask, omitted_gain)
+      save(output, data, header?)
+    }
   }
-  let raw = read_for_develop(path, plan.image, plan.selected)
-  let mask = if plan.mask is Some(i) {
-    Some(read_layer(path, Some(i)))
-  } else {
-    None
+  if omitted_gain.val {
+    @stdio.stderr.text.write(
+      "moondng: no HDR highlights to store, saved a standard JPEG\n",
+    )
   }
-  let (data, header) = (plan.encode)(raw, mask)
-  save(output, data, header?)
 }
 
 ///|

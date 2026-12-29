@@ -48,6 +48,7 @@ fn read_float(data : Bytes, at : Int32) -> Double {
 /// With no highlights to store (all gain codes zero), the result is the
 /// same ordinary JPEG as when the linear image is omitted. Set
 /// `rgb_gain_map=true` to repeat the same gain in all three channels.
+/// Pass `omitted_gain` to learn whether a requested gain map was empty.
 /// The primary image uses the same encoder and strip boundaries.
 pub fn jpeg(
   image : @dng.Image,
@@ -57,6 +58,7 @@ pub fn jpeg(
   scale~ : Int32 = 4,
   rgb_gain_map~ : Bool = false,
   exif~ : Bytes = b"",
+  omitted_gain? : Ref[Bool],
 ) -> Bytes raise JpegError {
   guard image.bits == 8 &&
     image.stage == SRGB &&
@@ -118,5 +120,8 @@ pub fn jpeg(
     out.write_bytesview(scan)
   }
   out.write_bytesview(secondary)
+  if omitted_gain is Some(flag) {
+    flag.val = gain is Some(_) && secondary.is_empty()
+  }
   out.to_bytes()
 }
