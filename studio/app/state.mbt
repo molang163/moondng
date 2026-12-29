@@ -314,7 +314,15 @@ fn Frame::key(self : Frame) -> String {
 /// time. The file itself is never changed.
 fn Frame::save(self : Frame) -> Unit {
   self.recalled = true
-  store(self.key(), self.edits.to_json().stringify())
+  if !try_store(self.key(), self.edits.to_json().stringify()) {
+    notice(
+      say(
+        "浏览器存不下了，这次调整只在当前页面有效，请先导出配方",
+        "This browser is out of storage. These edits last only until you leave. Save the recipe first.",
+      ),
+      photo_only=true,
+    )
+  }
 }
 
 ///|

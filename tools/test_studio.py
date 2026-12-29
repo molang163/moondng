@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 import shutil
@@ -722,6 +723,35 @@ def invalid_white_balance(page):
     return white
 
 
+def full_storage(page):
+    page.evaluate("""() => {
+        const save = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+            if (key.startsWith("moondng-edits:")) throw new DOMException("full", "QuotaExceededError");
+            return save.call(this, key, value);
+        };
+        window.restoreStorage = () => { Storage.prototype.setItem = save; };
+    }""")
+    notice = page.locator("#notice")
+    field = page.locator("#adjust input[aria-label=Exposure]")
+    field.fill("1.75")
+    field.press("Enter")
+    expect(notice).to_have_text("This browser is out of storage. These edits last only until you leave. Save the recipe first.")
+    page.locator("#language").click()
+    page.locator("#undo").click()
+    expect(notice).to_have_text("浏览器存不下了，这次调整只在当前页面有效，请先导出配方")
+    page.locator("#language").click()
+    page.locator("#redo").click()
+    page.locator("#export").click()
+    with page.expect_download() as event:
+        page.locator("#saver").get_by_role("button", name="Save recipe", exact=True).click()
+    saved = json.loads(event.value.path().read_bytes())
+    if abs(saved["edits"]["exposure"] - 1.75) > .001:
+        raise ValueError("the recipe lost the adjustment that did not fit in local storage")
+    page.keyboard.press("Escape")
+    page.evaluate("restoreStorage()")
+
+
 def desktop(page, rgb, raw):
     # The scrollable gallery and the photo share the same wheel listener.
     size = page.viewport_size
@@ -878,6 +908,7 @@ def desktop(page, rgb, raw):
     white.locator(".back").click()
     if not np.array_equal(jpeg(page, "JPEG"), masked):
         raise ValueError("resetting the invalid white balance changed the other edits")
+    full_storage(page)
     page.locator("#home").click()
     mirror_and_exif(page)
     page.context.close()

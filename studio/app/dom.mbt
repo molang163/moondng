@@ -153,8 +153,13 @@ extern "js" fn stored(key : String) -> String =
   #|(key) => { try { return localStorage.getItem(key) ?? "" } catch { return "" } }
 
 ///|
-extern "js" fn store(key : String, value : String) -> Unit =
-  #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
+extern "js" fn try_store(key : String, value : String) -> Bool =
+  #|(key, value) => { try { localStorage.setItem(key, value); return true } catch { return false } }
+
+///|
+fn store(key : String, value : String) -> Unit {
+  ignore(try_store(key, value))
+}
 
 ///|
 /// The tab can be killed without an error event. Remember only the size,
