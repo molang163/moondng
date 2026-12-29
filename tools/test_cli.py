@@ -600,6 +600,23 @@ class CliTest(unittest.TestCase):
         self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
         self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
 
+    def test_jpeg_limit_applies_after_resizing(self):
+        full = self.folder / "full.json"
+        full.write_text(json.dumps({**json.loads(RECIPE.read_text()), "edge": 0}))
+        self.source.write_bytes(fixture(width=65501, height=2, samples=bytes(4 * 65501), camera=True))
+        for name, options, status in [("plain.jpg", [], 2), ("hdr.jpg", ["--ultra-hdr"], 2),
+                                      ("full.jpg", ["--recipe", full], 1)]:
+            with self.subTest(options=options):
+                target = self.folder / name
+                self.cli("develop", self.source, target, *options, status=status)
+                self.assertFalse(target.exists())
+        self.cli("batch", ".", "out", "--recipe", full, status=1)
+        self.assertEqual(list((self.folder / "out").iterdir()), [])
+        self.cli("develop", self.source, "scaled.jpg", "--recipe", RECIPE)
+        data = (self.folder / "scaled.jpg").read_bytes()
+        start = data.index(b"\xff\xc0") + 5
+        self.assertEqual(unpack(">HH", data[start:start+4]), (1600, 1))
+
     def test_jpeg_option_errors_leave_no_output(self):
         for output, options in [
                 ("bad.png", ["--ultra-hdr"]), ("bad.pfm", ["--quality", "92"]),

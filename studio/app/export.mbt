@@ -705,7 +705,8 @@ fn export_photo(
     is Some(layout) else {
     done(
       say(
-        "JPEG 最长边不能超过 65535 像素", "JPEG is limited to 65,535 pixels per side",
+        "JPEG 最长边不能超过 65,500 像素，请缩小尺寸或改用 PNG。",
+        @recipe.JPEG_SIZE_ERROR,
       ),
     )
     return

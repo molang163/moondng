@@ -348,6 +348,9 @@ pub fn plan(output : String, options : ArrayView[String]) -> Plan raise Usage {
     }
     let image = raw.develop_with(settings, mask?, background~, tone~, bits~)
     if jpeg {
+      guard image.width.max(image.height) <= @recipe.JPEG_MAX_SIDE else {
+        raise Usage(@recipe.JPEG_SIZE_ERROR)
+      }
       (
         @hdr.jpeg(image, linear?, quality~, headroom?, scale?, rgb_gain_map~),
         None,

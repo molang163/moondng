@@ -74,7 +74,13 @@ test "a rotated crop uses the source axes and the last strip can be short" {
     bits: 8,
     sampling: { width: 900.0, height: 600.0, touch: false, },
   }
+  assert_true(settings.plan((65500, 100)) is Some(_))
+  assert_true(settings.plan((100, 65501)) is None)
   assert_true(settings.plan((65536, 100)) is None)
+  let png = { ..settings, format: "png", }
+  assert_true(png.plan((65535, 100)) is Some(_))
+  let scaled = { ..settings, edge: 1600, }
+  assert_eq(scaled.plan((70000, 100)).unwrap().width, 1600)
   let plain = settings.plan((1024, 513)).unwrap()
   assert_eq((plain.strip, plain.count), (256, 3))
   assert_eq(plain.part(2), (512.0, 1, (0, 510, 1024, 3)))

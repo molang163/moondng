@@ -1272,7 +1272,7 @@ def panorama(page, path):
     page.locator("html.started").wait_for()
     height = 16
     with tempfile.TemporaryDirectory() as folder:
-        for width, turn, bits in ((70000, False, 8), (65536, False, 16), (70000, True, 16)):
+        for width, turn, bits in ((65501, False, 8), (70000, False, 8), (65536, False, 16), (70000, True, 16)):
             y, x = np.ogrid[:height, :width]
             ramp = ((53 * x + 137 * y) % 65536).astype(np.uint16)
             source = np.rot90(ramp) if turn else ramp
@@ -1286,6 +1286,12 @@ def panorama(page, path):
                 crop = page.locator("#crop")
                 crop.get_by_role("button", name="Turn right", exact=True).click()
                 crop.get_by_role("button", name="Done", exact=True).click()
+            if width == 65501:
+                page.locator("#export").click()
+                box = page.locator("#saver")
+                box.get_by_role("button", name="JPEG", exact=True).click()
+                box.get_by_role("button", name="Export", exact=True).click()
+                expect(page.locator("#notice")).to_contain_text("65,500")
             png = imagecodecs.png_decode(download(page, "PNG", bits).read_bytes())
             if png.shape != (height, width, 3) or png.dtype != (np.uint8 if bits == 8 else np.uint16):
                 raise ValueError(f"panorama PNG{bits}: got {png.shape} {png.dtype}")
