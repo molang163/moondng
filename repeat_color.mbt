@@ -23,7 +23,7 @@ fn RenderSource::repeated_colors(
     self.source is FullColor(src) &&
     src.raw.meta.bits == 8 &&
     src.raw.data is U16(samples) &&
-    src.planes.is_empty() &&
+    src.uniform_corrections() &&
     src.raw.meta.black_repeat_dim == [1, 1] &&
     src.raw.meta.black_delta_h.is_empty() &&
     src.raw.meta.black_delta_v.is_empty() &&
@@ -32,21 +32,6 @@ fn RenderSource::repeated_colors(
     return None
   }
   let area = src.raw.meta.active
-  for op in src.ops {
-    let a = match op {
-      Curve(p) => p.area
-      Lookup(a, _) => a
-      _ => return None
-    }
-    if a.top != 0 ||
-      a.left != 0 ||
-      a.bottom < area.height ||
-      a.right < area.width ||
-      a.row_pitch != 1 ||
-      a.col_pitch != 1 {
-      return None
-    }
-  }
   Some({
     samples,
     origin: area.y * src.raw.meta.width + area.x,
