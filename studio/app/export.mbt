@@ -332,6 +332,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
 ///|
 fn open_export() -> Unit {
   if view.ready && !exporter.running {
+    finish_control()
     use_tool(Look)
     refresh()
     by_id("saver").open_dialog()
@@ -410,6 +411,10 @@ fn run_export() -> Unit {
         run_export()
       } else {
         by_id("saver").call("close")
+        recover_screen()
+        view.pump()
+        draw_looks()
+        fill_strip()
       }
     }
     refresh()
