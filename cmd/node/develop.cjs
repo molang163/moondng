@@ -57,20 +57,8 @@ if (!["js", "wasm-gc"].includes(target) || !input || !output) {
         process.exitCode = 2;
         throw Error("develop expects --recipe FILE without other options");
       }
-      const bytes = fs.readFileSync(options[1]);
-      let text;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        process.exitCode = 2;
-        throw Error("invalid recipe: expected UTF-8");
-      }
-      // The Wasm-GC bridge separates arguments using NUL.
-      if (text.includes("\0")) {
-        process.exitCode = 2;
-        throw Error("invalid recipe: unexpected NUL");
-      }
-      options[1] = text;
+      // Carry the original bytes through the NUL-separated Wasm-GC arguments.
+      options[1] = fs.readFileSync(options[1], "base64");
     }
     const data = develop(target, input, [output, ...options]);
     try {

@@ -340,6 +340,42 @@ test "partial recipes keep nested settings and colour band defaults" {
 }
 
 ///|
+test "recipe byte order marks preserve Unicode edits and sampling" {
+  let partial =
+    #|{"locals":[{"shape":{"kind":"stored","name":"天空🌙"},"exposure":-1.5}]}
+  let edits = parse_edits(@utf8.encode(partial))
+  let view = @edit.Sampling::{ width: 320.0, height: 480.0, touch: true, }
+  let text = @recipe.stored(edits, Some(view)).stringify()
+  let plain = parse_recipe(@utf8.encode(text))
+  assert_true(plain == (edits, view))
+  for
+    data in [
+      @utf8.encode(text, bom=true),
+      @utf16.encode(text, bom=true, endianness=Little),
+      @utf16.encode(text, bom=true, endianness=Big),
+    ] {
+    assert_true(parse_recipe(data) == plain)
+    assert_eq(parse_edits(data), edits)
+  }
+}
+
+///|
+test "recipe bytes require strict UTF-8 or explicitly marked UTF-16" {
+  for
+    data in [
+      b"{\"locals\":[{\"shape\":{\"kind\":\"stored\",\"name\":\"a\xff\"}}]}",
+      b"\xef\xbb\xbf\xff",
+      @utf16.encode("{}"),
+      @utf16.encode("{}", endianness=Big),
+      @utf16.encode("{}", bom=true) + b"\x00",
+      b"\xfe\xff\xd8\x00",
+    ] {
+    let result = Ok(parse_recipe(data)) catch { e => Err(e) }
+    assert_true(result is Err(@dng.InvalidOption(_)))
+  }
+}
+
+///|
 test "studio recipes must contain one complete unambiguous edit" {
   let edits = { ..@edit.Edits::new(), exposure: 0.8, }
   let payload = edits.to_json().stringify()

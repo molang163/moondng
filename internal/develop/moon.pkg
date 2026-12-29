@@ -1,5 +1,6 @@
 import {
   "molang163/moondng" @dng,
   "molang163/moondng/hdr",
+  "molang163/moondng/internal/recipe",
   "moonbitlang/core/string",
 }

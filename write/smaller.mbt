@@ -12,11 +12,11 @@ priv struct LosslessOption {
 }
 
 ///|
-// Auto copies compressed blocks, including TIFF word alignment, or encodes
-// uncompressed integer samples with predictor 1. Don't count the source
+// Auto copies movable blocks, including TIFF word alignment, or encodes
+// integer samples with predictor 1. Don't count the source
 // header: the two modes may keep different previews.
 fn lossless_option(
-  file : Container,
+  blocks : Array[BytesView]?,
   m : @dng.Metadata,
   source : Bytes,
   edits : @edit.Edits?,
@@ -24,17 +24,13 @@ fn lossless_option(
   sampling : @edit.Sampling,
 ) -> LosslessOption raise @dng.DngError {
   let mut minimum = 0L
-  let jpeg = if m.compression == 1 {
-    Some(sensor_layout(m, Unsigned(m.bits), Auto, true))
-  } else {
-    let tag = if m.tile_count > 0 { 324 } else { 273 }
-    guard file.raw.fields.get(tag) is Some(Payloads(parts)) else {
-      raise @dng.Invalid("missing compressed RAW blocks")
-    }
+  let jpeg = if blocks is Some(parts) {
     for part in parts {
       minimum += part.length().to_int64() + (part.length() & 1).to_int64()
     }
     None
+  } else {
+    Some(sensor_layout(m, Unsigned(m.bits), Auto, true))
   }
   { source, edits, remove_edits, sampling, jpeg, minimum, }
 }

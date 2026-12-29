@@ -6,6 +6,8 @@
 
 同一张照片可以导出普通 JPEG 和带增益图的 JPEG。支持增益图的屏幕会按可用亮度还原高光。普通看图软件读取第一张 JPEG，得到和普通导出逐像素相同的成片。
 
+没有高光可存时，所有增益码都为零，命令行、暗房和 `@hdr.jpeg` 会输出与同参数普通版逐字节相同的 JPEG。在 macOS 15.8.3 上实测，ImageIO 请求 HDR 时会改变带全零增益图的照片。把亮度相同的两幅图交给苹果自己的 Core Image 编码器，四张实拍和一张渐变图也都只写出了普通 JPEG。
+
 ```sh
 moondng develop photo.dng plain.jpg
 moondng develop photo.dng light.jpg --ultra-hdr
@@ -41,7 +43,7 @@ Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影�
 
 每格先分别平均 HDR 和 SDR 的线性亮度，取二者的比值。全黑格的比值记作 1。以 log₂ 比值除以 log₂ H，再量化到 0–255。没有超过白点的照片，整张图的编码值都是零。灰度增益图保留普通成片的色相，已经裁成白色的太阳无法恢复独立的通道颜色。缩小增益图会让细亮线和旁边的暗像素共享增益。
 
-一个文件里有两张 JPEG，共用一份增益数据。主图带 sRGB ICC 和 MPF 索引。主图与附图都写了 Ultra HDR XMP 和 ISO 21496-1 APP2。两套参数使用相同的档数，gamma 为 1，两个黑位偏移均为 0。格式来源见[规范清单](sources.md#ultra-hdr-jpeg)。
+只要有一个非零增益码，文件里就有两张 JPEG。主图带 sRGB ICC 和 MPF 索引。主图与附图都写了 Ultra HDR XMP 和 ISO 21496-1 APP2。两套参数使用相同的档数，gamma 为 1，两个黑位偏移均为 0。格式来源见[规范清单](sources.md#ultra-hdr-jpeg)。
 
 ## 库和 Worker
 
@@ -66,7 +68,7 @@ let jpeg = @hdr.jpeg(raw.develop(), linear~)
 - Worker 持有原片时，照常在 `strip` 请求中给出 `raw_x` 等取图参数。
 - 跨 Worker 传输细节图块时，给 `tile` 增加 `ultraHdr: true`。每个 `part` 包含 `buffer` 和 `linear` 两份 Float32 RGB 数据，连同坐标一起发到接收方的 `scene`，指定 `slot: 1`。两份缓冲区都可转移。概览图仍只发普通图块。
 
-每条 `strip` 回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。下例中 `ask` 负责发送消息并返回对应的回复。
+每条 `strip` 回复的 `buffer` 是主图图带，`gain` 是增益码。按编号收齐回复后，在参与的任一 Worker 上完成封装。全零时，Worker 的 `finish` 返回普通 JPEG 头和长度为零的 `gain`。直接调用底层 `GainMap::finish` 则始终封装附图。下例中 `ask` 负责发送消息并返回对应的回复。
 
 ```js
 const scans = strips.map(part => part.buffer)
@@ -95,6 +97,8 @@ const jpeg = new Blob([result.buffer, ...scans, result.gain], {type: "image/jpeg
 普通 JPEG 为 570698 字节。默认 HDR 多 5839 字节，约 1.0%。用 moonc 1.0.0-rc3 发布构建，在 Ryzen 7 6800H 上单独分配一个物理核，两种导出交替执行五轮。从读 DNG 到写完文件，原生 CLI 的中位用时为普通 0.395 秒、HDR 0.655 秒，Wasm CLI 用 `moonrun` 分别为 0.767 秒、1.142 秒。CLI 显影两次，额外保存线性 RGB，每像素 12 字节。
 
 Pillow 13 和 Chromium 156 的 SDR 画布逐像素核对了默认设置和 3.5 倍白、1/2 尺寸的增益图，两次都与普通版完全一致。单独保留任一套增益元数据再交给 libultrahdr，线性输出与双元数据版本逐字节相同。此图曝光降到 −5 EV 后，所有增益码都为 0。显示器能达到的实际亮度仍需在设备上检查。
+
+在 macOS 15.8.3 上，系统解码器 ImageIO 能识别这张 Sigma fp 照片的灰度和 RGB 增益图。请求 HDR 解码时，两种文件的线性 RGB 峰值都达到普通白的 3.24 倍。主图的 MPF 索引须放在第一个 JPEG 量化表（DQT）之前，移到扫描数据前、量化表之后时，这个版本的 ImageIO 只读出普通照片。尚未在 iPhone 真机上验证。
 
 另用 [raw.pixls.us](https://raw.pixls.us/) 的 10 张 CC0 实拍验证了日落、灯光、逆光窗户和雪地反光。#7150、#2310、#2912 用原曝光，#2190、#1988、#7751 加 0.5 EV，#3108、#915、#752、#7104 加 1 EV。默认 1/4 增益图下，普通版合计 57,930,392 字节，HDR 版 58,157,024 字节。两种 SDR 解码器分别核对了 245,750,864 个像素，差异为零。逐张计算线性 RGB 平均绝对误差，10 张的中位数为 0.00713，仅统计过白区域为 0.02197。
 

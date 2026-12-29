@@ -128,7 +128,14 @@ pub fn for_photo(e : @edit.Edits, planes : Int32) -> @edit.Edits {
 }
 
 ///|
-/// JPEG is limited to 65535 pixels on each axis.
+/// Browsers and libjpeg reject larger JPEGs even though the frame header
+/// has room for 65535. Apply the limit after cropping and resizing.
+pub const JPEG_MAX_SIDE : Int32 = 65_500
+
+///|
+pub const JPEG_SIZE_ERROR : String = "JPEG is limited to 65,500 pixels per side. Reduce the size or use PNG."
+
+///|
 pub fn Settings::plan(
   self : Settings,
   source : (Int32, Int32),
@@ -157,7 +164,7 @@ pub fn Settings::plan(
     256
   }
   let strip = if format == "jpg" {
-    if width.max(height) > 65535 {
+    if width.max(height) > JPEG_MAX_SIDE {
       return None
     }
     @edit.JpegWriter::new(

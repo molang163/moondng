@@ -5,7 +5,13 @@
 /// The host passes an output name and the same options as "moondng develop".
 /// A zero-length buffer requests option validation only. The host rejects empty files.
 fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
-  if args is [output, "--recipe", text] {
+  if args is [output, "--recipe", encoded] {
+    let text = @recipe.decode(@base64.decode(encoded)) catch {
+      _ =>
+        raise @develop.Usage(
+          "invalid recipe: expected UTF-8 or UTF-16 with a BOM",
+        )
+    }
     let settings = match @recipe.Settings::parse(text, output~) {
       Err(message) => raise @develop.Usage("invalid recipe: \{message}")
       Ok(value) => value

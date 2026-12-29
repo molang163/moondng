@@ -146,6 +146,22 @@ class CliTest(unittest.TestCase):
         self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
 
+    def test_recipe_byte_order_marks(self):
+        self.source.write_bytes(fixture(camera=True))
+        text = RECIPE.read_text(encoding="utf-8")
+        for encoding in ("utf-8", "utf-8-sig", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                out = self.folder / encoding
+                out.mkdir()
+                recipe = out / "edit.json"
+                marked = "\ufeff" + text if encoding.startswith("utf-16") else text
+                recipe.write_bytes(marked.encode(encoding))
+                self.cli("develop", self.source, out / "one.jpg", "--recipe", recipe)
+                self.cli("batch", ".", out, "--recipe", recipe)
+                self.cli("convert", self.source, out / "copy.dng", "--recipe", recipe)
+                for name in ("one.jpg", "Bayer ramp.jpg", "copy.dng"):
+                    self.assertEqual((out / name).read_bytes(), (self.folder / "utf-8" / name).read_bytes())
+
     def test_explicit_recipe_errors(self):
         recipe = self.folder / "bad.json"
         recipe.write_bytes(b"\xff")
@@ -576,7 +592,21 @@ class CliTest(unittest.TestCase):
         self.cli("export-profile", self.source, "bad.dcp", "--camera-profile", "2", status=2)
         self.assertFalse((self.folder / "bad.dcp").exists())
 
+    def test_ultra_hdr_omits_an_empty_gain_map(self):
+        self.cli("develop", self.source, "plain.jpg", "--quality", "88")
+        plain = (self.folder / "plain.jpg").read_bytes()
+        for name, flags in [("gray.jpg", []), ("rgb.jpg", ["--rgb-gain-map"])]:
+            self.cli("develop", self.source, name, "--quality", "88", "--ultra-hdr", *flags)
+            self.assertEqual((self.folder / name).read_bytes(), plain)
+
+    def test_ultra_hdr_readme_sample_keeps_its_highlights(self):
+        self.cli("develop", RECIPE.with_name("7280.dng"), "hdr.jpg", "--ultra-hdr")
+        data = (self.folder / "hdr.jpg").read_bytes()
+        self.assertIn(b"MPF\0", data)
+        self.assertIn(b"\xff\xd9\xff\xd8", data)
+
     def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
+        self.source.write_bytes(fixture(samples=pack("<12H", *(i * 5000 for i in range(12)))))
         common = ["--quality", "88", "--exposure", "1.25"]
         self.cli("develop", self.source, "base.jpg", *common)
         self.cli("develop", self.source, "pair.JPEG", *common, "--ultra-hdr",
@@ -599,6 +629,23 @@ class CliTest(unittest.TestCase):
             self.assertEqual(gain[gain.index(b"\xff\xc0") + 9], channels)
         self.cli("develop", self.source, "pair.JPEG", "--ultra-hdr", status=1)
         self.assertEqual((self.folder / "pair.JPEG").read_bytes(), pair)
+
+    def test_jpeg_limit_applies_after_resizing(self):
+        full = self.folder / "full.json"
+        full.write_text(json.dumps({**json.loads(RECIPE.read_text()), "edge": 0}))
+        self.source.write_bytes(fixture(width=65501, height=2, samples=bytes(4 * 65501), camera=True))
+        for name, options, status in [("plain.jpg", [], 2), ("hdr.jpg", ["--ultra-hdr"], 2),
+                                      ("full.jpg", ["--recipe", full], 1)]:
+            with self.subTest(options=options):
+                target = self.folder / name
+                self.cli("develop", self.source, target, *options, status=status)
+                self.assertFalse(target.exists())
+        self.cli("batch", ".", "out", "--recipe", full, status=1)
+        self.assertEqual(list((self.folder / "out").iterdir()), [])
+        self.cli("develop", self.source, "scaled.jpg", "--recipe", RECIPE)
+        data = (self.folder / "scaled.jpg").read_bytes()
+        start = data.index(b"\xff\xc0") + 5
+        self.assertEqual(unpack(">HH", data[start:start+4]), (1600, 1))
 
     def test_jpeg_option_errors_leave_no_output(self):
         for output, options in [

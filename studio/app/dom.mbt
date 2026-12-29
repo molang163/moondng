@@ -362,16 +362,27 @@ extern "js" fn Js::put(
 ///|
 /// Show RGBA pixels as the background of an element. Unlike a canvas this
 /// adds no layer for the browser to blend whenever the photograph changes.
+/// Retry once with the original RGBA if Safari lost the bitmap while encoding
+/// the CSS image. Report that loss before releasing the temporary canvas.
 extern "js" fn Js::backdrop(
   self : Js,
   buffer : Js,
   width : Int32,
   height : Int32,
-) -> Unit =
+) -> Bool =
   #|(e, buffer, w, h) => {
   #|  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  #|  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), w), 0, 0);
-  #|  e.style.backgroundImage = `url(${c.toDataURL()})`;
+  #|  const g = c.getContext("2d", { willReadFrequently: true });
+  #|  const pixels = new ImageData(new Uint8ClampedArray(buffer), w);
+  #|  g.putImageData(pixels, 0, 0);
+  #|  let url = c.toDataURL();
+  #|  const lost = g.getImageData(w >> 1, h >> 1, 1, 1).data[3] === 0;
+  #|  if (lost) {
+  #|    g.putImageData(pixels, 0, 0);
+  #|    url = c.toDataURL();
+  #|  }
+  #|  e.style.backgroundImage = `url(${url})`;
+  #|  return lost;
   #|}
 
 ///|
@@ -572,6 +583,16 @@ extern "js" fn load_engine(
   #|    for (;;) {
   #|      try { return await download() }
   #|      catch (e) { console.warn("Engine download", e) }
+  #|      // The primary pointer may have changed since the last online visit.
+  #|      // Both engines speak the same protocol. Never fetch the other one.
+  #|      try {
+  #|        const other = mobile ? "engine" : "mobile";
+  #|        const saved = await globalThis.caches?.match(new URL(other + ".wasm", location.href));
+  #|        if (saved?.ok) {
+  #|          const bytes = await saved.arrayBuffer();
+  #|          if (bytes.byteLength === engineSizes[other]) return bytes;
+  #|        }
+  #|      } catch (e) { console.warn("Engine cache", e) }
   #|      await new Promise(again => setTimeout(again, 2000));
   #|    }
   #|  }
@@ -658,7 +679,7 @@ extern "js" fn post(
   #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
   #|    worker.postMessage(m, give ? [value, linear].filter(Boolean) : []);
-  #|    worker.pending.set(id, {act, file});
+  #|    worker.pending.set(id, {act, file, kind});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
   #|}
 
@@ -675,6 +696,16 @@ extern "js" fn join_buffers(parts : FixedArray[Js]) -> Js =
 /// A gain map that is zero everywhere leaves the photograph as it is.
 extern "js" fn any_gain(gain : Js) -> Bool =
   #|gain => new Uint8Array(gain).some(v => v > 0)
+
+///|
+/// A pending request on the source hand must finish before it can retire.
+extern "js" fn Js::measuring(self : Js) -> Bool =
+  #|worker => {
+  #|  for (const {kind} of worker.pending.values()) {
+  #|    if (kind === "neutral" || kind === "suggest" || kind === "cameraLook" || kind === "flat") return true;
+  #|  }
+  #|  return false;
+  #|}
 
 ///|
 extern "js" fn Js::end(self : Js) -> Unit =

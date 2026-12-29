@@ -122,8 +122,8 @@ pub fn Encoder::replace(
 
 ///|
 /// Open a transcode. Call encoder.pull(reader) until rows_needed() is zero.
-/// Auto copies all compressed blocks. AutoLossyJPEGXL copies known lossy
-/// blocks. Before committing a new AutoLossyJPEGXL stream, call
+/// Auto copies movable compressed blocks. AutoLossyJPEGXL avoids a second
+/// lossy pass on known lossy inputs. Before committing a new stream, call
 /// smaller_lossless() after the last pull to check the alternative.
 /// Other modes, including explicit distances, always re-encode.
 /// Pass kept_original() and lossy_distance() to the verifier.
@@ -155,10 +155,14 @@ fn begin_transcode(
   let reader = @dng.read_rows(source)
   report(1)
   let m = reader.meta
-  let keep = (compression == Auto && m.compression != 1) ||
-    (compression == AutoLossyJPEGXL && reader.is_lossy())
+  let file = from_source(source, m, replace=false)
+  let blocks = if compression is (Auto | AutoLossyJPEGXL) {
+    file.movable_blocks(m)
+  } else {
+    None
+  }
   let distance = match compression {
-    AutoLossyJPEGXL if !keep =>
+    AutoLossyJPEGXL if !reader.is_lossy() =>
       Some(if m.samples_per_pixel == 3 { 0.5 } else { 0.2 })
     LossyJPEGXL(d) => Some(d)
     _ => None
@@ -166,7 +170,7 @@ fn begin_transcode(
   if distance is Some(d) {
     validate_lossy(m, d)
   }
-  let file = from_source(source, m, replace=false)
+  let keep = blocks is Some(_) && distance is None
   let file = if edits is Some(_) ||
     remove_edits ||
     compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
@@ -183,12 +187,9 @@ fn begin_transcode(
     file
   }
   report(15)
-  if keep {
-    return (start_copy(file, source, reader), reader)
-  }
   if distance is Some(d) {
     let alternative = if compression == AutoLossyJPEGXL {
-      Some(lossless_option(file, m, source, edits, remove_edits, sampling))
+      Some(lossless_option(blocks, m, source, edits, remove_edits, sampling))
     } else {
       None
     }
@@ -196,6 +197,9 @@ fn begin_transcode(
       report(15 + (y.to_int64() * 10L / m.height.to_int64()).to_int())
     })
     return (enc, reader)
+  }
+  if blocks is Some(parts) {
+    return (start_copy(file, source, reader, parts), reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -215,7 +219,9 @@ fn begin_transcode(
   } else {
     Unsigned(m.bits.max(8))
   }
-  let l = sensor_layout(m, format, compression, true)
+  // A known lossy JPEG that cannot be relocated must not be quantized again.
+  let mode = if compression == AutoLossyJPEGXL { Auto } else { compression }
+  let l = sensor_layout(m, format, mode, true)
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
   (start({ ..file, mask, }, l, Some(m)), reader)

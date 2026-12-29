@@ -12,7 +12,7 @@ import tempfile
 from threading import Event, Thread
 
 from PIL import Image
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Locator, expect, sync_playwright
 
 from test_studio import SAMPLE, browser_arguments, browser_options, ready, viewport_options
 
@@ -115,6 +115,13 @@ def update(ctx, site, *, scenario):
                 page.goto(url)
                 page.locator("html.started").wait_for()
                 page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+                if scenario == "busy":
+                    # Open the photo under the old worker before a real update
+                    # can legitimately refresh the still-idle start page.
+                    page.reload()
+                    page.locator("html.started").wait_for()
+                    page.locator("#file").set_input_files(SAMPLE)
+                    ready(page)
                 for name, old, new in (("index.html", r" · v[\d.]+<", " · v99.0.0<"),
                                        ("sw.js", r'"[0-9a-f]{16}-"', '"ffffffffffffffff-"')):
                     path = Path(root) / name
@@ -124,19 +131,23 @@ def update(ctx, site, *, scenario):
                     path.write_text(text, encoding="utf-8")
                     later = path.stat().st_mtime + 60
                     os.utime(path, (later, later))
-                page.reload()
-                page.locator("html.started").wait_for()
                 if scenario == "busy":
-                    page.locator("#file").set_input_files(SAMPLE)
-                    ready(page)
                     page.evaluate("""async () => {
-                        const old = async () => !(await caches.keys()).every(key => key.includes("-ffff"));
-                        while (await old()) await new Promise(again => setTimeout(again, 50));
+                        const sw = navigator.serviceWorker;
+                        if (!sw.controller) throw Error("the old page is not controlled");
+                        const registration = await sw.ready;
+                        const changed = new Promise((resolve, reject) => {
+                            sw.addEventListener("controllerchange", () => resolve(), {once: true});
+                            setTimeout(() => reject(Error("no controller change")), 15000);
+                        });
+                        await Promise.all([changed, registration.update()]);
                     }""")
+                    page.wait_for_function("async () => (await caches.keys()).every(key => key.includes('-ffff'))")
                     page.locator("#home").click()
                     page.locator("html.started").wait_for()
                     expect(footer).not_to_contain_text("v99.0.0")
-                    page.reload()
+                page.reload()
+                page.locator("html.started").wait_for()
                 expect(footer).to_contain_text("v99.0.0", timeout=15000)
             finally:
                 page.close()
@@ -158,11 +169,7 @@ def check(ctx, site, shots, *, mobile):
         page.locator("html.started").wait_for()
         return page
 
-    def select(control):
-        if mobile:
-            control.tap()
-        else:
-            control.click()
+    select = Locator.tap if mobile else Locator.click
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -201,6 +208,9 @@ def check(ctx, site, shots, *, mobile):
                     navigator.serviceWorker.ready.then(() => true),
                     new Promise((_, fail) => setTimeout(() => fail(Error("no service worker")), 15000))
                 ])""")
+                # The first worker marks the page started. Let WebKit finish loading
+                # the others before reloading, or it reports their old blob URLs as errors.
+                page.wait_for_load_state("networkidle")
                 page.reload()
                 page.locator("html.started").wait_for()
                 if not page.evaluate("!!navigator.serviceWorker.controller"):
@@ -282,21 +292,43 @@ def check(ctx, site, shots, *, mobile):
             select(page.locator("#raw-close"))
             expect(page.locator("#inspect")).to_be_visible()
             select(page.locator("#home"))
-        page.locator("#file").set_input_files(SAMPLE)
-        ready(page)
-        expect(page.locator("#name")).to_have_text("20240229_191021.dng")
-        select(page.locator("#export"))
-        with page.expect_download(timeout=60000) as event:
-            select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
-        with Image.open(event.value.path()) as image:
-            image.load()
-            if image.format != "JPEG" or image.size != (1920, 1080):
-                raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+        export_photo(page, mobile)
         if errors:
             raise ValueError(errors)
         browser = ctx.browser
         print(f"{browser.browser_type.name} {browser.version}: {expected} installed with "
               f"{len(names)} sample cards. Reopen, local DNG and JPEG export passed offline.", flush=True)
+        return url
+
+
+def export_photo(page, mobile):
+    select = Locator.tap if mobile else Locator.click
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    expect(page.locator("#name")).to_have_text("20240229_191021.dng")
+    select(page.locator("#export"))
+    with page.expect_download(timeout=60000) as event:
+        select(page.locator("#saver").get_by_role("button", name="导出", exact=True))
+    with Image.open(event.value.path()) as image:
+        image.load()
+        if image.format != "JPEG" or image.size != (1920, 1080):
+            raise ValueError(f"unexpected offline export: {image.format} {image.size}")
+
+
+def changed_pointer(ctx, url, mobile):
+    # A detachable keyboard can change the primary pointer while the app
+    # is closed. Only the engine for the previous pointer is on disk.
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    response = page.goto(url)
+    if not response.from_service_worker or page.evaluate("matchMedia('(pointer: coarse)').matches") != mobile:
+        raise ValueError("expected a cached page with the other primary pointer")
+    page.locator("html.started").wait_for(timeout=15000)
+    export_photo(page, mobile)
+    if errors:
+        raise ValueError(errors)
+    print(f"Offline restart and JPEG export passed after changing touch to {mobile}.", flush=True)
 
 
 def main():
@@ -313,7 +345,11 @@ def main():
             with tempfile.TemporaryDirectory() as profile:
                 with engine.launch_persistent_context(profile, locale="zh-CN", **browser_options(args),
                                                       **viewport_options(args.engine, touch)) as ctx:
-                    act(ctx, args.site, **options)
+                    url = act(ctx, args.site, **options)
+                if act is check:
+                    with engine.launch_persistent_context(profile, locale="zh-CN", offline=True, **browser_options(args),
+                                                          **viewport_options(args.engine, not touch)) as ctx:
+                        changed_pointer(ctx, url, not touch)
 
         visit(slow_start, False)
         visit(update, False, scenario="idle")

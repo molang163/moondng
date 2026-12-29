@@ -861,7 +861,13 @@ fn Stage::open(
   processing(frame.processing_size())
   pause_strip()
   pool.join = None
-  pool.hands = pool.ready.copy()
+  // A batch opens the next file only after the previous download was
+  // handed to the browser. Never replace workers in the middle of an export.
+  if !exporter.running || (act is Some(_) && !self.busy) {
+    pool.retire_large(frame)
+  }
+  pool.hands = []
+  self.replicas = []
   self.session += 1
   let session = self.session
   self.ready = false
@@ -903,6 +909,40 @@ fn Stage::open(
   show_progress(0.0)
   self.place()
   refresh()
+  fn fail(reason : EngineError) {
+    if session != self.session {
+      return
+    }
+    // A late embedded preview or decoded block must not revive this frame.
+    self.session += 1
+    self.idle = None
+    self.base_area = None
+    self.place()
+    frame.error = Some(reason)
+    finish_open()
+    fill_strip()
+    refresh()
+    if on_error is Some(send) {
+      send(reason.message())
+    }
+  }
+  pool.when_ready(
+    () => {
+      guard session == self.session else { return }
+      pool.hands = pool.ready.copy()
+      self.read_photo(frame, session, fail)
+    },
+    on_error=reason => fail({ code: "", reason, }),
+  )
+}
+
+///|
+fn Stage::read_photo(
+  self : Stage,
+  frame : Frame,
+  session : Int32,
+  fail : (EngineError) -> Unit,
+) -> Unit {
   // The first hand looks for the camera's preview, which can be shown long
   // before the sensor data is decoded.
   pool.ask(
@@ -971,24 +1011,6 @@ fn Stage::open(
     key="file",
     value=frame.file,
   )
-  fn fail(reason : EngineError) {
-    if session != self.session {
-      return
-    }
-    // A late embedded preview or decoded block must not revive this frame.
-    self.session += 1
-    self.idle = None
-    self.base_area = None
-    self.place()
-    frame.error = Some(reason)
-    finish_open()
-    fill_strip()
-    refresh()
-    if on_error is Some(send) {
-      send(reason.message())
-    }
-  }
-
   let started = now()
   gather(
     pool.hands.length(),
@@ -1024,7 +1046,7 @@ fn Stage::open(
           processing(frame.processing_size())
           self.arrange()
           refresh()
-          if act is None && app.frames.length() > 1 {
+          if self.idle is None && app.frames.length() > 1 {
             // Reserve the final width before scrolling past the 3:2 placeholder.
             if !frame.has_thumb {
               frame.thumb.resize(thumb_width(extent()), 128)

@@ -127,17 +127,16 @@ fn wrap(
     gray,
     gain_xmp(microstops.to_double() / 1000000.0) + gain_iso(microstops),
   )
-  let primary = insert_metadata(
-    header,
-    container_xmp(secondary.length()) + srgb_icc + app(0xe2, iso_version),
-  )
-  // The three-component SOS is the last 14 bytes in JpegWriter.header.
-  let pos = primary.length() - 14
-  let size = primary.length() + 90 + scan_size
+  let metadata = container_xmp(secondary.length()) +
+    srgb_icc +
+    app(0xe2, iso_version)
+  // ImageIO only finds MPF before the first DQT. JpegWriter puts it
+  // directly after the initial JFIF or Exif segment.
+  let first_end = 4 + ((header[4].to_int() << 8) | header[5].to_int())
+  let pos = first_end + metadata.length()
+  let size = header.length() + metadata.length() + 90 + scan_size
   (
-    primary[:pos].to_owned() +
-    mpf(pos, size, secondary.length()) +
-    primary[pos:].to_owned(),
+    insert_metadata(header, metadata + mpf(pos, size, secondary.length())),
     secondary,
   )
 }

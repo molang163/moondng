@@ -86,7 +86,17 @@ async input => {
       const scanSize = scans.reduce((n, bytes) => n + bytes.byteLength, 0);
       const buffer = await new Blob(gains).arrayBuffer();
       await expectError(replica("finish", {scanSize, buffer: buffer.slice(1)}), "gain map size");
+      const empty = !new Uint8Array(buffer).some(Boolean);
+      if (empty) {
+        await expectError(replica("finish", {scanSize: 0, buffer: buffer.slice(0)}), "scan size");
+        const last = new Uint8Array(buffer.slice(0));
+        last[last.length-1] = 1;
+        const kept = await replica("finish", {scanSize, buffer: last.buffer});
+        if (!kept.gain.byteLength) throw Error("lost the only gain code in the last band");
+      }
       const both = await replica("finish", {scanSize, buffer});
+      if (!(both.gain instanceof ArrayBuffer) || (both.gain.byteLength === 0) !== empty)
+        throw Error("incorrect secondary JPEG for gain codes");
       output = [both.buffer, ...scans, both.gain];
     } else {
       await expectError(source("finish", {scanSize: 1, buffer: new ArrayBuffer(0)}), "no Ultra HDR");
@@ -102,9 +112,12 @@ async input => {
   const hdr = await photo({}, 4);
   const rgb = await photo({rgb_gain_map: true}, 4);
   const plain = await photo({format: "jpg"});
-  const dark = await photo({headroom: 3.5, gain_map_scale: 2, quality: 85,
-                                     edits: {exposure: -5}}, 2);
-  return {hdr, rgb, plain, dark};
+  const custom = {headroom: 3.5, gain_map_scale: 2, quality: 85};
+  const scaled = await photo(custom, 2);
+  const dim = {quality: 85, edits: {exposure: -5}};
+  const dark = await photo({...custom, ...dim}, 2);
+  if (dark !== await photo({...dim, format: "jpg"})) throw Error("empty gain changed the JPEG");
+  return {hdr, rgb, plain, dark, scaled};
 }
 """
 
@@ -196,7 +209,10 @@ def main():
                 raise ValueError('missing or changed Exif')
             if ImageChops.difference(plain, hdr).getbbox():
                 raise ValueError('SDR fallback pixels differ')
-        for name, scale, headroom in [('hdr', 4, 4.), ('rgb', 4, 4.), ('dark', 2, 3.5)]:
+        with Image.open(root / 'dark.jpg') as dark:
+            if not dark.getexif() or b'MPF\0' in (root / 'dark.jpg').read_bytes():
+                raise ValueError('expected ordinary JPEG with Exif for an empty gain map')
+        for name, scale, headroom in [('hdr', 4, 4.), ('rgb', 4, 4.), ('scaled', 2, 3.5)]:
             jpeg = root / f'{name}.jpg'
             meta = decode(args.decoder, jpeg, root / 'full')
             independent_metadata(args.decoder, jpeg.read_bytes(), root)
@@ -211,11 +227,9 @@ def main():
             if name == 'rgb' and (root / 'full.rgba16f').read_bytes() != gray_result:
                 raise ValueError('RGB encoding changed the decoded linear image')
             peak = np.fromfile(root / 'full.rgba16f', '<f2').reshape(-1, 4)[:, :3].max()
-            if (name == 'dark' and codes != (0, 0)) or (name == 'hdr' and (codes[1] == 0 or peak <= 1)):
+            if codes[1] == 0 or peak <= 1:
                 raise ValueError(f'unexpected highlights for {name}')
-            # Compare the bright peak across decoders. For a dark scene the
-            # control is the same decoder at zero stops, checked per pixel.
-            if (args.check_canvas and name != 'dark' and
+            if (args.check_canvas and name in peaks and
                     not np.isclose(peaks[name][-1], float(peak), rtol=0.03)):
                 raise ValueError('canvas highlight peak differs from libultrahdr by more than 3%')
             if name == 'hdr' and args.cli:
