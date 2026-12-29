@@ -80,7 +80,7 @@ The compatibility report flags a low `DNGVersion` for CFA layouts 6–9 (1.3), f
 
 对于 CFA 排列 6–9（1.3）、浮点、Deflate 和有损 JPEG（1.4）、JPEG XL（1.7），`DNGVersion` 偏低会产生提示，数据有效时仍可解码。与 Adobe DNG SDK 1.7.1 一致，非默认有效区要求 `DNGBackwardVersion` 至少为 1.1，非默认子块和行交错要求至少为 1.2，列交错要求至少为 1.7。列交错声明 1.7.0 时可读取，并提示应为 1.7.1。
 
-[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../jpeg.mbt) · [DCT](../jpeg_dct.mbt) · [Hierarchy / 分层](../jpeg_hierarchical.mbt) · [JPEGTables](../jpeg_tables.mbt) · [JPEG XL](../jpeg_xl.mbt)
+[IFD selection / 主图选择](../tiff.mbt) · [Layout / 存储](../metadata.mbt) · [Unpacking / 解包](../raw.mbt) · [SOF3](../internal/ljpeg/decode.mbt) · [DCT](../jpeg_dct.mbt) · [Hierarchy / 分层](../jpeg_hierarchical.mbt) · [JPEGTables](../jpeg_tables.mbt) · [JPEG XL](../jpeg_xl.mbt)
 
 ## 4 · DNG tags · DNG 专用标签
 

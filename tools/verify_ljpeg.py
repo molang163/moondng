@@ -50,7 +50,25 @@ def check(codec, directory, data, expected, shape, mode="same"):
     return encoded, predictor
 
 
-def synthetic(codec):
+def check_strip(libraw, tmp, stream, pixels, bits, label):
+    # Like camera strips, group adjacent CFA samples into JPEG components.
+    # LibRaw takes a DNG, so make a one-strip wrapper with no pixel edits.
+    rows, columns, channels = pixels.shape
+    matrix = tuple(x for a in (1, 0, 0, 0, 1, 0, 0, 0, 1) for x in (a, 1))
+    tags = [(50706, "B", 4, (1, 4, 0, 0), False), (50707, "B", 4, (1, 1, 0, 0), False),
+            (50708, "s", 0, "SOF3 check", False), (274, "H", 1, 1, False),
+            (33421, "H", 2, (2, 2), False), (33422, "B", 4, (0, 1, 1, 2), False),
+            (50721, "2i", 9, matrix, False), (50728, "2I", 3, (1, 1) * 3, False),
+            (50778, "H", 1, 21, False)]
+    path = tmp / f"{label}.dng"
+    tifffile.imwrite(path, iter([stream]), shape=(rows, columns * channels),
+                     dtype=pixels.dtype, photometric=32803, compression=7, bitspersample=bits,
+                     metadata=None, subfiletype=0, extratags=tags, rowsperstrip=rows)
+    compare(unpack(libraw, path, tmp / f"{label}.raw"), pixels,
+            f"LibRaw reading {label} ({bits} bits, {channels} channels)")
+
+
+def synthetic(codec, libraw):
     rng = np.random.default_rng(20261229)
     total = 0
     for bits in range(2, 17):
@@ -62,10 +80,14 @@ def synthetic(codec):
                 stream = imagecodecs.jpeg8_encode(
                     pixels, bitspersample=bits, predictor=predictor, lossless=True,
                     colorspace="UNKNOWN", outcolorspace="UNKNOWN", subsampling="444")
-                with TemporaryDirectory() as tmp:
-                    check(codec, tmp, stream, pixels, (31, 25, channels, bits, predictor, 0))
+                with TemporaryDirectory() as folder:
+                    tmp = Path(folder)
+                    shape = (31, 25, channels, bits, predictor, 0)
+                    encoded, _ = check(codec, tmp, stream, pixels, shape)
+                    check_strip(libraw, tmp, stream, pixels, bits, f"turbo-{predictor}")
+                    check_strip(libraw, tmp, encoded, pixels, bits, f"moon-{predictor}")
                 total += pixels.size
-    print(f"libjpeg-turbo: 420 combinations, {total:,} samples per direction", flush=True)
+    print(f"libjpeg-turbo and LibRaw: 420 combinations, {total:,} samples per direction", flush=True)
     gray = rng.integers(256, size=(25, 31), dtype=np.uint8)
     for p in range(1, 8):
         stream = subprocess.check_output(["cjpeg", "-lossless", str(p), "-restart", "1"],
@@ -119,7 +141,7 @@ def main():
         raise SystemExit(f"expected libjpeg-turbo 3 in imagecodecs, got {version}")
     print(version, flush=True)
     codec = (["moonrun"] if args.codec.suffix == ".wasm" else []) + [args.codec.resolve()]
-    synthetic(codec)
+    synthetic(codec, args.libraw.resolve())
     total = 0
     for number in (873, 1376, 1955):
         with TemporaryDirectory() as tmp:
