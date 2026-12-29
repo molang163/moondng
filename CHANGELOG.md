@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 · Edit, combine and save DNG photos · 调整、合成和保存 DNG
+
+- Save a [DNG copy](docs/writing.md) with your adjustments and an updated preview. `convert` preserves the sensor values by default and checks the copy before giving it its final name. Choose **Smaller** for DNG export or `--lossy` to allow lossy JPEG XL compression.
+- Use [Camera](docs/camera-look.md) to match the embedded preview with settings you can adjust. Save a [recipe](docs/batch.md) and apply it to a folder with `batch`. The darkroom now skips failed photos during batch export and reports which ones it skipped.
+- Combine [2–15 Bayer frames](docs/burst.md) to reduce noise or recover highlights from bracketed exposures. Use `denoise` for a single frame. You can keep editing the result as a DNG.
+- Export an [Ultra HDR JPEG](docs/ultra-hdr.md) with a gain map for compatible displays. Other viewers show the standard JPEG. You can also [export a camera profile](docs/camera-profiles.md) and develop with an external DCP file.
+- The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings.
+- Read and develop photos from [JavaScript](js/README.md) in a browser or Node.js. MoonBit programs can [encode and decode lossless JPEG](docs/components/sof3/README.md) without a DNG container.
+- **CLI exit codes changed since 0.5.2.** Invalid numeric arguments such as `develop --exposure 17` or `--exposure nan` now exit with 2 instead of 1 before opening the photo. A classic TIFF input over the 512 MiB limit now exits with 1 instead of 2. Use 2 for command errors and 1 for file or processing errors.
+
+- 把调整和更新后的预览一起存进 [DNG 副本](docs/writing.md)。`convert` 默认保留原始感光值，读回核对成功后才用指定文件名保存。选“瘦身”或加 `--lossy` 可以使用有损 JPEG XL 压缩。
+- 点[“相机”](docs/camera-look.md)让照片接近内嵌预览的效果，再按自己的喜好微调。把调整存成[配方](docs/batch.md)，用 `batch` 就能套用到整个文件夹。暗房批量导出时会跳过出错的照片，提示哪些照片需要重试。
+- [合成 2–15 张拜耳原片](docs/burst.md)，用等曝光连拍降噪，或用包围曝光保住高光。单张照片也能用 `denoise` 降噪。结果可以存成 DNG 继续调整。
+- 导出带增益图的 [Ultra HDR JPEG](docs/ultra-hdr.md)。支持的屏幕能显示更亮的高光，普通看图软件仍能看到标准 JPEG。还可以[导出相机配置](docs/camera-profiles.md)，或用外部 DCP 文件显影。
+- 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。
+- 在浏览器和 Node.js 中用 [JavaScript](js/README.md) 读取、显影照片。MoonBit 程序也能单独[编解码无损 JPEG 码流](docs/components/sof3/README.md)。
+- **命令行退出码有变动。** 和 0.5.2 相比，`develop --exposure 17`、`--exposure nan` 等无效数值会在读图前报错，退出码从 1 改为 2。经典 TIFF 格式的输入超过 512 MiB 时从 2 改为 1。脚本可用 2 判断命令有误，用 1 判断文件或处理过程出错。
+
 ## 0.5.2 · Phone DNGs and embedded previews · 手机原片与内嵌预览
 
 - Open and develop OnePlus 10 Pro 5G photos that used to fail because the camera wrote too few values in its calibration matrices. Run `check` to see which matrices moondng skipped.
