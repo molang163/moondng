@@ -149,13 +149,14 @@ int main(int argc,char **argv) {
         printf("BEGIN %s\n",argv[1]);
         if ([name isEqualToString:@"encode"]) return encode();
         BOOL local=[name isEqualToString:@"bright"] || [name isEqualToString:@"apple"];
+        BOOL diagnostic=[name isEqualToString:@"edge"];
         BOOL expectGain=local || [name isEqualToString:@"normal"];
         NSString *full=[name stringByAppendingString:@".jpg"];
         NSString *plain=[name stringByAppendingString:(local?@"-strip.jpg":@"-plain.jpg")];
         int iso,apple,plainISO,plainApple;
         source(full,&iso,&apple);
         source(plain,&plainISO,&plainApple);
-        int bad=plainISO || plainApple || iso!=expectGain || (!expectGain && apple);
+        int bad=plainISO || plainApple || (!diagnostic && (iso!=expectGain || (!expectGain && apple)));
         const char *modes[]={"default","SDR","HDR"};
         for (int mode=local?2:0; mode<=2; mode++) @autoreleasepool {
             printf("%s full, reference (%s)\n",argv[1],modes[mode]);
@@ -166,7 +167,7 @@ int main(int argc,char **argv) {
             if (local && !diff) return 12;
             int changed=compare(label,a,b,diff);
             if (diff && fclose(diff)) return 12;
-            if (!expectGain && changed) bad=1;
+            if (!diagnostic && !expectGain && changed) bad=1;
             if (local && (a.peak<=1.05f || a.bpc<=8)) bad=1;
             drop(a);drop(b);
         }

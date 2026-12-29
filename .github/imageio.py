@@ -96,6 +96,19 @@ def ordinary(name):
     assert not any(seg[4:].startswith((ISO, b"MPF\0")) for _, _, seg in segments(hdr)), name
 
 
+def edge_record():
+    # Nonzero before JPEG encoding, potentially all zero after quantization.
+    # Report the result separately from the three required plain JPEGs.
+    primary, aux = split(Path("edge.jpg").read_bytes())
+    assert primary == Path("edge-plain.jpg").read_bytes()
+    if aux:
+        with Image.open(BytesIO(aux)) as gain:
+            print("edge -0.98 EV diagnostic", gain.mode, gain.size, gain.getextrema(),
+                  "nonzero", gain.width*gain.height - gain.getchannel(0).histogram()[0])
+    else:
+        print("edge -0.98 EV diagnostic: no gain map")
+
+
 def common_mask():
     first, second = gain_mask("bright"), gain_mask("apple")
     assert first.size == second.size
@@ -148,6 +161,7 @@ def exports(src, cli, cache):
     base = src / "examples/7280.dng"
     cases = [("bright", base, ["--exposure", "1"]), ("normal", base, []),
              ("near", base, ["--exposure", "-1"]),
+             ("edge", base, ["--exposure", "-0.98"]),
              ("low", sample("6584", "regression_samples.tsv"), ["--brightness", "0.85", "--quality", "82"]),
              ("phone", sample("4264", "samples.tsv"), [])]
     for name, file, args in cases:
@@ -171,13 +185,15 @@ def main():
                         "Foundation", "-framework", "CoreGraphics", "-framework", "ImageIO",
                         "-framework", "CoreImage", code, "-o", "probe"], check=True)
         failures = []
-        for name in ("near", "low", "phone", "normal"):
+        for name in ("near", "low", "phone", "normal", "edge"):
             rc = subprocess.run(["./probe", name]).returncode
             print(name, "probe exit", rc)
             try:
                 if name == "normal":
                     gain_mask(name)
                     assert split(Path("normal.jpg").read_bytes())[0] == Path("normal-plain.jpg").read_bytes()
+                elif name == "edge":
+                    edge_record()
                 else:
                     ordinary(name)
             except AssertionError:
