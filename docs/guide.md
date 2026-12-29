@@ -206,7 +206,7 @@ Open `_build/moondng.html` directly in a browser. Touch devices use Wasm. Deskto
 - Choose **Camera** in the presets to estimate color and brightness from the [embedded preview](camera-look.md). You can still adjust the sliders. Try another preset if there is no reliable match.
 - Choose **Merge burst** and select 2–15 consecutive Bayer DNGs from one camera. The darkroom detects [equal or bracketed exposures](burst.md). Continue editing the merged photo.
 - **Export → JPEG → Highlights → HDR** adds a [gain map](ultra-hdr.md) that compatible viewers use to display brighter highlights.
-- **Export → DNG → Size** offers **Lossless** and **Smaller**. Smaller allows lossy compression, so keep the original. Apple Photos or Preview may show smaller Bayer copies [black](writing.md#用有损-jpeg-xl-另存一份较小的-dng). After editing, choose **Edits → Include** to save your changes in the [copy](writing.md). Check for location and camera identifiers before sharing.
+- **Export → DNG → Size** offers **Lossless** and **Smaller**. Smaller allows lossy compression, so keep the original. After editing, choose **Edits → Include** to save your changes in the [copy](writing.md). Check for location and camera identifiers before sharing.
 - For standard JPEG, PNG or PPM, choose **Save recipe**. Drop the recipe onto another open photo to apply the edits, or [process an entire folder](batch.md) on the command line.
 
 To host the installable version with five [CC0 examples](../studio/photos/gallery.tsv), build a directory and serve it over HTTPS or localhost.

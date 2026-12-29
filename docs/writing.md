@@ -110,7 +110,7 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 **保留原片。** 有损压缩会改变像素，适合制作可继续调整的副本。读这种副本的软件需要支持 JPEG XL。下面的命令只在输出路径不存在时写入。
 
-苹果自带的软件目前可能把瘦身后的 Bayer 图显示成全黑。在 macOS 26.7.3 的系统解码器上，Pixel 6 Pro（#5961）和强制距离 0.2 的适马（#7280）都是黑图，[Adobe 转换器的有损文件也有人报告同样的问题](https://community.adobe.com/questions-563/dng-1-7-1-jpeg-xl-lossy-mode-will-render-complete-black-in-photos-app-1612674)。文件没有损坏，Adobe DNG SDK 和暗房都能正常打开。iPhone 12 Pro 和 15 Pro 的 ProRAW 是线性 RGB，瘦身后在同一系统上显示正常。
+苹果自带的软件也能打开瘦身副本。在 macOS 26.7.3 的系统解码器上，Pixel 6 Pro（#5961）瘦身前后的平均亮度相差不到 0.0001 档。
 
 ```sh
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy

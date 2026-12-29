@@ -256,25 +256,15 @@ fn export_detail(frame : Frame, info : Info) -> String {
         "这种照片不能瘦身，请选无损。", "This photo can't be made smaller. Choose Lossless.",
       )
     Dng => {
-      // Apple software shows these lossy mosaics black, reportedly also those
-      // from Adobe's own converter. It cannot open floating point either, the
-      // format of merged brackets. Linear RGB such as ProRAW is fine.
-      let mosaic = info.channels == 1
       let pack = if exporter.lossy {
-        let apple = if mosaic {
-          say(
-            "，苹果自带软件里可能全黑。", ", and Apple Photos or Preview may show it black.",
-          )
-        } else {
-          say("。", ".")
-        }
         say(
-          "体积小很多，画质有极细微的损失，请留着原片。旧软件可能打不开",
-          "Much smaller with a tiny loss of quality, so keep the original. Older software may not open it",
-        ) +
-        apple
+          "体积小很多，画质有极细微的损失，请留着原片。旧软件可能打不开。",
+          "Much smaller with a tiny loss of quality, so keep the original. Older software may not open it.",
+        )
       } else {
-        let apple = if mosaic && info.sample_type == "f32" {
+        // Apple software cannot open a floating-point mosaic, the format of
+        // merged brackets, not even one written by Adobe's SDK.
+        let apple = if info.channels == 1 && info.sample_type == "f32" {
           say(
             "苹果软件可能打不开。", " Apple Photos or Preview may not open it.",
           )
