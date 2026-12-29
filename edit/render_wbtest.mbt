@@ -321,6 +321,35 @@ test "highlights come down and shadows come up without reversing tones" {
       assert_true(values[x] >= values[x - 1] - 1.0e-5F)
     }
   }
+  // A vertical feather gives each row a different, constant mask weight.
+  // Check full coverage, overlapping masks and the fade back to zero.
+  let mask = Local::new(Linear({ x: 0.5, y: 0.5, }, { x: 0.5, y: 0.8, }))
+  let darken = { ..mask, highlights: -100.0, }
+  let lift = { ..mask, shadows: 100.0, }
+  let base = { ..Edits::new(), whites: -100.0, }
+  fn raster(edits : Edits) -> FixedArray[Float] {
+    part(scene, photo, analysis, edits, 1.0, 0, 0, 900, 20)
+  }
+
+  let global = raster({ ..base, highlights: -100.0, })
+  let white = raster(base)
+  for locals in [[darken], [lift], [darken, lift], [darken, lift, darken]] {
+    let pixels = raster({ ..base, locals, })
+    for y in 0..<20 {
+      for x in 1..<900 {
+        let i = (y * 900 + x) * 3
+        assert_true(pixels[i] >= pixels[i - 3] - 1.0e-5F)
+      }
+    }
+    for x in 0..<900 {
+      if locals.length() == 1 && locals[0].highlights < 0.0 {
+        let i = (5 * 900 + x) * 3
+        assert_eq(pixels[i], global[i])
+      }
+      let i = (19 * 900 + x) * 3
+      assert_eq(pixels[i], white[i])
+    }
+  }
 }
 
 ///|

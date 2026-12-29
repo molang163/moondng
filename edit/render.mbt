@@ -342,8 +342,8 @@ priv struct TonePlan {
   exposure : Float
   highlights : Float
   shadows : Float
-  /// Highlights, shadows and whites of the whole picture in one table.
   zones : Zones
+  local_zones : LocalZones?
   clarity : Float
   dehaze : Float
   regional : Bool
@@ -351,10 +351,11 @@ priv struct TonePlan {
 }
 
 ///|
-fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
-  let whites = Float::from_double(self.whites / 100.0)
-  let highlights = Float::from_double(self.highlights / 100.0)
-  let shadows = Float::from_double(self.shadows / 100.0)
+fn Zones::combined(
+  highlights : Float,
+  shadows : Float,
+  whites : Float,
+) -> Zones {
   let zones = Zones::new(b => {
     let b = Float::from_double(b)
     (Zones::pair(highlights_down, highlights_up, highlights, b) +
@@ -370,11 +371,112 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
       table[i] = least
     }
   }
+  zones
+}
+
+///|
+/// Blend contrast-limited curves, not unbounded mask deltas. At any fixed
+/// mask weight this preserves the same minimum slope as the global curve.
+/// Build only the combinations used by this strip.
+priv struct LocalZones {
+  highlights : Array[Float]
+  shadows : Array[Float]
+  whites : Float
+  curves : FixedArray[Zones?]
+}
+
+///|
+/// Include the exact global setting so the feather reaches the original
+/// curve continuously. Zero separates the two signs of each adjustment.
+fn zone_levels(global : Float) -> Array[Float] {
+  let values = Array::makei(13, i => Float::from_int(i - 6) / 4.0F)
+  if !values.contains(global) {
+    values.push(global)
+    values.sort()
+  }
+  values
+}
+
+///|
+fn zone_interval(values : Array[Float], amount : Float) -> (Int32, Float) {
+  let amount = amount.clamp(min=-1.5F, max=1.5F)
+  let mut i = 0
+  while values[i] < amount {
+    i += 1
+  }
+  if values[i] == amount {
+    (i, 0.0F)
+  } else {
+    (i - 1, (amount - values[i - 1]) / (values[i] - values[i - 1]))
+  }
+}
+
+///|
+fn LocalZones::at(
+  self : LocalZones,
+  h : Float,
+  s : Float,
+  level : Float,
+) -> Float {
+  let (x, u) = zone_interval(self.highlights, h)
+  let (y, v) = zone_interval(self.shadows, s)
+  fn sample(i : Int32, j : Int32) -> Float {
+    let k = j * self.highlights.length() + i
+    let curve = match self.curves[k] {
+      Some(c) => c
+      None => {
+        let c = Zones::combined(
+          self.highlights[i],
+          self.shadows[j],
+          self.whites,
+        )
+        self.curves[k] = Some(c)
+        c
+      }
+    }
+    curve.at(level)
+  }
+  fn row(j : Int32) -> Float {
+    let a = sample(x, j)
+    if u == 0.0F {
+      a
+    } else {
+      a + u * (sample(x + 1, j) - a)
+    }
+  }
+  let a = row(y)
+  if v == 0.0F {
+    a
+  } else {
+    a + v * (row(y + 1) - a)
+  }
+}
+
+///|
+fn Edits::tone_plan(self : Edits, masks : Array[MaskPlan]) -> TonePlan {
+  let whites = Float::from_double(self.whites / 100.0)
+  let highlights = Float::from_double(self.highlights / 100.0)
+  let shadows = Float::from_double(self.shadows / 100.0)
+  let local_zones : LocalZones? = if masks
+    .iter()
+    .any(m => m.local_edit.highlights != 0.0 || m.local_edit.shadows != 0.0) {
+    let h = zone_levels(highlights)
+    let s = zone_levels(shadows)
+    Some({
+      highlights: h,
+      shadows: s,
+      whites,
+      curves: FixedArray::make(h.length() * s.length(), None),
+    })
+  } else {
+    None
+  }
   {
     exposure: Float::from_double(self.exposure),
     highlights,
     shadows,
-    zones,
+    zones: Zones::combined(highlights, shadows, whites),
+    local_zones,
     clarity: Float::from_double(self.clarity / 100.0),
     dehaze: Float::from_double(self.dehaze / 100.0),
     regional: self.highlights != 0.0 ||
@@ -382,20 +484,8 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
     self.whites != 0.0 ||
     self.clarity != 0.0 ||
     self.dehaze != 0.0,
-    local_active,
+    local_active: !masks.is_empty(),
   }
-}
-
-///|
-fn local_zone(
-  down : Zones,
-  up : Zones,
-  global : Float,
-  amount : Float,
-  level : Float,
-) -> Float {
-  let total = (global + amount).clamp(min=-1.5F, max=1.5F)
-  Zones::pair(down, up, total, level) - Zones::pair(down, up, global, level)
 }
 
 ///|
@@ -460,33 +550,22 @@ fn TonePlan::apply(
       clarity += adjust.clarity[p]
     }
     let level = base + change
-    change += self.zones.at(level)
+    if self.local_zones is Some(zones) &&
+      (adjust.highlights[p] != 0.0F || adjust.shadows[p] != 0.0F) {
+      change += zones.at(
+        self.highlights + adjust.highlights[p],
+        self.shadows + adjust.shadows[p],
+        level,
+      )
+    } else {
+      change += self.zones.at(level)
+    }
     if clarity != 0.0F {
       change += (if clarity > 0.0F { clarity } else { 0.7F * clarity }) *
         clarity_zone.at(level) *
         detail
     }
     if use_local {
-      // Keep the global curve, including its contrast limit, even where a
-      // feathered mask fades to zero. Only add the local difference.
-      if adjust.highlights[p] != 0.0F {
-        change += local_zone(
-          highlights_down,
-          highlights_up,
-          self.highlights,
-          adjust.highlights[p],
-          level,
-        )
-      }
-      if adjust.shadows[p] != 0.0F {
-        change += local_zone(
-          shadows_down,
-          shadows_up,
-          self.shadows,
-          adjust.shadows[p],
-          level,
-        )
-      }
       let warm = adjust.warmth[p]
       let tint = adjust.tint[p]
       if warm != 0.0F || tint != 0.0F {
@@ -597,7 +676,7 @@ fn Renderer::draw(
   )
   let out = output.data
   let masks = edits.mask_plans(photo)
-  let tone = edits.tone_plan(!masks.is_empty())
+  let tone = edits.tone_plan(masks)
   let curve = edits.master_curve()
   let channels = [edits.red_curve, edits.green_curve, edits.blue_curve]
   let split = if channels.iter().all(c => c.is_empty()) {
