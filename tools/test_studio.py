@@ -514,6 +514,57 @@ def reopen_during_startup(page):
         raise ValueError("late workers changed the export")
 
 
+def unfinished_control(page):
+    picker = page.locator("#file")
+    picker.set_input_files(SAMPLE)
+    ready(page)
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    frames = page.locator("#strip .frame")
+    undo = page.locator("#undo")
+    with tempfile.TemporaryDirectory() as folder:
+        other = Path(folder) / "second.dng"
+        shutil.copyfile(SAMPLE, other)
+        # Add a photo while the number field still has focus, as on drop.
+        page.locator("#adjust input[aria-label=Exposure]").fill("1.9")
+        picker.set_input_files(other)
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "0")
+        frames.first.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "1.9")
+        undo.click()
+        expect(track).to_have_attribute("aria-valuenow", "0")
+
+        # Keep holding the mouse across a keyboard switch.
+        track.scroll_into_view_if_needed()
+        box = track.bounding_box()
+        y = box["y"] + box["height"] / 2
+        page.mouse.move(box["x"] + box["width"] * .5, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * .7, y, steps=6)
+        held = track.get_attribute("aria-valuenow")
+        if abs(float(held) - 2) > .06:
+            raise ValueError(f"unexpected exposure while dragging: {held}")
+        page.keyboard.press("PageDown")
+        ready(page)
+        page.mouse.move(box["x"] + box["width"] * .78, y)
+        page.mouse.up()
+        expect(track).to_have_attribute("aria-valuenow", "0")
+        expect(undo).to_be_disabled()
+        frames.first.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        expect(undo).to_be_enabled()
+        page.reload()
+        page.locator("html.started").wait_for()
+        picker.set_input_files([SAMPLE, other])
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        frames.last.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "0")
+
+
 def switch_large(page, path):
     # Desktop loads a whole input in each decoder. Cross the working-set
     # limit with padding, without needing two 40 MP files on the CI runner.
@@ -1468,7 +1519,7 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
+    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],

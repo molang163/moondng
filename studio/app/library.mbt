@@ -231,6 +231,7 @@ fn fill_strip() -> Unit {
 ///|
 /// Close the filmstrip without navigating away from the offline page.
 fn close_photos() -> Unit {
+  finish_control()
   processing("")
   view.session += 1
   view.ready = false
