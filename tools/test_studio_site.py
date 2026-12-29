@@ -197,6 +197,9 @@ def check(ctx, site, shots, *, mobile):
                     navigator.serviceWorker.ready.then(() => true),
                     new Promise((_, fail) => setTimeout(() => fail(Error("no service worker")), 15000))
                 ])""")
+                # The first worker marks the page started. Let WebKit finish loading
+                # the others before reloading, or it reports their old blob URLs as errors.
+                page.wait_for_load_state("networkidle")
                 page.reload()
                 page.locator("html.started").wait_for()
                 if not page.evaluate("!!navigator.serviceWorker.controller"):
