@@ -95,7 +95,8 @@ fn saved_recipe(
     }
     return None
   }
-  if packet[:].find(@utf8.encode(recipe_ns)) is None {
+  // XML references can spell parts of the namespace URI, but never a name.
+  if packet[:].find(b"Edits") is None {
     return None
   }
   let (_, encoded) = xmp_settings(packet[:], None, expected?)

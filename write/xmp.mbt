@@ -114,6 +114,45 @@ fn PacketReader::tag(self : PacketReader) -> XmlTag raise @dng.DngError {
 }
 
 ///|
+// Compare namespace bindings by their XML value. Expand references once,
+// leaving the original declaration and all unrelated XMP text untouched.
+fn namespace_uri(value : String) -> String raise @dng.DngError {
+  if !value.contains("&") {
+    return value
+  }
+  let invalid = @dng.Invalid("invalid XMP namespace reference")
+  fn numeric(digits : StringView, radix : Int32) -> Char raise @dng.DngError {
+    let n = @string.parse_int(digits, radix~) catch { _ => raise invalid }
+    guard n is (9 | 10 | 13 | 32..<=0xfffd | 0x10000..<=0x10ffff) &&
+      n.to_char() is Some(c) else {
+      raise invalid
+    }
+    c
+  }
+  let out = StringBuilder()
+  let mut rest = value[:]
+  while rest.split_once("&") is Some((prefix, after)) {
+    out.write_stringview(prefix)
+    let (c, tail) = lexmatch after with longest {
+      (re"^#x" + (re"[0-9A-Fa-f]+" as digits) + re";", after=tail) =>
+        (numeric(digits, 16), tail)
+      (re"^#" + (re"[0-9]+" as digits) + re";", after=tail) =>
+        (numeric(digits, 10), tail)
+      (re"^amp;", after=tail) => ('&', tail)
+      (re"^quot;", after=tail) => ('"', tail)
+      (re"^apos;", after=tail) => ('\'', tail)
+      (re"^lt;", after=tail) => ('<', tail)
+      (re"^gt;", after=tail) => ('>', tail)
+      _ => raise invalid
+    }
+    out.write_char(c)
+    rest = tail
+  }
+  out.write_stringview(rest)
+  out.to_string()
+}
+
+///|
 fn qualified(
   name : String,
   ns : Map[String, String],
@@ -312,9 +351,9 @@ fn xmp_settings(
     }
     for attr in tag.attrs {
       if attr.name.has_prefix("xmlns:") {
-        ns[attr.name[6:].to_owned()] = attr.value
+        ns[attr.name[6:].to_owned()] = namespace_uri(attr.value)
       } else if attr.name == "xmlns" {
-        ns[""] = attr.value
+        ns[""] = namespace_uri(attr.value)
       }
     }
     let (uri, key) = qualified(tag.name, ns)
