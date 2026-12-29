@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-safari-upgrade-${{ github.ref }}
+  group: ios-safari-arm-upgrade-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
 
   simulator:
     needs: gallery
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,7 +56,9 @@ jobs:
           persist-credentials: false
       - name: Boot iPhone
         run: |
+          uname -m
           xcodebuild -version
+          safaridriver --version
           xcrun simctl list runtimes
           python3 -u tools/test_safari.py upgrade --boot
       - name: Prepare XCTest to open a new Safari tab
