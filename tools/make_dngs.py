@@ -14,8 +14,11 @@ FLAGS = {"auto": [], "jpeg": ["--compression", "jpeg"], "jxl": ["--compression",
          "deflate": ["--compression", "deflate"], "lossy": ["--lossy"],
          "recipe": ["--recipe", "examples/edits.json"]}
 # Keep this small enough to run alongside the iOS simulator suite.
-SMOKE = {"7280": ["auto", "jpeg", "jxl", "lossy", "recipe"], "5961": ["lossy"], "2644": ["auto"],
-         "1087": ["auto"], "885": ["deflate"], "4264": ["recipe", "lossy"], "7783": []}
+SMOKE = {"7280": ["auto", "jpeg", "jxl", "lossy", "recipe", "none", "force"],
+         "5961": ["auto", "jxl", "lossy"], "2649": ["lossy", "force"],
+         "2644": ["auto"], "1087": ["auto"], "883": [], "885": ["deflate"],
+         "4264": ["recipe", "lossy"], "7783": [], "apple15": ["lossy"]}
+EXTRA = {"none": ["--compression", "none"], "force": ["--lossy", "--distance", "0.2"]}
 CACHE = Path.home() / ".cache"
 GROUPS = {
     "burst": ("0132_20160917_175200_202", {
@@ -31,6 +34,7 @@ GROUPS = {
 }
 LICENSE = """Camera originals from https://raw.pixls.us/ (CC0). See the engine's
 tools/samples.tsv and tools/regression_samples.tsv for source URLs and hashes.
+Additional iPhone 15 Pro CC0 sample from rawdb.dnglab.org, see manifest.jsonl.
 Burst and bracket originals and adaptations (fused DNGs and previews) from the
 Google HDR+ Burst Photography Dataset, Hasinoff et al., 2016, scenes
 0132_20160917_175200_202 and 33TJ_20150606_224837_294. https://hdrplusdata.org/dataset.html
@@ -79,6 +83,8 @@ def generate(args):
             fields = line.split("\t")
             if fields[0].isdigit():
                 table[fields[0]] = fields[-2:]
+    table["apple15"] = ("c9c27aaa6c762750ed0ddfcb816c991447464c73a750901158c7a9ced6e53f9e",
+                        "https://rawdb.dnglab.org/api/download/Apple/iPhone%2015%20Pro/raw_modes/Apple_iPhone15_pro_jpegxl_linear_no_opcodes.dng")
     manifest = (out / "manifest.jsonl").open("x")
     by_hash = {}
 
@@ -107,7 +113,8 @@ def generate(args):
         base = f"{num}.dng"
         try:
             original = fetch([Path("examples") / base, CACHE / "moondng" / base,
-                              CACHE / "moondng-all/dng" / base, CACHE / "apple-dng" / base],
+                              CACHE / "moondng-all/dng" / base, CACHE / "moondng-phase4/jxl-eval" / base,
+                              CACHE / "apple-dng" / base],
                              url, digest, args.download)
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             record(num + "_source", "unavailable", message=str(e))
@@ -115,7 +122,7 @@ def generate(args):
         shutil.copyfile(original, out / f"{num}_source.dng")
         record(num + "_source", "source", url=url)
         for flag in (SMOKE[num] if args.smoke else FLAGS):
-            extra = FLAGS[flag]
+            extra = (FLAGS | EXTRA)[flag]
             run(num + "_" + flag, ["convert", original, None, *extra])
 
     if not args.no_merge:
@@ -137,6 +144,9 @@ def generate(args):
                 source = next(path for path in sources if path.name == reference)
                 shutil.copyfile(source, out / f"{group}_source.dng")
                 record(group + "_source", "source", group=folder, reference=reference)
+                if args.smoke and group == "bracket":
+                    run("equal", ["burst", *sources[:2], None])
+                    run("bracket_plain", ["convert", out / "bracket.dng", None, "--compression", "none"])
     manifest.close()
 
 

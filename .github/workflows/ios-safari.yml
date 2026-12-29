@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: ios-safari-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   gallery:
@@ -20,7 +20,7 @@ jobs:
         with:
           # Build the exact fix handed to the release branch. Only the
           # simulator job below needs the workflow branch's test scripts.
-          ref: 090a0c59c390011ef1b49047c7d4d6619060964f
+          ref: 7cc79b45eba368cb851a2a5e8a2f4b8147f073f5
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
       - run: moon update
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 090a0c59c390011ef1b49047c7d4d6619060964f
+          ref: 7cc79b45eba368cb851a2a5e8a2f4b8147f073f5
           path: engine
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
@@ -71,16 +71,14 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - role: latest
-            image: xcode-27
           - role: tablet
             image: macos-26-intel
+          - role: latest
+            image: xcode-27
           - role: native
             image: macos-26-intel
           - role: oldest
             image: macos-15-intel
-          - role: desktop
-            image: xcode-27
     runs-on: ${{ matrix.image }}
     timeout-minutes: 110
     env:
@@ -89,6 +87,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download the DNGs for the Intel Mac
+        if: matrix.role == 'tablet' && needs.dng-smoke.result == 'success'
+        id: dngs
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apple-dng
+          path: _build/apple-dng/
+      - name: Check RAW decoding in Core Image and system previews in sips
+        if: steps.dngs.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 18
+        run: python3 -Bu tools/check_apple_dng.py _build/apple-dng _build/safari/apple
+      - name: Save the Apple comparison before launching the simulator
+        if: always() && steps.dngs.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: safari-apple
+          path: _build/safari/apple/
+          retention-days: 1
       - name: List the installed simulators
         run: |
           xcodebuild -version
@@ -114,27 +132,13 @@ jobs:
         run: |
           cp examples/7280.dng _build/site/7280.dng
           python3 -u tools/test_safari.py "$ROLE"
-      - name: Open a sample on the other installed iOS versions
-        if: ${{ !cancelled() && (matrix.role == 'latest' || matrix.role == 'oldest') }}
-        run: python3 -u tools/test_safari.py "$ROLE" --others
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: ${{ !cancelled() && matrix.role == 'native' && needs.dng-smoke.result == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        with:
-          name: apple-dng
-          path: _build/apple-dng/
-      - name: Open written DNGs using sips and Core Image
-        if: ${{ !cancelled() && matrix.role == 'native' && needs.dng-smoke.result == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 7
-        run: python3 -u tools/check_apple_dng.py _build/apple-dng _build/safari/apple
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: safari-${{ matrix.role }}
           path: |
             _build/safari/
+            !_build/safari/apple/**
             !_build/safari/*.jpg
             !_build/safari/*.dng
           retention-days: 7

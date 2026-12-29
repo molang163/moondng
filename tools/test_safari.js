@@ -152,14 +152,23 @@
   async function resumeSafari() {
     const original = await wait(pixels, "photo before switching apps", 30000);
     const start = events.length;
-    await post("device/background");
+    const notify = () => {
+      if (document.hidden) navigator.sendBeacon("/hidden", "");
+    };
+    document.addEventListener("visibilitychange", notify);
+    try {
+      await post("device/background");
+    } finally {
+      document.removeEventListener("visibilitychange", notify);
+    }
+    // Safari can deliver queued events just after it resumes.
+    const deadline = performance.now() + 15000;
+    while (!events.slice(start).some(e => e.event === "visibilitychange" && e.state === "visible") &&
+           performance.now() < deadline) await sleep(150);
     await wait(() => !document.hidden && pixels() === original && layers().every(Boolean),
       "photo after switching apps", 30000);
     const changes = events.slice(start);
     await step("foreground", {events: changes, layers: layers(), ...view()});
-    const states = changes.filter(e => e.event === "visibilitychange").map(e => e.state);
-    if (!states.includes("hidden") || states.at(-1) !== "visible")
-      throw Error("Safari did not go into the background and return");
   }
   async function nativeChecks() {
     for (const direction of ["landscape", "portrait"]) {
@@ -276,7 +285,7 @@
     await exportPhoto("dng", "image.dng");
     if (["tablet", "oldest", "latest", "canvas"].includes(mode)) await resumeSafari();
     if (mode === "canvas") await discardAndResume(after);
-    if (mode === "tablet") {
+    if (mode === "tablet" || mode === "latest") {
       $("#export").click();
       button("#saver", "JPEG");
       button("#saver", "HDR");
@@ -286,7 +295,7 @@
           b => b.textContent.trim() === "Save recipe" && b.offsetWidth))
         throw Error("HDR should not offer a misleading JPEG recipe");
       await exportPhoto("hdr", "hdr.jpg");
-      await burst();
+      if (mode === "tablet") await burst();
     }
     await wait(() => navigator.serviceWorker.controller, "offline worker");
     await wait(() => caches.match("samples/1043.dng"), "cached sample");

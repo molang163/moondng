@@ -33,16 +33,20 @@ def openurl(url, udid, visited):
             sim("openurl", udid, url)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print("Safari launch", exc)
-        if visited.wait(45):
+        # iPad can deliver the URL a minute after simctl itself timed out.
+        # Wait for the request without competing with the first screenshot.
+        if visited.wait(90):
             return
-        subprocess.run(["xcrun", "simctl", "io", udid, "screenshot",
-                        str(OUT / f"open_attempt{attempt}.png")], timeout=45)
-        if attempt == 0:
-            subprocess.run(["xcrun", "simctl", "launch", udid, "com.apple.mobilesafari"], timeout=90)
-            if visited.wait(10):
-                return
-        elif attempt == 1 and not visited.is_set():
-            subprocess.run(["xcrun", "simctl", "terminate", udid, "com.apple.mobilesafari"], timeout=60)
+        if attempt == 2:
+            break
+        command = "launch" if attempt == 0 else "terminate"
+        try:
+            subprocess.run(["xcrun", "simctl", command, udid, "com.apple.mobilesafari"],
+                           timeout=90, check=False)
+        except subprocess.TimeoutExpired as exc:
+            print("Safari", command, exc)
+        if visited.wait(10):
+            return
     raise TimeoutError("Safari could not open the gallery")
 
 
@@ -80,6 +84,11 @@ class Gallery(SimpleHTTPRequestHandler):
             print(name, info)
             if name == "home":
                 (OUT / "viewport.json").write_bytes(data)
+            if name == "foreground":
+                # Keep testing the offline reload even if the OS never switched apps.
+                states = [e["state"] for e in info["events"] if e["event"] == "visibilitychange"]
+                if "hidden" not in states or states[-1] != "visible":
+                    self.server.changed.append("missing hidden/visible event pair")
             with (OUT / "steps.jsonl").open("a") as log:
                 print(json.dumps(dict(step=name, **info)), file=log)
             if self.server.mode == "native" and name == "jpeg":
@@ -95,12 +104,14 @@ class Gallery(SimpleHTTPRequestHandler):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
                 return self.send_error(403)
             try:
-                self.server.device(name)
+                self.server.device(name, self.server.hidden)
             except Exception as exc:
                 print("Simulator failed", exc)
                 self.server.error = {"error": str(exc)}
                 self.server.finished.set()
                 return self.send_error(500)
+        elif self.path == "/hidden":
+            self.server.hidden.set()
         elif self.path == "/canvas":
             info = json.loads(data)
             with (OUT / "canvas.jsonl").open("a") as log:
@@ -130,6 +141,7 @@ def serve(site, screenshot, navigate, mode="standard", device=None):
         server.screenshot = screenshot
         server.offline = False
         server.visited = Event()
+        server.hidden = Event()
         server.finished = Event()
         server.changed = []
         server.error = None
@@ -143,7 +155,7 @@ def serve(site, screenshot, navigate, mode="standard", device=None):
             if server.error:
                 raise RuntimeError(server.error["error"])
             if server.changed:
-                raise RuntimeError(f"Canvas changed after export: {server.changed}")
+                raise RuntimeError(f"Safari checks failed: {server.changed}")
             print("Safari checks complete")
         except Exception:
             screenshot("error")
@@ -228,7 +240,7 @@ def native(udid, capture, navigate):
         root = connect(driver, 8100, {"appium:shouldWaitForQuiescence": False,
                                      "appium:waitForIdleTimeout": 0}, 1100)
 
-        def device(action):
+        def device(action, _hidden):
             if action in ("portrait", "landscape"):
                 webdriver(8100, root + "/orientation", {"orientation": action.upper()})
                 return
@@ -304,14 +316,16 @@ def simulator(runtime, device, mode):
     def navigate(url, server):
         openurl(url, udid, server.visited)
 
-    def foreground(action):
+    def foreground(action, hidden):
         if action != "background":
             raise ValueError(action)
         for app in ("com.apple.Preferences", "com.apple.mobilesafari"):
             subprocess.run(["xcrun", "simctl", "launch", udid, app], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=90)
             if app == "com.apple.Preferences":
-                time.sleep(4)
+                if not hidden.wait(30):
+                    print("No beacon before returning to Safari")
+                time.sleep(3)
                 screenshot("background")
 
     try:
