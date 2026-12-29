@@ -76,6 +76,12 @@ class Gallery(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def check_layers(self, step, info):
+        names = ("photo", "camera", "histogram", "filmstrip")
+        for name, ok in zip(names, info["layers"]):
+            if not ok:
+                self.server.changed.append(f"{step}: blank {name}")
+
     def do_POST(self):
         name = self.path.rsplit("/", 1)[-1]
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -85,6 +91,7 @@ class Gallery(SimpleHTTPRequestHandler):
             if name == "home":
                 (OUT / "viewport.json").write_bytes(data)
             if name == "foreground":
+                self.check_layers(name, info)
                 # Keep testing the offline reload even if the OS never switched apps.
                 states = [e["state"] for e in info["events"] if e["event"] == "visibilitychange"]
                 if "hidden" not in states or states[-1] != "visible":
@@ -116,6 +123,7 @@ class Gallery(SimpleHTTPRequestHandler):
             info = json.loads(data)
             with (OUT / "canvas.jsonl").open("a") as log:
                 print(json.dumps(info), file=log)
+            self.check_layers(info["step"], info)
             if info["before"] != info["current"]:
                 print("Canvas changed after export", info)
                 self.server.changed.append(info["step"])

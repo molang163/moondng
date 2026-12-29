@@ -84,6 +84,12 @@
         : ctx.getImageData(c.width / 2, c.height / 2, 1, 1).data[3] !== 0;
     });
   }
+  // Let a delayed redraw settle. Record missing layers on the server so a
+  // blank Camera tile cannot prevent the DNG and offline checks from running.
+  async function waitForSwatches() {
+    const end = performance.now() + 2500;
+    while (!layers().every(Boolean) && performance.now() < end) await sleep(150);
+  }
   async function discardAndResume(expected) {
     await wait(() => layers().every(Boolean), "layers before simulated discard", 30000);
     for (const c of document.querySelectorAll("#base, .presets canvas, #histogram, .frame.on canvas")) {
@@ -165,8 +171,8 @@
     const deadline = performance.now() + 15000;
     while (!events.slice(start).some(e => e.event === "visibilitychange" && e.state === "visible") &&
            performance.now() < deadline) await sleep(150);
-    await wait(() => !document.hidden && pixels() === original && layers().every(Boolean),
-      "photo after switching apps", 30000);
+    await wait(() => !document.hidden && pixels() === original, "photo after switching apps", 30000);
+    await waitForSwatches();
     const changes = events.slice(start);
     await step("foreground", {events: changes, layers: layers(), ...view()});
   }
@@ -265,11 +271,11 @@
       await step(stepName, {...info, events});
       // Read after taking the screenshot so that readback cannot mask
       // a lost or detached canvas in the composited page.
-      if (pixels() !== after || !layers().every(Boolean)) {
-        await wait(() => pixels() === after && layers().every(Boolean),
-          "automatic redraw after " + stepName, 30000);
+      if (pixels() !== after) {
+        await wait(() => pixels() === after, "automatic redraw after " + stepName, 30000);
         await step("restored-" + stepName, {events});
       }
+      await waitForSwatches();
       const current = pixels();
       await post("canvas", JSON.stringify({step: stepName, before: after, current, layers: layers(), events}));
     }
