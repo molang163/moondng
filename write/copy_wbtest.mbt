@@ -160,6 +160,26 @@ test "Auto reads back separate planes and globally interleaved strips in logical
 }
 
 ///|
+fn jpeg_strips(
+  width : Int32,
+  height : Int32,
+  rows : Int32,
+  bits : Int32,
+) -> Container raise @dng.DngError {
+  let l = layout(width, height, 1, 0, 0, Unsigned(bits), LosslessJPEG)
+  let file = test_camera(Monochrome).container(l)
+  ignore(start(file, l, None))
+  let fields = file.raw.fields
+  for tag in [322, 323, 324, 325] {
+    fields.remove(tag)
+  }
+  fields[273] = longs(true, [])
+  fields[278] = longs(true, [rows])
+  fields[279] = longs(true, [])
+  file
+}
+
+///|
 // The last strip can fill a 512-byte sector (DJI FC4382) or an entire
 // 4096-byte page (FC9287). Repacking the metadata moves both strips.
 fn padded_jpeg(
@@ -168,16 +188,7 @@ fn padded_jpeg(
   shift~ : Int32 = 0,
   trailer~ : Bytes = b"",
 ) -> Bytes raise @dng.DngError {
-  let l = layout(2, 4, 1, 0, 0, Unsigned(8), LosslessJPEG)
-  let file = test_camera(Monochrome).container(l)
-  ignore(start(file, l, None))
-  let fields = file.raw.fields
-  for tag in [322, 323, 324, 325] {
-    fields.remove(tag)
-  }
-  fields[273] = longs(true, [])
-  fields[278] = longs(true, [2])
-  fields[279] = longs(true, [])
+  let file = jpeg_strips(2, 4, 2, 8)
   let block = @ljpeg.encode(FixedArray::make(4, 128), 2, 2, 1, 8)
   let first = 5120 + shift
   let second = if length == 504 { 8200 } else { 8192 }
@@ -218,5 +229,50 @@ test "Auto re-encodes JPEG when a later strip needs sector alignment" {
     let invalid = padded_jpeg(length, 0xa5, shift=2)
     let bad = Ok(convert_verified(invalid)) catch { e => Err(e) }
     assert_true(bad is Err(@dng.Invalid(_)))
+  }
+}
+
+///|
+test "Auto rewrites DNG 1.0 SOF3 before upgrading the version" {
+  let cat16 = b"\xff\xc4\x00\x15\x00\x01\x01" + Bytes::make(14, 0) + b"\x10\x01"
+  let zero = b"\xff\xc4\x00\x14\x00\x01" + Bytes::make(16, 0)
+  // Same hand-coded scans as jpeg_wbtest: full-width differences from
+  // YIAC 3, legacy fill after a whole byte, and a modern category 16.
+  for
+    (bits, dht, scan, values, legacy) in [
+      (
+        16,
+        cat16,
+        b"\x28\xdf\xa5\xe0\x0e\xd7\xf7",
+        [53696, 26944, 57344, 57345],
+        true,
+      ),
+      (16, cat16, b"\x3f\xff\x00\x5f", [65535, 0], true),
+      (8, zero, b"\x00\xff\x00", Array::make(8, 128), true),
+      (16, cat16, b"\x5f", [0, 1], false),
+    ] {
+    let width = values.length()
+    let file = jpeg_strips(width, 1, 1, bits)
+    let version = version_bytes(if legacy { 0x01000000 } else { 0x01010000 })
+    file.dirs[0].fields[50706] = version
+    file.dirs[0].fields[50707] = version
+    file.raw.fields.remove(51111)
+    let block = b"\xff\xd8\xff\xc3\x00\x0b" +
+      Bytes::from_array([bits.to_byte(), 0, 1, 0, width.to_byte()]) +
+      b"\x01\x00\x11\x00" +
+      dht +
+      b"\xff\xda\x00\x08\x01\x00\x00\x01\x00\x00" +
+      scan +
+      b"\xff\xd9"
+    let sizes = [block.length()]
+    let pos = file.prefix(false, sizes, 0L).length.to_int64()
+    let src = file.prefix(false, sizes, pos).flatten([block])
+    let expected = small(width, i => values[i])
+    assert_eq(@dng.decode(src).data.to_le_bytes(), expected.to_le_bytes())
+    let kept = []
+    let result = convert_verified(src, kept=b => kept.push(b))
+    assert_eq(kept, [!legacy])
+    check_dng(expected, result)
+    assert_eq(convert_verified(src, lossy=true), result)
   }
 }

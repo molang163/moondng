@@ -46,7 +46,10 @@ fn Container::movable_blocks(
     parts.length() == m.tile_count + m.strip_count else {
     raise @dng.Invalid("missing compressed RAW blocks")
   }
-  if m.compression == 7 && !parts.all(movable_jpeg) {
+  // The new digest raises DNGVersion to at least 1.4. A 1.0 SOF3
+  // stream uses different category-16 differences and end-of-scan fill.
+  if m.compression == 7 &&
+    (version_number(m.version) < 0x01010000 || !parts.all(movable_jpeg)) {
     return None
   }
   Some(parts)
