@@ -71,6 +71,107 @@
     return [0.25, 0.5, 0.75].map(x =>
       ctx.getImageData(c.width * x, c.height / 2, 3, 1).data.join(",")).join(" ");
   }
+  // Take small samples from the opaque images. The histogram can be
+  // transparent in the middle, so check for bars anywhere in its bitmap.
+  function layers() {
+    return ["#base", ".presets canvas", "#histogram", ".frame.on canvas"].map(selector => {
+      const c = $(selector);
+      if (!c?.width || !c.height) return false;
+      const ctx = c.getContext("2d");
+      return selector === "#histogram"
+        ? ctx.getImageData(0, 0, c.width, c.height).data.some(n => n !== 0)
+        : ctx.getImageData(c.width / 2, c.height / 2, 1, 1).data[3] !== 0;
+    });
+  }
+  async function discardAndResume(expected) {
+    await wait(() => layers().every(Boolean), "layers before simulated discard", 30000);
+    for (const c of document.querySelectorAll("#base, .presets canvas, #histogram, .frame.on canvas")) {
+      c.width = c.width;
+    }
+    if (layers().some(Boolean)) throw Error("Simulated discard did not clear all layers");
+    window.dispatchEvent(new Event("pageshow"));
+    await wait(() => layers().every(Boolean) && pixels() === expected, "pageshow redraw", 30000);
+    await step("resume", {simulated: true, layers: layers()});
+  }
+  async function pinchAndCrop() {
+    const c = $("#base"), zoom = $("#zoom"), fitted = zoom.textContent;
+    const rect = c.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const start = Math.min(55, rect.width / 6);
+    const targets = [-1, 1].map(k => document.elementFromPoint(x + k * start, y));
+    function pinch(type, distance) {
+      targets.forEach((target, i) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: "touch", pointerId: i + 1,
+        isPrimary: i === 0, buttons: type === "pointerup" ? 0 : 1,
+        clientX: x + (2 * i - 1) * distance, clientY: y
+      })));
+    }
+    pinch("pointerdown", start);
+    for (let i = 1; i <= 8; i++) pinch("pointermove", start * (1 + i / 8));
+    pinch("pointerup", start * 2);
+    await wait(() => zoom.textContent !== fitted && c.clientWidth > rect.width * 1.5, "pinch");
+    await step("pinch", {fitted, zoom: zoom.textContent, width: c.clientWidth});
+    $("#fit").click();
+    await wait(() => zoom.textContent === fitted, "fit");
+    button("#tabs", "Crop");
+    button("#crop", "1:1");
+    button("#crop", "Done");
+    await wait(() => c.width && c.width === c.height && c.clientWidth === c.clientHeight, "square crop");
+    await step("crop", {size: [c.width, c.height]});
+    $("#undo").click();
+    await wait(() => c.width > c.height && Math.abs(c.clientWidth - rect.width) < 1, "crop undo");
+    await step("crop-undo", {size: [c.width, c.height]});
+  }
+  async function selectLocal(names) {
+    $("#home").click();
+    const source = await fetch("7280.dng");
+    if (!source.ok) throw Error("Missing CC0 local input");
+    const data = await source.arrayBuffer();
+    const files = new DataTransfer();
+    for (const name of names)
+      files.items.add(new File([data], name, {type: "image/x-adobe-dng"}));
+    $("#file").files = files.files;
+    $("#file").dispatchEvent(new Event("change", {bubbles: true}));
+    await wait(() => names.some(opened), "local input");
+    await step("input", {method: "DataTransfer", source: "7280.dng", count: names.length});
+  }
+  async function burst() {
+    await selectLocal(["frame-a.dng", "frame-b.dng"]);
+    $("#merge-open").click();
+    const picks = document.querySelectorAll("#merge-photos .pick");
+    if (picks.length !== 2) throw Error("Expected two frames");
+    for (const b of picks) if (b.getAttribute("aria-pressed") !== "true") b.click();
+    $("#merge-start").click();
+    const c = await wait(() => {
+      const name = $("#name").textContent;
+      return name.endsWith("-merged.dng") && opened(name);
+    }, "merge");
+    await step("burst", {name: $("#name").textContent, size: [c.width, c.height]});
+  }
+  async function nativeChecks() {
+    for (const direction of ["landscape", "portrait"]) {
+      await post("device/" + direction);
+      await wait(() => (innerWidth > innerHeight) === (direction === "landscape") &&
+        opened("1043.dng") && pixels(), direction, 30000);
+      await step(direction, view());
+    }
+    const start = events.length, original = pixels();
+    await post("device/background");
+    await wait(() => !document.hidden && pixels() === original, "Safari foreground", 30000);
+    await step("foreground", {events: events.slice(start), ...view()});
+    // Numeric-only local filenames are replaced with the capture date.
+    await selectLocal(["local-7280.dng"]);
+    $("#export").click();
+    button("#saver", "JPEG");
+    button("#saver", "Standard");
+    await step("recipe", await save("recipe.json", "Save recipe"));
+    const info = await save("image.jpg", "Export");
+    await step("jpeg", info);
+    if (!info.share) throw Error("Share not offered for the exported JPEG");
+    // Web Share requires a real user activation. XCTest taps the page's
+    // Share button and checks the system sheet without picking a recipient.
+    await post("device/share");
+  }
   // Capture the exact File at the download handoff, before the OS opens a
   // save dialog. Do not change the app's encoder, filenames or share path.
   const urls = new Map();
@@ -106,12 +207,26 @@
       await post("done");
       return;
     }
-    await step("home", view());
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    await step("home", {...view(), dark});
+    if (mode === "tablet") {
+      if (!dark) throw Error("Simulator did not switch to dark appearance");
+      $("#language").click();
+      await wait(() => $("#choose").textContent.includes("选择照片"), "Chinese");
+      await step("chinese", {language: document.documentElement.lang});
+      $("#language").click();
+      await wait(() => $("#choose").textContent.includes("Choose photos"), "English");
+    }
     await step("sample", await sample());
     if (mode === "smoke") {
       await post("done");
       return;
     }
+    if (mode === "native") {
+      await nativeChecks();
+      return;
+    }
+    if (mode === "tablet") await pinchAndCrop();
     const before = pixels();
     drag();
     await wait(() => ev() > 0.5 && ev() < 1.1 && pixels() && pixels() !== before, "exposure");
@@ -131,24 +246,31 @@
       await step(stepName, {...info, events});
       // Read after taking the screenshot so that readback cannot mask
       // a lost or detached canvas in the composited page.
-      const current = pixels();
-      await post("canvas", JSON.stringify({step: stepName, before: after, current, events}));
-      if (current !== after) {
-        $("#fit").click();
-        await sleep(2000);
-        await step("refit-" + stepName, {restored: pixels() === after, events});
+      if (pixels() !== after || !layers().every(Boolean)) {
+        await wait(() => pixels() === after && layers().every(Boolean),
+          "automatic redraw after " + stepName, 30000);
+        await step("restored-" + stepName, {events});
       }
+      const current = pixels();
+      await post("canvas", JSON.stringify({step: stepName, before: after, current, layers: layers(), events}));
     }
     $("#export").click();
     button("#saver", "JPEG");
     button("#saver", "Standard");
     await step("recipe", await save("recipe.json", "Save recipe"));
-    await exportPhoto("jpeg", "image.jpg");
-    $("#export").click();
-    button("#saver", "DNG");
-    button("#saver", "Lossless");
-    button("#saver", "Include");
-    await exportPhoto("dng", "image.dng");
+    if (mode === "tablet") {
+      button("#saver", "HDR");
+      await exportPhoto("hdr", "hdr.jpg");
+      await burst();
+    } else {
+      await exportPhoto("jpeg", "image.jpg");
+      $("#export").click();
+      button("#saver", "DNG");
+      button("#saver", "Lossless");
+      button("#saver", "Include");
+      await exportPhoto("dng", "image.dng");
+      if (mode === "canvas") await discardAndResume(after);
+    }
     await wait(() => navigator.serviceWorker.controller, "offline worker");
     await wait(() => caches.match("samples/1043.dng"), "cached sample");
     sessionStorage.setItem("reopen", "yes");

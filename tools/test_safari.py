@@ -5,6 +5,7 @@ import base64
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +14,7 @@ from threading import Event, Thread
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 
 OUT = Path("_build/safari")
 
@@ -71,9 +73,25 @@ class Gallery(SimpleHTTPRequestHandler):
                 (OUT / "viewport.json").write_bytes(data)
             with (OUT / "steps.jsonl").open("a") as log:
                 print(json.dumps(dict(step=name, **info)), file=log)
-            self.server.screenshot(name)
+            if self.server.mode == "native" and name == "jpeg":
+                # Let XCTest read the 15-second Share notice immediately.
+                Thread(target=self.server.screenshot, args=(name,), daemon=True).start()
+            else:
+                self.server.screenshot(name)
         elif self.path.startswith("/file/") and name in ("recipe.json", "image.jpg", "image.dng", "hdr.jpg"):
             (OUT / name).write_bytes(data)
+        elif self.server.mode == "native" and self.path in (
+            "/device/portrait", "/device/landscape", "/device/background", "/device/share"
+        ):
+            if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
+                return self.send_error(403)
+            try:
+                self.server.device(name)
+            except Exception as exc:
+                print("Simulator failed", exc)
+                self.server.error = {"error": str(exc)}
+                self.server.finished.set()
+                return self.send_error(500)
         elif self.path == "/canvas":
             info = json.loads(data)
             with (OUT / "canvas.jsonl").open("a") as log:
@@ -91,14 +109,15 @@ class Gallery(SimpleHTTPRequestHandler):
             return self.send_error(404)
         self.send_response(204)
         self.end_headers()
-        if self.path in ("/done", "/fail"):
+        if self.path in ("/done", "/fail", "/device/share"):
             self.server.finished.set()
 
 
-def serve(site, screenshot, navigate, mode="standard"):
+def serve(site, screenshot, navigate, mode="standard", device=None):
     handler = partial(Gallery, directory=str(site))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.mode = mode
+        server.device = device
         server.screenshot = screenshot
         server.offline = False
         server.visited = Event()
@@ -156,7 +175,17 @@ def connect(driver, port, capabilities, timeout):
 def desktop():
     driver = subprocess.Popen(["safaridriver", "-p", "4444"])
     try:
-        root = connect(driver, 4444, {"browserName": "Safari", "platformName": "macOS"}, 120)
+        try:
+            root = connect(driver, 4444, {"browserName": "Safari", "platformName": "macOS"}, 120)
+        except (RuntimeError, TimeoutError) as exc:
+            # On some images Safari launches normally but will not attach
+            # to WebDriver. The same reporting script works in a regular tab.
+            print("No WebDriver session, opening Safari directly", exc)
+            def screen(name):
+                subprocess.run(["screencapture", "-x", str(OUT / (name + ".png"))],
+                               timeout=30, check=False)
+            return serve("_build/site", screen, lambda url, _: subprocess.run(
+                ["open", "-a", "Safari", url], check=True, timeout=60))
 
         def capture(name):
             data = webdriver(4444, root + "/screenshot")
@@ -169,6 +198,61 @@ def desktop():
     finally:
         driver.terminate()
         driver.wait(timeout=30)
+
+
+def native(udid, capture, navigate):
+    # Safari cannot rotate the simulator or grant itself user activation.
+    # Use Appium's XCTest runner only for these system interactions.
+    with (OUT / "wda.log").open("w") as log:
+        driver = subprocess.Popen([
+            "xcodebuild", "-quiet", "-project", "_build/wda/WebDriverAgent.xcodeproj",
+            "-scheme", "WebDriverAgentRunner", "-destination", "id=" + udid,
+            "-derivedDataPath", "_build/wda-output", "-parallel-testing-enabled", "NO", "test",
+        ], env={**os.environ, "TEST_RUNNER_USE_IP": "127.0.0.1", "TEST_RUNNER_USE_PORT": "8100"},
+            stdout=log, stderr=subprocess.STDOUT)
+    try:
+        root = connect(driver, 8100, {"appium:shouldWaitForQuiescence": False,
+                                     "appium:waitForIdleTimeout": 0}, 600)
+
+        def device(action):
+            if action in ("portrait", "landscape"):
+                webdriver(8100, root + "/orientation", {"orientation": action.upper()})
+                return
+            if action == "background":
+                webdriver(8100, root + "/wda/deactivateApp", {"duration": 3})
+                return
+            start = time.monotonic()
+            source = webdriver(8100, root + "/source")
+            (OUT / "before-share.xml").write_text(source)
+            # Safari also has its own Share button outside the web view.
+            button = next((b for web in ElementTree.fromstring(source).iter("XCUIElementTypeWebView")
+                           for b in web.iter("XCUIElementTypeButton")
+                           if "Share" in (b.get("label"), b.get("name")) and b.get("visible") != "false"), None)
+            if button is None:
+                raise RuntimeError("No visible Share button inside Safari's web view")
+            webdriver(8100, root + "/wda/tap", {
+                "x": float(button.get("x")) + float(button.get("width")) / 2,
+                "y": float(button.get("y")) + float(button.get("height")) / 2,
+            })
+            time.sleep(3)
+            capture("share")
+            sheet = webdriver(8100, root + "/source")
+            (OUT / "share.xml").write_text(sheet)
+            actions = [s for s in ("AirDrop", "Save Image", "Save to Files", "Shared Album") if s in sheet]
+            with (OUT / "steps.jsonl").open("a") as out:
+                print(json.dumps(dict(step="share", ms=round((time.monotonic()-start)*1000), actions=actions)), file=out)
+            if not actions:
+                raise RuntimeError("No iOS share sheet actions found")
+
+        serve("_build/site", capture, navigate, "native", device)
+    finally:
+        driver.terminate()
+        try:
+            driver.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            driver.kill()
+            driver.wait()
+        print((OUT / "wda.log").read_text()[-1200:])
 
 
 def simulator(runtime, device, mode):
@@ -197,17 +281,35 @@ def simulator(runtime, device, mode):
     def screenshot(name):
         sim("io", udid, "screenshot", str(OUT / (name + ".png")))
 
+    def navigate(url, server):
+        openurl(url, udid, server.visited)
+
     try:
-        serve("_build/site", screenshot, lambda url, server: openurl(url, udid, server.visited), mode)
+        if mode == "tablet":
+            sim("ui", udid, "appearance", "dark")
+        if mode == "native":
+            native(udid, screenshot, navigate)
+        else:
+            serve("_build/site", screenshot, navigate, mode)
     finally:
-        if mode != "smoke":
+        if mode == "canvas":
             # If a frame disappears, correlate the screenshot with iOS GPU events.
             with (OUT / "gpu.log").open("w") as log:
-                subprocess.run(["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "compact",
-                                "--last", "20m", "--predicate",
-                                'eventMessage CONTAINS[c] "GPUProcess" OR eventMessage CONTAINS[c] "GPU process"'],
-                               stdout=log, stderr=subprocess.STDOUT, timeout=120, check=False)
+                try:
+                    subprocess.run(["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "compact",
+                                    "--last", "20m", "--predicate",
+                                    'eventMessage CONTAINS[c] "GPUProcess" OR eventMessage CONTAINS[c] "GPU process"'],
+                                   stdout=log, stderr=subprocess.STDOUT, timeout=120, check=False)
+                except subprocess.TimeoutExpired:
+                    print("GPU log collection timed out")
         subprocess.run(["xcrun", "simctl", "shutdown", udid], timeout=120, check=False)
+
+
+def runtime_order(runtime):
+    # Xcode also installs device-specific runtimes (e.g. iOS-27-2-iPhone19-4).
+    # Prefer the generic runtime for the full pass and boot both for coverage.
+    parts = runtime.split(".iOS-")[-1].split("-")
+    return int(parts[0]), int(parts[1]), len(parts) == 2
 
 
 def main():
@@ -218,9 +320,13 @@ def main():
         return desktop()
     devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
     (OUT / "devices.json").write_text(json.dumps(devices, indent=2))
-    versions = sorted((r for r in devices if ".iOS-" in r and devices[r]),
-                      key=lambda r: tuple(map(int, r.split("-")[1:])))
+    versions = sorted((r for r in devices if ".iOS-" in r and devices[r]), key=runtime_order)
     primary = versions[0] if role == "oldest" else versions[-1]
+    if role == "tablet":
+        primary = next((r for r in versions if r.endswith(".iOS-26-4")), primary)
+        pads = [d for d in devices[primary] if d["name"].startswith("iPad")]
+        device = next((d for d in pads if "11-inch" in d["name"]), pads[0])
+        return simulator(primary, device, "tablet")
     if "--others" in sys.argv:
         folder = OUT
         failures = []
@@ -240,8 +346,8 @@ def main():
         return
     phones = [d for d in devices[primary] if d["name"].startswith("iPhone")]
     model = " SE" if role == "oldest" else " Pro"
-    device = next((d for d in phones if model in d["name"]), phones[0])
-    simulator(primary, device, "standard")
+    device = next((d for d in phones if d["name"].endswith(model) or model == " SE" and model in d["name"]), phones[0])
+    simulator(primary, device, role)
 
 
 if __name__ == "__main__":
