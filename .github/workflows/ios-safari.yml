@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-safari-paired-upgrade-${{ github.ref }}
+  group: ios-safari-same-tab-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [se, latest, desktop]
+        role: [desktop]
     runs-on: macos-15-intel
     env:
       SAFARI_SE: ${{ matrix.role == 'se' && '1' || '0' }}

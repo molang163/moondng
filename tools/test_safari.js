@@ -3,6 +3,7 @@
 // including the slider's actual pointer handlers, in the installed Safari.
 (async () => {
   const {test: mode, gpu} = document.currentScript.dataset;
+  const sameTab = document.currentScript.hasAttribute("data-same-tab");
   const events = [];
   // Safari sends the engine bytes to each worker, while other browsers
   // compile them first. Observe the first actual engine, not a second fetch.
@@ -434,6 +435,7 @@
       button("#saver", "Cancel");
       localStorage.phase = "closed";
       localStorage.closeRequested = Date.now();
+      if (sameTab) return post("park");
       window.close();
       await sleep(6000);
       throw Error("The 0.5.2 tab did not close");

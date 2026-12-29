@@ -81,6 +81,8 @@ class Gallery(SimpleHTTPRequestHandler):
             if self.path == "/":
                 self.server.launcher.set()
                 return self.html(Path(__file__).with_name("safari_start.html").read_bytes())
+            if self.path == "/park":
+                return self.html(b"<!doctype html><title>Outside the gallery</title>")
             if not self.path.startswith("/app/"):
                 return self.send_error(404)
             self.static = True
@@ -93,7 +95,8 @@ class Gallery(SimpleHTTPRequestHandler):
         html = (Path(self.directory) / "index.html").read_text()
         test = Path(__file__).with_suffix(".js").read_text()
         gpu = "yes" if self.server.gpu else "no"
-        tag = f'<script data-test="{self.server.mode}" data-gpu="{gpu}">{test}</script>'
+        tab = " data-same-tab" if self.server.same_tab else ""
+        tag = f'<script data-test="{self.server.mode}" data-gpu="{gpu}"{tab}>{test}</script>'
         marker = '<script src="app.js' if self.server.mode == "upgrade" else "</body>"
         if html.count(marker) != 1:
             return self.send_error(500, "Cannot install the Safari observer")
@@ -211,12 +214,15 @@ class Gallery(SimpleHTTPRequestHandler):
             self.server.error = json.loads(data)
             (OUT / "error.json").write_bytes(data)
             print("Failed", self.server.error)
+        elif self.path == "/park" and self.server.same_tab:
+            self.server.park.set()
         elif self.path != "/done":
             return self.send_error(404)
         self.send_response(204)
         self.end_headers()
         if self.path in ("/done", "/fail", "/device/share"):
             self.server.finished.set()
+            self.server.park.set()
 
 
 def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old", *, gpu=False):
@@ -225,6 +231,8 @@ def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/
         server.mode = mode
         server.gpu = gpu
         server.launcher = Event()
+        server.same_tab = False
+        server.park = Event()
         server.deployed = False
         server.old = old
         server.device = device
@@ -324,6 +332,21 @@ def paired_upgrade(capture, start, device=None):
         raise RuntimeError(failures)
 
 
+WAIT_ACTIVE = """
+const done = arguments[arguments.length - 1];
+navigator.serviceWorker.getRegistration("/app/").then(reg => {
+  if (!reg) return done("no registration");
+  const next = reg.waiting || reg.installing || reg.active;
+  if (!next) return done("no worker");
+  function check() {
+    if (next.state === "activated" || next.state === "redundant") done(next.state);
+  }
+  next.addEventListener("statechange", check);
+  check();
+}, error => done(String(error)));
+"""
+
+
 def desktop(upgrade=False):
     driver = subprocess.Popen(["safaridriver", "-p", "4444"])
     try:
@@ -331,7 +354,7 @@ def desktop(upgrade=False):
             root = connect(driver, 4444, {"browserName": "Safari", "platformName": "macOS"}, 120)
         except (RuntimeError, TimeoutError) as exc:
             if upgrade:
-                # Opening a new tab requires a trusted click in Safari.
+                # The upgrade test navigates the same tab with WebDriver.
                 raise
             # On some images Safari launches normally but will not attach
             # to WebDriver. The same reporting script works in a regular tab.
@@ -343,19 +366,24 @@ def desktop(upgrade=False):
                 ["open", "-a", "Safari", url], check=True, timeout=60))
 
         def launch(url, server):
-            webdriver(4444, root + "/url", {"url": url})
-            button = webdriver(4444, root + "/element", {"using": "css selector", "value": "button"})
-            ident = button["element-6066-11e4-a52e-4f735466cecf"]
-            capture("launcher")
-            webdriver(4444, root + "/element/" + ident + "/click", {})
+            server.same_tab = True
+            webdriver(4444, root + "/url", {"url": url + "app/"})
+            if not server.park.wait(240):
+                raise TimeoutError("No report from 0.5.2 before leaving its scope")
+            if server.finished.is_set():
+                return
+            # Leave the worker's scope without changing Safari sessions or
+            # clearing the in-memory cache, then wait for the update to activate.
+            webdriver(4444, root + "/url", {"url": url + "park"})
+            result = webdriver(4444, root + "/execute/async", {
+                "script": WAIT_ACTIVE, "args": [],
+            })
+            if result != "activated":
+                raise RuntimeError(f"Worker did not activate outside /app/: {result}")
+            print("Same tab: new worker activated at /park")
+            webdriver(4444, root + "/url", {"url": url + "app/"})
 
         def capture(name):
-            if upgrade and name in ("installed", "reopen", "new-startup", "error"):
-                handles = webdriver(4444, root + "/window/handles")
-                for handle in handles:
-                    webdriver(4444, root + "/window", {"handle": handle})
-                    if "/app/" in webdriver(4444, root + "/url"):
-                        break
             data = webdriver(4444, root + "/screenshot")
             (OUT / (name + ".png")).write_bytes(base64.b64decode(data))
 
