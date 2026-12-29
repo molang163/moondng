@@ -44,10 +44,15 @@ device shell getprop ro.build.version.sdk
 device shell cat /proc/meminfo | sed -n '1,5p'
 device shell wm size
 device shell dumpsys package com.android.chrome | grep -E 'versionName=|versionCode='
-device shell settings put global window_animation_scale 0
-device shell settings put global transition_animation_scale 0
-device shell settings put global animator_duration_scale 0
-device shell settings put system screen_off_timeout 1800000
+# API 37.2's graphics mapper crashed in RegionSampling before launching Chrome.
+# Use the 16 QPR image and standard three-button system navigation.
+device shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton || echo "System navigation kept its default"
+device shell cmd overlay list | grep 'navbar' || true
+for i in {1..45}; do
+    if [[ "$(device shell getprop sys.user.0.ce_available)" == true ]]; then break; fi
+    sleep 2
+done
+device shell getprop sys.user.0.ce_available
 device shell input keyevent KEYCODE_WAKEUP
 device shell wm dismiss-keyguard
 device reverse tcp:8765 tcp:8765

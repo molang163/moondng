@@ -31,7 +31,14 @@ def shell(*args):
 
 
 def shot(name):
-    (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    # Capture from the host, outside the guest graphics mapper.
+    before = set(OUT.glob("Screenshot*.png"))
+    result = adb("emu", "screenrecord", "screenshot", str(OUT.resolve()))
+    files = set(OUT.glob("Screenshot*.png")) - before
+    if len(files) == 1:
+        files.pop().rename(OUT / f"{name}.png")
+    else:
+        print("Screenshot", name, result)
 
 
 def ui(name):
@@ -60,7 +67,7 @@ def choose(nodes, labels):
 
 def start_chrome():
     shell("am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "-p", CHROME)
-    sleep(3)
+    sleep(6)
     for i in range(8):
         nodes = ui(f"chrome-{i}")
         if choose(nodes, ["Use without an account", "Continue without an account", "Use without an account and continue",
