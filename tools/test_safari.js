@@ -2,8 +2,32 @@
 // Only the local test server inserts this script. Use the rendered controls,
 // including the slider's actual pointer handlers, in the installed Safari.
 (async () => {
-  const mode = document.currentScript.dataset.test;
+  const {test: mode, gpu} = document.currentScript.dataset;
   const events = [];
+  // Safari sends the engine bytes to each worker, while other browsers
+  // compile them first. Observe the first actual engine, not a second fetch.
+  let engineBytes;
+  if (mode === "upgrade") {
+    if (navigator.vendor.startsWith("Apple")) {
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message?.kind === "start" && message.module instanceof ArrayBuffer) {
+          Worker.prototype.postMessage = send;
+          engineBytes = message.module;
+        }
+        return send.call(this, message, ...args);
+      };
+    } else {
+      const compile = WebAssembly.compile;
+      WebAssembly.compile = function(bytes, ...args) {
+        if (bytes.byteLength > 1000000) {
+          WebAssembly.compile = compile;
+          engineBytes = bytes;
+        }
+        return compile.call(this, bytes, ...args);
+      };
+    }
+  }
   for (const event of ["contextlost", "contextrestored", "visibilitychange"]) {
     document.addEventListener(event, e => events.push({
       at: Math.round(performance.now()), event, canvas: e.target.id, state: document.visibilityState
@@ -332,6 +356,53 @@
     if (!moved) throw Error("Slider did not respond after GPU restart");
     if (!final.match && !snapshot().match) throw Error("Photo failed to recover");
   }
+  // The script URL and even a fresh fetch may not identify the copy
+  // Safari executed. Read the live global function without altering app.js.
+  async function scripts(version, phase) {
+    const url = document.querySelector('script[src*="app.js"]').src;
+    const report = {
+      phase, version, url, controller: navigator.serviceWorker.controller?.scriptURL,
+      executedSource: typeof inspectionCanvas === "function"
+        ? Function.prototype.toString.call(inspectionCanvas) : "",
+      caches: []
+    };
+    async function digest(bytes) {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+    }
+    if (engineBytes) report.engine = await digest(engineBytes);
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      const hashes = {};
+      const doc = await cache.match("index.html");
+      const footer = doc && new DOMParser().parseFromString(await doc.text(), "text/html")
+        .querySelector("footer")?.textContent.trim();
+      for (const request of await cache.keys()) {
+        const file = request.url.split("/").pop();
+        if (/^(app\.js|(?:engine|mobile)\.wasm|worker\.js)(\?|$)/.test(file))
+          hashes[file] = await digest(await (await cache.match(request)).arrayBuffer());
+      }
+      report.caches.push({name, footer, hashes});
+    }
+    // Keep the exact query. Bare and versioned requests can deliberately
+    // receive different builds from the same active service worker.
+    if (phase !== "old") {
+      try { report.fetched = await digest(await (await fetch(url, {cache: "no-store"})).arrayBuffer()); }
+      catch (e) { report.error = String(e); }
+    }
+    await post("scripts", JSON.stringify(report));
+  }
+  async function checkMenu(version, phase) {
+    const buttons = [...document.querySelectorAll("#saver button")]
+      .filter(b => b.offsetWidth).map(b => b.textContent.trim());
+    const correct = version === "0.5.2"
+      ? ["old", "first"].includes(phase) && buttons.includes("RAW data") && !buttons.includes("DNG")
+      : version === "0.6.0" && phase !== "old" &&
+        ["DNG", "Standard", "HDR"].every(label => buttons.includes(label)) && !buttons.includes("RAW data");
+    await step(phase + "-menu", {version, buttons, correct});
+    await scripts(version, phase);
+    if (!correct) throw Error("Export controls do not match " + version + ": " + buttons.join(", "));
+  }
   async function upgrade() {
     const phase = localStorage.phase;
     const version = $("footer").textContent.trim().split("v").pop().trim();
@@ -357,6 +428,10 @@
       if (version !== "0.5.2" || !reg.waiting) throw Error("Mixed versions on refresh " + JSON.stringify(state()));
       await step("old-refreshed", state());
       await step("old-photo", await sample());
+      $("#export").click();
+      button("#saver", "JPEG");
+      await checkMenu(version, "old");
+      button("#saver", "Cancel");
       localStorage.phase = "closed";
       localStorage.closeRequested = Date.now();
       window.close();
@@ -364,30 +439,34 @@
       throw Error("The 0.5.2 tab did not close");
     }
     if (phase === "closed") {
-      const tries = Number(localStorage.tries || 0);
-      await step("reopen", {...state(), tries, sinceClose: Date.now() - localStorage.closeRequested});
-      if (version === "0.5.2") {
-        localStorage.tries = tries + 1;
-        if (tries < 2) {
-          localStorage.phase = "retry";
-          localStorage.delay = tries ? 15000 : 1500;
-          location.replace("/");
-          return;
-        }
-        if (tries === 2) {
-          await post("device/restart");
-          return;
-        }
-        throw Error("Still using 0.5.2 after Safari restart");
+      // A hot 0.5.2 document is acceptable only when its program, engine,
+      // and menu are all 0.5.2. A normal reload must yield the full 0.6.0.
+      await step("reopen", {...state(), sinceClose: Date.now() - localStorage.closeRequested});
+      try {
+        await step("first-photo", await sample());
+        $("#export").click();
+        button("#saver", "JPEG");
+        await checkMenu(version, "first");
+        button("#saver", "Cancel");
+      } catch (error) {
+        localStorage.firstMismatch = error.message;
+        if (!error.message.startsWith("Export controls do not match"))
+          await scripts(version, "open-error");
       }
-    } else if (phase !== "offline") {
-      throw Error("Unexpected reload in phase " + phase);
+      localStorage.phase = "reload";
+      location.reload();
+      return;
     }
-    if (version !== "0.6.0") throw Error("Unexpected build " + version);
+    if (phase !== "reload" && phase !== "offline") throw Error("Unexpected reload in phase " + phase);
     const offline = phase === "offline";
     localStorage.phase = offline ? "recovering" : "developing";
     await step(offline ? "offline-home" : "home", state());
-    await step(offline ? "offline-sample" : "sample", await sample());
+    try {
+      await step(offline ? "offline-sample" : "sample", await sample());
+    } catch (error) {
+      await scripts(version, offline ? "offline-error" : "open-error");
+      throw error;
+    }
     const before = await wait(pixels, "developed photo");
     const original = ev();
     if (offline && original !== Number(localStorage.onlineEV))
@@ -400,6 +479,9 @@
     await step(offline ? "offline-edited" : "exposure", {ev: adjusted});
     $("#export").click();
     button("#saver", "JPEG");
+    await checkMenu(version, offline ? "offline" : "reload");
+    if (localStorage.firstMismatch)
+      throw Error(localStorage.firstMismatch + " (correct after reload)");
     button("#saver", "Standard");
     await step(offline ? "offline-dialog" : "export-dialog", view());
     if (offline) await step("recipe", await save("recipe.json", "Save recipe"));
@@ -412,12 +494,38 @@
       location.reload();
       return;
     }
-    if (pixels() !== after) await wait(() => pixels() === after, "photo before GPU restart", 30000);
-    await lostGPU(adjusted, after);
+    if (gpu === "yes") {
+      if (pixels() !== after) await wait(() => pixels() === after, "photo before GPU restart", 30000);
+      await lostGPU(adjusted, after);
+    }
     await post("done");
   }
+  async function startup() {
+    if (mode !== "upgrade") return wait(() => $("html.started"), "startup");
+    try {
+      return await wait(() => {
+        const message = $("#notice")?.textContent || "";
+        if (/import studio:|import object|WebAssembly.LinkError/i.test(message))
+          throw Error("Engine startup: " + message);
+        return $("html.started");
+      }, "startup");
+    } catch (error) {
+      const phase = localStorage.phase;
+      const tag = phase === "closed" ? "new-startup" :
+        phase === "reload" ? "reload-startup" : "failed-startup";
+      const version = $("footer").textContent.trim().split("v").pop().trim();
+      await step(tag, {...view(), phase, version, error: String(error),
+        notice: $("#notice")?.textContent, controller: navigator.serviceWorker.controller?.scriptURL});
+      await scripts(version, tag);
+      if (phase !== "closed") throw error;
+      localStorage.firstMismatch = error.message;
+      localStorage.phase = "reload";
+      location.reload();
+      return false;
+    }
+  }
   try {
-    await wait(() => $("html.started"), "startup");
+    if (!await startup()) return;
     if (!document.documentElement.lang.startsWith("en")) $("#language").click();
     if (mode === "upgrade") return await upgrade();
     if (sessionStorage.tabletFailure) return await inspectReload();

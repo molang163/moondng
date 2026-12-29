@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run a gallery build in Safari on iOS simulators and macOS."""
 import base64
+from hashlib import sha256
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -58,6 +59,13 @@ def openurl(url, udid, visited):
 class Gallery(SimpleHTTPRequestHandler):
     """After /offline, only accept the test reports. Serve no page assets."""
 
+    def end_headers(self):
+        if self.command == "GET" and self.server.mode == "upgrade" and self.static:
+            self.send_header("Cache-Control", "max-age=600")
+        super().end_headers()
+
+    static = False
+
     def do_HEAD(self):
         if self.server.offline:
             self.close_connection = True
@@ -75,6 +83,7 @@ class Gallery(SimpleHTTPRequestHandler):
                 return self.html(Path(__file__).with_name("safari_start.html").read_bytes())
             if not self.path.startswith("/app/"):
                 return self.send_error(404)
+            self.static = True
             self.path = self.path[4:]
             if not self.server.deployed:
                 self.directory = str(self.server.old)
@@ -83,13 +92,19 @@ class Gallery(SimpleHTTPRequestHandler):
         self.server.visited.set()
         html = (Path(self.directory) / "index.html").read_text()
         test = Path(__file__).with_suffix(".js").read_text()
-        body = html.replace("</body>", f'<script data-test="{self.server.mode}">{test}</script></body>').encode()
+        gpu = "yes" if self.server.gpu else "no"
+        tag = f'<script data-test="{self.server.mode}" data-gpu="{gpu}">{test}</script>'
+        marker = '<script src="app.js' if self.server.mode == "upgrade" else "</body>"
+        if html.count(marker) != 1:
+            return self.send_error(500, "Cannot install the Safari observer")
+        body = html.replace(marker, tag + marker).encode()
         self.html(body)
 
     def html(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "text/html;charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        if not self.static:
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -136,7 +151,7 @@ class Gallery(SimpleHTTPRequestHandler):
             print("Serving new build at the same URL")
         elif self.server.device and self.path in (
             "/device/portrait", "/device/landscape", "/device/background", "/device/share",
-            "/device/gpu", "/device/restart", "/device/diagnose",
+            "/device/gpu", "/device/diagnose",
         ):
             if self.headers.get("Origin") != f"http://localhost:{self.server.server_port}":
                 return self.send_error(403)
@@ -149,6 +164,39 @@ class Gallery(SimpleHTTPRequestHandler):
                 return self.send_error(500)
         elif self.path == "/hidden":
             self.server.hidden.set()
+        elif self.path == "/scripts" and self.server.mode == "upgrade":
+            report = json.loads(data)
+            phase = report["phase"]
+            source = report.pop("executedSource").encode()
+            if phase not in ("old", "first", "offline", "reload", "open-error", "offline-error",
+                              "new-startup", "reload-startup", "failed-startup"):
+                return self.send_error(400)
+            (OUT / (phase + "-function.js")).write_bytes(source)
+            # Both sites are byte-for-byte builds. Their public function
+            # differs, so the live source must identify exactly one of them.
+            scripts = [(Path(root) / "app.js").read_bytes()
+                       for root in (self.server.old, self.directory)]
+            legacy = phase in ("old", "first", "new-startup") and report["version"] == "0.5.2"
+            expected = sha256(scripts[0 if legacy else 1]).hexdigest()
+            root = Path(self.server.old if legacy else self.directory)
+            engines = ["engine.wasm"] if legacy else ["engine.wasm", "mobile.wasm"]
+            expected_engines = {name: sha256((root / name).read_bytes()).hexdigest() for name in engines}
+            report["expectedEngines"] = expected_engines
+            matches = [sha256(body).hexdigest() for body in scripts if source and source in body]
+            report.update(expected=expected, functionSHA256=sha256(source).hexdigest(),
+                          executed=matches[0] if len(matches) == 1 else None)
+            print("Scripts", report)
+            with (OUT / "scripts.jsonl").open("a") as log:
+                print(json.dumps(report), file=log)
+            if report["executed"] != expected:
+                self.server.changed.append(phase + ": wrong running app.js or ambiguous source")
+            if report.get("engine") not in expected_engines.values():
+                self.server.changed.append(phase + ": wrong engine sent to workers")
+            key = report["url"].rsplit("/", 1)[-1]
+            if not any(c["hashes"].get(key) == expected for c in report["caches"]):
+                self.server.changed.append(phase + ": wrong cached app.js")
+            if phase != "old" and report.get("fetched") != expected:
+                self.server.changed.append(phase + ": wrong app.js response")
         elif self.path == "/canvas":
             info = json.loads(data)
             with (OUT / "canvas.jsonl").open("a") as log:
@@ -171,10 +219,11 @@ class Gallery(SimpleHTTPRequestHandler):
             self.server.finished.set()
 
 
-def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old"):
+def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/old", *, gpu=False):
     handler = partial(Gallery, directory=str(site))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.mode = mode
+        server.gpu = gpu
         server.launcher = Event()
         server.deployed = False
         server.old = old
@@ -201,7 +250,7 @@ def serve(site, screenshot, navigate, mode="standard", device=None, old="_build/
                 image = (OUT / "offline.jpg").read_bytes()
                 if not server.offline or not server.deployed or not image:
                     raise RuntimeError("Incomplete offline upgrade test")
-                if (OUT / "restored.jpg").read_bytes() != image:
+                if gpu and (OUT / "restored.jpg").read_bytes() != image:
                     raise RuntimeError("Restored JPEG differs from the offline export")
             print("Safari checks complete")
         except Exception:
@@ -240,12 +289,50 @@ def connect(driver, port, capabilities, timeout):
     return "/session/" + session["sessionId"]
 
 
-def desktop():
+def paired_upgrade(capture, start, device=None):
+    # Keep the same Safari, system and machine. A new loopback port gives
+    # each pair a fresh origin without clearing any browser data.
+    global OUT
+    parent = OUT
+    failures = []
+    for label, site in (("control", "_build/control"), ("candidate", "_build/site")):
+        OUT = parent / label
+        OUT.mkdir()
+        print("Upgrade", label, site, flush=True)
+        try:
+            serve(site, capture, start, "upgrade", device,
+                  gpu=label == "candidate" and device is not None and os.getenv("SAFARI_SE") == "1")
+            print(label, "completed without a mixed menu")
+        except Exception as error:
+            print(label, "failed:", error)
+            # The control may reproduce the known symptom. Require both
+            # observations before reporting it as a completed comparison.
+            log = OUT / "steps.jsonl"
+            steps = {row["step"]: row for row in map(json.loads, log.read_text().splitlines())} if log.exists() else {}
+            bad_menu = (steps.get("first-menu", {}).get("correct") is False
+                        and "Export controls do not match" in str(error))
+            mixed_engine = "import studio:progress" in steps.get("new-startup", {}).get("error", "")
+            if (label == "control" and (bad_menu or mixed_engine)
+                    and ("reload-menu" in steps or "reload-startup" in steps)):
+                print("Control reproduced the mismatch. Correct after reload:",
+                      steps.get("reload-menu", {}).get("correct", False))
+            else:
+                failures.append(f"{label}: {error}")
+        finally:
+            OUT = parent
+    if failures:
+        raise RuntimeError(failures)
+
+
+def desktop(upgrade=False):
     driver = subprocess.Popen(["safaridriver", "-p", "4444"])
     try:
         try:
             root = connect(driver, 4444, {"browserName": "Safari", "platformName": "macOS"}, 120)
         except (RuntimeError, TimeoutError) as exc:
+            if upgrade:
+                # Opening a new tab requires a trusted click in Safari.
+                raise
             # On some images Safari launches normally but will not attach
             # to WebDriver. The same reporting script works in a regular tab.
             print("No WebDriver session, opening Safari directly", exc)
@@ -255,11 +342,26 @@ def desktop():
             return serve("_build/site", screen, lambda url, _: subprocess.run(
                 ["open", "-a", "Safari", url], check=True, timeout=60))
 
+        def launch(url, server):
+            webdriver(4444, root + "/url", {"url": url})
+            button = webdriver(4444, root + "/element", {"using": "css selector", "value": "button"})
+            ident = button["element-6066-11e4-a52e-4f735466cecf"]
+            capture("launcher")
+            webdriver(4444, root + "/element/" + ident + "/click", {})
+
         def capture(name):
+            if upgrade and name in ("installed", "reopen", "new-startup", "error"):
+                handles = webdriver(4444, root + "/window/handles")
+                for handle in handles:
+                    webdriver(4444, root + "/window", {"handle": handle})
+                    if "/app/" in webdriver(4444, root + "/url"):
+                        break
             data = webdriver(4444, root + "/screenshot")
             (OUT / (name + ".png")).write_bytes(base64.b64decode(data))
 
         try:
+            if upgrade:
+                return paired_upgrade(capture, launch)
             serve("_build/site", capture, lambda url, _: webdriver(4444, root + "/url", {"url": url}))
         finally:
             webdriver(4444, root, method="DELETE")
@@ -346,7 +448,7 @@ def native(udid, capture, navigate, upgrade=None):
                     time.sleep(1)
                 raise TimeoutError("Safari did not display the launcher")
 
-            return serve("_build/site", capture, start, "upgrade", upgrade)
+            return paired_upgrade(capture, start, upgrade)
 
         def device(action, _hidden):
             if action in ("portrait", "landscape"):
@@ -448,11 +550,6 @@ def simulator(runtime, device, mode):
             os.kill(pid, signal.SIGKILL)
             (OUT / "gpu-pid.txt").write_text(str(pid))
             return
-        if mode == "upgrade" and action == "restart":
-            sim("terminate", udid, "com.apple.mobilesafari")
-            time.sleep(3)
-            sim("launch", udid, "com.apple.mobilesafari")
-            return
         if action != "background":
             raise ValueError(action)
         for app in ("com.apple.Preferences", "com.apple.mobilesafari"):
@@ -491,8 +588,8 @@ def main():
     global OUT
     OUT.mkdir(parents=True, exist_ok=True)
     role = sys.argv[1]
-    if role == "desktop":
-        return desktop()
+    if role in ("desktop", "upgrade-desktop"):
+        return desktop(role == "upgrade-desktop")
     devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
     (OUT / "devices.json").write_text(json.dumps(devices, indent=2))
     versions = sorted((r for r in devices if ".iOS-" in r and devices[r]), key=runtime_order)

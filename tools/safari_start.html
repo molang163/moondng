@@ -26,10 +26,4 @@ button.onclick = () => {
     reopen();
   }, 100);
 };
-if (localStorage.phase === "retry") {
-  button.disabled = true;
-  localStorage.phase = "closed";
-  // A pending activation can race the first reopen.
-  setTimeout(reopen, Number(localStorage.delay));
-}
 </script>
