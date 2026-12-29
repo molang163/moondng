@@ -12,7 +12,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gallery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - run: moon update
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('studio/photos/gallery.tsv') }}
+      - name: Build the gallery with its five verified CC0 originals
+        run: python3 studio/build.py _build/site --gallery --sample-cache ~/.cache/moondng-gallery
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery
+          path: _build/site/
+          compression-level: 0
+          retention-days: 1
+
   simulator:
+    needs: gallery
     runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
@@ -24,17 +47,13 @@ jobs:
           xcodebuild -version
           safaridriver --version
           xcrun simctl list runtimes
-      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
-      - run: moon update
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/.cache/moondng-gallery
-          key: moondng-gallery-${{ hashFiles('studio/photos/gallery.tsv') }}
-      - name: Build the gallery with its five verified CC0 originals
-        run: python3 studio/build.py _build/site --gallery --sample-cache ~/.cache/moondng-gallery
+          name: gallery
+          path: _build/site/
       - name: Open the first sample in iOS Safari
         run: |
-          sudo safaridriver --enable
+          sudo safaridriver --enable || echo 'Check WebDriver availability in the simulator'
           python3 -u tools/test_safari.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

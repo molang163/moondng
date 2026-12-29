@@ -6,7 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -41,11 +41,60 @@ def wait(check, timeout=60):
     raise TimeoutError(str(check))
 
 
+def openurl(url, udid):
+    """If the hosted image rejects WebDriver, let the page report its canvas."""
+    script = """
+        <script>
+          const ready = setInterval(async () => {
+            if (!document.documentElement.classList.contains("started")) return;
+            clearInterval(ready);
+            await fetch("/home", {method: "POST"});
+            document.querySelector('.sample[data-sample="1043"]').click();
+            const opened = setInterval(async () => {
+              const c = document.querySelector('html.open:not(.waiting) #base');
+              if (c && c.clientWidth && c.clientHeight && !document.querySelector('#export').disabled
+                  && document.querySelector('#name').textContent === '1043.dng') {
+                clearInterval(opened);
+                await fetch("/sample", {method: "POST",
+                  body: JSON.stringify([navigator.userAgent, c.width, c.height, c.clientWidth, c.clientHeight])});
+              }
+            }, 300);
+          }, 300);
+        </script>
+    """
+    path = Path("_build/site/probe.html")
+    path.write_text(path.with_name("index.html").read_text().replace("</body>", script + "</body>"))
+    sim("openurl", udid, url + "probe.html")
+    if not opened.wait(120):
+        raise TimeoutError("Safari did not confirm 1043.dng")
+
+
+opened = Event()
+
+
+class Gallery(SimpleHTTPRequestHandler):
+    def do_POST(self):
+        if self.path not in ("/home", "/sample"):
+            return self.send_error(404)
+        if self.path == "/sample":
+            report = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            print("Opened 1043.dng via simctl", report)
+        sim("io", self.server.udid, "screenshot", str(OUT / (self.path[1:] + ".png")))
+        self.send_response(204)
+        self.end_headers()
+        if self.path == "/sample":
+            opened.set()
+
+
 def check(url, udid):
-    wait(lambda: request("/status"), 10)
     caps = {"browserName": "Safari", "platformName": "iOS",
             "safari:useSimulator": True, "safari:deviceUDID": udid}
-    session = request("/session", {"capabilities": {"alwaysMatch": caps}})
+    try:
+        wait(lambda: request("/status"), 10)
+        session = request("/session", {"capabilities": {"alwaysMatch": caps}})
+    except (RuntimeError, OSError) as error:
+        print("WebDriver unavailable, trying simctl", error)
+        return openurl(url, udid)
     print(session)
     root = "/session/" + session["sessionId"]
 
@@ -87,8 +136,9 @@ def main():
     udid = phone["udid"]
     print(runtime, phone["name"], udid)
     sim("bootstatus", udid, "-b")
-    handler = partial(SimpleHTTPRequestHandler, directory="_build/site")
+    handler = partial(Gallery, directory="_build/site")
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.udid = udid
         Thread(target=server.serve_forever, daemon=True).start()
         driver = subprocess.Popen(["safaridriver", "-p", "4444"])
         try:
