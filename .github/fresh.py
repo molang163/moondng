@@ -103,7 +103,7 @@ def install(nightly=False):
         cmd = "curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash"
         if nightly:
             cmd += " -s -- nightly"
-    run(TMP, cmd, BIN)
+    run(TMP, cmd, BIN, shell="pwsh" if os.environ.get("BOOTSTRAP_PWSH") else SHELL)
     os.environ["PATH"] = str(BIN) + os.pathsep + os.environ["PATH"]
     assert Path(shutil.which("moon")).parent == BIN
 

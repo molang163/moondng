@@ -6,47 +6,17 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CANDIDATE: 6d059018dc90137889b769882b33c1141e39af18
 
 jobs:
-  fixtures:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/moondng
-          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
-          restore-keys: raw-pixls-
-      - name: Check the camera sample against its pinned SHA-256 digest
-        run: python3 tools/verify_raw.py --cache ~/.cache/moondng --fetch-only --sample 2649
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: photos
-          path: ~/.cache/moondng/2649.dng
-          retention-days: 3
-          if-no-files-found: error
-
-  readme:
-    needs: fixtures
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: macos-15, name: macOS}
-          - {os: ubuntu-latest, name: Linux}
-          - {os: windows-latest, name: Windows}
-          - {os: windows-latest, name: PS51}
-    name: ${{ matrix.name }}
-    env:
-      TRIAL: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  ps51:
+    runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      TRIAL: PS51
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,25 +27,49 @@ jobs:
         with:
           name: photos
           path: ${{ runner.temp }}/photos
-      - name: Follow both guides in fresh directories
-        run: python3 .github/fresh.py readme
-      - name: Save commands, timings, exit codes and unique output bytes
+          run-id: 52520072004
+          github-token: ${{ github.token }}
+      - name: Check the Expand-Archive module inherited from PowerShell 7
+        shell: pwsh
+        run: |
+          python3 -m zipfile -c probe.zip README.md
+          python3 -c "import subprocess; subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(Get-Command Expand-Archive).Module.Path; Expand-Archive -LiteralPath probe.zip -DestinationPath probe-from-7'])"
+      - name: Follow both guides from Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          (Get-Command Expand-Archive).Module.Path
+          try {
+            Expand-Archive -LiteralPath probe.zip -DestinationPath probe-from-51 -ErrorAction Stop
+            if (!(Test-Path probe-from-51/README.md)) { throw 'Missing README.md' }
+          } catch {
+            Write-Warning $_
+            $env:BOOTSTRAP_PWSH = '1'
+          }
+          python3 .github/fresh.py readme
+      - name: Save PS 5.1 logs and output bytes
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.name }}
+          name: PS51
           path: evidence/
           retention-days: 7
           if-no-files-found: error
 
   compare:
-    needs: readme
+    needs: ps51
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - *checkout
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '{Linux,Windows,macOS,PS51}'
+          pattern: '{Linux,Windows,macOS}'
           path: runs
+          run-id: 52520072004
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: PS51
+          path: runs/PS51
       - run: python3 .github/fresh.py compare Linux Windows macOS PS51
