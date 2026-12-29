@@ -17,7 +17,7 @@ jobs:
     if: github.repository == 'molang163/moondng'
     env:
       RAM: 4096
-      PHASE: release
+      PHASE: number
       ANDROID_SERIAL: emulator-5554
       IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
     steps:
@@ -30,9 +30,8 @@ jobs:
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: env.PHASE != 'series'
         with:
-          ref: af8556edc41c3d5b794854af9b36c0da46d9f779
+          ref: e77e30531addb55fbe8d79f1ad261c65abd74083
           path: previous
           persist-credentials: false
       - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
@@ -51,35 +50,19 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pw"
           "$RUNNER_TEMP/pw/bin/pip" install playwright==1.66.1
           echo "$RUNNER_TEMP/pw/bin" >> "$GITHUB_PATH"
-      - name: Build the 0.5.2 site for rollback
-        if: env.PHASE != 'series'
+      - name: Rebuild the previous candidate and compare the full site
         run: |
           git -C previous rev-parse HEAD
           (cd previous && moon update && python3 studio/build.py "$GITHUB_WORKSPACE/old" --gallery --sample-cache ~/.cache/moondng-gallery)
-          cmp site/samples/1043.dng old/samples/1043.dng
-          sha256sum old/{index.html,app.js,engine.wasm}
-      - name: Build the native CLI from the same revision
-        run: |
-          (cd candidate && moon build --release --target native cmd/moondng)
-          cp candidate/_build/native/release/build/cmd/moondng/moondng.exe cli
-          sha256sum cli
+          (cd old && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | tee evidence/previous.sha256
+          diff -u .github/android/previous.sha256 evidence/previous.sha256
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Check downloads, offline reopen, Camera, touch edits, upgrade and rollback
-        run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
+      - name: Trace exposure input and filmstrip touches on both builds
+        run: python -u .github/android/number.py 2>&1 | tee evidence/check.log
       - name: Record process exits, kernel messages and package versions
         if: always() && runner.environment == 'github-hosted'
         run: bash .github/android/boot.sh finish
-      - name: Check both Android downloads against the native CLI and read the saved recipe
-        if: always() && hashFiles('downloads/1043.dng') != '' && hashFiles('downloads/1043.jpg') != ''
-        run: bash .github/android/compare.sh 2>&1 | tee evidence/compare.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && hashFiles('downloads/1043.json') != ''
-        with:
-          name: downloads-${{ env.RAM }}
-          path: downloads/
-          compression-level: 0
-          retention-days: 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

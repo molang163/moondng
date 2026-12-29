@@ -128,6 +128,7 @@ def tap(page, locator):
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     finally:
         cdp.detach()
+    return point
 
 
 def until(page, expression, arg=None, timeout=35):
@@ -647,7 +648,7 @@ def run(pw, page):
         assert status.splitlines()[0].strip() == "enabled"
 
 
-def main():
+def main(run=run):
     ROOT.mkdir()
     (ROOT / "moondng").symlink_to(Path("site").resolve(), target_is_directory=True)
     (ROOT / "index.html").write_text("<title>Android test</title>Ready")
