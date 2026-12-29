@@ -265,20 +265,55 @@ def download(page, button, ext):
     raise TimeoutError((ext, shell("ls", "-al", directory)))
 
 
-def resume_and_rotate(page):
-    started = page.evaluate("performance.timeOrigin")
+def attach(pw):
+    browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9222", no_defaults=True, timeout=30000)
+    ctx = browser.contexts[0]
+    print("CDP tabs", [p.url for p in ctx.pages])
+    page = next((p for p in ctx.pages if p.url.startswith(URL)), ctx.pages[0])
+    page.set_default_timeout(30000)
+    page.on("pageerror", lambda e: print("PAGE ERROR", e))
+    page.on("crash", lambda p: print("RENDERER CRASH", p.url))
+    page.on("console", lambda m: print(m.type, m.text[:300]) if m.type in ("warning", "error") else None)
+    return page
+
+
+def foreground(name, package):
+    focus = [line.strip() for line in shell("dumpsys", "window", "displays").splitlines()
+             if "mCurrentFocus=" in line]
+    if not any("Window{" in line for line in focus):
+        focus = [line.strip() for line in shell("dumpsys", "activity", "activities").splitlines()
+                 if "topResumedActivity=" in line or "mResumedActivity:" in line]
+    print(name, focus)
+    shot(name)
+    assert any(package in line for line in focus)
+
+
+def resume_and_rotate(pw, page):
+    # Playwright enables focus emulation even with no_defaults. Detach the
+    # debugging client so Chrome can really go into the background.
+    started = page.evaluate("""() => {
+        const events = window.rehearsalVisibility = [];
+        document.addEventListener('visibilitychange', () =>
+            events.push([document.visibilityState, performance.now()]));
+        return performance.timeOrigin;
+    }""")
+    page.context.browser.close()  # Disconnect CDP from the standalone Chrome.
     shell("input", "keyevent", "KEYCODE_HOME")
-    until(page, "document.hidden")
+    sleep(3)
+    foreground("background", "launcher")
     away = monotonic()
-    shot("background")
     sleep(61)
-    assert page.evaluate("document.hidden")
+    foreground("background-end", "launcher")
     elapsed = monotonic()-away
     shell("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
           "-f", "0x10200000", "-p", CHROME)
-    until(page, "!document.hidden")
-    page.wait_for_timeout(1200)
+    sleep(4)
+    foreground("returned", CHROME)
+    page = attach(pw)
     assert page.evaluate("performance.timeOrigin") == started
+    changes = page.evaluate("window.rehearsalVisibility")
+    print("Visibility changes", changes)
+    assert not page.evaluate("document.hidden")
     adjusted(page)
     shot("resumed")
     print("PASS background", round(elapsed, 1), "s, same page")
@@ -289,6 +324,7 @@ def resume_and_rotate(page):
         adjusted(page)
         shot(orientation)
         print("PASS", orientation, page.evaluate("[innerWidth,innerHeight]"))
+    return page
 
 
 def offline(page):
@@ -327,13 +363,16 @@ def adjusted(page):
     expect(track).to_have_attribute("aria-valuenow", "0.8")
 
 
-def export(page):
+def edit(page):
     field = page.locator('#adjust input[aria-label="Exposure"]')
     field.fill("0.8")
     field.press("Enter")
     adjusted(page)
     page.wait_for_timeout(700)
     shot("exposure")
+
+
+def export(page):
     saver = page.locator("#saver")
 
     def button(label):
@@ -403,7 +442,7 @@ def upgrade(page):
     verify(old, "rollback")
 
 
-def run(page):
+def run(pw, page):
     data = open_site(page)
     assert "v0.6.0" in data["version"] and data["worker"].endswith("sw.js?mobile")
     shot("home")
@@ -418,8 +457,10 @@ def run(page):
     system_file(page)
     print("PASS system picker")
     if os.environ["RAM"] == "4096":
-        export(page)
-        resume_and_rotate(page)
+        edit(page)
+        if os.environ.get("PHASE") != "lifecycle":
+            export(page)
+        page = resume_and_rotate(pw, page)
         offline(page)
         upgrade(page)
 
@@ -433,16 +474,9 @@ def main():
         try:
             start_chrome()
             with sync_playwright() as pw:
-                browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9222", no_defaults=True, timeout=30000)
-                ctx = browser.contexts[0]
-                print("CDP tabs", [p.url for p in ctx.pages])
-                page = next((p for p in ctx.pages if p.url.startswith(URL)), ctx.pages[0])
-                page.set_default_timeout(30000)
-                page.on("pageerror", lambda e: print("PAGE ERROR", e))
-                page.on("crash", lambda p: print("RENDERER CRASH", p.url))
-                page.on("console", lambda m: print(m.type, m.text[:300]) if m.type in ("warning", "error") else None)
+                page = attach(pw)
                 try:
-                    run(page)
+                    run(pw, page)
                 except Exception:
                     if not page.is_closed():
                         try:

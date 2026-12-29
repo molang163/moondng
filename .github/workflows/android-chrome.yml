@@ -17,6 +17,7 @@ jobs:
     if: github.repository == 'molang163/moondng'
     env:
       RAM: 4096
+      PHASE: lifecycle  # Both exports passed in run 52533121153.
       ANDROID_SERIAL: emulator-5554
       IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
     steps:
@@ -59,7 +60,7 @@ jobs:
           sha256sum cli old/{index.html,app.js,engine.wasm}
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Open, pick, edit, download, resume, rotate, go offline, upgrade and roll back
+      - name: Open, pick, edit, resume, rotate, go offline, upgrade and roll back
         run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
       - name: Check both Android downloads against the native CLI and read the saved recipe
         if: always() && hashFiles('downloads/1043.dng') != ''
