@@ -2,6 +2,8 @@
 
 **This product includes Gain Map technology under license by Adobe.**
 
+在[暗房](guide.zh-CN.md#在浏览器里使用暗房)选**导出 → JPEG → 高光 → HDR**，或用[仓库样片试跑命令行](../README.zh-CN.md#命令行)。
+
 同一张照片可以导出普通 JPEG 和带增益图的 JPEG。支持增益图的屏幕会按可用亮度还原高光。普通看图软件读取第一张 JPEG，得到和普通导出逐像素相同的成片。
 
 ```sh
@@ -25,7 +27,7 @@ node cmd/node/develop.cjs js examples/7280.dng js.jpg --exposure 1 --ultra-hdr
 node cmd/node/develop.cjs wasm-gc examples/7280.dng gc.jpg --exposure 1 --ultra-hdr
 ```
 
-Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影的 MoonBit 代码。实测 Node 26，输入上限 512 MiB，输出目录需支持硬链接，写完临时文件才创建最终文件名。四个后端的上述 JPEG 逐字节相同。构建后可用 `python3 tools/test_node_develop.py _build/native/release/build/cmd/moondng/moondng.exe` 复测。
+Node 入口只提供 `develop`，与原生和 Wasm 共用解析参数和显影的 MoonBit 代码。Node 的 `--camera-profile` 只接受 DNG 内嵌配置的名称或序号。加载[外部 `.dcp` 文件](camera-profiles.md#standalone-dcp--外部相机配置)请用原生或 Wasm 命令行。实测 Node 26，输入上限 512 MiB，输出目录需支持硬链接，写完临时文件才创建最终文件名。四个后端的上述 JPEG 逐字节相同。构建后可用 `python3 tools/test_node_develop.py _build/native/release/build/cmd/moondng/moondng.exe` 复测。
 
 ## 高光从哪里来
 
@@ -131,7 +133,7 @@ PY
 
 在 Android 15 的 AOSP ATD x86_64 模拟器（AE3A.240806.019）上，默认的 `ImageDecoder` 为 9 份灰度增益图文件都返回了带增益图的 `HARDWARE` 位图。再用 `BitmapFactory` 和软件模式的 `ImageDecoder` 逐像素对照主图，并与 libultrahdr 拆出的灰度 JPEG 逐点核对增益。两条路径都通过了像素、增益范围、gamma、黑位偏移和显示上限检查。
 
-样本包括 CLI 和离线 Worker 导出、日落原图和三联图、暗场、两份全尺寸 iPhone 导出，以及上限为 3.5 倍和 6 倍的自定义文件。暗场增益全零。1919×1077 的裁切图按 1/8 缩放，系统读到 240×135 的增益图和 6.0000024 倍上限。另将 Sigma fp 文件中的两套元数据分别屏蔽一套，仅留 XMP 或 ISO 时都能正确解码。
+样本包括 CLI 和离线 Worker 导出、日落原图和三联图、暗场、用 iPhone 原片导出的两份全尺寸 JPEG，以及上限为 3.5 倍和 6 倍的自定义文件。暗场增益全零。1919×1077 的裁切图按 1/8 缩放，系统读到 240×135 的增益图和 6.0000024 倍上限。另将 Sigma fp 文件中的两套元数据分别屏蔽一套，仅留 XMP 或 ISO 时都能正确解码。
 
 Android 14 的 AOSP ATD x86_64 镜像（UE1A.230829.036.A1）上，两种软件解码器都通过了上述 9 份文件的逐点核对。单留 XMP 时能识别增益图，单留 ISO 时读不到。默认 `ImageDecoder` 返回的硬件位图丢了灰度增益图。用 Android 自带的 `Bitmap.compress` 生成两份对照 JPEG，硬件位图同样丢了灰度增益图，保留了 RGB 增益图。两台模拟器都报告不支持 160×120 单通道 `R_8` 采样纹理，仅凭这一项无法判断是否需要兼容模式。
 

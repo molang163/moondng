@@ -1,6 +1,10 @@
 # 把暗房里的调整套到一批 DNG
 
-仓库自带一张适马 fp 原片和一份从暗房保存的[参数](../examples/light.moondng.json)。在仓库根目录运行下面的命令，得到 `_build/photos/7280.jpg`。这张照片加了 0.8 档曝光，长边 1600 像素，JPEG 质量 92。
+[安装命令行](../README.zh-CN.md#命令行) · [使用暗房](guide.zh-CN.md#在浏览器里使用暗房)
+
+要把配方写进 DNG 副本，见[写出 DNG](writing.md)。
+
+仓库自带一张适马 fp 原片和一份从暗房保存的[配方](../examples/light.moondng.json)。在仓库根目录运行下面的命令，得到 `_build/photos/7280.jpg`。这张照片加了 0.8 档曝光，长边 1600 像素，JPEG 质量 92。
 
 ```sh
 moon build --release --target native cmd/moondng
@@ -8,7 +12,7 @@ cli=_build/native/release/build/cmd/moondng/moondng.exe
 "$cli" batch examples _build/photos --recipe examples/light.moondng.json
 ```
 
-## 保存自己的参数
+## 保存自己的配方
 
 用同一版本的暗房打开一张 DNG，调好后点**导出**，选好格式和大小，再点标题旁的**存配方**，得到一个 `.moondng.json` 文件。配方支持普通 JPEG、PNG 和 PPM。选原值、DNG 或 HDR JPEG 时没有这个按钮。
 
