@@ -1,0 +1,55 @@
+name: Padded Bayer JPEG XL in Core Image and sips
+on:
+  push:
+    branches: [next/write-mac5]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dng:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng
+          key: raw-pixls-${{ hashFiles('tools/samples.tsv', 'tools/compat_samples.tsv') }}
+          restore-keys: raw-pixls-
+          fail-on-cache-miss: true
+      - name: Prepare CC0 DNG controls
+        run: |
+          moon update
+          moon build cmd/moondng --target native --release
+          python3 -Bu tools/apple_padded/inputs.py _build/native/release/build/cmd/moondng/moondng.exe _build/controls
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: padded-controls
+          path: _build/controls/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  apple:
+    runs-on: macos-26-intel
+    needs: dng
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: padded-controls
+          path: _build/controls
+      - name: Compare Core Image and sips
+        run: python3 -Bu tools/apple_padded/read.py _build/controls _build/measurements
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: exports-padded
+          path: _build/measurements/
+          retention-days: 1
+          if-no-files-found: error
