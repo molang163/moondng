@@ -3,7 +3,7 @@
 // File I/O for the targets without moonbitlang/core/async/fs.
 const fs = require("node:fs");
 const path = require("node:path");
-const {randomUUID} = require("node:crypto");
+const {save} = require("../save.cjs");
 
 function develop(target, input, args) {
   const dir = path.join(__dirname, "../../_build", target, "release/build/cmd/node");
@@ -30,23 +30,6 @@ function develop(target, input, args) {
     throw Error(new TextDecoder().decode(bytes));
   }
   return bytes;
-}
-
-// Publish the complete file without replacing an existing path, even when
-// two processes race. The temporary and final names share a filesystem.
-function save(output, data) {
-  const tmp = path.join(path.dirname(output), ".moondng-" + randomUUID() + ".tmp");
-  const fd = fs.openSync(tmp, "wx");
-  try {
-    try {
-      fs.writeFileSync(fd, data);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.linkSync(tmp, output);
-  } finally {
-    fs.unlinkSync(tmp);
-  }
 }
 
 const [target, input, output, ...options] = process.argv.slice(2);

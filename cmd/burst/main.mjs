@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // This product includes DNG technology under license by Adobe.
 
-import {existsSync, readFileSync, statSync, writeFileSync} from "node:fs";
+import {existsSync, readFileSync, statSync} from "node:fs";
 import {basename, extname} from "node:path";
+import {save} from "../save.cjs";
 import {fromModule, loadModule, toModule} from "../bridge.mjs";
 
 function usage() {
@@ -54,7 +55,7 @@ function burst(api, read, report) {
   const source = format === 2 ? read(files[index]) : api.allocate(0);
   const result = fromModule(api, api.render(format, source, exposure ?? 0));
   if (!result.length) throw new Error(report());
-  writeFileSync(out, result, {flag: "wx"});
+  save(out, result);
   const info = JSON.parse(report());
   info.reference = basename(files[index]);
   console.log(JSON.stringify(info));
@@ -68,7 +69,7 @@ function denoise(api, read, report) {
   if (!Number.isFinite(strength) || strength < 0 || strength > 1) usage();
   const result = fromModule(api, api.denoise(read(input), strength));
   if (!result.length) throw new Error(report());
-  writeFileSync(out, result, {flag: "wx"});
+  save(out, result);
 }
 
 try {
