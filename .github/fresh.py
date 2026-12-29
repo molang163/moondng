@@ -17,6 +17,11 @@ REPORT = ROOT / "evidence"
 BIN = Path.home() / ".moon/bin"
 OS = os.environ["RUNNER_OS"]
 SHELL = {"Linux": "bash", "macOS": "zsh", "Windows": "pwsh"}[OS]
+if os.environ.get("TRIAL") == "PS51":
+    assert OS == "Windows"
+    SHELL = "powershell.exe"
+DIRECTORY = ROOT / ".github/moondng.zip.dir"
+PIN = "bbef998daded9965e98610f1f14e141e44aa272424f65c589ae253d3ec380d01"
 DOCS = {"en": "README.md", "zh": "README.zh-CN.md"}
 TABLE = ["look.json", "adjusted.jpg", "out/7280.jpg", "hdr.jpg", "night.dng",
          "edited.dng", "small.dng", "profile.png", "photo.raw", None]
@@ -92,7 +97,7 @@ def run(cwd, cmd, *outputs, source="setup", replaces=None, shell=SHELL):
 
 def install(nightly=False):
     assert not shutil.which("moon") and not shutil.which("moondng") and not BIN.exists()
-    if SHELL == "pwsh":
+    if OS == "Windows":
         cmd = "irm https://cli.moonbitlang.com/install/powershell.ps1 | iex"
     else:
         cmd = "curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash"
@@ -151,7 +156,9 @@ def cli(demo, doc, first, lang, mode):
     # Verify that a saved camera look is actually usable, including the UTF-16LE
     # file produced by Windows PowerShell 5.1's native output redirection.
     run(demo, f"{prefix} develop camera.dng look.jpg --recipe look.json", "look.jpg")
-    if OS == "Windows":
+    if SHELL == "powershell.exe":
+        assert (demo / "look.json").read_bytes().startswith(b"\xff\xfe")
+    if SHELL == "pwsh":
         legacy = "powershell.exe"
         version = run(demo, "$PSVersionTable.PSVersion.ToString()", shell=legacy)
         assert version.strip().startswith("5.1."), version
@@ -173,6 +180,26 @@ def cli(demo, doc, first, lang, mode):
     run(demo, f"{prefix} raw edited.dng edited.raw", "edited.raw")
     assert (demo / "photo.raw").read_bytes() == (demo / "edited.raw").read_bytes()
     products(demo, label, CLI)
+
+
+def unpack(work, archive, lang):
+    # Only the central directory of the pinned ZIP travels in Git. Put the
+    # unmodified local records from moon package in that order, then require
+    # the entire ZIP, including permissions and offsets, to match the pin.
+    raw = archive.read_bytes()
+    with zipfile.ZipFile(DIRECTORY) as index, zipfile.ZipFile(archive) as built:
+        names = index.namelist()
+        assert sorted(names) == sorted(built.namelist())
+        entries = sorted(built.infolist(), key=lambda e: e.header_offset)
+        ends = [e.header_offset for e in entries[1:]] + [built.start_dir]
+        blocks = {e.filename: raw[e.header_offset:end] for e, end in zip(entries, ends)}
+    package = work / "moondng.zip"
+    package.write_bytes(b"".join(blocks[n] for n in names) + DIRECTORY.read_bytes())
+    assert sha(package) == PIN, "Unexpected rehearsal ZIP"
+    with zipfile.ZipFile(package) as z:
+        z.extractall(work / "package")
+    record("package.jsonl", dict(lang=lang, sha256=sha(package), entries=len(names),
+                                 local_sha256=sha(archive), revision=REV, shell=SHELL))
 
 
 def readme(lang, filename):
@@ -205,8 +232,7 @@ def readme(lang, filename):
     run(src, library[0], source=lang)
     run(work, library[1], "rawdemo/moon.mod", source=lang)
     run(work, library[2], source=lang)
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(work / "package")
+    unpack(work, archive, lang)
     assert (work / "package/moon.mod").read_bytes() == (src / "moon.mod").read_bytes()
     assert library[3] == "moon add molang163/moondng"
     run(work, "moon work init package rawdemo", "moon.work", source=lang, replaces=library[3])
@@ -272,6 +298,9 @@ if __name__ == "__main__":
         sys.exit()
     TMP.mkdir()
     (REPORT / "media").mkdir(parents=True)
+    if OS == "Windows":
+        version = run(ROOT, "$PSVersionTable.PSVersion.ToString()")
+        assert version.strip().startswith("5.1." if SHELL == "powershell.exe" else "7."), version
     install(sys.argv[1] == "nightly")
     if sys.argv[1] == "nightly":
         run(ROOT, "moon version --all")
@@ -285,8 +314,7 @@ if __name__ == "__main__":
         sys.path.insert(0, str(TMP / "checks"))
         photos = TMP.parent / "photos"
         if photos.is_dir():
-            for sample in ("2649.dng", "4264.dng"):
-                shutil.copyfile(photos / sample, TMP / sample)
+            shutil.copyfile(photos / "2649.dng", TMP / "2649.dng")
         run(ROOT, f'python3 tools/verify_raw.py --cache "{TMP}" --fetch-only --sample 2649', TMP / "2649.dng")
         for lang, filename in DOCS.items():
             readme(lang, filename)
