@@ -44,7 +44,9 @@ fn read_float(data : Bytes, at : Int32) -> Double {
 
 ///|
 /// Encode an opaque sRGB8 development as a standard JPEG. Supply a
-/// matching develop_float result to include a luminance gain map. Set
+/// matching develop_float result to include a luminance gain map.
+/// With no highlights to store (all gain codes zero), the result is the
+/// same ordinary JPEG as when the linear image is omitted. Set
 /// `rgb_gain_map=true` to repeat the same gain in all three channels.
 /// The primary image uses the same encoder and strip boundaries.
 pub fn jpeg(
@@ -104,7 +106,8 @@ pub fn jpeg(
       )
     }
   }
-  let (header, secondary) = if gain is Some(g) {
+  let (header, secondary) = if gain is Some(g) &&
+    map.view().iter().any(code => code != 0) {
     g.finish(size, map.to_bytes(), exif~)
   } else {
     (insert_metadata(writer.header(exif~), srgb_icc), b"")
