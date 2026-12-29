@@ -1,39 +1,55 @@
 # moondng
 
-[Open the online darkroom](https://molang163.github.io/moondng/) · [Download the offline version with a sample DNG](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [简体中文](README.zh-CN.md) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [User guide](docs/guide.md)
+**Develop RAW photos in pure MoonBit.** moondng reads the DNG files that phones and cameras record, turns them into photographs and writes DNG back. Use it in a browser, on the command line or as a library.
 
-Develop camera and phone DNGs in pure MoonBit. Open the darkroom, pick a sample, adjust exposure and export a JPEG. Your own photos stay on your device.
+[**Open the darkroom**](https://molang163.github.io/moondng/) · [Offline version](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) · [User guide](docs/guide.md) · [Mooncakes](https://mooncakes.io/docs/molang163/moondng) · [简体中文](README.zh-CN.md)
 
-In [0.5.2 tests](docs/cameras.md#phones-tested-with-052), the CLI developed all 167 phone DNGs. Every raw sample matched the Adobe DNG SDK in 165 of them.
+![The darkroom on a desktop, with a phone showing sensor readings](docs/darkroom-en.jpg)
 
-![The darkroom on a desktop and a phone showing sensor readings](docs/darkroom-en.jpg)
+- **Nothing to install.** The darkroom runs in the browser of a phone or a computer and keeps working offline after the first visit. Photos stay on the device.
+- **Edits like a photo app.** Exposure, white balance, curves, crop, noise reduction and brushes, with a live preview. Exports JPEG, HDR JPEG, PNG and DNG.
+- **Checked against Adobe.** [167 photos from 112 phone models](docs/cameras.md#phones-tested-with-052) all open and develop. In 165 of them every sensor value equals the one Adobe's DNG SDK reads.
+- **MoonBit all the way down.** TIFF, JPEG, JPEG XL, Deflate, demosaicing, color and the editor itself. No C image library, no JavaScript framework.
 
-Shown here is [LG H815 sample #1043](tools/samples.tsv), CC0. The website, offline download and Mooncakes package are at **0.5.2**. To try the [January features](#january-features-source-only), use the **`next/0.6` source** below.
+## Try it
 
-## Try a real DNG
+<a id="offline-darkroom"></a>
 
-Install Git and [MoonBit](https://www.moonbitlang.com/download/) with **`moonc` 1.0.0-rc3 or newer**. Run these commands in an empty directory in Bash or PowerShell. The [example](examples/develop/main.mbt) needs network access on first use. It runs without a C compiler or Python.
+### In a browser
+
+[Open the darkroom](https://molang163.github.io/moondng/), pick a sample and drag the sliders. For your own photo, drop in a DNG or choose one on the phone. The page explains how to shoot RAW with common phones.
+
+The [offline version](https://github.com/molang163/moondng/releases/latest/download/moondng-example.html) is one HTML file with a sample inside. [Controls and shortcuts](docs/guide.md#offline-darkroom) · [How it works](docs/studio.md)
+
+<a id="try-a-real-dng"></a>
+
+### From source
+
+You need Git and [MoonBit](https://www.moonbitlang.com/download/) with `moonc` **1.0.0-rc3 or newer**. Check with `moon version --all` and update with `moon upgrade`. This route runs on Wasm, so it needs no C compiler.
 
 ```sh
-moon version --all
-git clone --branch next/0.6 --depth 1 https://github.com/molang163/moondng.git
+git clone https://github.com/molang163/moondng.git
 cd moondng
 moon update
 moon run examples/develop --target wasm --release -- examples/7280.dng _build/fp.png
 ```
 
-Open `_build/fp.png` to see a bicycle and color chart under red light. The camera crop in the bundled [Sigma fp DNG](docs/sources.md) gives a 1920 × 1080 image. Choose a new output name for each run.
+`_build/fp.png` shows a bicycle and a color chart under red light, developed from the [CC0 Sigma fp DNG](docs/sources.md) in this repository. Existing files are never overwritten, so choose a new name for the next run.
 
-## Library example
+To build the darkroom yourself, run `python3 studio/build.py _build/moondng.html` and open the file.
 
-In an existing MoonBit project, use just the last installation command. To try the bundled photo, start in the repository root and create a project beside it. The Mooncakes package omits the DNG.
+<a id="library-example"></a>
+
+### In a MoonBit project
+
+Create a project next to the checkout and borrow its sample photo.
 
 ```sh
 cd ..
 moon new rawdemo
 cd rawdemo
-moon update
-moon add molang163/moondng@0.5.2
+moon add molang163/moondng
+cp ../moondng/examples/7280.dng photo.dng
 ```
 
 Replace `cmd/main/moon.pkg` with
@@ -49,105 +65,80 @@ supported_targets = "native+wasm"
 pkgtype(kind: "executable")
 ```
 
-Replace `cmd/main/main.mbt` with
+and `cmd/main/main.mbt` with
 
 ```moonbit
 async fn main {
-  let raw = @dng.decode(@fs.read_binary("../moondng/examples/7280.dng"))
+  let raw = @dng.decode(@fs.read_binary("photo.dng"))
   let image = raw.develop(exposure=-0.5, bits=16)
-  @fs.write_binary("fp16.png", image.png(), create_mode=CreateNew)
+  @fs.write_binary("photo.png", image.png(), create_mode=CreateNew)
 }
 ```
 
-The first command writes a 16-bit PNG at −0.5 EV to `rawdemo/fp16.png`. The second returns to the repository.
-
 ```sh
 moon run cmd/main --target wasm --release
-cd ../moondng
 ```
 
-[Metadata, thumbnails and custom color processing](examples/README.md) · [Library API and file I/O](docs/guide.md#library-example) · [Scene API](docs/guide.md#edit-a-scene-from-this-checkout)
+`photo.png` is a 16-bit PNG, half a stop darker than the default. [Library guide](docs/guide.md#library-example) · [More examples](examples/README.md)
+
+<a id="january-features-source-only"></a>
 
 ## Command line
 
-From the repository root, inspect capture settings, check compatibility and image digests, export uncropped samples and develop a 16-bit PNG.
+This installs the `moondng` command. It compiles a native program, so it needs a C compiler.
 
 ```sh
-moon run cmd/moondng --target wasm --release -- info examples/7280.dng
-moon run cmd/moondng --target wasm --release -- check examples/7280.dng
-moon run cmd/moondng --target wasm --release -- raw examples/7280.dng _build/fp.raw
-moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/fp16.png --bits 16 --exposure -0.5
+moon install molang163/moondng/cmd/moondng
+moondng develop photo.dng photo.jpg
 ```
 
-For the Sigma file, `check` reports `absent` in `image_digest.status` because it has no stored digest. With a digest, [a single flipped bit](docs/verification.md#元数据与原件) can trigger `mismatch` even if the photo still exports.
+Without one, use `moon run cmd/moondng --target wasm --release --` from a checkout in place of `moondng`.
 
-[RAW sample formats](docs/guide.md#raw-sample-formats) · [All develop options](docs/guide.md#develop-options) · [Native builds and PowerShell](docs/guide.md#inspect-a-compressed-dng-with-the-native-cli) · [TIFF reader comparison](docs/guide.md#what-the-tiff-readers-return)
+| To get | Run | In the darkroom |
+| --- | --- | --- |
+| [The look of the camera's own JPEG](docs/camera-look.md) | `moondng camera-look photo.dng > look.json` | **Camera** preset |
+| [A photo with your edits](docs/batch.md) | `moondng develop photo.dng photo.jpg --recipe look.json` | **Export** |
+| [The same edits on a whole folder](docs/batch.md) | `moondng batch photos out --recipe light.moondng.json` | Export, **Save recipe** |
+| [An HDR photo](docs/ultra-hdr.md) | `moondng develop photo.dng photo.jpg --ultra-hdr` | Export, Highlights, **HDR** |
+| [One clean photo from a burst](docs/burst.md) | `moondng burst a.dng b.dng c.dng night.dng` | **Merge a burst** |
+| [Edits saved inside the DNG](docs/writing.md) | `moondng convert photo.dng edited.dng --recipe look.json` | Export, **DNG** |
+| [A smaller DNG](docs/writing-phones.md) | `moondng convert photo.dng small.dng --lossy` | Export, DNG, **Smaller** |
+| [Colors from a camera profile](docs/camera-profiles.md#standalone-dcp--外部相机配置) | `moondng develop photo.dng photo.png --camera-profile camera.dcp` | |
+| [The sensor values](docs/guide.md#raw-sample-formats) | `moondng raw photo.dng photo.raw` | Export, **Data** |
+| [A health check](docs/metadata.md) | `moondng check photo.dng` | **Info** |
 
-## Offline darkroom
+[All options](docs/guide.md#develop-options) · [Native builds and PowerShell](docs/guide.md#inspect-a-compressed-dng-with-the-native-cli)
 
-Open the downloaded `moondng-example.html` even when offline. Use **Adjust** to edit, or open **Info → Development steps** and press **1–4** to see the Bayer mosaic, demosaicing, white balance and final color. Export JPEG, PNG, PPM or uncropped RAW samples.
+## Packages
 
-For the January version, run this from the repository root and open `_build/moondng.html`. Both `python3` commands on this page require Python 3. On Windows you can use `python`. [Controls and shortcuts](docs/guide.md#offline-darkroom) · [How it works](docs/studio.md)
+| Import | Use it to |
+| --- | --- |
+| `molang163/moondng` | decode and develop DNGs, read metadata, previews, depth maps and sensor values |
+| `molang163/moondng/edit` | apply non-destructive edits and render them strip by strip |
+| `molang163/moondng/write` | write DNGs with lossless JPEG, JPEG XL or Deflate |
+| `molang163/moondng/burst` | align and merge several RAW frames |
+| `molang163/moondng/hdr` | write Ultra HDR JPEGs with a gain map |
 
-```sh
-python3 studio/build.py _build/moondng.html
-```
+Need only a TIFF directory, a lossless JPEG or a color matrix? See the [small examples](docs/components/README.md).
 
-## January features (source only)
-
-**[Camera look](docs/camera-look.md)**. Choose **Camera** in the presets to start from the embedded preview’s colors and brightness, then fine-tune the result. Download a Canon example and print the settings below. Without a reliable match the CLI prints `null`.
-
-```sh
-python3 tools/verify_raw.py --fetch-only --sample 2649 --cache "$HOME/.cache/moondng"
-moon run cmd/moondng --target wasm --release -- camera-look "$HOME/.cache/moondng/2649.dng"
-```
-
-**[External camera profiles](docs/camera-profiles.md#standalone-dcp--外部相机配置)**. The Canon sample above permits profile export. Save its color profile as a `.dcp` and develop with it, or substitute another profile for this camera.
-
-```sh
-moon run cmd/moondng --target wasm --release -- export-profile "$HOME/.cache/moondng/2649.dng" _build/canon.dcp
-moon run cmd/moondng --target wasm --release -- develop "$HOME/.cache/moondng/2649.dng" _build/canon.png --camera-profile _build/canon.dcp
-```
-
-**[HDR photos](docs/ultra-hdr.md)**. When exporting JPEG, set **Highlights** to **HDR**. Compatible apps and displays can show brighter highlights. Other viewers see a regular JPEG.
-
-```sh
-moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/hdr.jpg --exposure 1 --ultra-hdr
-```
-
-**[Recipes and batch export](docs/batch.md)**. Edit one photo and choose **Save recipe** in the export dialog. Apply it to a single photo or an entire folder. Both commands below produce the same JPEG.
-
-```sh
-moon run cmd/moondng --target wasm --release -- develop examples/7280.dng _build/one.jpg --recipe examples/light.moondng.json
-moon run cmd/moondng --target wasm --release -- batch examples _build/photos --recipe examples/light.moondng.json
-```
-
-**[Write a DNG or make a smaller DNG](docs/writing.md)**. The first command saves edits and a fresh preview in a copy with the original samples. The second allows lossy compression to save space. [The copy can still be larger](docs/writing-phones.md). Keep the original.
-
-```sh
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/copy.dng --recipe examples/edits.json
-moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/small.dng --lossy
-```
-
-**[Merge a burst](docs/burst.md)**. Put three equal-exposure Bayer DNGs of the same scene in `shots` with the names below. Merge them to reduce noise while keeping white balance adjustable. For bracketed exposures, add `--bracket`.
-
-```sh
-moon run cmd/moondng --target wasm --release -- burst shots/a.dng shots/b.dng shots/c.dng _build/night.dng
-```
-
-## Scope
-
-The library, CLI and darkroom share one decoder. It reads Bayer, X-Trans, monochrome and LinearRaw DNGs. It cannot open CR3, NEF or ARW directly. Some DNG 1.7.1.0 combinations remain unsupported. See [coverage](docs/dng-coverage.md), [tested cameras](docs/cameras.md) and [JPEG XL limits](docs/jpeg-xl-limits.md).
-
-Each input image and each padded block can contain up to 256 million pixels and 512 million samples across all channels. The browser accepts 256 MiB per file. The CLI can read 512 MiB in total. Low memory can stop processing below these limits.
-
-[Detailed scope](docs/guide.md#scope) · [Metadata and originals](docs/metadata.md) · [Previews, depth and masks](docs/auxiliary-images.md) · [Implementation · 中文](docs/implementation.md)
-
-## Verification
+## How it is checked
 
 [![CI](https://github.com/molang163/moondng/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/molang163/moondng/actions/workflows/ci.yml)
 
-[CI](.github/workflows/ci.yml) runs the example on Linux, macOS and Windows and compares Wasm and native CLI PNGs byte for byte. Tests compare [sensor samples](docs/verification.md#传感器原值) individually with LibRaw and other decoders, and [rendered color](docs/verification.md#显影白点与基准曝光) in blocks with the Adobe DNG SDK. [Reproduce](tools/README.md) · [Changes](CHANGELOG.md)
+- **Sensor values.** 4.9 billion samples from 255 camera files are compared one by one with LibRaw, libjpeg and libjxl. [Results](docs/verification.md#传感器原值)
+- **Color.** Developed photos are compared with the Adobe DNG SDK in 16 × 16 pixel blocks, and the differences are published. [Results](docs/verification.md#显影白点与基准曝光)
+- **Damaged files.** 200 broken DNGs go through seven commands each. The run fails if any result or exit code changes. [Script](tools/README.md#quick-and-full-regression)
+- **Every push.** [CI](.github/workflows/ci.yml) tests native, Wasm, Wasm-GC and JavaScript on Linux, macOS and Windows, and drives the darkroom in Chromium.
+
+[Reproduce the checks](tools/README.md) · [How it works · 中文](docs/implementation.md) · [Changes](CHANGELOG.md)
+
+<a id="scope"></a>
+
+## Limits
+
+moondng reads DNG only. Convert CR3, NEF or ARW first, for example with Adobe's free DNG Converter. Bayer, X-Trans, monochrome and LinearRaw images work. A few DNG 1.7.1.0 combinations do not, and they are listed in the [coverage table](docs/dng-coverage.md) and the [JPEG XL limits](docs/jpeg-xl-limits.md). See the [tested cameras](docs/cameras.md).
+
+An image can have up to 256 million pixels and 512 million samples. The browser accepts files up to 256 MiB, the command line up to 512 MiB. A device short of memory can stop earlier. [Details](docs/guide.md#scope)
 
 ## License
 
