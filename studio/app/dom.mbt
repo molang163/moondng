@@ -362,16 +362,27 @@ extern "js" fn Js::put(
 ///|
 /// Show RGBA pixels as the background of an element. Unlike a canvas this
 /// adds no layer for the browser to blend whenever the photograph changes.
+/// Retry once with the original RGBA if Safari lost the bitmap while encoding
+/// the CSS image. Report that loss before releasing the temporary canvas.
 extern "js" fn Js::backdrop(
   self : Js,
   buffer : Js,
   width : Int32,
   height : Int32,
-) -> Unit =
+) -> Bool =
   #|(e, buffer, w, h) => {
   #|  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  #|  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), w), 0, 0);
-  #|  e.style.backgroundImage = `url(${c.toDataURL()})`;
+  #|  const g = c.getContext("2d", { willReadFrequently: true });
+  #|  const pixels = new ImageData(new Uint8ClampedArray(buffer), w);
+  #|  g.putImageData(pixels, 0, 0);
+  #|  let url = c.toDataURL();
+  #|  const lost = g.getImageData(w >> 1, h >> 1, 1, 1).data[3] === 0;
+  #|  if (lost) {
+  #|    g.putImageData(pixels, 0, 0);
+  #|    url = c.toDataURL();
+  #|  }
+  #|  e.style.backgroundImage = `url(${url})`;
+  #|  return lost;
   #|}
 
 ///|
