@@ -6,11 +6,13 @@ test -c /dev/kvm
 sudo -n chown "$USER" /dev/kvm
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-df -h /
+# The SDK's emulator still links PulseAudio when running with -no-audio.
+sudo -n apt-get update -qq
+sudo -n apt-get install -y --no-install-recommends libpulse0 libgl1 libnss3 libxcomposite1 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libasound2t64
 sdkmanager --install "emulator" "$IMAGE" > evidence/sdk.log 2>&1 || { tail -c 2000 evidence/sdk.log; exit 1; }
-emulator -version
+emulator -version || true
 emulator -accel-check
-echo no | avdmanager create avd --name darkroom --package "$IMAGE" --device pixel_6
+avdmanager create avd --name darkroom --package "$IMAGE" --device pixel_6 <<<no
 adb start-server
 emulator -avd darkroom -port 5554 -memory "$RAM" -cores 2 -accel on -gpu swiftshader \
     -no-window -no-snapshot -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none \

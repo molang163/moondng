@@ -144,7 +144,7 @@ def system_file(page):
         shot(f"files-{i}")
         if choose(nodes, ["1043.dng", "1043"]):
             break
-        if not choose(nodes, ["Media picker", "Files", "Files by Google", "Browse", "Browse…", "Browse...",
+        if not choose(nodes, ["Don’t allow", "Don't allow", "Media picker", "Files", "Files by Google", "Browse", "Browse…", "Browse...",
                               "Choose files", "Select files", "Downloads", "Download", "Show roots",
                               "Show internal storage", "More options"]):
             raise RuntimeError("No system file picker target")
@@ -153,7 +153,8 @@ def system_file(page):
     nodes = ui("picked")
     if not any(n.get("package") == CHROME for n in nodes):
         choose(nodes, ["Open", "OPEN", "Done", "Select", "Add", "Add (1)"])
-    ready(page, "1043.dng")
+    # A numeric filename from Android is labelled with its EXIF capture time.
+    ready(page, "20161227_150823.dng")
     shot("from-download")
 
 
