@@ -118,6 +118,7 @@ The commands below continue in `rawdemo`. Run `cp ../moondng/examples/*.json .` 
 | `molang163/moondng/write` | write DNGs with lossless JPEG, JPEG XL or Deflate |
 | `molang163/moondng/burst` | align and merge several Bayer RAW frames |
 | `molang163/moondng/hdr` | write Ultra HDR JPEGs with a gain map |
+| `molang163/moondng/ljpeg` | read and write lossless JPEG streams on their own |
 
 Need only a TIFF directory, a lossless JPEG or a color matrix? See the [small examples](docs/components/README.md).
 
