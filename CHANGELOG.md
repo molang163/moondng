@@ -6,7 +6,7 @@
 - Use [Camera](docs/camera-look.md) to match the embedded preview with settings you can adjust. Save a [recipe](docs/batch.md) and apply it to a folder with `batch`. The darkroom now skips failed photos during batch export and reports which ones it skipped.
 - Combine [2–15 Bayer frames](docs/burst.md) to reduce noise or recover highlights from bracketed exposures. Use `denoise` for a single frame. You can keep editing the result as a DNG.
 - Export an [Ultra HDR JPEG](docs/ultra-hdr.md) with a gain map for compatible displays. Other viewers show the standard JPEG. You can also [export a camera profile](docs/camera-profiles.md) and develop with an external DCP file.
-- The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings.
+- The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings. Fixed a crash in Chrome when opening several large photos in succession.
 - Read and develop photos from [JavaScript](js/README.md) in a browser or Node.js. MoonBit programs can [encode and decode lossless JPEG](docs/components/sof3/README.md) without a DNG container.
 - **Default colors may change.** The renderer now matches each display matrix to D50 white before blending. This changed the default RGB output for [81 photos in the 257-file test set](tools/regress_display.tsv). The original sensor values are unchanged.
 - Reopening a straightened photo restores the full saved crop even after a rotation or flip, and a fixed aspect ratio can retain more of the image.
@@ -21,7 +21,7 @@
 - 点[“相机”](docs/camera-look.md)让照片接近内嵌预览的效果，再按自己的喜好微调。把调整存成[配方](docs/batch.md)，用 `batch` 就能套用到整个文件夹。暗房批量导出时会跳过出错的照片，提示哪些照片需要重试。
 - [合成 2–15 张拜耳原片](docs/burst.md)，用等曝光连拍降噪，或用包围曝光保住高光。单张照片也能用 `denoise` 降噪。结果可以存成 DNG 继续调整。
 - 导出带增益图的 [Ultra HDR JPEG](docs/ultra-hdr.md)。支持的屏幕能显示更亮的高光，普通看图软件仍能看到标准 JPEG。还可以[导出相机配置](docs/camera-profiles.md)，或用外部 DCP 文件显影。
-- 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。
+- 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。修复了在 Chrome 中连续打开多张大图时暗房可能崩溃的问题。
 - 在浏览器和 Node.js 中用 [JavaScript](js/README.md) 读取、显影照片。MoonBit 程序也能单独[编解码无损 JPEG 码流](docs/components/sof3/README.md)。
 - **同一张照片默认显影的颜色可能会变。** 现在先把各个显示矩阵的白点响应对齐到 D50，再混合矩阵。257 份测试文件中有 [81 张的默认 RGB 输出发生变化](tools/regress_display.tsv)，原始感光值不变。
 - 拉直照片后再旋转或镜像，重新打开时也能恢复完整的裁剪框，按固定比例裁剪时可以保留更多画面。
