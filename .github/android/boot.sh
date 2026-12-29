@@ -38,6 +38,10 @@ for i in {1..100}; do
     sleep 3
 done
 [[ "$(device shell getprop sys.boot_completed)" == 1 ]]
+# The only network needed is the connection to the host over adb reverse.
+# Keep background Play Store activity out of the measurement.
+device shell svc wifi disable
+device shell svc data disable
 device shell getprop ro.build.fingerprint
 device shell getprop ro.build.version.release
 device shell getprop ro.build.version.sdk

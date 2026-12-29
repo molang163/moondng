@@ -218,6 +218,16 @@ def system_file(page):
     shot("from-download")
 
 
+def confirm_download(nodes, ext):
+    # Chrome 124 asks about the extension on this locally generated DNG.
+    if any(n.get("text") == "File might be harmful" for n in nodes):
+        message = "Do you want to download 20161227_150823-moondng.dng anyway?"
+        assert ext == ".dng" and any(n.get("package") == CHROME and n.get("text") == message for n in nodes)
+        assert choose(nodes, ["Download anyway"])
+    else:
+        choose(nodes, ["No thanks", "Download", "Allow", "Save"])
+
+
 def download(page, button, ext):
     # Use Android's Download directory, not Playwright's download interception.
     directory = "/sdcard/Download"
@@ -226,7 +236,7 @@ def download(page, button, ext):
     if ext != ".json":
         page.locator("#saver").wait_for(state="hidden", timeout=160000)
     deadline = monotonic()+65
-    prompt = monotonic()+4
+    prompt = monotonic()+1
     prompts = 0
     while monotonic() < deadline:
         fresh = set(shell("ls", "-1", directory).splitlines()) - before
@@ -248,7 +258,7 @@ def download(page, button, ext):
                       n.get("package") in {CHROME, "com.google.android.permissioncontroller",
                                            "com.android.permissioncontroller", "android"}]
             shot(f"download{ext}-{prompts}")
-            choose(native, ["No thanks", "Download", "Allow", "Save"])
+            confirm_download(native, ext)
             prompts += 1
             prompt = monotonic()+10
         page.wait_for_timeout(750)
@@ -283,6 +293,13 @@ def resume_and_rotate(page):
 
 def offline(page):
     until(page, "async () => !!(await caches.match('samples/2130.dng'))")
+    # Prove that the same uncached URL works before cutting the host link.
+    probe = """async () => {
+        try { return (await fetch('/?probe', {cache:'no-store'})).ok }
+        catch { return false }
+    }"""
+    assert page.evaluate(probe)
+    print("PASS localhost network probe before disconnect")
     page.goto("about:blank")
     adb("reverse", "--remove", "tcp:8765")
     shell("cmd", "connectivity", "airplane-mode", "enable")
@@ -291,10 +308,7 @@ def offline(page):
     try:
         page.wait_for_timeout(3000)
         state = open_site(page)
-        reachable = page.evaluate("""async () => {
-          try { await fetch('/uncached', {cache:'no-store'}); return true }
-          catch { return false }
-        }""")
+        reachable = page.evaluate(probe)
         print("OFFLINE", shell("cmd", "connectivity", "airplane-mode"),
               "network reachable", reachable, "navigator.onLine", page.evaluate("navigator.onLine"))
         assert state["cached"] and not reachable
@@ -303,9 +317,8 @@ def offline(page):
         print("PASS offline reopen, cached page and full-size sample")
     finally:
         shell("cmd", "connectivity", "airplane-mode", "disable")
-        shell("svc", "wifi", "enable")
-        shell("svc", "data", "enable")
         adb("reverse", "tcp:8765", "tcp:8765")
+        assert page.evaluate(probe)
 
 
 def adjusted(page):

@@ -80,7 +80,7 @@ jobs:
           adb -s emulator-5554 shell ls -l /sdcard/Download > evidence/downloads.txt
           adb -s emulator-5554 shell dumpsys package com.android.chrome | grep versionName > evidence/version.txt
           adb -s emulator-5554 logcat -d -b crash > evidence/crash.txt
-          adb -s emulator-5554 logcat -d | grep -iE 'lmkd|lowmemorykiller|chromium|killing.*chrome|am_crash|ANR in' | tail -300 > evidence/chrome.log || true
+          adb -s emulator-5554 logcat -d | grep -iE 'lmkd|lowmemorykiller|chromium|com.android.chrome|packageinstaller|webviewupdate|am_crash|ANR in' | tail -300 > evidence/chrome.log || true
           adb -s emulator-5554 emu kill
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
