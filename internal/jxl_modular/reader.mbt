@@ -1,0 +1,84 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+/// Unsupported means this stream requires a different decoder. The
+/// remaining cases distinguish broken input from a local resource limit.
+#derive(Debug, Eq)
+pub(all) suberror DecodeError {
+  Invalid(String)
+  Truncated(String)
+  Unsupported(String)
+  LimitExceeded(String)
+}
+
+///|
+pub impl Show for DecodeError with fn output(self, out) {
+  match self {
+    Invalid(s) => out <+ "invalid JPEG XL: \{s}"
+    Truncated(s) => out <+ "truncated JPEG XL: \{s}"
+    Unsupported(s) => out <+ "outside lossless Modular: \{s}"
+    LimitExceeded(s) => out <+ "JPEG XL limit exceeded: \{s}"
+  }
+}
+
+///|
+// Each section gets its own view. The 128 MiB input limit keeps a bit
+// position and a short lookahead in range even on 32-bit targets.
+priv struct Reader {
+  input : BytesView
+  mut bit : Int32
+}
+
+///|
+fn Reader::new(input : BytesView) -> Reader {
+  { input, bit: 0, }
+}
+
+///|
+// At least 25 low-order bits, padded with zeroes only for lookahead.
+// The caller must check how many bits are actually consumed.
+#inline
+fn Reader::window(self : Reader) -> Int32 {
+  let i = self.bit >> 3
+  let shift = self.bit & 7
+  let src = self.input
+  if i <= src.length() - 4 {
+    (src.unsafe_read_uint32_le(i) >> shift).reinterpret_as_int()
+  } else {
+    let mut tail = 0
+    for j = src.length() - 1; j >= i; j = j - 1 {
+      tail = (tail << 8) | src[j].to_int()
+    }
+    tail >> shift
+  }
+}
+
+///|
+// Widths of at most 24 bits are the common case. Larger integers
+// such as the longest TOC entry split at a byte boundary in the field.
+fn Reader::take(self : Reader, n : Int32) -> Int32 raise DecodeError {
+  if n > 24 {
+    let lo = self.take(16)
+    return lo | (self.take(n - 16) << 16)
+  }
+  guard self.bit + n <= self.input.length() * 8 else {
+    raise Truncated("bit field")
+  }
+  let value = self.window() & ((1 << n) - 1)
+  self.bit += n
+  value
+}
+
+///|
+fn Reader::flag(self : Reader) -> Bool raise DecodeError {
+  self.take(1) != 0
+}
+
+///|
+fn Reader::align(self : Reader) -> Unit raise DecodeError {
+  guard self.take(-self.bit & 7) == 0 else {
+    raise Invalid("nonzero alignment bits")
+  }
+}

@@ -1,0 +1,36 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/jxl_modular"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn read_header(BytesView) -> Header raise DecodeError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror DecodeError {
+  Invalid(String)
+  Truncated(String)
+  Unsupported(String)
+  LimitExceeded(String)
+}
+pub impl Show for DecodeError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Header {
+  width : Int32
+  height : Int32
+  channels : Int32
+  bit_depth : Int32
+  floating : Bool
+  orientation : Int32
+  group_size : Int32
+  groups : Int32
+}
+
+// Type aliases
+
+// Traits
