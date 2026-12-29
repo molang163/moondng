@@ -1,0 +1,44 @@
+name: Safari on the iOS Simulator
+
+on:
+  push:
+    branches: [next/ios-safari]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List the installed simulators
+        run: |
+          xcodebuild -version
+          safaridriver --version
+          xcrun simctl list runtimes
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - run: moon update
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('studio/photos/gallery.tsv') }}
+      - name: Build the gallery with its five verified CC0 originals
+        run: python3 studio/build.py _build/site --gallery --sample-cache ~/.cache/moondng-gallery
+      - name: Open the first sample in iOS Safari
+        run: |
+          sudo safaridriver --enable
+          python3 -u tools/test_safari.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: safari
+          path: _build/safari/
+          retention-days: 7
