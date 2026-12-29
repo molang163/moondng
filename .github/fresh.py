@@ -238,12 +238,12 @@ def readme(lang, filename):
         binary.unlink()
 
 
-def compare():
+def compare(systems=("Linux", "Windows", "macOS")):
     expected = {(lang, name) for lang in DOCS for name in ("fp.png", "photo.png")}
     expected.update((f"{lang}/{mode}", name) for lang in DOCS for mode in ("native", "wasm") for name in CLI)
     baseline = {}
     failures = []
-    for system in ("Linux", "Windows", "macOS"):
+    for system in systems:
         folder = ROOT / "runs" / system
         lines = (folder / "products.jsonl").read_text(encoding="utf-8").splitlines()
         seen = set()
@@ -268,7 +268,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     assert __debug__
     if sys.argv[1] == "compare":
-        compare()
+        compare(sys.argv[2:] or ("Linux", "Windows", "macOS"))
         sys.exit()
     TMP.mkdir()
     (REPORT / "media").mkdir(parents=True)
