@@ -243,6 +243,7 @@ fn close_photos() -> Unit {
   view.detail.resize(0, 0)
   app.frames.clear()
   app.current = None
+  camera.leave()
   app.copied = None
   app.grabbed = None
   first_click.val = None
@@ -297,6 +298,7 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     cell,
     thumb,
     has_thumb: false,
+    saved_thumb: None,
     kind: "",
     taken: 0.0,
     info: None,
@@ -364,6 +366,40 @@ fn keep_thumb() -> Unit {
   frame.thumb.resize(width.round().to_int(), 128)
   frame.thumb.paint(view.base, 0.0, 0.0, width, 128.0, true)
   frame.has_thumb = true
+  // A developed thumbnail, unlike a file preview, may include edits.
+  // Never read back a canvas on the slider's draft path.
+  if !view.draft {
+    frame.saved_thumb = Some(frame.thumb.save_swatch())
+  }
+}
+
+///|
+fn recover_strip() -> Unit {
+  let mut queued = false
+  for frame in app.frames {
+    if frame.has_thumb && frame.thumb.lost_picture() {
+      if frame.saved_thumb is Some(restore) {
+        restore()
+      } else if !low_memory {
+        frame.has_thumb = false
+        previews.push(frame)
+        queued = true
+      }
+    }
+  }
+  let mut sync = false
+  for pick in merge.picks {
+    if pick.painted && pick.picture.lost_picture() {
+      pick.painted = false
+      sync = true
+    }
+  }
+  if sync {
+    merge.sync()
+  }
+  if queued {
+    fill_strip()
+  }
 }
 
 ///|

@@ -663,6 +663,11 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.place()
         self.pace(reduction, start)
         self.pump()
+        // If only the zoomed layer was lost on export, there will be
+        // no overview callback to restart the new session's thumbnails.
+        if !self.busy && looks_of.val.is_empty() {
+          schedule_looks()
+        }
       },
     )
   }
@@ -929,6 +934,7 @@ fn Stage::open(
           guard session == self.session else { return }
           if camera.offered {
             camera.picture.paint_turned(picture, turn, 240)
+            camera.restore = camera.picture.save_swatch()
           }
           if self.base_area is None &&
             page().matches(".waiting") &&

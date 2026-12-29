@@ -23,6 +23,7 @@ priv struct Inspection {
   mut loading : Bool
   mut saving : Bool
   mut rendering : Bool
+  mut check_on_ready : Bool
   mut ready : Bool
   mut closed : Bool
   /// The step on the screen. It stays when another layer or an earlier
@@ -199,10 +200,60 @@ fn Inspection::pump(self : Inspection) -> Unit {
         self.canvas.show_raw(reply, settings)
         self.calibration(reply)
         inspect_status("")
+        if self.check_on_ready {
+          self.check_on_ready = false
+          self.recover()
+        }
       }
       self.lock()
     },
   )
+}
+
+///|
+extern "js" fn Js::restore_reference(self : Js, data : Js) -> Unit =
+  #|(canvas, data) => canvas.restoreReference(data)
+
+///|
+/// Keep the frozen settings, not a second full-size raster. Restore A first
+/// and render B last, since the worker exports its most recent rendering.
+fn Inspection::recover(self : Inspection) -> Unit {
+  guard self.active() && !self.saving else { return }
+  if self.rendering {
+    // The pending update replaces B, but a pinned A may also be missing.
+    self.check_on_ready = true
+    return
+  }
+  guard self.ready else { return }
+  let frozen = self.canvas.str("frozen")
+  if !frozen.is_empty() && by_id("raw-reference").lost_picture() {
+    self.ready = false
+    self.rendering = true
+    self.lock()
+    pool.ask(
+      pool.hands[0],
+      "inspectRender",
+      { "request": Json::string(frozen) },
+      reply => {
+        guard self.active() else { return }
+        if self.canvas.str("frozen") == frozen && reply.problem() is None {
+          self.canvas.restore_reference(reply)
+        }
+        self.rendering = false
+        self.pump()
+      },
+    )
+  } else if by_id("raw-photo").lost_picture() {
+    self.pump()
+  } else {
+    if by_id("raw-histogram").empty_bitmap() {
+      self.canvas.call("histogram")
+    }
+    let loupe = by_id("raw-loupe")
+    if !loupe.flag("hidden") && loupe.lost_picture() {
+      self.canvas.call("again")
+    }
+  }
 }
 
 ///|
@@ -603,6 +654,7 @@ fn Inspection::download(self : Inspection, raw : Bool) -> Unit {
     let mime = if raw { "application/octet-stream" } else { "image/png" }
     save_parts([reply.get("buffer")], name, mime)
     inspect_status("")
+    recover_screen()
   })
 }
 
@@ -762,6 +814,7 @@ fn open_inspector(frame : Frame, meta : Json) -> Unit {
     loading: false,
     saving: false,
     rendering: false,
+    check_on_ready: false,
     ready: false,
     closed: false,
     step: 0.0,

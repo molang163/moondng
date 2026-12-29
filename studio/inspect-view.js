@@ -33,12 +33,16 @@ function inspectionCanvas(probe) {
     el("lights").textContent = say("纯白 ", "White ") + ratio(lights);
   }
 
-  function paint(canvas, {width, height, pixels, alpha}) {
+  let currentRequest, frozen, histogram;
+  function paint(canvas, data) {
+    const {width, height} = data;
+    const pixels = new Uint8Array(data.buffer);
+    const alpha = data.alpha && new Uint8Array(data.alpha);
     if (width !== canvas.width || height !== canvas.height) {
       canvas.width = width;
       canvas.height = height;
     }
-    const ctx = canvas.getContext("2d", {alpha: false});
+    const ctx = canvas.getContext("2d");
     const counts = new Uint32Array(3 * 256);
     let shadows = 0, lights = 0;
     // Avoid a second full-size RGBA allocation on large sensor images.
@@ -71,7 +75,10 @@ function inspectionCanvas(probe) {
       }
       ctx.putImageData(frame, 0, top, 0, 0, width, rows);
     }
-    showHistogram(counts, shadows, lights, width * height);
+    if (canvas === photo) {
+      histogram = showHistogram.bind(null, counts, shadows, lights, width * height);
+      histogram();
+    }
   }
 
   const viewport = el("viewport"), surface = el("surface"), photo = el("photo");
@@ -157,15 +164,16 @@ function inspectionCanvas(probe) {
 
   function compare(on) {
     if (on) {
+      frozen = currentRequest;
       frozenGeometry = {...currentGeometry, frozen: true};
       reference.width = photo.width;
       reference.height = photo.height;
-      reference.getContext("2d", {alpha: false}).drawImage(photo, 0, 0);
+      reference.getContext("2d").drawImage(photo, 0, 0);
       pinned = caption;
       label("aLabel", "A", pinned.filter(Boolean).join(" · "), say("参照", "Reference"));
       label("bLabel", "B", say("调整参数后对比", "Adjust to compare"), say("当前", "Current"));
     } else {
-      frozenGeometry = pinned = null;
+      frozen = frozenGeometry = pinned = null;
       reference.width = reference.height = 0;
     }
     reference.hidden = divider.hidden = el("histogramSide").hidden = !on;
@@ -201,8 +209,7 @@ function inspectionCanvas(probe) {
 
   function show(data, settings) {
     const options = JSON.parse(settings);
-    data.pixels = new Uint8Array(data.buffer);
-    if (data.alpha) data.alpha = new Uint8Array(data.alpha);
+    currentRequest = settings;
     if (photo.width !== data.width || photo.height !== data.height) {
       fit = true;
       picked = null;
@@ -320,5 +327,8 @@ function inspectionCanvas(probe) {
   };
   new ResizeObserver(place).observe(viewport);
   const again = () => { if (picked) read(...picked, currentGeometry); };
-  return {show, reset, warnings, again, toggle: () => toggle(), fit: () => zoom(0), clearComparison: () => compare(false)};
+  return {
+    show, reset, warnings, again, toggle: () => toggle(), fit: () => zoom(0), clearComparison: () => compare(false),
+    get frozen() { return frozen; }, restoreReference: data => paint(reference, data), histogram: () => histogram(),
+  };
 }

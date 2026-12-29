@@ -403,6 +403,7 @@ fn run_export() -> Unit {
     view.idle = None
     view.busy = false
     by_id("saver").call("close")
+    recover_strip()
     if app.current is Some(frame) &&
       physical_equal(frame, current) &&
       view.ready {
@@ -410,17 +411,12 @@ fn run_export() -> Unit {
       view.tiles = ""
       camera.forget_request()
       refresh()
-      // Canceling while the export waits for a preview invalidates that
-      // preview. Otherwise the canvas is still current. Do not retry failed
-      // edits and overwrite the export notice with the same preview error.
-      if interrupted {
-        view.redraw()
-      } else {
-        view.pump()
-        // Changing sessions also invalidated the preset thumbnails.
-        draw_looks()
-        fill_strip()
-      }
+      // Canceling while waiting for a preview invalidates that preview.
+      // Leave intact pictures alone: retrying an invalid edit hides the notice.
+      recover_view(interrupted~)
+      view.pump()
+      draw_looks()
+      fill_strip()
     } else if failures.any(item => physical_equal(item.0, current)) {
       // A failed edit can also fail while restoring its preview. Report
       // the whole batch after that warning, even if reopening fails.
