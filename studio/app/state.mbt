@@ -67,7 +67,7 @@ priv struct App {
   /// The next click on the picture chooses a neutral spot.
   mut picking : Bool
   /// An edit, a history change, or a new request supersedes a pending adjustment.
-  mut revision : Int32
+  mut adjustment : Adjustment?
   /// Mark pixels without detail.
   mut clipping : Bool
   /// The slider that straightens is in use.
@@ -89,7 +89,7 @@ let app : App = {
   comparing: false,
   trying: None,
   picking: false,
-  revision: 0,
+  adjustment: None,
   clipping: false,
   turning: false,
   grabbed: None,
@@ -163,20 +163,52 @@ fn refresh() -> Unit {
 }
 
 ///|
-/// Auto and the gray picker both write to history when their answer arrives.
-/// Even an edit followed by Undo must keep its redo step.
+/// Only explicit edits can hold an export. A hover never registers here.
+priv struct Adjustment {
+  mut done : (Bool) -> Unit
+}
+
+///|
+fn discard_adjustment() -> Unit {
+  if app.adjustment is Some(job) {
+    app.adjustment = None
+    (job.done)(false)
+  }
+}
+
+///|
+fn begin_adjustment() -> Adjustment {
+  discard_adjustment()
+  let job : Adjustment = { done: _ => (), }
+  app.adjustment = Some(job)
+  job
+}
+
+///|
+/// Detach before applying the edit: change() cancels any older request.
+fn Adjustment::finish(self : Adjustment, apply : () -> Bool) -> Unit {
+  guard app.adjustment is Some(job) && physical_equal(self, job) else { return }
+  app.adjustment = None
+  let applied = apply()
+  (self.done)(applied)
+}
+
+///|
 fn ask_adjustment(
   kind : String,
   fields : Map[String, Json],
-  apply : (Js) -> Unit,
+  apply : (Js) -> Bool,
 ) -> Unit {
-  let session = view.session
-  app.revision += 1
-  let revision = app.revision
+  let job = begin_adjustment()
   pool.ask(pool.hands[0], kind, fields, reply => {
-    if session == view.session && revision == app.revision {
+    job.finish(() => {
+      if reply.problem() is Some(problem) {
+        refresh()
+        notice(problem.message(), photo_only=true)
+        return false
+      }
       apply(reply)
-    }
+    })
   })
 }
 
@@ -185,6 +217,7 @@ fn ask_adjustment(
 /// undo step is recorded when the movement ends.
 fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
   guard app.current is Some(frame) else { return }
+  discard_adjustment()
   if frame.edits == edits {
     if moving {
       refresh()
@@ -200,7 +233,6 @@ fn change(edits : @edit.Edits, moving~ : Bool = false) -> Unit {
     app.grabbed = Some(frame.edits)
   }
   let geometry = frame.edits.geometry != edits.geometry
-  app.revision += 1
   frame.edits = edits
   if geometry {
     view.moved()
@@ -235,6 +267,7 @@ fn settle() -> Unit {
 
 ///|
 fn undo() -> Unit {
+  discard_adjustment()
   guard app.current is Some(frame) && frame.undo.pop() is Some(before) else {
     return
   }
@@ -253,8 +286,8 @@ fn redo() -> Unit {
 
 ///|
 fn Frame::restore(self : Frame, edits : @edit.Edits) -> Unit {
+  discard_adjustment()
   app.grabbed = None
-  app.revision += 1
   let geometry = self.edits.geometry != edits.geometry
   self.edits = edits
   crop_frame.recall()
