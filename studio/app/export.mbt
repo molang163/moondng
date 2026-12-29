@@ -208,7 +208,7 @@ fn start_export() -> Unit {
     depth.show(kind is (Png | Ppm))
     size.show(kind is (Jpeg | Png | Ppm))
     pack.show(kind is Dng)
-    guard app.current is Some({ info: Some(info), .. } as frame) else {
+    guard app.current is Some({ info: Some(_), .. } as frame) else {
       keep.show(false)
       return
     }
@@ -221,13 +221,15 @@ fn start_export() -> Unit {
       return
     }
     about.say(
-      if count > 1 {
-        say(
-          "共 \{count} 张。请允许浏览器下载多个文件。",
-          "\{count} photos. Allow multiple downloads in your browser.",
-        )
-      } else {
-        export_detail(frame, info)
+      match list {
+        // The only edited photo can be another one than the one on screen.
+        [{ info: Some(info), .. } as frame] => export_detail(frame, info)
+        [frame] => frame.name
+        _ =>
+          say(
+            "共 \{count} 张。请允许浏览器下载多个文件。",
+            "\{count} photos. Allow multiple downloads in your browser.",
+          )
       },
     )
   })
