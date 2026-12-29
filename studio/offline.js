@@ -12,9 +12,9 @@ const assets = __ASSETS__;
 assets.push(...engines);
 
 self.addEventListener("install", event => {
-  // An open page holds its program, worker and engine in memory. The new
-  // version can take over at once instead of waiting until all tabs close.
-  self.skipWaiting();
+  // A 0.5.2 tab may still need its matching engine after loading app.js.
+  // Even a forced reload can install our new worker while that tab is open.
+  if (self.registration.active?.scriptURL !== root + "sw.js") self.skipWaiting();
   event.waitUntil(caches.open(version).then(cache =>
     // Ask the server whether each file is current. The page has just
     // loaded most of them, and an unchanged file is not sent again.
