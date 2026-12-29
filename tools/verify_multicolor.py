@@ -245,11 +245,14 @@ def main():
         dual = Path(folder) / "sensor-dual.dng"
         check_readings(cli, dual)
         keep.append(dual)
-        for source, index in [(dual, 2), (Path(folder) / "sensor-linear-pinv.dng", 1)]:
+        for source, count in [(dual, 2), (Path(folder) / "sensor-linear-pinv.dng", 1)]:
             out = Path(folder) / "bad-sample.png"
-            result = subprocess.run([cli, "develop", source, out, "--sample", str(index)], capture_output=True)
-            if result.returncode != 1 or b"moondng:" not in result.stderr or out.exists():
-                raise ValueError(f"{source.name}: invalid reading {index} was not rejected cleanly")
+            result = subprocess.run([cli, "develop", source, out, "--sample", str(count)], capture_output=True)
+            bounds = f"[0, {count - 1}]"
+            if (result.returncode != 2 or b"moondng: --sample" not in result.stderr or
+                    bounds.encode() not in result.stderr or result.stdout or out.exists()):
+                raise ValueError(f"{source.name}: expected --sample range {bounds} and exit 2, "
+                                 f"got {result.returncode}: {result.stderr!r}")
 
         invalid = {
             "layout-10": {50711: ("H", 10)},
