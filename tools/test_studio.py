@@ -474,6 +474,103 @@ def reopen_during_startup(page):
         raise ValueError("late workers changed the export")
 
 
+def switch_large(page, path):
+    # Desktop loads a whole input in each decoder. Cross the working-set
+    # limit with padding, without needing two 40 MP files on the CI runner.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
+        const post = Worker.prototype.postMessage;
+        const end = Worker.prototype.terminate;
+        window.sources = [];
+        const stopped = window.stopped = new WeakSet();
+        Worker.prototype.terminate = function () {
+            stopped.add(this);
+            return end.call(this);
+        };
+        Worker.prototype.postMessage = function (m, ...args) {
+            if (m.kind === 'start' && window.failStarts > 0) {
+                window.failStarts--;
+                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
+                return;
+            }
+            if (m.kind === 'open' && m.pixels) sources.push(this);
+            return post.call(this, m, ...args);
+        };
+    }""")
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
+    with tempfile.TemporaryDirectory() as folder:
+        first = Path(folder) / 'first.dng'
+        shutil.copyfile(SAMPLE, first)
+        with first.open('ab') as f:
+            f.truncate(26 * 1024**2)
+        second = Path(folder) / 'second.dng'
+        shutil.copyfile(first, second)
+        page.locator('#file').set_input_files(first)
+        ready(page)
+        expose(page, '#adjust', .8)
+        before = download(page).read_bytes()
+        page.locator('#file').set_input_files(second)
+        ready(page)
+        if not page.evaluate("sources.length === 2 && stopped.has(sources[0]) && !stopped.has(sources[1])"):
+            raise ValueError("desktop retained both large inputs in the same worker pool")
+        downloads = []
+        page.on("download", downloads.append)
+        page.locator("#export").click()
+        box = page.locator("#saver")
+        box.get_by_role("button", name="All", exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=30000)
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "second.dng")
+        if not page.evaluate("sources.length === 4 && stopped.has(sources[1]) && stopped.has(sources[2])"):
+            raise ValueError("a large batch reused the previous photo's worker")
+        images = {f.suggested_filename: f.path().read_bytes() for f in downloads}
+        if images.get("first.jpg") != before or images.get("second.jpg") in (None, before):
+            raise ValueError("switching during a batch lost a download or its edits")
+        # Select the previous photo while a measurement is pending on the source.
+        page.locator("#section-light").get_by_role("button", name="Auto", exact=True).evaluate(
+            "button => { button.click(); document.querySelector('.frame').click() }")
+        ready(page)
+        if not page.evaluate("sources.length === 5 && sources[3] === sources[4]"):
+            raise ValueError("a change of photo interrupted an active measurement")
+        if download(page, option="This one").read_bytes() != before:
+            raise ValueError("switching large photos changed the original edits or pixels")
+        page.locator("#undo").click()
+        expect(page.locator("#redo")).to_be_enabled()
+        if download(page).read_bytes() == before:
+            raise ValueError("undo after switching large photos did not change the image")
+
+        # All replacements fail once. The batch must report the second
+        # photo and reopen the selection, not wait for a worker forever.
+        page.evaluate("window.failStarts = 8")
+        page.locator("#export").click()
+        box.get_by_role("button", name="All", exact=True).click()
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=15000)
+        ready(page)
+        expect(page.locator("#notice")).to_contain_text("second.dng")
+        expect(page.locator("#notice")).to_contain_text("failed to start replacement")
+        expect(page.locator(".frame.on")).to_have_attribute("title", "first.dng")
+        expect(page.locator("#redo")).to_be_enabled()
+
+        # A failed manual switch must clear the crash marker and allow
+        # "Choose another photo" to restart the workers.
+        page.wait_for_function("() => !sessionStorage.getItem('moondng-processing')")
+        page.evaluate("window.failStarts = 8")
+        page.locator(".frame").nth(1).click()
+        expect(page.locator("#load-error")).to_be_visible(timeout=10000)
+        marker = page.evaluate("sessionStorage.getItem('moondng-processing')")
+        with page.expect_file_chooser() as choice:
+            page.locator("#retry").click()
+        choice.value.set_files(SAMPLE)
+        expect(page.locator("#load-error")).to_be_hidden(timeout=8000)
+        ready(page)
+        expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
+        if marker:
+            raise ValueError("startup failure left interrupted photo marker")
+
+
 def late_bayer_export(page, path):
     # Enough rows for eight independent JPEG strips, unlike the bundled
     # single-block sample. Start with two workers and add six after opening.
@@ -1326,7 +1423,7 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
-                merge_pair, low_memory, panorama, bayer_strips, late_bayer_export, interrupted_open,
+                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
@@ -1374,7 +1471,7 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, late_bayer_export, unavailable_engine):
+                    if section in (panorama, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
                         section(new_page(browser, errors, mobile=mobile), path)
