@@ -101,6 +101,20 @@ fn thumbnail_source(width : Int32, data : Bytes) -> Bytes raise @dng.DngError {
 }
 
 ///|
+test "Smaller preserves a readable IFD0 thumbnail across repeated exports" {
+  let ramp = Bytes::makei(48 * 30, i => (i * 37).to_byte())
+  let jpeg = @edit.jpeg_gray(48, 30, ramp[:], quality=96, rgb=true)
+  let source = thumbnail_source(48, jpeg)
+  let first = convert(source, compression=LossyJPEGXL(0.2))
+  let second = convert_verified(first, lossy=true)
+  for file in [first, second] {
+    assert_true(preview_bytes(file, 48) == jpeg)
+  }
+  let changed = convert_verified(first, edits=@edit.Edits::new())
+  assert_eq(@dng.inspect_dng(changed).auxiliary[0].width, 9)
+}
+
+///|
 test "Smaller rebuilds an empty camera strip and a broken thumbnail from RAW" {
   for (width, bytes) in [(2000, b""), (48, b"not a JPEG")] {
     let source = thumbnail_source(width, bytes)

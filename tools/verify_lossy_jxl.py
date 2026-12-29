@@ -145,8 +145,8 @@ def check_geometry(source, before, output, after):
 
 
 def size_limit(source):
-    # Only Canon #2649: padding 1080 to 1152 rows and keeping the 165,568-byte
-    # preview give 1,562,908 / 1,240,510 = 1.25989 at the SDK's distance 0.2.
+    # Canon #2649 alone had a 1.26 limit in 0.6.0 (1,562,908 / 1,240,510
+    # at distance 0.2). Keep that limit even with the original thumbnail.
     if (source.stat().st_size == 1831164 and sha256(source.read_bytes()).hexdigest()
             == "bc29ac8a37c800346749b9a5a1adc2722357f7f0e49df05a7104454881604b92"):
         return 1.26

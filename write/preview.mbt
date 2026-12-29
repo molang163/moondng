@@ -225,18 +225,16 @@ fn Container::with_previews(
     }
   }
   let changed = remove_edits || edits is Some(_)
-  let mut rebuilt = false
+  // A readable IFD0 thumbnail already fits the limit. Preserve its bytes,
+  // even if the larger preview has to be rendered again from RAW.
+  let broken_thumb = !changed &&
+    thumbnail is Some(a) &&
+    camera_image(source, a, m.orientation, 256) is None
+  let mut rebuilt = broken_thumb
   let mut scaled = None
-  let mut thumb = None
-  if !changed {
-    if thumbnail is Some(a) {
-      thumb = camera_image(source, a, m.orientation, 256)
-      rebuilt = thumb is None
-    }
-    if !rebuilt && camera is Some(a) && a.width.max(a.height) > 1600 {
-      scaled = camera_image(source, a, m.orientation, 1600)
-      rebuilt = scaled is None
-    }
+  if !changed && !rebuilt && camera is Some(a) && a.width.max(a.height) > 1600 {
+    scaled = camera_image(source, a, m.orientation, 1600)
+    rebuilt = scaled is None
   }
   let render = changed || rebuilt || (camera is None && thumbnail is None)
   let settings = edits.unwrap_or(@edit.Edits::new())
@@ -261,11 +259,9 @@ fn Container::with_previews(
   } else {
     None
   }
-  if thumbnail is Some(_) && raw is Some(raw) {
+  if (changed || broken_thumb) && thumbnail is Some(_) && raw is Some(raw) {
     let image = render_preview(raw, settings, sampling, 256)
     root.set_preview(file.le, image, name, digest, root=true)
-  } else if thumb is Some(image) {
-    root.set_preview(file.le, camera_preview(image), name, digest, root=true)
   }
   let image = if raw is Some(raw) {
     report(10)
