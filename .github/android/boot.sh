@@ -68,10 +68,11 @@ for i in {1..100}; do
     sleep 3
 done
 [[ "$(device shell getprop sys.boot_completed)" == 1 ]]
-if [[ "${PHASE:-}" != series ]]; then
-    device shell svc wifi disable
-    device shell svc data disable
-fi
+# Keep Play Services from replacing its modules in the running Chrome process.
+# The site and CDP are reachable over adb even with both radios off.
+device shell cmd connectivity airplane-mode enable
+device shell svc wifi disable
+device shell svc data disable
 device shell getprop ro.build.fingerprint
 device shell getprop ro.build.version.release
 device shell getprop ro.build.version.sdk
@@ -93,6 +94,9 @@ device forward tcp:9222 localabstract:chrome_devtools_remote
 # Let the first boot's package and storage setup finish before starting
 # Chrome. Earlier, a focus event blocked the first-run screen for 23 s.
 sleep 50
+device shell 'cmd connectivity airplane-mode; ip -4 route get 8.8.8.8 2>&1; dumpsys connectivity' > evidence/network-start.txt
+head -n 3 evidence/network-start.txt
+grep -Eq '^enabled[[:space:]]*$' evidence/network-start.txt
 if ! kill -0 "$logger" 2>/dev/null; then
     echo "Restarting logcat after boot" >> evidence/logcat-all.txt
     device logcat -b all -v threadtime '*:V' >> evidence/logcat-all.txt 2>&1 </dev/null &

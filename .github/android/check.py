@@ -284,7 +284,7 @@ def download(page, button, ext, step=""):
             if step and any(n.get("text") == "File might be harmful" for n in native):
                 memory(step + "-prompt")
                 # In the original failure this dialog stayed open for several seconds.
-                if step in ("on-dng1", "off-dng4"):
+                if step in ("dng1", "dng4"):
                     sleep(10)
             confirm_download(native, ext)
             prompts += 1
@@ -430,30 +430,22 @@ def series(page, button):
     for action, ext in [("develop", "jpg"), ("convert", "dng")]:
         subprocess.run(["./cli", action, "site/samples/1043.dng", oracle / ("1043." + ext),
                         "--recipe", "downloads/1043.json"], check=True)
-    for network, first in [("on", 1), ("off", 4)]:
-        if network == "off":
-            shell("cmd", "connectivity", "airplane-mode", "enable")
-            shell("svc", "wifi", "disable")
-            shell("svc", "data", "disable")
-            page.wait_for_timeout(5000)
-        status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8; dumpsys connectivity")
-        (OUT / f"network-{network}.txt").write_text(status)
-        print("NETWORK", network, "navigator.onLine", page.evaluate("navigator.onLine"),
-              status.splitlines()[:3])
-        for kind, number in [("dng", first), ("jpg", 1 if first == 1 else 2),
-                             ("dng", first + 1), ("dng", first + 2)]:
-            step = f"{network}-{kind}{number}"
-            if not page.locator("#saver").is_visible():
-                tap(page, page.locator("#export"))
-            labels = ["DNG", "Lossless", "Include"] if kind == "dng" else ["JPEG", "Standard", "Full size"]
-            for label in labels:
-                tap(page, button(label))
-            memory(step + "-before")
-            download(page, button("Export"), "." + kind, step)
-            page.wait_for_timeout(6000)  # Allow the five-second blob URL timer to run.
-            memory(step + "-after")
-            assert page.evaluate("performance.timeOrigin") == start
-            adjusted(page)
+    for step in ("dng1", "jpg1", "dng2", "dng3", "dng4", "jpg2", "dng5", "dng6"):
+        if not page.locator("#saver").is_visible():
+            tap(page, page.locator("#export"))
+        kind = step[:3]
+        labels = ["DNG", "Lossless", "Include"] if kind == "dng" else ["JPEG", "Standard", "Full size"]
+        for label in labels:
+            tap(page, button(label))
+        memory(step + "-before")
+        download(page, button("Export"), "." + kind, step)
+        page.wait_for_timeout(6000)  # Allow the five-second blob URL timer to run.
+        memory(step + "-after")
+        assert page.evaluate("performance.timeOrigin") == start
+        adjusted(page)
+    status = shell("cmd connectivity airplane-mode; ip -4 route get 8.8.8.8 2>&1; dumpsys connectivity")
+    (OUT / "network-end.txt").write_text(status)
+    print("NETWORK end", "navigator.onLine", page.evaluate("navigator.onLine"), status.splitlines()[:3])
     print("PASS same tab, 6 DNG and 2 JPEG")
     shot("after-series")
 
@@ -532,6 +524,7 @@ def upgrade(page):
 
 def run(pw, page):
     data = open_site(page)
+    print("NETWORK start", "navigator.onLine", page.evaluate("navigator.onLine"))
     assert "v0.6.0" in data["version"] and data["worker"].endswith("sw.js?mobile")
     shot("home")
     sample(page, "2130")

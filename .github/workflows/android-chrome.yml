@@ -65,7 +65,7 @@ jobs:
           sha256sum cli
       - name: Boot Google's Play Store image with its preinstalled Chrome
         run: bash .github/android/boot.sh
-      - name: Export six DNGs and two JPEGs in the same tab, half with external networking off
+      - name: Export six DNGs and two JPEGs in the same tab with external networking off
         run: python -u .github/android/check.py 2>&1 | tee evidence/check.log
       - name: Record process exits, kernel messages and package versions
         if: always() && runner.environment == 'github-hosted'
