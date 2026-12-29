@@ -344,6 +344,13 @@ fn RawImage::scene_tiles(
   }
   let start_x = g.x.to_int() - meta.active.x + area.x
   let start_y = g.y.to_int() - meta.active.y + area.y
+  // A Float sum of equal samples can stop growing after 2^24 additions.
+  // Keep the usual preview rounding for bins up to 256 x 256. Larger
+  // RGB bins share the scalar path below. Bayer site sums are already Double.
+  fn large_bins(s : Int32) -> Bool {
+    s.min(w) > 65536 / s.min(h)
+  }
+  let wide = large_bins(step)
   if step > 1 &&
     !highlights &&
     output.icc is None &&
@@ -360,7 +367,12 @@ fn RawImage::scene_tiles(
         meta.active.width >= 2 &&
         meta.active.height >= 2
       ) ||
-      (meta.bayer == NoCFA && meta.color_planes == 3 && algorithm == Bilinear)
+      (
+        !wide &&
+        meta.bayer == NoCFA &&
+        meta.color_planes == 3 &&
+        algorithm == Bilinear
+      )
     ) {
     let source = LinearSource::new(
       self,
@@ -390,7 +402,7 @@ fn RawImage::scene_tiles(
     [],
     window=area,
   )
-  let direct = scale is None && frame.direct_rgb(output)
+  let direct = !wide && scale is None && frame.direct_rgb(output)
   if step == 1 && direct {
     for j in 0..<area.height {
       frame.prepare(start_y + j)
@@ -411,6 +423,11 @@ fn RawImage::scene_tiles(
   } else {
     []
   }
+  let sums = if wide {
+    FixedArray::make(size + recovery.length(), 0.0)
+  } else {
+    []
+  }
   // A corrected overview still needs every full-resolution camera pixel.
   // Reuse the row conversion and round to Float before summing, as below.
   let pixels = if direct { FixedArray::make(area.width * 3, 0.0F) } else { [] }
@@ -419,7 +436,7 @@ fn RawImage::scene_tiles(
   } else {
     []
   }
-  let other = if direct && other_step is Some(s) && s > 1 {
+  let other = if direct && other_step is Some(s) && s > 1 && !large_bins(s) {
     let width = (w - 1) / s + 1
     let height = (h - 1) / s + 1
     check_float_output(width, height)
@@ -484,22 +501,31 @@ fn RawImage::scene_tiles(
         data[3 * p + 2] = Float::from_double(b)
       } else {
         let block = p / w / step * across + p % w / step
-        if !recovery.is_empty() {
-          recovery[block] += Float::from_double(excess)
-        }
         let k = block * 3
-        data[k] += Float::from_double(r)
-        data[k + 1] += Float::from_double(g)
-        data[k + 2] += Float::from_double(b)
+        if wide {
+          if !recovery.is_empty() {
+            sums[size + block] += excess
+          }
+          sums[k] += r
+          sums[k + 1] += g
+          sums[k + 2] += b
+        } else {
+          if !recovery.is_empty() {
+            recovery[block] += Float::from_double(excess)
+          }
+          data[k] += Float::from_double(r)
+          data[k + 1] += Float::from_double(g)
+          data[k + 2] += Float::from_double(b)
+        }
       }
     }
   }
   let first = { ..tile, recovery, }
   if step > 1 {
-    first.finish_bins(w, h)
+    first.finish_bins(w, h, sums)
   }
   if other is Some((second, _)) {
-    second.finish_bins(w, h)
+    second.finish_bins(w, h, [])
     return (first, Some(second))
   }
   (first, None)
@@ -533,20 +559,37 @@ fn SceneTile::add_row(
 }
 
 ///|
-fn SceneTile::finish_bins(self : SceneTile, w : Int32, h : Int32) -> Unit {
+fn SceneTile::finish_bins(
+  self : SceneTile,
+  w : Int32,
+  h : Int32,
+  sums : FixedArray[Double],
+) -> Unit {
   let step = self.step
   for j in 0..<self.height {
     let rows = step.min(h - j * step)
     for i in 0..<self.width {
       let cols = step.min(w - i * step)
-      let n = Float::from_int(rows * cols)
       let block = j * self.width + i
-      if !self.recovery.is_empty() {
-        self.recovery[block] /= n
-      }
       let k = block * 3
-      for c in 0..<3 {
-        self.data[k + c] /= n
+      if sums.is_empty() {
+        let n = Float::from_int(rows * cols)
+        if !self.recovery.is_empty() {
+          self.recovery[block] /= n
+        }
+        for c in 0..<3 {
+          self.data[k + c] /= n
+        }
+      } else {
+        let n = (rows * cols).to_double()
+        if !self.recovery.is_empty() {
+          self.recovery[block] = Float::from_double(
+            sums[self.data.length() + block] / n,
+          )
+        }
+        for c in 0..<3 {
+          self.data[k + c] = Float::from_double(sums[k + c] / n)
+        }
       }
     }
   }
