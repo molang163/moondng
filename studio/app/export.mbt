@@ -195,6 +195,7 @@ fn start_export() -> Unit {
     cancel()
   })
   let save = button("导出", "Export", "primary", run_export)
+  let checking = Ref(-1)
   parts.add(row("buttons done", [button("取消", "Cancel", "", cancel), save]))
   app.sync.push(() => {
     scope.show(app.frames.length() > 1)
@@ -215,6 +216,34 @@ fn start_export() -> Unit {
     pack.show(kind is Dng)
     guard app.current is Some({ info: Some(_), .. } as frame) else {
       keep.show(false)
+      return
+    }
+    // The filmstrip may still be loading or disabled during recovery. Read
+    // just the missing recipes, serially, before offering a batch selection.
+    if box.flag("open") &&
+      app.frames.length() > 1 &&
+      (exporter.scope == 1 || (exporter.scope == 2 && kind is Dng)) &&
+      app.frames.iter().filter(f => !f.recipe_checked).next() is Some(next) {
+      keep.show(false)
+      save.set_flag("disabled", true)
+      about.say(say("正在读取照片…", "Reading the photo…"))
+      let session = view.session
+      if checking.val != session {
+        checking.val = session
+        pool.ask(
+          pool.hands[0],
+          "peek",
+          { "edge": 0 },
+          reply => {
+            guard session == view.session else { return }
+            checking.val = -1
+            next.show_picture(reply, (_, _) => ())
+            refresh()
+          },
+          key="file",
+          value=next.file,
+        )
+      }
       return
     }
     let list = export_frames(frame)
@@ -333,8 +362,8 @@ fn export_detail(frame : Frame, info : Info) -> String {
 fn open_export() -> Unit {
   if view.ready && !exporter.running {
     use_tool(Look)
-    refresh()
     by_id("saver").open_dialog()
+    refresh()
   }
 }
 

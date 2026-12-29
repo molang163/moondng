@@ -100,9 +100,13 @@ const actions = {
   async peek({file, edge}) {
     previewLoad = load(file);
     await previewLoad;
-    const preview = picture(api.peek(edge));
-    if (!preview.error) preview.recipe = takeText(api.read_recipe());
-    return preview;
+    try {
+      const preview = picture(api.peek(edge));
+      if (!preview.error) preview.recipe = takeText(api.read_recipe());
+      return preview;
+    } finally {
+      if (edge === 0) api.file(0);
+    }
   },
   async thumbnail({file, edge}) {
     if (file) await load(file);

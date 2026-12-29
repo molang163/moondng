@@ -37,6 +37,7 @@ priv struct Frame {
   mut edits : @edit.Edits
   /// The embedded recipe's crop, even after local changes or a reset.
   mut recipe_geometry : @edit.Geometry?
+  mut recipe_checked : Bool
   mut recalled : Bool
   mut sampling : @edit.Sampling?
   undo : Array[@edit.Edits]

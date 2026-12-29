@@ -1288,6 +1288,7 @@ fn Frame::show_picture(
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
   self.use_note(note)
+  self.recipe_checked = true
   // Read recipes with the filmstrip, before a batch export selects the
   // edited photos. A local change, even a reset, takes precedence.
   let text = reply.str("recipe")

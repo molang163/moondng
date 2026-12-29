@@ -153,6 +153,9 @@ pub fn peek(edge : Int32) -> Int32 {
     "planes": Json::number(meta.color_planes.to_double()),
     "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
   }
+  if edge == 0 {
+    return write_json(Json::object(note))
+  }
   let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0
   let mut plain = -1

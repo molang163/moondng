@@ -955,6 +955,52 @@ def drag_preview(page, canvas, *, touch=False):
     original.dispose()
 
 
+def edited_batch(page):
+    """An unopened DNG can carry edits even if the filmstrip is disabled."""
+    picker = page.locator("#file")
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    picker.set_input_files(SAMPLE)
+    ready(page)
+    expose(page, "#adjust", 0.8)
+    embedded = track.get_attribute("aria-valuenow")
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "other.dng"
+        shutil.copyfile(download(page, "DNG", option="Include"), photo)
+        page.add_init_script("sessionStorage.setItem('moondng-processing', '1024')")
+        page.reload()
+        page.locator("html.started").wait_for()
+        expect(page.locator("#notice")).to_contain_text("memory")
+        picker.set_input_files([SAMPLE, photo])
+        ready(page)
+        download(page, "DNG", option="Leave out")
+        page.locator("#reset").click()
+        box = page.locator("#saver")
+        page.locator("#export").click()
+        box.get_by_role("button", name="All", exact=True).click()
+        include = box.get_by_role("button", name="Include", exact=True)
+        expect(include).to_be_visible()
+        include.click()
+        box.get_by_role("button", name="Cancel").click()
+        expose(page, "#adjust", 1.2)
+        first = track.get_attribute("aria-valuenow")
+        page.locator("#export").click()
+        box.get_by_role("button", name="Edited", exact=True).click()
+        expect(page.locator("#export-status")).to_contain_text("2 photos")
+        files = []
+        page.on("download", files.append)
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=60000)
+        ready(page)
+        if len(files) != 2:
+            raise ValueError(f"expected two edited DNGs, got {len(files)}")
+        for index, (file, exposure) in enumerate(zip(files, (first, embedded))):
+            copy = Path(folder) / f"check-{index}.dng"
+            file.save_as(copy)
+            picker.set_input_files(copy)
+            ready(page)
+            expect(track).to_have_attribute("aria-valuenow", exposure)
+
+
 def batch_export(page):
     """A truncated DNG must not prevent either neighbor from downloading."""
     def save_all(label="All"):
@@ -1017,6 +1063,10 @@ def batch_export(page):
                 pixels = np.asarray(image)
                 if (pixels[:16].mean() < pixels[-16:].mean()) != (file.suggested_filename == "a.jpg"):
                     raise ValueError(f"wrong photograph in {file.suggested_filename}")
+    page.locator("#language").click()
+    page.reload()
+    page.locator("html.started").wait_for()
+    edited_batch(page)
     page.context.close()
 
 
