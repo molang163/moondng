@@ -11,8 +11,13 @@ fn exposure(m : @dng.Metadata) -> Double? {
     gain > 0U else {
     return None
   }
-  let f = c.f_number.unwrap_or(1.0).max(0.1)
-  Some(t * gain.to_double() / (f * f))
+  let value = t * gain.to_double()
+  if c.f_number is Some(aperture) {
+    let f = aperture.max(0.1)
+    Some(value / (f * f))
+  } else {
+    Some(value)
+  }
 }
 
 ///|
@@ -24,19 +29,24 @@ pub fn matching(m : @dng.Metadata, o : @dng.Metadata) -> Bool {
   m.orientation == o.orientation &&
   m.bayer == o.bayer &&
   m.make == o.make &&
-  m.model == o.model
+  m.model == o.model &&
+  m.capture.unique_camera_model.unwrap_or(m.model) ==
+  o.capture.unique_camera_model.unwrap_or(o.model)
 }
 
 ///|
 /// Unknown exposures alone do not rule out a regular stack.
 pub fn varied(images : Array[@dng.RawImage]) -> Bool {
-  let mut lo = 0.0
-  let mut hi = 0.0
+  // Compare t * ISO only with other frames missing the aperture. Its
+  // ratio to t * ISO / f² is unknown, even for the same shutter and ISO.
+  let lo = [0.0, 0.0]
+  let hi = [0.0, 0.0]
   for image in images {
     if exposure(image.meta) is Some(ev) {
-      lo = if lo == 0.0 { ev } else { lo.min(ev) }
-      hi = hi.max(ev)
-      if hi > lo * 1.08 {
+      let k = if image.meta.capture.f_number is Some(_) { 1 } else { 0 }
+      lo[k] = if lo[k] == 0.0 { ev } else { lo[k].min(ev) }
+      hi[k] = hi[k].max(ev)
+      if hi[k] > lo[k] * 1.08 {
         return true
       }
     }
