@@ -73,19 +73,20 @@ def choose(nodes, labels):
 
 
 def start_chrome():
-    shell("am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "-p", CHROME)
-    sleep(10)
-    for i in range(8):
-        nodes = ui(f"chrome-{i}")
-        shot(f"chrome-{i}")
-        if choose(nodes, ["Use without an account", "Continue without an account", "Use without an account and continue",
-                          "No thanks", "Not now", "Skip", "Don't allow", "Don’t allow",
-                          "Accept & continue", "Got it", "More", "Continue"]):
-            continue
-        if any(n.get("resource-id", "").endswith(("/url_bar", "/toolbar", "/compositor_view_holder"))
-               for n in nodes):
-            break
-        raise RuntimeError("Unexpected first-run Android screen")
+    shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", URL, "-p", CHROME)
+    sleep(18)
+    # The accessibility bridge can return a null root at first boot. Use the
+    # button centres measured on this exact Pixel 6 image in run 52525164164.
+    shot("chrome-0")
+    assert shell("wm", "size") == "Physical size: 1080x2400"
+    assert "versionName=124.0.6367.219" in shell("dumpsys", "package", CHROME)
+    assert "FirstRunActivity" in shell("dumpsys", "activity", "activities")
+    shell("input", "tap", "540", "2093")  # Use without an account
+    sleep(6)
+    shot("chrome-1")
+    shell("input", "tap", "592", "1749")  # No thanks (notifications)
+    sleep(5)
+    shot("chrome-2")
     info = json.load(urlopen("http://127.0.0.1:9222/json/version", timeout=10))
     print("Android CDP", info["Browser"], info["User-Agent"])
     assert "Android" in info["User-Agent"] and info["Browser"].startswith("Chrome/")
@@ -429,8 +430,6 @@ def main():
                     raise
         except Exception:
             shot("failure")
-            if (OUT / "chrome-0.xml").exists():
-                ui("failure")
             raise
         finally:
             server.shutdown()
