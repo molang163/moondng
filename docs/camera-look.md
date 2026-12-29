@@ -96,19 +96,26 @@ Six further controls without a usable preview all returned `null` and are exclud
 the table. On all 81 inputs the native CLI and both studio engines (Wasm and Wasm GC)
 agreed byte for byte after representing empty results as `null` and stripping the CLI newline.
 
-**局部仍可能变差。** [CC0 样片 1797](../tools/samples.tsv)（Leica Q）的全图均值
-从 6.91 降到 5.32，但船头上方的水面从 4.51 升到 5.69。这个小块取自 720 × 480 的
-成片，以左上角为原点，`360 ≤ x < 450`、`240 ≤ y < 320`。
+**局部仍可能变差。** 把主样本 60 张的计分图各分成固定的 10 × 10 块，6,000 块中有
+170 块色差升高，分布在 21 张照片里。[CC0 样片 1797](../tools/samples.tsv)（Leica Q）
+全图均值从 6.91 降到 5.32，仍有 2 块变差，单独量船头上方的水面则从 4.51 升到 5.69。
 
-**Local errors can grow.** On CC0 sample 1797 (Leica Q), the frame mean falls from 6.91
-to 5.32 but the water above the bow goes from 4.51 to 5.69. The crop is `[360,450) × [240,320)`
-in the 720 × 480 renders, measured from the top left.
+**Local errors can grow.** On a fixed 10 × 10 grid per photo, 170 of 6,000 blocks across
+21 of the 60 photos got worse. On CC0 sample 1797 (Leica Q), the frame mean fell from
+6.91 to 5.32, yet two blocks got worse and the mean error for a separate crop of water
+above the bow rose from 4.51 to 5.69.
+
+| 十块平均 ΔE00 / Mean ΔE00 of ten blocks | 变化中位数 / Median change | 变差 / Worse | 增幅中位数、最大值 / Median, max rise |
+| --- | ---: | ---: | ---: |
+| 每版各取误差最大的十块 / Highest errors in each version | −3.797 | 0/60 | — |
+| 按同一位置取增幅最大的十块 / Largest increases at paired locations | −0.292 | 11/60 | +0.477, +1.218 |
 
 ## Reproduce · 复跑
 
 From the repository root / 在仓库根目录运行
 
 ```bash
+python3 tools/camera_regions.py
 python3 tools/verify_raw.py --cache "$HOME/.cache/moondng" --fetch-only --sample 1797
 moon build --release --target native -j 1 cmd/moondng
 _build/native/release/build/cmd/moondng/moondng.exe camera-look "$HOME/.cache/moondng/1797.dng"
@@ -117,14 +124,38 @@ moon test --target all -j 1 edit/camera_look_wbtest.mbt
 ```
 
 <details>
-<summary>Measure the whole frame and the water on 1797 · 复算 1797 全图和水面色差</summary>
+<summary>Grid, whole frame and water on 1797 · 复算分块、1797 全图和水面色差</summary>
+
+[逐张数据](../tools/camera_regions.tsv)含每张的变差块占比（`worse_pct`）。[脚本](../tools/camera_regions.py)
+按长边 192 的图横纵各以 `floor(i × 边长 / 10)` 为界，先算块内逐像素均值。变化为调整后减默认，
+大于零就计为变差。`worst10` 每版各自排序，`rise10` 按同一块的变化从高到低取十块。
+水面另取 720 × 480 图左上角起算的 `[360,450) × [240,320)`。
+
+The [per-photo table](../tools/camera_regions.tsv) includes the percentage of blocks that
+got worse (`worse_pct`). The [script](../tools/camera_regions.py) splits each axis at
+`floor(i × length / 10)` on the 192-pixel scoring image and averages pixel errors per block.
+Positive changes (adjusted minus default) count as worse. `worst10` ranks each version
+separately. `rise10` takes the ten highest signed changes at matching locations.
+The water crop is `[360,450) × [240,320)` from the top left of the 720 × 480 images.
+
+10 组沿用已有图，另 50 组用 `b3c7cf9` 离线重放，预设 JSON 和三张 PPM 的 SHA-256 全部与旧记录
+相同。表中三列哈希对应默认、参考、调整版缩到计分尺寸后的逐行 RGB8 字节，不含文件头。
+数字编号可查 [CC0 原片哈希](../tools/audit_display.tsv)，`local-*` 原片不分发。
+
+We reused 10 saved sets. For the other 50, replay at `b3c7cf9` matched all four recorded
+SHA-256 hashes (preset JSON and three PPM files). The table hashes the default, reference
+and adjusted images **at scoring size**, in row-major RGB8 order without headers.
+Numeric IDs have [CC0 DNG hashes](../tools/audit_display.tsv). The `local-*` inputs are
+not distributed.
 
 Run in Bash from a Git checkout with MoonBit, Python 3, Pillow, a C compiler, pkg-config and
-Little CMS 2 development files. This measures the committed version in a temporary directory.
-The two output lines are the frame and the crop, in that order.
+Little CMS 2 development files (measured with Pillow 13.0.0 and Little CMS 2.20).
+This measures the committed version in a temporary directory.
+The last two lines are the frame and the crop, in that order.
 
 在 Git 仓库根目录用 Bash 运行。需要 MoonBit、Python 3、Pillow、C 编译器、pkg-config
-和 Little CMS 2 开发文件。在临时目录测当前提交，依次输出全图和水面色差。
+和 Little CMS 2 开发文件（本次使用 Pillow 13.0.0 和 Little CMS 2.20）。
+在临时目录测当前提交，最后两行依次输出全图和水面色差。
 
 ```bash
 (
@@ -184,6 +215,7 @@ MBT
 moon build --release --target native -j 1 cmd/moondng replay
 _build/native/release/build/cmd/moondng/moondng.exe camera-look "$cache/1797.dng" > preset.json
 _build/native/release/build/replay/replay.exe "$cache/1797.dng" preset.json
+python3 tools/camera_regions.py --check 1797 base.ppm camera.ppm fit.ppm
 
 cc -O2 -x c - -o score $(pkg-config --cflags --libs lcms2) <<'C'
 #include <lcms2.h>
