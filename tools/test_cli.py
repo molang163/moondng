@@ -146,6 +146,22 @@ class CliTest(unittest.TestCase):
         self.cli("batch", ".", self.source, "--recipe", RECIPE, status=1)
         self.assertEqual(self.source.read_bytes(), fixture())
 
+    def test_recipe_byte_order_marks(self):
+        self.source.write_bytes(fixture(camera=True))
+        text = RECIPE.read_text(encoding="utf-8")
+        for encoding in ("utf-8", "utf-8-sig", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                out = self.folder / encoding
+                out.mkdir()
+                recipe = out / "edit.json"
+                marked = "\ufeff" + text if encoding.startswith("utf-16") else text
+                recipe.write_bytes(marked.encode(encoding))
+                self.cli("develop", self.source, out / "one.jpg", "--recipe", recipe)
+                self.cli("batch", ".", out, "--recipe", recipe)
+                self.cli("convert", self.source, out / "copy.dng", "--recipe", recipe)
+                for name in ("one.jpg", "Bayer ramp.jpg", "copy.dng"):
+                    self.assertEqual((out / name).read_bytes(), (self.folder / "utf-8" / name).read_bytes())
+
     def test_explicit_recipe_errors(self):
         recipe = self.folder / "bad.json"
         recipe.write_bytes(b"\xff")

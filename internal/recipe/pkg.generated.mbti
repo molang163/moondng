@@ -13,6 +13,8 @@ pub const JPEG_SIZE_ERROR : String = "JPEG is limited to 65,500 pixels per side.
 
 pub fn adjustments(@json.Json) -> (@edit.Edits, @edit.Sampling?) raise Failure
 
+pub fn decode(Bytes) -> String raise
+
 pub fn for_photo(@edit.Edits, Int32) -> @edit.Edits
 
 pub fn output_size(@edit.Geometry, (Int32, Int32), Int32) -> (Int32, Int32)
