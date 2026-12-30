@@ -87,8 +87,10 @@ Stay in `rawdemo`. If you have a C compiler, install the native command and deve
 
 ```sh
 moon install molang163/moondng/cmd/moondng
-moondng develop photo.dng photo.jpg
+moondng develop photo.dng photo.jpg --algorithm ahd
 ```
+
+The sample uses a Bayer sensor. AHD helps preserve fine lines and reduce false colors.
 
 Without a C compiler, skip `moon install`. In the command above and the examples below, replace the leading `moondng` with `moon run ../moondng/cmd/moondng --target wasm --release --`.
 
