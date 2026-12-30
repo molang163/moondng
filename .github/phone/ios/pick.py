@@ -100,12 +100,14 @@ def test(udid, root, server, host, route):
         print("UI", case, step, list(dict.fromkeys(filter(None, labels)))[-32:])
         return nodes
 
-    def wait_picker(step, choose):
+    def wait_picker(step, choose, *, stop_on_input=False):
         # Both system sheets can be present for tens of seconds before their
         # controls appear in XCUITest. Do not tap through a loading overlay.
         end = monotonic() + 135
         while True:
             nodes = tree(step)
+            if stop_on_input and (case, "input") in server.events:
+                return None
             target = choose(nodes)
             if target is not None:
                 return target
@@ -181,9 +183,12 @@ def test(udid, root, server, host, route):
         else:
             raise RuntimeError("Files never showed 4264.dng")
     if (case, "input") not in server.events:
-        selected = tree("selection")
+        # Files may briefly expose only the underlying page after a tap.
+        # Some pickers finish without a confirmation button.
+        confirm = r"(?:Add|Open|Done|Choose|Select|Confirm)(?: \(?1\)?(?: Photo| Item)?)?"
+        accept = wait_picker("selection", lambda nodes: find(nodes, confirm, "Button"),
+                             stop_on_input=True)
         shot("selection")
-        accept = find(selected, r"(?:Add|Open|Done|Choose|Select|Confirm)(?: \(?1\)?(?: Photo| Item)?)?", "Button")
         if accept is not None and (case, "input") not in server.events:
             tap(accept)
     received = event("input")["file"]
@@ -254,7 +259,7 @@ def main():
             Thread(target=server.serve_forever, daemon=True).start()
             for host in ["Safari", "WebView"]:
                 for route in ["Photos", "Files", "Offline"]:
-                    if os.getenv("SAFARI_EXPORTS_ONLY") == "true" and (host != "Safari" or route == "Offline"):
+                    if os.getenv("SAFARI_FILES_ONLY") == "true" and (host, route) != ("Safari", "Files"):
                         continue
                     if route == "Photos" and (OUT / "addmedia-failed.txt").exists():
                         failures.append((host, "simctl addmedia"))

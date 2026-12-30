@@ -75,7 +75,7 @@ jobs:
         run: bash .github/phone/ios/prepare.sh
       - name: Open, choose, adjust, export and reopen offline
         env:
-          SAFARI_EXPORTS_ONLY: ${{ startsWith(github.event.head_commit.message, '[Safari exports]') }}
+          SAFARI_FILES_ONLY: ${{ startsWith(github.event.head_commit.message, '[Safari files]') }}
         run: python3 -u .github/phone/ios/pick.py 2>&1 | tee _build/safari/pick.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
