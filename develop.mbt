@@ -170,20 +170,26 @@ pub struct Image {
 }
 
 ///|
-fn srgb_transfer(x : Double) -> Double {
+fn srgb_transfer(x : Double, quick~ : Bool = false) -> Double {
   if x <= 0.0031308 {
     12.92 * x
   } else {
-    1.055 * @math.pow(x, 1.0 / 2.4) - 0.055
+    let v = if quick { encode24.value(x) } else { @math.pow(x, 1.0 / 2.4) }
+    1.055 * v - 0.055
   }
 }
 
 ///|
-fn srgb_decode(code : Double) -> Double {
+fn srgb_decode(code : Double, quick~ : Bool = false) -> Double {
   if code <= 0.04045 {
     code / 12.92
   } else {
-    @math.pow((code + 0.055) / 1.055, 2.4)
+    let v = (code + 0.055) / 1.055
+    if quick {
+      decode24.value(v)
+    } else {
+      @math.pow(v, 2.4)
+    }
   }
 }
 

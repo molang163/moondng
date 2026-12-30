@@ -109,6 +109,26 @@ fn Ifd::profile_curve(
 }
 
 ///|
+// On each spline interval the derivative is the secant plus two terms
+// bounded by h/3 times the absolute endpoint second derivatives.
+fn ProfileCurve::bounded_slope(self : ProfileCurve) -> Bool {
+  let last = self.x.length() - 1
+  if self.x[0] != 0.0 ||
+    self.y[0] != 0.0 ||
+    self.x[last] != 1.0 ||
+    self.y[last] != 1.0 {
+    return false
+  }
+  for i in 0..<last {
+    let h = self.x[i + 1] - self.x[i]
+    let slope = (self.y[i + 1] - self.y[i]).abs() / h
+    let bend = self.second[i].abs() + self.second[i + 1].abs()
+    guard slope + h * bend / 3.0 <= 16.0 else { return false }
+  }
+  true
+}
+
+///|
 fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
   let x = self.x
   let y = self.y

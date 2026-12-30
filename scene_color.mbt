@@ -599,16 +599,21 @@ fn[T : RowChannel] OutputTransform::display_row(
     }
     return
   }
-  // Enable guarded interpolation only when the table is the last
-  // operation before the indicated conversion.
+  // Guard rounding only when the profile is the last operation
+  // before the indicated conversion.
   let rounding = if self.tone == Clip &&
     self.midtones == 1.0 &&
     self.saturation == 1.0 &&
     self.look is Some(look) &&
     !look.hdr &&
-    look.rgb is Some(tables) &&
-    tables.shared_grid &&
-    tables.tables[0].gamma == 3 {
+    (
+      look.quick_srgb ||
+      (
+        look.rgb is Some(tables) &&
+        tables.shared_grid &&
+        tables.tables[0].gamma == 3
+      )
+    ) {
     rounding
   } else {
     Exact
