@@ -133,6 +133,21 @@ fn choose(frames : Array[Frame]) -> Int32 {
       best = i
     }
   }
+  // A bad linearization table can put every distance above the cutoff.
+  // Only then prefer the signature closest to the black-to-white range.
+  if best < 0 {
+    let mut least = 0.0
+    for i, (cells, _) in stats {
+      let mut excess = 0.0
+      for v in cells {
+        excess += (v - v.clamp(min=0.0, max=1.0)).abs()
+      }
+      if i == 0 || excess < least {
+        best = i
+        least = excess
+      }
+    }
+  }
   best
 }
 

@@ -26,6 +26,16 @@ fn replacement(
   let fields = root.fields
   if root.id != raw.id {
     root.clear_preview()
+    // CFA, calibration, crop and opcodes belong to the image they describe.
+    // Never fill a missing RAW tag from the old preview's directory.
+    for
+      tag in [
+        33421, 33422, 50710, 50711, 50712, 50713, 50714, 50715, 50716, 50717, 50718,
+        50719, 50720, 50733, 50737, 50738, 50780, 50829, 50830, 50935, 51008, 51009,
+        51022, 51125,
+      ] {
+      fields.remove(tag)
+    }
     for tag, value in raw.fields {
       if tag != 274 || !fields.contains(274) {
         fields[tag] = value
