@@ -13,8 +13,9 @@ pub fn encode_lossy(
   planes : Int32,
   distance : Double,
   span~ : Double = 1.0,
+  active? : (Int32, Int32, Int32, Int32),
 ) -> Bytes {
-  let q = @quant.quantize(data, width, height, planes, distance, span~)
+  let q = @quant.quantize(data, width, height, planes, distance, span~, active?)
   vardct_stream(
     width,
     height,

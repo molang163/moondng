@@ -230,6 +230,46 @@ fn Lossy::push(
 }
 
 ///|
+// Project the active rectangle onto this tile of one Bayer phase. A phase
+// ending on an active sample repeats it through the padding, with no edge.
+fn Lossy::active_tile(
+  self : Lossy,
+  l : Layout,
+  col : Int32,
+  row : Int32,
+) -> (Int32, Int32, Int32, Int32)? {
+  let a = self.active
+  guard self.bayer && (a.width < l.width || a.height < l.height) else {
+    return None
+  }
+  fn axis(
+    index : Int32,
+    tiles : Int32,
+    size : Int32,
+    start : Int32,
+    length : Int32,
+    extent : Int32,
+  ) -> (Int32, Int32) {
+    // Count phase samples strictly before each endpoint.
+    let half = tiles / 2
+    let bias = 1 - index / half
+    let offset = index % half * size
+    let lo = (start + bias) / 2
+    let hi = (start + length + bias) / 2
+    guard lo < hi else { return (0, 0) }
+    let end = if hi == (extent + bias) / 2 { size } else { hi - offset }
+    ((lo - offset).max(0), end.min(size))
+  }
+  let (x0, x1) = axis(col, l.across, l.tw, a.x, a.width, l.width)
+  let (y0, y1) = axis(row, l.blocks / l.across, l.th, a.y, a.height, l.height)
+  if x0 >= x1 || y0 >= y1 || (x1 - x0 == l.tw && y1 - y0 == l.th) {
+    None
+  } else {
+    Some((x0, y0, x1, y1))
+  }
+}
+
+///|
 fn Lossy::store_row(
   self : Lossy,
   enc : Encoder,
@@ -279,7 +319,7 @@ fn Lossy::store_row(
   let height = if self.bayer { l.th } else { l.th.min(l.height - id * l.th) }
   if band.received == height {
     self.bands.remove(id)
-    self.deferred[id] = band.tiles.map(tile => {
+    self.deferred[id] = band.tiles.mapi((col, tile) => {
       for r in height..<l.th {
         tile.blit_to(
           tile,
@@ -295,6 +335,7 @@ fn Lossy::store_row(
         l.planes,
         self.distance,
         span=self.span,
+        active?=self.active_tile(l, col, id),
       )
     })
     while self.deferred.get(enc.sizes.length() / l.across) is Some(blocks) {

@@ -100,6 +100,7 @@ fn quantize_value(v : Float, threshold : Float) -> Int32 {
 ///|
 /// Encode one tile of 16-bit sRGB codes, either gray or interleaved RGB.
 /// Both dimensions are multiples of eight. Distance is in [0.1, 3].
+/// For a partial CFA tile, active is the half-open (left, top, right, bottom).
 pub fn quantize(
   data : FixedArray[UInt16],
   width : Int32,
@@ -107,6 +108,7 @@ pub fn quantize(
   planes : Int32,
   distance : Double,
   span~ : Double = 1.0,
+  active? : (Int32, Int32, Int32, Int32),
 ) -> Quantized {
   let gray = planes == 1
   // Calibrated on the SDK's companded 16-bit inputs. These fixed DCT8
@@ -148,7 +150,17 @@ pub fn quantize(
       let base = (by * width + bx) * 8 * planes
       to_xyb(data, base, width * planes, gray, x, y, b)
       dct(y, freq)
-      let q = adaptive_quant(y, freq[0] / 64.0F, target).max(floor)
+      // The sharp step into optical black is not texture masking. Keep
+      // nominal AC precision in blocks straddling it to avoid ringing.
+      let crosses = if active is Some((left, top, right, bottom)) {
+        let w = right.min(bx * 8 + 8) - left.max(bx * 8)
+        let h = bottom.min(by * 8 + 8) - top.max(by * 8)
+        w > 0 && h > 0 && (w < 8 || h < 8)
+      } else {
+        false
+      }
+      let local_floor = if crosses { (target + 0.5).to_int() } else { floor }
+      let q = adaptive_quant(y, freq[0] / 64.0F, target).max(local_floor)
       quant[block] = q
       let ac = Float::from_double(scale * q.to_double())
       coeffs[at + 64] = quantize_value(freq[0] * (512.0F * dc_scale), 0.5F)

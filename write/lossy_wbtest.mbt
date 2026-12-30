@@ -73,6 +73,49 @@ test "lossy JPEG XL restores CFA sites, the active origin and black pattern" {
 }
 
 ///|
+test "masked rows do not steal precision from the first active Bayer rows" {
+  let width = 256
+  let height = 96
+  let camera = {
+    ..test_camera(Bayer(RGGB)),
+    active: Some({ x: 0, y: 6, width, height: height - 6, }),
+  }
+  let data = small(width * height, i => {
+    if i / width < 6 {
+      0
+    } else {
+      i % width * 257
+    }
+  })
+  let src = encode(data, width~, height~, camera~)
+  let dst = convert(src, compression=LossyJPEGXL(0.2))
+  let original = @dng.decode(src).linearize().values
+  let actual = @dng.decode(dst).linearize().values
+  let mut error = 0.0
+  for i in 0..<(8 * width) {
+    error += (original[i] - actual[i]).abs()
+  }
+  let mae = error / (8 * width).to_double()
+  assert_true(mae < 0.001, msg="first 8 rows MAE \{mae}")
+}
+
+///|
+test "the four phases meet an odd sensor border at different coordinates" {
+  let camera = {
+    ..test_camera(Bayer(BGGR)),
+    active: Some({ x: 3, y: 5, width: 93, height: 67, }),
+  }
+  let src = encode(small(97 * 73, i => i), width=97, height=73, camera~)
+  let (enc, _) = transcode(src, compression=LossyJPEGXL(0.2))
+  let plan = enc.lossy.unwrap()
+  // Only even rows and columns include the final masked sensor site.
+  assert_eq(plan.active_tile(enc.l, 0, 0), Some((2, 3, 48, 36)))
+  assert_eq(plan.active_tile(enc.l, 1, 0), Some((1, 3, 64, 36)))
+  assert_eq(plan.active_tile(enc.l, 0, 1), Some((2, 2, 48, 48)))
+  assert_eq(plan.active_tile(enc.l, 1, 1), Some((1, 2, 64, 48)))
+}
+
+///|
 test "each Bayer phase occupies whole JPEG XL tiles without moving the crop" {
   for (w, h) in [(67, 35), (512, 32), (3, 8193), (2, 2)] {
     let data = small(w * h, i => {

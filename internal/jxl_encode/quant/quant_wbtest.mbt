@@ -58,6 +58,24 @@ test "forward sRGB and XYB invert with the decoder's default opsin matrix" {
 }
 
 ///|
+test "only a block crossing the active boundary needs the precision floor" {
+  let samples = FixedArray::makei(24 * 16, i => {
+    (if i % 8 < 4 { 0 } else { 65535 }).to_uint16()
+  })
+  let all = quantize(samples, 24, 16, 1, 0.2)
+  let aligned = quantize(samples, 24, 16, 1, 0.2, active=(8, 8, 24, 16))
+  let partial = quantize(samples, 24, 16, 1, 0.2, active=(12, 8, 24, 16))
+  for i in 0..<6 {
+    assert_eq(aligned.quant[i], all.quant[i])
+    if i == 4 {
+      assert_true(partial.quant[i] > all.quant[i])
+    } else {
+      assert_eq(partial.quant[i], all.quant[i])
+    }
+  }
+}
+
+///|
 test "gray has no chroma and frequencies are transposed in raster-order blocks" {
   let samples = FixedArray::makei(16 * 16, i => {
     let x = i % 16

@@ -139,6 +139,10 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 Bayer 把每个 2 × 2 单元的四个位置分开，按半幅宽高分块。右侧和底部不足一块时，在各自平面内重复最靠边的同色像素，并写明原有效区和默认裁切尺寸。需要补边且带主图透明度蒙版的照片不能用这种方式瘦身。
 
+有些相机在有效区外留了几行或几列遮黑像素。它们和画面之间的明暗突变容易让编码器低估边缘所需的精度，产生振铃。每个 Bayer 平面里，只有横跨有效区边界的 8 × 8 变换块会提高量化精度下限。
+
+在距离 0.2 下用 Adobe `dng_validate -16 -2` 读回[佳能 PowerShot S3 IS #5098](../tools/samples.tsv)，有效区前八行相对原片的平均绝对误差从 258.77 降到 97.80（16 位码值），文件从 3,474,622 增到 3,491,388 字节。这台相机默认裁掉了这八行。[宾得 K-01 #1008](../tools/regression_samples.tsv) 会保留部分边缘。用 `-16 -tif` 按默认裁切显影，成片外圈八个像素宽的 RGB 平均绝对误差从 0.275 降到 0.227（折算为 8 位码值）。
+
 Bayer 的行列交错系数均为 2，要求 DNG 1.7.1。单色和三通道不做交错，要求 DNG 1.7。所有块用 16 位 JPEG XL VarDCT，`JXLDistance` 记录所选距离。纯 MoonBit 编码器没有与 libjxl 一一对应的速度和工作量档位，因此省去这两项可选提示。
 
 [实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如[佳能 #2649](../tools/samples.tsv)。仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
