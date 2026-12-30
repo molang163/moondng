@@ -1004,6 +1004,14 @@ def drag_preview(page, canvas, *, touch=False):
             return [2, 3, 4, 5, 6].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
         }""", arg=[canvas, width, height], timeout=3000)
 
+    # Reassigning the document language invalidates styles across the page.
+    words = page.evaluate_handle("""() => {
+        let changes = 0;
+        const watch = new MutationObserver(rows => changes += rows.length);
+        watch.observe(document.documentElement, {attributeFilter: ["lang"]});
+        watch.observe(document.querySelector("#lead"), {childList: true});
+        return () => { watch.disconnect(); return changes; };
+    }""")
     end = x + box["width"] * .12, y
     if touch:
         swipe(page, [(x, y)], [end], held=draft)
@@ -1013,6 +1021,9 @@ def drag_preview(page, canvas, *, touch=False):
     expect(image).to_have_js_property("height", height)
     if float(track.get_attribute("aria-valuenow")) < 1 or original.evaluate("matches => matches()"):
         raise ValueError("dragging did not change exposure")
+    if words.evaluate("count => count()"):
+        raise ValueError("dragging rewrote the document language or home page")
+    words.dispose()
     undo = page.locator("#undo")
     if canvas == "#detail":
         # Check the instant of undo, before a new worker reply could hide a

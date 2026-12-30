@@ -203,9 +203,12 @@
     // the start page in the right language and keep whatever is chosen on it.
     function showWords(chinese) {
       const key = chinese ? "zh" : "en", touch = matchMedia("(pointer: coarse)").matches;
-      document.documentElement.lang = chinese ? "zh-CN" : "en";
+      // A slider refresh must not invalidate styles across the entire page.
+      const lang = chinese ? "zh-CN" : "en";
+      if (document.documentElement.lang !== lang) document.documentElement.lang = lang;
       for (const e of document.querySelectorAll("[data-zh]")) {
-        e.textContent = touch && e.getAttribute("data-touch-" + key) || e.getAttribute("data-" + key);
+        const text = touch && e.getAttribute("data-touch-" + key) || e.getAttribute("data-" + key);
+        if (e.textContent !== text) e.textContent = text;
       }
     }
     // The program calls this once to take over. It returns the pressed button.
