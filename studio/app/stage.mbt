@@ -865,7 +865,7 @@ fn Stage::open(
   // A batch opens the next file only after the previous download was
   // handed to the browser. Never replace workers in the middle of an export.
   if !exporter.running || (act is Some(_) && !self.busy) {
-    pool.retire_large(frame)
+    pool.prepare_switch(frame)
   }
   pool.hands = []
   self.replicas = []

@@ -644,28 +644,7 @@ def unfinished_control(page):
 def switch_large(page, path):
     # Desktop loads a whole input in each decoder. Cross the working-set
     # limit with padding, without needing two 40 MP files on the CI runner.
-    page.add_init_script("""{
-        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
-        const post = Worker.prototype.postMessage;
-        const end = Worker.prototype.terminate;
-        window.sources = [];
-        const stopped = window.stopped = new WeakSet();
-        Worker.prototype.terminate = function () {
-            stopped.add(this);
-            return end.call(this);
-        };
-        Worker.prototype.postMessage = function (m, ...args) {
-            if (m.kind === 'start' && window.failStarts > 0) {
-                window.failStarts--;
-                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
-                return;
-            }
-            if (m.kind === 'open' && m.pixels) sources.push(this);
-            return post.call(this, m, ...args);
-        };
-    }""")
-    page.goto(path.resolve().as_uri())
-    page.locator("html.started").wait_for()
+    trace_switches(page, path)
     with tempfile.TemporaryDirectory() as folder:
         first = Path(folder) / 'first.dng'
         shutil.copyfile(SAMPLE, first)
@@ -736,6 +715,38 @@ def switch_large(page, path):
         expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
         if marker:
             raise ValueError("startup failure left interrupted photo marker")
+
+
+def trace_switches(page, path):
+    page.add_init_script("""{
+        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
+        const post = Worker.prototype.postMessage;
+        const end = Worker.prototype.terminate;
+        window.sources = [];
+        const stopped = window.stopped = new WeakSet();
+        Worker.prototype.terminate = function () {
+            stopped.add(this);
+            return end.call(this);
+        };
+        Worker.prototype.postMessage = function (m, ...args) {
+            if (m.kind === 'start' && window.failStarts > 0) {
+                window.failStarts--;
+                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
+                return;
+            }
+            if (m.kind === 'open' && m.pixels) {
+                sources.push(this);
+                if (window.failOpen) {
+                    window.failOpen = false;
+                    queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'read failed'}}));
+                    return;
+                }
+            }
+            return post.call(this, m, ...args);
+        };
+    }""")
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
 
 
 def late_bayer_export(page, path):
@@ -1601,28 +1612,17 @@ def phone_blocks(page, path):
     page.context.close()
 
 
-def phone_switch(page):
+def phone_switch(page, path):
+    trace_switches(page, path)
     page.locator("#file").set_input_files([SAMPLE, SAMPLE])
     ready(page)
     # Tap one cell three times before its first reply. A failed open,
     # unlike an open still in progress, must allow a retry on the same cell.
     opens = page.locator(".frame").last.evaluate("""frame => {
-        const post = Worker.prototype.postMessage;
-        let count = 0;
-        Worker.prototype.postMessage = function (m, ...args) {
-            if (m.kind === "open" && m.pixels) {
-                count++;
-                queueMicrotask(() => this.onmessage({data: {id: m.id, error: "read failed"}}));
-                return;
-            }
-            return post.call(this, m, ...args);
-        };
-        try {
-            for (let i = 0; i < 3; i++) frame.click();
-            return count;
-        } finally {
-            Worker.prototype.postMessage = post;
-        }
+        const before = sources.length;
+        window.failOpen = true;
+        for (let i = 0; i < 3; i++) frame.click();
+        return sources.length - before;
     }""")
     if opens != 1:
         raise ValueError(f"tapping the same loading photo started {opens} decodes")
@@ -1630,6 +1630,21 @@ def phone_switch(page):
     page.locator(".frame").last.tap()
     ready(page)
     expect(page.locator(".frame").last).to_have_class(re.compile(r"\bon\b"))
+    # Select the previous photo, then change our mind before its open
+    # can reply. A single-block decode would otherwise hold up the queue.
+    expose(page, "#adjust", .8)
+    before = download(page).read_bytes()
+    cancelled = page.locator(".frame").evaluate_all("""([first, second]) => {
+        first.click();
+        const worker = sources.at(-1);
+        second.click();
+        return stopped.has(worker);
+    }""")
+    ready(page)
+    if not cancelled:
+        raise ValueError("a cancelled phone decode still occupied the source worker")
+    if download(page).read_bytes() != before:
+        raise ValueError("a quick switch changed the selected photo or lost its edits")
     page.context.close()
 
 
@@ -1756,7 +1771,7 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, phone_blocks, phone_switch, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, padded_strips, phone_blocks, switch_large,
+                    if section in (panorama, bayer_strips, padded_strips, phone_blocks, phone_switch, switch_large,
                                    late_bayer_export, unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
