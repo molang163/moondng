@@ -41,6 +41,7 @@ fn Reader::group(
   self : Reader,
   shared : Model?,
   channels : Int32,
+  general~ : Bool = false,
 ) -> Group raise DecodeError {
   let reuse = self.flag()
   guard self.flag() else { raise Unsupported("weighted predictor parameters") }
@@ -49,7 +50,7 @@ fn Reader::group(
     guard shared is Some(m) else { raise Invalid("missing shared tree") }
     m
   } else {
-    self.model()
+    self.model(general~)
   }
   { model, rct, palettes, planes, }
 }

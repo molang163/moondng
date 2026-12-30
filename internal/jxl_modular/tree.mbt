@@ -25,7 +25,10 @@ priv struct Model {
 }
 
 ///|
-fn Reader::model(self : Reader) -> Model raise DecodeError {
+fn Reader::model(
+  self : Reader,
+  general~ : Bool = false,
+) -> Model raise DecodeError {
   let nodes = []
   let tree = self.entropy(6, 0).start(self)
   let mut total = 1
@@ -47,7 +50,10 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
       guard shift < 31 && mantissa < 0x7fffffff >> shift else {
         raise Invalid("residual multiplier")
       }
-      guard predictor == 5 || predictor == 6 || predictor == 9 else {
+      guard (general && predictor <= 13) ||
+        predictor == 5 ||
+        predictor == 6 ||
+        predictor == 9 else {
         raise Unsupported("predictor")
       }
       nodes.push(Leaf(leaves, predictor, offset, (mantissa + 1) << shift))
@@ -60,7 +66,7 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
   }
   tree.finish()
   self.budget.reserve(nodes.length() * 5)
-  if nodes.iter().any(n => n is Split(15, _, _)) {
+  if !general && nodes.iter().any(n => n is Split(15, _, _)) {
     for node in nodes {
       guard node is (Split(15, _, _) | Leaf(_, 6, 0, 1)) else {
         raise Unsupported("mixed adaptive prediction")
@@ -68,7 +74,11 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
     }
   }
   let code = self.entropy(leaves, 0)
-  let (first_error, error_codes) = weighted_codes(nodes, code)
+  let (first_error, error_codes) = if general {
+    (0, FixedArray::make(0, FixedArray::make(0, 0)))
+  } else {
+    weighted_codes(nodes, code)
+  }
   { nodes, code, first_error, error_codes, }
 }
 

@@ -133,6 +133,16 @@ fn Reader::directory(
   groups : Int32,
 ) -> FixedArray[Int32] raise DecodeError {
   guard !self.flag() else { raise Unsupported("permuted table of contents") }
+  self.section_lengths(entries, modular_groups=groups)
+}
+
+///|
+fn Reader::section_lengths(
+  self : Reader,
+  entries : Int32,
+  modular_groups~ : Int32 = 0,
+  last~ : Bool = true,
+) -> FixedArray[Int32] raise DecodeError {
   self.align()
   let offsets = FixedArray::make(entries + 1, 0)
   let mut sum = 0
@@ -148,7 +158,11 @@ fn Reader::directory(
     }
     // LF and HF metadata sections can be empty. The global stream and
     // each full-resolution group always have a Modular header.
-    guard n > 0 || (i > 0 && i < entries - groups) else {
+    // A VarDCT group can cost zero bits if its prefix alphabet is
+    // constant and its histogram selector does not consume any bits.
+    guard modular_groups == 0 ||
+      n > 0 ||
+      (i > 0 && i < entries - modular_groups) else {
       raise Invalid("empty Modular section")
     }
     offsets[i] = sum
@@ -159,7 +173,7 @@ fn Reader::directory(
   guard sum <= self.input.length() - start else {
     raise Truncated("frame data")
   }
-  guard sum == self.input.length() - start else {
+  guard !last || sum == self.input.length() - start else {
     raise Invalid("trailing frame data")
   }
   offsets[entries] = sum

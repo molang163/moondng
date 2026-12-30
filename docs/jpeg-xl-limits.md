@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-以下范围适用于 DNG 主图的 `Compression=52546`。[DNG 读取器](../jpeg_xl.mbt)检查 TIFF 声明和每个压缩块，[内置解码器](../internal/jxl/README.md)还原样本。单独的预览、增强图和蒙版还要满足[各自的要求](auxiliary-images.md)。
+以下范围适用于 DNG 主图的 `Compression=52546`。[DNG 读取器](../jpeg_xl.mbt)检查 TIFF 声明和每个压缩块，依次尝试 [Modular](../internal/jxl_modular/README.md) 和 [VarDCT](../internal/jxl_modular/VARDCT.md) 解码。[通用解码器](../internal/jxl/README.md)仍参与头部检查，接手这两条路径尚未覆盖的码流。单独的预览、增强图和蒙版还要满足[各自的要求](auxiliary-images.md)。
 
 ## 图像和分块
 

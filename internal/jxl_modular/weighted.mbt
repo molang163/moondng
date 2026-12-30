@@ -90,8 +90,12 @@ fn strongest(a : Int32, b : Int32) -> Int32 {
 }
 
 ///|
-fn weighted_context(nodes : Array[Node], error : Int32) -> Int32 {
-  let mut i = 0
+fn weighted_context(
+  nodes : Array[Node],
+  error : Int32,
+  root~ : Int32 = 0,
+) -> Int32 {
+  let mut i = root
   while i < nodes.length() {
     match nodes[i] {
       Split(_, split, child) =>
@@ -144,6 +148,7 @@ fn Weighted::plane(
   h : Int32,
   dst : FixedArray[Int32],
   base : Int32,
+  root~ : Int32 = 0,
 ) -> Unit raise DecodeError {
   let errors = self.errors
   let tables = model.error_codes
@@ -172,41 +177,33 @@ fn Weighted::plane(
       let up = errors[n]
       let ul = errors[nw]
       let ur = errors[ne]
-      let en = up.delta
-      let enw = ul.delta
-      let ene = ur.delta
-      let ew = left.delta
-      let error = strongest(strongest(ew, en), strongest(enw, ene))
-      let p0 = west + right - north
-      let p1 = north - ((ew + en + ene) >> 1)
-      let p2 = west - (((ew + en + enw) * 5) >> 4)
-      let p3 = north - (((enw + en + ene) * 7) >> 5)
-      let edge = if x + 1 == w { 1 } else { 0 }
-      let estimate = weighted_mean(
-        p0,
-        p1,
-        p2,
-        p3,
-        confidence(ul.a + up.a + ur.a + (left.a << edge) + ww.a, 13),
-        confidence(ul.b + up.b + ur.b + (left.b << edge) + ww.b, 12),
-        confidence(ul.c + up.c + ur.c + (left.c << edge) + ww.c, 12),
-        confidence(ul.d + up.d + ur.d + (left.d << edge) + ww.d, 12),
+      let error = strongest(
+        strongest(left.delta, up.delta),
+        strongest(ul.delta, ur.delta),
       )
-      let raw = if ((en ^ ew) | (en ^ enw)) <= 0 {
-        estimate.clamp(
-          min=west.min(north).min(right),
-          max=west.max(north).max(right),
-        )
-      } else {
-        estimate
-      }
+      let guess = forecast(
+        west,
+        north,
+        right,
+        ul,
+        up,
+        ur,
+        left,
+        ww,
+        if x + 1 == w {
+          1
+        } else {
+          0
+        },
+      )
+      let raw = guess.delta
       // Bounding the correction bounds the next signed error in eighths,
       // including the extra three bits used by the weighted predictors.
       let packed = if tables.is_empty() {
         let ctx = if fixed >= 0 {
           fixed
         } else {
-          weighted_context(model.nodes, error)
+          weighted_context(model.nodes, error, root~)
         }
         symbols.read(ctx)
       } else {
@@ -250,13 +247,7 @@ fn Weighted::plane(
       dst[row + x] = sample
       west = sample << 3
       ww = left
-      left = {
-        delta: raw - west,
-        a: ((p0 - west).abs() + 3) >> 3,
-        b: ((p1 - west).abs() + 3) >> 3,
-        c: ((p2 - west).abs() + 3) >> 3,
-        d: ((p3 - west).abs() + 3) >> 3,
-      }
+      left = guess.record(west)
       errors[here] = left
     }
     guard pos <= src.length() * 8 else { raise Truncated("weighted row") }
@@ -264,5 +255,61 @@ fn Weighted::plane(
   if !tables.is_empty() {
     symbols.state = state
     symbols.r.bit = pos
+  }
+}
+
+///|
+// Both uniform and mixed trees must update H.5 even on samples whose
+// selected leaf uses a different predictor.
+#inline
+fn forecast(
+  west : Int32,
+  north : Int32,
+  right : Int32,
+  ul : History,
+  up : History,
+  ur : History,
+  left : History,
+  ww : History,
+  edge : Int32,
+) -> History {
+  let en = up.delta
+  let enw = ul.delta
+  let ene = ur.delta
+  let ew = left.delta
+  let p0 = west + right - north
+  let p1 = north - ((ew + en + ene) >> 1)
+  let p2 = west - (((ew + en + enw) * 5) >> 4)
+  let p3 = north - (((enw + en + ene) * 7) >> 5)
+  let estimate = weighted_mean(
+    p0,
+    p1,
+    p2,
+    p3,
+    confidence(ul.a + up.a + ur.a + (left.a << edge) + ww.a, 13),
+    confidence(ul.b + up.b + ur.b + (left.b << edge) + ww.b, 12),
+    confidence(ul.c + up.c + ur.c + (left.c << edge) + ww.c, 12),
+    confidence(ul.d + up.d + ur.d + (left.d << edge) + ww.d, 12),
+  )
+  let raw = if ((en ^ ew) | (en ^ enw)) <= 0 {
+    estimate.clamp(
+      min=west.min(north).min(right),
+      max=west.max(north).max(right),
+    )
+  } else {
+    estimate
+  }
+  { delta: raw, a: p0, b: p1, c: p2, d: p3, }
+}
+
+///|
+#inline
+fn History::record(self : History, west : Int32) -> History {
+  {
+    delta: self.delta - west,
+    a: ((self.a - west).abs() + 3) >> 3,
+    b: ((self.b - west).abs() + 3) >> 3,
+    c: ((self.c - west).abs() + 3) >> 3,
+    d: ((self.d - west).abs() + 3) >> 3,
   }
 }
