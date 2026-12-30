@@ -524,3 +524,43 @@ test "sharpness from non-red sites and pairwise exposure range" {
     (Ok(prepare(bracket)) catch { e => Err(e) }) is Err(@dng.InvalidOption(_)),
   )
 }
+
+///|
+test "prefer matching Bayer phases on low-contrast fine lines" {
+  // A one-pixel translation forces interpolation across both sides of
+  // each line. Fix the offsets to separate weighting from registration.
+  let raw = @dng.decode(sensor(96, 96))
+  let odd = @dng.decode(sensor(96, 96))
+  for y in 0..<96 {
+    for x in 0..<96 {
+      let p = y * 96 + x
+      if y < 48 {
+        raw.samples[p] = if (x & 2) == 0 { 1020 } else { 980 }
+        odd.samples[p] = if ((x - 1) & 2) == 0 { 1020 } else { 980 }
+      } else {
+        raw.samples[p] = 1000
+        odd.samples[p] = 1006
+      }
+    }
+  }
+  let base = Frame::new(raw)
+  let other = Frame::new(odd)
+  let plan = Plan::{
+    frames: [base, base, other],
+    reference: 0,
+    aligned: 3,
+    y: 0,
+    height: 96,
+    alignments: [
+      constant(zero, true),
+      constant(zero, true),
+      constant({ dx: 1.0, dy: 0.0, }, true),
+    ],
+  }
+  let pixels = plan.rows(y=0, height=96)
+  let edge = (pixels[0].to_int() - pixels[2].to_int()).to_double() / 600.0
+  println("fine line contrast: \{edge}")
+  assert_true(edge >= 0.75)
+  // At noise-level differences the three observations still weigh equally.
+  assert_eq(pixels[48 * 96].to_int(), 1002 * 15)
+}

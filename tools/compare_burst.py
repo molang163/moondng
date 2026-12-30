@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare same-exposure HDR+ bursts to Google's merged RAW (a comparator, not ground truth).
 
-Usage: python compare_burst.py CLI DATA OUT [BURST ...]
+Usage: python compare_burst.py CLI DATA OUT [BURST ...] [--max-frames N]
 DATA/<burst>/ holds payload_N000.dng ..., reference_frame.txt and merged.dng.
 Requires NumPy, tifffile, imagecodecs and Pillow >= 10.1.
 RMSE uses (code - black) / (white - max_black), without clipping. PSNR peak is 1.
@@ -108,6 +108,31 @@ def edge_response(image, google):
     return f"{cross/energy:.5f}" if energy else ""
 
 
+def flat_sigma(image, mask):
+    # Diagonal differences two pixels apart stay on the same CFA plane.
+    # Four independent samples have variance 4 sigma². Slopes cancel.
+    h, w = mask.shape
+    tiles = image[:h*32, :w*32].reshape(h, 32, w, 32).transpose(0, 2, 1, 3)[mask]
+    d = (tiles[:, 2:, 2:] - tiles[:, 2:, :-2] -
+         tiles[:, :-2, 2:] + tiles[:, :-2, :-2]) * 0.5
+    return np.median(np.sqrt(np.mean(d*d, axis=(1, 2))))
+
+
+def trail_projection(image, mean, google, change):
+    # Measure the component of the residual that resembles the unaligned
+    # mean. Both subject motion and camera shake can contribute to it.
+    h, w = change.shape
+    mask = change.repeat(4, axis=0).repeat(4, axis=1)
+
+    def low(raw):
+        return blocks(raw[:h*32, :w*32], 8)[mask].astype(np.float64)
+
+    reference = low(google)
+    trail = low(mean) - reference
+    power = np.sum(trail**2)
+    return f"{np.sum((low(image) - reference) * trail)/power:.5f}" if power else ""
+
+
 def metrics(image, google, masks, subject):
     error = np.square(image - google)
     rmse = math.sqrt(error.mean(dtype=np.float64))
@@ -163,7 +188,7 @@ def contact_sheet(output, images, cfa, masks, wb, omitted):
     sheet.save(output)
 
 
-def compare(cli, group, out):
+def compare(cli, group, out, max_frames=None):
     files = sorted(group.glob("payload_N*.dng"))
     ref = int((group / "reference_frame.txt").read_text())
     if len(files) < 2 or not 0 <= ref < len(files) or any(
@@ -179,6 +204,9 @@ def compare(cli, group, out):
         exposures.pop()
     if max(exposures) > 1.08 * min(exposures):
         raise ValueError(f"{group}: mixed exposures {exposures}")
+    files = files[:max_frames]
+    if ref >= len(files):
+        raise ValueError(f"{group}: first {len(files)} frames omit reference N{ref:03d}")
     google, cfa, sensor, bounds, _ = read_dng(group / "merged.dng")
 
     def match(pixels, shape, area, pattern):
@@ -214,13 +242,15 @@ def compare(cli, group, out):
             raise ValueError(f"{group}: CLI reference or output size mismatch")
         merged = normalize(np.fromfile(path, "<u2").reshape(full), active, info["black"], info["white"])
     merged = match(merged, full, active, cfa)
-    images = {f"Single N{ref:03d}": reference, "Mean (unaligned)": avg, "moondng": merged,
+    images = {f"Single N{ref:03d}": reference, "Mean (unaligned)": avg, f"moondng ({len(files)})": merged,
               "Google HDR+": google}
     contact_sheet(out / f"{group.name}.png", images, cfa, masks, gains, omitted)
     for method, image in zip(("single", "mean", "moondng"), images.values()):
         aligned = info["aligned"] if method == "moondng" else ""
         yield [group.name, len(files), ref, method, aligned,
-               *metrics(image, google, masks, SUBJECTS.get(group.name)), omitted]
+               *metrics(image, google, masks, SUBJECTS.get(group.name)), omitted,
+               f"{flat_sigma(image, masks['shadow']):.8f}",
+               trail_projection(image, avg, google, masks["change"])]
 
 
 def main():
@@ -229,6 +259,8 @@ def main():
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("bursts", nargs="*")
+    parser.add_argument("--max-frames", type=int, choices=range(2, 16),
+                        help="use at most the first N same-exposure frames, including the reference")
     args = parser.parse_args()
     groups = [args.data / name for name in args.bursts] or sorted(
         p for p in args.data.iterdir() if p.is_dir() and any(p.glob("*.dng")))
@@ -237,13 +269,13 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     rows = []
     for group in groups:
-        rows.extend(compare(args.cli, group, args.out))
+        rows.extend(compare(args.cli, group, args.out, args.max_frames))
         print(group.name, *rows[-1][5:], flush=True)
     with (args.out / "metrics.tsv").open("w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(("burst", "frames", "reference", "method", "aligned", "rmse", "psnr_db",
                          "shadow_rmse", "detail_rmse", "change_rmse", "edge_response",
-                         "subject_rmse", "excluded_long"))
+                         "subject_rmse", "excluded_long", "flat_sigma", "trail_projection"))
         writer.writerows(rows)
 
 

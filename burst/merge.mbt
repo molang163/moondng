@@ -120,6 +120,14 @@ fn Tile::add(
   if trust <= 0.0 {
     return
   }
+  // k is the sum of squared interpolation weights. Where equal exposures
+  // disagree beyond the expected noise, prefer the better-resolved Bayer
+  // samples. Exact lattice matches (k = 1) keep their original weight.
+  let trust = if !longer && chi > 1.0 {
+    trust / (1.0 + (1.0 - k) * (chi - 1.0))
+  } else {
+    trust
+  }
   // Positive trust means at least one unclipped site has positive weight.
   if other.gain > 1.08 {
     self.used_long = true
