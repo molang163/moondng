@@ -8,6 +8,8 @@ import {
 // Values
 pub fn decode(BytesView) -> Image raise DecodeError
 
+pub fn[T : Output] decode_into(BytesView, T) -> Header raise DecodeError
+
 pub fn read_header(BytesView) -> Header raise DecodeError
 
 // Errors
@@ -41,3 +43,8 @@ pub struct Image {
 // Type aliases
 
 // Traits
+pub(open) trait Output {
+  fn capacity(Self) -> Int32
+  fn op_set(Self, Int32, UInt16) -> Unit
+}
+pub impl Output for FixedArray[UInt16]

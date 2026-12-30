@@ -170,6 +170,9 @@ fn Reader::directory(
 }
 
 ///|
+const MAX_SAMPLES : Int32 = 160_000_000
+
+///|
 fn parse(data : BytesView) -> Frame raise DecodeError {
   let stream = codestream(data)
   let r = Reader::new(stream)
@@ -207,7 +210,7 @@ fn parse(data : BytesView) -> Frame raise DecodeError {
   guard r.take(2) == 0 else { raise Unsupported("extra channels") }
   guard !r.flag() else { raise Unsupported("XYB") }
   let channels = r.channel_count()
-  guard width <= 160000000 / channels / height else {
+  guard width <= MAX_SAMPLES / channels / height else {
     raise LimitExceeded("sample count")
   }
   if extra && !r.flag() {

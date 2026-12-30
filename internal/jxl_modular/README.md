@@ -1,7 +1,7 @@
 # Lossless JPEG XL Modular for DNG
 
 An independent MoonBit reader for the non-XYB, single-frame Modular streams
-found in DNG blocks. It is an experiment. The DNG reader does not call it.
+found in DNG blocks. The DNG reader tries this implementation first.
 The format references are ISO/IEC 18181-1 (codestream) and 18181-2
 (container). The local writer in [jxl_encode](../jxl_encode/) supplies
 field layouts and independently generated input. No decoder dependency is
@@ -14,6 +14,26 @@ pixels. The caller can choose a different decoder on `Unsupported`, including
 for VarDCT, animation, extra channels, multiple passes, XYB or a filter.
 `Invalid`, `Truncated` and `LimitExceeded` are separate errors. A successful
 header read does not validate the entropy data.
+
+## DNG integration
+
+The TIFF reader checks the header and frame bounds in `check_jxl`
+when parsing a file and again for externally supplied blocks.
+Whole-image decoding, public block decoding, row reads, masks and
+previews share the pixel path in [jpeg_xl.mbt](../../jpeg_xl.mbt).
+It unwraps the container once per decode and passes the codestream to
+`decode_into`, with storage supplied by the caller. This avoids a second
+full tile, including on JavaScript, which stores samples as byte pairs.
+Binary16 words are expanded to binary32 on write. A narrower integer
+stream is expanded only for 16-bit TIFF output.
+
+`Unsupported` requests a retry with the general reader, which overwrites
+the entire destination. This includes blocks beyond the independent
+reader's size envelope and reconstructions requiring clipping to the
+codestream precision. The standalone `decode` API owns its allocation
+and enforces its input and sample limits directly. Invalid data, short
+sections and exhausted model budgets stop decoding. Neither reader
+applies the codestream orientation to TIFF samples.
 
 The DNG header check used 1,271 block occurrences across 66 IFDs.
 All 62 Modular main blocks and 229 mask blocks matched their stored tile or
@@ -152,3 +172,47 @@ reduction was 5.1% (512.5 to 486.5 ms). The largest single-block RGB input
 by sample count, 149,817,600 words, took 1,411.5 ms compared with 1,697.5 ms.
 These figures describe Native block decoding only. Wasm and Wasm-GC were
 checked for sample equality.
+
+## Integration measurements
+
+Against `45be882af`, all 30 photographs matched for Native CLI `info`,
+`raw` and default `develop`. Six truncated copies failed without output
+with both the CLI and `djxl`. The same photographs plus 1,244 DNGs
+and 831 JXL files contained 16,317 distinct compressed payloads.
+Each different combination of payload, stored dimensions, precision,
+channel count, sample format and dithering was decoded independently
+through the TIFF block path on Native. Of 16,393 combinations, 64 failed
+on both builds and the others matched byte for byte across 2,776,866,213
+samples (little-endian UInt16 or Float32). Whole-file CLI coverage
+and the block corpus overlap.
+
+Of 43,783 mutations and controls, 35,267 failed and 8,516 decoded on
+each build, with the same acceptance and output for each input. The
+general reader is still used for non-canonical section padding, partial
+runs, wide residuals and mixed ANS/LZ77 pixel streams. This preserves
+the existing reader's tolerance, including two damaged mixed streams
+that `djxl` rejects. This comparison describes compatibility. It makes no conformance
+claim for every accepted file.
+
+Each release build decoded three independent Modular blocks (4000×3000
+RGB, 1008×1008 RGB and a mask) and one 1008×1008 VarDCT control on CPU 14.
+The two runs per build alternated baseline first and baseline last.
+Each process warmed up once and timed two decodes from memory, including
+TIFF validation and sample conversion. The table sums per-block medians
+of four observations in milliseconds. Both runs were checked against
+the Native baseline output hash. Peak RSS in MiB is the largest Linux
+process high-water mark in each set, including runtime, retained output
+and serialization. It does not isolate the decoder's own allocations.
+
+| Backend | Modular, before → after | VarDCT control | Peak RSS |
+| --- | ---: | ---: | ---: |
+| Native | 470.0 → 308.5 | 32.0 → 33.0 | 255.5 → 255.7 |
+| Wasm | 907.5 → 472.5 | 70.5 → 69.0 | 416.1 → 415.4 |
+| Wasm-GC | 1174.4 → 706.6 | 82.1 → 85.5 | 622.0 → 590.2 |
+| JavaScript | 8330.7 → 2860.2 | 453.2 → 472.8 | 494.2 → 447.7 |
+
+With the general decoder still linked, the compacted studio engines
+grew from 1,845,798 to 1,883,877 bytes (Wasm) and from 1,707,970 to
+1,740,504 bytes (Wasm-GC). With gzip level 9 the same files grew from
+630,687 to 644,233 bytes and from 600,611 to 609,925 bytes respectively.
+These sizes exclude the page and test drivers.

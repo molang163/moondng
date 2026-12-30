@@ -234,16 +234,18 @@ fn Weighted::plane(
           token
         } else {
           let n = (token >> 2) - 2
-          guard n <= 17 else { raise LimitExceeded("weighted residual") }
+          guard n <= 17 else { raise Unsupported("wide weighted residual") }
           let extra = (bits >> refill).to_int() & ((1 << n) - 1)
           pos += n
           ((4 | (token & 3)) << n) | extra
         }
       }
-      guard packed < 1048576 else { raise LimitExceeded("weighted residual") }
+      guard packed < 1048576 else {
+        raise Unsupported("wide weighted residual")
+      }
       let sample = ((raw + 3) >> 3) + unpack_signed(packed)
       guard sample >= -131071 && sample <= 131071 else {
-        raise LimitExceeded("weighted sample")
+        raise Unsupported("wide weighted sample")
       }
       dst[row + x] = sample
       west = sample << 3

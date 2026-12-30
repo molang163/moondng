@@ -8,6 +8,48 @@
 let jxl_mono : Bytes = b"\xff\x0a\x20\x20\xfc\x00\x45\x8b\x08\x00\x01\x00\xcc\x00\x4b\x18\x8b\x15\x01\x12\x5e\x18\x51\xb7\x5f\x40\xe8\x32\x65\x0c\x73\x05\xfb\xbf\x05\x57\x50\x06\x38\x52\x76\xf8\xeb\x9c\x73\xb1\x30\xec\x39\xd4\x39\xec\x43\x85\x3d\x7b\x30\x75\xce\x13\xc4\xc3\xb0\xc7\x01"
 
 ///|
+test "JPEG XL skips a noncanonical section tail via the general decoder" {
+  // The last lossless sample ends halfway through a byte. The final four
+  // bits can be nonzero. djxl returns the same
+  // 7x8 samples as with the high nibble cleared.
+  let input = @hex.decode(
+    "ff0a38000ce007285a0408020100680089fc04090c9c2098b21f25005e540038480036e146a4ad0c2817",
+  )
+  let clean = input[:41].to_owned() + b"\x07"
+  let out = make_samples(56)
+  assert_false(jxl_modular(input, 7, 8, 1, Integer(out, 16)))
+  let a = decode_jxl(input, 7, 8, 16, 1)
+  let b = decode_jxl(clean, 7, 8, 16, 1)
+  for i in 0..<56 {
+    assert_eq(a[i], b[i])
+  }
+}
+
+///|
+test "JPEG XL Modular fills a reused TIFF tile and propagates damaged data" {
+  let out = make_samples(30)
+  assert_true(jxl_modular(jxl_mono, 6, 5, 1, Integer(out, 13)))
+  for i in 0..<30 {
+    assert_eq(out[i].to_int(), 17 + i * 251)
+  }
+  let scratch = JxlScratch::new()
+  scratch.pixels = Some(out)
+  out[29] = 0
+  ignore(decode_jxl(jxl_mono, 6, 5, 13, 1, scratch~))
+  assert_eq(out[29].to_int(), 7296)
+  assert_true(
+    (Ok(jxl_modular(jxl_mono[:40], 6, 5, 1, Integer(out, 13))) catch {
+      e => Err(e)
+    })
+    is Err(Invalid(_)),
+  )
+  assert_true(
+    (Ok(jxl_modular(jxl_mono, 5, 6, 1, Integer(out, 13))) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+}
+
+///|
 fn jxl_fixture(
   block : Bytes,
   be~ : Bool = false,
@@ -752,6 +794,9 @@ test "JPEG XL original curves handle monochrome HLG, black and saturated sRGB" {
     expected : Array[Int32],
   ) -> Unit raise {
     assert_eq(check_jxl(stream, 6, 5, 16, planes), 16)
+    assert_false(
+      jxl_modular(stream, 6, 5, planes, Integer(make_samples(30 * planes), 16)),
+    )
     let samples = decode_jxl(stream, 6, 5, 16, planes)
     assert_eq(samples.length(), expected.length())
     for i, value in expected {

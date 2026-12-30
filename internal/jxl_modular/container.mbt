@@ -3,12 +3,13 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+const MAX_INPUT : Int32 = 128 * 1024 * 1024
+
+///|
 // ISO/IEC 18181-2. The signature and file type boxes have fixed contents.
 // In the common case the compressed tile remains a view into the DNG.
 fn codestream(data : BytesView) -> BytesView raise DecodeError {
-  guard data.length() <= 128 * 1024 * 1024 else {
-    raise LimitExceeded("input bytes")
-  }
+  guard data.length() <= MAX_INPUT else { raise LimitExceeded("input bytes") }
   guard data.length() >= 2 else { raise Truncated("signature") }
   if data[:2] == b"\xff\x0a" {
     return data

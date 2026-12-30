@@ -11,6 +11,24 @@ pub struct Image {
 }
 
 ///|
+/// Interleaved sample storage. The capacity counts values, not bytes.
+/// A decoder failure can leave a partially written buffer.
+pub(open) trait Output {
+  fn capacity(Self) -> Int32
+  fn op_set(Self, Int32, UInt16) -> Unit
+}
+
+///|
+pub impl Output for FixedArray[UInt16] with fn capacity(self) {
+  self.length()
+}
+
+///|
+pub impl Output for FixedArray[UInt16] with fn op_set(self, i, value) {
+  self[i] = value
+}
+
+///|
 priv struct Group {
   model : Model
   rct : Bool
@@ -38,11 +56,14 @@ fn Reader::group(
 
 ///|
 fn Reader::end_section(self : Reader) -> Unit raise DecodeError {
-  self.align()
   // Several camera encoders reserve an entire 1025-byte global
-  // section and zero the part after the shared tables.
+  // section and zero the part after the shared tables. Leave other
+  // section tails to the general reader. Header alignment stays strict.
+  guard self.take(-self.bit & 7) == 0 else {
+    raise Unsupported("nonzero group padding")
+  }
   for i in (self.bit >> 3)..<self.input.length() {
-    guard self.input[i] == 0 else { raise Invalid("unused group bytes") }
+    guard self.input[i] == 0 else { raise Unsupported("unused group bytes") }
   }
 }
 
@@ -126,15 +147,13 @@ fn Group::plane(
       let residual = unpack_signed(symbols.read(ctx))
       if scale == 1 && offset == 0 {
         west = pred + residual
-        guard west.abs() <= 131071 else {
-          raise LimitExceeded("prediction range")
-        }
+        guard west.abs() <= 131071 else { raise Unsupported("wide prediction") }
       } else {
         let v = pred.to_int64() +
           offset.to_int64() +
           residual.to_int64() * scale.to_int64()
         guard v >= -131071 && v <= 131071 else {
-          raise LimitExceeded("prediction range")
+          raise Unsupported("wide prediction")
         }
         west = v.to_int()
       }
@@ -210,9 +229,7 @@ fn Symbols::gradient_plane(
       }
       let north = if y == 0 { west } else { planes[i - w] }
       west = gradient(west, north, nw) + unpack_signed(last)
-      guard west.abs() <= 131071 else {
-        raise LimitExceeded("prediction range")
-      }
+      guard west.abs() <= 131071 else { raise Unsupported("wide prediction") }
       planes[i] = west
       nw = north
     }
@@ -224,8 +241,9 @@ fn Symbols::gradient_plane(
 }
 
 ///|
-fn Image::store(
-  self : Image,
+fn[T : Output] Header::store(
+  self : Header,
+  samples : T,
   planes : FixedArray[Int32],
   x0 : Int32,
   y0 : Int32,
@@ -233,19 +251,21 @@ fn Image::store(
   h : Int32,
   main : Group,
 ) -> Unit raise DecodeError {
-  let lim = 1 << self.header.bit_depth
+  let lim = 1 << self.bit_depth
   let size = w * h
   if !main.palettes.is_empty() {
     main.expand(planes, size)
   }
   let rct = main.rct && main.palettes.is_empty()
   for y in 0..<h {
-    let row = (y0 + y) * self.header.width + x0
-    if self.header.channels == 1 {
+    let row = (y0 + y) * self.width + x0
+    if self.channels == 1 {
       for x in 0..<w {
         let value = planes[y * w + x]
-        guard value >= 0 && value < lim else { raise Invalid("gray sample") }
-        self.samples[row + x] = value.to_uint16()
+        guard value >= 0 && value < lim else {
+          raise Unsupported("gray sample needs clipping")
+        }
+        samples[row + x] = value.to_uint16()
       }
       continue
     }
@@ -260,11 +280,13 @@ fn Image::store(
         Triple::{ red: a, green: b, blue: c, }
       }
       let max_bits = red | green | blue
-      guard max_bits >= 0 && max_bits < lim else { raise Invalid("RGB sample") }
+      guard max_bits >= 0 && max_bits < lim else {
+        raise Unsupported("RGB sample needs clipping")
+      }
       let out = (row + x) * 3
-      self.samples[out] = red.to_uint16()
-      self.samples[out + 1] = green.to_uint16()
-      self.samples[out + 2] = blue.to_uint16()
+      samples[out] = red.to_uint16()
+      samples[out + 1] = green.to_uint16()
+      samples[out + 2] = blue.to_uint16()
     }
   }
 }
@@ -273,6 +295,41 @@ fn Image::store(
 /// Decode a complete, single-frame lossless Modular block.
 pub fn decode(data : BytesView) -> Image raise DecodeError {
   let f = parse(data)
+  let h = f.header
+  let samples : FixedArray[UInt16] = FixedArray::make(
+    h.width * h.height * h.channels,
+    0,
+  )
+  f.decode_pixels(samples)
+  { header: h, samples, }
+}
+
+///|
+/// Decode into exactly one stored raster. A successful call overwrites
+/// every value. Discard the contents on error, including Unsupported.
+pub fn[T : Output] decode_into(
+  data : BytesView,
+  out : T,
+) -> Header raise DecodeError {
+  // The caller already owns a bounded output. Larger rasters and codestreams
+  // can be handled by a reader with wider offsets or different group limits.
+  guard data.length() <= MAX_INPUT && out.capacity() <= MAX_SAMPLES else {
+    raise Unsupported("block size")
+  }
+  let f = parse(data)
+  let h = f.header
+  guard out.capacity() == h.width * h.height * h.channels else {
+    raise Invalid("output length")
+  }
+  f.decode_pixels(out)
+  h
+}
+
+///|
+fn[T : Output] Frame::decode_pixels(
+  f : Frame,
+  out : T,
+) -> Unit raise DecodeError {
   let h = f.header
   let global = Reader::new(f.section(0))
   guard global.flag() else { raise Unsupported("LF dequantization") }
@@ -287,17 +344,13 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
       guard f.section(i).is_empty() else { raise Unsupported("LF group data") }
     }
   }
-  let image : Image = {
-    header: h,
-    samples: FixedArray::make(h.width * h.height * h.channels, 0),
-  }
   let planes = FixedArray::make(
     h.width.min(side) * h.height.min(side) * h.channels,
     0,
   )
   if h.groups == 1 {
     main.reconstruct(global, 0, h.width, h.height, main.planes, planes)
-    image.store(planes, 0, 0, h.width, h.height, main)
+    h.store(out, planes, 0, 0, h.width, h.height, main)
   } else {
     for i in 0..<h.groups {
       let x = i % nx * side
@@ -310,8 +363,7 @@ pub fn decode(data : BytesView) -> Image raise DecodeError {
         raise Unsupported("local group transform")
       }
       part.reconstruct(r, group_start - 1 + i, w, rows, main.planes, planes)
-      image.store(planes, x, y, w, rows, main)
+      h.store(out, planes, x, y, w, rows, main)
     }
   }
-  image
 }

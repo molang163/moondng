@@ -47,7 +47,7 @@ fn Hybrid::expand(
   }
   let k = self.msb + self.lsb
   let n = self.split - k + ((token - first) >> k)
-  guard n + k <= 30 else { raise LimitExceeded("hybrid integer") }
+  guard n + k <= 30 else { raise Unsupported("wide hybrid integer") }
   let base = 1 << self.msb
   let hi = base | ((token >> self.lsb) & (base - 1))
   let lo = token & ((1 << self.lsb) - 1)
@@ -83,6 +83,11 @@ fn Code::start(
   r : Reader,
   pixels~ : Bool = false,
 ) -> Symbols raise DecodeError {
+  // Our pixel run reader only handles prefix-coded repeats. Mixed ANS
+  // and LZ77 needs a general history, including for distance symbols.
+  guard !pixels || self.min_run == 0 || self.ans.is_empty() else {
+    raise Unsupported("ANS with LZ77 history")
+  }
   let state = if self.ans.is_empty() { 0x130000 } else { r.take(32) }
   guard state < 0 || state >= 65536 else { raise Invalid("ANS initial state") }
   {
@@ -102,7 +107,7 @@ fn Code::start(
 ///|
 fn Symbols::finish(self : Symbols) -> Unit raise DecodeError {
   guard self.state == 0x130000 else { raise Invalid("ANS final state") }
-  guard self.remaining == 0 else { raise Invalid("run exceeds stream") }
+  guard self.remaining == 0 else { raise Unsupported("partial run") }
 }
 
 ///|
@@ -127,9 +132,7 @@ fn Symbols::read(self : Symbols, ctx : Int32) -> Int32 raise DecodeError {
     // With a Modular row stride, special distance token 1 is the
     // immediate predecessor. Trees and context maps use linear distance 0.
     guard d == self.repeat_token else { raise Unsupported("non-run LZ77 copy") }
-    guard self.last >= 0 else {
-      raise Invalid("run without a previous integer")
-    }
+    guard self.last >= 0 else { raise Unsupported("copy before first literal") }
     self.remaining = length - 1
   }
   self.last

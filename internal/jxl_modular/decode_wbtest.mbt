@@ -25,6 +25,23 @@ test "one group reconstructs flat and varying planes without scaling" {
       let image = decode(data)
       assert_eq(image.header, read_header(data))
       assert_true(image.samples == pixels)
+      let out : FixedArray[UInt16] = FixedArray::make(pixels.length(), 0xffff)
+      assert_eq(decode_into(data, out), image.header)
+      assert_true(out == pixels)
+    }
+  }
+}
+
+///|
+test "reject short and oversized output before writing any sample" {
+  for n in [47, 49] {
+    let out : FixedArray[UInt16] = FixedArray::make(n, 0xffff)
+    assert_true(
+      (Ok(decode_into(ans_row, out)) catch { e => Err(e) })
+      is Err(Invalid("output length")),
+    )
+    for v in out {
+      assert_eq(v.to_int(), 65535)
     }
   }
 }
@@ -53,7 +70,12 @@ test "prefix runs end at a group boundary" {
   assert_eq(image.samples.length(), 513)
   assert_true(image.samples.iter().all(x => x == 0))
   let long = head + b"\x23\x23\x13"
-  assert_true((Ok(decode(long)) catch { e => Err(e) }) is Err(Invalid(_)))
+  // djxl can copy from the zero history before the first literal. The
+  // repeat-only reader must not reuse a sample from the preceding group.
+  assert_true(
+    (Ok(decode(long)) catch { e => Err(e) })
+    is Err(Unsupported("copy before first literal")),
+  )
 }
 
 ///|
