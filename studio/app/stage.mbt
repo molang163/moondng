@@ -663,9 +663,9 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.place()
         self.pace(reduction, start)
         self.pump()
-        // If only the zoomed layer was lost on export, there will be
-        // no overview callback to restart the new session's thumbnails.
-        if !self.busy && looks_of.val.is_empty() {
+        // The thumbnail timer can expire during a detail render. Let
+        // draw_looks compare the current edits with the last painted set.
+        if !self.busy {
           schedule_looks()
         }
       },

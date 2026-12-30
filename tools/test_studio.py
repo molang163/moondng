@@ -685,6 +685,31 @@ def unfinished_control(page):
         expect(track).to_have_attribute("aria-valuenow", "0")
 
 
+def zoom_presets(page):
+    """Going to 100% while an edited overview is settling must not freeze the looks."""
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    page.wait_for_function("""() => [...document.querySelectorAll('.presets i')]
+        .every(i => i.style.backgroundImage.startsWith('url('))""")
+    # Keep the detail render busy beyond the thumbnail debounce interval.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(m, ...args) {
+            if (m.kind === 'render' && JSON.parse(m.request).slot === 1)
+                setTimeout(() => post.call(this, m, ...args), 250);
+            else post.call(this, m, ...args);
+        };
+        window.beforeZoom = [...document.querySelectorAll('.presets i')].map(i => i.style.backgroundImage);
+    }""")
+    number = page.locator("#adjust input[aria-label=Exposure]")
+    number.fill("1.6")
+    number.press("Enter")
+    page.keyboard.press("1")
+    expect(page.locator("#detail")).to_be_visible()
+    page.wait_for_function("""() => [...document.querySelectorAll('.presets i')].every((i, j) =>
+        i.style.backgroundImage.startsWith('url(') && i.style.backgroundImage !== beforeZoom[j])""", timeout=5000)
+
+
 def switch_large(page, path):
     # Desktop loads a whole input in each decoder. Cross the working-set
     # limit with padding, without needing two 40 MP files on the CI runner.
@@ -1720,6 +1745,7 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
+                zoom_presets,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
