@@ -1,0 +1,5 @@
+import {
+  "molang163/ljpeg",
+}
+
+pkgtype(kind: "executable")

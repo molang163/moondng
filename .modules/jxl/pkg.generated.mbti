@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "molang163/jxl"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn encode(FixedArray[UInt16], width~ : Int32, height~ : Int32, channels~ : Int32, bits~ : Int32, linear? : Bool) -> Bytes raise EncodeError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror EncodeError {
+  InvalidArgument(String)
+  LimitExceeded(String)
+}
+pub impl Show for EncodeError
+
+// Types and methods
+
+// Type aliases
+
+// Traits

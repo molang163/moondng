@@ -35,6 +35,15 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   between passes. B.2.4.1 requires 8-bit quantizers for 8-bit samples.
   DNG 1.7.1.0 pp. 20–21 and 114 describe the permitted compression and
   MapPolynomial.
+- The standalone SOF3 check (`.modules/interop.py` in the checkout) extracts one frame from
+  [pydicom-data at abc42b9](https://github.com/pydicom/pydicom-data/blob/abc42b90985fb6cf385aa4af766d2c9c94a257a4/data_store/data/JPGLosslessP14SV1_1s_1f_8b.dcm)
+  ([MIT license](https://github.com/pydicom/pydicom-data/blob/abc42b90985fb6cf385aa4af766d2c9c94a257a4/LICENSE),
+  © 2020 Dicom in Python). It uses pydicom to handle [DICOM PS3.5 A.4](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.html)
+  encapsulation and libjpeg-turbo 3 as the independent codec. The fixture
+  stays outside the repository.
+- The Native comparison (`.modules/reference.c`) calls the public libjpeg-turbo
+  3.2.2 lossless 16-bit scanline API and the libjxl 0.13.0 lossless encoder
+  API in a separate test process. Both standalone MoonBit modules use core only.
 - [Malvar, He and Cutler (2004)](https://www.microsoft.com/en-us/research/publication/high-quality-linear-interpolation-for-demosaicing-of-bayer-patterned-color-images/)
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)
@@ -118,6 +127,12 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   for the choices specific to this renderer and for reproducible comparisons.
 
 ## JPEG XL
+
+- The standalone encoder (`.modules/jxl`) uses moondng's lossless prefix
+  coder and writes a whole-image group directory. We checked field layouts
+  against our Modular reader, dimensions and precision against the
+  [libjxl level 5 limits](https://libjxl.github.io/libjxl/api_encoder.html#c.JxlEncoderSetCodestreamLevel),
+  and the output against `djxl` and `jxlinfo` 0.13.0.
 
 - For lossy DNG writing we compared Adobe DNG SDK 1.7.1 `dng_validate -lossyMosaicJXL` and `-proxy 65535` with `cjxl` on the same pre-encoding samples. We consulted `dng_negative.cpp` for the tone range and inverse polynomial, and `dng_jpeg_image.cpp` and `dng_jxl.cpp` for tile input and compression hints. The [MoonBit implementation](../write/compand.mbt) builds a local table from half-code boundaries and keeps the original linear correction opcodes after the inverse curve. No SDK code is included.
 
