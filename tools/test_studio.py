@@ -1601,6 +1601,19 @@ def unmatched_preview(page):
         page.locator("#file").set_input_files(photo)
         ready(page)
         camera = page.locator(".presets button:has(canvas)")
+        # An iOS GPU restart may clear just the camera swatch in the
+        # foreground. The next edit should restore it without a pageshow.
+        page.wait_for_function("""() => [...document.querySelectorAll('.presets i')]
+            .every(i => i.style.backgroundImage.startsWith('url('))""")
+        camera.locator("canvas").evaluate("""c => {
+            const pixels = c.toDataURL();
+            c.width = c.width;
+            if (pixels === c.toDataURL()) throw Error("Camera was already blank");
+            window.cameraRestored = () => c.toDataURL() === pixels;
+        }""")
+        expose(page, "#adjust", 1.2)
+        page.wait_for_function("() => cameraRestored()", timeout=5000)
+        page.locator("#undo").tap()
         expect(camera).to_have_css("opacity", "1")
         camera.tap()
         warning = page.locator("#notice").filter(

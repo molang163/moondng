@@ -13,12 +13,17 @@ fn processing(size : String) -> Unit {
 }
 
 ///|
-/// Reload only the missing layers, preserving zoom, history and selection.
-/// A full overview refresh already repaints the histogram and visible curve.
-fn recover_view(interrupted~ : Bool = false) -> Unit {
+fn recover_camera() -> Unit {
   if camera.offered && camera.picture.lost_picture() {
     (camera.restore)()
   }
+}
+
+///|
+/// Reload only the missing layers, preserving zoom, history and selection.
+/// A full overview refresh already repaints the histogram and visible curve.
+fn recover_view(interrupted~ : Bool = false) -> Unit {
+  recover_camera()
   if !view.ready {
     return
   }

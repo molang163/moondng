@@ -391,6 +391,10 @@ fn draw_looks() -> Unit {
     if view.busy {
       return
     }
+  } else {
+    // The photograph was repainted by the edit. Camera is the only
+    // persistent canvas on the shelf and can still be blank after a GPU reset.
+    recover_camera()
   }
   let k = pixel_ratio()
   let across = looks[0].picture.box_width() * k
