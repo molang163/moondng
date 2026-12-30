@@ -112,6 +112,9 @@ for comparisons against `djxl`.
 - Gabor filtering shares input taps between four adjacent outputs. Without
   cropping or EPF, it updates each plane in place using two scratch rows.
 - The DNG reader passes a complete codestream as a view of the TIFF block.
+  This stream has no auxiliary boxes. Marking its empty list complete
+  keeps the Brotli dictionary out of DNG builds. The container reader
+  still decodes compressed metadata.
   Single-pass integer Modular frames with independent, full-resolution
   groups use one reusable group of planes. Each group applies any local
   transforms and the global reversible color transform before packing.

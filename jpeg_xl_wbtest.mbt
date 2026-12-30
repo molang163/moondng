@@ -697,6 +697,17 @@ test "JPEG XL boxes, fragments, duplicates and incomplete streams" {
   let last = part(0x80000001, jxl_mono[15:])
   let complete = b"\x00\x00\x00\x00jxlc" + jxl_mono
   let boxed = b"\x00\x00\x00\x49jxlc" + jxl_mono
+  // Only the container reader sees this box (printf '<description/>' | brotli).
+  let xml = b"\x00\x00\x00\x1abrobxml \x1f\x0d\x00\xf8\x25\x5f\x78\x7c\x4a\x12\x64\xe2\x86\x63"
+  let container = signature + xml + boxed
+  let full = @jxl.JxlImage::builder().read(container)
+  assert_eq(full.aux_boxes().first_xml().unwrap(), b"<description/>")
+  let bare = @jxl.JxlImage::builder().read_codestream(
+    jxl_codestream(container[:]),
+  )
+  assert_true(bare.aux_boxes().first_xml().is_not_found())
+  assert_true(bare.aux_boxes().first_exif().is_not_found())
+  assert_true(bare.jpeg_reconstruction_status() is Unavailable)
   for
     stream in [
       first + last,

@@ -129,7 +129,9 @@ pub fn JxlImageBuilder::read_codestream(
     is Initialized(image) else {
     raise @bitstream.Io("UnexpectedEof: incomplete JPEG XL header")
   }
-  image.finalize()
+  // A bare codestream has no open auxiliary box. Mark the list complete
+  // without linking the container's Brotli decoder and dictionary.
+  image.inner.aux_boxes.last_box = true
   image
 }
 
