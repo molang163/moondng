@@ -72,15 +72,20 @@ pub fn Encoder::smaller_lossless(
   guard self.rows_needed() == 0 else {
     raise @dng.InvalidOption("incomplete DNG size comparison")
   }
-  let limit = self.stream_size()
+  // The same SEF trailer is appended to either result.
+  let limit = self.stream_size() - self.sef.length().to_int64()
   if option.minimum >= limit {
     return None
   }
-  let (alt, reader) = transcode(
+  // A size fallback must not restore a camera preview we could not read.
+  let (alt, reader) = begin_transcode(
     option.source,
-    edits?=option.edits,
-    remove_edits=option.remove_edits,
-    sampling=option.sampling,
+    Auto,
+    option.edits,
+    option.remove_edits,
+    option.sampling,
+    _ => (),
+    repair_preview=self.preview_rebuilt,
   )
   let mut size = alt.header_size.to_int64()
   if size + option.minimum > limit {
@@ -90,7 +95,13 @@ pub fn Encoder::smaller_lossless(
     // Keep the streaming memory bound even when both files are large.
     // Count only until JPEG exceeds the budget. The original encoder and
     // reader are still at row zero if the lossless result wins.
-    let probe = { ..alt, digest: @dng.RawDigest::new(), sizes: [], tiles: [], }
+    let probe = {
+      ..alt,
+      digest: @dng.RawDigest::new(),
+      sizes: [],
+      tiles: [],
+      sef: b""[:],
+    }
     let input = @dng.read_rows(option.source)
     while probe.rows_needed() > 0 {
       for chunk in probe.pull(input) {

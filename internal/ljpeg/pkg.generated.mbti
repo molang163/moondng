@@ -12,6 +12,8 @@ pub fn choose_predictor(FixedArray[UInt16], Int32, Int32, Int32) -> Int32
 
 pub fn encode(FixedArray[UInt16], Int32, Int32, Int32, Int32, predictor? : Int32) -> Bytes
 
+pub fn jpeg_alignment(Int32, Int32) -> Int32
+
 pub fn jpeg_extend(Int32, Int32) -> Int32
 
 pub fn layout(Int32, Int32, Int32, Int32, Int32) -> (Int32, Int32, Int32)
@@ -55,6 +57,7 @@ pub fn[E : Error] JpegReader::byte(Self[E]) -> Int32 raise E
 pub fn[E : Error] JpegReader::category(Self[E], JpegHuffman) -> Int32 raise E
 pub fn[E : Error, T : Output] JpegReader::decode_scans(Self[E], JpegScan, T, Int32, legacy? : Bool, ycbcr_width? : Int32, rgb_overrange? : @ref.Ref[Int32]) -> Unit raise E
 pub fn[E : Error] JpegReader::finish(Self[E], Int32, allow_zero? : Bool, preview? : Bool) -> Unit raise E
+pub fn[E : Error] JpegReader::frame_marker(Self[E]) -> Int32 raise E
 pub fn[E : Error] JpegReader::huffman(Self[E], BytesView, ac? : FixedArray[JpegHuffman?]) -> Unit raise E
 pub fn[E : Error] JpegReader::interval(Self[E]) -> Unit raise E
 pub fn[E : Error] JpegReader::lossless_scan(Self[E], Int32, header_only? : Bool) -> JpegScan raise E

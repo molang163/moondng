@@ -641,6 +641,19 @@ test "Auto preserves lossy RGB JPEG strips and tiles, including shared tables" {
     let forced = convert(source, compression=LosslessJPEG)
     verify(source, forced)
     assert_eq(@dng.inspect_dng(forced).compression, 7)
+    // The original DCT block is readable only at a sector boundary.
+    // Relocating it verbatim would invalidate the nonzero padding.
+    let pad = (0 - header_size - block.length()) & 511
+    assert_true(pad > 0)
+    let padded = block + Bytes::make(pad, 0xa5)
+    let aligned = { ..enc, header_size, sizes: [padded.length()], }.seal([
+      padded,
+    ])
+    for lossy in [false, true] {
+      let result = convert_verified(aligned, lossy~)
+      assert_eq(@dng.inspect_dng(result).compression, 7)
+      check_dng(small(8 * 8 * 3, _ => 128), result)
+    }
     let (writer, _) = transcode(source)
     let changed = Ok(writer.push(small(8 * 8 * 3, _ => 127))) catch {
       e => Err(e)
@@ -732,6 +745,59 @@ test "a later frame keeps its own full-resolution RAW SubIFD and Exif" {
   }
   assert_eq(pixels.to_owned(), second)
   assert_eq(iso.to_owned(), b"\x20\x03")
+}
+
+///|
+test "auxiliary SOF3 sectors stay readable after relocating the strip or tile" {
+  let samples = FixedArray::makei(256, i => (i * 17).to_uint16())
+  let jpeg = @ljpeg.encode(samples, 16, 16, 1, 16)
+  for
+    (role, photometric, tag, sector, skip) in [
+      (8, 51177, 273, 512, 6),
+      (1, 1, 324, 4096, 0),
+    ] {
+    let l = layout(2, 2, 1, 0, 0, Unsigned(16), Uncompressed)
+    let file = test_camera(Monochrome).container(l)
+    file.raw.fields[330] = Directories(4, [100])
+    let block = jpeg + Bytes::make(sector - skip - jpeg.length(), 0xa5)
+    let aux : Directory = {
+      id: 100,
+      next: 0,
+      fields: {
+        254: longs(true, [role]),
+        256: longs(true, [16]),
+        257: longs(true, [16]),
+        258: shorts(true, [16]),
+        259: shorts(true, [7]),
+        262: shorts(true, [photometric]),
+        277: shorts(true, [1]),
+        284: shorts(true, [1]),
+      },
+    }
+    aux.fields[tag] = longs(true, [0])
+    if tag == 273 {
+      aux.fields[278] = longs(true, [16])
+      aux.fields[279] = longs(true, [block.length()])
+    } else {
+      aux.fields[322] = longs(true, [16])
+      aux.fields[323] = longs(true, [16])
+      aux.fields[325] = longs(true, [block.length()])
+    }
+    file.dirs.push(aux)
+    let enc = start(file, l, None)
+    let pos = (enc.header_size + 8 + sector - 1) / sector * sector + skip
+    aux.fields[tag] = longs(true, [pos])
+    let header = enc.assemble(enc.push(small(4, i => i)))
+    let src = header + Bytes::make(pos - header.length(), 0) + block
+    let expected = small(256, i => i * 17).to_le_bytes()
+    assert_eq(@dng.decode_auxiliary(src, index=0).data.to_le_bytes(), expected)
+    let dst = convert(src)
+    assert_eq(@dng.decode_auxiliary(dst, index=0).data.to_le_bytes(), expected)
+    guard @dng.tiff_directories(dst)[1].fields[tag] is Payloads([stored]) else {
+      fail("missing auxiliary payload")
+    }
+    assert_eq(stored.to_owned(), block)
+  }
 }
 
 ///|

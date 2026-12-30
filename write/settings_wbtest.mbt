@@ -25,6 +25,12 @@ test "a darkroom recipe survives JPEG, strip and Deflate output without changing
   assert_true(wrong is Err(@dng.Invalid(_)))
   assert_eq(read_edits(edited), Some(edits))
   let packet = @dng.tag_bytes(edited, "ifd0", 700)
+  assert_true(
+    packet[:].has_prefix(
+      b"<?xpacket begin=\"\xef\xbb\xbf\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>",
+    ),
+  )
+  assert_true(packet[:].has_suffix(b"<?xpacket end=\"w\"?>"))
   for
     field in [
       "crs:Exposure2012=\"0.75\"", "crs:Temperature=\"5100\"", "crs:Tint=\"-6\"",
@@ -65,6 +71,8 @@ test "RDF merge preserves other namespaces and nested settings and removes repea
     #|<?xpacket end="w"?>
   let e = @edit.Edits::parse({ "exposure": 0.75 })
   let (next, _) = xmp_settings(@utf8.encode(old), Some(e))
+  assert_true(next.has_prefix("<?xpacket begin=\"\"?>"))
+  assert_true(next.has_suffix("<?xpacket end=\"w\"?>"))
   for
     kept in [
       "crs:Exposure2012='-4'", "c:CameraProfile='My &amp; Your Camera'", "c:Exposure2012='1.25'",

@@ -9,10 +9,15 @@
 /// because a BigTIFF header has wider offsets.
 pub struct Encoder {
   header_size : Int32
+  /// True when AutoLossyJPEGXL chose Auto because the sensor layout is unsupported.
+  lossy_unavailable : Bool
+  /// True when a camera preview could not be decoded and was rebuilt from RAW.
+  preview_rebuilt : Bool
   priv file : Container
   priv l : Layout
   priv digest : @dng.RawDigest
   priv original : Original?
+  priv sef : BytesView
   priv lossy : Lossy?
   priv sizes : Array[Int32]
   priv mut y : Int32
@@ -44,6 +49,9 @@ fn start(
   let header_size = file.prefix(false, Array::make(l.blocks, 0), 0L).length
   {
     header_size,
+    lossy_unavailable: false,
+    preview_rebuilt: false,
+    sef: b""[:],
     file,
     l,
     digest: @dng.RawDigest::new(compressed=l.compression is (34892 | 52546)),
@@ -150,30 +158,42 @@ fn begin_transcode(
   remove_edits : Bool,
   sampling : @edit.Sampling,
   report : (Int32) -> Unit,
+  repair_preview~ : Bool = false,
 ) -> (Encoder, @dng.RawRows) raise @dng.DngError {
   check_edits(edits, remove_edits)
   let reader = @dng.read_rows(source)
   report(1)
   let m = reader.meta
   let file = from_source(source, m, replace=false)
+  let sef = samsung_tail(source)
   let blocks = if compression is (Auto | AutoLossyJPEGXL) {
     file.movable_blocks(m)
   } else {
     None
   }
-  let distance = match compression {
+  let mut distance = match compression {
     AutoLossyJPEGXL if !reader.is_lossy() =>
       Some(if m.samples_per_pixel == 3 { 0.5 } else { 0.2 })
     LossyJPEGXL(d) => Some(d)
     _ => None
   }
+  let mut lossy_unavailable = false
   if distance is Some(d) {
-    validate_lossy(m, d)
+    // Only the eligibility check can select Auto here. Do not turn broken
+    // input, encoding errors or an explicit distance into a silent retry.
+    validate_lossy(m, d) catch {
+      @dng.Unsupported(_) if compression == AutoLossyJPEGXL => {
+        distance = None
+        lossy_unavailable = true
+      }
+      e => raise e
+    }
   }
   let keep = blocks is Some(_) && distance is None
-  let file = if edits is Some(_) ||
+  let (file, preview_rebuilt) = if edits is Some(_) ||
     remove_edits ||
-    compression is (AutoLossyJPEGXL | LossyJPEGXL(_)) {
+    repair_preview ||
+    (!lossy_unavailable && compression is (AutoLossyJPEGXL | LossyJPEGXL(_))) {
     file.with_previews(
       source,
       reader,
@@ -184,7 +204,7 @@ fn begin_transcode(
       report~,
     )
   } else {
-    file
+    (file, false)
   }
   report(15)
   if distance is Some(d) {
@@ -196,10 +216,11 @@ fn begin_transcode(
     let enc = start_lossy(file, reader, d, alternative, rows=y => {
       report(15 + (y.to_int64() * 10L / m.height.to_int64()).to_int())
     })
-    return (enc, reader)
+    return ({ ..enc, preview_rebuilt, sef, }, reader)
   }
   if blocks is Some(parts) {
-    return (start_copy(file, source, reader, parts), reader)
+    let enc = start_copy(file, source, reader, parts)
+    return ({ ..enc, lossy_unavailable, preview_rebuilt, sef, }, reader)
   }
   let format = if m.sample_format == 3 {
     // JPEG XL may reconstruct values between half-precision codes.
@@ -224,7 +245,8 @@ fn begin_transcode(
   let l = sensor_layout(m, format, mode, true)
   // The JPEG XL digest covers only the compressed primary image.
   let mask = if l.compression == 52546 { None } else { reader.mask_digest() }
-  (start({ ..file, mask, }, l, Some(m)), reader)
+  let enc = start({ ..file, mask, }, l, Some(m))
+  ({ ..enc, lossy_unavailable, preview_rebuilt, sef, }, reader)
 }
 
 ///|
@@ -239,6 +261,10 @@ fn Encoder::emit(self : Encoder, chunks : Array[Bytes], block : Bytes) -> Unit {
   chunks.push(block)
   if block.length() % 2 != 0 {
     chunks.push(b"\x00")
+  }
+  // SEF follows the last strip or tile, outside its byte count and digest.
+  if self.sizes.length() == self.l.blocks && !self.sef.is_empty() {
+    chunks.push(self.sef.to_owned())
   }
 }
 
@@ -316,7 +342,7 @@ pub fn Encoder::push(
 
 ///|
 fn Encoder::stream_size(self : Encoder) -> Int64 {
-  let mut size = self.header_size.to_int64()
+  let mut size = self.header_size.to_int64() + self.sef.length().to_int64()
   for n in self.sizes {
     size += n.to_int64() + (n & 1).to_int64()
   }
@@ -450,7 +476,9 @@ pub fn convert(
 /// Auto checks each sample and each copied block. Lossy mode keeps known
 /// lossy originals and only uses new lossy JPEG XL if smaller than Auto.
 /// On success, kept reports whether the compressed main image was copied.
-/// fallback reports whether Auto won the size comparison.
+/// fallback reports whether Auto won the size comparison or lossy encoding
+/// was unavailable. lossy_unavailable reports only the latter case.
+/// preview_rebuilt flags a camera preview recovered from the RAW.
 /// With edits the embedded JPEG uses the given overview sampling.
 /// With remove_edits the JPEG uses default settings and readback checks
 /// that no active adjustments remain. These options are mutually exclusive.
@@ -466,6 +494,8 @@ pub fn convert_verified(
   progress? : (Int32) -> Unit,
   kept? : (Bool) -> Unit,
   fallback? : (Bool) -> Unit,
+  lossy_unavailable? : (Bool) -> Unit,
+  preview_rebuilt? : (Bool) -> Unit,
 ) -> Bytes raise @dng.DngError {
   let mut last = -1
   fn report(percent : Int32) {
@@ -499,7 +529,15 @@ pub fn convert_verified(
     done(chosen.kept_original())
   }
   if fallback is Some(done) {
-    done(enc.lossy is Some(_) && chosen.lossy is None)
+    done(
+      enc.lossy_unavailable || (enc.lossy is Some(_) && chosen.lossy is None),
+    )
+  }
+  if lossy_unavailable is Some(done) {
+    done(enc.lossy_unavailable)
+  }
+  if preview_rebuilt is Some(done) {
+    done(chosen.preview_rebuilt)
   }
   report(100)
   result

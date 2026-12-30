@@ -12,11 +12,13 @@ let recipe_ns = "https://github.com/molang163/moondng/ns/1.0/"
 
 ///|
 let blank_xmp =
+  $|<?xpacket begin="\{'\u{FEFF}'}" id="W5M0MpCehiHzreSzNTczkc9d"?>
   #|<x:xmpmeta xmlns:x="adobe:ns:meta/">
   #| <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   #|  <rdf:Description rdf:about=""/>
   #| </rdf:RDF>
   #|</x:xmpmeta>
+  #|<?xpacket end="w"?>
 
 ///|
 // Keep all text outside the selected RDF properties verbatim. Flattening

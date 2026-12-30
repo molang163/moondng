@@ -122,8 +122,10 @@ const actions = {
     const {width, height, touch} = sampling;
     const result = api.convert(id, size, lossy, remove_edits, width, height, touch);
     if (result <= 0n) checked(Number(result));
-    const outcome = result >> 32n;
-    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n, fallback: outcome === 2n};
+    const flags = result >> 32n;
+    const outcome = flags & 3n;
+    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n,
+      fallback: outcome === 2n, lossy_unavailable: outcome === 3n, preview_rebuilt: !!(flags & 4n)};
   },
   async burstAdd({file}) {
     await load(file);
