@@ -67,18 +67,28 @@ fn Pool::wake(self : Pool, reason : String) -> Unit {
 }
 
 ///|
-/// Each desktop worker loads the entire file into its own Wasm-GC heap.
-/// A worker may run out of space before its neighbours collect old arrays.
-/// Retire them between large photos when both inputs and the previous
-/// sensor copies exceed the 384 MiB budget used for desktop replicas.
-fn Pool::retire_large(self : Pool, next : Frame) -> Unit {
+/// Bytes available for copies of the sensor data across workers.
+fn replica_budget() -> Int32 {
+  (if touch_screen() { 96 } else { 384 }) * 1024 * 1024
+}
+
+///|
+/// A session check can ignore a late reply but cannot interrupt a worker
+/// decoding a whole image in one block. On touch, abandon the unfinished
+/// open so the next selection doesn't queue behind it.
+fn Pool::prepare_switch(self : Pool, next : Frame) -> Unit {
   guard !self.hands.is_empty() &&
-    !touch_screen() &&
     !self.hands[0].measuring() &&
     !merge.running &&
     app.current is Some(previous) else {
     return
   }
+  if touch_screen() && !view.ready && previous.error is None {
+    self.start()
+    return
+  }
+  // Each worker reads the whole file. Desktop heaps can retain both inputs
+  // until a collection, and the phone's linear memories can never shrink.
   let workers = self.ready.length() + self.starting
   let inputs = (previous.file.num("size") + next.file.num("size")) *
     workers.to_double()
@@ -92,7 +102,7 @@ fn Pool::retire_large(self : Pool, next : Frame) -> Unit {
   } else {
     0.0
   }
-  if inputs + pixels > 384.0 * 1024.0 * 1024.0 {
+  if inputs + pixels > replica_budget().to_double() {
     self.start()
   }
 }

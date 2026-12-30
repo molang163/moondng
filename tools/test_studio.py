@@ -794,28 +794,7 @@ def zoom_presets(page):
 def switch_large(page, path):
     # Desktop loads a whole input in each decoder. Cross the working-set
     # limit with padding, without needing two 40 MP files on the CI runner.
-    page.add_init_script("""{
-        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
-        const post = Worker.prototype.postMessage;
-        const end = Worker.prototype.terminate;
-        window.sources = [];
-        const stopped = window.stopped = new WeakSet();
-        Worker.prototype.terminate = function () {
-            stopped.add(this);
-            return end.call(this);
-        };
-        Worker.prototype.postMessage = function (m, ...args) {
-            if (m.kind === 'start' && window.failStarts > 0) {
-                window.failStarts--;
-                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
-                return;
-            }
-            if (m.kind === 'open' && m.pixels) sources.push(this);
-            return post.call(this, m, ...args);
-        };
-    }""")
-    page.goto(path.resolve().as_uri())
-    page.locator("html.started").wait_for()
+    trace_switches(page, path)
     with tempfile.TemporaryDirectory() as folder:
         first = Path(folder) / 'first.dng'
         shutil.copyfile(SAMPLE, first)
@@ -886,6 +865,38 @@ def switch_large(page, path):
         expect(page.locator(".frame.on")).to_have_attribute("title", "20240229_191021.dng")
         if marker:
             raise ValueError("startup failure left interrupted photo marker")
+
+
+def trace_switches(page, path):
+    page.add_init_script("""{
+        Object.defineProperty(navigator, 'hardwareConcurrency', {value: 10});
+        const post = Worker.prototype.postMessage;
+        const end = Worker.prototype.terminate;
+        window.sources = [];
+        const stopped = window.stopped = new WeakSet();
+        Worker.prototype.terminate = function () {
+            stopped.add(this);
+            return end.call(this);
+        };
+        Worker.prototype.postMessage = function (m, ...args) {
+            if (m.kind === 'start' && window.failStarts > 0) {
+                window.failStarts--;
+                queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'failed to start replacement'}}));
+                return;
+            }
+            if (m.kind === 'open' && m.pixels) {
+                sources.push(this);
+                if (window.failOpen) {
+                    window.failOpen = false;
+                    queueMicrotask(() => this.onmessage({data: {id: m.id, error: 'read failed'}}));
+                    return;
+                }
+            }
+            return post.call(this, m, ...args);
+        };
+    }""")
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
 
 
 def late_bayer_export(page, path):
@@ -1184,6 +1195,14 @@ def drag_preview(page, canvas, *, touch=False):
             return [2, 3, 4, 5, 6].some(d => Math.abs(c.width * d - w) < d && Math.abs(c.height * d - h) < d);
         }""", arg=[canvas, width, height], timeout=3000)
 
+    # Reassigning the document language invalidates styles across the page.
+    words = page.evaluate_handle("""() => {
+        let changes = 0;
+        const watch = new MutationObserver(rows => changes += rows.length);
+        watch.observe(document.documentElement, {attributeFilter: ["lang"]});
+        watch.observe(document.querySelector("#lead"), {childList: true});
+        return () => { watch.disconnect(); return changes; };
+    }""")
     end = x + box["width"] * .12, y
     if touch:
         swipe(page, [(x, y)], [end], held=draft)
@@ -1193,6 +1212,9 @@ def drag_preview(page, canvas, *, touch=False):
     expect(image).to_have_js_property("height", height)
     if float(track.get_attribute("aria-valuenow")) < 1 or original.evaluate("matches => matches()"):
         raise ValueError("dragging did not change exposure")
+    if words.evaluate("count => count()"):
+        raise ValueError("dragging rewrote the document language or home page")
+    words.dispose()
     undo = page.locator("#undo")
     if canvas == "#detail":
         # Check the instant of undo, before a new worker reply could hide a
@@ -1862,6 +1884,29 @@ def interrupted_open(page):
     page.context.close()
 
 
+def count_strip_reads(page, path, cores):
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: CORES});
+        const post = Worker.prototype.postMessage;
+        window.rereads = window.localBlocks = window.startedHands = 0;
+        Worker.prototype.postMessage = function(...args) {
+            const message = args[0];
+            if (message.kind === "start") {
+                this.addEventListener("message", ({data}) => {
+                    if (data.kind === "start" && !data.error) window.startedHands++;
+                });
+            }
+            if (message.kind === "decode") {
+                window.rereads++;
+                if (message.keep && !message.send) window.localBlocks++;
+            }
+            return post.apply(this, args);
+        };
+    }""".replace("CORES", str(cores)))
+    page.goto(path.resolve().as_uri())
+    page.locator("html.started").wait_for()
+
+
 def phone_strips(page, path):
     # The second hand has no RAW copy. It can encode a transferred strip
     # while the first renders from its own samples. Check the short end too.
@@ -1902,17 +1947,7 @@ def phone_strips(page, path):
 def bayer_strips(page, path):
     # With at most two workers the first one can decode the strips from
     # the file it already read to look for an embedded preview.
-    page.add_init_script("""{
-        Object.defineProperty(navigator, "hardwareConcurrency", {value: 2});
-        const post = Worker.prototype.postMessage;
-        window.rereads = 0;
-        Worker.prototype.postMessage = function(...args) {
-            if (args[0].kind === "decode") window.rereads++;
-            return post.apply(this, args);
-        };
-    }""")
-    page.goto(path.resolve().as_uri())
-    page.locator("html.started").wait_for()
+    count_strip_reads(page, path, 2)
     samples, tags, _ = bayer(1, [0, 1, 2])
     with tempfile.TemporaryDirectory() as folder:
         photo = Path(folder) / "strips.dng"
@@ -1923,6 +1958,110 @@ def bayer_strips(page, path):
             raise ValueError("Bayer strips changed during import")
         if page.evaluate("window.rereads"):
             raise ValueError("small worker pool reread Bayer strips from the file")
+    page.context.close()
+
+
+def padded_strips(page, path):
+    # Word padding after odd-length strips belongs in the same read.
+    # A larger hole must still start a separate file read.
+    count_strip_reads(page, path, 5)
+    page.wait_for_function("() => window.startedHands === 3")
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    samples = (samples[:, :-1] >> 8).astype("u1")
+    tags[50829] = ("I", (1, 3, *samples.shape))
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "padded.dng"
+        write_cfa(photo, samples, tags)
+        source = photo.read_bytes()
+        with tifffile.TiffFile(photo, mode="r+") as tif, photo.open("ab") as out:
+            image = tif.pages[0]
+            offsets = []
+            for pos, size, gap in zip(image.dataoffsets, image.databytecounts, (0, 1, 3, 1), strict=True):
+                out.write(b"\xff" * gap)
+                offsets.append(out.tell())
+                out.write(source[pos:pos + size])
+            image.tags[273].overwrite(offsets)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "Data").read_bytes() != samples.astype("<u2").tobytes():
+            raise ValueError("padding entered the decoded Bayer strips")
+        reads = page.evaluate("window.rereads")
+        if reads != 2:
+            raise ValueError(f"expected two padded batches, got {reads} reads")
+    page.context.close()
+
+
+def phone_blocks(page, path):
+    # A three-channel image large enough to give each worker its own batch.
+    # The worker assembling the sensor can keep what it decodes in place.
+    count_strip_reads(page, path, 8)
+    page.wait_for_function("() => window.startedHands === 3")
+    samples = np.random.default_rng(7751).integers(65536, size=(1031, 1043, 3), dtype="<u2")
+    tags = {50721: ("2i", np.eye(3)), 50728: ("2I", [.75, 1, .8])}
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "linear.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "Data").read_bytes() != samples.tobytes():
+            raise ValueError("phone lost LinearRaw samples when assembling batches")
+        if not page.evaluate("window.localBlocks > 0 && window.rereads > window.localBlocks"):
+            raise ValueError("expected both local and transferred LinearRaw batches")
+    page.context.close()
+
+
+def phone_switch(page, path):
+    trace_switches(page, path)
+    page.locator("#file").set_input_files([SAMPLE, SAMPLE])
+    ready(page)
+    # Tap one cell three times before its first reply. A failed open,
+    # unlike an open still in progress, must allow a retry on the same cell.
+    opens = page.locator(".frame").last.evaluate("""frame => {
+        const before = sources.length;
+        window.failOpen = true;
+        for (let i = 0; i < 3; i++) frame.click();
+        return sources.length - before;
+    }""")
+    if opens != 1:
+        raise ValueError(f"tapping the same loading photo started {opens} decodes")
+    expect(page.locator("#load-error")).to_be_visible()
+    page.locator(".frame").last.tap()
+    ready(page)
+    expect(page.locator(".frame").last).to_have_class(re.compile(r"\bon\b"))
+    # Select the previous photo, then change our mind before its open
+    # can reply. A single-block decode would otherwise hold up the queue.
+    expose(page, "#adjust", .8)
+    before = download(page).read_bytes()
+    cancelled = page.locator(".frame").evaluate_all("""([first, second]) => {
+        first.click();
+        const worker = sources.at(-1);
+        second.click();
+        return stopped.has(worker);
+    }""")
+    ready(page)
+    if not cancelled:
+        raise ValueError("a cancelled phone decode still occupied the source worker")
+    if download(page).read_bytes() != before:
+        raise ValueError("a quick switch changed the selected photo or lost its edits")
+    # A phone's linear memories cannot shrink. Keep them for small files,
+    # but release the previous high-water mark before another large open.
+    page.locator(".frame").first.tap()
+    ready(page)
+    if not page.evaluate("sources.at(-1) === sources.at(-2)"):
+        raise ValueError("switching two small photos unnecessarily restarted the phone workers")
+    with tempfile.TemporaryDirectory() as folder:
+        large = Path(folder) / "padded.dng"
+        shutil.copyfile(SAMPLE, large)
+        with large.open("ab") as f:
+            f.truncate(64 * 1024**2)
+        page.locator("#file").set_input_files(large)
+        ready(page)
+        if not page.evaluate("stopped.has(sources.at(-2)) && !stopped.has(sources.at(-1))"):
+            raise ValueError("the phone reused the same linear memory across a large switch")
+        page.locator(".frame").nth(1).tap()
+        ready(page)
+        if download(page).read_bytes() != before:
+            raise ValueError("returning from a large photo lost the earlier edits")
     page.context.close()
 
 
@@ -1996,7 +2135,7 @@ def main():
     sections = (desktop, phone, phone_export, batch_export, dng_options, brush_recipe, unmatched_preview, studio_files, unfinished_control,
                 unfinished_tools, zoom_presets,
                 merge_pair, low_memory, panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, interrupted_open,
-                unavailable_engine, pending_adjustment)
+                unavailable_engine, pending_adjustment, padded_strips, phone_blocks, phone_switch)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -2049,10 +2188,10 @@ def main():
                 options = browser_options(args, limit_memory=section is low_memory)
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, phone_strips, brush_recipe, unmatched_preview,
-                                         interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, phone_strips, bayer_strips, switch_large, late_bayer_export,
-                                   unavailable_engine, pending_adjustment):
+                    mobile = section in (phone, phone_export, phone_strips, phone_blocks, phone_switch, brush_recipe,
+                                         unmatched_preview, interrupted_open, unavailable_engine, studio_files, merge_pair)
+                    if section in (panorama, phone_strips, bayer_strips, padded_strips, phone_blocks, phone_switch,
+                                   switch_large, late_bayer_export, unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
                         section(new_page(browser, errors, mobile=mobile), path, *references.get(section, ()))

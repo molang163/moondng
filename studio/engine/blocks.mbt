@@ -21,11 +21,16 @@ fn block_batches(raw : @dng.RawImage) -> Array[ArrayView[@dng.RawBlock]] {
     let first = i
     let mut bytes = blocks[i].length
     i += 1
-    while i < blocks.length() &&
-          i - first < limit &&
-          blocks[i].length <= 2097152 - bytes &&
-          blocks[i].offset == blocks[first].offset + bytes.to_int64() {
-      bytes += blocks[i].length
+    while i < blocks.length() && i - first < limit {
+      // TIFF writers can pad an odd-length block to a word boundary.
+      // Count the pad in the file slice, never in the decoder's input.
+      let gap = blocks[i].offset - blocks[first].offset - bytes.to_int64()
+      if gap < 0L ||
+        gap > 1L ||
+        blocks[i].length > 2097152 - bytes - gap.to_int() {
+        break
+      }
+      bytes += gap.to_int() + blocks[i].length
       i += 1
     }
     result.push(blocks[first:i])

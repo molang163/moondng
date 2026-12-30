@@ -876,7 +876,7 @@ fn Stage::open(
   // A batch opens the next file only after the previous download was
   // handed to the browser. Never replace workers in the middle of an export.
   if !exporter.running || (act is Some(_) && !self.busy) {
-    pool.retire_large(frame)
+    pool.prepare_switch(frame)
   }
   pool.hands = []
   self.replicas = []
@@ -1043,8 +1043,8 @@ fn Stage::read_photo(
         {
           "pixels": Json::boolean(i == 0),
           "workers": int(pool.hands.length()),
-          // Extra U16 samples to fit 96 MiB on touch and 384 MiB on desktop.
-          "extra": int(if touch_screen() { 50331648 } else { 201326592 }),
+          // Extra U16 samples that fit across all workers.
+          "extra": int(replica_budget() / 2),
         },
         receive,
         key="file",
@@ -1080,11 +1080,6 @@ fn Stage::read_photo(
           self.decode_blocks(
             frame.file,
             blocks,
-            if touch_screen() && pool.hands.length() >= 3 && info.channels > 1 {
-              1
-            } else {
-              0
-            },
             session,
             () => {
               self.decode_ms = now() - started
@@ -1099,13 +1094,13 @@ fn Stage::read_photo(
 }
 
 ///|
-/// Keep at most one decoded batch per hand in flight. The source publishes
-/// the picture only after acknowledging the last block, in any order.
+/// Keep at most one decoded batch per hand in flight. The source also
+/// decodes batches so its own samples need no round trip, even on touch.
+/// It publishes the picture after the last block, in any order.
 fn Stage::decode_blocks(
   self : Stage,
   file : Js,
   count : Int32,
-  first : Int32,
   session : Int32,
   done : () -> Unit,
   fail : (EngineError) -> Unit,
@@ -1184,7 +1179,7 @@ fn Stage::decode_blocks(
       value=file,
     )
   }
-  for i in first..<pool.hands.length() {
+  for i in 0..<pool.hands.length() {
     work(i)
   }
 }
