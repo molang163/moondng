@@ -854,6 +854,20 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
                 page.wait_for_function("() => window.droppedCamera && pictureRestored()", polling=100, timeout=10000)
                 discard_next_picture(page)
                 camera.tap()
+            elif case == "desktop":
+                # Confirm before the Camera reply, then repeat without edits.
+                with page.expect_download(timeout=60000) as first:
+                    camera.evaluate("""button => {
+                        button.click();
+                        document.querySelector("#export").click();
+                        document.querySelector("#saver .primary").click();
+                    }""")
+                expect(page.locator("#saver")).to_be_hidden()
+                with page.expect_download(timeout=60000) as second:
+                    page.locator("#export").click()
+                    page.locator("#saver .primary").click()
+                if first.value.path().read_bytes() != second.value.path().read_bytes():
+                    raise ValueError("the first JPEG missed the pending Camera adjustment")
             else:
                 camera.click()
             expect(camera).to_have_attribute("aria-pressed", "true", timeout=15000)
