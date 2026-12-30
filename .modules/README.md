@@ -18,3 +18,16 @@ Keep the DNG engine self-contained while the standalone modules are local. Addin
 Moon 0.1.20261218 packages nested build caches when the module directories are visible. Under `.modules` the two archives stay separate, and building them does not change the engine archive. At release time, consider using the standalone SOF3 module in the engine once its version is available and both APIs can keep their error types compatible.
 
 实测 Moon 0.1.20261218 会把普通子目录里的模块编译缓存装入主包，放在 `.modules` 后两份归档彼此独立，构建它们也不会改变主库的归档。以后若正式发布并能保留错误类型兼容性，可先考虑让主库引用独立的 SOF3 模块。
+
+## Verify a clean install · 从空工程验证
+
+Run `python3 .modules/check.py` from the checkout with Python 3.9+, MoonBit, Node and a C compiler. Each archive is built locally and extracted into a separate temporary directory. The script checks the shared sources, license files and module graph, then runs the packaged tests and the README example on each target. It never publishes a package.
+
+在仓库根目录执行 `python3 .modules/check.py`，需要 Python 3.9 以上、MoonBit、Node 和 C 编译器。脚本将两个本地归档分别解压到仓库外的空目录，核对共用源码、许可和依赖树，再用包内测试与 README 示例逐端验证。整个过程只用本地文件。
+
+Linux x86-64, Moon 0.1.20261218, moonc 1.0.0-rc3. Sizes in bytes. The archive includes both READMEs, tests and license. Each release executable includes its runtime. 归档包含双语说明、测试和许可，示例的发布构建包含运行时，单位均为字节。
+
+| Module | Archive | Native | Wasm | Wasm GC | JS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ljpeg | 26,523 | 535,840 | 35,130 | 30,127 | 151,840 |
+| jxl | 16,703 | 503,040 | 16,590 | 11,152 | 44,793 |
