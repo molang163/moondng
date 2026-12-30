@@ -31,3 +31,31 @@ Linux x86-64, Moon 0.1.20261218, moonc 1.0.0-rc3. Sizes in bytes. The archive in
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ljpeg | 26,523 | 535,840 | 35,130 | 30,127 | 151,840 |
 | jxl | 16,703 | 503,040 | 16,590 | 11,152 | 44,793 |
+
+## Independent decoders · 外部编解码器对照
+
+For this test only, install libjpeg-turbo 3 (`cjpeg`) and libjxl 0.13 (`djxl` and `jxlinfo`) on the executable path. Run from the repository root. The Python environment and the [public test file](https://github.com/pydicom/pydicom-data/blob/abc42b90985fb6cf385aa4af766d2c9c94a257a4/data_store/data/JPGLosslessP14SV1_1s_1f_8b.dcm) stay in a temporary directory. The test checks the file's SHA-256 before reading it.
+
+这项对照另需 libjpeg-turbo 3 的 `cjpeg` 和 libjxl 0.13 的 `djxl`、`jxlinfo`。在仓库根目录运行。Python 环境、公开样本及其 [MIT 许可](https://github.com/pydicom/pydicom-data/blob/abc42b90985fb6cf385aa4af766d2c9c94a257a4/LICENSE) 都放在临时目录，脚本先核对 SHA-256。
+
+```sh
+tmp=$(mktemp -d)
+python3 -m venv "$tmp/env"
+"$tmp/env/bin/python" -m pip install numpy tifffile imagecodecs==2026.11.11 pydicom==3.0.1
+src=https://api.github.com/repos/pydicom/pydicom-data/contents
+ref=abc42b90985fb6cf385aa4af766d2c9c94a257a4
+curl -fsSL -H 'Accept: application/vnd.github.raw+json' "$src/LICENSE?ref=$ref" -o "$tmp/LICENSE"
+curl -fsSL -H 'Accept: application/vnd.github.raw+json' "$src/data_store/data/JPGLosslessP14SV1_1s_1f_8b.dcm?ref=$ref" -o "$tmp/frame.dcm"
+"$tmp/env/bin/python" .modules/interop.py "$tmp/frame.dcm"
+```
+
+Each row below passed independently with the Native and Wasm drivers built from the local archives. The codecs only consume or produce a bare frame. Python handles the DICOM encapsulation and its optional even-length padding. No DICOM data ships with the modules.
+
+下表各项分别通过 Native 和 Wasm，从本地归档构建。模块只收发 JPEG 或 JPEG XL 码流。DICOM 的封装、拆帧和偶数字节补齐交给 Python。样本不随模块分发。
+
+| Check · 对照 | Coverage per target · 每端实测 |
+| --- | --- |
+| libjpeg-turbo 3.2.1 via imagecodecs | 2–16 bits × 1–4 channels × predictors 1–7, 420 cases and 813,750 exact samples in each direction |
+| cjpeg 3.2.2 | 7 predictors, 24 row restarts per stream |
+| DICOM JPEG Lossless Process 14, selection 1 | 1024 × 768, 8-bit gray, 786,432 exact samples. Decode, encode, rewrap and read again |
+| djxl and jxlinfo 0.13.0 | 97 images, 8–16 bits, gray and RGB, sRGB and linear. All 7,664,115 codes match at original precision |

@@ -1,0 +1,10 @@
+import {
+  "molang163/jxl",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "native+wasm"
+
+pkgtype(kind: "executable")

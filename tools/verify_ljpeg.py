@@ -68,7 +68,7 @@ def check_strip(libraw, tmp, stream, pixels, bits, label):
             f"LibRaw reading {label} ({bits} bits, {channels} channels)")
 
 
-def synthetic(codec, libraw):
+def synthetic(codec, libraw=None):
     rng = np.random.default_rng(20261229)
     total = 0
     for bits in range(2, 17):
@@ -84,10 +84,12 @@ def synthetic(codec, libraw):
                     tmp = Path(folder)
                     shape = (31, 25, channels, bits, predictor, 0)
                     encoded, _ = check(codec, tmp, stream, pixels, shape)
-                    check_strip(libraw, tmp, stream, pixels, bits, f"turbo-{predictor}")
-                    check_strip(libraw, tmp, encoded, pixels, bits, f"moon-{predictor}")
+                    if libraw is not None:
+                        check_strip(libraw, tmp, stream, pixels, bits, f"turbo-{predictor}")
+                        check_strip(libraw, tmp, encoded, pixels, bits, f"moon-{predictor}")
                 total += pixels.size
-    print(f"libjpeg-turbo and LibRaw: 420 combinations, {total:,} samples per direction", flush=True)
+    libraries = "libjpeg-turbo" if libraw is None else "libjpeg-turbo and LibRaw"
+    print(f"{libraries}: 420 combinations, {total:,} samples per direction", flush=True)
     gray = rng.integers(256, size=(25, 31), dtype=np.uint8)
     for p in range(1, 8):
         stream = subprocess.check_output(["cjpeg", "-lossless", str(p), "-restart", "1"],
