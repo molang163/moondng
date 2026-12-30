@@ -1601,6 +1601,38 @@ def phone_blocks(page, path):
     page.context.close()
 
 
+def phone_switch(page):
+    page.locator("#file").set_input_files([SAMPLE, SAMPLE])
+    ready(page)
+    # Tap one cell three times before its first reply. A failed open,
+    # unlike an open still in progress, must allow a retry on the same cell.
+    opens = page.locator(".frame").last.evaluate("""frame => {
+        const post = Worker.prototype.postMessage;
+        let count = 0;
+        Worker.prototype.postMessage = function (m, ...args) {
+            if (m.kind === "open" && m.pixels) {
+                count++;
+                queueMicrotask(() => this.onmessage({data: {id: m.id, error: "read failed"}}));
+                return;
+            }
+            return post.call(this, m, ...args);
+        };
+        try {
+            for (let i = 0; i < 3; i++) frame.click();
+            return count;
+        } finally {
+            Worker.prototype.postMessage = post;
+        }
+    }""")
+    if opens != 1:
+        raise ValueError(f"tapping the same loading photo started {opens} decodes")
+    expect(page.locator("#load-error")).to_be_visible()
+    page.locator(".frame").last.tap()
+    ready(page)
+    expect(page.locator(".frame").last).to_have_class(re.compile(r"\bon\b"))
+    page.context.close()
+
+
 def panorama(page, path):
     # With three workers, PPM transfers LinearRaw strips between workers.
     # PNG renders on the worker holding the original samples.
@@ -1670,7 +1702,7 @@ def main():
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
-                unavailable_engine, pending_adjustment, padded_strips, phone_blocks)
+                unavailable_engine, pending_adjustment, padded_strips, phone_blocks, phone_switch)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1722,7 +1754,7 @@ def main():
                 options = browser_options(args, limit_memory=section is low_memory)
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, phone_blocks, brush_recipe, unmatched_preview,
+                    mobile = section in (phone, phone_export, phone_blocks, phone_switch, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
                     if section in (panorama, bayer_strips, padded_strips, phone_blocks, switch_large,
                                    late_bayer_export, unavailable_engine, pending_adjustment):

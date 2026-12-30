@@ -313,7 +313,11 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
   }
   frame.recall()
   cell.on("click", _ => {
-    if app.current is Some(now) && physical_equal(now, frame) && view.ready {
+    // Do not queue another decode while opening this photo. A failed
+    // open can still be retried by tapping its cell again.
+    if app.current is Some(now) &&
+      physical_equal(now, frame) &&
+      frame.error is None {
       return
     }
     view.open(frame)
