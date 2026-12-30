@@ -31,7 +31,7 @@ fn Reader::model(
   local_tables? : GroupTables,
 ) -> Model raise DecodeError {
   let nodes = []
-  let tree = self.entropy(6, 0).start(self)
+  let tree = self.entropy(6, 0, local_tables?).start(self)
   let mut total = 1
   let mut leaves = 0
   let mut level_end = 1
@@ -55,14 +55,14 @@ fn Reader::model(
       nodes.push(Leaf(leaves, predictor, offset, (mantissa + 1) << shift))
       leaves += 1
     } else {
-      guard total <= 4093 else { raise LimitExceeded("prediction tree") }
+      guard total <= 8189 else { raise LimitExceeded("prediction tree") }
       nodes.push(Split(property, unpack_signed(tree.read(0)), total))
       total += 2
     }
   }
   tree.finish()
   self.budget.reserve(nodes.length() * 5)
-  let code = self.entropy(leaves, 0, local_tables?)
+  let code = self.entropy(leaves, 0, local_tables?, pixel_code=true)
   let (first_error, error_codes) = weighted_codes(nodes, code)
   { nodes, code, first_error, error_codes, weights: None, }
 }

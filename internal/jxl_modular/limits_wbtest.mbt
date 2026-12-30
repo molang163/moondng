@@ -123,3 +123,86 @@ test "independent group prefix tables fit the same workspace" {
     assert_eq(sample.to_int(), 1 + i / 256 % 2)
   }
 }
+
+///|
+// Model syntax only. A two-symbol code emits 4095 splits, 4096 leaves
+// and a single constant residual distribution. One more split is too many.
+test "the tree limit counts leaves as well as branches" {
+  for extra in [false, true] {
+    let bits = @buffer.Buffer()
+    bits.write_bytesview(b"\xf2\x43\x59")
+    for _ in 0..<1023 {
+      bits.write_byte(b'\x55')
+    }
+    bits.write_byte(if extra { b'\x05' } else { b'\x01' })
+    for _ in 0..<2559 {
+      bits.write_byte(b'\x00')
+    }
+    bits.write_bytesview(if extra { b"\x00\xe4\x03" } else { b"\xc8\x07" })
+    let r = Reader::new(bits.to_bytes())
+    if extra {
+      assert_true(
+        (Ok(r.model()) catch { e => Err(e) })
+        is Err(LimitExceeded("prediction tree")),
+      )
+    } else {
+      assert_eq(r.model().nodes.length(), 8191)
+    }
+  }
+}
+
+///|
+// 256 independent 256x1 groups, alternating singleton ANS tokens 2 and 4.
+// Charging a fresh 4096-slot table per group would exhaust the model budget.
+test "local ANS tables are overwritten between groups" {
+  let stream = @buffer.Buffer()
+  stream.write_bytesview(
+    b"\xff\x0a\x00\x00\xff\xff\x01\x40\x71\x23\x08\x02\x01\x00\x14",
+  )
+  for _ in 0..<50 {
+    stream.write_byte(b'\x00')
+  }
+  for _ in 0..<128 {
+    stream.write_bytesview(b"\x28\x80\x02")
+  }
+  stream.write_bytesview(b"\x89\xfc\x50\x02\x1f")
+  for _ in 0..<128 {
+    stream.write_bytesview(b"\x22\x3f\x94\x00\xda\x00\x00\x98\x00\x00")
+    stream.write_bytesview(b"\x22\x3f\x94\x00\x5a\x01\x00\x30\x01\x00")
+  }
+  let image = decode(stream.to_bytes())
+  assert_eq(image.header.groups, 256)
+  assert_eq(image.samples.length(), 65536)
+  for i, sample in image.samples {
+    assert_eq(sample.to_int(), 1 + i / 256 % 2)
+  }
+}
+
+///|
+// Two local codes can be alive together. Starting another group should
+// recycle both tables even when there is no budget left for a third.
+test "local ANS storage tracks simultaneous histograms" {
+  let pool : GroupTables = {
+    slots: FixedArray::make(16, []),
+    ans: [],
+    used: 0,
+  }
+  let budget : Budget = { entries: 8192, }
+  fn singleton(bytes : Bytes) -> FixedArray[Int32] raise DecodeError {
+    Reader::new(bytes[:], budget~).entropy(1, 0, local_tables=pool).ans[0]
+  }
+  let first = singleton(b"\x80\x00")
+  let second = singleton(b"\x80\x02")
+  assert_eq(first[0] & 255, 0)
+  assert_eq(second[0] & 255, 1)
+  assert_eq(budget.entries, 0)
+  assert_true(
+    (Ok(singleton(b"\x80\x00")) catch { e => Err(e) })
+    is Err(LimitExceeded("model storage")),
+  )
+  pool.used = 0
+  assert_true(physical_equal(singleton(b"\x80\x02"), first))
+  assert_true(physical_equal(singleton(b"\x80\x00"), second))
+  assert_eq(first[4095] & 255, 1)
+  assert_eq(second[4095] & 255, 0)
+}

@@ -32,9 +32,12 @@ fn Prefix::constant(symbol : Int32) -> Prefix {
 }
 
 ///|
-// An array of each size costs at most 65,535 Int32s in total. Every
-// complete canonical code overwrites the entire array before use.
+// Each complete prefix code overwrites its whole table. One per width
+// costs at most 65,535 Int32s. Each local ANS histogram needs its own
+// 4,096 slots until the group is finished, including trees and maps.
 priv struct GroupTables {
+  ans : Array[FixedArray[Int32]]
+  mut used : Int32
   slots : FixedArray[FixedArray[Int32]]
 }
 

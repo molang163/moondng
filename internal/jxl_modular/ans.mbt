@@ -6,8 +6,10 @@
 // The writer in ../jxl_encode/vardct_ans.mbt uses the same normalized
 // distribution format. Each bucket holds a contiguous range of ranks
 // from its own symbol, followed by ranks from at most one other symbol.
-fn alias_slots(freq : FixedArray[Int32]) -> FixedArray[Int32] raise DecodeError {
-  let slots = FixedArray::make(4096, 0)
+fn alias_slots(
+  freq : FixedArray[Int32],
+  slots : FixedArray[Int32],
+) -> FixedArray[Int32] raise DecodeError {
   let size = 4096 / freq.length()
   let small = []
   let large = []
@@ -104,6 +106,7 @@ fn Reader::frequency_width(self : Reader) -> Int32 raise DecodeError {
 fn Reader::histogram(
   self : Reader,
   alphabet : Int32,
+  slots : FixedArray[Int32],
 ) -> FixedArray[Int32] raise DecodeError {
   let freq = FixedArray::make(alphabet, 0)
   if self.flag() {
@@ -118,7 +121,7 @@ fn Reader::histogram(
     } else {
       freq[a] = 4096
     }
-    return alias_slots(freq)
+    return alias_slots(freq, slots)
   }
   if self.flag() {
     let n = 1 + self.small_uint(3)
@@ -126,7 +129,7 @@ fn Reader::histogram(
     for i in 0..<n {
       freq[i] = 4096 / n + (if i < 4096 % n { 1 } else { 0 })
     }
-    return alias_slots(freq)
+    return alias_slots(freq, slots)
   }
   let mut log = 0
   while log < 3 && self.flag() {
@@ -172,7 +175,7 @@ fn Reader::histogram(
   }
   guard left > 0 else { raise Invalid("negative ANS remainder") }
   freq[omit] = left
-  alias_slots(freq)
+  alias_slots(freq, slots)
 }
 
 ///|

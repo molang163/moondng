@@ -202,11 +202,13 @@ edge record, including for palette planes. The decoder shares 1,024
 precomputed integer weights. A compact error tree can cache up to 2,048
 histogram references per model. The shared model budget charges up to
 1,048,576 slots for entropy tables, alphabet widths, tree fields and palette entries
-across all sections. A group with a single local pixel histogram can
-reuse a prefix lookup table of the same width from an earlier group.
-Every allocation counts against the budget. The complete code fills
-all entries before decoding any pixels. Global tables and simultaneous
-histograms have separate storage. Trees have at most 4,095 nodes and depth 32.
+across all sections. Each local ANS histogram uses its own 4,096-slot
+table while decoding a group, including histograms for the prediction
+tree and context maps. Once the group is complete, the next group can
+refill those tables. A single local pixel histogram can also reuse a
+prefix table of the same width. Only new allocations count against the
+budget. Global tables stay separate. Prediction trees have at most
+8,191 nodes (including leaves) and depth 32.
 Reconstructed values must stay within ±131,071 before inverse transforms.
 
 The directory must cover the frame exactly. Empty required sections

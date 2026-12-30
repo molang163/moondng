@@ -465,7 +465,11 @@ fn ModularGroup::tiles(
   }
   // Only one local group model is live at a time. Never lend its tables
   // to a global or shared tree, which may still be needed by later groups.
-  let local_tables : GroupTables = { slots: FixedArray::make(16, []), }
+  let local_tables : GroupTables = {
+    slots: FixedArray::make(16, []),
+    ans: [],
+    used: 0,
+  }
   let nx = (width + side - 1) / side
   for i in 0..<groups {
     let x = i % nx * side
@@ -473,6 +477,7 @@ fn ModularGroup::tiles(
     let w = side.min(width - x)
     let h = side.min(height - y)
     let r = section(start + i)
+    local_tables.used = 0
     let part = r.group(shared, main.planes, depth=main.depth, local_tables~)
     part.reconstruct(r, modular_stream(start - 2, i), w, h, part.planes, planes)
     part.expand(planes, w, h)
