@@ -379,3 +379,79 @@ test "a negative baseline bends only above quarter gray and preserves the middle
   assert_true((b - 0.1522222222222222).abs() < 1.0e-12)
   assert_true((g - (r + b) / 2.0).abs() < 1.0e-12)
 }
+
+///|
+test "sRGB look preserves byte and scene rounding after the profile curve" {
+  let unit = [0.0, 1.0, 1.0, 0.0, 1.0, 1.0]
+  fn profile(high : Array[Double]) -> CameraProfile raise DngError {
+    decode(
+      container_fixture(root_extra={
+        50981: (4, [1, 2, 2]),
+        50982: hue_sat_field(unit + high),
+        51108: (4, [1]),
+        50940: hue_sat_field([0.0, 0.0, 0.25, 0.375, 0.75, 0.875, 1.0, 1.0]),
+      }),
+    ).chosen()
+  }
+  let camera = profile([0.0, 1.0, 1.0, -175.0, 1.2, 0.7])
+  assert_false(camera.prepare_look([]).unwrap().quick_srgb)
+  let look = camera.prepare_look([], display=true, shadow_gain=0.8).unwrap()
+  let changed = [false, false]
+  for i in 0..<4096 {
+    let r = i.to_double() / 4096.0
+    let g = 0.9 - r
+    let b = 1.03 * r
+    let exact = look.apply(0.0, 0.0, r, g, b)
+    for j, rounding in [ProfileRounding::SrgbByte, SceneFloat] {
+      let fast = look.apply(0.0, 0.0, r, g, b, rounding~)
+      changed[j] = changed[j] || fast.tuple() != exact.tuple()
+      for (a, b) in [(fast.0, exact.0), (fast.1, exact.1), (fast.2, exact.2)] {
+        if rounding is SrgbByte {
+          assert_eq(srgb8(a), srgb8(b))
+        } else {
+          assert_eq(Float::from_double(a), Float::from_double(b))
+        }
+      }
+    }
+  }
+  assert_true(changed[0] && changed[1])
+  // An identity look places the red channel right on rounding boundaries.
+  let identity = RgbMatrix::new([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+  let look = profile(unit).prepare_look([], display=true).unwrap()
+  let flat = { ..look, to_rimm: identity, to_srgb: identity, curve: None, }
+  for i in 0..<255 {
+    for
+      (r, mode) in [
+        (srgb_thresholds[i], ProfileRounding::SrgbByte),
+        (0.5 + (2 * i + 1).to_double() / 33554432.0, SceneFloat),
+      ] {
+      let exact = flat.apply(0.0, 0.0, r, r / 2.0, 0.0)
+      let fast = flat.apply(0.0, 0.0, r, r / 2.0, 0.0, rounding=mode)
+      assert_eq(fast.tuple(), exact.tuple())
+    }
+  }
+}
+
+///|
+test "unbounded sRGB looks and linear output keep the original powers" {
+  for
+    (scale, curve) in [
+      (1.0, [0.0, 0.0, 0.001, 0.8, 1.0, 1.0]),
+      (1.0, [0.01, 0.1, 1.0, 1.0]),
+      (1000.0, [0.0, 0.0, 1.0, 1.0]),
+    ] {
+    let raw = decode(
+      container_fixture(root_extra={
+        50981: (4, [1, 2, 2]),
+        50982: hue_sat_field([
+          0.0, 1.0, 1.0, 0.0, scale, 1.0, 0.0, 1.0, 1.0, 150.0, 0.5, 0.9,
+        ]),
+        51108: (4, [1]),
+        50940: hue_sat_field(curve),
+      }),
+    )
+    let profile = raw.chosen()
+    assert_false(profile.prepare_look([], display=true).unwrap().quick_srgb)
+    assert_false(profile.prepare_look([]).unwrap().quick_srgb)
+  }
+}

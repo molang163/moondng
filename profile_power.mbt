@@ -55,6 +55,12 @@ let encode22 : ProfilePower = ProfilePower::new(1.0 / 2.2)
 let decode22 : ProfilePower = ProfilePower::new(2.2)
 
 ///|
+let encode24 : ProfilePower = ProfilePower::new(1.0 / 2.4)
+
+///|
+let decode24 : ProfilePower = ProfilePower::new(2.4)
+
+///|
 priv enum ProfileRounding {
   Exact
   SrgbByte
@@ -68,9 +74,13 @@ priv enum ProfileRounding {
 // decoding, matrix and normalized weighted sum. Restrict this shortcut
 // to SDR, non-sequential tables with bounded inputs and no later edits.
 #inline
-fn ProfileRounding::stable(self : ProfileRounding, x : Double) -> Bool {
-  let lo = x - 2.0e-12
-  let hi = x + 2.0e-12
+fn ProfileRounding::stable(
+  self : ProfileRounding,
+  x : Double,
+  margin~ : Double = 2.0e-12,
+) -> Bool {
+  let lo = x - margin
+  let hi = x + margin
   match self {
     Exact => false
     SrgbByte => srgb8(lo) == srgb8(hi)

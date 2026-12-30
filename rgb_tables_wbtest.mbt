@@ -207,7 +207,7 @@ test "only weighted RGB tables with identical coordinates share a grid" {
 
 ///|
 test "profile power stays close to pow on both sides of every interval" {
-  for power in [encode22, decode22] {
+  for power in [encode22, decode22, encode24, decode24] {
     for i in 0..<(16 * 128) {
       for offset in [-1, 0, 0x8000, 0xffff] {
         let bits = (111 << 23) + (i << 16) + offset

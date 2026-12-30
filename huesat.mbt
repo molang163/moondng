@@ -273,6 +273,7 @@ fn HueSatTransform::map_rgb(
   r : Double,
   g : Double,
   b : Double,
+  rounding~ : ProfileRounding = Exact,
 ) -> RGB {
   let peak = r.max(g).max(b)
   let chroma = peak - r.min(g).min(b)
@@ -289,7 +290,11 @@ fn HueSatTransform::map_rgb(
   }
   let s = chroma / peak
   // With encoding 1, both indexing and scaling operate on encoded V.
-  let v = if self.maps.encoding == 1 { srgb_transfer(peak) } else { peak }
+  let v = if self.maps.encoding == 1 {
+    srgb_transfer(peak, quick=rounding is SrgbByte)
+  } else {
+    peak
+  }
   let HueSatDelta(shift, sat_scale, value_scale) = self.lookup(h, s, v)
   let h = (h + shift / 60.0) % 6.0
   let h = if h < 0.0 { h + 6.0 } else { h }
@@ -299,7 +304,11 @@ fn HueSatTransform::map_rgb(
   } else {
     (v * value_scale).min(1.0)
   }
-  let v = if self.maps.encoding == 1 { srgb_decode(v) } else { v }
+  let v = if self.maps.encoding == 1 {
+    srgb_decode(v, quick=!(rounding is Exact))
+  } else {
+    v
+  }
   let sector = h.to_int().min(5)
   let d = v * s
   let t = d * (h - sector.to_double())
@@ -341,12 +350,13 @@ fn HueSatTransform::map_rimm(
   r : Double,
   g : Double,
   b : Double,
+  rounding~ : ProfileRounding = Exact,
 ) -> RGB {
   let r = r.max(0.0)
   let g = g.max(0.0)
   let b = b.max(0.0)
   if !self.maps.hdr || self.maps.values == 1 {
-    return self.map_rgb(r, g, b)
+    return self.map_rgb(r, g, b, rounding~)
   }
   let RGB(r, g, b) = self.map_rgb(hdr_encode(r), hdr_encode(g), hdr_encode(b))
   RGB(hdr_decode(r), hdr_decode(g), hdr_decode(b))
