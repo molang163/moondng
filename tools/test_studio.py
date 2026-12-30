@@ -1512,20 +1512,29 @@ def interrupted_open(page):
     page.context.close()
 
 
-def bayer_strips(page, path):
-    # With at most two workers the first one can decode the strips from
-    # the file it already read to look for an embedded preview.
+def count_strip_reads(page, path, cores):
     page.add_init_script("""{
-        Object.defineProperty(navigator, "hardwareConcurrency", {value: 2});
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: CORES});
         const post = Worker.prototype.postMessage;
-        window.rereads = 0;
+        window.rereads = window.startedHands = 0;
         Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind === "start") {
+                this.addEventListener("message", ({data}) => {
+                    if (data.kind === "start" && !data.error) window.startedHands++;
+                });
+            }
             if (args[0].kind === "decode") window.rereads++;
             return post.apply(this, args);
         };
-    }""")
+    }""".replace("CORES", str(cores)))
     page.goto(path.resolve().as_uri())
     page.locator("html.started").wait_for()
+
+
+def bayer_strips(page, path):
+    # With at most two workers the first one can decode the strips from
+    # the file it already read to look for an embedded preview.
+    count_strip_reads(page, path, 2)
     samples, tags, _ = bayer(1, [0, 1, 2])
     with tempfile.TemporaryDirectory() as folder:
         photo = Path(folder) / "strips.dng"
@@ -1536,6 +1545,36 @@ def bayer_strips(page, path):
             raise ValueError("Bayer strips changed during import")
         if page.evaluate("window.rereads"):
             raise ValueError("small worker pool reread Bayer strips from the file")
+    page.context.close()
+
+
+def padded_strips(page, path):
+    # Word padding after odd-length strips belongs in the same read.
+    # A larger hole must still start a separate file read.
+    count_strip_reads(page, path, 5)
+    page.wait_for_function("() => window.startedHands === 3")
+    samples, tags, _ = bayer(1, [0, 1, 2])
+    samples = (samples[:, :-1] >> 8).astype("u1")
+    tags[50829] = ("I", (1, 3, *samples.shape))
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "padded.dng"
+        write_cfa(photo, samples, tags)
+        source = photo.read_bytes()
+        with tifffile.TiffFile(photo, mode="r+") as tif, photo.open("ab") as out:
+            image = tif.pages[0]
+            offsets = []
+            for pos, size, gap in zip(image.dataoffsets, image.databytecounts, (0, 1, 3, 1), strict=True):
+                out.write(b"\xff" * gap)
+                offsets.append(out.tell())
+                out.write(source[pos:pos + size])
+            image.tags[273].overwrite(offsets)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "Data").read_bytes() != samples.astype("<u2").tobytes():
+            raise ValueError("padding entered the decoded Bayer strips")
+        reads = page.evaluate("window.rereads")
+        if reads != 2:
+            raise ValueError(f"expected two padded batches, got {reads} reads")
     page.context.close()
 
 
@@ -1607,8 +1646,8 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
-                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
-                unavailable_engine, pending_adjustment)
+                merge_pair, low_memory, panorama, bayer_strips, padded_strips, switch_large, late_bayer_export,
+                interrupted_open, unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1662,7 +1701,7 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, switch_large, late_bayer_export,
+                    if section in (panorama, bayer_strips, padded_strips, switch_large, late_bayer_export,
                                    unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
