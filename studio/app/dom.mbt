@@ -216,6 +216,13 @@ extern "js" fn touch_screen() -> Bool =
   #|() => matchMedia("(pointer: coarse)").matches
 
 ///|
+/// Picture and slider gestures stop propagation on the target.
+extern "js" fn on_touch_start(act : () -> Unit) -> Unit =
+  #|act => addEventListener("pointerdown", e => {
+  #|  if (e.pointerType === "touch") act()
+  #|}, {capture: true, passive: true})
+
+///|
 extern "js" fn stop(event : Js) -> Unit =
   #|(event) => { event.preventDefault(); event.stopPropagation() }
 

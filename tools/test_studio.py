@@ -1189,6 +1189,14 @@ def drag_preview(page, canvas, *, touch=False):
     if canvas == "#detail":
         expect(image).to_have_js_property("keptDetail", True)
     page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+    if touch and canvas == "#base":
+        # A trackpad can stay over the preset while a finger touches the photo.
+        look = page.locator(".presets").get_by_role("button", name="Clear", exact=True)
+        look.dispatch_event("pointerenter", {"pointerType": "mouse"})
+        page.wait_for_function("matches => !matches()", arg=original, timeout=5000)
+        image.tap()
+        page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+        expect(undo).to_be_disabled()
     original.dispose()
 
 
