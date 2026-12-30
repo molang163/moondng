@@ -1,0 +1,5 @@
+import {
+  "molang163/jxl",
+}
+
+pkgtype(kind: "executable")
