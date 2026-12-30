@@ -177,7 +177,7 @@ test "parts cleaned separately fit together" {
   let edits = { ..Edits::new(), noise: 50.0, color_noise: 50.0, sharpen: 40.0, }
   for scale in [1.0, 0.5] {
     let side = (256.0 * scale).to_int()
-    let whole = part(scene, photo, analysis, edits, scale, 0, 0, side, side)
+    let whole = part(scene, photo, analysis, edits, side, side, scale~)
     let renderer = Renderer::new(
       photo,
       analysis,
@@ -196,10 +196,10 @@ test "parts cleaned separately fit together" {
     }
   }
   // Nothing happens without a measurement or without an amount.
-  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 256, 256)
+  let plain = part(scene, photo, analysis, Edits::new(), 256, 256)
   let photo = Photo::new(256, 256)
   let edits = { ..edits, sharpen: 0.0, }
-  assert_eq(plain, part(scene, photo, analysis, edits, 1.0, 0, 0, 256, 256))
+  assert_eq(plain, part(scene, photo, analysis, edits, 256, 256))
 }
 
 ///|

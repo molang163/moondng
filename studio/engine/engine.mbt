@@ -107,9 +107,9 @@ fn optional(value : Double?) -> Json {
 }
 
 ///|
-/// Decode the file in place of the previous one. With `pixels=false` only its
-/// description and color data are kept. Returns the length of a JSON report
-/// written to memory.
+/// Replace the current file and return the JSON report length in bytes.
+/// With `pixels=false`, a worker can still decode its own Bayer copy when
+/// the memory budget allows replicas.
 #export_name("open")
 pub fn open_file(
   pixels : Bool,
@@ -215,29 +215,6 @@ pub fn open_file(
 }
 
 ///|
-/// Use the same profile for the camera samples and their row transforms.
-/// In particular, a display tile may have clipped channels before binning.
-fn camera_tile(
-  raw : @dng.RawImage,
-  x : Int32,
-  y : Int32,
-  width : Int32,
-  height : Int32,
-  step : Int32,
-  ahd : Bool,
-  linear : Bool,
-  reuse : FixedArray[Float],
-) -> @dng.SceneTile raise @dng.DngError {
-  let source = if linear { @hdr.hdr_profile(raw) } else { raw }
-  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
-    AHD
-  } else {
-    Bilinear
-  }
-  source.scene(x~, y~, width~, height~, step~, algorithm~, linear~, reuse~)
-}
-
-///|
 /// Take a rectangle in photograph pixels out of the decoded file, averaging
 /// `step` × `step` pixels. `tile_part` hands out its pixels. Returns 1 on success
 /// or a negative JSON length for a rejected tile.
@@ -266,17 +243,26 @@ pub fn tile(
     state.camera_band = Some(camera)
     return 1
   }
-  let part = camera_tile(
-    raw,
-    x,
-    y,
-    width,
-    height,
-    step,
-    ahd,
-    linear,
-    state.scratch,
-  ) catch {
+  let part = try {
+    // Use the same profile for the camera samples and their row transforms.
+    // A display tile may have clipped channels before binning.
+    let source = if linear { @hdr.hdr_profile(raw) } else { raw }
+    let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+      AHD
+    } else {
+      Bilinear
+    }
+    source.scene(
+      x~,
+      y~,
+      width~,
+      height~,
+      step~,
+      algorithm~,
+      linear~,
+      reuse=state.scratch,
+    )
+  } catch {
     e => return -write_json(@inspect.diagnostic(e))
   }
   state.tile = Some(part)
@@ -492,10 +478,10 @@ fn renderer_for(
 }
 
 ///|
-/// Render as RGBA into memory, followed by the histogram as 1024 Int32. The
-/// request can ask for the area of a local adjustment with `mask`, counted
-/// from 1, and for marks on clipped pixels with `clip`. Returns the number of
-/// picture bytes, 0 if nothing can be shown, or a negative error length.
+/// Render RGBA into memory. A nonzero `histogram` appends 1024 Int32 values.
+/// Use `mask` to show a local adjustment area (counted from 1) and `clip`
+/// to mark clipped pixels. Returns the number of picture bytes, 0 if nothing
+/// can be shown, or a negative error length.
 #export_name("render_rgba")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)

@@ -5,6 +5,7 @@
 /// The host passes an output name and the same options as "moondng develop".
 /// A zero-length buffer requests option validation only. The host rejects empty files.
 fn render(args : ArrayView[String], data : Bytes) -> Bytes raise {
+  // Node passes --recipe bytes as base64 and selects profiles by embedded name or index.
   let output = args[0]
   let plan = match @develop.plan(output, args[1:]) {
     Develop(plan) => plan

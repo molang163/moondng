@@ -1058,7 +1058,7 @@ pub fn RawImage::develop_with(
   guard bits == 8 || bits == 16 else {
     raise InvalidOption("output depth must be 8 or 16 bits")
   }
-  let result = self.render(
+  let options = self.render_options(
     settings,
     tone~,
     bits~,
@@ -1066,6 +1066,7 @@ pub fn RawImage::develop_with(
     mask?,
     background~,
   )
+  let result = self.render(options)
   {
     width: result.width,
     height: result.height,
@@ -1158,7 +1159,8 @@ pub fn RawImage::develop_float_with(
   self : RawImage,
   settings : DevelopSettings,
 ) -> FloatImage raise DngError {
-  let result = self.render(settings, tone=Linear, bits=32, preview_edge=0)
+  let options = self.render_options(settings, tone=Linear, bits=32)
+  let result = self.render(options)
   {
     width: result.width,
     height: result.height,
@@ -1203,15 +1205,36 @@ fn check_float_output(width : Int32, height : Int32) -> Unit raise DngError {
 }
 
 ///|
-fn RawImage::render(
+// Resolve camera defaults and output constraints before starting the row loop.
+// The preview uses the same orientation, profile coordinates and masks.
+priv struct RenderOptions {
+  scale : ScaleRows?
+  rounding : ProfileRounding
+  bits : Int32
+  background : MaskBackground
+  preview_edge : Int32
+  orientation : Int32
+  layout : Layout
+  geometry : RenderGeometry
+  profile_geometry : RenderGeometry
+  output : OutputTransform
+  frame : RenderSource
+  masks : Array[SemanticMask]
+  opacity : Opacity?
+  selection : SemanticMask?
+  edit_white : Array[Double]
+}
+
+///|
+fn RawImage::render_options(
   self : RawImage,
   settings : DevelopSettings,
   tone~ : Tone,
   bits~ : Int32,
-  preview_edge~ : Int32,
+  preview_edge~ : Int32 = 0,
   mask? : AuxiliaryImage,
   background~ : MaskBackground = Transparent,
-) -> Rendered raise DngError {
+) -> RenderOptions raise DngError {
   guard self.data.length() > 0 else {
     raise InvalidOption("image has no decoded pixels")
   }
@@ -1256,7 +1279,8 @@ fn RawImage::render(
   if bits == 32 {
     check_float_output(crop.width, crop.height)
   }
-  guard crop.layout(orientation.unwrap_or(meta.orientation)) is Some(layout) else {
+  let orientation = orientation.unwrap_or(meta.orientation)
+  guard crop.layout(orientation) is Some(layout) else {
     raise InvalidOption("orientation must be between 1 and 8")
   }
   guard icc == Off || (!highlights && !look) else {
@@ -1313,10 +1337,11 @@ fn RawImage::render(
         _ => raise InvalidOption("expected a transparency or semantic mask")
       }
   }
+  guard preview_edge >= 0 && preview_edge <= 2048 else {
+    raise InvalidOption("preview_edge must be between 0 and 2048")
+  }
   let frame = self.render_source(plan, output, settings, opacity?)
   let channels = frame.channels
-  let gains = frame.gains
-  let preview_gain = frame.preview_gain
   // An editable SDR preview can switch between display and linear tone.
   // Keep both averages when resizing, even if the first render is linear.
   let edit_white = if preview_edge == 0 ||
@@ -1331,7 +1356,7 @@ fn RawImage::render(
     // expressing the SDR saturation point in this linear render's units.
     try {
       let sdr = meta.camera.transform(single, temperature, tint, display=true)
-      gains.mapi((c, gain) => gain / sdr.gains[c])
+      frame.gains.mapi((c, gain) => gain / sdr.gains[c])
     } catch {
       // An invalid SDR projection must not prevent linear output. An
       // actual switch to that profile will report the transform error.
@@ -1340,41 +1365,70 @@ fn RawImage::render(
   } else {
     Array::make(channels, 1.0)
   }
-  let edit_display = !edit_white.is_empty()
-  let has_recovery = frame.recovered is Some(_)
   let scale = ScaleRows::new(
     meta,
     geometry,
-    if has_recovery {
-      channels + 1
-    } else {
-      channels
-    },
+    channels + (if frame.recovered is Some(_) { 1 } else { 0 }),
     opacity is Some(_),
     output.clip_camera && channels > 1,
     edit_white,
   )
-  let preview = if preview_edge == 0 {
+  {
+    scale,
+    rounding: if bits == 8 && tone != Linear && background == Transparent {
+      SrgbByte
+    } else {
+      Exact
+    },
+    bits,
+    background,
+    preview_edge,
+    orientation,
+    layout,
+    geometry,
+    profile_geometry,
+    output,
+    frame,
+    masks,
+    opacity,
+    selection,
+    edit_white,
+  }
+}
+
+///|
+fn RawImage::render(
+  self : RawImage,
+  options : RenderOptions,
+) -> Rendered raise DngError {
+  let {
+    scale,
+    bits,
+    background,
+    layout,
+    geometry,
+    profile_geometry,
+    output,
+    frame,
+    opacity,
+    selection,
+    ..
+  } = options
+  let meta = self.meta
+  let crop = geometry.bounds
+  let channels = frame.channels
+  let preview_gain = frame.preview_gain
+  let masked = opacity is Some(_) || selection is Some(_)
+  let edit_display = !options.edit_white.is_empty()
+  let has_recovery = frame.recovered is Some(_)
+  let preview = if options.preview_edge == 0 {
     None
   } else {
-    Some(
-      EditPreview::new(
-        self,
-        output,
-        orientation.unwrap_or(meta.orientation),
-        preview_edge,
-        profile_geometry,
-        masks,
-        channels,
-        has_recovery,
-        edit_white~,
-        scaled=scale is Some(_),
-      ),
-    )
+    Some(EditPreview::new(self, options))
   }
   let stride = 3 * (bits / 8)
   let max_code = if bits == 8 { 255 } else { 65535 }
-  let linear = tone == Linear
+  let linear = output.tone == Linear
   let pixels : FixedArray[Byte] = FixedArray::make(
     crop.width * crop.height * stride,
     0,
@@ -1385,7 +1439,7 @@ fn RawImage::render(
   } else {
     values
   }
-  let alpha = if mask is Some(_) && background == Transparent {
+  let alpha = if masked && background == Transparent {
     Some(FixedArray::make(crop.width * crop.height * (bits / 8), b'\x00'))
   } else {
     None
@@ -1393,27 +1447,15 @@ fn RawImage::render(
   // Reuse one line even for rotated output. Alpha stays in linear light,
   // outside the profile, and recovery adds a channel only when needed.
   let colors = FixedArray::make(crop.width * 3, 0.0)
-  let coverage = FixedArray::make(
-    if background != Transparent {
-      crop.width
-    } else {
-      0
-    },
-    0.0,
-  )
-  let recovered = FixedArray::make(
-    if has_recovery {
-      crop.width
-    } else {
-      0
-    },
-    0.0,
-  )
+  let coverage_width = if background == Transparent { 0 } else { crop.width }
+  let recovery_width = if has_recovery { crop.width } else { 0 }
+  let coverage = FixedArray::make(coverage_width, 0.0)
+  let recovered = FixedArray::make(recovery_width, 0.0)
   let balance = []
   let start_x = geometry.x.to_int() - meta.active.x
   let start_y = geometry.y.to_int() - meta.active.y
   let direct = scale is None &&
-    mask is None &&
+    !masked &&
     preview is None &&
     frame.direct_rgb(output)
   let repeat = if direct && bits == 8 {
@@ -1528,56 +1570,13 @@ fn RawImage::render(
       count,
       profile_geometry,
       line,
-      rounding=if bits == 8 && !linear && background == Transparent {
-        SrgbByte
-      } else {
-        Exact
-      },
+      rounding=options.rounding,
     )
     if repeat is Some(cache) {
       cache.scatter(colors, pixels, row, layout.step_x, linear)
       continue
     }
-    // Keep the common transfer loop independent of compositing and the
-    // higher precision encoders. The destination step still handles EXIF.
-    if bits == 8 && !linear && background == Transparent {
-      for x in 0..<crop.width {
-        let i = (row + x * layout.step_x) * 3
-        pixels[i] = srgb8(colors[3 * x]).to_byte()
-        pixels[i + 1] = srgb8(colors[3 * x + 1]).to_byte()
-        pixels[i + 2] = srgb8(colors[3 * x + 2]).to_byte()
-      }
-      continue
-    }
-    for x in 0..<crop.width {
-      let r = colors[3 * x]
-      let g = colors[3 * x + 1]
-      let b = colors[3 * x + 2]
-      let i = (row + x * layout.step_x) * stride
-      if bits == 32 {
-        store_float(pixels, i, r)
-        store_float(pixels, i + 4, g)
-        store_float(pixels, i + 8, b)
-        continue
-      }
-      if background != Transparent {
-        let a = coverage[x]
-        // Composite in linear light, before the sRGB transfer function.
-        let bg = if background == White { 1.0 - a } else { 0.0 }
-        store_rgb(
-          pixels,
-          i,
-          bits,
-          linear,
-          max_code,
-          r.clamp(min=0.0, max=1.0) * a + bg,
-          g.clamp(min=0.0, max=1.0) * a + bg,
-          b.clamp(min=0.0, max=1.0) * a + bg,
-        )
-        continue
-      }
-      store_rgb(pixels, i, bits, linear, max_code, r, g, b)
-    }
+    options.store_row(pixels, row, colors, coverage)
   }
   {
     width: layout.width,
@@ -1586,6 +1585,61 @@ fn RawImage::render(
     tone: output.tone,
     alpha: alpha.map(a => Bytes::from_array(a[:])),
     preview,
+  }
+}
+
+///|
+fn RenderOptions::store_row(
+  self : RenderOptions,
+  pixels : FixedArray[Byte],
+  row : Int32,
+  colors : FixedArray[Double],
+  coverage : FixedArray[Double],
+) -> Unit raise DngError {
+  let { bits, background, layout, .. } = self
+  let crop = self.geometry.bounds
+  // Keep the common transfer loop independent of compositing and the
+  // higher precision encoders. The destination step still handles EXIF.
+  if self.rounding is SrgbByte {
+    for x in 0..<crop.width {
+      let i = (row + x * layout.step_x) * 3
+      pixels[i] = srgb8(colors[3 * x]).to_byte()
+      pixels[i + 1] = srgb8(colors[3 * x + 1]).to_byte()
+      pixels[i + 2] = srgb8(colors[3 * x + 2]).to_byte()
+    }
+    return
+  }
+  let stride = 3 * (bits / 8)
+  let max_code = if bits == 8 { 255 } else { 65535 }
+  let linear = self.output.tone == Linear
+  for x in 0..<crop.width {
+    let r = colors[3 * x]
+    let g = colors[3 * x + 1]
+    let b = colors[3 * x + 2]
+    let i = (row + x * layout.step_x) * stride
+    if bits == 32 {
+      store_float(pixels, i, r)
+      store_float(pixels, i + 4, g)
+      store_float(pixels, i + 8, b)
+      continue
+    }
+    if background != Transparent {
+      let a = coverage[x]
+      // Composite in linear light, before the sRGB transfer function.
+      let bg = if background == White { 1.0 - a } else { 0.0 }
+      store_rgb(
+        pixels,
+        i,
+        bits,
+        linear,
+        max_code,
+        r.clamp(min=0.0, max=1.0) * a + bg,
+        g.clamp(min=0.0, max=1.0) * a + bg,
+        b.clamp(min=0.0, max=1.0) * a + bg,
+      )
+      continue
+    }
+    store_rgb(pixels, i, bits, linear, max_code, r, g, b)
   }
 }
 
