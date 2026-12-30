@@ -20,3 +20,49 @@
 | Wasm 内存 | [WebAssembly.Memory](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Memory/Memory)以 64 KiB 为一页，预留请求可能被限制，[扩容也可能失败](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/Memory/grow)。没有查到安卓 XWeb 或 iOS 微信为普通外部网页保证的内存数值。小游戏限制、手机总内存、模拟器配置都不能当作该网页的可用内存。 |
 
 暗房的[选片入口](../studio/index.html)用 `.dng,.tif,.tiff,image/x-adobe-dng` 和多选。[下载](../studio/app/dom.mbt)用成片 File 的对象 URL，[单张分享](../studio/app/main.mbt)在用户另点一次时交给系统。[离线缓存](../studio/offline.js)只服务网站。判断一次操作是否走通，要把选片、解码、生成文件、文件落盘和重新打开分开记录。
+
+## 系统选择器实测
+
+2026-12-30，用 `45be882af` 的暗房和公开的 [CC0 样片](../studio/photos/gallery.tsv)做测试。两台都是模拟器，只访问本机测试站。微信有自己的菜单和权限，表中两个测试壳的结果只适用于各自的配置。
+
+| 入口 | 打开 | 相册选片 | 文件选片 | 调整 | 相册选片后导出 | 文件选片后导出 | 断网重开 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [安卓 Chrome](#安卓-15) | 通 | 通 | 通 | 通 | 通 | 通 | 通 |
+| [安卓 WebView 壳](#安卓-15) | 通 | 通 | 通 | 通 | 断 | 断 | 通 |
+| [iOS Safari](#ios-262) | 通 | 通 | 通 | 通 | 通 | [核验中断](#ios-262) | 通 |
+| [iOS WKWebView 壳](#ios-262) | 通 | 通 | 通 | 通 | 断 | 断 | 断 |
+| 安卓微信 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 |
+| iOS 微信 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 |
+
+「通」表示这次操作成功，「断」表示这次没有走通。「待真机」表示需要装有微信的真手机。Safari 从「文件」选片后已经点了系统的「下载」，核验在读回成片前中断，保存结果未知。
+
+- **选片**要核对网页收到的文件和原件的 SHA-256，并等到照片显示。**调整**要改曝光并看到画面变化。
+- **导出**要在下载目录里找到这次新写入的 JPEG，且字节数和 SHA-256 都与网页生成的文件一致。只弹出提示、出现分享按钮或在内存中生成成片，都不能算下载成功。
+- **断网重开**要在测试站不可达时重新打开暗房。没下载过的样片仍需联网。
+
+### 安卓 15
+
+[选片、导出与断网重开，步骤 8、9](https://github.com/molang163/moondng/actions/runs/52665141853/job/162982793288#step:8:1) · [测试入口](../.github/phone/android/pick.py) · [WebView 壳](../.github/phone/android/MainActivity.java)
+
+Pixel 6 模拟器，Chrome 和系统 WebView 都是 124.0.6367.219。把 [LG G4 的 #1043](../studio/photos/gallery.tsv) 写入系统的下载集合，再读回核对。系统照片选择器里能看见它，网页收到 `18.dng`，从文件管理器收到 `1043.dng`。四次收到的都是 20,027,632 字节，SHA-256 均为 `6719693cddbbe348781592144cbd2ac375adbb8ed80e9e8753f429e2a89c97c9`。数字文件名在暗房里按拍摄时间显示。
+
+先从相册打开，再离开页面、断开模拟器到测试站的端口、重新打开。确认新页面来自 Service Worker，未缓存的网址不可达，再从文件管理器选片。两个入口都调到 +0.8 EV，导出原尺寸普通 JPEG，质量 92。四份文件均为 5,223,692 字节，SHA-256 均为 `b84e568ecd6a5ac20ba58f9b01e46609e8f94805814c63d5b4296e07379cf6ce`，与[原生命令行对照](https://github.com/molang163/moondng/actions/runs/52606832265/job/162786598503)一致。
+
+Chrome 两次都从 `/sdcard/Download/20161227_150823.jpg` 取回了文件。WebView 壳只负责把系统选择器的结果交回网页，没有实现下载。网页生成了 JPEG，但下载、相机和图片目录里都找不到它。网页也没有检测到能分享这份文件的系统接口。仅凭页面上的保存提示，无法确认用户拿到了照片。
+
+### iOS 26.2
+
+[四次选片、WKWebView 导出与断网重开](https://github.com/molang163/moondng/actions/runs/52680076714/job/163031934174#step:7:1) · [Safari 从相册下载](https://github.com/molang163/moondng/actions/runs/52693700373/job/163076472740#step:7:1) · [Safari 从文件选片、确认下载后超时](https://github.com/molang163/moondng/actions/runs/52699844540/job/163102602718#step:7:1) · [测试入口](../.github/phone/ios/pick.py) · [WKWebView 壳](../.github/phone/ios/PhoneRaw.m)
+
+iPhone 17 Pro 模拟器。把 iPhone 12 Pro 拍的 #4264 放进「文件」中 PhoneRaw 的文稿目录，再用 `simctl addmedia` 导入「照片」。XCUITest 分别点「照片图库」和「选取文件」。Safari 和 WKWebView 四次收到的都是 `4264.dng`，29,195,592 字节，SHA-256 均为 `e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2`，与原件一致。没有转成 JPEG 或 HEIC。
+
+四次都把曝光从 0 调到 +1 EV，画面变亮。导出原尺寸普通 JPEG，质量 92。Safari 的相册入口和 WKWebView 的两条入口都读到了网页生成的成片，均为 4,720,046 字节，SHA-256 均为 `e55bf545bd90aaceea06e73d07f5b555ff93cbeb10811e5bbeceb2f3b1541b94`。用同一份配方在原生命令行运行 `moondng develop 4264.dng out.jpg --recipe edits.moondng.json` 得到相同的 JPEG。复核时要用暗房另存的完整配方，包括触屏取样范围（这次是 1182 × 1128）。
+
+首次在 Safari 导出时，脚本停在系统的下载确认框。随后分开补测了两条入口。
+
+- 从相册选片，点「下载」后，在模拟器的 `Library/Safari/Downloads` 子目录找到了同一份 `20201229_142445.jpg`。没有在「文件」App 里再打开它。
+- 从文件选片，点「下载」后等了 220 秒，脚本仍没收到网页的成片信息，没能拿到 SHA-256 去核对下载目录。末帧里，下载确认框已经关闭，暗房仍显示调到 +1 EV 的照片。
+
+WKWebView 壳没有接管下载。页面两次都提示已保存，并显示「分享」，但模拟器数据目录里找不到新增或改写的同一份 JPEG。这里没有点分享，能否用分享另存还需单测。
+
+断网测试中，测试站关闭所有 GET 连接，只接收测量结果。Safari 打开新地址时由 Service Worker 接管，直接请求没缓存的网址也确实失败了。WKWebView 重新启动后无法打开暗房。
