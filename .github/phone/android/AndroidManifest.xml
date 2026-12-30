@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.moondng.phone">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                 android:usesCleartextTraffic="true">
+        <activity android:name=".MainActivity" android:exported="true"/>
+    </application>
+</manifest>

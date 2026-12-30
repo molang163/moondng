@@ -1,0 +1,74 @@
+name: Android photo picker and Files
+on:
+  push:
+    branches: [next/jan-phone]
+    paths:
+      - .github/workflows/phone-android.yml
+      - .github/phone/android/**
+      - .github/phone/observe.js
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: github.repository == 'molang163/moondng'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      RAM: 4096
+      ANDROID_SERIAL: emulator-5554
+      IMAGE: system-images;android-35-ext15;google_apis_playstore;x86_64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4afe16601ce4df3792bc42cab4a900b258d02b69
+          path: rehearsal
+          sparse-checkout: .github/android
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('studio/photos/gallery.tsv') }}
+      - name: Build this revision and verify the public DNG
+        run: |
+          mkdir evidence
+          moon update
+          python3 studio/build.py "$GITHUB_WORKSPACE/site" --gallery --sample-cache ~/.cache/moondng-gallery
+          sha256sum site/{index.html,app.js,mobile.wasm}
+          echo '6719693cddbbe348781592144cbd2ac375adbb8ed80e9e8753f429e2a89c97c9  site/samples/1043.dng' | sha256sum -c
+          python3 -m venv "$RUNNER_TEMP/pw"
+          "$RUNNER_TEMP/pw/bin/pip" install playwright==1.66.1
+          echo "$RUNNER_TEMP/pw/bin" >> "$GITHUB_PATH"
+      - name: Boot Pixel 6 and install a minimal system WebView host
+        run: |
+          bash rehearsal/.github/android/boot.sh
+          bash .github/phone/android/build.sh
+      - name: Select, edit, download and reopen offline in Chrome and WebView
+        run: |
+          PYTHONPATH=rehearsal/.github/android python -u .github/phone/android/pick.py 2>&1 | tee evidence/pick.log
+      - name: Collect native versions and picker results
+        if: always() && runner.environment == 'github-hosted'
+        run: |
+          adb -s emulator-5554 logcat -d -s PhonePick:I > evidence/host.txt
+          cat evidence/host.txt
+          bash rehearsal/.github/android/boot.sh finish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-pickers
+          path: |
+            evidence/*.png
+            evidence/*.xml
+            evidence/pick.log
+            evidence/host.txt
+            evidence/versions-*.txt
+            evidence/downloads.txt
+          retention-days: 7
