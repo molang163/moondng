@@ -23,7 +23,8 @@ class Site(SimpleHTTPRequestHandler):
     """Only local measurement POSTs stay available after disconnecting the site."""
     def do_GET(self):
         if self.server.offline:
-            self.send_error(503)
+            self.log_message("DROPPED GET %s", self.path)
+            self.close_connection = True
         elif self.path == "/network":
             self.send_response(204)
             self.end_headers()
@@ -62,6 +63,17 @@ def find(nodes, pattern, kind=None):
         if any(re.fullmatch(pattern, node.get(k, ""), re.I) for k in ["label", "name"]):
             return node
     return None
+
+
+def imported(nodes):
+    # iOS 26.2 marks every tile as invisible in XCUITest, even when its
+    # enclosing grid is visible. Use the dated tile's own frame in that grid.
+    grid = find(nodes, "photos_sectioned_layout")
+    if grid is not None:
+        photos = [n for n in grid.iter("XCUIElementTypeImage")
+                  if n.get("label", "").startswith("Photo, December 29, 2020,")]
+        if len(photos) == 1:
+            return photos[0]
 
 
 def test(udid, root, server, host, route):
@@ -147,19 +159,6 @@ def test(udid, root, server, host, route):
             print("RESULT", case, "no Photo Library option")
             return
         tap(option)
-
-        def imported(nodes):
-            # This iOS 26.2 simulator has six older stock photos. XCUITest
-            # sometimes exposes only the photo frames, without their dates.
-            match = find(nodes, r".*(?:2020|4264[.]dng|IMG_0007).*")
-            if match is not None:
-                return match
-            tiles = [n for n in nodes if n.get("visible") == "true" and
-                     n.tag.endswith(("Cell", "Image")) and 128 <= int(n.get("width")) <= 135
-                     and 128 <= int(n.get("height")) <= 135]
-            if len({(n.get("x"), n.get("y")) for n in tiles}) == 7:
-                return min(tiles, key=lambda n: (int(n.get("y")), int(n.get("x"))))
-
         photo = wait_picker("photos", imported)
         shot("photos")
         tap(photo)
@@ -204,7 +203,9 @@ def test(udid, root, server, host, route):
     shot("adjusted")
     tap(find(tree("adjusted"), r"Export(?: \(Ctrl\+E\))?", "Button"))
     dialog = tree("dialog")
-    assert find(dialog, "JPEG", "Button") is not None
+    for setting in ["JPEG", "Full size", "Standard"]:
+        assert find(dialog, setting, "Switch").get("value") == "1"
+    assert float(find(dialog, "Quality", "Slider").get("value")) == 92
     data = Path.home() / "Library/Developer/CoreSimulator/Devices" / udid / "data"
 
     def images():
