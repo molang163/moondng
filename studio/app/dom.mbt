@@ -133,6 +133,10 @@ extern "js" fn Js::capture(self : Js, event : Js) -> Unit =
   #|(e, event) => { try { e.setPointerCapture(event.pointerId) } catch {} }
 
 ///|
+extern "js" fn Js::release_pointer(self : Js, id : Int32) -> Unit =
+  #|(e, id) => { if (e.hasPointerCapture(id)) e.releasePointerCapture(id) }
+
+///|
 extern "js" fn after(ms : Double, act : () -> Unit) -> Int32 =
   #|(ms, act) => setTimeout(act, ms)
 

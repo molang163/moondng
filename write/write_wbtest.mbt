@@ -170,6 +170,35 @@ test "replace a reference with 16 bit and float merged sensor data" {
 }
 
 ///|
+test "replacing a RAW SubIFD does not inherit the preview's opcodes or crop" {
+  let l = layout(12, 10, 1, 2, 2, Unsigned(16), Uncompressed)
+  let file = test_camera(Bayer(RGGB)).container(l)
+  file.raw.fields[50737] = rationals(true, [0.5])
+  let root : Directory = {
+    id: 100,
+    next: 0,
+    fields: {
+      330: Directories(4, [file.raw.id]),
+      50727: rationals(true, [1.0, 1.0, 1.0]),
+      50739: rationals(true, [1.0]),
+      51009: ascii("com.adobe"),
+      51125: rationals(true, [0.25, 0.25, 0.75, 0.75]),
+    },
+  }
+  let enc = start({ ..file, dirs: [root, file.raw], }, l, None)
+  let pixels = small(120, i => i * 17)
+  let source = enc.assemble(enc.push(pixels))
+  let result = replace(source, pixels)
+  check_dng(pixels, result)
+  let fields = @dng.tiff_directories(result)[0].fields
+  assert_false(fields.contains(51009))
+  assert_false(fields.contains(51125))
+  for tag in [50727, 50737, 50739] {
+    assert_true(fields.contains(tag))
+  }
+}
+
+///|
 test "reject precision loss and detect mismatched samples or a damaged image digest" {
   let camera = test_camera(Monochrome)
   let invalid = small(1, _ => 256)

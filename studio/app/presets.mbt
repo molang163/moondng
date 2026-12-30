@@ -182,6 +182,7 @@ fn Camera::forget_request(self : Camera) -> Unit {
 ///|
 /// A new photograph has no preview until its file has been read.
 fn Camera::leave(self : Camera) -> Unit {
+  discard_adjustment()
   check_picture.val = true
   self.offered = false
   self.restore = () => ()
@@ -207,11 +208,9 @@ fn camera_cell() -> Js {
   b.on("click", _ => {
     guard view.ready else { return }
     app.trying = None
-    app.revision += 1
-    let revision = app.revision
-    camera.ask(answer => {
+    let job = begin_adjustment()
+    fn apply(answer : Match) -> Bool {
       if answer is Found(look) {
-        guard revision == app.revision else { return }
         change(with_look(edits(), look))
         b.reveal()
         if look == starting() {
@@ -222,6 +221,7 @@ fn camera_cell() -> Js {
             photo_only=true,
           )
         }
+        true
       } else {
         notice(
           say(
@@ -229,8 +229,10 @@ fn camera_cell() -> Js {
           ),
           photo_only=true,
         )
+        false
       }
-    })
+    }
+    camera.ask(answer => job.finish(() => apply(answer)))
   })
   let resting = Ref(false)
   b.on("pointerenter", e => {

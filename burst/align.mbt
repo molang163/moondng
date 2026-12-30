@@ -113,7 +113,7 @@ fn Frame::signature(self : Frame) -> (Array[Double], Double) {
 }
 
 ///|
-fn choose(frames : Array[Frame]) -> Int32 raise @dng.DngError {
+fn choose(frames : Array[Frame]) -> Int32 {
   let stats = frames.map(f => f.signature())
   let distances = stats.map(item => {
     let d = stats.map(other => {
@@ -126,18 +126,27 @@ fn choose(frames : Array[Frame]) -> Int32 raise @dng.DngError {
     d.sort()
     d[d.length() / 2]
   })
+  let limit = 0.005 + 2.0 * distances.fold(init=1.0, (x, y) => x.min(y))
   let mut best = -1
-  // Signal above the reported white level can put every distance above 1.
-  if distances.iter().minimum() is Some(nearest) {
-    let limit = 0.005 + 2.0 * nearest
-    for i, d in distances {
-      if d <= limit && (best < 0 || stats[i].1 > stats[best].1) {
-        best = i
-      }
+  for i, d in distances {
+    if d <= limit && (best < 0 || stats[i].1 > stats[best].1) {
+      best = i
     }
   }
-  guard best >= 0 else {
-    raise @dng.InvalidOption("no usable burst reference frame")
+  // A bad linearization table can put every distance above the cutoff.
+  // Only then prefer the signature closest to the black-to-white range.
+  if best < 0 {
+    let mut least = 0.0
+    for i, (cells, _) in stats {
+      let mut excess = 0.0
+      for v in cells {
+        excess += (v - v.clamp(min=0.0, max=1.0)).abs()
+      }
+      if i == 0 || excess < least {
+        best = i
+        least = excess
+      }
+    }
   }
   best
 }

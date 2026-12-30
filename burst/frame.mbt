@@ -195,7 +195,10 @@ fn Frame::estimate(self : Frame) -> Noise {
   intercepts.sort()
   {
     shot: shot.min(upper).max(1.0e-12),
-    read: intercepts[intercepts.length() / 2].clamp(min=floor, max=0.001),
+    read: intercepts[intercepts.length() / 2].clamp(
+      min=floor,
+      max=floor.max(0.001),
+    ),
   }
 }
 

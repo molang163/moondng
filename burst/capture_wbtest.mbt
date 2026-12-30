@@ -31,10 +31,23 @@ test "automatic references can be more than one white range apart" {
   }
   assert_eq(prepare([high, short]).reference, 1)
   assert_eq(bracket([long, high, short]).reference, 2)
-  assert_true(
-    (Ok(choose([])) catch { e => Err(e) })
-    is Err(@dng.InvalidOption("no usable burst reference frame")),
-  )
+}
+
+///|
+test "ignore a frame far above white even when no signature passes the cutoff" {
+  let short = exposure_photo(0, 0, 0, 1)
+  let high = exposure_photo(1, 0, 0, 1)
+  // Linearized samples can far exceed the declared white level.
+  high.samples.fill(30000)
+  for images in [[short, high], [high, short]] {
+    let plan = prepare(images)
+    assert_eq(plan.aligned, 1)
+    assert_eq(merge(images).to_le_bytes(), short.to_le_bytes())
+  }
+  let long = exposure_photo(2, 0, 0, 4)
+  let hdr = bracket([long, high, short])
+  assert_eq(hdr.reference, 2)
+  assert_false(hdr.alignments[1].usable)
 }
 
 ///|

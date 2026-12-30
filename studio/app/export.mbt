@@ -64,7 +64,10 @@ fn export_frames(current : Frame) -> Array[Frame] {
     return [current]
   }
   if exporter.scope == 1 {
-    return app.frames.filter(f => f.edits != starting())
+    return app.frames.filter(f => {
+      f.edits != starting() ||
+      (physical_equal(f, current) && app.adjustment is Some(_))
+    })
   }
   app.frames.copy()
 }
@@ -77,6 +80,7 @@ fn export_line(zh : String, en : String, control : Js) -> Js {
 
 ///|
 fn start_export() -> Unit {
+  window().on("pagehide", _ => discard_adjustment())
   let box = by_id("saver")
   label("export", "导出", "Export")
   hint("export", "导出 (Ctrl+E)", "Export (Ctrl+E)")
@@ -198,6 +202,7 @@ fn start_export() -> Unit {
     settings.mark("running", exporter.running)
     bar.show(exporter.running)
     recipe.show(can_save_recipe())
+    recipe.set_flag("disabled", app.adjustment is Some(_))
     if exporter.running {
       save.set_flag("disabled", true)
       return
@@ -214,7 +219,10 @@ fn start_export() -> Unit {
     }
     let list = export_frames(frame)
     let count = list.length()
-    keep.show(kind is Dng && list.iter().any(f => f.edits != starting()))
+    keep.show(
+      kind is Dng &&
+      (app.adjustment is Some(_) || list.iter().any(f => f.edits != starting())),
+    )
     save.set_flag("disabled", count == 0)
     if count == 0 {
       about.say(say("还没有调整过的照片。", "No edited photos yet."))
@@ -324,6 +332,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
 ///|
 fn open_export() -> Unit {
   if view.ready && !exporter.running {
+    finish_control()
     use_tool(Look)
     refresh()
     by_id("saver").open_dialog()
@@ -389,6 +398,35 @@ fn batch_message(
 /// preview or strip, including the final strip of the last photograph.
 fn run_export() -> Unit {
   guard app.current is Some(current) && !exporter.running else { return }
+  // The answer can change both the edits and the set of edited photos.
+  if app.adjustment is Some(job) {
+    exporter.running = true
+    exporter.cancel = Some(discard_adjustment)
+    by_id("saver-done").style("width", "0%")
+    job.done = applied => {
+      exporter.running = false
+      exporter.cancel = None
+      refresh()
+      if applied {
+        run_export()
+      } else {
+        by_id("saver").call("close")
+      }
+      // An actual export resumes painting in finish(). Otherwise resume
+      // here, even if applying the adjustment left no edited photos.
+      if !exporter.running {
+        if view.joining == 0 {
+          processing("")
+        }
+        recover_screen()
+        view.pump()
+        draw_looks()
+        fill_strip()
+      }
+    }
+    refresh()
+    return
+  }
   let list = export_frames(current)
   if list.is_empty() {
     return
