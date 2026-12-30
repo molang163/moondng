@@ -151,6 +151,9 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
+    "float_mosaic": Json::boolean(
+      meta.sample_format == 3 && meta.samples_per_pixel == 1,
+    ),
     "camera_look": Json::boolean(meta.camera_preview(data) is Some(_)),
   }
   if edge == 0 {

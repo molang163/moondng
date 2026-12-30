@@ -32,6 +32,8 @@ priv struct Frame {
   /// Camera and size, and the capture time in seconds. Known after a peek.
   mut kind : String
   mut taken : Double
+  /// Also known for a batch member that has never been developed.
+  mut float_mosaic : Bool
   mut info : Info?
   mut error : EngineError?
   mut edits : @edit.Edits

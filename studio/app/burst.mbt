@@ -43,6 +43,7 @@ fn Frame::use_note(self : Frame, note : Json) -> Unit {
   // Developing a missing thumbnail reports only the picture.
   if self.kind.is_empty() && number_of(note, "width") is width && width > 0.0 {
     self.taken = capture_time(date)
+    self.float_mosaic = field_of(note, "float_mosaic") is True
     let camera = "\{text_of(note, "make")} \{text_of(note, "model")}"
     self.kind = "\{camera} \{width} \{number_of(note, "height")}"
   }

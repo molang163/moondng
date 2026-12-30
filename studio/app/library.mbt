@@ -305,6 +305,7 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     saved_thumb: None,
     kind: "",
     taken: 0.0,
+    float_mosaic: false,
     info: None,
     error: None,
     edits: starting(),

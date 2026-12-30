@@ -1247,9 +1247,17 @@ def edited_batch(page):
 
 
 def dng_options(page):
-    """An unsupported sample type will be saved losslessly without a second click."""
-    data = fixture(width=128, height=96, bits=32, samples=bytes(128 * 96 * 4), camera=True)
-    page.locator("#file").set_input_files(dict(name="wide.dng", mimeType="image/x-adobe-dng", buffer=data))
+    """The second file has never been selected, even when the strip is disabled."""
+    page.add_init_script("sessionStorage.setItem('moondng-processing', '1024')")
+    page.reload()
+    page.locator("html.started").wait_for()
+    expect(page.locator("#notice")).to_contain_text("memory")
+    photos = []
+    for label, fmt in (("wide", 1), ("float", 3)):
+        data = fixture(width=128, height=96, bits=32, sample_format=fmt,
+                       samples=bytes(128 * 96 * 4), camera=True)
+        photos.append(dict(name=label + ".dng", mimeType="image/x-adobe-dng", buffer=data))
+    page.locator("#file").set_input_files(photos)
     ready(page)
     page.locator("#export").click()
     box = page.locator("#saver")
@@ -1261,6 +1269,13 @@ def dng_options(page):
     choose("DNG")
     choose("Smaller")
     expect(status).to_contain_text("compressed without loss")
+    expect(status).not_to_contain_text("Apple Photos")
+    choose("All")
+    expect(status).to_contain_text("2 photos")
+    expect(status).not_to_contain_text("Apple Photos")
+    choose("Lossless")
+    expect(status).to_contain_text("Apple Photos")
+    choose("This one")
     expect(status).not_to_contain_text("Apple Photos")
 
 

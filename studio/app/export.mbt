@@ -262,18 +262,28 @@ fn start_export() -> Unit {
       about.say(say("还没有调整过的照片。", "No edited photos yet."))
       return
     }
-    about.say(
-      match list {
-        // The only edited photo can be another one than the one on screen.
-        [{ info: Some(info), .. } as frame] => export_detail(frame, info)
-        [frame] => frame.name
-        _ =>
-          say(
-            "共 \{count} 张。请允许浏览器下载多个文件。",
-            "\{count} photos. Allow multiple downloads in your browser.",
-          )
-      },
-    )
+    let detail = match list {
+      // The only edited photo can be another one than the one on screen.
+      [{ info: Some(info), .. } as frame] => export_detail(frame, info)
+      [frame] => frame.name
+      _ =>
+        say(
+          "共 \{count} 张。请允许浏览器下载多个文件。",
+          "\{count} photos. Allow multiple downloads in your browser.",
+        )
+    }
+    // A merged bracket can be the only floating-point mosaic in the batch.
+    // Check the actual selection, including any unopened photographs.
+    if kind is Dng && !exporter.lossy && list.any(f => f.float_mosaic) {
+      about.say(
+        detail +
+        say(
+          "苹果软件可能打不开。", " Apple Photos or Preview may not open it.",
+        ),
+      )
+    } else {
+      about.say(detail)
+    }
   })
 }
 
@@ -301,16 +311,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
           "Much smaller with a tiny loss of quality, so keep the original. Older software may not open it.",
         )
       } else {
-        // Apple software cannot open a floating-point mosaic, the format of
-        // merged brackets, not even one written by Adobe's SDK.
-        let apple = if info.channels == 1 && info.sample_type == "f32" {
-          say(
-            "苹果软件可能打不开。", " Apple Photos or Preview may not open it.",
-          )
-        } else {
-          ""
-        }
-        lossless_detail() + apple
+        lossless_detail()
       }
       let rest = if frame.edits == starting() {
         ""
