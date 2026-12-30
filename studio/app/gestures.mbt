@@ -52,6 +52,20 @@ fn start_gestures() -> Unit {
       return
     }
     stop(e)
+    if points.is_empty() {
+      finish_control()
+      active_control.val = Some(() => {
+        end_rest()
+        for id in points.keys() {
+          box.release_pointer(id)
+        }
+        points.clear()
+        if gesture.tool {
+          gesture.tool = false
+          release_tool()
+        }
+      })
+    }
     box.capture(e)
     points[e.num("pointerId").to_int()] = (e.num("clientX"), e.num("clientY"))
     if points.length() == 1 {
@@ -115,22 +129,20 @@ fn start_gestures() -> Unit {
     }
   })
   fn release(e : Js) {
-    if points.contains(e.num("pointerId").to_int()) {
-      end_rest()
-    }
-    points.remove(e.num("pointerId").to_int())
-    if points.is_empty() && gesture.tool {
-      if e.str("type") == "pointercancel" {
+    let id = e.num("pointerId").to_int()
+    guard points.contains(id) else { return }
+    points.remove(id)
+    if points.is_empty() {
+      if gesture.tool && e.str("type") == "pointercancel" {
         cancel_tool()
-      } else {
-        gesture.tool = false
-        release_tool()
       }
+      finish_control()
     }
   }
 
   box.on("pointerup", release)
   box.on("pointercancel", release)
+  box.on("lostpointercapture", release)
   box.on("contextmenu", e => if touch_screen() { stop(e) })
   box.on("dblclick", e => {
     stop(e)

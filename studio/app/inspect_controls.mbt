@@ -251,11 +251,26 @@ fn Inspection::calibration(self : Inspection, reply : Js) -> Unit {
 ///|
 fn Inspection::set(self : Inspection, key : String, value : Double) -> Unit {
   let was_linear = self.value("tone") == 2.0
+  let before = self.probe_geometry()
   self.settings[key] = value
   if key == "cameraProfile" || (key == "tone" && was_linear != (value == 2.0)) {
     self.default_look()
   }
-  if key is ("orientation" | "bestQuality" | "align") {
+  self.apply_settings(before)
+}
+
+///|
+fn Inspection::probe_geometry(self : Inspection) -> (Double, Double, Double) {
+  (self.value("orientation"), self.value("bestQuality"), self.value("align"))
+}
+
+///|
+fn Inspection::apply_settings(
+  self : Inspection,
+  before : (Double, Double, Double),
+) -> Unit {
+  // Both halves use the same sensor coordinates, even for a 180° turn.
+  if self.probe_geometry() != before {
     self.canvas.call("clearComparison")
     self.canvas.call("fit")
   }

@@ -663,9 +663,9 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.place()
         self.pace(reduction, start)
         self.pump()
-        // If only the zoomed layer was lost on export, there will be
-        // no overview callback to restart the new session's thumbnails.
-        if !self.busy && looks_of.val.is_empty() {
+        // The thumbnail timer can expire during a detail render. Let
+        // draw_looks compare the current edits with the last painted set.
+        if !self.busy {
           schedule_looks()
         }
       },
@@ -886,8 +886,6 @@ fn Stage::open(
   self.detail_area = None
   self.tiles = ""
   self.fit = true
-  gesture.points.clear()
-  gesture.tool = false
   mask_view.adding = Nothing
   mask_view.start = None
   mask_view.grab = 0
@@ -1288,6 +1286,7 @@ fn Frame::show_picture(
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
   self.use_note(note)
+  self.recipe_checked = true
   // Read recipes with the filmstrip, before a batch export selects the
   // edited photos. A local change, even a reset, takes precedence.
   let text = reply.str("recipe")

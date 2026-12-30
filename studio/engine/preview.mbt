@@ -153,7 +153,13 @@ pub fn peek(edge : Int32) -> Int32 {
     "model": Json::string(meta.model),
     "date": text(meta.capture.date_time_original),
     "planes": Json::number(meta.color_planes.to_double()),
+    "float_mosaic": Json::boolean(
+      meta.sample_format == 3 && meta.samples_per_pixel == 1,
+    ),
     "camera_look": Json::boolean(primary is Some(_)),
+  }
+  if edge == 0 {
+    return write_json(Json::object(note))
   }
   let mut stream : (Int32, Int32, @dng.AuxiliaryInfo)? = None
   let mut streamed = 0

@@ -195,8 +195,11 @@ fn fill_strip() -> Unit {
           if !frame.has_thumb {
             frame.thumb.paint_turned(picture, turn, 128)
             frame.has_thumb = true
-            if !merge.picks.is_empty() {
-              merge.sync()
+            for pick in merge.picks {
+              if physical_equal(pick.frame, frame) {
+                pick.draw()
+                break
+              }
             }
           }
         })
@@ -302,10 +305,12 @@ fn Frame::new(name : String, file : Js, sample~ : Bool = false) -> Frame {
     saved_thumb: None,
     kind: "",
     taken: 0.0,
+    float_mosaic: false,
     info: None,
     error: None,
     edits: starting(),
     recipe_geometry: None,
+    recipe_checked: false,
     recalled: false,
     sampling: None,
     undo: [],
@@ -388,15 +393,11 @@ fn recover_strip() -> Unit {
       }
     }
   }
-  let mut sync = false
   for pick in merge.picks {
     if pick.painted && pick.picture.lost_picture() {
       pick.painted = false
-      sync = true
+      pick.draw()
     }
-  }
-  if sync {
-    merge.sync()
   }
   if queued {
     fill_strip()

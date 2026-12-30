@@ -113,6 +113,25 @@ def inspect_photo(page):
     expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
 
 
+def check_split_history(page):
+    """A half turn changes sensor coordinates without changing canvas size."""
+    def control(name):
+        return page.locator("#raw-" + name)
+
+    control("stage-0").click()
+    expect(control("png")).to_be_enabled()
+    control("orientation").select_option("3")
+    expect(control("png")).to_be_enabled()
+    for action, expected in (("undo", "0"), ("redo", "3"), ("reset", "0")):
+        control("compare").click()
+        expect(control("reference")).to_be_visible()
+        control(action).click()
+        expect(control("png")).to_be_enabled()
+        expect(control("orientation")).to_have_value(expected)
+        expect(control("reference")).to_be_hidden()
+        expect(control("divider")).to_be_hidden()
+
+
 def check_magnifier(page):
     """Squares have the color of the filter that the readout names."""
     page.locator("#raw-stage-0").click()
@@ -592,6 +611,7 @@ def check_edits(page, cli, files, folder, site):
     inspect_photo(page)
     expect(control("size")).to_have_text("1920 × 1080")
     export("png", files["7280"])
+    check_split_history(page)
     home(page)
     open_photo(page, files["5098"])
     expect(detail(page, "解码耗时")).to_contain_text(" ms")
