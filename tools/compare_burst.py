@@ -27,6 +27,9 @@ SUBJECTS = {
     "0127_20161107_171749_524": ("skateboard", 1736, 2200),
     "33TJ_20150607_135208_428": ("gull", 2024, 2352),
 }
+FIELDS = ("burst", "frames", "reference", "method", "aligned", "rmse", "psnr_db",
+          "shadow_rmse", "detail_rmse", "change_rmse", "edge_response",
+          "subject_rmse", "excluded_long", "flat_sigma", "trail_projection")
 
 
 def normalize(raw, area, black, white):
@@ -188,7 +191,7 @@ def contact_sheet(output, images, cfa, masks, wb, omitted):
     sheet.save(output)
 
 
-def compare(cli, group, out, max_frames=None):
+def compare(cli, group, out, max_frames=None, *, dng=None):
     files = sorted(group.glob("payload_N*.dng"))
     ref = int((group / "reference_frame.txt").read_text())
     if len(files) < 2 or not 0 <= ref < len(files) or any(
@@ -235,13 +238,20 @@ def compare(cli, group, out, max_frames=None):
     change = blocks(np.var(low, axis=0), 4)
     masks["change"] = change >= np.quantile(change, 0.9)
     with tempfile.TemporaryDirectory(dir=out) as scratch:
-        path = Path(scratch) / "burst.raw"
+        path = dng or Path(scratch) / "burst.raw"
         result = subprocess.check_output([cli, "burst", *files, path, "--reference", files[ref].name])
         info = json.loads(result)
-        if info["reference"] != files[ref].name or path.stat().st_size != 2 * math.prod(full):
-            raise ValueError(f"{group}: CLI reference or output size mismatch")
-        merged = normalize(np.fromfile(path, "<u2").reshape(full), active, info["black"], info["white"])
-    merged = match(merged, full, active, cfa)
+        if info["reference"] != files[ref].name:
+            raise ValueError(f"{group}: CLI reference mismatch")
+        if dng:
+            # The demo measures the same saved photograph that it develops.
+            merged, pattern, shape, area, _ = read_dng(dng)
+            merged = match(merged, shape, area, pattern)
+        else:
+            if path.stat().st_size != 2 * math.prod(full):
+                raise ValueError(f"{group}: CLI output size mismatch")
+            merged = normalize(np.fromfile(path, "<u2").reshape(full), active, info["black"], info["white"])
+            merged = match(merged, full, active, cfa)
     images = {f"Single N{ref:03d}": reference, "Mean (unaligned)": avg, f"moondng ({len(files)})": merged,
               "Google HDR+": google}
     contact_sheet(out / f"{group.name}.png", images, cfa, masks, gains, omitted)
@@ -251,6 +261,13 @@ def compare(cli, group, out, max_frames=None):
                *metrics(image, google, masks, SUBJECTS.get(group.name)), omitted,
                f"{flat_sigma(image, masks['shadow']):.8f}",
                trail_projection(image, avg, google, masks["change"])]
+
+
+def write_metrics(out, rows):
+    with (out / "metrics.tsv").open("w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(FIELDS)
+        writer.writerows(rows)
 
 
 def main():
@@ -271,12 +288,7 @@ def main():
     for group in groups:
         rows.extend(compare(args.cli, group, args.out, args.max_frames))
         print(group.name, *rows[-1][5:], flush=True)
-    with (args.out / "metrics.tsv").open("w", newline="") as f:
-        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-        writer.writerow(("burst", "frames", "reference", "method", "aligned", "rmse", "psnr_db",
-                         "shadow_rmse", "detail_rmse", "change_rmse", "edge_response",
-                         "subject_rmse", "excluded_long", "flat_sigma", "trail_projection"))
-        writer.writerows(rows)
+    write_metrics(args.out, rows)
 
 
 if __name__ == "__main__":

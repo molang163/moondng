@@ -24,6 +24,20 @@ python3 studio/build.py _build/studio.html --no-samples
 
 输出文件写在最后一张输入照片之后。省略 `--reference` 时自动选帧。手动选帧时，把示例中的 `frame01.dng` 换成输入照片的文件名。遇到重名时，按输入时的写法给出完整路径。`.raw` 输出整幅未旋转的小端 16 位样本。标准输出 JSON 给出参考文件名、使用标记、各帧整体位移、黑白电平和噪声参数。`--exposure` 只用于 PNG。已有文件不会被覆盖。
 
+## 一条命令对照暗室酒杯
+
+准备好 MoonBit 和项目依赖，再给 Python 3 安装 NumPy、tifffile、imagecodecs 和 Pillow ≥ 10.1。在仓库根目录运行下面的命令，脚本会编译原生 CLI，下载并校验约 237 MB 的[Google HDR+ 素材](sources.md#handheld-raw-bursts)。输出目录须为新目录。
+
+```sh
+python3 tools/burst_demo.py _build/night --download
+```
+
+打开 `_build/night/comparison.png` 看左右对照。左侧是 Nexus 6 拍的第一张，右侧是八张手持连拍的合成图。两边都用 AHD、+1 EV 显影。下方是从显影后坐标 (1260, 456) 截取的 900×208 原尺寸局部，可以对照杯沿和暗处的颗粒。
+
+原片在 `source/33TJ_20150606_224837_294/`，合成结果为 `moondng.dng`。以 `single` 和 `merged` 开头的 PNG 分别给出两边的全图和裁切。[测量方法](#12-组实拍)与下文相同，`metrics.tsv` 中的合成值从保存的 DNG 读回。参考帧按 Google 给的编号固定为 N000，合成取 N000 到 N007。Google 对照图用了九张短曝光，双方共享原片。
+
+已有素材时，可以断网重跑 `python3 tools/burst_demo.py _build/night-again --data _build/night/source`。公开展示请按输出目录的 `README.md` 保留署名、来源、改动说明和 CC BY-SA 4.0 许可。
+
 ## 库接口与取舍
 
 导入 `molang163/moondng` 为 `@dng`，导入 `molang163/moondng/burst` 为 `@burst`。给 `@burst.merge(images)` 传入解码好的 `Array[@dng.RawImage]`，返回值可直接调用 `.develop()`。保存 DNG 或分批处理时使用同一套接口。
