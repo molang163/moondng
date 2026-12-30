@@ -228,6 +228,32 @@ test "replacing a RAW SubIFD keeps the metadata directories linked from IFD0" {
 }
 
 ///|
+test "replacing a RAW SubIFD uses the IFD0 camera identity when present" {
+  let l = layout(12, 10, 1, 2, 2, Unsigned(16), Uncompressed)
+  let pixels = small(120, i => i * 17)
+  for primary in [true, false] {
+    let file = test_camera(Bayer(RGGB)).container(l)
+    file.raw.fields[50708] = ascii("autel camera")
+    let root : Directory = {
+      id: 100,
+      next: 0,
+      fields: { 330: Directories(4, [file.raw.id]) },
+    }
+    if primary {
+      root.fields[50708] = ascii("autelModel 323")
+    }
+    let enc = start({ ..file, dirs: [root, file.raw], }, l, None)
+    let source = enc.assemble(enc.push(pixels))
+    let result = replace(source, pixels)
+    let expected = if primary { "autelModel 323" } else { "autel camera" }
+    assert_eq(
+      @dng.inspect_dng(result).capture.unique_camera_model,
+      Some(expected),
+    )
+  }
+}
+
+///|
 test "reject precision loss and detect mismatched samples or a damaged image digest" {
   let camera = test_camera(Monochrome)
   let invalid = small(1, _ => 256)
