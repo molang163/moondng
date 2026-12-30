@@ -15,4 +15,4 @@ zip -j app.apk classes.dex
 zipalign 4 app.apk phone.apk
 keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -dname CN=Emulator
 apksigner sign --ks test.p12 --ks-pass pass:android phone.apk
-adb -s emulator-5554 install phone.apk
+"$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install phone.apk
