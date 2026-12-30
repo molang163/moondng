@@ -1,0 +1,83 @@
+name: ProRAW in the iOS photo library and Files
+on:
+  push:
+    branches: [next/jan-phone]
+    paths:
+      - .github/workflows/phone-ios.yml
+      - .github/phone/ios/**
+      - .github/phone/observe.js
+
+permissions:
+  contents: read
+
+jobs:
+  gallery:
+    if: github.repository == 'molang163/moondng'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/moondng-gallery
+          key: moondng-gallery-${{ hashFiles('studio/photos/gallery.tsv') }}
+      - name: Build this revision and verify the public iPhone 12 Pro DNG
+        run: |
+          moon update
+          python3 studio/build.py "$GITHUB_WORKSPACE/site" --gallery --sample-cache ~/.cache/moondng-gallery
+          sha256sum site/{index.html,app.js,mobile.wasm}
+          echo 'e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2  site/samples/4264.dng' | sha256sum -c
+          find site/samples -name '*.dng' ! -name 4264.dng -delete
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: site
+          path: site
+          compression-level: 0
+          retention-days: 1
+
+  simulator:
+    needs: gallery
+    runs-on: macos-15-intel
+    env:
+      SAFARI_DEVICE: latest
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      PYTHONPATH: rehearsal/tools
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c036b2ceeeb98a149997b256dcf4a48beac43b3c
+          path: rehearsal
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Boot the same iPhone as the Safari rehearsal and prepare XCUITest
+        run: |
+          xcodebuild -version
+          python3 -u rehearsal/tools/test_safari.py upgrade --boot
+          curl -fsSL --retry 3 https://registry.npmjs.org/appium-webdriveragent/-/appium-webdriveragent-17.7.3.tgz -o "$RUNNER_TEMP/wda.tgz"
+          echo "410e855a9995d7810b657158880b44533a9f2bae683bc9dffd6e3a511d094320  $RUNNER_TEMP/wda.tgz" | shasum -a 256 -c -
+          mkdir -p _build/wda
+          tar -xzf "$RUNNER_TEMP/wda.tgz" -C _build/wda --strip-components=1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: site
+          path: _build/site
+      - name: Install WKWebView and add the original to Photos and Files
+        run: bash .github/phone/ios/prepare.sh
+      - name: Open, choose, adjust, export and reopen offline
+        run: python3 -u .github/phone/ios/pick.py 2>&1 | tee _build/safari/pick.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: ios-pickers
+          path: _build/safari
+          retention-days: 7
