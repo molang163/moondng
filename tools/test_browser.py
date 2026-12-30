@@ -777,7 +777,7 @@ def discard_next_picture(page):
     }""")
 
 
-def check_camera_grid(browser, cli, source, html, *, paired=False):
+def check_camera_grid(browser, cli, source, html, *, paired=False, cached=False):
     # Each click needs a fresh file. Reopening also clears the cached preset.
     expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
     if not expected.startswith(b"{"):
@@ -828,9 +828,9 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
             page.locator("html.open:not(.waiting) #base:visible").wait_for()
             expect(page.locator("#export")).to_be_enabled()
             saw_pair |= bool(page.evaluate("window.paired"))
-            if paired and case == "crop":
-                # This warped DNG has a single JPEG strip. The first worker
-                # can still fit it if the file becomes unavailable after open.
+            if (paired or cached) and case == "crop":
+                # A cached reference must still work if the input becomes
+                # unavailable after the overview has been displayed.
                 page.evaluate("window.withoutFile = true")
             if case == "zoom":
                 zoom = page.locator("#zoom")
@@ -937,7 +937,13 @@ def check_camera_look(page, cli, files, folder):
 
 
 def check_profiles(page, cli, files, folder, site):
+    from verify_jxl_previews import camera_fixture
+
     check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html", paired=True)
+    # Only the 1008-pixel JPEG XL copy can be displayed or used for fitting.
+    write, frame = camera_fixture([cli], folder)
+    source = write(((1440, 2160, 3), b"bad", bytes(16)), frame(7))
+    check_camera_grid(page.context.browser, cli, source, site / "moondng.html", cached=True)
     control, ready, export, fit, pick = inspector(page, cli, folder)
     page.goto((site / "moondng.html").as_uri())
     check_camera_look(page, cli, files, folder)

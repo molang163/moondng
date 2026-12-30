@@ -71,6 +71,58 @@ def check_xyb_icc(cli, folder, pixels, dest=None):
         shutil.copyfile(src, dest / f"preview-jxl-{name}.dng")
 
 
+def camera_fixture(cli, folder):
+    # Pair a small LinearRaw ramp with two copies of its default rendering.
+    src = folder / "look.dng"
+    y, x = np.indices((96, 144))
+    raw = np.stack((1000+300*x, 2000+400*y, 3000+150*x+110*y), -1).astype("u2")
+    matrix = (32405, -15371, -4985, -9693, 18760, 415, 556, -2040, 10572)
+    tags = [(50706, "B", 4, (1, 7, 1, 0), False), (50708, "s", 0, "JXL look", False),
+            (50778, "H", 1, 21, False), (50728, "2I", 3, (1, 1)*3, False),
+            (50721, "2i", 9, tuple(n for v in matrix for n in (v, 10000)), False)]
+
+    def write(*previews):
+        with tifffile.TiffWriter(src) as tif:
+            tif.write(raw, photometric="rgb", metadata=None, subifds=len(previews), extratags=tags)
+            for shape, stream, digest in previews:
+                tif.write(iter([stream]), shape=shape, dtype="u1", metadata=None, subfiletype=1,
+                          compression=52546, photometric="rgb", rowsperstrip=shape[0],
+                          extratags=[(50969, "B", 16, digest, False)])
+        with tifffile.TiffFile(src, mode="r+") as tif:
+            tif.pages[0].tags[262].overwrite(34892)
+        return src
+
+    write()
+    pixels = output(cli, src, "develop", "--bits", "8")
+
+    def frame(n, trim=0):
+        rgb = pixels.repeat(n, 0).repeat(n, 1)[trim:]
+        return rgb.shape, imagecodecs.jpegxl_encode(rgb, lossless=True, numthreads=1), bytes(16)
+
+    return write, frame
+
+
+def check_camera_look(cli, folder):
+    write, frame = camera_fixture(cli, folder)
+
+    def look(*frames):
+        return subprocess.check_output([*cli, "camera-look", write(*frames)])
+
+    large, small = frame(6), frame(5)  # long edges 864 and 720
+    expected = look(large)
+    assert expected != b"null\n"
+    broken_large = (large[0], b"bad", large[2])
+    broken_small = (small[0], b"bad", small[2])
+    assert look(broken_large, small) == expected
+    assert look(broken_small, large) == expected
+    assert look(broken_large, broken_small) == b"null\n"
+    assert look(broken_large, frame(4)) == b"null\n"
+    assert look(broken_large, frame(5, trim=1)) != b"null\n"
+    assert look(broken_large, frame(5, trim=2)) == b"null\n"
+    assert look(broken_large, (small[0], small[1], bytes(range(16)))) == b"null\n"
+    print("JPEG XL camera preview selection and fallback passed")
+
+
 def check(cli, folder, dest):
     # An explicit D50-adapted RGB matrix with identity curves forces an
     # embedded ICC, distinct from a linear enum with similar color.
@@ -117,6 +169,7 @@ def check(cli, folder, dest):
     print("ICC precedence, explicit PreviewColorSpace and mismatched strips passed")
     for pixels in (gray, rgb):
         check_xyb_icc(cli, folder, pixels.astype("u2") * 257, dest)
+    check_camera_look(cli, folder)
 
 
 if __name__ == "__main__":

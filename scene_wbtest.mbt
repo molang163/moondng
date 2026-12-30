@@ -821,6 +821,38 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
       scalar.scene(x=1, y=2, step~, linear=true).data,
     )
   }
+  // Curves and lookups may overlap. Clip after each in file order.
+  let full = OpArea::{
+    top: 0,
+    left: 0,
+    right: active.width,
+    bottom: active.height,
+    plane: 0,
+    planes: 3,
+    row_pitch: 1,
+    col_pitch: 1,
+  }
+  for i, area in [full, { ..full, right: 173, }, { ..full, row_pitch: 2, }] {
+    let corrected = {
+      ..plan,
+      linear: [
+        Curve({ area, coeffs: [-0.06, 1.5, -0.3], }),
+        Curve({ area: { ..full, planes: 1, }, coeffs: [0.1, 0.8], }),
+        Lookup({ ..full, plane: 2, planes: 1, }, [5000, 42000, 62000]),
+      ],
+    }
+    let lens = { ..lens, full: corrected, required: corrected, }
+    let raw = { ..src, meta: m, samples, data: U16(samples), lens, table, }
+    let direct = {
+      ..raw,
+      meta: { ..m, black_delta_v: Array::make(active.height, 0.0), },
+    }
+    assert_eq(
+      LinearSource::new(raw, unity_rgb, true).uniform_corrections(),
+      i == 0,
+    )
+    assert_eq(raw.scene(step=5).data, direct.scene(step=5).data)
+  }
 }
 
 ///|

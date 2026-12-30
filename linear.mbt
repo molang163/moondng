@@ -42,6 +42,32 @@ fn LinearSource::new(
 }
 
 ///|
+// A table or polynomial may select individual channels, but must apply
+// at every site in those channels for its result to depend only on code.
+fn LinearSource::uniform_corrections(self : LinearSource) -> Bool {
+  if !self.planes.is_empty() {
+    return false
+  }
+  let area = self.raw.meta.active
+  for op in self.ops {
+    let a = match op {
+      Curve(p) => p.area
+      Lookup(a, _) => a
+      _ => return false
+    }
+    if a.top != 0 ||
+      a.left != 0 ||
+      a.bottom < area.height ||
+      a.right < area.width ||
+      a.row_pitch != 1 ||
+      a.col_pitch != 1 {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn LinearSource::sample(
   self : LinearSource,
   i : Int32,

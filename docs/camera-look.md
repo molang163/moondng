@@ -17,9 +17,14 @@ different settings.
 ## 怎样从预览估计参数
 
 1. `Metadata::camera_preview` 只查目录和文件头，挑最大的可用主预览。它需要彩色图像，
-   短边至少 96 像素，允许旋转后宽高比相差至多 10%。拟合用的 sRGB 参考图长边
-   至多 720 像素。暗房打开部分带镜头校正或线性化处理的 RAW 时，会先解出这张
-   小图。其他情况按需解码。预览损坏或无法转换就放弃。
+   短边至少 96 像素，允许旋转后宽高比相差至多 10%。通常先把 sRGB 参考图缩到
+   长边不超过 720 像素。如果最大的预览是 JPEG XL，点「相机」或运行命令时，会优先选
+   长边至少 720 像素的最小彩色主预览。两张图的宽高比要一致（允许缩放和旋转后有
+   一像素的舍入误差），预览设置摘要要相同或都缺省。如果选中的 JPEG XL 小图长边
+   不超过 1024 像素，两端都用它的原尺寸。暗房可以直接复用打开时显示过的小图，
+   最多保留 3 MiB 的 RGB 像素。小图解码或颜色转换失败时，再试最大的预览。
+   部分带镜头校正或线性化处理的 RAW 在打开时就会缓存 JPEG 参考图。
+   所有候选都失败时保留原有调整。
 2. 命令行和暗房都用拍摄时的白平衡，按原图长边除以 1280 后向上取整的步长
    对整张 RAW 取样。暗房优先复用步长相同的完整概览。步长不同时，部分线性化
    或带镜头校正的照片会在生成概览时备好第二张网格。镜头校正只做一次，
@@ -45,10 +50,17 @@ different settings.
 
 1. `Metadata::camera_preview` checks directories and headers for the largest usable primary
    color preview. Its short edge must be at least 96 pixels and its aspect ratio must agree
-   within 10% after rotation. The sRGB reference has at most 720 pixels on the long edge.
-   For some RAWs with lens correction or linearization the studio decodes this small image
-   at open. Other files use on-demand decoding. A decode or color conversion failure leaves
-   the shot alone.
+   within 10% after rotation. Normally the sRGB reference is reduced to at most 720 pixels
+   on the long edge.
+   If the largest preview is JPEG XL, the command and the Camera button first try the
+   smallest primary color preview with a long edge of at least 720 pixels. The aspect
+   ratios must match within one pixel after scaling and rotation. Preview settings digests
+   must match or both be absent. Both paths use a selected JPEG XL copy at its stored
+   size if its long edge is at most 1024 pixels. This lets the studio reuse the image
+   displayed during loading, retaining at most 3 MiB of RGB pixels. If decoding or color
+   conversion fails, try the largest preview. The studio caches a JPEG reference at open
+   for some RAWs with lens correction or linearization. If no candidate works, the edits
+   stay unchanged.
 2. The CLI and studio sample the entire as-shot RAW with a step of `ceil(long_edge / 1280)`.
    The studio can reuse a full-frame overview at that step. For expensive lens corrections
    it can accumulate the display and fitting grids independently from the same corrected

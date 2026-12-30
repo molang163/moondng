@@ -49,6 +49,7 @@ fn write_bytes(data : Bytes) -> Int32 {
 /// the engine to read them. No staging copy of the file is necessary.
 #export_name("file")
 pub fn file(size : Int32) -> Int32 {
+  state.peeked = None
   state.file = FixedArray::make(size, 0)
   bytes_address(state.file)
 }
