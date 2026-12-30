@@ -117,7 +117,7 @@ const GRAIN_SIDE : Int32 = 256
 
 ///|
 /// Normally distributed values, the same on every machine.
-let grain_pattern : FixedArray[Float] = {
+let grain_pattern : @lazy.Lazy[FixedArray[Float]] = @lazy.Lazy(() => {
   let mut seed : UInt64 = 0x9e3779b97f4a7c15
   fn next() -> Double {
     // xorshift64*, scaled to (0, 1).
@@ -132,7 +132,7 @@ let grain_pattern : FixedArray[Float] = {
     let r = (-2.0 * @math.ln(next())).sqrt()
     Float::from_double(r * @math.cos(2.0 * @math.PI * next()))
   })
-}
+})
 
 ///|
 /// Film grain that stays at the same place of the picture at every zoom.
@@ -144,7 +144,7 @@ fn Raster::add_grain(self : Raster, amount : Double, view : View) -> Unit {
   let amount = Float::from_double(amount / 100.0 * 0.075 * fade)
   let mask = GRAIN_SIDE - 1
   let data = self.data
-  let pattern = grain_pattern
+  let pattern = grain_pattern.force()
   let step32 = Float::from_double(step)
   for y in 0..<view.height {
     let v = view.y / size + (y.to_double() + 0.5) * step

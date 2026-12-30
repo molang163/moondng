@@ -851,13 +851,19 @@ fn export_photo(
   let quality = settings.quality
   let (format, mime) = export_format()
   let hdr = exporter.format is Jpeg && exporter.hdr
-  // With one large LinearRaw, leave the original on the first worker.
-  // It prepares the next strip while the other workers render and encode.
-  let has_samples = view.replicas.length() > 1 ||
-    pool.hands.length() < 3 ||
-    format == "png"
-  let workers = if has_samples { view.replicas } else { pool.hands }
-  let first = if has_samples { 0 } else { 1 }
+  // With one copy of the RAW, the first worker cuts tiles for the others.
+  // On a two-worker phone it can also encode while the helper is busy.
+  let single = view.replicas.length() == 1
+  let paired = single &&
+    pool.hands.length() == 2 &&
+    count > 1 &&
+    touch_screen() &&
+    info.channels > 1 &&
+    format == "jpg" &&
+    !hdr
+  let source_only = single && pool.hands.length() >= 3 && format != "png"
+  let workers = if source_only || paired { pool.hands } else { view.replicas }
+  let first = if source_only { 1 } else { 0 }
   let hands = if format == "png" {
     1
   } else {
@@ -921,6 +927,7 @@ fn export_photo(
 
   let mut next = 0
   let mut waiting = count
+  let mut spare = nothing()
   fn work(hand : Int32) {
     if next >= count {
       return
@@ -971,7 +978,7 @@ fn export_photo(
         },
       )
     }
-    if has_samples {
+    if !single || hand == 0 {
       let (x, y, w, h) = part
       encode(
         ",\"raw_x\":\{x},\"raw_y\":\{y},\"raw_width\":\{w},\"raw_height\":\{h},\"raw_step\":\{step}",
@@ -980,19 +987,23 @@ fn export_photo(
       fetch_tiles(
         [part],
         step,
+        buffer=spare,
         ahd=scale > 0.5,
         hdr~,
         tiles => {
           if session != view.session {
             return
           }
-          give_scene(workers[hand], tiles[0], 1, scene => {
+          give_scene(workers[hand], tiles[0], 1, recycle=paired, scene => {
             if session != view.session {
               return
             }
             if scene.problem() is Some(problem) {
               done(problem.message())
               return
+            }
+            if paired {
+              spare = scene.get("buffer")
             }
             encode("")
           })
@@ -1016,7 +1027,8 @@ fn export_photo(
       }
       parts[0] = replies[0].get("buffer")
       for i in 0..<hands {
-        work(first + i)
+        // Queue the helper's tile before the source starts its own strip.
+        work(if paired { hands - 1 - i } else { first + i })
       }
     },
   )

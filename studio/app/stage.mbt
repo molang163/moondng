@@ -744,6 +744,7 @@ fn fetch_tiles(
   camera_step~ : Int32 = 0,
   hdr~ : Bool = false,
   worker~ : Int32 = 0,
+  buffer~ : Js = nothing(),
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -783,13 +784,21 @@ fn fetch_tiles(
   fields["parts"] = Json::array(
     transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
-  pool.ask(pool.hands[worker], "tile", fields, reply => {
-    if reply.problem() is Some(error) {
-      fail(error)
-    } else {
-      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
-    }
-  })
+  pool.ask(
+    pool.hands[worker],
+    "tile",
+    fields,
+    key="buffer",
+    value=buffer,
+    give=true,
+    reply => {
+      if reply.problem() is Some(error) {
+        fail(error)
+      } else {
+        act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
+      }
+    },
+  )
 }
 
 ///|
@@ -800,6 +809,7 @@ fn give_scene(
   slot : Int32,
   act : (Js) -> Unit,
   copy~ : Bool = false,
+  recycle~ : Bool = false,
 ) -> Unit {
   fn field(key : String) {
     Json::number(tile.num(key))
@@ -810,6 +820,7 @@ fn give_scene(
     "scene",
     {
       "slot": int(slot),
+      "recycle": Json::boolean(recycle),
       "x": field("x"),
       "y": field("y"),
       "width": field("width"),
