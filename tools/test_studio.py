@@ -1645,6 +1645,25 @@ def phone_switch(page, path):
         raise ValueError("a cancelled phone decode still occupied the source worker")
     if download(page).read_bytes() != before:
         raise ValueError("a quick switch changed the selected photo or lost its edits")
+    # A phone's linear memories cannot shrink. Keep them for small files,
+    # but release the previous high-water mark before another large open.
+    page.locator(".frame").first.tap()
+    ready(page)
+    if not page.evaluate("sources.at(-1) === sources.at(-2)"):
+        raise ValueError("switching two small photos unnecessarily restarted the phone workers")
+    with tempfile.TemporaryDirectory() as folder:
+        large = Path(folder) / "padded.dng"
+        shutil.copyfile(SAMPLE, large)
+        with large.open("ab") as f:
+            f.truncate(64 * 1024**2)
+        page.locator("#file").set_input_files(large)
+        ready(page)
+        if not page.evaluate("stopped.has(sources.at(-2)) && !stopped.has(sources.at(-1))"):
+            raise ValueError("the phone reused the same linear memory across a large switch")
+        page.locator(".frame").nth(1).tap()
+        ready(page)
+        if download(page).read_bytes() != before:
+            raise ValueError("returning from a large photo lost the earlier edits")
     page.context.close()
 
 

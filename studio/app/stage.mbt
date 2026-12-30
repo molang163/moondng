@@ -1034,8 +1034,8 @@ fn Stage::read_photo(
         {
           "pixels": Json::boolean(i == 0),
           "workers": int(pool.hands.length()),
-          // Extra U16 samples to fit 96 MiB on touch and 384 MiB on desktop.
-          "extra": int(if touch_screen() { 50331648 } else { 201326592 }),
+          // Extra U16 samples that fit across all workers.
+          "extra": int(replica_budget() / 2),
         },
         receive,
         key="file",
