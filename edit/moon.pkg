@@ -3,4 +3,5 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/lazy",
   "moonbitlang/core/math",
+  "moonbitlang/core/math/correctly_rounded",
 }

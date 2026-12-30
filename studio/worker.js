@@ -100,9 +100,13 @@ const actions = {
   async peek({file, edge}) {
     previewLoad = load(file);
     await previewLoad;
-    const preview = picture(api.peek(edge));
-    if (!preview.error) preview.recipe = takeText(api.read_recipe());
-    return preview;
+    try {
+      const preview = picture(api.peek(edge));
+      if (!preview.error) preview.recipe = takeText(api.read_recipe());
+      return preview;
+    } finally {
+      if (edge === 0) api.file(0);
+    }
   },
   async thumbnail({file, edge}) {
     if (file) await load(file);
@@ -122,8 +126,10 @@ const actions = {
     const {width, height, touch} = sampling;
     const result = api.convert(id, size, lossy, remove_edits, width, height, touch);
     if (result <= 0n) checked(Number(result));
-    const outcome = result >> 32n;
-    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n, fallback: outcome === 2n};
+    const flags = result >> 32n;
+    const outcome = flags & 3n;
+    return {buffer: take(Number(result & 0xffffffffn)), kept: outcome === 1n,
+      fallback: outcome === 2n, lossy_unavailable: outcome === 3n, preview_rebuilt: !!(flags & 4n)};
   },
   async burstAdd({file}) {
     await load(file);
@@ -155,7 +161,7 @@ const actions = {
   },
   // Cuts one rectangle of the photograph into `parts`, given like `x`, `y`,
   // `width` and `height` in photograph pixels.
-  tile({x, y, width, height, step, ahd, parts, overview = false, ultraHdr = false, cameraStep = 0}) {
+  tile({x, y, width, height, step, ahd, parts, buffer: spare, overview = false, ultraHdr = false, cameraStep = 0}) {
     const start = performance.now();
     const up = n => Math.ceil(n / step);
     function cut(linear) {
@@ -165,7 +171,15 @@ const actions = {
           const width = up(p.width), height = up(p.height);
           const at = api.tile_address(width, height) >>> 0;
           if (at) {
-            const buffer = copy(at, width * height * 12);
+            // Reuse the helper's transfer buffer for equal-sized JPEG strips.
+            const length = width * height * 12;
+            if (spare?.byteLength === length) {
+              const buffer = spare;
+              spare = null;
+              new Uint8Array(buffer).set(new Uint8Array(api.memory.buffer, at, length));
+              return {x, y, step, width, height, buffer};
+            }
+            const buffer = copy(at, length);
             return {x, y, step, width, height, buffer};
           }
         }
@@ -192,7 +206,7 @@ const actions = {
     api.noise(putBuffer(buffer));
     return {};
   },
-  scene({slot, width, height, x, y, step, buffer, linear}) {
+  scene({slot, width, height, x, y, step, buffer, linear, recycle}) {
     if (buffer.byteLength !== width * height * 12) throw Error("invalid scene tile");
     if (linear && (slot !== 1 || linear.byteLength !== width * height * 12))
       throw Error("invalid linear tile for Ultra HDR");
@@ -200,7 +214,7 @@ const actions = {
       if (api.scene_address) {
         const at = api.scene_address(index, width, height, x, y, step) >>> 0;
         new Uint8Array(api.memory.buffer, at, bytes.byteLength).set(new Uint8Array(bytes));
-        bytes.transfer?.(0);
+        if (!recycle) bytes.transfer?.(0);
       } else {
         putBuffer(bytes);
         api.scene(index, width, height, x, y, step);
@@ -208,7 +222,7 @@ const actions = {
     }
     write(slot, buffer);
     if (linear) write(2, linear);
-    return {};
+    return recycle && api.scene_address ? {buffer} : {};
   },
   render({request, histogram, warm}) {
     const start = performance.now();

@@ -87,16 +87,7 @@ fn jpeg_frame_marker(
 
 ///|
 fn jpeg_sof(block : BytesView) -> Int32 raise DngError {
-  guard block.has_prefix(b"\xff\xd8") else { return 0 }
-  let reader = JpegReader::new(block, 1, 0, 12, None)
-  while reader.pos < block.length() {
-    match reader.marker() {
-      0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe =>
-        ignore(reader.segment())
-      marker => return marker
-    }
-  }
-  0
+  JpegReader::new(block, 1, 0, 12, None).frame_marker()
 }
 
 ///|

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_cli import fixture
+from test_cli import check_burst_mismatch, check_burst_readback, fixture
 
 HOST = Path(__file__).resolve().parents[1] / "cmd/burst/main.mjs"
 
@@ -20,6 +20,16 @@ def limit_output():
 
 
 class NodeBurst(unittest.TestCase):
+    def test_burst_mismatch(self):
+        for target in ("js", "wasm-gc"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as folder:
+                check_burst_mismatch(self, ["node", HOST, "--target", target], Path(folder))
+
+    def test_burst_readback(self):
+        for target in ("js", "wasm-gc"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as folder:
+                check_burst_readback(self, ["node", HOST, "--target", target], Path(folder))
+
     def test_strength_is_checked_before_opening_the_input(self):
         with tempfile.TemporaryDirectory() as folder:
             for target in ("js", "wasm-gc"):

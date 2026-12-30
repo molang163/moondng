@@ -82,6 +82,19 @@ def mobile(page, clis, source, recipe):
                 or (values["format"], values["bits"], values["edge"]) != (suffix, bits, 1600)):
             raise ValueError(f"missing phone edits for {kind}")
         compare(clis, source, recipe, {f"月光.{suffix}": data})
+        if kind == "JPEG":
+            hdr = download(page, "JPEG", option="HDR").read_bytes()
+            if b"hdrgm:GainMapMax" not in hdr:
+                raise ValueError("studio HDR export has no gain map")
+            for cli in clis:
+                command = ["moonrun", cli] if cli.suffix == ".wasm" else [cli]
+                target = source.parent / "hdr.jpg"
+                subprocess.run([*command, "develop", source / "月光.DNG", target, "--recipe", recipe,
+                                "--ultra-hdr", "--rgb-gain-map"], check=True)
+                if target.read_bytes() != hdr:
+                    raise ValueError(f"{cli.name}: HDR JPEG differs from studio")
+                target.unlink()
+                print(f"{cli.name}: {len(hdr)} HDR bytes identical in studio and develop", flush=True)
 
 
 def desktop(page, clis, source, recipe):

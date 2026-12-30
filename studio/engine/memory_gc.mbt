@@ -48,6 +48,7 @@ fn write_bytes(data : Bytes) -> Int32 {
 /// Make room for a file of `size` bytes.
 #export_name("file")
 pub fn file(size : Int32) -> Int32 {
+  state.peeked = None
   state.file = FixedArray::make(size, 0)
   0
 }

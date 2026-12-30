@@ -113,6 +113,25 @@ def inspect_photo(page):
     expect(page.locator("#raw-png")).to_be_enabled(timeout=60000)
 
 
+def check_split_history(page):
+    """A half turn changes sensor coordinates without changing canvas size."""
+    def control(name):
+        return page.locator("#raw-" + name)
+
+    control("stage-0").click()
+    expect(control("png")).to_be_enabled()
+    control("orientation").select_option("3")
+    expect(control("png")).to_be_enabled()
+    for action, expected in (("undo", "0"), ("redo", "3"), ("reset", "0")):
+        control("compare").click()
+        expect(control("reference")).to_be_visible()
+        control(action).click()
+        expect(control("png")).to_be_enabled()
+        expect(control("orientation")).to_have_value(expected)
+        expect(control("reference")).to_be_hidden()
+        expect(control("divider")).to_be_hidden()
+
+
 def check_magnifier(page):
     """Squares have the color of the filter that the readout names."""
     page.locator("#raw-stage-0").click()
@@ -592,6 +611,7 @@ def check_edits(page, cli, files, folder, site):
     inspect_photo(page)
     expect(control("size")).to_have_text("1920 × 1080")
     export("png", files["7280"])
+    check_split_history(page)
     home(page)
     open_photo(page, files["5098"])
     expect(detail(page, "解码耗时")).to_contain_text(" ms")
@@ -777,7 +797,7 @@ def discard_next_picture(page):
     }""")
 
 
-def check_camera_grid(browser, cli, source, html, *, paired=False):
+def check_camera_grid(browser, cli, source, html, *, paired=False, cached=False):
     # Each click needs a fresh file. Reopening also clears the cached preset.
     expected = subprocess.check_output([cli, "camera-look", source]).rstrip(b"\n")
     if not expected.startswith(b"{"):
@@ -828,9 +848,9 @@ def check_camera_grid(browser, cli, source, html, *, paired=False):
             page.locator("html.open:not(.waiting) #base:visible").wait_for()
             expect(page.locator("#export")).to_be_enabled()
             saw_pair |= bool(page.evaluate("window.paired"))
-            if paired and case == "crop":
-                # This warped DNG has a single JPEG strip. The first worker
-                # can still fit it if the file becomes unavailable after open.
+            if (paired or cached) and case == "crop":
+                # A cached reference must still work if the input becomes
+                # unavailable after the overview has been displayed.
                 page.evaluate("window.withoutFile = true")
             if case == "zoom":
                 zoom = page.locator("#zoom")
@@ -937,7 +957,13 @@ def check_camera_look(page, cli, files, folder):
 
 
 def check_profiles(page, cli, files, folder, site):
+    from verify_jxl_previews import camera_fixture
+
     check_camera_grid(page.context.browser, cli, files["6168"], site / "moondng.html", paired=True)
+    # Only the 1008-pixel JPEG XL copy can be displayed or used for fitting.
+    write, frame = camera_fixture([cli], folder)
+    source = write(((1440, 2160, 3), b"bad", bytes(16)), frame(7))
+    check_camera_grid(page.context.browser, cli, source, site / "moondng.html", cached=True)
     control, ready, export, fit, pick = inspector(page, cli, folder)
     page.goto((site / "moondng.html").as_uri())
     check_camera_look(page, cli, files, folder)

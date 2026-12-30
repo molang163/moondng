@@ -8,12 +8,19 @@ async fn apply_recipe(
   settings : @recipe.Settings,
   source : String,
   target : String,
+  hdr? : @output.HdrOptions,
+  omitted_gain? : Ref[Bool],
 ) -> Unit {
   if @fs.exists(target) {
     raise FileError("output already exists: '\{target}'")
   }
   let raw = read_photo(source)
-  let (header, count, encode) = @output.encoded_strips(raw, settings)
+  let (header, count, encode) = @output.encoded_strips(
+    raw,
+    settings,
+    hdr?,
+    omitted_gain?,
+  )
   save_with(target, file => {
     file.write(header)
     for index in 0..<count {

@@ -228,8 +228,8 @@ fn RawRows::block(
 
 ///|
 /// Check whether lossless output needs more bits than the TIFF declares.
-/// This can decode every tile, including padding. Subsequent reads reuse a
-/// single decoded strip. Requires the full source.
+/// This can decode every tile, including padding. A single decoded strip
+/// can be reused for ordinary image-order reads. Requires the full source.
 pub fn RawRows::has_overrange(self : RawRows) -> Bool raise DngError {
   guard !self.external else {
     raise InvalidOption("overrange check requires the full source")
@@ -259,7 +259,8 @@ pub fn RawRows::has_overrange(self : RawRows) -> Bool raise DngError {
     false
   }
   let blocks = self.image.layout.offsets.length()
-  if blocks == 1 {
+  // decode_all restores image order and does not compare copied bytes.
+  if blocks == 1 && self.original is None && !self.storage_order {
     if self.image.data.length() == 0 {
       self.band = self.image.decode_all(self.source).data
     }

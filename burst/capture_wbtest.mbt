@@ -7,7 +7,30 @@ test "the same Model does not override two different UniqueCameraModel tags" {
   let b = @dng.decode(sensor(32, 32, camera=0x324141))
   assert_eq(a.meta.model, b.meta.model)
   let result = Ok(prepare([a, b])) catch { e => Err(e) }
-  assert_true(result is Err(@dng.InvalidOption(_)))
+  assert_true(
+    result
+    is Err(
+      @dng.InvalidOption(
+        "burst UniqueCameraModel mismatch: frame 2 has \"AA2\", frame 1 has \"AA1\"",
+      ),
+    ),
+  )
+}
+
+///|
+test "automatic references can be more than one white range apart" {
+  let high = @dng.decode(sensor(32, 32))
+  let short = @dng.decode(sensor(32, 32))
+  let long = @dng.decode(sensor(32, 32, shutter=2))
+  // A low reported white level need not bound the codes in a DNG.
+  high.samples.fill(30000)
+  for i in 0..<short.samples.length() {
+    let signal = 400 + i / 2 % 2 * 200
+    short.samples[i] = (64 + signal).to_uint16()
+    long.samples[i] = (64 + signal * 2).to_uint16()
+  }
+  assert_eq(prepare([high, short]).reference, 1)
+  assert_eq(bracket([long, high, short]).reference, 2)
 }
 
 ///|

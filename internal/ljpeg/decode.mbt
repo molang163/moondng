@@ -135,6 +135,34 @@ pub fn[E : Error] JpegReader::marker(
 }
 
 ///|
+// TileByteCounts can include the unused end of a storage sector. A
+// 4 KiB page is allowed only when both ends of the block are page-aligned.
+pub fn jpeg_alignment(offset : Int32, count : Int32) -> Int32 {
+  if offset % 4096 == 0 && count % 4096 == 0 {
+    4096
+  } else if (offset + count) % 512 == 0 {
+    512
+  } else {
+    1
+  }
+}
+
+///|
+// Compression 7 can mean either a DCT preview or a lossless JPEG.
+pub fn[E : Error] JpegReader::frame_marker(
+  self : JpegReader[E],
+) -> Int32 raise E {
+  guard self.data.has_prefix(b"\xff\xd8") else { return 0 }
+  while self.pos < self.data.length() {
+    match self.marker() {
+      0xc4 | 0xcc | 0xdb | 0xdd | 0xe0..<=0xef | 0xfe => ignore(self.segment())
+      marker => return marker
+    }
+  }
+  0
+}
+
+///|
 pub fn[E : Error] JpegReader::segment(
   self : JpegReader[E],
   header_only~ : Bool = false,
@@ -614,6 +642,7 @@ fn[E : Error, T : Output] JpegReader::decode_scan(
     components : ArrayView[(Int32, JpegHuffman)],
   ) -> Unit raise E {
     let stride = width * step
+    let mode = if first { 1 } else { scan.predictor }
     for x in 0..<width {
       let pos = row * stride + x * step
       for (channel, table) in components {
@@ -626,12 +655,15 @@ fn[E : Error, T : Output] JpegReader::decode_scan(
           }
         } else {
           let a = out[i - step].to_int() >> pt
-          if first || scan.predictor == 1 {
+          if mode == 1 {
             a
+          } else if mode == 7 {
+            // The average needs no upper-left sample.
+            (a + (out[i - stride].to_int() >> pt)) >> 1
           } else {
             let b = out[i - stride].to_int() >> pt
             let c = out[i - stride - step].to_int() >> pt
-            predict(scan.predictor, a, b, c)
+            predict(mode, a, b, c)
           }
         }
         // T.81 H.2.2 adds modulo 2^16, even for lower precision input.

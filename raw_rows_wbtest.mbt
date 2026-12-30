@@ -74,6 +74,33 @@ test "reuse the single preview block for highlights, tone statistics and encodin
 }
 
 ///|
+test "checking highlights cannot bypass the original block comparison" {
+  let source = jxl_fixture(jxl_mono, bits=13)
+  let changed = source.to_array()
+  let last = changed.length() - 1
+  changed[last] = changed[last] ^ 1
+  let original = read_rows(Bytes::from_array(changed))
+  let reader = read_rows(source, original~)
+  let result = try {
+    ignore(reader.has_overrange())
+    Ok(reader.read(5))
+  } catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(Invalid("copied RAW block 0 changed")))
+}
+
+///|
+test "checking highlights preserves the requested storage order" {
+  let source = jxl_fixture(jxl_mono, bits=13, extra={ 50975: (4, [2]) })
+  let stored = decode(jxl_fixture(jxl_mono, bits=13)).to_le_bytes()
+  let reader = read_rows(source, storage_order=true)
+  assert_false(reader.has_overrange())
+  assert_eq(reader.read(2).to_le_bytes(), stored[:24].to_owned())
+  assert_eq(reader.read(3).to_le_bytes(), stored[24:].to_owned())
+}
+
+///|
 test "rendering from a row reader includes the profile's semantic masks" {
   let data = big_profile_fixture()
   let reader = read_rows(data)

@@ -22,7 +22,8 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
             compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
-            camera=False, backward=None, digests=(), extra_tags=()):
+            camera=False, backward=None, digests=(), extra_tags=(),
+            orientation=6, pattern=0x00010102, active=None):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -32,12 +33,15 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
     entries = [
         (256, 4, 1, width), (257, 4, 1, height), (258, 3, 1, bits),
         (259, 3, 1, compression), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
-        (274, 3, 1, 6), (277, 3, 1, 1), (278, 4, 1, height),
+        (274, 3, 1, orientation), (277, 3, 1, 1), (278, 4, 1, height),
         (279, 4, 1, len(samples)), (33421, 3, 2, 0x00020002),
-        (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
+        (33422, 1, 4, pattern), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
     entries.extend(extra_tags)
+    if active is not None:
+        entries.append((50829, 4, 4, 8 + len(payload)))
+        payload += pack("<4I", *active)
     if camera:
         entries.append((50708, 2, 4, int.from_bytes(b"Cam\0", "little")))
     if backward is not None:
@@ -69,6 +73,69 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         payload += cr + b"Studio\0\0" + pack(">6fii", 0, 0, .5, .75, 1, 1, 1, 1)
     return (pack("<2sHI", b"II", 42, 8 + len(payload)) + payload + pack("<H", len(entries))
             + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
+
+
+def check_burst_mismatch(test, command, folder):
+    # Equal basenames need paths. A later explicit reference reverses the comparison.
+    first, other = "甲/frame.dng", "乙/frame.dng"
+    for path in (first, other):
+        (folder / path).parent.mkdir()
+
+    def camera(tag, name):
+        tags = [(tag, 2, 4, int.from_bytes(name, "little"))]
+        if tag == 50708:
+            # Without an explicit Model the decoder uses UniqueCameraModel as Model.
+            tags.append((272, 2, 4, int.from_bytes(b"Cam", "little")))
+        return fixture(extra_tags=tags)
+
+    for field, a, b, left, right in [
+        ("camera make", camera(271, b"AAA"), camera(271, b"BBB"), '"AAA"', '"BBB"'),
+        ("camera model", camera(272, b"M01"), camera(272, b"M02"), '"M01"', '"M02"'),
+        ("UniqueCameraModel", camera(50708, b"U01"), camera(50708, b"U02"), '"U01"', '"U02"'),
+        ("orientation", fixture(), fixture(orientation=8), "6", "8"),
+        ("size", fixture(), fixture(width=3, height=4), "4x3", "3x4"),
+        ("active area", fixture(), fixture(active=(0, 1, 3, 4)), "4x3 at (0,0)", "3x3 at (1,0)"),
+        ("Bayer pattern", fixture(), fixture(pattern=0x02010100), "BGGR", "RGGB"),
+    ]:
+        with test.subTest(field=field):
+            (folder / first).write_bytes(a)
+            (folder / other).write_bytes(b)
+            args = [*command, "burst", first, other, "out.dng"]
+            if field == "orientation":
+                args += ["--reference", other, "--bracket"]
+                expected = f'"{first}" has {left}, "{other}" has {right}'
+            else:
+                expected = f'"{other}" has {right}, "{first}" has {left}'
+            result = subprocess.run(args, cwd=folder, capture_output=True)
+            test.assertEqual(result.returncode, 1, result.stderr)
+            test.assertIn(f"burst {field} mismatch: {expected}", result.stderr.decode())
+            test.assertFalse((folder / "out.dng").exists())
+
+
+def check_burst_readback(test, command, folder):
+    # A null GPS link is skipped in a RAW SubIFD, but invalid in IFD0.
+    # With no IFD0 GPS to keep, the merged directory cannot be reopened.
+    for time in (1, 2):
+        samples = pack("<1024H", *((i * 23 + 1000) * time for i in range(1024)))
+        raw = fixture(width=32, height=32, samples=samples, extra_tags=[(34853, 4, 1, 0)])
+        offset, = unpack("<I", raw[4:8])
+        root = (pack("<H", 4) + pack("<HHII", 330, 4, 1, offset)
+                + pack("<HHII", 33434, 5, 1, len(raw)) + pack("<HHII", 34855, 3, 1, 100)
+                + pack("<HHII", 50706, 1, 4, 0x00000401) + bytes(4))
+        data = raw[:4] + pack("<I", len(raw) + 8) + raw[8:] + pack("<II", time, 100) + root
+        (folder / f"{time}.dng").write_bytes(data)
+
+    subprocess.run([*command, "burst", "1.dng", "copy.dng"], cwd=folder, capture_output=True, check=True)
+    test.assertEqual((folder / "copy.dng").read_bytes(), (folder / "1.dng").read_bytes())
+    for args in [("denoise", "1.dng", "denoise.dng"), ("burst", "1.dng", "1.dng", "burst.dng"),
+                 ("burst", "--bracket", "1.dng", "2.dng", "bracket.dng")]:
+        with test.subTest(args=args):
+            before = set(folder.iterdir())
+            result = subprocess.run([*command, *args], cwd=folder, capture_output=True)
+            test.assertEqual(result.returncode, 1, result.stderr)
+            test.assertIn(b"null gps directory pointer", result.stderr)
+            test.assertFalse(result.stdout)
+            test.assertEqual(set(folder.iterdir()), before)
 
 
 def check_report_failure(test, command, folder, full, *args):
@@ -124,11 +191,14 @@ class CliTest(unittest.TestCase):
         self.source.write_bytes(fixture())
 
     def cli(self, *args, status=0):
+        return self.cli_result(*args, status=status).stdout
+
+    def cli_result(self, *args, status=0):
         result = subprocess.run([CLI, *args], cwd=self.folder, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr)
         if status:
             self.assertIn(b"moondng:", result.stderr)
-        return result.stdout
+        return result
 
     def test_camera_look_distinguishes_missing_preview_from_bad_input(self):
         self.assertEqual(self.cli("camera-look", self.source), b"null\n")
@@ -513,6 +583,12 @@ class CliTest(unittest.TestCase):
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
 
+    def test_burst_mismatch(self):
+        check_burst_mismatch(self, [CLI], self.folder)
+
+    def test_burst_readback(self):
+        check_burst_readback(self, [CLI], self.folder)
+
     def test_burst_never_uses_the_last_input_as_output(self):
         last = self.folder / "last frame.dng"
         last.write_bytes(fixture())
@@ -599,11 +675,61 @@ class CliTest(unittest.TestCase):
             self.cli("develop", self.source, name, "--quality", "88", "--ultra-hdr", *flags)
             self.assertEqual((self.folder / name).read_bytes(), plain)
 
+    def test_ultra_hdr_reports_only_a_saved_fallback(self):
+        recipe = self.folder / "dark.json"
+        recipe.write_text('{"exposure":-5}')
+        note = b"no HDR highlights to store, saved a standard JPEG"
+        for i, flags in enumerate(([], ["--recipe", recipe])):
+            with self.subTest(flags=flags):
+                plain, hdr = self.folder / f"plain-{i}.jpg", self.folder / f"hdr-{i}.jpg"
+                args = ["develop", self.source]
+                options = ["--ultra-hdr", *(["--rgb-gain-map"] if i else []), *flags]
+                self.assertEqual(self.cli_result(*args, plain, *flags).stderr, b"")
+                result = self.cli_result(*args, hdr, *options)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(hdr.read_bytes(), plain.read_bytes())
+                failed = self.cli_result(*args, hdr, *options, status=1)
+                self.assertNotIn(note, failed.stderr)
+                self.assertIn(note, result.stderr)
+
     def test_ultra_hdr_readme_sample_keeps_its_highlights(self):
-        self.cli("develop", RECIPE.with_name("7280.dng"), "hdr.jpg", "--ultra-hdr")
+        hdr = self.cli_result("develop", RECIPE.with_name("7280.dng"), "hdr.jpg", "--ultra-hdr")
+        self.assertEqual(hdr.stderr, b"")
         data = (self.folder / "hdr.jpg").read_bytes()
         self.assertIn(b"MPF\0", data)
         self.assertIn(b"\xff\xd9\xff\xd8", data)
+
+    def test_ultra_hdr_recipe(self):
+        photo = RECIPE.with_name("7280.dng")
+        self.cli("develop", photo, "plain.jpg", "--recipe", RECIPE)
+        self.cli("develop", photo, "pair.JPEG", "--headroom", "8", "--recipe", RECIPE,
+                 "--ultra-hdr", "--gain-map-scale", "2", "--rgb-gain-map")
+        base = (self.folder / "plain.jpg").read_bytes()
+        primary, gain = (self.folder / "pair.JPEG").read_bytes().split(b"\xff\xd9\xff\xd8")
+        self.assertEqual(primary[primary.index(b"\xff\xda"):], base[base.index(b"\xff\xda"):-2])
+        self.assertIn(b'hdrgm:GainMapMax="3', gain)
+        self.assertIn(b"Exif\0\0", primary)
+        frame = gain.index(b"\xff\xc0")
+        self.assertEqual(unpack(">HHB", gain[frame+5:frame+10]), (450, 800, 3))
+        self.cli("develop", photo, "edits.jpg", "--recipe", RECIPE.with_name("edits.json"),
+                 "--ultra-hdr")
+        gain = (self.folder / "edits.jpg").read_bytes().split(b"\xff\xd9\xff\xd8")[1]
+        frame = gain.index(b"\xff\xc0")
+        self.assertEqual(unpack(">HHB", gain[frame+5:frame+10]), (270, 480, 1))
+
+    def test_ultra_hdr_recipe_conflicts(self):
+        png = self.folder / "png.json"
+        png.write_text(json.dumps({**json.loads(RECIPE.read_bytes()), "format": "png"}))
+        for target, recipe, flags in [
+            ("bad.png", png, ["--ultra-hdr"]), ("bad.jpg", png, ["--ultra-hdr"]),
+            ("bad.jpg", RECIPE, ["--headroom", "2"]), ("bad.jpg", RECIPE, ["--rgb-gain-map"]),
+            ("bad.jpg", RECIPE, ["--ultra-hdr", "--gain-map-scale", "3"]),
+            ("bad.jpg", RECIPE, ["--exposure", "1", "--ultra-hdr"]),
+            ("bad.jpg", RECIPE, ["--quality", "92"]), ("bad.jpg", RECIPE, ["--recipe", RECIPE]),
+        ]:
+            with self.subTest(target=target, flags=flags):
+                self.cli("develop", self.source, target, *flags, "--recipe", recipe, status=2)
+                self.assertFalse((self.folder / target).exists())
 
     def test_ultra_hdr_keeps_the_standard_jpeg_scan(self):
         self.source.write_bytes(fixture(samples=pack("<12H", *(i * 5000 for i in range(12)))))

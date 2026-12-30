@@ -37,6 +37,9 @@ pub fn get32(bytes : Bytes, pos : Int32) -> Int32 {
 let frames : Array[@dng.RawImage] = []
 
 ///|
+let paths : Array[String] = []
+
+///|
 priv enum Job {
   Burst(@stack.Plan)
   Bracket(@stack.Bracket)
@@ -56,7 +59,7 @@ pub fn report() -> Bytes {
 
 ///|
 #export_name("add_frame")
-pub fn add_frame(data : FixedArray[Byte]) -> Bool {
+pub fn add_frame(data : FixedArray[Byte], path : FixedArray[Byte]) -> Bool {
   let frame = @dng.decode(Bytes::from_array(data[:])) catch {
     e => {
       message.val = @utf8.encode(Show::to_string(e))
@@ -64,6 +67,7 @@ pub fn add_frame(data : FixedArray[Byte]) -> Bool {
     }
   }
   frames.push(frame)
+  paths.push(@utf8.decode_lossy(Bytes::from_array(path[:])))
   true
 }
 
@@ -72,6 +76,7 @@ pub fn add_frame(data : FixedArray[Byte]) -> Bool {
 pub fn prepare(index : Int32, bracket : Bool) -> Int32 {
   let reference = if index < 0 { None } else { Some(index) }
   try {
+    @shots.check_matching(frames, reference, paths~)
     let job = if bracket {
       Bracket(@stack.bracket(frames, reference?))
     } else {
@@ -79,6 +84,7 @@ pub fn prepare(index : Int32, bracket : Bool) -> Int32 {
     }
     prepared.val = Some(job)
     frames.clear()
+    paths.clear()
     match job {
       Burst(plan) => plan.reference
       Bracket(result) => result.reference

@@ -457,11 +457,8 @@ fn use_tool(tool : Tool) -> Unit {
   if app.tool == tool || app.current is None {
     return
   }
-  if app.grabbed is Some(_) {
-    // A shortcut may arrive while the pointer still holds something.
-    crop_frame.grab = Nothing
-    settle()
-  }
+  // A shortcut may arrive while the pointer still holds something.
+  finish_control()
   let plane = app.tool == Crop || tool == Crop
   let before = view.fitting()
   app.tool = tool

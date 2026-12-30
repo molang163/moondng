@@ -49,10 +49,9 @@ fn LinearSource::bin(
   // each plane can reuse one calibration per code. Small windows cost
   // less to sample directly than to fill all three tables.
   if meta.bayer == NoCFA &&
-    self.ops.is_empty() &&
-    self.planes.is_empty() &&
     area.width * area.height >= 65536 &&
     self.raw.data is U16(samples) &&
+    self.uniform_corrections() &&
     meta.uniform_rgb_black() {
     self.bin_codes(samples, tile, cols, rows, output, preview)
     return
@@ -248,10 +247,24 @@ fn LinearSource::bin_codes(
     // Fold LinearizationTable into the calibration, including its last
     // entry for codes beyond the end of a short table.
     let v = self.raw.linear_code(i.to_double())
+    let r = normalize_site(v, m.black[0], self.scales[0])
+    let g = normalize_site(v, m.black[1], self.scales[1])
+    let b = normalize_site(v, m.black[2], self.scales[2])
+    let RGB(r, g, b) = correct_rgb(
+      self.ops,
+      0,
+      0,
+      m.active.width,
+      m.active.height,
+      unity_rgb,
+      r,
+      g,
+      b,
+    )
     let RGB(r, g, b) = output.camera_value(
-      normalize_site(v, m.black[0], self.scales[0]) * self.gains[0] / preview,
-      normalize_site(v, m.black[1], self.scales[1]) * self.gains[1] / preview,
-      normalize_site(v, m.black[2], self.scales[2]) * self.gains[2] / preview,
+      r * self.gains[0] / preview,
+      g * self.gains[1] / preview,
+      b * self.gains[2] / preview,
       0.0,
     )
     red[i] = Float::from_double(r)

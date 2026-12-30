@@ -86,7 +86,7 @@ fn Edits::color_plan(
   let hues = FixedArray::make(hue_count * 4, 0.0F)
   for i in 0..<hue_count {
     let degrees = (i % HUE_STEPS).to_double() * 360.0 / HUE_STEPS.to_double()
-    // A full hue slider reaches the neighbouring color.
+    // A full-scale hue adjustment rotates the selected band by 30 degrees.
     let shift = band_mix(self.mixer, degrees, b => b.hue) *
       0.30 *
       @math.PI /

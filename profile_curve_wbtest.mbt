@@ -83,3 +83,21 @@ test "wrong-type and empty tone tags each have a single diagnostic" {
     assert_eq(raw.meta.camera_profiles[0].tone_points, 0)
   }
 }
+
+///|
+test "two-point SDR curves interpolate the stored endpoints" {
+  for
+    (points, expected) in [
+      ([0.0, 0.0, 1.0, 0.5], [0.0, 0.125, 0.25, 0.375, 0.5]),
+      ([0.25, 0.125, 0.75, 0.625], [0.125, 0.125, 0.375, 0.625, 0.625]),
+      ([0.0, 0.0, 1.0, 1.0], [0.0, 0.25, 0.5, 0.75, 1.0]),
+    ] {
+    let raw = decode(
+      container_fixture(root_extra={ 50940: hue_sat_field(points) }),
+    )
+    let curve = raw.chosen().curve.unwrap()
+    for i, value in expected {
+      assert_eq(curve.value(i.to_double() / 4.0), value)
+    }
+  }
+}

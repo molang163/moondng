@@ -20,6 +20,25 @@ COMMANDS = {
 
 
 class ConvertTest(unittest.TestCase):
+    def test_unsupported_smaller_falls_back_unless_forced(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source, exact = root / "wide.dng", root / "auto.dng"
+            source.write_bytes(fixture(bits=32, samples=bytes(range(48)), camera=True))
+            subprocess.run([*COMMANDS["native"], "convert", source, exact], check=True, capture_output=True)
+            for name, cmd in COMMANDS.items():
+                with self.subTest(target=name):
+                    out = root / (name + ".dng")
+                    forced = subprocess.run([*cmd, "convert", source, out, "--distance", "0.2"],
+                                            capture_output=True)
+                    self.assertEqual(forced.returncode, 1)
+                    self.assertFalse(out.exists())
+                    result = subprocess.run([*cmd, "convert", source, out, "--lossy"], capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(b"saved losslessly", result.stderr)
+                    self.assertNotIn(b"lossless is smaller", result.stdout)
+                    self.assertEqual(out.read_bytes(), exact.read_bytes())
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux RLIMIT_FSIZE")
     def test_short_write(self):
         for name in ("wasm", "js", "wasm-gc"):

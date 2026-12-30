@@ -128,12 +128,7 @@ fn curve_editor() -> Js {
     change(with_curve(edits(), channel.val, points), moving~)
   }
 
-  paper.on("pointerdown", e => {
-    if app.current is None {
-      return
-    }
-    stop(e)
-    paper.capture(e)
+  fn press(e : Js) {
     let (x, y) = position(e)
     let points = curve_points(edits(), channel.val).copy()
     let mut at = nearest(points, x, y)
@@ -152,8 +147,9 @@ fn curve_editor() -> Js {
     }
     held.val = at
     draw()
-  })
-  paper.on("pointermove", e => {
+  }
+
+  fn drag(e : Js) {
     if held.val < 0 {
       return
     }
@@ -175,16 +171,16 @@ fn curve_editor() -> Js {
       y: y.clamp(min=0.0, max=1.0),
     }
     write(points, true)
-  })
-  fn release(_ : Js) {
+  }
+
+  fn release() {
     if held.val >= 0 {
       held.val = -1
       settle()
     }
   }
 
-  paper.on("pointerup", release)
-  paper.on("pointercancel", release)
+  drag_pad(paper, press, drag, release)
   paper.on("dblclick", e => {
     stop(e)
     let (x, y) = position(e)

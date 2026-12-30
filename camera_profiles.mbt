@@ -45,6 +45,7 @@ priv struct CameraProfile {
   preview_gain : Double
   hue_sat : HueSatMaps?
   gain : ProfileGainTable?
+  ignored_gain2 : Bool
   look : HueSatMaps?
   curve : ProfileCurve?
   rgb : RgbTables?
@@ -371,7 +372,8 @@ fn ProfileReader::read(
   let curve = dir.profile_curve(hdr, index, issues)
   // DNG p. 88: the selected profile overrides IFD 0, which overrides
   // Raw IFD v1. Share the default tables when an override is absent.
-  let mut gain = if dir.entries.contains(52544) {
+  let has_gain2 = dir.entries.contains(52544)
+  let mut gain = if has_gain2 {
     optional_profile_table(
       issues,
       profile_field(index, "ProfileGainTableMap2"),
@@ -380,6 +382,8 @@ fn ProfileReader::read(
   } else {
     None
   }
+  // DCP export copies this directory, not the fallback used for rendering.
+  let ignored_gain2 = has_gain2 && gain is None
   if gain is None {
     if index > 0 {
       gain = profiles[0].gain
@@ -445,6 +449,7 @@ fn ProfileReader::read(
     preview_gain,
     hue_sat,
     gain,
+    ignored_gain2,
     look,
     curve,
     rgb,

@@ -112,6 +112,42 @@ fn finish_control() -> Unit {
 }
 
 ///|
+/// A curve or color wheel owns one pointer until release or a keyboard
+/// switch. Late events must not address points on a different photograph.
+fn drag_pad(
+  pad : Js,
+  press : (Js) -> Unit,
+  drag : (Js) -> Unit,
+  finish : () -> Unit,
+) -> Unit {
+  let held : Ref[Int32?] = Ref(None)
+  fn owns(e : Js) -> Bool {
+    held.val == Some(e.num("pointerId").to_int())
+  }
+
+  pad.on("pointerdown", e => {
+    if !view.ready || !e.flag("isPrimary") || e.num("button") != 0.0 {
+      return
+    }
+    stop(e)
+    finish_control()
+    let id = e.num("pointerId").to_int()
+    held.val = Some(id)
+    pad.capture(e)
+    active_control.val = Some(() => {
+      held.val = None
+      pad.release_pointer(id)
+      finish()
+    })
+    press(e)
+  })
+  pad.on("pointermove", e => if owns(e) { drag(e) })
+  for event in ["pointerup", "pointercancel", "lostpointercapture"] {
+    pad.on(event, e => if owns(e) { finish_control() })
+  }
+}
+
+///|
 /// Label, track and number of one control. Drag anywhere on the track, hold
 /// Shift for small steps, double-click to reset, type a number, or use the
 /// arrow keys. A short line marks the untouched value of a two-way control.
@@ -172,11 +208,12 @@ fn slider(control : Control) -> Js {
   let touch_y : Ref[Double?] = Ref(None)
   let last = Ref(0.0)
   let place = Ref(0.0)
+  let width = Ref(0.0)
+  let left = Ref(0.0)
   fn press() {
-    let width = track.box_width()
     place.val = control.place((control.read)(edits()))
-    let hit = (last.val - track.box_left()) / width
-    if (hit - place.val).abs() * width > 9.0 {
+    let hit = (last.val - left.val) / width.val
+    if (hit - place.val).abs() * width.val > 9.0 {
       place.val = hit
       write(control.value_at(hit), true)
     }
@@ -206,6 +243,9 @@ fn slider(control : Control) -> Js {
       }
     })
     last.val = e.num("clientX")
+    // A queued touch move can arrive after rotation, in the old coordinates.
+    width.val = track.box_width()
+    left.val = track.box_left()
     // A vertical swipe must be able to scroll the panel without editing.
     if e.str("pointerType") == "touch" {
       touch_y.val = Some(e.num("clientY"))
@@ -246,12 +286,12 @@ fn slider(control : Control) -> Js {
       touch_y.val = None
       press()
     }
-    let step = (e.num("clientX") - last.val) / track.box_width()
+    let step = (e.num("clientX") - last.val) / width.val
     last.val = e.num("clientX")
     place.val += if e.flag("shiftKey") { step * 0.2 } else { step }
     // A finger hides the line it should return to, so stop there.
     let zero = (control.zero)()
-    let near = (place.val - control.place(zero)).abs() * track.box_width()
+    let near = (place.val - control.place(zero)).abs() * width.val
     let caught = near < 4.0 && e.str("pointerType") == "touch"
     write(if caught { zero } else { control.value_at(place.val) }, true)
   })

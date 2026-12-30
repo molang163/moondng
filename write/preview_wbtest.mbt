@@ -81,6 +81,96 @@ test "keep camera bytes for plain copies and small previews, isolate later frame
 }
 
 ///|
+fn thumbnail_source(
+  width : Int32,
+  data : Bytes,
+  rgb~ : Bool = false,
+) -> Bytes raise @dng.DngError {
+  let l = layout(9, 11, 1, 0, 0, Unsigned(16), Uncompressed)
+  let file = test_camera(Monochrome).container(l)
+  let root = Directory::{
+    id: 100,
+    next: 0,
+    fields: { 330: Directories(4, [file.raw.id]), 50708: ascii("Mono") },
+  }
+  root.set_preview(
+    true,
+    { width, height: 30, data, },
+    "Camera",
+    None,
+    root=true,
+  )
+  if rgb {
+    root.fields[259] = shorts(true, [1])
+    root.fields[262] = shorts(true, [2])
+    for tag in [530, 531, 532] {
+      root.fields.remove(tag)
+    }
+  }
+  let enc = start({ ..file, dirs: [root, file.raw], }, l, None)
+  enc.assemble(enc.push(small(9 * 11, i => i * 431)))
+}
+
+///|
+test "Smaller compresses an RGB thumbnail once and the next export is identical" {
+  let rgb = Bytes::makei(48 * 30 * 3, i => (i / 18).to_byte())
+  let source = thumbnail_source(48, rgb, rgb=true)
+  let plain = convert_verified(source)
+  assert_eq(@dng.inspect_dng(plain).auxiliary[0].compression, 1)
+  assert_true(preview_bytes(plain, 48) == rgb)
+  let first = convert_verified(source, lossy=true)
+  assert_eq(@dng.inspect_dng(first).auxiliary[0].compression, 7)
+  assert_true(preview_bytes(first, 48).length() < rgb.length())
+  let second = convert_verified(first, lossy=true)
+  assert_true(second == first)
+}
+
+///|
+test "Smaller preserves a readable IFD0 thumbnail across repeated exports" {
+  let ramp = Bytes::makei(48 * 30, i => (i * 37).to_byte())
+  let jpeg = @edit.jpeg_gray(48, 30, ramp[:], quality=96, rgb=true)
+  let source = thumbnail_source(48, jpeg)
+  let first = convert(source, compression=LossyJPEGXL(0.2))
+  let second = convert_verified(first, lossy=true)
+  for file in [first, second] {
+    assert_true(preview_bytes(file, 48) == jpeg)
+  }
+  let changed = convert_verified(first, edits=@edit.Edits::new())
+  assert_eq(@dng.inspect_dng(changed).auxiliary[0].width, 9)
+}
+
+///|
+test "Smaller rebuilds an empty camera strip and a broken thumbnail from RAW" {
+  for (width, bytes) in [(2000, b""), (48, b"not a JPEG")] {
+    let source = thumbnail_source(width, bytes)
+    let unchanged = convert_verified(source)
+    assert_eq(preview_bytes(unchanged, width), bytes)
+    let notice = []
+    let saved = convert_verified(
+      source,
+      lossy=true,
+      fallback=b => notice.push(b),
+      preview_rebuilt=b => notice.push(b),
+    )
+    // The tiny sensor selects the size fallback. It must keep the repair.
+    assert_eq(notice, [true, true])
+    let edited = convert_verified(source, edits=@edit.Edits::new(), preview_rebuilt=b => {
+      notice.push(b)
+    })
+    assert_eq(notice, [true, true, false])
+    let expected = @dng.decode_preview(edited, edge=1600)
+    for result in [saved, convert(source, compression=LossyJPEGXL(0.2))] {
+      let preview = @dng.decode_preview(result, edge=1600)
+      assert_eq((preview.width, preview.height), (9, 11))
+      assert_eq(preview.pixels, expected.pixels)
+      for a in @dng.inspect_dng(result).auxiliary {
+        assert_eq(a.preview.unwrap().settings, "Default")
+      }
+    }
+  }
+}
+
+///|
 test "regenerate only the first frame's edited preview and replace its old digest" {
   let source = preview_source(500)
   let edits = {

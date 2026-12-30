@@ -75,10 +75,12 @@ moon run examples/probe --target native --release -- $photo
 
 ### 配方和连拍
 
-- `develop IN.dng OUT.jpg --recipe FILE` 单独使用配方，不能再加曝光等选项。完整的暗房配方保留导出大小、格式和预览采样设置。文件扩展名要与配方的 JPEG、PNG 或 PPM 一致。只给[调整参数](../examples/edits.json)时，按扩展名导出原尺寸 8 位成片，JPEG 质量为 92。
+- `develop IN.dng OUT.jpg --recipe FILE` 保留暗房配方里的导出大小、质量和预览采样。文件扩展名要与配方的 JPEG、PNG 或 PPM 一致。只给[调整参数](../examples/edits.json)时，按扩展名导出原尺寸 8 位成片，JPEG 质量为 92。
+- 想得到和网页下载相同的 HDR 照片，先存好普通 JPEG 配方，再选 HDR。命令行用 `develop IN.dng OUT.jpg --recipe FILE --ultra-hdr --rgb-gain-map`。网页用 RGB 增益图，省略 `--rgb-gain-map` 可得到灰度增益图。单张显影时，配方只能搭配 `--ultra-hdr` 及其选项 `--headroom`、`--gain-map-scale`、`--rgb-gain-map`。HDR 要求 JPEG 扩展名，遇到 PNG 或 PPM 配方会报错。曝光和质量等参数请在配方里调整。
 - `batch IN_DIR OUT_DIR --recipe FILE` 按文件名处理当前目录下的 DNG。目录本身没有扩展名，需给[含输出格式的完整配方](../examples/light.moondng.json)。单张和批量使用同一条显影路径。遇到坏片或目标已存在会报错并继续处理[其余照片](batch.md)。
-- `convert IN.dng OUT.dng --recipe FILE` 在副本中写入调整和新预览。省略配方可直接[转存 DNG](writing.md)。`auto` 原样保留已压缩的图像。少数搬过去会读错的（部分大疆照片、DNG 1.0 的老文件）改为重新无损压缩，感光值不变。`--compression jpeg` 和 `--compression jxl` 均会无损重编码。`--lossy` 保留已识别的有损主图。对其余原片，只有文件比无损副本更小时才使用有损压缩。`--distance 0.3` 强制有损重编码。两者均不能与 `--compression` 同用。用 `recipe IN.dng` 读回调整和已保存的采样设置，找不到内嵌调整时输出 `null`。
+- `convert IN.dng OUT.dng --recipe FILE` 在副本中写入调整和新预览。省略配方可直接[转存 DNG](writing.md)。`auto` 原样保留已压缩的图像。少数搬过去会读错的（部分大疆照片、DNG 1.0 的老文件）改为重新无损压缩，感光值不变。`--compression jpeg` 和 `--compression jxl` 均会无损重编码。`--lossy` 对已识别的有损主图采用自动模式，避免再次损失。对其余原片，只有文件比无损副本更小时才使用有损压缩。`--distance 0.3` 强制有损重编码。两者均不能与 `--compression` 同用。用 `recipe IN.dng` 读回调整和已保存的采样设置，找不到内嵌调整时输出 `null`。
 - `burst a.dng b.dng c.dng out.dng --reference b.dng` 将[同曝光 Bayer 连拍](burst.md)合成一张。输出路径放在所有输入之后。参考帧可省略，或给唯一文件名或输入时使用的路径。包围曝光用 `--bracket`，参考帧须是最短曝光之一。
+  机型、方向、尺寸、有效区或 Bayer 排列不同时，报错会列出两张照片的路径和各自的值。指定参考帧时和它比，否则在自动选帧前和第一张比。
 - `denoise IN.dng OUT.dng --strength 0.7` 给[单张拜耳原片降噪](burst.md#单张-raw-降噪)，输出仍是 DNG。
 - `camera-look IN.dng` 从这张照片的内嵌预览估计一组[可调参数](camera-look.md)。无可靠匹配时输出 `null`。它和下面控制配置表的 `--look` 是两回事。
 - `export-profile IN.dng OUT.dcp --camera-profile 1` 导出第二套内嵌配置，省略选项时导出当前配置。嵌入策略可能禁止导出。用 `develop IN.dng OUT.png --camera-profile ./OUT.dcp` 读取[外部配置](camera-profiles.md#standalone-dcp--外部相机配置)。
@@ -89,9 +91,9 @@ moon run examples/probe --target native --release -- $photo
 
 | `develop` 选项 | 作用 |
 | --- | --- |
-| `--recipe FILE` | 单独套用[暗房配方](#配方和连拍)，也可传只含调整的 JSON |
+| `--recipe FILE` | 套用[暗房配方](#配方和连拍)，也可传只含调整的 JSON。同一份配方下，彩色降噪和网页取样范围一致，包括网页中断后用低内存模式重新导出时 |
 | `--quality N` | JPEG 质量 1–100，默认 92 |
-| `--ultra-hdr` | 在 sRGB JPEG 里加入[高光增益图](ultra-hdr.md)。以下三项只在加此开关时可用 |
+| `--ultra-hdr` | 在 sRGB JPEG 里加入[高光增益图](ultra-hdr.md)。增益码全为零时，命令行会保存普通 JPEG，在标准错误里提示，退出码为 0。以下三项只在加此开关时可用 |
 | `--headroom N` | HDR 峰值亮度与 SDR 白色亮度的比值，1.01–32，默认 4 |
 | `--gain-map-scale N` | 增益图宽高各除以 1、2、4 或 8，默认 4 |
 | `--rgb-gain-map` | 把同一增益写入 RGB 三个通道，供无法读取灰度增益图的软件使用 |
