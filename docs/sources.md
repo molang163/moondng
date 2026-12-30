@@ -133,6 +133,11 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   against our Modular reader, dimensions and precision against the
   [libjxl level 5 limits](https://libjxl.github.io/libjxl/api_encoder.html#c.JxlEncoderSetCodestreamLevel),
   and the output against `djxl` and `jxlinfo` 0.13.0.
+  The [standalone reader](../.modules/jxl/README.md) uses moondng's
+  [single-frame Modular implementation](https://github.com/molang163/moondng/tree/2efa705387d2f16a3579f74c3a549410dc283893/internal/jxl_modular).
+  Its format notes cover ISO/IEC 18181-1 and 18181-2 and the
+  [libjxl format overview](https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md).
+  The interoperability test generates bare and boxed inputs with `cjxl`.
 
 - moondng implements the [Modular reader](../internal/jxl_modular/README.md) and [VarDCT renderer](../internal/jxl_modular/VARDCT.md) in MoonBit. These notes list the format references, generated inputs, comparisons with `djxl` and cases that require the fallback. The DNG reader tries these implementations first for both header checks and sample decoding.
 

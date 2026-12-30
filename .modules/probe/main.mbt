@@ -3,8 +3,31 @@
 ///|
 // Test driver only. The codec itself has no file I/O.
 async fn main {
+  if @env.args()[1:] is ["decode", src, dest] {
+    let data = @fs.read_binary(src)
+    let image = @jxl.decode(data) catch {
+      Unsupported(_) => {
+        println("unsupported")
+        return
+      }
+      e => raise e
+    }
+    let h = @jxl.read_header(data)
+    guard h == image.header && !h.floating && h.orientation == 1 else {
+      abort("unexpected JPEG XL header")
+    }
+    let pixels = @buffer.Buffer(capacity=image.samples.length() * 2)
+    for v in image.samples {
+      pixels.write_uint16_le(v)
+    }
+    @fs.write_binary(dest, pixels.to_bytes(), create_mode=CreateNew)
+    println("\{h.width} \{h.height} \{h.channels} \{h.bit_depth}")
+    return
+  }
   guard @env.args()[1:] is [src, dest, w, h, c, bits, linear] else {
-    abort("usage: probe INPUT.u16le NEW.jxl WIDTH HEIGHT CHANNELS BITS LINEAR")
+    abort(
+      "usage: probe INPUT.u16le NEW.jxl WIDTH HEIGHT CHANNELS BITS LINEAR | decode INPUT.jxl NEW.u16le",
+    )
   }
   let input = @fs.read_binary(src)
   guard input.length() % 2 == 0 else { abort("incomplete sample") }
