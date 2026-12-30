@@ -1700,8 +1700,8 @@ def unavailable_engine(page, path):
 
 
 def interrupted_open(page):
-    # Hold the decode after the real file header, then reload the same tab.
-    # The test never writes the recovery marker itself.
+    # Hold the decode after the real file header. The browser writes the
+    # marker itself, just as it would before an unexpected termination.
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     original = download(page, "JPEG").read_bytes()
@@ -1711,6 +1711,9 @@ def interrupted_open(page):
     page.add_init_script("""{
         const post = Worker.prototype.postMessage;
         window.bands = [];
+        addEventListener("pagehide", e => {
+            if (window.killed) e.stopImmediatePropagation();
+        });
         Worker.prototype.postMessage = function(...args) {
             const m = args[0];
             if (m.kind === "open" && window.holdOpen) return;
@@ -1721,11 +1724,28 @@ def interrupted_open(page):
     marker = "sessionStorage.getItem('moondng-processing')"
     if page.evaluate(marker):
         raise ValueError("successful export left a recovery marker")
-    page.reload()
-    page.locator("html.started").wait_for()
-    page.evaluate("window.holdOpen = true")
-    page.locator("#file").set_input_files(SAMPLE)
-    page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
+
+    def reload_and_start_decode():
+        page.reload()
+        page.locator("html.started").wait_for()
+        if page.evaluate(marker) or "uses less memory" in page.locator("#notice").text_content():
+            raise ValueError("a normal reload triggered crash recovery")
+        page.evaluate("window.holdOpen = true")
+        page.locator("#file").set_input_files(SAMPLE)
+        page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
+
+    reload_and_start_decode()
+    reload_and_start_decode()  # Refresh while the previous decode is pending.
+    # A cached page can resume its decode on Back, unlike a fresh load.
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}))")
+    if page.evaluate(marker):
+        raise ValueError("a suspended page left a marker for the next page")
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    if page.evaluate(marker) != "1920×1080":
+        raise ValueError("a resumed decode lost its crash marker")
+    # A killed renderer gets no pagehide. Suppress that event on this
+    # navigation only, without manufacturing the marker in the test.
+    page.evaluate("window.killed = true")
     page.reload()
     expect(page.locator("#notice")).to_contain_text("This time it uses less memory")
     expect(page.locator("#notice")).to_be_visible()

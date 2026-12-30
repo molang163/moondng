@@ -168,7 +168,7 @@ extern "js" fn interrupted() -> Bool =
   #|() => { try { return !!sessionStorage.getItem("moondng-processing"); } catch { return false; } }
 
 ///|
-extern "js" fn processing(size : String) -> Unit =
+extern "js" fn store_processing(size : String) -> Unit =
   #|(size) => {
   #|  try {
   #|    if (size) sessionStorage.setItem("moondng-processing", size);
