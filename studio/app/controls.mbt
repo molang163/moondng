@@ -208,11 +208,12 @@ fn slider(control : Control) -> Js {
   let touch_y : Ref[Double?] = Ref(None)
   let last = Ref(0.0)
   let place = Ref(0.0)
+  let width = Ref(0.0)
+  let left = Ref(0.0)
   fn press() {
-    let width = track.box_width()
     place.val = control.place((control.read)(edits()))
-    let hit = (last.val - track.box_left()) / width
-    if (hit - place.val).abs() * width > 9.0 {
+    let hit = (last.val - left.val) / width.val
+    if (hit - place.val).abs() * width.val > 9.0 {
       place.val = hit
       write(control.value_at(hit), true)
     }
@@ -242,6 +243,9 @@ fn slider(control : Control) -> Js {
       }
     })
     last.val = e.num("clientX")
+    // A queued touch move can arrive after rotation, in the old coordinates.
+    width.val = track.box_width()
+    left.val = track.box_left()
     // A vertical swipe must be able to scroll the panel without editing.
     if e.str("pointerType") == "touch" {
       touch_y.val = Some(e.num("clientY"))
@@ -282,12 +286,12 @@ fn slider(control : Control) -> Js {
       touch_y.val = None
       press()
     }
-    let step = (e.num("clientX") - last.val) / track.box_width()
+    let step = (e.num("clientX") - last.val) / width.val
     last.val = e.num("clientX")
     place.val += if e.flag("shiftKey") { step * 0.2 } else { step }
     // A finger hides the line it should return to, so stop there.
     let zero = (control.zero)()
-    let near = (place.val - control.place(zero)).abs() * track.box_width()
+    let near = (place.val - control.place(zero)).abs() * width.val
     let caught = near < 4.0 && e.str("pointerType") == "touch"
     write(if caught { zero } else { control.value_at(place.val) }, true)
   })

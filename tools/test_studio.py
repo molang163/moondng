@@ -1496,6 +1496,31 @@ def hold(page):
     expect(page.locator("#undo")).to_be_disabled()
 
 
+def rotate_over_slider(page):
+    """A queued move still belongs to the portrait track after a resize."""
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    size, box = page.viewport_size, track.bounding_box()
+
+    def touch(event, fraction):
+        track.dispatch_event(event, dict(pointerType="touch", pointerId=7, isPrimary=True,
+                                         buttons=0 if event == "pointerup" else 1,
+                                         clientX=box["x"] + box["width"] * fraction,
+                                         clientY=box["y"] + box["height"] / 2))
+
+    touch("pointerdown", .50)
+    touch("pointermove", .59)
+    page.set_viewport_size({"width": size["height"], "height": size["width"]})
+    assert abs(track.bounding_box()["width"] - box["width"]) > 25
+    touch("pointermove", .70)
+    touch("pointerup", .70)
+    value = float(track.get_attribute("aria-valuenow"))
+    if abs(value - 2) > .05:
+        raise ValueError(f"exposure jumped to {value} after rotation")
+    page.set_viewport_size(size)
+    page.locator("#undo").tap()
+    expect(track).to_have_attribute("aria-valuenow", "0")
+
+
 def scroll_over_slider(page):
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
     temperature.scroll_into_view_if_needed()
@@ -1528,6 +1553,7 @@ def phone(page, rgb, raw):
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     full_size(page, rgb, raw)
     drag_preview(page, "#base", touch=True)
+    rotate_over_slider(page)
     hold(page)
     page.locator("#full").tap()
     drag_preview(page, "#detail", touch=True)
