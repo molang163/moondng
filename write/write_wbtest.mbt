@@ -199,6 +199,35 @@ test "replacing a RAW SubIFD does not inherit the preview's opcodes or crop" {
 }
 
 ///|
+test "replacing a RAW SubIFD keeps the metadata directories linked from IFD0" {
+  let l = layout(12, 10, 1, 2, 2, Unsigned(16), Uncompressed)
+  let pixels = small(120, i => i * 17)
+  for (tag, name) in [(34665, "exif"), (34853, "gps"), (40965, "interop")] {
+    let file = test_camera(Bayer(RGGB)).container(l)
+    file.raw.fields[tag] = Directories(4, [0])
+    let root : Directory = {
+      id: 100,
+      next: 0,
+      fields: { 330: Directories(4, [file.raw.id]) },
+    }
+    let child : Directory = {
+      id: 200,
+      next: 0,
+      fields: { 65000: ascii("kept") },
+    }
+    root.fields[tag] = Directories(4, [child.id])
+    let enc = start({ ..file, dirs: [root, file.raw, child], }, l, None)
+    let source = enc.assemble(enc.push(pixels))
+    let result = replace(source, pixels)
+    check_dng(pixels, result)
+    assert_eq(
+      @dng.tag_bytes(result, name, 65000),
+      @dng.tag_bytes(source, name, 65000),
+    )
+  }
+}
+
+///|
 test "reject precision loss and detect mismatched samples or a damaged image digest" {
   let camera = test_camera(Monochrome)
   let invalid = small(1, _ => 256)

@@ -112,6 +112,32 @@ def check_burst_mismatch(test, command, folder):
             test.assertFalse((folder / "out.dng").exists())
 
 
+def check_burst_readback(test, command, folder):
+    # A null GPS link is skipped in a RAW SubIFD, but invalid in IFD0.
+    # With no IFD0 GPS to keep, the merged directory cannot be reopened.
+    for time in (1, 2):
+        samples = pack("<1024H", *((i * 23 + 1000) * time for i in range(1024)))
+        raw = fixture(width=32, height=32, samples=samples, extra_tags=[(34853, 4, 1, 0)])
+        offset, = unpack("<I", raw[4:8])
+        root = (pack("<H", 4) + pack("<HHII", 330, 4, 1, offset)
+                + pack("<HHII", 33434, 5, 1, len(raw)) + pack("<HHII", 34855, 3, 1, 100)
+                + pack("<HHII", 50706, 1, 4, 0x00000401) + bytes(4))
+        data = raw[:4] + pack("<I", len(raw) + 8) + raw[8:] + pack("<II", time, 100) + root
+        (folder / f"{time}.dng").write_bytes(data)
+
+    subprocess.run([*command, "burst", "1.dng", "copy.dng"], cwd=folder, capture_output=True, check=True)
+    test.assertEqual((folder / "copy.dng").read_bytes(), (folder / "1.dng").read_bytes())
+    for args in [("denoise", "1.dng", "denoise.dng"), ("burst", "1.dng", "1.dng", "burst.dng"),
+                 ("burst", "--bracket", "1.dng", "2.dng", "bracket.dng")]:
+        with test.subTest(args=args):
+            before = set(folder.iterdir())
+            result = subprocess.run([*command, *args], cwd=folder, capture_output=True)
+            test.assertEqual(result.returncode, 1, result.stderr)
+            test.assertIn(b"null gps directory pointer", result.stderr)
+            test.assertFalse(result.stdout)
+            test.assertEqual(set(folder.iterdir()), before)
+
+
 def check_report_failure(test, command, folder, full, *args):
     """Fail on an unwritable report, keeping any fully verified output."""
     run = [*command, *args]
@@ -556,6 +582,9 @@ class CliTest(unittest.TestCase):
 
     def test_burst_mismatch(self):
         check_burst_mismatch(self, [CLI], self.folder)
+
+    def test_burst_readback(self):
+        check_burst_readback(self, [CLI], self.folder)
 
     def test_burst_never_uses_the_last_input_as_output(self):
         last = self.folder / "last frame.dng"
