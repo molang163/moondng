@@ -266,9 +266,7 @@ fn TileBits::coefficients(
       let slot = code.ans.unsafe_get(cluster).unsafe_get(state & 4095)
       let next = ans_step(state, slot)
       if next.reinterpret_as_uint() < 65536U {
-        guard r.bit + 16 <= r.input.length() * 8 else {
-          raise Truncated("ANS word")
-        }
+        guard r.bit + 16 <= r.bit_limit else { raise Truncated("ANS word") }
         state = (next << 16) | (r.window() & 65535)
         r.bit += 16
       } else {

@@ -463,7 +463,7 @@ fn Reader::skip_extensions(r : Reader) -> Unit raise DecodeError {
   let mut total = 0
   while mask != 0 {
     let count = r.small_size()
-    guard count <= r.input.length() * 8 - r.bit - total else {
+    guard count <= r.bit_limit - r.bit - total else {
       raise Truncated("extension data")
     }
     total += count
@@ -473,10 +473,20 @@ fn Reader::skip_extensions(r : Reader) -> Unit raise DecodeError {
 }
 
 ///|
+/// Extract the codestream from a TIFF block. Allow padding outside
+/// the last box and report it to the DNG reader.
+pub fn tiff_codestream(
+  data : BytesView,
+  padded? : Ref[Bool],
+) -> BytesView raise DecodeError {
+  unbox(data, tiff=true, padded~)
+}
+
+///|
 fn var_canvas(
   input : BytesView,
 ) -> (Reader, Int32, Int32, Appearance, Bytes?) raise DecodeError {
-  guard input.length() <= MAX_INPUT else {
+  guard input.length() <= MAX_SECTION_BYTES else {
     raise Unsupported("codestream length")
   }
   let r = Reader::new(codestream(input), budget={ entries: 2097152, })

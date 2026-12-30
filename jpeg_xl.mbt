@@ -40,7 +40,7 @@ fn jxl_codestream(
   block : BytesView,
   padded? : Ref[Bool],
 ) -> BytesView raise DngError {
-  @modular.unbox(block, tiff=true, padded?) catch {
+  @modular.tiff_codestream(block, padded?) catch {
     err => raise Invalid(Show::to_string(err))
   }
 }
@@ -393,6 +393,11 @@ fn jxl_modular(
   planes : Int32,
   output : JxlOutput,
 ) -> Bool raise DngError {
+  // Preserve the DNG block limit even when the standalone reader
+  // accepts larger complete images split into small sections.
+  if input.length() > 128 * 1024 * 1024 {
+    return false
+  }
   let h = try {
     match output {
       Integer(out, _) => @modular.decode_into(input, out)

@@ -3,6 +3,9 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+let signature : Bytes = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl \x00\x00\x00\x00jxl "
+
+///|
 test "every byte truncation of a bare or boxed ANS stream fails" {
   for bytes in [ans_row, signature + b"\x00\x00\x00\x00jxlc" + ans_row] {
     assert_eq(decode(bytes).samples.length(), 48)
@@ -86,4 +89,37 @@ test "new section readers cannot reset the model allocation budget" {
     (Ok(next.group(None, 1)) catch { e => Err(e) })
     is Err(LimitExceeded("model storage")),
   )
+}
+
+///|
+// Each 256 × 1 group starts with +1 or +2, followed by 255
+// zeroes. The complete code has depths 1..14, 15, 15. Only one such
+// table needs to be live even though the image has 64 local trees.
+test "independent group prefix tables fit the same workspace" {
+  let stream = @buffer.Buffer()
+  stream.write_bytesview(
+    b"\xff\x0a\x00\x00\xff\x7f\xc0\x0f\x50\xb4\x08\x08\x02\x01\x00\x18",
+  )
+  for _ in 0..<14 {
+    stream.write_byte(b'\x00')
+  }
+  for _ in 0..<32 {
+    stream.write_bytesview(b"\xd0\x00\x0d")
+  }
+  stream.write_bytesview(b"\x89\xfc\x52\xa1\x42\x09")
+  for i in 0..<64 {
+    stream.write_bytesview(b"\x22\xbf\x54\xa8\x50\x72\x4e\x55\x11\x55\x55\x21")
+    // Swap the lengths of tokens 2 and 4 between adjacent groups.
+    stream.write_bytesview(if i % 2 == 0 { b"\xb1\xa8" } else { b"\xa9\xb0" })
+    stream.write_bytesview(b"\x79\x64\xf5\xec\xfd\x0f")
+    for _ in 0..<32 {
+      stream.write_byte(b'\x00')
+    }
+  }
+  let image = decode(stream.to_bytes())
+  assert_eq(image.header.groups, 64)
+  assert_eq(image.samples.length(), 16384)
+  for i, sample in image.samples {
+    assert_eq(sample.to_int(), 1 + i / 256 % 2)
+  }
 }

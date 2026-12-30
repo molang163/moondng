@@ -22,7 +22,7 @@ fn prefix_entry(symbol : Int32, depth : Int32) -> Int32 {
 fn Prefix::read(self : Prefix, r : Reader) -> Int32 raise DecodeError {
   let value = self.entries[r.window() & (self.entries.length() - 1)]
   r.bit += (value >> 5) & 15
-  guard r.bit <= r.input.length() * 8 else { raise Truncated("prefix code") }
+  guard r.bit <= r.bit_limit else { raise Truncated("prefix code") }
   value >> 9
 }
 
@@ -32,9 +32,19 @@ fn Prefix::constant(symbol : Int32) -> Prefix {
 }
 
 ///|
+// An array of each size costs at most 65,535 Int32s in total. Every
+// complete canonical code overwrites the entire array before use.
+priv struct GroupTables {
+  slots : FixedArray[FixedArray[Int32]]
+}
+
+///|
 // Count codewords at each depth before allocating any lookup table.
 // Canonical codes of equal length are assigned in increasing symbol order.
-fn Prefix::canonical(depths : FixedArray[Int32]) -> Prefix raise DecodeError {
+fn Prefix::canonical(
+  depths : FixedArray[Int32],
+  reuse? : GroupTables,
+) -> Prefix raise DecodeError {
   let counts = FixedArray::make(16, 0)
   let mut width = 0
   let mut last = -1
@@ -60,7 +70,11 @@ fn Prefix::canonical(depths : FixedArray[Int32]) -> Prefix raise DecodeError {
     start = start << 1
   }
   guard start == 2 << width else { raise Invalid("incomplete prefix code") }
-  let entries = FixedArray::make(1 << width, 0)
+  let entries = if reuse is Some(pool) && !pool.slots[width].is_empty() {
+    pool.slots[width]
+  } else {
+    FixedArray::make(1 << width, 0)
+  }
   for symbol, depth in depths {
     if depth == 0 {
       continue
@@ -122,7 +136,11 @@ fn Reader::meta_length(self : Reader) -> Int32 raise DecodeError {
 }
 
 ///|
-fn Reader::prefix(self : Reader, alphabet : Int32) -> Prefix raise DecodeError {
+fn Reader::prefix(
+  self : Reader,
+  alphabet : Int32,
+  reuse? : GroupTables,
+) -> Prefix raise DecodeError {
   if alphabet == 1 {
     return Prefix::constant(0)
   }
@@ -184,5 +202,5 @@ fn Reader::prefix(self : Reader, alphabet : Int32) -> Prefix raise DecodeError {
     previous = code
   }
   guard space == 0 else { raise Invalid("prefix lengths") }
-  Prefix::canonical(depths)
+  Prefix::canonical(depths, reuse?)
 }

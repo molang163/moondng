@@ -19,14 +19,17 @@ priv enum Node {
 ///|
 priv struct Model {
   nodes : Array[Node]
-  code : Code
+  code : EntropyCode
   weights : FixedArray[Int32]?
   first_error : Int32
   error_codes : FixedArray[FixedArray[Int32]]
 }
 
 ///|
-fn Reader::model(self : Reader) -> Model raise DecodeError {
+fn Reader::model(
+  self : Reader,
+  local_tables? : GroupTables,
+) -> Model raise DecodeError {
   let nodes = []
   let tree = self.entropy(6, 0).start(self)
   let mut total = 1
@@ -59,7 +62,7 @@ fn Reader::model(self : Reader) -> Model raise DecodeError {
   }
   tree.finish()
   self.budget.reserve(nodes.length() * 5)
-  let code = self.entropy(leaves, 0)
+  let code = self.entropy(leaves, 0, local_tables?)
   let (first_error, error_codes) = weighted_codes(nodes, code)
   { nodes, code, first_error, error_codes, weights: None, }
 }

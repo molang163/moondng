@@ -37,11 +37,12 @@ fn Budget::reserve(self : Budget, n : Int32) -> Unit raise DecodeError {
 }
 
 ///|
-// Each section gets its own view. The 128 MiB input limit keeps a bit
-// position and a short lookahead in range even on 32-bit targets.
+// Section offsets are bytes. Only the header and each individual
+// section need bit positions, bounded before multiplying by eight.
 priv struct Reader {
   input : BytesView
   mut bit : Int32
+  bit_limit : Int32
   budget : Budget
 }
 
@@ -50,7 +51,12 @@ fn Reader::new(
   input : BytesView,
   budget~ : Budget = { entries: 1048576, },
 ) -> Reader {
-  { input, bit: 0, budget, }
+  {
+    input,
+    bit: 0,
+    bit_limit: input.length().min(MAX_SECTION_BYTES) * 8,
+    budget,
+  }
 }
 
 ///|
@@ -84,9 +90,7 @@ fn Reader::take(self : Reader, n : Int32) -> Int32 raise DecodeError {
     let lo = self.take(16)
     return lo | (self.take(n - 16) << 16)
   }
-  guard self.bit + n <= self.input.length() * 8 else {
-    raise Truncated("bit field")
-  }
+  guard self.bit + n <= self.bit_limit else { raise Truncated("bit field") }
   let value = self.window() & ((1 << n) - 1)
   self.bit += n
   value

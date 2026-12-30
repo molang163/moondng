@@ -3,22 +3,29 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-const MAX_INPUT : Int32 = 128 * 1024 * 1024
+// The lossless writer can emit a stream larger than an individual
+// bit-addressed section (160 million samples, up to 31 bits per sample).
+const MAX_STREAM_BYTES : Int32 = 640 * 1024 * 1024
+
+///|
+const MAX_SECTION_BYTES : Int32 = 128 * 1024 * 1024
 
 ///|
 fn codestream(data : BytesView) -> BytesView raise DecodeError {
-  guard data.length() <= MAX_INPUT else { raise LimitExceeded("input bytes") }
-  unbox(data)
+  guard data.length() <= MAX_STREAM_BYTES else {
+    raise LimitExceeded("input bytes")
+  }
+  unbox(data, tiff=false, padded=None)
 }
 
 ///|
 /// ISO/IEC 18181-2. Leave raw streams and single codestream boxes in
 /// place. The caller may opt in to TIFF padding after the final box.
 /// This never removes bytes from a payload, including a box of size 0.
-pub fn unbox(
+fn unbox(
   data : BytesView,
-  tiff~ : Bool = false,
-  padded? : Ref[Bool],
+  tiff~ : Bool,
+  padded~ : Ref[Bool]?,
 ) -> BytesView raise DecodeError {
   guard data.length() >= 2 else { raise Truncated("signature") }
   if data[:2] == b"\xff\x0a" {
@@ -87,6 +94,10 @@ pub fn unbox(
       let index = payload.unsafe_read_uint32_be(0)
       guard (index & 0x7fffffffU).reinterpret_as_int() == parts else {
         raise Invalid("codestream part number")
+      }
+      guard tiff ||
+        payload.length() - 4 <= MAX_SECTION_BYTES - fragments.length() else {
+        raise LimitExceeded("codestream fragments")
       }
       parts += 1
       fragments.write_bytesview(payload[4:])

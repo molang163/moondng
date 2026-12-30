@@ -278,8 +278,8 @@ priv struct BandGrid {
 ///|
 // G.1.3, G.2.3 and G.4.2. Small leading planes are read globally.
 // For all remaining channels the smaller shift determines the pass.
-fn Group::open_bands(
-  main : Group,
+fn ModularGroup::open_bands(
+  main : ModularGroup,
   instructions : Array[SplitStep],
   global : Reader,
   w : Int32,
@@ -389,8 +389,8 @@ fn BandGrid::restore(
 }
 
 ///|
-fn Group::decode_bands(
-  main : Group,
+fn ModularGroup::decode_bands(
+  main : ModularGroup,
   instructions : Array[SplitStep],
   global : Reader,
   shared : Model?,

@@ -19,6 +19,53 @@ for VarDCT, animation, extra channels, multiple passes, XYB or a filter.
 `Invalid`, `Truncated` and `LimitExceeded` are separate errors. A successful
 header read does not validate the entropy data.
 
+## Standalone lossless module
+
+The reader and the lossless encoder can share a single MoonBit package.
+From the moondng root, set `dst` to the encoder package directory
+(containing `encode.mbt`, `group.mbt`, `prefix.mbt` and `stream.mbt`).
+Copy only the following sources and tests. They need the same
+`moonbitlang/core/buffer` import as the encoder.
+
+```bash
+cp internal/jxl_modular/{adaptive_wbtest,ans,container,decode,distance,entropy,header,huffman,limits_wbtest,prediction,reader,squeeze,transform,tree,weighted}.mbt "${dst:?}/"
+(cd "$dst" && moon info --frozen && moon test --release --target all --frozen -j 1)
+```
+
+In a separate application importing the combined package as `@jxl`:
+
+```mbt
+fn main {
+  let rgb : FixedArray[UInt16] = [0, 128, 4095, 7, 3600, 1024]
+  let data = @jxl.encode(rgb, width=2, height=1, channels=3, bits=12)
+  let header = @jxl.read_header(data)
+  let image = @jxl.decode(data)
+  assert_eq(image.header, header)
+  for i, value in rgb {
+    assert_eq(image.samples[i], value)
+  }
+  println("decoded \{image.samples.length()} samples")
+}
+```
+
+The encoder accepts interleaved, right-aligned integer samples, gray or
+RGB, at 8–16 bits. The reader returns those codes in stored row order.
+For binary16 input it returns the original bit patterns. It performs no
+orientation or color conversion. To reuse storage, pass a
+`FixedArray[UInt16]` of exactly `width * height * channels` elements to
+`decode_into`. The return value is the header. A custom `Output` must
+support indexed writes in group order. Discard partial output on error.
+The standalone module has no fallback for unsupported features. In
+particular it excludes the `var*.mbt` renderer and the TIFF adapter.
+
+The standalone package read eight bare and boxed `cjxl` gray and RGB
+examples on Native, Wasm, Wasm GC and JS. All 9,448 input samples
+matched on each target. The four builds encoded identical bytes at
+each depth from 8 through 16. Reading the 18 outputs with `djxl` at
+the original precision recovered all 37,008 samples. A Native test
+also round-tripped a 16,000×10,000 gray raster of random 16-bit
+samples in a 335,781,546-byte stream.
+
 ## DNG integration
 
 The TIFF reader checks the header and frame bounds in `check_jxl`
@@ -138,20 +185,28 @@ Run the synthetic tests from the repository root with
 
 ## Resource bounds and invalid inputs
 
-The decoder accepts at most 128 MiB of input and scans at most 65,536
-boxes after the signature, counting the file type. Fragment assembly is bounded by
-the input size. Each dimension is at most 1,048,576. The output limit
-is 160,000,000 samples across all channels (320,000,000 bytes).
+The standalone reader accepts up to 640 MiB for a complete file. It
+reads a bare stream or a single `jxlc` box in place. It bounds both
+the concatenated `jxlp` payload and each bit-addressed section at
+128 MiB. The direct DNG path still passes streams above 128 MiB to
+the general reader. The container scan visits at most 65,536 boxes
+after the signature, counting the file type. Each dimension is at
+most 1,048,576 on read or 262,144 on write. The output limit is
+160,000,000 samples across all channels (320,000,000 bytes).
 One group uses up to 12 MiB for three 1024×1024 signed planes. A global
 delta palette also uses a full signed index raster. Grouped squeeze
 limits the reconstructed planes to 40 million samples before allocating
-band storage. Weighted
-prediction needs 40 bytes per column of the current plane plus a 20-byte
+band storage. Weighted prediction needs 40 bytes per column of the
+current plane plus a 20-byte
 edge record, including for palette planes. The decoder shares 1,024
 precomputed integer weights. A compact error tree can cache up to 2,048
 histogram references per model. The shared model budget charges up to
 1,048,576 slots for entropy tables, alphabet widths, tree fields and palette entries
-across all sections. Trees have at most 4,095 nodes and depth 32.
+across all sections. A group with a single local pixel histogram can
+reuse a prefix lookup table of the same width from an earlier group.
+Every allocation counts against the budget. The complete code fills
+all entries before decoding any pixels. Global tables and simultaneous
+histograms have separate storage. Trees have at most 4,095 nodes and depth 32.
 Reconstructed values must stay within ±131,071 before inverse transforms.
 
 The directory must cover the frame exactly. Empty required sections

@@ -7,14 +7,14 @@
 // Spot plates and blending alpha survive until conversion. Other planes
 // participate in entropy decoding, palette expansion and end checks.
 priv struct Extras {
-  main : Group
+  main : ModularGroup
   grid : BandGrid?
   spots : FixedArray[FixedArray[Int32]]
 }
 
 ///|
-fn Group::extra_tile(
-  self : Group,
+fn ModularGroup::extra_tile(
+  self : ModularGroup,
   r : Reader,
   stream : Int32,
   w : Int32,

@@ -55,7 +55,7 @@ fn Hybrid::expand(
 }
 
 ///|
-priv struct Code {
+priv struct EntropyCode {
   contexts : FixedArray[Int32]
   configs : FixedArray[Hybrid]
   tables : FixedArray[Prefix]
@@ -69,7 +69,7 @@ priv struct Code {
 // Codebooks can be shared by all the groups. Token history is local to
 // one section, including across the transitions between its planes.
 priv struct Symbols {
-  code : Code
+  code : EntropyCode
   r : Reader
   mut state : Int32
   mut remaining : Int32
@@ -79,8 +79,8 @@ priv struct Symbols {
 }
 
 ///|
-fn Code::start(
-  self : Code,
+fn EntropyCode::start(
+  self : EntropyCode,
   r : Reader,
   pixels~ : Bool = false,
   size~ : Int32 = 0,
@@ -191,7 +191,8 @@ fn Reader::entropy(
   self : Reader,
   contexts : Int32,
   depth : Int32,
-) -> Code raise DecodeError {
+  local_tables? : GroupTables,
+) -> EntropyCode raise DecodeError {
   let run = self.flag()
   let first_run = if run {
     match self.take(2) {
@@ -253,9 +254,21 @@ fn Reader::entropy(
     self.budget.reserve(sizes[i])
   }
   let tables = FixedArray::make(count, Prefix::constant(0))
+  // The pixel code can reference several histograms simultaneously.
+  // Only reuse storage for a single histogram and charge every allocation.
+  let reuse = if count == 1 { local_tables } else { None }
   for i in 0..<count {
-    tables[i] = self.prefix(sizes[i])
-    self.budget.reserve(tables[i].entries.length())
+    let table = self.prefix(sizes[i], reuse?)
+    tables[i] = table
+    let n = table.entries.length()
+    if reuse is Some(pool) {
+      let width = n.ctz()
+      if physical_equal(table.entries, pool.slots[width]) {
+        continue
+      }
+      pool.slots[width] = table.entries
+    }
+    self.budget.reserve(n)
   }
   { contexts: map, configs, tables, ans: [], first_run, min_run, length, }
 }

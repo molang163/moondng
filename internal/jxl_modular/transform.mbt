@@ -228,8 +228,8 @@ fn Palette::entry(
 }
 
 ///|
-fn Group::expand(
-  self : Group,
+fn ModularGroup::expand(
+  self : ModularGroup,
   data : FixedArray[Int32],
   w : Int32,
   h : Int32,

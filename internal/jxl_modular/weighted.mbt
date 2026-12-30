@@ -125,7 +125,7 @@ fn weighted_context(
 // Store references to the existing histograms, never copies.
 fn weighted_codes(
   nodes : Array[Node],
-  code : Code,
+  code : EntropyCode,
 ) -> (Int32, FixedArray[FixedArray[Int32]]) {
   guard nodes[0] is Split(15, threshold, _) &&
     !code.ans.is_empty() &&

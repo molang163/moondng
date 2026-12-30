@@ -21,7 +21,7 @@ pub fn sample_code(Float, Double) -> Int32
 
 pub fn srgb_encode(Float) -> Float raise DecodeError
 
-pub fn unbox(BytesView, tiff? : Bool, padded? : @ref.Ref[Bool]) -> BytesView raise DecodeError
+pub fn tiff_codestream(BytesView, padded? : @ref.Ref[Bool]) -> BytesView raise DecodeError
 
 // Errors
 #derive(Eq, @debug.Debug)

@@ -29,7 +29,7 @@ pub impl Output for FixedArray[UInt16] with fn op_set(self, i, value) {
 }
 
 ///|
-priv struct Group {
+priv struct ModularGroup {
   depth : Int32
   model : Model
   transforms : Array[Transform]
@@ -43,7 +43,8 @@ fn Reader::group(
   shared : Model?,
   channels : Int32,
   depth~ : Int32 = 0,
-) -> Group raise DecodeError {
+  local_tables? : GroupTables,
+) -> ModularGroup raise DecodeError {
   let reuse = self.flag()
   let weights = self.weights()
   let (palettes, transforms, planes) = self.transforms(channels)
@@ -51,7 +52,7 @@ fn Reader::group(
     guard shared is Some(m) else { raise Invalid("missing shared tree") }
     m
   } else {
-    self.model()
+    self.model(local_tables?)
   }
   let model = if weights is None { model } else { { ..model, weights, } }
   { depth, model, transforms, palettes, planes, }
@@ -77,8 +78,8 @@ fn gradient(west : Int32, north : Int32, nw : Int32) -> Int32 {
 }
 
 ///|
-fn Group::reconstruct(
-  self : Group,
+fn ModularGroup::reconstruct(
+  self : ModularGroup,
   r : Reader,
   stream : Int32,
   w : Int32,
@@ -298,7 +299,7 @@ fn[T : Output] Header::store(
   y0 : Int32,
   w : Int32,
   h : Int32,
-  main : Group,
+  main : ModularGroup,
 ) -> Unit raise DecodeError {
   let lim = 1 << self.bit_depth
   let size = w * h
@@ -370,7 +371,7 @@ pub fn[T : Output] decode_into(
 ) -> Header raise DecodeError {
   // The caller already owns a bounded output. Larger rasters and codestreams
   // can be handled by a reader with wider offsets or different group limits.
-  guard data.length() <= MAX_INPUT && out.capacity() <= MAX_SAMPLES else {
+  guard data.length() <= MAX_STREAM_BYTES && out.capacity() <= MAX_SAMPLES else {
     raise Unsupported("block size")
   }
   let f = parse(data)
@@ -383,8 +384,8 @@ pub fn[T : Output] decode_into(
 }
 
 ///|
-fn[T : Output] Frame::decode_pixels(
-  f : Frame,
+fn[T : Output] ModularFrame::decode_pixels(
+  f : ModularFrame,
   out : T,
 ) -> Unit raise DecodeError {
   let h = f.header
@@ -420,8 +421,8 @@ fn modular_stream(lf : Int32, index : Int32) -> Int32 {
 // A palette in the global group applies after assembling the image.
 // Its prediction can cross a tile boundary. Pointwise transforms can
 // instead run on one tile at a time, even on very large photographs.
-fn Group::tiles(
-  main : Group,
+fn ModularGroup::tiles(
+  main : ModularGroup,
   global : Reader,
   shared : Model?,
   width : Int32,
@@ -462,6 +463,9 @@ fn Group::tiles(
   } else {
     None
   }
+  // Only one local group model is live at a time. Never lend its tables
+  // to a global or shared tree, which may still be needed by later groups.
+  let local_tables : GroupTables = { slots: FixedArray::make(16, []), }
   let nx = (width + side - 1) / side
   for i in 0..<groups {
     let x = i % nx * side
@@ -469,7 +473,7 @@ fn Group::tiles(
     let w = side.min(width - x)
     let h = side.min(height - y)
     let r = section(start + i)
-    let part = r.group(shared, main.planes, depth=main.depth)
+    let part = r.group(shared, main.planes, depth=main.depth, local_tables~)
     part.reconstruct(r, modular_stream(start - 2, i), w, h, part.planes, planes)
     part.expand(planes, w, h)
     if assembled is Some(buf) {

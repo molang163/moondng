@@ -115,7 +115,7 @@ test "prefix construction rejects overfull and incomplete lengths" {
 test "gradient short lookup defers long codewords without consuming a bit" {
   let table = Prefix::canonical(FixedArray::makei(16, i => (i + 1).min(15)))
   let config : Hybrid = { split: 0, msb: 0, lsb: 0, }
-  let code : Code = {
+  let code : EntropyCode = {
     contexts: [0],
     configs: [config],
     tables: [table],
