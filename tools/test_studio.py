@@ -1246,6 +1246,24 @@ def edited_batch(page):
             expect(track).to_have_attribute("aria-valuenow", exposure)
 
 
+def dng_options(page):
+    """An unsupported sample type will be saved losslessly without a second click."""
+    data = fixture(width=128, height=96, bits=32, samples=bytes(128 * 96 * 4), camera=True)
+    page.locator("#file").set_input_files(dict(name="wide.dng", mimeType="image/x-adobe-dng", buffer=data))
+    ready(page)
+    page.locator("#export").click()
+    box = page.locator("#saver")
+    status = page.locator("#export-status")
+
+    def choose(name):
+        box.get_by_role("button", name=name, exact=True).click()
+
+    choose("DNG")
+    choose("Smaller")
+    expect(status).to_contain_text("compressed without loss")
+    expect(status).not_to_contain_text("Apple Photos")
+
+
 def batch_export(page):
     """A truncated DNG must not prevent either neighbor from downloading."""
     def save_all(label="All"):
@@ -1884,7 +1902,7 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
+    sections = (desktop, phone, phone_export, batch_export, dng_options, brush_recipe, unmatched_preview, studio_files, unfinished_control,
                 unfinished_tools, zoom_presets,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine, pending_adjustment)

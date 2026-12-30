@@ -32,6 +32,9 @@ priv struct Export {
   mut scope : Int32
   /// Shown next to the finished file.
   mut remark : String
+  /// Smaller requests saved losslessly, by reason, across the current batch.
+  mut unavailable : Int32
+  mut smaller_lossless : Int32
   mut running : Bool
   mut cancel : (() -> Unit)?
 }
@@ -54,6 +57,8 @@ let exporter : Export = {
   bits: 8,
   scope: 0,
   remark: "",
+  unavailable: 0,
+  smaller_lossless: 0,
   running: false,
   cancel: None,
 }
@@ -288,10 +293,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
         "\{size}, little-endian \{kind}. Headerless, in sensor order, without edits.",
       )
     }
-    Dng if exporter.lossy && info.sample_type != "u16" =>
-      say(
-        "这种照片不能瘦身，请选无损。", "This photo can't be made smaller. Choose Lossless.",
-      )
+    Dng if exporter.lossy && info.sample_type != "u16" => lossless_detail()
     Dng => {
       let pack = if exporter.lossy {
         say(
@@ -308,10 +310,7 @@ fn export_detail(frame : Frame, info : Info) -> String {
         } else {
           ""
         }
-        say(
-          "原始数据不变，无损压缩。", "Untouched sensor data, compressed without loss.",
-        ) +
-        apple
+        lossless_detail() + apple
       }
       let rest = if frame.edits == starting() {
         ""
@@ -463,7 +462,7 @@ fn run_export() -> Unit {
   pause_strip()
   exporter.running = true
   processing(current.processing_size())
-  exporter.remark = ""
+  exporter.reset_report()
   by_id("saver-done").style("width", "0%")
   refresh()
   let start = now()
@@ -529,7 +528,7 @@ fn run_export() -> Unit {
         let name = file.str("name")
         let size = file_size(file.num("size"))
         let message = say("已保存到“下载”", "Saved to Downloads")
-        finish("\{message}\n\{name} · \{size}\{exporter.remark}")
+        finish("\{message}\n\{name} · \{size}\{exporter.saved_detail()}")
         return
       }
       let seconds = to_fixed((now() - start) / 1000.0, 1)
@@ -690,6 +689,55 @@ fn export_samples(
 }
 
 ///|
+fn lossless_detail() -> String {
+  say(
+    "原始数据不变，无损压缩。", "Untouched sensor data, compressed without loss.",
+  )
+}
+
+///|
+fn Export::reset_report(self : Export) -> Unit {
+  self.remark = ""
+  self.unavailable = 0
+  self.smaller_lossless = 0
+}
+
+///|
+/// Only count completed conversions. The last single-file remark cannot
+/// describe a batch containing a mix of storage types.
+fn Export::record_dng(
+  self : Export,
+  unavailable~ : Bool,
+  fallback~ : Bool,
+  kept~ : Bool,
+) -> Unit {
+  guard self.lossy else { return }
+  if unavailable {
+    self.unavailable += 1
+  } else if fallback {
+    self.smaller_lossless += 1
+  } else if kept {
+    self.remark = say(
+      "\n原片已经是有损压缩，没有再压一遍。", "\nThe original already uses lossy compression, so it was not compressed again.",
+    )
+  }
+}
+
+///|
+/// The remark alongside a single download.
+fn Export::saved_detail(self : Export) -> String {
+  if self.unavailable > 0 {
+    "\n" + lossless_detail()
+  } else if self.smaller_lossless > 0 {
+    say(
+      "\n这张照片用无损更小，已按无损保存。", "\nLossless came out smaller for this photo, so it was saved that way.",
+    )
+  } else {
+    self.remark
+  }
+}
+
+///|
 /// Pack the original again and add the adjustments. The file stays out of
 /// the open photograph's workers, which only hold its decoded samples.
 fn export_dng(
@@ -739,15 +787,11 @@ fn export_dng(
         } else {
           // The original usually lies in the same folder.
           let name = "\{file_stem(frame.name)}-moondng.dng"
-          if exporter.lossy && reply.flag("fallback") {
-            exporter.remark = say(
-              "\n这张照片用无损更小，已按无损保存。", "\nLossless came out smaller for this photo, so it was saved that way.",
-            )
-          } else if exporter.lossy && reply.flag("kept") {
-            exporter.remark = say(
-              "\n原片已经是有损压缩，没有再压一遍。", "\nThe original already uses lossy compression, so it was not compressed again.",
-            )
-          }
+          exporter.record_dng(
+            unavailable=reply.flag("lossy_unavailable"),
+            fallback=reply.flag("fallback"),
+            kept=reply.flag("kept"),
+          )
           save([reply.get("buffer")], name, "image/x-adobe-dng")
           finish("")
         }
