@@ -188,7 +188,15 @@ def open_with_preview(page, photo):
         raise ValueError(f"photo moved between preview and render: {set(map(tuple, frames))}")
 
 
-def studio_files(page, html):
+def unedited_dng(page, source, expected):
+    page.locator("#home").click()
+    page.locator("#file").set_input_files(source)
+    ready(page)
+    if download(page, "DNG", option="Smaller").read_bytes() != expected:
+        raise ValueError("the unedited DNG preview differs from native convert")
+
+
+def studio_files(page, html, cli):
     """Exercise the full HDR and editable DNG downloads through the export dialog."""
     picker = page.locator("#file")
     picker.set_input_files(SAMPLE)
@@ -226,6 +234,13 @@ def studio_files(page, html):
             raise ValueError("opening the saved DNG changed its edited JPEG")
         clean = Path(folder) / "clean.dng"
         shutil.copyfile(download(page, "DNG", option="Leave out"), clean)
+        # With no camera preview, the writer generates one. Its settings
+        # digest and JPEG restart interval must not depend on the viewport.
+        source, converted = Path(folder) / "bare.dng", Path(folder) / "converted.dng"
+        ramp = np.arange(384 * 320, dtype="<u2")
+        source.write_bytes(fixture(width=384, height=320, samples=ramp.tobytes()))
+        subprocess.run([cli, "convert", source, converted, "--lossy"], check=True)
+        expected = converted.read_bytes()
         # This photograph uses a different overview step on a desktop.
         # A portable edit must carry its original sampling for equal output.
         errors = []
@@ -246,6 +261,9 @@ def studio_files(page, html):
             box = desktop.locator("#base").bounding_box()
             if box["width"] != box["height"] or errors:
                 raise ValueError(f"reopened preview lost its square crop: {box}, {errors}")
+            unedited_dng(desktop, source, expected)
+            if errors:
+                raise ValueError(f"desktop DNG export: {errors}")
         finally:
             desktop.context.close()
         page.locator("#reset").click()
@@ -259,6 +277,7 @@ def studio_files(page, html):
         ready(page)
         if download(page, "JPEG").read_bytes() != original:
             raise ValueError("leaving out edits kept the original DNG recipe")
+        unedited_dng(page, source, expected)
 
 
 def merge_pair(page, reference):
@@ -1618,11 +1637,12 @@ def main():
         if not args.html:
             subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
 
-        references = {studio_files: (path,), brush_recipe: (path,)}
+        references = {brush_recipe: (path,)}
         cli = args.cli
-        if not cli and any(s in sections for s in (desktop, phone, merge_pair, pending_adjustment)):
+        if not cli and any(s in sections for s in (desktop, phone, studio_files, merge_pair, pending_adjustment)):
             subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
             cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
+        references[studio_files] = (path, cli)
         if desktop in sections or phone in sections:
             png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
             subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
