@@ -52,6 +52,9 @@ def inject(folder):
 
 def find(nodes, pattern, kind=None):
     for node in nodes:
+        # The application and its folder in Files are both named PhoneRaw.
+        if node.tag in ("XCUIElementTypeApplication", "XCUIElementTypeNavigationBar"):
+            continue
         if node.get("enabled") == "false" or node.get("visible") == "false":
             continue
         if kind and node.tag != "XCUIElementType" + kind:
@@ -82,8 +85,21 @@ def test(udid, root, server, host, route):
         (OUT / f"{case}-{step}.xml").write_text(src)
         nodes = list(ElementTree.fromstring(src).iter())
         labels = [n.get("label") or n.get("name") for n in nodes if n.get("visible") == "true"]
-        print("UI", case, step, list(dict.fromkeys(filter(None, labels)))[:32])
+        print("UI", case, step, list(dict.fromkeys(filter(None, labels)))[-32:])
         return nodes
+
+    def wait_picker(step, choose):
+        # Both system sheets can be present for tens of seconds before their
+        # controls appear in XCUITest. Do not tap through a loading overlay.
+        end = monotonic() + 135
+        while True:
+            nodes = tree(step)
+            target = choose(nodes)
+            if target is not None:
+                return target
+            if monotonic() >= end:
+                raise TimeoutError(f"{case}: no selectable item in {step}")
+            sleep(3)
 
     def shot(step):
         sim("io", udid, "screenshot", str(OUT / f"{case}-{step}.png"))
@@ -131,33 +147,45 @@ def test(udid, root, server, host, route):
             print("RESULT", case, "no Photo Library option")
             return
         tap(option)
-        sleep(3)
-        nodes = tree("photos")
+
+        def imported(nodes):
+            # This iOS 26.2 simulator has six older stock photos. XCUITest
+            # sometimes exposes only the photo frames, without their dates.
+            match = find(nodes, r".*(?:2020|4264[.]dng|IMG_0007).*")
+            if match is not None:
+                return match
+            tiles = [n for n in nodes if n.get("visible") == "true" and
+                     n.tag.endswith(("Cell", "Image")) and 128 <= int(n.get("width")) <= 135
+                     and 128 <= int(n.get("height")) <= 135]
+            if len({(n.get("x"), n.get("y")) for n in tiles}) == 7:
+                return min(tiles, key=lambda n: (int(n.get("y")), int(n.get("x"))))
+
+        photo = wait_picker("photos", imported)
         shot("photos")
-        # EXIF 2020-12-29, unlike the stock pictures on a new simulator.
-        photo = find(nodes, r".*(?:2020|ProRAW|4264[.]dng).*")
-        if photo is None:
-            photos = [n for n in nodes if n.tag.endswith("Cell") and
-                      n.get("visible") == "true" and "Photo" in n.get("label", "")]
-            assert len(photos) == 1, "Cannot identify the imported DNG"
-            photo = photos[0]
         tap(photo)
     else:
         tap(find(menu, "Choose Files?|Browse"))
+
+        def next_item(nodes):
+            for label in [r"4264(?:[.]dng)?", "PhoneRaw", "On My iPhone", "Browse", "Locations"]:
+                item = find(nodes, label + r"(?:,.*)?")
+                if item is not None:
+                    return item
+
         for i in range(7):
-            nodes = tree("files-" + str(i))
-            item = find(nodes, r"4264(?:[.]dng)?(?:,.*)?")
-            if item is not None:
+            item = wait_picker("files-" + str(i), next_item)
+            if find([item], r"4264(?:[.]dng)?(?:,.*)?") is not None:
                 shot("files")
                 tap(item)
                 break
-            tap(next((b for label in ["PhoneRaw", "On My iPhone", "Browse", "Back", "Locations"]
-                      if (b := find(nodes, label)) is not None), None))
+            tap(item)
         else:
             raise RuntimeError("Files never showed 4264.dng")
     if (case, "input") not in server.events:
-        accept = find(tree("selection"), r"(?:Add|Open|Done|Choose|Select)(?: \(?1\)?)?", "Button")
-        if accept is not None:
+        selected = tree("selection")
+        shot("selection")
+        accept = find(selected, r"(?:Add|Open|Done|Choose|Select|Confirm)(?: \(?1\)?(?: Photo| Item)?)?", "Button")
+        if accept is not None and (case, "input") not in server.events:
             tap(accept)
     received = event("input")["file"]
     original = received["sha256"] == sha256((SITE / "samples/4264.dng").read_bytes()).hexdigest()
@@ -185,7 +213,7 @@ def test(udid, root, server, host, route):
 
     # Another route may have downloaded a byte-identical file.
     before = images()
-    tap(find(dialog, "Export", "Button"))
+    tap(find(reversed(dialog), "Export", "Button"))
     exported = event("output", 220)["file"]
     assert exported["header"].startswith("ffd8") and exported["size"] > 100000
     sleep(1)
