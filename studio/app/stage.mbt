@@ -862,6 +862,7 @@ fn Stage::open(
   act? : PendingExport,
   on_error? : (String) -> Unit,
 ) -> Unit {
+  finish_control()
   // A warning about the previous picture no longer applies. Import
   // summaries and the button for sharing a saved file stay available.
   let message = by_id("notice")

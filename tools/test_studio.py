@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 import shutil
@@ -18,7 +19,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 import tifffile
 
-from test_cli import fixture
+from test_cli import RECIPE, fixture
 from verify_multicolor import bayer, write as write_cfa
 from verify_opcodes import write as write_linear
 from verify_render import read_ppm16
@@ -351,6 +352,107 @@ def crop_history(page):
     expect(undo).to_be_disabled()
 
 
+def pending_adjustment(page, path, neutral):
+    hold_worker_starts(page, path)
+    page.locator("#file").set_input_files(SAMPLE)
+    page.evaluate("startOne()")
+    ready(page)
+    auto = page.locator("#section-light").get_by_role("button", name="Auto", exact=True)
+    # Confirm in the same turn, before the actual Worker can answer.
+    confirm = """(button, zoom) => {
+        if (zoom) {
+            // Queue a 1:1 repaint behind a still running overview.
+            document.querySelector("#base").getContext("2d").clearRect(0, 0, 1, 1);
+            document.querySelector("#fit").click();
+            document.querySelector("#full").click();
+        }
+        button.click();
+        document.querySelector("#export").click();
+        if (zoom === false) {
+            document.querySelector("#saver [role=slider][aria-label=Quality]")
+                .dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowLeft"}));
+        }
+        document.querySelector("#saver .primary").click();
+        return document.querySelector("#saver .settings").inert;
+    }"""
+    with page.expect_download() as first:
+        auto.evaluate(confirm, False)
+    expect(page.locator("#saver")).to_be_hidden()
+    quality = page.locator("#saver [role=slider][aria-label=Quality]")
+    expect(quality).to_have_attribute("aria-valuenow", "91")
+    expect(page.locator("#undo")).to_be_enabled()
+    result = first.value.path().read_bytes()
+    if download(page).read_bytes() != result:
+        raise ValueError("the first JPEG missed the pending Auto adjustment")
+    page.locator("#undo").click()
+    original = download(page).read_bytes()
+    if result == original:
+        raise ValueError("Auto did not change the exported photo")
+
+    # Hold one request until after cancellation, then let the same Worker
+    # finish it before the next export. Its late answer must be ignored.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(...args) {
+            if (args[0].kind !== "suggest") return post.apply(this, args);
+            Worker.prototype.postMessage = post;
+            window.resumeAuto = () => post.apply(this, args);
+        };
+    }""")
+    auto.evaluate(confirm, True)
+    page.wait_for_function("""() => document.querySelector("#base").getContext("2d")
+        .getImageData(0, 0, 1, 1).data[3]""")
+    # Finish joining while export is still waiting for Auto. Cancellation
+    # must now clear the marker that the last worker normally clears.
+    page.evaluate("resumeStartup()")
+    page.wait_for_function("() => scenes.size === 8")
+    if not page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("expected a processing marker while the export was pending")
+    page.keyboard.press("Escape")
+    expect(page.locator("#saver")).to_be_hidden()
+    if page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("canceling Auto left a processing marker after all workers joined")
+    page.evaluate("resumeAuto()")
+    expect(page.locator("#detail")).to_be_visible()
+    if download(page).read_bytes() != original:
+        raise ValueError("a canceled adjustment changed the next export")
+    expect(page.locator("#redo")).to_be_enabled()
+
+    # The camera preview matches the default rendering. Applying it removes
+    # the last edited photo from the batch, so no export will resume drawing.
+    page.locator("#home").click()
+    page.locator("#file").set_input_files([neutral, SAMPLE])
+    ready(page)
+    page.evaluate("""() => {
+        const layers = ["#base", "#histogram", "#strip .frame.on canvas"]
+            .map(s => document.querySelector(s));
+        const pixels = c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        const original = layers.map(pixels);
+        window.matchesOriginal = same => layers.every((c, i) => {
+            // WebKit can round the resampled thumbnail one level differently.
+            const now = pixels(c), tolerance = i === 2 ? 1 : 0;
+            return now.length === original[i].length &&
+                now.every((v, j) => Math.abs(v - original[i][j]) <= tolerance) === same;
+        });
+    }""")
+    field = page.locator('#adjust input[aria-label="Exposure"]')
+    field.fill("2")
+    field.press("Enter")
+    page.wait_for_function("() => matchesOriginal(false)", polling=150)
+    page.locator("#export").click()
+    box = page.locator("#saver")
+    box.get_by_role("button", name="Edited", exact=True).click()
+    box.get_by_role("button", name="Cancel", exact=True).click()
+    if not page.locator(".presets button:has(canvas)").evaluate(confirm):
+        raise ValueError("export did not wait for the camera look")
+    expect(page.locator("#export-status")).to_have_text("No edited photos yet.", timeout=15000)
+    expect(box.locator(".primary")).to_be_disabled()
+    expect(field).to_have_value("0.00")
+    page.wait_for_function("() => matchesOriginal(true)", polling=150)
+    if page.evaluate("sessionStorage.getItem('moondng-processing')"):
+        raise ValueError("an empty batch left a processing marker")
+
+
 def undo_auto(page):
     light = page.locator("#section-light")
     brightness = light.get_by_role("slider", name="Brightness", exact=True)
@@ -472,6 +574,71 @@ def reopen_during_startup(page):
     page.locator("#undo").click()
     if download(page).read_bytes() != early:
         raise ValueError("late workers changed the export")
+
+
+def unfinished_control(page):
+    picker = page.locator("#file")
+    picker.set_input_files(SAMPLE)
+    ready(page)
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    frames = page.locator("#strip .frame")
+    undo = page.locator("#undo")
+    with tempfile.TemporaryDirectory() as folder:
+        other = Path(folder) / "second.dng"
+        shutil.copyfile(SAMPLE, other)
+        # Add a photo while the number field still has focus, as on drop.
+        page.locator("#adjust input[aria-label=Exposure]").fill("1.9")
+        picker.set_input_files(other)
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "0")
+        frames.first.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "1.9")
+        undo.click()
+        expect(track).to_have_attribute("aria-valuenow", "0")
+
+        # Keep holding the mouse across a keyboard switch.
+        track.scroll_into_view_if_needed()
+        box = track.bounding_box()
+        y = box["y"] + box["height"] / 2
+        page.mouse.move(box["x"] + box["width"] * .5, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * .7, y, steps=6)
+        held = track.get_attribute("aria-valuenow")
+        if abs(float(held) - 2) > .06:
+            raise ValueError(f"unexpected exposure while dragging: {held}")
+        page.keyboard.press("PageDown")
+        ready(page)
+        page.mouse.move(box["x"] + box["width"] * .78, y)
+        page.mouse.up()
+        expect(track).to_have_attribute("aria-valuenow", "0")
+        expect(undo).to_be_disabled()
+        frames.first.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        expect(undo).to_be_enabled()
+        page.reload()
+        page.locator("html.started").wait_for()
+        picker.set_input_files([SAMPLE, other])
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        frames.last.click()
+        ready(page)
+        expect(track).to_have_attribute("aria-valuenow", "0")
+
+        # Confirm export before releasing the slider, then undo the drag.
+        page.mouse.move(box["x"] + box["width"] * .5, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * .7, y)
+        expect(track).to_have_attribute("aria-valuenow", held)
+        page.keyboard.press("Control+e")
+        with page.expect_download():
+            page.locator("#saver .primary").press("Enter")
+        expect(page.locator("#saver")).to_be_hidden()
+        page.mouse.up()
+        expect(undo).to_be_enabled()
+        undo.click()
+        expect(track).to_have_attribute("aria-valuenow", "0")
 
 
 def switch_large(page, path):
@@ -1465,9 +1632,9 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files,
+    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
                 merge_pair, low_memory, panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, interrupted_open,
-                unavailable_engine)
+                unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1490,7 +1657,7 @@ def main():
 
         references = {studio_files: (path,), brush_recipe: (path,)}
         cli = args.cli
-        if not cli and any(s in sections for s in (desktop, phone, merge_pair)):
+        if not cli and any(s in sections for s in (desktop, phone, merge_pair, pending_adjustment)):
             subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
             cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
         if desktop in sections or phone in sections:
@@ -1505,6 +1672,13 @@ def main():
             pair = Path(folder) / "pair.raw"
             subprocess.run([cli, "burst", SAMPLE, SAMPLE, pair], check=True, stdout=subprocess.DEVNULL)
             references[merge_pair] = (pair.read_bytes(),)
+        if pending_adjustment in sections:
+            recipe = json.loads(RECIPE.read_text())
+            recipe["edits"]["exposure"] = 0
+            settings, neutral = Path(folder) / "default.json", Path(folder) / "neutral.dng"
+            settings.write_text(json.dumps(recipe))
+            subprocess.run([cli, "convert", SAMPLE, neutral, "--recipe", settings], check=True)
+            references[pending_adjustment] = (neutral,)
 
         def run_section(section):
             errors = []
@@ -1514,10 +1688,11 @@ def main():
                 try:
                     mobile = section in (phone, phone_export, phone_strips, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, unavailable_engine):
+                    if section in (panorama, phone_strips, bayer_strips, switch_large, late_bayer_export,
+                                   unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
-                        section(new_page(browser, errors, mobile=mobile), path)
+                        section(new_page(browser, errors, mobile=mobile), path, *references.get(section, ()))
                     else:
                         section(open_page(browser, path, errors, mobile=mobile), *references.get(section, ()))
                 finally:
