@@ -37,7 +37,10 @@ fn replacement(
       fields.remove(tag)
     }
     for tag, value in raw.fields {
-      if tag != 274 || !fields.contains(274) {
+      // Prefer IFD0 for orientation, XMP, Exif/GPS/Interop links and
+      // UniqueCameraModel, which identifies the reference on reimport.
+      if !(tag is (274 | 700 | 34665 | 34853 | 40965 | 50708)) ||
+        !fields.contains(tag) {
         fields[tag] = value
       }
     }

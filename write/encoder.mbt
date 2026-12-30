@@ -445,7 +445,11 @@ pub fn replace(
     compression~,
     edits?,
   )
-  enc.assemble(enc.push(data))
+  let result = enc.assemble(enc.push(data))
+  // A link accepted in a RAW SubIFD can become invalid when moved to
+  // IFD0. Reopen the merged directories before returning any bytes.
+  ignore(@dng.inspect_dng(result))
+  result
 }
 
 ///|

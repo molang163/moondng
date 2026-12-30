@@ -22,7 +22,8 @@ JXL_RAMP = bytes.fromhex("ff0a2020fc00458b08000100cc004b188b1501125e1851b75f40e8
 
 def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=False,
             compression=1, bits=16, sample_format=1, predictor=1, profiles=False,
-            camera=False, backward=None, digests=(), extra_tags=()):
+            camera=False, backward=None, digests=(), extra_tags=(),
+            orientation=6, pattern=0x00010102, active=None):
     # One BGGR strip, orientation 6. Store samples and calibration before the IFD.
     matrix = b"".join(pack("<ii", int(i % 4 == 0), 1) for i in range(9))
     neutral = pack("<6I", 1, 1, 1, 1, 1, 1)
@@ -32,12 +33,15 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
     entries = [
         (256, 4, 1, width), (257, 4, 1, height), (258, 3, 1, bits),
         (259, 3, 1, compression), (262, 3, 1, 32803), (273, 4, 1, strip_offset),
-        (274, 3, 1, 6), (277, 3, 1, 1), (278, 4, 1, height),
+        (274, 3, 1, orientation), (277, 3, 1, 1), (278, 4, 1, height),
         (279, 4, 1, len(samples)), (33421, 3, 2, 0x00020002),
-        (33422, 1, 4, 0x00010102), (50706, 1, 4, version),
+        (33422, 1, 4, pattern), (50706, 1, 4, version),
         (50721, 10, 9, 8 + len(strip)), (50728, 5, 3, 8 + len(strip) + len(matrix)),
     ]
     entries.extend(extra_tags)
+    if active is not None:
+        entries.append((50829, 4, 4, 8 + len(payload)))
+        payload += pack("<4I", *active)
     if camera:
         entries.append((50708, 2, 4, int.from_bytes(b"Cam\0", "little")))
     if backward is not None:
@@ -69,6 +73,69 @@ def fixture(strip_offset=8, *, width=4, height=3, samples=RAMP, profile_gain=Fal
         payload += cr + b"Studio\0\0" + pack(">6fii", 0, 0, .5, .75, 1, 1, 1, 1)
     return (pack("<2sHI", b"II", 42, 8 + len(payload)) + payload + pack("<H", len(entries))
             + b"".join(pack("<HHII", *entry) for entry in sorted(entries)) + pack("<I", 0))
+
+
+def check_burst_mismatch(test, command, folder):
+    # Equal basenames need paths. A later explicit reference reverses the comparison.
+    first, other = "甲/frame.dng", "乙/frame.dng"
+    for path in (first, other):
+        (folder / path).parent.mkdir()
+
+    def camera(tag, name):
+        tags = [(tag, 2, 4, int.from_bytes(name, "little"))]
+        if tag == 50708:
+            # Without an explicit Model the decoder uses UniqueCameraModel as Model.
+            tags.append((272, 2, 4, int.from_bytes(b"Cam", "little")))
+        return fixture(extra_tags=tags)
+
+    for field, a, b, left, right in [
+        ("camera make", camera(271, b"AAA"), camera(271, b"BBB"), '"AAA"', '"BBB"'),
+        ("camera model", camera(272, b"M01"), camera(272, b"M02"), '"M01"', '"M02"'),
+        ("UniqueCameraModel", camera(50708, b"U01"), camera(50708, b"U02"), '"U01"', '"U02"'),
+        ("orientation", fixture(), fixture(orientation=8), "6", "8"),
+        ("size", fixture(), fixture(width=3, height=4), "4x3", "3x4"),
+        ("active area", fixture(), fixture(active=(0, 1, 3, 4)), "4x3 at (0,0)", "3x3 at (1,0)"),
+        ("Bayer pattern", fixture(), fixture(pattern=0x02010100), "BGGR", "RGGB"),
+    ]:
+        with test.subTest(field=field):
+            (folder / first).write_bytes(a)
+            (folder / other).write_bytes(b)
+            args = [*command, "burst", first, other, "out.dng"]
+            if field == "orientation":
+                args += ["--reference", other, "--bracket"]
+                expected = f'"{first}" has {left}, "{other}" has {right}'
+            else:
+                expected = f'"{other}" has {right}, "{first}" has {left}'
+            result = subprocess.run(args, cwd=folder, capture_output=True)
+            test.assertEqual(result.returncode, 1, result.stderr)
+            test.assertIn(f"burst {field} mismatch: {expected}", result.stderr.decode())
+            test.assertFalse((folder / "out.dng").exists())
+
+
+def check_burst_readback(test, command, folder):
+    # A null GPS link is skipped in a RAW SubIFD, but invalid in IFD0.
+    # With no IFD0 GPS to keep, the merged directory cannot be reopened.
+    for time in (1, 2):
+        samples = pack("<1024H", *((i * 23 + 1000) * time for i in range(1024)))
+        raw = fixture(width=32, height=32, samples=samples, extra_tags=[(34853, 4, 1, 0)])
+        offset, = unpack("<I", raw[4:8])
+        root = (pack("<H", 4) + pack("<HHII", 330, 4, 1, offset)
+                + pack("<HHII", 33434, 5, 1, len(raw)) + pack("<HHII", 34855, 3, 1, 100)
+                + pack("<HHII", 50706, 1, 4, 0x00000401) + bytes(4))
+        data = raw[:4] + pack("<I", len(raw) + 8) + raw[8:] + pack("<II", time, 100) + root
+        (folder / f"{time}.dng").write_bytes(data)
+
+    subprocess.run([*command, "burst", "1.dng", "copy.dng"], cwd=folder, capture_output=True, check=True)
+    test.assertEqual((folder / "copy.dng").read_bytes(), (folder / "1.dng").read_bytes())
+    for args in [("denoise", "1.dng", "denoise.dng"), ("burst", "1.dng", "1.dng", "burst.dng"),
+                 ("burst", "--bracket", "1.dng", "2.dng", "bracket.dng")]:
+        with test.subTest(args=args):
+            before = set(folder.iterdir())
+            result = subprocess.run([*command, *args], cwd=folder, capture_output=True)
+            test.assertEqual(result.returncode, 1, result.stderr)
+            test.assertIn(b"null gps directory pointer", result.stderr)
+            test.assertFalse(result.stdout)
+            test.assertEqual(set(folder.iterdir()), before)
 
 
 def check_report_failure(test, command, folder, full, *args):
@@ -515,6 +582,12 @@ class CliTest(unittest.TestCase):
         self.cli("develop", self.source, "color.PNG")
         self.assertTrue((self.folder / "color.PNG").read_bytes().startswith(
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + pack(">IIBB", 3, 4, 8, 2)))
+
+    def test_burst_mismatch(self):
+        check_burst_mismatch(self, [CLI], self.folder)
+
+    def test_burst_readback(self):
+        check_burst_readback(self, [CLI], self.folder)
 
     def test_burst_never_uses_the_last_input_as_output(self):
         last = self.folder / "last frame.dng"

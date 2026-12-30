@@ -3,6 +3,7 @@ import {
   "molang163/moondng/burst",
   "molang163/moondng/edit",
   "molang163/moondng/hdr",
+  "molang163/moondng/internal/burst" @shots,
   "molang163/moondng/internal/develop",
   "molang163/moondng/internal/output",
   "molang163/moondng/internal/recipe",
