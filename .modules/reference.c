@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include <jpeglib.h>
+#include <jxl/decode.h>
 #include <jxl/encode.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%s failed\n", #expr); exit(1); } } while (0)
@@ -65,15 +66,7 @@ static size_t encode_jpeg(uint16_t *pixels, int channels, uint8_t **out) {
     return size;
 }
 
-static void decode_jpeg(const char *path, int channels) {
-    FILE *f = fopen(path, "rb");
-    CHECK(f && fseek(f, 0, SEEK_END) == 0);
-    long size = ftell(f);
-    CHECK(size > 0 && fseek(f, 0, SEEK_SET) == 0);
-    uint8_t *data = malloc(size);
-    CHECK(data && fread(data, size, 1, f) == 1);
-    fclose(f);
-    double start = now_us();
+static void decode_jpeg(const uint8_t *data, size_t size, int channels, uint16_t *pixels) {
     struct jpeg_decompress_struct c;
     struct jpeg_error_mgr err;
     c.err = jpeg_std_error(&err);
@@ -84,14 +77,47 @@ static void decode_jpeg(const char *path, int channels) {
     CHECK(jpeg_start_decompress(&c));
     CHECK(c.output_width == W && c.output_height == H &&
           c.output_components == channels && c.data_precision == 16);
-    uint16_t *pixels = malloc(W * H * channels * sizeof(*pixels));
-    CHECK(pixels);
     while (c.output_scanline < H) {
         J16SAMPROW row = pixels + c.output_scanline * W * channels;
         CHECK(jpeg16_read_scanlines(&c, &row, 1) == 1);
     }
     CHECK(jpeg_finish_decompress(&c));
     jpeg_destroy_decompress(&c);
+}
+
+static void decode_jxl(const uint8_t *data, size_t size, int channels, uint16_t *pixels) {
+    JxlDecoder *dec = JxlDecoderCreate(NULL);
+    CHECK(dec);
+    CHECK(JxlDecoderSubscribeEvents(dec, JXL_DEC_BASIC_INFO | JXL_DEC_FULL_IMAGE) == JXL_DEC_SUCCESS);
+    CHECK(JxlDecoderSetInput(dec, data, size) == JXL_DEC_SUCCESS);
+    JxlDecoderCloseInput(dec);
+    CHECK(JxlDecoderProcessInput(dec) == JXL_DEC_BASIC_INFO);
+    JxlBasicInfo info;
+    CHECK(JxlDecoderGetBasicInfo(dec, &info) == JXL_DEC_SUCCESS);
+    CHECK(info.xsize == W && info.ysize == H && info.num_color_channels == (uint32_t)channels &&
+          info.bits_per_sample == 16 && !info.exponent_bits_per_sample && !info.num_extra_channels);
+    CHECK(JxlDecoderProcessInput(dec) == JXL_DEC_NEED_IMAGE_OUT_BUFFER);
+    JxlPixelFormat format = {channels, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    CHECK(JxlDecoderSetImageOutBuffer(dec, &format, pixels,
+                                      W * H * channels * sizeof(*pixels)) == JXL_DEC_SUCCESS);
+    CHECK(JxlDecoderProcessInput(dec) == JXL_DEC_FULL_IMAGE);
+    CHECK(JxlDecoderProcessInput(dec) == JXL_DEC_SUCCESS);
+    JxlDecoderDestroy(dec);
+}
+
+static void decode(const char *path, int channels, int is_jxl) {
+    FILE *f = fopen(path, "rb");
+    CHECK(f && fseek(f, 0, SEEK_END) == 0);
+    long size = ftell(f);
+    CHECK(size > 0 && fseek(f, 0, SEEK_SET) == 0);
+    uint8_t *data = malloc(size);
+    CHECK(data && fread(data, size, 1, f) == 1);
+    fclose(f);
+    double start = now_us();
+    uint16_t *pixels = malloc(W * H * channels * sizeof(*pixels));
+    CHECK(pixels);
+    if (is_jxl) decode_jxl(data, size, channels, pixels);
+    else decode_jpeg(data, size, channels, pixels);
     report(start);
     for (int i = 0; i < W * H * channels; i++) CHECK(pixels[i] == sample(i, channels));
     free(pixels);
@@ -133,8 +159,8 @@ int main(int argc, char **argv) {
     CHECK(argc == 4);
     int channels = atoi(argv[2]);
     CHECK(channels == 1 || channels == 3);
-    if (!strcmp(argv[1], "decode")) {
-        decode_jpeg(argv[3], channels);
+    if (!strcmp(argv[1], "decode") || !strcmp(argv[1], "read-jxl")) {
+        decode(argv[3], channels, !strcmp(argv[1], "read-jxl"));
         return 0;
     }
     uint16_t *pixels = malloc(W * H * channels * sizeof(*pixels));

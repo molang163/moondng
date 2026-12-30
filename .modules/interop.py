@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check the local archives against libjpeg-turbo 3, pydicom and djxl."""
+"""Check the local archives against libjpeg-turbo 3, pydicom and libjxl."""
 
 import argparse
 import hashlib
@@ -131,6 +131,50 @@ def jxl(codec):
     print(f"djxl and jxlinfo: {count} images, {total:,} samples")
 
 
+def check_decode(codec, src, dest, pixels, bits):
+    h, w, c = pixels.shape
+    header = subprocess.check_output([*codec, "decode", src, dest], text=True).strip()
+    if header != f"{w} {h} {c} {bits}":
+        raise ValueError(f"unexpected JPEG XL header {header!r}, expected {w} {h} {c} {bits}")
+    compare(np.frombuffer(dest.read_bytes(), dtype="<u2"), pixels, f"cjxl {header}")
+
+
+def cjxl(codec):
+    count = total = 0
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The two 259-row RGB cases at 8 bits need more than 4095 tree nodes.
+        for w, h in [(17, 9), (257, 4), (257, 259), (513, 259)]:
+            for c in (1, 3):
+                for bits in (8, 16):
+                    # Exercise both file wrappers and partial groups in two dimensions.
+                    i = np.arange(w * h * c)
+                    high = (1 << bits) - 1
+                    pixels = (257 * i + 53 * (i % 3) + (i // 5) * (i % 7) * 41) & high
+                    pixels[0], pixels[-1] = 0, high
+                    src = root / ("src.pgm" if c == 1 else "src.ppm")
+                    header = f"P{5 if c == 1 else 6}\n{w} {h}\n{high}\n".encode()
+                    src.write_bytes(header + pixels.astype("u1" if bits == 8 else ">u2").tobytes())
+                    encoded = root / f"{count}.jxl"
+                    # cjxl can require a level box for 16-bit lossless images.
+                    boxed = bits == 16 or w == 17
+                    subprocess.run(["cjxl", src, encoded, "-d", "0", "-e", "7", "--quiet",
+                                    "--num_threads=1", f"--container={int(boxed)}"], check=True)
+                    magic = b"\0\0\0\x0cJXL \r\n\x87\n" if boxed else b"\xff\x0a"
+                    if not encoded.read_bytes().startswith(magic):
+                        raise ValueError(f"unexpected JPEG XL wrapper in {encoded}")
+                    check_decode(codec, encoded, root / f"{count}.u16", pixels.reshape(h, w, c), bits)
+                    count += 1
+                    total += pixels.size
+        dct, out = root / "dct.jxl", root / "dct.u16"
+        subprocess.run(["cjxl", root / "src.ppm", dct, "--modular=0", "-d", "1", "-e", "5",
+                        "--quiet", "--num_threads=1"], check=True)
+        status = subprocess.check_output([*codec, "decode", dct, out], text=True).strip()
+        if status != "unsupported" or out.exists():
+            raise ValueError(f"expected Unsupported for VarDCT, got {status!r}")
+    print(f"cjxl: {count} images, {total:,} samples, VarDCT rejected")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dicom", type=Path, help="pydicom-data JPGLosslessP14SV1_1s_1f_8b.dcm")
@@ -141,6 +185,7 @@ def main():
         raise SystemExit(f"expected libjpeg-turbo 3, got {version}")
     print(version, "pydicom", pydicom.__version__)
     subprocess.run(["djxl", "--version"], check=True)
+    subprocess.run(["cjxl", "--version"], check=True)
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         app = prepare(root)
@@ -150,7 +195,9 @@ def main():
             codec = driver(root, target, "sof3")
             synthetic(codec)
             dicom(codec, *fixture)
-            jxl(driver(root, target, "probe"))
+            probe = driver(root, target, "probe")
+            jxl(probe)
+            cjxl(probe)
 
 
 if __name__ == "__main__":

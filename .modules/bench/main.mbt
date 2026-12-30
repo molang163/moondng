@@ -30,26 +30,41 @@ async fn report(us : Double) -> Unit {
 ///|
 async fn main {
   guard @env.args()[1:] is [op, count, path] && count is ("1" | "3") else {
-    abort("expected encode|decode|jxl 1|3 FILE")
+    abort("expected encode|decode|jxl|read-jxl 1|3 FILE")
   }
   let channels = if count == "1" { 1 } else { 3 }
   let n = WIDTH * HEIGHT * channels
-  if op == "decode" {
+  if op is ("decode" | "read-jxl") {
     let data = @fs.read_binary(path)
     let start = @clock.monotonic_clock_start()
-    let image = @ljpeg.decode(data)
-    report(@clock.monotonic_clock_end(start))
-    let h = image.header
-    guard h.width == WIDTH &&
-      h.height == HEIGHT &&
-      h.channels == channels &&
-      h.bits == 16 &&
-      h.predictor == 1 &&
-      image.samples.length() == n else {
-      abort("wrong JPEG header")
+    let samples = if op == "decode" {
+      let image = @ljpeg.decode(data)
+      report(@clock.monotonic_clock_end(start))
+      let h = image.header
+      guard h.width == WIDTH &&
+        h.height == HEIGHT &&
+        h.channels == channels &&
+        h.bits == 16 &&
+        h.predictor == 1 else {
+        abort("wrong JPEG header")
+      }
+      image.samples
+    } else {
+      let image = @jxl.decode(data)
+      report(@clock.monotonic_clock_end(start))
+      let h = image.header
+      guard h.width == WIDTH &&
+        h.height == HEIGHT &&
+        h.channels == channels &&
+        h.bit_depth == 16 &&
+        !h.floating else {
+        abort("wrong JPEG XL header")
+      }
+      image.samples
     }
-    for i, v in image.samples {
-      guard sample(i, channels) == v else { abort("wrong JPEG sample") }
+    guard samples.length() == n else { abort("wrong sample count") }
+    for i, v in samples {
+      guard sample(i, channels) == v else { abort("wrong decoded sample") }
     }
   } else {
     let src = FixedArray::makei(n, i => sample(i, channels))

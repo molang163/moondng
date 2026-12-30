@@ -10,4 +10,4 @@ license = "Apache-2.0"
 
 keywords = [ "jpeg-xl", "lossless", "modular", "image" ]
 
-description = "Lossless JPEG XL in pure MoonBit for grayscale and RGB images."
+description = "Encode and decode single-frame lossless Modular JPEG XL in pure MoonBit."

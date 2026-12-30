@@ -127,6 +127,11 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   against our Modular reader, dimensions and precision against the
   [libjxl level 5 limits](https://libjxl.github.io/libjxl/api_encoder.html#c.JxlEncoderSetCodestreamLevel),
   and the output against `djxl` and `jxlinfo` 0.13.0.
+  The [standalone reader](../.modules/jxl/README.md) uses moondng's
+  [single-frame Modular implementation](https://github.com/molang163/moondng/tree/2efa705387d2f16a3579f74c3a549410dc283893/internal/jxl_modular).
+  Its format notes cover ISO/IEC 18181-1 and 18181-2 and the
+  [libjxl format overview](https://github.com/libjxl/libjxl/blob/main/doc/format_overview.md).
+  The interoperability test generates bare and boxed inputs with `cjxl`.
 
 - For lossy DNG writing we compared Adobe DNG SDK 1.7.1 `dng_validate -lossyMosaicJXL` and `-proxy 65535` with `cjxl` on the same pre-encoding samples. We consulted `dng_negative.cpp` for the tone range and inverse polynomial, and `dng_jpeg_image.cpp` and `dng_jxl.cpp` for tile input and compression hints. The [MoonBit implementation](../write/compand.mbt) builds a local table from half-code boundaries and keeps the original linear correction opcodes after the inverse curve. No SDK code is included.
 

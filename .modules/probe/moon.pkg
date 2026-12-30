@@ -1,6 +1,7 @@
 import {
   "molang163/jxl",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/buffer",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
 }

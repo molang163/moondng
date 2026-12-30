@@ -40,12 +40,14 @@ def verify(op, path, pixels):
 
 def run(root, channels, native, ref):
     pixels = expected(channels)
-    # Feed both decoders a single fixed SOF3 stream from the C library.
-    jpeg = root / f"encode-C-{channels}.jpg"
+    # Feed each pair of decoders the same file from the reference encoder.
+    inputs = {"decode": root / f"encode-C-{channels}.jpg",
+              "read-jxl": root / f"jxl3-C3-{channels}.jxl"}
     for ops in [
         {"MoonBit": "encode", "C": "encode"},
         {"MoonBit": "decode", "C": "decode"},
         {"MoonBit": "jxl", "C3": "jxl3", "C7": "jxl7"},
+        {"MoonBit": "read-jxl", "C": "read-jxl"},
     ]:
         times = {label: [] for label in ops}
         peaks = {label: [] for label in ops}
@@ -57,8 +59,8 @@ def run(root, channels, native, ref):
                 op = ops[label]
                 exe = native if label == "MoonBit" else ref
                 path = root / f"{op}-{label}-{channels}.jpg"
-                if op == "decode":
-                    path = jpeg
+                if op in inputs:
+                    path = inputs[op]
                 elif op.startswith("jxl"):
                     path = path.with_suffix(".jxl")
                 text = subprocess.check_output([exe, op, str(channels), path], text=True)
@@ -68,7 +70,7 @@ def run(root, channels, native, ref):
                     raise ValueError(text)
                 result = (path.stat().st_size, hashlib.sha256(path.read_bytes()).digest())
                 if i == 0:
-                    if op != "decode":
+                    if op not in inputs:
                         verify(op, path, pixels)
                     files[label] = result
                 else:
@@ -76,7 +78,7 @@ def run(root, channels, native, ref):
                         raise ValueError(f"{path.name} changed on run {i}")
                     times[label].append(float(us) / 1000)
                     peaks[label].append(int(peak))
-                if op != "decode" and (i < 5 or path != jpeg):
+                if op not in inputs and (i < 5 or path not in inputs.values()):
                     path.unlink()
         for label, op in ops.items():
             print(channels, op, label, f"{statistics.median(times[label]):.2f} ms",
