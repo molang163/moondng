@@ -326,7 +326,14 @@ extern "js" fn text_part(text : String) -> Js =
 
 ///|
 extern "js" fn read_text(file : Js, done : (String) -> Unit) -> Unit =
-  #|(file, done) => { file.text().then(done, () => done("")) }
+  #|(file, done) => {
+  #|  file.arrayBuffer().then(buffer => {
+  #|    const bytes = new Uint8Array(buffer);
+  #|    const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
+  #|                     bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+  #|    return new TextDecoder(encoding).decode(bytes);
+  #|  }).then(done, () => done(""));
+  #|}
 
 ///|
 extern "js" fn can_share(file : Js) -> Bool =

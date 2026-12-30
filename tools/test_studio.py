@@ -1666,6 +1666,17 @@ def brush_recipe(page, html):
     np.testing.assert_array_equal(pixels(desktop), painted, err_msg="dropping the recipe changed the brush marks")
     desktop.locator("#undo").click()
     np.testing.assert_array_equal(pixels(desktop), original, err_msg="undo did not restore the original")
+    # Windows editors can save the same JSON with either UTF-16 byte order.
+    exposure = desktop.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+        data = ("\ufeff" + RECIPE.read_text()).encode(encoding)
+        desktop.locator("#stage").drop({"files": dict(payload, buffer=data)})
+        expect(exposure, encoding).to_have_attribute("aria-valuenow", "0.8")
+        desktop.locator("#undo").click()
+        expect(exposure).to_have_attribute("aria-valuenow", "0")
+    desktop.locator("#stage").drop({"files": dict(payload, buffer=b"\xfe\xff\x00{")})
+    expect(desktop.locator("#notice")).to_contain_text("not a recipe")
+    expect(desktop.locator("#undo")).to_be_disabled()
     desktop.context.close()
     if errors:
         raise ValueError(errors)
