@@ -286,6 +286,23 @@ def merge_pair(page, reference):
     with tempfile.TemporaryDirectory() as folder:
         other = Path(folder) / "other-camera.dng"
         other.write_bytes(fixture(camera=True))
+        # Let the filmstrip finish loading after the failed attempt. The
+        # strip worker may be replaced while the merge owns its slot.
+        page.evaluate("""() => {
+            const post = Worker.prototype.postMessage;
+            let pending;
+            Worker.prototype.postMessage = function(m, ...args) {
+                if (m.kind === 'peek' && m.edge === 200) {
+                    pending = () => post.call(this, m, ...args);
+                    return;
+                }
+                return post.call(this, m, ...args);
+            };
+            window.releaseStrip = () => {
+                Worker.prototype.postMessage = post;
+                pending?.();
+            };
+        }""")
         page.locator("#file").set_input_files([SAMPLE, SAMPLE, other])
         ready(page)
         page.locator("#merge-open").tap()
@@ -294,6 +311,14 @@ def merge_pair(page, reference):
                 photo.tap()
         page.locator("#merge-start").tap()
         expect(page.locator("#merge-status")).to_contain_text("same camera", timeout=30000)
+        painted = """() => {
+            const c = document.querySelectorAll('#merge-photos .pick canvas')[1];
+            return c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3];
+        }"""
+        assert not page.evaluate(painted)
+        page.evaluate("releaseStrip()")
+        page.wait_for_function(painted)
+        assert "same camera" in page.locator("#merge-status").inner_text()
         # After a failed attempt the picker must stay usable, and a retry
         # must start with just the two compatible frames.
         page.locator('#merge-photos .pick[title="other-camera.dng"]').tap()

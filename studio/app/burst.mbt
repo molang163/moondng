@@ -88,18 +88,24 @@ fn Merge::chosen(self : Merge) -> Array[Frame] {
 }
 
 ///|
+/// A late filmstrip thumbnail must not replace a merge error or progress.
+fn Pick::draw(self : Pick) -> Unit {
+  if self.frame.has_thumb && !self.painted {
+    let thumb = self.frame.thumb
+    let width = thumb.num("width")
+    let height = thumb.num("height")
+    self.picture.resize(width.to_int(), height.to_int())
+    self.picture.paint(thumb, 0.0, 0.0, width, height, true)
+    self.painted = true
+  }
+}
+
+///|
 fn Merge::sync(self : Merge) -> Unit {
   for pick in self.picks {
     pick.cell.mark("on", pick.chosen)
     pick.cell.attr("aria-pressed", pick.chosen.to_string())
-    if pick.frame.has_thumb && !pick.painted {
-      let thumb = pick.frame.thumb
-      let width = thumb.num("width")
-      let height = thumb.num("height")
-      pick.picture.resize(width.to_int(), height.to_int())
-      pick.picture.paint(thumb, 0.0, 0.0, width, height, true)
-      pick.painted = true
-    }
+    pick.draw()
   }
   let count = self.chosen().length()
   let start = by_id("merge-start")

@@ -195,8 +195,11 @@ fn fill_strip() -> Unit {
           if !frame.has_thumb {
             frame.thumb.paint_turned(picture, turn, 128)
             frame.has_thumb = true
-            if !merge.picks.is_empty() {
-              merge.sync()
+            for pick in merge.picks {
+              if physical_equal(pick.frame, frame) {
+                pick.draw()
+                break
+              }
             }
           }
         })
@@ -389,15 +392,11 @@ fn recover_strip() -> Unit {
       }
     }
   }
-  let mut sync = false
   for pick in merge.picks {
     if pick.painted && pick.picture.lost_picture() {
       pick.painted = false
-      sync = true
+      pick.draw()
     }
-  }
-  if sync {
-    merge.sync()
   }
   if queued {
     fill_strip()
