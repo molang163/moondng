@@ -2,8 +2,9 @@
 
 The MoonBit reader here shares the bit reader, prefix and ANS codes, LZ77
 history and Modular predictors with [the lossless reader](README.md).
-It has no dependency on another JPEG XL implementation. The DNG front end
-still uses the older reader for header checks and as a fallback.
+It also renders Modular frames that need colour conversion, filtering
+or blending. The DNG front end uses this header reader first and keeps
+the older reader as a fallback.
 
 ## Sources
 
@@ -12,10 +13,11 @@ still uses the older reader for header checks and as a fallback.
   Annexes C–H specify entropy coding, headers, ICC reconstruction, section
   addressing, and the Modular substreams. Annex I gives the transform
   identifiers, quantizers, context counts and coefficient scan. Annex J
-  covers restoration. The preview ends during J.4. For the later noise
-  stage we also consulted K.5 in the earlier
+  covers restoration. The preview ends during J.4. For patches, splines
+  and noise we also consulted the earlier
   [committee draft](https://www.academia.edu/129085667/Committee_Draft_of_JPEG_XL_Image_Coding_System).
-  That draft predates the final noise strength table.
+  That draft predates the final noise strength table. We checked
+  subsequent processing with synthetic streams and decoded samples.
 - [JPEG XL overview](https://ds.jpeg.org/whitepapers/jpeg-xl-whitepaper.pdf#page=7)
   and [glossary](https://jpegxl.info/resources/glossary.html) for XYB,
   the LMS model and the roles of the two colour differences.
@@ -88,12 +90,20 @@ rounding order.
   Compare corners, group boundaries and a second set of gradients with
   grain both enabled and disabled. The noise tests check binary32 values
   before integer rounding.
+- For custom resizing, set one coefficient at a time in the upper
+  triangle and compare each output phase. For splines, vary the path,
+  the quantizer and each colour series independently. Compare the
+  linear result with and without the spline on the same image.
 
 ## Dispatch and limits
 
-The ordinary DNG entry points are unchanged. Parsing and externally
-supplied blocks first pass through `check_jxl`. On the pixel path the
-reader unwraps the container, tries lossless Modular, then VarDCT.
+Parsing and externally supplied blocks first pass through `check_jxl`.
+The shared container reader checks box lengths, fragment sequence
+numbers and completion. For TIFF, it also reports trailing zero padding.
+`inspect_stream` checks frame extents and TOCs without decoding pixels.
+If it cannot establish the layout, the older header checker runs before
+the TIFF checks on size, depth and sample type. On the pixel path the
+reader tries direct Modular reconstruction, then frame rendering.
 `decode_vardct` returns either three or one planes in storage order
 or a completed linear RGB16 destination. The caller checks the raster
 against the TIFF dimensions and channel count and validates any original
@@ -103,28 +113,47 @@ the buffer only for a complete rewrite.
 - The implementation handles all 27 transform IDs (including transpose
   pairs and four AFV orientations), custom orders and quantization,
   progressive passes, low-frequency smoothing, chroma from luma, YCbCr,
-  Gabor and edge-preserving filters, resampling and noise. Full-canvas
-  replace and add can retain references across layers.
-- Full-resolution extra channels can carry alpha, depth, spot colour or
-  a selection mask. Grouped extra channels currently use one pass.
+  Gabor and edge-preserving filters, resampling and noise. The reader
+  skips embedded preview data by TOC and decodes low-frequency frames,
+  references and cropped animation layers. DNG uses the last canvas.
+  A single alpha channel can control the five frame blending modes.
+- Extra channels can carry alpha, depth, spot colour or a selection mask.
+  VarDCT extra planes can be sampled at a common resolution down to
+  one eighth. The pass schedule assigns their squeeze bands to LF or
+  regular groups. An odd final group can contain no high-band samples.
   Samples in hidden planes still advance the entropy stream. Spot planes
   survive until compositing, in codestream order, after inversion of XYB.
   The DNG output has no extra planes.
-- `Unsupported` leaves a stream to the general reader. Examples include
-  animation or an embedded preview, cropped or reference-only frames,
-  LF frame references, patches, splines, custom XYB transforms, additional
-  blend operations, subsampled extra channels and auxiliary transforms
-  outside the supported Modular subset. A separate limit applies to
-  each ICC stream and decoded profile (4 MiB). The VarDCT model budget
-  is shared across sections. Exhausting it requests the bounded general
-  reader. Invalid data and truncated sections return an error.
-- The common header check and the remaining fallback still require
-  [the general implementation](../jxl/README.md). Passing the comparison
-  set alone does not imply that every syntax combination is covered.
+- Patches can skip, replace, add or multiply rectangular regions of a
+  reference. The spline reader reconstructs a Catmull–Rom path, samples
+  it by distance and evaluates four 32-term series for colour and
+  thickness. We fitted the radial pixel weights to libjxl output from
+  synthetic streams. The pixel kernel differs from the earlier draft.
+- `Unsupported` requests [the general reader](../jxl/README.md). Examples
+  include custom XYB matrices, different resolutions among extra planes,
+  alpha-dependent patches, subsampled Modular planes and nonempty
+  additional passes in a grouped Modular frame. The direct reader also
+  limits transform chains to eight, with squeeze last. Noncanonical
+  section tails can still depend on the general reader's tolerance.
+- The frame renderer allows 128 MiB of input, 4 MiB each for the ICC
+  stream and decoded profile, and 2,097,152 model slots across sections.
+  It allows up to 4,096 layers and 160 million samples counting three
+  full canvas planes per layer. These bounds trigger fallback. For
+  example, sequences of 4,096 and 4,097 tiny binary16 frames both needed
+  the fallback to reproduce the old output. A stream can exhaust the
+  shared model budget before it reaches the layer limit. Truncated
+  sections fail during pixel decoding.
+- A smaller example is the custom XYB test in
+  [jpeg_xl_wbtest.mbt](../../jpeg_xl_wbtest.mbt). On this 6×5 image
+  substituting the default inverse matrix would lower the last red
+  code from 191 to 147. The general reader reproduces the original
+  sample. Removing it would lose support for this stream.
 
 ## Reproducing the checks
 
 Run from the project root with the same MoonBit version as the project.
+Set `cache` to the directory containing the
+[verified HDRMerge input](../../tools/README.md) (`fp16-plain`).
 The white-box fixtures include a cropped final group of width one,
 two synthetic spot inks, and a varying ramp with a mixed prediction tree.
 The extra-channel fixtures were generated with the public libjxl 0.13
@@ -138,6 +167,7 @@ done
 moon build --release --target native cmd/moondng
 cli="$PWD/_build/native/release/build/cmd/moondng/moondng.exe"
 python3 tools/verify_jxl_depth.py --cli "$cli" --near-black
+python3 tools/verify_jxl_half.py --cache "$cache" --cli "$cli"
 python3 tools/verify_jxl_previews.py --cli "$cli"
 ```
 
@@ -152,7 +182,7 @@ new and the old reader against the same reference. A zero error count
 for a block on one build may become a few one-code rounding differences
 on another.
 
-## Measured DNG results
+## Measured DNG results at 35d7b0f
 
 The baseline here is `6108985` with the earlier VarDCT path. Nine
 real primary images used VarDCT. The other real images in this test
@@ -215,3 +245,55 @@ rejections. The 43,783 existing controls and mutations matched.
 Of 21,594 additional tests of 16 synthetic spot-colour streams, both
 readers accepted the 16 complete controls and rejected all 11,025
 truncated prefixes and 10,553 prefixes with shortened section lengths.
+
+## Extended Modular and frame coverage
+
+The repeat run covers 16,393 block and TIFF parameter combinations,
+including the 30 DNG files. The set of 16,329 successes and 64 failures
+stayed the same. A separate build with the old pixel decoder disabled
+produced identical bytes for all 2,776,866,213 successful samples.
+One rejected CMYK input still reached that decoder for diagnosis.
+The same experiment on the 43,783 controls and mutations (43,391
+distinct cases) found 1,826 accepted only with fallback. These include
+nonzero group padding, unused bytes and partial runs. Without the old
+reader some streams readable by earlier versions would fail.
+
+Compared to `35d7b0f`, 44 combinations produced different pixels.
+The following counts cover those combinations alone. Each cell
+shows unequal samples and peak absolute error. The integer outputs
+changed by at most one code. For binary16, more samples differed
+from the reference, with a smaller peak.
+
+| Type | Cases | Samples | Previous vs libjxl | Current vs libjxl | Current vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Integer | 8 | 337,043 | 1,432 / 1 | 670 / 1 | 1,054 / 1 |
+| Half in DNG | 36 | 54,552 | 17,990 / 6.2585e-7 | 22,812 / 1.1176e-7 | 24,265 / 6.2585e-7 |
+
+An additional 72 synthetic VarDCT cases exercise extra-channel
+resampling, progressive passes, odd edges and multiple groups.
+On 71 cases the peak difference was one code. On one 2,049×4 RGB
+case with 8× spot resampling and a single pass, libjxl 0.13.0 and
+`djxl` returned black. Both moondng versions returned codes 55–126,
+identical to libjxl's progressive result for the same source.
+All 24,588 samples differed from the single-pass reference. This
+outlier is separate from the DNG measurements above.
+
+This is still a dual-reader build. Counting physical MoonBit lines
+excluding test files, `45be882af` had 99,533 lines and this build has
+109,492. The 37,994 lines in `internal/jxl` are still needed. The
+independent reader has 9,836 lines. The compact Wasm and Wasm GC
+engines now occupy 2,019,823 and 1,848,309 bytes (694,920 and
+653,353 with gzip -9). The compressed engine payloads increased by
+15,365 and 9,884 bytes over `35d7b0f`, or 64,233 and 52,742 bytes
+over `45be882af`. These numbers measure one engine at a time. They
+exclude the rest of the site and any browser caching.
+
+A fresh run of the nine Native comparisons on the same core gave
+28,721.5 ms for the baseline, 11,308 ms for this build and 7,586.3 ms
+for libjxl (1.49×). Peak RSS was 874.8, 905.5 and 804.0 MiB,
+respectively. Eight images were faster than the baseline. On the iPhone
+15 Pro the medians were 1,370.5 versus 1,381.5 ms. Reversing the order
+gave 1,818 versus 1,813.5 ms. The gap was under 1% in both directions,
+so there is no demonstrated speedup on that image. Each engine's
+sample hashes matched its earlier run. All 30 real-file `info`,
+`raw` and default `develop` results were byte-identical to `35d7b0f`.

@@ -184,8 +184,128 @@ pub struct Render {
 }
 
 ///|
-/// Decode a full-frame VarDCT still. A caller lending three independent
-/// work planes must consume the result before offering them again.
+fn Blend::source(
+  self : Blend,
+  refs : FixedArray[Reference?],
+) -> Reference? raise DecodeError {
+  if self.slot < 0 {
+    return None
+  }
+  let source = refs[self.slot]
+  guard !(source is Some(prev) && prev.raw) else {
+    raise Unsupported("raw blending source")
+  }
+  source
+}
+
+///|
+fn Blend::unit(self : Blend, v : Float) -> Float {
+  if self.clamp {
+    v.clamp(min=0.0F, max=1.0F)
+  } else {
+    v
+  }
+}
+
+///|
+// Table F.8. An unset slot denotes transparent black. Avoid dividing
+// by zero where both layers are transparent.
+fn Blend::over(
+  self : Blend,
+  old : Float,
+  value : Float,
+  background : Float,
+  foreground : Float,
+  associated : Bool,
+) -> Float {
+  match self.mode {
+    0 => value
+    1 => old + value
+    2 => {
+      let a = self.unit(foreground)
+      if associated {
+        return value + old * (1.0F - a)
+      }
+      let weight = background * (1.0F - a)
+      if a + weight == 0.0F {
+        0.0F
+      } else {
+        (value * a + old * weight) / (a + weight)
+      }
+    }
+    3 => old + self.unit(foreground) * value
+    _ => old * self.unit(value)
+  }
+}
+
+///|
+// Blend only the intersection with the canvas, in encoded colour space.
+// A separate source slot can be selected for the alpha plane.
+fn Placement::compose(
+  r : Placement,
+  w : Int32,
+  h : Int32,
+  enc : Appearance,
+  pixels : Planes,
+  alpha : FixedArray[Float],
+  refs : FixedArray[Reference?],
+  transfer : Int32,
+) -> (Planes, FixedArray[Float]) raise DecodeError {
+  let source = r.colour.source(refs)
+  let fill = r.x == 0 && r.y == 0 && r.w == w && r.h == h
+  let result = if fill { pixels } else { Planes::new(w, h) }
+  let associated = !alpha.is_empty() && enc.extra[0].associated
+  let mask : FixedArray[Float] = if alpha.is_empty() || fill {
+    alpha
+  } else {
+    FixedArray::make(w * h, 0.0F)
+  }
+  let n = if alpha.is_empty() { enc.channels } else { enc.channels + 1 }
+  for c in 0..<n {
+    let is_mask = c == enc.channels
+    let previous = if is_mask { r.mask.source(refs) } else { source }
+    let dst = if is_mask { mask } else { result.data[c] }
+    let src = if is_mask { alpha } else { pixels.data[c] }
+    let prior = match previous {
+      Some(prev) => if is_mask { prev.alpha } else { prev.pixels.data[c] }
+      None => []
+    }
+    if !fill && !prior.is_empty() {
+      prior.blit_to(dst, len=w * h)
+    }
+    for y in r.y.max(0)..<(r.y + r.h).min(h) {
+      let row = (y - r.y) * r.w
+      for x in r.x.max(0)..<(r.x + r.w).min(w) {
+        let i = y * w + x
+        let j = row + x - r.x
+        let sample = src[j]
+        let old = if prior.is_empty() { 0.0F } else { prior[i] }
+        if is_mask {
+          dst[i] = match r.mask.mode {
+            2 => old + r.mask.unit(sample) * (1.0F - old)
+            3 => old
+            _ => r.mask.over(old, sample, 0.0F, 0.0F, false)
+          }
+        } else {
+          let value = if transfer == 13 { srgb_encode(sample) } else { sample }
+          let back = if source is Some(prev) && !prev.alpha.is_empty() {
+            prev.alpha[i]
+          } else {
+            0.0F
+          }
+          let front = if alpha.is_empty() { 0.0F } else { alpha[j] }
+          dst[i] = r.colour.over(old, value, back, front, associated)
+        }
+      }
+    }
+  }
+  (result, mask)
+}
+
+///|
+/// Render the final stored canvas, including Modular and VarDCT layers.
+/// A caller lending three independent work planes must consume the
+/// result before offering them again.
 /// Unsupported signals that the caller must use the general renderer.
 pub fn[T : Output] decode_vardct(
   input : BytesView,
@@ -193,39 +313,57 @@ pub fn[T : Output] decode_vardct(
   reuse? : FixedArray[FixedArray[Float]],
 ) -> Render raise DecodeError {
   let (reader, w, h, enc, icc) = var_canvas(input)
-  let refs : FixedArray[Planes?] = FixedArray::make(4, None)
+  let pyramid : FixedArray[Planes?] = FixedArray::make(4, None)
+  let refs : FixedArray[Reference?] = FixedArray::make(4, None)
+  let mut visible = 0
+  let mut hidden = 0
   for count = 1; ; count = count + 1 {
-    guard count <= 8 && w * h <= MAX_SAMPLES / 3 / count else {
+    guard count <= 4096 && w * h <= MAX_SAMPLES / 3 / count else {
       raise Unsupported("layer count")
     }
-    let f = reader.layer(w, h, enc, icc)
-    guard !f.grain || (count == 1 && f.last) else {
-      raise Unsupported("noise in layered frame")
+    let f = reader.layer(w, h, enc, icc, pyramid~)
+    if f.visible {
+      visible += 1
+      hidden = 0
+    } else {
+      hidden += 1
     }
-    let defer_srgb = f.last && f.source < 0
+    let seed = (visible.to_uint64() << 32) + hidden.to_uint64()
+    let region = f.region
+    let defer_srgb = f.last &&
+      f.source < 0 &&
+      region.x == 0 &&
+      region.y == 0 &&
+      region.w == w &&
+      region.h == h
     let destination = if defer_srgb { linear16 } else { None }
     // A live reference must never alias a later frame. With no chroma
     // subsampling, every transform overwrites all its padded output.
     let work = if defer_srgb && f.sampling == 0 { reuse } else { None }
-    let (p, packed) = f.pixels(destination, w, h, work)
-    let transfer = if enc.xyb { p.encode(enc) } else { 8 }
-    // Full-canvas add is defined on encoded values. A reference slot
-    // not yet written contributes zero. Avoid changing older references.
-    if !defer_srgb {
-      for c in 0..<enc.channels {
-        let channel = p.data[c]
-        if transfer == 13 {
-          for i in 0..<(w * h) {
-            channel[i] = srgb_encode(channel[i])
-          }
-        }
-        if f.source >= 0 && refs[f.source] is Some(prev) {
-          let base = prev.data[c]
-          for i in 0..<(w * h) {
-            channel[i] += base[i]
-          }
-        }
+    let (p, packed, alpha) = f.pixels(
+      destination,
+      region.w,
+      region.h,
+      work,
+      refs,
+      seed,
+    )
+    if f.level != 0 {
+      if p.gray() {
+        p.add_chroma()
       }
+      pyramid[f.level - 1] = Some(p)
+      continue
+    }
+    if f.raw_reference {
+      refs[f.save] = Some({ pixels: p, alpha, raw: true, })
+      continue
+    }
+    let transfer = if enc.xyb { p.encode(enc) } else { 8 }
+    let (p, alpha) = if defer_srgb {
+      (p, alpha)
+    } else {
+      region.compose(w, h, enc, p, alpha, refs, transfer)
     }
     if f.last {
       return {
@@ -252,7 +390,9 @@ pub fn[T : Output] decode_vardct(
         },
       }
     }
-    refs[f.save] = Some(p)
+    if f.save >= 0 {
+      refs[f.save] = Some({ pixels: p, alpha, raw: false, })
+    }
   }
 }
 
@@ -274,18 +414,47 @@ fn[T : Output] VFrame::pixels(
   w : Int32,
   h : Int32,
   reuse : FixedArray[FixedArray[Float]]?,
-) -> (Planes, Bool) raise DecodeError {
+  refs : FixedArray[Reference?],
+  seed : UInt64,
+) -> (Planes, Bool, FixedArray[Float]) raise DecodeError {
   let enc = f.profile
-  let image = VImage::open(f)
   guard !enc.xyb ||
     enc.transfer is (1 | 8 | 13 | 16 | 17 | 18) ||
     (enc.transfer < 0 && enc.transfer >= -10000000) else {
     raise Unsupported("transfer function")
   }
-  let samples = image.reconstruct(reuse)
-  let p = if f.scale == 1 { samples } else { samples.enlarge(w, h, f.scale) }
+  let patches = if f.patches { f.read_patches(refs) } else { [] }
+  let splines = if f.splines { f.read_splines() } else { [] }
+  let (samples, extras, grain, base_x, base_b) = if f.modular_side > 0 {
+    let grain = f.read_grain()
+    let (p, extra) = f.modular_samples(reuse)
+    (p, extra, grain, 0.0F, 1.0F)
+  } else {
+    let image = VImage::open(f)
+    (
+      image.reconstruct(reuse),
+      image.extra,
+      image.grain,
+      image.quant.base_x,
+      image.quant.base_b,
+    )
+  }
+  for patch in patches {
+    patch.apply(samples)
+  }
+  if !splines.is_empty() {
+    samples.draw_splines(splines, base_x, base_b)
+  }
+  let p = if f.scale == 1 {
+    samples
+  } else {
+    samples.enlarge(w, h, f.scale, custom=f.profile.kernels)
+  }
   if f.grain {
-    p.add_grain(image)
+    p.add_grain(grain, base_x, base_b, seed)
+  }
+  if f.level != 0 || f.raw_reference {
+    return (p, false, [])
   }
   let mut packed = false
   if enc.xyb {
@@ -307,25 +476,38 @@ fn[T : Output] VFrame::pixels(
   }
   // Composite spots in stream order, before the XYB output transfer.
   // Alpha, depth and selection masks occupy slots but supply no ink.
-  if image.extra is Some(extra) {
+  if extras is Some(extra) {
     for index, ink in enc.extra {
       if ink.rgb.is_empty() {
         continue
       }
       guard enc.channels == 3 else { raise Unsupported("gray spot channel") }
+      let raw = extra.spots[index]
+      let scaled = if f.extra_scale > 1 {
+        f.restore_extra(raw, ink)
+      } else {
+        []
+      }
+      let max_value = Float::from_int((1 << ink.depth) - 1)
       for i in 0..<(w * h) {
         let t = ink.rgb[3] *
-          (
-            Float::from_int(extra.spots[index][i]) /
-            Float::from_int((1 << ink.depth) - 1)
-          )
+          (if scaled.is_empty() {
+            Float::from_int(raw[i]) / max_value
+          } else {
+            scaled[i]
+          })
         for c in 0..<3 {
           p.data[c][i] = t * ink.rgb[c] + (1.0F - t) * p.data[c][i]
         }
       }
     }
   }
-  (p, packed)
+  let alpha = if f.keep_alpha() && extras is Some(extra) {
+    f.restore_extra(extra.spots[0], enc.extra[0])
+  } else {
+    []
+  }
+  (p, packed, alpha)
 }
 
 ///|

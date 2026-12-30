@@ -102,3 +102,143 @@ test "RGB palette entries are stored by component, output by pixel" {
     assert_eq(v.to_int(), 1 + i / 3 % 2 + i % 3)
   }
 }
+
+///|
+// Grayscale ramps through cjxl 0.13 at distance 0 and effort 7.
+// The 7×5 streams use automatic selection and predictor 13. The 63×30
+// ramp changes direction between regions and causes a mixed tree.
+test "per-pixel Modular rules include predictor 13 and adaptive errors" {
+  let automatic = b"\xff\x0a\x20\x40\x10\x14\x17\x02\x08\x00\x01\x00\x68\x00\x4b\x28" +
+    b"\x36\x46\x1f\xdf\x14\x14\x24\x89\x64\xa8\xde\x10\x00\x05\xfe\x79" +
+    b"\x71\xf5\x16\x93\x98\xc4\x24\x26"
+  let average = b"\xff\x0a\x20\x40\x10\x14\x17\x02\x08\x00\x01\x00\x88\x00\x4b\x28" +
+    b"\x14\x68\x21\x89\x64\xa0\x9e\xdc\xf8\x17\x43\x4b\xbf\x59\x55\xfd" +
+    b"\x9e\xf5\x1b\x8c\xbe\xd1\x80\x74\x1d\x00\xd2\x75\x00\x48\xd7\x01"
+  let mixed = b"\xff\x0a\xe8\x00\x7c\x80\xa0\xb8\x10\x08\x00\x01\x00\x3c\x01\x4b" +
+    b"\x28\x32\xdd\x84\xbd\x36\x0a\x33\x85\x83\x6f\x0a\x07\x5f\x15\x14" +
+    b"\x94\x44\x51\x30\x02\x1b\x2e\x06\x21\x4e\x0c\x66\x0d\xdd\xa4\x18" +
+    b"\x63\x44\x8c\x88\xc1\x14\xc7\x60\xa5\xa8\x11\x63\xc6\xa0\x1c\x60" +
+    b"\xfc\x1b\x42\xc3\x36\x32\xb0\xf8\x89\xba\xdd\xc3\xd5\xf3\x01\x9b" +
+    b"\x3a\xf0\xbd\x8f\x42\x58\x40\xda\x0e\xf4\x32\x09\x01\x02"
+  for b in [automatic, average] {
+    let image = decode(b)
+    assert_eq(image.samples.length(), 35)
+    for i, v in image.samples {
+      let x = i % 7
+      let y = i / 7
+      assert_eq(v.to_int(), 2 * x + 7 * y + (if x % 5 < 3 { 25 } else { 0 }))
+    }
+  }
+  let wide = decode(mixed)
+  assert_eq(wide.samples.length(), 63 * 30)
+  for i, v in wide.samples {
+    let x = i % 63
+    let y = i / 63
+    assert_eq(
+      v.to_int(),
+      if y > 18 {
+        x / 10 * 35
+      } else {
+        (x * 3 + y * 4) % 256
+      },
+    )
+  }
+}
+
+///|
+// Hand-packed streams from the DNG palette fixtures. Both use West.
+// In the second stream the stored one at (x,y) is a difference.
+test "palette deltas predict only the selected entries" {
+  let lookup = b"\xff\x0a\x20\x20\xfc\x00\x45\x8b\x08\x00\x01\x00\x24\x00\xcb\x02\x58\xc0\x10\x5e\x00\x04\x08"
+  let delta = b"\xff\x0a\x20\x20\xfc\x00\x45\x8b\x08\x00\x01\x00\x28\x00\xcb\x02\x58\xc0\x10\x5e\x00\x04\x0a\x08"
+  for (input, step) in [(lookup, 0), (delta, 1)] {
+    let image = decode(input)
+    for y in 0..<5 {
+      for x in 0..<6 {
+        assert_eq(image.samples[6 * y + x].to_int(), 1 + step * (x + y))
+      }
+    }
+  }
+}
+
+///|
+test "RCT 10 has green as base, blue and red differences" {
+  let (_, ops, _) = Reader::new(b"\x01\x44").transforms(3)
+  guard ops[0] is Mix(start, id) else { fail("expected RCT") }
+  let data : FixedArray[Int32] = [10, 40, -6]
+  undo_mix(data, 1, start, id)
+  assert_eq((data[0], data[1], data[2]), (4, 10, 50))
+}
+
+///|
+// Synthetic 6x4 RGB, one explicit colour plus signed palette deltas.
+// Only the predictor changes. Check all 72 samples against weighted
+// sums of the unscaled 8-bit RGB output from djxl.
+test "relative palette entries use the selected predictor" {
+  let stream = b"\xff\x0a\x18\x40\x10\x50\x5c\x08\x08\x00\x01\x00\x38\x01\x59\x20" +
+    b"\x02\x00\xf9\xa1\x14\x4a\xd6\xa7\xaa\x88\xaa\xaa\xcc\xcc\xcc\xcc" +
+    b"\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc" +
+    b"\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\x38\x1a\x82\x00" +
+    b"\xba\xf0\x69\xe2\x02\x96\xc2\xfc\x8e\x2d\x30\x90\xcc\x41\xd0\x85" +
+    b"\x4f\x13\x17\xb0\x14\xe6\x77\x6c\x81\x81\x64\x0e"
+  let reference : FixedArray[Int32] = [
+    59082, 220924, 212694, 209411, 213458, 212754, 200482, 206171, 212776, 234308,
+    217879, 208094, 206878, 214005,
+  ]
+  for mode in 0..<14 {
+    let code = stream[:17].to_owned() +
+      Bytes::make(1, (mode << 3).to_byte()) +
+      stream[18:].to_owned()
+    let values = decode(code[:]).samples
+    assert_eq(values.length(), 72)
+    let mut sum = 0
+    for i, v in values {
+      sum += (i + 1) * v.to_int()
+    }
+    assert_eq(sum, reference[mode])
+  }
+}
+
+///|
+test "implicit palette delta signs, scaling and extra channels" {
+  let p : Palette = {
+    channel: 0,
+    count: 4,
+    colors: 0,
+    deltas: 0,
+    predictor: 0,
+    entries: [],
+  }
+  let entries : Array[(Int32, Int32, Int32, Int32)] = [
+    (20, -45, -45, -24),
+    (28, -45, -24, 24),
+    (31, 0, 0, -64),
+    (52, 96, 96, 0),
+  ]
+  for e in entries {
+    let (i, x, y, z) = e
+    let k = -2 * i
+    assert_eq((p.entry(k, 0, 8), p.entry(k, 1, 8), p.entry(k, 2, 8)), (x, y, z))
+    assert_eq(p.entry(k - 1, 2, 10), -z * 4)
+    assert_eq(p.entry(k, 3, 8), 0)
+  }
+}
+
+///|
+// A shared tree emits one when property 1 exceeds the threshold.
+// At 257 pixels there is one LF group. At 2049 there are two.
+test "Modular stream numbers reserve all LF sections and quantizers" {
+  let narrow = b"\xff\x0a\x00\x00\x00\xe2\x07\x28\x5a\x04\x08\x02\x01\x00\x24\x00" +
+    b"\x00\x00\x40\x00\x04\x00\xcb\x5f\x2a\x01\x41\x6d\x02\xc8\x37\x03" +
+    b"\x03"
+  let wide = b"\xff\x0a\x00\x80\x00\x10\x7e\x80\xa2\x45\x08\x02\x01\x00\x24\x00" +
+    b"\x00\x00\x00\x00\x04\x40\x00\x04\x40\x00\x04\x40\x00\x04\x40\x00" +
+    b"\x04\x00\xcb\x5f\x30\x01\x01\x6e\x02\xc8\x37\x03\x03\x03\x03\x03" +
+    b"\x03\x03\x03\x03"
+  for stream in [narrow, wide] {
+    let image = decode(stream[:])
+    for i, v in image.samples {
+      assert_eq(v.to_int(), if i < 256 { 0 } else { 1 })
+    }
+  }
+}

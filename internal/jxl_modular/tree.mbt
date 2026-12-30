@@ -20,15 +20,13 @@ priv enum Node {
 priv struct Model {
   nodes : Array[Node]
   code : Code
+  weights : FixedArray[Int32]?
   first_error : Int32
   error_codes : FixedArray[FixedArray[Int32]]
 }
 
 ///|
-fn Reader::model(
-  self : Reader,
-  general~ : Bool = false,
-) -> Model raise DecodeError {
+fn Reader::model(self : Reader) -> Model raise DecodeError {
   let nodes = []
   let tree = self.entropy(6, 0).start(self)
   let mut total = 1
@@ -50,12 +48,7 @@ fn Reader::model(
       guard shift < 31 && mantissa < 0x7fffffff >> shift else {
         raise Invalid("residual multiplier")
       }
-      guard (general && predictor <= 13) ||
-        predictor == 5 ||
-        predictor == 6 ||
-        predictor == 9 else {
-        raise Unsupported("predictor")
-      }
+      guard predictor <= 13 else { raise Unsupported("predictor") }
       nodes.push(Leaf(leaves, predictor, offset, (mantissa + 1) << shift))
       leaves += 1
     } else {
@@ -66,44 +59,7 @@ fn Reader::model(
   }
   tree.finish()
   self.budget.reserve(nodes.length() * 5)
-  if !general && nodes.iter().any(n => n is Split(15, _, _)) {
-    for node in nodes {
-      guard node is (Split(15, _, _) | Leaf(_, 6, 0, 1)) else {
-        raise Unsupported("mixed adaptive prediction")
-      }
-    }
-  }
   let code = self.entropy(leaves, 0)
-  let (first_error, error_codes) = if general {
-    (0, FixedArray::make(0, FixedArray::make(0, 0)))
-  } else {
-    weighted_codes(nodes, code)
-  }
-  { nodes, code, first_error, error_codes, }
-}
-
-///|
-// These properties are constant over one channel of a group.
-fn Model::rule(
-  self : Model,
-  channel : Int32,
-  stream : Int32,
-) -> (Int32, Int32, Int32, Int32) raise DecodeError {
-  let mut i = 0
-  while i < self.nodes.length() {
-    match self.nodes[i] {
-      Leaf(ctx, predictor, offset, scale) =>
-        return (ctx, predictor, offset, scale)
-      Split(15, _, _) => return (-1, 6, 0, 1)
-      Split(property, threshold, left) => {
-        let value = match property {
-          0 => channel
-          1 => stream
-          _ => raise Unsupported("per-pixel tree")
-        }
-        i = if value > threshold { left } else { left + 1 }
-      }
-    }
-  }
-  raise Invalid("prediction tree")
+  let (first_error, error_codes) = weighted_codes(nodes, code)
+  { nodes, code, first_error, error_codes, weights: None, }
 }

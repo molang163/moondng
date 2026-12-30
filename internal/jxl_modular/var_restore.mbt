@@ -11,6 +11,7 @@ priv struct Restoration {
   sharp : FixedArray[Float]
   distance : FixedArray[Float]
   quant : Float
+  sigma : Float
   first : Float
   last : Float
   border : Float
@@ -29,13 +30,17 @@ let default_filter : Restoration = {
   sharp: FixedArray::makei(8, i => Float::from_int(i) / 7.0F),
   distance: [40.0F, 5.0F, 3.5F],
   quant: 0.46F,
+  sigma: 1.0F,
   first: 0.9F,
   last: 6.5F,
   border: 2.0F / 3.0F,
 }
 
 ///|
-fn Reader::restoration(r : Reader) -> Restoration raise DecodeError {
+fn Reader::restoration(
+  r : Reader,
+  modular : Bool,
+) -> Restoration raise DecodeError {
   let d = default_filter
   if r.flag() {
     return d
@@ -55,7 +60,7 @@ fn Reader::restoration(r : Reader) -> Restoration raise DecodeError {
     weights
   }
   let iterations = r.take(2)
-  let sharp = if iterations > 0 && r.flag() {
+  let sharp = if !modular && iterations > 0 && r.flag() {
     FixedArray::makei(8, _ => r.half())
   } else {
     d.sharp
@@ -73,7 +78,12 @@ fn Reader::restoration(r : Reader) -> Restoration raise DecodeError {
       iterations,
       sharp,
       distance,
-      quant: r.half(),
+      sigma: 1.0F,
+      quant: if modular {
+        d.quant
+      } else {
+        r.half()
+      },
       first: r.half(),
       last: r.half(),
       border: r.half(),
@@ -81,8 +91,9 @@ fn Reader::restoration(r : Reader) -> Restoration raise DecodeError {
   } else {
     { ..d, gabor, iterations, sharp, distance, }
   }
-  guard r.take(2) == 0 else { raise Unsupported("filter extensions") }
-  filter
+  let sigma = if modular && iterations > 0 { r.half() } else { 1.0F }
+  r.skip_extensions()
+  { ..filter, sigma, }
 }
 
 ///|
@@ -277,13 +288,12 @@ fn cross_distance(
 }
 
 ///|
-fn Planes::restore(self : Planes, image : VImage) -> Unit raise DecodeError {
-  let filter = image.frame.filter
+fn Planes::restore(
+  self : Planes,
+  filter : Restoration,
+  scale : FixedArray[Float],
+) -> Unit {
   let it = filter.iterations
-  if it == 0 {
-    return
-  }
-  let scale = image.sharpness()
   let w = self.w
   let mut active = false
   for t in scale {

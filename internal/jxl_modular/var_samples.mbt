@@ -59,6 +59,9 @@ fn Planes::neutral(self : Planes) -> Bool {
 
 ///|
 fn VImage::low_planes(self : VImage) -> Planes {
+  if self.frame.base is Some(base) {
+    return base
+  }
   let (w, h) = self.frame.grid()
   let low = Planes::new(w, h)
   let full = self.frame.sampling == 0

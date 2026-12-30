@@ -145,7 +145,7 @@ An image can have up to 256 million pixels and 512 million samples. The browser 
 
 [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [Technical references and fixture licenses](docs/sources.md)
 
-The [JPEG XL decoder](internal/jxl/README.md) is based on [suica/jxl 0.1.1](docs/sources.md#jpeg-xl) ([MIT](internal/jxl/LICENSE-MIT)). The encoder adapts parts of libjxl-tiny (BSD-3-Clause).
+moondng reads JPEG XL with its own [Modular](internal/jxl_modular/README.md) and [VarDCT](internal/jxl_modular/VARDCT.md) decoders. The [fallback decoder](internal/jxl/README.md) is based on [suica/jxl 0.1.1](docs/sources.md#jpeg-xl) ([MIT](internal/jxl/LICENSE-MIT)). The encoder adapts parts of libjxl-tiny (BSD-3-Clause).
 
 **This product includes DNG technology under license by Adobe.**
 

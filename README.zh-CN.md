@@ -143,7 +143,7 @@ moondng develop photo.dng photo.jpg
 
 [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [技术资料与样片许可](docs/sources.md)
 
-[JPEG XL 解码器](internal/jxl/README.md)基于 [suica/jxl 0.1.1](docs/sources.md#jpeg-xl)（[MIT](internal/jxl/LICENSE-MIT)），编码器用了 libjxl-tiny 的部分代码（BSD-3-Clause）。
+moondng 优先用自己写的 [Modular](internal/jxl_modular/README.md) 和 [VarDCT](internal/jxl_modular/VARDCT.md) 解码器读取 JPEG XL。[备用解码器](internal/jxl/README.md)基于 [suica/jxl 0.1.1](docs/sources.md#jpeg-xl)（[MIT](internal/jxl/LICENSE-MIT)）。编码器用了 libjxl-tiny 的部分代码（BSD-3-Clause）。
 
 **This product includes DNG technology under license by Adobe.**
 

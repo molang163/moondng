@@ -40,73 +40,9 @@ fn jxl_codestream(
   block : BytesView,
   padded? : Ref[Bool],
 ) -> BytesView raise DngError {
-  if block.length() >= 2 && block[:2] == @container.codestream_sig {
-    return block
+  @modular.unbox(block, tiff=true, padded?) catch {
+    err => raise Invalid(Show::to_string(err))
   }
-  guard block.length() >= 12 && block[:12] == @container.container_sig else {
-    raise Invalid("bad JPEG XL signature")
-  }
-  let mut pos = 12
-  let mut single : BytesView? = None
-  let mut part = 0
-  let mut last = false
-  let fragments = @buffer.Buffer()
-  while pos < block.length() {
-    // Only a bounded, complete box can end before TIFF alignment bytes.
-    // A raw codestream or a size-zero box still owns every remaining byte.
-    if (single is Some(_) || last) && block[pos:].iter().all(b => b == 0) {
-      if padded is Some(flag) {
-        flag.val = true
-      }
-      break
-    }
-    let parsed = @container.ContainerBoxHeader::parse(block[pos:]) catch {
-      _ => raise Invalid("bad JPEG XL box header")
-    }
-    guard parsed is Done(header~, header_size~) else {
-      raise Invalid("truncated JPEG XL box header")
-    }
-    let ty = header.ty.bytes()
-    guard (pos == 12) == (ty == b"ftyp") && ty != b"JXL " else {
-      raise Invalid("misplaced JPEG XL signature or file type")
-    }
-    pos += header_size
-    let left = (block.length() - pos).to_uint64()
-    let size = header.box_size.unwrap_or(left)
-    guard size <= left else { raise Invalid("JPEG XL box outside block") }
-    let payload = block[pos:pos + size.to_int()]
-    pos += size.to_int()
-    if ty == b"ftyp" {
-      guard payload.length() >= 12 &&
-        payload.length() % 4 == 0 &&
-        payload[:4] == b"jxl " else {
-        raise Invalid("invalid JPEG XL file type")
-      }
-    } else if ty == b"jxlc" {
-      guard single is None && part == 0 else {
-        raise Invalid("multiple JPEG XL codestreams")
-      }
-      single = Some(payload)
-    } else if ty == b"jxlp" {
-      guard !last && single is None && payload.length() >= 4 else {
-        raise Invalid("invalid partial JPEG XL codestream")
-      }
-      let index = Tiff::{ data: payload.data(), le: false, }.word(
-        payload.start_offset(),
-      )
-      guard (index & 0x7fffffff) == part else {
-        raise Invalid("out-of-order JPEG XL fragment")
-      }
-      last = index < 0
-      part += 1
-      fragments.write_bytesview(payload[4:])
-    }
-  }
-  if single is Some(stream) {
-    return stream
-  }
-  guard last else { raise Invalid("incomplete JPEG XL container") }
-  fragments.to_bytes()[:]
 }
 
 ///|
@@ -123,6 +59,64 @@ fn check_jxl(
   lossy? : Ref[Bool],
 ) -> Int32 raise DngError {
   let stream = jxl_codestream(block, padded?)
+  // Both decoders see the same stream. A feature outside the independent
+  // header reader's subset uses the general preflight, including its limits.
+  let parsed = Some(
+    @modular.inspect_stream(stream, accept_frame=fits_image_size),
+  ) catch {
+    _ => None
+  }
+  if parsed is Some(header) {
+    guard header.width == width && header.height == height else {
+      raise Invalid("JPEG XL dimensions disagree with TIFF block")
+    }
+    guard header.channels == planes else {
+      raise Invalid("JPEG XL channels disagree with SamplesPerPixel")
+    }
+    if header.lossy && lossy is Some(flag) {
+      flag.val = true
+    }
+    return jxl_depth(header.bit_depth, header.floating, bits, sample_format)
+  }
+  check_other_jxl(stream, width, height, bits, planes, sample_format, lossy)
+}
+
+///|
+fn jxl_depth(
+  depth : Int32,
+  floating : Bool,
+  bits : Int32,
+  sample_format : Int32,
+) -> Int32 raise DngError {
+  if floating {
+    guard sample_format == 3 && bits == 16 else {
+      raise Invalid("JPEG XL half disagrees with SampleFormat or BitsPerSample")
+    }
+  } else {
+    guard sample_format == 1 else {
+      raise Invalid("JPEG XL sample type disagrees with SampleFormat")
+    }
+    // A 16-bit stream can hold right-aligned TIFF codes. In the reverse
+    // direction the SDK requests full-range uint16 samples from libjxl.
+    guard depth == bits ||
+      (depth == 16 && bits >= 9 && bits < 16) ||
+      (bits == 16 && depth >= 9 && depth < 16) else {
+      raise Invalid("JPEG XL precision disagrees with BitsPerSample")
+    }
+  }
+  depth
+}
+
+///|
+fn check_other_jxl(
+  stream : BytesView,
+  width : Int32,
+  height : Int32,
+  bits : Int32,
+  planes : Int32,
+  sample_format : Int32,
+  lossy : Ref[Bool]?,
+) -> Int32 raise DngError {
   let bs = @bitstream.Bitstream::new_range(
     stream.data(),
     stream.start_offset(),
@@ -145,27 +139,10 @@ fn check_jxl(
     raise Invalid("JPEG XL channels disagree with SamplesPerPixel")
   }
   let depth = match m.bit_depth {
-    IntegerSample(bits_per_sample=depth) => {
-      guard sample_format == 1 else {
-        raise Invalid("JPEG XL sample type disagrees with SampleFormat")
-      }
-      // A 16-bit stream can hold right-aligned TIFF codes. In the reverse
-      // direction the SDK requests full-range uint16 samples from libjxl.
-      guard depth == bits ||
-        (depth == 16 && bits >= 9 && bits < 16) ||
-        (bits == 16 && depth >= 9 && depth < 16) else {
-        raise Invalid("JPEG XL precision disagrees with BitsPerSample")
-      }
-      depth
-    }
-    FloatSample(bits_per_sample=16, exp_bits=5) => {
-      guard sample_format == 3 && bits == 16 else {
-        raise Invalid(
-          "JPEG XL half disagrees with SampleFormat or BitsPerSample",
-        )
-      }
-      16
-    }
+    IntegerSample(bits_per_sample=depth) =>
+      jxl_depth(depth, false, bits, sample_format)
+    FloatSample(bits_per_sample=16, exp_bits=5) =>
+      jxl_depth(16, true, bits, sample_format)
     FloatSample(..) => raise Unsupported("JPEG XL float requires IEEE binary16")
   }
   if m.colour_encoding.want_icc() {
@@ -423,6 +400,10 @@ fn jxl_modular(
     }
   } catch {
     @modular.Unsupported(_) => return false
+    // Independent group models share a cumulative budget. Some cameras
+    // send a fresh set of histograms in every group. Retry those blocks
+    // with the general reader and its own allocation limit.
+    @modular.LimitExceeded("model storage") => return false
     @modular.LimitExceeded(_) =>
       raise Unsupported("JPEG XL decoder memory limit exceeded")
     _ => raise Invalid("invalid or incomplete JPEG XL data")
@@ -501,6 +482,8 @@ fn jxl_vardct(
   let f = @modular.decode_vardct(input, dest, reuse?) catch {
     @modular.Unsupported(_) => return false
     @modular.LimitExceeded(_) => return false
+    @modular.Invalid("non-finite JPEG XL sample") =>
+      raise Invalid("non-finite JPEG XL sample")
     _ => raise Invalid("invalid or incomplete JPEG XL data")
   }
   guard f.width == width &&

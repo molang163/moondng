@@ -44,12 +44,8 @@ fn Reader::dimension(self : Reader, small : Bool) -> Int32 raise DecodeError {
 }
 
 ///|
-fn Reader::size(self : Reader) -> (Int32, Int32) raise DecodeError {
-  let small = self.flag()
-  let h = self.dimension(small)
-  guard h <= 1048576 else { raise LimitExceeded("height") }
-  let w = match self.take(3) {
-    0 => self.dimension(small)
+fn ratio_width(h : Int32, ratio : Int32) -> Int32 {
+  match ratio {
     1 => h
     2 => h * 12 / 10
     3 => h * 4 / 3
@@ -58,6 +54,15 @@ fn Reader::size(self : Reader) -> (Int32, Int32) raise DecodeError {
     6 => h * 5 / 4
     _ => h * 2
   }
+}
+
+///|
+fn Reader::size(self : Reader) -> (Int32, Int32) raise DecodeError {
+  let small = self.flag()
+  let h = self.dimension(small)
+  guard h <= 1048576 else { raise LimitExceeded("height") }
+  let ratio = self.take(3)
+  let w = if ratio == 0 { self.dimension(small) } else { ratio_width(h, ratio) }
   guard w <= 1048576 else { raise LimitExceeded("width") }
   (w, h)
 }
