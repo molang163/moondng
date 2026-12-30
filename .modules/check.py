@@ -26,17 +26,15 @@ def moon(cwd, *args):
 
 def same_sources():
     # Duplicated on purpose while neither module is published.
+    units = ("adaptive_wbtest ans container decode distance entropy header huffman "
+             "limits_wbtest prediction reader squeeze transform tree weighted")
     shared = [
         ("ljpeg", "ljpeg", ["ljpeg.mbt", "error.mbt", "ljpeg_test.mbt"]),
         ("ljpeg/internal/codec", "internal/ljpeg",
          ["decode.mbt", "encode.mbt", "huffman.mbt", "moon.pkg"]),
         ("jxl", "internal/jxl_encode", ["prefix.mbt"]),
+        ("jxl", "internal/jxl_modular", [f"{unit}.mbt" for unit in units.split()]),
     ]
-    # The engine and the standalone decoder can land in either order.
-    if (HERE.parent / "internal/jxl_modular").is_dir():
-        units = ("adaptive_wbtest ans container decode distance entropy header huffman "
-                 "limits_wbtest prediction reader squeeze transform tree weighted")
-        shared.append(("jxl", "internal/jxl_modular", [f"{unit}.mbt" for unit in units.split()]))
     for dst, src, files in shared:
         for filename in files:
             if (HERE / dst / filename).read_bytes() != (HERE.parent / src / filename).read_bytes():
