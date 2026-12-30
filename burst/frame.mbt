@@ -16,6 +16,7 @@ fn samples(n : Int32) -> @dng.Samples {
 }
 
 ///|
+#valtype
 priv struct Noise {
   shot : Double
   read : Double

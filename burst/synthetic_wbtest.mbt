@@ -10,6 +10,7 @@ fn sensor(
   shutter~ : Int32 = 1,
   inset~ : Int32 = 0,
   row_deltas~ : Bool = false,
+  row_step~ : Int32 = 0,
   lut~ : Bool = false,
   camera~ : Int32 = 0,
   aperture~ : Int32 = 0,
@@ -71,7 +72,8 @@ fn sensor(
   if row_deltas {
     tags.push((50716, 10, rows, 384))
     for i in 0..<rows {
-      put(388 + 8 * i, 1, 4) // 0/1 for every active row
+      put(384 + 8 * i, row_step * i, 4)
+      put(388 + 8 * i, 1, 4)
     }
   }
   tags.push((50717, 4, 1, 4369))

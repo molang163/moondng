@@ -58,14 +58,30 @@ fn Tile::add(
     for i in 0..<width {
       let phase = ((j & 1) << 1) | (i & 1)
       let pos = row + i
-      let a = other.above_black(pos, phase)
-      let mut peak = a
+      let mut peak = 0.0
       let code = if sx + sy == 0 {
-        a
+        peak = other.above_black(pos, phase)
+        peak
       } else {
-        let b = other.above_black(pos + sx, phase)
-        let c = other.above_black(pos + vertical, phase)
-        let d = other.above_black(pos + sx + vertical, phase)
+        // Neighbors lie on the same Bayer lattice. With no row or
+        // column deltas all four taps share a single black level.
+        let (a, b, c, d) = if other.cell_black is Some(levels) {
+          let black = levels[phase]
+          let codes = other.codes
+          (
+            codes[pos].to_double() - black,
+            codes[pos + sx].to_double() - black,
+            codes[pos + vertical].to_double() - black,
+            codes[pos + sx + vertical].to_double() - black,
+          )
+        } else {
+          (
+            other.above_black(pos, phase),
+            other.above_black(pos + sx, phase),
+            other.above_black(pos + vertical, phase),
+            other.above_black(pos + sx + vertical, phase),
+          )
+        }
         if longer {
           peak = a.max(b).max(c).max(d)
         }

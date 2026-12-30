@@ -66,3 +66,36 @@ test "zero row deltas do not round away fractional black levels" {
   assert_eq(denoise(b).to_le_bytes(), clean.to_le_bytes())
   assert_eq(bracket([b, y]).raw.to_le_bytes(), hdr.to_le_bytes())
 }
+
+///|
+test "a half-cell shift removes each tap's fractional and row-dependent black" {
+  for step in [0, 3] {
+    let raw = @dng.decode(
+      sensor(
+        12,
+        12,
+        inset=1,
+        fractional=true,
+        row_deltas=step != 0,
+        row_step=step,
+      ),
+    )
+    for y in 0..<10 {
+      for x in 0..<10 {
+        raw.samples[(y + 1) * 12 + x + 1] = (300 + x + (2 + step) * y).to_uint16()
+      }
+    }
+    let frame = Frame::new(raw)
+    let tile = Tile::new()
+    tile.base.fill(250.0 * frame.scale)
+    tile.add(frame, frame, { dx: 1.0, dy: 1.0, }, 0, 0, 8, 8)
+    for y in 0..<8 {
+      let black = if y % 2 == 0 { 64.5 } else { 65.0 }
+      for x in 0..<8 {
+        // The center is at (x+1,y+1), but all taps have the phase of (x,y).
+        let expected = (303 + x + 2 * y).to_double() - black
+        assert_eq(tile.values[8 * y + x], expected * frame.scale)
+      }
+    }
+  }
+}
