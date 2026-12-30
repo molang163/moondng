@@ -177,6 +177,8 @@ moon build cmd/convert --target wasm-gc --release
 python3 tools/benchmark_convert.py --distance 0.2 input.dng
 ```
 
+这里用的是 #7751 的距离。复测 #7104 时改用 `--distance 0.5`。
+
 ## 可选的无损 JPEG XL
 
 用 `--compression jxl` 或给写出函数传 `compression=LosslessJPEGXL`。要求读者支持 DNG 1.7 和 JPEG XL。普通版 LibRaw 0.22.3 拒绝这种文件，接入 Adobe DNG SDK 的版本可以读取。若要兼顾旧软件，保留默认的 `auto`。
