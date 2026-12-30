@@ -1516,14 +1516,18 @@ def count_strip_reads(page, path, cores):
     page.add_init_script("""{
         Object.defineProperty(navigator, "hardwareConcurrency", {value: CORES});
         const post = Worker.prototype.postMessage;
-        window.rereads = window.startedHands = 0;
+        window.rereads = window.localBlocks = window.startedHands = 0;
         Worker.prototype.postMessage = function(...args) {
-            if (args[0].kind === "start") {
+            const message = args[0];
+            if (message.kind === "start") {
                 this.addEventListener("message", ({data}) => {
                     if (data.kind === "start" && !data.error) window.startedHands++;
                 });
             }
-            if (args[0].kind === "decode") window.rereads++;
+            if (message.kind === "decode") {
+                window.rereads++;
+                if (message.keep && !message.send) window.localBlocks++;
+            }
             return post.apply(this, args);
         };
     }""".replace("CORES", str(cores)))
@@ -1575,6 +1579,25 @@ def padded_strips(page, path):
         reads = page.evaluate("window.rereads")
         if reads != 2:
             raise ValueError(f"expected two padded batches, got {reads} reads")
+    page.context.close()
+
+
+def phone_blocks(page, path):
+    # A three-channel image large enough to give each worker its own batch.
+    # The worker assembling the sensor can keep what it decodes in place.
+    count_strip_reads(page, path, 8)
+    page.wait_for_function("() => window.startedHands === 3")
+    samples = np.random.default_rng(7751).integers(65536, size=(1031, 1043, 3), dtype="<u2")
+    tags = {50721: ("2i", np.eye(3)), 50728: ("2I", [.75, 1, .8])}
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "linear.dng"
+        write_cfa(photo, samples, tags)
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if download(page, "Data").read_bytes() != samples.tobytes():
+            raise ValueError("phone lost LinearRaw samples when assembling batches")
+        if not page.evaluate("window.localBlocks > 0 && window.rereads > window.localBlocks"):
+            raise ValueError("expected both local and transferred LinearRaw batches")
     page.context.close()
 
 
@@ -1646,8 +1669,8 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
-                merge_pair, low_memory, panorama, bayer_strips, padded_strips, switch_large, late_bayer_export,
-                interrupted_open, unavailable_engine, pending_adjustment)
+                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
+                unavailable_engine, pending_adjustment, padded_strips, phone_blocks)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
     parser.add_argument("--jobs", type=int, default=1, help="parallel browser sections (default: 1)")
@@ -1699,10 +1722,10 @@ def main():
                 options = browser_options(args, limit_memory=section is low_memory)
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
+                    mobile = section in (phone, phone_export, phone_blocks, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, padded_strips, switch_large, late_bayer_export,
-                                   unavailable_engine, pending_adjustment):
+                    if section in (panorama, bayer_strips, padded_strips, phone_blocks, switch_large,
+                                   late_bayer_export, unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.
                         section(new_page(browser, errors, mobile=mobile), path, *references.get(section, ()))

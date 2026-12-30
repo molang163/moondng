@@ -1071,11 +1071,6 @@ fn Stage::read_photo(
           self.decode_blocks(
             frame.file,
             blocks,
-            if touch_screen() && pool.hands.length() >= 3 && info.channels > 1 {
-              1
-            } else {
-              0
-            },
             session,
             () => {
               self.decode_ms = now() - started
@@ -1090,13 +1085,13 @@ fn Stage::read_photo(
 }
 
 ///|
-/// Keep at most one decoded batch per hand in flight. The source publishes
-/// the picture only after acknowledging the last block, in any order.
+/// Keep at most one decoded batch per hand in flight. The source also
+/// decodes batches so its own samples need no round trip, even on touch.
+/// It publishes the picture after the last block, in any order.
 fn Stage::decode_blocks(
   self : Stage,
   file : Js,
   count : Int32,
-  first : Int32,
   session : Int32,
   done : () -> Unit,
   fail : (EngineError) -> Unit,
@@ -1175,7 +1170,7 @@ fn Stage::decode_blocks(
       value=file,
     )
   }
-  for i in first..<pool.hands.length() {
+  for i in 0..<pool.hands.length() {
     work(i)
   }
 }
