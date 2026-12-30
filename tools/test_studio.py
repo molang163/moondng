@@ -685,6 +685,68 @@ def unfinished_control(page):
         expect(track).to_have_attribute("aria-valuenow", "0")
 
 
+def unfinished_tools(page):
+    """Keep the drag on the first photo, even if the mouse comes up on the next one."""
+    picker = page.locator("#file")
+    with tempfile.TemporaryDirectory() as folder:
+        for tool in ("curve", "grade", "crop", "Linear", "Radial", "Brush"):
+            first = Path(folder) / (tool + ".dng")
+            shutil.copyfile(SAMPLE, first)
+            picker.set_input_files([first, SAMPLE])
+            ready(page)
+            if tool in ("curve", "grade"):
+                page.locator(f"#section-{tool} .head").click()
+                control = page.locator("canvas.curve" if tool == "curve" else ".wheel .disc").first
+            elif tool == "crop":
+                page.keyboard.press("c")
+                control = page.locator("#overlay .border")
+            else:
+                page.keyboard.press("m")
+                page.locator(".add").get_by_role("button", name=tool, exact=True).click()
+                control = page.locator("#base")
+            control.scroll_into_view_if_needed()
+            box = control.bounding_box()
+
+            def point(x, y):
+                return box["x"] + x * box["width"], box["y"] + y * box["height"]
+
+            if tool == "curve":
+                # The point being dragged will not exist on the second photo.
+                page.mouse.click(*point(.3, .35))
+            page.mouse.move(*point(.997 if tool == "crop" else .5, .5))
+            page.mouse.down()
+            page.mouse.move(*point(.79, .32), steps=5)
+            page.keyboard.press("PageDown")
+            ready(page)
+            page.mouse.move(*point(.73, .22))
+            page.mouse.up()
+            expect(page.locator("#undo")).to_be_disabled()
+            expect(page.locator("#reset")).to_be_disabled()
+            page.keyboard.press("PageUp")
+            ready(page)
+            expect(page.locator("#undo")).to_be_enabled()
+            page.reload()
+            page.locator("html.started").wait_for()
+            picker.set_input_files(first)
+            ready(page)
+            page.locator("#export").click()
+            with page.expect_download() as event:
+                page.locator("#saver").get_by_role("button", name="Save recipe", exact=True).click()
+            edits = json.loads(event.value.path().read_bytes())["edits"]
+            page.keyboard.press("Escape")
+            if tool == "curve":
+                assert len(edits["curve"]) == 4
+            elif tool == "grade":
+                assert edits["shadow_tint"]["strength"] > 0
+            elif tool == "crop":
+                assert 0.5 < edits["geometry"]["width"] < .95
+            else:
+                shape = edits["locals"][0]["shape"]
+                assert shape["kind"] == tool.lower()
+                if tool == "Brush":
+                    assert len(shape["strokes"][0]["points"]) > 1
+
+
 def zoom_presets(page):
     """Going to 100% while an edited overview is settling must not freeze the looks."""
     page.locator("#file").set_input_files(SAMPLE)
@@ -1745,7 +1807,7 @@ def main():
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
     sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
-                zoom_presets,
+                unfinished_tools, zoom_presets,
                 merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],

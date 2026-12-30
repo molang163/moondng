@@ -886,8 +886,6 @@ fn Stage::open(
   self.detail_area = None
   self.tiles = ""
   self.fit = true
-  gesture.points.clear()
-  gesture.tool = false
   mask_view.adding = Nothing
   mask_view.start = None
   mask_view.grab = 0

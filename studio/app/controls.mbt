@@ -112,6 +112,42 @@ fn finish_control() -> Unit {
 }
 
 ///|
+/// A curve or color wheel owns one pointer until release or a keyboard
+/// switch. Late events must not address points on a different photograph.
+fn drag_pad(
+  pad : Js,
+  press : (Js) -> Unit,
+  drag : (Js) -> Unit,
+  finish : () -> Unit,
+) -> Unit {
+  let held : Ref[Int32?] = Ref(None)
+  fn owns(e : Js) -> Bool {
+    held.val == Some(e.num("pointerId").to_int())
+  }
+
+  pad.on("pointerdown", e => {
+    if !view.ready || !e.flag("isPrimary") || e.num("button") != 0.0 {
+      return
+    }
+    stop(e)
+    finish_control()
+    let id = e.num("pointerId").to_int()
+    held.val = Some(id)
+    pad.capture(e)
+    active_control.val = Some(() => {
+      held.val = None
+      pad.release_pointer(id)
+      finish()
+    })
+    press(e)
+  })
+  pad.on("pointermove", e => if owns(e) { drag(e) })
+  for event in ["pointerup", "pointercancel", "lostpointercapture"] {
+    pad.on(event, e => if owns(e) { finish_control() })
+  }
+}
+
+///|
 /// Label, track and number of one control. Drag anywhere on the track, hold
 /// Shift for small steps, double-click to reset, type a number, or use the
 /// arrow keys. A short line marks the untouched value of a two-way control.
