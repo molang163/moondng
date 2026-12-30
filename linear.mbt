@@ -37,7 +37,14 @@ fn LinearSource::new(
   } else {
     plan.linear.filter(op => !(op is Multiply(m) && m.gains.all(g => g == 1.0)))
   }
-  let cell_levels = planes.is_empty() && raw.cell_levels()
+  // Only the interleaved RGB reader below handles a linearization table.
+  // In particular, binned Bayer previews still need linearized samples.
+  let cell_levels = planes.is_empty() &&
+    raw.meta.cell_black() &&
+    (
+      raw.table.length() == 0 ||
+      (raw.meta.samples_per_pixel == 3 && raw.data is U16(_))
+    )
   { raw, scales, gains, ops, planes, cell_levels, width: plan.sensor.width, }
 }
 
@@ -65,8 +72,20 @@ fn LinearSource::pixel(self : LinearSource, x : Int32, y : Int32) -> RGB {
     let black = self.raw.meta.black
     let j = ((y & 1) * 2 + (x & 1)) * 3
     let RGB(r, g, b) = match self.raw.data {
-      U16(p) =>
-        RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
+      U16(p) => {
+        let table = self.raw.table
+        let last = table.length() - 1
+        if last < 0 {
+          RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
+        } else {
+          // As in linear_code, short tables repeat the final entry.
+          RGB(
+            table[p[i].to_int().min(last)].to_double(),
+            table[p[i + 1].to_int().min(last)].to_double(),
+            table[p[i + 2].to_int().min(last)].to_double(),
+          )
+        }
+      }
       F32(p) =>
         RGB(p[i].to_double(), p[i + 1].to_double(), p[i + 2].to_double())
       U32(p) =>

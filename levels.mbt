@@ -122,14 +122,17 @@ fn Ifd::levels(
 
 ///|
 // The parser expands 1x1, 1x2 and 2x1 black patterns to a complete 2x2
-// cell. No per-site lookup or row/column delta is needed in this case.
+// cell. Row or column deltas still require the full site coordinates.
+fn Metadata::cell_black(self : Metadata) -> Bool {
+  self.black_repeat_dim[0] <= 2 &&
+  self.black_repeat_dim[1] <= 2 &&
+  self.black_delta_h.is_empty() &&
+  self.black_delta_v.is_empty()
+}
+
+///|
 fn RawImage::cell_levels(self : RawImage) -> Bool {
-  let m = self.meta
-  self.table.length() == 0 &&
-  m.black_repeat_dim[0] <= 2 &&
-  m.black_repeat_dim[1] <= 2 &&
-  m.black_delta_h.is_empty() &&
-  m.black_delta_v.is_empty()
+  self.table.length() == 0 && self.meta.cell_black()
 }
 
 ///|

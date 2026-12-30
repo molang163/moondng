@@ -91,6 +91,33 @@ test "check reports an unreachable integer WhiteLevel only without linearization
 }
 
 ///|
+test "LinearRaw folds a short code table into repeated RGB black levels" {
+  let raw = decode(linear_fixture(extra={ 50712: (3, [0, 25, 50]) }))
+  let gains = [1.0, 2.0, 4.0]
+  let fast = LinearSource::new(raw, gains, true)
+  let scalar = LinearSource::new(
+    { ..raw, meta: { ..raw.meta, black_delta_h: [0.0, 0.0, 0.0], }, },
+    gains,
+    true,
+  )
+  assert_true(fast.cell_levels)
+  assert_false(scalar.cell_levels)
+  assert_false(raw.cell_levels())
+  for y in 0..<2 {
+    for x in 0..<3 {
+      assert_eq(fast.pixel(x, y).tuple(), scalar.pixel(x, y).tuple())
+    }
+  }
+  let data = SampleData::U32(FixedArray::make(18, 0xffff_ffffU))
+  let wide = LinearSource::new({ ..raw, data, }, gains, true)
+  assert_false(wide.cell_levels)
+  assert_eq(wide.pixel(1, 0).tuple(), scalar.pixel(1, 0).tuple())
+  // Bayer preview bins use the same source but read one stored code at a time.
+  let bayer = decode(container_fixture(extra={ 50712: (3, [0, 25, 50]) }))
+  assert_false(LinearSource::new(bayer, gains, true).cell_levels)
+}
+
+///|
 test "LinearRaw preserves the sensor codes when applying a short LUT and rejects CFA-only controls" {
   let raw = decode(linear_fixture(extra={ 50712: (3, [0, 25, 50]) }))
   assert_eq(raw.to_le_bytes(linearized=true)[30], 50)
