@@ -675,6 +675,13 @@ fn export_dng(
   } else {
     Json::null()
   }
+  // Only an edit needs the view's sampling. A newly rendered default
+  // preview should match the command line on every screen.
+  let sampling = if edits is Null {
+    @edit.Sampling::default()
+  } else {
+    view.sampling
+  }
   fn finish(error : String) {
     if session == view.session {
       pause_strip()
@@ -695,7 +702,7 @@ fn export_dng(
           frame.recipe_geometry is Some(_) && edits is Null,
         ),
         "lossy": Json::boolean(exporter.lossy),
-        "sampling": ToJson::to_json(view.sampling),
+        "sampling": ToJson::to_json(sampling),
       },
       reply => {
         if session != view.session {
