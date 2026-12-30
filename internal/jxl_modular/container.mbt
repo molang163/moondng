@@ -3,32 +3,54 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-const MAX_INPUT : Int32 = 128 * 1024 * 1024
+// The lossless writer can emit a stream larger than an individual
+// bit-addressed section (160 million samples, up to 31 bits per sample).
+const MAX_STREAM_BYTES : Int32 = 640 * 1024 * 1024
 
 ///|
-// ISO/IEC 18181-2. The signature and file type boxes have fixed contents.
-// In the common case the compressed tile remains a view into the DNG.
+const MAX_SECTION_BYTES : Int32 = 128 * 1024 * 1024
+
+///|
 fn codestream(data : BytesView) -> BytesView raise DecodeError {
-  guard data.length() <= MAX_INPUT else { raise LimitExceeded("input bytes") }
+  guard data.length() <= MAX_STREAM_BYTES else {
+    raise LimitExceeded("input bytes")
+  }
+  unbox(data, tiff=false, padded=None)
+}
+
+///|
+/// ISO/IEC 18181-2. Leave raw streams and single codestream boxes in
+/// place. The caller may opt in to TIFF padding after the final box.
+/// This never removes bytes from a payload, including a box of size 0.
+fn unbox(
+  data : BytesView,
+  tiff~ : Bool,
+  padded~ : Ref[Bool]?,
+) -> BytesView raise DecodeError {
   guard data.length() >= 2 else { raise Truncated("signature") }
   if data[:2] == b"\xff\x0a" {
     return data
   }
-  let prefix = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl \x00\x00\x00\x00jxl "
+  let prefix = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"
   guard data.length() >= prefix.length() else {
     raise Truncated("container header")
   }
-  guard data[:prefix.length()] == prefix else {
-    raise Invalid("signature or file type")
-  }
-  let fragments : Array[BytesView] = []
+  guard data[:prefix.length()] == prefix else { raise Invalid("signature") }
+  let fragments = @buffer.Buffer()
+  let mut single : BytesView? = None
+  let mut parts = 0
   let mut complete = false
   let mut offset = prefix.length()
-  let mut total = 0
   let mut boxes = 0
   while offset < data.length() {
+    if tiff && complete && data[offset:].iter().all(byte => byte == 0) {
+      if padded is Some(flag) {
+        flag.val = true
+      }
+      break
+    }
     boxes += 1
-    guard boxes <= 65536 else { raise LimitExceeded("box count") }
+    guard tiff || boxes <= 65536 else { raise LimitExceeded("box count") }
     let left = data.length() - offset
     guard left >= 8 else { raise Truncated("box header") }
     let kind = data[offset + 4:offset + 8]
@@ -50,34 +72,41 @@ fn codestream(data : BytesView) -> BytesView raise DecodeError {
     guard length >= header else { raise Invalid("box length") }
     let payload = data[offset + header:offset + length]
     offset += length
-    if kind == b"jxlc" {
-      guard fragments.is_empty() else { raise Invalid("duplicate codestream") }
-      fragments.push(payload)
+    guard (boxes == 1) == (kind == b"ftyp") && kind != b"JXL " else {
+      raise Invalid("misplaced signature or file type")
+    }
+    if kind == b"ftyp" {
+      guard payload.length() >= 12 &&
+        payload.length() % 4 == 0 &&
+        payload[:4] == b"jxl " else {
+        raise Invalid("file type")
+      }
+    } else if kind == b"jxlc" {
+      guard !complete && parts == 0 else {
+        raise Invalid("duplicate codestream")
+      }
+      single = Some(payload)
       complete = true
     } else if kind == b"jxlp" {
       guard !complete && payload.length() >= 4 else {
         raise Invalid("codestream part")
       }
       let index = payload.unsafe_read_uint32_be(0)
-      guard (index & 0x7fffffffU).reinterpret_as_int() == fragments.length() else {
+      guard (index & 0x7fffffffU).reinterpret_as_int() == parts else {
         raise Invalid("codestream part number")
       }
-      fragments.push(payload[4:])
-      total += payload.length() - 4
+      guard tiff ||
+        payload.length() - 4 <= MAX_SECTION_BYTES - fragments.length() else {
+        raise LimitExceeded("codestream fragments")
+      }
+      parts += 1
+      fragments.write_bytesview(payload[4:])
       complete = index >> 31 != 0U
     }
   }
   guard complete else { raise Truncated("missing codestream or final part") }
-  if fragments.length() == 1 {
-    return fragments[0]
+  if single is Some(stream) {
+    return stream
   }
-  // Only a fragmented stream needs a copy. Its total is bounded by the
-  // disjoint box extents checked above.
-  let buffer = FixedArray::make(total, b'\x00')
-  let mut cursor = 0
-  for part in fragments {
-    buffer.blit_from_bytesview(cursor, part)
-    cursor += part.length()
-  }
-  Bytes::from_array(buffer[:])[:]
+  fragments.to_bytes()[:]
 }

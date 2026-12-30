@@ -29,8 +29,9 @@ fn Planes::grain_group(
   x : Int32,
   y : Int32,
   bottom : Int32,
+  seed : UInt64,
 ) -> Unit {
-  let a = grain_seed(1UL << 32)
+  let a = grain_seed(seed)
   let b = grain_seed((x.to_uint64() << 32) + y.to_uint64())
   let end = (x + 256).min(self.w)
   for plane in self.data {
@@ -74,7 +75,13 @@ fn grain_strength(table : FixedArray[Float], input : Float) -> Float {
 ///|
 // The 5x5 high-pass stencil crosses group boundaries. Keep only a
 // horizontal band of groups and four more rows for its two borders.
-fn Planes::add_grain(self : Planes, image : VImage) -> Unit {
+fn Planes::add_grain(
+  self : Planes,
+  grain : FixedArray[Float],
+  base_x : Float,
+  base_b : Float,
+  seed : UInt64,
+) -> Unit {
   let ring = Planes::new(self.w, self.h.min(260))
   if self.gray() {
     self.add_chroma()
@@ -87,7 +94,7 @@ fn Planes::add_grain(self : Planes, image : VImage) -> Unit {
   for top = 0; top < self.h; top = top + 256 {
     let bottom = (top + 256).min(self.h)
     for x = 0; x < self.w; x = x + 256 {
-      ring.grain_group(x, top, bottom)
+      ring.grain_group(x, top, bottom, seed)
     }
     let ready = if bottom == self.h { bottom } else { bottom - 2 }
     while row < ready {
@@ -119,14 +126,14 @@ fn Planes::add_grain(self : Planes, image : VImage) -> Unit {
         }
         let i = row * self.w + x
         let shared = 127.0F * delta[2]
-        let strength = grain_strength(image.grain, a[i] + b[i])
+        let strength = grain_strength(grain, a[i] + b[i])
         let red = shared + delta[0]
-        let g = grain_strength(image.grain, a[i] - b[i]) * (shared + delta[1])
+        let g = grain_strength(grain, a[i] - b[i]) * (shared + delta[1])
         let dy = mul_add(strength, red, g)
         let dx = mul_add(strength, red, -g)
         a[i] += dy
-        b[i] += mul_add(image.quant.base_x, dy, dx)
-        c[i] += image.quant.base_b * dy
+        b[i] += mul_add(base_x, dy, dx)
+        c[i] += base_b * dy
       }
       row += 1
     }

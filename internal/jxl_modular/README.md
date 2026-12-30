@@ -1,8 +1,8 @@
 # JPEG XL Modular and VarDCT for DNG
 
-This document describes the lossless path. See [VarDCT](VARDCT.md)
-for the lossy reader, its sources, the numerical checks and the cases
-that still go to the general decoder.
+This document describes the lossless path. See [frame rendering](VARDCT.md)
+for VarDCT, filtered Modular images, animation, numerical checks and
+cases that still go to the general decoder.
 
 An independent MoonBit reader for the non-XYB, single-frame Modular streams
 found in DNG blocks. The DNG reader tries this implementation first.
@@ -19,6 +19,53 @@ for VarDCT, animation, extra channels, multiple passes, XYB or a filter.
 `Invalid`, `Truncated` and `LimitExceeded` are separate errors. A successful
 header read does not validate the entropy data.
 
+## Standalone lossless module
+
+The reader and the lossless encoder can share a single MoonBit package.
+From the moondng root, set `dst` to the encoder package directory
+(containing `encode.mbt`, `group.mbt`, `prefix.mbt` and `stream.mbt`).
+Copy only the following sources and tests. They need the same
+`moonbitlang/core/buffer` import as the encoder.
+
+```bash
+cp internal/jxl_modular/{adaptive_wbtest,ans,container,decode,distance,entropy,header,huffman,limits_wbtest,prediction,reader,squeeze,transform,tree,weighted}.mbt "${dst:?}/"
+(cd "$dst" && moon info --frozen && moon test --release --target all --frozen -j 1)
+```
+
+In a separate application importing the combined package as `@jxl`:
+
+```mbt
+fn main {
+  let rgb : FixedArray[UInt16] = [0, 128, 4095, 7, 3600, 1024]
+  let data = @jxl.encode(rgb, width=2, height=1, channels=3, bits=12)
+  let header = @jxl.read_header(data)
+  let image = @jxl.decode(data)
+  assert_eq(image.header, header)
+  for i, value in rgb {
+    assert_eq(image.samples[i], value)
+  }
+  println("decoded \{image.samples.length()} samples")
+}
+```
+
+The encoder accepts interleaved, right-aligned integer samples, gray or
+RGB, at 8–16 bits. The reader returns those codes in stored row order.
+For binary16 input it returns the original bit patterns. It performs no
+orientation or color conversion. To reuse storage, pass a
+`FixedArray[UInt16]` of exactly `width * height * channels` elements to
+`decode_into`. The return value is the header. A custom `Output` must
+support indexed writes in group order. Discard partial output on error.
+The standalone module has no fallback for unsupported features. In
+particular it excludes the `var*.mbt` renderer and the TIFF adapter.
+
+The standalone package read eight bare and boxed `cjxl` gray and RGB
+examples on Native, Wasm, Wasm GC and JS. All 9,448 input samples
+matched on each target. The four builds encoded identical bytes at
+each depth from 8 through 16. Reading the 18 outputs with `djxl` at
+the original precision recovered all 37,008 samples. A Native test
+also round-tripped a 16,000×10,000 gray raster of random 16-bit
+samples in a 335,781,546-byte stream.
+
 ## DNG integration
 
 The TIFF reader checks the header and frame bounds in `check_jxl`
@@ -31,20 +78,46 @@ full tile, including on JavaScript, which stores samples as byte pairs.
 Binary16 words are expanded to binary32 on write. A narrower integer
 stream is expanded only for 16-bit TIFF output.
 
-`Unsupported` lets the caller try VarDCT and then the general reader.
-The selected reader overwrites the entire destination. This includes
-blocks beyond the independent
-reader's size envelope and reconstructions requiring clipping to the
-codestream precision. The standalone `decode` API owns its allocation
-and enforces its input and sample limits directly. Invalid data, short
-sections and exhausted model budgets stop decoding. Neither reader
-applies the codestream orientation to TIFF samples.
+`Unsupported` lets the caller try the frame renderer and then the
+general reader. Retry from the start and overwrite the entire destination.
+The DNG reader also retries blocks that exhaust the direct reader's
+cumulative model budget. The standalone `decode` API owns its allocation
+and enforces its limits directly. Invalid data and truncated sections
+stop pixel decoding. None of the readers applies the codestream
+orientation to TIFF samples.
 
 The DNG header check used 1,271 block occurrences across 66 IFDs.
 All 62 Modular main blocks and 229 mask blocks matched their stored tile or
 strip size, channel count, depth and group count. The Modular path
 reported `Unsupported` for all 980 VarDCT blocks before handing them
 to the VarDCT path.
+
+## Reconstruction
+
+The fast path handles regular gradient and weighted prediction.
+The general tree walker supports predictors 0–13, custom weights,
+previous-channel properties, and inverse RCT, palette and squeeze
+transforms. A group can use its own transform chain. A global delta
+palette uses neighbours across group boundaries, so its index planes
+are assembled before expansion. For squeeze, small leading bands
+belong to the global section. The remaining bands are assembled by
+resolution, then joined in reverse transform order. At odd edges an
+empty high band consumes no header if it is alone in the group.
+
+Two details of the [ISO/IEC 18181-1 preview](VARDCT.md#sources) were
+checked against generated streams with known residuals and `djxl` 0.13.0.
+
+- For property 1 the first full-resolution group uses stream number
+  `1 + 3 × LF group count + 17`. At widths 257 and 2049 with 256-pixel
+  groups, a two-leaf tree switching at 21 and 24 respectively produces
+  zeroes in the first group and ones in all subsequent groups. Passes
+  advance by the full group count. Counting TOC entries instead selects
+  the wrong leaf.
+- H.6.4 implicit palette entries were checked with negative indices
+  down to −143 and with all 14 predictors. The measured positive-sign
+  triplets at indices 20, 28, 31 and 52 are (−45, −45, −24),
+  (−45, −24, 24), (0, 0, −64) and (96, 96, 0). The opposite-sign
+  entries negate these values.
 
 ## Reference and probe log
 
@@ -112,17 +185,30 @@ Run the synthetic tests from the repository root with
 
 ## Resource bounds and invalid inputs
 
-The decoder accepts at most 128 MiB of input and scans at most 65,536
-boxes after the signature and file type. Fragment assembly is bounded by
-the input size. Each dimension is at most 1,048,576. The output limit
-is 160,000,000 samples across all channels (320,000,000 bytes).
-One group uses up to 12 MiB for three 1024×1024 signed planes. Weighted
-prediction needs 40 bytes per column of the current plane plus a 20-byte
+The standalone reader accepts up to 640 MiB for a complete file. It
+reads a bare stream or a single `jxlc` box in place. It bounds both
+the concatenated `jxlp` payload and each bit-addressed section at
+128 MiB. The direct DNG path still passes streams above 128 MiB to
+the general reader. The container scan visits at most 65,536 boxes
+after the signature, counting the file type. Each dimension is at
+most 1,048,576 on read or 262,144 on write. The output limit is
+160,000,000 samples across all channels (320,000,000 bytes).
+One group uses up to 12 MiB for three 1024×1024 signed planes. A global
+delta palette also uses a full signed index raster. Grouped squeeze
+limits the reconstructed planes to 40 million samples before allocating
+band storage. Weighted prediction needs 40 bytes per column of the
+current plane plus a 20-byte
 edge record, including for palette planes. The decoder shares 1,024
 precomputed integer weights. A compact error tree can cache up to 2,048
 histogram references per model. The shared model budget charges up to
 1,048,576 slots for entropy tables, alphabet widths, tree fields and palette entries
-across all sections. Trees have at most 4,095 nodes and depth 32.
+across all sections. Each local ANS histogram uses its own 4,096-slot
+table while decoding a group, including histograms for the prediction
+tree and context maps. Once the group is complete, the next group can
+refill those tables. A single local pixel histogram can also reuse a
+prefix table of the same width. Only new allocations count against the
+budget. Global tables stay separate. Prediction trees have at most
+8,191 nodes (including leaves) and depth 32.
 Reconstructed values must stay within ±131,071 before inverse transforms.
 
 The directory must cover the frame exactly. Empty required sections
@@ -179,7 +265,7 @@ by sample count, 149,817,600 words, took 1,411.5 ms compared with 1,697.5 ms.
 These figures describe Native block decoding only. Wasm and Wasm-GC were
 checked for sample equality.
 
-## Integration measurements
+## Integration measurements at 6108985
 
 Against `45be882af`, all 30 photographs matched for Native CLI `info`,
 `raw` and default `develop`. Six truncated copies failed without output

@@ -29,6 +29,19 @@ fn Weighted::new(width : Int32) -> Weighted {
 }
 
 ///|
+// H.5.1. Sharing the tree does not share the parameters of a group.
+fn Reader::weights(self : Reader) -> FixedArray[Int32]? raise DecodeError {
+  if self.flag() {
+    return None
+  }
+  let params = FixedArray::make(11, 0)
+  for i in 0..<11 {
+    params[i] = self.take(if i < 7 { 5 } else { 4 })
+  }
+  Some(params)
+}
+
+///|
 let reciprocal : FixedArray[Int32] = FixedArray::makei(64, i => {
   16777216 / (i + 1)
 })
@@ -112,7 +125,7 @@ fn weighted_context(
 // Store references to the existing histograms, never copies.
 fn weighted_codes(
   nodes : Array[Node],
-  code : Code,
+  code : EntropyCode,
 ) -> (Int32, FixedArray[FixedArray[Int32]]) {
   guard nodes[0] is Split(15, threshold, _) &&
     !code.ans.is_empty() &&
@@ -125,12 +138,13 @@ fn weighted_codes(
   let mut low = threshold
   let mut high = threshold
   for node in nodes {
+    guard node is (Split(15, _, _) | Leaf(_, 6, 0, 1)) else { return (0, []) }
     if node is Split(_, split, _) {
       low = low.min(split)
       high = high.max(split)
     }
   }
-  guard high - low <= 2046 else { return (0, []) }
+  guard high.to_int64() - low.to_int64() <= 2046L else { return (0, []) }
   let tables = FixedArray::makei(high - low + 2, i => {
     let ctx = weighted_context(nodes, low + i)
     code.ans[code.contexts[ctx]]
@@ -143,13 +157,16 @@ fn Weighted::plane(
   self : Weighted,
   symbols : Symbols,
   model : Model,
-  fixed : Int32,
   w : Int32,
   h : Int32,
   dst : FixedArray[Int32],
   base : Int32,
-  root~ : Int32 = 0,
+  root~ : Int32,
 ) -> Unit raise DecodeError {
+  let fixed = match model.nodes[root] {
+    Leaf(ctx, _, _, _) => ctx
+    Split(_, _, _) => -1
+  }
   let errors = self.errors
   let tables = model.error_codes
   let src = symbols.r.input
@@ -195,6 +212,9 @@ fn Weighted::plane(
         } else {
           0
         },
+        None,
+        0,
+        0,
       )
       let raw = guess.delta
       // Bounding the correction bounds the next signed error in eighths,
@@ -272,25 +292,57 @@ fn forecast(
   left : History,
   ww : History,
   edge : Int32,
+  weights : FixedArray[Int32]?,
+  nw : Int32,
+  nn : Int32,
 ) -> History {
   let en = up.delta
   let enw = ul.delta
   let ene = ur.delta
   let ew = left.delta
   let p0 = west + right - north
-  let p1 = north - ((ew + en + ene) >> 1)
-  let p2 = west - (((ew + en + enw) * 5) >> 4)
-  let p3 = north - (((enw + en + ene) * 7) >> 5)
-  let estimate = weighted_mean(
-    p0,
-    p1,
-    p2,
-    p3,
-    confidence(ul.a + up.a + ur.a + (left.a << edge) + ww.a, 13),
-    confidence(ul.b + up.b + ur.b + (left.b << edge) + ww.b, 12),
-    confidence(ul.c + up.c + ur.c + (left.c << edge) + ww.c, 12),
-    confidence(ul.d + up.d + ur.d + (left.d << edge) + ww.d, 12),
-  )
+  let guess : History = if weights is Some(p) {
+    let p1 = north - (((ew + en + ene) * p[0]) >> 5)
+    let p2 = west - (((ew + en + enw) * p[1]) >> 5)
+    let p3 = north -
+      (
+        (
+          enw * p[2] +
+          en * p[3] +
+          ene * p[4] +
+          (nn - north) * p[5] +
+          (nw - west) * p[6]
+        ) >>
+        5
+      )
+    let estimate = weighted_mean(
+      p0,
+      p1,
+      p2,
+      p3,
+      predictor_weight(ul.a + up.a + ur.a + (left.a << edge) + ww.a, p[7]),
+      predictor_weight(ul.b + up.b + ur.b + (left.b << edge) + ww.b, p[8]),
+      predictor_weight(ul.c + up.c + ur.c + (left.c << edge) + ww.c, p[9]),
+      predictor_weight(ul.d + up.d + ur.d + (left.d << edge) + ww.d, p[10]),
+    )
+    { delta: estimate, a: p0, b: p1, c: p2, d: p3, }
+  } else {
+    let p1 = north - ((ew + en + ene) >> 1)
+    let p2 = west - (((ew + en + enw) * 5) >> 4)
+    let p3 = north - (((enw + en + ene) * 7) >> 5)
+    let estimate = weighted_mean(
+      p0,
+      p1,
+      p2,
+      p3,
+      confidence(ul.a + up.a + ur.a + (left.a << edge) + ww.a, 13),
+      confidence(ul.b + up.b + ur.b + (left.b << edge) + ww.b, 12),
+      confidence(ul.c + up.c + ur.c + (left.c << edge) + ww.c, 12),
+      confidence(ul.d + up.d + ur.d + (left.d << edge) + ww.d, 12),
+    )
+    { delta: estimate, a: p0, b: p1, c: p2, d: p3, }
+  }
+  let estimate = guess.delta
   let raw = if ((en ^ ew) | (en ^ enw)) <= 0 {
     estimate.clamp(
       min=west.min(north).min(right),
@@ -299,7 +351,7 @@ fn forecast(
   } else {
     estimate
   }
-  { delta: raw, a: p0, b: p1, c: p2, d: p3, }
+  { ..guess, delta: raw, }
 }
 
 ///|

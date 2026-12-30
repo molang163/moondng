@@ -307,9 +307,15 @@ fn Planes::enlarge(
   w : Int32,
   h : Int32,
   factor : Int32,
+  custom~ : FixedArray[FixedArray[Float]] = [],
 ) -> Planes {
   let half = factor >> 1
-  let table = enlarge_weights(factor)
+  let slot = factor.ctz() - 1
+  let table = if custom.is_empty() || custom[slot].is_empty() {
+    enlarge_weights(factor)
+  } else {
+    custom[slot]
+  }
   // Precompute the 25 taps of every phase. The same filters serve
   // every input sample independently, without a scanline cache.
   let kernels = FixedArray::makei(factor * factor, t => {

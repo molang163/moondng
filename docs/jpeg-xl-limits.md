@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-以下范围适用于 DNG 主图的 `Compression=52546`。[DNG 读取器](../jpeg_xl.mbt)检查 TIFF 声明和每个压缩块，依次尝试 [Modular](../internal/jxl_modular/README.md) 和 [VarDCT](../internal/jxl_modular/VARDCT.md) 解码。[通用解码器](../internal/jxl/README.md)仍参与头部检查，接手这两条路径尚未覆盖的码流。单独的预览、增强图和蒙版还要满足[各自的要求](auxiliary-images.md)。
+以下范围适用于 DNG 主图的 `Compression=52546`。[DNG 读取器](../jpeg_xl.mbt)先检查 TIFF 声明和每个压缩块的头部，再尝试直接读取 [Modular](../internal/jxl_modular/README.md) 原值，或用[逐帧解码器](../internal/jxl_modular/VARDCT.md)还原 VarDCT 和需要滤波、混合的 Modular 图像。头部无法判定时由[备用解码器](../internal/jxl/README.md)复核。像素解码遇到尚未支持的组合或超出当前实现的处理范围时，备用解码器从块首重新解码。单独的预览、增强图和蒙版还要满足[各自的要求](auxiliary-images.md)。
 
 ## 图像和分块
 
@@ -13,7 +13,7 @@
 - 支持低频帧、参考帧和渐进扫描。码流内的预览按其自身尺寸和分组长度跳过，不解码预览像素。DNG 自身的预览由 TIFF 层处理。
 - 按 TIFF 声明读取灰度或 RGB。透明度可参与帧间混合，预乘的颜色值保持预乘。RGB 专色参与混合。直接还原 XYB 时，在反变换得到线性 RGB 之后、应用传递函数之前混入专色。透明度、深度和专色等附加通道不增加输出平面。未知的必选通道会报错。
 - JPEG XL 码流的方向值 1–8 均可读取。分块宽高和原值按存储顺序解释，既不交换宽高，也不逐块翻转。拼完图像后，显影只按 TIFF 的 Orientation 标签确定显示方向。
-- 单帧宽、高各不超过 100,000 像素，面积不超过 2.56 亿像素。整图和含填充的单块各最多 5.12 亿个通道样本。解码单块时，[网格分配器](../internal/jxl/grid/grid.mbt)跟踪的样本缓冲区预算为 1 GiB。多通道或多帧码流可能先达到这个预算。整图、输入和其他临时缓冲区另占内存。
+- 单帧宽、高各不超过 100,000 像素，面积不超过 2.56 亿像素。整图和含填充的单块各最多 5.12 亿个通道样本。直接读取 Modular 时，单块码流上限为 128 MiB，输出上限为 1.6 亿个通道样本。逐帧解码还会计算对齐到 8×8 的三个颜色平面，并限制累计画布大小和帧数。备用解码器的[网格分配器](../internal/jxl/grid/grid.mbt)为单块样本缓冲区分配 1 GiB 预算。多通道或多帧码流可能先达到这个预算。整图、输入和其他临时缓冲区另占内存。
 
 ## 数值和颜色
 

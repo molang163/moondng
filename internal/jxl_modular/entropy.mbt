@@ -55,7 +55,7 @@ fn Hybrid::expand(
 }
 
 ///|
-priv struct Code {
+priv struct EntropyCode {
   contexts : FixedArray[Int32]
   configs : FixedArray[Hybrid]
   tables : FixedArray[Prefix]
@@ -69,7 +69,7 @@ priv struct Code {
 // Codebooks can be shared by all the groups. Token history is local to
 // one section, including across the transitions between its planes.
 priv struct Symbols {
-  code : Code
+  code : EntropyCode
   r : Reader
   mut state : Int32
   mut remaining : Int32
@@ -79,8 +79,8 @@ priv struct Symbols {
 }
 
 ///|
-fn Code::start(
-  self : Code,
+fn EntropyCode::start(
+  self : EntropyCode,
   r : Reader,
   pixels~ : Bool = false,
   size~ : Int32 = 0,
@@ -154,6 +154,7 @@ fn Reader::clusters(
   self : Reader,
   n : Int32,
   depth : Int32,
+  local_tables? : GroupTables,
 ) -> FixedArray[Int32] raise DecodeError {
   let map = FixedArray::make(n, 0)
   if n == 1 {
@@ -168,7 +169,7 @@ fn Reader::clusters(
     guard depth < 2 else { raise LimitExceeded("nested context map") }
     let mtf = self.flag()
     let order = FixedArray::makei(256, i => i)
-    let stream = self.entropy(1, depth + 1).start(self)
+    let stream = self.entropy(1, depth + 1, local_tables?).start(self)
     for i in 0..<n {
       let index = stream.read(0)
       guard index < 256 else { raise Invalid("cluster index") }
@@ -191,7 +192,9 @@ fn Reader::entropy(
   self : Reader,
   contexts : Int32,
   depth : Int32,
-) -> Code raise DecodeError {
+  local_tables? : GroupTables,
+  pixel_code~ : Bool = false,
+) -> EntropyCode raise DecodeError {
   let run = self.flag()
   let first_run = if run {
     match self.take(2) {
@@ -214,7 +217,8 @@ fn Reader::entropy(
     0
   }
   let length = if run { self.hybrid(8) } else { { split: 0, msb: 0, lsb: 0, } }
-  let map = self.clusters(if run { contexts + 1 } else { contexts }, depth)
+  let n = if run { contexts + 1 } else { contexts }
+  let map = self.clusters(n, depth, local_tables?)
   let mut count = 0
   let seen = FixedArray::make(256, false)
   for v in map {
@@ -231,10 +235,25 @@ fn Reader::entropy(
     configs[i] = self.hybrid(log)
   }
   if !prefix {
-    self.budget.reserve(4096 * count)
+    let free = if local_tables is Some(pool) {
+      pool.ans.length() - pool.used
+    } else {
+      0
+    }
+    self.budget.reserve(4096 * (count - free).max(0))
     let ans : FixedArray[FixedArray[Int32]] = FixedArray::make(count, [])
     for i in 0..<count {
-      ans[i] = self.histogram(1 << log)
+      let slots = if local_tables is Some(pool) {
+        let index = pool.used
+        pool.used += 1
+        if index == pool.ans.length() {
+          pool.ans.push(FixedArray::make(4096, 0))
+        }
+        pool.ans[index]
+      } else {
+        FixedArray::make(4096, 0)
+      }
+      ans[i] = self.histogram(1 << log, slots)
     }
     return {
       contexts: map,
@@ -253,9 +272,21 @@ fn Reader::entropy(
     self.budget.reserve(sizes[i])
   }
   let tables = FixedArray::make(count, Prefix::constant(0))
+  // The pixel code can reference several histograms simultaneously.
+  // Only reuse storage for a single histogram and charge every allocation.
+  let reuse = if pixel_code && count == 1 { local_tables } else { None }
   for i in 0..<count {
-    tables[i] = self.prefix(sizes[i])
-    self.budget.reserve(tables[i].entries.length())
+    let table = self.prefix(sizes[i], reuse?)
+    tables[i] = table
+    let n = table.entries.length()
+    if reuse is Some(pool) {
+      let width = n.ctz()
+      if physical_equal(table.entries, pool.slots[width]) {
+        continue
+      }
+      pool.slots[width] = table.entries
+    }
+    self.budget.reserve(n)
   }
   { contexts: map, configs, tables, ans: [], first_run, min_run, length, }
 }

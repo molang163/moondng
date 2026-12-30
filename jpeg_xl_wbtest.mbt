@@ -321,6 +321,34 @@ test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
 }
 
 ///|
+// 6x5 sRGB ramp (60..149), cjxl -d 1 -e 4. Replace the default opsin
+// matrix with binary16 coefficients and add 0.8 to its first entry.
+// The last red sample would be 147 with the default matrix.
+test "JPEG XL keeps the custom XYB matrix on fallback" {
+  let block = @hex.decode(
+    "ff0a20000a443de91db9285650788da828366ab82d28f9a778b378b378336e0772477387140600130801009c006713285dc2d86c2f0c1212ce60e36a013707c41920854a12091177bb2340089adfad3b00054000",
+  )
+  let image = decode(jxl_rgb_fixture(block))
+  let tail = [186, 143, 144, 189, 146, 147, 191, 148, 148]
+  for i, v in tail {
+    assert_eq(image.samples[81 + i].to_int(), v)
+  }
+}
+
+///|
+// The Modular LF input contains NaN. The VarDCT frame that consumes
+// it is otherwise complete (gray-lf-nan in tools/verify_jxl_half.py).
+test "JPEG XL reports a non-finite low-frequency sample" {
+  let block = @hex.decode(
+    "ff0a28104640d1220a00000028004b188b1542828003c007e00310020018016713285d9208a590c45102eae02a49a4553d6cbb1d4cb8883cf10f77ef1efd7a344e4fc77abecc75d9a4b4292d57d5dc2264a688ee48f06e22652448071c02a9878403a49110",
+  )
+  assert_true(
+    (Ok(decode_jxl_float(block, 6, 6, 1)) catch { e => Err(e) })
+    is Err(Invalid("non-finite JPEG XL sample")),
+  )
+}
+
+///|
 fn jxl_rgb_fixture(block : Bytes, bits~ : Int32 = 8) -> Bytes {
   jxl_fixture(block, extra={
     258: (3, [bits, bits, bits]),

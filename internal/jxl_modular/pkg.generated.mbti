@@ -3,6 +3,7 @@ package "molang163/moondng/internal/jxl_modular"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/ref",
 }
 
 // Values
@@ -12,11 +13,15 @@ pub fn[T : Output] decode_into(BytesView, T) -> Header raise DecodeError
 
 pub fn[T : Output] decode_vardct(BytesView, T?, reuse? : FixedArray[FixedArray[Float]]) -> Render raise DecodeError
 
+pub fn inspect_stream(BytesView, accept_frame~ : (Int32, Int32) -> Bool) -> StreamInfo raise DecodeError
+
 pub fn read_header(BytesView) -> Header raise DecodeError
 
 pub fn sample_code(Float, Double) -> Int32
 
 pub fn srgb_encode(Float) -> Float raise DecodeError
+
+pub fn tiff_codestream(BytesView, padded? : @ref.Ref[Bool]) -> BytesView raise DecodeError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -56,6 +61,15 @@ pub struct Render {
   icc : Bytes?
   packed : Bool
   planes : FixedArray[FixedArray[Float]]
+}
+
+pub struct StreamInfo {
+  width : Int32
+  height : Int32
+  channels : Int32
+  bit_depth : Int32
+  floating : Bool
+  lossy : Bool
 }
 
 // Type aliases

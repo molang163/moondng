@@ -81,7 +81,7 @@ fn zigzag(w : Int32, h : Int32) -> FixedArray[Int32] {
 priv struct Pass {
   direct : Int32
   scans : FixedArray[FixedArray[Int32]]
-  entropy : Code
+  entropy : EntropyCode
   presets : Int32
 }
 

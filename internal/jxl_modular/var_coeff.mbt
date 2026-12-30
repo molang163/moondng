@@ -100,13 +100,18 @@ fn BlockClasses::key(
   at : Int32,
 ) -> (Int32, Int32) {
   let dc = self.dc
-  let x = bucket(low[1][at], dc[0])
-  let b = bucket(low[2][at], dc[2])
-  let y = bucket(low[0][at], dc[1])
   let stride = (1 + dc[0].length()) *
     (1 + dc[1].length()) *
     (1 + dc[2].length())
-  let k = (x * (1 + dc[2].length()) + b) * (1 + dc[1].length()) + y
+  // G.2. With a separate LF frame, every LF threshold bucket is zero.
+  let k = if low.is_empty() {
+    0
+  } else {
+    let x = bucket(low[1][at], dc[0])
+    let b = bucket(low[2][at], dc[2])
+    let y = bucket(low[0][at], dc[1])
+    (x * (1 + dc[2].length()) + b) * (1 + dc[1].length()) + y
+  }
   (stride * bucket(q, self.q) + k, stride * (1 + self.q.length()))
 }
 
@@ -261,9 +266,7 @@ fn TileBits::coefficients(
       let slot = code.ans.unsafe_get(cluster).unsafe_get(state & 4095)
       let next = ans_step(state, slot)
       if next.reinterpret_as_uint() < 65536U {
-        guard r.bit + 16 <= r.input.length() * 8 else {
-          raise Truncated("ANS word")
-        }
+        guard r.bit + 16 <= r.bit_limit else { raise Truncated("ANS word") }
         state = (next << 16) | (r.window() & 65535)
         r.bit += 16
       } else {
@@ -331,9 +334,9 @@ priv struct VImage {
 }
 
 ///|
-fn VImage::open(frame : VFrame) -> VImage raise DecodeError {
+fn VFrame::read_grain(frame : VFrame) -> FixedArray[Float] raise DecodeError {
   let r = frame.parts[0]
-  let grain = if frame.grain {
+  if frame.grain {
     let a = FixedArray::make(8, 0.0F)
     for i in 0..<8 {
       a[i] = Float::from_int(r.take(10)) / 1024.0F
@@ -342,6 +345,12 @@ fn VImage::open(frame : VFrame) -> VImage raise DecodeError {
   } else {
     []
   }
+}
+
+///|
+fn VImage::open(frame : VFrame) -> VImage raise DecodeError {
+  let r = frame.parts[0]
+  let grain = frame.read_grain()
   let quant = r.v_quant()
   let extra = frame.read_extras(r, quant.model)
   if frame.parts.length() > 1 {
@@ -351,7 +360,7 @@ fn VImage::open(frame : VFrame) -> VImage raise DecodeError {
   let mut mask = 0
   let mut largest = 64
   for i in 0..<frame.low_groups {
-    let field = frame.region(quant, i)
+    let field = frame.region(quant, i, extra)
     let (cells, m) = field.index()
     regions.push({ field, cells, })
     mask = mask | m
@@ -502,13 +511,19 @@ fn VImage::reconstruct(
         work.transform(mask, kind, 32 * gx + x, 32 * gy + y, kx, kb)
       }
     }
-    for state in tiles {
+    for pass, state in tiles {
       state.stream.finish()
-      if self.extra is Some(extra) && f.groups > 1 {
-        extra.read_group(state.stream.r, f, q.model, group, gx, gy)
+      if self.extra is Some(extra) {
+        extra.read_group(state.stream.r, f, q.model, group, pass)
       }
       state.stream.r.end_section()
     }
+  }
+  if self.extra is Some(extra) && extra.grid is Some(grid) {
+    let (w, h) = f.extra_size()
+    let data = grid.restore(w, h, extra.spots.length())
+    extra.main.expand(data, w, h)
+    extra.store(data, w, 0, 0, w, h)
   }
   if f.sampling != 0 {
     work.out.interpolate(f)
@@ -517,6 +532,8 @@ fn VImage::reconstruct(
   if !f.filter.gabor.is_empty() {
     visible.gabor(work.linear, f.filter.gabor)
   }
-  visible.restore(self)
+  if f.filter.iterations > 0 {
+    visible.restore(f.filter, self.sharpness())
+  }
   visible
 }

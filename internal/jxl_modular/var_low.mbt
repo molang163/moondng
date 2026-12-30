@@ -116,6 +116,6 @@ fn Reader::v_quant(self : Reader) -> VQuant raise DecodeError {
   let factor = Float::from_int(factor)
   let bias_x = base_x + Float::from_int(x) / factor
   let bias_b = base_b + Float::from_int(b) / factor
-  let model = if self.flag() { Some(self.model(general=true)) } else { None }
+  let model = if self.flag() { Some(self.model()) } else { None }
   { gain, unit, classes, factor, base_x, base_b, bias_x, bias_b, model, }
 }

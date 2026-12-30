@@ -29,9 +29,10 @@ pub impl Output for FixedArray[UInt16] with fn op_set(self, i, value) {
 }
 
 ///|
-priv struct Group {
+priv struct ModularGroup {
+  depth : Int32
   model : Model
-  rct : Bool
+  transforms : Array[Transform]
   palettes : Array[Palette]
   planes : Int32
 }
@@ -41,18 +42,20 @@ fn Reader::group(
   self : Reader,
   shared : Model?,
   channels : Int32,
-  general~ : Bool = false,
-) -> Group raise DecodeError {
+  depth~ : Int32 = 0,
+  local_tables? : GroupTables,
+) -> ModularGroup raise DecodeError {
   let reuse = self.flag()
-  guard self.flag() else { raise Unsupported("weighted predictor parameters") }
-  let (palettes, rct, planes) = self.transforms(channels)
+  let weights = self.weights()
+  let (palettes, transforms, planes) = self.transforms(channels)
   let model = if reuse {
     guard shared is Some(m) else { raise Invalid("missing shared tree") }
     m
   } else {
-    self.model(general~)
+    self.model(local_tables?)
   }
-  { model, rct, palettes, planes, }
+  let model = if weights is None { model } else { { ..model, weights, } }
+  { depth, model, transforms, palettes, planes, }
 }
 
 ///|
@@ -75,52 +78,94 @@ fn gradient(west : Int32, north : Int32, nw : Int32) -> Int32 {
 }
 
 ///|
-fn Group::reconstruct(
-  self : Group,
+fn ModularGroup::reconstruct(
+  self : ModularGroup,
   r : Reader,
   stream : Int32,
   w : Int32,
   h : Int32,
   channels : Int32,
   planes : FixedArray[Int32],
+  end~ : Bool = true,
 ) -> Unit raise DecodeError {
-  let symbols = self.model.code.start(r, pixels=true)
-  // Palette planes appear at the front in reverse transform order.
-  let count = self.palettes.length()
-  for i in 0..<count {
-    let p = self.palettes[count - i - 1]
-    self.plane(symbols, stream, i, p.colors, p.count, p.entries, 0)
+  let mut size = w * h * channels
+  let mut stride = w
+  for p in self.palettes {
+    size += p.entries.length()
+    stride = stride.max(p.colors)
   }
-  for c in 0..<channels {
-    self.plane(symbols, stream, c + count, w, h, planes, c * w * h)
+  let code = self.model.code
+  let repeat = if code.min_run > 0 && code.ans.is_empty() && end {
+    let id = code.contexts[code.contexts.length() - 1]
+    let table = code.tables[id].entries
+    table.length() == 1 && table[0] >> 9 == 1
+  } else {
+    false
+  }
+  let symbols = if code.min_run != 0 && !repeat {
+    code.start(r, size~, stride~)
+  } else {
+    code.start(r, pixels=true)
+  }
+  let before = []
+  // Palette planes appear at the front in reverse transform order.
+  for i in 0..<self.palettes.length() {
+    let p = self.palettes[self.palettes.length() - 1 - i]
+    let channel = Channel::{
+      data: p.entries,
+      start: 0,
+      w: p.colors,
+      h: p.count,
+      shift: -1,
+    }
+    self.model.plane(symbols, stream, before, channel)
+    before.push(channel)
+  }
+  if self.transforms.last() is Some(Squeeze(steps)) {
+    guard channels > 0 else { raise Unsupported("grouped squeeze") }
+    self.model.squeezed(symbols, stream, before, w, h, channels, steps, planes)
+  } else {
+    for c in 0..<channels {
+      let channel = Channel::{ data: planes, start: c * w * h, w, h, shift: 0, }
+      self.model.plane(symbols, stream, before, channel)
+      before.push(channel)
+    }
+  }
+  // The older renderer accepts some damaged ANS + LZ77 tails.
+  // Never return a partial reconstruction as a valid independent decode.
+  if code.min_run != 0 && !code.ans.is_empty() && symbols.state != 0x130000 {
+    raise Unsupported("noncanonical ANS/LZ77 termination")
   }
   symbols.finish()
-  r.end_section()
+  if end {
+    r.end_section()
+  }
 }
 
 ///|
-fn Group::plane(
-  self : Group,
+fn Model::plane(
+  self : Model,
   symbols : Symbols,
   stream : Int32,
-  c : Int32,
-  w : Int32,
-  h : Int32,
-  planes : FixedArray[Int32],
-  base : Int32,
+  before : Array[Channel],
+  channel : Channel,
 ) -> Unit raise DecodeError {
-  let (ctx, predictor, offset, scale) = self.model.rule(c, stream)
-  if predictor == 6 {
-    guard scale == 1 && offset == 0 else {
-      raise Unsupported("weighted scaling")
-    }
-    Weighted::new(w).plane(symbols, self.model, ctx, w, h, planes, base)
+  let { data: planes, w, h, start: base, .. } = channel
+  let first = self.channel_root(before.length(), stream)
+  if self.weights is None && self.all_weighted(first) {
+    Weighted::new(w).plane(symbols, self, w, h, planes, base, root=first)
+    return
+  }
+  guard self.nodes[first] is Leaf(ctx, predictor, offset, scale) &&
+    (predictor == 5 || predictor == 9) else {
+    self.predict(Coded(symbols), channel, before, stream, first)
     return
   }
   let code = symbols.code
   if predictor == 5 &&
     scale == 1 &&
     offset == 0 &&
+    symbols.copies is None &&
     !code.tables.is_empty() &&
     code.configs[code.contexts[ctx]].split == 0 {
     symbols.gradient_plane(ctx, w, h, planes, base)
@@ -148,7 +193,9 @@ fn Group::plane(
       let residual = unpack_signed(symbols.read(ctx))
       if scale == 1 && offset == 0 {
         west = pred + residual
-        guard west.abs() <= 131071 else { raise Unsupported("wide prediction") }
+        guard west >= -131071 && west <= 131071 else {
+          raise Unsupported("wide prediction")
+        }
       } else {
         let v = pred.to_int64() +
           offset.to_int64() +
@@ -230,7 +277,9 @@ fn Symbols::gradient_plane(
       }
       let north = if y == 0 { west } else { planes[i - w] }
       west = gradient(west, north, nw) + unpack_signed(last)
-      guard west.abs() <= 131071 else { raise Unsupported("wide prediction") }
+      guard west >= -131071 && west <= 131071 else {
+        raise Unsupported("wide prediction")
+      }
       planes[i] = west
       nw = north
     }
@@ -250,23 +299,27 @@ fn[T : Output] Header::store(
   y0 : Int32,
   w : Int32,
   h : Int32,
-  main : Group,
+  main : ModularGroup,
 ) -> Unit raise DecodeError {
   let lim = 1 << self.bit_depth
   let size = w * h
-  if !main.palettes.is_empty() {
-    main.expand(planes, size)
+  let rct = main.transforms.length() == 1 && main.transforms[0] is Mix(0, 6)
+  if !rct {
+    main.expand(planes, w, h)
   }
-  let rct = main.rct && main.palettes.is_empty()
   for y in 0..<h {
     let row = (y0 + y) * self.width + x0
     if self.channels == 1 {
       for x in 0..<w {
         let value = planes[y * w + x]
-        guard value >= 0 && value < lim else {
-          raise Unsupported("gray sample needs clipping")
+        if value >= 0 && value < lim {
+          samples[row + x] = value.to_uint16()
+        } else {
+          guard !self.floating else {
+            raise Unsupported("wide binary16 sample")
+          }
+          samples[row + x] = value.clamp(min=0, max=lim - 1).to_uint16()
         }
-        samples[row + x] = value.to_uint16()
       }
       continue
     }
@@ -281,10 +334,14 @@ fn[T : Output] Header::store(
         Triple::{ red: a, green: b, blue: c, }
       }
       let max_bits = red | green | blue
-      guard max_bits >= 0 && max_bits < lim else {
-        raise Unsupported("RGB sample needs clipping")
-      }
       let out = (row + x) * 3
+      if max_bits < 0 || max_bits >= lim {
+        guard !self.floating else { raise Unsupported("wide binary16 sample") }
+        samples[out] = red.clamp(min=0, max=lim - 1).to_uint16()
+        samples[out + 1] = green.clamp(min=0, max=lim - 1).to_uint16()
+        samples[out + 2] = blue.clamp(min=0, max=lim - 1).to_uint16()
+        continue
+      }
       samples[out] = red.to_uint16()
       samples[out + 1] = green.to_uint16()
       samples[out + 2] = blue.to_uint16()
@@ -314,7 +371,7 @@ pub fn[T : Output] decode_into(
 ) -> Header raise DecodeError {
   // The caller already owns a bounded output. Larger rasters and codestreams
   // can be handled by a reader with wider offsets or different group limits.
-  guard data.length() <= MAX_INPUT && out.capacity() <= MAX_SAMPLES else {
+  guard data.length() <= MAX_STREAM_BYTES && out.capacity() <= MAX_SAMPLES else {
     raise Unsupported("block size")
   }
   let f = parse(data)
@@ -327,44 +384,119 @@ pub fn[T : Output] decode_into(
 }
 
 ///|
-fn[T : Output] Frame::decode_pixels(
-  f : Frame,
+fn[T : Output] ModularFrame::decode_pixels(
+  f : ModularFrame,
   out : T,
 ) -> Unit raise DecodeError {
   let h = f.header
   let global = Reader::new(f.section(0))
   guard global.flag() else { raise Unsupported("LF dequantization") }
   let shared = if global.flag() { Some(global.model()) } else { None }
-  let main = global.group(shared, h.channels)
+  let main = global.group(shared, h.channels, depth=h.bit_depth)
   let side = h.group_size
-  let nx = (h.width + side - 1) / side
   let group_start = f.offsets.length() - 1 - h.groups
-  if h.groups > 1 {
+  main.tiles(
+    global,
+    shared,
+    h.width,
+    h.height,
+    h.channels,
+    side,
+    h.groups,
+    group_start,
+    i => Reader::new(f.section(i), budget=global.budget),
+    (planes, x, y, w, rows) => h.store(out, planes, x, y, w, rows, main),
+  )
+}
+
+///|
+// Property 1 counts streams, not TOC entries. Reserve the global
+// stream, three per LF group and the 17 matrix parameter streams.
+// Each refinement pass then gets a separate block of group numbers.
+fn modular_stream(lf : Int32, index : Int32) -> Int32 {
+  1 + 3 * lf + 17 + index
+}
+
+///|
+// A palette in the global group applies after assembling the image.
+// Its prediction can cross a tile boundary. Pointwise transforms can
+// instead run on one tile at a time, even on very large photographs.
+fn ModularGroup::tiles(
+  main : ModularGroup,
+  global : Reader,
+  shared : Model?,
+  width : Int32,
+  height : Int32,
+  channels : Int32,
+  side : Int32,
+  groups : Int32,
+  start : Int32,
+  section : (Int32) -> Reader,
+  emit : (FixedArray[Int32], Int32, Int32, Int32, Int32) -> Unit raise DecodeError,
+) -> Unit raise DecodeError {
+  if groups > 1 {
+    if main.transforms.last() is Some(Squeeze(steps)) {
+      let data = main.decode_bands(
+        steps, global, shared, width, height, channels, side, groups, start, section,
+      )
+      emit(data, 0, 0, width, height)
+      return
+    }
     main.reconstruct(global, 0, 0, 0, 0, [])
-    for i in 1..<group_start {
-      guard f.section(i).is_empty() else { raise Unsupported("LF group data") }
+    for i in 1..<start {
+      guard section(i).input.is_empty() else {
+        raise Unsupported("LF group data")
+      }
     }
   }
   let planes = FixedArray::make(
-    h.width.min(side) * h.height.min(side) * h.channels,
+    width.min(side) * height.min(side) * channels,
     0,
   )
-  if h.groups == 1 {
-    main.reconstruct(global, 0, h.width, h.height, main.planes, planes)
-    h.store(out, planes, 0, 0, h.width, h.height, main)
+  if groups == 1 {
+    main.reconstruct(global, 0, width, height, main.planes, planes)
+    emit(planes, 0, 0, width, height)
+    return
+  }
+  let assembled = if main.palettes.any(p => p.predictor != 0) {
+    Some(FixedArray::make(width * height * channels, 0))
   } else {
-    for i in 0..<h.groups {
-      let x = i % nx * side
-      let y = i / nx * side
-      let w = side.min(h.width - x)
-      let rows = side.min(h.height - y)
-      let r = Reader::new(f.section(group_start + i), budget=global.budget)
-      let part = r.group(shared, main.planes)
-      guard !part.rct && part.palettes.is_empty() else {
-        raise Unsupported("local group transform")
+    None
+  }
+  // Only one local group model is live at a time. Never lend its tables
+  // to a global or shared tree, which may still be needed by later groups.
+  let local_tables : GroupTables = {
+    slots: FixedArray::make(16, []),
+    ans: [],
+    used: 0,
+  }
+  let nx = (width + side - 1) / side
+  for i in 0..<groups {
+    let x = i % nx * side
+    let y = i / nx * side
+    let w = side.min(width - x)
+    let h = side.min(height - y)
+    let r = section(start + i)
+    local_tables.used = 0
+    let part = r.group(shared, main.planes, depth=main.depth, local_tables~)
+    part.reconstruct(r, modular_stream(start - 2, i), w, h, part.planes, planes)
+    part.expand(planes, w, h)
+    if assembled is Some(buf) {
+      for c in 0..<main.planes {
+        for j in 0..<h {
+          planes.blit_to(
+            buf,
+            src_offset=(c * h + j) * w,
+            dst_offset=(c * height + y + j) * width + x,
+            len=w,
+          )
+        }
       }
-      part.reconstruct(r, group_start - 1 + i, w, rows, main.planes, planes)
-      h.store(out, planes, x, y, w, rows, main)
+    } else {
+      emit(planes, x, y, w, h)
     }
+  }
+  if assembled is Some(buf) {
+    emit(buf, 0, 0, width, height)
   }
 }

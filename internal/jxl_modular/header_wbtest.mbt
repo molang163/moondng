@@ -3,9 +3,6 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-let signature : Bytes = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl \x00\x00\x00\x00jxl "
-
-///|
 test "bit fields are little-endian and cannot borrow from the next section" {
   let r = Reader::new(b"\x02\xd3\xa7\x41\x55\xff"[1:5])
   assert_eq(r.take(5), 19)
