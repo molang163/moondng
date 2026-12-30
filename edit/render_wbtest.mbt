@@ -328,7 +328,7 @@ test "highlights come down and shadows come up without reversing tones" {
   let lift = { ..mask, shadows: 100.0, }
   let base = { ..Edits::new(), whites: -100.0, }
   fn raster(edits : Edits) -> FixedArray[Float] {
-    part(scene, photo, analysis, edits, 1.0, 0, 0, 900, 20)
+    part(scene, photo, analysis, edits, 900, 20)
   }
 
   let global = raster({ ..base, highlights: -100.0, })
