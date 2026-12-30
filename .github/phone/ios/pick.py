@@ -215,14 +215,17 @@ def test(udid, root, server, host, route):
     # Another route may have downloaded a byte-identical file.
     before = images()
     tap(find(reversed(dialog), "Export", "Button"))
+    if host == "Safari":
+        # Safari pauses the page (including its measurement POST) while
+        # the native View / Download sheet is waiting for an answer.
+        download = wait_picker("confirm", lambda nodes: find(nodes, "Download"))
+        shot("confirm")
+        tap(download)
     exported = event("output", 220)["file"]
     assert exported["header"].startswith("ffd8") and exported["size"] > 100000
     sleep(1)
-    nodes = tree("export")
+    tree("export")
     shot("export")
-    download = find(nodes, "Download", "Button")
-    if download is not None:
-        tap(download)
     sleep(4)
     shot("after")
     saved = [str(f.relative_to(data)) for f, stamp in images().items()
@@ -251,6 +254,8 @@ def main():
             Thread(target=server.serve_forever, daemon=True).start()
             for host in ["Safari", "WebView"]:
                 for route in ["Photos", "Files", "Offline"]:
+                    if os.getenv("SAFARI_EXPORTS_ONLY") == "true" and (host != "Safari" or route == "Offline"):
+                        continue
                     if route == "Photos" and (OUT / "addmedia-failed.txt").exists():
                         failures.append((host, "simctl addmedia"))
                         continue
