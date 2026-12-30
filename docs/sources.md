@@ -41,6 +41,9 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   © 2020 Dicom in Python). It uses pydicom to handle [DICOM PS3.5 A.4](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.html)
   encapsulation and libjpeg-turbo 3 as the independent codec. The fixture
   stays outside the repository.
+- The Native comparison (`.modules/reference.c`) calls the public libjpeg-turbo
+  3.2.2 lossless 16-bit scanline API and the libjxl 0.13.0 lossless encoder
+  API in a separate test process. Both standalone MoonBit modules use core only.
 - [Malvar, He and Cutler (2004)](https://www.microsoft.com/en-us/research/publication/high-quality-linear-interpolation-for-demosaicing-of-bayer-patterned-color-images/)
   for the 5 × 5 linear filters. [Hirakawa and Parks (2005)](https://doi.org/10.1109/TIP.2004.838691)
   for adaptive homogeneity-directed interpolation. The [MoonBit variant](../ahd.mbt)

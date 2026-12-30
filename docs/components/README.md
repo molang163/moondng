@@ -1,5 +1,9 @@
 # Use one part of moondng · 单独调用一个功能
 
+For standalone lossless JPEG or JPEG XL encoding, see `.modules/README.md` in the source checkout. The two local modules work without the moondng engine. The JPEG module also decodes SOF3.
+
+只想用无损 JPEG 或 JPEG XL 编码，见源码仓库的 `.modules/README.md`。两个本地模块都能脱离 moondng 使用，其中 JPEG 也支持 SOF3 解码。
+
 From this checkout, run `moon update` once. The [SOF3 example](sof3/README.md) imports just `molang163/moondng/ljpeg` as `@ljpeg`. The other examples use the root package as `@dng`. Inputs are built in. No camera file or file system API is needed.
 
 在仓库根目录先执行一次 `moon update`。[SOF3 示例](sof3/README.md)只导入 `molang163/moondng/ljpeg`，其余三个使用根包。四个示例都在代码中生成输入，无需相机文件。
