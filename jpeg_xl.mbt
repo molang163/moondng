@@ -401,6 +401,75 @@ priv enum JxlOutput {
 }
 
 ///|
+#cfg(target="js")
+impl @modular.Output for Samples with fn capacity(self) {
+  self.length()
+}
+
+///|
+#cfg(target="js")
+impl @modular.Output for Samples with fn op_set(self, i, value) {
+  self.set(i, value)
+}
+
+///|
+// Expand the original binary16 words directly into the returned raster.
+priv struct JxlHalf(FixedArray[Float])
+
+///|
+impl @modular.Output for JxlHalf with fn capacity(self) {
+  self.0.length()
+}
+
+///|
+impl @modular.Output for JxlHalf with fn op_set(self, i, value) {
+  self.0[i] = expand_float(value.to_int(), 16)
+}
+
+///|
+// The TIFF preflight still checks every header. On Unsupported the general
+// decoder below overwrites the entire tile, even after a late group fallback.
+fn jxl_modular(
+  input : BytesView,
+  width : Int32,
+  height : Int32,
+  planes : Int32,
+  output : JxlOutput,
+) -> Bool raise DngError {
+  let h = try {
+    match output {
+      Integer(out, _) => @modular.decode_into(input, out)
+      Floating(out) => @modular.decode_into(input, JxlHalf(out))
+    }
+  } catch {
+    @modular.Unsupported(_) => return false
+    @modular.LimitExceeded(_) =>
+      raise Unsupported("JPEG XL decoder memory limit exceeded")
+    _ => raise Invalid("invalid or incomplete JPEG XL data")
+  }
+  guard h.width == width &&
+    h.height == height &&
+    h.channels == planes &&
+    h.floating == (output is Floating(_)) else {
+    raise Invalid("JPEG XL raster disagrees with TIFF block")
+  }
+  match output {
+    Integer(out, 16) if h.bit_depth < 16 => {
+      let inv = 1.0F / Float::from_int((1 << h.bit_depth) - 1)
+      for i in 0..<out.length() {
+        out[i] = jxl_expand_u16(Float::from_int(out[i].to_int()) * inv).to_uint16()
+      }
+    }
+    Integer(_, _) => ()
+    Floating(out) =>
+      for v in out {
+        guard v.is_finite() else { raise Invalid("non-finite JPEG XL sample") }
+      }
+  }
+  true
+}
+
+///|
 // Normalising a <=16-bit code to binary32 and rounding back is exact.
 // Only a 16-bit TIFF requests expansion of a narrower codestream.
 fn jxl_pack_plane(
@@ -443,6 +512,9 @@ fn decode_jxl_into(
   scratch? : JxlScratch,
 ) -> Unit raise DngError {
   let input = jxl_codestream(block)
+  if jxl_modular(input, width, height, planes, output) {
+    return
+  }
   let reuse = scratch.map(work => work.planes)
   let image = @jxl.JxlImage::builder()
     .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L, reuse?))

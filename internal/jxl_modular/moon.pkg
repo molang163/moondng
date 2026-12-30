@@ -1,0 +1,3 @@
+import {
+  "molang163/moondng/internal/jxl_encode" @enc,
+} for "wbtest"

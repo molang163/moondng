@@ -8,6 +8,7 @@ import {
   "moonbitlang/core/math",
   "moonbitlang/core/double",
   "molang163/moondng/internal/jxl",
+  "molang163/moondng/internal/jxl_modular" @modular,
   "molang163/moondng/internal/jxl/bitstream",
   "molang163/moondng/internal/jxl/color",
   "molang163/moondng/internal/jxl/container",

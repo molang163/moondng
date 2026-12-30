@@ -1,0 +1,50 @@
+// Generated file, DON'T EDIT IT
+package "molang163/moondng/internal/jxl_modular"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode(BytesView) -> Image raise DecodeError
+
+pub fn[T : Output] decode_into(BytesView, T) -> Header raise DecodeError
+
+pub fn read_header(BytesView) -> Header raise DecodeError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror DecodeError {
+  Invalid(String)
+  Truncated(String)
+  Unsupported(String)
+  LimitExceeded(String)
+}
+pub impl Show for DecodeError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Header {
+  width : Int32
+  height : Int32
+  channels : Int32
+  bit_depth : Int32
+  floating : Bool
+  orientation : Int32
+  group_size : Int32
+  groups : Int32
+}
+
+pub struct Image {
+  header : Header
+  samples : FixedArray[UInt16]
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait Output {
+  fn capacity(Self) -> Int32
+  fn op_set(Self, Int32, UInt16) -> Unit
+}
+pub impl Output for FixedArray[UInt16]
