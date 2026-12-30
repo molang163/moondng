@@ -147,3 +147,26 @@ async test "DCP range reads agree with full-file profile export, masks and decod
     assert_eq(other.masks.length(), 1)
   }
 }
+
+///|
+test "export refuses an ignored ProfileGainTableMap2 even with a valid fallback" {
+  for be in [false, true] {
+    fn make(gamma : Float) -> Bytes {
+      container_fixture(be~, extra={ 52525: gain_curves(be~) }, root_extra={
+        50721: (10, [1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]),
+        50778: (3, [21]),
+        52544: gain_map2(3, gamma, be~),
+      })
+    }
+    let bad = make(0.0F)
+    assert_eq(decode(bad).chosen().gain.unwrap().version, 1)
+    assert_true(
+      (Ok(export_dcp(bad)) catch { e => Err(e) })
+      is Err(Invalid("invalid ProfileGainTableMap2")),
+    )
+    let good = make(1.0F)
+    let dcp = export_dcp(good)
+    assert_true(extra_profile(dcp, 0UL, []).entries.contains(52544))
+    assert_eq(decode_with_dcp(good, dcp).chosen().gain.unwrap().version, 2)
+  }
+}

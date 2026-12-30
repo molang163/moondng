@@ -40,6 +40,9 @@ fn DngFile::export_dcp(self : DngFile, index : Int32?) -> Bytes raise DngError {
     )
   }
   profile.check_dcp(self.main.meta.color_planes)
+  if profile.ignored_gain2 {
+    raise Invalid("invalid ProfileGainTableMap2")
+  }
   let dir = if profile.slot == 0 {
     self.root
   } else {
@@ -118,6 +121,7 @@ fn DngFile::export_dcp(self : DngFile, index : Int32?) -> Bytes raise DngError {
 /// Extract one embedded DNG camera profile into a standalone DCP. The
 /// zero-based index defaults to the selected profile. Only profiles with
 /// a usable color matrix and a copying policy of 0 or 3 can be exported.
+/// A malformed ProfileGainTableMap2 also prevents export.
 pub fn export_dcp(source : Bytes, index? : Int32) -> Bytes raise DngError {
   DngFile::open(source).export_dcp(index)
 }
