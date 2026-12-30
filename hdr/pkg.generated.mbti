@@ -4,12 +4,13 @@ package "molang163/moondng/hdr"
 import {
   "molang163/moondng",
   "molang163/moondng/edit",
+  "moonbitlang/core/ref",
 }
 
 // Values
 pub fn hdr_profile(@moondng.RawImage) -> @moondng.RawImage raise @moondng.DngError
 
-pub fn jpeg(@moondng.Image, linear? : @moondng.FloatImage, quality? : Int32, headroom? : Double, scale? : Int32, rgb_gain_map? : Bool, exif? : Bytes) -> Bytes raise JpegError
+pub fn jpeg(@moondng.Image, linear? : @moondng.FloatImage, quality? : Int32, headroom? : Double, scale? : Int32, rgb_gain_map? : Bool, exif? : Bytes, omitted_gain? : @ref.Ref[Bool]) -> Bytes raise JpegError
 
 // Errors
 pub suberror JpegError {

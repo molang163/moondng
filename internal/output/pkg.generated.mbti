@@ -18,7 +18,7 @@ pub fn camera_step(Int32, Int32) -> Int32
 
 pub fn detail(@moondng.RawImage, (Int32, Int32, Int32, Int32), Int32, FixedArray[Float], linear? : Bool) -> (@edit.Scene, FixedArray[Float]) raise @moondng.DngError
 
-pub fn encoded_strips(@moondng.RawImage, @recipe.Settings) -> (Bytes, Int32, (Int32) -> Bytes raise @moondng.DngError) raise
+pub fn encoded_strips(@moondng.RawImage, @recipe.Settings, hdr? : HdrOptions, omitted_gain? : @ref.Ref[Bool]) -> (Bytes, Int32, (Int32) -> Bytes raise @moondng.DngError) raise
 
 pub fn jpeg_exif(@moondng.Metadata, Int32, Int32) -> Bytes
 
@@ -29,6 +29,12 @@ pub fn prepare(@moondng.RawImage, @recipe.Settings) -> (@recipe.Plan, (Int32) ->
 // Errors
 
 // Types and methods
+pub(all) struct HdrOptions {
+  headroom : Double?
+  scale : Int32?
+  rgb_gain_map : Bool
+}
+
 pub(all) enum Writer {
   JPEG(@edit.JpegWriter, @ref.Ref[@edit.JpegStrip?])
   PNG(@png.Writer, Int32)

@@ -847,6 +847,11 @@ fn export_photo(
     let index = next
     next += 1
     let (y, rows, part) = layout.part(index)
+    let noise = match layout.noise_window(index) {
+      Some((start, height)) =>
+        ",\"noise_y\":\{start},\"noise_height\":\{height}"
+      None => ""
+    }
     fn encode(region : String) {
       pool.ask(
         workers[hand],
@@ -859,7 +864,7 @@ fn export_photo(
             width,
             rows,
             scale,
-            ",\"slot\":1,\"cache\":1\{region}",
+            ",\"slot\":1,\"cache\":1\{region}\{noise}",
           ),
           "index": int(index * layout.band / strip),
         },

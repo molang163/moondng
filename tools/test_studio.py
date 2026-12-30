@@ -1454,12 +1454,29 @@ def unavailable_engine(page, path):
 def interrupted_open(page):
     # Hold the decode after the real file header, then reload the same tab.
     # The test never writes the recovery marker itself.
+    def color_noise_jpeg():
+        # Cross several strip boundaries without denoising the whole image in CI.
+        page.locator("#file").set_input_files({
+            "name": "noise.moondng.json", "mimeType": "application/json",
+            "buffer": b'{"color_noise":39,"geometry":{"width":0.25,"height":0.5}}',
+        })
+        expect(page.locator("#notice")).to_contain_text("Recipe applied")
+        ready(page)
+        return download(page, "JPEG", option="Standard").read_bytes()
+
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     original = download(page, "JPEG").read_bytes()
     original_hdr = download(page, "JPEG", option="HDR").read_bytes()
     if b"hdrgm:GainMapMax" not in original_hdr:
         raise ValueError("expected a gain map in the reference JPEG")
+    denoised = color_noise_jpeg()
+    with Image.open(BytesIO(denoised)) as image:
+        if image.size != (480, 540):
+            raise ValueError(f"wrong reference crop for noise reduction: {image.size}")
+    # Reload restores the last edits. Keep the plain SDR and HDR controls first.
+    page.locator("#undo").click()
+    expect(page.locator("#undo")).to_be_disabled()
     page.add_init_script("""{
         const post = Worker.prototype.postMessage;
         window.bands = [];
@@ -1495,6 +1512,9 @@ def interrupted_open(page):
             raise ValueError(f"recovery changed {mode} JPEG content or restart boundaries")
         if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
             raise ValueError(f"expected 16-row {mode} recovery bands and a clean finish")
+    page.evaluate("bands.length = 0")
+    if color_noise_jpeg() != denoised or page.evaluate("Math.max(...bands)") != 16:
+        raise ValueError("color noise reduction changed the JPEG in 16-row recovery bands")
     page.reload()
     page.locator("html.started").wait_for()
     expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")

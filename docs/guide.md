@@ -75,7 +75,8 @@ For lossy JPEG (`Compression=34892`), `raw` exports the reconstructed codes (0â€
 
 ### Recipes and bursts
 
-- `develop IN.dng OUT.jpg --recipe FILE` accepts a recipe on its own. Do not add exposure or other flags. A full studio recipe keeps the export size, format and preview sampling. Match the extension to its JPEG, PNG or PPM format. With [edits alone](../examples/edits.json), the extension selects the format for full-size 8-bit output at JPEG quality 92.
+- `develop IN.dng OUT.jpg --recipe FILE` keeps the size, quality and preview sampling of a studio recipe. Match the extension to its JPEG, PNG or PPM format. With [edits alone](../examples/edits.json), the extension selects the format for full-size 8-bit output at JPEG quality 92.
+- To match a studio HDR download, save the JPEG recipe before selecting HDR, then run `develop IN.dng OUT.jpg --recipe FILE --ultra-hdr --rgb-gain-map`. The studio uses RGB gain maps. Omit `--rgb-gain-map` for grayscale. Only `--ultra-hdr` and its options `--headroom`, `--gain-map-scale` and `--rgb-gain-map` can accompany a recipe. HDR requires a JPEG extension and rejects PNG and PPM recipes. Set exposure and quality in the recipe.
 - `batch IN_DIR OUT_DIR --recipe FILE` applies the same rendering to DNG files in one directory in filename order. Supply a [complete recipe with a format](../examples/light.moondng.json) because there is no output extension. The [batch command](batch.md) reports bad inputs and existing outputs, then continues with the remaining files.
 - `convert IN.dng OUT.dng --recipe FILE` saves edits and a fresh preview in a copy. Omit the recipe to [convert the DNG](writing.md) alone. `auto` keeps the compressed image as it is. A few files that would be misread after the move (some DJI photos and old DNG 1.0 files) are compressed again without loss. The sensor values stay the same. Explicit `--compression jpeg` and `--compression jxl` re-encode losslessly. `--lossy` uses `auto` for known lossy images to avoid a second lossy encode. For other images it uses lossy compression only if the file is smaller than the lossless copy. `--distance 0.3` forces lossy re-encoding. Omit `--compression` with either option. Run `recipe IN.dng` to print the edits and any saved sampling settings, or `null` if absent.
 - `burst a.dng b.dng c.dng out.dng --reference b.dng` merges an [equal-exposure Bayer burst](burst.md). Put the output after all inputs. Omit the reference to choose automatically, or give a unique filename or the exact input path. With `--bracket`, choose one of the shortest exposures.
@@ -89,9 +90,9 @@ Choose new output paths. Usage or recipe errors return 2. File or processing err
 
 | `develop` option | Effect |
 | --- | --- |
-| `--recipe FILE` | Use a [studio recipe or edit JSON](#recipes-and-bursts) on its own. |
+| `--recipe FILE` | Apply a [studio recipe or edit JSON](#recipes-and-bursts). With the same recipe, color noise reduction samples the same area as the studio, including after low-memory recovery. |
 | `--quality N` | JPEG quality from 1 to 100 (default 92). |
-| `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. The next three options require this flag. |
+| `--ultra-hdr` | Add a [gain map](ultra-hdr.md) to an sRGB JPEG. If all gain codes are zero, the CLI saves a standard JPEG, reports this on stderr and exits with status 0. The next three options require this flag. |
 | `--headroom N` | HDR peak divided by SDR white, 1.01â€“32 (default 4). |
 | `--gain-map-scale N` | Divide each gain map dimension by 1, 2, 4 (default) or 8. |
 | `--rgb-gain-map` | Repeat the gain in all three channels for readers without grayscale support. |

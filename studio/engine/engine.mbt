@@ -457,7 +457,9 @@ fn renderer_for(
   let width = number(request, "width").to_int()
   let height = number(request, "height").to_int()
   let cache = number(request, "cache").to_int()
-  let place = "\{slot} \{scale} \{width} \{height} \{x} \{y}"
+  let noise_y = number(request, "noise_y")
+  let noise_height = number(request, "noise_height").to_int()
+  let place = "\{slot} \{scale} \{width} \{height} \{x} \{y} \{noise_y} \{noise_height}"
   let renderer = match state.renderers[cache] {
     Some((p, renderer)) if p == place => renderer
     _ => {
@@ -470,6 +472,11 @@ fn renderer_for(
         x~,
         y~,
         scale~,
+        noise_window?=if noise_height > height {
+          Some((noise_y, noise_height))
+        } else {
+          None
+        },
       )
       state.renderers[cache] = Some((place, renderer))
       renderer
