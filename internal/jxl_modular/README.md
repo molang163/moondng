@@ -1,4 +1,8 @@
-# Lossless JPEG XL Modular for DNG
+# JPEG XL Modular and VarDCT for DNG
+
+This document describes the lossless path. See [VarDCT](VARDCT.md)
+for the lossy reader, its sources, the numerical checks and the cases
+that still go to the general decoder.
 
 An independent MoonBit reader for the non-XYB, single-frame Modular streams
 found in DNG blocks. The DNG reader tries this implementation first.
@@ -27,8 +31,9 @@ full tile, including on JavaScript, which stores samples as byte pairs.
 Binary16 words are expanded to binary32 on write. A narrower integer
 stream is expanded only for 16-bit TIFF output.
 
-`Unsupported` requests a retry with the general reader, which overwrites
-the entire destination. This includes blocks beyond the independent
+`Unsupported` lets the caller try VarDCT and then the general reader.
+The selected reader overwrites the entire destination. This includes
+blocks beyond the independent
 reader's size envelope and reconstructions requiring clipping to the
 codestream precision. The standalone `decode` API owns its allocation
 and enforces its input and sample limits directly. Invalid data, short
@@ -37,8 +42,9 @@ applies the codestream orientation to TIFF samples.
 
 The DNG header check used 1,271 block occurrences across 66 IFDs.
 All 62 Modular main blocks and 229 mask blocks matched their stored tile or
-strip size, channel count, depth and group count. All 980 VarDCT blocks
-reported `Unsupported`.
+strip size, channel count, depth and group count. The Modular path
+reported `Unsupported` for all 980 VarDCT blocks before handing them
+to the VarDCT path.
 
 ## Reference and probe log
 

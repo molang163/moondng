@@ -1,0 +1,225 @@
+// Copyright 2026 moondng contributors
+// SPDX-License-Identifier: Apache-2.0
+// This product includes DNG technology under license by Adobe.
+
+///|
+// P6, 19x18, RGB = (13x, 15y, 7x + 6y). Encoded by cjxl 0.13.0
+// with -d 1 -e 7 and checked at both edges and inside with djxl -b 8.
+let ramp = b"\xff\x0a\x88\x00\x24\x80\x84\xe2\x42\x00\x13\x88\x02\x00\x3c\x02\xb5\x9f\xe0\x25\x8c\xcd\xf6\xc2\x20\x21\xe1\x04\x3c\xb5\xf9\x07\x9a\xc1\x8f\x76\x84\xe3\xf7\x2e\x76\x8c\x81\xcb\x61\x14\xa5\x6d\xaa\x8b\x6c\xe2\x00\xe6\xba\x60\x26\x7d\x09\xb4\x3e\x62\x68\xe0\xf0\xe7\x7c\xfd\x3e\x00\x00\x00\x15\x52\x20\x09\x30\x5a\x95\xba\x18\x2f\xc6\x13\xef\xe2\xbd\x48\x42\xf1\xab\x98\x38\x0e\xac\x6f\xad\x0f\x1e\xac\x46\x73\x77\x6b\xcf\x6e\x1f\xba\x13\x72\x37\x04\xd1\x6b\x87\x9a\x1d\xbe\xf6\x64\x05\x71\xe4\xd9\x8a\xf6\xcf\x9d\x83\x5d\x74\xe7\xc6\xa7\x94\xb9\x22\x47\xd4\x3a\x69\x76\x26\xe2\x18\x3b\x1b\xcc\x86\x39\x9f\xe5\xae\x47\x3a\x7f\x17\x00\x11"
+
+///|
+test "VarDCT decodes an odd XYB ramp in storage order" {
+  let pixels = decode_vardct(ramp[:], (None : FixedArray[UInt16]?))
+  assert_eq((pixels.width, pixels.height, pixels.channels), (19, 18, 3))
+  assert_eq(pixels.transfer, 13)
+  for
+    (x, y, r, g, b) in [
+      (0, 0, 0, 4, 2),
+      (18, 0, 230, 6, 127),
+      (0, 17, 15, 254, 101),
+      (18, 17, 236, 252, 221),
+      (7, 9, 93, 135, 104),
+      (15, 15, 193, 226, 196),
+      (8, 16, 99, 240, 148),
+      (2, 1, 23, 16, 18),
+      (17, 3, 222, 49, 133),
+      (9, 10, 116, 151, 122),
+    ] {
+    for c, v in [r, g, b] {
+      let code = sample_code(srgb_encode(pixels.planes[c][19 * y + x]), 255.0)
+      assert_true((code - v).abs() <= 1)
+    }
+  }
+}
+
+///|
+test "VarDCT truncated entropy and invalid signatures are rejected" {
+  for cut in [0, 1, 2, 3, 5, 14, 61, 108, ramp.length() - 1] {
+    let rejected = try {
+      ignore(decode_vardct(ramp[:cut], (None : FixedArray[UInt16]?)))
+      false
+    } catch {
+      Truncated(_) | Invalid(_) => true
+      _ => false
+    }
+    assert_true(rejected)
+  }
+}
+
+///|
+test "all transform scan orders visit every frequency once, LF first" {
+  for shape in shapes {
+    let w = 8 * shape.w.max(shape.h)
+    let h = 8 * shape.w.min(shape.h)
+    let seen = FixedArray::make(w * h, false)
+    for i, k in zigzag(w, h) {
+      assert_false(seen[k])
+      seen[k] = true
+      assert_eq(k / w < h / 8 && k % w < w / 8, i < w * h / 64)
+    }
+  }
+}
+
+///|
+test "interpolation clips to the local range even on single-pixel planes" {
+  let p = Planes::new(1, 1)
+  for c in 0..<3 {
+    p.data[c][0] = Float::from_int(c - 1)
+  }
+  for factor in [2, 4, 8] {
+    let a = p.enlarge(factor, factor - 1, factor)
+    for c in 0..<3 {
+      for v in a.data[c] {
+        assert_eq(v, p.data[c][0])
+      }
+    }
+  }
+}
+
+///|
+// Hand-coded 16x16 linear 16-bit frame. One AC coefficient of 320 per
+// 8x8 tile and plane, at successive positions in scan order. This uses
+// distinct kernels per channel and all three EPF parameter overrides.
+// Reference endpoints are from libjxl's interleaved float output.
+test "VarDCT custom restoration values follow the encoded channel order" {
+  let input = b"\xff\x0a\x03\x02\x7e\x22\x01\x00\x40\xfc\xd1\xf2\x11\xe2\xfa\xf2\x51\xe2\x7a\xa2\xf0\x72\x33\x19\x5c\x19\x00\x1a\x33\x9b\x66\x1c\x33\x1d\x00\x9e\x66\x9e\x00\x46\x00\x44\x00\x40\x2a\x00\x00\x00\x67\x76\x34\x77\x00\x8b\x00\x74\x00\x8c\x00\xff\xff\x26\x00\x00\x00\x00\x00\x01\x21\xf2\xf9\x16\xf9\xfc\xe3\x02\x07\xe0\x2b\x7f\x02\x4a\x00\x02\x00\xb4\xbb\x73\xce\x71\x1c\x87\xc3\x61"
+  let f = decode_vardct(input[:], (None : FixedArray[UInt16]?))
+  for c, start in [0.13932799F, 0.7802174F, 1.4730729F] {
+    assert_true((f.planes[c][0] - start).abs() < 0.00001F)
+  }
+  for c, end in [0.19109866F, 1.0653533F, 2.5111856F] {
+    assert_true((f.planes[c][255] - end).abs() < 0.00001F)
+  }
+}
+
+///|
+// A 16x16 direct-colour frame with no AC, a constant strength of 512,
+// zero chroma correlation and LF codes (16, 32, 8) in Y, X, B order.
+// Compare the corners before clipping with libjxl's binary32 output.
+test "VarDCT grain uses the same reflected border for all three planes" {
+  let input = b"\xff\x0a\x03\x02\x7e\x22\x01\x10\x00\x04\x00\x88\x00\x00\x02\x08\x20\x80\x00\x02\x08\x20\x80\xff\xff\x26\x00\x00\x00\x00\x00\x01\x21\xf2\xf9\x0d\x48\x08\x08\x58\xf5\x0f\x8b\x7c\xbe\xca\x07"
+  let f = decode_vardct(input[:], (None : FixedArray[UInt16]?))
+  for c, start in [0.00102781F, 0.09329121F, 0.001953125F] {
+    assert_true((f.planes[c][0] - start).abs() < 0.000001F)
+  }
+  for c, end in [-0.00071607F, -0.00967905F, 0.001953125F] {
+    assert_true((f.planes[c][255] - end).abs() < 0.000001F)
+  }
+}
+
+///|
+// 3x3 interior cutout of a direct-colour LF grid. Values are given in
+// quantizer steps. The centre of the second plane controls all planes.
+// libjxl float output, divided by the step of each plane.
+test "VarDCT DC smoothing keeps unit gain before computing the gap" {
+  let p = Planes::new(3, 3)
+  let codes : Array[Array[Int32]] = [
+    [9081, 9083, 9083, 9082, 9083, 9083, 9082, 9083, 9081],
+    [9083, 9082, 9081, 9083, 9083, 9083, 9083, 9082, 9082],
+    [9083, 9081, 9083, 9081, 9081, 9082, 9081, 9081, 9081],
+  ]
+  let scales : FixedArray[Float] = [65536.0F, 8192.0F, 4096.0F]
+  for c, grid in codes {
+    for i, n in grid {
+      p.data[c][i] = Float::from_int(n) / scales[c]
+    }
+  }
+  p.smooth([1.0F / scales[1], 1.0F / scales[0], 1.0F / scales[2]])
+  for c, expected in [9082.640625F, 9082.5078125F, 9081.326171875F] {
+    assert_eq(p.data[c][4] * scales[c], expected)
+  }
+}
+
+///|
+// Direct-colour LF codes (1032, 1203, 842) in Y, X, B order with
+// non-constant noise strength. Reference values are unrounded float
+// output from libjxl, before clipping to the requested bit depth.
+test "VarDCT noise mixes red and green strengths at binary32 precision" {
+  let input = b"\xff\x0a\x03\x02\x7e\x22\x01\x10\x00\x04\x00\x90\x00\x2f\x58\x95\x07\x1c\x4b\xdd\xe4\xb8\x3a\xff\xff\x26\x00\x00\x00\x00\x00\x01\x21\xf2\xf9\xd7\x2c\x49\x69\x10\x68\x96\x55\xff\xb0\xc8\xe7\xab\x7c"
+  let f = decode_vardct(input[:], (None : FixedArray[UInt16]?))
+  for
+    (i, r, g) in [
+      (0, 0.021421417594F, 0.154267326F),
+      (119, 0.016732173041F, 0.10766495019F),
+      (255, 0.017614437267F, 0.12233761698F),
+    ] {
+    assert_eq(f.planes[0][i], r)
+    assert_eq(f.planes[1][i], g)
+    assert_eq(f.planes[2][i], 0.20556640625F)
+  }
+}
+
+///|
+// 8x8 direct-colour black, each extra plane filled with 255 (one
+// entropy cluster). Red at 1/2 solidity, depth, then green at 1/4.
+// djxl -b 16 returns 0x6000, 0x4000, 0 on every pixel.
+test "VarDCT spot channels composite in order with intervening depth" {
+  let input = b"\xff\x0a\x01\x00\x7e\x1a\x04\x00\x00\x0f\x00\x00\x00\x00\x00\x8e\x00\x04\x00\x00\x00\x00\x0f\x00\x00\x00\x8d\x04\x00\x00\x00\x04\x00\x5c\x00\xff\xff\x26\x00\x00\x00\x00\x00\x01\x89\x7c\x7e\xf4\x0f\xff\x88\x7c\x3e\x91\xcf\x57\xf9\x00"
+  let f = decode_vardct(input[:], (None : FixedArray[UInt16]?))
+  for c, expected in [0.375F, 0.25F, 0.0F] {
+    for v in f.planes[c] {
+      assert_eq(v, expected)
+    }
+  }
+}
+
+///|
+// Uniform RGB (31,71,127) and two synthetic spot plates. Encoded with
+// JxlEncoder, effort 7. The first crosses a group boundary with one
+// column left over. The second changes predictor inside each plate.
+test "Modular plate indices and mixed predictors in a VarDCT frame" {
+  let checker = b"\xff\x0a\x10\x01\x00\x82\x02\x01\x00\xc0\x03\x00\x00\x00\x60\x26" +
+    b"\x43\x00\x00\x00\x00\xf0\x00\x00\x98\xd9\x4c\x00\x30\x01\x88\x02" +
+    b"\x00\x34\x81\x0a\x0c\x40\x0b\x24\x00\xb5\x9f\xe0\x25\x14\x51\x8e" +
+    b"\x8d\xab\x15\xeb\xa3\xe5\xc8\x40\x42\xe1\x36\xc7\x51\x50\x78\xe0" +
+    b"\x46\xe1\xc1\x28\x28\x28\x28\x38\x10\x08\x03\x21\x50\x88\x20\xc2" +
+    b"\x01\xbb\xf1\x77\x77\xe3\xb6\xa3\x51\xa0\x04\x10\x83\x78\x81\x03" +
+    b"\x00\x0a\x00\x00\xc0\x04\x80\xdf\xfb\xbd\xdf\xfb\xbd\xdf\xf7\x7e" +
+    b"\xef\xf7\x7e\xef\xf7\x3e\x0d\xa0\xdc\x06\x00\x10\x04\x28\xf0\xe7" +
+    b"\x80\xa0\xc5\x10\x95\x0a\x15\x88\x21\xa4\x61\x31\x4f\x11\x26\x0f" +
+    b"\x9b\xff\x68\xdb\x03\x00\x05\xe7\xe6\x3e\xac\x04\xd6\xdc\xb6\x16" +
+    b"\x29\x49\x00\xd3\x21\x68\x2f\x90\x1a\x8d\xe1\x51\x54\x1c\x7a\x52" +
+    b"\xa4\xa6\x5c\xfe\x28\xfb\xe2\x11\xa3\x20\xd2\xf3\x05\xb9\x30\x5b" +
+    b"\x32\x1d\x94\x53\xfd\x36\x50\x03\x63\x8b\xb9\x9d\xf9\xc4\x41\x6b" +
+    b"\xa3\x20\xd5\x52\x87\x24\x65\xdb\x57"
+  let ramp = b"\xff\x0a\x20\x02\x8c\x80\x02\x01\x00\xc0\x03\x00\x00\x00\x60\x26" +
+    b"\x43\x00\x00\x00\x00\xf0\x00\x00\x98\xd9\x4c\x00\x30\x01\x88\x02" +
+    b"\x00\x80\x04\xb5\x9f\xe0\x25\x9c\xa0\x3a\x58\xb4\x3b\xe2\xcb\x2b" +
+    b"\x1e\x1e\x48\x8c\xeb\xb8\x1e\x7c\xed\xba\x1e\xfc\xfd\xeb\x7a\x70" +
+    b"\x35\xff\xf1\x0a\x0a\xeb\xaa\xa0\xa0\xa0\xa0\xa0\xa0\xa0\x70\x70" +
+    b"\xa1\xa0\xe0\x40\x84\xb1\x2a\x5a\x0a\x8c\x14\x8c\x14\x8c\x38\xe0" +
+    b"\x2e\x8a\x99\x19\xf3\xd3\x56\x24\xec\x74\xb1\x37\x9c\x2b\xb0\xd3" +
+    b"\x31\x46\xc6\x20\xc5\x18\x11\x83\x25\x63\x30\x8b\x03\x69\x58\x01" +
+    b"\x90\xef\x24\xdf\x97\x30\x47\x80\xf7\x5c\x4b\xfe\x8f\xd5\x7b\xef" +
+    b"\x4b\xef\x3d\xf8\xb5\xf7\xde\x5b\xd6\x7b\xcf\x5c\xee\xfd\x64\x84" +
+    b"\xf7\xde\x93\x2b\x7a\xef\xbf\x2d\x7d\x85\x85\xf7\xde\xd7\x2c\x78" +
+    b"\xef\x01\x99\xbd\xa7\x90\xf2\xde\x9f\xdb\x78\xef\xeb\xb7\xb5\x1f" +
+    b"\xe2\x33\x69\xbd\xf7\xee\xd3\xd8\x7b\xef\xfd\x38\xb5\xf7\xde\x7b" +
+    b"\xef\xd7\x8c\xbd\xf7\xde\xfb\x2e\x59\xef\xbd\xf7\xde\x7b\x74\x56" +
+    b"\xef\xbd\xf7\xde\xf5\x85\x7a\xef\xbd\xf7\xce\xef\xdc\x7b\xef\xbd" +
+    b"\x7b\x73\xf5\xde\x7b\xef\xbd\x77\x3a\xf7\xde\x7b\xef\x5d\xca\xb5" +
+    b"\xf7\x5e\xa7\xde\x89\xee\x7a\xef\xbd\xf7\xae\x51\xde\x7b\xef\xbd" +
+    b"\xf7\x04\x9f\xde\x7b\xef\xbd\x77\x40\xca\xde\x7b\x6f\x02\xa5\x06" +
+    b"\x00\x80\x80\x40\xe5\x88\x34\x44\x2c\xdc\x6f\x45\x0c\x16\x84\xc4" +
+    b"\x8c\x82\xf8\x01\x20\x85\x90\x13\x2a\x93\xd9\x73\x77\xb1\xb2\xdb" +
+    b"\x4a\x12\x00"
+  for kind, input in [checker, ramp] {
+    let (r, w, h, enc, icc) = var_canvas(input[:])
+    let frame = VImage::open(r.layer(w, h, enc, icc))
+    ignore(frame.reconstruct(None))
+    guard frame.extra is Some(extra) else { fail("missing spot plates") }
+    assert_eq(extra.spots.length(), 2)
+    for c, plate in extra.spots {
+      for y in 0..<h {
+        for x in 0..<w {
+          let value = if kind == 0 {
+            (x / 5 + y / 3 + c) % 2 * 255
+          } else {
+            ((x + 3) * 7 + y * (2 + c * 3)) % 256
+          }
+          assert_eq(plate[y * w + x], value)
+        }
+      }
+    }
+  }
+}

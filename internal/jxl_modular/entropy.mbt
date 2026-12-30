@@ -75,6 +75,7 @@ priv struct Symbols {
   mut remaining : Int32
   mut last : Int32
   repeat_token : Int32
+  copies : Backrefs?
 }
 
 ///|
@@ -82,6 +83,8 @@ fn Code::start(
   self : Code,
   r : Reader,
   pixels~ : Bool = false,
+  size~ : Int32 = 0,
+  stride~ : Int32 = 0,
 ) -> Symbols raise DecodeError {
   // Our pixel run reader only handles prefix-coded repeats. Mixed ANS
   // and LZ77 needs a general history, including for distance symbols.
@@ -96,6 +99,11 @@ fn Code::start(
     state,
     remaining: 0,
     last: -1,
+    copies: if size > 0 && self.min_run > 0 {
+      Some(Backrefs::new(size, stride))
+    } else {
+      None
+    },
     repeat_token: if pixels {
       1
     } else {
@@ -112,6 +120,9 @@ fn Symbols::finish(self : Symbols) -> Unit raise DecodeError {
 
 ///|
 fn Symbols::read(self : Symbols, ctx : Int32) -> Int32 raise DecodeError {
+  if self.copies is Some(c) {
+    return c.read(self, ctx)
+  }
   if self.remaining > 0 {
     self.remaining -= 1
     return self.last

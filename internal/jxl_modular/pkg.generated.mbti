@@ -10,7 +10,13 @@ pub fn decode(BytesView) -> Image raise DecodeError
 
 pub fn[T : Output] decode_into(BytesView, T) -> Header raise DecodeError
 
+pub fn[T : Output] decode_vardct(BytesView, T?, reuse? : FixedArray[FixedArray[Float]]) -> Render raise DecodeError
+
 pub fn read_header(BytesView) -> Header raise DecodeError
+
+pub fn sample_code(Float, Double) -> Int32
+
+pub fn srgb_encode(Float) -> Float raise DecodeError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -38,6 +44,18 @@ pub struct Header {
 pub struct Image {
   header : Header
   samples : FixedArray[UInt16]
+}
+
+pub struct Render {
+  width : Int32
+  height : Int32
+  channels : Int32
+  depth : Int32
+  floating : Bool
+  transfer : Int32
+  icc : Bytes?
+  packed : Bool
+  planes : FixedArray[FixedArray[Float]]
 }
 
 // Type aliases

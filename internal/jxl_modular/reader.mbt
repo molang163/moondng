@@ -18,7 +18,7 @@ pub impl Show for DecodeError with fn output(self, out) {
   match self {
     Invalid(s) => out <+ "invalid JPEG XL: \{s}"
     Truncated(s) => out <+ "truncated JPEG XL: \{s}"
-    Unsupported(s) => out <+ "outside lossless Modular: \{s}"
+    Unsupported(s) => out <+ "unsupported JPEG XL: \{s}"
     LimitExceeded(s) => out <+ "JPEG XL limit exceeded: \{s}"
   }
 }

@@ -247,35 +247,15 @@ fn check_jxl(
 fn jxl_truncate_code(v : Double) -> Int32 = "%f64_to_i32"
 
 ///|
-// Keep double precision here. Multiplying by the scale in binary32 can
-// round a value up to a half-integer before the actual code rounding.
-// Unsigned binary32 bits below 1.0 select [0, 1) in one comparison.
-// Return -1 for non-finite input so RGB can check all three codes together.
 #inline
 fn jxl_code(v : Float, scale : Double) -> Int32 {
-  if v.reinterpret_as_uint() < 0x3f800000U {
-    jxl_truncate_code(v.to_double() * scale + 0.5)
-  } else {
-    jxl_clipped_code(v, scale)
-  }
-}
-
-///|
-#inline(never)
-fn jxl_clipped_code(v : Float, scale : Double) -> Int32 {
-  if !v.is_finite() {
-    -1
-  } else if v <= 0.0 {
-    0
-  } else {
-    scale.to_int()
-  }
+  @modular.sample_code(v, scale)
 }
 
 ///|
 // When widening, match libjxl's binary32 scaling and round ties to even.
 fn jxl_expand_u16(v : Float) -> Int32 {
-  guard v >= 0.0F && v < 1.0F else { return jxl_clipped_code(v, 65535.0) }
+  guard v >= 0.0F && v < 1.0F else { return jxl_code(v, 65535.0) }
   let scaled = v * 65535.0F
   let lower = scaled.to_int()
   let fraction = scaled - Float::from_int(lower)
@@ -311,7 +291,7 @@ fn jxl_srgb_code(
   table : FixedArray[Double],
 ) -> Int32 {
   if v.reinterpret_as_uint() >= 0x3f800000U {
-    return jxl_clipped_code(v, scale)
+    return jxl_code(v, scale)
   }
   let x = v.to_double()
   if x <= 0.0031308 {
@@ -502,6 +482,91 @@ fn jxl_pack_plane(
 }
 
 ///|
+// VarDCT pixels have not been clipped, rounded or oriented. The TIFF
+// sample representation controls the last conversion, including the
+// single rounding on widening and the dither for 8-bit previews.
+fn jxl_vardct(
+  input : BytesView,
+  width : Int32,
+  height : Int32,
+  channels : Int32,
+  output : JxlOutput,
+  dither8 : Bool,
+  reuse : FixedArray[FixedArray[Float]]?,
+) -> Bool raise DngError {
+  let dest : Samples? = match output {
+    Integer(out, _) if !dither8 => Some(out)
+    _ => None
+  }
+  let f = @modular.decode_vardct(input, dest, reuse?) catch {
+    @modular.Unsupported(_) => return false
+    @modular.LimitExceeded(_) => return false
+    _ => raise Invalid("invalid or incomplete JPEG XL data")
+  }
+  guard f.width == width &&
+    f.height == height &&
+    f.channels == channels &&
+    f.floating == (output is Floating(_)) else {
+    raise Invalid("JPEG XL raster disagrees with TIFF block")
+  }
+  if f.icc is Some(icc) {
+    ignore(icc_tags(icc[:]))
+    let signature = if channels == 1 { b"GRAY" } else { b"RGB " }
+    guard icc[16:20] == signature[:] else {
+      raise Invalid("JPEG XL channels disagree with ICC profile")
+    }
+  }
+  if f.packed {
+    return true
+  }
+  let scale = ((1 << f.depth) - 1).to_double()
+  let widen = output is Integer(_, 16) && f.depth < 16
+  let count = width * height
+  for c in 0..<channels {
+    let p = f.planes[c]
+    if f.transfer == 13 && !widen && !dither8 && output is Integer(out, _) {
+      let table = jxl_srgb_table()
+      for i in 0..<count {
+        let code = jxl_srgb_code(p[i], scale, table)
+        guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
+        out[i * channels + c] = code.to_uint16()
+      }
+      continue
+    }
+    if f.transfer == 13 {
+      for i in 0..<count {
+        p[i] = @modular.srgb_encode(p[i]) catch {
+          _ => raise Invalid("non-finite JPEG XL sample")
+        }
+      }
+    }
+    match output {
+      Floating(out) =>
+        for i in 0..<count {
+          let v = p[i]
+          guard v.is_finite() else {
+            raise Invalid("non-finite JPEG XL sample")
+          }
+          out[i * channels + c] = v
+        }
+      Integer(out, _) =>
+        for i in 0..<count {
+          let code = if widen {
+            jxl_expand_u16(p[i])
+          } else if dither8 {
+            jxl_code8(p[i], i, width, c)
+          } else {
+            jxl_code(p[i], scale)
+          }
+          guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
+          out[i * channels + c] = code.to_uint16()
+        }
+    }
+  }
+  true
+}
+
+///|
 fn decode_jxl_into(
   block : BytesView,
   width : Int32,
@@ -516,6 +581,9 @@ fn decode_jxl_into(
     return
   }
   let reuse = scratch.map(work => work.planes)
+  if jxl_vardct(input, width, height, planes, output, dither8, reuse) {
+    return
+  }
   let image = @jxl.JxlImage::builder()
     .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L, reuse?))
     .read_codestream(input, apply_orientation=false) catch {

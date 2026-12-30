@@ -24,7 +24,11 @@ fn Reader::palette(
     2 => 4
     _ => 1 + self.take(13)
   }
-  guard first >= 0 && count <= channels - first && (count == 1 || count == 3) else {
+  // An index can replace one channel or the entire set. Partial
+  // multi-channel palettes would require moving the trailing planes.
+  guard first >= 0 &&
+    count <= channels - first &&
+    (count == 1 || count == channels) else {
     raise Unsupported("palette channels")
   }
   let colors = match self.take(2) {
@@ -73,7 +77,7 @@ fn Reader::transforms(
     } else {
       let palette = self.palette(first, planes)
       guard palette.count == 1 || palettes.is_empty() else {
-        raise Unsupported("nested RGB palette")
+        raise Unsupported("nested multi-channel palette")
       }
       palettes.push(palette)
       planes -= palette.count - 1
@@ -121,9 +125,8 @@ fn Group::expand(
         raise Unsupported("implicit palette entry")
       }
       data[j] = p.entries[index]
-      if p.count == 3 {
-        data[j + size] = p.entries[index + p.colors]
-        data[j + size * 2] = p.entries[index + p.colors * 2]
+      for c in 1..<p.count {
+        data[j + size * c] = p.entries[index + p.colors * c]
       }
     }
   }
