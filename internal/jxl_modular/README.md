@@ -130,13 +130,16 @@ checked against generated streams with known residuals and `djxl` 0.13.0.
 - `cjxl -d 0 -e 1 -P 5 -X 0 -Y 0 --modular_palette_colors=0` on flat and ramp grayscale inputs, and tiny RGB inputs with `-C 6` — distinguish palette transforms from the shared prefix/run model. The 256×3 RGB ramp confirmed that distance token 1 repeats the preceding value.
 - `djxl --num_threads=1` on the hand-built 40-byte test stream — verify that a literal and a run in each of two groups, followed by a one-pixel group, reconstruct 513 zeros.
 
-## Reconstruction
+## Early decoder measurements
+
+### Prefix coding at `fa93328`
 
 `decode` returns interleaved unscaled UInt16 words. The group scratch space
 stores signed values for the gradient and west-west predictors and inverse
 YCoCg-R. Entropy tables belong to the model, while each section has a new
-reader and independent run history. Distance codes other than a repeat
-of the last integer are outside this subset.
+reader and independent run history. At `fa93328`, a run could repeat only
+the last integer. The current [distance decoder](distance.mbt) also
+copies runs from earlier positions.
 
 The Native comparison at 9d7b9f78e used the current DNG block API for
 14 gradient main images (806,113,920 samples) and the current JPEG XL
@@ -145,16 +148,17 @@ reader's gray stream at the original 8-bit precision for 229 mask blocks
 The main block bytes also matched the previously recorded libjxl
 reference at codestream precision. The corpus stays outside the repository.
 
-### Adaptive coding
+### Adaptive coding at `f6aceb8`
 
 A 4096-slot ANS table holds the symbol, its frequency and the inverse
 rank within its bucket. This reverses the mapping used by our
 [ANS writer](../jxl_encode/vardct_ans.mbt). The default weighted predictor
-retains two rows of errors per plane. This subset handles a single leaf,
+retains two rows of errors per plane. That revision handled a single leaf,
 static channel choices or a tree of property 15 splits with weighted leaves.
-Palettes can supply explicit RGB triples or compact individual channels
+Palettes could supply explicit RGB triples or compact individual channels
 before YCoCg-R. Custom weights, delta or implicit palette entries,
-squeeze and mixed per-pixel predictors return `Unsupported`.
+squeeze and mixed per-pixel predictors returned `Unsupported` in those
+tests. See [Reconstruction](#reconstruction) for current support.
 
 Additional probes used `djxl` 0.13.0 with one thread and PGM/PPM output.
 
