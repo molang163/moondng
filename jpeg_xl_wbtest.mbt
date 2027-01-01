@@ -324,7 +324,7 @@ test "JPEG XL 12-bit codes expand only for 16-bit TIFF output" {
 // 6x5 sRGB ramp (60..149), cjxl -d 1 -e 4. Replace the default opsin
 // matrix with binary16 coefficients and add 0.8 to its first entry.
 // The last red sample would be 147 with the default matrix.
-test "JPEG XL keeps the custom XYB matrix on fallback" {
+test "JPEG XL keeps the custom XYB matrix in a TIFF block" {
   let block = @hex.decode(
     "ff0a20000a443de91db9285650788da828366ab82d28f9a778b378b378336e0772477387140600130801009c006713285dc2d86c2f0c1212ce60e36a013707c41920854a12091177bb2340089adfad3b00054000",
   )

@@ -71,6 +71,17 @@ rounding order.
   reciprocal rounding. The low-frequency smoother obtains its centre
   weight by subtracting the eight surrounding taps from one at binary32
   precision.
+- A custom inverse XYB transform supplies sixteen binary16 values. Keep
+  the nine matrix coefficients, three absorbance biases and four
+  quantization parameters together across frames. To check their order,
+  vary one field at a time while keeping the compressed frame unchanged.
+  The stream signals the three unit biases in X, Y, B order. The AC
+  decoder uses Y, X, B. For magnitudes 2 through 181 we measured the
+  single-precision reciprocal instruction on x86 and stored the odd
+  entries in units of 2^-20. Scaling by powers of two recovers the even
+  entries. This also works with a custom numerator. For example, using
+  division with numerator 0.5 gives red 209 at (2, 15) in the sRGB16
+  test ramp. The reciprocal estimate and djxl 0.13.0 both give 211.
 - To determine the upsampling coefficients, encode a 96×96 random
   grayscale image with `cjxl -d 0.7 -e 3 --noise=0 --epf=0 --gaborish=0
   --already_downsampled --resampling=2`, then repeat at 4 and 8.
@@ -140,7 +151,7 @@ the buffer only for a complete rewrite.
   thickness. We fitted the radial pixel weights to libjxl output from
   synthetic streams. The pixel kernel differs from the earlier draft.
 - `Unsupported` requests [the general reader](../jxl/README.md). Examples
-  include custom XYB matrices, different resolutions among extra planes,
+  include different resolutions among extra planes,
   alpha-dependent patches, subsampled Modular planes and nonempty
   additional passes in a grouped Modular frame. The direct reader also
   limits transform chains to eight, with squeeze last. Noncanonical
@@ -153,11 +164,21 @@ the buffer only for a complete rewrite.
   the fallback to reproduce the old output. A stream can exhaust the
   shared model budget before it reaches the layer limit. Truncated
   sections fail during pixel decoding.
-- A smaller example is the custom XYB test in
-  [jpeg_xl_wbtest.mbt](../../jpeg_xl_wbtest.mbt). On this 6×5 image
+- The custom XYB test in [jpeg_xl_wbtest.mbt](../../jpeg_xl_wbtest.mbt)
+  checks a 6×5 image. On this input,
   substituting the default inverse matrix would lower the last red
-  code from 191 to 147. The general reader reproduces the original
-  sample. Removing it would lose support for this stream.
+  code from 191 to 147. The direct reader now reproduces 191.
+
+For the custom coefficients we also tested 408 generated headers over
+odd-sized RGB and grayscale frames. The set covers 8, 10, 12 and 16 bits,
+linear and sRGB transfer curves, P3 and Rec. 2100 primaries, progressive
+and single-pass frames and Modular XYB. The comparison used the original
+colour encoding and bit depth (`djxl --bits_per_sample=0`, version 0.13.0).
+Across 19,325,196 samples in the DNG block reader the largest difference
+fell from 22 to one code. The 48 default-header controls were unchanged.
+One control signals gray output over a non-neutral RGB ramp and still
+differs by two codes on 51 samples. The 30 real DNGs in the block corpus
+showed no sample changes from the custom transform support.
 
 ## Reproducing the checks
 
@@ -256,7 +277,7 @@ Of 21,594 additional tests of 16 synthetic spot-colour streams, both
 readers accepted the 16 complete controls and rejected all 11,025
 truncated prefixes and 10,553 prefixes with shortened section lengths.
 
-## Extended Modular and frame coverage
+## Extended Modular and frame coverage before the January changes
 
 The repeat run covers 16,393 block and TIFF parameter combinations,
 including the 30 DNG files. The set of 16,329 successes and 64 failures
@@ -266,7 +287,8 @@ One rejected CMYK input still reached that decoder for diagnosis.
 The same experiment on the 43,783 controls and mutations (43,391
 distinct cases) found 1,826 accepted only with fallback. These include
 nonzero group padding, unused bytes and partial runs. Without the old
-reader some streams readable by earlier versions would fail.
+reader some streams readable by earlier versions would fail. See the
+[Modular results](README.md) for the subsequent analysis of these inputs.
 
 Compared to `35d7b0f`, 44 combinations produced different pixels.
 The following counts cover those combinations alone. Each cell

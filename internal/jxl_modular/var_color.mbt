@@ -36,12 +36,57 @@ fn inverse_rows(primaries : Int32, floating : Bool) -> FixedArray[Double] {
 }
 
 ///|
-#inline
-fn uncompress(x : Float) -> Double {
-  let t = 0.15595420054924858F + x
-  let v = Float::from_double(
-    (t * t).to_double() * t.to_double() - 0.0037930732552754493,
+fn Appearance::rows(self : Appearance) -> FixedArray[Double] raise DecodeError {
+  let pr = if self.channels == 1 { 0 } else { self.primaries }
+  guard self.opsin is Some(opsin) else {
+    return match self.custom {
+      Some(g) => g.rows(Basis(inverse_rows(1, false)))
+      None => inverse_rows(pr, self.floating)
+    }
+  }
+  // Replace only the inverse absorbance matrix. Keep the transform
+  // from linear sRGB to the requested colour space.
+  let m = opsin.inverse
+  if self.custom is Some(g) {
+    return g.rows(Basis(m))
+  }
+  if pr == 0 {
+    return FixedArray::makei(3, j => {
+      0.2126 * m[j] + 0.7152 * m[3 + j] + 0.0722 * m[6 + j]
+    })
+  }
+  if pr == 1 {
+    return m.copy()
+  }
+  let convert = Basis(inverse_rows(pr, self.floating)).times(
+    Basis(inverse_rows(1, false)).inverse(),
   )
+  convert.times(Basis(m)).0
+}
+
+///|
+priv struct Absorbance {
+  offset : Float
+  bias : Double
+}
+
+///|
+let default_absorbance : Absorbance = {
+  offset: 0.15595420054924858F,
+  bias: -0.0037930732552754493,
+}
+
+///|
+fn Absorbance::new(bias : Double) -> Absorbance {
+  let root = Float::from_double(@math.pow(bias.abs(), 1.0 / 3.0))
+  { offset: if bias > 0 { -root } else { root }, bias, }
+}
+
+///|
+#inline
+fn Absorbance::uncompress(self : Absorbance, x : Float) -> Double {
+  let t = self.offset + x
+  let v = Float::from_double((t * t).to_double() * t.to_double() + self.bias)
   v.to_double()
 }
 
@@ -68,16 +113,14 @@ fn[T : Output] Planes::to_rgb(
   encoding : Appearance,
   packed : T?,
 ) -> Bool raise DecodeError {
-  let matrix = match encoding.custom {
-    Some(g) => g.rows()
-    None =>
-      inverse_rows(
-        if encoding.channels == 1 {
-          0
-        } else {
-          encoding.primaries
-        },
-        encoding.floating,
+  let matrix = encoding.rows()
+  let (long, medium, short) = match encoding.opsin {
+    None => (default_absorbance, default_absorbance, default_absorbance)
+    Some(t) =>
+      (
+        Absorbance::new(t.bias[0]),
+        Absorbance::new(t.bias[1]),
+        Absorbance::new(t.bias[2]),
       )
   }
   let precise = encoding.depth == 16 && encoding.channels == 3
@@ -96,9 +139,21 @@ fn[T : Output] Planes::to_rgb(
   let ym = matrix[1]
   let ys = matrix[2]
   if self.gray() {
+    if long.bias != medium.bias || long.bias != short.bias {
+      // X = 0 and B = Y before restoring the three offsets.
+      for i in 0..<width {
+        let t = y[i]
+        y[i] = Float::from_double(
+          long.uncompress(t) * yl +
+          medium.uncompress(t) * ym +
+          short.uncompress(t) * ys,
+        )
+      }
+      return false
+    }
     let gain = yl + ym + ys
     for i in 0..<width {
-      y[i] = Float::from_double(uncompress(y[i]) * gain)
+      y[i] = Float::from_double(long.uncompress(y[i]) * gain)
     }
     return false
   }
@@ -106,9 +161,9 @@ fn[T : Output] Planes::to_rgb(
   // An encoded gray frame can still carry non-neutral X and B samples.
   if encoding.channels == 1 {
     for i in 0..<width {
-      let l = uncompress(y[i] + x[i])
-      let m = uncompress(y[i] - x[i])
-      let s = uncompress(b[i])
+      let l = long.uncompress(y[i] + x[i])
+      let m = medium.uncompress(y[i] - x[i])
+      let s = short.uncompress(b[i])
       y[i] = Float::from_double(l * yl + m * ym + s * ys)
     }
     return false
@@ -131,9 +186,9 @@ fn[T : Output] Planes::to_rgb(
     // path below. A separate rounding of the cube can move a dark
     // sample across a half-code boundary before exposure adjustment.
     for i in 0..<width {
-      let l = uncompress(y[i] + x[i])
-      let m = uncompress(y[i] - x[i])
-      let s = uncompress(b[i])
+      let l = long.uncompress(y[i] + x[i])
+      let m = medium.uncompress(y[i] - x[i])
+      let s = short.uncompress(b[i])
       let r = sample_code(mix_light(l, m, s, yl, ym, ys), 65535.0)
       let g = sample_code(mix_light(l, m, s, gl, gm, gs), 65535.0)
       let v = sample_code(mix_light(l, m, s, bl, bm, bs), 65535.0)
@@ -147,9 +202,9 @@ fn[T : Output] Planes::to_rgb(
   }
   if precise {
     for i in 0..<width {
-      let l = uncompress(y[i] + x[i])
-      let m = uncompress(y[i] - x[i])
-      let s = uncompress(b[i])
+      let l = long.uncompress(y[i] + x[i])
+      let m = medium.uncompress(y[i] - x[i])
+      let s = short.uncompress(b[i])
       y[i] = mix_light(l, m, s, yl, ym, ys)
       x[i] = mix_light(l, m, s, gl, gm, gs)
       b[i] = mix_light(l, m, s, bl, bm, bs)
@@ -157,9 +212,9 @@ fn[T : Output] Planes::to_rgb(
     return false
   }
   for i in 0..<width {
-    let l = uncompress(y[i] + x[i])
-    let m = uncompress(y[i] - x[i])
-    let s = uncompress(b[i])
+    let l = long.uncompress(y[i] + x[i])
+    let m = medium.uncompress(y[i] - x[i])
+    let s = short.uncompress(b[i])
     y[i] = Float::from_double(l * yl + m * ym + s * ys)
     x[i] = Float::from_double(l * gl + m * gm + s * gs)
     b[i] = Float::from_double(l * bl + m * bm + s * bs)

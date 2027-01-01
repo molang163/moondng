@@ -321,8 +321,8 @@ samples (little-endian UInt16 or Float32). Whole-file CLI coverage
 and the block corpus overlap.
 
 Of 43,783 mutations and controls, 35,267 failed and 8,516 decoded on
-each build, with the same acceptance and output for each input. The
-general reader is still used for non-canonical section padding, partial
+each build, with the same acceptance and output for each input. At
+that revision the general reader handled non-canonical section padding, partial
 runs, wide residuals and mixed ANS/LZ77 pixel streams. This preserves
 the existing reader's tolerance, including two damaged mixed streams
 that `djxl` rejects. This comparison describes compatibility. It makes no conformance
