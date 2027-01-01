@@ -101,8 +101,10 @@ transforms. A group can use its own transform chain. A global delta
 palette uses neighbours across group boundaries, so its index planes
 are assembled before expansion. For squeeze, small leading bands
 belong to the global section. The remaining bands are assembled by
-resolution, then joined in reverse transform order. At odd edges an
-empty high band consumes no header if it is alone in the group.
+resolution, then joined in reverse transform order. At odd edges, only
+bands that intersect the group get local channel numbers. This matters
+when a prediction tree selects different residuals by channel. A group
+with no intersecting bands has no header.
 
 Two details of the [ISO/IEC 18181-1 preview](VARDCT.md#sources) were
 checked against generated streams with known residuals and `djxl` 0.13.0.
@@ -208,7 +210,11 @@ tree and context maps. Once the group is complete, the next group can
 refill those tables. A single local pixel histogram can also reuse a
 prefix table of the same width. Only new allocations count against the
 budget. Global tables stay separate. Prediction trees have at most
-8,191 nodes (including leaves) and depth 32.
+8,191 nodes (including leaves) and at most 36 splits along any path.
+Tests of 392 ordinary `cjxl` Modular encodes with dimensions from
+19×18 to 2048×1536 included 34 RGB images with depths from 33 to 36.
+These can now use the independent reader. The node and model budgets
+apply regardless of depth.
 Reconstructed values must stay within ±131,071 before inverse transforms.
 
 The directory must cover the frame exactly. Empty required sections
@@ -231,7 +237,7 @@ This exercises bounded failure. A mutation can also encode a valid image.
 ### Which inputs still need fallback?
 
 The 43,783 inputs above give 43,391 distinct combinations of payload
-and TIFF parameters. The [fallback experiment](VARDCT.md#extended-modular-and-frame-coverage)
+and TIFF parameters. The [fallback experiment](VARDCT.md#extended-modular-and-frame-coverage-before-the-january-changes)
 identified 1,826 cases readable only with the general reader. All were
 mutations of 13 of the 14 Modular test streams. The 14 originals decoded
 directly. None of these counts represents a camera model or a DNG file.

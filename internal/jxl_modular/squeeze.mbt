@@ -348,16 +348,22 @@ fn BandGrid::read(
       shift: band.shift,
     }
   })
-  // An odd right or bottom edge can leave the high band empty.
-  // Such a group has no Modular header in this pass.
-  if !pieces.any(piece => piece.w > 0 && piece.h > 0) {
+  // An odd right or bottom edge can leave only some high bands empty.
+  // Only nonempty rectangles receive group-local channel numbers. Keep
+  // the original indices in pieces for copying back to the global bands.
+  let active = if pieces.any(p => p.w == 0 || p.h == 0) {
+    pieces.filter(p => p.w > 0 && p.h > 0)
+  } else {
+    pieces
+  }
+  if active.is_empty() {
     return
   }
-  let part = r.group(shared, set.length(), depth~)
+  let part = r.group(shared, active.length(), depth~)
   guard part.transforms.is_empty() else {
     raise Unsupported("local squeeze transforms")
   }
-  part.model.read_bands(r, stream, pieces)
+  part.model.read_bands(r, stream, active)
   for j, src in pieces {
     if src.w == 0 || src.h == 0 {
       continue
