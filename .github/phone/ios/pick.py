@@ -76,6 +76,50 @@ def imported(nodes):
             return photos[0]
 
 
+def downloads(data):
+    # Safari creates a new subdirectory for each download. A .download
+    # package can contain a JPEG while the transfer is still in progress.
+    files = {}
+    for folder in data.rglob("Downloads"):
+        for path in folder.rglob("*"):
+            if path.suffix.lower() not in (".jpeg", ".jpg") or any(
+                    part.endswith(".download") for part in path.parts):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink():
+                    stat = path.stat()
+                    files[path] = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            except FileNotFoundError:
+                continue  # Safari moved it during the scan.
+    return files
+
+
+def check_download(data, before, case):
+    # The page can stop reporting after Safari's native confirmation. Read
+    # the saved file independently, even if the output POST never arrives.
+    expected = (SITE.parent / "expected.jpg").read_bytes()
+    assert expected.startswith(b"\xff\xd8") and expected.endswith(b"\xff\xd9") and len(expected) > 100000
+    print("CLI", case, len(expected), sha256(expected).hexdigest())
+    end = monotonic() + 120
+    while True:
+        for path, stamp in downloads(data).items():
+            if before.get(path) == stamp:
+                continue
+            try:
+                content = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            print("DOWNLOAD", case, path.relative_to(data), len(content), sha256(content).hexdigest())
+            if content == expected:
+                (OUT / f"{case}.jpg").write_bytes(content)
+                print("RESULT", case, "new download byte-identical to native CLI")
+                return
+            before[path] = stamp
+        if monotonic() >= end:
+            raise TimeoutError(f"{case}: no new JPEG matching the CLI in Downloads")
+        sleep(3)
+
+
 def test(udid, root, server, host, route):
     case = host + "-" + route
     url = f"http://localhost:{server.server_port}/?{case}"
@@ -204,7 +248,10 @@ def test(udid, root, server, host, route):
     event("ready", 180)
     shot("ready")
     tap(find(tree("ready"), "Exposure", "Slider"), .6)
-    event("adjusted", 60)
+    adjusted = event("adjusted", 60)
+    check_files = host == "Safari" and route == "Files"
+    if check_files:
+        assert adjusted["ev"] == 1 and adjusted["sum"] > adjusted["first"], adjusted
     shot("adjusted")
     tap(find(tree("adjusted"), r"Export(?: \(Ctrl\+E\))?", "Button"))
     dialog = tree("dialog")
@@ -218,7 +265,7 @@ def test(udid, root, server, host, route):
                 if f.suffix.lower() in (".jpeg", ".jpg") and f.is_file()}
 
     # Another route may have downloaded a byte-identical file.
-    before = images()
+    before = downloads(data) if check_files else images()
     tap(find(reversed(dialog), "Export", "Button"))
     if host == "Safari":
         # Safari pauses the page (including its measurement POST) while
@@ -226,6 +273,11 @@ def test(udid, root, server, host, route):
         download = wait_picker("confirm", lambda nodes: find(nodes, "Download"))
         shot("confirm")
         tap(download)
+        if check_files:
+            check_download(data, before, case)
+            shot("after")
+            print("PAGE output received by disk check:", (case, "output") in server.events)
+            return
     exported = event("output", 220)["file"]
     assert exported["header"].startswith("ffd8") and exported["size"] > 100000
     sleep(1)
@@ -244,7 +296,8 @@ def main():
     udid = json.loads((OUT / "device.json").read_text())["udid"]
     inject(SITE)
     command = ["xcodebuild", "-project", "_build/wda/WebDriverAgent.xcodeproj",
-               "-scheme", "WebDriverAgentRunner", "-destination", "id=" + udid,
+               "-scheme", "WebDriverAgentRunner", "-destination", "platform=iOS Simulator,id=" + udid,
+               "-destination-timeout", "180",
                "-derivedDataPath", "_build/wda-output", "-parallel-testing-enabled", "NO",
                "COMPILER_INDEX_STORE_ENABLE=NO", "test"]
     with (OUT / "wda.log").open("w") as log:
