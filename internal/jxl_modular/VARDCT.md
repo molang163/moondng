@@ -175,10 +175,32 @@ linear and sRGB transfer curves, P3 and Rec. 2100 primaries, progressive
 and single-pass frames and Modular XYB. The comparison used the original
 colour encoding and bit depth (`djxl --bits_per_sample=0`, version 0.13.0).
 Across 19,325,196 samples in the DNG block reader the largest difference
-fell from 22 to one code. The 48 default-header controls were unchanged.
+fell from 22 to one code. The custom transform change alone left all
+48 default-header controls unchanged.
 One control signals gray output over a non-neutral RGB ramp and still
 differs by two codes on 51 samples. The 30 real DNGs in the block corpus
 showed no sample changes from the custom transform support.
+
+With the subsequent prediction tree change, all 456 inputs above decode
+without fallback. Of the 21 inputs that previously needed the general
+reader, three are default-header controls. These now follow the same
+rounding as other Modular XYB images. A separate set of 44 right or
+bottom edge cases from `cjxl -m 1 -d 1` and `-d 2` needed the local
+channel numbering fix for squeeze. Each previously failed to decode on
+the independent path. All 44 and the 34 deep trees described in the
+[Modular tests](README.md#resource-bounds-and-invalid-inputs) agree with
+`djxl` within one code at the original 8- or 16-bit precision, before any
+8-bit TIFF dithering.
+
+Packed as LinearRaw DNGs, the same 78 images have 39,335,037 samples.
+Adobe DNG SDK stage 1 and `djxl` agreed exactly. Native and Wasm gave
+identical raw and rendered outputs, with a maximum raw difference of one
+from the reference. At (153, 116) in a 384×256 test, the old decoder
+gave a green sample of 19 and both references and the new decoder gave
+20. After rendering, green changed from 38 to 51. Rendering the same
+samples stored uncompressed reproduced that change. A separate 180
+corner and edge tests matched `djxl` exactly on all 45 lossless images
+and within one code on all 135 lossy images.
 
 ## Reproducing the checks
 

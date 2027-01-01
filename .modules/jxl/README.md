@@ -44,7 +44,7 @@ fn main {
 - `decode_into(data, out)` returns the header and writes to an existing `FixedArray[UInt16]` of exactly `width * height * channels` elements. A custom `Output` must accept indexed writes in group order. Discard the output on any error because it may be partially filled.
 - Match `DecodeError::Unsupported(_)` to choose another reader. This subset excludes VarDCT, XYB, alpha, embedded ICC profiles, animation, multiple passes and restoration filters. Other cases are `Invalid`, `Truncated` and `LimitExceeded`.
 - Each dimension may be at most 1,048,576. The reader limits the whole image to 160 million samples, the file to 640 MiB and each section or combined `jxlp` payload to 128 MiB.
-- A prediction tree can have up to 8,191 nodes and depth 32. All sections share a budget of 1,048,576 slots for decoding tables, tree fields and palette entries. Groups reuse local ANS tables in sequence. A valid file with a larger model can still raise `LimitExceeded`.
+- A prediction tree can have up to 8,191 nodes and depth 36. All sections share a budget of 1,048,576 slots for decoding tables, tree fields and palette entries. Groups reuse local ANS tables in sequence. A valid file with a larger model can still raise `LimitExceeded`.
 
 ## Writing an image
 

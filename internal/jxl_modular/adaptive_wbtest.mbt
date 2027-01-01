@@ -3,6 +3,33 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
+// At the bottom right of a 5x5 image, only the low bands have a sample.
+// The shared tree predicts 7 for local channel zero and 9 for the rest.
+test "empty edge bands do not consume local Modular channel numbers" {
+  let model : Model = {
+    nodes: [Split(0, 0, 1), Leaf(0, 0, 9, 1), Leaf(1, 0, 7, 1)],
+    code: Reader::new(b"\xf2\x01").entropy(2, 0),
+    weights: None,
+    first_error: 0,
+    error_codes: [],
+  }
+  let band = (w, h) => Channel::{
+    data: FixedArray::make(w * h, 0),
+    start: 0,
+    w,
+    h,
+    shift: 257,
+  }
+  let bands = [band(2, 3), band(3, 3), band(3, 2), band(3, 3)]
+  let grid : BandGrid = { steps: [], bands, sections: [[], bands], }
+  let r = Reader::new(b"\x03")
+  grid.read(r, Some(model), 8, 1, 24, 5, 4, 3)
+  r.end_section()
+  assert_eq(bands[1].data[8], 7)
+  assert_eq(bands[3].data[8], 9)
+}
+
+///|
 // Original 6x4 pattern sent through cjxl at effort 7. One input forces
 // predictor 6, the other lets the encoder choose its own model.
 test "adaptive RGB streams reconstruct all three channels" {

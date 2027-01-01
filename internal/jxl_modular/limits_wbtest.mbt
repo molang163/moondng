@@ -152,6 +152,21 @@ test "the tree limit counts leaves as well as branches" {
 }
 
 ///|
+// Breadth-first, one split and one leaf per level until the final pair.
+// Each seven-byte run encodes eight levels of this unbalanced tree.
+test "the prediction depth limit includes 36 splits on one path" {
+  let level8 = b"\x20\x10\x08\x04\x02\x81\x40"
+  let prefix = b"\xf2\x43\x59" + level8 + level8 + level8 + level8
+  let r = Reader::new(prefix + b"\x20\x10\x00\x40\x3e")
+  assert_eq(r.model().nodes.length(), 73)
+  let deeper = Reader::new(prefix + b"\x20\x10\x08\x00\x20\x1f")
+  assert_true(
+    (Ok(deeper.model()) catch { e => Err(e) })
+    is Err(LimitExceeded("prediction depth")),
+  )
+}
+
+///|
 // 256 independent 256x1 groups, alternating singleton ANS tokens 2 and 4.
 // Charging a fresh 4096-slot table per group would exhaust the model budget.
 test "local ANS tables are overwritten between groups" {

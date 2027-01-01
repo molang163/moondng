@@ -39,7 +39,7 @@ fn Reader::model(
   while nodes.length() < total {
     if nodes.length() == level_end {
       depth += 1
-      guard depth <= 32 else { raise LimitExceeded("prediction depth") }
+      guard depth <= 36 else { raise LimitExceeded("prediction depth") }
       level_end = total
     }
     let property = tree.read(1) - 1
