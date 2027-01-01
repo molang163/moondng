@@ -127,16 +127,16 @@ fn[T : Output] Planes::to_rgb(
       raise Invalid("VarDCT destination size")
     }
     let mut seen = 0
+    // Use the same bias subtraction and matrix rounding as the planar
+    // path below. A separate rounding of the cube can move a dark
+    // sample across a half-code boundary before exposure adjustment.
     for i in 0..<width {
-      let u = y[i] + x[i] + 0.15595420054924858F
-      let t = y[i] - x[i] + 0.15595420054924858F
-      let w = b[i] + 0.15595420054924858F
-      let l = (u * u * u - 0.0037930732552754493F).to_double()
-      let m = (t * t * t - 0.0037930732552754493F).to_double()
-      let s = (w * w * w - 0.0037930732552754493F).to_double()
-      let r = sample_code(Float::from_double(l * yl + m * ym + s * ys), 65535.0)
-      let g = sample_code(Float::from_double(l * gl + m * gm + s * gs), 65535.0)
-      let v = sample_code(Float::from_double(l * bl + m * bm + s * bs), 65535.0)
+      let l = uncompress(y[i] + x[i])
+      let m = uncompress(y[i] - x[i])
+      let s = uncompress(b[i])
+      let r = sample_code(mix_light(l, m, s, yl, ym, ys), 65535.0)
+      let g = sample_code(mix_light(l, m, s, gl, gm, gs), 65535.0)
+      let v = sample_code(mix_light(l, m, s, bl, bm, bs), 65535.0)
       seen = seen | r | g | v
       out[3 * i] = r.to_uint16()
       out[3 * i + 1] = g.to_uint16()
