@@ -25,7 +25,6 @@ fn inverse_rows(primaries : Int32, floating : Bool) -> FixedArray[Double] {
         3.9444153249010792, -0.1646397412331647, -3.3786957282073282, 2.6215879943166169,
         1.7571076153965188,
       ]
-    0 => [-0.2456638125486080, 1.2579210933677976, -0.0122574138656297]
     _ =>
       [
         11.0315666198730469, -9.8669443130493164, -0.1646229922771454, -3.2541472911834717,
@@ -37,7 +36,20 @@ fn inverse_rows(primaries : Int32, floating : Bool) -> FixedArray[Double] {
 
 ///|
 fn Appearance::rows(self : Appearance) -> FixedArray[Double] raise DecodeError {
-  let pr = if self.channels == 1 { 0 } else { self.primaries }
+  if self.channels == 1 {
+    // Project the inverse absorbance onto linear Rec. 709 luminance.
+    // Use the same binary32 weights for both default and custom matrices.
+    let m = match self.opsin {
+      Some(t) => t.inverse
+      None => inverse_rows(1, false)
+    }
+    return FixedArray::makei(3, j => {
+      0.2126F.to_double() * m[j] +
+      0.7152F.to_double() * m[3 + j] +
+      0.0722F.to_double() * m[6 + j]
+    })
+  }
+  let pr = self.primaries
   guard self.opsin is Some(opsin) else {
     return match self.custom {
       Some(g) => g.rows(Basis(inverse_rows(1, false)))
@@ -49,11 +61,6 @@ fn Appearance::rows(self : Appearance) -> FixedArray[Double] raise DecodeError {
   let m = opsin.inverse
   if self.custom is Some(g) {
     return g.rows(Basis(m))
-  }
-  if pr == 0 {
-    return FixedArray::makei(3, j => {
-      0.2126 * m[j] + 0.7152 * m[3 + j] + 0.0722 * m[6 + j]
-    })
   }
   if pr == 1 {
     return m.copy()
@@ -123,7 +130,7 @@ fn[T : Output] Planes::to_rgb(
         Absorbance::new(t.bias[2]),
       )
   }
-  let precise = encoding.depth == 16 && encoding.channels == 3
+  let precise = encoding.depth == 16
   for j in 0..<matrix.length() {
     matrix[j] = if precise {
       (Float::from_double(matrix[j]) * (255.0F / encoding.nits)).to_double()
@@ -143,28 +150,30 @@ fn[T : Output] Planes::to_rgb(
       // X = 0 and B = Y before restoring the three offsets.
       for i in 0..<width {
         let t = y[i]
-        y[i] = Float::from_double(
-          long.uncompress(t) * yl +
-          medium.uncompress(t) * ym +
-          short.uncompress(t) * ys,
+        y[i] = mix_light(
+          long.uncompress(t),
+          medium.uncompress(t),
+          short.uncompress(t),
+          yl,
+          ym,
+          ys,
         )
       }
       return false
     }
-    let gain = yl + ym + ys
     for i in 0..<width {
-      y[i] = Float::from_double(long.uncompress(y[i]) * gain)
+      let v = long.uncompress(y[i])
+      y[i] = mix_light(v, v, v, yl, ym, ys)
     }
     return false
   }
-  // For a gray profile, keep the Y row of linear sRGB to XYZ.
   // An encoded gray frame can still carry non-neutral X and B samples.
   if encoding.channels == 1 {
     for i in 0..<width {
       let l = long.uncompress(y[i] + x[i])
       let m = medium.uncompress(y[i] - x[i])
       let s = short.uncompress(b[i])
-      y[i] = Float::from_double(l * yl + m * ym + s * ys)
+      y[i] = mix_light(l, m, s, yl, ym, ys)
     }
     return false
   }

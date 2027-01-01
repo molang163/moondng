@@ -411,6 +411,45 @@ test "packed linear RGB16 keeps the same near-black codes as the planes" {
 }
 
 ///|
+// The ramp still contains chroma when its header requests linear gray.
+// Reference values from djxl 0.13.0 --bits_per_sample=0.
+test "linear gray projects non-neutral XYB onto the luminance row" {
+  let input = b"\xff\x0a\x88\x00\x24\xe0\x27\x29\x5a\x04" + ramp[9:].to_owned()
+  let g = decode_vardct(input[:], (None : FixedArray[UInt16]?))
+  assert_eq((g.channels, g.depth, g.transfer), (1, 16, 8))
+  for (i, wanted) in [(17, 11045), (189, 24921), (290, 36875), (331, 50350)] {
+    assert_true((sample_code(g.planes[0][i], 65535) - wanted).abs() <= 1)
+  }
+}
+
+///|
+// A linear CFA sample just above black. At 1000 nits the reference is
+// 514.49996 codes. One extra rounding can turn a signal of 2 into 3.
+test "linear gray keeps a near-black CFA sample below the rounding boundary" {
+  let enc : Appearance = {
+    preview: None,
+    kernels: [],
+    opsin: None,
+    animation: None,
+    custom: None,
+    extra: [],
+    xyb: true,
+    channels: 1,
+    depth: 16,
+    floating: false,
+    primaries: 1,
+    transfer: 8,
+    nits: 1000,
+    icc: false,
+  }
+  let p = Planes::new(1, 1)
+  p.data[0][0] = 0.16984007F
+  p.data[2][0] = 0.16984746F
+  assert_false(p.to_rgb(enc, (None : FixedArray[UInt16]?)))
+  assert_eq(sample_code(p.data[0][0], 65535), 514)
+}
+
+///|
 // Keep the frame of the ramp above and replace only the colour header.
 // djxl --bits_per_sample=0, linear RGB16. The first header changes the three biases
 // and all four quantization parameters. The second uses P3 primaries
