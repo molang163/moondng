@@ -1,8 +1,10 @@
 # 在手机里选 DNG、存成片
 
-微信里点开链接，建议先把链接交给 Safari 或 Chrome，再选本地原片。相册选不到 DNG，或拿到 JPEG、HEIC 时，改从「文件」选原片。先用样片试一次导出，能在系统里重新找到照片再调自己的 RAW。切换浏览器时，已选的文件、调整和离线缓存不会随链接一起转移。
+平时从微信收到暗房链接，建议先用 Safari 或 Chrome 打开，拿样片试一次导出。能在系统里找到新照片，再调自己的 RAW。切换浏览器时，已选的文件、调整和离线缓存不会随链接一起转移。
 
-[用 iPhone 做一次 10 分钟检查](iphone-check.md)
+相册选不到 DNG，或暗房收到的是 JPEG、HEIC 时，改从「文件」选原片。在 iPhone 的「照片」里点共享 → [「导出未修改的原片」](https://support.apple.com/zh-cn/111762)，存到「我的 iPhone」。回到暗房点「选择照片」→「选取文件」，找到刚才的 DNG。
+
+想帮忙试微信里的表现，请按[十分钟 iPhone 检查单](iphone-check.md)先在微信里试，再到 Safari 对照。没有 RAW 也能用样片试调亮、导出和找成片。
 
 ## 从微信打开网页
 
@@ -25,26 +27,26 @@
 
 ## 系统选择器实测
 
-2026-12-30，用 `45be882af` 的暗房和公开的 [CC0 样片](../studio/photos/gallery.tsv)做测试。两台都是模拟器，只访问本机测试站。微信有自己的菜单和权限，表中两个测试壳的结果只适用于各自的配置。
+2026-12-30 用 `45be882af` 的暗房和公开的 [CC0 样片](../studio/photos/gallery.tsv)做了首轮测试。2027-01-01 用 `f350bff` 补测了 Safari 从「文件」选片后导出。两台都是模拟器，只访问本机测试站。微信有自己的菜单和权限，表中两个测试壳的结果只适用于各自的配置。
 
 | 入口 | 打开 | 相册选片 | 文件选片 | 调整 | 相册选片后导出 | 文件选片后导出 | 断网重开 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [安卓 Chrome](#安卓-15) | 通 | 通 | 通 | 通 | 通 | 通 | 通 |
 | [安卓 WebView 壳](#安卓-15) | 通 | 通 | 通 | 通 | 断 | 断 | 通 |
-| [iOS Safari](#ios-262) | 通 | 通 | 通 | 通 | 通 | [核验中断](#ios-262) | 通 |
+| [iOS Safari](#ios-262) | 通 | 通 | 通 | 通 | 通 | [通](#safari-选取文件后导出) | 通 |
 | [iOS WKWebView 壳](#ios-262) | 通 | 通 | 通 | 通 | 断 | 断 | 断 |
 | 安卓微信 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 |
 | iOS 微信 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 | 待真机 |
 
-「通」表示这次操作成功，「断」表示这次没有走通。「待真机」表示需要装有微信的真手机。Safari 从「文件」选片后已经点了系统的「下载」，核验在读回成片前中断，保存结果未知。
+「通」表示这次操作成功，「断」表示这次没有走通。「待真机」表示需要装有微信的真手机。
 
 - **选片**要核对网页收到的文件和原件的 SHA-256，并等到照片显示。**调整**要改曝光并看到画面变化。
-- **导出**要在下载目录里找到这次新写入的 JPEG，且字节数和 SHA-256 都与网页生成的文件一致。只弹出提示、出现分享按钮或在内存中生成成片，都不能算下载成功。
+- **导出**要在下载目录里找到这次新写入的 JPEG，核对网页生成的文件大小和 SHA-256，或与同一版命令行按同一配方生成的 JPEG 逐字节比较。只看到保存提示、分享按钮或内存中的成片，都不能算下载成功。
 - **断网重开**要在测试站不可达时重新打开暗房。没下载过的样片仍需联网。
 
 ### 安卓 15
 
-[选片、导出与断网重开，步骤 8、9](https://github.com/molang163/moondng/actions/runs/52665141853/job/162982793288#step:8:1) · [测试入口](../.github/phone/android/pick.py) · [WebView 壳](../.github/phone/android/MainActivity.java)
+[选片、导出与断网重开，步骤 8、9](https://github.com/molang163/moondng/actions/runs/52665141853/job/162982793288#step:8:1) · [测试入口](https://github.com/molang163/moondng/blob/bd05d86fcbd2804c0b0b5e67cc9c8af81dff0977/.github/phone/android/pick.py) · [WebView 壳](https://github.com/molang163/moondng/blob/bd05d86fcbd2804c0b0b5e67cc9c8af81dff0977/.github/phone/android/MainActivity.java)
 
 Pixel 6 模拟器，Chrome 和系统 WebView 都是 124.0.6367.219。把 [LG G4 的 #1043](../studio/photos/gallery.tsv) 写入系统的下载集合，再读回核对。系统照片选择器里能看见它，网页收到 `18.dng`，从文件管理器收到 `1043.dng`。四次收到的都是 20,027,632 字节，SHA-256 均为 `6719693cddbbe348781592144cbd2ac375adbb8ed80e9e8753f429e2a89c97c9`。数字文件名在暗房里按拍摄时间显示。
 
@@ -54,17 +56,26 @@ Chrome 两次都从 `/sdcard/Download/20161227_150823.jpg` 取回了文件。Web
 
 ### iOS 26.2
 
-[四次选片、WKWebView 导出与断网重开](https://github.com/molang163/moondng/actions/runs/52680076714/job/163031934174#step:7:1) · [Safari 从相册下载](https://github.com/molang163/moondng/actions/runs/52693700373/job/163076472740#step:7:1) · [Safari 从文件选片、确认下载后超时](https://github.com/molang163/moondng/actions/runs/52699844540/job/163102602718#step:7:1) · [测试入口](../.github/phone/ios/pick.py) · [WKWebView 壳](../.github/phone/ios/PhoneRaw.m)
+[四次选片、WKWebView 导出与断网重开](https://github.com/molang163/moondng/actions/runs/52680076714/job/163031934174#step:7:1) · [Safari 从相册下载](https://github.com/molang163/moondng/actions/runs/52693700373/job/163076472740#step:7:1) · [Safari 从文件选片、确认下载后超时](https://github.com/molang163/moondng/actions/runs/52699844540/job/163102602718#step:7:1) · [上次的测试入口](https://github.com/molang163/moondng/blob/0a50e9fff4fcd903f5640500021ec0c9f9083155/.github/phone/ios/pick.py) · [WKWebView 壳](https://github.com/molang163/moondng/blob/0a50e9fff4fcd903f5640500021ec0c9f9083155/.github/phone/ios/PhoneRaw.m)
 
 iPhone 17 Pro 模拟器。把 iPhone 12 Pro 拍的 #4264 放进「文件」中 PhoneRaw 的文稿目录，再用 `simctl addmedia` 导入「照片」。XCUITest 分别点「照片图库」和「选取文件」。Safari 和 WKWebView 四次收到的都是 `4264.dng`，29,195,592 字节，SHA-256 均为 `e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2`，与原件一致。没有转成 JPEG 或 HEIC。
 
 四次都把曝光从 0 调到 +1 EV，画面变亮。导出原尺寸普通 JPEG，质量 92。Safari 的相册入口和 WKWebView 的两条入口都读到了网页生成的成片，均为 4,720,046 字节，SHA-256 均为 `e55bf545bd90aaceea06e73d07f5b555ff93cbeb10811e5bbeceb2f3b1541b94`。用同一份配方在原生命令行运行 `moondng develop 4264.dng out.jpg --recipe edits.moondng.json` 得到相同的 JPEG。复核时要用暗房另存的完整配方，包括触屏取样范围（这次是 1182 × 1128）。
 
-首次在 Safari 导出时，脚本停在系统的下载确认框。随后分开补测了两条入口。
-
-- 从相册选片，点「下载」后，在模拟器的 `Library/Safari/Downloads` 子目录找到了同一份 `20201229_142445.jpg`。没有在「文件」App 里再打开它。
-- 从文件选片，点「下载」后等了 220 秒，脚本仍没收到网页的成片信息，没能拿到 SHA-256 去核对下载目录。末帧里，下载确认框已经关闭，暗房仍显示调到 +1 EV 的照片。
+Safari 从相册选片，点「下载」后，在模拟器的 `Library/Safari/Downloads` 子目录找到了同一份 `20201229_142445.jpg`。
 
 WKWebView 壳没有接管下载。页面两次都提示已保存，并显示「分享」，但模拟器数据目录里找不到新增或改写的同一份 JPEG。这里没有点分享，能否用分享另存还需单测。
 
 断网测试中，测试站关闭所有 GET 连接，只接收测量结果。Safari 打开新地址时由 Service Worker 接管，直接请求没缓存的网址也确实失败了。WKWebView 重新启动后无法打开暗房。
+
+#### Safari 选取文件后导出
+
+2026-12-30 从「文件」选片后点了系统的「下载」，脚本等了 220 秒也没收到网页回报，没走到检查下载目录这一步。那次是否保存成功仍然未知。
+
+2027-01-01 在同款模拟器上重走这条路径。网页和原生命令行都从 [`f350bff`](https://github.com/molang163/moondng/commit/f350bffc71aab4045bf6f6a406c8717e2673a755) 构建。点「选择照片」→「选取文件」→ PhoneRaw → `4264.dng`，网页收到的文件大小和 SHA-256 均与原件相同。把曝光调到 +1 EV，预览变亮，导出原尺寸普通 JPEG，质量 92。
+
+Safari 还在询问是否下载时，暗房已经显示了保存提示（Saved to Downloads）。脚本在导出前记下已有的 JPEG，点系统的「下载」后直接扫描模拟器里各个 `Downloads` 目录，只检查新增或改写的文件，跳过未完成的下载。核对结束时，测试脚本仍未收到网页发送的成片信息。
+
+在 `Library/Safari/Downloads` 下找到了新写入的 `20201229_142445.jpg`，共 4,720,046 字节，与同配方命令行成片逐字节相同。取回文件后又与本机独立编译的命令行成片比较，字节全同，能解码为 3024 × 4032 的照片。两条 Safari 路径都查到了磁盘上的文件，尚未在「文件」App 内手动点开。
+
+[构建与对照配方](https://github.com/molang163/moondng/actions/runs/53086045234/job/164386534880#step:5:1) · [选片、调亮、下载与逐字节比较](https://github.com/molang163/moondng/actions/runs/53086045234/job/164387044394#step:7:1) · [测试脚本](https://github.com/molang163/moondng/blob/0d090ef1b1a0dfb9a3edbfaaf378d52bf846232e/.github/phone/ios/pick.py) · [命令行参数](https://github.com/molang163/moondng/blob/0d090ef1b1a0dfb9a3edbfaaf378d52bf846232e/.github/workflows/phone-ios.yml)
