@@ -2,6 +2,10 @@ moondng
 Copyright 2026 moondng contributors
 
 This product includes DNG technology under license by Adobe.
+This product includes Gain Map technology under license by Adobe.
+
+Gain Map specification and patent license
+https://helpx.adobe.com/camera-raw/desktop/hdr-and-advanced-output/gain-map.html
 
 DNG specification and patent license:
 https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
@@ -76,13 +80,23 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-libjxl and jxl-rs (BSD-3-Clause)
---------------------------------
+libjxl, jxl-rs and libjxl-tiny (BSD-3-Clause)
+---------------------------------------------
 https://github.com/libjxl/libjxl/blob/main/LICENSE
 https://github.com/libjxl/jxl-rs/blob/main/LICENSE
+https://github.com/libjxl/libjxl-tiny/blob/8eae18172059d54f5c734ca814f23b96eebff859/LICENSE
 
 Parts of the entropy decoder, color routines, JPEG reconstruction and
 bit reader derive from these projects through jxl-oxide.
+
+jpeg_xl_dither.mbt adapts the kDither pattern and output rounding from
+libjxl v0.13.0, lib/jxl/render_pipeline/stage_write.cc. The original blue
+noise pattern is available at https://momentsingraphics.de/BlueNoise.html#Downloads.
+
+The MoonBit VarDCT encoder adapts parts of libjxl-tiny's encoder/enc_xyb.cc,
+enc_frame.cc, enc_group.cc, enc_adaptive_quantization.cc, ac_context.h
+and quant_weights.{h,cc}. It uses one group, fixed DCT8 blocks, lookup
+tables for the color transform and a block-local quantization estimate.
 
 Copyright (c) the JPEG XL Project Authors.
 All rights reserved.

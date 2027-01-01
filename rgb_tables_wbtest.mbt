@@ -181,3 +181,70 @@ test "RGBTables rejects invalid headers, names, flags, lengths and FLOAT samples
     invalid(bad)
   }
 }
+
+///|
+test "only weighted RGB tables with identical coordinates share a grid" {
+  let header = [2, 0, 0, 0, 0, 0, 0, 0]
+  let bg = [0, 0, 2, 0, 3, 4, 0] + Array::makei(24, i => 10 * i)
+  for (n, gamma, space) in [(2, 3, 4), (3, 3, 4), (2, 2, 4), (2, 3, 1)] {
+    let fg = [1, 0, 65, n, 0, gamma, space, 1] +
+      Array::makei(3 * n * n * n, i => 255 - i)
+    let tables = rgb_tables_fixture(header + bg + fg)
+    assert_eq(tables.shared_grid, n == 2 && gamma == 3 && space == 4)
+    let separate = { ..tables, shared_grid: false, }
+    for hdr in [false, true] {
+      let weights : FixedArray[Double] = [0.0, 0.375]
+      assert_eq(
+        tables.apply(-0.3, 0.45, 1.21, weights, hdr).tuple(),
+        separate.apply(-0.3, 0.45, 1.21, weights, hdr).tuple(),
+      )
+    }
+  }
+  header[4] = 1
+  let fg = [1, 0, 65, 2, 0, 3, 4, 0] + Array::make(24, 80)
+  assert_false(rgb_tables_fixture(header + bg + fg).shared_grid)
+}
+
+///|
+test "profile power stays close to pow on both sides of every interval" {
+  for power in [encode22, decode22] {
+    for i in 0..<(16 * 128) {
+      for offset in [-1, 0, 0x8000, 0xffff] {
+        let bits = (111 << 23) + (i << 16) + offset
+        let x = Float::reinterpret_from_int(bits).to_double()
+        let y = @math.pow(x, power.exponent)
+        assert_true((power.value(x) - y).abs() <= y * 1.0e-15)
+      }
+    }
+    for x in [0.0, 1.0e-20, 1.0] {
+      assert_eq(power.value(x), @math.pow(x, power.exponent))
+    }
+  }
+}
+
+///|
+test "RGB interpolation retries with pow at byte and scene rounding boundaries" {
+  let grid = Array::makei(24, i => (((i / 3) >> (2 - i % 3)) & 1) * 255)
+  let bytes = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3, 0, 1] + grid
+  let profile = decode(container_fixture(root_extra={ 52543: (7, bytes) })).chosen()
+  let look = profile.prepare_look([]).unwrap()
+  let byte : ProfileRounding = SrgbByte
+  let scene : ProfileRounding = SceneFloat
+  let mut different = false
+  for i in 0..<255 {
+    let x = srgb_thresholds[i]
+    let y = 0.5 + (i * 2 + 1).to_double() / 33554432.0
+    assert_false(byte.stable(x))
+    assert_false(scene.stable(y))
+    let precise = look.apply(0.0, 0.0, x, y, 0.18)
+    for rounding in [byte, scene] {
+      let guarded = look.apply(0.0, 0.0, x, y, 0.18, rounding~)
+      assert_eq(guarded.tuple(), precise.tuple())
+    }
+    let fast = look.rgb.unwrap().apply(x, y, 0.18, [0.0], false, quick=true)
+    if fast.tuple() != precise.tuple() {
+      different = true
+    }
+  }
+  assert_true(different)
+}

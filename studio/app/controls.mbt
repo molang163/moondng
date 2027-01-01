@@ -100,6 +100,18 @@ let first_click : Ref[(@edit.Edits, Array[@edit.Edits], Array[@edit.Edits])?] = 
 )
 
 ///|
+/// Finish the old drag or number field before switching the active photo.
+let active_control : Ref[(() -> Unit)?] = Ref(None)
+
+///|
+fn finish_control() -> Unit {
+  if active_control.val is Some(finish) {
+    active_control.val = None
+    finish()
+  }
+}
+
+///|
 /// Label, track and number of one control. Drag anywhere on the track, hold
 /// Shift for small steps, double-click to reset, type a number, or use the
 /// arrow keys. A short line marks the untouched value of a two-way control.
@@ -147,7 +159,8 @@ fn slider(control : Control) -> Js {
     fill.style("width", "\{(place - from).abs()}%")
     row.mark("changed", (value - zero).abs() > control.step * 0.5)
     input.set_str("value", control.format(value))
-    track.attr("aria-valuenow", value.to_string())
+    // Steps of 0.05 do not add up exactly.
+    track.attr("aria-valuenow", ((value * 100.0).round() / 100.0).to_string())
   }
 
   fn write(value : Double, moving : Bool) {
@@ -155,6 +168,7 @@ fn slider(control : Control) -> Js {
   }
 
   let dragging : Ref[Int32?] = Ref(None)
+  let session = Ref(-1)
   let touch_y : Ref[Double?] = Ref(None)
   let last = Ref(0.0)
   let place = Ref(0.0)
@@ -179,8 +193,18 @@ fn slider(control : Control) -> Js {
       first_click.val = None
       stop(e)
     }
+    finish_control()
+    let id = e.num("pointerId").to_int()
+    session.val = view.session
     track.capture(e)
-    dragging.val = Some(e.num("pointerId").to_int())
+    dragging.val = Some(id)
+    active_control.val = Some(() => {
+      dragging.val = None
+      track.release_pointer(id)
+      if app.grabbed is Some(_) {
+        settle()
+      }
+    })
     last.val = e.num("clientX")
     // A vertical swipe must be able to scroll the panel without editing.
     if e.str("pointerType") == "touch" {
@@ -204,7 +228,8 @@ fn slider(control : Control) -> Js {
     }
   })
   track.on("pointermove", e => {
-    if dragging.val != Some(e.num("pointerId").to_int()) {
+    if session.val != view.session ||
+      dragging.val != Some(e.num("pointerId").to_int()) {
       return
     }
     if touch_y.val is Some(y) {
@@ -215,6 +240,7 @@ fn slider(control : Control) -> Js {
       }
       if dy > dx {
         dragging.val = None
+        active_control.val = None
         return
       }
       touch_y.val = None
@@ -232,6 +258,8 @@ fn slider(control : Control) -> Js {
   fn release(e : Js) {
     if dragging.val == Some(e.num("pointerId").to_int()) {
       dragging.val = None
+      active_control.val = None
+      guard session.val == view.session else { return }
       if touch_y.val is Some(_) {
         if e.str("type") != "pointerup" {
           return
@@ -244,6 +272,7 @@ fn slider(control : Control) -> Js {
 
   track.on("pointerup", release)
   track.on("pointercancel", release)
+  track.on("lostpointercapture", release)
   track.on("dblclick", e => {
     stop(e)
     if first_click.val is Some((before, undo, redo)) &&
@@ -281,7 +310,13 @@ fn slider(control : Control) -> Js {
       _ => ()
     }
   })
-  input.on("focus", _ => input.call("select"))
+  input.on("focus", _ => {
+    finish_control()
+    session.val = view.session
+    active_control.val = Some(() => input.call("blur"))
+    input.call("select")
+  })
+  input.on("blur", _ => active_control.val = None)
   input.on("keydown", e => {
     e.call("stopPropagation")
     if e.str("key") == "Enter" {
@@ -289,6 +324,7 @@ fn slider(control : Control) -> Js {
     }
   })
   input.on("change", _ => {
+    guard session.val == view.session else { return }
     if parse_number(input.str("value")) is Some(value) && value.is_finite() {
       write(control.snap(value), false)
     }

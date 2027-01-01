@@ -28,9 +28,10 @@ fn RawImage::scene_output(
   temperature? : Double,
   tint~ : Double = 0.0,
   look? : Bool,
+  tone~ : Tone = Natural,
 ) -> OutputTransform raise DngError {
   let selected = self.chosen()
-  let enabled = look.unwrap_or(selected.default_look(SRGB, Natural))
+  let enabled = look.unwrap_or(selected.default_look(SRGB, tone))
   let masks = if enabled {
     self.masks.map(m => m.for_output(self.meta, plan, false, 0))
   } else {
@@ -38,14 +39,8 @@ fn RawImage::scene_output(
   }
   OutputTransform::new(
     self.meta.camera,
-    SRGB,
-    Natural,
-    0.0,
-    0.0,
-    1.0,
-    false,
-    temperature,
-    tint,
+    { ..DevelopSettings::new(), temperature, tint, },
+    tone,
     output_referred=self.meta.colorimetric_reference != 0,
     selected~,
     masks~,
@@ -78,6 +73,41 @@ pub fn RawImage::scene_color(
   look? : Bool,
   lens~ : Bool = true,
 ) -> SceneColor raise DngError {
+  self.prepare_scene_color(Natural, temperature?, tint~, profile?, look?, lens~)
+}
+
+///|
+/// Color passes for `scene(linear=true)` from the same profile. Call
+/// `to_linear` before edits and `to_display` after them. The latter applies
+/// the optional camera look without a display tone curve. The default
+/// enables the look for HDR camera profiles only. White balance follows
+/// the same rules as `scene_color`.
+pub fn RawImage::scene_linear_color(
+  self : RawImage,
+  temperature? : Double,
+  tint~ : Double = 0.0,
+  look? : Bool,
+  lens~ : Bool = true,
+) -> SceneColor raise DngError {
+  self.prepare_scene_color(
+    Linear,
+    temperature?,
+    tint~,
+    look=look.unwrap_or(self.chosen().info.hdr),
+    lens~,
+  )
+}
+
+///|
+fn RawImage::prepare_scene_color(
+  self : RawImage,
+  tone : Tone,
+  temperature? : Double,
+  tint~ : Double,
+  profile? : Int32,
+  look? : Bool,
+  lens~ : Bool,
+) -> SceneColor raise DngError {
   let selected = match profile {
     Some(p) => self.with_profile(p)
     None => self
@@ -92,9 +122,9 @@ pub fn RawImage::scene_color(
     )
   }
   let plan = self.lens.select(lens)
-  let out = selected.scene_output(plan, temperature?, tint~, look?)
+  let out = selected.scene_output(plan, temperature?, tint~, look?, tone~)
   let balance = if change {
-    let shot = self.scene_output(plan, look=false)
+    let shot = self.scene_output(plan, look=false, tone~)
     out.gains.mapi((i, gain) => gain / shot.gains[i])
   } else {
     []
@@ -218,7 +248,7 @@ pub fn SceneColor::to_display(
   dy : Double,
 ) -> Unit {
   let line = self.line(row, count, x, y, dx, dy)
-  self.out.display_row(row, count, self.geometry, line)
+  self.out.display_row(row, count, self.geometry, line, rounding=SceneFloat)
 }
 
 ///|
@@ -306,6 +336,48 @@ fn RenderSource::camera_pixel(
 }
 
 ///|
+// An identity warp still clips the camera channels. Within the Bayer
+// border write red/blue and green sites in separate passes, so each pass
+// has fixed channel offsets and needs no RGB allocation per pixel.
+fn[T : RowChannel] Mosaic::clipped_row(
+  self : Mosaic,
+  dst : FixedArray[T],
+  start : Int32,
+  stride : Int32,
+  x : Int32,
+  y : Int32,
+  count : Int32,
+  limits : RGB,
+) -> Unit {
+  let RGB(hr, hg, hb) = limits
+  let base = y * self.width + x
+  let phase = self.bayer.phase(x, y)
+  let color = phase & 2 // red row (0) or blue row (2)
+  let other = 2 - color
+  let color_limit = if color == 0 { hr } else { hb }
+  let other_limit = if color == 0 { hb } else { hr }
+  let first = if phase is (1 | 2) { 1 } else { 0 }
+  for p = first; p < count; p = p + 2 {
+    let i = base + p
+    let k = (start + p * stride) * 3
+    dst[k + color] = T::write(self.values[i].clamp(min=0.0, max=color_limit))
+    dst[k + 1] = T::write(self.adjacent_mean(i).clamp(min=0.0, max=hg))
+    dst[k + other] = T::write(
+      self.diagonal_mean(i).clamp(min=0.0, max=other_limit),
+    )
+  }
+  for p = 1 - first; p < count; p = p + 2 {
+    let i = base + p
+    let k = (start + p * stride) * 3
+    let h = self.pair_sum(i, 1) * 0.5
+    let v = self.pair_sum(i, self.width) * 0.5
+    dst[k + color] = T::write(h.clamp(min=0.0, max=color_limit))
+    dst[k + 1] = T::write(self.values[i].clamp(min=0.0, max=hg))
+    dst[k + other] = T::write(v.clamp(min=0.0, max=other_limit))
+  }
+}
+
+///|
 fn[T : RowChannel] RenderSource::camera_row(
   self : RenderSource,
   dst : FixedArray[T],
@@ -318,11 +390,22 @@ fn[T : RowChannel] RenderSource::camera_row(
 ) -> Unit {
   let x = left - self.origin_x
   let y = top - self.origin_y
+  let j = self.source.local_y(y)
   if self.warp is Some(_) {
     // Clamping after a warp precedes camera clipping. With no intervening
     // operations we can combine the two upper bounds once for this row.
     let gains = self.gains
-    let RGB(hr, hg, hb) = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    let limits = out.camera_value(gains[0], gains[1], gains[2], 0.0)
+    if self.rows is None &&
+      self.source is Average(m, _) &&
+      x > 0 &&
+      x + count < m.width &&
+      j > 0 &&
+      j + 1 < m.height {
+      m.clipped_row(dst, start, stride, x, j, count, limits)
+      return
+    }
+    let RGB(hr, hg, hb) = limits
     for p in 0..<count {
       let RGB(r, g, b) = if self.rows is Some(cache) {
         cache.pixel(left + p, top)
@@ -338,7 +421,6 @@ fn[T : RowChannel] RenderSource::camera_row(
   }
   // Most default crops leave a full interpolation border. Resolve the
   // reconstruction and the start of the alternating CFA row only once.
-  let j = self.source.local_y(y)
   if self.source is Average(m, _) &&
     self.preview_gain == 1.0 &&
     x > 0 &&
@@ -379,19 +461,43 @@ fn[T : RowChannel] OutputTransform::linear_row(
 ) -> Unit {
   // Resolve the common matrix-only transform once per row. Preserve the
   // original multiplication order, including the final exposure scalar.
-  if balance.is_empty() &&
-    excess.length() == 0 &&
-    self.hue_sat is None &&
+  if excess.length() == 0 &&
     self.profile_gain is None &&
-    self.stage == SRGB &&
-    self.gains.length() == 3 &&
-    self.profile is Some(profile) {
-    let matrix = profile.matrix
+    self.matrix is Some(matrix) {
     let gain = self.gain
+    if !balance.is_empty() {
+      let red = balance[0]
+      let green = balance[1]
+      let blue = balance[2]
+      let recover = scene && self.clip_camera
+      for p in 0..<count {
+        let i = p * 3
+        let r = T::read(row[i])
+        let g = T::read(row[i + 1])
+        let b = T::read(row[i + 2])
+        // Recovered highlights use the original white as their limit.
+        let extra = if recover { r.max(g).max(b).max(1.0) - 1.0 } else { 0.0 }
+        let RGB(r, g, b) = self.camera_value(
+          r * red,
+          g * green,
+          b * blue,
+          extra,
+        )
+        let RGB(r, g, b) = if extra > 0.0 {
+          self.linear_rgb(0.0, 0.0, r, g, b, 1.0 + extra)
+        } else {
+          let RGB(r, g, b) = matrix.apply(r, g, b)
+          RGB(r * gain, g * gain, b * gain)
+        }
+        row[i] = T::write(r)
+        row[i + 1] = T::write(g)
+        row[i + 2] = T::write(b)
+      }
+      return
+    }
     for p in 0..<count {
       let i = p * 3
-      let RGB(r, g, b) = matrix_rgb(
-        matrix,
+      let RGB(r, g, b) = matrix.apply(
         T::read(row[i]),
         T::read(row[i + 1]),
         T::read(row[i + 2]),
@@ -445,6 +551,7 @@ fn[T : RowChannel] OutputTransform::display_row(
   count : Int32,
   g : RenderGeometry,
   line : PixelLine,
+  rounding~ : ProfileRounding = Exact,
 ) -> Unit {
   if self.look is None && self.midtones == 1.0 && self.saturation == 1.0 {
     if self.tone == Natural {
@@ -478,20 +585,33 @@ fn[T : RowChannel] OutputTransform::display_row(
     let gain = look.shadow_gain
     for p in 0..<count {
       let i = p * 3
-      let RGB(r, g, b) = matrix_rgb(
-        to_rimm,
+      let RGB(r, g, b) = to_rimm.apply(
         T::read(row[i]),
         T::read(row[i + 1]),
         T::read(row[i + 2]),
       )
       let RGB(r, g, b) = tone_channels(false, gain, None, r, g, b)
-      let RGB(r, g, b) = matrix_rgb(to_srgb, r, g, b)
+      let RGB(r, g, b) = to_srgb.apply(r, g, b)
       let RGB(r, g, b) = natural(r, g, b)
       row[i] = T::write(r)
       row[i + 1] = T::write(g)
       row[i + 2] = T::write(b)
     }
     return
+  }
+  // Enable guarded interpolation only when the table is the last
+  // operation before the indicated conversion.
+  let rounding = if self.tone == Clip &&
+    self.midtones == 1.0 &&
+    self.saturation == 1.0 &&
+    self.look is Some(look) &&
+    !look.hdr &&
+    look.rgb is Some(tables) &&
+    tables.shared_grid &&
+    tables.tables[0].gamma == 3 {
+    rounding
+  } else {
+    Exact
   }
   let { x, y, dx, dy, } = line
   for p in 0..<count {
@@ -504,6 +624,7 @@ fn[T : RowChannel] OutputTransform::display_row(
       T::read(row[i]),
       T::read(row[i + 1]),
       T::read(row[i + 2]),
+      rounding~,
     )
     row[i] = T::write(r)
     row[i + 1] = T::write(green)

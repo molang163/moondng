@@ -86,31 +86,37 @@ let exp2f_shift_scaled : Double = d(0x42E8000000000000UL)
 let powf_oflow_bound : Double = d(0x405FFFFFFFD1D571UL)
 
 ///|
-fn two_sum(a : Double, b : Double) -> (Double, Double) {
+// Keep the high and low parts together without a heap-allocated tuple.
+// The emulated fused multiply-add uses five of these pairs per call.
+#valtype
+priv struct DoublePair(Double, Double)
+
+///|
+fn two_sum(a : Double, b : Double) -> DoublePair {
   let s = a + b
   let bb = s - a
-  (s, a - (s - bb) + (b - bb))
+  DoublePair(s, a - (s - bb) + (b - bb))
 }
 
 ///|
-fn veltkamp_split(a : Double) -> (Double, Double) {
+fn veltkamp_split(a : Double) -> DoublePair {
   let c = 134217729.0 * a
   let hi = c - (c - a)
-  (hi, a - hi)
+  DoublePair(hi, a - hi)
 }
 
 ///|
-fn two_prod(a : Double, b : Double) -> (Double, Double) {
+fn two_prod(a : Double, b : Double) -> DoublePair {
   let p = a * b
-  let (ah, al) = veltkamp_split(a)
-  let (bh, bl) = veltkamp_split(b)
-  (p, ah * bh - p + ah * bl + al * bh + al * bl)
+  let DoublePair(ah, al) = veltkamp_split(a)
+  let DoublePair(bh, bl) = veltkamp_split(b)
+  DoublePair(p, ah * bh - p + ah * bl + al * bh + al * bl)
 }
 
 ///|
 /// `a + b` rounded to odd.
 fn add_round_to_odd(a : Double, b : Double) -> Double {
-  let (s, err) = two_sum(a, b)
+  let DoublePair(s, err) = two_sum(a, b)
   if err == 0.0 {
     return s
   }
@@ -127,8 +133,8 @@ fn add_round_to_odd(a : Double, b : Double) -> Double {
 /// emulation via rounding to odd). Valid without overflow/underflow, which
 /// holds for the arguments used by `powf`.
 fn fma_f64(a : Double, b : Double, c : Double) -> Double {
-  let (uh, ul) = two_prod(a, b)
-  let (th, tl) = two_sum(c, uh)
+  let DoublePair(uh, ul) = two_prod(a, b)
+  let DoublePair(th, tl) = two_sum(c, uh)
   th + add_round_to_odd(tl, ul)
 }
 

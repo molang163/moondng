@@ -97,7 +97,7 @@ fn Ifd::preview_color(
       return space.color(planes)
     }
   }
-  if info.compression == 7 {
+  if info.compression is (7 | 34892) {
     let mut profile = None
     for i, offset in layout.offsets {
       let jpeg = JpegReader::open(

@@ -164,8 +164,6 @@ test "packed RGB warps match three full planes including recycled bilinear borde
     (i * i % 101).to_double() / 112.0
   })
   let plane = Mosaic::{ width, height, bayer: GBRG, values, }
-  let rows = WarpRows::new(op, width, height)
-  assert_true(rows.capacity < height)
   let all = Array::makei(3, _ => FixedArray::make(width * height, 0.0))
   for i in 0..<(width * height) {
     let RGB(r, g, b) = plane.interpolate(i % width, i / width)
@@ -173,14 +171,23 @@ test "packed RGB warps match three full planes including recycled bilinear borde
     all[1][i] = g
     all[2][i] = b
   }
-  for y in 0..<height {
-    rows.prepare(Average(plane, None), y, [], [1.0, 1.0, 1.0])
-    for x in 0..<width {
-      let f = op.position(x, y, 0).filter(a, 1, height)
-      let RGB(r, g, b) = rows.pixel(x, y)
-      assert_eq(r, f.plane(all[0], width))
-      assert_eq(g, f.plane(all[1], width))
-      assert_eq(b, f.plane(all[2], width))
+  let curves = Array::makei(3, c => {
+    let k = op.curves[0].copy()
+    k[0] += c.to_double() * 0.01
+    k
+  })
+  for lens in [op, { ..op, curves, high: op.high + 0.02, }] {
+    let rows = WarpRows::new(lens, width, height)
+    assert_true(rows.capacity < height)
+    for y in 0..<height {
+      rows.prepare(Average(plane, None), y, [], [1.0, 1.0, 1.0])
+      for x in 0..<width {
+        let RGB(r, g, b) = rows.pixel(x, y)
+        for c, value in [r, g, b] {
+          let f = lens.position(x, y, c).filter(a, 1, height)
+          assert_eq(value, f.plane(all[c], width))
+        }
+      }
     }
   }
 }

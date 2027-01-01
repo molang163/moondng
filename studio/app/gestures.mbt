@@ -169,7 +169,7 @@ fn cancel_tool() -> Unit {
   if app.grabbed is Some(before) && app.current is Some(frame) {
     app.grabbed = None
     let geometry = frame.edits.geometry != before.geometry
-    app.revision += 1
+    discard_adjustment()
     frame.edits = before
     if geometry {
       view.moved()
@@ -232,10 +232,12 @@ fn pick_white(e : Js) -> Unit {
         say(
           "这里没法当作灰色，请换一个不过曝的中性位置", "This spot cannot be gray. Choose a neutral area that is not clipped",
         ),
+        photo_only=true,
       )
       refresh()
-      return
+      return false
     }
     change(with_white(edits(), temperature, number_of(white, "tint")))
+    true
   })
 }

@@ -478,50 +478,6 @@ fn Ifd::reserve_metadata(
 }
 
 ///|
-// Samsung stores one NV21 strip. The original reports the size of RGB
-// triples, so require the exact half-size payload at EOF. A repacked DNG
-// can store the same strip elsewhere with its correct byte count.
-fn Ifd::packed_preview(
-  self : Ifd,
-  available : UInt64,
-  reported : UInt64,
-) -> Int32 raise DngError {
-  guard reported > 0 &&
-    self.scalar(254, default=0) == 1 &&
-    self.scalar(262) == 6 &&
-    self.scalar(259) == 1 &&
-    self.scalar(277) == 3 &&
-    self.scalar(284, default=1) == 1 &&
-    (!self.entries.contains(530) || self.ints(530, 2) == [2, 2]) else {
-    return 0
-  }
-  let width = self.scalar(256)
-  let height = self.scalar(257)
-  guard width > 0 &&
-    height > 0 &&
-    width % 2 == 0 &&
-    height % 2 == 0 &&
-    self.scalar(278) == height else {
-    return 0
-  }
-  let actual = width.to_uint64() * height.to_uint64() / 2 * 3
-  guard actual <= 0x7fff_ffffUL &&
-    (
-      (reported == actual && available >= actual) ||
-      (reported == actual * 2 && available == actual)
-    ) else {
-    return 0
-  }
-  ignore(self.field(273, self.int_types(273), count=1))
-  ignore(self.field(279, self.int_types(279), count=1))
-  let (_, n, _) = self.field(258, [3])
-  guard n is (1 | 3) && self.ints(258, n) is ([4, 2, 0] | [12]) else {
-    return 0
-  }
-  actual.to_int()
-}
-
-///|
 // Keep reduced images out of the sensor span, including any undeclared
 // row margins. This needs only their byte ranges, never a preview decoder.
 fn Ifd::reserve_preview(
@@ -641,6 +597,7 @@ fn Ifd::raw_area(self : Ifd) -> Int32 raise DngError {
 fn raw_ifds(
   data : Bytes,
   other~ : Array[Ifd] = [],
+  keep_other_raw~ : Bool = false,
 ) -> (Ifd, Ifd, Array[(Int32, Int32)]) raise DngError {
   let (file, big) = tiff_header(data)
   let first = file.index(if big { 8 } else { 4 }, big)
@@ -682,6 +639,9 @@ fn raw_ifds(
     }
     let candidate = dir.raw_area()
     if candidate > area {
+      if keep_other_raw && area > 0 {
+        other.push(best)
+      }
       best = dir
       area = candidate
     } else if candidate == 0 {
@@ -691,6 +651,10 @@ fn raw_ifds(
         1_000_000 - tables.length(),
         (a, b) => tables.push((a.to_int(), b.to_int())),
       )
+    } else if keep_other_raw {
+      // A multi-shot DNG can have a full sensor SubIFD on every frame.
+      // A rewrite needs those directories even when decoding only one.
+      other.push(dir)
     }
     for ptr in children {
       if ptr == 0 {

@@ -21,7 +21,8 @@ pub fn Modular::parse(
     None
   } else {
     let channels = ModularChannels::from_params(params)
-    let (header, ma_ctx) = read_and_validate_local_modular_header(
+    let header = ModularHeader::parse(bs)
+    let ma_ctx = header.validate_and_read_ma(
       bs,
       channels,
       params.ma_config,
@@ -197,13 +198,13 @@ pub fn ModularChannelInfo::original_size(
 }
 
 ///|
-fn read_and_validate_local_modular_header(
+fn ModularHeader::validate_and_read_ma(
+  header : ModularHeader,
   bs : @bitstream.Bitstream,
   channels : ModularChannels,
   global_ma_config : MaConfig?,
   tracker : @grid.AllocTracker?,
-) -> (ModularHeader, MaConfig) raise @bitstream.JxlError {
-  let header = ModularHeader::parse(bs)
+) -> MaConfig raise @bitstream.JxlError {
   if header.nb_transforms > 512 {
     raise @bitstream.ProfileConformance("nb_transforms too large")
   }
@@ -215,7 +216,7 @@ fn read_and_validate_local_modular_header(
   if nb_channels_tr > 1 << 16 {
     raise @bitstream.ProfileConformance("nb_channels_tr too large")
   }
-  let ma_ctx = if header.use_global_tree {
+  if header.use_global_tree {
     match global_ma_config {
       Some(config) => config
       None => raise modular_error("GlobalMaTreeNotAvailable")
@@ -231,5 +232,4 @@ fn read_and_validate_local_modular_header(
     let node_limit = if limit < 1UL << 20 { limit.to_int() } else { 1 << 20 }
     MaConfig::parse(bs, { tracker, node_limit, depth_limit: 2048, })
   }
-  (header, ma_ctx)
 }

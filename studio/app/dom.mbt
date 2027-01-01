@@ -133,6 +133,10 @@ extern "js" fn Js::capture(self : Js, event : Js) -> Unit =
   #|(e, event) => { try { e.setPointerCapture(event.pointerId) } catch {} }
 
 ///|
+extern "js" fn Js::release_pointer(self : Js, id : Int32) -> Unit =
+  #|(e, id) => { if (e.hasPointerCapture(id)) e.releasePointerCapture(id) }
+
+///|
 extern "js" fn after(ms : Double, act : () -> Unit) -> Int32 =
   #|(ms, act) => setTimeout(act, ms)
 
@@ -153,8 +157,36 @@ extern "js" fn store(key : String, value : String) -> Unit =
   #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
 
 ///|
-extern "js" fn prefers_chinese() -> Bool =
-  #|() => (navigator.languages ?? [navigator.language]).some(l => /^zh/i.test(l))
+/// The tab can be killed without an error event. Remember only the size,
+/// never the name or contents of a file, and only for this tab.
+extern "js" fn interrupted() -> Bool =
+  #|() => { try { return !!sessionStorage.getItem("moondng-processing"); } catch { return false; } }
+
+///|
+extern "js" fn processing(size : String) -> Unit =
+  #|(size) => {
+  #|  try {
+  #|    if (size) sessionStorage.setItem("moondng-processing", size);
+  #|    else sessionStorage.removeItem("moondng-processing");
+  #|  } catch {}
+  #|}
+
+///|
+/// The words that never change are in index.html, which shows them before
+/// this program has arrived.
+extern "js" fn show_words(chinese : Bool) -> Unit =
+  #|(chinese) => showWords(chinese)
+
+///|
+/// Carry on with what somebody chose while this program was on its way.
+extern "js" fn take_over(open : (Js) -> Unit) -> Unit =
+  #|(open) => {
+  #|  const button = takeOver(), input = document.getElementById("file");
+  #|  document.documentElement.classList.remove("held");
+  #|  if (input.files.length) open([...input.files]);
+  #|  else button?.click();
+  #|  input.value = "";
+  #|}
 
 ///|
 extern "js" fn on_resize(element : Js, act : () -> Unit) -> Unit =
@@ -194,14 +226,16 @@ extern "js" fn files_of(event : Js) -> Js =
   #|(event) => Array.from(event.dataTransfer?.files ?? event.target?.files ?? [])
 
 ///|
-/// A photograph packed into the page, or fetched next to it.
+/// A photograph packed into the page, or fetched next to it. A download
+/// reports its share when the server names the size.
 extern "js" fn sample_file(
   id : String,
   name : String,
+  progress : (Double) -> Unit,
   act : (Js) -> Unit,
   fail : () -> Unit,
 ) -> Js =
-  #|(id, name, act, fail) => {
+  #|(id, name, progress, act, fail) => {
   #|  const packed = document.getElementById("sample-" + id);
   #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
   #|  const controller = new AbortController(), {signal} = controller;
@@ -218,7 +252,15 @@ extern "js" fn sample_file(
   #|    }
   #|    const response = await fetch(url, {signal});
   #|    if (!response.ok) throw Error(response.statusText);
-  #|    const blob = await response.blob();
+  #|    const total = Number(response.headers.get("content-length")), parts = [];
+  #|    if (total) {
+  #|      const reader = response.body.getReader();
+  #|      for (let got = 0, next; !(next = await reader.read()).done;) {
+  #|        parts.push(next.value);
+  #|        progress(Math.min((got += next.value.length) / total, 1));
+  #|      }
+  #|    }
+  #|    const blob = total ? new Blob(parts) : await response.blob();
   #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
   #|    return blob;
   #|  }
@@ -226,6 +268,26 @@ extern "js" fn sample_file(
   #|    blob => { if (!signal.aborted) act(new File([blob], name, { lastModified: 0 })); },
   #|    () => { if (!signal.aborted) fail(); });
   #|  return controller;
+  #|}
+
+///|
+/// Mark the examples that are out of reach while there is no connection.
+extern "js" fn watch_samples(cards : Js) -> Unit =
+  #|(cards) => {
+  #|  async function check() {
+  #|    let cache;
+  #|    try {
+  #|      if (!navigator.onLine) cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
+  #|    } catch {}
+  #|    for (const card of cards.children) {
+  #|      const id = card.dataset.sample;
+  #|      const here = document.getElementById("sample-" + id) || await cache?.match("samples/" + id + ".dng");
+  #|      card.classList.toggle("away", !here && !navigator.onLine);
+  #|    }
+  #|  }
+  #|  addEventListener("online", check);
+  #|  addEventListener("offline", check);
+  #|  check();
   #|}
 
 ///|
@@ -245,9 +307,21 @@ extern "js" fn download_file(
   #|}
 
 ///|
+extern "js" fn make_file(bytes : Js, name : String, kind : String) -> Js =
+  #|(bytes, name, kind) => new File([bytes], name, {type: kind})
+
+///|
 fn save_parts(parts : FixedArray[Js], name : String, kind : String) -> Unit {
   ignore(download_file(parts, name, kind))
 }
+
+///|
+extern "js" fn text_part(text : String) -> Js =
+  #|text => text
+
+///|
+extern "js" fn read_text(file : Js, done : (String) -> Unit) -> Unit =
+  #|(file, done) => { file.text().then(done, () => done("")) }
 
 ///|
 extern "js" fn can_share(file : Js) -> Bool =
@@ -292,16 +366,27 @@ extern "js" fn Js::put(
 ///|
 /// Show RGBA pixels as the background of an element. Unlike a canvas this
 /// adds no layer for the browser to blend whenever the photograph changes.
+/// Retry once with the original RGBA if Safari lost the bitmap while encoding
+/// the CSS image. Report that loss before releasing the temporary canvas.
 extern "js" fn Js::backdrop(
   self : Js,
   buffer : Js,
   width : Int32,
   height : Int32,
-) -> Unit =
+) -> Bool =
   #|(e, buffer, w, h) => {
   #|  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  #|  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(buffer), w), 0, 0);
-  #|  e.style.backgroundImage = `url(${c.toDataURL()})`;
+  #|  const g = c.getContext("2d", { willReadFrequently: true });
+  #|  const pixels = new ImageData(new Uint8ClampedArray(buffer), w);
+  #|  g.putImageData(pixels, 0, 0);
+  #|  let url = c.toDataURL();
+  #|  const lost = g.getImageData(w >> 1, h >> 1, 1, 1).data[3] === 0;
+  #|  if (lost) {
+  #|    g.putImageData(pixels, 0, 0);
+  #|    url = c.toDataURL();
+  #|  }
+  #|  e.style.backgroundImage = `url(${url})`;
+  #|  return lost;
   #|}
 
 ///|
@@ -314,28 +399,63 @@ extern "js" fn decode_picture(
   act : (Js) -> Unit,
 ) -> Unit =
   #|(buffer, w, h, act) => {
-  #|  const source = w ? new ImageData(new Uint8ClampedArray(buffer), w, h) : new Blob([buffer], { type: "image/jpeg" });
-  #|  createImageBitmap(source, { imageOrientation: "none" }).then(act, () => {});
+  #|  if (!w) {
+  #|    // WebKit can allocate a very large bitmap for a full-size JPEG.
+  #|    // An image lets it pick a decode size for the canvas instead.
+  #|    const url = URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" }));
+  #|    const image = new Image();
+  #|    image.onload = () => { try { act(image); } finally { URL.revokeObjectURL(url); } };
+  #|    image.onerror = () => URL.revokeObjectURL(url);
+  #|    image.src = url;
+  #|    return;
+  #|  }
+  #|  const source = new ImageData(new Uint8ClampedArray(buffer), w, h);
+  #|  createImageBitmap(source).then(bitmap => {
+  #|    try { act(bitmap); } finally { bitmap.close(); }
+  #|  }, () => {});
   #|}
 
 ///|
-/// Fill the canvas with a picture stored in one of the eight TIFF
-/// orientations. The canvas gets the shape of the picture and the height.
-extern "js" fn Js::paint_turned(
+/// Draw a TIFF-oriented picture directly into the destination canvas.
+extern "js" fn Js::draw_turned(
   self : Js,
   source : Js,
   orientation : Int32,
+  width : Int32,
   height : Int32,
+  transform : FixedArray[Double],
 ) -> Unit =
-  #|(c, s, o, height) => {
-  #|  const w = s.width, h = s.height, side = o > 4, W = side ? h : w, H = side ? w : h;
-  #|  const k = Math.min(1, height / H), g = c.getContext("2d");
-  #|  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
-  #|  g.imageSmoothingQuality = "high"; g.scale(c.width / W, c.height / H);
+  #|(c, s, o, width, height, transform) => {
+  #|  const w = s.width, h = s.height, g = c.getContext("2d");
+  #|  c.width = width; c.height = height;
+  #|  g.imageSmoothingQuality = "high"; g.setTransform(...transform);
   #|  const m = [, , [-1, 0, 0, 1, w, 0], [-1, 0, 0, -1, w, h], [1, 0, 0, -1, 0, h], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, h, 0], [0, -1, -1, 0, h, w], [0, -1, 1, 0, 0, w]][o];
   #|  if (m) g.transform(...m);
   #|  g.drawImage(s, 0, 0);
   #|  g.setTransform(1, 0, 0, 1, 0, 0);
+  #|}
+
+///|
+extern "js" fn Js::read_pixels(self : Js) -> FixedArray[Int32] =
+  #|(c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data
+
+///|
+/// The rendered photograph is opaque, including black pixels. Safari
+/// can return a transparent bitmap after a GPU restart without contextlost.
+extern "js" fn Js::lost_picture(self : Js) -> Bool =
+  #|c => c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 0
+
+///|
+/// The histogram and mosaic may legitimately be transparent in the center.
+extern "js" fn Js::empty_bitmap(self : Js) -> Bool =
+  #|c => !new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer).some(v => v !== 0)
+
+///|
+/// Small thumbnails can outlive the corresponding decoded photograph.
+extern "js" fn Js::save_swatch(self : Js) -> () -> Unit =
+  #|c => {
+  #|  const g = c.getContext("2d"), pixels = g.getImageData(0, 0, c.width, c.height);
+  #|  return () => g.putImageData(pixels, 0, 0);
   #|}
 
 ///|
@@ -433,16 +553,79 @@ extern "js" fn add_counts(sum : FixedArray[Double], buffer : Js) -> Unit =
 // Workers
 
 ///|
-/// Load the engine for the pool and the thumbnail worker.
-extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit =
-  #|(act, fail) => {
-  #|  const packed = document.getElementById("engine-wasm");
-  #|  const bytes = packed ? fetch("data:application/wasm;base64," + packed.textContent.trim()) : fetch("engine.wasm");
+/// Load the engine for the pool and the thumbnail worker. A download tells
+/// its share and starts again after a lost connection.
+extern "js" fn load_engine(
+  mobile : Bool,
+  progress : (Double) -> Unit,
+  act : (Js) -> Unit,
+  fail : (String) -> Unit,
+) -> Unit =
+  #|(mobile, progress, act, fail) => {
+  #|  const name = mobile ? "mobile" : "engine";
+  #|  const packed = document.getElementById(name + "-wasm");
+  #|  async function download() {
+  #|    // The head of the page has already asked for this file once.
+  #|    const early = engineFiles[name];
+  #|    delete engineFiles[name];
+  #|    const response = await (early ?? fetch(engineNames[name], {cache: "reload"}));
+  #|    if (!response.ok) throw Error(response.status);
+  #|    const parts = [], reader = response.body.getReader();
+  #|    let got = 0;
+  #|    for (let part; !(part = await reader.read()).done;) {
+  #|      parts.push(part.value);
+  #|      got += part.value.length;
+  #|      progress(got / engineSizes[name]);
+  #|    }
+  #|    // Some browsers accept and cache a file that stops halfway.
+  #|    if (got !== engineSizes[name]) throw Error(got + " bytes");
+  #|    return new Blob(parts).arrayBuffer();
+  #|  }
+  #|  async function bytes() {
+  #|    if (packed && Uint8Array.fromBase64) return Uint8Array.fromBase64(packed.textContent).buffer;
+  #|    if (packed) return (await fetch("data:application/wasm;base64," + packed.textContent.trim())).arrayBuffer();
+  #|    for (;;) {
+  #|      try { return await download() }
+  #|      catch (e) { console.warn("Engine download", e) }
+  #|      // The primary pointer may have changed since the last online visit.
+  #|      // Both engines speak the same protocol. Never fetch the other one.
+  #|      try {
+  #|        const other = mobile ? "engine" : "mobile";
+  #|        const saved = await globalThis.caches?.match(new URL(engineNames[other], location.href));
+  #|        if (saved?.ok) {
+  #|          const bytes = await saved.arrayBuffer();
+  #|          if (bytes.byteLength === engineSizes[other]) return bytes;
+  #|        }
+  #|      } catch (e) { console.warn("Engine cache", e) }
+  #|      await new Promise(again => setTimeout(again, 2000));
+  #|    }
+  #|  }
   #|  // WebKit can abort even after startup when several workers use the
   #|  // same compiled module. Give each worker its own bytes to compile.
-  #|  bytes.then(r => r.arrayBuffer())
+  #|  bytes()
   #|    .then(b => navigator.vendor.startsWith("Apple") ? b : WebAssembly.compile(b))
   #|    .then(act, e => fail(String(e?.message ?? e)));
+  #|}
+
+///|
+/// Keep the website for use without a network. This waits until the engine
+/// runs, so that it does not compete with the first download.
+extern "js" fn keep_offline(mobile : Bool) -> Unit =
+  #|(mobile) => {
+  #|  const worker = navigator.serviceWorker;
+  #|  if (document.getElementById("engine-wasm") || !worker || !isSecureContext) return;
+  #|  let known = worker.controller?.scriptURL;
+  #|  worker.oncontrollerchange = () => {
+  #|    const previous = known;
+  #|    known = worker.controller?.scriptURL;
+  #|    // First install and a switch of cached engines need no reload.
+  #|    if (!previous || previous !== known) return;
+  #|    // A file chooser can be open before the page has a photo to show.
+  #|    const busy = document.querySelector("html:is(.open, .waiting, .held), dialog[open], .loading");
+  #|    if (!navigator.userActivation?.hasBeenActive && !busy && document.hasFocus()) location.reload();
+  #|  };
+  #|  worker.register("./sw.js?" + (mobile ? "mobile" : "engine"))
+  #|    .catch(e => console.warn("Offline cache", e));
   #|}
 
 ///|
@@ -450,12 +633,12 @@ extern "js" fn load_engine(act : (Js) -> Unit, fail : (String) -> Unit) -> Unit 
 /// callbacks too, otherwise an open or export can wait forever.
 extern "js" fn spawn() -> Js =
   #|() => {
-  #|  const packed = document.getElementById("worker-js");
-  #|  const url = packed ? URL.createObjectURL(new Blob([packed.textContent], { type: "text/javascript" })) : "worker.js";
+  #|  const source = document.getElementById("worker-js").textContent;
+  #|  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   #|  let worker;
   #|  try { worker = new Worker(url) }
   #|  catch (e) { return {failure: String(e.message || e), terminate() {}} }
-  #|  finally { if (packed) URL.revokeObjectURL(url) }
+  #|  finally { URL.revokeObjectURL(url) }
   #|  const pending = worker.pending = new Map();
   #|  worker.onmessage = async ({data}) => {
   #|    const request = pending.get(data.id);
@@ -467,7 +650,7 @@ extern "js" fn spawn() -> Js =
   #|      } catch (e) { worker.postMessage({kind: "bytes", error: String(e.message || e)}) }
   #|      return;
   #|    }
-  #|    pending.delete(data.id);
+  #|    if (data.kind !== "progress") pending.delete(data.id);
   #|    request.act(data);
   #|  };
   #|  worker.onerror = worker.onmessageerror = e => {
@@ -489,21 +672,47 @@ extern "js" fn post(
   fields : String,
   key : String,
   value : Js,
+  linear : Js,
   give : Bool,
   act : (Js) -> Unit,
 ) -> Unit =
-  #|(worker, kind, id, fields, key, value, give, act) => {
+  #|(worker, kind, id, fields, key, value, linear, give, act) => {
   #|  if (worker.failure) return queueMicrotask(() => act({error: worker.failure}));
   #|  const m = { kind, id, ...JSON.parse(fields) };
   #|  if (key) m[key] = value;
+  #|  if (linear) m.linear = linear;
   #|  // A WebKit blob worker on file: cannot read a cloned File. Let the
   #|  // page transfer only the requested range, keeping the same memory cap.
   #|  const file = location.protocol === "file:" && navigator.vendor.startsWith("Apple") && m.file;
   #|  if (file) m.file = {size: file.size, proxy: id};
   #|  try {
-  #|    worker.postMessage(m, give ? [value] : []);
-  #|    worker.pending.set(id, {act, file});
+  #|    worker.postMessage(m, give ? [value, linear].filter(Boolean) : []);
+  #|    worker.pending.set(id, {act, file, kind});
   #|  } catch (e) { queueMicrotask(() => act({error: String(e.message || e)})) }
+  #|}
+
+///|
+extern "js" fn join_buffers(parts : FixedArray[Js]) -> Js =
+  #|parts => {
+  #|  const all = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  #|  let at = 0;
+  #|  for (const p of parts) { all.set(new Uint8Array(p), at); at += p.byteLength; }
+  #|  return all.buffer;
+  #|}
+
+///|
+/// A gain map that is zero everywhere leaves the photograph as it is.
+extern "js" fn any_gain(gain : Js) -> Bool =
+  #|gain => new Uint8Array(gain).some(v => v > 0)
+
+///|
+/// A pending request on the source hand must finish before it can retire.
+extern "js" fn Js::measuring(self : Js) -> Bool =
+  #|worker => {
+  #|  for (const {kind} of worker.pending.values()) {
+  #|    if (kind === "neutral" || kind === "suggest" || kind === "cameraLook" || kind === "flat") return true;
+  #|  }
+  #|  return false;
   #|}
 
 ///|
@@ -513,3 +722,18 @@ extern "js" fn Js::end(self : Js) -> Unit =
 ///|
 extern "js" fn nothing() -> Js =
   #|() => null
+
+///|
+/// Join complete rows in order, keeping all three Float32 channels intact.
+extern "js" fn join_bands(bands : FixedArray[Js]) -> Js =
+  #|bands => {
+  #|  const height = bands.reduce((n, b) => n + b.height, 0);
+  #|  const data = new Uint8Array(height * bands[0].width * 12);
+  #|  let at = 0;
+  #|  for (const b of bands) {
+  #|    data.set(new Uint8Array(b.buffer), at);
+  #|    at += b.buffer.byteLength;
+  #|    b.buffer.transfer?.(0);
+  #|  }
+  #|  return {...bands[0], height, buffer: data.buffer};
+  #|}

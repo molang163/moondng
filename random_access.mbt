@@ -260,6 +260,7 @@ fn Ifd::addresses(
   self : Ifd,
   tag : Int32,
   max : Int32,
+  first_only~ : Bool = false,
 ) -> Array[UInt64] raise DngError {
   let types = if tag is (273 | 279 | 324 | 325 | 513 | 514) {
     self.int_types(tag)
@@ -270,7 +271,7 @@ fn Ifd::addresses(
   }
   let (kind, n, pos) = self.field(tag, types)
   guard n <= max else { raise Unsupported("too many entries for tag \{tag}") }
-  Array::makei(n, i => {
+  Array::makei(if first_only { n.min(1) } else { n }, i => {
     match kind {
       3 => self.file.short(pos + 2 * i).to_uint64()
       4 | 13 => self.file.word(pos + 4 * i).reinterpret_as_uint().to_uint64()

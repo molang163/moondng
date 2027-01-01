@@ -4,48 +4,86 @@
 let notice_timer : Ref[Int32] = Ref(0)
 
 ///|
-/// Give a useful next step for common failures. Keep the decoder's
-/// explanation when a specific feature or tile failed.
-fn engine_message(reason : String) -> String {
-  let lower = reason.to_lower()
-  if lower.contains("out of memory") ||
-    lower.contains("memory limit") ||
-    lower.contains("allocation failed") ||
-    lower.contains("array buffer allocation") {
-    say(
-      "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
-      "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
-    )
-  } else if reason.contains("truncated TIFF header") {
-    say(
-      "文件不完整，无法读取 TIFF 头。", "The file is incomplete. Its TIFF header is cut short.",
-    )
-  } else if reason.contains("TIFF byte order") || reason.contains("TIFF magic") {
-    say(
-      "无法识别文件格式，请选择 DNG 原片。", "Unrecognized file format. Choose a DNG photo.",
-    )
-  } else if reason.contains("temperature") || reason.contains("tint") {
-    say(
-      "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。",
-      "This white balance is outside the camera's range. Reduce the adjustment or reset it.",
-    )
-  } else if app.chinese &&
-    (reason.contains("outside file") || reason.contains("truncated")) {
-    "文件不完整或数据位置有误。\n" + reason
-  } else if app.chinese && reason.has_prefix("unsupported DNG") {
-    "暂不支持这份 DNG。\n" + reason
-  } else if app.chinese && reason.has_prefix("invalid DNG") {
-    "这份 DNG 的数据有误。\n" + reason
+let low_memory : Bool = interrupted()
+
+///|
+/// Keep the category and original explanation together, so changing the
+/// interface language can also update a previously failed frame.
+priv struct EngineError {
+  code : String
+  reason : String
+}
+
+///|
+fn Js::problem(self : Js) -> EngineError? {
+  let reason = self.str("error")
+  if reason.is_empty() {
+    None
   } else {
-    reason
+    Some({ reason, code: self.str("errorCode"), })
+  }
+}
+
+///|
+fn EngineError::message(self : EngineError, burst~ : Bool = false) -> String {
+  match self.code {
+    "memory" if burst =>
+      say(
+        "这些照片太大，内存放不下。请少选几张再试。", "These photos need more memory. Select fewer photos and try again.",
+      )
+    "trap" if burst =>
+      say(
+        "合成中断，可能是内存不够。请少选几张再试。", "Merging stopped. There may not be enough memory. Select fewer photos and try again.",
+      )
+    "burst-camera" =>
+      say(
+        "请选同一台相机拍摄、尺寸和方向相同的照片。", "Choose photos from the same camera with the same size and orientation.",
+      )
+    "burst-format" =>
+      say(
+        "暂不支持合成这类原片。请选择普通拜耳排列的 8 至 16 位 DNG。",
+        "Merging requires 8- to 16-bit DNG photos with a supported Bayer sensor pattern.",
+      )
+    "burst-exposure" =>
+      say(
+        "这些照片的曝光信息不完整，无法合成。请换一组连拍。",
+        "Exposure details are missing. Choose a different burst.",
+      )
+    "burst-signal" =>
+      say(
+        "较亮的照片没有可用细节，无法合成。请换一组连拍。",
+        "The brighter shots have no usable detail. Choose a different burst.",
+      )
+    "memory" =>
+      say(
+        "解码这张照片需要更多内存。请关闭其他标签页后重试，或使用原生命令行工具。",
+        "Not enough memory to decode this photo. Close other tabs and try again, or use the native command line.",
+      )
+    "short-header" =>
+      say(
+        "文件不完整，无法读取 TIFF 头。", "The file is incomplete. Its TIFF header is cut short.",
+      )
+    "format" =>
+      say(
+        "无法识别文件格式，请选择 DNG 原片。", "Unrecognized file format. Choose a DNG photo.",
+      )
+    "white-balance" =>
+      say(
+        "这组色温和色偏超出了相机的可用范围。请调低偏移或重置。",
+        "This white balance is outside the camera's range. Reduce the adjustment or reset it.",
+      )
+    "unsupported" if app.chinese => "暂不支持这份 DNG。\n" + self.reason
+    "invalid" if app.chinese => "这份 DNG 的数据有误。\n" + self.reason
+    _ => self.reason
   }
 }
 
 ///|
 /// Show a short message above the picture.
-fn notice(text : String, file? : Js) -> Unit {
+fn notice(text : String, file? : Js, photo_only~ : Bool = false) -> Unit {
   let box = by_id("notice")
   box.clear()
+  box.mark("photo-only", photo_only)
   box.add(item("span", text))
   // A full-size export can outlast activation from the Export tap. Sharing
   // the finished File from a new tap avoids encoding or downloading twice.
@@ -97,7 +135,6 @@ fn hint(id : String, zh : String, en : String) -> Unit {
 ///|
 /// Most people have never saved a RAW file, and need one to begin.
 fn start_howto() -> Unit {
-  label("ask", "手机怎么拍 RAW？", "How do I shoot RAW?")
   label("howto-title", "怎么拍 RAW", "How to shoot RAW")
   label("howto-close", "知道了", "Done")
   let body = by_id("howto-body")
@@ -126,24 +163,6 @@ fn start_howto() -> Unit {
 fn start_bar() -> Unit {
   start_hero()
   start_howto()
-  label("choose-label", "选择照片", "Choose photos")
-  if touch_screen() {
-    label("lead", "打开 DNG 照片", "Open a DNG photo")
-  } else {
-    label("lead", "把 DNG 拖到这里", "Drop a DNG here")
-  }
-  label(
-    "promise", "离线显影，照片始终留在你的设备上。", "Develop offline. Your photos stay on this device.",
-  )
-  if by_id("samples").get("children").num("length") > 1.0 {
-    label(
-      "try", "没有 DNG？点一张试试", "No DNG at hand? Try one of these",
-    )
-  } else {
-    label("try", "没有 DNG？试试这张", "No DNG at hand? Try this one")
-  }
-  label("made", "用 MoonBit 编写", "Built with MoonBit")
-  label("source", "源码", "Source")
   label("original", "原片", "Original")
   hint("open", "打开照片 (O)", "Open photos (O)")
   hint("more", "添加照片", "Add photos")
@@ -186,8 +205,7 @@ fn start_bar() -> Unit {
   by_id("fit").on("click", _ => view.show_all())
   by_id("full").on("click", _ => view.zoom_to(1.0, view.center_x, view.center_y))
   app.sync.push(() => {
-    page().attr("lang", if app.chinese { "zh-CN" } else { "en" })
-    by_id("language").say(if app.chinese { "EN" } else { "中" })
+    show_words(app.chinese)
     by_id("fit").say(say("适应", "Fit"))
     let (undos, redos) = match app.current {
       Some(frame) => (!frame.undo.is_empty(), !frame.redo.is_empty())
@@ -203,12 +221,10 @@ fn start_bar() -> Unit {
     let failure = by_id("load-error")
     failure.show(false)
     match app.current {
-      Some(frame) if !frame.error.is_empty() => {
+      Some({ error: Some(problem), .. } as frame) => {
         by_id("name").say(frame.name)
         by_id("about").say(say("无法打开", "Could not open photo"))
-        by_id("load-message").say(
-          frame.name + "\n" + engine_message(frame.error),
-        )
+        by_id("load-message").say(frame.name + "\n" + problem.message())
         failure.show(true)
       }
       Some({ info: Some(info), .. } as frame) => {
@@ -528,23 +544,31 @@ fn start_keys() -> Unit {
 
 ///|
 fn main {
-  app.chinese = match stored("moondng-language") {
-    "zh" => true
-    "en" => false
-    _ => prefers_chinese()
-  }
+  app.chinese = page().str("lang") == "zh-CN"
   start_bar()
   start_panel()
   start_export()
+  start_merge()
   start_library()
   start_gestures()
   start_keys()
+  watch_screen()
   on_resize(view.box, () => {
     if view.ready {
+      view.reduction = 0
       view.arrange()
       view.redraw()
     }
   })
   refresh()
+  if low_memory {
+    notice(
+      say(
+        "上次处理照片时页面中断了，这次改用省内存的方式，会慢一些。请重新选择照片。",
+        "The page stopped while working on a photo. This time it uses less memory and takes a little longer. Please choose the photo again.",
+      ),
+    )
+  }
   pool.start()
+  take_over(add_files)
 }

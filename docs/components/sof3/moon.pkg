@@ -1,0 +1,5 @@
+import {
+  "molang163/moondng/ljpeg",
+}
+
+pkgtype(kind: "executable")

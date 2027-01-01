@@ -152,21 +152,24 @@ pub fn EditPreview::adjust(
   }
   let out = OutputTransform::new(
     self.camera,
-    self.stage,
+    {
+      ..DevelopSettings::new(),
+      stage: self.stage,
+      exposure,
+      brightness,
+      saturation,
+      single,
+      temperature,
+      tint,
+      hue_sat,
+      profile_gain,
+    },
     tone,
-    exposure,
-    brightness,
-    saturation,
-    single,
-    temperature,
-    tint,
     icc=self.icc,
     output_referred=self.output_referred,
     selected=self.selected,
     masks=self.masks,
     look~,
-    hue_sat~,
-    profile_gain~,
   )
   let gains = match self.profile {
     Some(old) => Array::makei(self.channels, i => out.gains[i] / old.gains[i])

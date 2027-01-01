@@ -98,6 +98,69 @@ test "ForwardMatrix uses the selected calibration and reference neutral" {
 }
 
 ///|
+test "a monochrome ForwardMatrix maps balanced camera white to D50 without an inverse" {
+  // Sigma sd Quattro, embedded Monochrome profile, both illuminants.
+  let mono = Array::makei(9, i => {
+    [0.321380615234375, 0.33331298828125, 0.275054931640625][i / 3]
+  })
+  let camera = color_fixture()
+  let daylight = { ..camera.profile1, forward: mono, }
+  let warm = { ..tungsten_profile(), forward: mono, }
+  let dual = { ..camera, profile1: daylight, profile2: Some(warm), }
+  for
+    transform in [
+      color_transform(dual),
+      color_transform(dual, temperature=5000.0, tint=12.0),
+      color_transform({ ..dual, profile2: None, }),
+    ] {
+    let rgb = transformed_rgb(transform, [0.12, 0.28, 0.43])
+    assert_true(rgb[0] > 0.0)
+    check_rgb(rgb, [rgb[0], rgb[0], rgb[0]])
+  }
+}
+
+///|
+test "a singular ForwardMatrix must reproduce D50 within 0.01 in every XYZ component" {
+  let camera = color_fixture()
+  let white = [0.3457 / 0.3585, 1.0, 0.2958 / 0.3585]
+  for axis in 0..<3 {
+    for delta in [-0.0101, -0.0099, 0.0099, 0.0101] {
+      let forward = Array::makei(9, i => white[i / 3] / 3.0)
+      forward[axis * 3] += delta
+      let info = { ..camera, profile1: { ..camera.profile1, forward, }, }
+      if delta.abs() < 0.01 {
+        ignore(color_transform(info))
+      } else {
+        assert_true(
+          (Ok(color_transform(info)) catch { e => Err(e) }) is Err(Invalid(_)),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "full-rank ForwardMatrices can give a singular blend away from D50" {
+  let camera = color_fixture()
+  let day = {
+    ..camera.profile1,
+    forward: [0.9642, 0.0, 0.0, 0.0, 1.05, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let warm = {
+    ..tungsten_profile(),
+    forward: [0.0, 0.9642, 0.0, 1.05, 0.0, 0.0, 0.0, 0.0, 0.8252],
+  }
+  let pair = { ..camera, profile1: day, profile2: Some(warm), }
+  ignore(color_transform(pair, temperature=6500.0))
+  ignore(color_transform(pair, temperature=2856.0))
+  let k = 2.0 / (1.0 / 2856.0 + 1.0 / 6500.0)
+  assert_true(
+    (Ok(color_transform(pair, temperature=k)) catch { e => Err(e) })
+    is Err(Invalid(_)),
+  )
+}
+
+///|
 test "invalid white balance and malformed matrices are reported" {
   let camera = color_fixture()
   let p = camera.profile1
@@ -230,6 +293,64 @@ test "two illuminants solve the as-shot neutral in either profile order" {
     )
     assert_eq(old.matrix, color_transform(camera).matrix)
   }
+}
+
+///|
+test "display white and RGB do not depend on the relative scale of two color matrices" {
+  let daylight = color_fixture().profile1
+  let tungsten = tungsten_profile()
+  let camera = { ..color_fixture(), profile2: Some(tungsten), }
+  let other = {
+    ..camera,
+    profile1: { ..daylight, color: daylight.color.map(v => v * 2.0), },
+    profile2: Some({ ..tungsten, color: tungsten.color.map(v => v * 0.5), }),
+  }
+  let raw = [0.15, 0.2, 0.17]
+  for k in [None, Some(4500.0)] {
+    let a = camera.transform(false, k, 0.0, display=true)
+    let b = other.transform(false, k, 0.0, display=true)
+    assert_true(a.dual && a.profile2_weight > 0.0 && a.profile2_weight < 1.0)
+    assert_true((a.profile2_weight - b.profile2_weight).abs() < 1.0e-10)
+    check_rgb(a.gains, b.gains)
+    check_rgb(transformed_rgb(a, raw), transformed_rgb(b, raw))
+  }
+  // The linear API still interpolates the supplied coefficients directly.
+  assert_true(color_transform(camera).matrix != color_transform(other).matrix)
+}
+
+///|
+test "display preserves the one percent D50 tolerance at both endpoints" {
+  let first = {
+    ..color_fixture().profile1,
+    color: [1.0, 0.0, 0.0, 0.0, 0.99, 0.0, 0.0, 0.0, 0.7],
+  }
+  let second = {
+    ..tungsten_profile(),
+    color: [0.8, 0.0, 0.0, 0.0, 1.01, 0.0, 0.0, 0.0, 1.0],
+  }
+  let camera = { ..color_fixture(), profile1: first, profile2: Some(second), }
+  let display = camera.transform(false, Some(4500.0), 0.0, display=true)
+  assert_eq(display.matrix, color_transform(camera, temperature=4500.0).matrix)
+}
+
+///|
+test "display interpolates all three color matrices at a common D50 response" {
+  let camera = triple_fixture()
+  let third = {
+    ..camera.profile3.unwrap(),
+    color: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5],
+  }
+  let reference = { ..camera, profile3: Some(third), }
+  let scaled = {
+    ..camera,
+    profile3: Some({ ..third, color: third.color.map(v => v * 4.0), }),
+  }
+  let a = reference.transform(false, None, 0.0, display=true)
+  let b = scaled.transform(false, None, 0.0, display=true)
+  assert_true(a.triple && a.profile3_weight > 0.0 && a.profile3_weight < 1.0)
+  check_rgb(a.gains, b.gains)
+  let raw = [0.15, 0.2, 0.17]
+  check_rgb(transformed_rgb(a, raw), transformed_rgb(b, raw))
 }
 
 ///|

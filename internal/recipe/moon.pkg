@@ -1,0 +1,6 @@
+import {
+  "molang163/moondng/edit",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/utf16",
+  "moonbitlang/core/json",
+}

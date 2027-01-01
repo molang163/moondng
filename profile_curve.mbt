@@ -126,6 +126,10 @@ fn ProfileCurve::value(self : ProfileCurve, t : Double) -> Double {
     let slope = (y[right] - y[right - 1]) / h + d[right - 1] * h / 6.0
     return y[right] + slope * (t - x[right])
   }
+  // An SDR spline with two knots is the identity on (0, 1).
+  if right == 1 && !self.hdr && t > 0.0 {
+    return t
+  }
   if !self.bins.is_empty() && t > 0.0 {
     // Here t < x[last] <= 1. Scaling by a power of two is exact.
     let i = (t * 256.0).to_int()
@@ -170,7 +174,7 @@ fn tone_endpoint(s : Double, curve : ProfileCurve?, v : Double) -> Double {
   // Negative baseline EV scales shadows, with a smooth quadratic return
   // to white from 1/4. Both curves share the same hue interpolation.
   let x = if s < 1.0 {
-    let t = (v - 0.25).max(0.0) / 0.75
+    let t = if v <= 0.25 { 0.0 } else { (v - 0.25) / 0.75 }
     s * v + (1.0 - s) * t * t
   } else {
     v
@@ -197,8 +201,29 @@ fn tone_channels(
   let r = tone_input(hdr, r)
   let g = tone_input(hdr, g)
   let b = tone_input(hdr, b)
-  let low = r.min(g).min(b)
-  let high = r.max(g).max(b)
+  // Clipped values may include negative zero. Preserve the exact
+  // min/max rules for signed zeros and unordered inputs.
+  let interior = r > 0.0 && g > 0.0 && b > 0.0
+  let low = if interior {
+    let lo = if r < g { r } else { g }
+    if lo < b {
+      lo
+    } else {
+      b
+    }
+  } else {
+    r.min(g).min(b)
+  }
+  let high = if interior {
+    let hi = if r > g { r } else { g }
+    if hi > b {
+      hi
+    } else {
+      b
+    }
+  } else {
+    r.max(g).max(b)
+  }
   let a = tone_endpoint(gain, curve, low)
   let slope = if high > low {
     (tone_endpoint(gain, curve, high) - a) / (high - low)

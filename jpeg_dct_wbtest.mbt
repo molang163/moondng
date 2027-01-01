@@ -170,6 +170,51 @@ test "sequential JPEG DC prediction, signed differences, RGB and full-range YCbC
 }
 
 ///|
+test "thumbnail uses block means, TIFF color and a partial last block" {
+  let head = dct_header(11, 7) + jpeg_part(0xdd, b"\x00\x01")
+  // Cr = 129 in the first MCU. A restart resets the predictor before
+  // the three unpadded columns of the second MCU.
+  let data = head + dct_scan(b"\x0a\x1f\xff\xd0\x03") + b"\xff\xd9"
+  let small = jpeg_thumbnail(
+    b"abc" + data,
+    offset=3,
+    length=data.length(),
+    width=11,
+    height=7,
+  )
+  assert_eq((small.width, small.height), (2, 1))
+  assert_eq(small.pixels, b"\x81\x7f\x80\x80\x80\x80")
+  let rgb = jpeg_thumbnail(
+    data,
+    offset=0,
+    length=data.length(),
+    width=11,
+    height=7,
+    ycbcr=false,
+  )
+  assert_eq(rgb.pixels, b"\x80\x80\x81\x80\x80\x80")
+  // A nonzero AC term changes full-size pixels but has no effect on the mean.
+  let q = b"\x00\x01\x08" + Bytes::make(62, 1)
+  let ac = dct_header(8, 8, q~) + dct_scan(b"\x50\x7f") + b"\xff\xd9"
+  let gray = jpeg_thumbnail(ac, offset=0, length=ac.length(), width=8, height=8)
+  assert_eq(gray.pixels, b"\x80\x80\x80")
+  assert_true(
+    (Ok(
+      jpeg_thumbnail(
+        data,
+        offset=0,
+        length=data.length() - 2,
+        width=11,
+        height=7,
+      ),
+    ) catch {
+      e => Err(e)
+    })
+    is Err(_),
+  )
+}
+
+///|
 test "AC zigzag and quantization, SOF1 Huffman selectors, separate component scans" {
   // Y[0,1] = 8, all other coefficients zero. Round sqrt(2)*cos((2x+1)pi/16).
   let q = b"\x00\x01\x08" + Bytes::make(62, 1)
@@ -504,6 +549,33 @@ test "both IDCT passes round exactly as the expanded fixed point matrix" {
           }
         }
       }
+    }
+  }
+}
+
+///|
+test "low-frequency JPEG blocks match both full IDCT passes with reused scratch" {
+  let block = FixedArray::make(64, 0.0)
+  let scratch = FixedArray::make(64, 123456.0)
+  let tmp = FixedArray::make(64, 0.0)
+  let full = FixedArray::make(64, 0.0)
+  let low = FixedArray::make(64, 0.0)
+  for end in 2..<=6 {
+    for seed in 0..<64 {
+      block.fill(0.0)
+      for k in 0..<end {
+        // Include both signs, large quantizers, and exact rounding ties.
+        block[jpeg_zigzag[k]] = if seed < 2 {
+          (seed * 8 - 4).to_double()
+        } else {
+          (((seed * 977 + k * 1303) % 2048 - 1024) * 255).to_double()
+        }
+      }
+      idct_pass(block, tmp, false)
+      idct_pass(tmp, full, true)
+      idct_low_pass(block, scratch, false)
+      idct_low_pass(scratch, low, true)
+      assert_eq(low, full)
     }
   }
 }

@@ -9,6 +9,8 @@ import {
 // Values
 pub const NOISE_TILE : Int32 = 128
 
+pub fn jpeg_gray(Int32, Int32, BytesView, quality? : Int32, rgb? : Bool) -> Bytes
+
 pub fn natural(FixedArray[Float], Int32, Double, Double, Double, Double) -> Unit
 
 // Errors
@@ -21,6 +23,7 @@ pub struct Analysis {
   scale_y : Double
   // private fields
 }
+pub fn Analysis::deferred(Scene, Photo) -> Self
 pub fn Analysis::new(Scene, Photo) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -126,6 +129,9 @@ pub fn Geometry::whole() -> Self
 pub fn Geometry::with_frame(Self, Frame, Int32, Int32) -> Self
 pub fn Geometry::with_ratio(Self, Double, Int32, Int32) -> Self
 
+type JpegStrip
+pub fn JpegStrip::push(Self, Raster, x? : Int32, y? : Int32, rows? : Int32) -> Bytes
+
 pub struct JpegWriter {
   width : Int32
   height : Int32
@@ -137,6 +143,7 @@ pub struct JpegWriter {
 pub fn JpegWriter::encode(Self, Raster, Int32, x? : Int32, y? : Int32) -> Bytes
 pub fn JpegWriter::header(Self, exif? : Bytes) -> Bytes
 pub fn JpegWriter::new(Int32, Int32, quality? : Int32, subsampled? : Bool, strip? : Int32) -> Self
+pub fn JpegWriter::start_strip(Self, Int32) -> JpegStrip
 pub fn JpegWriter::strips(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
@@ -190,6 +197,7 @@ pub struct Raster {
   // private fields
 }
 pub fn Raster::bytes(Self, bits? : Int32) -> Bytes
+pub fn Raster::from_rgb8(Int32, Int32, BytesView) -> Self
 pub fn Raster::histogram(Self) -> FixedArray[Int32]
 pub fn Raster::rgba(Self, (Int32, Int32) -> Unit) -> Unit
 pub fn Raster::show_clipping(Self) -> Unit
@@ -202,12 +210,23 @@ pub struct Renderer {
   scale : Double
   // private fields
 }
+pub fn Renderer::camera_look(Self, Raster?, as_shot? : (Double, Double), balance? : (Double, Double) -> Photo?) -> Edits?
 pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
 pub fn Renderer::render(Self, Edits) -> Raster
 pub fn Renderer::render_once(Self, Edits) -> Raster
+pub fn Renderer::render_with_luma(Self, Edits, linear? : (Photo, Scene)) -> (Raster, FixedArray[Float])
 pub fn Renderer::show_mask(Self, Edits, Int32) -> Unit
 pub fn Renderer::suggest(Self, Edits) -> Edits
 pub fn Renderer::update(Self, Photo, Analysis) -> Unit
+
+#derive(Eq, @json.FromJson, @json.ToJson)
+pub(all) struct Sampling {
+  width : Double
+  height : Double
+  touch : Bool
+}
+pub fn Sampling::default() -> Self
+pub fn Sampling::step(Self, Int32, Int32) -> Int32
 
 pub struct Scene {
   width : Int32

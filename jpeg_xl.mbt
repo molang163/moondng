@@ -120,6 +120,7 @@ fn check_jxl(
   planes : Int32,
   sample_format~ : Int32 = 1,
   padded? : Ref[Bool],
+  lossy? : Ref[Bool],
 ) -> Int32 raise DngError {
   let stream = jxl_codestream(block, padded?)
   let bs = @bitstream.Bitstream::new_range(
@@ -135,8 +136,7 @@ fn check_jxl(
     raise Invalid("JPEG XL dimensions disagree with TIFF block")
   }
   for ec in m.ec_info {
-    // In XYB the spot colors need compositing after conversion to linear RGB.
-    if ec.ty is NonOptional || (m.xyb_encoded && ec.ty is SpotColour(..)) {
+    if ec.ty is NonOptional {
       raise Unsupported("unsupported JPEG XL extra channel")
     }
   }
@@ -180,9 +180,8 @@ fn check_jxl(
       _ => ()
     }
   }
-  // A still may have low-frequency helpers or reference-only patches.
-  // Only one frame is displayed. Check every helper's geometry and TOC,
-  // and don't let the decoder follow a missing low-frequency reference.
+  // TIFF describes the canvas. Individual frames can cover just a part of it
+  // or extend past its edges. Check every frame and its TOC before rendering.
   let mut lf_levels = 0
   let mut remaining = stream.length()
   if m.have_preview {
@@ -206,25 +205,16 @@ fn check_jxl(
     } catch {
       _ => raise Invalid("invalid JPEG XL frame header")
     }
+    // A ProRAW may omit JXLDistance. Both XYB and VarDCT imply loss
+    // even if the hint is absent or the other tiles are Modular.
+    if lossy is Some(flag) && (m.xyb_encoded || frame.encoding == VarDct) {
+      flag.val = true
+    }
     guard fits_image_size(frame.width, frame.height) else {
       raise Unsupported("JPEG XL frame outside size limits")
     }
-    // A single still can carry timing metadata. Do not choose between
-    // multiple animation frames, even if one has zero duration.
-    guard !m.have_animation || frame.is_last else {
-      raise Unsupported("JPEG XL animation")
-    }
-    guard frame.is_keyframe() == frame.is_last &&
-      (
-        !frame.is_last ||
-        (
-          frame.x0 == 0 &&
-          frame.y0 == 0 &&
-          frame.width == width &&
-          frame.height == height
-        )
-      ) else {
-      raise Unsupported("expected one complete JPEG XL frame per block")
+    guard !frame.is_last || frame.is_keyframe() else {
+      raise Invalid("missing final JPEG XL display frame")
     }
     if frame.flags.use_lf_frame() && (lf_levels & (1 << frame.lf_level)) == 0 {
       raise Invalid("missing JPEG XL low-frequency frame")
@@ -297,6 +287,52 @@ fn jxl_expand_u16(v : Float) -> Int32 {
 }
 
 ///|
+// The nonlinear part starts between 2^-9 and 2^-8. Use 1024 equal
+// intervals within each octave and evaluate pow only near a half code.
+let jxl_srgb_cache : Ref[FixedArray[Double]?] = { val: None, }
+
+///|
+fn jxl_srgb_table() -> FixedArray[Double] {
+  if jxl_srgb_cache.val is Some(table) {
+    return table
+  }
+  let table = FixedArray::makei(9 * 1024 + 1, i => {
+    let x = Float::reinterpret_from_int(0x3b000000 + (i << 13))
+    1.055 * @math.pow(x.to_double(), 1.0 / 2.4) - 0.055
+  })
+  jxl_srgb_cache.val = Some(table)
+  table
+}
+
+///|
+fn jxl_srgb_code(
+  v : Float,
+  scale : Double,
+  table : FixedArray[Double],
+) -> Int32 {
+  if v.reinterpret_as_uint() >= 0x3f800000U {
+    return jxl_clipped_code(v, scale)
+  }
+  let x = v.to_double()
+  if x <= 0.0031308 {
+    return jxl_code(Float::from_double(12.92 * x), scale)
+  }
+  let bits = v.reinterpret_as_int() - 0x3b000000
+  let i = bits >> 13
+  let t = (bits & 8191).to_double() / 8192.0
+  let y = table[i] + t * (table[i + 1] - table[i])
+  // For f(x) = 1.055*x^(5/12)-0.055 and interval width h <= x/1024,
+  // max |f''| h² / 8 <= 1.055*(5/12)*(7/12)/(8*1024²) < 3.1e-8.
+  // Allow another 3e-8 for the original Float rounding before scaling.
+  let code = y * scale
+  let rounded = jxl_truncate_code(code + 0.5)
+  if (code - rounded.to_double()).abs() < 0.5 - 6.5e-8 * scale {
+    return rounded
+  }
+  jxl_code(Float::from_double(1.055 * @math.pow(x, 1.0 / 2.4) - 0.055), scale)
+}
+
+///|
 fn jxl_error(err : @bitstream.JxlError) -> DngError {
   match err {
     OutOfMemory(_) => Unsupported("JPEG XL decoder memory limit exceeded")
@@ -307,15 +343,42 @@ fn jxl_error(err : @bitstream.JxlError) -> DngError {
 }
 
 ///|
+// Only decode_all lends pixels after put_block copies them. VarDCT
+// planes are private to the renderer and never reach a DecodedBlock.
+priv struct JxlScratch {
+  mut pixels : Samples?
+  planes : FixedArray[FixedArray[Float]]
+}
+
+///|
+fn JxlScratch::new() -> JxlScratch {
+  { pixels: None, planes: [[], [], []], }
+}
+
+///|
 fn decode_jxl(
   block : BytesView,
   width : Int32,
   height : Int32,
   bits : Int32,
   planes : Int32,
+  dither8~ : Bool = false,
+  scratch? : JxlScratch,
 ) -> Samples raise DngError {
-  let out = make_samples(width * height * planes)
-  decode_jxl_into(block, width, height, planes, Integer(out, bits))
+  let n = width * height * planes
+  let out = match scratch {
+    Some(work) if work.pixels is Some(buf) && buf.length() == n => buf
+    _ => make_samples(n)
+  }
+  decode_jxl_into(
+    block,
+    width,
+    height,
+    planes,
+    Integer(out, bits),
+    dither8~,
+    scratch?,
+  )
   out
 }
 
@@ -338,22 +401,58 @@ priv enum JxlOutput {
 }
 
 ///|
+// Normalising a <=16-bit code to binary32 and rounding back is exact.
+// Only a 16-bit TIFF requests expansion of a narrower codestream.
+fn jxl_pack_plane(
+  grid : @grid.Grid[Int32],
+  out : Samples,
+  base : Int32,
+  width : Int32,
+  planes : Int32,
+  max_code : Int32,
+  widen : Bool,
+) -> Unit {
+  let src = grid.buf()
+  let inv = 1.0F / Float::from_int(max_code)
+  for y in 0..<grid.height {
+    let start = base + y * width * planes
+    let row = y * grid.width
+    if widen {
+      for i in 0..<grid.width {
+        let v = Float::from_int(src[row + i]) * inv
+        out[start + i * planes] = jxl_expand_u16(v).to_uint16()
+      }
+    } else {
+      for i in 0..<grid.width {
+        out[start + i * planes] = src[row + i]
+          .clamp(min=0, max=max_code)
+          .to_uint16()
+      }
+    }
+  }
+}
+
+///|
 fn decode_jxl_into(
   block : BytesView,
   width : Int32,
   height : Int32,
   planes : Int32,
   output : JxlOutput,
+  dither8~ : Bool = false,
+  scratch? : JxlScratch,
 ) -> Unit raise DngError {
   let input = jxl_codestream(block)
+  let reuse = scratch.map(work => work.planes)
   let image = @jxl.JxlImage::builder()
-    .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L))
-    .read(input.to_owned(), apply_orientation=false) catch {
+    .alloc_tracker(@grid.AllocTracker::with_limit(1_073_741_824L, reuse?))
+    .read_codestream(input, apply_orientation=false) catch {
       e => raise jxl_error(e)
     }
+  let last = image.num_loaded_keyframes() - 1
   guard image.is_loading_done() &&
-    image.num_loaded_keyframes() == 1 &&
-    image.frame_by_keyframe(0) is Some(indexed) else {
+    last >= 0 &&
+    image.frame_by_keyframe(last) is Some(indexed) else {
     raise Invalid("incomplete JPEG XL image")
   }
   let m = image.image_header().metadata
@@ -399,13 +498,51 @@ fn decode_jxl_into(
     }
     None
   }
-  let render = image.render_frame(0) catch { e => raise jxl_error(e) }
+  let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
+  let widen = output is Integer(_, 16) && max_code < 65535
+  if indexed.index() == 0 &&
+    frame.width == width &&
+    frame.height == height &&
+    frame.encoded_color_channels() == planes &&
+    output is Integer(out, _) &&
+    m.bit_depth is IntegerSample(bits_per_sample=depth) &&
+    depth <= 16 {
+    let done = indexed
+      .frame()
+      .decode_modular_groups((x, y, grids) => {
+        let base = (y * width + x) * planes
+        for c, grid in grids {
+          jxl_pack_plane(grid, out, base + c, width, planes, max_code, widen)
+        }
+      }) catch {
+        e => raise jxl_error(e)
+      }
+    if done {
+      return
+    }
+  }
+  // DNG SDK writes each displayed frame into the same output buffer. Decode
+  // in order so even an unreferenced earlier frame must be valid. The renderer
+  // applies clipping, blend modes and saved references to the final canvas.
+  for i in 0..<last {
+    ignore(image.render_frame(i)) catch {
+      e => raise jxl_error(e)
+    }
+  }
+  let render = image.render_frame(last) catch { e => raise jxl_error(e) }
   // Blending happens in the signalled color space. Its result has already
   // left XYB, even though we requested the unconverted planes above.
   let transforms = if render.color_transform_done() { None } else { source }
   // Like DNG SDK stage 1, request just the gray or RGB color planes.
   // Alpha still participates in frame blending. Keep premultiplied codes.
   let stream = render.stream_no_alpha()
+  // A blended frame has already left XYB. For unconverted frames apply
+  // spots after the inverse XYB matrix, before the transfer function.
+  let blend = if transforms is Some(_) {
+    stream.defer_spot_colors()
+  } else {
+    None
+  }
   let channels = stream.channels()
   guard stream.width() == width &&
     stream.height() == height &&
@@ -416,10 +553,6 @@ fn decode_jxl_into(
     raise Invalid("unexpected JPEG XL output layout")
   }
   let pixels = width * height
-  let max_code = (1 << m.bit_depth.bits_per_sample()) - 1
-  // Only a 16-bit TIFF requests expansion of a narrower codestream.
-  // In the other direction keep every code, even above nominal white.
-  let widen = output is Integer(_, 16) && max_code < 65535
   let grids = stream.dense_grids()
   if grids is Some(ch) &&
     transforms is None &&
@@ -427,22 +560,9 @@ fn decode_jxl_into(
     m.bit_depth is IntegerSample(bits_per_sample=depth) &&
     depth <= 16 &&
     ch.iter().all(g => g is I32(_)) {
-    // Normalising a <=16-bit code to binary32 and rounding back is exact.
     for c in 0..<planes {
       guard ch[c] is I32(grid) else { abort("expected integer channel") }
-      let src = grid.buf()
-      if widen {
-        let inv = 1.0F / Float::from_int(max_code)
-        for i in 0..<pixels {
-          let v = Float::from_int(src[i]) * inv
-          out[i * planes + c] = jxl_expand_u16(v).to_uint16()
-        }
-        continue
-      }
-      for i in 0..<pixels {
-        let code = src[i].clamp(min=0, max=max_code)
-        out[i * planes + c] = code.to_uint16()
-      }
+      jxl_pack_plane(grid, out, c, width, planes, max_code, widen)
     }
     return
   }
@@ -484,6 +604,8 @@ fn decode_jxl_into(
       // For linear RGB, round directly into the block instead of writing
       // and reading another three full planes of floating-point samples.
       if !widen &&
+        !dither8 &&
+        blend is None &&
         transform.encoding.tf == Linear &&
         planes == 3 &&
         output is Integer(out, _) {
@@ -502,27 +624,61 @@ fn decode_jxl_into(
         let bm = matrix[7]
         let bs = matrix[8]
         let scale = max_code.to_double()
+        // Validate the complete span before reading the three planes.
+        guard count <= x.length() &&
+          count <= y.length() &&
+          count <= b.length() &&
+          pos + count <= out.length() / 3 else {
+          raise Invalid("short JPEG XL output")
+        }
+        let mut seen = 0
         for i in 0..<count {
-          let @color.MixedLms(l, m, s) = bias.mixed_lms(x[i], y[i], b[i])
+          let @color.MixedLms(l, m, s) = bias.mixed_lms(
+            x.unsafe_get(i),
+            y.unsafe_get(i),
+            b.unsafe_get(i),
+          )
           let red = rl * l + rm * m + rs * s
           let green = gl * l + gm * m + gs * s
           let blue = bl * l + bm * m + bs * s
           let r = jxl_code(red, scale)
           let g = jxl_code(green, scale)
           let blue_code = jxl_code(blue, scale)
-          let combined = r | g | blue_code
-          guard combined >= 0 else {
-            raise Invalid("non-finite JPEG XL sample")
-          }
+          seen = seen | r | g | blue_code
           let j = (pos + i) * 3
           out[j] = r.to_uint16()
           out[j + 1] = g.to_uint16()
           out[j + 2] = blue_code.to_uint16()
         }
+        // The block stays private until validation. A negative sentinel
+        // flags a non-finite sample.
+        guard seen >= 0 else { raise Invalid("non-finite JPEG XL sample") }
         pos += count
         continue
       }
-      ignore(transform.apply(buf, count)) catch {
+      // The sRGB table rounds at the codestream depth. Widening instead
+      // needs the transformed float before the single 16-bit rounding.
+      if !widen &&
+        !dither8 &&
+        blend is None &&
+        transform.encoding.tf == Srgb &&
+        output is Integer(out, _) {
+        transform.to_linear(buf, count)
+        let scale = max_code.to_double()
+        let table = jxl_srgb_table()
+        for c in 0..<planes {
+          let src = buf[c]
+          let base = pos * planes + c
+          for i in 0..<count {
+            let code = jxl_srgb_code(src[i], scale, table)
+            guard code >= 0 else { raise Invalid("non-finite JPEG XL sample") }
+            out[base + i * planes] = code.to_uint16()
+          }
+        }
+        pos += count
+        continue
+      }
+      ignore(transform.apply(buf, count, blend?, offset=pos)) catch {
         e => raise jxl_error(e)
       }
     }
@@ -544,6 +700,8 @@ fn decode_jxl_into(
           for i in 0..<count {
             let code = if widen {
               jxl_expand_u16(src[i])
+            } else if dither8 {
+              jxl_code8(src[i], pos + i, width, c)
             } else {
               jxl_code(src[i], scale)
             }

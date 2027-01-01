@@ -2,7 +2,7 @@
 
 **This product includes DNG technology under license by Adobe.**
 
-Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](../.github/workflows/ci.yml).
+Run from the repository root with `moonc` 1.0.0-rc3 or newer. The core and the CLI build without LibRaw, Python or a native image codec. The other tools below are independent test dependencies. See [sources and licenses](../docs/sources.md), [measurements](../docs/verification.md) and [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml).
 
 ## Build and run without a sample cache
 
@@ -27,81 +27,110 @@ The four targets are native, wasm, wasm-gc and js. Native and wasm build the fil
 ## Quick and full regression
 
 Run [regress.py](regress.py) from the repository root. Both modes build the
-CLI and web adapter for all four release targets and compare against the
-previous native CLI. Save that binary once. This example builds 0.4.0 from a clone
-that contains the release commit.
-
-```sh
-export MOON_WORK=off
-cache="$HOME/.cache/moondng"
-mkdir -p "$cache"
-(
-  set -e
-  previous=$(mktemp -d)
-  trap 'rm -rf "$previous"' EXIT
-  git archive 47990b1f3008c016d020aa07e248a488f0aead17 | tar -x -C "$previous"
-  cd "$previous"
-  moon build --release --target native cmd/moondng
-  cp _build/native/release/build/cmd/moondng/moondng.exe "$cache/baseline"
-)
-```
-
-Follow the [Python and LibRaw setup](#compare-stored-samples-and-lossy-jpeg-codes)
+current CLI and web adapter for all four release targets. Follow the
+[Python and LibRaw setup](#compare-stored-samples-and-lossy-jpeg-codes)
 below. Use LibRaw 0.22.3 with zlib and JPEG support, Node.js 24+ and
 `djxl` 0.13.0.
 For the full run also put your build of the Adobe DNG SDK 1.7.1
 [`dng_validate`](#optional-adobe-comparison) on `PATH` or set `DNG_VALIDATE`.
+For faster full runs, build the SDK tool with optimization (tested with
+Clang `-O2 -ffp-contract=off`). Use the same binary for both versions
+because floating-point contraction can change rounding.
 The SDK and the photos are external test inputs.
 
+For repeated runs, use a clone containing the
+[0.5.0 release](https://github.com/molang163/moondng/commit/4699356d4259bf24a9a03dd16009be8a9273de70).
+
 ```sh
+export MOON_WORK=off
 py=~/.cache/moondng-env/bin/python
-"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
-"$py" tools/regress.py 快速
-"$py" tools/regress.py 全量 --fetch-only   # extend the same cache to 7.77 GB
-"$py" tools/regress.py 全量
+"$py" tools/regress.py 全量 --fetch-only   # once, 7.77 GB
+"$py" tools/regress.py 全量 --rebuild -j 8
+"$py" tools/regress.py 快速 -j 8
+"$py" tools/regress.py 全量 -j 8
 ```
 
-- **快速** checks 11 files. It compares `info`, `raw` and default RGB8 PPM
-  byte for byte on all photos the baseline reads (nine with 0.4.0, ten
-  with 0.5.1). File #3229 and two more in the full run (#2061 and #2599)
-  use Tq = 1 in lossless JPEG frames. The script adds the required SOF3
-  warning to older `info` output before comparison. It compares stored values
+`--rebuild` compiles the pinned release in a temporary directory and
+replaces `~/.cache/moondng/0.5.0.zip` only after all 257 files finish.
+Its `reference.json` records the commit, MoonBit toolchain, executable and
+SDK hashes, SDK and NumPy versions, input hashes, full `info` text, RAW and
+RGB8 PPM SHA-256 hashes, expected refusals and unrounded Adobe errors.
+The archive also holds the SDK's 16×16 block means as float32 arrays.
+Each run renders the current photos again and measures the new RGB16
+output against those means. All four targets and the independent raw
+comparisons still run locally. The full check requires the same SDK binary.
+
+The first complete run seven days after recording or successfully
+rechecking the archive also rebuilds 0.5.0, compares files directly and
+rerenders the SDK references. Force this with `全量 --paired`. A failed
+check or a selection with `--sample` never resets the seven-day interval.
+Use `--baseline FILE.zip` for a different archive path.
+
+For a quick check without the SDK or the full cache, use a native CLI
+built from 0.5.0. Replace any older CLI saved at the same path.
+
+```sh
+"$py" tools/regress.py 快速 --fetch-only   # once, 155 MB
+"$py" tools/regress.py 快速 --baseline /path/to/0.5.0/moondng.exe
+```
+
+Passing an executable with `--baseline` compares both versions live.
+Ordinary checks use `--baseline`, then `MOONDNG_BASELINE`, then the default
+archive if present, otherwise `~/.cache/moondng/baseline`.
+
+The development branch uses [81 pairs of RGB8 PPM hashes](regress_display.tsv)
+for the [display matrix change](https://github.com/molang163/moondng/commit/22c612991cd1f2ce73ec4bd8dc587010526ab13d).
+That commit applies just the display change to 0.5.0. Each saved reference
+must match the 0.5.0 column. A standalone reference executable can supply
+either version. Each current render must match the 22c6129 column,
+including all three Blackmagic photos. For the 78 of these photos
+that Adobe can read, the table also gives the median and p95 for both
+versions under the same controls. The remaining 174 readable photos
+keep the original RGB8 and Adobe references. All RAW checks stay exact.
+
+- **快速** checks 11 files. Ten must match the expected `info`, `raw` and
+  default RGB8 PPM, including the new render for #7317. The script compares stored values
   with LibRaw, libjpeg-turbo or djxl. It checks all four targets on
   #2649, #7280, #7317 and the invalid file #3839.
 - **全量** checks 257 distinct CC0 files from [samples](samples.tsv),
   [extra](extra_samples.tsv), [compat](compat_samples.tsv) and the
-  [remaining files](regression_samples.tsv). For all 252 files readable by 0.4.0,
-  the script repeats the baseline and raw comparisons above. It also
-  requires an `image 0` warning in `info` for six previews.
-  The first strip has zero length in #3024, #3025 and #4709. The Samsung
-  previews in #2738, #3552 and #3563 declare twice the available bytes.
-  The script expects 8 bits instead of 4, 12 and 12 respectively and the
-  warning about reading 285,768 bytes as NV21. No other changes
-  to `info` are allowed. The script checks RAW and RGB8 on four targets,
-  then compares with the [Adobe render](#optional-adobe-comparison).
+  [remaining files](regression_samples.tsv). For all 255 files readable by 0.5.0,
+  the script repeats the baseline and raw comparisons above, including the
+  existing SOF3 and preview diagnostics in `info`. For Samsung files #2738,
+  #3552 and #3563 it requires an 8-bit NV21 thumbnail and its exact warning.
+  All other bytes must match the reference. It checks RAW and RGB8
+  on four targets and compares 252 photos with the
+  [Adobe render](#optional-adobe-comparison).
   It applies the user crop to the SDK result for #1265 and #7872. Each
   16×16 block contributes the largest absolute difference in channel means
   on a 0–255 scale. The check fails if either the median or the 95th
   percentile increases for a photo relative to the baseline under the same
   controls. An unchanged difference can still be large.
-  Blackmagic #4439, #4440 and #7317 must decode on all four current targets.
-  With 0.4.0 the script checks that all three commands reject them with an
-  SOF3 error. With 0.5.0 and later it compares all three outputs byte for
-  byte. The JPEG12 and linearization checks below run in both cases.
-  The Adobe SDK rejects these files, so there is no Adobe render for them.
-  Both versions must reject #3839 and #3978.
+  Blackmagic #4439, #4440 and #7317 also go through the JPEG12 and
+  linearization checks below. The Adobe SDK rejects these files, so there is
+  no Adobe render for them. Both versions must reject #3839 and #3978.
   The full run also checks [94 layouts](verify_layouts.py) and
   [four-plane data](verify_multicolor.py), then runs seven CLI commands on
-  each of 200 deterministic mutations (seed 42).
+  each of 200 deterministic mutations (seed 42). It checks all 200 input
+  hashes and 1,400 exit codes. Relative to 0.5.0 (`damage.json`), 45 commands
+  must now succeed and four `check` calls must now warn and exit 1.
+  [The exact cases and commands](regress_damage.py) come from 0.5.1 and
+  0.5.2. Reverting any of them fails the run. The other 1,351 statuses
+  must match the reference.
 
 Both modes process two photos at a time by default. Set `--jobs 1` to run
 serially or `--jobs 8` for up to eight photos in parallel. This also sets
 the MoonBit build job count. To limit memory use, at most three photos
 of 40 megapixels or more enter pixel processing at once.
 
+For each four-target comparison, the runner passes the freshly checked
+native files to `verify_backends.mjs --native-reference RAW PPM INPUT.dng`.
+This form takes one photo. Standalone runs without the option still
+generate their own native outputs.
+
 Only `--fetch-only` downloads photos. Every run verifies their SHA-256.
 Use `--cache DIR` repeatedly to search multiple directories (downloads go in
-the first), `--baseline FILE` to override the saved CLI, or `--sample 3229`
+the first) or `--sample 3229`
 to rerun one file. Repeat `--sample` for a batch. Selecting files skips
 the layout and mutation suites. Only failures and the final result are printed.
 
@@ -255,6 +284,8 @@ node tools/verify_backends.mjs --advanced "$out/two"/*.dng
 
 The synthetic checks cover cropped masks, repeated instance names, RGBA output, black and white backgrounds, depth interpretation, preview color and shared tables. The JPEG tests change scan structure on public coefficients and add original small bitstreams. The two-channel check uses independent NumPy projection. The resulting DNGs can be reused in the offline darkroom.
 
+`verify_preview_color.py` compares uncompressed YCbCr with NumPy interpolation across strip and tile boundaries. It checks RGB SOF3 and DCT, lossy JPEG, integer Deflate, white-zero gray, and shortened payloads. `verify_auxiliary.py` checks extraction without `EnhanceParams` and rejects alignment or compositing of a reduced mask without a matching RAW.
+
 ## Camera profiles
 
 Use the same Python environment, the system Little CMS 2 shared library (`liblcms2-2` on Ubuntu), a release build of all targets and Node 24. Only the test harness loads Little CMS. For a smaller real-data run, add `--sample 7280` to `verify_profiles.py` and pass just that file to Node.
@@ -299,8 +330,11 @@ the required rejection and optional skip policies.
   The ranking uses the 0.4.0 survey median of the largest absolute RGB8 channel
   difference per 16 × 16 block. The five monochrome and one X-Trans tests
   use 384 × 384 sensor crops without lens opcodes. The other 14 reuse calibration
-  tags on identical 32 × 32 color charts. Each control must reduce the median
-  on that crop or chart. The script checks all 257 hashes in the [survey extract](audit_display.tsv)
+  tags on identical 32 × 32 color charts. For the four D50-only controls,
+  both charts must match the SDK within a median of three RGB16 codes. Rewriting
+  the matrices must leave the SDK median change at zero and the CLI within two
+  codes. Each of the other controls must reduce the median on its crop or chart.
+  The script checks all 257 hashes in the [survey extract](audit_display.tsv)
   against the sample manifests and ranks the 252 paired renders. Five rows lack
   paired renders. To use the original survey file, add `--ledger /path/to/survey.tsv`.
 - Add `--html /path/to/studio.html` for the [slider checks](audit_sliders.py)
@@ -313,8 +347,11 @@ the required rejection and optional skip policies.
 Use your own build of the Adobe DNG SDK 1.7.1 `dng_validate` program. The
 [auxiliary survey](#auxiliary-images) download with `--all` supplies the
 85 camera inputs. The SDK cannot read #7317, so this comparison processes
-the other 84. Repeat `--sample` for a subset or
-omit both sample options for the entire set.
+the other 84 by default. Repeat `--sample` for individual files. This option
+also accepts IDs in [compat_samples.tsv](compat_samples.tsv) and
+[regression_samples.tsv](regression_samples.tsv) when those DNGs are in the
+cache. The additional files include cases where the SDK fails or applies a
+different crop. Such comparisons exit with an error.
 
 ```sh
 "$py" tools/verify_display.py --cache "$cache" --cli "$cli" \
@@ -389,7 +426,7 @@ separately. See the [counts and examples](../docs/verification.md#合成压缩�
 
 ## Numeric storage
 
-Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](../.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
+Use the release builds and Python environment above. For a second floating-point reference, use LibRaw 0.22.3 with zlib enabled. [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) builds the unmodified source in a temporary prefix. The Ubuntu binary packages tested locally could not unpack the Deflate inputs. Omitting `--libraw` still runs the independent tifffile/imagecodecs and rendering checks. The JPEG XL step requires `djxl` 0.13.0 on PATH. The sparse BigTIFF test requires a filesystem with holes. It creates an 8.6 GB logical file and deletes it at exit.
 
 ```sh
 cache=~/.cache/moondng
@@ -411,7 +448,7 @@ The first command downloads six [CC0 inputs with pinned hashes](verify_storage.p
 
 ## JPEG XL
 
-Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](../.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
+Build all release targets above. Use libjxl 0.13.0 (`cjxl`, `djxl` and `jxlinfo`), Node.js 24 or later and the same virtual environment, with Pillow including ImageCms. [CI](https://github.com/molang163/moondng/blob/main/.github/workflows/ci.yml) pins the Linux tools by archive hash. The first download command below checks five additional CC0 files from [the JPEG XL manifest](verify_jxl.py). The existing camera cache supplies #2649 and #1031. The remaining commands run offline.
 
 ```sh
 cache=~/.cache/moondng
@@ -480,7 +517,7 @@ Use the environment above. The commands below were also tested with Python 3.12.
 - `verify_render.py` reads the TIFF tags directly. tifffile and imagecodecs recover the mosaic except for legacy DNG 1.0, where the reference uses LibRaw stored codes. [NumPy](render_reference.py) calculates the expected unrounded values. The test reads the real CLI's four linear RGB16 PPM stages and default RGB8 PNG, reverses orientation and checks **every channel**, including crop edges. The tolerance is half a code plus 0.000001 for floating-point roundoff. It also damages a tiled SOF3 header and scan in separate temporary copies of files with uncompressed previews.
 - `--advanced` adds a 16-bit linear Malvar render at 4500 K, tint +17, −0.5 EV, brightness +0.25 and saturation 1.2. `--ahd` independently checks the adaptive demosaic in unbalanced linear RGB16. Use `--advanced --ahd` together to check all seven outputs for every Bayer file. A full run can take tens of minutes.
 - `verify_chart.py` uses photographed charts #1376 and #4169. It fits white balance from raw gray patch 22 and checks held-out patches 21 and 23. It also checks clipped grays at normal exposure and −1 EV, unchanged color patches, the spatial extent of green highlight estimation after required vignetting correction on #915, and neutral whites in eight real photos with default and explicit looks.
-- `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. Algorithm ranking can change with image content.
+- `quality.py` reads #1031, #4264, #6728 and #6734 directly with tifffile and imagecodecs. It simulates four Bayer patterns, checks preservation of each measured channel and reports PSNR and chroma RMSE. An additional synthetic spoke pattern makes failure cases visible. The optional [Bayer and X-Trans comparison](benchmark_demosaic/README.md) adds RCD, LMMSE, three-pass Markesteijn and single-core timings.
 - To compare **different** renderers, install `dcraw_emu` and add `--libraw` to `verify_render.py`. It uses `dcraw_emu -w +M -4 -q 0 -o 1 -t 0` and requires matching active-area dimensions before aligning the default crop. It reports Pearson correlation of linear luminance, mean luminance for each renderer and mean absolute RGB error on a 0–1 scale. Each renderer retains its own exposure, color and lens choices. See the [comparison](../docs/verification.md#与-libraw-成片的差异).
 
 ## Exercise real backends and the offline page
@@ -518,10 +555,26 @@ python3 studio/build.py _build/site --gallery --sample-cache "$cache"
 "$py" tools/test_studio_site.py _build/site
 ```
 
+Both scripts default to Chromium. Use `--engine webkit` or `--engine firefox` with the
+matching Playwright browser, or pass its executable with `--browser`. To run a subset
+of the offline editor tests, repeat `--section`, for example
+`--section brush_recipe --section unmatched_preview`. Run `--help` for the full list.
+
 On desktop and in a touch viewport, the editor test downloads the full-size Sigma #7280 exports.
 It compares every 8- and 16-bit PPM and PNG channel with the native AHD result, checks 360 RGB
 patches in the decoded JPEG and compares the RAW bytes with `moondng raw`. Omit `--cli` to build the native executable.
-A separate Chromium process limits each Wasm memory to 2 MiB. The test checks the memory error in
-both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
+It also paints a mask, saves the recipe, drops it on a desktop copy and checks the pixels before and after undo.
+The share test stands in for the system share sheet and compares the file passed to it with the download.
+
+Playwright taps work in all three engines. WebKit and Firefox use synthetic touch pointer events
+for dragging, holding and pinching. Native swipe scrolling needs Chromium's DevTools protocol.
+On Firefox, Playwright uses a narrow touch viewport without mobile viewport emulation.
+All three engines test recovery after an interrupted load. Only Chromium can use the V8 flag
+that limits each Wasm memory to 2 MiB to trigger a real allocation failure. This section checks
+the error in both languages, opens a smaller DNG in the same tab and decodes its exported JPEG.
+
+The site test installs the service worker in a fresh disk-backed profile for each layout.
+It checks that the browser downloads the selected example on demand, stops the server,
+opens the site in a new offline tab, reopens the cached sample and exports a local DNG to JPEG.
 
 For timing commands, the exact optimization comparison and caveats, see [benchmarks](../docs/benchmarks.md).

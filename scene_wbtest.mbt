@@ -239,6 +239,53 @@ test "scene color applies negative baseline once and maps fractional view steps 
 }
 
 ///|
+test "balanced matrix rows match explicit recovery before and above white" {
+  let src = decode(linear_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  let color = raw.scene_color(temperature=4200.0, tint=8.0)
+  assert_eq(color.balance.length(), 3)
+  assert_true(color.out.matrix is Some(_) && color.out.profile_gain is None)
+  let row : FixedArray[Float] = [
+    0.11, 0.31, 0.5, 1.0, 0.94, 0.92, 0.2, 1.25, 0.92, 1.75, 0.3, 1.1,
+  ]
+  let expected = row.copy()
+  color.to_linear(expected, 4, 0.5, 0.5, 1.0, 0.0, recovery=[
+    0.0, 0.0, 0.25, 0.75,
+  ])
+  color.to_linear(row, 4, 0.5, 0.5, 1.0, 0.0)
+  assert_eq(row, expected)
+}
+
+///|
+test "linear tiles preserve over-white samples before averaging and apply negative EV once" {
+  let src = decode(linear_fixture())
+  let camera = { ..color_fixture(), baseline_ev: -1.0, }
+  let raw = { ..src, meta: { ..src.meta, camera, }, }
+  raw.samples.fill(500)
+  let ordinary = raw.scene()
+  assert_true(ordinary.data.all(v => v <= 1.0F))
+  let expected = raw.develop_float(exposure=1.0)
+  let pixels = Tiff::{ data: expected.pixels, le: true, }
+  let color = raw.scene_linear_color()
+  for step in [1, 2] {
+    let scene = raw.scene(linear=true, step~)
+    assert_true(scene.data.any(v => v > 1.1F))
+    let row = scene.data
+    color.to_linear(row, scene.width, 0.5, 0.5, step.to_double(), 0.0)
+    for i in 0..<(scene.width * 3) {
+      row[i] *= 2.0F
+    }
+    color.to_display(row, scene.width, 0.5, 0.5, step.to_double(), 0.0)
+    for i in 0..<(scene.width * 3) {
+      let target = Float::reinterpret_from_int(pixels.word(i * 4))
+      assert_true((row[i] - target).abs() < 0.00001F)
+    }
+  }
+  assert_eq(raw.scene().data, ordinary.data)
+}
+
+///|
 test "full resolution tiles reuse only matching scratch space, never RAW samples" {
   let src = decode(
     linear_fixture(extra={ 50719: (3, [0, 0]), 50720: (3, [3, 2]) }),
@@ -498,6 +545,62 @@ test "preview averages only measured sites after phase-specific black levels in 
 }
 
 ///|
+test "the header distinguishes lens resampling from a gain or a leading identity warp" {
+  let gain = one_opcode(9, gain_grid())
+  let identity = one_opcode(1, warp_payload([1.0, 1.0, 1.0]))
+  let radial = one_opcode(1, warp_payload([0.94], radial=0.085))
+  let before = gain + identity[4:].to_owned()
+  let after = identity + gain[4:].to_owned()
+  before[3] = 2
+  after[3] = 2
+  for
+    (ops, expected) in [
+      (gain, false),
+      (identity, false),
+      (radial, true),
+      (before, true),
+      (after, false),
+    ] {
+    let header = decode_header(container_fixture(extra={ 51022: (7, ops) }))
+    assert_eq(header.scene_needs_warp(), expected)
+  }
+}
+
+///|
+test "interior identity-warp Bayer rows match the edge-aware full frame" {
+  let src = decode(
+    container_fixture(extra={
+      50719: (3, [0, 0]),
+      50720: (3, [5, 4]),
+      50717: (3, [1032]),
+      51022: (7, one_opcode(1, warp_payload([1.0]))),
+    }),
+  )
+  for i in 0..<src.samples.length() {
+    src.samples[i] = (i * 79 % 1250).to_uint16()
+  }
+  for orientation in 1..<=8 {
+    let raw = {
+      ..src,
+      meta: { ..src.meta, orientation, camera: color_fixture(), },
+    }
+    // Rows spanning the sensor border take the scalar path. Interior
+    // windows start on different colors and can have a negative stride.
+    let full = raw.scene()
+    for x in [1, 2] {
+      let width = full.width - x - 1
+      let tile = raw.scene(x~, y=1, width~, height=full.height - 2)
+      for j in 0..<tile.height {
+        let start = 3 * ((j + 1) * full.width + x)
+        for i in 0..<(3 * width) {
+          assert_eq(tile.data[3 * j * width + i], full.data[start + i])
+        }
+      }
+    }
+  }
+}
+
+///|
 test "the editor overview averages corrected pixels after a radial warp" {
   // Shadows and dehaze use this overview even for a full-size export.
   // Filtering a smaller sensor grid changes the analysis at contrast edges.
@@ -541,6 +644,12 @@ test "the editor overview averages corrected pixels after a radial warp" {
         expected[k] /= Float::from_int(counts[k / 3])
       }
       assert_eq(small.data, expected)
+      let (one, two) = raw.scene_pair(step~, other_step=3)
+      assert_eq(one.data, expected)
+      assert_eq(two.data, raw.scene(step=3).data)
+      let (top, bottom) = raw.scene_pair(step~, other_step=2, y=1, height=3)
+      assert_eq(top.data, raw.scene(step~, y=1, height=3).data)
+      assert_eq(bottom.data, raw.scene(step=2, y=1, height=3).data)
     }
   }
 }
@@ -654,5 +763,62 @@ test "reusable Bayer bands agree with a full plane across seams, gain grid and s
         reference.scene(x=8, y=3, width=138, height=7, lens~).data,
       )
     }
+  }
+}
+
+///|
+test "LinearRaw code tables preserve sensor order and Float rounding" {
+  let src = decode(
+    linear_fixture(extra={ 50713: (3, [1, 1]), 50714: (3, [1, 2, 3]) }),
+  )
+  let active = Rect::{ x: 2, y: 1, width: 271, height: 257, }
+  let m = {
+    ..src.meta,
+    width: 275,
+    height: 260,
+    active,
+    camera: color_fixture(),
+    default_crop_origin: [1.0, 2.0],
+    default_crop_size: [267.0, 255.0],
+  }
+  let samples = make_samples(m.width * m.height * 3)
+  for i in 0..<samples.length() {
+    samples[i] = (if i % 71 == 0 { 65535 } else { (i * 17 + i / 97) % 431 }).to_uint16()
+  }
+  let plan = OpcodePlan::new(active.raster())
+  plan.raw = { x: 0, y: 0, width: m.width, height: m.height, }
+  let lens = { ..src.lens, full: plan, required: plan, }
+  let table = make_samples(351)
+  for i in 0..<table.length() {
+    table[i] = (i * i / 351).to_uint16()
+  }
+  let tiled = { ..m, black_repeat_dim: [2, 2], }
+  assert_true(tiled.uniform_rgb_black())
+  let uneven = tiled.black.copy()
+  uneven[8] += 1.0
+  assert_false({ ..tiled, black: uneven, }.uniform_rgb_black())
+  for orientation in 1..<=8 {
+    let meta = if orientation % 2 == 0 {
+      { ..tiled, orientation, }
+    } else {
+      { ..m, orientation, }
+    }
+    let raw = { ..src, meta, samples, data: U16(samples), lens, }
+    // Zero deltas force per-pixel evaluation without changing black levels.
+    let reference = {
+      ..raw,
+      meta: { ..meta, black_delta_v: Array::make(active.height, 0.0), },
+    }
+    let step = if orientation % 2 == 0 { 7 } else { 4 }
+    assert_eq(
+      raw.scene(x=1, y=2, step~).data,
+      reference.scene(x=1, y=2, step~).data,
+    )
+    let mapped = { ..raw, table, }
+    let scalar = { ..reference, table, }
+    assert_eq(
+      mapped.scene(x=1, y=2, step~, linear=true).data,
+      scalar.scene(x=1, y=2, step~, linear=true).data,
+    )
   }
 }

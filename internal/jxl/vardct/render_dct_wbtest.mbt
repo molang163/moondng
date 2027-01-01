@@ -161,7 +161,16 @@ test "dct_2d on a strided subgrid only touches the view" {
 test "strided inverse DCT matches scalar rounding and preserves the border" {
   for w in [8, 16, 32] {
     for h in [8, 16, 32] {
-      for dense in [false, true] {
+      for
+        (dense, fused) in [
+          (false, false),
+          (true, false),
+          (true, true),
+          (false, true),
+        ] {
+        if fused && (w != 8 || h != 8) {
+          continue
+        }
         let rng = { state: (w * 7 + h).reinterpret_as_uint(), }
         let stride = w + 5
         let start = stride + 3
@@ -187,18 +196,18 @@ test "strided inverse DCT matches scalar rounding and preserves the border" {
         let expected = buf.copy()
         let scratch = FixedArray::make(w.max(h), 0.0F)
         for y in 0..<h {
-          dct(expected, start + y * stride, w, scratch, 0, Inverse)
+          dct(expected, start + y * stride, w, scratch, 0, Inverse, fused~)
         }
         for x in 0..<w {
           let column = FixedArray::makei(h, y => {
             expected[start + y * stride + x]
           })
-          dct(column, 0, h, scratch, 0, Inverse)
+          dct(column, 0, h, scratch, 0, Inverse, fused~)
           for y in 0..<h {
             expected[start + y * stride + x] = column[y]
           }
         }
-        dct_2d(grid, Inverse)
+        dct_2d(grid, Inverse, fused~)
         for i in 0..<buf.length() {
           assert_eq(
             buf[i].reinterpret_as_int(),
@@ -206,6 +215,29 @@ test "strided inverse DCT matches scalar rounding and preserves the border" {
           )
         }
       }
+    }
+  }
+}
+
+///|
+test "fused 8-point inverse preserves DC, signed zero and half-code rounding" {
+  let rng = { state: 246813579U, }
+  let scratch = FixedArray::make(8, 0.0F)
+  for i in 0..<1024 {
+    let row = FixedArray::makei(8, j => {
+      if j == 0 && i == 1 {
+        -0.0F
+      } else if j <= i % 9 - 1 {
+        rng.next()
+      } else {
+        0.0F
+      }
+    })
+    let expected = row.copy()
+    dct(expected, 0, 8, scratch, 0, Inverse, fused=true)
+    fused_idct8(row, 0, 1)
+    for j in 0..<8 {
+      assert_eq(row[j].reinterpret_as_int(), expected[j].reinterpret_as_int())
     }
   }
 }

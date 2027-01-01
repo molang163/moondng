@@ -28,7 +28,8 @@ pub fn AuxiliaryImage::distance_at(
 ) -> Double? {
   let a = self.info
   guard a.role is (Depth | ReducedDepth) &&
-    self.main.depth is Some(d) &&
+    self.reference is Some((main, _)) &&
+    main.depth is Some(d) &&
     x >= 0 &&
     y >= 0 &&
     x < a.width &&
@@ -49,8 +50,9 @@ fn AuxiliaryImage::plane(
   let active = if a.role is (Transparency | ReducedTransparency) {
     guard a.width == meta.width &&
       a.height == meta.height &&
-      self.main.ifd_offset == meta.ifd_offset &&
-      self.main.ifd_offset64 == meta.ifd_offset64 else {
+      self.reference is Some((owner, _)) &&
+      owner.ifd_offset == meta.ifd_offset &&
+      owner.ifd_offset64 == meta.ifd_offset64 else {
       raise InvalidOption("transparency mask belongs to a different image")
     }
     Rect::{ x: 0, y: 0, width: a.width, height: a.height, }
@@ -157,8 +159,10 @@ fn AuxiliaryImage::aligned_plane(
   best : Bool,
   lens : Bool,
 ) -> Image raise DngError {
-  let m = self.main
-  let plan = self.lens.select(lens)
+  guard self.reference is Some((m, corrections)) else {
+    raise InvalidOption("alignment requires a matching RAW image")
+  }
+  let plan = corrections.select(lens)
   guard m.render_geometry(best, lens~) is Some(g) &&
     g.bounds.layout(orientation.unwrap_or(m.orientation)) is Some(layout) else {
     raise InvalidOption("invalid alignment geometry or orientation")

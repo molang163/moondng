@@ -195,16 +195,7 @@ test "8-bit LinearRaw reuses only identical position-independent colors in senso
     let src = decode(Bytes::from_array(file))
     let raw = { ..src, meta: { ..src.meta, camera: color_fixture(), }, }
     let out = raw.scene_color().out
-    let frame = raw.render_source(
-      raw.lens.full,
-      out,
-      SRGB,
-      Bilinear,
-      true,
-      false,
-      true,
-      0,
-    )
+    let frame = raw.render_source(raw.lens.full, out, DevelopSettings::new())
     assert_eq(frame.repeated_colors(out, 4) is None, partial)
     // Widen only the storage declaration to force the ordinary path,
     // keeping white levels, corrections and camera samples unchanged.

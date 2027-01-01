@@ -1,8 +1,6 @@
 import {
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/lazy",
   "moonbitlang/core/math",
 }
-
-import {
-  "moonbitlang/core/json",
-} for "wbtest"

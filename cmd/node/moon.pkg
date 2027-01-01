@@ -1,0 +1,25 @@
+import {
+  "molang163/moondng" @dng,
+  "molang163/moondng/hdr",
+  "molang163/moondng/internal/develop",
+  "molang163/moondng/internal/output",
+  "molang163/moondng/internal/recipe",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "js+wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  targets: { "transfer.mbt": [ "wasm-gc" ] },
+  link: {
+    "js": { "format": "cjs" },
+    "wasm-gc": {
+      "export-memory-name": "memory",
+      "memory-limits": { "min": 1, "max": 65536 },
+    },
+  },
+)

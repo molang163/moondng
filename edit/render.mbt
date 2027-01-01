@@ -342,8 +342,8 @@ priv struct TonePlan {
   exposure : Float
   highlights : Float
   shadows : Float
-  /// Highlights, shadows and whites of the whole picture in one table.
   zones : Zones
+  local_zones : LocalZones?
   clarity : Float
   dehaze : Float
   regional : Bool
@@ -351,10 +351,11 @@ priv struct TonePlan {
 }
 
 ///|
-fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
-  let whites = Float::from_double(self.whites / 100.0)
-  let highlights = Float::from_double(self.highlights / 100.0)
-  let shadows = Float::from_double(self.shadows / 100.0)
+fn Zones::combined(
+  highlights : Float,
+  shadows : Float,
+  whites : Float,
+) -> Zones {
   let zones = Zones::new(b => {
     let b = Float::from_double(b)
     (Zones::pair(highlights_down, highlights_up, highlights, b) +
@@ -370,11 +371,112 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
       table[i] = least
     }
   }
+  zones
+}
+
+///|
+/// Blend contrast-limited curves, not unbounded mask deltas. At any fixed
+/// mask weight this preserves the same minimum slope as the global curve.
+/// Build only the combinations used by this strip.
+priv struct LocalZones {
+  highlights : Array[Float]
+  shadows : Array[Float]
+  whites : Float
+  curves : FixedArray[Zones?]
+}
+
+///|
+/// Include the exact global setting so the feather reaches the original
+/// curve continuously. Zero separates the two signs of each adjustment.
+fn zone_levels(global : Float) -> Array[Float] {
+  let values = Array::makei(13, i => Float::from_int(i - 6) / 4.0F)
+  if !values.contains(global) {
+    values.push(global)
+    values.sort()
+  }
+  values
+}
+
+///|
+fn zone_interval(values : Array[Float], amount : Float) -> (Int32, Float) {
+  let amount = amount.clamp(min=-1.5F, max=1.5F)
+  let mut i = 0
+  while values[i] < amount {
+    i += 1
+  }
+  if values[i] == amount {
+    (i, 0.0F)
+  } else {
+    (i - 1, (amount - values[i - 1]) / (values[i] - values[i - 1]))
+  }
+}
+
+///|
+fn LocalZones::at(
+  self : LocalZones,
+  h : Float,
+  s : Float,
+  level : Float,
+) -> Float {
+  let (x, u) = zone_interval(self.highlights, h)
+  let (y, v) = zone_interval(self.shadows, s)
+  fn sample(i : Int32, j : Int32) -> Float {
+    let k = j * self.highlights.length() + i
+    let curve = match self.curves[k] {
+      Some(c) => c
+      None => {
+        let c = Zones::combined(
+          self.highlights[i],
+          self.shadows[j],
+          self.whites,
+        )
+        self.curves[k] = Some(c)
+        c
+      }
+    }
+    curve.at(level)
+  }
+  fn row(j : Int32) -> Float {
+    let a = sample(x, j)
+    if u == 0.0F {
+      a
+    } else {
+      a + u * (sample(x + 1, j) - a)
+    }
+  }
+  let a = row(y)
+  if v == 0.0F {
+    a
+  } else {
+    a + v * (row(y + 1) - a)
+  }
+}
+
+///|
+fn Edits::tone_plan(self : Edits, masks : Array[MaskPlan]) -> TonePlan {
+  let whites = Float::from_double(self.whites / 100.0)
+  let highlights = Float::from_double(self.highlights / 100.0)
+  let shadows = Float::from_double(self.shadows / 100.0)
+  let local_zones : LocalZones? = if masks
+    .iter()
+    .any(m => m.local_edit.highlights != 0.0 || m.local_edit.shadows != 0.0) {
+    let h = zone_levels(highlights)
+    let s = zone_levels(shadows)
+    Some({
+      highlights: h,
+      shadows: s,
+      whites,
+      curves: FixedArray::make(h.length() * s.length(), None),
+    })
+  } else {
+    None
+  }
   {
     exposure: Float::from_double(self.exposure),
     highlights,
     shadows,
-    zones,
+    zones: Zones::combined(highlights, shadows, whites),
+    local_zones,
     clarity: Float::from_double(self.clarity / 100.0),
     dehaze: Float::from_double(self.dehaze / 100.0),
     regional: self.highlights != 0.0 ||
@@ -382,20 +484,8 @@ fn Edits::tone_plan(self : Edits, local_active : Bool) -> TonePlan {
     self.whites != 0.0 ||
     self.clarity != 0.0 ||
     self.dehaze != 0.0,
-    local_active,
+    local_active: !masks.is_empty(),
   }
-}
-
-///|
-fn local_zone(
-  down : Zones,
-  up : Zones,
-  global : Float,
-  amount : Float,
-  level : Float,
-) -> Float {
-  let total = (global + amount).clamp(min=-1.5F, max=1.5F)
-  Zones::pair(down, up, total, level) - Zones::pair(down, up, global, level)
 }
 
 ///|
@@ -416,7 +506,7 @@ fn TonePlan::apply(
     }
     return
   }
-  let air = region.analysis.air
+  let air = region.analysis.maps(self.dehaze != 0.0F).air
   let air_r = air[0]
   let air_g = air[1]
   let air_b = air[2]
@@ -460,33 +550,22 @@ fn TonePlan::apply(
       clarity += adjust.clarity[p]
     }
     let level = base + change
-    change += self.zones.at(level)
+    if self.local_zones is Some(zones) &&
+      (adjust.highlights[p] != 0.0F || adjust.shadows[p] != 0.0F) {
+      change += zones.at(
+        self.highlights + adjust.highlights[p],
+        self.shadows + adjust.shadows[p],
+        level,
+      )
+    } else {
+      change += self.zones.at(level)
+    }
     if clarity != 0.0F {
       change += (if clarity > 0.0F { clarity } else { 0.7F * clarity }) *
         clarity_zone.at(level) *
         detail
     }
     if use_local {
-      // Keep the global curve, including its contrast limit, even where a
-      // feathered mask fades to zero. Only add the local difference.
-      if adjust.highlights[p] != 0.0F {
-        change += local_zone(
-          highlights_down,
-          highlights_up,
-          self.highlights,
-          adjust.highlights[p],
-          level,
-        )
-      }
-      if adjust.shadows[p] != 0.0F {
-        change += local_zone(
-          shadows_down,
-          shadows_up,
-          self.shadows,
-          adjust.shadows[p],
-          level,
-        )
-      }
       let warm = adjust.warmth[p]
       let tint = adjust.tint[p]
       if warm != 0.0F || tint != 0.0F {
@@ -543,7 +622,45 @@ pub fn Renderer::render_once(self : Renderer, edits : Edits) -> Raster {
 }
 
 ///|
-fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
+/// Like render_once, also return the signed linear sRGB luminance just
+/// before the display transform, after exposure and local adjustments.
+/// The packed plane excludes the extra margin used by sharpening.
+///
+/// Supply a separate `linear` photo and scene if the ordinary rendition
+/// clipped camera values or uses a different profile. Its final row
+/// transform must return linear RGB, including any HDR camera look.
+pub fn Renderer::render_with_luma(
+  self : Renderer,
+  edits : Edits,
+  linear? : (Photo, Scene),
+) -> (Raster, FixedArray[Float]) {
+  let light = FixedArray::make(self.width * self.height, 0.0F)
+  if linear is Some((photo, scene)) {
+    let other = Renderer::new(
+      photo,
+      self.analysis,
+      scene,
+      self.width,
+      self.height,
+      x=self.x,
+      y=self.y,
+      scale=self.scale,
+    )
+    ignore(other.draw(edits, cache=false, light~, light_only=true))
+    return (self.render_once(edits), light)
+  }
+  (self.draw(edits, cache=false, light~), light)
+}
+
+///|
+fn Renderer::draw(
+  self : Renderer,
+  edits : Edits,
+  cache~ : Bool,
+  light? : FixedArray[Float],
+  light_only~ : Bool = false,
+  display? : (FixedArray[Float], Bool),
+) -> Raster {
   let photo = self.photo
   let view = self.linear_view(edits)
   let source = view.data
@@ -559,7 +676,7 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
   )
   let out = output.data
   let masks = edits.mask_plans(photo)
-  let tone = edits.tone_plan(!masks.is_empty())
+  let tone = edits.tone_plan(masks)
   let curve = edits.master_curve()
   let channels = [edits.red_curve, edits.green_curve, edits.blue_curve]
   let split = if channels.iter().all(c => c.is_empty()) {
@@ -573,34 +690,55 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
   let midtones = Float::from_double(@math.pow(2.0, edits.brightness / 50.0))
   for y in 0..<height {
     let at = y * width * 3
-    source.blit_to(row, len=width * 3, src_offset=at)
-    // Photograph position of the first pixel center.
-    let ox = view.x + 0.5 * unit_step
-    let oy = view.y + (y.to_double() + 0.5) * unit_step
-    let px = m.a * ox + m.b * oy + m.tx
-    let py = m.c * ox + m.d * oy + m.ty
-    if tone.regional || tone.local_active {
-      region.prepare(width, px, py, dx, dy, tone.dehaze != 0.0F)
-    }
-    if tone.local_active {
-      local_row.prepare(masks, scratch, width, px, py, dx, dy)
-    }
-    tone.apply(row, width, region, local_row)
-    if vignette is Some(v) {
-      v.apply(row, width, y)
-    }
-    // Same midtone curve as develop --brightness, in scene-linear RGB.
-    if midtones != 1.0F {
-      for p in 0..<width {
-        let i = p * 3
-        let scale = midtones /
-          (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
-        row[i] *= scale
-        row[i + 1] *= scale
-        row[i + 2] *= scale
+    if display is Some((pixels, true)) {
+      pixels.blit_to(row, len=width * 3, src_offset=at)
+    } else {
+      source.blit_to(row, len=width * 3, src_offset=at)
+      // Photograph position of the first pixel center.
+      let ox = view.x + 0.5 * unit_step
+      let oy = view.y + (y.to_double() + 0.5) * unit_step
+      let px = m.a * ox + m.b * oy + m.tx
+      let py = m.c * ox + m.d * oy + m.ty
+      if tone.regional || tone.local_active {
+        region.prepare(width, px, py, dx, dy, tone.dehaze != 0.0F)
+      }
+      if tone.local_active {
+        local_row.prepare(masks, scratch, width, px, py, dx, dy)
+      }
+      tone.apply(row, width, region, local_row)
+      if vignette is Some(v) {
+        v.apply(row, width, y)
+      }
+      // Same midtone curve as develop --brightness, in scene-linear RGB.
+      if midtones != 1.0F {
+        for p in 0..<width {
+          let i = p * 3
+          let scale = midtones /
+            (1.0F + (midtones - 1.0F) * unit(luminance(row, i)))
+          row[i] *= scale
+          row[i + 1] *= scale
+          row[i + 2] *= scale
+        }
+      }
+      if light is Some(plane) {
+        if light_only {
+          (photo.to_display)(row, width, px, py, dx, dy)
+        }
+        let j = y - output.margin
+        if j >= 0 && j < self.height {
+          for x in 0..<self.width {
+            plane[j * self.width + x] = luminance(row, (x + output.margin) * 3)
+          }
+        }
+        if light_only {
+          continue
+        }
+      }
+      (photo.to_display)(row, width, px, py, dx, dy)
+      if display is Some((pixels, _)) {
+        row.blit_to(pixels, len=width * 3, dst_offset=at)
       }
     }
-    (photo.to_display)(row, width, px, py, dx, dy)
     if curve is Some(table) {
       table.map_rgb(row, width)
     }
@@ -618,6 +756,9 @@ fn Renderer::draw(self : Renderer, edits : Edits, cache~ : Bool) -> Raster {
     for i in 0..<(width * 3) {
       out[at + i] = table.at(row[i])
     }
+  }
+  if light_only {
+    return output
   }
   let sigma = edits.sharpen_radius * view.scale
   if edits.sharpen > 0.0 && sigma > 0.2 {

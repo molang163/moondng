@@ -62,16 +62,7 @@ pub fn LfGlobal::parse(
   } else {
     None
   }
-  let lf_dequant = @vardct.LfChannelDequantization::parse(bs)
-  let modular_dequants : FixedArray[Float] = [
-    lf_dequant.m_x_lf_unscaled(),
-    lf_dequant.m_y_lf_unscaled(),
-    lf_dequant.m_b_lf_unscaled(),
-  ]
-  let min_weight : Float = 1.0e-8
-  if modular_dequants.iter().any(v => v < min_weight) {
-    raise ValidationFailed("Modular dequant weight is too small")
-  }
+  let lf_dequant = read_lf_dequant(bs)
   let vardct = if header.encoding == VarDct {
     Some(LfGlobalVarDct::parse(bs))
   } else {
@@ -97,6 +88,20 @@ pub fn LfGlobal::parse(
   }
   let gmodular = GlobalModular::parse(bs, params)
   { patches, splines, noise, lf_dequant, vardct, gmodular, }
+}
+
+///|
+fn read_lf_dequant(
+  bs : @bitstream.Bitstream,
+) -> @vardct.LfChannelDequantization raise @bitstream.JxlError {
+  let dequant = @vardct.LfChannelDequantization::parse(bs)
+  let min_weight : Float = 1.0e-8
+  if dequant.m_x_lf_unscaled() < min_weight ||
+    dequant.m_y_lf_unscaled() < min_weight ||
+    dequant.m_b_lf_unscaled() < min_weight {
+    raise ValidationFailed("Modular dequant weight is too small")
+  }
+  dequant
 }
 
 ///|
@@ -150,11 +155,11 @@ pub fn GlobalModular::is_partial(self : GlobalModular) -> Bool {
 }
 
 ///|
-pub fn GlobalModular::parse(
+fn read_global_ma(
   bs : @bitstream.Bitstream,
   params : LfGlobalParams,
-) -> GlobalModular raise @bitstream.JxlError {
-  let { image_header, frame_header: header, tracker, allow_partial, } = params
+) -> @modular.MaConfig? raise @bitstream.JxlError {
+  let { image_header, frame_header: header, tracker, .. } = params
   let num_channels = (header.encoded_color_channels() +
   image_header.metadata.ec_info.length()).to_uint64()
   let max_global_ma_nodes = 1024UL +
@@ -172,11 +177,20 @@ pub fn GlobalModular::parse(
     node_limit: max_global_ma_nodes,
     depth_limit: 2048,
   }
-  let ma_config = if bs.read_bool() {
+  if bs.read_bool() {
     Some(@modular.MaConfig::parse(bs, ma_config_params))
   } else {
     None
   }
+}
+
+///|
+pub fn GlobalModular::parse(
+  bs : @bitstream.Bitstream,
+  params : LfGlobalParams,
+) -> GlobalModular raise @bitstream.JxlError {
+  let { image_header, frame_header: header, tracker, allow_partial, } = params
+  let ma_config = read_global_ma(bs, params)
   let color_width = header.color_sample_width()
   let color_height = header.color_sample_height()
   let shifts : Array[@modular.ModularChannelParams] = []
@@ -240,4 +254,89 @@ pub fn GlobalModular::parse(
     is_partial = gmodular.is_partial()
   }
   { ma_config, modular, extra_channel_from, is_partial, }
+}
+
+///|
+/// Emit a complete, single-pass integer frame group by group when there
+/// is no work across group boundaries. The callback borrows the grids
+/// until it returns. False selects the normal renderer before any output.
+pub fn Frame::decode_modular_groups(
+  self : Frame,
+  emit : (Int32, Int32, Array[@grid.Grid[Int32]]) -> Unit,
+) -> Bool raise @bitstream.JxlError {
+  let h = self.header
+  let m = self.image_header.metadata
+  guard self.is_loading_done() &&
+    h.is_last &&
+    h.x0 == 0 &&
+    h.y0 == 0 &&
+    h.encoding == Modular &&
+    h.num_groups() > 1 &&
+    h.passes.num_passes == 1 &&
+    h.blending_info.mode is Replace &&
+    !h.do_ycbcr &&
+    h.upsampling == 1 &&
+    !h.flags.patches() &&
+    !h.flags.splines() &&
+    !h.flags.noise() &&
+    !h.flags.use_lf_frame() &&
+    !h.restoration_filter.gab.enabled() &&
+    !h.restoration_filter.epf.enabled() &&
+    !m.xyb_encoded &&
+    m.ec_info.is_empty() &&
+    m.bit_depth is IntegerSample(..) &&
+    self.data(LfGlobal) is Some(data) else {
+    return false
+  }
+  // The header can still specify a palette or squeeze. In that case
+  // its temporary trees must not count twice against the render budget.
+  let tracker = self.tracker.map(t => {
+    @grid.AllocTracker::with_limit(t.bytes_left)
+  })
+  let bs = bitstream_of(data)
+  ignore(read_lf_dequant(bs))
+  let ma = read_global_ma(
+    bs,
+    LfGlobalParams::new(self.image_header, h, tracker, false),
+  )
+  let dim = h.group_dim()
+  let channels = h.encoded_color_channels()
+  let params = @modular.ModularParams::with_channels(
+    dim,
+    m.bit_depth.bits_per_sample(),
+    Array::make(channels, @modular.ModularChannelParams::new(h.width, h.height)),
+    ma,
+    tracker,
+  )
+  guard params.read_independent_groups(bs) is Some(global) else { return false }
+  let buffers = Array::makei(channels, _ => {
+    @grid.Grid::with_alloc_tracker(
+      dim.min(h.width),
+      dim.min(h.height),
+      0,
+      tracker,
+    )
+  })
+  let across = h.groups_per_row()
+  for i in 0..<h.num_groups() {
+    let (w, height) = h.group_size_for(i)
+    let planes = buffers.map(g => @grid.Grid::from_buf(w, height, g.buf()))
+    let group = global.with_planes(planes)
+    guard self.data(GroupPass(pass_idx=0, group_idx=i)) is Some(payload) else {
+      raise ValidationFailed("missing Modular pass group")
+    }
+    decode_pass_group_modular(
+      bitstream_of(payload),
+      h,
+      ma,
+      0,
+      i,
+      group,
+      false,
+      tracker,
+    )
+    ignore(group.finish())
+    emit(i % across * dim, i / across * dim, planes)
+  }
+  true
 }

@@ -45,12 +45,23 @@ and regenerate the internal package interfaces with `moon info`.
 - Convert XYB layers into the source encoding before blending. Reuse the
   same matrices and transfer curves as the single-frame DNG path, without
   display tone mapping or a second inverse XYB transform after blending.
+- Expose spot colors separately for an unconverted XYB stream. The DNG
+  reader mixes them into linear RGB before applying the transfer function.
+  When converting floating-point samples to 8-bit CFA or LinearRaw it
+  uses the [libjxl 0.13 dither pattern](../../jpeg_xl_dither.mbt) in
+  canvas coordinates. Rendered previews keep nearest rounding to avoid
+  amplifying dither noise during subsequent color conversion. See
+  [NOTICE](../../NOTICE) for the source and license.
 - Correct the mirrored centre weight of a one-row Gabor filter
   ([issue 1](https://github.com/suica/jxl.mbt/issues/1)). Fill the upsampling
   border from the inside out so a one-row or one-column input repeats
   its actual samples across the entire filter footprint.
 - For XYB with an embedded ICC profile, use the default linear sRGB or gray
   output used by libjxl and Adobe DNG SDK stage 1.
+- Specialize the fused 8×8 inverse DCT without changing the rounding of
+  the recursive butterflies. Expose the linear part of the inverse XYB
+  transform so the DNG reader can fuse sRGB transfer and integer packing.
+  Grey output evaluates just the first matrix row.
 - For XYB with PQ, DCI or explicit gamma, and for integer 16-bit XYB
   with sRGB or HLG, align the VarDCT quantization
   weights, bias, inverse DCT and D50 color matrices with libjxl's AVX2
@@ -64,10 +75,19 @@ for comparisons against `djxl`.
 
 ## Decoder changes for DNG
 
+- Parse the optional preview width only for an explicit aspect ratio
+  code of zero. Use the preview dimensions to count groups and validate
+  their byte ranges before skipping the preview. The preview pixels
+  themselves are not decoded.
+- Keep decoded tiles in storage order. DNG uses TIFF orientation for
+  the whole image, so the DNG reader disables codestream orientation
+  before computing render bounds and writing samples.
+
 - The bit reader refills a word at a time when at least eight bytes remain
   in the group. The short tail uses byte reads. ANS clusters share a single
   contiguous alias table. The decoder reads the next 16 bits only when the
-  state needs renormalization.
+  state needs renormalization. The symbol loop returns short literals
+  directly, leaving longer hybrid integers to the payload reader.
 - Modular RLE uses a ten-bit lookup for short split-zero literals in larger
   gradient grids. Longer codes, repeats and other configurations use the
   packed integer decoder. Fixed predictors skip unused
@@ -75,24 +95,42 @@ for comparisons against `djxl`.
   keeps the gradient within 32 bits.
 - Built-in dequantization tables expand only for transforms the frame uses.
   Square radial tables share their transposes when rounding is symmetric.
-  Custom tables are still parsed and validated eagerly. In single-pass
+  The double-precision pairs used to emulate fused multiply-add in the
+  table calculation are unboxed. Custom tables are still parsed and
+  validated eagerly. In single-pass
   VarDCT without chroma subsampling, nonzero coefficients can be dequantized
   directly into the output planes.
   Each luma value also seeds the two chroma predictors before their residuals
-  arrive. Progressive scans retain integer accumulation.
+  arrive. A group is transformed as soon as its passes have been read.
+  Progressive scans keep integer coefficient buffers for only one group
+  at a time.
 - The two-dimensional DCT processes strided columns in place. The common
   inverse sizes (8, 16 and 32) use unboxed intermediate values. Native builds
   use four lanes from MoonBit core's experimental `simd` package. The JS,
   Wasm and Wasm GC builds use one scalar lane with the same arithmetic order.
   Groups of rows containing only positive zero skip the horizontal transform.
-- Gabor filtering shares input taps between four adjacent outputs and reuses
-  one plane of scratch when EPF is off.
+- Gabor filtering shares input taps between four adjacent outputs. Without
+  cropping or EPF, it updates each plane in place using two scratch rows.
+- The DNG reader passes a complete codestream as a view of the TIFF block.
+  Single-pass integer Modular frames with independent, full-resolution
+  groups use one reusable group of planes. Each group applies any local
+  transforms and the global reversible color transform before packing.
+  Global palettes, squeeze, extra channels and filtering still use the
+  full renderer.
 - The DNG reader borrows dense planes, writes integer codes directly, and
   combines inverse XYB, the source color matrix and linear RGB packing.
   Samples in [0, 1) are scaled in double precision and rounded with a bounded
   conversion to an integer. Other values pass through the clipping and
-  finite-value checks. The general stream reader still handles internally
-  padded output.
+  finite-value checks. For linear RGB, a bitwise OR of the integer codes
+  checks the whole span against the TIFF bit depth before publishing it.
+  Sequential decoding of integer tiles reuses the 16-bit tile buffer after
+  copying it into the raster. VarDCT keyframes can also reuse three private
+  float planes. Each plane is charged against the new tile's allocation
+  limit and cleared before reading sparse coefficients. A worker assembling
+  a raster can reuse these planes between the first and last `put_block`.
+  Workers that only send blocks do not retain them. Each `decode_block`
+  result owns its sample buffer.
+  The general stream reader still handles internally padded output.
 
 ## Reproduce the single-thread timings
 

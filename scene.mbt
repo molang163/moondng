@@ -69,6 +69,32 @@ pub fn RawImage::scene_size(
 }
 
 ///|
+/// Whether the default scene renderer resamples pixels for a lens warp.
+/// This works on a header, so a caller can plan parallel work before
+/// decoding. A leading identity warp can skip resampling, even when
+/// `meta.warp_planes` is nonzero. Gain maps alone do not require it.
+///
+/// ```mbt check
+/// test {
+///   let header = @moondng.decode_header(example_dng())
+///   assert_false(header.scene_needs_warp())
+/// }
+/// ```
+pub fn RawImage::scene_needs_warp(self : RawImage) -> Bool {
+  let plan = self.lens.full
+  if plan.stored.any(op => op is Deform(_, _)) ||
+    plan.linear.any(op => op is Deform(_, _)) {
+    return true
+  }
+  for i, op in plan.rgb {
+    if op is Deform(w, _) {
+      return self.meta.buffers_rgb(plan.rgb) || w.needs_rows(i > 0)
+    }
+  }
+  false
+}
+
+///|
 // Expand in sensor space after locating the first and last resampling
 // footprints. Start on a complete Bayer cell so that the mosaic phase and
 // the original black-level pattern never depend on the tile origin.
@@ -175,6 +201,10 @@ fn RenderGeometry::mosaic_region(
 /// At step 1, `reuse` lets the tile overwrite a buffer of exactly
 /// width × height × 3 floats. The call allocates a new buffer if the step
 /// is larger, the length differs or the buffer holds the source samples.
+///
+/// For a scene-linear export, set `linear=true` to retain values above
+/// camera white before interpolation and binning. Use `scene_linear_color`
+/// on the same image and profile to convert these samples.
 pub fn RawImage::scene(
   self : RawImage,
   x~ : Int32 = 0,
@@ -186,7 +216,76 @@ pub fn RawImage::scene(
   lens~ : Bool = true,
   highlights~ : Bool = false,
   reuse? : FixedArray[Float],
+  linear~ : Bool = false,
 ) -> SceneTile raise DngError {
+  self.scene_tiles(
+    x~,
+    y~,
+    width?,
+    height?,
+    step~,
+    algorithm~,
+    lens~,
+    highlights~,
+    reuse?,
+    linear~,
+  ).0
+}
+
+///|
+/// Two full-width overviews of the same display rows. Each is identical to
+/// a separate call to `scene`. Corrected RGB rows can feed both grids before
+/// the lens resampler discards them. For bands that will be joined, split
+/// at multiples of both steps.
+///
+/// ```mbt check
+/// test {
+///   let raw = @moondng.decode(example_dng())
+///   let (a, b) = raw.scene_pair(step=2, other_step=3)
+///   assert_eq(a.data, raw.scene(step=2).data)
+///   assert_eq(b.data, raw.scene(step=3).data)
+/// }
+/// ```
+pub fn RawImage::scene_pair(
+  self : RawImage,
+  step~ : Int32,
+  other_step~ : Int32,
+  y~ : Int32 = 0,
+  height? : Int32,
+) -> (SceneTile, SceneTile) raise DngError {
+  guard other_step > 0 else { raise InvalidOption("invalid scene step") }
+  let (first, second) = self.scene_tiles(
+    x=0,
+    y~,
+    height?,
+    step~,
+    algorithm=Bilinear,
+    lens=true,
+    highlights=false,
+    linear=false,
+    other_step~,
+  )
+  match second {
+    Some(tile) => (first, tile)
+    None => (first, self.scene(y~, height?, step=other_step))
+  }
+}
+
+///|
+fn RawImage::scene_tiles(
+  self : RawImage,
+  x~ : Int32,
+  y~ : Int32,
+  width? : Int32,
+  height? : Int32,
+  step~ : Int32,
+  algorithm~ : Demosaicer,
+  lens~ : Bool,
+  highlights~ : Bool,
+  reuse? : FixedArray[Float],
+  linear~ : Bool,
+  other_step? : Int32,
+) -> (SceneTile, SceneTile?) raise DngError {
   guard self.data.length() > 0 else {
     raise InvalidOption("image has no decoded pixels")
   }
@@ -219,7 +318,11 @@ pub fn RawImage::scene(
     raise Invalid("invalid scene layout")
   }
   let plan = self.lens.select(lens)
-  let output = self.scene_output(plan, look=false)
+  let output = self.scene_output(
+    plan,
+    look=false,
+    tone=if linear { Linear } else { Natural },
+  )
   let across = (w - 1) / step + 1
   let down = (h - 1) / step + 1
   check_float_output(across, down)
@@ -269,18 +372,13 @@ pub fn RawImage::scene(
       lens,
     )
     source.bin(tile, layout, area, start_x, start_y, output)
-    return tile
+    return (tile, None)
   }
   let region = g.mosaic_region(area, meta, plan, algorithm, highlights)
   let frame = self.render_source(
     plan,
     output,
-    SRGB,
-    algorithm,
-    lens,
-    highlights,
-    true,
-    0,
+    { ..DevelopSettings::new(), algorithm, lens, highlights, },
     region?,
   )
   let scale = ScaleRows::new(
@@ -306,7 +404,7 @@ pub fn RawImage::scene(
         output,
       )
     }
-    return tile
+    return (tile, None)
   }
   let recovery = if frame.recovered is Some(_) && output.clip_camera {
     FixedArray::make(across * down, 0.0F)
@@ -321,6 +419,23 @@ pub fn RawImage::scene(
   } else {
     []
   }
+  let other = if direct && other_step is Some(s) && s > 1 {
+    let width = (w - 1) / s + 1
+    let height = (h - 1) / s + 1
+    check_float_output(width, height)
+    let second = SceneTile::{
+      width,
+      height,
+      x,
+      y,
+      step: s,
+      data: FixedArray::make(width * height * 3, 0.0F),
+      recovery: [],
+    }
+    Some((second, bin_spans(0, area.width, s, layout.step_x < 0)))
+  } else {
+    None
+  }
   let values = FixedArray::make(frame.channels, 0.0)
   for j in 0..<area.height {
     if scale is Some(s) {
@@ -331,21 +446,10 @@ pub fn RawImage::scene(
     let row = layout.origin + j * layout.step_y
     if direct {
       frame.camera_row(pixels, 0, 1, start_x, start_y + j, area.width, output)
-      let v = (if layout.step_y < 0 { area.height - 1 - j } else { j }) / step
-      for u, xs in bins {
-        let k = 3 *
-          (if orientation >= 5 { u * across + v } else { v * across + u })
-        let mut r = data[k]
-        let mut g = data[k + 1]
-        let mut b = data[k + 2]
-        for x in xs.start..<xs.end {
-          r += pixels[3 * x]
-          g += pixels[3 * x + 1]
-          b += pixels[3 * x + 2]
-        }
-        data[k] = r
-        data[k + 1] = g
-        data[k + 2] = b
+      let row = if layout.step_y < 0 { area.height - 1 - j } else { j }
+      tile.add_row(pixels, bins, row, orientation >= 5)
+      if other is Some((second, spans)) {
+        second.add_row(pixels, spans, row, orientation >= 5)
       }
       continue
     }
@@ -390,22 +494,60 @@ pub fn RawImage::scene(
       }
     }
   }
+  let first = { ..tile, recovery, }
   if step > 1 {
-    for j in 0..<down {
-      let rows = step.min(h - j * step)
-      for i in 0..<across {
-        let cols = step.min(w - i * step)
-        let n = Float::from_int(rows * cols)
-        let block = j * across + i
-        if !recovery.is_empty() {
-          recovery[block] /= n
-        }
-        let k = block * 3
-        for c in 0..<3 {
-          data[k + c] /= n
-        }
+    first.finish_bins(w, h)
+  }
+  if other is Some((second, _)) {
+    second.finish_bins(w, h)
+    return (first, Some(second))
+  }
+  (first, None)
+}
+
+///|
+fn SceneTile::add_row(
+  self : SceneTile,
+  pixels : FixedArray[Float],
+  bins : FixedArray[BinSpan],
+  row : Int32,
+  transpose : Bool,
+) -> Unit {
+  let v = row / self.step
+  let data = self.data
+  for u, xs in bins {
+    let k = 3 *
+      (if transpose { u * self.width + v } else { v * self.width + u })
+    let mut r = data[k]
+    let mut g = data[k + 1]
+    let mut b = data[k + 2]
+    for x in xs.start..<xs.end {
+      r += pixels[3 * x]
+      g += pixels[3 * x + 1]
+      b += pixels[3 * x + 2]
+    }
+    data[k] = r
+    data[k + 1] = g
+    data[k + 2] = b
+  }
+}
+
+///|
+fn SceneTile::finish_bins(self : SceneTile, w : Int32, h : Int32) -> Unit {
+  let step = self.step
+  for j in 0..<self.height {
+    let rows = step.min(h - j * step)
+    for i in 0..<self.width {
+      let cols = step.min(w - i * step)
+      let n = Float::from_int(rows * cols)
+      let block = j * self.width + i
+      if !self.recovery.is_empty() {
+        self.recovery[block] /= n
+      }
+      let k = block * 3
+      for c in 0..<3 {
+        self.data[k + c] /= n
       }
     }
   }
-  { ..tile, recovery, }
 }

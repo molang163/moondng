@@ -162,15 +162,15 @@ fn DctPlane::render_block(
   temp : FixedArray[Double],
 ) -> Unit {
   let level = self.coeff[at] * self.quant[0]
-  let mut dc_only = true
+  let mut zigzag_end = 1
   for k in 1..<64 {
     let value = self.coeff[at + k]
     if value != 0 {
-      dc_only = false
+      zigzag_end = k + 1
     }
     block[jpeg_zigzag[k]] = (value * self.quant[k]).to_double()
   }
-  self.store(bx * 8, by * 8, level, dc_only, block, temp)
+  self.store(bx * 8, by * 8, level, zigzag_end, block, temp)
 }
 
 ///|

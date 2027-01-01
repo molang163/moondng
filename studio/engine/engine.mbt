@@ -12,21 +12,21 @@ priv struct State {
   mut file : FixedArray[Byte]
   /// Decoded file, with pixels in the first worker and any replicas.
   mut raw : @dng.RawImage?
+  mut reference : @dng.Image?
   mut blocks : Array[ArrayView[@dng.RawBlock]]
   mut incoming : FixedArray[UInt16]
   mut detail : FixedArray[Float]
   mut color : (Double?, Double, @edit.Photo)?
-  /// The whole photograph at a reduced size, then the visible part in full
-  /// size if the view needs it.
+  /// Overview, detail, linear HDR detail and the optional camera grid.
   scenes : FixedArray[@edit.Scene?]
   mut analysis : @edit.Analysis?
   mut analysis_exact : Bool
-  /// Prepared rectangles by the `cache` number of the request.
+  /// Keep the fitted view, detail, preset and reduced draft separate.
   renderers : FixedArray[(String, @edit.Renderer)?]
   mut tile : @dng.SceneTile?
+  mut camera_band : @dng.SceneTile?
   mut scratch : FixedArray[Float]
-  /// Flat parts of the photograph and the noise measured there.
-  mut parts : Array[(Int32, Int32)]
+  /// Noise measured in flat parts of the photograph on request.
   mut noise : @edit.NoiseSample?
   mut export_plan : (Output, @edit.Edits)?
 }
@@ -35,24 +35,20 @@ priv struct State {
 let state : State = {
   file: [],
   raw: None,
+  reference: None,
   blocks: [],
   incoming: [],
   detail: [],
   color: None,
-  scenes: [None, None],
+  scenes: [None, None, None, None],
   analysis: None,
   analysis_exact: false,
-  renderers: [None, None, None],
+  renderers: [None, None, None, None],
   tile: None,
+  camera_band: None,
   scratch: [],
-  parts: [],
   noise: None,
   export_plan: None,
-}
-
-///|
-fn read_bytes(size : Int32) -> Bytes {
-  Bytes::makei(size, i => load_byte(i).to_byte())
 }
 
 ///|
@@ -63,23 +59,20 @@ fn read_json(size : Int32) -> Json {
 }
 
 ///|
-/// Put bytes at the start of memory and return their number.
-fn write_bytes(data : Bytes) -> Int32 {
-  guard reserve(data.length()) else { return 0 }
-  for i, b in data {
-    store_byte(i, b.to_int())
-  }
-  data.length()
-}
-
-///|
 fn write_json(json : Json) -> Int32 {
   write_bytes(@utf8.encode(json.stringify()))
 }
 
 ///|
-fn failure(reason : String) -> Int32 {
-  write_json({ "error": Json::string(reason) })
+fn failure(reason : String, code~ : String = "") -> Int32 {
+  write_json({ "error": Json::string(reason), "errorCode": Json::string(code) })
+}
+
+///|
+/// A failed linear-memory growth still leaves the first page available
+/// for the short error response.
+fn memory_failure() -> Int32 {
+  failure("out of memory", code="memory")
 }
 
 ///|
@@ -111,28 +104,18 @@ fn optional(value : Double?) -> Json {
 }
 
 ///|
-/// Make room for a file of `size` bytes.
-#export_name("file")
-pub fn file(size : Int32) -> Unit {
-  state.file = FixedArray::make(size, 0)
-}
-
-///|
-/// Take the next `length` bytes of the file from the start of memory.
-#export_name("file_part")
-pub fn file_part(at : Int32, length : Int32) -> Unit {
-  let data = state.file
-  for i in 0..<length {
-    data[at + i] = load_byte(i).to_byte()
-  }
-}
-
-///|
-/// Replace the current file. Late Bayer replicas decode the file already
-/// in memory, since the original block distribution is finished.
+/// Decode the file in place of the previous one. With `pixels=false` only its
+/// description and color data are kept. Returns the length of a JSON report
+/// written to memory.
 #export_name("open")
-pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
+pub fn open_file(
+  pixels : Bool,
+  workers : Int32,
+  extra : Int32,
+  camera : Bool,
+) -> Int32 {
   state.raw = None
+  state.reference = None
   state.blocks = []
   state.incoming = []
   state.detail = []
@@ -141,30 +124,56 @@ pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
   state.analysis = None
   state.renderers.fill(None)
   state.tile = None
+  state.camera_band = None
   state.scratch = []
-  state.parts = []
   state.noise = None
   state.export_plan = None
   let data = take_file()
+  let mut limit = 1
+  let mut camera_step = 0
   let raw = try {
-    if replica {
+    let header = @dng.decode_header(data)
+    let meta = header.meta
+    // Limit advance work to the corrected sensor paths. A plain RGB
+    // overview or simple Bayer bin often costs less than its JPEG.
+    let warp = header.scene_needs_warp()
+    let calibrated = meta.samples_per_pixel == 3 &&
+      (meta.linearization_entries > 0 || meta.black_repeat_dim != [1, 1])
+    if camera &&
+      pixels &&
+      (warp || calibrated) &&
+      meta.camera_preview(data) is Some(index) {
+      state.reference = reduced_reference(meta, data, index)
+      let (width, height) = header.scene_size()
+      camera_step = @output.camera_step(width, height)
+    }
+    // With one or two hands, decode a single Bayer plane from the bytes
+    // already here. Splitting it would reread the blocks and, with two
+    // hands, exchange a second copy of the sensor. Keep both hands for
+    // expensive lens resampling. Multi-plane files still shed the input
+    // before decoding their blocks.
+    let multi = meta.tile_count.max(meta.strip_count) > 1
+    let bayer = meta.samples_per_pixel == 1 &&
+      meta.bayer.is_bayer() &&
+      header.data is U16(_)
+    if multi && bayer {
+      limit += extra / meta.width / meta.height
+    }
+    let direct = bayer && (workers == 1 || (workers == 2 && !warp))
+    if !direct && multi {
+      state.blocks = block_batches(header)
+    }
+    if (pixels && state.blocks.is_empty()) || (direct && limit > 1) {
       @dng.decode(data)
     } else {
-      let header = @dng.decode_header(data)
-      let meta = header.meta
-      if meta.tile_count.max(meta.strip_count) > 1 {
-        state.blocks = block_batches(header)
-      }
-      if pixels && state.blocks.is_empty() {
-        @dng.decode(data)
-      } else {
-        header
-      }
+      header
     }
   } catch {
-    e => return failure(Show::to_string(e))
+    e => return write_json(@inspect.diagnostic(e, input=data))
   }
-  let shot = raw.scene_color() catch { e => return failure(Show::to_string(e)) }
+  let shot = raw.scene_color() catch {
+    e => return write_json(@inspect.diagnostic(e))
+  }
   state.raw = Some(raw)
   let meta = raw.meta
   let c = meta.capture
@@ -187,7 +196,9 @@ pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
     "raw_width": Json::number(meta.width.to_double()),
     "raw_height": Json::number(meta.height.to_double()),
     "channels": Json::number(meta.samples_per_pixel.to_double()),
-    "bayer": Json::boolean(meta.bayer.is_bayer()),
+    "camera_cached": Json::boolean(state.reference is Some(_)),
+    "camera_step": Json::number(camera_step.to_double()),
+    "replica_limit": Json::number(limit.to_double()),
     "type": Json::string(
       match raw.data {
         U16(_) => "u16"
@@ -199,9 +210,32 @@ pub fn open_file(pixels : Bool, replica : Bool) -> Int32 {
 }
 
 ///|
+/// Use the same profile for the camera samples and their row transforms.
+/// In particular, a display tile may have clipped channels before binning.
+fn camera_tile(
+  raw : @dng.RawImage,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  step : Int32,
+  ahd : Bool,
+  linear : Bool,
+  reuse : FixedArray[Float],
+) -> @dng.SceneTile raise @dng.DngError {
+  let source = if linear { @hdr.hdr_profile(raw) } else { raw }
+  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
+    AHD
+  } else {
+    Bilinear
+  }
+  source.scene(x~, y~, width~, height~, step~, algorithm~, linear~, reuse~)
+}
+
+///|
 /// Take a rectangle in photograph pixels out of the decoded file, averaging
-/// `step` × `step` pixels. `tile_part` hands out its pixels. Returns false
-/// after an error.
+/// `step` × `step` pixels. `tile_part` hands out its pixels. Returns 1 on success
+/// or a negative JSON length for a rejected tile.
 #export_name("tile")
 pub fn tile(
   x : Int32,
@@ -210,36 +244,38 @@ pub fn tile(
   height : Int32,
   step : Int32,
   ahd : Bool,
-) -> Bool {
-  guard state.raw is Some(raw) else { return false }
-  let algorithm : @dng.Demosaicer = if ahd && raw.meta.bayer.is_bayer() {
-    AHD
-  } else {
-    Bilinear
+  linear : Bool,
+  camera_step : Int32,
+) -> Int32 {
+  guard state.raw is Some(raw) else { return 0 }
+  if camera_step > 0 {
+    let (display, camera) = raw.scene_pair(
+      step~,
+      other_step=camera_step,
+      y~,
+      height~,
+    ) catch {
+      e => return -write_json(@inspect.diagnostic(e))
+    }
+    state.tile = Some(display)
+    state.camera_band = Some(camera)
+    return 1
   }
-  let part = raw.scene(
-    x~,
-    y~,
-    width~,
-    height~,
-    step~,
-    algorithm~,
-    reuse=state.scratch,
+  let part = camera_tile(
+    raw,
+    x,
+    y,
+    width,
+    height,
+    step,
+    ahd,
+    linear,
+    state.scratch,
   ) catch {
-    _ => return false
-  }
-  if raw.scene_size() == (width, height) {
-    // The whole photograph shows where to look at the noise.
-    state.parts = @edit.Scene::new(
-      part.width,
-      part.height,
-      part.data,
-      step=step.to_double(),
-      pyramid=false,
-    ).flat_parts(width, height)
+    e => return -write_json(@inspect.diagnostic(e))
   }
   state.tile = Some(part)
-  true
+  1
 }
 
 ///|
@@ -247,12 +283,21 @@ pub fn tile(
 /// the tile. Return the clipped width and height in the high and low
 /// 32 bits respectively. Either side of a panorama can exceed 65535.
 #export_name("tile_part")
-pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
-  guard state.tile is Some(tile) else { return 0 }
+pub fn tile_part(
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  camera : Bool,
+) -> Int64 {
+  let part = if camera { state.camera_band } else { state.tile }
+  guard part is Some(tile) else { return 0 }
   let width = width.min(tile.width - x)
   let height = height.min(tile.height - y)
   guard x >= 0 && y >= 0 && width > 0 && height > 0 else { return 0 }
-  guard reserve(width * height * 12) else { return 0 }
+  guard reserve(width * height * 12) else {
+    return -memory_failure().to_int64()
+  }
   let line = width * 3
   let data = tile.data
   for j in 0..<height {
@@ -265,25 +310,40 @@ pub fn tile_part(x : Int32, y : Int32, width : Int32, height : Int32) -> Int64 {
 }
 
 ///|
-/// Forget the last tile.
+/// Keep the source hand's own overview. Only detail tiles may be recycled
+/// as scratch space for subsequent calls to scene().
 #export_name("tile_end")
-pub fn tile_end() -> Unit {
-  if state.tile is Some(tile) && tile.step == 1 {
-    state.scratch = tile.data
+pub fn tile_end(overview : Bool) -> Unit {
+  fn scene(t : @dng.SceneTile) {
+    @edit.Scene::new(t.width, t.height, t.data, step=t.step.to_double())
+  }
+  if state.tile is Some(tile) {
+    if overview {
+      state.scratch = []
+      keep_overview(scene(tile))
+      state.scenes[3] = state.camera_band.map(scene)
+    } else if tile.step == 1 {
+      state.scratch = tile.data
+    }
   }
   state.tile = None
+  state.camera_band = None
 }
 
 ///|
-/// Write the flat parts found by the last `tile` of the whole photograph to
-/// memory as Float32. Returns the number of bytes.
+/// Locate flat parts on the overview when noise reduction is first used.
+/// Write full-resolution samples to memory as Float32 and return the byte count.
 #export_name("flat_parts")
 pub fn flat_parts() -> Int32 {
-  guard state.raw is Some(raw) else { return 0 }
+  guard state.raw is Some(raw) && state.scenes[0] is Some(overview) else {
+    return 0
+  }
+  let (width, height) = raw.scene_size()
+  let parts = overview.flat_parts(width, height)
   let side = @edit.NOISE_TILE
   let size = side * side * 12
-  guard reserve(state.parts.length() * size) else { return 0 }
-  for n, place in state.parts {
+  guard reserve(parts.length() * size) else { return 0 }
+  for n, place in parts {
     let (x, y) = place
     let part = raw.scene(x~, y~, width=side, height=side) catch {
       _ => return 0
@@ -292,7 +352,7 @@ pub fn flat_parts() -> Int32 {
       store_float(n * size + i * 4, v)
     }
   }
-  state.parts.length() * size
+  parts.length() * size
 }
 
 ///|
@@ -307,18 +367,24 @@ pub fn noise(bytes : Int32) -> Unit {
 }
 
 ///|
-/// Take Float32 pixels from memory as the overview (slot 0) or the detail
-/// (slot 1) of the photograph.
-#export_name("scene")
-pub fn scene(
+fn keep_overview(overview : @edit.Scene) -> Unit {
+  state.scenes[0] = Some(overview)
+  state.analysis = None
+  state.renderers.fill(None)
+}
+
+///|
+/// Reserve pixels for the overview (slot 0), detail (slot 1), linear HDR
+/// detail (slot 2) or camera grid (slot 3). Scene::new wraps the array.
+/// The caller fills it before the next request.
+fn scene_pixels(
   slot : Int32,
   width : Int32,
   height : Int32,
   x : Double,
   y : Double,
   step : Double,
-  prepare : Bool,
-) -> Unit {
+) -> FixedArray[Float] {
   // Slot one replaces the previous detail. In particular, consecutive
   // export strips have the same size and their pixels can be overwritten.
   let size = width * height * 3
@@ -327,9 +393,6 @@ pub fn scene(
   } else {
     FixedArray::make(size, 0.0F)
   }
-  for i in 0..<size {
-    data[i] = load_float(i * 4)
-  }
   let scene = @edit.Scene::new(
     width,
     height,
@@ -337,25 +400,20 @@ pub fn scene(
     x~,
     y~,
     step~,
-    pyramid=slot == 0,
+    pyramid=slot == 0 || slot == 3,
   )
-  state.scenes[slot] = Some(scene)
   if slot == 0 {
-    state.analysis = None
-    state.renderers.fill(None)
-    // Late replicas missed the initial preview, which normally computes
-    // the maps for the as-shot white balance before the first export.
-    if prepare {
-      let source = photo(@edit.Edits::new()) catch { _ => None }
-      if source is Some(p) {
-        ignore(analysis_for(scene, p, false))
-      }
-    }
+    keep_overview(scene)
   } else {
-    // Only the detail depends on it.
-    state.detail = data
-    state.renderers[1] = None
+    state.scenes[slot] = Some(scene)
+    if slot == 1 {
+      // The linear HDR detail, if any, arrives after the display detail.
+      state.detail = data
+      state.scenes[2] = None
+      state.renderers[1] = None
+    }
   }
+  data
 }
 
 ///|
@@ -366,53 +424,33 @@ fn photo(edits : @edit.Edits) -> @edit.Photo? raise @dng.DngError {
     return Some(photo)
   }
   guard state.raw is Some(raw) else { return None }
-  let (width, height) = raw.scene_size()
-  let color = raw.scene_color(temperature?, tint~)
-  let photo = @edit.Photo::new(
-    width,
-    height,
-    to_linear=(row, n, x, y, dx, dy) => color.to_linear(row, n, x, y, dx, dy),
-    to_display=(row, n, x, y, dx, dy) => color.to_display(row, n, x, y, dx, dy),
-    noise?=state.noise,
-  )
+  let photo = @output.photo(raw, edits, noise?=state.noise)
   state.color = Some((temperature, tint, photo))
   state.analysis_exact = false
   Some(photo)
 }
 
 ///|
-fn analysis_for(
-  overview : @edit.Scene,
-  photo : @edit.Photo,
-  draft : Bool,
-) -> @edit.Analysis {
-  if state.analysis is Some(analysis) && (draft || state.analysis_exact) {
-    return analysis
-  }
-  let analysis = @edit.Analysis::new(overview, photo)
-  state.analysis = Some(analysis)
-  state.analysis_exact = true
-  analysis
-}
-
-///|
-/// Render part of the finished picture. The request holds the edits, the
+/// Prepare part of the finished picture. The request holds the edits, the
 /// position `x`, `y` of the first raster pixel in finished pixels, the
 /// raster size `width` × `height`, the `scale`, the scene `slot` and the
 /// `cache` that keeps the prepared rectangle. With `draft` set, a change of
 /// the white balance keeps the old analysis.
-fn render(
+fn renderer_for(
   request : Json,
   edits : @edit.Edits,
-  once~ : Bool = false,
-) -> (@edit.Renderer, @edit.Raster)? raise @dng.DngError {
+) -> @edit.Renderer? raise @dng.DngError {
   guard photo(edits) is Some(photo) else { return None }
   let slot = number(request, "slot").to_int()
   guard state.scenes[0] is Some(overview) && state.scenes[slot] is Some(scene) else {
     return None
   }
   let draft = number(request, "draft") != 0.0
-  let analysis = analysis_for(overview, photo, draft)
+  if state.analysis is None || (!draft && !state.analysis_exact) {
+    state.analysis = Some(@edit.Analysis::deferred(overview, photo))
+    state.analysis_exact = true
+  }
+  guard state.analysis is Some(analysis) else { return None }
   let scale = number(request, "scale")
   let x = number(request, "x")
   let y = number(request, "y")
@@ -438,12 +476,7 @@ fn render(
     }
   }
   renderer.update(photo, analysis)
-  let raster = if once {
-    renderer.render_once(edits)
-  } else {
-    renderer.render(edits)
-  }
-  Some((renderer, raster))
+  Some(renderer)
 }
 
 ///|
@@ -451,16 +484,17 @@ fn render(
 /// request can ask for the area of a local adjustment with `mask`, counted
 /// from 1, and for marks on clipped pixels with `clip`. Returns the number of
 /// picture bytes, 0 if nothing can be shown, or a negative error length.
-#export_name("render")
+#export_name("render_rgba")
 pub fn render_rgba(size : Int32) -> Int32 {
   let request = read_json(size)
   let edits = @edit.Edits::parse(field(request, "edits"))
-  let result = render(request, edits) catch {
-    e => return -failure(Show::to_string(e))
+  let result = renderer_for(request, edits) catch {
+    e => return -write_json(@inspect.diagnostic(e, white_balance=true))
   }
-  guard result is Some((renderer, raster)) else { return 0 }
+  guard result is Some(renderer) else { return 0 }
+  let raster = renderer.render(edits)
   let bytes = raster.width * raster.height * 4
-  guard reserve(bytes + 4096) else { return 0 }
+  guard reserve(bytes + 4096) else { return -memory_failure() }
   if number(request, "histogram") != 0.0 {
     for i, n in raster.histogram() {
       store_word(bytes + i * 4, n)
@@ -527,11 +561,13 @@ fn field(json : Json, key : String) -> Json {
 #export_name("suggest")
 pub fn suggest(size : Int32) -> Int32 {
   let edits = @edit.Edits::parse(field(read_json(size), "edits"))
-  let image = photo(edits) catch { e => return -failure(Show::to_string(e)) }
+  let image = photo(edits) catch {
+    e => return -write_json(@inspect.diagnostic(e, white_balance=true))
+  }
   guard image is Some(photo) && state.scenes[0] is Some(overview) else {
     return 0
   }
-  let analysis = @edit.Analysis::new(overview, photo)
+  let analysis = @edit.Analysis::deferred(overview, photo)
   let g = edits.geometry
   let (w, h) = g.output_size(photo.width, photo.height)
   let scale = (400.0 / w.max(h).to_double()).min(1.0)
@@ -544,29 +580,4 @@ pub fn suggest(size : Int32) -> Int32 {
     scale~,
   )
   write_json(renderer.suggest(edits).to_json())
-}
-
-///|
-/// Camera, lens and exposure for the exported file.
-fn caption(meta : @dng.Metadata) -> @edit.Caption {
-  let c = meta.capture
-  fn text(value : String?) -> String {
-    value.unwrap_or("").trim().to_owned()
-  }
-
-  {
-    make: meta.make.trim().to_owned(),
-    model: meta.model.trim().to_owned(),
-    lens_make: text(c.lens_make),
-    lens_model: text(c.lens_model),
-    date: text(c.date_time_original),
-    offset: text(c.offset_time_original),
-    artist: text(c.artist),
-    copyright: text(c.copyright),
-    exposure_time: c.exposure_time.unwrap_or(0.0),
-    f_number: c.f_number.unwrap_or(0.0),
-    iso: c.iso.unwrap_or(0).reinterpret_as_int(),
-    focal_length: c.focal_length.unwrap_or(0.0),
-    focal_length_35mm: c.focal_length_35mm.unwrap_or(0),
-  }
 }

@@ -13,7 +13,7 @@
 /// }
 /// ```
 #derive(Debug)
-pub suberror DngError {
+pub(all) suberror DngError {
   Invalid(String)
   Unsupported(String)
   InvalidOption(String)
@@ -318,6 +318,10 @@ pub fn Metadata::info_json(self : Metadata) -> Json {
 
 ///|
 priv struct Storage {
+  // Any SOF3 frame may be wider than the TIFF, including a later tile.
+  wider_sof3 : Bool
+  lossy_jxl : Bool
+  dither_jxl8 : Bool
   jpeg_tables : JpegTables?
   baseline_preview : Bool
   cfa_dct : Bool
