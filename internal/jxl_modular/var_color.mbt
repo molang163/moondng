@@ -198,9 +198,9 @@ fn[T : Output] Planes::to_rgb(
       let l = long.uncompress(y[i] + x[i])
       let m = medium.uncompress(y[i] - x[i])
       let s = short.uncompress(b[i])
-      let r = sample_code(mix_light(l, m, s, yl, ym, ys), 65535.0)
-      let g = sample_code(mix_light(l, m, s, gl, gm, gs), 65535.0)
-      let v = sample_code(mix_light(l, m, s, bl, bm, bs), 65535.0)
+      let r = sample_u16(mix_light(l, m, s, yl, ym, ys))
+      let g = sample_u16(mix_light(l, m, s, gl, gm, gs))
+      let v = sample_u16(mix_light(l, m, s, bl, bm, bs))
       seen = seen | r | g | v
       out[3 * i] = r.to_uint16()
       out[3 * i + 1] = g.to_uint16()
@@ -578,10 +578,23 @@ fn[T : Output] VFrame::pixels(
 fn var_truncate_code(v : Double) -> Int32 = "%f64_to_i32"
 
 ///|
-// Keep double precision here. Multiplying by the scale in binary32 can
-// round a value up to a half-integer before the actual code rounding.
+// Match libjxl's binary32 scaling and ties-to-even rounding for 16-bit
+// output. Adding 2^23 puts every scaled value in [2^23, 2^24), where
+// consecutive Floats differ by one. The low bits then hold the rounded code.
+#inline
+pub fn sample_u16(v : Float) -> Int32 {
+  if v.reinterpret_as_uint() < 0x3f800000U {
+    let scaled = v * 65535.0F
+    (scaled + 8388608.0F).reinterpret_as_int() - 0x4b000000
+  } else {
+    var_clipped_code(v, 65535.0)
+  }
+}
+
+///|
+// The general and sRGB transfer paths round half up at double precision.
 // Unsigned binary32 bits below 1.0 select [0, 1) in one comparison.
-// Return -1 for non-finite input so RGB can check all three codes together.
+// Both helpers return -1 on non-finite input for a combined RGB check.
 #inline
 pub fn sample_code(v : Float, scale : Double) -> Int32 {
   if v.reinterpret_as_uint() < 0x3f800000U {

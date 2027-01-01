@@ -19,6 +19,8 @@ pub fn read_header(BytesView) -> Header raise DecodeError
 
 pub fn sample_code(Float, Double) -> Int32
 
+pub fn sample_u16(Float) -> Int32
+
 pub fn srgb_encode(Float) -> Float raise DecodeError
 
 pub fn tiff_codestream(BytesView, padded? : @ref.Ref[Bool]) -> BytesView raise DecodeError

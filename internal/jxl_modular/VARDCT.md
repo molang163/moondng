@@ -105,6 +105,15 @@ rounding order.
   as uncompressed LinearRaw with the same metadata and develop both at
   +5 EV. Comparing just the final pixels without matching the colour
   profile or tone settings can hide the source of the difference.
+- For terminal 16-bit conversion, request both binary32 and integer
+  pixels in the same colour space. On a 24,337,152-sample CFA image,
+  multiplying the reference floats by 65,535 in binary32 and rounding
+  ties to even reproduced every libjxl 0.13.0 integer. Scaling in double
+  precision with half-up rounding differed at 1,140 samples. The packed
+  linear RGB and planar 16-bit paths now use the former rule. The
+  dedicated sRGB lookup and 8-bit preview dither have separate rounding
+  rules. The two 8×8 fixtures in `jpeg_xl_wbtest.mbt` exercise opposite
+  directions at 5955.5 and 21834.5.
 - For grain, use independent constant and varying eight-entry strength
   tables. Isolate the two colour responses with zero chroma correlation.
   Fit the 5×5 high-pass response to the two seeded random sequences.

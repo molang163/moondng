@@ -376,6 +376,35 @@ test "restore a subsampled spot before mixing" {
 }
 
 ///|
+test "16-bit output rounds the binary32 product at every half code" {
+  for i in 0..<65535 {
+    let mid = ((Float::from_int(i) + 0.5F) / 65535.0F).reinterpret_as_int()
+    for d in -1..<=1 {
+      let v = Float::reinterpret_from_int(mid + d)
+      let scaled = v * 65535.0F
+      let lower = scaled.to_int()
+      let fraction = scaled - Float::from_int(lower)
+      let expected = if fraction > 0.5F ||
+        (fraction == 0.5F && (lower & 1) != 0) {
+        lower + 1
+      } else {
+        lower
+      }
+      assert_eq(sample_u16(v), expected)
+    }
+  }
+  for v in [-2.0F, -0.0F, 0.0F] {
+    assert_eq(sample_u16(v), 0)
+  }
+  for v in [1.0F, 1.5F] {
+    assert_eq(sample_u16(v), 65535)
+  }
+  for bits in [0x7f800000U, 0xff800000U, 0x7fc12345U, 0xffc12345U] {
+    assert_eq(sample_u16(Float::reinterpret_from_uint(bits)), -1)
+  }
+}
+
+///|
 // Y, X and B after filtering pixel (25,129) in the 16-bit linear Rec.2100
 // dark ramp from verify_jxl_depth.py. djxl gives (26, 0, 166). Rounding
 // the cube before subtracting the bias can send red above 26.5 instead.
@@ -405,7 +434,7 @@ test "packed linear RGB16 keeps the same near-black codes as the planes" {
   assert_false(p.to_rgb(enc, (None : FixedArray[UInt16]?)))
   let expected = [26, 0, 166]
   for c in 0..<3 {
-    assert_eq(sample_code(p.data[c][0], 65535), expected[c])
+    assert_eq(sample_u16(p.data[c][0]), expected[c])
     assert_eq(dest[c].to_int(), expected[c])
   }
 }
@@ -476,7 +505,7 @@ test "VarDCT custom XYB coefficients on packed and planar output" {
     for i in 0..<342 {
       for c in 0..<3 {
         let value = out[3 * i + c].to_int()
-        assert_eq(value, sample_code(planar.planes[c][i], 65535))
+        assert_eq(value, sample_u16(planar.planes[c][i]))
         if i == 178 || i == 341 {
           let wanted = if i == 178 { mid[c] } else { last[c] }
           assert_true((value - wanted).abs() <= 1)
