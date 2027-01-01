@@ -84,6 +84,16 @@ rounding order.
   rounding for Rec. 2100 and P3. Check separate integer and float charts.
   PQ uses ST 2084 with a small fitted residual measured on luminance
   ramps. Test the fit on other ramps and near-black samples.
+- Linear RGB16 tiles can write directly into a DNG block. Use the same
+  arithmetic as the planar path for the inverse cube, its bias and the
+  matrix. Rounding the cube before subtracting the bias could change red
+  from 26 to 27 at (25, 129) in the linear Rec. 2100 dark ramp generated
+  by [verify_jxl_depth.py](../../tools/verify_jxl_depth.py). With
+  `djxl` 0.13.0 in the original primaries at 16 bits, the reference code
+  is 26. To assess exposure amplification, store that reference raster
+  as uncompressed LinearRaw with the same metadata and develop both at
+  +5 EV. Comparing just the final pixels without matching the colour
+  profile or tone settings can hide the source of the difference.
 - For grain, use independent constant and varying eight-entry strength
   tables. Isolate the two colour responses with zero chroma correlation.
   Fit the 5×5 high-pass response to the two seeded random sequences.

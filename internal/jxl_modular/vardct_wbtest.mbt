@@ -374,3 +374,37 @@ test "restore a subsampled spot before mixing" {
     assert_true((f.planes[0][i] - expected).abs() < 0.000001F)
   }
 }
+
+///|
+// Y, X and B after filtering pixel (25,129) in the 16-bit linear Rec.2100
+// dark ramp from verify_jxl_depth.py. djxl gives (26, 0, 166). Rounding
+// the cube before subtracting the bias can send red above 26.5 instead.
+test "packed linear RGB16 keeps the same near-black codes as the planes" {
+  let enc : Appearance = {
+    preview: None,
+    kernels: [],
+    animation: None,
+    custom: None,
+    extra: [],
+    xyb: true,
+    channels: 3,
+    depth: 16,
+    floating: false,
+    primaries: 9,
+    transfer: 8,
+    nits: 255,
+    icc: false,
+  }
+  let p = Planes::new(1, 1)
+  p.data[0][0] = 0.003268015803769231F
+  p.data[1][0] = 0.00033741144579835236F
+  p.data[2][0] = 0.02006513625383377F
+  let dest : FixedArray[UInt16] = [0, 0, 0]
+  assert_true(p.to_rgb(enc, Some(dest)))
+  assert_false(p.to_rgb(enc, (None : FixedArray[UInt16]?)))
+  let expected = [26, 0, 166]
+  for c in 0..<3 {
+    assert_eq(sample_code(p.data[c][0], 65535), expected[c])
+    assert_eq(dest[c].to_int(), expected[c])
+  }
+}
