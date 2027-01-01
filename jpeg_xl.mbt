@@ -230,20 +230,6 @@ fn jxl_code(v : Float, scale : Double) -> Int32 {
 }
 
 ///|
-// When widening, match libjxl's binary32 scaling and round ties to even.
-fn jxl_expand_u16(v : Float) -> Int32 {
-  guard v >= 0.0F && v < 1.0F else { return jxl_code(v, 65535.0) }
-  let scaled = v * 65535.0F
-  let lower = scaled.to_int()
-  let fraction = scaled - Float::from_int(lower)
-  if fraction > 0.5F || (fraction == 0.5F && (lower & 1) != 0) {
-    lower + 1
-  } else {
-    lower
-  }
-}
-
-///|
 // The nonlinear part starts between 2^-9 and 2^-8. Use 1024 equal
 // intervals within each octave and evaluate pow only near a half code.
 let jxl_srgb_cache : Ref[FixedArray[Double]?] = { val: None, }
@@ -423,7 +409,7 @@ fn jxl_modular(
     Integer(out, 16) if h.bit_depth < 16 => {
       let inv = 1.0F / Float::from_int((1 << h.bit_depth) - 1)
       for i in 0..<out.length() {
-        out[i] = jxl_expand_u16(Float::from_int(out[i].to_int()) * inv).to_uint16()
+        out[i] = @modular.sample_u16(Float::from_int(out[i].to_int()) * inv).to_uint16()
       }
     }
     Integer(_, _) => ()
@@ -455,7 +441,7 @@ fn jxl_pack_plane(
     if widen {
       for i in 0..<grid.width {
         let v = Float::from_int(src[row + i]) * inv
-        out[start + i * planes] = jxl_expand_u16(v).to_uint16()
+        out[start + i * planes] = @modular.sample_u16(v).to_uint16()
       }
     } else {
       for i in 0..<grid.width {
@@ -509,6 +495,7 @@ fn jxl_vardct(
   }
   let scale = ((1 << f.depth) - 1).to_double()
   let widen = output is Integer(_, 16) && f.depth < 16
+  let round_u16 = widen || (f.depth == 16 && !dither8)
   let count = width * height
   for c in 0..<channels {
     let p = f.planes[c]
@@ -539,8 +526,8 @@ fn jxl_vardct(
         }
       Integer(out, _) =>
         for i in 0..<count {
-          let code = if widen {
-            jxl_expand_u16(p[i])
+          let code = if round_u16 {
+            @modular.sample_u16(p[i])
           } else if dither8 {
             jxl_code8(p[i], i, width, c)
           } else {
@@ -827,7 +814,7 @@ fn decode_jxl_into(
           let scale = max_code.to_double()
           for i in 0..<count {
             let code = if widen {
-              jxl_expand_u16(src[i])
+              @modular.sample_u16(src[i])
             } else if dither8 {
               jxl_code8(src[i], pos + i, width, c)
             } else {

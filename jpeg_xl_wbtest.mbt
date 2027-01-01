@@ -1428,6 +1428,28 @@ test "JPEG XL code packing distinguishes nonfinite values from finite clipping" 
 }
 
 ///|
+// cjxl -d 0.5 -e 3, Gra_D65_Rel_Lin with x*277 + y*1611.
+// The binary32 product at (4,3) is 5955.5. djxl rounds it up to even.
+test "JPEG XL linear gray16 rounds a half code up to even" {
+  let g = @hex.decode(
+    "ff0a41f093142d0200130800c00097e9285d9228328e4dd2091c92c42a0d204c99b993c1aa24911a6ae79d97046c13c06ebf6e73debe27416b3a0a00a802",
+  )
+  let p = decode_jxl(g, 8, 8, 16, 1)
+  assert_eq(p[28].to_int(), 5956)
+}
+
+///|
+// Same settings, RGB_D65_SRG_Rel_Lin with 12795 added to every channel.
+// Red at (4,5) scales to 21834.5 in binary32. djxl rounds down to even.
+test "JPEG XL linear RGB16 rounds a half code down to even" {
+  let rgb = @hex.decode(
+    "ff0a41f09350b40800130800940097e9285d9228328e4dd2091c92c4420d200c9ab9388355492221326f098103f0fd9f740404",
+  )
+  let p = decode_jxl(rgb, 8, 8, 16, 3)
+  assert_eq(p[132].to_int(), 21834)
+}
+
+///|
 test "JPEG XL integer rounding on both sides of half codes" {
   for depth in 8..<=16 {
     let n = (1 << depth) - 1
