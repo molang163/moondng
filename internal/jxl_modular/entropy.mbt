@@ -98,7 +98,8 @@ fn EntropyCode::start(
     r,
     state,
     remaining: 0,
-    last: -1,
+    // The repeat-only path starts with the same zero history as Backrefs.
+    last: 0,
     copies: if size > 0 && self.min_run > 0 {
       Some(Backrefs::new(size, stride))
     } else {
@@ -114,8 +115,9 @@ fn EntropyCode::start(
 
 ///|
 fn Symbols::finish(self : Symbols) -> Unit raise DecodeError {
+  // ISO/IEC 18181-1 C.3.3 permits a final copy to outlast the requested
+  // symbols. Its unused repetitions consume no further bits.
   guard self.state == 0x130000 else { raise Invalid("ANS final state") }
-  guard self.remaining == 0 else { raise Unsupported("partial run") }
 }
 
 ///|
@@ -143,7 +145,6 @@ fn Symbols::read(self : Symbols, ctx : Int32) -> Int32 raise DecodeError {
     // With a Modular row stride, special distance token 1 is the
     // immediate predecessor. Trees and context maps use linear distance 0.
     guard d == self.repeat_token else { raise Unsupported("non-run LZ77 copy") }
-    guard self.last >= 0 else { raise Unsupported("copy before first literal") }
     self.remaining = length - 1
   }
   self.last

@@ -166,7 +166,7 @@ Additional probes used `djxl` 0.13.0 with one thread and PGM/PPM output.
 - Varied the row width from 1 to 64 to distinguish which errors are repeated in the first and last columns. Six further seeded patterns covered 65,299 pixels at residual amplitudes from 2 to 1,000. Native, Wasm and Wasm-GC each matched all 66,211 pixels across these eleven streams.
 - Decoded the hand-packed 48×1 gray test to verify inverse bucket ranks and three ANS refills, and the 7×8 gray test to check error-dependent histogram selection.
 - Decoded the hand-packed 6×4 two-colour test to confirm the ordering of the RGB palette rows and the index plane.
-- Checked a 10×3 gray ramp with a 16-bit extension and a repeat crossing row boundaries. Extending the run past the final pixel caused `djxl` to reject the stream.
+- Checked a 10×3 gray ramp with a 16-bit extension and a repeat crossing row boundaries. A longer run in one mutation caused `djxl` to reject that stream. The end-of-stream checks below separate run length from erroneous padding.
 - Repacked the 7×8 prediction test with HybridUint parameters 4/2/0 and two histograms to verify that the ANS state and the reconstructed values did not change.
 - Varied the two histograms on two more 7×8 streams with positive and mixed-sign corrections to check the order of the ANS refill and following literal bits.
 
@@ -231,6 +231,48 @@ each payload byte with every other value and mixing seeded mutations
 gave another 13,266 inputs including the two originals. Each target
 returned 587 images and 12,679 errors.
 This exercises bounded failure. A mutation can also encode a valid image.
+
+### Which inputs still need fallback?
+
+The 43,783 inputs above give 43,391 distinct combinations of payload
+and TIFF parameters. The [fallback experiment](VARDCT.md#extended-modular-and-frame-coverage)
+identified 1,826 cases readable only with the general reader. All were
+mutations of 13 of the 14 Modular test streams. The 14 originals decoded
+directly. None of these counts represents a camera model or a DNG file.
+
+The table groups the 1,826 cases by the first condition encountered.
+The last three columns compare `45be882af` with `djxl` 0.13.0 at codestream
+precision (`--bits_per_sample=0 --num_threads=1`).
+
+| First condition | Cases | Identical | Different | djxl rejected |
+|---|---:|---:|---:|---:|
+| Nonzero bits up to the next byte | 1,142 | 1,120 | 17 | 5 |
+| Nonzero bytes after alignment | 229 | 214 | 12 | 3 |
+| Last copy extends past the requested symbols | 310 | 304 | 5 | 1 |
+| Copy before the first literal | 2 | 2 | 0 | 0 |
+| Palette with zero stored colours | 2 | 1 | 1 | 0 |
+| Hybrid integer exceeds the reader's range | 87 | 87 | 0 | 0 |
+| Prediction exceeds ±131,071 | 51 | 51 | 0 | 0 |
+| Adaptive prediction exceeds ±131,071 | 1 | 1 | 0 | 0 |
+| Wrong final ANS state with LZ77 | 2 | 0 | 0 | 2 |
+
+ISO/IEC 18181-1 C.1 and C.3.3 allow the history to start with zeroes
+and a copy to end with repetitions left. H.6.4 allows all palette
+entries to be implicit. These features can occur in a single DNG tile.
+The [tests](decode_wbtest.mbt) exercise all three, along with truncation
+and a nonzero section tail. The independent reader now matches both
+references for 54 of the 310 copies. The other 256 have nonzero tails,
+as do both initial copies and both palettes. In four further cases
+rejected by `45be882af` the last group starts with a zero copy. The four
+513×1 images now match `djxl` sample for sample. The DNG path retains
+all 8,446 prior successes byte for byte.
+
+The 1,772 remaining fallbacks first hit a nonzero section tail
+(1,631), a wide hybrid integer (87), a prediction limit (52) or a
+bad ANS state (2). A diagnostic build with a higher prediction bound
+revealed 34 more nonzero tails and one more wide integer. The strict
+reader keeps the section, ANS and arithmetic checks. Removing the
+general reader would still break compatibility with earlier releases.
 
 ## Single-threaded comparison
 

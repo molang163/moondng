@@ -70,12 +70,39 @@ test "prefix runs end at a group boundary" {
   assert_eq(image.samples.length(), 513)
   assert_true(image.samples.iter().all(x => x == 0))
   let long = head + b"\x23\x23\x13"
-  // djxl can copy from the zero history before the first literal. The
-  // repeat-only reader must not reuse a sample from the preceding group.
+  // The last group starts with a copy from its own zero history.
+  assert_true(decode(long).samples == image.samples)
   assert_true(
-    (Ok(decode(long)) catch { e => Err(e) })
-    is Err(Unsupported("copy before first literal")),
+    (Ok(decode(long[:long.length() - 1].to_owned())) catch { e => Err(e) })
+    is Err(_),
   )
+}
+
+///|
+test "the final prefix run may outlive the plane but cannot hide nonzero padding" {
+  let head = b"\xff\x0a\x10\x00\x12\xe0\x07\x28\x5a\x04\x08\x02\x01\x00\x44\x00" +
+    b"\x89\xfc\x52\xa1\x22\xe0\x0c\xf0\xf0\x21\x05"
+  let image = decode(head + b"\x00\xf0\x63\x00\x00\x0c")
+  assert_eq(image.samples.length(), 30)
+  for i, v in image.samples {
+    assert_eq(v.to_int(), i / 10 + i % 10)
+  }
+  let bad = head + b"\x22\xf0\xc3\x00\x00\x0c"
+  assert_true((Ok(decode(bad)) catch { e => Err(e) }) is Err(_))
+}
+
+///|
+test "implicit palette entries work without a stored colour" {
+  let data = b"\xff\x0a\x18\x40\x10\x50\x5c\x08\x08\x00\x01\x00\x44\x00\x59\x20" +
+    b"\x00\x00\xf9\xa5\x42\x85\x3f\xa4\x04\x64\xab\xaa\xaa\x02\x00"
+  let image = decode(data)
+  let first = b"\x5f\x20\x20\x9f\x20\x20\xdf\x20\x20\x20\x5f\x20\x5f\x5f\x20\x9f\x5f\x20"
+  let rest = b"\x5f\x20\x20\xdf\x20\x20\x9f\x20\x20\x20\x5f\x20\x20\x5f\x20\x9f\x5f\x20"
+  let expected = first + rest + rest + rest
+  assert_eq(image.samples.length(), expected.length())
+  for i, v in image.samples {
+    assert_eq(v.to_int(), expected[i].to_int())
+  }
 }
 
 ///|

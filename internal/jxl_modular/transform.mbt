@@ -42,9 +42,7 @@ fn Reader::palette(
     _ => 1281 + self.take(16)
   }
   let predictor = self.take(4)
-  guard colors > 0 && predictor <= 13 else {
-    raise Unsupported("delta palette")
-  }
+  guard predictor <= 13 else { raise Unsupported("delta palette") }
   self.budget.reserve(count * colors)
   {
     channel: first,

@@ -118,7 +118,10 @@ fn ModularGroup::reconstruct(
       h: p.count,
       shift: -1,
     }
-    self.model.plane(symbols, stream, before, channel)
+    // An implicit-only palette still occupies a channel number (H.6.4).
+    if p.colors > 0 {
+      self.model.plane(symbols, stream, before, channel)
+    }
     before.push(channel)
   }
   if self.transforms.last() is Some(Squeeze(steps)) {
