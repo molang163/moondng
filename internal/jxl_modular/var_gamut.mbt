@@ -131,7 +131,10 @@ fn Basis::normalize(
 }
 
 ///|
-fn Gamut::rows(self : Gamut) -> FixedArray[Double] raise DecodeError {
+fn Gamut::rows(
+  self : Gamut,
+  inverse : Basis,
+) -> FixedArray[Double] raise DecodeError {
   let (rx, ry) = self.r
   let (gx, gy) = self.g
   let (bx, by) = self.b
@@ -152,7 +155,7 @@ fn Gamut::rows(self : Gamut) -> FixedArray[Double] raise DecodeError {
     0.41238358, 0.35758636, 0.18048599, 0.21264225, 0.71516770, 0.07219005, 0.01932483,
     0.11918544, 0.95054748,
   ])
-  let mut matrix = rgb.times(Basis(inverse_rows(1, false)))
+  let mut matrix = rgb.times(inverse)
   // The raw samples describe the tagged space. Rendering intent applies
   // when mapping that space to a display, not to the opponent transform.
   if self.white.0 != 0.3127 || self.white.1 != 0.329 {

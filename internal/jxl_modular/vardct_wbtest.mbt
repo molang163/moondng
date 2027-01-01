@@ -383,6 +383,7 @@ test "packed linear RGB16 keeps the same near-black codes as the planes" {
   let enc : Appearance = {
     preview: None,
     kernels: [],
+    opsin: None,
     animation: None,
     custom: None,
     extra: [],
@@ -406,5 +407,82 @@ test "packed linear RGB16 keeps the same near-black codes as the planes" {
   for c in 0..<3 {
     assert_eq(sample_code(p.data[c][0], 65535), expected[c])
     assert_eq(dest[c].to_int(), expected[c])
+  }
+}
+
+///|
+// Keep the frame of the ramp above and replace only the colour header.
+// djxl --bits_per_sample=0, linear RGB16. The first header changes the three biases
+// and all four quantization parameters. The second uses P3 primaries
+// and an identity inverse matrix.
+test "VarDCT custom XYB coefficients on packed and planar output" {
+  for
+    (header, mid, last) in [
+      (
+        b"\xff\x0a\x88\x00\x24\xe0\x27\xa1\x68\x01\x61\xd2\x3b\x72\x51\xac\xa0\xf0\x1a\x51\x51\x6c\xd4\x70\x5b\x50\xf2\x4f\x06\x66\x89\x66\x06\xe7\xcc\x4d\x33\x8e\x66\x0e\x52\x0d\x00",
+        [0, 18260, 13512],
+        [14642, 65535, 62471],
+      ),
+      (
+        b"\xff\x0a\x88\x00\x24\xe0\x27\x21\x93\x16\x00\xf0\x00\x00\x00\x00\x00\x00\x00\xf0\x00\x00\x00\x00\x00\x00\x00\xf0\x14\x6f\x16\x6f\x16\x6f\xc6\xed\x40\xee\x68\xee\x90\xc2\x00",
+        [12869, 13348, 10304],
+        [60161, 60671, 53525],
+      ),
+    ] {
+    let block = header + ramp[9:].to_owned()
+    let out = FixedArray::make(19 * 18 * 3, (0 : UInt16))
+    let packed = decode_vardct(block[:], Some(out))
+    assert_true(packed.packed)
+    let planar = decode_vardct(block[:], (None : FixedArray[UInt16]?))
+    for i in 0..<342 {
+      for c in 0..<3 {
+        let value = out[3 * i + c].to_int()
+        assert_eq(value, sample_code(planar.planes[c][i], 65535))
+        if i == 178 || i == 341 {
+          let wanted = if i == 178 { mid[c] } else { last[c] }
+          assert_true((value - wanted).abs() <= 1)
+        }
+      }
+    }
+    let truncated = try {
+      ignore(decode_vardct(block[:40], (None : FixedArray[UInt16]?)))
+      false
+    } catch {
+      Truncated(_) => true
+      _ => false
+    }
+    assert_true(truncated)
+  }
+}
+
+///|
+// Keep the same ramp. With the first absorbance bias set to -0.03
+// the three offsets differ, even with gray output. In the sRGB case
+// the quantization numerator is 0.5 instead of the default 0.145.
+test "custom XYB gray weights and near-black sRGB" {
+  let gray = b"\xff\x0a\x88\x00\x24\xe0\x27\x29\x5a\x40\x98\xf4\x8e\x5c\x14\x2b\x28\xbc\x46\x54\x14\x1b\x35\xdc\x16\x94\xfc\xe3\x7a\x5a\xbc\x59\xbc\x19\xb7\x03\xb9\xa3\xb9\x43\x0a\x03" +
+    ramp[9:].to_owned()
+  let g = decode_vardct(gray[:], (None : FixedArray[UInt16]?))
+  assert_eq(g.channels, 1)
+  for (i, wanted) in [(0, 19), (178, 10690), (287, 30772), (341, 53071)] {
+    assert_true((sample_code(g.planes[0][i], 65535) - wanted).abs() <= 1)
+  }
+  let rgb = b"\xff\x0a\x88\x00\x24\xe0\x27\xa1\xb8\x01\x61\xd2\x3b\x72\x51\xac\xa0\xf0\x1a\x51\x51\x6c\xd4\x70\x5b\x50\xf2\x4f\xf1\x66\xf1\x66\xf1\x66\xdc\x0e\xe4\x8e\xe6\x0e\x00\x0e\x00" +
+    ramp[9:].to_owned()
+  let s = decode_vardct(rgb[:], (None : FixedArray[UInt16]?))
+  assert_eq(s.transfer, 13)
+  let red = srgb_encode(s.planes[0][15 * 19 + 2])
+  assert_true((sample_code(red, 65535) - 211).abs() <= 1)
+}
+
+///|
+test "all sixteen custom XYB fields must be finite" {
+  for i in 0..<16 {
+    let fields = Array::make(32, b'\x00')
+    fields[2 * i + 1] = b'\x7c'
+    let r = Reader::new(Bytes::from_array(fields))
+    assert_true(
+      (Ok(r.opsin()) catch { e => Err(e) }) is Err(Invalid("non-finite weight")),
+    )
   }
 }

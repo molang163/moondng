@@ -239,8 +239,28 @@ fn Reader::extent(r : Reader) -> Int32 raise DecodeError {
 }
 
 ///|
+// L.2.1. Custom inverse XYB coefficients are shared by all frames.
+priv struct Opsin {
+  inverse : FixedArray[Double]
+  bias : FixedArray[Double]
+  weights : FixedArray[Float]
+  numerator : Float
+}
+
+///|
+fn Reader::opsin(self : Reader) -> Opsin raise DecodeError {
+  let inverse = FixedArray::makei(9, _ => self.half().to_double())
+  let bias = FixedArray::makei(3, _ => self.half().to_double())
+  // Quantization biases are signalled as X, Y, B. Coefficients use Y, X, B.
+  let x = self.half()
+  let weights : FixedArray[Float] = [self.half(), x, self.half()]
+  { inverse, bias, weights, numerator: self.half(), }
+}
+
+///|
 priv struct Appearance {
   kernels : FixedArray[FixedArray[Float]]
+  opsin : Opsin?
   preview : (Int32, Int32)?
   animation : Bool?
   custom : Gamut?
@@ -261,6 +281,7 @@ fn Reader::appearance(self : Reader) -> Appearance raise DecodeError {
     return {
       preview: None,
       kernels: [],
+      opsin: None,
       animation: None,
       custom: None,
       extra: [],
@@ -362,6 +383,7 @@ fn Reader::appearance(self : Reader) -> Appearance raise DecodeError {
   {
     preview,
     kernels: [],
+    opsin: None,
     animation,
     custom,
     extra: extras,
@@ -499,9 +521,7 @@ fn var_canvas(
   let profile = if r.flag() {
     profile
   } else {
-    guard !profile.xyb || r.flag() else {
-      raise Unsupported("custom XYB matrix")
-    }
+    let opsin = if profile.xyb && !r.flag() { Some(r.opsin()) } else { None }
     let mask = r.take(3)
     let kernels = FixedArray::makei(3, i => {
       if (mask & (1 << i)) != 0 {
@@ -519,7 +539,7 @@ fn var_canvas(
         []
       }
     })
-    { ..profile, kernels, }
+    { ..profile, kernels, opsin, }
   }
   let icc = if profile.icc { Some(r.icc()) } else { None }
   r.align()

@@ -3,45 +3,20 @@
 // This product includes DNG technology under license by Adobe.
 
 ///|
-// For integer output the sRGB toe amplifies small changes in HF bias.
-// Tabulate the single-precision reciprocal convention of the reference
-// CPU for magnitudes where it affects rounding. For larger magnitudes
-// the direct quotient rounds identically (see the precision tests in README).
-let recon : FixedArray[Float] = FixedArray::makei(182, i => {
-  if i < 2 {
-    return 0.0F
-  }
-  let v = Float::from_int(i)
-  let shift = match i {
-    2 => 148
-    3 => 13
-    4 => 38
-    5 => 14
-    6 | 10 | 16 => 3
-    7 => 11
-    8 => 9
-    9 => 4
-    11 | 14 | 15 => 2
-    13
-    | 17
-    | 18
-    | 19
-    | 20
-    | 22
-    | 24
-    | 25
-    | 27
-    | 28
-    | 30
-    | 32
-    | 60
-    | 70
-    | 123
-    | 181 => 1
-    _ => 0
-  }
-  Float::reinterpret_from_int((v - 0.145F / v).reinterpret_as_int() + shift)
-})
+// Single-precision reciprocal estimates for 1, 3, ..., 181 in units of
+// 2^-20, measured with RCPSS. Scaling by a power of two is exact. An
+// sRGB toe can amplify the rounding difference to several output codes.
+// Store reciprocals so the same table covers every quantization bias.
+let odd_reciprocal : FixedArray[Int32] = [
+  1048320, 349504, 209664, 149760, 116480, 95312, 80656, 69888, 61664, 55176, 49928,
+  45584, 41936, 38832, 36152, 33824, 31772, 29956, 28336, 26884, 25572, 24384, 23300,
+  22308, 21400, 20560, 19784, 19064, 18392, 17772, 17188, 16644, 16130, 15650, 15194,
+  14768, 14362, 13980, 13616, 13272, 12944, 12632, 12336, 12052, 11780, 11522, 11274,
+  11038, 10810, 10592, 10382, 10180, 9986, 9800, 9620, 9446, 9278, 9118, 8962, 8812,
+  8664, 8524, 8388, 8256, 8127, 8003, 7883, 7767, 7652, 7543, 7436, 7332, 7230, 7132,
+  7037, 6944, 6852, 6764, 6678, 6594, 6512, 6432, 6354, 6278, 6204, 6132, 6061, 5992,
+  5924, 5858, 5793,
+]
 
 ///|
 // The sparsity band and frequency band use different breakpoints.
@@ -118,6 +93,7 @@ fn BlockClasses::key(
 ///|
 priv struct TileBits {
   stream : Symbols
+  bias : QuantBias
   base : Int32
   classes : BlockClasses
   scans : FixedArray[FixedArray[Int32]]
@@ -130,6 +106,7 @@ fn Pass::start(
   self : Pass,
   r : Reader,
   q : VQuant,
+  bias : QuantBias,
 ) -> TileBits raise DecodeError {
   let preset = r.take(32 - (self.presets - 1).clz())
   guard preset < self.presets else { raise Invalid("HF preset") }
@@ -138,6 +115,7 @@ fn Pass::start(
 
   {
     stream,
+    bias,
     base,
     classes: q.classes,
     scans: self.scans,
@@ -148,9 +126,14 @@ fn Pass::start(
 
 ///|
 #inline
-fn dequantize(v : Int32, bias : Float) -> Float {
+fn dequantize(
+  v : Int32,
+  bias : Float,
+  numerator : Float,
+  recon : FixedArray[Float],
+) -> Float {
   let f = Float::from_int(v)
-  if v == 1 || v == -1 {
+  if v >= -1 && v <= 1 {
     bias * f
   } else if v > -182 && v < 182 {
     if v < 0 {
@@ -159,16 +142,42 @@ fn dequantize(v : Int32, bias : Float) -> Float {
       recon[v]
     }
   } else {
-    f - 0.145F / f
+    f - numerator / f
   }
 }
 
 ///|
 // Small coefficient magnitudes recur across many different quantizers.
 // Use the unsigned token as index to fold sign and bias into one lookup.
-let first_values : FixedArray[FixedArray[Float]] = FixedArray::makei(3, c => {
-  FixedArray::makei(64, i => dequantize(unpack_signed(i), one_step[c]))
-})
+priv struct QuantBias {
+  unit : FixedArray[Float]
+  numerator : Float
+  recon : FixedArray[Float]
+  first : FixedArray[FixedArray[Float]]
+}
+
+///|
+fn QuantBias::new(unit : FixedArray[Float], numerator : Float) -> QuantBias {
+  let recon = FixedArray::makei(182, i => {
+    if i < 2 {
+      return 0.0F
+    }
+    let shift = i.ctz()
+    let scaled = odd_reciprocal[i >> shift >> 1] >> shift
+    Float::from_double(
+      i.to_double() - numerator.to_double() * scaled.to_double() / 1048576.0,
+    )
+  })
+  let first = FixedArray::makei(3, c => {
+    FixedArray::makei(64, i => {
+      dequantize(unpack_signed(i), unit[c], numerator, recon)
+    })
+  })
+  { unit, numerator, recon, first, }
+}
+
+///|
+let default_bias : QuantBias = QuantBias::new(one_step, 0.145F)
 
 ///|
 fn TileBits::coefficients(
@@ -232,8 +241,8 @@ fn TileBits::coefficients(
       values[j] = 0.0F
     }
   }
-  let bias = one_step[channel]
-  let quick = first_values[channel]
+  let bias = self.bias.unit[channel]
+  let quick = self.bias.first[channel]
   let order = self.scans[rect.order * 3 + channel]
   let mut left = count
   let mut flag = if count > 4 * n { 0 } else { 1 }
@@ -295,7 +304,7 @@ fn TileBits::coefficients(
       let coeff = if value < 64 {
         quick.unsafe_get(value)
       } else {
-        dequantize(v, bias)
+        dequantize(v, bias, self.bias.numerator, self.bias.recon)
       }
       values.unsafe_set(at, coeff * (scale * weight.unsafe_get(at)))
     } else {
@@ -390,6 +399,10 @@ fn VImage::reconstruct(
   let f = self.frame
   let work = Synthesis::new(self, reuse)
   let q = self.quant
+  let bias = match f.profile.opsin {
+    Some(opsin) => QuantBias::new(opsin.weights, opsin.numerator)
+    None => default_bias
+  }
   let (sx, sy) = f.chroma_shift()
   let across = (f.width + 255) >> 8
   let progressive = self.passes.length() > 1
@@ -408,7 +421,7 @@ fn VImage::reconstruct(
       } else {
         group + f.low_groups + 2 + p * f.groups
       }
-      tiles.push(pass.start(f.parts[i], q))
+      tiles.push(pass.start(f.parts[i], q, bias))
     }
     let tile = tiles[0]
     let gx = group % across
@@ -495,7 +508,8 @@ fn VImage::reconstruct(
                 value[k] = if acc[k] == 0 {
                   0.0F
                 } else {
-                  dequantize(acc[k], one_step[c]) * (scale * weights[k])
+                  dequantize(acc[k], bias.unit[c], bias.numerator, bias.recon) *
+                  (scale * weights[k])
                 }
               }
             }
