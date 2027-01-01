@@ -286,10 +286,10 @@ fn Inspection::recall(self : Inspection, delta : Int32) -> Unit {
   guard h.steps.get(next) is Some(settings) else { return }
   h.cursor = next
   let stage = self.value("stage")
+  let before = self.probe_geometry()
   self.settings = settings.copy()
   self.settings["stage"] = stage
-  self.tools()
-  self.change()
+  self.apply_settings(before)
 }
 
 ///|
@@ -763,10 +763,10 @@ fn start_inspector() -> Unit {
   by_id("raw-reset").on("click", _ => {
     if inspection.val is Some(v) {
       let stage = v.value("stage")
+      let before = v.probe_geometry()
       v.defaults()
       v.settings["stage"] = stage
-      v.tools()
-      v.change()
+      v.apply_settings(before)
     }
   })
   by_id("raw-png").on("click", _ => {

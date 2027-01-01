@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 · DNG copies, HDR and offline editing · DNG 副本、HDR 和离线编辑
+
+- [DNG copies](docs/writing.md) retain Samsung SEF 107 records and the external DJI MakerNote fields we could identify. A lossy JPEG with sector padding can now be saved without another lossy encode.
+- **Smaller** and `convert --lossy` rebuild an unreadable camera preview from the RAW data. If a photo cannot use lossy compression, both save a lossless copy. The command line reports the fallback. An explicit `--distance` still fails in that case.
+- Use `develop IN.dng OUT.jpg --recipe FILE --ultra-hdr` to export a [recipe as HDR](docs/ultra-hdr.md). If the gain map is all zero before compression, the command saves a standard JPEG and tells you on stderr.
+- **Output can change** for cameras with a two-point tone curve, very large images reduced to tiny previews, rotated crops and color noise reduction in low-memory exports. Exporting a DCP now reports an invalid second-generation gain table that the renderer had to ignore.
+- [Burst](docs/burst.md) can select a different reference frame. If the frames do not match, the command identifies both inputs and the conflicting field. Copies with a replacement RAW SubIFD keep the reference camera model, adjustments and metadata links.
+- [Camera](docs/camera-look.md) can use a matching smaller JPEG XL preview. Switching photos now finishes the current drag first. Offline updates keep the previous program available to open tabs and can repair incomplete cached engines.
+- On touch devices, two workers can share a single copy of multi-channel RAW data when exporting a standard JPEG in strips. Grain and noise reduction tables are built on demand. Lossless JPEG decoding skips an unused read for predictor 7.
+
+- [另存 DNG](docs/writing.md) 时保留三星 SEF 107 尾部记录和已识别的大疆外置厂商备注。原有损 JPEG 末尾带扇区填充时，也能避免再做一次有损压缩。
+- 选“瘦身”或用 `convert --lossy` 时，相机预览损坏就用原始数据重建。照片不支持有损编码时，会改存无损副本。命令行会提示已改用无损压缩。这种情况下，显式指定 `--distance` 仍会报错。
+- 用 `develop IN.dng OUT.jpg --recipe FILE --ultra-hdr` 把[配方导出为 HDR 照片](docs/ultra-hdr.md)。如果压缩前增益图全为零，命令会保存标准 JPEG，并在标准错误输出中提示。
+- **部分成片和预览会变化**。修正了相机两点曲线的插值、超大图缩成小预览时的亮度、旋转裁剪时的取整，以及低内存导出时的色彩降噪。显影时跳过的无效二代增益表，现在导出 DCP 时会明确报错。
+- [连拍合成](docs/burst.md)选出的参考帧可能变化。遇到不匹配的照片，命令会指出哪两张、哪个字段不一致。替换 RAW 子目录后，副本会保留参考帧的相机型号、调整和元数据链接。
+- [“相机”](docs/camera-look.md)可以利用匹配的较小 JPEG XL 预览。切换照片前，暗房会先完成正在进行的拖动。离线更新时，已打开的页面仍能取到原版本的程序，缓存不完整的图像引擎也能修复。
+- 触屏设备分条导出标准 JPEG 时，两个线程可以共用一份多通道原始数据。颗粒和降噪用到的表按需创建。解码无损 JPEG 时，预测器 7 省去了一次多余的读取。
+
 ## 0.6.0 · Edit, combine and save DNG photos · 调整、合成和保存 DNG
 
 - Save a [DNG copy](docs/writing.md) with your adjustments and an updated preview. `convert` preserves the sensor values by default and checks the copy before giving it its final name. **Smaller** and `--lossy` use lossy JPEG XL only when it saves space over the lossless copy. Set `--distance` to force lossy encoding.
@@ -9,6 +27,7 @@
 - The darkroom's start page fits laptop windows, marks samples that need a connection while offline, and opens one sample directly at its sensor readings. Fixed a crash in Chrome when opening several large photos in succession.
 - Read and develop photos from [JavaScript](js/README.md) in a browser or Node.js. MoonBit programs can [encode and decode lossless JPEG](docs/components/sof3/README.md) without a DNG container.
 - **Default colors may change.** The renderer now matches each display matrix to D50 white before blending. This changed the default RGB output for [81 photos in the 257-file test set](tools/regress_display.tsv). The original sensor values are unchanged.
+- For 8-bit lossy JPEG XL CFA and LinearRaw images, [blue-noise dithering](docs/jpeg-xl-limits.md) when converting floating-point values to integers can change raw samples by at most one level compared with 0.5.2. Lossless integer samples and rendered previews are unaffected.
 - Reopening a straightened photo restores the full saved crop even after a rotation or flip, and a fixed aspect ratio can retain more of the image.
 - Existing local shadow or highlight edits can change both 8-bit and 16-bit output because feathered or overlapping masks no longer reverse brightness gradients.
 - `develop` now writes an ordinary sRGB JPEG for `.jpg` or `.jpeg` without `--ultra-hdr`. For both ordinary and Ultra HDR JPEGs, the CLI and darkroom limit each side to 65,500 pixels after cropping and resizing so browsers can open the result.
@@ -24,6 +43,7 @@
 - 暗房首页适配笔记本窗口，断网时会标出哪些样片需要联网。有一张样片点开就能直接查看原始感光值。修复了在 Chrome 中连续打开多张大图时暗房可能崩溃的问题。
 - 在浏览器和 Node.js 中用 [JavaScript](js/README.md) 读取、显影照片。MoonBit 程序也能单独[编解码无损 JPEG 码流](docs/components/sof3/README.md)。
 - **同一张照片默认显影的颜色可能会变。** 现在先把各个显示矩阵的白点响应对齐到 D50，再混合矩阵。257 份测试文件中有 [81 张的默认 RGB 输出发生变化](tools/regress_display.tsv)，原始感光值不变。
+- 读取 8 位有损 JPEG XL 的 CFA 或 LinearRaw 主图时，浮点值转整数改用[蓝噪声抖动](docs/jpeg-xl-limits.md)，原始感光值与 0.5.2 相比最多差 1 级。无损整数和已显影预览不受影响。
 - 拉直照片后再旋转或镜像，重新打开时也能恢复完整的裁剪框，按固定比例裁剪时可以保留更多画面。
 - 羽化或重叠的蒙版调整局部阴影、高光时，亮度渐变不再出现明暗反转，沿用旧配方导出的 8 位和 16 位成片都可能变化。
 - `develop` 输出 `.jpg` 或 `.jpeg` 时，不加 `--ultra-hdr` 就能生成普通 sRGB JPEG。为让浏览器能打开成片，命令行和暗房导出普通或 Ultra HDR JPEG 时，裁剪和缩放后的每条边最多 65,500 像素。

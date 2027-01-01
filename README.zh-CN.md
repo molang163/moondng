@@ -85,8 +85,10 @@ moon run cmd/main --target wasm --release
 
 ```sh
 moon install molang163/moondng/cmd/moondng
-moondng develop photo.dng photo.jpg
+moondng develop photo.dng photo.jpg --algorithm ahd
 ```
+
+这张样片来自拜耳传感器。选用 AHD 可以保留更多细线，减少彩边。
 
 没有 C 编译器时，跳过 `moon install`。把上面第二行和下表各条命令开头的 `moondng` 换成 `moon run ../moondng/cmd/moondng --target wasm --release --`。
 

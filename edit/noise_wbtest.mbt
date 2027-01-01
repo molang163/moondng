@@ -7,9 +7,10 @@ fn with_noise(
   unit : Double,
   floor : Double,
 ) -> FixedArray[Float] {
+  let pattern = grain_pattern.force()
   FixedArray::makei(data.length(), i => {
     let v = data[i].to_double()
-    let n = grain_pattern[(i / 3 + i % 3 * 21845) & 65535].to_double()
+    let n = pattern[(i / 3 + i % 3 * 21845) & 65535].to_double()
     Float::from_double(v + n * (unit * v + floor).sqrt())
   })
 }
@@ -66,7 +67,8 @@ fn spread(
 
 ///|
 test "the cosine transform can be undone" {
-  let block = FixedArray::makei(64, i => grain_pattern[i])
+  let pattern = grain_pattern.force()
+  let block = FixedArray::makei(64, i => pattern[i])
   for i in 0..<8 {
     transform(block, i * 8, 1)
   }
@@ -80,7 +82,7 @@ test "the cosine transform can be undone" {
     restore(block, i * 8, 1)
   }
   for i, v in block {
-    assert_true((v / 64.0F - grain_pattern[i]).abs() < 1.0e-5F)
+    assert_true((v / 64.0F - pattern[i]).abs() < 1.0e-5F)
   }
 }
 
@@ -177,7 +179,7 @@ test "parts cleaned separately fit together" {
   let edits = { ..Edits::new(), noise: 50.0, color_noise: 50.0, sharpen: 40.0, }
   for scale in [1.0, 0.5] {
     let side = (256.0 * scale).to_int()
-    let whole = part(scene, photo, analysis, edits, scale, 0, 0, side, side)
+    let whole = part(scene, photo, analysis, edits, side, side, scale~)
     let renderer = Renderer::new(
       photo,
       analysis,
@@ -196,10 +198,10 @@ test "parts cleaned separately fit together" {
     }
   }
   // Nothing happens without a measurement or without an amount.
-  let plain = part(scene, photo, analysis, Edits::new(), 1.0, 0, 0, 256, 256)
+  let plain = part(scene, photo, analysis, Edits::new(), 256, 256)
   let photo = Photo::new(256, 256)
   let edits = { ..edits, sharpen: 0.0, }
-  assert_eq(plain, part(scene, photo, analysis, edits, 1.0, 0, 0, 256, 256))
+  assert_eq(plain, part(scene, photo, analysis, edits, 256, 256))
 }
 
 ///|
@@ -235,9 +237,10 @@ test "remove isolated light, dark and colored points without erasing thin lines"
 ///|
 test "reduce color differences across 16 pixel patches" {
   let noisy = with_noise(FixedArray::make(256 * 256 * 3, 0.1F), 5.0e-4, 4.0e-6)
+  let pattern = grain_pattern.force()
   for i in 0..<(256 * 256) {
     let block = i / 256 / 16 * 16 + i % 256 / 16
-    let stain = grain_pattern[block] * 0.002F
+    let stain = pattern[block] * 0.002F
     noisy[i * 3] += stain
     noisy[i * 3 + 2] -= stain
   }

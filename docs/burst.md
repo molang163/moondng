@@ -57,7 +57,7 @@ let file = plan.dng(original_files[plan.reference], pixels)
 
 结果是线性 Float32 Bayer，黑电平 0、白电平 1，保留负的噪声波动。高光主要来自短曝光，暗处还用了长曝光，整张图无法用一对线性噪声参数描述，所以省略 `NoiseProfile`。`.raw` 是小端 Float32，JSON 的 `exposure_ratios` 按输入顺序给出曝光比。相机若对不同 ISO 使用不同曲线，或者两张之间照明变了，曝光比会失准。
 
-苹果自带的软件目前打不开浮点马赛克。在 macOS 26.7.3 上，系统解码器读不出这种合成结果，HDRMerge 生成的 16 位浮点原片 #885 也是全黑。要在苹果设备上看，请从暗房或命令行导出 JPEG、PNG。等曝光合成写的是 16 位整数，在同一系统上显示正常。
+在 Intel Mac 的 macOS 26.7.3 上用 Core Image 测试，HDR+ 样片 `33TJ_20150606_224837_294` 三张包围曝光合成的 32 位浮点 DNG 返回 `No RAW output`，HDRMerge 生成的 16 位浮点原片 #885 解码后全黑。同一系统能正常显示 `0132_20160917_175200_202` 三张等曝光合成的 16 位整数 DNG。遇到上述问题时，可以从暗房或命令行导出 JPEG 或 PNG 查看。
 
 ## 单张 RAW 降噪
 

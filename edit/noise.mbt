@@ -183,6 +183,7 @@ pub fn NoiseSample::new(data : FixedArray[Float]) -> NoiseSample? {
   if count == 0 {
     return None
   }
+  let white = white_squares.force()
   // Variance of fine green detail against brightness.
   let found = Array::makei(count, t => {
     let green = Plane::new(NOISE_TILE, NOISE_TILE)
@@ -198,7 +199,7 @@ pub fn NoiseSample::new(data : FixedArray[Float]) -> NoiseSample? {
     let mut bins = 0
     for i in 0..<64 {
       if i / 8 + i % 8 >= 4 {
-        sum += squares[i] / white_squares[i]
+        sum += squares[i] / white[i]
         bins += 1
       }
     }
@@ -258,7 +259,7 @@ fn Plane::squares(self : Plane, step : Int32) -> FixedArray[Double] {
 
 ///|
 /// `Plane::squares` of independent noise with variance one.
-let white_squares : FixedArray[Double] = {
+let white_squares : @lazy.Lazy[FixedArray[Double]] = @lazy.Lazy(() => {
   fn gain(k : Int32) -> Double {
     if k == 0 {
       1.0
@@ -269,15 +270,19 @@ let white_squares : FixedArray[Double] = {
   }
 
   FixedArray::makei(64, i => 64.0 * gain(i / 8) * gain(i % 8))
-}
+})
 
 ///|
 /// The same for noise with variance one that `Plane::clean_scales` has already
 /// worked on, for each coarser scale.
-let coarse_squares : Array[FixedArray[Double]] = {
+let coarse_squares : @lazy.Lazy[Array[FixedArray[Double]]] = @lazy.Lazy(() => {
   let side = GRAIN_SIDE
   let all = FixedArray::make(64, 3.0e38F)
-  let mut plane : Plane = { width: side, height: side, data: grain_pattern, }
+  let mut plane : Plane = {
+    width: side,
+    height: side,
+    data: grain_pattern.force(),
+  }
   let list = []
   for _ in 0..<3 {
     let { width, height, .. } = plane
@@ -285,7 +290,7 @@ let coarse_squares : Array[FixedArray[Double]] = {
     list.push(plane.squares(3))
   }
   list
-}
+})
 
 ///|
 /// Give noise the same strength everywhere, about one: twice the root of the
@@ -396,6 +401,7 @@ fn NoiseSample::measure(
       Float::from_double((values[i] + values[i / 8 + i % 8 * 8]) / 2.0)
     })
   })
+  let white = white_squares.force()
   let coarse = Array::makei(3, kind => {
     let values = squares[kind]
     // Interpolation already smooths color. Its first horizontal and vertical
@@ -403,7 +409,7 @@ fn NoiseSample::measure(
     let low = if kind == 0 { [1, 2, 8, 9, 10, 16, 17, 18] } else { [1, 8] }
     let mut sum = 0.0
     for i in low {
-      sum += values[i].to_double() / white_squares[i]
+      sum += values[i].to_double() / white[i]
     }
     Float::from_double(sum / low.length().to_double())
   })
@@ -411,7 +417,7 @@ fn NoiseSample::measure(
   let total = FixedArray::makei(3, kind => {
     let mut sum = 0.0
     for i in 1..<64 {
-      sum += squares[kind][i].to_double() / white_squares[i]
+      sum += squares[kind][i].to_double() / white[i]
     }
     Float::from_double(sum / 63.0) +
     (if kind > 0 { fine[kind - 1] } else { 0.0F })
@@ -451,7 +457,7 @@ fn NoiseLimits::for_scales(
     if n == 0 {
       self.squares[kind].map(v => v * k)
     } else {
-      coarse_squares[n - 1].map(v => {
+      coarse_squares.force()[n - 1].map(v => {
         Float::from_double(v) * self.coarse[kind] * k
       })
     }

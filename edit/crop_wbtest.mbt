@@ -28,6 +28,23 @@ fn close(a : (Double, Double), b : (Double, Double)) -> Bool {
 }
 
 ///|
+test "crop rotation and scene mapping use the same rounded coefficients" {
+  // These angles from two studio recipes differed in the last bit across
+  // targets. At a sampling boundary that can round a channel up or down.
+  for
+    (angle, cos, sin) in [
+      (42.4, 0.7384553406258839, 0.6743023875837233),
+      (13.1, 0.9739759672790517, 0.22665130743685502),
+    ] {
+    let g = { ..Geometry::whole(), angle, }
+    let m = g.mapping(1920, 1080)
+    assert_eq((m.a, m.c), (cos, sin))
+    assert_eq(turn(1.0, 0.0, angle), (cos, sin))
+    assert_eq(crop_extent_limit(angle), 1.0 / cos)
+  }
+}
+
+///|
 test "a frame describes the crop on the straightened photograph" {
   let g = cropped()
   let f = g.frame(600, 400)

@@ -54,8 +54,9 @@ function burst(api, read, report) {
   if (existsSync(out)) {
     throw new Error("output '" + out + "' already exists, put a new output path after the input files");
   }
+  const encoder = new TextEncoder();
   for (const path of files) {
-    if (!api.add_frame(read(path))) throw new Error(report());
+    if (!api.add_frame(read(path), toModule(api, encoder.encode(path)))) throw new Error(report());
   }
   const index = api.prepare(reference, bracket);
   if (index < 0) throw new Error(report());

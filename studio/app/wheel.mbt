@@ -51,7 +51,6 @@ fn wheel(
   let knob = create("b", "")
   disc.style("background", wheel_paint)
   disc.add(knob)
-  let held = Ref(false)
   fn put(e : Js) {
     let half = disc.box_width() / 2.0
     let x = (e.num("clientX") - disc.box_left() - half) / half
@@ -63,25 +62,7 @@ fn wheel(
     change(write(now, { ..read(now), hue, strength, }), moving=true)
   }
 
-  disc.on("pointerdown", e => {
-    if app.current is None {
-      return
-    }
-    stop(e)
-    disc.capture(e)
-    held.val = true
-    put(e)
-  })
-  disc.on("pointermove", e => if held.val { put(e) })
-  fn release(_ : Js) {
-    if held.val {
-      held.val = false
-      settle()
-    }
-  }
-
-  disc.on("pointerup", release)
-  disc.on("pointercancel", release)
+  drag_pad(disc, put, put, settle)
   disc.on("dblclick", e => {
     stop(e)
     let now = edits()

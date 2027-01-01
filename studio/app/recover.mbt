@@ -4,12 +4,26 @@
 let restore_curve : Ref[() -> Unit] = Ref(() => ())
 
 ///|
-/// Reload only the missing layers, preserving zoom, history and selection.
-/// A full overview refresh already repaints the histogram and visible curve.
-fn recover_view(interrupted~ : Bool = false) -> Unit {
+let processing_size : Ref[String] = Ref("")
+
+///|
+fn processing(size : String) -> Unit {
+  processing_size.val = size
+  store_processing(size)
+}
+
+///|
+fn recover_camera() -> Unit {
   if camera.offered && camera.picture.lost_picture() {
     (camera.restore)()
   }
+}
+
+///|
+/// Reload only the missing layers, preserving zoom, history and selection.
+/// A full overview refresh already repaints the histogram and visible curve.
+fn recover_view(interrupted~ : Bool = false) -> Unit {
+  recover_camera()
   if !view.ready {
     return
   }
@@ -69,5 +83,12 @@ fn watch_screen() -> Unit {
     })
   }
   doc.on("visibilitychange", check_screen)
-  window().on("pageshow", check_screen)
+  // A normal navigation is not a crash. Back can resume a suspended job.
+  window().on("pagehide", _ => store_processing(""))
+  window().on("pageshow", event => {
+    if event.flag("persisted") {
+      store_processing(processing_size.val)
+    }
+    check_screen(event)
+  })
 }

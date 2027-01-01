@@ -121,8 +121,9 @@ for comparisons against `djxl`.
   combines inverse XYB, the source color matrix and linear RGB packing.
   Samples in [0, 1) are scaled in double precision and rounded with a bounded
   conversion to an integer. Other values pass through the clipping and
-  finite-value checks. For linear RGB, a bitwise OR of the integer codes
-  checks the whole span against the TIFF bit depth before publishing it.
+  finite-value checks. For a 16-bit JPEG XL stream in a 9–15-bit TIFF,
+  the reader preserves all right-aligned codes up to 65535, including
+  highlights above the nominal TIFF range.
   Sequential decoding of integer tiles reuses the 16-bit tile buffer after
   copying it into the raster. VarDCT keyframes can also reuse three private
   float planes. Each plane is charged against the new tile's allocation

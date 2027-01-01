@@ -1,6 +1,7 @@
 import {
   "molang163/moondng" @dng,
   "molang163/moondng/burst" @stack,
+  "molang163/moondng/internal/burst" @shots,
   "moonbitlang/core/encoding/utf8",
 }
 

@@ -11,8 +11,8 @@ let help =
   #|  moondng camera-look INPUT.dng  (print edits matching the camera preview or null)
   #|  moondng convert INPUT.dng OUTPUT.dng [--compression auto|jpeg|jxl|deflate|none | --lossy [--distance N]] [--recipe FILE.json]
   #|    auto keeps compressed images where possible. jpeg and jxl re-encode losslessly.
-  #|    --lossy keeps existing lossy data. Otherwise it uses Bayer/gray at 0.2
-  #|    or RGB at 0.5 only if the result is smaller than auto.
+  #|    --lossy uses auto for known lossy images. Otherwise it uses Bayer/gray at 0.2
+  #|    or RGB at 0.5 only if smaller than auto. Unsupported layouts use auto.
   #|    --distance 0.1..3 forces lossy encoding. A recipe replaces rendered previews.
   #|  moondng recipe INPUT.dng   (print the embedded moondng JSON recipe or null)
   #|  moondng original INPUT.dng OUTPUT [--part raw|resource|thm|thm-resource]
@@ -33,7 +33,11 @@ let help =
   #|    --align       Map a mask or depth image to the developed crop
   #|    --bits 8|16   Image output only. Use --orientation 1 for stored axes.
   #|  moondng develop INPUT.dng OUTPUT.png|OUTPUT.ppm|OUTPUT.pfm|OUTPUT.jpg [options]
-  #|  --recipe FILE   Apply a studio recipe or edit JSON, without other options
+  #|  --recipe FILE   Apply a studio recipe or edit JSON. Match the saved format.
+  #|    Only --ultra-hdr and its three options below may accompany a recipe.
+  #|    HDR needs JPEG output and keeps the recipe's size, quality and sampling.
+  #|    PNG and PPM recipes cannot switch to JPEG. Use --ultra-hdr --rgb-gain-map
+  #|    to match a studio HDR export with the same JPEG recipe.
   #|  --quality N     JPEG quality, 1 to 100 (default 92)
   #|  --ultra-hdr     Include a gain map in an sRGB JPEG (.jpg or .jpeg)
   #|  --headroom N    HDR peak as a multiple of SDR white, 1.01 to 32 (default 4)
@@ -283,21 +287,32 @@ async fn develop(
   output : String,
   options : ArrayView[String],
 ) -> Unit {
-  if options is ["--recipe", file] && !file.has_prefix("--") && !file.is_empty() {
-    return apply_recipe(read_recipe(file, output~), path, output)
+  let omitted_gain = Ref(false)
+  match @develop.plan(output, options) {
+    Recipe(file, hdr) =>
+      apply_recipe(
+        read_recipe(file, output~),
+        path,
+        output,
+        hdr?,
+        omitted_gain~,
+      )
+    Develop(plan) => {
+      let raw = read_for_develop(path, plan.image, plan.selected)
+      let mask = if plan.mask is Some(i) {
+        Some(read_layer(path, Some(i)))
+      } else {
+        None
+      }
+      let (data, header) = (plan.encode)(raw, mask, omitted_gain)
+      save(output, data, header?)
+    }
   }
-  if options.contains("--recipe") {
-    raise Usage("develop expects --recipe FILE without other options")
+  if omitted_gain.val {
+    @stdio.stderr.text.write(
+      "moondng: no HDR highlights to store, saved a standard JPEG\n",
+    )
   }
-  let plan = @develop.plan(output, options)
-  let raw = read_for_develop(path, plan.image, plan.selected)
-  let mask = if plan.mask is Some(i) {
-    Some(read_layer(path, Some(i)))
-  } else {
-    None
-  }
-  let (data, header) = (plan.encode)(raw, mask)
-  save(output, data, header?)
 }
 
 ///|

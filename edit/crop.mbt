@@ -44,14 +44,23 @@ fn Geometry::plane_size(
 }
 
 ///|
+/// Use the same rounding for the crop frame and the scene sampler on
+/// every target. A one-bit difference can change the nearest pixel.
+fn crop_rotation(degrees : Double) -> (Double, Double) {
+  if degrees == 0.0 {
+    return (1.0, 0.0)
+  }
+  let t = degrees * @math.PI / 180.0
+  (@correctly_rounded.cos(t), @correctly_rounded.sin(t))
+}
+
+///|
 /// Turn a vector clockwise.
 fn turn(x : Double, y : Double, degrees : Double) -> (Double, Double) {
   if degrees == 0.0 {
     return (x, y)
   }
-  let t = degrees * @math.PI / 180.0
-  let cos = @math.cos(t)
-  let sin = @math.sin(t)
+  let (cos, sin) = crop_rotation(degrees)
   (cos * x - sin * y, sin * x + cos * y)
 }
 
@@ -59,7 +68,7 @@ fn turn(x : Double, y : Double, degrees : Double) -> (Double, Double) {
 /// Each crop side projects onto its original axis with a factor of cos(angle).
 /// A tilted side can therefore be longer than the photograph along that axis.
 fn crop_extent_limit(angle : Double) -> Double {
-  1.0 / @math.cos(angle * @math.PI / 180.0)
+  1.0 / crop_rotation(angle).0
 }
 
 ///|

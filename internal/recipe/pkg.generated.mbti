@@ -47,6 +47,7 @@ pub struct Plan {
   edits : @edit.Edits
   // private fields
 }
+pub fn Plan::noise_window(Self, Int32) -> (Double, Int32)?
 pub fn Plan::part(Self, Int32) -> (Double, Int32, (Int32, Int32, Int32, Int32))
 
 #derive(Eq, @json.FromJson, @json.ToJson)

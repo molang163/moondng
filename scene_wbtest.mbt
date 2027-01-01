@@ -821,4 +821,73 @@ test "LinearRaw code tables preserve sensor order and Float rounding" {
       scalar.scene(x=1, y=2, step~, linear=true).data,
     )
   }
+  // Curves and lookups may overlap. Clip after each in file order.
+  let full = OpArea::{
+    top: 0,
+    left: 0,
+    right: active.width,
+    bottom: active.height,
+    plane: 0,
+    planes: 3,
+    row_pitch: 1,
+    col_pitch: 1,
+  }
+  for i, area in [full, { ..full, right: 173, }, { ..full, row_pitch: 2, }] {
+    let corrected = {
+      ..plan,
+      linear: [
+        Curve({ area, coeffs: [-0.06, 1.5, -0.3], }),
+        Curve({ area: { ..full, planes: 1, }, coeffs: [0.1, 0.8], }),
+        Lookup({ ..full, plane: 2, planes: 1, }, [5000, 42000, 62000]),
+      ],
+    }
+    let lens = { ..lens, full: corrected, required: corrected, }
+    let raw = { ..src, meta: m, samples, data: U16(samples), lens, table, }
+    let direct = {
+      ..raw,
+      meta: { ..m, black_delta_v: Array::make(active.height, 0.0), },
+    }
+    assert_eq(
+      LinearSource::new(raw, unity_rgb, true).uniform_corrections(),
+      i == 0,
+    )
+    assert_eq(raw.scene(step=5).data, direct.scene(step=5).data)
+  }
+}
+
+///|
+test "large scene bins keep a constant LinearRaw level across a short last row" {
+  let src = decode(
+    linear_fixture(extra={ 50713: (3, [1, 1]), 50714: (3, [1, 2, 3]) }),
+  )
+  let active = Rect::{ x: 0, y: 0, width: 257, height: 258, }
+  let meta = {
+    ..src.meta,
+    width: active.width,
+    height: active.height,
+    active,
+    camera: color_fixture(),
+    orientation: 1,
+    default_crop_origin: [0.0, 0.0],
+    default_crop_size: [257.0, 258.0],
+  }
+  let plan = OpcodePlan::new(active.raster())
+  plan.raw = active
+  let lens = { ..src.lens, full: plan, required: plan, }
+  let samples = make_samples(meta.width * meta.height * 3)
+  samples.fill(37)
+  let raw = { ..src, meta, samples, data: U16(samples), lens, }
+  let scalar = {
+    ..raw,
+    meta: { ..meta, black_delta_v: Array::make(active.height, 0.0), },
+  }
+  let pixel = raw.scene(width=1, height=1).data
+  for source in [raw, scalar] {
+    let image = source.scene(step=257)
+    assert_eq(image.width, 1)
+    assert_eq(image.height, 2)
+    for i, v in image.data {
+      assert_eq(v, pixel[i % 3])
+    }
+  }
 }

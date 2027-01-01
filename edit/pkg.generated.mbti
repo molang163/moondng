@@ -211,7 +211,7 @@ pub struct Renderer {
   // private fields
 }
 pub fn Renderer::camera_look(Self, Raster?, as_shot? : (Double, Double), balance? : (Double, Double) -> Photo?) -> Edits?
-pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double) -> Self
+pub fn Renderer::new(Photo, Analysis, Scene, Int32, Int32, x? : Double, y? : Double, scale? : Double, noise_window? : (Double, Int32)) -> Self
 pub fn Renderer::render(Self, Edits) -> Raster
 pub fn Renderer::render_once(Self, Edits) -> Raster
 pub fn Renderer::render_with_luma(Self, Edits, linear? : (Photo, Scene)) -> (Raster, FixedArray[Float])

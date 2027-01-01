@@ -36,6 +36,8 @@ node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 
 重复键、拼错的调整名、超出范围的值或保存时会丢失的点都会报错。比如局部曝光少写了最后一个字母，错误信息会指出 `locals[0].exposur`。
 
+写入配方时，如果原片没有 XMP 或标签为空，程序会新建带 `xpacket` 起止标记的 UTF-8 数据包。已有的外层标记原样保留。
+
 主目录的 XMP（标签 700）里有两份信息。
 
 - `crs:` 是 Adobe Camera Raw 的基础参数，包括曝光、明暗、白平衡、清晰度和饱和度等。传入配方会更新这些全局设置。若原片的 RDF 容器为空，首次保存会补上描述节点。缺省滑杆取暗房默认值，已有的其他命名空间、配置、快照和嵌套外观继续保留。
@@ -53,7 +55,7 @@ node cmd/convert/main.mjs --target wasm-gc recipe _build/node.dng
 | 有损转存，省略 `--recipe` | 把相机的大预览缩到长边 1600，保留相机的显色。长边已在 1600 以内的预览原样保留。没有预览时用默认设置显影 |
 | 指定 `--recipe`，无损或有损 | 按原片和这份调整重新显影，替换首帧的大预览，长边最多 1600 |
 
-后两种操作也会更新 IFD0 里长边不超过 256 的小缩略图。新图都是质量 80、4:2:0 的 sRGB JPEG，不放大小图。只更新首帧的普通预览，保留缩小的 RAW、遮罩、深度图和后续帧。相机的单条带 YCbCr JPEG 可以先按各分量的采样率缩小，再转成 RGB，避免为五千万像素的预览另建全尺寸 RGB 图。需要重新显影时会先解码一份原始图像，再逐条带输出 JPEG。
+未改配方时，瘦身会把 IFD0 里长边不超过 256 像素的缩略图压成 JPEG。已有且能正常读取的 JPEG 缩略图会逐字节保留，反复瘦身也不会重压。更换或清除配方时会一起重绘缩略图。新图都是质量 80、4:2:0 的 sRGB JPEG，不放大小图。只更新首帧的普通预览，保留缩小的 RAW、遮罩、深度图和后续帧。相机的单条带 YCbCr JPEG 可以先按各分量的采样率缩小，再转成 RGB，避免为五千万像素的预览另建全尺寸 RGB 图。需要重新显影时会先解码一份原始图像，再逐条带输出 JPEG。
 
 用库时可以把配方里的编辑参数和采样范围传给 `@write.convert_verified(source, edits~, sampling~)`。只给编辑参数时，采样范围默认为 2048 × 2048，按桌面方式计算。预览和单独导出的 JPEG 共用显影流程。DNG 读者还要应用 IFD0 的方向，所以写入前先把旋转、镜像和裁剪框变回存储方向。新预览记录应用名 `moondng` 和设置名 `Camera`、`Default` 或 `Recipe`。后两种把编辑参数序列化为 UTF-8 JSON，用这串字节的 MD5 写入 `PreviewSettingsDigest`。相机缩图无法得知原有的显影参数，省略这项。
 
@@ -104,7 +106,9 @@ moon run examples/create --target wasm --release -- _build/ramp.dng
 
 少数三星手机把末尾的 YCbCr 预览长度写成实际字节数的两倍。只有单条带、偶数宽高、特定的位深标法和文件结尾都与每像素 1.5 字节吻合时，才按实际长度保存预览。预览的原始内容和位深标签沿用原片，Adobe 仍会指出原有的位深问题。
 
-三星在文件末尾、TIFF 结构之外写入的私有记录（如拍摄模式、专业模式白平衡）暂不复制，原片不受影响。
+转存三星 DNG 时，写出器会检查文件末尾的 SEF 107 索引。记录的偏移、长度、类型和名称长度都有效，且数据连续时，整段记录会随副本保存并在读回时逐字节核对。拍摄模式、专业模式白平衡、拍摄时间和移动国家码等私有信息也会留在副本里。其他版本、索引损坏或记录不连续的尾部不复制。
+
+部分大疆 DNG 的厂商备注（MakerNote）指向备注之外的数据。写出器会把已核实的两种小端布局中的数据留在原偏移处。FC4382、FC9113、FC9184 的备注只有 0x1002 一项。FC9287 的四项备注中，0x1001 的 20 字节后面紧跟着 0x1002 的数据。其他布局仍保留备注本体，不推测外部引用，也无法恢复旧副本已丢失的数据。
 
 ## 用有损 JPEG XL 另存一份较小的 DNG
 
@@ -119,7 +123,9 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build/custom.dng --distance 0.3 --recipe examples/edits.json
 ```
 
-`--lossy` 原样复制已识别为有损的主图，避免再次损失。对其他原片，Bayer 和单色图试用距离 0.2，线性 RGB 试用 0.5。只有整份 DNG 比同样调整下的无损副本更小时才采用有损结果。大小相同也选无损。暗房的「瘦身」遵循同一规则。
+`--lossy` 对已识别为有损的主图沿用自动模式，避免再次损失。通常会原样复制压缩块。如果有损 JPEG（`Compression=34892`）末尾的非零填充依赖原文件的扇区边界，就把解码后的通道值改用无损 JPEG 保存。这时副本可能更大。给 #1033 人工补上这类填充后，瘦身副本从 2,485,248 字节增至 9,050,354 字节，31,363,200 个通道值与输入一致。
+
+对其他原片，Bayer 和单色图试用距离 0.2，线性 RGB 试用 0.5。只有整份 DNG 比同样调整下的无损副本更小时才采用有损结果。大小相同也选无损。暗房的「瘦身」遵循同一规则。
 
 例如第一条命令会把适马 #7280 从 2,190,336 字节压到 886,668 字节，并提示已选无损。强制距离 0.2 则是 1,104,442 字节。带上示例配方时，两个结果分别为 1,035,014 和 1,118,652 字节。
 
@@ -131,7 +137,11 @@ moon run cmd/moondng --target wasm --release -- convert examples/7280.dng _build
 
 网页和库可调用 `@write.convert_verified(source, edits?, lossy=true)`。传入原文件字节和可选的 `@edit.Edits`，得到已读回校验的 DNG 字节。省略 `lossy` 会逐值核对原始感光值。要指定距离，用 `@write.convert(source, compression=LossyJPEGXL(0.3))`，再用 `@write.verify(source, result, lossy_jxl=0.3)`。`enc.kept_original()` 只在原样复制时为真，`enc.lossy_distance()` 只在本次有损编码时返回距离。有损校验检查每个块能否解码、距离和布局是否正确、摘要和配方是否匹配。它不能衡量画质。
 
-`convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。用 `transcode` 流式写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
+X-Trans、32 位整数、浮点或黑电平布局超出有损编码范围时，`--lossy` 会直接按默认方式无损保存，在标准错误中提示原因。显式指定 `--distance` 仍会报错。
+
+瘦身时，若读不出需要缩放的相机预览或缩略图，程序会从 RAW 重新显影，并在标准错误中提示。流式编码器的 `preview_rebuilt` 字段与 `convert_verified` 的同名回调会报告这次修复。显式更换配方时本来就会重绘预览，不触发这条提示。
+
+`convert_verified` 的可选回调 `fallback` 在改存无损时收到 `true`。若原因是该图不支持有损编码，`lossy_unavailable` 也会收到 `true`。流式调用 `transcode` 时可读 `enc.lossy_unavailable`。写 `AutoLossyJPEGXL` 时，在最后一次 `pull` 后调用 `enc.smaller_lossless()`。若返回 `Some((alt, reader))`，丢弃已暂存的块，改用这对对象写入和验证。若返回 `None`，继续用原编码器。
 
 传入 `progress=p => report(p)` 可以接收整数百分比。预览占 0–15%，亮度统计和编码占 15–50%，读回校验占 50–100%。进度只递增，摘要校验通过后才报告 100。
 
@@ -141,7 +151,7 @@ Bayer 把每个 2 × 2 单元的四个位置分开，按半幅宽高分块。右
 
 Bayer 的行列交错系数均为 2，要求 DNG 1.7.1。单色和三通道不做交错，要求 DNG 1.7。所有块用 16 位 JPEG XL VarDCT，`JXLDistance` 记录所选距离。纯 MoonBit 编码器没有与 libjxl 一一对应的速度和工作量档位，因此省去这两项可选提示。
 
-[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如[佳能 #2649](../tools/samples.tsv)。仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
+[实拍对照脚本](../tools/verify_lossy_jxl.py) 需要 NumPy、tifffile、imagecodecs、Adobe DNG SDK 1.7.1 的 `dng_validate` 和接入该 SDK、定义了 `MOONDNG_USE_DNGSDK` 的 [libraw_compare](../tools/libraw_compare.cpp)。要复现下表的结果，把 `input.dng` 换成表中原片的路径，例如 [Pixel 6 Pro #5961](../tools/samples.tsv)。仓库自带的适马 #7280 会超过下文的文件大小上限，脚本会返回非零。
 
 ```sh
 moon build cmd/moondng --target native --release
@@ -152,13 +162,13 @@ python3 tools/verify_lossy_jxl.py --libraw _build/libraw_compare input.dng
 
 画质用同一套 Adobe 默认显影比较。原片和两份副本都输出 16 位 RGB TIFF，分别对原片计算所有通道的均方根误差，再除以 257 换成 8 位刻度。显影误差高于 Adobe 副本、整份文件超过体积上限、出现新诊断或读回失败，脚本都会返回非零。
 
-体积上限通常是 Adobe 副本的 1.25 倍。只有按原片 SHA-256 识别的佳能 #2649 单列为 1.26 倍。这张小图从 1920 × 1080 补到 1920 × 1152，补边和 165,568 字节的预览占比较大。实测整份文件是 Adobe 的 1.25989 倍，单看主图压缩块是 1.13338 倍。
+脚本沿用 0.6.0 的体积上限，通常是 Adobe 副本的 1.25 倍。只有按原片 SHA-256 识别的佳能 #2649 单列为 1.26 倍，这张小图需要从 1920 × 1080 补到 1920 × 1152。
 
-下表和后面的计时使用 `d54deea`，用 `--distance` 指定压缩距离。表中使用 raw.pixls.us 的实拍编号，按字节统计。moondng 和 Adobe 两列都算整份文件，预览一列列出 moondng 文件里预览和缩略图占用的字节数。末列是显影误差，越小越好。每行两份副本使用相同距离。#6584 采用 Adobe 为这张小图选择的 1.0。
+下表用 `--distance` 指定压缩距离，按 raw.pixls.us 的实拍编号列出字节数。moondng 和 Adobe 两列都算整份文件，预览一列列出 moondng 文件里预览和缩略图占用的字节数。末列是显影误差，越小越好。每行两份副本使用相同距离。#6584 采用 Adobe 为这张小图选择的 1.0。
 
 | 相机 | 距离 | 原片 | moondng（含预览） | 其中预览 | Adobe | 误差（moondng / Adobe） |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Galaxy S23 Ultra #7104 | 0.5 | 79,999,280 | 3,653,542 | 173,925 | 3,915,584 | 0.4702 / 0.5013 |
+| Galaxy S23 Ultra #7104 | 0.5 | 79,999,280 | 3,653,741 | 173,925 | 3,915,584 | 0.4702 / 0.5013 |
 | Pixel 8 Pro #7751 | 0.2 | 45,101,750 | 20,029,242 | 237,149 | 17,409,032 | 0.5239 / 0.6462 |
 | Pixel 6 Pro #5961 | 0.2 | 11,932,956 | 5,642,432 | 119,277 | 5,102,682 | 0.5469 / 0.5620 |
 | 小米 HM NOTE 1LTE #3974 | 0.2 | 16,412,202 | 7,367,926 | 173,337 | 6,474,608 | 0.4614 / 0.6783 |
@@ -170,12 +180,14 @@ python3 tools/verify_lossy_jxl.py --libraw _build/libraw_compare input.dng
 
 整份文件还包括附图和相机数据。比如 #7104 原有约 8.32 MB 的预览，#1031 的副本保留了 Adobe 代理文件省去的私有数据。单看 #7104 主图，moondng 用 3,421,002 字节，Adobe 用 3,848,451 字节。把进入 Adobe 编码器的同一批 16 位分块交给 cjxl 0.13.0，以相同距离、工作量 7、解码速度档 4 编码，主图用 4,360,068 字节。这个比较只覆盖表内的拍摄条件。
 
-桌面 Chrome 159、Ryzen 7 6800H 单核、Wasm GC 上各跑五轮。从读文件到返回字节并校验，#7104 和 #7751 的中位耗时分别为 12.89 和 11.21 秒。计入主机和模块间的复制，排除模块加载、计时后做的 SHA-256 和保存到磁盘。手机及 Lightroom 尚未实测。用装有 Playwright 和 Chrome 的环境运行[计时脚本](../tools/benchmark_convert.py)，加 `--before 旧版.wasm` 可交替计时。
+用 `d54deea` 在桌面 Chrome 159、Ryzen 7 6800H 单核、Wasm GC 上各跑五轮。从读文件到返回字节并校验，#7104 和 #7751 的中位耗时分别为 12.89 和 11.21 秒。计入主机和模块间的复制，排除模块加载、计时后做的 SHA-256 和保存到磁盘。手机及 Lightroom 尚未实测。用装有 Playwright 和 Chrome 的环境运行[计时脚本](../tools/benchmark_convert.py)，加 `--before 旧版.wasm` 可交替计时。
 
 ```sh
 moon build cmd/convert --target wasm-gc --release
 python3 tools/benchmark_convert.py --distance 0.2 input.dng
 ```
+
+这里用的是 #7751 的距离。复测 #7104 时改用 `--distance 0.5`。
 
 ## 可选的无损 JPEG XL
 

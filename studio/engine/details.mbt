@@ -19,6 +19,7 @@ pub fn details() -> Int32 {
 fn take_file() -> Bytes {
   let data = state.file.unsafe_reinterpret_as_bytes()
   state.file = []
+  state.peeked = None
   data
 }
 

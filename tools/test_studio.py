@@ -188,7 +188,15 @@ def open_with_preview(page, photo):
         raise ValueError(f"photo moved between preview and render: {set(map(tuple, frames))}")
 
 
-def studio_files(page, html):
+def unedited_dng(page, source, expected):
+    page.locator("#home").click()
+    page.locator("#file").set_input_files(source)
+    ready(page)
+    if download(page, "DNG", option="Smaller").read_bytes() != expected:
+        raise ValueError("the unedited DNG preview differs from native convert")
+
+
+def studio_files(page, html, cli):
     """Exercise the full HDR and editable DNG downloads through the export dialog."""
     picker = page.locator("#file")
     picker.set_input_files(SAMPLE)
@@ -226,6 +234,13 @@ def studio_files(page, html):
             raise ValueError("opening the saved DNG changed its edited JPEG")
         clean = Path(folder) / "clean.dng"
         shutil.copyfile(download(page, "DNG", option="Leave out"), clean)
+        # With no camera preview, the writer generates one. Its settings
+        # digest and JPEG restart interval must not depend on the viewport.
+        source, converted = Path(folder) / "bare.dng", Path(folder) / "converted.dng"
+        ramp = np.arange(384 * 320, dtype="<u2")
+        source.write_bytes(fixture(width=384, height=320, samples=ramp.tobytes()))
+        subprocess.run([cli, "convert", source, converted, "--lossy"], check=True)
+        expected = converted.read_bytes()
         # This photograph uses a different overview step on a desktop.
         # A portable edit must carry its original sampling for equal output.
         errors = []
@@ -246,6 +261,9 @@ def studio_files(page, html):
             box = desktop.locator("#base").bounding_box()
             if box["width"] != box["height"] or errors:
                 raise ValueError(f"reopened preview lost its square crop: {box}, {errors}")
+            unedited_dng(desktop, source, expected)
+            if errors:
+                raise ValueError(f"desktop DNG export: {errors}")
         finally:
             desktop.context.close()
         page.locator("#reset").click()
@@ -259,6 +277,26 @@ def studio_files(page, html):
         ready(page)
         if download(page, "JPEG").read_bytes() != original:
             raise ValueError("leaving out edits kept the original DNG recipe")
+        # A valid local reset wins, but a truncated record must not turn
+        # into another reset and silently strip the embedded recipe.
+        page.evaluate("""() => {
+            const key = Object.keys(localStorage).find(k => k.startsWith('moondng-edits:copy.dng:'));
+            if (!key) throw Error("missing saved reset");
+            localStorage.setItem(key, "{");
+        }""")
+        page.reload()
+        page.locator("html.started").wait_for()
+        picker.set_input_files(photo)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != edited:
+            raise ValueError("a damaged local record masked the embedded recipe")
+        restored = Path(folder) / "restored.dng"
+        shutil.copyfile(download(page, "DNG", option="Include"), restored)
+        picker.set_input_files(restored)
+        ready(page)
+        if download(page, "JPEG").read_bytes() != edited:
+            raise ValueError("a damaged local record stripped edits from the exported DNG")
+        unedited_dng(page, source, expected)
 
 
 def merge_pair(page, reference):
@@ -267,6 +305,23 @@ def merge_pair(page, reference):
     with tempfile.TemporaryDirectory() as folder:
         other = Path(folder) / "other-camera.dng"
         other.write_bytes(fixture(camera=True))
+        # Let the filmstrip finish loading after the failed attempt. The
+        # strip worker may be replaced while the merge owns its slot.
+        page.evaluate("""() => {
+            const post = Worker.prototype.postMessage;
+            let pending;
+            Worker.prototype.postMessage = function(m, ...args) {
+                if (m.kind === 'peek' && m.edge === 200) {
+                    pending = () => post.call(this, m, ...args);
+                    return;
+                }
+                return post.call(this, m, ...args);
+            };
+            window.releaseStrip = () => {
+                Worker.prototype.postMessage = post;
+                pending?.();
+            };
+        }""")
         page.locator("#file").set_input_files([SAMPLE, SAMPLE, other])
         ready(page)
         page.locator("#merge-open").tap()
@@ -275,6 +330,14 @@ def merge_pair(page, reference):
                 photo.tap()
         page.locator("#merge-start").tap()
         expect(page.locator("#merge-status")).to_contain_text("same camera", timeout=30000)
+        painted = """() => {
+            const c = document.querySelectorAll('#merge-photos .pick canvas')[1];
+            return c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3];
+        }"""
+        assert not page.evaluate(painted)
+        page.evaluate("releaseStrip()")
+        page.wait_for_function(painted)
+        assert "same camera" in page.locator("#merge-status").inner_text()
         # After a failed attempt the picker must stay usable, and a retry
         # must start with just the two compatible frames.
         page.locator('#merge-photos .pick[title="other-camera.dng"]').tap()
@@ -641,6 +704,93 @@ def unfinished_control(page):
         expect(track).to_have_attribute("aria-valuenow", "0")
 
 
+def unfinished_tools(page):
+    """Keep the drag on the first photo, even if the mouse comes up on the next one."""
+    picker = page.locator("#file")
+    with tempfile.TemporaryDirectory() as folder:
+        for tool in ("curve", "grade", "crop", "Linear", "Radial", "Brush"):
+            first = Path(folder) / (tool + ".dng")
+            shutil.copyfile(SAMPLE, first)
+            picker.set_input_files([first, SAMPLE])
+            ready(page)
+            if tool in ("curve", "grade"):
+                page.locator(f"#section-{tool} .head").click()
+                control = page.locator("canvas.curve" if tool == "curve" else ".wheel .disc").first
+            elif tool == "crop":
+                page.keyboard.press("c")
+                control = page.locator("#overlay .border")
+            else:
+                page.keyboard.press("m")
+                page.locator(".add").get_by_role("button", name=tool, exact=True).click()
+                control = page.locator("#base")
+            control.scroll_into_view_if_needed()
+            box = control.bounding_box()
+
+            def point(x, y):
+                return box["x"] + x * box["width"], box["y"] + y * box["height"]
+
+            if tool == "curve":
+                # The point being dragged will not exist on the second photo.
+                page.mouse.click(*point(.3, .35))
+            page.mouse.move(*point(.997 if tool == "crop" else .5, .5))
+            page.mouse.down()
+            page.mouse.move(*point(.79, .32), steps=5)
+            page.keyboard.press("PageDown")
+            ready(page)
+            page.mouse.move(*point(.73, .22))
+            page.mouse.up()
+            expect(page.locator("#undo")).to_be_disabled()
+            expect(page.locator("#reset")).to_be_disabled()
+            page.keyboard.press("PageUp")
+            ready(page)
+            expect(page.locator("#undo")).to_be_enabled()
+            page.reload()
+            page.locator("html.started").wait_for()
+            picker.set_input_files(first)
+            ready(page)
+            page.locator("#export").click()
+            with page.expect_download() as event:
+                page.locator("#saver").get_by_role("button", name="Save recipe", exact=True).click()
+            edits = json.loads(event.value.path().read_bytes())["edits"]
+            page.keyboard.press("Escape")
+            if tool == "curve":
+                assert len(edits["curve"]) == 4
+            elif tool == "grade":
+                assert edits["shadow_tint"]["strength"] > 0
+            elif tool == "crop":
+                assert 0.5 < edits["geometry"]["width"] < .95
+            else:
+                shape = edits["locals"][0]["shape"]
+                assert shape["kind"] == tool.lower()
+                if tool == "Brush":
+                    assert len(shape["strokes"][0]["points"]) > 1
+
+
+def zoom_presets(page):
+    """Going to 100% while an edited overview is settling must not freeze the looks."""
+    page.locator("#file").set_input_files(SAMPLE)
+    ready(page)
+    page.wait_for_function("""() => [...document.querySelectorAll('.presets i')]
+        .every(i => i.style.backgroundImage.startsWith('url('))""")
+    # Keep the detail render busy beyond the thumbnail debounce interval.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(m, ...args) {
+            if (m.kind === 'render' && JSON.parse(m.request).slot === 1)
+                setTimeout(() => post.call(this, m, ...args), 250);
+            else post.call(this, m, ...args);
+        };
+        window.beforeZoom = [...document.querySelectorAll('.presets i')].map(i => i.style.backgroundImage);
+    }""")
+    number = page.locator("#adjust input[aria-label=Exposure]")
+    number.fill("1.6")
+    number.press("Enter")
+    page.keyboard.press("1")
+    expect(page.locator("#detail")).to_be_visible()
+    page.wait_for_function("""() => [...document.querySelectorAll('.presets i')].every((i, j) =>
+        i.style.backgroundImage.startsWith('url(') && i.style.backgroundImage !== beforeZoom[j])""", timeout=5000)
+
+
 def switch_large(page, path):
     # Desktop loads a whole input in each decoder. Cross the working-set
     # limit with padding, without needing two 40 MP files on the CI runner.
@@ -777,6 +927,35 @@ def invalid_white_balance(page):
         field.press("Enter")
     expect(page.locator("#notice")).to_contain_text("white")
     return white
+
+
+def full_storage(page):
+    page.evaluate("""() => {
+        const save = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+            if (key.startsWith("moondng-edits:")) throw new DOMException("full", "QuotaExceededError");
+            return save.call(this, key, value);
+        };
+        window.restoreStorage = () => { Storage.prototype.setItem = save; };
+    }""")
+    notice = page.locator("#notice")
+    field = page.locator("#adjust input[aria-label=Exposure]")
+    field.fill("1.75")
+    field.press("Enter")
+    expect(notice).to_have_text("This browser is out of storage. These edits last only until you leave. Save the recipe first.")
+    page.locator("#language").click()
+    page.locator("#undo").click()
+    expect(notice).to_have_text("浏览器存不下了，这次调整只在当前页面有效，请先导出配方")
+    page.locator("#language").click()
+    page.locator("#redo").click()
+    page.locator("#export").click()
+    with page.expect_download() as event:
+        page.locator("#saver").get_by_role("button", name="Save recipe", exact=True).click()
+    saved = json.loads(event.value.path().read_bytes())
+    if abs(saved["edits"]["exposure"] - 1.75) > .001:
+        raise ValueError("the recipe lost the adjustment that did not fit in local storage")
+    page.keyboard.press("Escape")
+    page.evaluate("restoreStorage()")
 
 
 def desktop(page, rgb, raw):
@@ -935,6 +1114,7 @@ def desktop(page, rgb, raw):
     white.locator(".back").click()
     if not np.array_equal(jpeg(page, "JPEG"), masked):
         raise ValueError("resetting the invalid white balance changed the other edits")
+    full_storage(page)
     page.locator("#home").click()
     mirror_and_exif(page)
     page.context.close()
@@ -1028,7 +1208,94 @@ def drag_preview(page, canvas, *, touch=False):
     if canvas == "#detail":
         expect(image).to_have_js_property("keptDetail", True)
     page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+    if touch and canvas == "#base":
+        # A trackpad can stay over the preset while a finger touches the photo.
+        look = page.locator(".presets").get_by_role("button", name="Clear", exact=True)
+        look.dispatch_event("pointerenter", {"pointerType": "mouse"})
+        page.wait_for_function("matches => !matches()", arg=original, timeout=5000)
+        image.tap()
+        page.wait_for_function("matches => matches()", arg=original, timeout=5000)
+        expect(undo).to_be_disabled()
     original.dispose()
+
+
+def edited_batch(page):
+    """An unopened DNG can carry edits even if the filmstrip is disabled."""
+    picker = page.locator("#file")
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    picker.set_input_files(SAMPLE)
+    ready(page)
+    expose(page, "#adjust", 0.8)
+    embedded = track.get_attribute("aria-valuenow")
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "other.dng"
+        shutil.copyfile(download(page, "DNG", option="Include"), photo)
+        page.add_init_script("sessionStorage.setItem('moondng-processing', '1024')")
+        page.reload()
+        page.locator("html.started").wait_for()
+        expect(page.locator("#notice")).to_contain_text("memory")
+        picker.set_input_files([SAMPLE, photo])
+        ready(page)
+        download(page, "DNG", option="Leave out")
+        page.locator("#reset").click()
+        box = page.locator("#saver")
+        page.locator("#export").click()
+        box.get_by_role("button", name="All", exact=True).click()
+        include = box.get_by_role("button", name="Include", exact=True)
+        expect(include).to_be_visible()
+        include.click()
+        box.get_by_role("button", name="Cancel").click()
+        expose(page, "#adjust", 1.2)
+        first = track.get_attribute("aria-valuenow")
+        page.locator("#export").click()
+        box.get_by_role("button", name="Edited", exact=True).click()
+        expect(page.locator("#export-status")).to_contain_text("2 photos")
+        files = []
+        page.on("download", files.append)
+        box.locator(".primary").click()
+        expect(box).to_be_hidden(timeout=60000)
+        ready(page)
+        if len(files) != 2:
+            raise ValueError(f"expected two edited DNGs, got {len(files)}")
+        for index, (file, exposure) in enumerate(zip(files, (first, embedded))):
+            copy = Path(folder) / f"check-{index}.dng"
+            file.save_as(copy)
+            picker.set_input_files(copy)
+            ready(page)
+            expect(track).to_have_attribute("aria-valuenow", exposure)
+
+
+def dng_options(page):
+    """The second file has never been selected, even when the strip is disabled."""
+    page.add_init_script("sessionStorage.setItem('moondng-processing', '1024')")
+    page.reload()
+    page.locator("html.started").wait_for()
+    expect(page.locator("#notice")).to_contain_text("memory")
+    photos = []
+    for label, fmt in (("wide", 1), ("float", 3)):
+        data = fixture(width=128, height=96, bits=32, sample_format=fmt,
+                       samples=bytes(128 * 96 * 4), camera=True)
+        photos.append(dict(name=label + ".dng", mimeType="image/x-adobe-dng", buffer=data))
+    page.locator("#file").set_input_files(photos)
+    ready(page)
+    page.locator("#export").click()
+    box = page.locator("#saver")
+    status = page.locator("#export-status")
+
+    def choose(name):
+        box.get_by_role("button", name=name, exact=True).click()
+
+    choose("DNG")
+    choose("Smaller")
+    expect(status).to_contain_text("compressed without loss")
+    expect(status).not_to_contain_text("Apple Photos")
+    choose("All")
+    expect(status).to_contain_text("2 photos")
+    expect(status).not_to_contain_text("Apple Photos")
+    choose("Lossless")
+    expect(status).to_contain_text("Apple Photos")
+    choose("This one")
+    expect(status).not_to_contain_text("Apple Photos")
 
 
 def batch_export(page):
@@ -1093,6 +1360,10 @@ def batch_export(page):
                 pixels = np.asarray(image)
                 if (pixels[:16].mean() < pixels[-16:].mean()) != (file.suggested_filename == "a.jpg"):
                     raise ValueError(f"wrong photograph in {file.suggested_filename}")
+    page.locator("#language").click()
+    page.reload()
+    page.locator("html.started").wait_for()
+    edited_batch(page)
     page.context.close()
 
 
@@ -1285,6 +1556,31 @@ def hold(page):
     expect(page.locator("#undo")).to_be_disabled()
 
 
+def rotate_over_slider(page):
+    """A queued move still belongs to the portrait track after a resize."""
+    track = page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    size, box = page.viewport_size, track.bounding_box()
+
+    def touch(event, fraction):
+        track.dispatch_event(event, dict(pointerType="touch", pointerId=7, isPrimary=True,
+                                         buttons=0 if event == "pointerup" else 1,
+                                         clientX=box["x"] + box["width"] * fraction,
+                                         clientY=box["y"] + box["height"] / 2))
+
+    touch("pointerdown", .50)
+    touch("pointermove", .59)
+    page.set_viewport_size({"width": size["height"], "height": size["width"]})
+    assert abs(track.bounding_box()["width"] - box["width"]) > 25
+    touch("pointermove", .70)
+    touch("pointerup", .70)
+    value = float(track.get_attribute("aria-valuenow"))
+    if abs(value - 2) > .05:
+        raise ValueError(f"exposure jumped to {value} after rotation")
+    page.set_viewport_size(size)
+    page.locator("#undo").tap()
+    expect(track).to_have_attribute("aria-valuenow", "0")
+
+
 def scroll_over_slider(page):
     temperature = page.locator("#adjust").get_by_role("slider", name="Temperature")
     temperature.scroll_into_view_if_needed()
@@ -1317,6 +1613,7 @@ def phone(page, rgb, raw):
     expect(page.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)).to_be_in_viewport(ratio=1)
     full_size(page, rgb, raw)
     drag_preview(page, "#base", touch=True)
+    rotate_over_slider(page)
     hold(page)
     page.locator("#full").tap()
     drag_preview(page, "#detail", touch=True)
@@ -1364,6 +1661,19 @@ def unmatched_preview(page):
         page.locator("#file").set_input_files(photo)
         ready(page)
         camera = page.locator(".presets button:has(canvas)")
+        # An iOS GPU restart may clear just the camera swatch in the
+        # foreground. The next edit should restore it without a pageshow.
+        page.wait_for_function("""() => [...document.querySelectorAll('.presets i')]
+            .every(i => i.style.backgroundImage.startsWith('url('))""")
+        camera.locator("canvas").evaluate("""c => {
+            const pixels = c.toDataURL();
+            c.width = c.width;
+            if (pixels === c.toDataURL()) throw Error("Camera was already blank");
+            window.cameraRestored = () => c.toDataURL() === pixels;
+        }""")
+        expose(page, "#adjust", 1.2)
+        page.wait_for_function("() => cameraRestored()", timeout=5000)
+        page.locator("#undo").tap()
         expect(camera).to_have_css("opacity", "1")
         camera.tap()
         warning = page.locator("#notice").filter(
@@ -1429,6 +1739,17 @@ def brush_recipe(page, html):
     np.testing.assert_array_equal(pixels(desktop), painted, err_msg="dropping the recipe changed the brush marks")
     desktop.locator("#undo").click()
     np.testing.assert_array_equal(pixels(desktop), original, err_msg="undo did not restore the original")
+    # Windows editors can save the same JSON with either UTF-16 byte order.
+    exposure = desktop.locator("#adjust").get_by_role("slider", name="Exposure", exact=True)
+    for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+        data = ("\ufeff" + RECIPE.read_text()).encode(encoding)
+        desktop.locator("#stage").drop({"files": dict(payload, buffer=data)})
+        expect(exposure, encoding).to_have_attribute("aria-valuenow", "0.8")
+        desktop.locator("#undo").click()
+        expect(exposure).to_have_attribute("aria-valuenow", "0")
+    desktop.locator("#stage").drop({"files": dict(payload, buffer=b"\xfe\xff\x00{")})
+    expect(desktop.locator("#notice")).to_contain_text("not a recipe")
+    expect(desktop.locator("#undo")).to_be_disabled()
     desktop.context.close()
     if errors:
         raise ValueError(errors)
@@ -1452,17 +1773,37 @@ def unavailable_engine(page, path):
 
 
 def interrupted_open(page):
-    # Hold the decode after the real file header, then reload the same tab.
-    # The test never writes the recovery marker itself.
+    def color_noise_jpeg():
+        # Cross several strip boundaries without denoising the whole image in CI.
+        page.locator("#file").set_input_files({
+            "name": "noise.moondng.json", "mimeType": "application/json",
+            "buffer": b'{"color_noise":39,"geometry":{"width":0.25,"height":0.5}}',
+        })
+        expect(page.locator("#notice")).to_contain_text("Recipe applied")
+        ready(page)
+        return download(page, "JPEG", option="Standard").read_bytes()
+
+    # Hold the decode after the real file header. The browser writes the
+    # marker itself, just as it would before an unexpected termination.
     page.locator("#file").set_input_files(SAMPLE)
     ready(page)
     original = download(page, "JPEG").read_bytes()
     original_hdr = download(page, "JPEG", option="HDR").read_bytes()
     if b"hdrgm:GainMapMax" not in original_hdr:
         raise ValueError("expected a gain map in the reference JPEG")
+    denoised = color_noise_jpeg()
+    with Image.open(BytesIO(denoised)) as image:
+        if image.size != (480, 540):
+            raise ValueError(f"wrong reference crop for noise reduction: {image.size}")
+    # Reload restores the last edits. Keep the plain SDR and HDR controls first.
+    page.locator("#undo").click()
+    expect(page.locator("#undo")).to_be_disabled()
     page.add_init_script("""{
         const post = Worker.prototype.postMessage;
         window.bands = [];
+        addEventListener("pagehide", e => {
+            if (window.killed) e.stopImmediatePropagation();
+        });
         Worker.prototype.postMessage = function(...args) {
             const m = args[0];
             if (m.kind === "open" && window.holdOpen) return;
@@ -1473,11 +1814,28 @@ def interrupted_open(page):
     marker = "sessionStorage.getItem('moondng-processing')"
     if page.evaluate(marker):
         raise ValueError("successful export left a recovery marker")
-    page.reload()
-    page.locator("html.started").wait_for()
-    page.evaluate("window.holdOpen = true")
-    page.locator("#file").set_input_files(SAMPLE)
-    page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
+
+    def reload_and_start_decode():
+        page.reload()
+        page.locator("html.started").wait_for()
+        if page.evaluate(marker) or "uses less memory" in page.locator("#notice").text_content():
+            raise ValueError("a normal reload triggered crash recovery")
+        page.evaluate("window.holdOpen = true")
+        page.locator("#file").set_input_files(SAMPLE)
+        page.wait_for_function(f"() => {marker} === '1920×1080'", timeout=5000)
+
+    reload_and_start_decode()
+    reload_and_start_decode()  # Refresh while the previous decode is pending.
+    # A cached page can resume its decode on Back, unlike a fresh load.
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}))")
+    if page.evaluate(marker):
+        raise ValueError("a suspended page left a marker for the next page")
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    if page.evaluate(marker) != "1920×1080":
+        raise ValueError("a resumed decode lost its crash marker")
+    # A killed renderer gets no pagehide. Suppress that event on this
+    # navigation only, without manufacturing the marker in the test.
+    page.evaluate("window.killed = true")
     page.reload()
     expect(page.locator("#notice")).to_contain_text("This time it uses less memory")
     expect(page.locator("#notice")).to_be_visible()
@@ -1495,9 +1853,49 @@ def interrupted_open(page):
             raise ValueError(f"recovery changed {mode} JPEG content or restart boundaries")
         if page.evaluate("Math.max(...bands)") != 16 or page.evaluate(marker):
             raise ValueError(f"expected 16-row {mode} recovery bands and a clean finish")
+    page.evaluate("bands.length = 0")
+    if color_noise_jpeg() != denoised or page.evaluate("Math.max(...bands)") != 16:
+        raise ValueError("color noise reduction changed the JPEG in 16-row recovery bands")
     page.reload()
     page.locator("html.started").wait_for()
     expect(page.locator("#notice")).not_to_contain_text("This time it uses less memory")
+    page.context.close()
+
+
+def phone_strips(page, path):
+    # The second hand has no RAW copy. It can encode a transferred strip
+    # while the first renders from its own samples. Check the short end too.
+    page.add_init_script("""{
+        Object.defineProperty(navigator, "hardwareConcurrency", {value: +sessionStorage.getItem("hands") || 1});
+        const post = Worker.prototype.postMessage;
+        window.encoders = new Set();
+        window.reused = false;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.kind === "strip") encoders.add(this);
+            if (message.kind === "tile" && message.buffer?.byteLength) window.reused = true;
+            return post.call(this, message, ...args);
+        };
+    }""")
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder) / "strips.dng"
+        y, x = np.indices((1025, 512))
+        write_linear(photo, np.stack((x * 127, y * 151, x * y), axis=-1).astype("u2"), {})
+        page.goto(path.resolve().as_uri())
+        page.locator("html.started").wait_for()
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        original = download(page, "JPEG").read_bytes()
+        page.evaluate('sessionStorage.setItem("hands", "2")')
+        page.reload()
+        page.locator("html.started").wait_for()
+        page.locator("#file").set_input_files(photo)
+        ready(page)
+        if original != download(page, "JPEG").read_bytes():
+            raise ValueError("sharing JPEG strips changed the downloaded file")
+        if page.evaluate("encoders.size") != 2:
+            raise ValueError("expected both workers to encode JPEG strips")
+        if not page.evaluate("reused"):
+            raise ValueError("expected the helper to return its strip buffer for reuse")
     page.context.close()
 
 
@@ -1595,8 +1993,9 @@ def main():
     parser.add_argument("--html", type=Path, help="test an existing standalone build")
     parser.add_argument("--cli", type=Path, help="native moondng executable (built if omitted)")
     browser_arguments(parser)
-    sections = (desktop, phone, phone_export, batch_export, brush_recipe, unmatched_preview, studio_files, unfinished_control,
-                merge_pair, low_memory, panorama, bayer_strips, switch_large, late_bayer_export, interrupted_open,
+    sections = (desktop, phone, phone_export, batch_export, dng_options, brush_recipe, unmatched_preview, studio_files, unfinished_control,
+                unfinished_tools, zoom_presets,
+                merge_pair, low_memory, panorama, phone_strips, bayer_strips, switch_large, late_bayer_export, interrupted_open,
                 unavailable_engine, pending_adjustment)
     parser.add_argument("--section", action="append", choices=[s.__name__ for s in sections],
                         help="run just this section (repeatable, default: all)")
@@ -1618,11 +2017,12 @@ def main():
         if not args.html:
             subprocess.run([sys.executable, ROOT / "studio/build.py", path], check=True)
 
-        references = {studio_files: (path,), brush_recipe: (path,)}
+        references = {brush_recipe: (path,)}
         cli = args.cli
-        if not cli and any(s in sections for s in (desktop, phone, merge_pair, pending_adjustment)):
+        if not cli and any(s in sections for s in (desktop, phone, studio_files, merge_pair, pending_adjustment)):
             subprocess.run(["moon", "build", "--release", "--target", "native", "cmd/moondng"], cwd=ROOT, check=True)
             cli = ROOT / "_build/native/release/build/cmd/moondng/moondng.exe"
+        references[studio_files] = (path, cli)
         if desktop in sections or phone in sections:
             png, samples = Path(folder) / "sigma.png", Path(folder) / "sigma.raw"
             subprocess.run([cli, "develop", SAMPLE, png, "--algorithm", "ahd", "--bits", "16"], check=True)
@@ -1649,9 +2049,9 @@ def main():
                 options = browser_options(args, limit_memory=section is low_memory)
                 browser = getattr(pw, args.engine).launch(**options)
                 try:
-                    mobile = section in (phone, phone_export, brush_recipe, unmatched_preview,
+                    mobile = section in (phone, phone_export, phone_strips, brush_recipe, unmatched_preview,
                                          interrupted_open, unavailable_engine, studio_files, merge_pair)
-                    if section in (panorama, bayer_strips, switch_large, late_bayer_export,
+                    if section in (panorama, phone_strips, bayer_strips, switch_large, late_bayer_export,
                                    unavailable_engine, pending_adjustment):
                         # Install the simulated environment before the first navigation.
                         # A throwaway load can leave WebKit starting workers during reload.

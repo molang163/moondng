@@ -35,6 +35,7 @@ struct Verifier {
   after : @dng.RawRows
   sum : @dng.RawDigest
   lossy : Bool
+  mut sef : (Int32, BytesView)?
   mut y : Int32
 }
 
@@ -147,7 +148,22 @@ fn open_verifier(
       }
     }
   }
+  let tail = samsung_tail(source)
+  let sef = if tail.is_empty() {
+    None
+  } else if file_size is Some(size) {
+    guard size >= tail.length() else {
+      raise @dng.Invalid("missing Samsung SEF trailer")
+    }
+    Some((size - tail.length(), tail))
+  } else {
+    guard result[:].has_suffix(tail) else {
+      raise @dng.Invalid("Samsung SEF trailer mismatch")
+    }
+    None
+  }
   {
+    sef,
     lossy,
     before,
     after,
@@ -189,12 +205,13 @@ pub fn Verifier::new(
 ///|
 /// Return the file offset and byte count for push. Call finish on None.
 /// A band already in the tile cache needs an empty byte string.
+/// A preserved Samsung SEF trailer adds one final range after the pixels.
 pub fn Verifier::next_range(
   self : Verifier,
 ) -> (Int32, Int32)? raise @dng.DngError {
   let n = self.after.meta.height - self.y
   if n == 0 {
-    None
+    self.sef.map(t => (t.0, t.1.length()))
   } else {
     Some(self.after.next_range(n.min(256)))
   }
@@ -239,6 +256,13 @@ pub fn Verifier::push(
   self : Verifier,
   data : Bytes,
 ) -> Unit raise @dng.DngError {
+  if self.y == self.after.meta.height && self.sef is Some((_, tail)) {
+    guard tail.equal_to_bytes(data) else {
+      raise @dng.Invalid("Samsung SEF trailer mismatch")
+    }
+    self.sef = None
+    return
+  }
   self.compare(Some(data))
 }
 
@@ -246,7 +270,7 @@ pub fn Verifier::push(
 /// Require a complete readback, then check NewRawImageDigest.
 pub fn Verifier::finish(self : Verifier) -> Unit raise @dng.DngError {
   let m = self.after.meta
-  guard self.y == m.height else {
+  guard self.y == m.height && self.sef is None else {
     raise @dng.InvalidOption("incomplete DNG verification")
   }
   let digest = self.sum.finish(

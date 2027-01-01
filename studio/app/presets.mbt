@@ -192,6 +192,14 @@ fn Camera::leave(self : Camera) -> Unit {
 }
 
 ///|
+fn end_trial() -> Unit {
+  if app.trying is Some(_) {
+    app.trying = None
+    view.redraw()
+  }
+}
+
+///|
 fn camera_cell() -> Js {
   let b = create("button", "")
   b.attr("type", "button")
@@ -235,13 +243,17 @@ fn camera_cell() -> Js {
     camera.ask(answer => job.finish(() => apply(answer)))
   })
   let resting = Ref(false)
+  // A trackpad can stay over a preset when the user switches to touch.
+  // A pending Camera match must not start a new trial after that touch.
+  fn leave() {
+    resting.val = false
+    end_trial()
+  }
+  on_touch_start(leave)
   b.on("pointerenter", e => {
-    resting.val = true
+    resting.val = e.str("pointerType") == "mouse"
     // A click that still waits for its answer comes first.
-    if e.str("pointerType") == "mouse" &&
-      view.ready &&
-      !(camera.answer is Asking) &&
-      !chosen() {
+    if resting.val && view.ready && !(camera.answer is Asking) && !chosen() {
       camera.ask(answer => {
         if resting.val && answer is Found(look) {
           app.trying = Some(with_look(edits(), look))
@@ -250,13 +262,7 @@ fn camera_cell() -> Js {
       })
     }
   })
-  b.on("pointerleave", _ => {
-    resting.val = false
-    if app.trying is Some(_) {
-      app.trying = None
-      view.redraw()
-    }
-  })
+  b.on("pointerleave", _ => leave())
   app.sync.push(() => {
     b.show(camera.offered && !grayscale())
     let missing = camera.answer is Missing
@@ -329,12 +335,7 @@ fn preset_shelf() -> Js {
         view.redraw(draft=true)
       }
     })
-    b.on("pointerleave", _ => {
-      if app.trying is Some(_) {
-        app.trying = None
-        view.redraw()
-      }
-    })
+    b.on("pointerleave", _ => end_trial())
     app.sync.push(() => {
       let on = view.ready && with_preset(edits(), look) == edits()
       b.mark("on", on)
@@ -391,6 +392,10 @@ fn draw_looks() -> Unit {
     if view.busy {
       return
     }
+  } else {
+    // The photograph was repainted by the edit. Camera is the only
+    // persistent canvas on the shelf and can still be blank after a GPU reset.
+    recover_camera()
   }
   let k = pixel_ratio()
   let across = looks[0].picture.box_width() * k

@@ -153,8 +153,13 @@ extern "js" fn stored(key : String) -> String =
   #|(key) => { try { return localStorage.getItem(key) ?? "" } catch { return "" } }
 
 ///|
-extern "js" fn store(key : String, value : String) -> Unit =
-  #|(key, value) => { try { localStorage.setItem(key, value) } catch {} }
+extern "js" fn try_store(key : String, value : String) -> Bool =
+  #|(key, value) => { try { localStorage.setItem(key, value); return true } catch { return false } }
+
+///|
+fn store(key : String, value : String) -> Unit {
+  ignore(try_store(key, value))
+}
 
 ///|
 /// The tab can be killed without an error event. Remember only the size,
@@ -163,7 +168,7 @@ extern "js" fn interrupted() -> Bool =
   #|() => { try { return !!sessionStorage.getItem("moondng-processing"); } catch { return false; } }
 
 ///|
-extern "js" fn processing(size : String) -> Unit =
+extern "js" fn store_processing(size : String) -> Unit =
   #|(size) => {
   #|  try {
   #|    if (size) sessionStorage.setItem("moondng-processing", size);
@@ -209,6 +214,13 @@ extern "js" fn processors() -> Int32 =
 ///|
 extern "js" fn touch_screen() -> Bool =
   #|() => matchMedia("(pointer: coarse)").matches
+
+///|
+/// Picture and slider gestures stop propagation on the target.
+extern "js" fn on_touch_start(act : () -> Unit) -> Unit =
+  #|act => addEventListener("pointerdown", e => {
+  #|  if (e.pointerType === "touch") act()
+  #|}, {capture: true, passive: true})
 
 ///|
 extern "js" fn stop(event : Js) -> Unit =
@@ -321,7 +333,14 @@ extern "js" fn text_part(text : String) -> Js =
 
 ///|
 extern "js" fn read_text(file : Js, done : (String) -> Unit) -> Unit =
-  #|(file, done) => { file.text().then(done, () => done("")) }
+  #|(file, done) => {
+  #|  file.arrayBuffer().then(buffer => {
+  #|    const bytes = new Uint8Array(buffer);
+  #|    const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
+  #|                     bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+  #|    return new TextDecoder(encoding).decode(bytes);
+  #|  }).then(done, () => done(""));
+  #|}
 
 ///|
 extern "js" fn can_share(file : Js) -> Bool =

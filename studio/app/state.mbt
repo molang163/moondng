@@ -32,11 +32,14 @@ priv struct Frame {
   /// Camera and size, and the capture time in seconds. Known after a peek.
   mut kind : String
   mut taken : Double
+  /// Also known for a batch member that has never been developed.
+  mut float_mosaic : Bool
   mut info : Info?
   mut error : EngineError?
   mut edits : @edit.Edits
   /// The embedded recipe's crop, even after local changes or a reset.
   mut recipe_geometry : @edit.Geometry?
+  mut recipe_checked : Bool
   mut recalled : Bool
   mut sampling : @edit.Sampling?
   undo : Array[@edit.Edits]
@@ -304,16 +307,27 @@ fn Frame::key(self : Frame) -> String {
 /// time. The file itself is never changed.
 fn Frame::save(self : Frame) -> Unit {
   self.recalled = true
-  store(self.key(), self.edits.to_json().stringify())
+  if !try_store(self.key(), self.edits.to_json().stringify()) {
+    notice(
+      say(
+        "浏览器存不下了，这次调整只在当前页面有效，请先导出配方",
+        "This browser is out of storage. These edits last only until you leave. Save the recipe first.",
+      ),
+      photo_only=true,
+    )
+  }
 }
 
 ///|
 fn Frame::recall(self : Frame) -> Unit {
   let text = stored(self.key())
-  if !text.is_empty() {
-    self.recalled = true
-    self.edits = parse_edits(text)
-  }
+  guard !text.is_empty() else { return }
+  // Only a valid record can override the adjustments embedded in the DNG.
+  let json = @json.parse(text) catch { _ => return }
+  guard json is Object(fields) && !fields.is_empty() else { return }
+  let (edits, _) = @recipe.adjustments(json) catch { _ => return }
+  self.edits = edits
+  self.recalled = true
 }
 
 ///|

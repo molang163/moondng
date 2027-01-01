@@ -9,6 +9,23 @@ priv struct Original {
 }
 
 ///|
+// DCT previews may carry more images after EOI. Only SOF3 needs its
+// original sector boundary to make nonzero padding portable.
+fn auxiliary_sector(block : BytesView) -> Int32 {
+  let sector = @ljpeg.jpeg_alignment(block.start_offset(), block.length())
+  guard sector > 1 && !movable_jpeg(block) else { return 1 }
+  let reader = @ljpeg.JpegReader::start(block, sector, 0, 12, None, _ => {
+    @dng.Invalid("invalid auxiliary JPEG header")
+  })
+  let marker = reader.frame_marker() catch { _ => return sector }
+  if marker == 0xc3 {
+    sector
+  } else {
+    1
+  }
+}
+
+///|
 // JpegReader::open permits nonzero sector padding only at aligned file
 // offsets. Moving a DJI strip can break that alignment. At an arbitrary
 // offset only a JPEG ending in EOI plus at most 4095 zeroes is portable.
@@ -24,11 +41,10 @@ fn movable_jpeg(block : BytesView) -> Bool {
   }
   // Sector padding can end in a second EOI. If another marker could
   // have ended the scan, leave it to the decoder and re-encode.
-  let offset = block.start_offset()
-  if (offset + n) % 512 != 0 {
+  let sector = @ljpeg.jpeg_alignment(block.start_offset(), n)
+  if sector == 1 {
     return true
   }
-  let sector = if n % 4096 == 0 && offset % 4096 == 0 { 4096 } else { 512 }
   let first = (n - sector - 1).max(0)
   first >= end - 2 || block[first:end - 2].find(b"\xff\xd9") is None
 }
@@ -48,8 +64,12 @@ fn Container::movable_blocks(
   }
   // The new digest raises DNGVersion to at least 1.4. A 1.0 SOF3
   // stream uses different category-16 differences and end-of-scan fill.
-  if m.compression == 7 &&
-    (version_number(m.version) < 0x01010000 || !parts.all(movable_jpeg)) {
+  if m.compression == 7 && version_number(m.version) < 0x01010000 {
+    return None
+  }
+  // A DCT strip can also rely on the old sector boundary. Store the
+  // decoded samples losslessly rather than quantizing them a second time.
+  if m.compression is (7 | 34892) && !parts.all(movable_jpeg) {
     return None
   }
   Some(parts)

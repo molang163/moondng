@@ -11,7 +11,7 @@ Each decoder is compared with itself. If Adobe cannot open a Blackmagic
 source or LibRaw cannot open a JPEG XL source, check its output against
 moondng's source codes and still report the missing reference as a gap.
 Two corrupt CC0 inputs must be rejected, as in regress.py. Auto copies existing
-compressed blocks. RAW / SDK compares only newly encoded SOF3 byte counts.
+portable compressed blocks. RAW / SDK compares only newly encoded SOF3 byte counts.
 """
 import argparse
 from collections import defaultdict
@@ -61,6 +61,32 @@ def images(pages, parent=()):
             yield from images(children, path)
 
 
+def sector_padding(file, page):
+    """Find nonzero padding after a JPEG end marker at a supported sector boundary."""
+    for offset, count in zip(page.dataoffsets, page.databytecounts, strict=True):
+        end = offset + count
+        if end % 512:
+            continue
+        sector = 4096 if offset % 4096 == count % 4096 == 0 else 512
+        # At most sector - 1 pad bytes. Padding can itself end in another EOI.
+        size = min(count, sector + 1)
+        file.seek(end - size)
+        tail = file.read(size)
+        marker = tail.find(b"\xff\xd9")
+        if marker >= 0 and any(tail[marker + 2:]):
+            return size - marker - 2
+    return 0
+
+
+def copies_blocks(info):
+    # DNG 1.0 SOF3 differences change meaning when written into a 1.4 file.
+    if info["compression"] == 7 and info["sof3"] and info.get("version", "").startswith("1.0."):
+        return False
+    if info["compression"] in (7, 34892) and info.get("sector_padding"):
+        return False
+    return info["compression"] != 1
+
+
 def describe(cli, path):
     meta = json.loads(run(cli, "info", path))
     with tifffile.TiffFile(path) as tif:
@@ -68,8 +94,10 @@ def describe(cli, path):
         page, = [p for _, p in images(tif.pages) if p.offset == offset]
         payload = sum(page.databytecounts)
         main_ifd0 = offset == tif.pages[0].offset
+        padding = sector_padding(tif.filehandle, page) if meta["compression"] in (7, 34892) else 0
     return dict(bytes=path.stat().st_size, ifd_offset=offset, main_ifd0=main_ifd0,
                 payload=payload, sof3=bool(meta.get("first_sof3")),
+                version=meta["version"], sector_padding=padding,
                 **{k: meta[k] for k in ("make", "model", "width", "height", "samples_per_pixel",
                                        "bits", "sample_format", "compression", "orientation",
                                        "linearization_entries")})
@@ -516,7 +544,7 @@ def verify(args, source, folder, row):
         return
 
     before, after = row["source"], row["output"]
-    copy_blocks = before["compression"] != 1
+    copy_blocks = copies_blocks(before)
     row["copy_blocks"] = copy_blocks
     if args.example_edits:
         row["edits"] = attempt("edits", example_settings, args, source, out, folder)
@@ -674,7 +702,7 @@ def check_coverage(row, full):
         errors["warnings"] = "new or unchecked warnings"
     # Older reports predate Auto copying all compressed formats.
     copied = row.get("copy_blocks", False)
-    if "copy_blocks" in row and copied != (source["compression"] != 1):
+    if "copy_blocks" in row and copied != copies_blocks(source):
         errors["compression"] = "incorrect Auto copy decision"
     if copied:
         if (source["compression"] != out["compression"] or

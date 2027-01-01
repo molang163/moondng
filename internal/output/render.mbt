@@ -27,6 +27,19 @@ pub fn prepare(
   raw : @dng.RawImage,
   settings : @recipe.Settings,
 ) -> (@recipe.Plan, (Int32) -> @edit.Raster raise @dng.DngError) raise {
+  let (plan, _, renderer) = renderers(raw, settings)
+  (plan, index => renderer(index).render_once(plan.edits))
+}
+
+///|
+fn renderers(
+  raw : @dng.RawImage,
+  settings : @recipe.Settings,
+) -> (
+  @recipe.Plan,
+  @edit.NoiseSample?,
+  (Int32) -> @edit.Renderer raise @dng.DngError,
+) raise {
   let (width, height) = raw.scene_size()
   guard width > 0 && height > 0 else { raise Failure("invalid picture size") }
   guard settings.plan((width, height), planes=raw.meta.color_planes)
@@ -50,11 +63,11 @@ pub fn prepare(
   let photo = photo(raw, edits, noise?)
   let analysis = @edit.Analysis::new(overview, photo)
   let mut scratch : FixedArray[Float] = []
-  fn render(index : Int32) -> @edit.Raster raise @dng.DngError {
+  fn renderer(index : Int32) -> @edit.Renderer raise @dng.DngError {
     let (y, rows, bounds) = plan.part(index)
     let (scene, next) = detail(raw, bounds, plan.step, scratch)
     scratch = next
-    let renderer = @edit.Renderer::new(
+    @edit.Renderer::new(
       photo,
       analysis,
       scene,
@@ -63,19 +76,29 @@ pub fn prepare(
       y~,
       scale=plan.scale,
     )
-    renderer.render_once(edits)
   }
-  (plan, render)
+  (plan, noise, renderer)
+}
+
+///|
+/// HDR is chosen at export time, independent of the stored recipe.
+pub(all) struct HdrOptions {
+  headroom : Double?
+  scale : Int32?
+  rgb_gain_map : Bool
 }
 
 ///|
 /// Write the header first, then consume the strips once in order.
-/// The Node bridge collects them in memory, the file CLI streams them.
+/// An HDR header needs the size of both JPEGs, so retain compressed
+/// scans and gain codes until the last strip, never the full rasters.
 pub fn encoded_strips(
   raw : @dng.RawImage,
   settings : @recipe.Settings,
+  hdr? : HdrOptions,
+  omitted_gain? : Ref[Bool],
 ) -> (Bytes, Int32, (Int32) -> Bytes raise @dng.DngError) raise {
-  let (plan, render) = prepare(raw, settings)
+  let (plan, noise, renderer) = renderers(raw, settings)
   let (writer, header) = Writer::new(
     raw.meta,
     settings.format,
@@ -85,5 +108,48 @@ pub fn encoded_strips(
     quality=settings.quality,
     strip=plan.strip,
   )
-  (header, plan.count, index => writer.push(render(index), index))
+  guard hdr is Some({ headroom, scale, rgb_gain_map, }) else {
+    return (
+      header,
+      plan.count,
+      index => writer.push(renderer(index).render_once(plan.edits), index),
+    )
+  }
+  guard writer is JPEG(jpeg, _) else {
+    raise Failure("HDR requires JPEG output")
+  }
+  let map = @hdr.GainMap::new(jpeg, headroom?, scale?, rgb_gain_map~)
+  let source = @hdr.hdr_profile(raw)
+  let linear = photo(source, plan.edits, noise?, linear=true)
+  let gains = @buffer.Buffer(capacity=map.width * map.height)
+  let scans : Array[Bytes] = []
+  let mut size = 0
+  let mut scratch : FixedArray[Float] = []
+  for index in 0..<plan.count {
+    let (_, _, bounds) = plan.part(index)
+    let (scene, next) = detail(source, bounds, plan.step, scratch, linear=true)
+    scratch = next
+    let (scan, codes) = map.render(
+      index,
+      renderer(index),
+      plan.edits,
+      linear=(linear, scene),
+    )
+    size += scan.length()
+    scans.push(scan)
+    gains.write_bytesview(codes)
+  }
+  let has_gain = gains.view().iter().any(code => code != 0)
+  if omitted_gain is Some(flag) {
+    flag.val = !has_gain
+  }
+  let header = if has_gain {
+    let exif = jpeg_exif(raw.meta, plan.width, plan.height)
+    let (primary, secondary) = map.finish(size, gains.to_bytes(), exif~)
+    scans.push(secondary)
+    primary
+  } else {
+    header
+  }
+  (header, scans.length(), index => scans[index])
 }

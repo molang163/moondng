@@ -663,9 +663,9 @@ fn Stage::render_detail(self : Stage) -> Unit {
         self.place()
         self.pace(reduction, start)
         self.pump()
-        // If only the zoomed layer was lost on export, there will be
-        // no overview callback to restart the new session's thumbnails.
-        if !self.busy && looks_of.val.is_empty() {
+        // The thumbnail timer can expire during a detail render. Let
+        // draw_looks compare the current edits with the last painted set.
+        if !self.busy {
           schedule_looks()
         }
       },
@@ -744,6 +744,7 @@ fn fetch_tiles(
   camera_step~ : Int32 = 0,
   hdr~ : Bool = false,
   worker~ : Int32 = 0,
+  buffer~ : Js = nothing(),
 ) -> Unit {
   // The rectangle around all of them is worked out only once.
   let mut left = parts[0].0
@@ -783,13 +784,21 @@ fn fetch_tiles(
   fields["parts"] = Json::array(
     transfers.map(p => Json::object(rectangle(p.0, p.1, p.2, p.3))),
   )
-  pool.ask(pool.hands[worker], "tile", fields, reply => {
-    if reply.problem() is Some(error) {
-      fail(error)
-    } else {
-      act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
-    }
-  })
+  pool.ask(
+    pool.hands[worker],
+    "tile",
+    fields,
+    key="buffer",
+    value=buffer,
+    give=true,
+    reply => {
+      if reply.problem() is Some(error) {
+        fail(error)
+      } else {
+        act(Array::makei(transfers.length(), i => reply.get("parts").at(i)))
+      }
+    },
+  )
 }
 
 ///|
@@ -800,6 +809,7 @@ fn give_scene(
   slot : Int32,
   act : (Js) -> Unit,
   copy~ : Bool = false,
+  recycle~ : Bool = false,
 ) -> Unit {
   fn field(key : String) {
     Json::number(tile.num(key))
@@ -810,6 +820,7 @@ fn give_scene(
     "scene",
     {
       "slot": int(slot),
+      "recycle": Json::boolean(recycle),
       "x": field("x"),
       "y": field("y"),
       "width": field("width"),
@@ -886,8 +897,6 @@ fn Stage::open(
   self.detail_area = None
   self.tiles = ""
   self.fit = true
-  gesture.points.clear()
-  gesture.tool = false
   mask_view.adding = Nothing
   mask_view.start = None
   mask_view.grab = 0
@@ -1288,6 +1297,7 @@ fn Frame::show_picture(
 ) -> Unit {
   let note = @json.parse(reply.str("note")) catch { _ => Json::null() }
   self.use_note(note)
+  self.recipe_checked = true
   // Read recipes with the filmstrip, before a batch export selects the
   // edited photos. A local change, even a reset, takes precedence.
   let text = reply.str("recipe")

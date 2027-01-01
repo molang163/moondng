@@ -169,6 +169,7 @@ pub struct Renderer {
   y : Double
   /// Raster pixels per finished pixel.
   scale : Double
+  priv noise_window : (Double, Int32)?
   /// Pixels of the scene with the margins that noise reduction needs.
   priv mut view : (Geometry, Int32, Bool, View)?
   /// Linear pixels and the settings they were made with.
@@ -189,6 +190,8 @@ priv struct Buffers {
 /// Prepare a raster of the given dimensions at finished coordinates `(x, y)`,
 /// with `scale` raster pixels per finished pixel. Use analysis from the same
 /// photograph and a scene covering the rectangle plus `Edits::margin`.
+/// For bands within a strip, pass its `noise_window` (finished y, raster
+/// rows) and cover that larger area to match the strip's denoising.
 ///
 /// ```mbt check
 /// test {
@@ -208,6 +211,7 @@ pub fn Renderer::new(
   x~ : Double = 0.0,
   y~ : Double = 0.0,
   scale~ : Double = 1.0,
+  noise_window? : (Double, Int32),
 ) -> Renderer {
   {
     photo,
@@ -218,6 +222,7 @@ pub fn Renderer::new(
     x,
     y,
     scale,
+    noise_window,
     view: None,
     linear: None,
     buffers: None,
@@ -645,6 +650,7 @@ pub fn Renderer::render_with_luma(
       x=self.x,
       y=self.y,
       scale=self.scale,
+      noise_window?=self.noise_window,
     )
     ignore(other.draw(edits, cache=false, light~, light_only=true))
     return (self.render_once(edits), light)
@@ -973,7 +979,7 @@ fn Renderer::linear_view(self : Renderer, edits : Edits) -> View {
 ///|
 /// Resample the scene for the rectangle and `margin` pixels around it. All
 /// `aligned` parts of a picture share one grid of blocks for noise reduction.
-/// They start at multiples of eight, up to seven pixels further out.
+/// Extend the top and left margins to the preceding block boundary.
 fn Renderer::scene_view(
   self : Renderer,
   geometry : Geometry,
@@ -997,14 +1003,19 @@ fn Renderer::scene_view(
   }
 
   let left = before(self.x)
-  let top = before(self.y)
+  let (y, rows) = if aligned && self.noise_window is Some(window) {
+    window
+  } else {
+    (self.y, self.height)
+  }
+  let top = before(y)
   self.view = None
   let view = self.scene.view(
     geometry.mapping(photo.width, photo.height),
     self.width + left + margin,
-    self.height + top + margin,
+    rows + top + margin,
     x=self.x - left.to_double() / scale,
-    y=self.y - top.to_double() / scale,
+    y=y - top.to_double() / scale,
     scale~,
   )
   self.view = Some((geometry, margin, aligned, view))

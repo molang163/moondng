@@ -234,12 +234,7 @@ pub fn Geometry::mapping(
   let h = height.to_double()
   let turns = (self.quarter_turns % 4 + 4) % 4
   let (across, down) = if turns % 2 == 0 { (w, h) } else { (h, w) }
-  let (cos, sin) = if self.angle == 0.0 {
-    (1.0, 0.0)
-  } else {
-    let t = self.angle * @math.PI / 180.0
-    (@math.cos(t), @math.sin(t))
-  }
+  let (cos, sin) = crop_rotation(self.angle)
   // Output to the turned photograph.
   let half_x = out_width.to_double() * 0.5
   let half_y = out_height.to_double() * 0.5
