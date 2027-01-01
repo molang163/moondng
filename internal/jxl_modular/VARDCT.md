@@ -176,10 +176,23 @@ and single-pass frames and Modular XYB. The comparison used the original
 colour encoding and bit depth (`djxl --bits_per_sample=0`, version 0.13.0).
 Across 19,325,196 samples in the DNG block reader the largest difference
 fell from 22 to one code. The custom transform change alone left all
-48 default-header controls unchanged.
-One control signals gray output over a non-neutral RGB ramp and still
-differs by two codes on 51 samples. The 30 real DNGs in the block corpus
-showed no sample changes from the custom transform support.
+48 default-header controls unchanged. The 30 real DNGs in the block
+corpus showed no sample changes from the custom transform support.
+
+One control requests grayscale output for a non-neutral RGB ramp.
+It exposed a separate error of two codes in 51 samples. For both
+default and custom XYB matrices we now project the inverse absorbance
+onto linear luminance with binary32 weights 0.2126, 0.7152 and 0.0722.
+We round the 16-bit coefficients and accumulate the three terms as in
+the RGB path, including when a neutral frame stores only one plane.
+All 456 cases now agree with `djxl` within one code. The 322 RGB
+outputs stayed byte-identical across this grayscale change.
+
+On 17 grayscale ramps at 16 bits, 38,951 of 581,166 samples used to
+differ by more than one code, with a maximum of four. The largest
+difference is now one. Even that can matter near a CFA black level
+of 512. Rounding 514.49996 to 515 instead of 514 changes the signal
+after black subtraction from two to three, before exposure adjustment.
 
 With the subsequent prediction tree change, all 456 inputs above decode
 without fallback. Of the 21 inputs that previously needed the general
