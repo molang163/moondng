@@ -76,7 +76,13 @@ def examples(args):
         return {}
     if args.gallery:
         args.sample_cache.mkdir(parents=True, exist_ok=True)
-        return {s["id"]: (s["camera"], smaller(sample_file(s, args.sample_cache, True), s["copy"]))
+
+        def original(sample):
+            ours = ROOT / "examples"
+            held = (ours / f"{sample['id']}.dng").exists()
+            return sample_file(sample, ours if held else args.sample_cache, True)
+
+        return {s["id"]: (s["camera"], smaller(original(s), s["copy"]))
                 for s in read_samples(HERE / "photos/gallery.tsv")}
     sample = next(s for s in read_samples() if s["id"] == "7280")
     return {"7280": ("Sigma fp", sample_file(sample, ROOT / "examples", False))}
