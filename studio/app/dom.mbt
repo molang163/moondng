@@ -261,8 +261,9 @@ extern "js" fn sample_file(
   #|    alive();
   #|    try {
   #|      const headers = file.got ? {Range: `bytes=${file.got}-`} : {};
-  #|      const response = await fetch(url, {signal: attempt.signal, headers});
-  #|      // GitHub's servers give one file different ETags. Compare its size.
+  #|      // GitHub's servers give one file different ETags. A browser that checks
+  #|      // its own partial copy would start over, so compare the size here.
+  #|      const response = await fetch(url, {signal: attempt.signal, headers, cache: "no-store"});
   #|      const size = Number(response.headers.get("content-range")?.split("/")[1]);
   #|      if (response.status !== 206 || size !== file.total) {
   #|        // The whole file, or a part of another version after an update.
@@ -281,6 +282,7 @@ extern "js" fn sample_file(
   #|      return false;
   #|    } finally {
   #|      clearTimeout(timer);
+  #|      stop(); // Drop an answer that wasn't read.
   #|      signal.removeEventListener("abort", stop);
   #|    }
   #|  }
@@ -294,6 +296,7 @@ extern "js" fn sample_file(
   #|      const saved = await cache.match(url);
   #|      if (saved) return saved.blob();
   #|    } catch {} // Private browsing may disable storage.
+  #|    if (signal.aborted) throw Error("cancelled");
   #|    // The part that arrived stays here, so selecting the card again continues.
   #|    let file = window.partialSample;
   #|    if (file?.url !== url) file = window.partialSample = {url, parts: [], got: 0, total: 0};

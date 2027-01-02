@@ -86,6 +86,8 @@ def lost_line(ctx, site):
     step = 3 * 1024**2
 
     class Handler(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # Browsers keep no partial copy from 1.0.
+
         def log_message(self, *args):
             pass
 
@@ -100,9 +102,13 @@ def lost_line(ctx, site):
             # The small one is replaced on the server after the first break.
             if small and turn == 1:
                 data = data[:-1000]
+            # The servers behind one address don't agree on the time of a file, so
+            # a browser that checks its own partial copy would get all of it again.
+            if self.headers["If-Range"]:
+                start = 0
             self.send_response(206 if start else 200)
-            # The servers behind one address don't agree on the time of a file.
             self.send_header("ETag", f'"{turn}"')
+            self.send_header("Cache-Control", "max-age=600")
             self.send_header("Content-Length", str(len(data) - start))
             if start:
                 self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
@@ -135,6 +141,11 @@ def lost_line(ctx, site):
                 new MutationObserver(list => captions.push(...list.map(one => one.target.dataset.cancel)))
                     .observe(document.getElementById("samples"), {subtree: true, attributeFilter: ["data-cancel"]});
             }""")
+            # Cancel while the page still looks for a stored copy.
+            page.locator('.sample[data-sample="1043"]').evaluate("card => { card.click(); card.click(); }")
+            page.wait_for_timeout(500)
+            if asked:
+                raise ValueError(f"a cancelled example was downloaded: {asked}")
             for name in ("1043", "7280"):
                 card = page.locator(f'.sample[data-sample="{name}"]')
                 asked.clear()
