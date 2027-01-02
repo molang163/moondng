@@ -46,7 +46,7 @@ public specification. Neither Adobe's SDK nor LibRaw is linked into the renderer
   Tint units and the bounds of the editable white are choices in moondng.
   [ICC ROMM RGB](https://registry.color.org/rgb-registry/files/ROMMRGB.pdf)
   documents the D50 RGB space used for profile hue/saturation maps.
-- The [ICC v2 specifications](https://www.color.org/v2spec/) and [ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) define device-to-PCS transforms. The [test tool](../tools/verify_icc.py) calls the system [Little CMS 2](https://github.com/mm2/Little-CMS) library (MIT) for an independent comparison. No Little CMS code or profile is shipped. The custom illuminant and three-light checks also use measurements from a separately installed Adobe DNG SDK tool. See [profile details](camera-profiles.md).
+- The [ICC v2 specifications](https://www.color.org/v2spec/) and [ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) define device-to-PCS transforms. The [test tool](../tools/verify_icc.py) calls the system [Little CMS 2](https://github.com/mm2/Little-CMS) library (MIT) for an independent comparison. No Little CMS profile is shipped. The JPEG XL decoder includes a [port of parts of Little CMS 2.19](../internal/jxl/cms), credited in the [NOTICE](../NOTICE). The custom illuminant and three-light checks also use measurements from a separately installed Adobe DNG SDK tool. See [profile details](camera-profiles.md).
 - [Sharma, Wu and Dalal (2005)](https://doi.org/10.1002/col.20070) describe
   CIEDE2000, used to check the colors in [camera presets](../edit/camera_look_delta.mbt).
   The [authors' reference pairs](https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/)
@@ -173,11 +173,13 @@ All photographs below use those CC0 files. [libvips](https://www.libvips.org/)
 - [Branches](branches.png) compares three renders of #1297 at identical settings.
   Crop each at (2414, 846), size 64 × 64, place bilinear, Malvar and AHD
   side by side with one-pixel gaps, then enlarge 5× with nearest neighbors.
-- [Studio thumbnails](../studio/photos/) show #7280 and the five
+- [Studio thumbnails](../studio/photos/) show the five
   [gallery photographs](../studio/photos/gallery.tsv) developed with moondng.
-  The default offline HTML embeds #7280. A gallery build uses the five
-  complete CC0 originals from raw.pixls.us, either embedded for offline use
-  or downloaded on demand when serving a site directory.
+  The default offline HTML embeds the original #7280. A gallery build checks
+  the five CC0 originals from raw.pixls.us and offers smaller copies made with
+  `moondng convert`. #7280, #1043 and #2130 keep every sensor value, #4264 uses
+  lossy JPEG XL like **Smaller** in the darkroom, #7023 is the original.
+  They are embedded for offline use or downloaded on demand from a site.
 - [Start page picture](../studio/photos/hero.avif) is #7751 at +0.25 EV and
   saturation 1.2, cropped to its middle and resized to 1200 × 545.
 

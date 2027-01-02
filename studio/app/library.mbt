@@ -498,15 +498,18 @@ fn start_library() -> Unit {
     let id = card.get("dataset").str("sample")
     let name = "\{id}.dng"
     let percent = Ref(0)
+    let waiting = Ref(false)
     let inspect = Ref(false)
     fn caption() {
-      let done = percent.val
+      let done = if percent.val == 0 { "" } else { " \{percent.val}%" }
       card.attr(
         "data-cancel",
-        if done == 0 {
+        if waiting.val {
+          say("重新连接\{done} · 取消", "Reconnecting\{done} · Cancel")
+        } else if percent.val == 0 {
           say("下载中 · 取消", "Cancel download")
         } else {
-          say("下载中 \{done}% · 取消", "\{done}% · Cancel")
+          say("下载中\{done} · 取消", "\{percent.val}% · Cancel")
         },
       )
     }
@@ -519,16 +522,18 @@ fn start_library() -> Unit {
         return
       }
       percent.val = 0
+      waiting.val = false
       caption()
       card.mark("loading", true)
       let session = view.session
       let request = sample_file(
         id,
         name,
-        share => {
+        (share, stuck) => {
           let now = (share * 100.0).to_int()
-          if now != percent.val {
+          if now != percent.val || stuck != waiting.val {
             percent.val = now
+            waiting.val = stuck
             caption()
           }
         },
@@ -557,11 +562,19 @@ fn start_library() -> Unit {
           if view.session != session {
             return
           }
+          let done = percent.val
           notice(
-            say(
-              "样片下载失败。请联网重试，或打开设备里的照片。",
-              "Could not download this sample. Reconnect or open a local photo.",
-            ),
+            if done == 0 {
+              say(
+                "样片下载失败。请联网重试，或打开设备里的照片。",
+                "Could not download this sample. Reconnect or open a local photo.",
+              )
+            } else {
+              say(
+                "样片下到 \{done}% 断了。再点一次接着下，或打开设备里的照片。",
+                "The download stopped at \{done}%. Select the sample again to continue, or open a local photo.",
+              )
+            },
           )
         },
       )
@@ -572,8 +585,8 @@ fn start_library() -> Unit {
       inspect.val = false
       start()
     })
-    // The first example also shows what a sensor records, step by step.
-    if i == 0 {
+    // This small one also shows what a sensor records, step by step.
+    if id == "7280" {
       by_id("sensor").on("click", _ => {
         inspect.val = true
         if !card.matches(".loading") {

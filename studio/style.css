@@ -101,7 +101,7 @@ footer a:hover { color: var(--lamp); }
 #choose-wait { font-variant-numeric: tabular-nums; }
 html:not(.held) #choose-wait, .held #choose-label { display: none; }
 .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; margin-top: 12px; }
-#welcome:not(:has(.sample)) #sensor { display: none; }
+#welcome:not(:has([data-sample="7280"])) #sensor { display: none; }
 .link { padding: 6px 10px; background: none; color: var(--quiet); text-decoration: underline; text-decoration-color: #666; text-underline-offset: 4px; }
 .link:hover { background: none; color: var(--text); }
 .open #welcome, .waiting #welcome { display: none; }

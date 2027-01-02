@@ -239,11 +239,11 @@ extern "js" fn files_of(event : Js) -> Js =
 
 ///|
 /// A photograph packed into the page, or fetched next to it. A download
-/// reports its share when the server names the size.
+/// reports its share, and whether it is waiting for the connection.
 extern "js" fn sample_file(
   id : String,
   name : String,
-  progress : (Double) -> Unit,
+  progress : (Double, Bool) -> Unit,
   act : (Js) -> Unit,
   fail : () -> Unit,
 ) -> Js =
@@ -251,29 +251,63 @@ extern "js" fn sample_file(
   #|  const packed = document.getElementById("sample-" + id);
   #|  const url = packed ? "data:application/octet-stream;base64," + packed.textContent.trim() : "samples/" + name;
   #|  const controller = new AbortController(), {signal} = controller;
+  #|  // Slow lines often stop without an error. After 15 quiet seconds, ask
+  #|  // again for the bytes that are missing.
+  #|  async function receive(file) {
+  #|    const attempt = new AbortController(), stop = () => attempt.abort();
+  #|    let timer;
+  #|    const alive = () => { clearTimeout(timer); timer = setTimeout(stop, 15000); };
+  #|    signal.addEventListener("abort", stop);
+  #|    alive();
+  #|    try {
+  #|      const headers = file.got ? {Range: `bytes=${file.got}-`} : {};
+  #|      const response = await fetch(url, {signal: attempt.signal, headers});
+  #|      // GitHub's servers give one file different ETags. Compare its size.
+  #|      const size = Number(response.headers.get("content-range")?.split("/")[1]);
+  #|      if (response.status !== 206 || size !== file.total) {
+  #|        // The whole file, or a part of another version after an update.
+  #|        Object.assign(file, {parts: [], got: 0, total: 0});
+  #|        if (response.status !== 200) return false;
+  #|        if (!response.headers.get("content-encoding")) file.total = Number(response.headers.get("content-length"));
+  #|      }
+  #|      const reader = response.body.getReader();
+  #|      for (let next; !(next = await reader.read()).done; alive()) {
+  #|        file.parts.push(next.value);
+  #|        file.got += next.value.length;
+  #|        if (file.total) progress(Math.min(file.got / file.total, 1), false);
+  #|      }
+  #|      return file.got >= file.total;
+  #|    } catch {
+  #|      return false;
+  #|    } finally {
+  #|      clearTimeout(timer);
+  #|      signal.removeEventListener("abort", stop);
+  #|    }
+  #|  }
   #|  // A cloned service worker response keeps downloading after abort().
   #|  // Cache only the completed example, independent of app updates.
   #|  async function load() {
+  #|    if (packed) return (await fetch(url, {signal})).blob();
   #|    let cache;
-  #|    if (!packed && "caches" in window) {
-  #|      try {
-  #|        cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
-  #|        const saved = await cache.match(url);
-  #|        if (saved) return saved.blob();
-  #|      } catch {} // Private browsing may disable storage.
+  #|    try {
+  #|      cache = await caches.open("moondng-samples-" + new URL(".", document.baseURI).href);
+  #|      const saved = await cache.match(url);
+  #|      if (saved) return saved.blob();
+  #|    } catch {} // Private browsing may disable storage.
+  #|    // The part that arrived stays here, so selecting the card again continues.
+  #|    let file = window.partialSample;
+  #|    if (file?.url !== url) file = window.partialSample = {url, parts: [], got: 0, total: 0};
+  #|    for (let best = file.got, misses = 0; !await receive(file);) {
+  #|      misses = file.got > best ? 1 : misses + 1;
+  #|      best = Math.max(best, file.got);
+  #|      if (signal.aborted || misses > 5 || (!file.got && !navigator.onLine)) throw Error("incomplete");
+  #|      progress(file.total ? file.got / file.total : 0, true);
+  #|      await new Promise(resolve => setTimeout(resolve, 250 * 2 ** misses));
+  #|      if (signal.aborted) throw Error("cancelled");
   #|    }
-  #|    const response = await fetch(url, {signal});
-  #|    if (!response.ok) throw Error(response.statusText);
-  #|    const total = Number(response.headers.get("content-length")), parts = [];
-  #|    if (total) {
-  #|      const reader = response.body.getReader();
-  #|      for (let got = 0, next; !(next = await reader.read()).done;) {
-  #|        parts.push(next.value);
-  #|        progress(Math.min((got += next.value.length) / total, 1));
-  #|      }
-  #|    }
-  #|    const blob = total ? new Blob(parts) : await response.blob();
-  #|    if (cache && !signal.aborted) cache.put(url, new Response(blob)).catch(() => {});
+  #|    window.partialSample = null;
+  #|    const blob = new Blob(file.parts);
+  #|    cache?.put(url, new Response(blob)).catch(() => {});
   #|    return blob;
   #|  }
   #|  load().then(
