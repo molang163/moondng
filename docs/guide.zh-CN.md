@@ -217,7 +217,7 @@ python3 studio/build.py _build/moondng.html
 python3 studio/build.py _build/site --gallery
 ```
 
-构建时会下载缺少的样片并核对校验值。把输出路径改成 `_build/gallery.html`，就能得到内嵌这五张原片的单文件（约 210 MB）。用目录搭建网站时，访客点选后才会下载对应的 DNG。首次访问并缓存应用后，可以离线重新打开。自己的照片始终在本机处理。预览、分块和导出算法见[暗房工作原理](studio.md)。
+构建时会下载缺少的样片并核对校验值，再把其中四张转成[更小的副本](../studio/photos/gallery.tsv)。把输出路径改成 `_build/gallery.html`，就能得到内嵌这五张样片的单文件（约 92 MB）。用目录搭建网站时，访客点选后才会下载对应的 DNG，断线后会从断点接着下。首次访问并缓存应用后，可以离线重新打开。自己的照片始终在本机处理。预览、分块和导出算法见[暗房工作原理](studio.md)。
 
 ## 支持边界
 

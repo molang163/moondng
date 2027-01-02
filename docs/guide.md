@@ -217,7 +217,7 @@ To host the installable version with five [CC0 examples](../studio/photos/galler
 python3 studio/build.py _build/site --gallery
 ```
 
-The build downloads missing examples and verifies their checksums. To embed all five in one offline file, replace `_build/site` with `_build/gallery.html` (about 210 MB). On the hosted site, a visitor downloads each DNG only when selecting it. After the first visit the service worker can reopen the app offline. Your own photos are processed locally. See [how the studio works](studio.md) for the preview and export pipelines.
+The build downloads missing examples, verifies their checksums and makes [smaller copies](../studio/photos/gallery.tsv) of four of them. To embed all five in one offline file, replace `_build/site` with `_build/gallery.html` (about 92 MB). On the hosted site, a visitor downloads each DNG only when selecting it. A broken download continues where it stopped. After the first visit the service worker can reopen the app offline. Your own photos are processed locally. See [how the studio works](studio.md) for the preview and export pipelines.
 
 ## Scope
 

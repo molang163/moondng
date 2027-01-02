@@ -80,6 +80,111 @@ def slow_start(ctx, site):
     print("A photo chosen before the program arrived opened after two lost connections.")
 
 
+def lost_line(ctx, site):
+    """Lose the connection in the middle of an example. Only the rest is asked for again."""
+    stalled, asked = Event(), []
+    step = 3 * 1024**2
+
+    class Handler(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # Browsers keep no partial copy from 1.0.
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if not self.path.endswith(".dng"):
+                super().do_GET()
+                return
+            data = (site / self.path.lstrip("/")).read_bytes()
+            asked.append(self.headers["Range"])
+            start = int(asked[-1][6:-1]) if asked[-1] else 0
+            turn, small = len(asked), len(data) < step
+            # The small one is replaced on the server after the first break.
+            if small and turn == 1:
+                data = data[:-1000]
+            # The servers behind one address don't agree on the time of a file, so
+            # a browser that checks its own partial copy would get all of it again.
+            if self.headers["If-Range"]:
+                start = 0
+            self.send_response(206 if start else 200)
+            self.send_header("ETag", f'"{turn}"')
+            self.send_header("Cache-Control", "max-age=600")
+            self.send_header("Content-Length", str(len(data) - start))
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.end_headers()
+            stop = start + (len(data) // 2 if small else step) if turn < (2 if small else 4) else None
+            try:
+                self.wfile.write(data[start:stop])
+                self.wfile.flush()
+                if stop:
+                    # Go quiet before the line breaks. Cancelling ends the first
+                    # long silence, the page itself has to end the second.
+                    stalled.wait(30 if not small and turn in (1, 3) else 1)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+            self.close_connection = True
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=site)) as server:
+        server.daemon_threads = True
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("html.started").wait_for()
+            page.evaluate("""() => {
+                // Reconnecting is too short to catch by looking now and then.
+                window.captions = [];
+                new MutationObserver(list => captions.push(...list.map(one => one.target.dataset.cancel)))
+                    .observe(document.getElementById("samples"), {subtree: true, attributeFilter: ["data-cancel"]});
+            }""")
+            # Cancel while the page still looks for a stored copy.
+            page.locator('.sample[data-sample="1043"]').evaluate("card => { card.click(); card.click(); }")
+            page.wait_for_timeout(500)
+            if asked:
+                raise ValueError(f"a cancelled example was downloaded: {asked}")
+            for name in ("1043", "7280"):
+                card = page.locator(f'.sample[data-sample="{name}"]')
+                asked.clear()
+                card.click()
+                if name == "1043":
+                    expect(card).to_have_attribute("data-cancel", re.compile(r"下载中 \d+%"))
+                    card.click()
+                    expect(page.locator(".sample.loading")).to_have_count(0)
+                    card.click()
+                ready(page)
+                expect(page.locator("#name")).to_have_text(name + ".dng")
+                starts = [int(text[6:-1]) if text else 0 for text in asked]
+                if name == "1043":
+                    wanted = len(starts) == 4 and starts == sorted(starts) and starts[0] == 0 < starts[1]
+                else:
+                    wanted = len(starts) == 3 and starts[0] == starts[2] == 0 < starts[1]
+                if not wanted:
+                    raise ValueError(f"unexpected requests for {name}: {asked}")
+                if not any(re.match(r"重新连接 \d+%", text) for text in page.evaluate("captions.splice(0)")):
+                    raise ValueError(f"no word about the lost connection for {name}")
+                digest = page.evaluate("""async name => {
+                    const key = (await caches.keys()).find(key => key.startsWith("moondng-samples-"));
+                    const saved = await (await caches.open(key)).match("samples/" + name + ".dng");
+                    const hash = await crypto.subtle.digest("SHA-256", await saved.arrayBuffer());
+                    return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+                }""", name)
+                if digest != sha256((site / "samples" / f"{name}.dng").read_bytes()).hexdigest():
+                    raise ValueError(f"{name} was joined wrongly")
+                page.locator("#home").click()
+        finally:
+            stalled.set()
+            page.close()
+            server.shutdown()
+            thread.join()
+    if errors:
+        raise ValueError(errors)
+    print("Two examples arrived whole over a line that broke, went quiet and changed the file.")
+
+
 def update(ctx, site, *, scenario):
     """Distinguish a cache switch from an update before or during photo selection."""
     retired = []
@@ -481,26 +586,30 @@ def check(ctx, site, shots, *, mobile):
                         page.set_viewport_size(dict(width=width, height=height))
                         page.screenshot(path=shots / f"home-{width}.png", scale="css")
                 if names:
-                    sample = cards.first.get_attribute("data-sample") + ".dng"
+                    # The small example also explains the sensor below.
+                    sample = "7280.dng"
+                    card = page.locator('.sample[data-sample="7280"]')
+                    large = max(names, key=lambda name: (site / "samples" / f"{name}.dng").stat().st_size)
                     # Small examples may fit in the socket buffer even if
                     # the client is gone. Exercise cancellation on the gallery.
-                    cancel = (site / "samples" / sample).stat().st_size > 8 * 1024**2
+                    cancel = (site / "samples" / f"{large}.dng").stat().st_size > 8 * 1024**2
                     if cancel:
-                        select(cards.first)
+                        other = page.locator(f'.sample[data-sample="{large}"]')
+                        select(other)
                         if not started.wait(5):
                             raise ValueError("sample download did not start")
-                        select(cards.first)
+                        select(other)
                         expect(page.locator(".sample.loading")).to_have_count(0)
                         resume.set()
                         if not disconnected.wait(5):
                             raise ValueError("download continued after cancelling the sample")
                     else:
                         resume.set()
-                    select(cards.first)
+                    select(card)
                     ready(page)
                     expect(page.locator("#name")).to_have_text(sample)
-                    downloads = [path for path in requests if path.endswith(".dng")]
-                    if downloads != ["/moondng/samples/" + sample] * (2 if cancel else 1):
+                    downloads = [path.rsplit("/", 1)[1] for path in requests if path.endswith(".dng")]
+                    if downloads != [f"{large}.dng"] * cancel + [sample]:
                         raise ValueError(f"unexpected downloads: {downloads}")
             finally:
                 resume.set()
@@ -514,12 +623,12 @@ def check(ctx, site, shots, *, mobile):
         page = open_site()
         if names:
             # Only the opened example is stored. The others say what they need.
-            cards = page.locator(".sample")
+            card = page.locator('.sample[data-sample="7280"]')
             expect(page.locator(".sample.away")).to_have_count(len(names) - 1)
-            expect(cards.first).not_to_contain_text("需要联网", use_inner_text=True)
+            expect(card).not_to_contain_text("需要联网", use_inner_text=True)
             if len(names) > 1:
-                expect(cards.last).to_contain_text("需要联网", use_inner_text=True)
-            select(cards.first)
+                expect(page.locator(".sample").last).to_contain_text("需要联网", use_inner_text=True)
+            select(card)
             ready(page)
             expect(page.locator("#name")).to_have_text(sample)
             select(page.locator("#home"))
@@ -597,6 +706,8 @@ def main():
             for hot in (False, True):
                 visit(upgrade, True, previous=args.previous_site, hot=hot, locale="en-US")
         visit(slow_start, False)
+        if (args.site / "samples/1043.dng").exists():
+            visit(lost_line, False)
         visit(update, False, scenario="idle")
         visit(update, True, scenario="busy")
         visit(update, True, scenario="picker")

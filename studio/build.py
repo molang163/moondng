@@ -58,12 +58,25 @@ def compact_script(text):
     return re.sub(r"^[ \t]+", "", text, flags=re.M)
 
 
+def smaller(path, kind):
+    """Convert a checked original, so that a slow line has less to fetch."""
+    if kind == "original":
+        return path
+    options = {"lossless": ["--compression", "jpeg"], "lossy": ["--lossy"]}[kind]
+    out = ROOT / "_build/samples" / path.name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
+    subprocess.run(["moon", "run", "--release", "--target", "wasm", "cmd/moondng", "--", "convert", path, out, *options],
+                   cwd=ROOT, env={**os.environ, "MOON_WORK": "off"}, check=True)
+    return out
+
+
 def examples(args):
     if args.no_samples:
         return {}
     if args.gallery:
         args.sample_cache.mkdir(parents=True, exist_ok=True)
-        return {s["id"]: (s["camera"], sample_file(s, args.sample_cache, True))
+        return {s["id"]: (s["camera"], smaller(sample_file(s, args.sample_cache, True), s["copy"]))
                 for s in read_samples(HERE / "photos/gallery.tsv")}
     sample = next(s for s in read_samples() if s["id"] == "7280")
     return {"7280": ("Sigma fp", sample_file(sample, ROOT / "examples", False))}
